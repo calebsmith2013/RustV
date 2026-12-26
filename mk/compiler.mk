@@ -19,6 +19,18 @@ build/rustv-import: $(IMPORT_INPUTS) build/toolchain.id build/vendor.toml
 	install -m 755 build/rust-import-target/$(RUST_HOST)/release/rustv-import "$$staged"; \
 	mv -f "$$staged" "$@"
 
+# A seed built by rustc alone must still emit engine modules. Check the
+# checked-in projections with the importer once it is available.
+ENGINE_HOSTS := build/host_engine.rs build/host_canvas.rs
+$(ENGINE_HOSTS): build/host_%.rs: native/synchronous/%.rv build/rustv-import $(GENERATOR_RULES)
+	$(call emit_source,build/rustv-import --project lower $<,,,stdout)
+
+.PHONY: check-engine-seed
+bootstrap compiler direct-sdk build/rustv-linux-driver: | check-engine-seed
+check-engine-seed: $(ENGINE_HOSTS)
+	cmp bootstrap/lantern/engine.rs build/host_engine.rs
+	cmp bootstrap/lantern/canvas.rs build/host_canvas.rs
+
 build/rustv: build/rustv1
 	ln -sfn rustv1 "$@"
 

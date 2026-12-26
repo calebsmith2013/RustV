@@ -697,8 +697,11 @@ def collect(*, records=None, rustv_functions=None):
         add_rust("lantern", source.read_text(), "engine")
     for source in sorted((ROOT / "native/lantern").glob("*.rv")):
         add("lantern", rustv_exports(source), "engine")
-    for source in ("native/engine.rs", "native/canvas.rs"):
-        add_rust("engine", (ROOT / source).read_text(), "engine")
+    for path in sorted((ROOT / "native/synchronous").glob("*.rv")):
+        source = path.read_text()
+        add("engine", rust_exports(source, native=True), "engine")
+        if records is not None:
+            records.update(rust_records("engine", source, None, native=True))
     # Both native backends share the byte comparisons. Use the C ABI
     # declarations for the common operations and the public argument names.
     abi = (ROOT / "bootstrap/abi.rs").read_text()

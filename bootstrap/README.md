@@ -11,6 +11,7 @@ from the repository root to build all three.
 | Module availability | [Synchronous imports](synchronous.rs), [target table](capabilities.api) |
 | Project groups and local imports | [Workspace support](workspace/README.md) |
 | Editor support | [Language server](lsp/README.md) |
+| Embedded engine callbacks | [Generated bootstrap copies](lantern/README.md), [RustV sources](../native/synchronous/README.md) |
 | New games | [Starter tests](starter_tests/README.md) |
 
 Edit the source declarations and regenerate the tables with

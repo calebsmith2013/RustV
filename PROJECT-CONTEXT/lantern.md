@@ -90,6 +90,17 @@ The previous 8bc93fbc engine and ded1ef49 SDL pins passed the native checks, inc
 
 Run `python3 tests/sdk/docs.py` to check the worker across consecutive frames. In `tests/browser/docs_worker.cjs` count each scheduled block of a burst through the end of its tail or the replay. Run `make check-lantern-web`. `tests/browser/web_target.cjs` checks the segment length against the actual stereo block before comparing workers. Garden update 151 and Ferry update 37 exposed one-frame rounding differences. `tests/browser/music.cjs` also checks per-update delivery and final voice state. `tests/contracts/kernel/playback.rv` covers silent ticks, partial consumption, sample rounding and split vs continuous playback.
 
+## Synchronous host
+
+Edit `native/synchronous/{engine,canvas}.rv` for `use lantern engine;`.
+A direct `rustc bootstrap/compiler.rs` build must emit callbacks before the
+native importer exists. [Regenerate both projections](../bootstrap/lantern/README.md)
+after an edit. `make check-engine-seed` checks those bytes on the normal and
+direct SDK paths. Portable and full native packaging check them independently.
+`tools/docs_api.py` reads the RustV sources for signatures. Run
+`python3 tools/standard_signatures.py` and exercise the embedded examples
+with `make compiler-lantern` and `python3 tests/sdk/lantern_host.py build/lantern-local`.
+
 ## Shared helpers
 
 Small pure algorithms live in `core/lantern/lantern.rv` and `core/lantern/lantern_*.rv`. The native SDK builds

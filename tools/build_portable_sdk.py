@@ -100,6 +100,11 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("library_archive", sdk_packages.LIBRARY_ARCHIVE_SOURCES, "emit-sync")
     translate("compression", sdk_packages.COMPRESSION_SOURCES, "emit-sync", "--slices")
     prepare_importer()
+    for name in ("engine", "canvas"):
+        translate("host_" + name, [ROOT / "native/synchronous" / (name + ".rv")], "project", "lower")
+        embedded = ROOT / "bootstrap/lantern" / (name + ".rs")
+        if embedded.read_bytes() != (generated / ("host_" + name + ".rs")).read_bytes():
+            raise RuntimeError(f"stale engine seed {embedded.name}, see bootstrap/lantern/README.md")
     calendar = [ROOT / "core/time/calendar.rv", ROOT / "core/time/utc.rv"]
     translate("file_time", sdk_packages.FILE_TIME_SOURCES, "emit-sync")
     translate("directory_batch", sdk_packages.DIRECTORY_SOURCES, "emit-sync")

@@ -1,0 +1,536 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Synchronous LanternEngine bindings for native and WebAssembly hosts.
+use super::lantern::{rv_Vec2, rv_Vec3};
+pub use lantern_engine::{Aabb, Color, Frustum, Mat4, Quat};
+use lantern_engine::{Vec2, Vec3};
+
+/// Match the portable pixel API's saturating RGB channels.
+pub fn rv_rgb(int red, int green, int blue) -> Color {
+    Color::rgb(
+        red.min(255) as u8,
+        green.min(255) as u8,
+        blue.min(255) as u8,
+    )
+}
+// Read the low 24 bits of an integer as `0xRRGGBB`.
+pub fn rv_rgb24(int pixel) -> Color {
+    Color::rgb((pixel >> 16) as u8, (pixel >> 8) as u8, pixel as u8)
+}
+// Pack a color into an unsigned `0xRRGGBB` value.
+pub fn rv_pixel(Color color) -> int {
+    u64::from(color.argb() & 0xff_ffff)
+}
+// Return the red channel in the range 0 to 255.
+pub fn rv_red(Color color) -> int {
+    color.r().into()
+}
+// Extract the middle byte of an RGB color as an unsigned integer.
+pub fn rv_green(Color color) -> int {
+    color.g().into()
+}
+// Read the blue intensity as an integer from 0 to 255.
+pub fn rv_blue(Color color) -> int {
+    color.b().into()
+}
+// Interpolate between two colors.
+pub fn rv_mix(Color start, Color end, f32 amount) -> Color {
+    start.mix(end, amount)
+}
+// Modulate the first color by the second, channel by channel.
+pub fn rv_multiply(Color left, Color right) -> Color {
+    left.multiply(right)
+}
+// Scale all three channels by a brightness factor.
+pub fn rv_shade(Color color, f32 amount) -> Color {
+    color.shade(amount)
+}
+
+impl From<Vec2> for rv_Vec2 {
+    // Copy both components of a host Vec2 into the RustV point.
+    fn from(Vec2 v) -> Self {
+        rv_Vec2(v.x, v.y)
+    }
+}
+impl From<rv_Vec2> for Vec2 {
+    // Build the host vector from the point's public coordinates.
+    fn from(rv_Vec2 v) -> Self {
+        Self::new(v.p_x, v.p_y)
+    }
+}
+impl From<Vec3> for rv_Vec3 {
+    // Keep the x, y and z component order when crossing into RustV.
+    fn from(Vec3 v) -> Self {
+        rv_Vec3(v.x, v.y, v.z)
+    }
+}
+impl From<rv_Vec3> for Vec3 {
+    // Rebuild the engine vector without changing axes or units.
+    fn from(rv_Vec3 v) -> Self {
+        Self::new(v.p_x, v.p_y, v.p_z)
+    }
+}
+
+// Get the normalized two-dimensional direction of a vector.
+pub fn rv_unit2(rv_Vec2 v) -> rv_Vec2 {
+    Vec2::from(v).normalized().into()
+}
+
+// Normalize a spatial vector using the host engine’s vector math.
+pub fn rv_unit3(rv_Vec3 v) -> rv_Vec3 {
+    Vec3::from(v).normalized().into()
+}
+
+// Return the identity matrix.
+pub fn rv_identity() -> Mat4 {
+    Mat4::IDENTITY
+}
+// Build a rotation about the x axis in radians.
+pub fn rv_rotation_x(f32 radians) -> Mat4 {
+    Mat4::rotation_x(radians)
+}
+// Rotate around the y axis by a radian angle.
+pub fn rv_rotation_y(f32 radians) -> Mat4 {
+    Mat4::rotation_y(radians)
+}
+// Return a matrix for rotation in the x-y plane.
+pub fn rv_rotation_z(f32 radians) -> Mat4 {
+    Mat4::rotation_z(radians)
+}
+// Create an affine offset matrix.
+pub fn rv_translation(rv_Vec3 offset) -> Mat4 {
+    Mat4::translation(offset.into())
+}
+// Build a matrix with independent scale factors for x, y and z.
+pub fn rv_scale(rv_Vec3 factors) -> Mat4 {
+    Mat4::scale(factors.into())
+}
+// Multiply the two matrices in the order `left * right`.
+pub fn rv_compose(Mat4 left, Mat4 right) -> Mat4 {
+    left * right
+}
+// Construct a quaternion from a rotation axis and angle in radians.
+pub fn rv_axis_angle(rv_Vec3 axis, f32 radians) -> Quat {
+    Quat::from_axis_angle(axis.into(), radians)
+}
+// Interpolate two quaternions along a spherical arc.
+pub fn rv_slerp(Quat start, Quat end, f32 amount) -> Quat {
+    start.slerp(end, amount)
+}
+// Convert an orientation quaternion into a rotation matrix.
+pub fn rv_rotation(Quat rotation) -> Mat4 {
+    Mat4::rotation_quat(rotation)
+}
+
+// Combine translation, quaternion orientation and scale into a model matrix.
+pub fn rv_transform(rv_Vec3 translation, Quat rotation, rv_Vec3 scale) -> Mat4 {
+    Mat4::from_trs(translation.into(), rotation, scale.into())
+}
+
+// Build a model matrix using pitch, yaw and roll in radians.
+pub fn rv_euler_transform(rv_Vec3 translation, rv_Vec3 angles, rv_Vec3 scale) -> Mat4 {
+    Mat4::from_euler_trs(translation.into(), angles.into(), scale.into())
+}
+
+// Move an affine position into a new coordinate space, including translation.
+pub fn rv_transform_point(Mat4 matrix, rv_Vec3 point) -> rv_Vec3 {
+    let [x, y, z, _] = matrix.transform_point(point.into());
+    rv_Vec3(x, y, z)
+}
+
+// Transform a direction using the linear part of an affine matrix.
+pub fn rv_transform_vector(Mat4 matrix, rv_Vec3 direction) -> rv_Vec3 {
+    matrix.transform_vector(direction.into()).into()
+}
+
+// Transform a surface normal while accounting for unequal axis scales.
+pub fn rv_transform_normal(Mat4 matrix, rv_Vec3 normal) -> rv_Vec3 {
+    matrix.transform_normal(normal.into()).into()
+}
+
+use lantern_engine::{Camera3D, FirstPersonController};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Camera {
+    pub rv_Vec3 p_position,
+    pub f32 p_yaw,
+    pub f32 p_pitch,
+    pub f32 p_fov,
+    pub f32 p_near,
+    pub f32 p_far,
+}
+
+impl From<Camera3D> for Camera {
+    // Pack the host pose, vertical field of view and clipping planes together.
+    fn from(Camera3D value) -> Self {
+        rv_camera(
+            value.pos.into(),
+            value.yaw,
+            value.pitch,
+            value.fov_y,
+            value.near,
+            value.far,
+        )
+    }
+}
+
+impl From<Camera> for Camera3D {
+    // Unpack the pose and projection without recomputing camera angles.
+    fn from(Camera value) -> Self {
+        Self {
+            pos: value.p_position.into(),
+            yaw: value.p_yaw,
+            pitch: value.p_pitch,
+            fov_y: value.p_fov,
+            near: value.p_near,
+            far: value.p_far,
+        }
+    }
+}
+
+// Define a perspective camera with a position, yaw, pitch, vertical field of view and two
+// clip distances.
+pub fn rv_camera(rv_Vec3 position, f32 yaw, f32 pitch, f32 fov, f32 near, f32 far) -> Camera {
+    Camera {
+        p_position: position,
+        p_yaw: yaw,
+        p_pitch: pitch,
+        p_fov: fov,
+        p_near: near,
+        p_far: far,
+    }
+}
+
+// Create a camera using the engine’s defaults.
+pub fn rv_default_camera() -> Camera {
+    Camera3D::default().into()
+}
+
+// Return the camera’s unit viewing direction.
+pub fn rv_forward(Camera camera) -> rv_Vec3 {
+    Camera3D::from(camera).forward().into()
+}
+// Get the camera’s unit right vector in world space.
+pub fn rv_right(Camera camera) -> rv_Vec3 {
+    Camera3D::from(camera).right().into()
+}
+// Get the camera’s unit up vector.
+pub fn rv_up(Camera camera) -> rv_Vec3 {
+    Camera3D::from(camera).up().into()
+}
+
+// Return a camera adjusted by relative pointer motion and sensitivity.
+pub fn rv_look(Camera camera, rv_Vec2 delta, f32 sensitivity) -> Camera {
+    let mut next = Camera3D::from(camera);
+    next.add_mouse_look(delta.p_x, delta.p_y, sensitivity);
+    next.into()
+}
+
+// Build the matrix that takes world positions into camera space.
+pub fn rv_view(Camera camera) -> Mat4 {
+    Camera3D::from(camera).view_matrix()
+}
+// Compute the perspective projection for the camera’s lens and clipping distances.
+pub fn rv_projection(Camera camera, f32 aspect) -> Mat4 {
+    Camera3D::from(camera).projection_matrix(aspect)
+}
+// Build the combined projection times view matrix.
+pub fn rv_view_projection(Camera camera, f32 aspect) -> Mat4 {
+    Camera3D::from(camera).view_projection(aspect)
+}
+
+// Build a view matrix from an eye point, target and up direction.
+pub fn rv_look_at(rv_Vec3 eye, rv_Vec3 target, rv_Vec3 up) -> Mat4 {
+    Mat4::look_at(eye.into(), target.into(), up.into())
+}
+
+// Construct a parallel projection from left, right, bottom, top, near and far extents.
+pub fn rv_orthographic(
+    f32 left,
+    f32 right,
+    f32 bottom,
+    f32 top,
+    f32 near,
+    f32 far,
+) -> option<Mat4> {
+    let x = right - left;
+    let y = top - bottom;
+    let z = far - near;
+    if [x, y, z].iter().any(|v| !v.is_finite() || *v == 0.0) {
+        return none();
+    }
+    let matrix = Mat4 {
+        m: [
+            [2.0 / x, 0.0, 0.0, -(right + left) / x],
+            [0.0, 2.0 / y, 0.0, -(top + bottom) / y],
+            [0.0, 0.0, -2.0 / z, -(far + near) / z],
+            [0.0, 0.0, 0.0, 1.0],
+        ],
+    };
+    matrix
+        .m
+        .iter()
+        .flatten()
+        .all(|n| n.is_finite())
+        .then_some(matrix)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Projected {
+    pub rv_Vec2 p_pixel,
+    pub f32 p_depth,
+    pub bool p_inside,
+}
+
+/// Divide once by clip-space w. Preserve valid off-screen positions so
+/// callers can choose how to lay out labels and edge indicators.
+pub fn rv_project(Mat4 matrix, rv_Vec3 point, rv_Vec2 viewport) -> option<Projected> {
+    let [x, y, z, w] = matrix.transform_point(point.into());
+    let size = Vec2::from(viewport);
+    if !size.is_finite() || size.x <= 0.0 || size.y <= 0.0 || !w.is_finite() || w <= 0.0 {
+        return none();
+    }
+    let pixel = Vec2::new((x / w + 1.0) * 0.5 * size.x, (1.0 - y / w) * 0.5 * size.y);
+    let depth = z / w;
+    (pixel.is_finite() && depth.is_finite()).then(|| Projected {
+        p_pixel: pixel.into(),
+        p_depth: depth,
+        p_inside: x.abs() <= w && y.abs() <= w && z.abs() <= w,
+    })
+}
+
+// Create an axis-aligned bounding box from its minimum and maximum corners.
+pub fn rv_bounds(rv_Vec3 minimum, rv_Vec3 maximum) -> Aabb {
+    Aabb::new(minimum.into(), maximum.into())
+}
+// Build a box around a center using full x, y and z dimensions.
+pub fn rv_centered_bounds(rv_Vec3 center, rv_Vec3 size) -> Aabb {
+    Aabb::from_center_size(center.into(), size.into())
+}
+// Read the corner containing the smallest coordinate on each axis.
+pub fn rv_bounds_min(Aabb bounds) -> rv_Vec3 {
+    bounds.min.into()
+}
+// Return the corner containing the largest coordinate on each axis.
+pub fn rv_bounds_max(Aabb bounds) -> rv_Vec3 {
+    bounds.max.into()
+}
+// Find the midpoint between the minimum and maximum corners.
+pub fn rv_bounds_center(Aabb bounds) -> rv_Vec3 {
+    bounds.center().into()
+}
+// Return the three full side lengths as a vector.
+pub fn rv_bounds_size(Aabb bounds) -> rv_Vec3 {
+    bounds.size().into()
+}
+// Enclose a transformed local box in an axis-aligned world box.
+pub fn rv_transform_bounds(Aabb bounds, Mat4 transform) -> Aabb {
+    lantern_engine::transform_aabb(bounds, transform)
+}
+// Compute an axis-aligned box enclosing both inputs.
+pub fn rv_bounds_union(Aabb left, Aabb right) -> Aabb {
+    left.union(right)
+}
+// Test two boxes for overlap in the same coordinate space.
+pub fn rv_intersects(Aabb left, Aabb right) -> bool {
+    left.intersects(right)
+}
+// Check whether a point lies in a box.
+pub fn rv_contains(Aabb bounds, rv_Vec3 point) -> bool {
+    bounds.contains(point.into())
+}
+// Extract the viewing volume from a view-projection matrix.
+pub fn rv_frustum(Mat4 view_projection) -> Frustum {
+    Frustum::from_matrix(view_projection)
+}
+// Check a world-space bounding box against a frustum.
+pub fn rv_visible(Frustum frustum, Aabb bounds) -> bool {
+    frustum.intersects_aabb(bounds)
+}
+// Test a model’s local bounds after applying its instance transform.
+pub fn rv_visible_instance(Frustum frustum, Aabb bounds, Mat4 transform) -> bool {
+    frustum.intersects_transformed_aabb(bounds, transform)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ray {
+    pub rv_Vec3 p_origin,
+    pub rv_Vec3 p_direction,
+}
+
+// Evaluate a ray at a given distance by adding its scaled direction to its origin.
+pub fn rv_ray_at(Ray ray, f32 distance) -> rv_Vec3 {
+    let origin = Vec3::from(ray.p_origin);
+    (origin + Vec3::from(ray.p_direction) * distance).into()
+}
+
+// Find the first ray intersection with a box up to a finite nonnegative limit.
+pub fn rv_ray_distance(Ray ray, Aabb bounds, f32 limit) -> option<f32> {
+    if !limit.is_finite() || limit < 0.0 {
+        return none();
+    }
+    let ray = lantern_engine::Ray3 {
+        origin: ray.p_origin.into(),
+        dir: ray.p_direction.into(),
+    };
+    bounds.ray_intersection(ray, limit)
+}
+
+// Construct a ray through a pixel measured from the viewport’s top left.
+pub fn rv_screen_ray(Camera camera, rv_Vec2 point, rv_Vec2 viewport) -> option<Ray> {
+    Camera3D::from(camera)
+        .screen_ray(point.into(), viewport.into())
+        .map(|ray| Ray {
+            p_origin: ray.origin.into(),
+            p_direction: ray.dir.into(),
+        })
+}
+
+/// Parameters shared by FirstPersonController's analog movement interface.
+/// Input devices and their settings belong to the embedding host.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Controller {
+    pub Camera p_camera,
+    pub rv_Vec3 p_velocity,
+    pub f32 p_walk_speed,
+    pub f32 p_sprint_speed,
+    pub f32 p_jump_speed,
+    pub f32 p_gravity,
+    pub f32 p_eye_height,
+    pub f32 p_ground_acceleration,
+    pub f32 p_air_acceleration,
+    pub bool p_grounded,
+}
+
+impl From<(FirstPersonController, Camera3D)> for Controller {
+    // Snapshot the updated camera, velocity, movement settings and ground contact.
+    fn from((body, camera): (FirstPersonController, Camera3D)) -> Self {
+        Self {
+            p_camera: camera.into(),
+            p_velocity: body.velocity.into(),
+            p_walk_speed: body.walk_speed,
+            p_sprint_speed: body.sprint_speed,
+            p_jump_speed: body.jump_speed,
+            p_gravity: body.gravity,
+            p_eye_height: body.eye_height,
+            p_ground_acceleration: body.ground_acceleration,
+            p_air_acceleration: body.air_acceleration,
+            p_grounded: body.grounded,
+        }
+    }
+}
+
+impl Controller {
+    // Restore the camera and character state before simulating the next step.
+    pub fn apply_to(self, &mut FirstPersonController body, &mut Camera3D camera) {
+        *camera = self.p_camera.into();
+        body.velocity = self.p_velocity.into();
+        body.walk_speed = self.p_walk_speed;
+        body.sprint_speed = self.p_sprint_speed;
+        body.jump_speed = self.p_jump_speed;
+        body.gravity = self.p_gravity;
+        body.eye_height = self.p_eye_height;
+        body.ground_acceleration = self.p_ground_acceleration;
+        body.air_acceleration = self.p_air_acceleration;
+        body.grounded = self.p_grounded;
+    }
+}
+
+// Initialize first-person movement state for a camera.
+pub fn rv_controller(Camera camera) -> Controller {
+    (FirstPersonController::default(), Camera3D::from(camera)).into()
+}
+
+// Advance a controller by a time step in seconds and return the updated state.
+#[allow(clippy::too_many_arguments)]
+pub fn rv_move<S: Clone>(
+    S scene,
+    Controller state,
+    f32 dt,
+    rv_Vec2 movement,
+    bool sprint,
+    bool jump,
+    impl Fn(S, rv_Vec3) -> f32 ground,
+    impl Fn(S, rv_Vec3) -> bool blocked,
+) -> Controller {
+    let mut body = FirstPersonController::default();
+    let mut camera = Camera3D::default();
+    state.apply_to(&mut body, &mut camera);
+    body.update_with_movement(
+        &mut camera,
+        dt,
+        movement.into(),
+        sprint,
+        jump,
+        |p| ground(scene.clone(), p.into()),
+        |p| blocked(scene.clone(), p.into()),
+    );
+    (body, camera).into()
+}
+
+// The input reference is valid only during the synchronous update. The
+// engine owns all device state. Querying keys never copies a device or
+// allocates a string for its name.
+pub use lantern_engine::{GamepadAxis, GamepadButton, Key, MouseButton};
+pub type Input<'a> = &'a lantern_engine::Input;
+
+// Check whether a keyboard key is held in the current snapshot.
+pub fn rv_down(Input<'_> input, Key key) -> bool {
+    input.down(key)
+}
+// Test for a new key press during the update.
+pub fn rv_pressed(Input<'_> input, Key key) -> bool {
+    input.pressed(key)
+}
+// Check for a keyboard repeat event for the specified key.
+pub fn rv_repeated(Input<'_> input, Key key) -> bool {
+    input.repeated(key)
+}
+// Read the current held state of a mouse button.
+pub fn rv_mouse_down(Input<'_> input, MouseButton button) -> bool {
+    input.mouse_down(button)
+}
+// Detect a button’s transition to pressed.
+pub fn rv_mouse_pressed(Input<'_> input, MouseButton button) -> bool {
+    input.mouse_pressed(button)
+}
+// Test whether the specified mouse button was released this update.
+pub fn rv_mouse_released(Input<'_> input, MouseButton button) -> bool {
+    input.mouse_released(button)
+}
+// Read the mouse position supplied by the host as a `lantern.Vec2`.
+pub fn rv_mouse(Input<'_> input) -> rv_Vec2 {
+    rv_Vec2(input.mouse_x as f32, input.mouse_y as f32)
+}
+// Return the relative motion reported in this input update.
+pub fn rv_mouse_delta(Input<'_> input) -> rv_Vec2 {
+    rv_Vec2(input.mouse_dx, input.mouse_dy)
+}
+// Read the precise horizontal and vertical scroll amounts.
+pub fn rv_wheel(Input<'_> input) -> rv_Vec2 {
+    rv_Vec2(input.mouse_wheel_precise_x, input.mouse_wheel_precise_y)
+}
+// Copy the current typed characters into a RustV string.
+pub fn rv_text_input(Input<'_> input) -> text {
+    input.text_input().to_owned()
+}
+// Tell whether the input snapshot reports a connected gamepad.
+pub fn rv_gamepad_connected(Input<'_> input) -> bool {
+    input.gamepad_connected()
+}
+// Read the floating-point value of the chosen controller axis.
+pub fn rv_gamepad_axis(Input<'_> input, GamepadAxis axis) -> f32 {
+    input.gamepad_axis(axis)
+}
+// Check whether a physical gamepad button is held.
+pub fn rv_gamepad_down(Input<'_> input, GamepadButton button) -> bool {
+    input.gamepad_down(button)
+}
+// Detect the start of a gamepad button press.
+pub fn rv_gamepad_pressed(Input<'_> input, GamepadButton button) -> bool {
+    input.gamepad_pressed(button)
+}
+// Read the release edge for a gamepad button.
+pub fn rv_gamepad_released(Input<'_> input, GamepadButton button) -> bool {
+    input.gamepad_released(button)
+}

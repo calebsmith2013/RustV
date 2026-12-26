@@ -114,6 +114,9 @@ def source_inputs():
             assert "rustv-import" not in generated
             generated.add("rustv-import")
 
+        stale = None
+        callbacks = {"host_canvas", "host_engine"}
+
         def record(name, sources, *options):
             if options == ("project", "lower"):
                 assert "rustv-import" in generated, name
@@ -121,19 +124,37 @@ def source_inputs():
             for source in sources:
                 assert source.is_file(), source
             generated.add(name)
-            (work / (name + ".rs")).touch()
+            output = work / (name + ".rs")
+            if name in callbacks:
+                assert options == ("project", "lower")
+                base = name.removeprefix("host_")
+                assert sources == [ROOT / "native/synchronous" / (base + ".rv")]
+                shutil.copyfile(ROOT / "bootstrap/lantern" / (base + ".rs"), output)
+                if stale == name:
+                    output.write_bytes(b"stale")
+            else:
+                output.touch()
 
         package_native_sdk.generate_native(work, record, "core", prepare_importer)
         assert generated == {"scanner", "sdk_image", "mount_table"}, generated
         generated.clear()
         package_native_sdk.generate_native(work, record, "gitbox", prepare_importer)
         required = native | {Path(output).stem for output in support.split()}
+        required |= callbacks
         assert required <= generated, required - generated
         assert "rustv-import" in generated
         generated.clear()
         build_portable_sdk.generate_library(work, record, prepare_importer=prepare_importer,
                                            headless=True)
-        assert {"net_host", "tls_client", "hash_compare", "rustv-import"} <= generated
+        assert {"net_host", "tls_client", "hash_compare", "rustv-import"} | callbacks <= generated
+        for stale in sorted(callbacks):
+            generated.clear()
+            try:
+                build_portable_sdk.generate_library(work, record, prepare_importer=prepare_importer)
+            except RuntimeError as error:
+                assert f"stale engine seed {stale.removeprefix('host_')}.rs" in str(error), error
+            else:
+                raise AssertionError(f"accepted stale {stale}")
         native_records(work)
 
     # A new subdirectory must still participate in incremental builds.

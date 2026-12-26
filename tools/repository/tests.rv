@@ -37,9 +37,12 @@ fn test_source_comments() -> result<unit> {
     ]);
     test.expect(!meaning(" //   ") && !meaning("// ---- ") && !meaning("// Copyright 2025"), "empty labels");
     test.expect(meaning("    // Read one entry."), "indented method documentation");
+    test.equal(declarations("// Draw a panel.\n#[allow(clippy::too_many_arguments)]\npub fn draw() {}")?,
+        [Declaration("draw", 3, true)]);
     test.expect(is_err(declarations("fn broken() { let v = \"")), "unterminated string");
     test.expect(library_source("core/time/clock_read.rv") && library_source("native/lantern/table.rv") &&
-        library_source("stdlib/sdl/src/color.rv"), "included sources");
+        library_source("native/synchronous/canvas.rv") && library_source("stdlib/sdl/src/color.rv"),
+        "included sources");
     test.expect(!library_source("tests/contracts/stdlib/time.rv") &&
         !library_source("core/time/README.md") && !library_source("stdlib/lantern/source.rv"), "separate trees");
     ok(())

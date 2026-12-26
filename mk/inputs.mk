@@ -5,7 +5,7 @@ COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/diagnostics.rs bootstrap/sou
     bootstrap/assets.rs bootstrap/launch.rs bootstrap/snapshot_file.rs bootstrap/game_host.rs bootstrap/work.rs bootstrap/web.rs web/entry.rs \
     docs/tutorials/glow.rv bootstrap/synchronous.rs bootstrap/abi.rs bootstrap/abi_runtime.rs bootstrap/abi_bytes.rs \
     bootstrap/abi_arrays.rs bootstrap/abi_memory.rs bootstrap/abi_slices.rs bootstrap/scalar.rs bootstrap/pure.rs \
-    bootstrap/exit_status.rs native/engine.rs native/canvas.rs core/lantern/lantern_math.rv stdlib/modules/math.rs \
+    bootstrap/exit_status.rs bootstrap/lantern/engine.rs bootstrap/lantern/canvas.rs core/lantern/lantern_math.rv stdlib/modules/math.rs \
     stdlib/modules/text.rs stdlib/modules/text/text_segments.rs stdlib/modules/text/text_storage.rs \
     bootstrap/parser.rs bootstrap/reads.rs bootstrap/signatures.rs bootstrap/tables.rs bootstrap/mutations.rs \
     bootstrap/runtime.rs bootstrap/value_types.rs bootstrap/collections.rs bootstrap/maps.rs bootstrap/map_serde.rs \

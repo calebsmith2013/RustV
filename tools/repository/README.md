@@ -13,9 +13,10 @@ in the index, including files under hidden, tracked directories.
   web URLs, queries and fragments. It never opens a link target.
 - [annotations.rv](annotations.rv) uses [the RustV scanner](../../docs/api/source.md)
   to find named functions, methods, trait declarations and host calls in
-  [core](../../core/), [Lantern adapters](../../native/lantern/) and the
-  [portable SDL sources](../../stdlib/sdl/src/). Put a `//` description
-  immediately above the declaration, including its modifiers. A callback
+  [core](../../core/), [Lantern adapters](../../native/lantern/),
+  [engine callbacks](../../native/synchronous/) and the [portable SDL sources](../../stdlib/sdl/src/). Put a `//` description
+  immediately above the declaration, including its modifiers. Single-line
+  native attributes may appear between the note and the signature. A callback
   type, quoted example or commented-out declaration adds no requirement.
 - [main.rv](main.rv) reports missing descriptions by file, line and name.
   Review each description with the implementation. This check detects

@@ -1,7 +1,8 @@
 # Native game and canvas host
 
-The [engine API](../docs/api/engine.md) enters through [engine.rs](engine.rs).
-[canvas.rs](canvas.rs) handles the drawing interface. The [Lantern bindings](lantern/README.md)
+The [engine API](../docs/api/engine.md) enters through the [synchronous
+bindings](synchronous/README.md). They lend the application a frame and
+controller state during a host callback. The [Lantern bindings](lantern/README.md)
 add RustV drawing and input helpers.
 
 [The system adapter](sys.rs) reads filesystem counters through rustix on

@@ -800,8 +800,10 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
     }
     if libraries.standard.contains("engine") {
         code.push_str("pub mod engine {\n");
-        code.push_str(include_str!("../native/engine.rs"));
-        code.push_str(include_str!("../native/canvas.rs"));
+        // The standalone seed predates the native-profile importer. The
+        // SDK build checks both embedded projections against the RustV source.
+        code.push_str(include_str!("lantern/engine.rs"));
+        code.push_str(include_str!("lantern/canvas.rs"));
         code.push_str("\n}\n");
     }
     code.push_str(items);
