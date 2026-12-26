@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 mod host {
     use std::fs::File;
-    use std::io::{self, BufReader, Read};
+    use std::io::{self, BufReader};
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
 
@@ -21,7 +21,7 @@ mod host {
     pub(super) fn rv_read(file: Reader, size: u64) -> Result<Arc<[u8]>, String> {
         let mut data = vec![0; size as usize];
         let mut input = file.lock().map_err(|e| e.to_string())?;
-        input.read_exact(&mut data).map_err(|e| match e.kind() {
+        crate::io::fill_input(&mut *input, &mut data, false).map_err(|e| match e.kind() {
             io::ErrorKind::UnexpectedEof => SHORT.to_owned(),
             _ => e.to_string(),
         })?;
@@ -30,8 +30,7 @@ mod host {
 
     pub(super) fn rv_skip(file: Reader, size: u64) -> Result<(), String> {
         let mut input = file.lock().map_err(|e| e.to_string())?;
-        let mut part = input.by_ref().take(size);
-        match io::copy(&mut part, &mut io::sink()) {
+        match crate::io::drain_input(&mut *input, size) {
             Ok(n) if n == size => Ok(()),
             Ok(_) => Err(SHORT.to_owned()),
             Err(e) => Err(e.to_string()),

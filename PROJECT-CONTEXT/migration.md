@@ -333,6 +333,11 @@ error for detailed file results. `io::write_buffer` keeps the OS error across th
 advance a pipe past its limit. Run `python3 tests/stages/file_ops.py`
 and `python3 tests/library/git_updates.py`. Only an exact request fails on
 early EOF. Subtract delivered bytes before sizing the next request.
+`_fill_input` supplies offsets into borrowed buffers for WAV, stamped reads,
+staged comparisons and hash workers. `stdlib/input_blocks.rs` preserves
+the native error and drains WAV metadata or a child diagnostic without
+allocating the skipped bytes. Only an optional block may be absent at EOF.
+Check `stdlib.io_policy` and the `input_tests` module of `rustv_modules`.
 `stdlib/modules/io/io_stream.rs` lends one buffered slice at a time,
 optionally copies it and consumes just that prefix under the same lock.
 For lines, prompts and delimited records, `_collect_parts` also stops

@@ -31,3 +31,14 @@ fn _collect_input(int limit, int capacity, bool exact,
     if exact && count < limit { return err("failed to fill whole buffer"); }
     ok(count)
 }
+
+// Fill a borrowed buffer in place. Only the start of an optional block may
+// encounter EOF. Keep the destination offset unchanged on interruption.
+fn _fill_input(int length, bool optional, mut fn(int,int) -> result<option<int>> read)
+    -> result<bool> {
+    if length == 0 { return ok(true); }
+    let count = _collect_input(length,length,false,|size| read(length-size,size))?;
+    if count == 0 && optional { return ok(false); }
+    if count < length { return err("failed to fill whole buffer"); }
+    ok(true)
+}

@@ -184,11 +184,10 @@ fn snapshot(path: &Path, maximum: u64) -> Result<Snapshot, String> {
 fn verify_text(path: &Path, stamp: &FileStamp, text: &str) -> Result<(), String> {
     // Equal sizes and coarse timestamps can still hide different bytes.
     with_file(path, stamp, |file| {
-        use std::io::Read;
         let mut buffer = [0; 8192];
         for chunk in text.as_bytes().chunks(buffer.len()) {
             let part = &mut buffer[..chunk.len()];
-            if file.read_exact(part).is_err() || part != chunk {
+            if crate::io::fill_input(file, part, false).is_err() || part != chunk {
                 return Err(format!("{} changed before publication", path.display()));
             }
         }

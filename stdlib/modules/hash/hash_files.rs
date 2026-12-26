@@ -104,13 +104,13 @@ fn parallel(state: engine::rv_Blake3, mut file: File, pool: &Workers) -> io::Res
         match step {
             Step::v_Feed(count) => {
                 let mut part = vec![0; count as usize];
-                file.read_exact(&mut part)?;
+                crate::io::fill_input(&mut file, &mut part, false)?;
                 Ok(engine::rv__b3_feed(state, View::Read(&part)))
             }
             Step::v_Begin => Ok(engine::rv__b3_begin(state)),
             Step::v_Submit(index) => {
                 let mut page = recycled.take().unwrap_or_else(|| vec![0; batch as usize]);
-                file.read_exact(&mut page)?;
+                crate::io::fill_input(&mut file, &mut page, false)?;
                 let job = engine::rv__b3_job(state.clone(), index);
                 let (reply, result) = mpsc::channel();
                 pool.send

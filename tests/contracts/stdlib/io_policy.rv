@@ -489,3 +489,36 @@ fn test_stream_record_progress() -> result<unit> {
         ok(())
     })
 }
+
+fn test_borrowed_blocks() -> result<unit> {
+    trials(|n| {
+        let length = 1+n%137;
+        let available = n%201;
+        let optional = n%2==0;
+        let mut cursor = 0;
+        let mut calls = 0;
+        let result = _fill_input(length,optional,|offset,count| {
+            test.equal(offset,cursor);
+            test.equal(count,length-cursor);
+            calls += 1;
+            if calls%3==1 { return ok(none()); }
+            let step = 1+n%11;
+            let left = available-cursor;
+            let requested = if count<step { count } else { step };
+            let taken = if left<requested { left } else { requested };
+            cursor += taken;
+            ok(some(taken))
+        });
+        test.equal(cursor,if available<length { available } else { length });
+        if available>=length { test.equal(result,ok(true)); }
+        else if optional && available==0 { test.equal(result,ok(false)); }
+        else { test.equal(result,err("failed to fill whole buffer")); }
+        test.equal(_fill_input(0,optional,|at,size| err("unused")),ok(true));
+        test.equal(_fill_input(3,true,|at,size| ok(some(0))),ok(false));
+        test.equal(_fill_input(3,false,|at,size| ok(some(0))),err("failed to fill whole buffer"));
+        test.equal(_fill_input(3,true,|at,size| ok(some(4))),err("input exceeds requested size"));
+        test.equal(_fill_input(3,true,|at,size| err("failed")),err("failed"));
+        test.equal(_fill_input(MAX_INT,false,|at,size| ok(some(size))),ok(true));
+        ok(())
+    })
+}

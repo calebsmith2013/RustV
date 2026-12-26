@@ -100,6 +100,14 @@ mod prefix;
 #[doc(hidden)]
 pub use prefix::read_prefix;
 
+#[path = "../../input_blocks.rs"]
+mod blocks;
+pub(crate) use blocks::{drain_input, fill_input};
+
+#[cfg(test)]
+#[path = "../tests/input_blocks.rs"]
+mod input_tests;
+
 // Visit one prefix of the current buffer. Search in place and leave
 // everything after the first delimiter available to the next operation.
 fn visit(

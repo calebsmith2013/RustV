@@ -311,7 +311,7 @@ fn invoke(
             let mut data = Vec::new();
             let mut pipe = err;
             crate::io::read_prefix(&mut pipe, 16384, &mut data)?;
-            io::copy(&mut pipe, &mut io::sink())?;
+            crate::io::drain_input(&mut pipe, u64::MAX)?;
             Ok::<_, io::Error>(data)
         });
         let (status, timed_out) = loop {

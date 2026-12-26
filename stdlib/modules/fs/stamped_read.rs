@@ -10,7 +10,7 @@ use super::{
 use rustv_std::{prelude::TaskFuture, worker};
 use std::{
     fs::{self, File},
-    io::{self, Read, Seek, SeekFrom},
+    io::{self, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -97,7 +97,7 @@ pub fn rv_find_stamped(
                         buffer.resize(size, 0);
                     }
                     let end = (carry + count) as usize;
-                    file.read_exact(&mut buffer[carry as usize..end])
+                    crate::io::fill_input(file, &mut buffer[carry as usize..end], false)
                         .map_err(|e| e.to_string())?;
                     let index = search.get_or_insert_with(|| finder(&needle))(&buffer[..end]);
                     if index.is_none() && keep != 0 {
