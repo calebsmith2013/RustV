@@ -70,7 +70,7 @@ def arguments_after(signature):
     raise ValueError(signature)
 
 
-def rust_exports(text, prefix="rv_", selected=None, *, top_level=False):
+def rust_exports(text, prefix="rv_", selected=None, *, top_level=False, native=False):
     # Only free functions are part of the core prelude. An associated
     # method (e.g. a borrowed read) may share the public function's name.
     start = r"(?m)^" if top_level else r"\b"
@@ -82,7 +82,10 @@ def rust_exports(text, prefix="rv_", selected=None, *, top_level=False):
         args, result = arguments_after(header)
         names, types = [], []
         for part in split_args(args):
-            raw, sep, typ = part.partition(":")
+            if native:
+                typ, sep, raw = part.rpartition(" ")
+            else:
+                raw, sep, typ = part.partition(":")
             arg = raw.strip().removeprefix("mut ").removeprefix("p_")
             if not sep or not re.fullmatch(r"[a-zA-Z_]\w*", arg):
                 raise ValueError(f"unrecognized parameter of {name}: {part}")
@@ -533,13 +536,18 @@ def import_line(group, name):
     }.get(group, f"use std {group};")
 
 
-def rust_records(group, source, selected):
+def rust_records(group, source, selected, *, native=False):
     """RustV can read the public p_ fields of exported Rust records."""
     for name, body in re.findall(r"\bpub\s+struct\s+(\w+)(?:<[^>]+>)?\s*\{([^}]*)\}", source):
         if selected is not None and name not in selected:
             continue
         fields = []
         for part in split_args(body):
+            if native:
+                entry = re.search(r"\bpub\s+(.+)\s+p_(\w+)$", part.strip(), re.DOTALL)
+                if entry:
+                    fields.append(f"{type_name(group, entry[1])} {entry[2]}")
+                continue
             field = re.search(r"\bpub\s+p_(\w+)\s*:\s*(.+)", part, re.DOTALL)
             if field:
                 fields.append(f"{type_name(group, field[2])} {field[1]}")
@@ -606,6 +614,13 @@ def collect(*, records=None, rustv_functions=None):
         else:
             source = (STDLIB / f"{group}.rs").read_text()
         add_rust(group, source, "standard", directory)
+        if group == "http":
+            # Native RustV wraps the generic policy callbacks and owns the
+            # public listener address. Read its type-first declarations.
+            server = (STDLIB / "http/http_server.rv").read_text()
+            add(group, rust_exports(server, native=True))
+            if records is not None:
+                records.update(rust_records(group, server, None, native=True))
         if group == "error":
             # The compiler inserts a source location at each call site.
             add(group, [("here", [], [], "Location"),

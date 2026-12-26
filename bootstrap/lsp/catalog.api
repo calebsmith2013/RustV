@@ -1125,6 +1125,7 @@ args	http.json_body	call	value
 args	http.json_reply	status	data
 args	http.link	response	relation
 args	http.listen	address	max_bytes
+args	http.listen_tls	address	max_bytes	identity
 args	http.multipart_body	call	boundary	parts
 args	http.open	client	call	maximum_bytes
 args	http.plain	status	body
@@ -1144,9 +1145,13 @@ args	http.route_reply	route
 args	http.send	client	call	maximum_bytes
 args	http.serve	listener	max_connections	handler
 args	http.serve_content	listener	max_connections	limits	stop	service
+args	http.serve_content_tls	listener	identity	max_connections	limits	stop	service
 args	http.serve_streams	listener	max_connections	limits	stop	service
+args	http.serve_streams_tls	listener	identity	max_connections	limits	stop	service
 args	http.serve_uploads	listener	max_connections	limits	stop	service
+args	http.serve_uploads_tls	listener	identity	max_connections	limits	stop	service
 args	http.serve_uploads_with	listener	max_connections	limits	stop	service	rejected
+args	http.serve_uploads_with_tls	listener	identity	max_connections	limits	stop	service	rejected
 args	http.service_call	api	origin	name	args
 args	http.service_description	api	title	version
 args	http.set_header	call	name	value
@@ -2122,7 +2127,9 @@ args	navigation.visible	area	origin	radius
 args	navigation.walkable	area	at
 args	navigation.waypoints	area	cells
 args	net.listener_close	listener
+args	net.replace_tls	server	chain	key
 args	net.resolve	host	port	milliseconds
+args	net.server_tls	chain	key
 args	net.tcp_accept	listener	milliseconds
 args	net.tcp_close	stream
 args	net.tcp_connect	address	milliseconds
@@ -2134,6 +2141,7 @@ args	net.tcp_read_detailed	stream	limit	milliseconds
 args	net.tcp_read_exact	stream	count	milliseconds
 args	net.tcp_receive_frame	stream	limit	milliseconds
 args	net.tcp_send_frame	stream	data	milliseconds
+args	net.tcp_server_tls	stream	server	milliseconds
 args	net.tcp_start_tds_tls	stream	hostname	authority	milliseconds
 args	net.tcp_start_tls	stream	hostname	authority	milliseconds
 args	net.tcp_write	stream	data	milliseconds

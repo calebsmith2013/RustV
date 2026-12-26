@@ -127,6 +127,72 @@ exchange within one deadline. The result is ready for LOGIN7 and has no
 database login yet. Prefer [`mssql.connect_tls`](mssql.md#query-sql-server-directly)
 for SQL queries.
 
+## Accept TLS connections
+
+A server loads its own identity. The client separately decides which
+authorities to trust. This example accepts two local peers, writes a
+message to each and reloads the identity between them. Pass the paths
+to a leaf certificate and its private key, both in DER format. Keep the
+files outside the source tree.
+
+```rustv
+use std fs;
+use std io;
+use std net;
+
+fn serve_one(net.Listener listener, net.ServerTls identity) -> result<unit> {
+    let peer = option_ok_or(net.tcp_accept(listener,30000)?,"no client")?;
+    let secure = net.tcp_server_tls(peer,identity,5000)?;
+    defer net.tcp_close(secure);
+    net.tcp_write(secure,b"Ready\n",5000)?;
+    net.tcp_finish(secure,5000)
+}
+
+fn main() -> result<unit> {
+    let files = args();
+    if list_len(files) != 2 { return err("supply certificate and key paths"); }
+    let identity = net.server_tls([fs.read_regular_bounded(files[0],65536)?],
+        fs.read_regular_bounded(files[1],65536)?)?;
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(listener);
+    io.write_line(listener.address)?;
+    serve_one(listener,identity)?;
+    net.replace_tls(identity,[fs.read_regular_bounded(files[0],65536)?],
+        fs.read_regular_bounded(files[1],65536)?)?;
+    serve_one(listener,identity)
+}
+```
+
+### `net.server_tls`
+
+Build a shared server identity. Supply one to eight DER certificates,
+leaf first, followed by any intermediate certificates. Each certificate
+can use up to 65,536 bytes and the whole chain up to 131,072 bytes.
+The matching private key must be unencrypted DER, up to 65,536 bytes.
+The provider accepts supported PKCS#8, PKCS#1 and SEC1 keys. Restrict
+access to the key file.
+
+The provider parses the certificates and checks the key against the
+leaf. Clients still check trust, validity dates and the server name.
+The server does not ask for a client certificate. Keep application
+authorization separate.
+
+### `net.replace_tls`
+
+Replace the configuration for future handshakes on every copy of the
+identity. A failed replacement leaves the prior configuration available.
+A connection that has taken its snapshot finishes with that configuration.
+See [Room Desk](../web-forms.md#run-room-desk-over-https) for a reload
+command and project settings.
+
+### `net.tcp_server_tls`
+
+Run a server handshake on a freshly accepted connection, with a deadline
+of 1 through 300000 milliseconds. This consumes the shared plaintext
+handle even on failure. Use only the returned connection, including for
+`net.tcp_finish` and `net.tcp_close`. Run each handshake in a bounded
+worker so an idle peer cannot delay subsequent accepts.
+
 ## Exchange datagrams
 
 Each UDP datagram retains its boundary and the sender's address. Try sending two short messages to the same socket. They can arrive out of order or be lost, so the receiver always has a time limit.

@@ -19,7 +19,10 @@ host fn listen(_Endpoint local) -> result<net.Listener>;
 // Request a TCP connection under the supplied timeout.
 host fn connect(text name, int delay) -> result<option<net.Connection>,error.Error>;
 // Consume an idle socket and conduct a host-verified TLS handshake.
-host fn secure(net.Connection stream, text hostname, option<bytes> authority, int delay, bool framed) -> result<net.Connection>;
+host fn secure(net.Connection stream, text hostname, option<bytes> authority, int delay, bool framed,
+    option<net.ServerTls> server) -> result<net.Connection>;
+// Parse an identity and publish it to a new or existing shared configuration.
+host fn identity(list<bytes> chain, bytes key, option<net.ServerTls> current) -> result<net.ServerTls>;
 // Build a structured network failure from its operation, kind and detail.
 host fn issue(text operation, text kind, text detail) -> error.Error;
 // Request a bounded partial read with the caller's time limit.
@@ -145,7 +148,49 @@ fn _start_tls(net.Connection stream, text hostname, option<bytes> authority, int
             return err("expected one DER certificate of at most 65536 bytes");
         }
     }
-    secure(stream, hostname, authority, milliseconds, framed)
+    secure(stream, hostname, authority, milliseconds, framed, none())
+}
+
+// Check allocation budgets before asking the provider to parse any DER.
+// Carry only the shared server handle beyond initialization or rotation.
+fn _tls_identity(list<bytes> chain, bytes key, option<net.ServerTls> current) -> result<net.ServerTls> {
+    if list_len(chain) == 0 || list_len(chain) > 8 {
+        return err("expected one to eight TLS certificates");
+    }
+    let mut remaining = 131072;
+    for certificate in chain {
+        let length = buf.len(certificate);
+        if length == 0 || length > 65536 || length > remaining {
+            return err("TLS certificate chain exceeds its limits or contains an empty certificate");
+        }
+        remaining -= length;
+    }
+    if buf.len(key) == 0 || buf.len(key) > 65536 { return err("invalid TLS key length"); }
+    identity(chain,key,current)
+}
+
+// Load an ordered DER chain, leaf first, and its matching DER private key.
+// A server identity does not enable client-certificate authentication.
+fn server_tls(list<bytes> chain, bytes key) -> result<net.ServerTls> {
+    _tls_identity(chain,key,none())
+}
+
+// Validate a new identity before replacing the shared configuration.
+// Sessions that already started keep their own immutable configuration.
+fn replace_tls(net.ServerTls server, list<bytes> chain, bytes key) -> result<unit> {
+    let _ = _tls_identity(chain,key,some(server))?;
+    ok(())
+}
+
+// Consume a newly accepted stream and wait for the TLS handshake. A
+// failure retires all plaintext aliases, as it does for tcp_start_tls.
+fn tcp_server_tls(net.Connection stream, net.ServerTls server, int milliseconds)
+        -> result<net.Connection> {
+    if milliseconds == 0 || milliseconds > 300000 {
+        net.tcp_close(stream);
+        return err("TLS timeout out of range");
+    }
+    secure(stream,"",none(),milliseconds,false,some(server))
 }
 
 // Return `ok(some(bytes))` for data or end of stream and `ok(none())` for a read timeout.

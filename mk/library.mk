@@ -220,9 +220,11 @@ URL_SOURCES := core/unicode/unicode_properties.rv core/url/url_address.rv core/u
 build/url_scope.rs: $(URL_SOURCES) core/url/url_idna.bin core/url/url_mappings.bin build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $(URL_SOURCES))
 
-# Native RustV implements the comparison, socket and TLS adapters. Lowering writes
+# Native RustV implements comparison, sockets, TLS and HTTP. Lowering writes
 # to stdout, so use the same staging and change detection as emit-module.
-NATIVE_ADAPTERS := build/hash_compare.rs build/net_host.rs build/tls_client.rs
+NATIVE_ADAPTERS := build/hash_compare.rs build/net_host.rs build/tls_client.rs \
+    build/http_listener.rs build/http_server.rs
+build/http_listener.rs build/http_server.rs: build/%.rs: stdlib/modules/http/%.rv
 build/hash_compare.rs: stdlib/modules/hash/hash_compare.rv
 build/net_host.rs build/tls_client.rs: build/%.rs: stdlib/modules/net/%.rv
 $(NATIVE_ADAPTERS): build/rustv-import $(GENERATOR_RULES)

@@ -1222,6 +1222,7 @@ http	json_body	<T:json>	result<http.Call>	http.Call	T
 http	json_reply	result<http.Reply>	int	json.Value
 http	link	option<text>	http.Response	text
 http	listen	result<http.Listener>	text	int
+http	listen_tls	result<http.Listener>	text	int	net.ServerTls
 http	multipart_body	result<http.Call>	http.Call	text	list<multipart.Part>
 http	open	result<http.Stream>	http.Client	http.Call	int
 http	plain	result<http.Reply>	int	text
@@ -1241,9 +1242,13 @@ http	route_reply	result<http.Reply>	webapp.Match
 http	send	result<http.Response>	http.Client	http.Call	int
 http	serve	result<unit>	http.Listener	int	fn(http.Request) -> result<http.Reply>
 http	serve_content	result<http_stream.Summary>	net.Listener	int	http_stream.Limits	task.Cancellation	http_stream.Handler
+http	serve_content_tls	result<http_stream.Summary>	net.Listener	net.ServerTls	int	http_stream.Limits	task.Cancellation	http_stream.Handler
 http	serve_streams	result<http_stream.Summary>	net.Listener	int	http_stream.Limits	task.Cancellation	http_stream.Service
+http	serve_streams_tls	result<http_stream.Summary>	net.Listener	net.ServerTls	int	http_stream.Limits	task.Cancellation	http_stream.Service
 http	serve_uploads	result<http_stream.Summary>	net.Listener	int	http_stream.Limits	task.Cancellation	http_stream.UploadHandler
+http	serve_uploads_tls	result<http_stream.Summary>	net.Listener	net.ServerTls	int	http_stream.Limits	task.Cancellation	http_stream.UploadHandler
 http	serve_uploads_with	result<http_stream.Summary>	net.Listener	int	http_stream.Limits	task.Cancellation	http_stream.UploadHandler	http_stream.Rejections
+http	serve_uploads_with_tls	result<http_stream.Summary>	net.Listener	net.ServerTls	int	http_stream.Limits	task.Cancellation	http_stream.UploadHandler	http_stream.Rejections
 http	service_call	result<http.Call>	webapp.Service	text	text	webapp.Arguments
 http	service_description	result<http.Reply>	webapp.Service	text	text
 http	set_header	result<http.Call>	http.Call	text	text
@@ -2161,7 +2166,9 @@ navigation	visible	result<grid.Grid<bool>>	navigation.Terrain	grid.Cell	int
 navigation	walkable	bool	navigation.Terrain	grid.Cell
 navigation	waypoints	result<list<grid.Cell>>	navigation.Terrain	list<grid.Cell>
 net	listener_close	unit	net.Listener
+net	replace_tls	result<unit>	net.ServerTls	list<bytes>	bytes
 net	resolve	result<list<text>>	text	int	int
+net	server_tls	result<net.ServerTls>	list<bytes>	bytes
 net	tcp_accept	result<option<net.Connection>>	net.Listener	int
 net	tcp_close	unit	net.Connection
 net	tcp_connect	result<net.Connection>	text	int
@@ -2173,6 +2180,7 @@ net	tcp_read_detailed	result<option<bytes>, error.Error>	net.Connection	int	int
 net	tcp_read_exact	result<option<bytes>>	net.Connection	int	int
 net	tcp_receive_frame	result<option<bytes>>	net.Connection	int	int
 net	tcp_send_frame	result<unit>	net.Connection	bytes	int
+net	tcp_server_tls	result<net.Connection>	net.Connection	net.ServerTls	int
 net	tcp_start_tds_tls	result<net.Connection>	net.Connection	text	option<bytes>	int
 net	tcp_start_tls	result<net.Connection>	net.Connection	text	option<bytes>	int
 net	tcp_write	result<unit>	net.Connection	bytes	int

@@ -1,6 +1,6 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-// Async socket primitives for the RustV TLS client. rustls owns all
+// Shared async socket primitives for RustV TLS. rustls owns all
 // protocol state, peer authentication, keys, records and byte buffers.
 use rustls::{pki_types::ServerName, ClientConfig, ClientConnection};
 use std::{
@@ -62,7 +62,7 @@ impl<T: AsyncWrite + Unpin> Write for Socket<'_, '_, T> {
 
 pub(crate) struct Stream<T> {
     T transport,
-    ClientConnection session,
+    rustls::Connection session,
     bool closing,
 }
 
@@ -72,7 +72,7 @@ pub(crate) fn authenticated<T>(ClientConnection session, T transport) -> result<
     if session.is_handshaking() || session.wants_write() || is_none(session.peer_certificates()) {
         return err("TLS session was not authenticated".into());
     }
-    ok(Stream { transport, session, closing: false })
+    ok(Stream { transport, session: rustls::Connection::Client(session), closing: false })
 }
 
 // Create a client session and wait for the trusted TLS engine to authenticate the server.
@@ -85,7 +85,24 @@ pub(crate) async fn connect<T: AsyncRead + AsyncWrite + Unpin>(
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
     let mut stream = Stream {
         transport,
-        session,
+        session: rustls::Connection::Client(session),
+        closing: false,
+    };
+    await_rust(poll_fn(|cx| stream.drive(cx, Request::v_Connect, &[], none())))?;
+    ok(stream)
+}
+
+// Drive a server handshake before exposing either half to a consumer.
+// New sessions and verified client connections use the same I/O policy.
+pub(crate) async fn accept<T: AsyncRead + AsyncWrite + Unpin>(
+    Arc<rustls::ServerConfig> config,
+    T transport,
+) -> io::Result<Stream<T>> {
+    let session = rustls::ServerConnection::new(config)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    let mut stream = Stream {
+        transport,
+        session: rustls::Connection::Server(session),
         closing: false,
     };
     await_rust(poll_fn(|cx| stream.drive(cx, Request::v_Connect, &[], none())))?;

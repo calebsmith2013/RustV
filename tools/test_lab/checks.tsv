@@ -1157,6 +1157,11 @@ Limits	stdlib.regex_budget	test_regex_boundary_offsets	regex.compile regex.find_
 Input	stdlib.regex_budget	test_regex_escape_limits	regex.compile regex.compile_bytes regex.find regex.is_match regex.matches_bytes	Distinguish valid scalar escapes from out-of-range values and raw byte escapes
 Integrity	stdlib.regex_budget	test_regex_unicode_runs	regex.captures regex.compile regex.replace	Check capture and replacement ranges for bounded Greek runs
 Limits	stdlib.db	test_db_remote	db.remote	Reject malformed database hostnames and invalid certificate size before lookup
+Security	stdlib.https	test_https_rotate	net.server_tls net.replace_tls http.listen_tls http.serve	Reject a mismatched replacement and verify old and new TLS sessions across certificate rotation
+Limits	stdlib.https	test_https_identity_limits	net.server_tls http.listen_tls	Reject missing, malformed or oversized server identities before binding a listener
+Security	stdlib.https	test_https_workers	http.serve_content_tls http.serve_streams_tls	Serve encrypted responses while rejecting plaintext and isolating idle handshakes in separate workers
+Integrity	stdlib.https	test_https_uploads	http.serve_uploads_tls http.serve_uploads_with_tls	Deliver encrypted Continue, echo and rejection replies without committing rejected data
+Security	stdlib.https	test_https_deadlines	net.tcp_server_tls net.tcp_accept net.tcp_write	Retire every plaintext handle after expired or invalid server handshake deadlines
 Security	stdlib.net_tls	test_tls_local_identity	net.tcp_start_tls net.tcp_start_tds_tls net.tcp_read net.tcp_write	Reject mismatched identities and untrusted issuers on both TLS transports
 Integrity	stdlib.net_tls	test_tls_local_transfer	net.tcp_start_tls net.tcp_start_tds_tls net.tcp_finish net.tcp_send_frame net.tcp_receive_frame	Send encrypted frames across record boundaries and verify clean half-close
 Integrity	stdlib.net	test_net_start_tls	net.tcp_start_tls net.tcp_read net.tcp_write	Retire aliases after invalid TLS settings and reject buffered plaintext

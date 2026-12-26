@@ -3,8 +3,9 @@
 mod outbound;
 pub use outbound::*;
 #[cfg(feature = "full")]
-#[path = "http/http_server.rs"]
-mod server;
+mod server {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/http_server.rs"));
+}
 #[cfg(feature = "full")]
 pub use server::*;
 

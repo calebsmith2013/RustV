@@ -1,57 +1,62 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! One buffered HTTP exchange. The streaming codec owns request parsing,
-//! limits, response framing and the policy for informational replies.
+// One buffered HTTP exchange. The streaming codec owns request parsing,
+// limits, response framing and the policy for informational replies.
 use super::http_stream::{rv__Phase, rv__decoder, rv__listener_feed, rv__reply_head, Request};
 use rustv_std::RvList;
 use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 use crate::net::{write_parts, WriteEnd};
 use tokio::io::AsyncReadExt;
-use tokio::net::TcpStream;
+use tokio::io::{AsyncRead, AsyncWrite};
 
 // The optional client is compiled separately against this SDK.
 // Keep the transport's write modes private to rustv_modules.
-pub async fn write_request<W: tokio::io::AsyncWrite + Unpin + Send + ?Sized>(
-    stream: &mut W,
-    head: &[u8],
-    body: &[u8],
+// Submit a complete client request and flush any queued TLS records.
+pub async fn write_request<W: AsyncWrite + Unpin + Send + ?Sized>(
+    &mut W stream,
+    &[u8] head,
+    &[u8] body,
 ) -> io::Result<()> {
     write_parts(stream, head, body, WriteEnd::v_Flush).await
 }
 
 pub struct Input {
-    pub request: Result<Request, u64>,
-    pub head: bool,
-    pub legacy: bool,
+    pub result<Request, int> request,
+    pub bool head,
+    pub bool legacy,
 }
 
-pub async fn read(stream: &mut TcpStream, limit: u64, local: u16) -> io::Result<Input> {
-    let mut decoder = rv__decoder(limit, true, u64::from(local)).await;
-    let mut buf = vec![0; 16 * 1024];
+// Drive the shared bounded request decoder over plain or encrypted input.
+pub async fn read<T: AsyncRead + AsyncWrite + Unpin + Send>(
+    &mut T stream, int limit, u16 local,
+) -> io::Result<Input> {
+    let mut decoder = await_rust(rv__decoder(limit, true, u64::from(local)));
+    let mut buf = list![0; 16 * 1024];
     loop {
-        let count = stream.read(&mut buf).await?;
+        let count = await_rust(stream.read(&mut buf))?;
         if count == 0 {
-            return Ok(Input {
-                request: Err(400),
+            return ok(Input {
+                request: err(400),
                 head: decoder.p_request.p_method == "HEAD",
                 legacy: decoder.p_peer.p_legacy,
             });
         }
-        decoder = match rv__listener_feed(decoder, buf[..count].into()).await {
-            Err((status, head, legacy)) => {
-                return Ok(Input {
-                    request: Err(status),
+        decoder = match await_rust(rv__listener_feed(decoder, buf[..count].into())) {
+            err((status, head, legacy)) => {
+                return ok(Input {
+                    request: err(status),
                     head,
                     legacy,
                 })
             }
-            Ok(next) => next,
+            ok(next) => next,
         };
         if decoder.p_phase == rv__Phase::v_Done {
-            return Ok(Input {
+            return ok(Input {
                 head: decoder.p_request.p_method == "HEAD",
                 legacy: decoder.p_peer.p_legacy,
-                request: Ok(decoder.p_request),
+                request: ok(decoder.p_request),
             });
         }
         if decoder.p_peer.p_expect {
@@ -61,14 +66,15 @@ pub async fn read(stream: &mut TcpStream, limit: u64, local: u16) -> io::Result<
     }
 }
 
-pub async fn write(
-    stream: &mut TcpStream,
-    head: bool,
-    legacy: bool,
-    status: u64,
-    media: String,
-    fields: RvList<(String, String)>,
-    body: &[u8],
+// Send the response exactly once, then finish the transport's write half.
+pub async fn write<T: AsyncWrite + Unpin + Send>(
+    &mut T stream,
+    bool head,
+    bool legacy,
+    int status,
+    text media,
+    RvList<(text, text)> fields,
+    &[u8] body,
 ) -> io::Result<()> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -79,7 +85,7 @@ pub async fn write(
         media,
         fields,
         false,
-        body.len() as u64,
+        len(body) as int,
         now,
         legacy,
         true,

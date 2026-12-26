@@ -92,7 +92,9 @@ def native_functions(code):
     for item in NATIVE_ITEM.finditer(masked):
         header, end, name = item.groups("")
         if header:
-            receiver = re.search(r"(?:^|\s)(\w+)(?:<[^<>{}]*>)?\s*$", header)
+            # A native implementation may put trait bounds after the owner.
+            owner_header = re.split(r"\bwhere\b", header, maxsplit=1)[0]
+            receiver = re.search(r"(?:^|\s)(\w+)(?:<[^<>{}]*>)?\s*$", owner_header)
             if not receiver:
                 raise ValueError(f"Cannot identify native adapter implementation {header.strip()}")
             owner = receiver[1]
@@ -162,14 +164,14 @@ def inputs(root=ROOT):
         yield root / target, sources
 
 
-def emit_modules(root, targets, sites=None):
+def emit_modules(root, targets, sites=None, *, native=False):
     """Generate SDK code from the frozen inputs, even after a body-only edit."""
     # A fresh directory prevents reuse of either the normal SDK files or
     # their Make timestamp sidecars. The snapshot has no bootstrap sources.
     build = root / "build"
     build.mkdir()
     shutil.copy2(BUILD / "rustv0", build / "rustv0")
-    if any(target.name in ("net_host.rs", "tls_client.rs", "hash_compare.rs") for target in targets):
+    if native:
         shutil.copy2(BUILD / "rustv-import", build / "rustv-import")
     env = worker_environment(os.environ)
     env.pop("RUSTV_CONTRACT_SDK", None)
@@ -368,7 +370,9 @@ class Measurement:
             files.update(inputs_text)
             files.update(path.relative_to(self.root).as_posix() for path in docs_api.lantern_sources(self.root))
             self.sites = contract_sites.SdkCoverage(files)
-        emit_modules(self.root, [output for output, sources in modules if sources] + [lantern], self.sites)
+        native = any(source.startswith(NATIVE_ADAPTER) for _, sources in modules for source in sources)
+        emit_modules(self.root, [output for output, sources in modules if sources] + [lantern],
+                     self.sites, native=native)
         for output, sources in modules:
             names = {} if output.name in CODEC_MODULES else symbols(sources)
             dest = self.sdk / output.name

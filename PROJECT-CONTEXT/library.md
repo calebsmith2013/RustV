@@ -1336,6 +1336,21 @@ transaction loop in `tds_session.rv`. List its sources in
 `std http`, so `std mssql` is excluded from the portable profiles.
 See [the driver limits](../docs/databases.md).
 
+The HTTPS server uses the same handlers and message limits as plain HTTP.
+`net.ServerTls` shares an immutable configuration through one replaceable
+reference. `stdlib/modules/net/tls_client.rv` validates the chain format and
+leaf key before taking the write lock. Clone the configuration before I/O.
+A client checks issuer trust, validity and the name. This API does not
+require client certificates. `net.tcp_server_tls` consumes the original
+revision of the transport even if negotiation fails. Keep handshakes
+inside the worker deadline in `core/http/http.rv` and the buffered server
+in `stdlib/modules/http/http_server.rv`. The two paths both use the
+SDK transport. Run `python3 tools/contracts.py stdlib.https stdlib.http
+stdlib.net_tls --stage 2 --cases 32` and try
+[Room Desk over HTTPS](../docs/web-forms.md#run-room-desk-over-https).
+`tools/contracts.py` uses temporary certificates from `tests/sdk/http_component.py`
+and hosts each test server in RustV. Keep test certificates out of the SDK.
+
 `db.remote` binds one destination to the verified certificate identity.
 Run `python3 tests/compiler/stdlib_sources.py` to check the RustV sources
 for the TCP upgrade, remote configuration and both drivers' TLS operations.
@@ -1436,7 +1451,7 @@ checks, failed replacement, byte ranges, HEAD and validators. Verify
 seeking and saving in both browsers using the [recording guide](../docs/web-forms.md#compare-a-recording-in-listening-room).
 
 `core/http/http.rv` runs inside the existing full SDK server. Keep the include in
-`stdlib/modules/http/http_server.rs` so the standalone HTTP client and portable
+`stdlib/modules/http/http_server.rv` so the standalone HTTP client and portable
 kit have no server dependency. The transport owns connection framing,
 including HEAD suppression. Rebuild the SDK and run
 `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/{webapp,html,multipart,sse,http}.rv`. The last

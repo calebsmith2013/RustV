@@ -37,12 +37,16 @@ def tls_peer(work):
 
     openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
             "-subj", "/CN=RustV Test CA", "-keyout", key, "-out", ca,
-            "-addext", "basicConstraints=critical,CA:TRUE")
+            "-addext", "basicConstraints=critical,CA:TRUE",
+            "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+            "-addext", "subjectKeyIdentifier=hash")
     csr = work / "server.csr"
     openssl("req", "-new", "-newkey", "rsa:2048", "-nodes",
             "-subj", "/CN=localhost", "-keyout", private, "-out", csr)
     extensions = work / "test.ext"
-    extensions.write_text("subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n")
+    extensions.write_text("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n"
+                          "subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n"
+                          "authorityKeyIdentifier=keyid:always\nsubjectKeyIdentifier=hash\n")
     openssl("x509", "-req", "-in", csr, "-CA", ca, "-CAkey", key, "-CAcreateserial",
             "-out", cert, "-days", "1", "-extfile", extensions)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

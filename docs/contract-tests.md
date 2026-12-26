@@ -785,6 +785,12 @@ Run `python3 tools/contracts.py stdlib.http_request stdlib.http_content --stage 
 The [HTTP codec tests](../tests/contracts/stdlib/http_stream.rv) split
 requests inside fields, chunks and trailers. They compare responses with
 the expected wire bytes and check the field, header, date and body limits.
+The [HTTPS tests](../tests/contracts/stdlib/https.rv) run with two temporary local
+authorities. Run `python3 tools/contracts.py stdlib.https --stage 2 --cases 32`
+with OpenSSL on your path. The tests exercise identity limits, certificate
+rotation with an open session, worker responses, uploads and handshake
+deadlines. They leave system trust settings unchanged.
+
 The [server tests](../tests/contracts/stdlib/http.rv) use local loopback.
 They compare the bytes received with the counts of completed, rejected and
 failed connections. A producer that returns an error must leave the final

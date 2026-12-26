@@ -34,7 +34,8 @@ def main():
     assert {"error.here", "error.trace"} <= set(functions["error"]["rustv"])
     assert not functions["error"]["other"]
     assert {"http.client", "http.read_bytes", "http.read_text", "http.read_chunk",
-            "http.close"} <= set(functions["http"]["rustv"])
+            "http.close", "http.listen_tls", "http.serve_content_tls", "http.serve_streams_tls",
+            "http.serve_uploads_tls", "http.serve_uploads_with_tls"} <= set(functions["http"]["rustv"])
     assert not functions["http"]["other"]
     assert {"http.request", "http.query", "http.set_header", "http.send", "http.json_body",
             "http.read_json", "http.get", "http.get_retry", "http.get_retry_all", "http.link",
@@ -269,6 +270,7 @@ def main():
         assert expected <= set(functions[driver]["rustv"])
     assert not functions["net"]["other"]
     assert set(functions["net"]["rustv"]) == {
+        "net.server_tls", "net.replace_tls", "net.tcp_server_tls",
         "net.listener_close", "net.tcp_accept", "net.tcp_close", "net.udp_close",
         "net.ws_accept", "net.ws_connect", "net.ws_text", "net.ws_binary", "net.ws_receive", "net.ws_close",
         "net.resolve", "net.tcp_connect", "net.tcp_connect_detailed", "net.tcp_finish",

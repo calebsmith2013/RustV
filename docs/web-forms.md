@@ -90,6 +90,47 @@ and stores no reservation.
    a local panel could use. `page` renders the submitted draft with a 422
    response for a date error or a 200 response for a valid stay.
 
+## Run Room Desk over HTTPS
+
+Use a development certificate whose subject alternative names include the
+IP address `127.0.0.1`. Keep its unencrypted DER private key in a file
+only you can read, outside the project. Keep the matching DER certificate
+and any intermediate certificate alongside it. If your local authority
+provided PEM files, you can convert them in that private directory.
+
+```sh
+umask 077
+openssl x509 -in server.pem -outform DER -out server.der
+openssl pkcs8 -topk8 -nocrypt -in server.key -outform DER -out key.der
+```
+
+In the project directory run `rustv env`. Set `TLS_CERT` and `TLS_KEY` to
+the full paths of `server.der` and `key.der`. Set `TLS_ISSUER` to the path
+of an intermediate DER certificate only if needed. Omit the root. Save
+the project file, then start the binary you built above.
+
+```sh
+build/room-desk https
+```
+
+Open the printed loopback URL with a client that trusts your local
+authority. For example, supply the CA certificate to curl and replace
+`PORT` with the port from the terminal.
+
+```sh
+curl --cacert /path/to/ca.pem https://127.0.0.1:PORT/openapi.json
+```
+
+To rotate certificates, set the paths in `.env` to the new files. Type
+`reload` in the server terminal and press Enter. A key mismatch leaves
+the old identity active. A successful [replacement](api/net.md#accept-tls-connections)
+affects new handshakes. Connections already using the old certificate
+can finish. Type `stop` to close the listener.
+
+The [TLS listener](api/http.md#serve-an-https-route) uses the same handler,
+local address and 4,096-byte request limit as `serve`. The server does
+not authenticate users and has no remote administration endpoint.
+
 ## Watch a recording arrive
 
 Weather relay serves the same recording as a progressively rendered page, a CSV download and a resumable event feed. It sends readings from a recording at regular intervals. It does not require a connected sensor.

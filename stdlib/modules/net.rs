@@ -34,7 +34,9 @@ mod protocol {
     use rustv_std::prelude::*;
     include!(concat!(env!("RUSTV_CORE_DIR"), "/net.rs"));
 }
+pub use host::ServerTls;
 pub use protocol::{
+    rv_replace_tls, rv_server_tls, rv_tcp_server_tls,
     rv_resolve, rv_tcp_connect, rv_tcp_connect_detailed, rv_tcp_finish, rv_tcp_listen, rv_tcp_read,
     rv_tcp_read_detailed, rv_tcp_read_exact, rv_tcp_receive_frame, rv_tcp_send_frame,
     rv_tcp_start_tds_tls, rv_tcp_start_tls, rv_tcp_write,

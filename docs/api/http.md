@@ -582,6 +582,120 @@ Open a response with `Accept: text/event-stream` and `Cache-Control: no-cache`. 
 
 Read at most 1 byte to 4 MiB at a time and decode a [batch](sse.md#send-a-sequence). End of stream or status 204 returns `none()`. Decoder errors close the stream. Close it explicitly with `http.close` if stopping early. To retry after an interruption, pass `sse.restart(state)` to the next connection and apply a delay in the caller.
 
+## Serve an HTTPS route
+
+Start with the same handler as a plain HTTP server. Supply DER files
+for the certificate and key. The [project example](../web-forms.md#run-room-desk-over-https)
+reads the paths from `.env` and supports certificate replacement.
+
+```rustv
+use std fs;
+use std http;
+use std io;
+use std net;
+
+fn answer(http.Request request) -> result<http.Reply> {
+    if request.path != "/" { return http.plain(404,"Not found"); }
+    http.plain(200,"Ready")
+}
+
+fn main() -> result<unit> {
+    let files = args();
+    if list_len(files) != 2 { return err("supply certificate and key paths"); }
+    let cert = fs.read_regular_bounded(files[0],65536)?;
+    let key = fs.read_regular_bounded(files[1],65536)?;
+    let identity = net.server_tls([cert],key)?;
+    let listener = http.listen_tls("127.0.0.1:0",4096,identity)?;
+    io.write_line("https://" + listener.address + "/")?;
+    http.serve(listener,1,answer)
+}
+```
+
+### `http.listen_tls`
+
+Bind a numeric address with a request body limit and a
+[server identity](net.md#accept-tls-connections). Pass the listener to
+`http.serve`. Each accepted connection uses one worker and one 30-second
+deadline for the handshake and HTTP exchange. A failed handshake counts
+toward the connection limit and closes the socket before the handler
+runs. Use HTTP/1.1 clients.
+
+## Stream over HTTPS
+
+Use `net.tcp_listen` to bind the socket, then pass the identity as the
+second argument of a TLS serving function. Use one serving function at a time per
+listener. The program serves two greetings. The separate `uploads` helper
+shows how to reuse an upload handler and select a rejection policy.
+
+```rustv
+use std fs;
+use std http;
+use std http_stream as wire;
+use std io;
+use std net;
+use std task;
+
+fn uploads(net.Listener room, net.ServerTls identity, wire.UploadHandler sink,
+            option<wire.Rejections> errors) -> result<wire.Summary> {
+    let limits = wire.Limits(2,1048576,10000,10000,30000);
+    let stop = task.cancellation();
+    if let some(rejected) = errors {
+        return http.serve_uploads_with_tls(room,identity,1,limits,stop,sink,rejected);
+    }
+    http.serve_uploads_tls(room,identity,1,limits,stop,sink)
+}
+
+fn main() -> result<unit> {
+    let files = args();
+    if list_len(files) != 2 { return err("supply certificate and key paths"); }
+    let cert = fs.read_regular_bounded(files[0],65536)?;
+    let key = fs.read_regular_bounded(files[1],65536)?;
+    let identity = net.server_tls([cert],key)?;
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(room);
+    io.write_line("https://" + room.address + "/")?;
+    let limits = wire.Limits(2,4096,10000,10000,30000);
+    let stop = task.cancellation();
+    let messages = wire.Service(|req| wire.stream(200,"text/plain"),
+        |req,i| { if i == 0 { return ok(some(b"Hello\n")); } ok(none()) });
+    let first = http.serve_streams_tls(room,identity,1,limits,stop,messages)?;
+    if first.completed != 1 { return err("first request failed"); }
+    let status = wire.Handler(|req| wire.fixed(wire.reply(200,"text/plain",b"Done")?));
+    let last = http.serve_content_tls(room,identity,1,limits,stop,status)?;
+    if last.completed != 1 { return err("second request failed"); }
+    ok(())
+}
+```
+
+Make two requests. The first response uses chunked encoding. The second
+uses a fixed length. Both use the same listener and identity.
+
+### `http.serve_content_tls`
+
+Use the handler and bounds from [`serve_content`](#serve-a-file).
+The handshake runs inside each worker with a timeout of `read_ms` capped
+at 300000 milliseconds. The request has its own read budget. The total
+deadline covers both phases, sending and shutdown. Handshake failures
+increment `failed`. A cancelled worker still counts as cancelled.
+
+### `http.serve_streams_tls`
+
+Supply the callbacks from [`serve_streams`](#stream-a-response). The same
+deadlines and handshake rules apply as for `serve_content_tls`. Each
+request gets its own producer.
+
+### `http.serve_uploads_tls`
+
+Stream the request into an [upload handler](#stream-an-upload) over
+TLS and return the default empty error body for rejected requests.
+The server negotiates TLS before reading the headers or starting a sink.
+
+### `http.serve_uploads_with_tls`
+
+Add [custom rejections](#store-resumable-uploads) as the last argument.
+The server sends interim replies and any final rejection on the same
+encrypted connection. A failed handshake never starts an upload.
+
 ## Stream a response
 
 Start a local HTTP/1.1 server with [http_stream](http_stream.md) when the first bytes should reach the client while more are being produced. This example makes one connection and then stops.

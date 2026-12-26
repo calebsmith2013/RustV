@@ -46,7 +46,7 @@ Start with the [UI model](docs/api/ui.md), [form validation](docs/api/forms.md),
 | Graceful server shutdown | Stop accepting connections while a file is in flight. Finish accepted work up to a deadline, cancel remaining tasks and reclaim partial upload resources. |
 | Live event streams with bounded history | Connect two browsers to a running sensor. Stall one, resume it by event ID and show a clear reset if its cursor has fallen out of history. |
 | WebSocket rooms with bounded subscriber queues | Disconnect a slow consumer while another receives sequenced updates. Reconnect and reconstruct the same shared document from a snapshot and later events. |
-| HTTPS listeners for existing handlers | Serve one streaming route over a configured TLS transport. Verify a trusted local certificate, reject a mismatched host and replace the certificate without dropping an active download. |
+| HTTPS services with multiple identities | Select certificates by server name, replace one identity independently and support optional client authentication with an explicit trust bundle. |
 | Compressed response negotiation and caching | Request the same page as plain text and gzip. Check independent validators, cache selection, conditional requests and byte ranges. |
 | Offline web projects with a durable outbox | Submit forms offline, restart the browser and reconnect twice. Deliver each edit once and expose conflicting versions for review. |
 

@@ -2,7 +2,10 @@
 
 [Room Desk](room_desk.rv) shares a request description between an HTML
 form, a typed client and a local server. Run without arguments to check
-two date ranges or pass `serve` to open the interactive example.
+two date ranges or pass `serve` to open the interactive example. Use
+[`https`](../../docs/web-forms.md#run-room-desk-over-https) with a local
+certificate to try the same form over TLS. Type `reload` to replace the
+certificate or `stop` to close the HTTPS server.
 [Fieldbook](fieldbook.rv) combines CSV, form validation and HTML.
 [Download](download.rv) and [receive](receive.rv) cover data transfers.
 Use [the HTTP service guide](../../docs/api/http.md) and

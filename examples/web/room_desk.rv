@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Run a self-contained client and server with no arguments. Pass "serve"
-// to try the same form in a browser. This date checker never saves a stay.
+// Run both client and server with no arguments. Use "serve" for HTTP
+// or "https" for a local TLS listener. This checker never saves a stay.
+use std dotenv;
+use std fs;
+use std net;
 use std encoding;
 use std forms as f;
 use std html as h;
@@ -117,14 +120,65 @@ fn try_desk(http.Listener server) -> result<unit> {
     option_ok_or(done, "missing serving task")?
 }
 
+// The project file names the external DER files. Keep the private key
+// out of the repository, command arguments and terminal output.
+fn desk_material() -> result<(list<bytes>,bytes)> {
+    let settings = dotenv.load(path(".env"))?;
+    let leaf = option_ok_or(map_get(settings,"TLS_CERT"),"set TLS_CERT in rustv env")?;
+    let key = option_ok_or(map_get(settings,"TLS_KEY"),"set TLS_KEY in rustv env")?;
+    let mut chain = [fs.read_regular_bounded(path(leaf),65536)?];
+    if let some(issuer) = map_get(settings,"TLS_ISSUER") {
+        push(chain,fs.read_regular_bounded(path(issuer),65536)?);
+    }
+    ok((chain,fs.read_regular_bounded(path(key),65536)?))
+}
+
+// Read a complete new pair before replacing the identity shared with the listener.
+fn desk_reload(net.ServerTls identity) -> result<unit> {
+    let (chain,key) = desk_material()?;
+    net.replace_tls(identity,chain,key)
+}
+
+// Only local terminal input controls rotation. There is no admin route.
+fn desk_console(net.ServerTls identity) -> result<unit> {
+    while let some(command) = io.read_line()? {
+        if command == "stop" { break; }
+        if command == "reload" {
+            if is_ok(desk_reload(identity)) { io.write_line("Loaded new certificate")?; }
+            else { io.write_line("Reload failed. Keeping the current certificate.")?; }
+        } else { io.write_line("Type reload or stop")?; }
+    }
+    ok(())
+}
+
+// End the lifetime of the input buffers before starting the server.
+fn desk_identity() -> result<net.ServerTls> {
+    let (chain,key) = desk_material()?;
+    net.server_tls(chain,key)
+}
+
+// Use the same form, endpoints and body limit as the plain loopback demo.
+fn secure_desk() -> result<unit> {
+    let identity = desk_identity()?;
+    let server = http.listen_tls("127.0.0.1:0",4096,identity)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs,server,|listener| http.serve(listener,0,handle));
+    io.write_line("https://" + server.address + "/")?;
+    let console = desk_console(identity);
+    task.cancel_group(jobs);
+    for result in task.gather(jobs)? { result?; }
+    console
+}
+
 // A dynamic local port permits multiple simultaneous demos.
 fn main() -> result<unit> {
     let inputs = args();
+    if list_len(inputs) == 0 { return try_desk(http.listen("127.0.0.1:0",4096)?); }
+    if list_len(inputs) != 1 { return err("usage: room_desk [serve|https]"); }
+    let mode = path_text(inputs[0])?;
+    if mode == "https" { return secure_desk(); }
+    if mode != "serve" { return err("usage: room_desk [serve|https]"); }
     let server = http.listen("127.0.0.1:0", 4096)?;
-    if list_len(inputs) == 0 { return try_desk(server); }
-    if list_len(inputs) != 1 || path_text(inputs[0])? != "serve" {
-        return err("usage: room_desk [serve]");
-    }
     io.write_line("http://" + server.address + "/")?;
     http.serve(server, 0, handle)
 }

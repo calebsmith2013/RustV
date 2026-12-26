@@ -447,6 +447,7 @@ net	Datagram	-	none
 net	DatagramSocket	-
 net	Listener	-
 net	Message	-
+net	ServerTls	-
 net	WebSocket	-
 neural	Activation	-
 neural	Gradient	-	eq

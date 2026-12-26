@@ -106,8 +106,9 @@ pub mod http_stream;
 // Native loopback servers share the transport. The WebAssembly SDK
 // imports the HTTP codec directly and has no socket runtime.
 #[doc(hidden)]
-#[path = "http/http_listener.rs"]
-pub mod http_listener;
+pub mod http_listener {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/http_listener.rs"));
+}
 pub mod tokenizer;
 pub mod packed;
 pub mod sensors;

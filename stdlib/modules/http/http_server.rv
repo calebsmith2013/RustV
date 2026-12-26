@@ -1,0 +1,171 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Dropping the serving task also cancels its in-flight connections.
+use crate::{http_listener as wire, net::ServerTls};
+use tokio::io::{AsyncRead, AsyncWrite};
+use std::{future::Future, sync::Arc, time::Duration};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    task::JoinSet,
+};
+
+#[allow(
+    dead_code,
+    unused_parens,
+    unused_braces,
+    unused_imports,
+    non_camel_case_types,
+    non_snake_case
+)]
+mod application {
+    use super::host;
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/http.rs"));
+}
+pub use application::*;
+pub type Request = rv_Request;
+pub type Reply = rv_Reply;
+
+#[derive(Clone)]
+pub struct Listener {
+    pub text p_address,
+    Arc<TcpListener> socket,
+    usize limit,
+    option<ServerTls> identity,
+}
+
+mod host {
+    use super::*;
+
+    // Install the server identity before the listener leaves listen_tls.
+    pub(super) async fn rv_protect(mut Listener listener, ServerTls identity) -> Listener {
+        listener.identity = some(identity);
+        listener
+    }
+}
+
+// Bind the validated endpoint and expose the chosen address, including port zero.
+pub async fn rv_listen(text address, int max_bytes) -> Result<Listener, text> {
+    let (address, limit) = application::rv_listen(
+        address, max_bytes, usize::MAX as int, crate::net::bind_address,
+    ).await?;
+    let limit = limit as usize;
+    let socket = TcpListener::bind(address)
+        .await
+        .map_err(|e| e.to_string())?;
+    let address = socket.local_addr().map_err(|e| e.to_string())?;
+    ok(Listener {
+        p_address: address.to_string(),
+        socket: Arc::new(socket),
+        limit,
+        identity: none(),
+    })
+}
+
+// Use exactly the same decoder, handler and response writer on either transport.
+async fn dispatch<T: AsyncRead + AsyncWrite + Send + Unpin, F, Fut>(
+    mut T stream,
+    usize limit,
+    Arc<F> handler,
+) -> std::io::Result<()>
+where
+    F: Fn(Request) -> Fut,
+    Fut: Future<Output = result<Reply, text>>,
+{
+    let input = await_rust(wire::read(&mut stream, limit as int, 0))?;
+    let request = input.request.map(|request| Request {
+        p_method: request.p_method,
+        p_path: request.p_path,
+        p_query: request.p_query,
+        p_body: request.p_body,
+        p_fields: request.p_fields,
+    });
+    let response = application::rv__dispatch(match request {
+        ok(item) => ok(handler(item).await),
+        err(status) => err(status),
+    }).await;
+    let reply = match response {
+        ok(reply) => reply,
+        err(status) => rv_plain(status, String::new())
+            .await
+            .map_err(std::io::Error::other)?,
+    };
+    wire::write(
+        &mut stream,
+        input.head,
+        input.legacy,
+        reply.p_status,
+        reply.p_media,
+        reply.p_fields,
+        &reply.p_data,
+    )
+    .await
+}
+
+// Handshake and dispatch share one deadline and worker slot. A failed
+// handshake closes the connection without attempting to parse HTTP.
+async fn exchange<F, Fut>(
+    TcpStream stream,
+    option<ServerTls> identity,
+    usize limit,
+    Arc<F> handler,
+) -> std::io::Result<()>
+where
+    F: Fn(Request) -> Fut,
+    Fut: Future<Output = result<Reply, text>>,
+{
+    if let some(server) = identity {
+        let config = server.snapshot().map_err(std::io::Error::other)?;
+        let session = await_rust(crate::tls_client::accept(config,stream))?;
+        return await_rust(dispatch(session,limit,handler));
+    }
+    await_rust(dispatch(stream,limit,handler))
+}
+
+use application::rv__ServeStep as ServeStep;
+
+struct Serving<F> {
+    Listener listener,
+    Arc<F> handler,
+    JoinSet<()> active,
+}
+
+impl<F, Fut> rustv_std::RvAction<(ServeStep,), result<int, text>> for Serving<F>
+where
+    F: Fn(Request) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = result<Reply, text>> + Send + 'static,
+{
+    // Reap, wait or start one bounded exchange at the policy's request.
+    async fn rv_invoke(&mut self, (step,): (ServeStep,)) -> result<int, text> {
+        match step {
+            ServeStep::v_Reap => while self.active.try_join_next().is_some() {},
+            ServeStep::v_Join => { self.active.join_next().await; }
+            ServeStep::v_Accept(ms) => {
+                let (stream, _) = self.listener.socket.accept().await.map_err(|e| e.to_string())?;
+                let handler = self.handler.clone();
+                let limit = self.listener.limit;
+                let identity = self.listener.identity.clone();
+                self.active.spawn(async move {
+                    let connection = exchange(stream, identity, limit, handler);
+                    let _ = tokio::time::timeout(Duration::from_millis(ms), connection).await;
+                });
+            }
+        }
+        ok(self.active.len() as int)
+    }
+}
+
+// Run the accept policy until the requested connections have completed.
+pub async fn rv_serve<F, Fut>(
+    Listener listener,
+    int max_connections,
+    F handler,
+) -> Result<(), text>
+where
+    F: Fn(Request) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = result<Reply, text>> + Send + 'static,
+{
+    let mut serving = Serving { listener, handler: Arc::new(handler), active: JoinSet::new() };
+    await_rust(application::rv_serve(max_connections, &mut serving))
+}

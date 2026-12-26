@@ -8,6 +8,7 @@ Connect with TCP, UDP and WebSockets. Import with `use std net;`.
 | --- | --- |
 | Send a byte over TCP | `net.resolve`, `net.tcp_listen`, `net.tcp_connect` |
 | [Upgrade an idle TCP stream](../../docs/api/net.md#upgrade-tcp-to-verified-tls) | `net.tcp_start_tls`, `net.tcp_start_tds_tls` |
+| [Accept TLS connections](../../docs/api/net.md#accept-tls-connections) | `net.server_tls`, `net.tcp_server_tls`, `net.replace_tls` |
 | Exchange datagrams | `net.udp_bind`, `net.udp_send`, `net.udp_receive` |
 | Exchange WebSocket messages | `net.ws_connect`, `net.ws_accept`, `net.ws_text` |
 | Exchange complete messages | `net.tcp_send_frame`, `net.tcp_receive_frame`, `net.tcp_read_exact` |

@@ -71,6 +71,10 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/net_host.rs build/net_host-stage2.rs
 	build/rustv2 project lower stdlib/modules/net/tls_client.rv >build/tls_client-stage2.rs
 	cmp build/tls_client.rs build/tls_client-stage2.rs
+	build/rustv2 project lower stdlib/modules/http/http_listener.rv >build/http_listener-stage2.rs
+	cmp build/http_listener.rs build/http_listener-stage2.rs
+	build/rustv2 project lower stdlib/modules/http/http_server.rv >build/http_server-stage2.rs
+	cmp build/http_server.rs build/http_server-stage2.rs
 	build/rustv2 emit-sync $(WEBSOCKET_SOURCES) -o build/websocket-stage2.rs
 	cmp build/websocket.rs build/websocket-stage2.rs
 	build/rustv2 emit-module core/encoding/encoding.rv -o build/encoding-stage2.rs

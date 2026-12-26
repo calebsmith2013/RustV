@@ -1125,6 +1125,7 @@ call	http.json_body	FP---	http
 call	http.json_reply	F----	-
 call	http.link	FP---	http
 call	http.listen	F----	-
+call	http.listen_tls	F----	-
 call	http.multipart_body	F----	-
 call	http.open	FP---	http
 call	http.plain	F----	-
@@ -1144,9 +1145,13 @@ call	http.route_reply	F----	-
 call	http.send	FP---	http
 call	http.serve	F----	-
 call	http.serve_content	F----	-
+call	http.serve_content_tls	F----	-
 call	http.serve_streams	F----	-
+call	http.serve_streams_tls	F----	-
 call	http.serve_uploads	F----	-
+call	http.serve_uploads_tls	F----	-
 call	http.serve_uploads_with	F----	-
+call	http.serve_uploads_with_tls	F----	-
 call	http.service_call	F----	-
 call	http.service_description	F----	-
 call	http.set_header	FP---	http
@@ -2485,7 +2490,9 @@ call	navigation.visible	FPSWB	-
 call	navigation.walkable	FPSWB	-
 call	navigation.waypoints	FPSWB	-
 call	net.listener_close	FP---	-
+call	net.replace_tls	FP---	-
 call	net.resolve	FP---	-
+call	net.server_tls	FP---	-
 call	net.tcp_accept	FP---	-
 call	net.tcp_close	FP---	-
 call	net.tcp_connect	FP---	-
@@ -2497,6 +2504,7 @@ call	net.tcp_read_detailed	FP---	-
 call	net.tcp_read_exact	FP---	-
 call	net.tcp_receive_frame	FP---	-
 call	net.tcp_send_frame	FP---	-
+call	net.tcp_server_tls	FP---	-
 call	net.tcp_start_tds_tls	FP---	-
 call	net.tcp_start_tls	FP---	-
 call	net.tcp_write	FP---	-

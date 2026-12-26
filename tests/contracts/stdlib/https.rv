@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// This suite only reads generated certificates in the private test
+// directory. It never changes system trust or loads a project identity.
+use std bytes as wire;
+use std encoding;
+use std env;
+use std fs;
+use std http;
+use std http_stream as protocol;
+use std net;
+use std task;
+use std test;
+use std text;
+
+const HTTPS_WAIT = 20000;
+struct TestIdentity(bytes root, bytes leaf, bytes key);
+
+// Load an independent short-lived identity for each side of rotation.
+fn https_identity(text suffix) -> result<TestIdentity> {
+    let name = option_ok_or(env.get("RUSTV_CONTRACT_HTTPS"),"use tools/contracts.py stdlib.https")?;
+    let prefix = name + "/" + suffix + "/";
+    ok(TestIdentity(fs.read_regular_bounded(path(prefix+"authority.der"),8192)?,
+        fs.read_regular_bounded(path(prefix+"server.der"),8192)?,
+        fs.read_regular_bounded(path(prefix+"key.der"),8192)?))
+}
+
+// Start a verified loopback client with only the selected test authority.
+fn https_peer(text address, bytes root) -> result<net.Connection> {
+    let plain = net.tcp_connect(address,HTTPS_WAIT)?;
+    net.tcp_start_tls(plain,"127.0.0.1",some(root),HTTPS_WAIT)
+}
+
+// Require a well-framed response and an orderly TLS close notification.
+fn https_read(net.Connection peer, text method) -> result<protocol.Response> {
+    defer net.tcp_close(peer);
+    let mut parts = list<bytes>();
+    let mut total = 0;
+    loop {
+        let some(block) = net.tcp_read(peer,4096,HTTPS_WAIT)? else { return err("HTTPS stalled"); };
+        if block == b"" { break; }
+        total += wire.len(block);
+        if total > 131072 { return err("unexpected HTTPS response size"); }
+        push(parts,block);
+    }
+    protocol.response(wire.join(parts,b""),method,65536)
+}
+
+// Echo the exact body so a client can detect accidental session reuse.
+fn https_echo(http.Request request) -> result<http.Reply> {
+    if request.method != "POST" || request.path != "/echo" { return http.plain(404,"missing"); }
+    http.reply(200,"application/octet-stream",request.body)
+}
+
+// Send a request after the server has swapped the certificate.
+fn https_post(net.Connection peer, bytes data) -> result<unit> {
+    let size = wire.len(data);
+    let head = encoding.bytes(f"POST /echo HTTP/1.1\r\nHost: peer\r\nContent-Length: {size}\r\n\r\n");
+    net.tcp_write(peer,head,HTTPS_WAIT)?;
+    net.tcp_write(peer,data,HTTPS_WAIT)?;
+    let reply = https_read(peer,"POST")?;
+    test.equal(reply.head.status,200);
+    test.equal(reply.body,data);
+    ok(())
+}
+
+// A mismatched replacement must not publish. A valid replacement affects
+// new handshakes immediately, while an earlier session remains usable.
+fn test_https_rotate() -> result<unit> {
+    let first = https_identity("a")?;
+    let second = https_identity("b")?;
+    trials(|n| {
+        let identity = net.server_tls([first.leaf],first.key)?;
+        let listener = http.listen_tls("127.0.0.1:0",65536,identity)?;
+        let jobs = task.group();
+        task.submit(jobs,listener,|room| http.serve(room,3,https_echo));
+        test.expect(is_err(net.replace_tls(identity,[first.leaf],second.key)),"mismatched key");
+        let held = https_peer(listener.address,first.root)?;
+        net.replace_tls(identity,[second.leaf],second.key)?;
+        test.expect(is_err(https_peer(listener.address,first.root)),"retired certificate still in use");
+        let next = https_peer(listener.address,second.root)?;
+        https_post(next,sample_bytes(n,n%63))?;
+        let size = match n % 4 { 0 { 0 } 1 { 16384 } 2 { 16385 } _ { n%257 } };
+        https_post(held,encoding.bytes(text.repeat("x",size)))?;
+        let some(done) = task.next(jobs)? else { return err("missing TLS server"); };
+        done?;
+        ok(())
+    })
+}
+
+// Bound the complete chain, each certificate and the private key. A valid
+// leaf followed by invalid data must fail before publication too.
+fn test_https_identity_limits() -> result<unit> {
+    let item = https_identity("a")?;
+    let long = encoding.bytes(text.repeat("x",65537));
+    let edge = long[..65536];
+    trials(|n| {
+        let bad = sample_bytes(n,1+n%127);
+        let too_many = [item.leaf;9];
+        test.expect(is_err(net.server_tls([],item.key)),"empty chain");
+        test.expect(is_err(net.server_tls(too_many,item.key)),"too many certificates");
+        test.expect(is_err(net.server_tls([b""],item.key)),"empty certificate");
+        test.expect(is_err(net.server_tls([long],item.key)),"oversized certificate");
+        test.expect(is_err(net.server_tls([item.leaf,edge,edge],item.key)),"oversized chain");
+        test.expect(is_err(net.server_tls([item.leaf,bad],item.key)),"invalid issuer");
+        test.expect(is_err(net.server_tls([item.leaf],b"")),"empty key");
+        test.expect(is_err(net.server_tls([item.leaf],long)),"oversized key");
+        let err(issue) = net.server_tls([item.leaf],bad) else { return err("invalid private key"); };
+        test.expect(issue == "invalid TLS private key" || issue == "invalid TLS identity or key mismatch",
+            "unexpected key diagnostic");
+        let server = net.server_tls([item.leaf],item.key)?;
+        test.expect(is_err(http.listen_tls("localhost:0",0,server)),"nonliteral address");
+        ok(())
+    })
+}
+
+// The first peer sends plain HTTP and must not occupy the accept loop.
+// The second receives a complete TLS response with no plaintext fallback.
+fn test_https_workers() -> result<unit> {
+    let item = https_identity("a")?;
+    let identity = net.server_tls([item.leaf],item.key)?;
+    trials(|n| {
+        let listener = net.tcp_listen("127.0.0.1:0")?;
+        defer net.listener_close(listener);
+        let limits = protocol.Limits(2,128,HTTPS_WAIT,HTTPS_WAIT,60000);
+        let stop = task.cancellation();
+        let data = sample_bytes(n,1+n%43);
+        let jobs: task.Group<result<protocol.Summary>> = task.group();
+        if n%2 == 0 {
+            let handler = protocol.Handler(|req| {
+                if req.path != "/item" { return err("unexpected request"); }
+                protocol.fixed(protocol.reply(200,"application/octet-stream",data)?)
+            });
+            task.submit(jobs,listener,|room| http.serve_content_tls(room,identity,2,limits,stop,handler));
+        } else {
+            let service = protocol.Service(|req| protocol.stream(200,"application/octet-stream"),
+                |req,index| { if index == 0 { return ok(some(data)); } ok(none()) });
+            task.submit(jobs,listener,|room| http.serve_streams_tls(room,identity,2,limits,stop,service));
+        }
+        let plain = net.tcp_connect(listener.address,HTTPS_WAIT)?;
+        let verified = https_peer(listener.address,item.root)?;
+        let request = b"GET /item HTTP/1.1\r\nHost: peer\r\n\r\n";
+        net.tcp_write(verified,request,HTTPS_WAIT)?;
+        let reply = https_read(verified,"GET")?;
+        test.equal(reply.body,data);
+        test.equal(reply.head.status,200);
+        net.tcp_write(plain,request,HTTPS_WAIT)?;
+        if let ok(bytes) = net.tcp_read(plain,1024,HTTPS_WAIT) {
+            let response = option_ok_or(bytes,"stalled handshake")?;
+            test.expect(!wire.starts_with(response,b"HTTP/"),"plaintext HTTP response");
+        }
+        net.tcp_close(plain);
+        let some(done) = task.next(jobs)? else { return err("missing worker count"); };
+        test.equal(done?,protocol.Summary(2,1,0,1,0));
+        ok(())
+    })
+}
+
+// The server must acknowledge the headers before the client sends the
+// bytes, and a custom rejection must complete without starting a sink.
+fn test_https_uploads() -> result<unit> {
+    let item = https_identity("a")?;
+    let identity = net.server_tls([item.leaf],item.key)?;
+    trials(|n| {
+        let listener = net.tcp_listen("127.0.0.1:0")?;
+        defer net.listener_close(listener);
+        let limits = protocol.Limits(1,65536,HTTPS_WAIT,HTTPS_WAIT,60000);
+        let stop = task.cancellation();
+        let saved: task.Slot<bytes> = task.slot();
+        let upload = protocol.UploadHandler(|head| {
+            if head.path != "/box" { return err(403); }
+            ok(protocol.UploadSink(|block| {
+                let prior = task.slot_read(saved);
+                let next = wire.concat(option_unwrap_or(prior.value,b""),block);
+                if !task.slot_publish(saved,prior.revision,next) { return err(500); }
+                ok(())
+            },|done| {
+                let content = option_ok_or(task.slot_read(saved).value,"missing upload")?;
+                protocol.fixed(protocol.reply(201,"application/octet-stream",content)?)
+            }))
+        });
+        let denied = n%2 == 1;
+        let jobs: task.Group<result<protocol.Summary>> = task.group();
+        if denied {
+            let refused = protocol.Rejections(|head,code| protocol.reply(code,"text/plain",b"closed"));
+            task.submit(jobs,listener,|room| {
+                http.serve_uploads_with_tls(room,identity,1,limits,stop,upload,refused)
+            });
+        } else {
+            task.submit(jobs,listener,|room| http.serve_uploads_tls(room,identity,1,limits,stop,upload));
+        }
+        let client = https_peer(listener.address,item.root)?;
+        let path = if denied { "/other" } else { "/box" };
+        let size = 1+n%199;
+        let data = sample_bytes(n,size);
+        let request = f"PUT {path} HTTP/1.1\r\nHost: local\r\nContent-Length: {size}\r\nExpect: 100-continue\r\n\r\n";
+        net.tcp_write(client,encoding.bytes(request),HTTPS_WAIT)?;
+        if !denied {
+            let ack = b"HTTP/1.1 100 Continue\r\n\r\n";
+            test.equal(net.tcp_read_exact(client,wire.len(ack),HTTPS_WAIT)?,some(ack));
+            net.tcp_write(client,data,HTTPS_WAIT)?;
+        }
+        let response = https_read(client,"PUT")?;
+        let some(done) = task.next(jobs)? else { return err("missing upload summary"); };
+        if denied {
+            test.equal(response.head.status,403);
+            test.equal(response.body,b"closed");
+            test.equal(task.slot_read(saved).value,none());
+            test.equal(done?,protocol.Summary(1,0,1,0,0));
+        } else {
+            test.equal(response.head.status,201);
+            test.equal(response.body,data);
+            test.equal(task.slot_read(saved).value,some(data));
+            test.equal(done?,protocol.Summary(1,1,0,0,0));
+        }
+        ok(())
+    })
+}
+
+// An invalid or expired TLS deadline must still retire the accepted slot.
+// No alias can continue in plaintext. Never contact a non-loopback address.
+fn test_https_deadlines() -> result<unit> {
+    let item = https_identity("a")?;
+    let identity = net.server_tls([item.leaf],item.key)?;
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(listener);
+    trials(|n| {
+        let silent = net.tcp_connect(listener.address,HTTPS_WAIT)?;
+        let peer = option_ok_or(net.tcp_accept(listener,HTTPS_WAIT)?,"missing peer")?;
+        let wait = match n%3 { 0 { 0 } 1 { 300001 } _ { 2 } };
+        let err(issue) = net.tcp_server_tls(peer,identity,wait) else { return err("silent handshake"); };
+        if wait == 2 { test.equal(issue,"network operation timed out"); }
+        else { test.equal(issue,"TLS timeout out of range"); }
+        test.expect(is_err(net.tcp_write(peer,b"!",HTTPS_WAIT)),"retired alias remained writable");
+        test.equal(net.tcp_read(silent,1,HTTPS_WAIT)?,some(b""));
+        net.tcp_close(silent);
+        ok(())
+    })
+}

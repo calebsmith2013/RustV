@@ -46,6 +46,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.watch_queue": ("fs",),
     "stdlib.fs_stream": ("fs",),
     "stdlib.net_tls": ("net",),
+    "stdlib.https": ("http", "net"),
     "stdlib.http_content": ("http", "http_stream"),
     "stdlib.http_fetch": ("http",),
     "stdlib.http_service": ("http",),
@@ -1108,17 +1109,35 @@ def eeprom_directory(suites, fallback):
 
 @contextmanager
 def local_tls(suites, parent, root, env):
-    """Give only the selected test batch a fresh loopback identity and address."""
-    if not any(suite["name"] == "stdlib.net_tls" for suite in suites):
+    """Give only the selected test batch fresh, disposable loopback identities."""
+    selected = {suite["name"] for suite in suites}
+    if not selected.intersection({"stdlib.net_tls", "stdlib.https"}):
         yield
         return
     import runpy
     import ssl
 
+    create_identity = runpy.run_path(str(ROOT / "tests/sdk/http_component.py"))["tls_peer"]
+    if "stdlib.https" in selected:
+        server = parent / "https"
+        server.mkdir(mode=0o700)
+        for label in ("a", "b"):
+            folder = server / label
+            folder.mkdir(mode=0o700)
+            _, ca = create_identity(folder)
+            for source, output in ((Path(ca), "authority.der"), (folder / "server.pem", "server.der")):
+                (folder / output).write_bytes(ssl.PEM_cert_to_DER_cert(source.read_text(encoding="ascii")))
+            subprocess.run(["openssl", "pkcs8", "-topk8", "-nocrypt", "-in", "server.key",
+                            "-outform", "DER", "-out", "key.der"], cwd=folder, check=True,
+                           capture_output=True, timeout=60)
+        env["RUSTV_CONTRACT_HTTPS"] = str(server)
+    if "stdlib.net_tls" not in selected:
+        yield
+        return
     work = parent / "tls"
     work.mkdir(mode=0o700)
     build = ROOT / "build"
-    _, ca = runpy.run_path(str(ROOT / "tests/sdk/http_component.py"))["tls_peer"](work)
+    _, ca = create_identity(work)
     authority = work / "authority.der"
     authority.write_bytes(ssl.PEM_cert_to_DER_cert(Path(ca).read_text(encoding="ascii")))
     # Use the SDK's already built TLS implementation. The peer links neither

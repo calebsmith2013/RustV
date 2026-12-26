@@ -2074,6 +2074,10 @@ A TCP listening socket opened by `net.tcp_listen`. Accept raw TCP or plain WebSo
 
 `text address` · `int port`
 
+### `net.ServerTls`
+
+A shared server identity created with [`net.server_tls`](api/net.md#accept-tls-connections). Copies see a successfully replaced certificate on subsequent handshakes. The certificate chain and key have no readable fields.
+
 ### `net.Connection`
 
 One TCP stream. The address is the local end of the stream. The peer is the remote address. Each includes a port.
