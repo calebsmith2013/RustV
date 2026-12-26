@@ -1784,6 +1784,16 @@ values in tuples because a direct `fn` parameter denotes a borrowed callback.
 Group native checks by import header to avoid combining unrelated `api`
 aliases. Run `python3 tools/contracts.py language.diagnostics --seed 481553 --cases 1024`
 for the RustV generator that checks counts against the selected driver.
+After changes to `constrain_try_block` or `constrain_payload` in
+`compiler/instructions.rv`, run
+`python3 tools/contracts.py language.control language.diagnostics --from-input 0 --cases 128 --stage 2 --timeout 1200`.
+The diagnostic pairs change only a parameter type. Keep the source
+prefix separate from the marked token so a failure on the second
+`?` cannot pass with the span of the first. The control tests use a
+slot to observe deferred actions across a callback and nested handlers.
+Input 16 exercises an empty source. Generate an invalid index directly
+in that case to avoid taking a remainder with a zero divisor.
+
 Run `python3 tools/contracts.py language.diagnostics --stage 2 --seed 1056457 --cases 256 --timeout 1200`
 after changing `compiler/value_checks.rv`. In `test_language_operand_diagnostics`
 the positive program and the invalid program share their body. Keep the

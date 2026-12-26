@@ -4561,6 +4561,23 @@ The [RustV tests](../tests/contracts/language/updates.rv) update
 A call like `item.fields.pick::<int>(a,b)` uses the method on
 `fields`. A failed lookup before that call must skip both arguments.
 
+## Check nested error handling
+
+Run `python3 tools/contracts.py language.control language.diagnostics --stage 2 --from-input 0 --cases 128 --timeout 1200`.
+In `test_language_nested_propagation`, inputs 0 through 15 choose every
+combination of four valid and invalid list lookups. Input 16 uses an
+empty list. The test checks the returned value or error, the failing
+index and the order of callback and block cleanup. The last lookup
+can still return `none()` after the inner result has failed.
+
+`test_language_double_propagation` checks that `??` unwraps two layers
+and leaves the following assignment untouched on failure.
+`test_language_propagation_diagnostics` checks 16 pairs of programs for
+each of eight payload types. In each pair the compiler must accept the
+valid program and point to the exact `?` in its invalid partner, even
+when the first `?` in a chain is valid. The generator checks both byte
+offsets and character columns after multibyte text.
+
 ## Check pattern matching and diagnostics
 
 ```sh

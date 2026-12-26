@@ -715,8 +715,7 @@ fn operand_trial(int n, int kind) -> OperandTrial {
     OperandTrial(good, bad, left, token, right, code, problem + ", found `" + bad + "`")
 }
 
-fn check_operand_trial(text driver, path file, int n, int kind) -> result<unit> {
-    let example = operand_trial(n, kind);
+fn check_operand_trial(text driver, path file, int n, int kind, OperandTrial example) -> result<unit> {
     let header = "// input " + int_text(n) + "\n" + text.repeat("\n", draw(n, 11) % 4);
     let head = "fn check" + int_text(kind) + "(";
     let padding = text.repeat(" ", draw(n, 12) % 13);
@@ -753,11 +752,97 @@ fn test_language_operand_diagnostics() -> result<unit> {
     trials(|n| {
         if n == 0 {
             for kind in 0..20 {
-                check_operand_trial(driver, file, n, kind)?;
+                check_operand_trial(driver, file, n, kind, operand_trial(n, kind))?;
             }
             return ok(());
         }
-        check_operand_trial(driver, file, n, n % 20)
+        let kind = n % 20;
+        check_operand_trial(driver, file, n, kind, operand_trial(n, kind))
+    })
+}
+
+// Change only the parameter type. A nested block can hide an outer
+// handler, and the two question marks in x?? have different operands.
+fn propagation_trial(int n, int kind) -> OperandTrial {
+    let item = ["int", "u8", "bool", "text", "bytes", "(int, bool)", "list<int>", "option<int>"][n / 16 % 8];
+    let opt = "option<" + item + ">";
+    let res = "result<" + item + ">";
+    let counted = "result<" + item + ", int>";
+    let flag = "result<" + item + ", bool>";
+    let option_issue = "try option needs an option before ?, found `" + res + "`";
+    let result_issue = "try result needs a result before ?, found `" + opt + "`";
+    let code = some("E0277");
+    let mismatch = some("E0308");
+    let number = "expected `int`, found `bool`";
+    let boolean = "expected `bool`, found `int`";
+    let (good, bad, left, right, issue, error) = match kind {
+        0 {
+            (opt, res, "try result { let _ = parse_int(\"1\")?; try option { x", " } }", code, option_issue)
+        }
+        1 {
+            (res, opt, "try option { try result { x", " } }", code, result_issue)
+        }
+        2 {
+            (counted, opt, "try result { let _ = try option { some(3)? }; x", " }", code, result_issue)
+        }
+        3 {
+            (opt, res, "try option { let _ = try result { parse_int(\"2\")? }; x", " }", code, option_issue)
+        }
+        4 {
+            (counted, flag, "try result { let _ = ok::<int,int>(3)?; x", " }", mismatch, number)
+        }
+        5 {
+            (flag, opt, "try option { let f = |v: int| -> " + flag + " { ok(x", ") }; f(0) }", code,
+             "`?` on an option needs an option return type or `try option`, found `" + flag + "`")
+        }
+        6 {
+            (opt, res, "try result { let _ = parse_int(\"3\")?; let f = |v: int| -> " + opt + " { some(x",
+             ") }; f(0) }", code, "`?` on a result needs a result return type or `try result`, found `" + opt + "`")
+        }
+        7 {
+            (counted, flag, "try result { let part: " + counted + " = try result { x", " }; part? }", mismatch, number)
+        }
+        8 {
+            let plain = "list<" + item + ">";
+            ("option<" + plain + ">", plain, "try option { x", " }", code,
+             "`?` expects an option or result, found `" + plain + "`")
+        }
+        9 {
+            let plain = "(" + item + ", bool)";
+            ("result<" + plain + ">", plain, "try result { x", " }", code,
+             "`?` expects an option or result, found `" + plain + "`")
+        }
+        10 {
+            ("option<" + opt + ">", "option<" + res + ">", "try option { x?", " }", code, option_issue)
+        }
+        11 {
+            ("result<" + flag + ", bool>", "result<" + opt + ", bool>", "try result { x?", " }", code, result_issue)
+        }
+        12 {
+            ("result<" + flag + ", bool>", "result<" + counted + ", bool>", "try result { x?", " }", mismatch, boolean)
+        }
+        13 {
+            ("result<" + opt + ", bool>", "option<" + opt + ">", "try result { let a = x", "; try option { a? } }",
+             code, "try result needs a result before ?, found `option<" + opt + ">`")
+        }
+        14 {
+            ("option<" + flag + ">", "result<" + flag + ">", "try option { let a = x", "; try result { a? } }",
+             code, "try option needs an option before ?, found `result<" + flag + ">`")
+        }
+        _ {
+            (flag, counted, "try result { let a: result<int,bool> = ok(0); let _ = a?; x", " }", mismatch, boolean)
+        }
+    };
+    OperandTrial(good, bad, "let _ = " + left, "?", right + ";", issue, error)
+}
+
+fn test_language_propagation_diagnostics() -> result<unit> {
+    let driver = option_ok_or(env.get("RUSTV_CONTRACT_DRIVER"), "use tools/contracts.py language.diagnostics")?;
+    let folder = fs.temporary()?;
+    let file = fs.join(folder.path, "propagation.rv");
+    trials(|n| {
+        let kind = n % 16;
+        check_operand_trial(driver, file, n, kind, propagation_trial(n, kind))
     })
 }
 
