@@ -55,3 +55,54 @@ fn append_limits_each_read_without_overwriting_the_tail() {
         assert_eq!(out, [b'x', 9, 9, 9]);
     });
 }
+
+#[test]
+fn pending_receive_does_not_hold_the_writer() {
+    run_socket_test(async {
+        let (socket, mut peer) = duplex(4);
+        let (mut input, mut output) = wire::split(socket);
+        let mut buf = [0; 4];
+        {
+            let mut read = std::pin::pin!(wire::receive(&mut input, &mut buf));
+            poll_fn(|cx| {
+                assert!(read.as_mut().poll(cx).is_pending());
+                Poll::Ready(())
+            }).await;
+            assert_eq!(wire::send(&mut output, b"ping").await.unwrap(), 4);
+            wire::flush(&mut output).await.unwrap();
+            let mut data = [0; 4];
+            assert_eq!(wire::receive(&mut peer, &mut data).await.unwrap(), 4);
+            assert_eq!(&data, b"ping");
+            wire::shutdown(&mut output).await.unwrap();
+            assert_eq!(wire::receive(&mut peer, &mut data).await.unwrap(), 0);
+            assert_eq!(wire::send(&mut peer, b"pong").await.unwrap(), 4);
+            assert_eq!(read.await.unwrap(), 4);
+        }
+        assert_eq!(&buf, b"pong");
+    });
+}
+
+#[test]
+fn joined_stream_uses_independent_input_and_output() {
+    use std::io::IoSlice;
+    use tokio::io::AsyncWrite;
+    run_socket_test(async {
+        let (mut sender, input) = duplex(3);
+        let (output, mut receiver) = duplex(4);
+        let vectored = output.is_write_vectored();
+        let (mut reader, mut writer) = wire::split(wire::join(input, output));
+        assert_eq!(writer.is_write_vectored(), vectored);
+        assert_eq!(wire::send(&mut sender, b"abc").await.unwrap(), 3);
+        let mut buf = [0; 5];
+        assert_eq!(wire::receive(&mut reader, &mut buf).await.unwrap(), 3);
+        assert_eq!(&buf[..3], b"abc");
+        let parts = [IoSlice::new(b"12"), IoSlice::new(b"345")];
+        let n = poll_fn(|cx| Pin::new(&mut writer).poll_write_vectored(cx, &parts)).await.unwrap();
+        assert_eq!(n, if vectored { 4 } else { 2 });
+        wire::flush(&mut writer).await.unwrap();
+        wire::shutdown(&mut writer).await.unwrap();
+        assert_eq!(wire::receive(&mut receiver, &mut buf).await.unwrap(), n);
+        assert_eq!(&buf[..n], &b"12345"[..n]);
+        assert_eq!(wire::receive(&mut receiver, &mut buf).await.unwrap(), 0);
+    });
+}

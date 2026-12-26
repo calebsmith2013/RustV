@@ -7,10 +7,11 @@ use super::protocol::{
 };
 use std::sync::Arc;
 use tokio::{
-    io::{AsyncRead, AsyncWrite, ReadHalf, WriteHalf},
+    io::{AsyncRead, AsyncWrite},
     net::TcpStream,
     sync::Mutex,
 };
+use socket_io::{ReadHalf, WriteHalf};
 use rustls::pki_types::ServerName;
 
 mod codec {
@@ -212,7 +213,7 @@ pub struct WebSocket(Shared<Duplex>, bool);
 
 impl WebSocket {
     async fn new(socket: Wire, server: bool, data: Vec<u8>) -> Self {
-        let (input, output) = tokio::io::split(socket);
+        let (input, output) = socket_io::split(socket);
         Self(
             Shared::new(Duplex {
                 input: Mutex::new(Reader {

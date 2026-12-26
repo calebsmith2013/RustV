@@ -58,3 +58,99 @@ pub(super) async fn append<T: AsyncRead + Unpin + ?Sized>(
     part.used += n;
     ok(n)
 }
+
+// One reader and one writer may wait on the same connection. Lock only
+// for a single poll. Neither half keeps a guard while waiting for I/O.
+use std::{io::IoSlice, sync::{Arc, Mutex}, task::{Context, Poll}};
+
+pub(crate) struct ReadHalf<T> { Arc<Mutex<T>> stream }
+pub(crate) struct WriteHalf<T> { Arc<Mutex<T>> stream }
+
+// Share one duplex stream between independently scheduled operations.
+pub(crate) fn split<T>(T stream) -> (ReadHalf<T>, WriteHalf<T>) {
+    let stream = Arc::new(Mutex::new(stream));
+    (ReadHalf { stream: stream.clone() }, WriteHalf { stream })
+}
+
+impl<T: AsyncRead + Unpin> AsyncRead for ReadHalf<T> {
+    // Register the reader's own task before releasing the stream.
+    fn poll_read(self: Pin<&mut Self>, &mut Context<'_> cx,
+                 &mut ReadBuf<'_> target) -> Poll<io::Result<()>> {
+        Pin::new(&mut *self.stream.lock().unwrap()).poll_read(cx, target)
+    }
+}
+
+impl<T: AsyncWrite + Unpin> AsyncWrite for WriteHalf<T> {
+    // Return progress for a single borrowed block.
+    fn poll_write(self: Pin<&mut Self>, &mut Context<'_> cx,
+                  &[u8] data) -> Poll<io::Result<usize>> {
+        Pin::new(&mut *self.stream.lock().unwrap()).poll_write(cx, data)
+    }
+
+    // Preserve the native scatter/gather capability.
+    fn is_write_vectored(&self) -> bool {
+        self.stream.lock().unwrap().is_write_vectored()
+    }
+
+    // Pass slices directly to a transport that can write several at once.
+    fn poll_write_vectored(self: Pin<&mut Self>, &mut Context<'_> cx,
+                           &[IoSlice<'_>] chunks) -> Poll<io::Result<usize>> {
+        Pin::new(&mut *self.stream.lock().unwrap()).poll_write_vectored(cx, chunks)
+    }
+
+    // A pending flush must leave the other half free to receive.
+    fn poll_flush(self: Pin<&mut Self>, &mut Context<'_> cx) -> Poll<io::Result<()>> {
+        Pin::new(&mut *self.stream.lock().unwrap()).poll_flush(cx)
+    }
+
+    // Stop output while the peer can still finish sending data.
+    fn poll_shutdown(self: Pin<&mut Self>, &mut Context<'_> cx) -> Poll<io::Result<()>> {
+        Pin::new(&mut *self.stream.lock().unwrap()).poll_shutdown(cx)
+    }
+}
+
+// A verified TLS upgrade takes ownership of both previously separate
+// directions. Neither direction can be used by the retired plaintext slot.
+pub(super) struct Joined<R,W> { R reader, W writer }
+
+// Combine the two owned endpoints without acquiring another socket.
+pub(super) fn join<R,W>(R reader, W writer) -> Joined<R,W> {
+    Joined { reader, writer }
+}
+
+impl<R: AsyncRead + Unpin, W: Unpin> AsyncRead for Joined<R,W> {
+    // Only the read side receives a destination.
+    fn poll_read(mut self: Pin<&mut Self>, &mut Context<'_> cx,
+                 &mut ReadBuf<'_> target) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.reader).poll_read(cx, target)
+    }
+}
+
+impl<R: Unpin, W: AsyncWrite + Unpin> AsyncWrite for Joined<R,W> {
+    // Only the output side receives the outgoing record.
+    fn poll_write(mut self: Pin<&mut Self>, &mut Context<'_> cx,
+                  &[u8] data) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.writer).poll_write(cx, data)
+    }
+
+    // Keep the underlying writer's scatter/gather hint.
+    fn is_write_vectored(&self) -> bool {
+        self.writer.is_write_vectored()
+    }
+
+    // Forward all parts in one poll and report the accepted prefix.
+    fn poll_write_vectored(mut self: Pin<&mut Self>, &mut Context<'_> cx,
+                           &[IoSlice<'_>] chunks) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.writer).poll_write_vectored(cx, chunks)
+    }
+
+    // Flush pending writes without reading.
+    fn poll_flush(mut self: Pin<&mut Self>, &mut Context<'_> cx) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.writer).poll_flush(cx)
+    }
+
+    // Leave the receive direction intact on shutdown.
+    fn poll_shutdown(mut self: Pin<&mut Self>, &mut Context<'_> cx) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.writer).poll_shutdown(cx)
+    }
+}

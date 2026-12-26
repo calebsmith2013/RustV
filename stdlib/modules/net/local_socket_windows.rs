@@ -11,8 +11,8 @@ pub struct LocalConnection {
     writer: Mutex<Pin<Box<dyn AsyncWrite + Send>>>,
     interval: RwLock<Wait>,
 }
-fn connection<T: AsyncRead + AsyncWrite + Send + 'static>(pipe:T, interval:Wait) -> LocalStream {
-    let (read,write)=tokio::io::split(pipe);
+fn connection<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>(pipe:T, interval:Wait) -> LocalStream {
+    let (read,write)=crate::net::socket_io::split(pipe);
     Arc::new(LocalConnection { reader:Mutex::new(BufReader::new(Box::pin(read))),writer:Mutex::new(Box::pin(write)),interval:RwLock::new(interval) })
 }
 include!("local_frames.rs");
