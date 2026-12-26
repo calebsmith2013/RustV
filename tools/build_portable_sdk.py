@@ -231,6 +231,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("url_scope", [core_source(name) for name in urls], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
     translate("tls_io", [core_source("tls_io"), core_source("web_roots")], "emit-sync", "--inline")
+    translate("task_buffer", [ROOT / "stdlib/modules/task/task_buffer.rv"], "project", "lower")
     translate("hash_compare", [ROOT / "stdlib/modules/hash/hash_compare.rv"], "project", "lower")
     for module, names in (("net", ("net_host", "socket_io", "tls_client")), ("http", ("http_listener", "http_server"))):
         for name in names:
@@ -262,7 +263,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("bytes", [core_source(name)
                         for name in ("bytes", "byte_search", "byte_runs", "byte_segments", "utf8_decode", "utf8_text", "utf8_convert")], "emit-sync")
     translate("checksum", [ROOT / "core/compression/checksum.rv"], "emit-sync", "--slices")
-    translate("task_state", [ROOT / "core/runtime/task_state.rv", ROOT / "core/runtime/task_schedule.rv"], "emit-sync", "--inline")
+    translate("task_state", [ROOT / "core/runtime/task_state.rv", ROOT / "core/runtime/task_schedule.rv", ROOT / "core/runtime/task_queue.rv"], "emit-sync", "--inline")
     translate("hash", [core_source(name) for name in ("hash", "blake3", "blake3_compress", "blake3_files", "hash_files")],
               "emit-sync", "--inline")
     translate("local_page", [ROOT / "core/http/local_page.rv"], "emit-sync", "--inline")

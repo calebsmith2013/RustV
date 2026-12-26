@@ -1,0 +1,314 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Hold opaque application values and executor wakers under one short
+// lock. Never invoke a waker or destroy a payload while holding the lock.
+use super::task_cache::state::{self, rv__Offer as Offer, rv__Pull as Pull};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    future::poll_fn,
+    sync::{Arc, Mutex},
+    task::{Poll, Waker},
+    time::Duration,
+};
+use tokio::sync::mpsc::error::{SendError, SendTimeoutError, TryRecvError, TrySendError};
+
+type Tickets = BTreeMap<u128, Option<Waker>>;
+
+struct Buffer<T> {
+    values: VecDeque<T>,
+    sealed: bool,
+    reader: Option<Waker>,
+    writers: Tickets,
+}
+
+struct Queue<T> {
+    capacity: usize,
+    buffer: Mutex<Buffer<T>>,
+}
+
+struct Producers<T>(Arc<Queue<T>>);
+pub struct Sender<T>(Arc<Producers<T>>);
+pub struct Receiver<T>(Arc<Queue<T>>);
+
+// A full channel keeps no storage for pending messages. Each sending
+// future retains its own value until RustV commits the transfer.
+pub fn channel<T>(usize capacity) -> (Sender<T>, Receiver<T>) {
+    assert!(capacity > 0);
+    let shared = Arc::new(Queue {
+        capacity,
+        buffer: Mutex::new(Buffer {
+            values: VecDeque::new(),
+            sealed: false,
+            reader: None,
+            writers: BTreeMap::new(),
+        }),
+    });
+    (Sender(Arc::new(Producers(shared.clone()))), Receiver(shared))
+}
+
+impl<T> Clone for Sender<T> {
+    // Only the last producer closes its end of the channel.
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+// Leave the ticket in place until its producer actually runs or cancels.
+fn first_writer(&mut Tickets writers) -> Option<Waker> {
+    writers.first_entry()?.get_mut().take()
+}
+
+// Notify an extracted waker after leaving the critical section.
+fn signal(Option<Waker> event) {
+    if let Some(waker) = event {
+        waker.wake();
+    }
+}
+
+impl<T> Queue<T> {
+    // Move the old buffers outside the mutex before releasing their owners.
+    fn seal(&self, bool discard) {
+        let mut guard = self.buffer.lock().unwrap();
+        let buffer = &mut *guard;
+        let mut released = None;
+        let mut wake = None;
+        state::rv__queue_close(
+            buffer.sealed, discard,
+            || released = Some(std::mem::take(&mut buffer.values)),
+            || {
+                buffer.sealed = true;
+                wake = Some((buffer.reader.take(), std::mem::take(&mut buffer.writers)));
+            },
+        );
+        drop(guard);
+        if let Some((reader, writers)) = wake {
+            signal(reader);
+            for waker in writers.into_values().flatten() {
+                waker.wake();
+            }
+        }
+    }
+}
+
+impl<T> Drop for Producers<T> {
+    // The reader can still drain values after the last producer goes away.
+    fn drop(&mut self) {
+        self.0.seal(false);
+    }
+}
+
+impl<T> Drop for Receiver<T> {
+    // Dropping the final reader releases every undelivered value.
+    fn drop(&mut self) {
+        self.0.seal(true);
+    }
+}
+
+struct Writing<'a, T> {
+    queue: &'a Queue<T>,
+    ticket: Option<u128>,
+    value: Option<T>,
+}
+
+impl<T> Writing<'_, T> {
+    // Registration and admission share one critical section. A try-send
+    // has no waker, so a full queue never registers it for a future turn.
+    fn offer(&mut self, Option<Waker> waiter) -> Poll<bool> {
+        let mut retired = None;
+        let mut reader = None;
+        let mut next = None;
+        let mut buffer = self.queue.buffer.lock().unwrap();
+        let first = buffer.writers.keys().next().copied() == self.ticket;
+        let outcome = state::rv__queue_offer(
+            buffer.sealed, self.queue.capacity as u64, buffer.values.len() as u64, first,
+            || buffer.values.push_back(self.value.take().unwrap()),
+        );
+        let result = match outcome {
+            Offer::v_Closed => Poll::Ready(false),
+            Offer::v_Full => {
+                if let Some(waker) = waiter {
+                    // Reset numbering whenever the queue empties. Waking a
+                    // producer takes its waker but preserves its position.
+                    let key = *self.ticket.get_or_insert_with(|| {
+                        buffer.writers.keys().next_back().map_or(0, |id| id+1)
+                    });
+                    retired = buffer.writers.insert(key, Some(waker)).flatten();
+                }
+                Poll::Pending
+            }
+            Offer::v_Stored(room) => {
+                if let Some(id) = self.ticket.take() {
+                    retired = buffer.writers.remove(&id).flatten();
+                }
+                reader = buffer.reader.take();
+                if room {
+                    next = first_writer(&mut buffer.writers);
+                }
+                Poll::Ready(true)
+            }
+        };
+        drop(buffer);
+        drop(retired);
+        signal(reader);
+        signal(next);
+        result
+    }
+
+    // Charge the scheduler only for a completed attempt. A suspended
+    // operation can resume on a different task with a different waker.
+    async fn wait(&mut self) -> bool {
+        await_rust(poll_fn(|cx| {
+            let budget = std::task::ready!(tokio::task::coop::poll_proceed(cx));
+            let result = self.offer(Some(cx.waker().clone()));
+            if result.is_ready() { budget.made_progress(); }
+            result
+        }))
+    }
+}
+
+impl<T> Drop for Writing<'_, T> {
+    // A cancelled front writer may already have received the only wake.
+    // Hand that vacancy on before dropping its uncommitted message.
+    fn drop(&mut self) {
+        let Some(id) = self.ticket else { return; };
+        let mut buffer = self.queue.buffer.lock().unwrap();
+        let first = buffer.writers.keys().next() == Some(&id);
+        let removed = buffer.writers.remove(&id);
+        let next = if state::rv__queue_turn(
+            buffer.sealed, self.queue.capacity as u64, buffer.values.len() as u64, first,
+        ) {
+            first_writer(&mut buffer.writers)
+        } else { None };
+        drop(buffer);
+        drop(removed);
+        signal(next);
+    }
+}
+
+impl<T> Sender<T> {
+    // A send owns the payload until it is stored or returned to the caller.
+    fn writing(&self, T value) -> Writing<'_, T> {
+        Writing { queue: &self.0.0, ticket: None, value: Some(value) }
+    }
+
+    // Wait for admission, returning the original value if the reader left.
+    pub async fn send(&self, T value) -> Result<(), SendError<T>> {
+        let mut write = self.writing(value);
+        if await_rust(write.wait()) { ok(()) }
+        else { err(SendError(write.value.take().unwrap())) }
+    }
+
+    // Preserve the native Rust caller's distinction between full and closed.
+    pub fn try_send(&self, T value) -> Result<(), TrySendError<T>> {
+        let mut write = self.writing(value);
+        match write.offer(None) {
+            Poll::Ready(true) => ok(()),
+            Poll::Ready(false) => err(TrySendError::Closed(write.value.take().unwrap())),
+            Poll::Pending => err(TrySendError::Full(write.value.take().unwrap())),
+        }
+    }
+
+    // Cancelling the wait before admission removes the registration.
+    pub async fn send_timeout(&self, T value, Duration limit) -> Result<(), SendTimeoutError<T>> {
+        let mut write = self.writing(value);
+        let outcome = await_rust(tokio::time::timeout(limit, write.wait()));
+        match outcome {
+            Ok(true) => ok(()),
+            Ok(false) => err(SendTimeoutError::Closed(write.value.take().unwrap())),
+            Err(_) => err(SendTimeoutError::Timeout(write.value.take().unwrap())),
+        }
+    }
+
+    // Report closure even when a reader has yet to drain buffered messages.
+    pub fn is_closed(&self) -> bool { self.0.0.buffer.lock().unwrap().sealed }
+
+    // Report the configured queue capacity for task inspection.
+    pub fn max_capacity(&self) -> usize { self.0.0.capacity }
+
+    // Return the number of unoccupied message slots.
+    pub fn capacity(&self) -> usize {
+        self.max_capacity() - self.0.0.buffer.lock().unwrap().values.len()
+    }
+}
+
+struct Reading<'a, T> {
+    queue: &'a Queue<T>,
+    registered: bool,
+}
+
+impl<T> Reading<'_, T> {
+    // The receiver is borrowed exclusively. Only a successful removal
+    // can free a slot, even if a selection polls several ready channels.
+    fn pull(&mut self, Option<Waker> waiter) -> Poll<Option<T>> {
+        let mut next = None;
+        let mut value = None;
+        let mut buffer = self.queue.buffer.lock().unwrap();
+        let outcome = state::rv__queue_pull(
+            buffer.sealed, buffer.values.len() as u64,
+            || value = buffer.values.pop_front(),
+        );
+        let retired = buffer.reader.take();
+        self.registered = false;
+        let result = match outcome {
+            Pull::v_Closed => Poll::Ready(None),
+            Pull::v_Empty => {
+                self.registered = waiter.is_some();
+                buffer.reader = waiter;
+                Poll::Pending
+            }
+            Pull::v_Message => {
+                next = first_writer(&mut buffer.writers);
+                Poll::Ready(value)
+            }
+        };
+        drop(buffer);
+        drop(retired);
+        signal(next);
+        result
+    }
+}
+
+impl<T> Drop for Reading<'_, T> {
+    // Removing a losing receive must leave the next message untouched.
+    fn drop(&mut self) {
+        if self.registered {
+            let retired = self.queue.buffer.lock().unwrap().reader.take();
+            drop(retired);
+        }
+    }
+}
+
+impl<T> Receiver<T> {
+    // Close admission, wake writers and leave already stored values available.
+    pub fn close(&mut self) { self.0.seal(false); }
+
+    // Count immediately readable messages for task inspection.
+    pub fn len(&self) -> usize { self.0.buffer.lock().unwrap().values.len() }
+
+    // An empty, open receiver may still have a future message.
+    pub fn is_empty(&self) -> bool { self.len() == 0 }
+
+    // Report the immutable capacity without locking the queue.
+    pub fn max_capacity(&self) -> usize { self.0.capacity }
+
+    // Return immediately without retaining a waker when no message is ready.
+    pub fn try_recv(&mut self) -> Result<T, TryRecvError> {
+        let mut read = Reading { queue: &self.0, registered: false };
+        match read.pull(None) {
+            Poll::Ready(Some(value)) => ok(value),
+            Poll::Ready(None) => err(TryRecvError::Disconnected),
+            Poll::Pending => err(TryRecvError::Empty),
+        }
+    }
+
+    // Wait for a committed value or the end of a drained queue.
+    pub async fn recv(&mut self) -> Option<T> {
+        let mut read = Reading { queue: &self.0, registered: false };
+        await_rust(poll_fn(|cx| {
+            let budget = std::task::ready!(tokio::task::coop::poll_proceed(cx));
+            let result = read.pull(Some(cx.waker().clone()));
+            if result.is_ready() { budget.made_progress(); }
+            result
+        }))
+    }
+}

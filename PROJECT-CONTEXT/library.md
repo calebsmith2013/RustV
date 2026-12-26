@@ -1789,6 +1789,8 @@ On a shared x86-64 Linux host, 15 interleaved optimized runs of 300,000 send/rec
 
 `tests/programs/concurrency/task_jobs.rv` exercises order, failures, cancellation, backoff and closure captures, including a job that depends on a later submission. Run `python3 tests/stages/task_channels.py` for the fixture, invalid calls and reference examples.
 
+`core/runtime/task_queue.rv` governs admission, FIFO handoff and draining. The native RustV adapter `stdlib/modules/task/task_buffer.rv` stores values and wakers. Release the mutex before waking or dropping them. The sender and receiver use Tokio's error types and cooperative budget. A waiting writer keeps its place without consuming space. Only a first writer can use a vacancy. Removing that writer must alert its successor if space is still available. Check `python3 tools/contracts.py stdlib.task_policy stdlib.task_inspection --stage 2`. The inspector creates its snapshot exclusively at program startup, so keep its contract in a separate batch with one test.
+
 `stdlib/modules/task/task_channels.rs` backs the text and typed RustV APIs with one bounded queue implementation. Unparameterized handles default to text for compatibility. Selection polls receives in one task and stops after the first message, since separate consumers could remove messages from losing queues. Closing first signals the task holding the receive lock so an idle reader can finish. Cancellation is sticky and cooperative. Child tokens observe ancestors directly, without background tasks or a list of children. `send_timeout` distinguishes a full queue from a closed one and never retries in the background. Run `python3 tests/stages/task_channels.py` after `make compiler build/rustv2`.
 
 ## Hashable keys

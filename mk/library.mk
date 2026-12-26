@@ -228,7 +228,8 @@ build/url_scope.rs: $(URL_SOURCES) core/url/url_idna.bin core/url/url_mappings.b
 
 # Native RustV implements comparison, sockets, TLS and HTTP. Lowering writes
 # to stdout, so use the same staging and change detection as emit-module.
-NATIVE_ADAPTERS := build/hash_compare.rs build/net_host.rs build/socket_io.rs build/tls_client.rs \
+build/task_buffer.rs: stdlib/modules/task/task_buffer.rv
+NATIVE_ADAPTERS := build/hash_compare.rs build/task_buffer.rs build/net_host.rs build/socket_io.rs build/tls_client.rs \
     build/http_listener.rs build/http_server.rs
 build/http_listener.rs build/http_server.rs: build/%.rs: stdlib/modules/http/%.rv
 build/hash_compare.rs: stdlib/modules/hash/hash_compare.rv
@@ -245,7 +246,7 @@ WEBSOCKET_SOURCES := core/hash/digest_blocks.rv core/hash/sha1.rv core/net/webso
 build/websocket.rs: $(WEBSOCKET_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(WEBSOCKET_SOURCES))
 
-TASK_STATE := core/runtime/task_state.rv core/runtime/task_schedule.rv
+TASK_STATE := core/runtime/task_state.rv core/runtime/task_schedule.rv core/runtime/task_queue.rv
 build/task_state.rs: $(TASK_STATE) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(TASK_STATE))
 

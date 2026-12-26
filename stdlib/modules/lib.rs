@@ -189,6 +189,13 @@ pub mod ranges;
 pub mod time;
 #[path = "task/task_cache.rs"]
 mod task_cache;
+#[doc(hidden)]
+pub mod task_buffer {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/task_buffer.rs"));
+}
+#[cfg(test)]
+#[path = "tests/task_buffer.rs"]
+mod task_buffer_tests;
 #[path = "task/task_channels.rs"]
 mod task_channels;
 #[path = "task/task_jobs.rs"]

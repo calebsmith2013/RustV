@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A suspended producer owns a place in line, never a message slot.
+// The host keeps the values opaque so the queue can move non-Clone data.
+eq enum _Offer { Closed, Full, Stored(bool) }
+eq enum _Pull { Closed, Empty, Message }
+
+// A vacant slot belongs to the first waiting writer. Cancelling another
+// writer cannot move the front or create capacity.
+fn _queue_turn(bool sealed, int capacity, int used, bool first) -> bool {
+    !sealed && first && used < capacity
+}
+
+// Commit the value before waking a reader. With several vacancies the
+// next producer must run too, even if there is no further read.
+fn _queue_offer(bool sealed, int capacity, int used, bool first,
+                mut fn() -> unit store) -> _Offer {
+    if sealed { return _Offer::Closed; }
+    if !_queue_turn(sealed,capacity,used,first) { return _Offer::Full; }
+    store();
+    _Offer::Stored(used+1 < capacity)
+}
+
+// A normal close preserves buffered values until the final receive.
+// A cancelled or empty poll leaves every slot untouched.
+fn _queue_pull(bool sealed, int used, mut fn() -> unit take) -> _Pull {
+    if used!=0 {
+        take();
+        return _Pull::Message;
+    }
+    if sealed { _Pull::Closed } else { _Pull::Empty }
+}
+
+// The receiver can be dropped after a previous close. Discard remaining
+// values in that case too, and wake all blocked producers on the first seal.
+fn _queue_close(bool sealed, bool discard, mut fn() -> unit clear,
+                mut fn() -> unit notify) -> unit {
+    if discard { clear(); }
+    if !sealed { notify(); }
+}

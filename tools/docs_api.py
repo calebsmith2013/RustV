@@ -395,6 +395,7 @@ def rustv_sources():
     yield "stats", ROOT / "core/stats/stats_table.rv"
     yield "task", ROOT / "core/runtime/task_state.rv"
     yield "task", ROOT / "core/runtime/task_schedule.rv"
+    yield "task", ROOT / "core/runtime/task_queue.rv"
 
 
 def lantern_sources(root=ROOT):

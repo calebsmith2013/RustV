@@ -242,6 +242,8 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/uuid_native.rs build/uuid_native-stage2.rs
 	build/rustv2 emit-module core/task/task.rv -o build/task-stage2.rs
 	cmp build/task.rs build/task-stage2.rs
+	build/rustv2 project lower stdlib/modules/task/task_buffer.rv >build/task_buffer-stage2.rs
+	cmp build/task_buffer.rs build/task_buffer-stage2.rs
 	build/rustv2 emit-sync --inline $(TASK_STATE) -o build/task_state-stage2.rs
 	cmp build/task_state.rs build/task_state-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::native_core::rustv core/system/system.rv -o build/system-stage2.rs

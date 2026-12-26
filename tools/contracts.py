@@ -218,7 +218,7 @@ COMPANIONS = {
                            "decimal", "decimal_shortest", "csv_float"),
     "stdlib.system": ("desktop_messages", "json_string", "json_path"),
     "stdlib.tls_io": ("tls_io", "web_roots"),
-    "stdlib.task_policy": ("task", "task_state", "task_schedule"),
+    "stdlib.task_policy": ("task", "task_state", "task_schedule", "task_queue"),
     "stdlib.url_policy": (
         "unicode_properties", "url", "url_address", "url_parts", "url_number", "url_punycode",
         "url_idna", "url_host", "url_path", "url_value", "url_transport", "url_scope",
@@ -1230,6 +1230,9 @@ def run_batch(suites, args, measurement=None, root=ROOT):
     with run_directory() as tmp, eeprom_directory(suites, tmp) as chip:
         work = Path(tmp)
         env["TMPDIR"] = tmp
+        if suites[0]["name"] == "stdlib.task_inspection":
+            # Each process creates its snapshot exclusively.
+            env["RUSTV_TASK_SNAPSHOT"] = str(work / "tasks.json")
         if any(suite["name"] == "stdlib.test" for suite in suites):
             assertion_fixtures(work)
             env["RUSTV_CONTRACT_FIXTURES"] = os.name
@@ -1361,8 +1364,8 @@ def batches(group, area):
         if name in owners:
             shared[owners[name]].append(suite)
         # Environment trials inherit non-Unicode values. Virtual timers
-        # pause the entire scheduler. Isolate both from other programs.
-        elif name in {"stdlib.env", "stdlib.clock_virtual"} or name in STORAGE_SUITES or name in TARGET_SOURCES or any(
+        # pause the scheduler. The inspector must own a fresh file.
+        elif name in {"stdlib.env", "stdlib.clock_virtual", "stdlib.task_inspection"} or name in STORAGE_SUITES or name in TARGET_SOURCES or any(
                 module in FRAGMENTS or module in HOST_MODULES for module in modules):
             yield [suite]
         else:

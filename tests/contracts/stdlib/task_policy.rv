@@ -777,3 +777,46 @@ fn test_group_lifetime() -> result<unit> {
         ok(())
     })
 }
+
+fn test_queue_admission_and_drain() -> result<unit> {
+    trials(|n| {
+        let capacity = 1+draw(n,0)%1024;
+        let used = draw(n,1)%capacity;
+        for size in [0,used,capacity-1,capacity,capacity+1] {
+            for sealed in [false,true] {
+                for first in [false,true] {
+                    let mut stores = 0;
+                    let ready = first && !sealed && size < capacity;
+                    test.equal(_queue_turn(sealed,capacity,size,first),ready);
+                    let offer = _queue_offer(sealed,capacity,size,first,|| { stores+=1; });
+                    if ready {
+                        test.equal(offer,_Offer::Stored(size+1<capacity));
+                        test.equal(stores,1);
+                    } else {
+                        test.equal(offer,if sealed { _Offer::Closed } else { _Offer::Full });
+                        test.equal(stores,0);
+                    }
+                }
+                let mut taken = 0;
+                let result = _queue_pull(sealed,size,|| { taken+=1; });
+                if size>0 {
+                    test.equal(result,_Pull::Message);
+                    test.equal(taken,1);
+                } else {
+                    test.equal(result,if sealed { _Pull::Closed } else { _Pull::Empty });
+                    test.equal(taken,0);
+                }
+            }
+        }
+        for sealed in [false,true] {
+            for drop in [false,true] {
+                let mut released = 0;
+                let mut wakes = 0;
+                _queue_close(sealed,drop,|| { released+=1; },|| { wakes+=1; });
+                test.equal(released,if drop { 1 } else { 0 });
+                test.equal(wakes,if sealed { 0 } else { 1 });
+            }
+        }
+        ok(())
+    })
+}

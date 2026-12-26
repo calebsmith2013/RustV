@@ -75,6 +75,7 @@ outputs = {output.name: sources for output, sources in contract_coverage.inputs(
 assert outputs["hash_compare.rs"] == ["stdlib/modules/hash/hash_compare.rv"]
 assert outputs["http_listener.rs"] == ["stdlib/modules/http/http_listener.rv"]
 assert outputs["http_server.rs"] == ["stdlib/modules/http/http_server.rv"]
+assert outputs["task_buffer.rs"] == ["stdlib/modules/task/task_buffer.rv"]
 assert outputs["net_host.rs"] == ["stdlib/modules/net/net_host.rv"]
 assert outputs["socket_io.rs"] == ["stdlib/modules/net/socket_io.rv"]
 assert outputs["tls_client.rs"] == ["stdlib/modules/net/tls_client.rv"]
@@ -261,10 +262,13 @@ assert [calendar, retry, listener] in list(contracts.batches([calendar, files, r
 paused, = contracts.select(report["suites"], ["stdlib.clock_virtual"])
 assert {"test_virtual_timer_intervals", "test_virtual_timer_jumps"} <= set(paused["properties"])
 assert [paused] in list(contracts.batches([calendar, paused, listener], "stdlib"))
+inspected, = contracts.select(report["suites"], ["stdlib.task_inspection"])
+assert list(inspected["properties"]) == ["test_inspected_channels"]
+assert [inspected] in list(contracts.batches([calendar, inspected, listener], "stdlib"))
 tasks, = contracts.select(report["suites"], ["stdlib.task_policy"])
 assert {"test_worker_and_channel_limits", "test_cache_slot_ownership", "test_capped_delays",
         "test_collector_drains_after_failure", "test_queue_rotation_and_revisions"} <= set(tasks["properties"])
-assert contracts.COMPANIONS[tasks["name"]] == ("task", "task_state", "task_schedule")
+assert contracts.COMPANIONS[tasks["name"]] == ("task", "task_state", "task_schedule", "task_queue")
 urls, = contracts.select(report["suites"], ["stdlib.url_policy"])
 assert {"test_socket_records", "test_origin_and_user_fields", "test_punycode_scalar_limits"} <= set(urls["properties"])
 assert "test_url_invalid_blocks" in urls["properties"]

@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run this test in its own process. Each inspector owns a fresh output file.
+use std env;
+use std fs;
+use std json;
+use std task;
+use std test;
+use std time;
+
+fn check_waiting_queues(path snapshot, int size) -> result<unit> {
+    let start = time.monotonic_ms();
+    while time.monotonic_ms()-start < 15000 {
+        let view = json.parse(fs.read_text_bounded(snapshot,1048576)?)?;
+        let mut full = false;
+        let mut empty = false;
+        for job in json.array(option_ok_or(json.get(view,"tasks"),"missing tasks")?)? {
+            let some(wait) = json.get(job,"wait") else { continue; };
+            let some(operation) = json.get(wait,"operation") else { continue; };
+            let name = json.text(operation);
+            if name!=some("task.send") && name!=some("task.receive") { continue; }
+            let used = json.int(option_ok_or(json.get(wait,"queued"),"missing queue length")?);
+            let limit = json.int(option_ok_or(json.get(wait,"capacity"),"missing queue capacity")?);
+            if name==some("task.send") {
+                test.equal((used,limit),(some(size),some(size)));
+                full = true;
+            } else {
+                test.equal((used,limit),(some(0),some(size+1)));
+                empty = true;
+            }
+        }
+        if full && empty { return ok(()); }
+        time.sleep(5);
+    }
+    err("did not see both the blocked send and receive")
+}
+
+fn test_inspected_channels() -> result<unit> {
+    let some(snapshot) = env.path("RUSTV_TASK_SNAPSHOT") else {
+        return err("use tools/contracts.py stdlib.task_inspection for the inspector");
+    };
+    let first = trial_inputs()?[0];
+    trials(|n| {
+        let size = 1+draw(n,0)%9;
+        let full: task.Channel<int> = task.channel_of(size)?;
+        let empty: task.Channel<int> = task.channel_of(size+1)?;
+        for i in 0..size { task.send(full.sender,i)?; }
+        let jobs: task.Group<bool> = task.group();
+        task.submit(jobs,n,|value| is_ok(task.send(full.sender,value)));
+        task.submit(jobs,n,|value| task.receive(empty.receiver)==some(value));
+        // Observe both waits before releasing either. Later inputs exercise
+        // the same deliveries without paying a sampling interval per trial.
+        if n==first { check_waiting_queues(snapshot,size)?; }
+        task.send(empty.sender,n)?;
+        for i in 0..size { test.equal(task.receive(full.receiver),some(i)); }
+        test.equal(task.receive(full.receiver),some(n));
+        test.equal(task.next(jobs)?,some(true));
+        test.equal(task.next(jobs)?,some(true));
+        test.equal(task.next(jobs)?,none());
+        ok(())
+    })
+}

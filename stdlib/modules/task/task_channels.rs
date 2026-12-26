@@ -11,7 +11,8 @@ use std::{
     task::Poll,
     time::Duration,
 };
-use tokio::sync::{mpsc, watch, Mutex};
+use super::task_buffer;
+use tokio::sync::{mpsc::error, watch, Mutex};
 use tokio::time::Instant;
 
 #[derive(Clone)]
@@ -138,10 +139,10 @@ pub async fn rv_wait_cancelled(token: Cancellation) {
     token.wait().await;
 }
 
-pub type Sender<T = String> = mpsc::Sender<T>;
+pub type Sender<T = String> = task_buffer::Sender<T>;
 
 struct Inbox<T> {
-    queue: Mutex<mpsc::Receiver<T>>,
+    queue: Mutex<task_buffer::Receiver<T>>,
     closing: Cancellation,
     first: AtomicUsize,
 }
@@ -176,7 +177,7 @@ pub async fn rv_channel_of<T>(capacity: u64) -> Result<Channel<T>, String> {
         capacity,
         usize::MAX as u64,
         tokio::sync::Semaphore::MAX_PERMITS as u64,
-        |plan| endpoints = Some((mpsc::channel(plan.p_capacity as usize), plan.p_first)),
+        |plan| endpoints = Some((task_buffer::channel(plan.p_capacity as usize), plan.p_first)),
     )?;
     let ((sender, receiver), first) = endpoints.expect("validated channel capacity");
     Ok(Channel {
@@ -205,15 +206,15 @@ impl<T> rustv_std::RvAction<(SendMode,), Option<bool>> for Delivery<T> {
             }
             SendMode::v_Immediate => match sender.try_send(value) {
                 Ok(()) => Some(true),
-                Err(mpsc::error::TrySendError::Full(_)) => Some(false),
-                Err(mpsc::error::TrySendError::Closed(_)) => None,
+                Err(error::TrySendError::Full(_)) => Some(false),
+                Err(error::TrySendError::Closed(_)) => None,
             },
             SendMode::v_Timed(ms) => {
                 let _wait = rustv_std::trace::waiting("task.send_timeout", size);
                 match sender.send_timeout(value, Duration::from_millis(ms)).await {
                     Ok(()) => Some(true),
-                    Err(mpsc::error::SendTimeoutError::Timeout(_)) => Some(false),
-                    Err(mpsc::error::SendTimeoutError::Closed(_)) => None,
+                    Err(error::SendTimeoutError::Timeout(_)) => Some(false),
+                    Err(error::SendTimeoutError::Closed(_)) => None,
                 }
             }
         }
@@ -397,8 +398,8 @@ pub async fn rv_try_receive<T>(receiver: Receiver<T>) -> Result<Option<T>, Strin
                 output = Some(value);
                 Some(true)
             }
-            Err(mpsc::error::TryRecvError::Empty) => Some(false),
-            Err(mpsc::error::TryRecvError::Disconnected) => None,
+            Err(error::TryRecvError::Empty) => Some(false),
+            Err(error::TryRecvError::Disconnected) => None,
         }
     })?;
     debug_assert_eq!(found, output.is_some());

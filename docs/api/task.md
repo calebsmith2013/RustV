@@ -70,6 +70,10 @@ Make a bounded `task.Channel<T>` with a `task.Sender<T>` and a `task.Receiver<T>
 
 Try to enqueue immediately. Returns `ok(true)` on success, `ok(false)` if full or an error if closed.
 
+Blocked senders wait in arrival order. A timed-out send leaves its
+message out of the queue. Closing the receiver wakes blocked senders and
+keeps messages already queued available to read.
+
 ### `task.try_receive`
 
 Take the next message immediately. Returns `ok(none())` if empty or another reader is busy, and an error if the queue is closed and drained.
