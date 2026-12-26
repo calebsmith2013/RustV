@@ -3955,6 +3955,14 @@ python3 tools/contracts.py stdlib.bytes --seed 42 --cases 128
 python3 tools/contracts.py stdlib.bytes --seed 42 --from-draw 128 --cases 128
 ```
 
+For example, run
+`python3 tools/contracts.py stdlib.csv stdlib.datagrid stdlib.webapp --stage 2 --seed 1393137 --from-draw 0 --cases 96 --sdk-coverage`.
+The CSV test seeks to a valid row before trying the generated index.
+A failed seek must leave that row readable. The grid pages forward
+from its last row without wrapping. The web tests preserve a one-byte
+range even when its start has hundreds of leading zeros. Keep a normal
+run as well for the largest allocations and exact capacity limits.
+
 Use `--from-input VALUE` to give every property `--cases` consecutive
 integers beginning at that value. This skips the fixed boundaries and
 the random draws. For example, run all 512 wall patterns at all nine

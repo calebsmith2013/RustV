@@ -708,6 +708,15 @@ fn test_physics_tick_limits() -> result<unit> {
             p.ticks(after) != 1 || ph_body(w,1)? != ball {
             return err("wrong displacement or rotation at the subdivision limit");
         }
+        // Deleting a lone moving body cannot create a contact event
+        // or rewind the tick that was just completed.
+        let cleared = p.remove(after,item.id)?;
+        test.equal(p.ticks(cleared),1);
+        test.equal(list_len(p.bodies(cleared)),0);
+        test.equal(list_len(p.events(cleared)),0);
+        test.equal(list_len(p.events(after)),0);
+        test.equal(ph_body(after,1)?,item);
+        test.expect(is_err(p.remove(cleared,item.id)),"body already removed");
         if n == 0 { ph_scan_limit()?; }
         if n == 1 { ph_contact_budget(false)?; }
         if n == 2 { ph_contact_budget(true)?; }

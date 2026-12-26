@@ -440,6 +440,19 @@ fn test_neural_model_bounds() -> result<unit> {
         }
         neural_failure(n.from_parameters([1,count,1],hidden,params[..3*count]),
                        "wrong number of network parameters")?;
+        // Zero input and zero biases put every hidden unit exactly at
+        // the ReLU cutoff. Only the output bias receives a gradient.
+        let encoded = n.encode(net);
+        let length = 32+8*(3*count+1);
+        test.equal(buf.len(encoded),length);
+        let restored = n.decode(encoded)?;
+        test.equal(n.parameters(restored),params);
+        test.expect(is_err(n.decode(encoded[..length-1-seed%8])),"truncated final bias");
+        let label = math.real(1+draw(seed,0)%32);
+        let grad = n.gradients(restored,t.from_rows([[0f64]])?,t.from_rows([[label]])?,n.Loss::Squared)?;
+        test.equal(grad.loss,label*label);
+        test.equal(grad.parameters,[for i in 0..3*count+1 { if i==3*count { -2f64*label } else { 0f64 } }]);
+        test.equal(t.data(grad.inputs),[0f64]);
         if seed<3 {
             // The encoder flushes a chunk after 1024 eight-byte parameters.
             let size = 1023+seed;

@@ -97,6 +97,9 @@ fn test_net_datagrams() -> result<unit> {
 }
 
 fn test_net_ports_and_half_close() -> result<unit> {
+    // Reuse a closed handle so random trials never need a new UDP port.
+    let udp = net.udp_bind("127.0.0.1:0")?;
+    net.udp_close(udp);
     trials(|n| {
         let port = n & 65535;
         let out = if n==MAX_INT { n } else { 65536 + port };
@@ -109,9 +112,10 @@ fn test_net_ports_and_half_close() -> result<unit> {
         test.expect(is_err(net.udp_bind(value)), "invalid datagram address");
         // A closed socket distinguishes a legal datagram length from
         // an excessive length without sending a large datagram.
+        let small = sample_bytes(n,n%65);
+        let err(closed_udp) = net.udp_send(udp,udp.address,small,SOCKET_MS) else { return err("closed datagram"); };
+        test.equal(closed_udp,"socket closed");
         if n==0 {
-            let udp = net.udp_bind("127.0.0.1:0")?;
-            net.udp_close(udp);
             let data = buffer.fill(65508,0)?;
             let err(fits) = net.udp_send(udp,udp.address,data[..65507],SOCKET_MS) else { return err("closed UDP"); };
             let err(large) = net.udp_send(udp,udp.address,data,SOCKET_MS) else { return err("excess UDP"); };
@@ -184,6 +188,12 @@ fn test_net_pending_close() -> result<unit> {
         let client = net.tcp_connect(room.address, SOCKET_MS)?;
         let some(peer) = net.tcp_accept(room, SOCKET_MS)? else { return err("missing peer"); };
         test.equal((client.peer,peer.peer),(room.address,client.address));
+        // Drain a known message first. A waiter must see cancellation,
+        // never a leftover byte from a previous successful read.
+        let before = sample_bytes(n,2+draw(n,1)%63);
+        net.tcp_write(peer,before,SOCKET_MS)?;
+        test.equal(net.tcp_read(client,1,SOCKET_MS)?,some(before[..1]));
+        test.equal(net.tcp_read_exact(client,bytes.len(before)-1,SOCKET_MS)?,some(before[1..]));
         let socket = net.udp_bind("127.0.0.1:0")?;
         let ready = task.channel(3 * count)?;
         let jobs: task.Group<result<text>> = task.group();

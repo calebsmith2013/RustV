@@ -493,6 +493,17 @@ fn test_webapp_header_limits() -> result<unit> {
         let offer = offered+text.repeat("x",size-1-text.byte_len(offered))+"\"";
         test.equal(w.negotiate(name,[offer])?,some(offer));
         test.expect(is_err(w.negotiate(name,[offer+text.repeat(" ",1025-size)])),"offer bytes");
+        let space = text.repeat(if n%2==0 { " " } else { "\t" },size);
+        test.equal(w.content_type(name+space+";charset=\"UTF-8\"")?,name);
+        test.expect(is_err(w.content_type(name+space+";charset=utf-8x")),"complete charset");
+        // Leading zeros keep the one-byte interval exact. A much
+        // larger end clamps to the exclusive file size.
+        let first = n%MAX_INT;
+        let prefix = "bytes="+text.repeat("0",size)+int_text(first)+"-";
+        let single = w.byte_range(prefix+int_text(first),MAX_INT);
+        test.equal((single.kind,single.start,single.end),(w.RangeKind::Partial,first,first+1));
+        let rest = w.byte_range(prefix+text.repeat("9",size),MAX_INT);
+        test.equal((rest.kind,rest.start,rest.end),(w.RangeKind::Partial,first,MAX_INT));
         if n == 0 {
             let many = [name;256];
             test.equal(w.negotiate(name,many)?,some(name));

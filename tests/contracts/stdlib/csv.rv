@@ -256,9 +256,14 @@ fn test_csv_indexed_limits() -> result<unit> {
         test.equal(csv.skip(reader,MAX_INT)?,3);
         test.equal(csv.read(reader)?,none());
         trials(|n| {
+            // A rejected seek must leave the next record intact for
+            // both the file-backed index and the in-memory index.
+            let start = draw(n,0)%3;
+            csv.seek(reader,start)?;
             let valid = n < 3;
             test.equal(is_ok(csv.seek(reader,n)),valid);
-            if valid { test.equal(csv.read(reader)?,some(rows[n])); }
+            let next = if valid { n } else { start };
+            test.equal(csv.read(reader)?,some(rows[next]));
             ok(())
         })?;
     }

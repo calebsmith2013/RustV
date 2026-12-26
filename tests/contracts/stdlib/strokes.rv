@@ -399,6 +399,12 @@ fn test_stroke_input_limits() -> result<unit> {
         test.expect(is_err(s.smooth(dot,33)) && is_err(s.smooth(dot,MAX_INT)),"pass limit");
         let over = if n%2 == 0 { 65537 } else { MAX_INT };
         test.expect(is_err(s.resample(dot,over)) && is_err(s.resample(dot,n%2)),"sample limit");
+        // Failed edits leave the original sample and its time intact.
+        let size = 2+draw(n,0)%63;
+        let repeated = s.resample(dot,size)?;
+        test.equal(s.count(repeated),size);
+        test.equal(s.points(repeated),[for _ in 0..size { a }]);
+        test.equal(s.count(dot),1);
         if n == 0 {
             let full = s.resample(dot,65536)?;
             test.equal(s.count(full),65536);

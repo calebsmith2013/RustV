@@ -382,6 +382,16 @@ fn test_tokenizer_prefix_edges() -> result<unit> {
             let (done,value) = tok.feed(base,waiting,suffix)?;
             test.equal(value,encoding.text(raw)?);
             test.equal(tok.decode_text(base,all)?,value);
+            // The base vocabulary has one token per byte, including
+            // each continuation byte in a single decoded scalar.
+            test.equal(tok.encode_text(base,value)?,all);
+            test.equal(tok.encode(base,raw)?,all);
+            test.equal(tok.decode(base,all)?,raw);
+            let spans = tok.spans(base,raw)?;
+            test.equal(list_len(spans),list_len(all));
+            for i,piece in spans {
+                test.equal((piece.id,piece.start,piece.end),(all[i],i,i+1));
+            }
             tok.finish(done)?;
         }
         for invalid in [128+n%66,245+n%11] {

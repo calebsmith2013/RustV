@@ -296,6 +296,14 @@ fn test_table_virtual_selection() -> result<unit> {
         test.equal((whole.first_row,whole.end_row,whole.first_column,whole.end_column),(0,n,0,3));
         test.equal(d.active(all_rows),some(d.Cell(n-1,2)));
         test.equal(d.window(all_rows).first,bottom);
+        // Advancing a full page from the last row must saturate even
+        // when the virtual table has MAX_INT rows.
+        let last = d.page(all_rows,true,true);
+        test.equal(d.active(last),some(d.Cell(n-1,2)));
+        test.equal(d.selected(last),some(whole));
+        let back = d.page(last,false,false);
+        let previous = if n<=5 { 0 } else { n-5 };
+        test.equal(d.active(back),some(d.Cell(previous,2)));
         let a = d.Cell(draw(n,0)%n,draw(n,1)%3);
         let b = d.Cell(draw(n,2)%n,draw(n,3)%3);
         let base = d.select(g,a,false)?;

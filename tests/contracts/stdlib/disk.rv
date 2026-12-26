@@ -391,6 +391,14 @@ fn test_disk_copy_selection() -> result<unit> {
 
         // Use a real 512-byte aligned payload in the boot image. A 36-unit
         // GPT label also needs to fit without a trailing zero unit.
+        // One complete sector plus part of another cannot fit a
+        // one-sector partition or form a valid EFI filesystem image.
+        let excess = b.fill(513+draw(n,4)%511,n&255)?;
+        let kind = disk.efi_type();
+        test.equal(kind,"c12a7328-f81f-11d2-ba4b-00a0c93ec93b");
+        let small = disk.Partition(1,kind,DISK_BOOT,"Boot",48,1,0);
+        test.equal(disk.build(512,128,DISK_ID,[disk.Volume(small,excess)]),err("volume does not fit partition"));
+        test.expect(is_err(disk.efi_disk(excess,DISK_ID,DISK_BOOT)),"incomplete final sector");
         if n == 0 || n == 1 || n == 2 {
             let payload = sample_bytes(n,512*(n+1));
             let image = disk.parse(disk.efi_disk(payload,DISK_ID,DISK_BOOT)?,512)?;

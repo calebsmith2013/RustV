@@ -17,6 +17,10 @@ fn test_color_representation() -> result<unit> {
     test.expect(is_err(c.make("unknown",0f64,0f64,0f64,0f64)), "unknown space");
     test.expect(is_err(c.parse("#zzzzzz")) && is_err(c.format(red,"bad",true)), "invalid format");
     trials(|n| {
+        // High bits in the input cannot leak into the opaque alpha byte.
+        let opaque = c.from_rgb(n);
+        test.equal(c.packed(opaque),n & 0xffffff);
+        test.equal(c.packed_rgba(opaque),((n & 0xffffff) << 8) | 255);
         let rgba = n & 0xffffffff;
         let value = c.from_rgba(rgba);
         test.equal(c.packed_rgba(value), rgba);

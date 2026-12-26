@@ -803,6 +803,16 @@ fn test_tensor_expansion_limits() -> result<unit> {
         // the fill is examined.
         let large = if n%2 == 0 { 16777217 } else { MAX_INT };
         test.equal(t.filled([large],invalid),err("tensor exceeds 16777216 elements"));
+        // The product scales each row by two. With just one key the
+        // attention weight is exactly one regardless of the query.
+        let rows = 1+n%11;
+        let column = t.filled([rows,1],2f64)?;
+        let product = t.matmul(column,table)?;
+        test.equal(t.shape(product),[rows,width]);
+        test.equal(t.data(product),[-2f64;rows*width]);
+        let mixed = t.attention(column,t.filled([1,1],-3f64)?,table,false)?;
+        test.equal(t.shape(mixed),[rows,width]);
+        test.equal(t.data(mixed),[-1f64;rows*width]);
         if n == 0 {
             let over = "tensor exceeds 16777216 elements";
             let tall = t.filled([4097,1],1f64)?;

@@ -1056,6 +1056,16 @@ range. Validate reported failures and first hits against the selected
 range. In the preview compute successive values with BigInt. A replay
 copied from any range needs only the input value.
 
+Run `python3 tools/contracts.py stdlib.color stdlib.csv stdlib.datagrid stdlib.disk stdlib.fat stdlib.http_stream stdlib.net stdlib.neural stdlib.physics stdlib.sensor_trace stdlib.strokes stdlib.tensor stdlib.tokenizer stdlib.webapp --stage 2 --seed 1393137 --from-draw 0 --cases 96 --sdk-coverage --timeout 2400`.
+These checks used to reach some named functions only in setup or on
+small fixed values. Keep the expensive volume, tensor and network limits
+on the boundary inputs and exercise smaller cases on arbitrary draws.
+Before closing a TCP stream with competing readers, drain a known
+message with a one-byte read and an exact read. Readers can then check
+for cancellation without racing to consume earlier bytes.
+Use `--verify-suites` with the same names and a saved report to check each
+case's own trial hits.
+
 For a generated-only coverage check run
 `python3 tools/contracts.py --require-all --from-draw 0 --cases 128 --seed 1477271 --timeout 720`.
 Use the default run as well so the boundary checks remain covered.

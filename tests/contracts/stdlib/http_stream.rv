@@ -635,6 +635,15 @@ fn test_rx_count_limits() -> result<unit> {
             test.equal(wire.response_header(head,"x-tag"),none());
         }
         test.expect(is_err(wire.receive(at,field)),"one extra field");
+        // Complete and incremental decoding must apply the same field
+        // limits to final headers and chunk trailers.
+        let prefix = buf.concat(header,fields);
+        let whole = wire.response(buf.concat(prefix,b"\r\n"),"GET",0)?;
+        test.equal(whole.head.status,head.status);
+        test.equal(whole.body,b"");
+        test.equal(whole.trailers,read.state.trailers);
+        test.equal(list_len(whole.interim),list_len(read.state.interim));
+        test.expect(is_err(wire.response(buf.join([prefix,field,b"\r\n"],b""),"GET",0)),"extra field in batch");
         if n == 0 {
             // Initial and interim heads share one budget. The trailer
             // budget starts over after the zero chunk.

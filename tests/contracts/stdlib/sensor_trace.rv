@@ -318,6 +318,12 @@ fn test_adc_recording_limits() -> result<unit> {
         let mut split = draw(n,1)%buf.len(frame);
         if split == 0 { split = 1; }
         test.expect(is_err(s.trace_decode(frame[..split])),"partial capture");
+        test.expect(is_err(s.trace_export(frame[..split])),"partial frame in text envelope");
+        let single = s.trace_export(frame)?;
+        let restored = s.trace_import(single+text.repeat("\n",n%32))?;
+        test.equal(list_len(restored),1);
+        test.equal((restored[0].sample.a,restored[0].sample.b),(value,1023-value));
+        test.expect(is_err(s.trace_import(single+"!")),"trailing recording data");
         if n == 0 {
             // SLIP END is legal padding. Preserve a single real sample
             // while moving just the byte count across each limit.

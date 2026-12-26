@@ -307,8 +307,12 @@ fn fat_failure<T>(result<T> value, text expected) -> result<unit> {
 
 fn test_fat_header_decisions() -> result<unit> {
     // 40 sectors, with 1 reserved, two one-sector copies, and 14 for the root.
-    let base = fat.build(12,40,0,1,"",[fat.Source("A",false,b"a")])?;
     trials(|n| {
+        // Keep the file inside one cluster so both mirrors must have
+        // the same end marker even at the last byte of that cluster.
+        let payload = b.fill(1+n%512,draw(n,0)&255)?;
+        let base = fat.build(12,40,0,1,"",[fat.Source("A",false,payload)])?;
+        if fat.read(fat.parse(base)?,"A")? != payload { return err("single cluster length"); }
         let byte = n%255;
         for (at,width,value,why) in [
             (510,2,n%0xaa55,"invalid FAT boot sector"),
