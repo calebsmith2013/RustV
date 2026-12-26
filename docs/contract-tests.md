@@ -205,6 +205,14 @@ when ready to run every suite. Loading settings never starts a job.
 If a suite has left the catalog or a run exceeds 10,000 trials, use
 the copied command to review the stored settings.
 
+Open **Batch times** to find the longest groups in a recorded run.
+Each time includes compilation, shared fixtures and tests for the group.
+The overall time also includes work outside those groups. Expand a batch
+to see failures and open individual suites. When all its suites are still
+available, **Add to selection** selects the group for a new run and
+**Copy command** uses the saved run settings. Older reports without
+timings omit this section.
+
 Expand the **reached** count beside a case to see the measured functions
 it entered. Search for a name such as `compiler.direct_calls` or
 `core/json/json_path.rv/_diagnostic` to highlight matching cases. Compiler

@@ -585,3 +585,19 @@ fn test_lab_metric_percent() -> result<unit> {
     }
     ok(())
 }
+
+fn test_lab_batch_times() -> result<unit> {
+    let names = set_from(["compiler.one","stdlib.a","stdlib.b"]);
+    let first = BatchTime(["compiler.one"],0);
+    let both = BatchTime(["stdlib.a","stdlib.b"],1001);
+    test.expect(valid_batch_times(names,[first,both],1.001f64),"exact total and zero milliseconds");
+    test.expect(valid_batch_times(names,[both,first],2.0f64),"run overhead");
+    test.expect(!valid_batch_times(names,[first,both],1.0f64),"one millisecond over");
+    test.expect(!valid_batch_times(names,[both],2.0f64),"untimed suite");
+    test.expect(!valid_batch_times(names,[first,both,first],2.0f64),"suite timed twice");
+    for invalid in [BatchTime(list<text>(),0),BatchTime(["language.old"],0),
+                    BatchTime(["stdlib.a","stdlib.a"],1),BatchTime(["compiler.one"],~0)] {
+        test.expect(!valid_batch_times(names,[invalid,both],2.0f64),"invalid batch");
+    }
+    ok(())
+}

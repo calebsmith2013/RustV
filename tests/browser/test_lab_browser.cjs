@@ -312,6 +312,34 @@ async function test(browser) {
     assert.equal(await page.textContent("#function-name"), "compiler.choose");
     assert.match(await page.textContent("#function-suites"), /Compiler/);
     await page.keyboard.press("Escape");
+    await page.goto(pathToFileURL("batch-times.html").href);
+    await page.click("#batch-times > summary");
+    const times = page.locator("#batch-times .batch-time");
+    assert.deepEqual(await times.locator("strong").allTextContents(), ["1m 01.005s", "0.008s", "0.000s"]);
+    await times.first().locator("summary").click();
+    assert.equal(await times.first().locator(".batch-suite").count(), 2);
+    await times.last().locator("summary").click();
+    assert.ok(await times.last().locator(".review-actions").isHidden());
+    for (const width of [1440, 760, 320]) {
+        await page.setViewportSize({width, height: 720});
+        assert.ok(await page.evaluate(() => Array.from(document.querySelectorAll(
+            "#batch-times, .batch-time, .batch-time summary, .batch-label, .batch-names, .batch-time .review-actions"
+        )).every(node => node.scrollWidth <= node.clientWidth + 1)), width);
+    }
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+        value: {writeText: async command => { window.copied = command; }}
+    }));
+    await times.first().locator(".copy-related").click();
+    assert.equal(await page.evaluate(() => window.copied), "python3 tools/contracts.py stdlib.bytes stdlib.regex " +
+        "--stage 2 --seed 18446744073709551615 --timeout 960 --from-draw 1 --cases 3");
+    await times.first().locator(".select-related").click();
+    assert.equal(await page.locator("tbody tr input:checked").count(), 2);
+    await page.selectOption("#status", "failed");
+    await times.first().locator(".batch-suite").last().click();
+    assert.equal(await page.getAttribute("tr.current", "data-name"), "stdlib.regex");
+    assert.equal(await page.locator("tr.current .name:focus").count(), 1);
+    assert.equal(await page.inputValue("#status"), "all");
+    await page.setViewportSize({width: 1280, height: 800});
     await page.goto(pathToFileURL("trial-changes.html").href);
     await page.click(".comparison > summary");
     assert.equal(await page.locator(".case-diff").count(), 4);

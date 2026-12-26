@@ -1010,6 +1010,13 @@ or every kernel case. Test Lab accepts older reports without that list.
 Run `python3 tests/contract_runner.py` and `python3 tests/test_lab.py`
 after changing the trial protocol.
 
+The runner records optional `batch_times` in whole milliseconds from the
+monotonic clock around each batch. Keep compilation and fixtures with the
+group because suites share that work. Test Lab accepts older reports and
+checks that timed groups partition the saved suites and fit in the total
+run time. Check grouping with `python3 tests/contract_runner.py` and
+rerun controls with `python3 tests/test_lab.py --browser`.
+
 `fuzz_bytes` in `tests/contracts/support.rv` derives each edit from the
 current trial input so replay needs no new runner state. Return an
 error from its callback to include the edit name and original offset.

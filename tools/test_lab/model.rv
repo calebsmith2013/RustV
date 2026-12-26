@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std json;
 use std fs;
+use std math;
 use std process;
 use std text;
 
@@ -32,6 +33,7 @@ json sparse struct Library(int public, int executed, int helpers, int observed, 
 json sparse struct FullCheck(bool passed, list<text> gaps, option<bool> require_compiler_trials,
                              option<bool> require_case_references);
 json struct TrialCalls(int total, int executed, list<text> missing);
+json struct BatchTime(list<text> suites, int milliseconds);
 json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<text> missing,
                           int stage, text seed, int trials, option<text> replay,
                           option<Coverage> coverage, option<f64> seconds,
@@ -42,7 +44,8 @@ json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<tex
                           option<text> source_id, option<text> from_draw, option<text> from_input,
                           option<Coverage> sdk_coverage,
                           option<Coverage> direct_coverage, option<Coverage> kernel_coverage,
-                          option<list<text>> boundary_inputs, option<map<text,text>> file_ids);
+                          option<list<text>> boundary_inputs, option<map<text,text>> file_ids,
+                          option<list<BatchTime>> batch_times);
 json strict struct Plan(list<text> suites, int stage, text seed, int trials, option<text> replay, bool measure,
                         option<bool> require_all, option<text> from_draw, option<text> from_input,
                         option<bool> sdk_coverage, option<int> timeout,
@@ -363,6 +366,24 @@ fn valid_source_targets(Sources src) -> bool {
 // as per-case hits and replay inputs. Enforce the cap before decoding.
 const REPORT_BYTES = 16 * 1024 * 1024;
 
+// Each suite belongs to one compile-and-test batch. Older reports
+// omit timings. Round the run total back to the nearest millisecond
+// before charging the whole milliseconds recorded for each batch.
+fn valid_batch_times(set<text> suites, list<BatchTime> batches, f64 seconds) -> bool {
+    if seconds < 0f64 { return false; }
+    let some(limit) = math.floor_int(seconds*1000f64 + 0.5f64) else { return false; };
+    let mut remaining = limit;
+    let mut timed = set<text>();
+    for batch in batches {
+        if list_len(batch.suites) == 0 || batch.milliseconds > remaining { return false; }
+        remaining -= batch.milliseconds;
+        for name in batch.suites {
+            if !set_contains(suites,name) || !set_insert(timed,name) { return false; }
+        }
+    }
+    set_len(timed) == set_len(suites)
+}
+
 fn read_report(path file) -> result<Report> {
     let report = json.decode::<Report>(fs.read_text_bounded(file, REPORT_BYTES)?)?;
     if let some(id) = report.source_id {
@@ -476,7 +497,8 @@ fn read_report(path file) -> result<Report> {
             }
         }
     }
-    if is_none(report.seconds) || list_len(report.suites) == 0 { return err("Incomplete test report."); }
+    let some(duration) = report.seconds else { return err("Incomplete test report."); };
+    if list_len(report.suites) == 0 { return err("Incomplete test report."); }
     let mut seen = set<text>();
     for suite in report.suites {
         let names = set_from(suite.cases);
@@ -500,6 +522,9 @@ fn read_report(path file) -> result<Report> {
                 }
             }
         }
+    }
+    if let some(times) = report.batch_times {
+        if !valid_batch_times(seen,times,duration) { return err("Invalid batch times."); }
     }
     if let some(calls) = report.trial_calls {
         if !valid_trial_calls(calls,report.suites) { return err("Invalid direct call trial coverage."); }

@@ -321,6 +321,55 @@ fn inspector(Suite suite, int i, bool measured, bool archived, text review) -> t
     text_join(details,"")
 }
 
+fn elapsed_batch(int ms) -> text {
+    let fraction = ms%1000;
+    if ms < 60000 { return f"{ms/1000}.{fraction:03}s"; }
+    let seconds = ms/1000%60;
+    f"{ms/60000}m {seconds:02}.{fraction:03}s"
+}
+
+// Keep shared compilation and fixture time with the whole batch.
+// A saved run may contain a different grouping from today's catalog.
+fn batch_times(Report report) -> text {
+    let some(batches) = report.batch_times else { return ""; };
+    if list_len(batches) == 0 { return ""; }
+    let ordered = sorted_by(batches,|batch| ~batch.milliseconds);
+    let longest = ordered[0].milliseconds;
+    let scale = if longest > 0 { longest } else { 1 };
+    let mut failed = set<text>();
+    for suite in report.suites {
+        if suite.passed == some(false) { set_insert(failed,suite.name); }
+    }
+    let mut items = list<text>();
+    for batch in ordered {
+        let ms = batch.milliseconds;
+        let first = escape(batch.suites[0]);
+        let more = list_len(batch.suites)-1;
+        let extra = if more == 0 { "" } else { f"<span>+{more}</span>" };
+        let mut labels = list<text>();
+        let mut count = 0;
+        for name in batch.suites {
+            let label = escape(name);
+            let state = if set_contains(failed,name) { "failed" } else { "passed" };
+            if state == "failed" { count += 1; }
+            let note = if state == "failed" { " · Failed" } else { "" };
+            push(labels,f"<button class='batch-suite {state}' data-suite='{label}'>{label}{note}</button>");
+        }
+        let alert = if count > 0 { f"<span class='batch-failed'>{count} failed</span>" } else { "" };
+        let bar = f"<meter aria-hidden='true' min='0' max='{scale}' value='{ms}'></meter>";
+        push(items,"<details class='batch-time'><summary><span class='batch-label'>" +
+            f"<code>{first}</code>{extra}{alert}</span>{bar}<strong>{elapsed_batch(ms)}</strong></summary>" +
+            "<div class='batch-names'>" + text_join(labels,"") + "</div>" + rerun_actions() + "</details>");
+    }
+    let total = list_len(items);
+    let title = if total == 1 { "1 batch" } else { f"{total} batches" };
+    "<details id='batch-times' class='gaps helpers'><summary>Batch times · " +
+        f"{title} · Longest {elapsed_batch(longest)}</summary>" +
+        "<p>Longest first. Each time covers the whole group, including compilation and tests. " +
+        "Expand a batch to inspect its suites or copy a command for the group.</p>" +
+        "<div class='batch-list'>" + text_join(items,"") + "</div></details>"
+}
+
 fn summary(Report report) -> text {
     let some(duration) = report.seconds else { return "No recorded run"; };
     let mut failed = 0;
@@ -805,6 +854,7 @@ fn render(Report catalog, list<Report> history, int index, option<Report> baseli
     push(out,"</div>" + source_notice(catalog,shown,reports) + metrics(catalog,shown,directory_view));
     push(out,area_progress(directory_view));
     push(out,preview_inputs(catalog,shown));
+    push(out,batch_times(shown));
     if let some(check) = shown.full_check {
         if check.passed && check.require_compiler_trials != some(true) {
             push(out,"<p class='source-note'>This earlier full check allowed fixed examples to cover compiler lines and branch outcomes. Run a new full check to verify coverage during input trials.</p>");

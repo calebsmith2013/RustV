@@ -328,9 +328,16 @@ mock_suites = [dict(name=name, cases=["test_fake"])
                for name in ["language.sample", *(f"stdlib.mock_{i}" for i in range(9))]]
 progress = StringIO()
 plan = Namespace(json=False, progress_json=True, require_all=False, timeout=12)
+measured_batches = dict(suites=mock_suites)
+ticks = [0, 999_999, 1_000_000, 2_503_000_000, 2_505_000_000, 2_507_999_999]
 with patch.object(contracts, "run_batch", fake_batch), redirect_stdout(progress):
-    assert not contracts.execute(dict(suites=mock_suites), plan, None)
+    with patch.object(contracts.time, "monotonic_ns", side_effect=ticks):
+        assert not contracts.execute(measured_batches, plan, None)
 names = [s["name"] for s in mock_suites]
+assert measured_batches["batch_times"] == [
+    dict(suites=names[:1], milliseconds=0),
+    dict(suites=names[1:9], milliseconds=2502),
+    dict(suites=names[9:], milliseconds=2)]
 assert [json.loads(line) for line in progress.getvalue().splitlines()] == [
     dict(suites=names[:1], completed=0, failed=0, total=10),
     dict(suites=names[1:9], completed=1, failed=0, total=10),

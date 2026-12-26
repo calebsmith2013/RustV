@@ -122,6 +122,28 @@ def verify_comparison(work):
         assert ignored not in changes, ignored
     if "--browser" in sys.argv:
         (work / "trial-changes.html").write_text(html, encoding="utf-8")
+    # Duration belongs to the whole batch, even when one of its suites
+    # fails. Archived suites remain visible without a partial rerun.
+    assert "id='batch-times'" not in html
+    old = current
+    regex = sampled("stdlib", {"rule": (3, ["regex.compile"])})
+    regex["name"] = "stdlib.regex"
+    times = [dict(suites=["compiler.example"], milliseconds=0),
+             dict(suites=["stdlib.bytes", "stdlib.regex"], milliseconds=61005),
+             dict(suites=["language.example"], milliseconds=8)]
+    current = dict(old, seconds=61.013, suites=[*old["suites"], regex], batch_times=times)
+    timed = compare(old)
+    assert "Batch times · 3 batches · Longest 1m 01.005s" in timed
+    assert timed.index("1m 01.005s</strong>") < timed.index("0.008s</strong>") < timed.index("0.000s</strong>")
+    assert "batch-failed'>1 failed" in timed and timed.count("class='batch-time'") == 3
+    assert json.loads(saved.read_text(encoding="utf-8"))["batch_times"] == times
+    if "--browser" in sys.argv:
+        (work / "batch-times.html").write_text(timed, encoding="utf-8")
+    for bad in [[], times[:-1], times + [times[0]], times + [dict(suites=[], milliseconds=0)],
+                [dict(suites=["compiler.missing"], milliseconds=0), *times[1:]],
+                [dict(times[0], milliseconds=1), *times[1:]]]:
+        compare(dict(current, batch_times=bad), b"Invalid batch times.")
+    current = old
     stable = compare(current)
     assert "Trial coverage changed · 0/5" in stable and "class='case-diff'" not in stable
     assert "id='select-changed'" not in stable

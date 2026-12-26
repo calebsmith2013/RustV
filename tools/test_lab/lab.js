@@ -951,6 +951,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const available = new Set(rows.filter(r => r.box).map(r => r.name));
     const runnable = selector => Array.from(new Set(all(selector)
       .map(item => item.dataset.suite).filter(name => available.has(name)))).sort();
+    for (const batch of all('.batch-time')) {
+      const names = Array.from(batch.querySelectorAll('.batch-suite'), button => button.dataset.suite);
+      // Replaying a subset would give the group a different workload.
+      if (names.every(name => available.has(name))) {
+        enableGroup(batch.querySelector('.review-actions'), '.select-related', '.copy-related', names);
+      }
+    }
     const files = $('#file-edits');
     if (files) {
       const related = new Set();
@@ -1345,6 +1352,19 @@ document.addEventListener('DOMContentLoaded', () => {
     if (file) return saveDownload(file);
     const chip = target.closest('.lookup');
     if (chip) return describeFunction(chip.textContent);
+    const timed = target.closest('.batch-suite');
+    if (timed) {
+      const item = rows.find(row => row.name === timed.dataset.suite);
+      if (!item) return;
+      showPane('suites');
+      $('#search-box').value = '';
+      $('#status').value = 'all';
+      active = item.name;
+      filter('all');
+      item.nameButton.focus({preventScroll: true});
+      item.row.scrollIntoView({block: 'center'});
+      return;
+    }
     const change = target.closest('.visit-case');
     if (change) {
       const item = rows.find(r => r.name === change.dataset.suite);

@@ -1479,6 +1479,7 @@ def execute(report, args, measurement, root=ROOT):
     progress = getattr(args, "progress_json", False)
     verbose = not args.json and not progress
     completed = failed = 0
+    timings = report["batch_times"] = []
 
     def announce(batch):
         # Emit only suite names and counts on this channel. An assertion
@@ -1495,6 +1496,7 @@ def execute(report, args, measurement, root=ROOT):
         group = [s for s in suites if s["name"].startswith(area + ".")]
         for batch in batches(group, area):
             announce(batch)
+            began = time.monotonic_ns()
             if area == "kernel":
                 sdk = measurement.sdk if measurement is not None else ROOT / "build"
                 kernel = report["kernel"] = contract_kernels.run(batch, args, invoke, root, sdk)
@@ -1515,6 +1517,10 @@ def execute(report, args, measurement, root=ROOT):
                 coverage = None
             else:
                 coverage = run_batch(batch, args, measurement, root)
+            # A batch shares compilation, fixtures and collection. Recording
+            # its total once keeps it distinct from a per-suite duration.
+            timings.append(dict(suites=[s["name"] for s in batch],
+                                milliseconds=(time.monotonic_ns() - began) // 1_000_000))
             if coverage:
                 report["coverage"] = coverage
                 if args.strict and coverage["missed"]:
