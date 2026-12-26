@@ -891,12 +891,28 @@ impl Graph {
         id
     }
 
+    #[cfg(rv_scanner)]
+    pub fn range(&mut self, first: (usize, Id), last: (usize, Id)) {
+        super::scanner::rv_constrain_range(
+            first.0 as u64, first.1, last.0 as u64, last.1, |action| self.operand_action(action),
+        );
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn range(&mut self, first: (usize, Id), last: (usize, Id)) {
         let (pos, value) = if first.1 == UNKNOWN { last } else { first };
         self.require(pos, value, Requirement::Range);
         self.expect(last.0, first.1, last.1);
     }
 
+    #[cfg(rv_scanner)]
+    pub fn iteration(&mut self, pos: usize, source: Id, paired: bool) -> (Id, Id) {
+        super::scanner::rv_constrain_iteration(
+            pos as u64, source, paired, |action| self.operand_action(action),
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     // A map yields keys and values. Other paired forms yield a numeric
     // index and the same element as a single binding. Defer either lookup
     // for a generic source, just like indexing the result of a call.
@@ -918,12 +934,30 @@ impl Graph {
         }
     }
 
+    #[cfg(rv_scanner)]
+    fn read_type(&mut self, pos: usize, id: Id, access: super::scanner::rv_OperandRead) -> Id {
+        super::scanner::rv_constrain_read(pos as u64, id, access, |action| self.operand_action(action))
+    }
+
+    #[cfg(rv_scanner)]
+    pub fn constant_index(&mut self, pos: usize, id: Id, index: u64) {
+        self.read_type(pos, id, super::scanner::rv_OperandRead::v_At(index));
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn constant_index(&mut self, pos: usize, id: Id, index: u64) {
         if id != UNKNOWN {
             self.requirements.push((pos, id, Requirement::ArrayIndex(index)));
         }
     }
 
+    #[cfg(rv_scanner)]
+    pub fn subscript(&mut self, pos: usize, id: Id, slice: bool) -> Id {
+        use super::scanner::rv_OperandRead::{v_Slice, v_Index};
+        self.read_type(pos, id, if slice { v_Slice } else { v_Index })
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn subscript(&mut self, pos: usize, id: Id, slice: bool) -> Id {
         if id == UNKNOWN {
             return UNKNOWN;
@@ -964,6 +998,13 @@ impl Graph {
         result
     }
 
+    #[cfg(rv_scanner)]
+    pub fn tuple_field(&mut self, pos: usize, id: Id, field: &str) -> Id {
+        let Ok(index) = field.parse::<usize>() else { return UNKNOWN; };
+        self.read_type(pos, id, super::scanner::rv_OperandRead::v_Field(index as u64))
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn tuple_field(&mut self, pos: usize, id: Id, field: &str) -> Id {
         if id == UNKNOWN {
             return UNKNOWN;
@@ -1042,6 +1083,17 @@ impl Graph {
             }
             v_Failure(pos, id) => self.project(pos as usize, id, Projection::Error),
             v_Payload(pos, id) => self.project(pos as usize, id, Projection::Payload),
+            v_StringType => self.atom("text"),
+            v_IterValue(pos, id, integer, text) => {
+                self.project(pos as usize, id, Projection::IterValue(integer, text))
+            }
+            v_IterIndex(pos, id, integer) => self.project(pos as usize, id, Projection::IterIndex(integer)),
+            v_Element(pos, id, integer) => self.project(pos as usize, id, Projection::Item(integer)),
+            v_TupleField(pos, id, index) => self.project(pos as usize, id, Projection::Tuple(index as usize)),
+            v_ArrayIndex(pos, id, index) => {
+                self.requirements.push((pos as usize, id, Requirement::ArrayIndex(index)));
+                id
+            }
             v_MarkEmpty(at, slot, value) => {
                 if self.inferred.is_some() {
                     let pos = at as usize;
@@ -1076,6 +1128,11 @@ impl Graph {
                     Bound::v_Number => Requirement::Number,
                     Bound::v_Integer => Requirement::Integer,
                     Bound::v_Signed => Requirement::Signed,
+                    Bound::v_Range => Requirement::Range,
+                    Bound::v_Iterable(paired) => Requirement::Iteration { paired },
+                    Bound::v_Slice => Requirement::Slice,
+                    Bound::v_Index => Requirement::Index,
+                    Bound::v_Tuple(index) => Requirement::Tuple(index as usize),
                 };
                 self.require(pos as usize, id, requirement);
                 id

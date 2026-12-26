@@ -489,3 +489,83 @@ fn test_compiler_payload_types() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_range_types() -> result<unit> {
+    trials(|n| {
+        let start = 1+draw(n,0)%100;
+        let stop = start+1+draw(n,1)%20;
+        for first in [0,3] {
+            for last in [0,5] {
+                let mut actions = list<OperandAction>();
+                constrain_range(start,first,stop,last,|action| { push(actions,action); 0 });
+                let check = if first==0 { OperandAction::Require(stop,last,OperandBound::Range) }
+                            else { OperandAction::Require(start,first,OperandBound::Range) };
+                test.equal(actions,[check,OperandAction::Expect(stop,first,last)]);
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_iteration_types() -> result<unit> {
+    trials(|n| {
+        let pos = 1+draw(n,0)%100;
+        for source in [0,1+draw(n,1)%200] {
+            for paired in [false,true] {
+                let mut actions = list<OperandAction>();
+                let pair = constrain_iteration(pos,source,paired,|action| {
+                    push(actions,action);
+                    list_len(actions)+10
+                });
+                if source==0 {
+                    test.equal(list_len(actions),0);
+                    test.equal(pair,(0,0));
+                } else {
+                    let mut expected = [OperandAction::Require(pos,source,OperandBound::Iterable(paired)),
+                        OperandAction::Count,OperandAction::StringType,OperandAction::IterValue(pos,source,12,13)];
+                    if paired {
+                        push(expected,OperandAction::IterIndex(pos,source,12));
+                        test.equal(pair,(15,14));
+                    } else { test.equal(pair,(14,0)); }
+                    test.equal(actions,expected);
+                }
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_read_types() -> result<unit> {
+    trials(|n| {
+        let pos = draw(n,0)%100;
+        let index = draw(n,1);
+        for source in [0,100+draw(n,2)%300] {
+            for read in [OperandRead::Index,OperandRead::Slice,OperandRead::Field(index),OperandRead::At(index)] {
+                let mut actions = list<OperandAction>();
+                let value = constrain_read(pos,source,read,|action| {
+                    push(actions,action);
+                    list_len(actions)
+                });
+                if source==0 {
+                    test.equal(value,0);
+                    test.equal(list_len(actions),0);
+                } else if read==OperandRead::Index {
+                    test.equal(value,3);
+                    test.equal(actions,[OperandAction::Require(pos,source,OperandBound::Index),
+                        OperandAction::Count,OperandAction::Element(pos,source,2)]);
+                } else if read==OperandRead::Slice {
+                    test.equal(value,source);
+                    test.equal(actions,[OperandAction::Require(pos,source,OperandBound::Slice)]);
+                } else if read==OperandRead::At(index) {
+                    test.equal(value,source);
+                    test.equal(actions,[OperandAction::ArrayIndex(pos,source,index)]);
+                } else {
+                    test.equal(value,2);
+                    test.equal(actions,[OperandAction::Require(pos,source,OperandBound::Tuple(index)),
+                        OperandAction::TupleField(pos,source,index)]);
+                }
+            }
+        }
+        ok(())
+    })
+}

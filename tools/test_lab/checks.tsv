@@ -1648,3 +1648,6 @@ Integrity	compiler.expressions	test_compiler_operand_constraints	compiler.constr
 Integrity	compiler.expressions	test_compiler_constructor_constraints	compiler.constrain_constructor	Track unsolved optional and result payloads and apply future expectations to the original input position
 Integrity	compiler.expressions	test_compiler_try_blocks	compiler.constrain_try_block	Reserve an option or result at the try keyword and infer missing result failures
 Integrity	compiler.expressions	test_compiler_payload_types	compiler.constrain_payload	Project propagated errors before the success slot and leave opaque host inputs alone
+Integrity	compiler.expressions	test_compiler_range_types	compiler.constrain_range	Check the known range endpoint and attach disagreements to the upper bound
+Integrity	compiler.expressions	test_compiler_iteration_types	compiler.constrain_iteration	Project items before keys or indexes and skip unknown iterables
+Integrity	compiler.expressions	test_compiler_read_types	compiler.constrain_read	Keep slice types and defer constant array bounds and indexed results

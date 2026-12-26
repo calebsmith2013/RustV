@@ -34,10 +34,15 @@ fn plan_operation(Opcode op, bool update, bool tag, bool scalar) -> OperationPla
 
 // The graph returns the requested type slot. Taking a bare none consumes
 // its marker only at the original token. An absent marker returns slot zero.
-copy enum OperandBound { Equality, Comparison, Add, Append, Number, Integer, Signed }
+copy enum OperandBound {
+    Equality, Comparison, Add, Append, Number, Integer, Signed,
+    Range, Iterable(bool), Slice, Index, Tuple(int)
+}
 copy enum OperandAction {
     Fresh, Optional(int), ResultOf(int,int), Future(int),
     Reserve(int,int), Propagate(int,int,int,bool), Failure(int,int), Payload(int,int),
+    StringType, IterValue(int,int,int,int), IterIndex(int,int,int),
+    Element(int,int,int), TupleField(int,int,int), ArrayIndex(int,int,int),
     MarkEmpty(int,int,int), Infer(int,int,int),
     TakeEmpty(int,int), Boolean, Count, Expect(int,int,int), Require(int,int,OperandBound)
 }
@@ -159,4 +164,59 @@ fn constrain_payload(int pos, int value, int destination, bool local,
         }
     }
     graph(OperandAction::Payload(pos,value))
+}
+
+// A half-open range may omit its first endpoint. Use the first known
+// value for the range requirement and report disagreement at the end.
+fn constrain_range(int start, int first, int stop, int last,
+                   mut fn(OperandAction) -> int graph) -> unit {
+    if first==0 {
+        graph(OperandAction::Require(stop,last,OperandBound::Range));
+    } else {
+        graph(OperandAction::Require(start,first,OperandBound::Range));
+    }
+    graph(OperandAction::Expect(stop,first,last));
+}
+
+// Project the value first, even when the loop binds a key or index too.
+// Maps can give the two projections different user-defined types.
+fn constrain_iteration(int pos, int source, bool paired,
+                       mut fn(OperandAction) -> int graph) -> (int,int) {
+    if source==0 { return (0,0); }
+    graph(OperandAction::Require(pos,source,OperandBound::Iterable(paired)));
+    let integer = graph(OperandAction::Count);
+    let string = graph(OperandAction::StringType);
+    let item = graph(OperandAction::IterValue(pos,source,integer,string));
+    if paired {
+        return (graph(OperandAction::IterIndex(pos,source,integer)),item);
+    }
+    (item,0)
+}
+
+copy enum OperandRead { Slice, Index, At(int), Field(int) }
+
+// Slices keep the collection type. Constant array bounds wait for all
+// uses to resolve, while tuple fields and single items need a new type.
+fn constrain_read(int pos, int source, OperandRead access,
+                  mut fn(OperandAction) -> int graph) -> int {
+    if source==0 { return 0; }
+    match access {
+        OperandRead::Slice {
+            graph(OperandAction::Require(pos,source,OperandBound::Slice));
+            source
+        }
+        OperandRead::Index {
+            graph(OperandAction::Require(pos,source,OperandBound::Index));
+            let integer = graph(OperandAction::Count);
+            graph(OperandAction::Element(pos,source,integer))
+        }
+        OperandRead::At(index) {
+            graph(OperandAction::ArrayIndex(pos,source,index));
+            source
+        }
+        OperandRead::Field(index) {
+            graph(OperandAction::Require(pos,source,OperandBound::Tuple(index)));
+            graph(OperandAction::TupleField(pos,source,index))
+        }
+    }
 }
