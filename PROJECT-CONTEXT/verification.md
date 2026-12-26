@@ -667,6 +667,16 @@ reference images, compare OpenEXR 3.1.11 samples in RGBA order after
 clamping to [0, 1] and rounding to the nearest byte. The checked-in
 DWA values retain the lossy differences between adjacent samples.
 
+In `test_avif_reference_frames`, multiples of eight normally select a tiled
+reference. Keep its encoded bytes in the case so a generated run can
+exercise `_av_measure` without encoding four million pixels on each
+visit. The color tiles contain 722 and 654 bytes, the alpha tiles 347
+and 319. Exclude the four-byte size field from the tile checksums.
+Inputs 2048 and 2049 select 2048 × 2049 opaque and translucent images.
+Their color payloads match byte for byte. The second also has alpha
+payloads of 351 and 323 bytes. GdkPixbuf decoded every pixel of all
+three references to the original RGBA values.
+
 Run `python3 tools/contracts.py stdlib.raster_avif --stage 2 --replay 0 --timeout 1200`
 for the 2,049 × 2,048 sizing pass. The [AVIF test](../tests/contracts/stdlib/raster_avif.rv)
 compares the encoded size and CRC with files decoded independently.

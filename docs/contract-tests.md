@@ -3122,6 +3122,14 @@ both tile lengths on an image large enough to need a sizing pass.
 python3 tools/contracts.py stdlib.raster_avif --stage 2 --replay 0 --timeout 1200
 ```
 
+To sample the sizing path without the fixed cases, run
+`python3 tools/contracts.py stdlib.raster_avif --stage 2 --seed 1393137 --from-draw 0 --cases 96 --sdk-coverage --timeout 2400`.
+The case reuses the encoded image across draws. It checks the lengths
+and checksums of the left and right tiles separately for color and alpha.
+Run `python3 tools/contracts.py stdlib.raster_avif --stage 2 --from-input 2048 --cases 2 --timeout 2400`
+to check the top and bottom tiles. Both images contain the same color.
+Only the second has an alpha stream.
+
 Check the SVG reader and renderer together.
 
 ```sh

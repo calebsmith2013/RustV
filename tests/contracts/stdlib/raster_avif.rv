@@ -215,10 +215,27 @@ fn test_avif_plane_independence() -> result<unit> {
     })
 }
 
+// The first tile has a little-endian length minus one. Validate it
+// and the full extent before slicing either payload at a known boundary.
+fn avif_tiles(bytes data,int item,int first,int last,int first_crc,int last_crc) {
+    let stream = avif_item(data,item);
+    test.expect(bytes.len(stream) >= 2,"AV1 sequence header");
+    let at = stream[1]+12;
+    let start = at+4;
+    test.equal(bytes.len(stream),start+first+last);
+    let size = 1+stream[at]+256*stream[at+1]+65536*stream[at+2]+16777216*stream[at+3];
+    test.equal(size,first);
+    test.equal(hash.crc32(stream[start..(start+first)]),first_crc);
+    test.equal(hash.crc32(stream[(start+first)..]),last_crc);
+}
+
 // The checksums pin files whose decoded RGBA bytes were verified with
 // an independent AVIF reader, including the edge pixels of each tile.
 fn test_avif_reference_frames() -> result<unit> {
-    trials(|n| {
+    // Cache only the encoded reference. A long run can sample both
+    // tile boundaries repeatedly without rebuilding a four-megapixel image.
+    let mut large = b"";
+    trial_group(trial_inputs()?,|n| {
         let cases = [(1,1,0,301,0x722b6199),(4,4,1,405,0xef83d845),
                      (5,7,2,732,0x139ef440),(9,8,1,671,0x49dd34e7),
                      (17,19,2,2657,0x19dda221)];
@@ -244,22 +261,29 @@ fn test_avif_reference_frames() -> result<unit> {
             }
             test.expect(is_err(image_from_pixels(1,16385,[0x808080ff;16385])),"image edge limit");
         }
-        if n == 0 {
+        // Explicit replays exercise a second tile row, once without
+        // alpha and once with alpha. Both use the same color samples.
+        if n == 2048 || n == 2049 {
+            let alpha = n == 2049;
+            let color = if alpha { 0x1f7fcb17 } else { 0x1f7fcbff };
+            let source = image_from_pixels(2048,2049,[color;2048*2049])?;
+            let tall = raster.encode(source,"avif")?;
+            avif_check(tall,2048,2049,alpha,12);
+            let expected = if alpha { (2537,0x7a007225) } else { (1690,0xf9566333) };
+            test.equal((bytes.len(tall),hash.crc32(tall)),expected);
+            avif_tiles(tall,0,733,665,0xa4d893ce,0xe7756758);
+            if alpha { avif_tiles(tall,1,351,323,0x6b9ba2b1,0x376eb75b); }
+        } else if n%8 == 0 {
             // One extra column takes the padded area over 2^22. Both
             // planes need a sizing pass before the final allocation.
-            let source = image_from_pixels(2049,2048,[0x80808080;2049*2048])?;
-            let large = raster.encode(source,"avif")?;
+            if bytes.len(large) == 0 {
+                let source = image_from_pixels(2049,2048,[0x80808080;2049*2048])?;
+                large = raster.encode(source,"avif")?;
+            }
             avif_check(large,2049,2048,true,12);
             test.equal((bytes.len(large),hash.crc32(large)),(2507,0xf1ffb3b5));
-            for i in 0..2 {
-                let stream = avif_item(large,i);
-                let at = stream[1]+12;
-                // The first of the two tiles has a little-endian
-                // length minus one. The second uses the rest of the OBU.
-                let first = 1+stream[at]+256*stream[at+1]+65536*stream[at+2]+16777216*stream[at+3];
-                test.equal(first,[722,347][i]);
-                test.expect(at+4+first < bytes.len(stream),"last tile missing");
-            }
+            avif_tiles(large,0,722,654,0x642c7457,0x9b1ef4c6);
+            avif_tiles(large,1,347,319,0x89da73a5,0xb96d6a3b);
         }
         ok(())
     })
