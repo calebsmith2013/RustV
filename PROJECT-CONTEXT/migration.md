@@ -393,7 +393,7 @@ Run
 
 `core/io/io_frame.rv` advances a local stream by one buffered slice at a time.
 The reader in `stdlib/modules/net/local_frames.rs` lends access to its bytes,
-retains data after LF and holds the lock and timeout for one message.
+retains data after LF and holds the lock and timeout for one message. `_local_page` commits a complete line only. A timeout or small limit keeps the prefix for another attempt. An invalid UTF-8 line is consumed once. Exercise a split character in `stdlib/modules/tests/local_input.rs`.
 The same RustV source drives the stdin relay on Unix and Windows. A
 short write advances only the sent prefix. `none()` retries the current
 window. Hold the pipe writer across a partial block, then release it

@@ -15,7 +15,7 @@ pub async fn receive<T: AsyncRead + Unpin + ?Sized>(
 }
 
 // Let the protocol handle a partial write before polling the next suffix.
-pub(super) async fn send<T: AsyncWrite + Unpin + ?Sized>(
+pub(crate) async fn send<T: AsyncWrite + Unpin + ?Sized>(
     &mut T stream, &[u8] bytes,
 ) -> io::Result<usize> {
     await_rust(poll_fn(|cx| Pin::new(&mut *stream).poll_write(cx, bytes)))
@@ -27,7 +27,7 @@ pub(super) async fn flush<T: AsyncWrite + Unpin + ?Sized>(&mut T stream) -> io::
 }
 
 // Shut down the sending half without closing an active reader.
-pub(super) async fn shutdown<T: AsyncWrite + Unpin + ?Sized>(&mut T stream) -> io::Result<()> {
+pub(crate) async fn shutdown<T: AsyncWrite + Unpin + ?Sized>(&mut T stream) -> io::Result<()> {
     await_rust(poll_fn(|cx| Pin::new(&mut *stream).poll_shutdown(cx)))
 }
 
@@ -49,9 +49,16 @@ impl Drop for Append<'_> {
 pub(super) async fn append<T: AsyncRead + Unpin + ?Sized>(
     &mut T stream, &mut Vec<u8> data,
 ) -> io::Result<usize> {
-    data.reserve(8192);
+    await_rust(extend(stream, data, 8192, 16384))
+}
+
+// Reserve a bounded suffix and expose only bytes from a successful read.
+pub(crate) async fn extend<T: AsyncRead + Unpin + ?Sized>(
+    &mut T stream, &mut Vec<u8> data, usize reserve, usize maximum,
+) -> io::Result<usize> {
+    data.reserve(reserve);
     let size = len(data);
-    let capacity = (data.capacity() - size).min(16384);
+    let capacity = (data.capacity() - size).min(maximum);
     let mut part = Append { buffer: data, used: size };
     part.buffer.resize(size + capacity, 0);
     let n = await_rust(receive(stream, &mut part.buffer[size..]))?;

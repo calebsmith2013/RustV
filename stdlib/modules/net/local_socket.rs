@@ -9,7 +9,6 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::{
         unix::{OwnedReadHalf, OwnedWriteHalf},
         UnixListener, UnixStream,
@@ -19,14 +18,14 @@ use tokio::{
 
 pub type LocalStream = Arc<LocalConnection>;
 pub struct LocalConnection {
-    reader: Mutex<BufReader<OwnedReadHalf>>,
+    reader: Mutex<LocalInput<OwnedReadHalf>>,
     writer: Mutex<OwnedWriteHalf>,
     interval: RwLock<Wait>,
 }
 fn connection(stream: UnixStream, interval: Wait) -> LocalStream {
     let (reader, writer) = stream.into_split();
     Arc::new(LocalConnection {
-        reader: Mutex::new(BufReader::new(reader)),
+        reader: Mutex::new(LocalInput::new(reader)),
         writer: Mutex::new(writer),
         interval: RwLock::new(interval),
     })
@@ -75,7 +74,7 @@ pub async fn rv_local_forward_stdin(stream: LocalStream) -> Result<(), String> {
     std::thread::Builder::new()
         .name("rustv-local-stdin".into())
         .spawn(move || {
-            pump_stdin(|bytes| runtime.block_on(target.write(bytes)));
+            pump_stdin(|bytes| runtime.block_on(crate::net::socket_io::send(&mut target, bytes)));
             if let Ok(sock) = target.into_std() {
                 let _ = sock.shutdown(std::net::Shutdown::Both);
             }

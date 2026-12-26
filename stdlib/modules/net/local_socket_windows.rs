@@ -2,18 +2,18 @@
 use crate::encoding::Sha256;
 use std::{io, os::windows::{ffi::OsStrExt, io::AsRawHandle}, path::{Path,PathBuf}, pin::Pin,
     sync::{Arc,RwLock}, time::Duration};
-use tokio::{io::{AsyncRead, AsyncWrite, AsyncWriteExt, AsyncBufReadExt, BufReader}, sync::Mutex,
+use tokio::{io::{AsyncRead, AsyncWrite}, sync::Mutex,
     net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions}};
 
 pub type LocalStream = Arc<LocalConnection>;
 pub struct LocalConnection {
-    reader: Mutex<BufReader<Pin<Box<dyn AsyncRead + Send>>>>,
+    reader: Mutex<LocalInput<Pin<Box<dyn AsyncRead + Send>>>>,
     writer: Mutex<Pin<Box<dyn AsyncWrite + Send>>>,
     interval: RwLock<Wait>,
 }
 fn connection<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>(pipe:T, interval:Wait) -> LocalStream {
     let (read,write)=crate::net::socket_io::split(pipe);
-    Arc::new(LocalConnection { reader:Mutex::new(BufReader::new(Box::pin(read))),writer:Mutex::new(Box::pin(write)),interval:RwLock::new(interval) })
+    Arc::new(LocalConnection { reader:Mutex::new(LocalInput::new(Box::pin(read))),writer:Mutex::new(Box::pin(write)),interval:RwLock::new(interval) })
 }
 include!("local_frames.rs");
 fn pipe_name(path:&Path)->io::Result<String> {
@@ -99,7 +99,7 @@ pub async fn rv_local_forward_stdin(stream:LocalStream)->Result<(),String> {
         let mut guard = None;
         pump_stdin(|bytes| {
             let pipe = guard.get_or_insert_with(|| runtime.block_on(stream.writer.lock()));
-            let n = runtime.block_on(pipe.write(bytes))?;
+            let n = runtime.block_on(crate::net::socket_io::send(&mut **pipe, bytes))?;
             if n == bytes.len() {
                 guard = None;
             }
@@ -107,7 +107,9 @@ pub async fn rv_local_forward_stdin(stream:LocalStream)->Result<(),String> {
         });
         drop(guard);
         // Named pipes have no socket-style half-close. Cancel the pending read on stdin EOF.
-        let _=runtime.block_on(async {stream.writer.lock().await.shutdown().await});
+        let _ = runtime.block_on(async {
+            crate::net::socket_io::shutdown(&mut *stream.writer.lock().await).await
+        });
     }).map_err(|e|e.to_string())?;
     Ok(())
 }

@@ -58,3 +58,31 @@ fn local_bind(option<bool> existing, fn() -> result<bool> active,
     reclaim()?;
     ok(true)
 }
+
+eq enum _LocalPage { More(int), Take(int,int), Closed }
+
+// Keep all bytes until one complete message can be committed. Scan only
+// the new part of a pending line. A retry may have a different limit.
+fn _local_page(int maximum, int checked, int length, bool eof,
+               fn(int) -> int byte) -> result<_LocalPage> {
+    if checked > length { return err("invalid local input cursor"); }
+    if checked > maximum { return err("local socket frame exceeds size limit"); }
+    if checked < length {
+        let cr = checked != 0 && byte(checked-1) == 13;
+        let part = local_read_line(maximum,checked,cr,length-checked,|i| byte(checked+i))?;
+        if part.finished {
+            let end = checked + part.copied;
+            let size = if part.trim { end-1 } else { end };
+            return ok(_LocalPage::Take(size,checked+part.consumed));
+        }
+    }
+    if eof {
+        if length == 0 { return ok(_LocalPage::Closed); }
+        let size = if byte(length-1) == 13 { length-1 } else { length };
+        return ok(_LocalPage::Take(size,length));
+    }
+    // At the limit one more byte distinguishes a terminator from an
+    // oversized line. Subtract before adding to avoid an unsigned wrap.
+    let room = maximum - length;
+    ok(_LocalPage::More(if room < 8192 { room+1 } else { 8192 }))
+}

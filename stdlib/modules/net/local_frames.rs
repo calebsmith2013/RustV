@@ -83,10 +83,53 @@ pub async fn rv_local_write_line(stream: LocalStream, line: String) -> Result<()
     bounded(stream.interval(), async {
         let packet = frames::rustv::rv_local_write_line(line);
         let mut writer = stream.writer.lock().await;
-        writer.write_all(packet.as_bytes()).await?;
-        writer.flush().await
+        crate::net::write_parts(&mut *writer, &[], packet.as_bytes(), crate::net::WriteEnd::v_Flush).await
     })
     .await
+}
+
+struct LocalInput<R> {
+    stream: R,
+    pending: Vec<u8>,
+    offset: usize,
+}
+
+impl<R: tokio::io::AsyncRead + Unpin> LocalInput<R> {
+    fn new(stream: R) -> Self {
+        Self { stream, pending: Vec::new(), offset: 0 }
+    }
+
+    async fn next(&mut self, maximum: u64) -> io::Result<Option<String>> {
+        use frames::rustv::{rv__local_page, rv__LocalPage as Page};
+        let mut checked = 0;
+        let mut eof = false;
+        loop {
+            let bytes = &self.pending[self.offset..];
+            let plan = rv__local_page(maximum, checked, bytes.len() as u64, eof,
+                                      |i| bytes[i as usize].into()).map_err(io::Error::other)?;
+            match plan {
+                Page::v_Closed => return Ok(None),
+                Page::v_Take(size, consumed) => {
+                    let text = std::str::from_utf8(&bytes[..size as usize]).map(str::to_owned);
+                    self.offset += consumed as usize;
+                    if self.pending.capacity() > 65536 {
+                        self.pending = self.pending[self.offset..].to_vec();
+                        self.offset = 0;
+                    }
+                    return text.map(Some).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e));
+                }
+                Page::v_More(limit) => {
+                    checked = bytes.len() as u64;
+                    if self.offset != 0 {
+                        self.pending.drain(..self.offset);
+                        self.offset = 0;
+                    }
+                    let n = limit as usize;
+                    eof = crate::net::socket_io::extend(&mut self.stream, &mut self.pending, n, n).await? == 0;
+                }
+            }
+        }
+    }
 }
 
 pub async fn rv_local_read_line(
@@ -94,36 +137,14 @@ pub async fn rv_local_read_line(
     max_bytes: u64,
 ) -> Result<Option<String>, String> {
     bounded(stream.interval(), async {
-        let mut reader = stream.reader.lock().await;
-        let mut data = Vec::new();
-        loop {
-            let available = reader.fill_buf().await?;
-            let part = frames::rustv::rv_local_read_line(
-                max_bytes,
-                data.len() as u64,
-                data.last() == Some(&b'\r'),
-                available.len() as u64,
-                |i| available[i as usize].into(),
-            )
-            .map_err(io::Error::other)?;
-            if part.p_empty_eof {
-                return Ok(None);
-            }
-            data.extend_from_slice(&available[..part.p_copied as usize]);
-            reader.consume(part.p_consumed as usize);
-            if part.p_trim {
-                data.pop();
-            }
-            if part.p_finished {
-                break;
-            }
-        }
-        String::from_utf8(data)
-            .map(Some)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+        stream.reader.lock().await.next(max_bytes).await
     })
     .await
 }
+
+#[cfg(test)]
+#[path = "../tests/local_input.rs"]
+mod local_input_tests;
 
 // The thread can outlive the socket when standard input is blocked.
 // Its owner closes the transport on EOF or on the first terminal error.

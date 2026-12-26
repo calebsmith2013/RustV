@@ -164,3 +164,31 @@ fn test_local_listener_and_frame_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_local_buffer_commit() -> result<unit> {
+    trials(|n| {
+        let raw = "a雪" + int_text(n) + "\r\nnext";
+        let size = text.byte_len(raw);
+        let end = size-5;
+        let limit = end+n%4;
+        for split in 0..=end {
+            test.equal(_local_page(limit,0,split,false,|i| text_byte_at(raw,i)),
+                       ok(_LocalPage::More(limit-split+1)));
+            test.equal(_local_page(limit,split,size,false,|i| text_byte_at(raw,i)),
+                       ok(_LocalPage::Take(end-1,end+1)));
+            test.equal(_local_page(limit,split,end,true,|i| text_byte_at(raw,i)),
+                       ok(_LocalPage::Take(end-1,end)));
+        }
+        test.equal(_local_page(end-1,0,size,false,|i| text_byte_at(raw,i)),
+                   err("local socket frame exceeds size limit"));
+        test.equal(_local_page(0,1,1,false,|i| 0),err("local socket frame exceeds size limit"));
+        test.equal(_local_page(0,1,0,false,|i| 0),err("invalid local input cursor"));
+        test.equal(_local_page(MAX_INT,0,0,false,|i| 0),ok(_LocalPage::More(8192)));
+        test.equal(_local_page(0,0,0,false,|i| 0),ok(_LocalPage::More(1)));
+        test.equal(_local_page(0,0,0,true,|i| 0),ok(_LocalPage::Closed));
+        test.equal(_local_page(0,0,1,false,|i| 10),ok(_LocalPage::Take(0,1)));
+        test.equal(_local_page(2,1,2,true,|i| 65),ok(_LocalPage::Take(2,2)));
+        test.equal(_local_page(2,2,2,false,|i| 65),ok(_LocalPage::More(1)));
+        ok(())
+    })
+}
