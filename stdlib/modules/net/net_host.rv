@@ -11,7 +11,7 @@ use super::{
     *,
 };
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV6};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 // Convert validated IPv4 or IPv6 octets, port and scope to the host socket type.
 pub(super) fn address(Endpoint value) -> result<SocketAddr, text> {
@@ -234,10 +234,7 @@ pub(super) async fn rv_read_some(
                     return ok(input.take(n as usize));
                 }
                 let mut buf = list![0; size as usize];
-                let count = input
-                    .half
-                    .read(&mut buf)
-                    .await
+                let count = await_rust(socket_io::receive(&mut input.half, &mut buf))
                     .map_err(|e| Error::native("read TCP", e))?;
                 ok(Arc::from(&buf[..count]))
             },

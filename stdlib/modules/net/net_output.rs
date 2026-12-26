@@ -3,7 +3,8 @@
 use super::protocol::{rv__tcp_output, rv__TcpWrite as Step, rv__WriteIssue as Issue};
 pub(crate) use super::protocol::rv__TcpEnd as End;
 use std::io;
-use tokio::io::{AsyncWrite, AsyncWriteExt};
+use super::socket_io;
+use tokio::io::AsyncWrite;
 
 struct Writer<'a, W: ?Sized> {
     stream: &'a mut W,
@@ -15,10 +16,10 @@ struct Writer<'a, W: ?Sized> {
 impl<W: AsyncWrite + Unpin + Send + ?Sized> rustv_std::RvAction<(Step,), Option<u64>> for Writer<'_, W> {
     async fn rv_invoke(&mut self, (step,): (Step,)) -> Option<u64> {
         let result = match step {
-            Step::v_Prefix(at) => self.stream.write(&self.prefix[at as usize..]).await,
-            Step::v_Payload(at) => self.stream.write(&self.payload[at as usize..]).await,
-            Step::v_Flush => self.stream.flush().await.map(|_| 0),
-            Step::v_Shutdown => self.stream.shutdown().await.map(|_| 0),
+            Step::v_Prefix(at) => socket_io::send(self.stream, &self.prefix[at as usize..]).await,
+            Step::v_Payload(at) => socket_io::send(self.stream, &self.payload[at as usize..]).await,
+            Step::v_Flush => socket_io::flush(self.stream).await.map(|_| 0),
+            Step::v_Shutdown => socket_io::shutdown(self.stream).await.map(|_| 0),
         };
         match result {
             Ok(count) => Some(count as u64),

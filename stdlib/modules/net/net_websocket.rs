@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Native transport for the RustV WebSocket codec. Keep the read buffer,
 //! partial messages, and the write cursor with the shared connection.
-use super::{deadline, error, Listener, Shared};
+use super::{deadline, error, socket_io, Listener, Shared};
 use super::protocol::{
     self as session, rv__WsEvent as Step, rv__WsRead as Input, rv__WsWrite as Output,
 };
 use std::sync::Arc;
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf},
+    io::{AsyncRead, AsyncWrite, ReadHalf, WriteHalf},
     net::TcpStream,
     sync::Mutex,
 };
@@ -29,8 +29,7 @@ async fn read_more(
     stream: &mut (impl AsyncRead + Unpin),
     data: &mut Vec<u8>,
 ) -> Result<(), String> {
-    data.reserve(8192);
-    if stream.take(16384).read_buf(data).await.map_err(error)? == 0 {
+    if socket_io::append(stream, data).await.map_err(error)? == 0 {
         return Err("WebSocket connection ended without a close frame".into());
     }
     Ok(())
@@ -96,12 +95,12 @@ impl Writer {
     ) -> Result<u64, String> {
         match step {
             Output::v_Write(offset) => {
-                let n = self.stream.write(&self.pending[offset as usize..]).await.map_err(error)?;
+                let n = socket_io::send(&mut self.stream, &self.pending[offset as usize..]).await.map_err(error)?;
                 self.sent += n;
                 Ok(n as u64)
             }
             Output::v_Flush => {
-                self.stream.flush().await.map_err(error)?;
+                socket_io::flush(&mut self.stream).await.map_err(error)?;
                 self.pending = Vec::new();
                 self.sent = 0;
                 Ok(0)
@@ -383,7 +382,7 @@ pub(super) async fn rv_ws_disconnect(socket: WebSocket) {
 mod tests {
     use super::super::{rv_ws_binary, rv_ws_receive, rv_ws_text};
     use super::*;
-    use tokio::io::duplex;
+    use tokio::io::{duplex, AsyncReadExt};
 
     #[test]
     fn incomplete_and_coalesced_frames_share_one_buffer() {

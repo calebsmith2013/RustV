@@ -76,6 +76,7 @@ assert outputs["hash_compare.rs"] == ["stdlib/modules/hash/hash_compare.rv"]
 assert outputs["http_listener.rs"] == ["stdlib/modules/http/http_listener.rv"]
 assert outputs["http_server.rs"] == ["stdlib/modules/http/http_server.rv"]
 assert outputs["net_host.rs"] == ["stdlib/modules/net/net_host.rv"]
+assert outputs["socket_io.rs"] == ["stdlib/modules/net/socket_io.rv"]
 assert outputs["tls_client.rs"] == ["stdlib/modules/net/tls_client.rv"]
 # Method names repeat across callback implementations. Lowering changes
 # parameter order but must preserve each qualified method and its body.

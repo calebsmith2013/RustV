@@ -229,7 +229,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
               "crate::unicode::shared::rustv")
     translate("tls_io", [core_source("tls_io")], "emit-sync", "--inline")
     translate("hash_compare", [ROOT / "stdlib/modules/hash/hash_compare.rv"], "project", "lower")
-    for module, names in (("net", ("net_host", "tls_client")), ("http", ("http_listener", "http_server"))):
+    for module, names in (("net", ("net_host", "socket_io", "tls_client")), ("http", ("http_listener", "http_server"))):
         for name in names:
             translate(name, [ROOT / "stdlib/modules" / module / (name + ".rv")], "project", "lower")
     websocket = ("digest_blocks", "sha1", "websocket_upgrade", "websocket_frame")

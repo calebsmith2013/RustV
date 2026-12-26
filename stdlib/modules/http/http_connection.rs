@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, ReadBuf},
+    io::{AsyncRead, AsyncWrite, ReadBuf},
     net::TcpStream,
     time::{timeout, Instant},
 };
@@ -155,7 +155,7 @@ pub(super) struct Incoming {
 
 async fn read(socket: &mut Connection) -> Result<Arc<[u8]>, String> {
     let mut block = [0; 16384];
-    let n = socket.read(&mut block).await.map_err(|e| e.to_string())?;
+    let n = crate::http_listener::read_block(socket, &mut block).await.map_err(|e| e.to_string())?;
     Ok(Arc::from(&block[..n]))
 }
 
@@ -295,7 +295,7 @@ impl RvAction<(BodyStep,), Result<BodyState, String>> for Incoming {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::io::{duplex, AsyncWriteExt};
+    use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt};
 
     #[test]
     fn cancelled_read_preserves_a_split_chunk_header() {

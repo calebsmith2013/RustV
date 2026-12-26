@@ -5,11 +5,18 @@ use crate::error::Error;
 use rustv_std::RvList;
 use std::{future::Future, net::SocketAddr, sync::Arc, time::Duration};
 use tokio::{
-    io::AsyncReadExt,
     net::{lookup_host, TcpListener, TcpStream, UdpSocket},
     sync::Mutex,
     time::timeout,
 };
+
+pub(crate) mod socket_io {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/socket_io.rs"));
+}
+
+#[cfg(test)]
+#[path = "tests/socket_io.rs"]
+mod socket_io_tests;
 
 #[path = "net/net_output.rs"]
 mod output;
@@ -144,7 +151,8 @@ impl rustv_std::RvAction<(u64,), Result<u64, String>> for Fill<'_> {
         if self.buffer.len() < limit {
             self.buffer.resize(limit, 0);
         }
-        let count = self.input.half.read(&mut self.buffer[..limit]).await.map_err(error)?;
+        let count = socket_io::receive(&mut self.input.half, &mut self.buffer[..limit])
+            .await.map_err(error)?;
         self.input.pending.extend(&self.buffer[..count]);
         Ok(count as u64)
     }

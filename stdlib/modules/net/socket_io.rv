@@ -1,0 +1,60 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Lend a buffer to the operating system for one operation. The RustV
+// protocol decides how many bytes to request and whether to read again.
+use std::{future::poll_fn, io, pin::Pin};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+
+// A cancelled read must leave the caller's byte count unchanged.
+pub async fn receive<T: AsyncRead + Unpin + ?Sized>(
+    &mut T stream, &mut [u8] bytes,
+) -> io::Result<usize> {
+    let mut output = ReadBuf::new(bytes);
+    await_rust(poll_fn(|cx| Pin::new(&mut *stream).poll_read(cx, &mut output)))?;
+    ok(len(output.filled()))
+}
+
+// Let the protocol handle a partial write before polling the next suffix.
+pub(super) async fn send<T: AsyncWrite + Unpin + ?Sized>(
+    &mut T stream, &[u8] bytes,
+) -> io::Result<usize> {
+    await_rust(poll_fn(|cx| Pin::new(&mut *stream).poll_write(cx, bytes)))
+}
+
+// Forward a flush only at a protocol boundary.
+pub(super) async fn flush<T: AsyncWrite + Unpin + ?Sized>(&mut T stream) -> io::Result<()> {
+    await_rust(poll_fn(|cx| Pin::new(&mut *stream).poll_flush(cx)))
+}
+
+// Shut down the sending half without closing an active reader.
+pub(super) async fn shutdown<T: AsyncWrite + Unpin + ?Sized>(&mut T stream) -> io::Result<()> {
+    await_rust(poll_fn(|cx| Pin::new(&mut *stream).poll_shutdown(cx)))
+}
+
+// A reservation is never part of the next frame. Restore the valid
+// prefix if the socket fails or the waiting operation is cancelled.
+struct Append<'a> {
+    &'a mut Vec<u8> buffer,
+    usize used,
+}
+
+impl Drop for Append<'_> {
+    // Remove all unfilled space before releasing the caller's borrow.
+    fn drop(&mut self) {
+        self.buffer.truncate(self.used);
+    }
+}
+
+// Read into the existing WebSocket allocation, at most one block.
+pub(super) async fn append<T: AsyncRead + Unpin + ?Sized>(
+    &mut T stream, &mut Vec<u8> data,
+) -> io::Result<usize> {
+    data.reserve(8192);
+    let size = len(data);
+    let capacity = (data.capacity() - size).min(16384);
+    let mut part = Append { buffer: data, used: size };
+    part.buffer.resize(size + capacity, 0);
+    let n = await_rust(receive(stream, &mut part.buffer[size..]))?;
+    part.used += n;
+    ok(n)
+}

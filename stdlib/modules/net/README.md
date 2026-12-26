@@ -9,7 +9,7 @@ Host sockets, local transports, TLS clients and servers and WebSocket integratio
 - [Local sockets](local_socket.rs) connect processes on one host. The [Windows adapter](local_socket_windows.rs) uses named pipes.
 - [WebSockets](net_websocket.rs) connect the frame parser to sockets and verified TLS.
 
-The socket and TLS sources use native RustV. `make build/net_host.rs build/tls_client.rs` lowers them into the SDK build directory. Run `python3 tools/contracts.py stdlib.net stdlib.net_tls stdlib.https` for local connection tests.
+The socket and TLS sources use native RustV. [Socket I/O](socket_io.rv) polls one operation at a time and discards unused receive space on cancellation. `make build/net_host.rs build/socket_io.rs build/tls_client.rs` lowers them into the SDK build directory. Run `python3 tools/contracts.py stdlib.net stdlib.net_tls stdlib.https` for local connection tests.
 
 See [the net API](../../../docs/api/net.md) for caller-visible
 behavior and [the adapter index](../README.md) for shared build inputs.
