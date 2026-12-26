@@ -3,7 +3,9 @@
 //! by the host, unrecognized signatures and incomplete expressions. A "?" is
 //! a fresh inference variable, never shared between different calls.
 use super::interpolation::Field;
-use super::ir::{Argument, Call, Checked, Instruction, Op, Rule};
+use super::ir::{Argument, Call, Checked, Instruction};
+#[cfg(not(rv_scanner))]
+use super::ir::{Op, Rule};
 use std::borrow::Cow;
 use std::sync::Arc;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1004,6 +1006,46 @@ impl Graph {
         self.project(pos, id, Projection::Payload)
     }
 
+    #[cfg(rv_scanner)]
+    fn operand_action(&mut self, action: super::scanner::rv_OperandAction) -> Id {
+        use super::scanner::{rv_OperandAction::*, rv_OperandBound as Bound};
+        match action {
+            v_TakeEmpty(token, id) => {
+                if self.empty_options.get(&id).is_some_and(|lit| lit.outer == token as usize) {
+                    self.empty_options.remove(&id);
+                    id
+                } else {
+                    UNKNOWN
+                }
+            }
+            v_Boolean => self.atom("bool"),
+            v_Count => self.atom("int"),
+            v_Expect(pos, expected, actual) => {
+                self.expect(pos as usize, expected, actual);
+                expected
+            }
+            v_Require(pos, id, bound) => {
+                let requirement = match bound {
+                    Bound::v_Equality => Requirement::Equality,
+                    Bound::v_Comparison => Requirement::Comparison,
+                    Bound::v_Add => Requirement::Add,
+                    Bound::v_Append => Requirement::Append,
+                    Bound::v_Number => Requirement::Number,
+                    Bound::v_Integer => Requirement::Integer,
+                    Bound::v_Signed => Requirement::Signed,
+                };
+                self.require(pos as usize, id, requirement);
+                id
+            }
+        }
+    }
+
+    #[cfg(rv_scanner)]
+    pub fn prefix(&mut self, pos: usize, op: &str, id: Id) -> Id {
+        super::scanner::rv_constrain_prefix(op.into(), pos as u64, id, |action| self.operand_action(action))
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn prefix(&mut self, pos: usize, op: &str, id: Id) -> Id {
         match op {
             "!" => {
@@ -1025,6 +1067,20 @@ impl Graph {
 
     // A checked instruction can be consumed immediately. Delayed type
     // variables keep their original slots until all constraints are solved.
+    #[cfg(rv_scanner)]
+    pub fn check_operation(&mut self, instruction: Instruction) -> Checked {
+        let left = instruction.left;
+        let right = instruction.right;
+        let scalar = instruction.update && self.is_copy_scalar(right.ty);
+        let (result, snapshot) = super::scanner::rv_constrain_operation(
+            instruction.op, instruction.update, scalar, instruction.site as u64,
+            (left.token as u64, left.ty), (right.token as u64, right.ty),
+            |action| self.operand_action(action),
+        );
+        Checked { instruction, result, snapshot }
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn check_operation(&mut self, instruction: Instruction) -> Checked {
         use Rule::*;
         let left = instruction.left;

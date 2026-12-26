@@ -291,3 +291,90 @@ fn test_compiler_postfix_bounds() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_operand_constraints() -> result<unit> {
+    trials(|n| {
+        let site = 12+n%100;
+        let first = site-2;
+        let last = site+1;
+        let lhs = 10+draw(n,0)%200;
+        let rhs = 300+draw(n,1)%200;
+        let update = n%2==0;
+        let scalar = n%3==0;
+        let snapshot = update && !scalar;
+        let expect = OperandAction::Expect(last,lhs,rhs);
+        for (op,bound) in [
+            (Opcode::Add,if update { OperandBound::Append } else { OperandBound::Add }),
+            (Opcode::Subtract,OperandBound::Number),(Opcode::Multiply,OperandBound::Number),
+            (Opcode::Divide,OperandBound::Number),(Opcode::Remainder,OperandBound::Number),
+            (Opcode::BitOr,OperandBound::Integer),(Opcode::BitXor,OperandBound::Integer),
+            (Opcode::BitAnd,OperandBound::Integer)] {
+            let mut seen = list<OperandAction>();
+            let pair = constrain_operation(op,update,scalar,site,(first,lhs),(last,rhs),|step| {
+                push(seen,step);
+                0
+            });
+            test.equal(pair,(lhs,snapshot));
+            test.equal(seen,[expect,OperandAction::Require(site,lhs,bound)]);
+        }
+        for op in [Opcode::Equal,Opcode::Unequal,Opcode::Less,Opcode::Greater,
+                   Opcode::LessEqual,Opcode::GreaterEqual] {
+            let equality = op==Opcode::Equal || op==Opcode::Unequal;
+            for mask in 0..4 {
+                let mut events = list<OperandAction>();
+                let pair = constrain_operation(op,false,scalar,site,(first,lhs),(last,rhs),|step| {
+                    push(events,step);
+                    if step==OperandAction::Boolean { return 3; }
+                    if step==OperandAction::TakeEmpty(first,lhs) && (mask&1)!=0 { return lhs; }
+                    if step==OperandAction::TakeEmpty(last,rhs) && (mask&2)!=0 { return rhs; }
+                    0
+                });
+                test.equal(pair,(3,false));
+                let mut wanted = list<OperandAction>();
+                if equality {
+                    push(wanted,OperandAction::TakeEmpty(first,lhs));
+                    push(wanted,OperandAction::TakeEmpty(last,rhs));
+                }
+                push(wanted,expect);
+                push(wanted,OperandAction::Boolean);
+                if !equality || mask==0 {
+                    let bound = if equality { OperandBound::Equality } else { OperandBound::Comparison };
+                    push(wanted,OperandAction::Require(site,lhs,bound));
+                }
+                test.equal(events,wanted);
+            }
+        }
+        for op in [Opcode::Store,Opcode::And,Opcode::Or,Opcode::ShiftLeft,Opcode::ShiftRight] {
+            let mut steps = list<OperandAction>();
+            let pair = constrain_operation(op,update,scalar,site,(first,lhs),(last,rhs),|step| {
+                push(steps,step);
+                if step==OperandAction::Boolean { return 3; }
+                if step==OperandAction::Count { return 4; }
+                0
+            });
+            if op==Opcode::Store {
+                test.equal(pair,(lhs,snapshot));
+                test.equal(steps,[expect]);
+            } else if op==Opcode::And || op==Opcode::Or {
+                test.equal(pair,(3,snapshot));
+                test.equal(steps,[OperandAction::Boolean,OperandAction::Expect(first,3,lhs),
+                                  OperandAction::Expect(last,3,rhs)]);
+            } else {
+                test.equal(pair,(lhs,snapshot));
+                test.equal(steps,[OperandAction::Count,OperandAction::Expect(last,4,rhs),
+                                  OperandAction::Require(site,lhs,OperandBound::Integer)]);
+            }
+        }
+        for (op,bound) in [("~",OperandBound::Integer),("-",OperandBound::Signed)] {
+            test.equal(constrain_prefix(op,site,lhs,|step| {
+                test.equal(step,OperandAction::Require(site,lhs,bound));
+                lhs
+            }),lhs);
+        }
+        let mut trace = list<OperandAction>();
+        test.equal(constrain_prefix("!",site,rhs,|step| { push(trace,step); 3 }),3);
+        test.equal(trace,[OperandAction::Boolean,OperandAction::Expect(last,3,rhs)]);
+        test.equal(constrain_prefix("?",site,lhs,|step| 7),0);
+        ok(())
+    })
+}

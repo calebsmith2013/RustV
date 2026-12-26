@@ -31,3 +31,68 @@ fn plan_operation(Opcode op, bool update, bool tag, bool scalar) -> OperationPla
     // A borrowed location must retain the old value until the write.
     OperationPlan(rule, update && !scalar)
 }
+
+// The graph returns the requested type slot. Taking a bare none consumes
+// its marker only at the original token. An absent marker returns slot zero.
+copy enum OperandBound { Equality, Comparison, Add, Append, Number, Integer, Signed }
+copy enum OperandAction {
+    TakeEmpty(int,int), Boolean, Count, Expect(int,int,int), Require(int,int,OperandBound)
+}
+
+// Prefix operators constrain their argument before the enclosing expression
+// can introduce a second expectation. Keep the bound at the operator itself.
+fn constrain_prefix(text op, int pos, int operand, mut fn(OperandAction) -> int graph) -> int {
+    match op {
+        "!" {
+            let boolean = graph(OperandAction::Boolean);
+            graph(OperandAction::Expect(pos+1,boolean,operand))
+        }
+        "~" { graph(OperandAction::Require(pos,operand,OperandBound::Integer)) }
+        "-" { graph(OperandAction::Require(pos,operand,OperandBound::Signed)) }
+        _ { 0 }
+    }
+}
+
+// Emit constraints in source order. Equalities must consume both empty
+// options even when the first one already rules out a payload comparison.
+fn constrain_operation(Opcode op, bool update, bool scalar, int site,
+                       (int,int) left, (int,int) right, mut fn(OperandAction) -> int graph)
+                       -> (int,bool) {
+    let (first,lhs) = left;
+    let (second,rhs) = right;
+    let mut tag = false;
+    if op == Opcode::Equal || op == Opcode::Unequal {
+        let a = graph(OperandAction::TakeEmpty(first,lhs));
+        let b = graph(OperandAction::TakeEmpty(second,rhs));
+        tag = a != 0 || b != 0;
+    }
+    let plan = plan_operation(op,update,tag,scalar);
+    if plan.rule == OperandRule::Logical {
+        let boolean = graph(OperandAction::Boolean);
+        graph(OperandAction::Expect(first,boolean,lhs));
+        graph(OperandAction::Expect(second,boolean,rhs));
+        return (boolean,plan.snapshot);
+    }
+    if plan.rule == OperandRule::Shift {
+        let count = graph(OperandAction::Count);
+        graph(OperandAction::Expect(second,count,rhs));
+        graph(OperandAction::Require(site,lhs,OperandBound::Integer));
+        return (lhs,plan.snapshot);
+    }
+    graph(OperandAction::Expect(second,lhs,rhs));
+    let mut result = lhs;
+    if tag || plan.rule == OperandRule::Equality || plan.rule == OperandRule::Ordering {
+        result = graph(OperandAction::Boolean);
+    }
+    let bound = match plan.rule {
+        OperandRule::Equality { some(OperandBound::Equality) }
+        OperandRule::Ordering { some(OperandBound::Comparison) }
+        OperandRule::Sum { some(OperandBound::Add) }
+        OperandRule::Append { some(OperandBound::Append) }
+        OperandRule::Mask { some(OperandBound::Integer) }
+        OperandRule::Arithmetic { some(OperandBound::Number) }
+        _ { none() }
+    };
+    if let some(needed) = bound { graph(OperandAction::Require(site,lhs,needed)); }
+    (result,plan.snapshot)
+}

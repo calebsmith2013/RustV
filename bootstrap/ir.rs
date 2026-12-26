@@ -5,7 +5,7 @@
 use super::inference::Id;
 
 #[cfg(rv_scanner)]
-pub(super) use super::scanner::{rv_Opcode as Op, rv_OperandRule as Rule};
+pub(super) use super::scanner::rv_Opcode as Op;
 
 #[cfg(not(rv_scanner))]
 #[allow(non_camel_case_types)]
@@ -141,12 +141,6 @@ impl Instruction {
             }
         };
         Some((op, update))
-    }
-
-    #[cfg(rv_scanner)]
-    pub fn plan(self, tag: bool, scalar: bool) -> (Rule, bool) {
-        let plan = super::scanner::rv_plan_operation(self.op, self.update, tag, scalar);
-        (plan.p_rule, plan.p_snapshot)
     }
 
     #[cfg(not(rv_scanner))]

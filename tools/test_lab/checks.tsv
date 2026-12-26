@@ -1631,3 +1631,4 @@ Integrity	stdlib.storage	test_storage_damaged_snapshots	storage.keys storage.loa
 Limits	stdlib.regex	test_regex_ascii_shorthands	regex.compile regex.compile_bytes regex.matches_bytes regex.replace_bytes	Check every byte against ASCII digit, word and whitespace classes and their complements, including invalid UTF-8
 Integrity	stdlib.regex	test_regex_property_spelling	regex.compile regex.find regex.find_all	Compare Unicode class abbreviations and double negatives across seven categories, checking byte offsets and control escapes
 Input	stdlib.regex	test_regex_error_positions	regex.compile regex.compile_bytes	Report exact character positions for invalid escapes and unfinished word boundaries after multibyte text
+Integrity	compiler.expressions	test_compiler_operand_constraints	compiler.constrain_operation compiler.constrain_prefix	Check source positions, expected slots, operand bounds, both empty option markers and update snapshots
