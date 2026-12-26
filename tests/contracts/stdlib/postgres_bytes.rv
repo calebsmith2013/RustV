@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Use synthetic byte strings to check the private width guard directly.
+// The connection API supplies complete 32-byte values on both sides.
+use std bytes;
+use std test;
+
+fn test_postgres_digest_widths() -> result<unit> {
+    trials(|n| {
+        let left = sample_bytes(n,33);
+        let right = sample_bytes(draw(n,0),33);
+        let value = _pg_xor(left[..32],right[..32])?;
+        test.equal(bytes.len(value),32);
+        for i in 0..32 {
+            let both = left[i] & right[i];
+            test.equal(value[i],(left[i] | right[i])-both);
+        }
+        let wrong = "invalid SCRAM digest length";
+        for length in [n%31,31,33] {
+            test.equal(_pg_xor(left[..length],right[..32]),err(wrong));
+            test.equal(_pg_xor(left[..32],right[..length]),err(wrong));
+            test.equal(_pg_xor(left[..length],right[..length]),err(wrong));
+        }
+        ok(())
+    })
+}

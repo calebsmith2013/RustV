@@ -195,6 +195,7 @@ COMPANIONS = {
     "stdlib.lfs": ("lfs_checkout",),
     "stdlib.git": ("git_records", "git_tree", "git_transport", "git_status", "git_update", "git_history"),
     "stdlib.hash": ("hash_files",),
+    "stdlib.postgres_bytes": ("postgres_auth",),
     "stdlib.process": ("process_io",),
     "stdlib.test": ("test_assertions",),
     "stdlib.test_schedule": ("test_schedule",),
@@ -267,6 +268,9 @@ FRAGMENTS = {
     "fs_read": (("use std error;", "host fn limit_issue("), ("fn _ceiling(", None)),
     "fs_write": (("copy struct _Prior(", "host fn unix_modes("), ("fn _directory(", None)),
     "fsevents": (("const SCAN =", None),),
+    # Link only the fixed-width byte operation. The connection suite
+    # exercises the rest of this module with a local PostgreSQL peer.
+    "postgres_auth": (("use std bytes as buf;", "use std crypto;"), ("fn _pg_xor(", "fn _pg_salted(")),
     "io": (("enum _Peer<T>", None),),
     # Exercise the browser snapshot reader without linking the host lock or disk adapter.
     "storage": (("use std text as utf8;", "use local slot_list;"),

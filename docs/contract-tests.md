@@ -1756,6 +1756,11 @@ names once and count the marker and UTF-8 bytes for each cell. They
 check an exact fit, one byte short and a second result using the
 remaining budget.
 
+Run `python3 tools/contracts.py stdlib.postgres_bytes --cases 128` to
+check the driver's fixed-width operation in isolation. The test passes
+synthetic byte arrays of length 0 through 33 and accepts only pairs of
+32-byte buffers. It requires no database or login.
+
 The [PostgreSQL tests](../tests/contracts/stdlib/postgres.rv) generate
 column descriptions and rows with null, empty and multibyte fields.
 Replay input 0 for the 1,024-column and 1,024-byte label limits.

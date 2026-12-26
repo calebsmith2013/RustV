@@ -2886,6 +2886,12 @@ malformed dates and invalid controls. In `core/forms/forms.rv`, a field can
 only enter the private visited set after a successful lookup. A missing
 name in `forms.message` returns before the second lookup.
 
+The `stdlib.postgres_bytes` companion in `tools/contracts.py` links
+`_pg_xor` and its byte import from `core/database/postgres/postgres_auth.rv`.
+The normal driver supplies two complete outputs. Check both length guards
+and all 32 output positions on synthetic buffers with
+`python3 tools/contracts.py stdlib.postgres_bytes --stage 2 --seed 1393137 --from-draw 0 --cases 96 --sdk-coverage`.
+
 Run `python3 tools/contracts.py stdlib.db stdlib.db_budget stdlib.postgres stdlib.mysql stdlib.mssql --stage 2 --seed 1168137 --cases 256 --sdk-coverage --timeout 1200`.
 Use `python3 tools/contracts.py stdlib.db stdlib.vault stdlib.dotenv --stage 2 --cases 128 --seed 1285137 --sdk-coverage --timeout 2400`
 for [configuration tests](../docs/contract-tests.md#check-database-result-limits).
