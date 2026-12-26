@@ -59,3 +59,30 @@ fn notices(bytes data, mut option<list<u16>> pending)
         at += next;
     }
 }
+
+// A zero-byte completion reports overflow and ends any pending rename.
+// Check both halves before filtering. A move out of a watched file still
+// needs its destination, even if it is outside the exact-name filter.
+fn _deliver_notices(bytes data, option<list<u16>> pending,
+                    fn(list<u16>) -> bool matches, fn(list<u16>) -> path resolve,
+                    mut fn(text,list<path>,text) -> unit send)
+                    -> result<option<list<u16>>> {
+    if buf.len(data)==0 {
+        send("rescan",[],"platform requested a rescan");
+        return ok(none());
+    }
+    let (batch,next) = notices(data,pending)?;
+    for notice in batch {
+        let current = matches(notice.name);
+        let mut paths = list<path>();
+        if let some(old) = notice.previous {
+            if !current && !matches(old) { continue; }
+            push(paths,resolve(old));
+        } else if !current {
+            continue;
+        }
+        push(paths,resolve(notice.name));
+        send(notice.kind,paths,"");
+    }
+    ok(next)
+}

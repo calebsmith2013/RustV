@@ -96,3 +96,52 @@ fn test_windows_generated_chains() -> result<unit> {
         ok(())
     })
 }
+
+fn test_windows_notification_delivery() -> result<unit> {
+    trials(|n| {
+        let old = hex"000000000400000004000000410000d8";
+        let new = hex"000000000500000002000000ffdf";
+        let watched = [65u16,0xd800u16];
+        let from = path("from"+int_text(n));
+        let to = path("to"+int_text(n));
+        let mut logs = list<(text,list<path>,text)>();
+        let previous = _deliver_notices(old,none(),|s| false,|s| from,|kind,paths,message| {
+            push(logs,(kind,paths,message));
+        })?;
+        test.equal(previous,some(watched));
+        test.equal(list_len(logs),0);
+        for mode in 0..4 {
+            let count = list_len(logs);
+            let cleared = _deliver_notices(new,previous,|s| {
+                if s==watched { return (mode&1)!=0; }
+                test.equal(s,[0xdfffu16]);
+                (mode&2)!=0
+            },|s| { if s==watched { from } else { to } },|kind,paths,message| {
+                push(logs,(kind,paths,message));
+            })?;
+            test.equal(cleared,none());
+            if mode==0 {
+                test.equal(list_len(logs),count);
+            } else {
+                test.equal(list_len(logs),count+1);
+                test.equal(logs[count],("rename",[from,to],""));
+            }
+        }
+        let empty = _deliver_notices(b"",previous,|s| true,|s| from,|kind,paths,message| {
+            push(logs,(kind,paths,message));
+        })?;
+        test.equal(empty,none());
+        test.equal(logs[3],("rescan",list<path>(),"platform requested a rescan"));
+        let _ = _deliver_notices(new,empty,|s| true,|s| to,|kind,paths,message| {
+            push(logs,(kind,paths,message));
+        })?;
+        test.equal(logs[4],("rename",[to],""));
+        let partial = bytes.concat(hex"10000000040000000200000042000909",b"short");
+        let bad = _deliver_notices(partial,none(),|s| true,|s| from,|kind,paths,message| {
+            push(logs,(kind,paths,message));
+        });
+        test.expect(is_err(bad),"incomplete second record");
+        test.equal(list_len(logs),5);
+        ok(())
+    })
+}

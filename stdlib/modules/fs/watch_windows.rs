@@ -115,25 +115,20 @@ impl Directory {
     }
 
     fn deliver(&mut self, data: Arc<[u8]>, events: &Events) -> Result<(), String> {
-        let (batch, previous) = rustv::rv_notices(data, self.previous.take())?;
-        self.previous = previous;
-        for notice in batch.into_vec() {
-            let old = notice.p_previous.as_ref().map(|s| s.as_slice());
-            let name = notice.p_name.as_slice();
-            if !self.matches(name) && !old.is_some_and(|p| self.matches(p)) {
-                continue;
-            }
-            let paths = old
-                .into_iter()
-                .chain([name])
-                .map(|units| self.base.join(OsString::from_wide(units)))
-                .collect();
-            events.push(Change {
-                p_kind: notice.p_kind,
-                p_paths: rustv_std::RvList::from_vec(paths),
-                p_message: String::new(),
-            });
-        }
+        let previous = self.previous.take();
+        self.previous = rustv::rv__deliver_notices(
+            data,
+            previous,
+            |units| self.matches(units.as_slice()),
+            |units| self.base.join(OsString::from_wide(units.as_slice())),
+            |kind, paths, message| {
+                events.push(Change {
+                    p_kind: kind,
+                    p_paths: rustv_std::RvList::from_shared(paths.into_shared()),
+                    p_message: message,
+                });
+            },
+        )?;
         Ok(())
     }
 }
@@ -281,13 +276,7 @@ impl Requests {
                     .ok_or("invalid directory notification length")?,
             );
             self.start(index, read).map_err(|e| e.to_string())?;
-            let folder = &mut self.directories[index];
-            if n == 0 {
-                folder.previous = None;
-                events.push(Change::rescan("platform requested a rescan".into()));
-            } else {
-                folder.deliver(data, events)?;
-            }
+            self.directories[index].deliver(data, events)?;
         }
         Ok(())
     }

@@ -1676,7 +1676,10 @@ the event rules. The synthetic source in `tests/contracts/inotify_host.rv`
 can split a rename across reads, inject loss and fail a recursive add.
 
 On Windows, `core/fs/watch_windows.rv` reads the counted UTF-16 names from
-`ReadDirectoryChangesW`. Keep pending rename halves per directory. Some
+`ReadDirectoryChangesW`. `_deliver_notices` tests both names against the
+file filter and clears a pending rename on overflow. Keep pending rename
+halves per directory. The host supplies the ordinal comparison and joins
+the original UTF-16 names to the watched directory. Some
 implementations pack records on two-byte boundaries. Read the headers
 as bytes and reject any offset that overlaps the name. Run
 `python3 tools/contracts.py stdlib.watch_windows --stage 2` on any host.
