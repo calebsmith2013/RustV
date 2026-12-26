@@ -11,7 +11,6 @@ use super::{
     *,
 };
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV6};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 // Convert validated IPv4 or IPv6 octets, port and scope to the host socket type.
 pub(super) fn address(Endpoint value) -> result<SocketAddr, text> {
@@ -77,6 +76,38 @@ pub(super) async fn rv_connect(text name, int ms) -> result<option<Connection>, 
         .map_err(|e| Error::native("connect TCP", e))
 }
 
+// The framed handshake reads a validated header or payload. RustV chooses
+// each remaining span, and no read may consume bytes from the next frame.
+struct FlightInput<'a,T> {
+    &'a mut T stream,
+    Vec<u8> data,
+    usize offset,
+}
+
+impl<T: tokio::io::AsyncRead + Unpin> rustv_std::RvAction<(int,), result<int,text>>
+    for FlightInput<'_,T>
+{
+    // Lend exactly the requested part of the input buffer to the socket.
+    async fn rv_invoke(&mut self, (limit,): (int,)) -> result<int,text> {
+        let end = self.offset + limit as usize;
+        let n = await_rust(socket_io::receive(
+            self.stream, &mut self.data[self.offset..end],
+        )).map_err(error)?;
+        if n == 0 { return err("early eof".into()); }
+        self.offset += n;
+        ok(n as int)
+    }
+}
+
+// Keep the entire read under the negotiation's original timeout.
+pub(super) async fn read_flight<T: tokio::io::AsyncRead + Unpin>(
+    &mut T stream, int size,
+) -> result<Arc<[u8]>,text> {
+    let mut input = FlightInput { stream, data: list![0;size as usize], offset: 0 };
+    await_rust(protocol::rv__tcp_fill(0, size, &mut input))?;
+    ok(input.data.into())
+}
+
 // This callback owns the verified session and its socket throughout the
 // handshake. RustV decides framing, lengths and when to read or write.
 // No TLS session or plaintext handle is exposed to application callbacks.
@@ -87,21 +118,20 @@ struct Negotiation<T> {
 
 type Flight = (Arc<[u8]>, bool);
 
-impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> rustv_std::RvAction<(Operation,), result<Flight, text>>
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> rustv_std::RvAction<(Operation,), result<Flight, text>>
     for Negotiation<T>
 {
     // Run one TLS handshake operation while the retiring slot owns the socket.
     async fn rv_invoke(&mut self, (op,): (Operation,)) -> result<Flight, text> {
         match op {
             Operation::v_Send(wire) => {
-                await_rust(self.socket.write_all(&wire)).map_err(error)?;
-                await_rust(self.socket.flush()).map_err(error)?;
+                await_rust(write_parts(&mut self.socket, &[], &wire, WriteEnd::v_Flush))
+                    .map_err(error)?;
                 ok((Arc::from([]), false))
             }
             Operation::v_Receive(size) => {
-                let mut data = list![0; size as usize];
-                await_rust(self.socket.read_exact(&mut data)).map_err(error)?;
-                ok((data.into(), false))
+                let data = await_rust(read_flight(&mut self.socket, size))?;
+                ok((data, false))
             }
             Operation::v_Exchange(data) => {
                 let mut input = &data[..];

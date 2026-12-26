@@ -106,3 +106,21 @@ fn joined_stream_uses_independent_input_and_output() {
         assert_eq!(wire::receive(&mut receiver, &mut buf).await.unwrap(), 0);
     });
 }
+
+#[test]
+fn negotiated_read_stops_at_the_requested_byte_and_reports_eof() {
+    use super::host::read_flight;
+    run_socket_test(async {
+        let (mut input, mut output) = duplex(7);
+        let expected = (0..16389).map(|n| (n % 251) as u8).collect::<Vec<_>>();
+        let send = expected.clone();
+        let writer = tokio::spawn(async move {
+            super::write_parts(&mut output, &send, b"end", super::WriteEnd::v_Shutdown).await.unwrap();
+        });
+        assert!(read_flight(&mut input, 0).await.unwrap().is_empty());
+        assert_eq!(&*read_flight(&mut input, 16389).await.unwrap(), expected);
+        assert_eq!(&*read_flight(&mut input, 3).await.unwrap(), b"end");
+        assert_eq!(read_flight(&mut input, 1).await.unwrap_err(), "early eof");
+        writer.await.unwrap();
+    });
+}
