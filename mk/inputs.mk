@@ -156,7 +156,7 @@ RUNTIME_SOURCES := $(addprefix bootstrap/,runtime.rs snapshot_file.rs system.rs 
     seed_executor.rs scalar.rs pure.rs value_types.rs map_serde.rs collections.rs sets.rs maps.rs slices.rs \
     sorting.rs exit_status.rs)
 SDK_INPUTS := $(RUNTIME_SOURCES) $(wildcard ports/gitbox/storage/*.rs stdlib/packages/*/Cargo.toml \
-    stdlib/packages/*/*.rs) $(wildcard stdlib/*.rs stdlib/*/*.rs stdlib/*/Cargo.toml native/*.rs native/*.c) \
+    stdlib/packages/*/*.rs) $(wildcard stdlib/*.rs stdlib/*/*.rs stdlib/*/Cargo.toml native/*.rs) \
     native/Cargo.toml stdlib/Cargo.toml stdlib/Cargo.lock stdlib/modules/git/lfs_sync.sh \
     stdlib/modules/git/lfs_ssh.py stdlib/modules/platform/desktop.py stdlib/modules/platform/desktop_tray.py \
     tools/build_std.py tools/prepare_libgit2.py $(wildcard tools/patches/libgit2-*.patch)

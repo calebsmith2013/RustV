@@ -803,7 +803,7 @@ dependencies = [
 name = "rustv_sys"
 version = "0.1.0"
 dependencies = [
- "cc",
+ "rustix",
 ]
 
 [[package]]

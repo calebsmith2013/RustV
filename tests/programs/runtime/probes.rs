@@ -6,7 +6,7 @@ include!("../../../bootstrap/system.rs");
 #[test]
 fn mount_paths_preserve_bytes_and_kernel_escapes() {
     use std::os::unix::ffi::OsStrExt;
-    let m = parse_mount(b"9 1 8:2 / /test\\040dir\\134x\xff rw shared:1 - ext4 /dev/a rw").unwrap();
+    let m = parse_mount(b"9 1 8:2 / /test\\040dir\\134x\xff rw shared:1 - ext4 /dev/a rw".to_vec()).unwrap();
     assert_eq!(m.p_target.as_os_str().as_bytes(), b"/test dir\\x\xff");
     assert_eq!((m.p_major, m.p_minor), (8, 2));
 }
@@ -53,4 +53,24 @@ fn space_queries_cover_files_directories_and_missing_paths() {
     assert!(block_on(rv_space_with_timeout(missing, 5000)).is_err());
     assert!(block_on(rv_space_with_timeout(root.clone(), 0)).is_err());
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn native_paths_keep_their_bytes_and_reject_interior_nuls() {
+    use std::os::unix::ffi::OsStrExt;
+    let root = std::env::temp_dir();
+    let path = root.join(format!("rustv-space-{}", std::process::id()));
+    let path = path.with_extension(std::ffi::OsStr::from_bytes(b"\xff"));
+    let file = std::fs::File::create_new(&path).unwrap();
+    let direct = query_space(&path);
+    drop(file);
+    std::fs::remove_file(&path).unwrap();
+    let direct = direct.unwrap();
+    let expected = query_space(&root).unwrap();
+    assert_eq!(direct.p_unit, expected.p_unit);
+    assert_eq!(direct.p_blocks, expected.p_blocks);
+    let nul = root.join(std::ffi::OsStr::from_bytes(b".\0child"));
+    assert_eq!(rustv_sys::statvfs(&nul).unwrap_err().kind(), std::io::ErrorKind::InvalidInput);
+    assert_eq!(rustv_sys::statvfs(&path).unwrap_err().kind(), std::io::ErrorKind::NotFound);
 }

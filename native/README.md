@@ -2,8 +2,11 @@
 
 The [engine API](../docs/api/engine.md) enters through [engine.rs](engine.rs).
 [canvas.rs](canvas.rs) handles the drawing interface. The [Lantern bindings](lantern/README.md)
-add RustV drawing and input helpers. [Cargo.toml](Cargo.toml) and
-[build.rs](build.rs) describe the remaining native build boundary.
+add RustV drawing and input helpers.
+
+[The system adapter](sys.rs) reads filesystem counters through rustix on
+Unix and GetDiskFreeSpaceExW on Windows. [Cargo.toml](Cargo.toml) declares
+the platform dependencies.
 
 For the separate game engine, see [the pinned Lantern checkout](../stdlib/lantern/).
 The [web host](../web/README.md) supplies the browser implementation.

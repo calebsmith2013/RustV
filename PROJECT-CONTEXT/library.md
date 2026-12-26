@@ -1090,7 +1090,11 @@ Run `python3 tests/compiler/test_runner.py` and, after
 
 [The package](../stdlib/packages/volume_metrics/lib.rs) returns native paths
 for the existing `space_with_timeout` call. Enumeration runs on the SDK worker
-pool and never probes capacity. Linux shares the RustV parser in
+pool and never probes capacity. `native/sys.rs` reads the seven Unix
+capacity counters using `rustix::fs::statvfs`. Keep free and available
+counters distinct. `make check-system` links the SDK copy of `rustv_sys`
+using `build/sdk-deps.list` so the probe harness runs the installed binding.
+Linux shares the RustV parser in
 [`core/system/mount_table.rv`](../core/system/mount_table.rv) with `mounts()`.
 The reader in `bootstrap/system.rs` passes each line as bytes and converts
 only the decoded path fields into native paths. Optional tags take constant

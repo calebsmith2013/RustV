@@ -19,9 +19,10 @@ check-language: compiler build/rustv2
 	python3 tests/stages/collection_literals.py
 
 .PHONY: check-system
-check-system: compiler build/librustv_sys.rlib
+check-system: compiler
 	python3 tests/library/system.py
-	rustc --edition=2021 --test tests/programs/runtime/probes.rs --extern rustv_sys=build/librustv_sys.rlib -o build/test-probes
+	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 --test tests/programs/runtime/probes.rs \
+	    -L dependency=build/stdlib-deps --extern rustv_sys=build/$(filter stdlib-deps/librustv_sys-%.rlib,$(file <build/sdk-deps.list)) -o build/test-probes
 	build/test-probes
 
 check-examples: compiler

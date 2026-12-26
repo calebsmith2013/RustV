@@ -1,12 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Stage comparison, compiler integration and host probes.
 
-# The standalone probe harness exercises internal C adapter failure paths.
-build/librustv_sys.rlib: native/sys.rs native/statvfs.c build/toolchain.id
-	$(CC) -std=c99 -O2 -c native/statvfs.c -o build/rvstat.o
-	$(AR) rcs build/librvstat.a build/rvstat.o
-	rustc --edition=2021 --crate-type=rlib --crate-name rustv_sys -L native=build native/sys.rs -o $@
-
 .PHONY: check-scalar-roots
 check-scalar-roots: build/rustv2 build/rustv-import
 	build/rustv2 emit-sync --slices tests/programs/math/root_function.rv -o build/root_library.rs
