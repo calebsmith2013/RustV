@@ -16,7 +16,7 @@ import lantern_package
 
 def check_sdk(sdk, work):
     env = {"HOME": str(work), "PATH": ""}
-    for notice in ("LICENSE.color.txt", "LICENSE.math.txt", "LICENSE.syntax.txt", "LICENSE.unicode.txt", "LICENSE.zones.txt", "stdlib/sdl/LICENSE.txt", "stdlib/sdl/LICENSE.rotate.txt",
+    for notice in ("LICENSE.color.txt", "LICENSE.math.txt", "LICENSE.syntax.txt", "LICENSE.unicode.txt", "LICENSE.roots.txt", "LICENSE.zones.txt", "stdlib/sdl/LICENSE.txt", "stdlib/sdl/LICENSE.rotate.txt",
                    "stdlib/sdl/LICENSE.yuv2rgb.txt", "stdlib/sdl.lock"):
         if not (sdk / notice).is_file():
             raise RuntimeError(f"missing attribution file {notice}")

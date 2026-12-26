@@ -236,8 +236,9 @@ build/net_host.rs build/socket_io.rs build/tls_client.rs: build/%.rs: stdlib/mod
 $(NATIVE_ADAPTERS): build/rustv-import $(GENERATOR_RULES)
 	$(call emit_source,build/rustv-import --project lower $(filter %.rv,$^),,,stdout)
 
-build/tls_io.rs: core/net/tls_io.rv build/rustv0 $(GENERATOR_RULES)
-	$(call emit_source,build/rustv0 emit-sync --inline core/net/tls_io.rv)
+TLS_IO_SOURCES := core/net/tls_io.rv core/net/web_roots.rv
+build/tls_io.rs: $(TLS_IO_SOURCES) core/net/web_roots.bin build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(TLS_IO_SOURCES))
 
 WEBSOCKET_SOURCES := core/hash/digest_blocks.rv core/hash/sha1.rv core/net/websocket_upgrade.rv \
     core/net/websocket_frame.rv

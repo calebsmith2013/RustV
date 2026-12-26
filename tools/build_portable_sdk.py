@@ -230,7 +230,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
             "url_idna", "url_host", "url_path", "url_value", "url_transport", "url_scope")
     translate("url_scope", [core_source(name) for name in urls], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
-    translate("tls_io", [core_source("tls_io")], "emit-sync", "--inline")
+    translate("tls_io", [core_source("tls_io"), core_source("web_roots")], "emit-sync", "--inline")
     translate("hash_compare", [ROOT / "stdlib/modules/hash/hash_compare.rv"], "project", "lower")
     for module, names in (("net", ("net_host", "socket_io", "tls_client")), ("http", ("http_listener", "http_server"))):
         for name in names:
@@ -639,6 +639,7 @@ def main():
         shutil.copy2(ROOT / "core/math/LICENSE.math.txt", sdk)
         shutil.copy2(ROOT / "core/syntax/LICENSE.syntax.txt", sdk)
         shutil.copy2(ROOT / "core/unicode/LICENSE.unicode.txt", sdk)
+        shutil.copy2(ROOT / "core/net/LICENSE.roots.txt", sdk)
         shutil.copy2(ROOT / "core/time/LICENSE.zones.txt", sdk)
         if many:
             shutil.copy2(ROOT / "VERSION", sdk)

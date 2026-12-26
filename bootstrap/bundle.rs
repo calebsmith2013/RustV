@@ -250,6 +250,11 @@ impl Stage {
             false,
         )?;
         self.write(
+            "notices/sdk/LICENSE.roots.txt",
+            include_bytes!("../core/net/LICENSE.roots.txt"),
+            false,
+        )?;
+        self.write(
             "notices/sdk/LICENSE.zones.txt",
             include_bytes!("../core/time/LICENSE.zones.txt"),
             false,

@@ -117,7 +117,7 @@ pub(super) fn export(kit: &Path, out: &Path, names: &[String]) -> Result<()> {
     for pack in &packs {
         copy_pack(pack, &rust, &root)?;
     }
-    for name in ["LICENSE", "LICENSE.color.txt", "LICENSE.math.txt", "LICENSE.syntax.txt", "LICENSE.unicode.txt", "LICENSE.zones.txt", "runtime-notices", "licenses"] {
+    for name in ["LICENSE", "LICENSE.color.txt", "LICENSE.math.txt", "LICENSE.syntax.txt", "LICENSE.unicode.txt", "LICENSE.roots.txt", "LICENSE.zones.txt", "runtime-notices", "licenses"] {
         let source = kit.join(name);
         if source.try_exists().map_err(|e| e.to_string())? {
             copy(&source, &root.join(name)).map_err(|e| format!("{name}: {e}"))?;

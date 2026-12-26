@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
+use std bytes as buf;
 
 fn test_connect_and_flush() -> result<unit> {
     trials(|n| {
@@ -138,6 +139,40 @@ fn test_failed_records_send_one_alert() -> result<unit> {
         test.equal(status, _Event::Failed);
         test.equal(history, [_Step::Receive, _Step::Alert]);
         test.equal(_tls_input(|step| _Event::Done), _Event::Done);
+        ok(())
+    })
+}
+
+fn test_web_root_records() -> result<unit> {
+    trials(|n| {
+        let table = _web_roots();
+        let roots = _root_spans(table)?;
+        test.equal(list_len(roots),112);
+        test.equal(_root_word(table,0),112);
+        let mut at = 2;
+        let mut limited = 0;
+        for root in roots {
+            test.equal(root.subject,at+6);
+            test.equal(root.subject < root.key && root.key < root.constraints,true);
+            if root.constraints < root.end {
+                limited += 1;
+                test.equal(buf.index_range(table,root.constraints,some(root.end),false),
+                           hex"a007300582032e7472");
+            }
+            at = root.end;
+        }
+        test.equal(at,buf.len(table));
+        test.equal(limited,1);
+        let short = buf.index_range(table,0,some(draw(n,0)%at),false);
+        test.equal(is_err(_root_spans(short)),true);
+        for bad in [b"",b"x",hex"0000",hex"010001",hex"0100000001000000ff",
+                    hex"0100010000000000ff",hex"0100010001000100ffaa",
+                    hex"0100010001000000ffaa00"] {
+            test.equal(is_err(_root_spans(bad)),true);
+        }
+        let tiny = _root_spans(hex"0100010001000000ffaa")?;
+        let one = tiny[0];
+        test.equal((one.subject,one.key,one.constraints,one.end),(8,9,10,10));
         ok(())
     })
 }

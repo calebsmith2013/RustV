@@ -94,7 +94,14 @@ with tempfile.TemporaryDirectory() as td:
     assert "image-webp" not in resolved
     assert resolved.isdisjoint({"tokio-tungstenite", "tungstenite", "data-encoding", "rand_chacha", "ppv-lite86"})
     assert "tokio-rustls" not in resolved
-    assert {"rustls", "rustls-platform-verifier", "webpki-roots"} <= resolved
+    assert {"rustls", "rustls-platform-verifier"} <= resolved
+    assert "webpki-roots" not in resolved
+    # webpki-root-certs remains a transitive input to the platform verifier.
+    # Check the exact separate data used for the bundled TCP and WSS roots.
+    assert hashlib.sha256((ROOT / "core/net/web_roots.bin").read_bytes()).hexdigest() == (
+        "ed59e79290114e040b74a29fa92a1888405739f26ec57ee6a3d701f75e8ddf1a")
+    assert hashlib.sha256((ROOT / "core/net/LICENSE.roots.txt").read_bytes()).hexdigest() == (
+        "e271993808fec50ab29350b39539cdec611a9103f827e0aa26d61da70e2d33f8")
     assert resolved.isdisjoint({"blake3", "memmap2", "rayon-core", "crossbeam-deque", "crossbeam-epoch"})
     assert resolved.isdisjoint({"resvg", "usvg", "svgtypes", "tiny-skia", "tiny-skia-path", "png"})
     assert resolved.isdisjoint({"image", "ravif", "rav1e", "avif-serialize", "av1-grain"})

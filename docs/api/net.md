@@ -91,7 +91,7 @@ closed
 
 Pass an idle TCP connection, the expected DNS name or IP address, an optional trust anchor and a timeout from 1 through 300000 milliseconds. For immediate TLS, upgrade the new connection before sending application data. For protocols with a negotiation phase, read exactly the acceptance response first. The [database drivers](../databases.md#connect-with-verified-tls) handle their own negotiation.
 
-`none()` uses the SDK's bundled roots. `some(ca)` replaces them with one DER-encoded CA certificate of at most 65536 bytes. The client checks the certificate chain and server name. A private key is never required.
+`none()` uses the SDK's bundled Mozilla roots, including their name constraints. Rebuild the application with an updated SDK to pick up changes to those roots. `some(ca)` replaces them with one DER-encoded CA certificate of at most 65536 bytes. The client checks the certificate chain and server name. A private key is never required.
 
 The call consumes the plaintext connection, including its aliases, even if verification fails. Never continue on the old handle. Use the returned connection for all later TCP reads, writes and close operations. Overlapping I/O, unread data buffered by the SDK or a second upgrade can cause a failure.
 
@@ -264,7 +264,7 @@ fn main() -> result<unit> {
 
 ### `net.ws_connect`
 
-Open a `ws://` or `wss://` URL. The timeout covers name resolution, connection and handshake. TLS uses the WebPKI root certificates bundled with the SDK. URL credentials and fragments return errors.
+Open a `ws://` or `wss://` URL. The timeout covers name resolution, connection and handshake. TLS uses the same bundled roots as [verified TCP](#nettcp_start_tls). URL credentials and fragments return errors.
 
 ### `net.ws_accept`
 

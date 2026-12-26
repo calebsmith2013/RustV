@@ -34,7 +34,6 @@ rustv_std = { path = ".." }
 rustv_temp = { path = "../temporary" }
 tokio = { version = "1", features = ["sync", "net", "time"] }
 rustls = { version = "=0.23.49", default-features = false, features = ["std", "prefer-post-quantum", "tls12"] }
-webpki-roots = "=1.0.12"
 serde = { version = "1", optional = true, features = ["derive"] }
 # Only native Rust hosts exchange serde_json::Value. The SDK codec is RustV.
 serde_json = { version = "1", features = ["float_roundtrip"], optional = true }

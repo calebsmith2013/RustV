@@ -101,6 +101,7 @@ files["LICENSE.color.txt"] = root / "core/color/LICENSE.color.txt"
 files["LICENSE.math.txt"] = root / "core/math/LICENSE.math.txt"
 files["LICENSE.syntax.txt"] = root / "core/syntax/LICENSE.syntax.txt"
 files["LICENSE.unicode.txt"] = root / "core/unicode/LICENSE.unicode.txt"
+files["LICENSE.roots.txt"] = root / "core/net/LICENSE.roots.txt"
 files["LICENSE.zones.txt"] = root / "core/time/LICENSE.zones.txt"
 files["stdlib/sdl.lock"] = rustv_sdl.LOCK
 files["stdlib/sdl/LICENSE.txt"] = rustv_sdl.PORT / "LICENSE.txt"

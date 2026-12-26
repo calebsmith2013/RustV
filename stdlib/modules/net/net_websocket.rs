@@ -257,7 +257,7 @@ pub(super) fn tls(authority: Option<Arc<[u8]>>) -> Result<Arc<rustls::ClientConf
             .map_err(|_| "invalid TLS root certificate")?;
         roots
     } else {
-        rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned())
+        crate::tls_client::web_roots()?
     };
     let provider = rustls::crypto::aws_lc_rs::default_provider();
     let client = rustls::ClientConfig::builder_with_provider(Arc::new(provider))

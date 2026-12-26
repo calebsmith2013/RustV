@@ -20,6 +20,29 @@ mod policy {
 
 use policy::{rv__Event as Event, rv__Request as Request, rv__Step as Step};
 
+// Borrow the exact DER fields for the pinned TLS anchors. The RustV
+// loader validates the complete table before constructing a store.
+pub(crate) fn web_roots() -> result<rustls::RootCertStore, text> {
+    use rustls::pki_types::{Der, TrustAnchor};
+    static TABLE: std::sync::OnceLock<Arc<[u8]>> = std::sync::OnceLock::new();
+    let table = TABLE.get_or_init(policy::rv__web_roots);
+    let spans = policy::rv__root_spans(table.clone())?;
+    let mut store = rustls::RootCertStore::empty();
+    for span in spans.as_slice() {
+        let subject = span.p_subject as usize;
+        let key = span.p_key as usize;
+        let constraints = span.p_constraints as usize;
+        let end = span.p_end as usize;
+        store.roots.push(TrustAnchor {
+            subject: Der::from_slice(&table[subject..key]),
+            subject_public_key_info: Der::from_slice(&table[key..constraints]),
+            name_constraints: if constraints == end { None }
+                else { Some(Der::from_slice(&table[constraints..end])) },
+        });
+    }
+    ok(store)
+}
+
 // A Pending operation already registered its waker. Represent it as
 // WouldBlock only for the duration of the synchronous rustls call.
 struct Socket<'a, 'b, T>(&'a mut T, &'a mut Context<'b>);

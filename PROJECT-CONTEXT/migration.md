@@ -76,6 +76,18 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 - `stdlib/modules/net/net_host.rv` and `tls_client.rv` are native RustV. Lower them with `build/rustv0 project lower` into the SDK build directory before compiling the module adapters. Portable and native Gitbox builds need the importer beside the seed at this step. `make check-bootstrap` compares the emitted modules. The Test Lab driver in `tools/contract_coverage.py` attributes body probes by implementation and function name. Native lowering does not emit line or decision sites. Use `python3 tools/contracts.py stdlib.net stdlib.net_tls --stage 2 --sdk-coverage` for both direct TLS and PRELOGIN.
 
+- `core/net/web_roots.rv` reads the bundled TCP and WSS anchors. Use
+  `python3 tools/web_roots.py --check path/to/webpki-roots-1.0.12.crate`
+  to reproduce the data and license from the pinned archive. For an update,
+  review the new source, pin its name and digest in the tool and run without
+  `--check`. Review every field, including name constraints, before changing
+  the fingerprints in `tests/sdk/vendor_sources.py` and the counts in
+  `tests/contracts/stdlib/tls_io.rv`. The little-endian table starts with a
+  16-bit record count. Each record has three 16-bit lengths followed by the
+  subject, subject public key info and optional constraints in that order.
+  The original CDLA notice ships in SDKs and application bundles. A custom
+  CA still replaces the whole table. HTTPS keeps its platform verifier.
+
 - `core/net/tls_io.rv` orders handshake traffic, reads, writes, flushes and shutdown. A reader polls writes only for a best-effort fatal alert. A reader must leave the write waker alone on a split stream. `stdlib/modules/net/tls_client.rv` connects the socket to [rustls](https://docs.rs/rustls/latest/rustls/client/struct.ClientConnection.html). It retains the platform verifier for HTTPS and the bundled roots for WSS. Flush after each complete request or frame, including on a reused connection. Run `python3 tools/contracts.py stdlib.tls_io` and `python3 tests/library/tls_client.py`.
 
 - `core/net/net_socket.rv` controls both WebSocket handshakes, outgoing writes and the shared lifetime on error or close. `core/net/websocket_upgrade.rv` handles headers and `core/net/websocket_frame.rv` chooses how to assemble fragments, reply to control frames and deliver messages. Keep partial headers and incomplete control replies on the socket when a receive times out. `tools/docs_api.py` reads the private codec’s `Decoded` fields as `net.Message` to match the read-only adapter alias. Verify the field list with `python3 tools/standard_signatures.py`. `outgoing` requests a fresh key only for clients. `apply_mask` operates on a single complete frame even in a coalesced read. `dispatch` takes the joined bytes only on the last fragment and validates a close before preparing its reply. The native adapter handles entropy, buffering, deadlines and socket I/O. Keep `python3 tests/library/net.py` passing for both roles.

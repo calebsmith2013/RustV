@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The embedded trust data has its own license in LICENSE.roots.txt.
+use std bytes as buf;
+
+// Return the pinned Mozilla root data shared by TCP and WebSocket clients.
+fn _web_roots() -> bytes { embed_bytes("web_roots.bin") }
+
+// Read a little-endian length after the caller has checked the header.
+fn _root_word(bytes data, int at) -> int {
+    byte_at(data,at) | (byte_at(data,at+1) << 8)
+}
+
+copy struct _Anchor(int subject, int key, int constraints, int end);
+
+// Locate all fields before installing any roots. A nonempty constraint
+// must stay attached to its original subject and public key.
+fn _root_spans(bytes data) -> result<list<_Anchor>> {
+    let size = buf.len(data);
+    if size < 2 { return err("missing TLS root count"); }
+    let count = _root_word(data,0);
+    if count == 0 { return err("empty TLS root table"); }
+    let mut spans = list<_Anchor>();
+    let mut at = 2;
+    for i in 0..count {
+        if size-at < 6 { return err("missing TLS root lengths"); }
+        let subject = at+6;
+        let key = subject+_root_word(data,at);
+        let constraints = key+_root_word(data,at+2);
+        let end = constraints+_root_word(data,at+4);
+        if key==subject || constraints==key || end>size {
+            return err("invalid TLS root fields");
+        }
+        push(spans,_Anchor(subject,key,constraints,end));
+        at = end;
+    }
+    if at != size { return err("unexpected data after TLS roots"); }
+    ok(spans)
+}
