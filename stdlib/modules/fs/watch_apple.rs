@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{c_char, c_void, CStr, CString, OsStr},
     os::unix::ffi::OsStrExt,
-    path::{Path, PathBuf},
+    path::PathBuf,
     ptr,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -101,30 +101,29 @@ unsafe extern "C" fn receive(
     // SAFETY: FSEvents retains the context for the lifetime of this call.
     let delivery = unsafe { &*info.cast::<Delivery>() };
     let result = std::panic::catch_unwind(|| {
-        for i in 0..count {
-            if !delivery.active.load(Ordering::Acquire) {
-                break;
-            }
-            // SAFETY: without UseCFTypes, names contains count NUL-terminated
-            // filesystem paths. The corresponding flags have the same length.
-            let (raw, bits) = unsafe { (CStr::from_ptr(*names.add(i)), *flags.add(i)) };
-            let path = Path::new(OsStr::from_bytes(raw.to_bytes()));
-            let kinds = rustv::rv_changes(delivery.roots.clone(), path.into(), bits.into());
-            for kind in kinds.into_vec() {
-                if kind == "rescan" {
+        rustv::rv__deliver_changes(
+            delivery.roots.clone(),
+            count as u64,
+            || delivery.active.load(Ordering::Acquire),
+            |index| {
+                let i = usize::try_from(index).expect("file event index");
+                assert!(i < count);
+                // SAFETY: without UseCFTypes, names contains count NUL-terminated
+                // filesystem paths. The corresponding flags have the same length.
+                let (raw, bits) = unsafe { (CStr::from_ptr(*names.add(i)), *flags.add(i)) };
+                (PathBuf::from(OsStr::from_bytes(raw.to_bytes())), u64::from(bits))
+            },
+            |stale, kind, paths, message| {
+                if stale {
                     delivery.stale.store(true, Ordering::Release);
-                    delivery
-                        .events
-                        .push(Change::rescan("platform requested a rescan".into()));
-                } else {
-                    delivery.events.push(Change {
-                        p_kind: kind,
-                        p_paths: rustv_std::RvList::from_vec(vec![path.to_owned()]),
-                        p_message: String::new(),
-                    });
                 }
-            }
-        }
+                delivery.events.push(Change {
+                    p_kind: kind,
+                    p_paths: rustv_std::RvList::from_shared(paths.into_shared()),
+                    p_message: message,
+                });
+            },
+        );
     });
     if result.is_err() {
         delivery.stale.store(true, Ordering::Release);

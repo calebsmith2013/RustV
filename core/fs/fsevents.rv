@@ -51,3 +51,21 @@ fn changes(map<path, bool> roots, path name, int flags) -> list<text> {
     if list_len(events) == 0 { push(events, "other"); }
     events
 }
+
+// Read one event at a time so stopping the stream prevents further
+// access to its borrowed paths. A dropped event invalidates the stream.
+fn _deliver_changes(map<path,bool> roots, int count, mut fn() -> bool active,
+                    mut fn(int) -> (path,int) event,
+                    mut fn(bool,text,list<path>,text) -> unit send) -> unit {
+    for i in 0..count {
+        if !active() { break; }
+        let (name,flags) = event(i);
+        for kind in changes(roots,name,flags) {
+            if kind=="rescan" {
+                send(true,kind,[],"platform requested a rescan");
+            } else {
+                send(false,kind,[name],"");
+            }
+        }
+    }
+}

@@ -71,3 +71,36 @@ fn test_apple_generated_filters() -> result<unit> {
         ok(())
     })
 }
+
+fn test_apple_batch_delivery() -> result<unit> {
+    trials(|n| {
+        let target = path("selected"+int_text(n));
+        let mut roots = map<path,bool>();
+        put(roots,target,false);
+        let mut active = 0;
+        let mut rows = list<int>();
+        let mut deliveries = list<(bool,text,list<path>,text)>();
+        _deliver_changes(roots,6,|| { active += 1; active<=4 },|i| {
+            push(rows,i);
+            if i==0 { return (path("other"),CREATED); }
+            if i==1 { return (target,CREATED|RENAMED|METADATA|MODIFIED); }
+            if i==2 { return (target,HISTORY_DONE); }
+            (path("other"),DROPPED|MODIFIED)
+        },|stale,kind,paths,message| {
+            push(deliveries,(stale,kind,paths,message));
+        });
+        test.equal(rows,[0,1,2,3]);
+        test.equal(active,5);
+        test.equal(deliveries,[(false,"create",[target],""),
+                            (false,"rename",[target],""),
+                            (false,"modify",[target],""),
+                            (true,"rescan",list<path>(),"platform requested a rescan")]);
+        let mut total = 0;
+        _deliver_changes(roots,n%8,|| true,|i| (target,REMOVED),|stale,kind,paths,message| {
+            total += 1;
+            test.equal((stale,kind,paths,message),(false,"remove",[target],""));
+        });
+        test.equal(total,n%8);
+        ok(())
+    })
+}

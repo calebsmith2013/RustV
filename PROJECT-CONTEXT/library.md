@@ -1695,7 +1695,9 @@ On macOS, `core/fs/fsevents.rv` checks ancestors against canonical roots.
 A shallow root also matches its direct children. Watch the containing
 directory for a file and keep the file itself in the filter. Coalesced
 flags can describe multiple changes. Report drops and root moves as
-rescan events even outside the filter. `watch_apple.rs` schedules the
+rescan events even outside the filter. `_deliver_changes` checks liveness
+before borrowing each name and delivers all coalesced flags for that path.
+The host checks the index before touching the native arrays. `watch_apple.rs` schedules the
 stream on a serial dispatch queue. FSEvents retains the shared context
 for its callbacks. Mark delivery inactive before stopping, invalidating
 and releasing the stream. Use `python3 tools/contracts.py stdlib.fsevents`
