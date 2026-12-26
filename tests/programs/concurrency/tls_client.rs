@@ -5,6 +5,10 @@
 mod client {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/tls_client.rs"));
 }
+#[allow(dead_code)]
+mod wire {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/socket_io.rs"));
+}
 mod poll_pair;
 
 use rustls::{pki_types::ServerName, ClientConfig, RootCertStore};
@@ -15,7 +19,7 @@ use std::{
     task::{Context, Poll},
     time::Duration,
 };
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 struct Fragmented {
     stream: tokio::net::TcpStream,
@@ -112,17 +116,28 @@ async fn run() {
         "handshake" => assert_eq!(result.err().unwrap().kind(), io::ErrorKind::UnexpectedEof),
         "zero" => assert_eq!(result.err().unwrap().kind(), io::ErrorKind::WriteZero),
         _ => {
-            let (mut reader, mut writer) = tokio::io::split(result.unwrap());
+            let (mut reader, mut writer) = wire::split(result.unwrap());
             let write = async {
                 let body: Vec<_> = (0..131_091).map(|n| (n % 251) as u8).collect();
                 for part in body.chunks(68_000) {
-                    writer.write_all(part).await.unwrap();
-                    writer.flush().await.unwrap();
+                    let mut sent = 0;
+                    while sent < part.len() {
+                        let n = wire::send(&mut writer, &part[sent..]).await.unwrap();
+                        assert!(n > 0);
+                        sent += n;
+                    }
+                    wire::flush(&mut writer).await.unwrap();
                 }
             };
             let read = async {
                 let mut body = Vec::new();
-                let result = reader.read_to_end(&mut body).await;
+                let result = loop {
+                    match wire::append(&mut reader, &mut body).await {
+                        Ok(0) => break Ok(body.len()),
+                        Ok(_) => {}
+                        Err(error) => break Err(error),
+                    }
+                };
                 if mode == "unclean" {
                     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
                 } else {
@@ -134,8 +149,8 @@ async fn run() {
             };
             poll_pair::both(write, read).await;
             if mode != "unclean" {
-                writer.shutdown().await.unwrap();
-                let issue = writer.write_all(b"late").await.unwrap_err();
+                wire::shutdown(&mut writer).await.unwrap();
+                let issue = wire::send(&mut writer, b"late").await.unwrap_err();
                 assert_eq!(issue.kind(), io::ErrorKind::BrokenPipe);
             }
         }

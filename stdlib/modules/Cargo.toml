@@ -16,7 +16,7 @@ portable-http = ["dep:rustls-platform-verifier"]
 serde-records = ["dep:serde", "dep:serde_json", "rustv_std/serde-records"]
 portable-data = [
     "serde-records",
-    "tokio/fs", "tokio/macros", "dep:rusqlite",
+    "tokio/fs", "tokio/macros", "tokio/io-util", "dep:rusqlite",
 ]
 full = [
     # Expose RawValue to existing native Rust hosts. Storage no longer uses it.
@@ -32,7 +32,7 @@ aws-lc-rs = { version = "=1.20.0", default-features = false, features = ["aws-lc
 rusqlite = { version = "0.41.1", default-features = false, features = ["backup", "bundled", "cache", "fallible_uint", "hooks"], optional = true }
 rustv_std = { path = ".." }
 rustv_temp = { path = "../temporary" }
-tokio = { version = "1", features = ["sync", "io-util", "net", "time"] }
+tokio = { version = "1", features = ["sync", "net", "time"] }
 rustls = { version = "=0.23.49", default-features = false, features = ["std", "prefer-post-quantum", "tls12"] }
 webpki-roots = "=1.0.12"
 serde = { version = "1", optional = true, features = ["derive"] }
@@ -51,3 +51,7 @@ rustix = { version = "1", features = ["fs", "process", "termios", "event", "syst
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_UI_Shell", "Win32_System_Console", "Win32_System_Environment", "Win32_System_IO", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+
+[dev-dependencies]
+# Use an in-memory peer for deterministic suspension and cancellation.
+tokio = { version = "1", features = ["io-util"] }

@@ -102,8 +102,9 @@ def check_profile(driver, packs, work, env):
         if "data-libs" in lines:
             assert list((pack / "stdlib-deps").glob("libserde_json-*.rlib")), pack
             assert list((pack / "stdlib-deps").glob("*tokio_macros-*")), pack
+            assert list((pack / "stdlib-deps").glob("libbytes-*.rlib")), pack
         else:
-            excluded.extend(["serde", "serde_core", "serde_derive", "serde_json", "zmij"])
+            excluded.extend(["bytes", "serde", "serde_core", "serde_derive", "serde_json", "zmij"])
             assert not list((pack / "stdlib-deps").glob("*serde_derive-*")), pack
             assert not list((pack / "stdlib-deps").glob("*tokio_macros-*")), pack
         if "headless" in lines:

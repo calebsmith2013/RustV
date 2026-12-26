@@ -143,8 +143,8 @@ with tempfile.TemporaryDirectory() as td:
                     build / "registry" / f"{package['name']}-{package['version']}")
     # Compare the host macros as well as target dependencies. Different
     # feature flags on syn can produce two incompatible Tokio runtimes.
-    def runtime_graph(*extra):
-        base = build_portable_sdk.library_options(sdk_packages.RELEASE, data_libs=True)
+    def runtime_graph(data_libs, *extra):
+        base = build_portable_sdk.library_options(sdk_packages.RELEASE, data_libs=data_libs)
         rows = subprocess.check_output([
             "cargo", "tree", "--locked", "--offline", "--config", build / "vendor.toml",
             "--manifest-path", ROOT / "stdlib/Cargo.toml", "--target", "x86_64-unknown-linux-gnu",
@@ -168,9 +168,12 @@ with tempfile.TemporaryDirectory() as td:
         assert graph, "missing Tokio runtime"
         return graph
 
-    kit = runtime_graph()
-    http = runtime_graph("--features", "rustv_modules/portable-http")
-    assert kit == http, (kit, http)
+    for data_libs in (False, True):
+        kit = runtime_graph(data_libs)
+        http = runtime_graph(data_libs, "--features", "rustv_modules/portable-http")
+        assert kit == http, (kit, http)
+        assert ("io-util" in kit[0][1].split()[-1].split(",")) == data_libs, kit
+        assert any(name.startswith("bytes v") for _, name in kit) == data_libs, kit
 
     # The mirror covers all targets, including BSD.
     # Every binding in crates.txt must also resolve on each native target.

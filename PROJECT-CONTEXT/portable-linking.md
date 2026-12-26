@@ -198,7 +198,7 @@ changed the macOS `libc` feature set and linked a second Tokio whose reactor
 was never entered. The RustV ZIP package needs no extra host feature. Check the
 target Tokio filename against the kit before packaging. Run
 `python3 tests/sdk/sdk_package_list.py` for a mismatched runtime fixture.
-Run `python3 tests/sdk/vendor_sources.py` to compare both Tokio dependency trees offline.
+Run `python3 tests/sdk/vendor_sources.py` to compare both Tokio dependency trees offline. Base and native builds rely on `net/socket_io.rv` for borrowed reads, writes and duplex streams. Only `portable-data` and in-memory test peers select Tokio `io-util`. Check the actual normal edges because dev dependencies also appear in the lockfile. Other platforms can still resolve `bytes` through `combine`.
 The optional client no longer pulls in ICU. The base kit needs no extra
 `syn` build features to match the transport.
 `tools/target_matrix.py` extracts the client subset. The server remains
@@ -221,7 +221,7 @@ alongside `--release-packages`. The host uses SQLite, Tokio and Serde.
 `tests/programs/runtime/portable_data.rv` supplies timestamps and network strings and uses
 `std tracing` to report the result returned by the host.
 The release packager checks the manifest flag. Custom builders can
-still choose packages and the data profile independently. `stdlib/modules/Cargo.toml` enables `serde_json` for `portable-data` and `full`. Guard both native value conversions in `stdlib/modules/json/json_model.rs` with those features. Ordinary portable programs use RustV for JSON without that dependency. Check `python3 tests/sdk/portable_sdk.py KIT` with both profiles.
+still choose packages and the data profile independently. `stdlib/modules/Cargo.toml` enables `serde-records` for `portable-data` and the default Rust host. Only that feature selects `serde_json` and the native value conversions in `stdlib/modules/json/json_value.rs`. Ordinary portable programs use RustV for JSON without that dependency. Check `python3 tests/sdk/portable_sdk.py KIT` with both profiles.
 
 Run `python3 tests/sdk/portable_data.py KIT` to check that the driver
 exposes `rustv_data`, resolves the selected libraries and runs a typed
