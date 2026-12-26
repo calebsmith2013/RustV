@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 //! Read-only HTTP/1 for local applications. Share the RustV request
 //! decoder and response writer with the native server.
-use rustv_modules::http_listener as wire;
+use rustv_modules::{http_listener as wire, task_buffer};
 use rustv_std::prelude::TaskFuture;
 use std::{
     net::Ipv4Addr,
@@ -11,7 +11,7 @@ use std::{
 };
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::{mpsc, oneshot, Mutex as AsyncMutex},
+    sync::Mutex as AsyncMutex,
     task::{JoinHandle, JoinSet},
     time::timeout,
 };
@@ -60,7 +60,7 @@ pub struct Request {
     pub p_method: String,
     pub p_path: String,
     pub p_query: String,
-    send: Arc<Mutex<Option<oneshot::Sender<Page>>>>,
+    send: Arc<Mutex<Option<task_buffer::Sender<Page>>>>,
 }
 
 pub fn reply(request: Request, page: Page) -> Result<(), String> {
@@ -69,12 +69,12 @@ pub fn reply(request: Request, page: Page) -> Result<(), String> {
         .lock()
         .map_err(|_| "reply lock failed")?
         .take();
-    policy::rv__page_receipt(sender.map(|tx| tx.send(page).is_ok()))
+    policy::rv__page_receipt(sender.map(|tx| tx.try_send(page).is_ok()))
 }
 
 async fn dispatch(
     input: Result<rustv_modules::http_stream::Request, u64>,
-    queue: mpsc::Sender<Request>,
+    queue: task_buffer::Sender<Request>,
 ) -> Page {
     let req = match input {
         Ok(req) => req,
@@ -83,7 +83,7 @@ async fn dispatch(
             return plain(code, &message);
         }
     };
-    let (tx, rx) = oneshot::channel();
+    let (tx, mut rx) = task_buffer::channel(1);
     let request = Request {
         p_method: req.p_method,
         p_path: req.p_path,
@@ -93,13 +93,13 @@ async fn dispatch(
     if queue.try_send(request).is_err() {
         return plain(503, "busy");
     }
-    rx.await.unwrap_or_else(|_| plain(503, "unavailable"))
+    rx.recv().await.unwrap_or_else(|| plain(503, "unavailable"))
 }
 
 async fn connection(
     mut stream: TcpStream,
     port: u16,
-    queue: mpsc::Sender<Request>,
+    queue: task_buffer::Sender<Request>,
     deadline: Duration,
 ) {
     let connection = async {
@@ -123,8 +123,8 @@ async fn connection(
 struct Serving {
     listener: TcpListener,
     port: u16,
-    queue: mpsc::Sender<Request>,
-    stop: oneshot::Receiver<()>,
+    queue: task_buffer::Sender<Request>,
+    stop: task_buffer::Receiver<()>,
     active: JoinSet<()>,
 }
 
@@ -132,9 +132,9 @@ impl rustv_std::RvAction<(u64,), Result<Option<u64>, String>> for Serving {
     async fn rv_invoke(&mut self, (deadline,): (u64,)) -> Result<Option<u64>, String> {
         use policy::rv__PageWait as Wait;
         use std::future::{poll_fn, Future};
-        use std::pin::Pin;
         use std::task::Poll;
 
+        let mut stop = std::pin::pin!(self.stop.recv());
         poll_fn(|cx| {
             if !tokio::task::coop::has_budget_remaining() {
                 cx.waker().wake_by_ref();
@@ -142,7 +142,7 @@ impl rustv_std::RvAction<(u64,), Result<Option<u64>, String>> for Serving {
             }
             let event = policy::rv__page_poll(self.active.len() as u64, deadline, |which| {
                 match which {
-                    Wait::v_Stop => Pin::new(&mut self.stop).poll(cx).is_ready().then_some(Ok(None)),
+                    Wait::v_Stop => stop.as_mut().poll(cx).is_ready().then_some(Ok(None)),
                     Wait::v_Complete => self.active.poll_join_next(cx).is_ready()
                         .then(|| Ok(Some(self.active.len() as u64))),
                     Wait::v_Accept => {
@@ -176,12 +176,12 @@ async fn serve(mut serving: Serving, capacity: u64) -> Result<(), String> {
 }
 
 struct Worker {
-    stop: Option<oneshot::Sender<()>>,
+    stop: Option<task_buffer::Sender<()>>,
     task: JoinHandle<Result<(), String>>,
 }
 
 struct State {
-    requests: AsyncMutex<mpsc::Receiver<Request>>,
+    requests: AsyncMutex<task_buffer::Receiver<Request>>,
     shutdown: AsyncMutex<Option<Worker>>,
 }
 
@@ -199,8 +199,8 @@ pub fn listen(port: u64) -> TaskFuture<Result<Listener, String>> {
             .await
             .map_err(|e| e.to_string())?;
         let port = socket.local_addr().map_err(|e| e.to_string())?.port();
-        let (queue, requests) = mpsc::channel(capacity as usize);
-        let (tx, rx) = oneshot::channel();
+        let (queue, requests) = task_buffer::channel(capacity as usize);
+        let (tx, rx) = task_buffer::channel(1);
         let serving = Serving { listener: socket, port, queue, stop: rx, active: JoinSet::new() };
         let task = tokio::spawn(serve(serving, capacity));
         Ok(Listener {
@@ -213,7 +213,7 @@ pub fn listen(port: u64) -> TaskFuture<Result<Listener, String>> {
     })
 }
 
-struct Waiting<'a>(&'a mut mpsc::Receiver<Request>);
+struct Waiting<'a>(&'a mut task_buffer::Receiver<Request>);
 
 impl rustv_std::RvAction<(), Result<Option<(Request, bool)>, String>> for Waiting<'_> {
     async fn rv_invoke(&mut self, (): ()) -> Result<Option<(Request, bool)>, String> {
@@ -252,7 +252,7 @@ impl rustv_std::RvAction<(Stop,), Result<(), String>> for Stopping<'_> {
         match step {
             Stop::v_Signal => {
                 let sender = worker.stop.take().expect("pending stop signal");
-                sender.send(()).map_err(|_| "worker already stopped".into())
+                sender.try_send(()).map_err(|_| "worker already stopped".into())
             }
             Stop::v_Join => (&mut worker.task).await.map_err(|e| e.to_string())?,
             Stop::v_Retire => {

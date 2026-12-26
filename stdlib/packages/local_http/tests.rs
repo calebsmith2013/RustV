@@ -174,8 +174,8 @@ fn strict_loopback_headers_and_empty_bodies() {
 #[test]
 fn stale_requests_are_skipped_and_lost_connections_are_distinct() {
     run(async {
-        fn pending(path: &str) -> (Request, oneshot::Receiver<Page>) {
-            let (tx, rx) = oneshot::channel();
+        fn pending(path: &str) -> (Request, task_buffer::Receiver<Page>) {
+            let (tx, rx) = task_buffer::channel(1);
             (Request {
                 p_method: "GET".into(),
                 p_path: path.into(),
@@ -183,10 +183,10 @@ fn stale_requests_are_skipped_and_lost_connections_are_distinct() {
                 send: Arc::new(Mutex::new(Some(tx))),
             }, rx)
         }
-        let (queue, mut requests) = mpsc::channel(2);
+        let (queue, mut requests) = task_buffer::channel(2);
         let (dropped, closed) = pending("/old");
         drop(closed);
-        let (live, response) = pending("/new");
+        let (live, mut response) = pending("/new");
         queue.try_send(dropped.clone()).unwrap();
         queue.try_send(live).unwrap();
         drop(queue);
@@ -195,7 +195,7 @@ fn stale_requests_are_skipped_and_lost_connections_are_distinct() {
         assert_eq!(req.p_path, "/new");
         assert_eq!(reply(dropped, plain(200, "lost")).unwrap_err(), "connection closed");
         reply(req, plain(200, "ready")).unwrap();
-        assert_eq!(&*response.await.unwrap().body, "ready");
+        assert_eq!(&*response.recv().await.unwrap().body, "ready");
         assert_eq!(
             application::rv__local_receive(&mut waiting).await.err().as_deref(),
             Some("listener closed")
@@ -209,11 +209,11 @@ fn interrupted_shutdown_leaves_the_worker_joinable() {
         use std::future::poll_fn;
         use std::task::Poll;
 
-        let (_sender, requests) = mpsc::channel(1);
-        let (stop, mut stopped) = oneshot::channel();
-        let (finish, finishing) = oneshot::channel();
+        let (_sender, requests) = task_buffer::channel(1);
+        let (stop, mut stopped) = task_buffer::channel(1);
+        let (finish, mut finishing) = task_buffer::channel(1);
         let task = tokio::spawn(async move {
-            finishing.await.unwrap();
+            finishing.recv().await.unwrap();
             Err("drain failed".into())
         });
         let site = Listener {
@@ -236,7 +236,7 @@ fn interrupted_shutdown_leaves_the_worker_joinable() {
             assert!(retry.as_mut().poll(cx).is_pending());
             Poll::Ready(())
         }).await;
-        finish.send(()).unwrap();
+        finish.try_send(()).unwrap();
         assert_eq!(retry.await.unwrap_err(), "drain failed");
         shutdown(site).await.unwrap();
     });
