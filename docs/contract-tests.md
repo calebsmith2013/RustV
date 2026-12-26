@@ -1619,6 +1619,12 @@ and the pending edits.
 ends of the selection around multibyte text and check focus changes
 against the visible errors.
 
+In `test_webapp_service_binding`, a number sign in a query value must
+travel as `%23`. The receiver rejects a raw fragment delimiter. Replay
+`0` to check an 8,192-byte query and one extra byte after encoding.
+The declaration tests also check method and form compatibility, matching
+capture names and the 512-byte title and 128-byte version limits.
+
 The [request generator](../tests/contracts/stdlib/webapp_service.rv)
 checks that every constructed request binds to the same typed values.
 The [listener tests](../tests/contracts/stdlib/http_service.rv) send

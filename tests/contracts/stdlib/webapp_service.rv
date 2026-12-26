@@ -2,6 +2,7 @@
 use std webapp as w;
 use std test;
 use std json;
+use std text;
 
 fn booking_service() -> result<w.Service> {
     let id = w.Param("id", w.Location::Path, w.Format::Unsigned, true, 1, ~0);
@@ -171,6 +172,91 @@ fn test_webapp_service_schema() -> result<unit> {
         test.equal(json.text(option_ok_or(json.pointer(details, "/info/title"), "title")?), some(title));
         test.equal(json.int(option_ok_or(json.pointer(details, schema), "maximum")?), some(limit));
         test.equal(w.dispatch(w.routes(checked), "GET", "/path/" + int_text(n))?.status, w.Status::Found);
+        ok(())
+    })
+}
+
+// A service can share a path between methods. Capture names must
+// agree, and form limits belong only to methods that accept a form.
+fn test_webapp_service_declarations() -> result<unit> {
+    trials(|n| {
+        let name = "key"+int_text(n);
+        let path = "/items/:"+name;
+        let id = w.Param(name,w.Location::Path,w.Format::Unsigned,true,0,MAX_INT);
+        let get = w.Endpoint(w.Route("get","GET",path),[id],0);
+        let field = w.Param("title",w.Location::Form,w.Format::String,true,1,1+n%256);
+        let edit = w.Route("edit",["POST","PUT","PATCH"][n%3],path);
+        let api = w.service([get,w.Endpoint(edit,[id,field],1048576)])?;
+        let unsupported = ["FIND","LIST","LOOKUP","COPY"][n%4];
+        let bad = w.Route("bad",unsupported,path);
+        test.equal(w.service([w.Endpoint(bad,[id],0)]),err("unsupported service method"));
+        let duplicate = w.Param(name,w.Location::Query,w.Format::Boolean,false,0,1);
+        test.equal(w.service([w.Endpoint(edit,[id,duplicate],0)]),err("invalid or duplicate parameter declaration"));
+        let read = w.Route("read",["GET","HEAD","DELETE","OPTIONS","TRACE"][n%5],path);
+        test.equal(w.service([w.Endpoint(read,[id,field],1)]),err("form fields require POST, PUT or PATCH"));
+        for limit in [0,1048577+n%1024,MAX_INT] {
+            test.equal(w.service([w.Endpoint(edit,[id,field],limit)]),
+                       err("set a body limit of 1 to 1048576 bytes only for forms"));
+        }
+        let other = w.Param("key",w.Location::Path,w.Format::Unsigned,true,0,MAX_INT);
+        let conflict = w.Endpoint(w.Route("edit",edit.method,"/items/:key"),[other],0);
+        test.equal(w.service([get,conflict]),err("inconsistent path parameter names"));
+
+        // The title and version limits count UTF-8 bytes before escaping.
+        let glyph = if n%2 == 0 { "🌱" } else { "🦊" };
+        let title = text_join([glyph;128],"");
+        let version = text_join([glyph;32],"");
+        let doc = json.parse(w.openapi(api,title,version)?)?;
+        for (key,value) in [("title",title),("version",version)] {
+            test.equal(json.text(option_ok_or(json.pointer(doc,"/info/"+key),key)?),some(value));
+        }
+        test.expect(is_err(w.openapi(api,title+"a",version)),"title over 512 bytes");
+        test.expect(is_err(w.openapi(api,title,version+"a")),"version over 128 bytes");
+        ok(())
+    })
+}
+
+fn test_webapp_service_binding() -> result<unit> {
+    let route = w.Route("search","GET","/search");
+    let term = w.Param("q",w.Location::Query,w.Format::String,true,1,8192);
+    let form = w.Param("name",w.Location::Form,w.Format::String,true,1,64);
+    let edit = w.Endpoint(w.Route("save","POST","/save"),[form],128);
+    let api = w.service([w.Endpoint(route,[term],0),edit])?;
+    let media = "application/x-www-form-urlencoded";
+    trials(|n| {
+        let digits = int_text(n);
+        let mut args = w.arguments();
+        put(args.strings,"q",digits+"#");
+        let encoded = w.Request("GET","/search","q="+digits+"%23","","");
+        test.equal(w.client(api,"search",args)?,encoded);
+        test.equal(w.receive(api,encoded)?,w.Call("search",args));
+        let raw = w.Request("GET","/search","q="+digits+"#","","");
+        test.equal(w.receive(api,raw),err("invalid service query"));
+        test.equal(w.client(api,"search",w.arguments()),err("missing parameter q"));
+        test.equal(w.receive(api,w.Request("POST","/save","",media,"")),err("missing parameter name"));
+        let body = "name="+digits;
+        test.equal(w.receive(api,w.Request("POST","/save","",media,body))?.name,"save");
+        let wrong = ["text/plain","application/json","application/octet-stream"][n%3];
+        test.equal(w.receive(api,w.Request("POST","/save","",wrong,body)),err("expected URL-encoded form"));
+        let (bad,escape) = [("\0","%00"),("\r","%0D"),("\n","%0A"),("\x7f","%7F"),
+                            ("\u{85}","%C2%85"),("\u{2028}","%E2%80%A8"),("\u{2029}","%E2%80%A9")][n%7];
+        let at = draw(n,1)%(text.byte_len(digits)+1);
+        put(args.strings,"q",digits[..at]+bad+digits[at..]);
+        let query = "q="+digits[..at]+escape+digits[at..];
+        test.equal(w.client(api,"search",args),err("invalid character for q"));
+        test.equal(w.receive(api,w.Request("GET","/search",query,"","")),err("invalid character for q"));
+        if n==0 {
+            // A visible # expands to three bytes. Check the serialized
+            // query at 8192 bytes and one byte beyond that boundary.
+            let exact = text_join(["a";8187],"");
+            put(args.strings,"q",exact+"#");
+            let full = w.Request("GET","/search","q="+exact+"%23","","");
+            test.equal(w.client(api,"search",args)?,full);
+            test.equal(w.receive(api,full)?.args,args);
+            put(args.strings,"q",exact+"#a");
+            test.equal(w.client(api,"search",args),err("invalid service query"));
+            test.equal(w.receive(api,w.Request("GET","/search",full.query+"a","","")),err("invalid service query"));
+        }
         ok(())
     })
 }

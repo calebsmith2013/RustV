@@ -1657,3 +1657,5 @@ Integrity	compiler.expressions	test_compiler_range_types	compiler.constrain_rang
 Integrity	compiler.expressions	test_compiler_iteration_types	compiler.constrain_iteration	Project items before keys or indexes and skip unknown iterables
 Integrity	compiler.expressions	test_compiler_read_types	compiler.constrain_read	Keep slice types and defer constant array bounds and indexed results
 Integrity	stdlib.raster_avif	test_avif_reference_frames	raster.encode	Check AVIF item boundaries, independently decoded reference frames and both tile lengths and checksums on the large color and alpha planes
+Limits	stdlib.webapp_service	test_webapp_service_declarations	webapp.service webapp.openapi	Check capture names, duplicate declarations, method-specific form budgets and UTF-8 title and version limits
+Input	stdlib.webapp_service	test_webapp_service_binding	webapp.arguments webapp.client webapp.receive	Distinguish a literal number sign from a query fragment and reject missing fields, control characters and oversized wire values

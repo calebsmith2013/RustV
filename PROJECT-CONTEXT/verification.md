@@ -836,6 +836,13 @@ orientations after each key. At scale 1/d only multiples of d remain
 visible. Keep the chosen pixel far enough from both edges to avoid
 confusing scroll clamping with zoom rounding.
 
+Run `python3 tools/contracts.py stdlib.webapp_service --stage 2 --seed 1441137 --cases 96 --sdk-coverage --timeout 1200`.
+`test_webapp_service_binding` compares typed arguments and requests in both
+directions. Keep the 8,192-byte query in input zero. Check raw and
+encoded number signs on all draws. `test_webapp_service_declarations`
+uses the same path across methods and counts UTF-8 bytes before
+escaping an OpenAPI title or version.
+
 Run the [combined web checks](../docs/contract-tests.md#check-pending-edits-and-typed-requests)
 to verify `datagrid`, `forms`, `html`, `ui`, `webapp`, `http` and `http_stream`.
 Include the HTTP content, store and tus suites for the stream module.
