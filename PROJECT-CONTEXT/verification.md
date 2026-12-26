@@ -843,6 +843,13 @@ encoded number signs on all draws. `test_webapp_service_declarations`
 uses the same path across methods and counts UTF-8 bytes before
 escaping an OpenAPI title or version.
 
+Run `python3 tools/contracts.py stdlib.ui_input stdlib.https --stage 2 --seed 1393137 --from-draw 0 --cases 96 --sdk-coverage --timeout 1200`.
+`test_ui_control_edges` constructs the panel inside each trial so both
+the schema and the hit tests use the generated geometry. In
+`test_https_rotate`, a failed handshake counts against the server's
+connection limit. Reserve the fourth connection only on draws that
+request a missing route after the replacement.
+
 Run the [combined web checks](../docs/contract-tests.md#check-pending-edits-and-typed-requests)
 to verify `datagrid`, `forms`, `html`, `ui`, `webapp`, `http` and `http_stream`.
 Include the HTTP content, store and tus suites for the stream module.

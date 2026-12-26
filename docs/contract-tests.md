@@ -790,6 +790,9 @@ authorities. Run `python3 tools/contracts.py stdlib.https --stage 2 --cases 32`
 with OpenSSL on your path. The tests exercise identity limits, certificate
 rotation with an open session, worker responses, uploads and handshake
 deadlines. They leave system trust settings unchanged.
+In `test_https_rotate`, replay 0 for a wrong method and 1 for a missing
+path. Check the 404 status, seven-byte body, media type and declared
+length while an earlier connection remains usable.
 
 The [server tests](../tests/contracts/stdlib/http.rv) use local loopback.
 They compare the bytes received with the counts of completed, rejected and
@@ -1618,6 +1621,11 @@ and the pending edits.
 [Panel checks](../tests/contracts/stdlib/ui_input.rv) vary both
 ends of the selection around multibyte text and check focus changes
 against the visible errors.
+
+Replay 0 through 7 in `test_ui_control_edges` to place two adjacent
+buttons over a field near each end of the coordinate range. The shared
+edge belongs to the right button. Disabling a button must leave its
+rectangle inactive even when a field is underneath.
 
 In `test_webapp_service_binding`, a number sign in a query value must
 travel as `%23`. The receiver rejects a raw fragment delimiter. Replay

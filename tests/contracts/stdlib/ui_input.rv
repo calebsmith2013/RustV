@@ -272,3 +272,40 @@ fn test_ui_design_submit() -> result<unit> {
         ok(())
     })
 }
+
+// A disabled overlay still occupies its rectangle. A click there
+// cannot activate the field underneath or its adjacent button.
+fn test_ui_control_edges() -> result<unit> {
+    let data = forms.create([forms.input("field", "Code", "ab", 12)])?;
+    trials(|n| {
+        let w = 1 + draw(n, 0) % 100;
+        let h = 1 + draw(n, 1) % 40;
+        let x = if n & 1 == 0 { 0 } else { MAX_INT - 2*w };
+        let y = if n & 2 == 0 { 0 } else { MAX_INT - h };
+        let under = layout.Rect(x, y, 2*w, h);
+        let left = layout.Rect(x, y, w, h);
+        let right = layout.Rect(x+w, y, w, h);
+        let items = [u.control("field", under), u.button("more", "More", left), u.reset("clear", "Reset", right)];
+        let panel = u.panel(data, items)?;
+        test.equal(u.controls(panel), items);
+        let row = y + draw(n, 2) % h;
+        test.equal(u.hit(panel, x, row), some("more"));
+        test.equal(u.hit(panel, x+w-1, row), some("more"));
+        test.equal(u.hit(panel, x+w, row), some("clear"));
+        test.equal(u.hit(panel, x+2*w-1, y+h-1), some("clear"));
+        test.equal(u.hit(panel, x+2*w, row), none());
+        test.equal(u.hit(panel, x+w, y+h), none());
+        let key = if n & 4 == 0 { "more" } else { "clear" };
+        let point = if key == "more" { x+w-1 } else { x+w };
+        let off = u.enable(panel, key, false)?;
+        test.equal(u.hit(off, point, row), none());
+        let down = u.step(off, u.pointer(point, row, true, true, false))?;
+        let up = u.step(down, u.pointer(point, row, false, false, true))?;
+        test.equal(u.captured(down), none());
+        test.equal(u.focused(up), none());
+        test.equal(u.action(up), none());
+        test.equal(u.controls(up), items);
+        test.equal(u.hit(panel, point, row), some(key));
+        ok(())
+    })
+}

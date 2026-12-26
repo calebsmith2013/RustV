@@ -72,13 +72,28 @@ fn test_https_rotate() -> result<unit> {
         let identity = net.server_tls([first.leaf],first.key)?;
         let listener = http.listen_tls("127.0.0.1:0",65536,identity)?;
         let jobs = task.group();
-        task.submit(jobs,listener,|room| http.serve(room,3,https_echo));
+        let missing = n % 8 < 2;
+        let requests = if missing { 4 } else { 3 };
+        task.submit(jobs,listener,|room| http.serve(room,requests,https_echo));
         test.expect(is_err(net.replace_tls(identity,[first.leaf],second.key)),"mismatched key");
         let held = https_peer(listener.address,first.root)?;
         net.replace_tls(identity,[second.leaf],second.key)?;
         test.expect(is_err(https_peer(listener.address,first.root)),"retired certificate still in use");
         let next = https_peer(listener.address,second.root)?;
         https_post(next,sample_bytes(n,n%63))?;
+        if missing {
+            // A rejected route after rotation must return its own response
+            // without appending bytes from either successful echo.
+            let other = https_peer(listener.address,second.root)?;
+            let (method, target) = if n%2 == 0 { ("GET","/echo") } else { ("POST","/other") };
+            let head = encoding.bytes(f"{method} {target} HTTP/1.1\r\nHost: peer\r\nContent-Length: 0\r\n\r\n");
+            net.tcp_write(other,head,HTTPS_WAIT)?;
+            let reply = https_read(other,method)?;
+            test.equal(reply.head.status,404);
+            test.equal(protocol.response_header(reply.head,"Content-Type"),some("text/plain; charset=utf-8"));
+            test.equal(protocol.response_header(reply.head,"Content-Length"),some("7"));
+            test.equal(reply.body,b"missing");
+        }
         let size = match n % 4 { 0 { 0 } 1 { 16384 } 2 { 16385 } _ { n%257 } };
         https_post(held,encoding.bytes(text.repeat("x",size)))?;
         let some(done) = task.next(jobs)? else { return err("missing TLS server"); };
