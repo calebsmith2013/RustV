@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Low-rank adaptation for a row of features X and a fixed matrix W.
+// Keep X A and B separate so training does not allocate a full update.
+use std tensor;
+use std math;
+use std random;
+
+// Check the dimensions before deriving either factor size. Each factor
+// fits within the existing base matrix's element limit.
+fn _lora_shape(tensor.Tensor base, int rank) -> result<list<int>> {
+    let dims = tensor.shape(base);
+    if list_len(dims) != 2 || rank == 0 || rank > dims[0] || rank > dims[1] {
+        return err("expected a matrix and a positive rank no larger than either dimension");
+    }
+    ok(dims)
+}
+
+// Initialize A uniformly in [-1/sqrt(inputs),1/sqrt(inputs)) and B at
+// zero. The initial update is zero but B can learn on the first step.
+fn lora_factors(tensor.Tensor base, int rank, int seed) -> result<(tensor.Tensor,tensor.Tensor)> {
+    let dims = _lora_shape(base,rank)?;
+    let bound = 1f64 / math.sqrt64(math.real(dims[0]));
+    let mut data = list<f64>();
+    for i in 0..dims[0]*rank {
+        let unit = math.real(random.int_at(seed,i) >> 11) / 9007199254740992f64;
+        push(data,(2f64*unit-1f64)*bound);
+    }
+    ok((tensor.create([dims[0],rank],data)?,tensor.filled([rank,dims[1]],0f64)?))
+}
+
+// The common scaling convention is alpha divided by rank. Reject a
+// positive coefficient that would round to zero at this rank.
+fn _lora_scale(tensor.Tensor base, tensor.Tensor a, tensor.Tensor b, f64 alpha) -> result<f64> {
+    let first = tensor.shape(a);
+    if list_len(first) != 2 { return err("expected a matrix for the first factor"); }
+    let rank = first[1];
+    let dims = _lora_shape(base,rank)?;
+    if first[0] != dims[0] || tensor.shape(b) != [rank,dims[1]] {
+        return err("low-rank factors do not match the base matrix");
+    }
+    let scale = alpha / math.real(rank);
+    if !math.finite64(scale) || scale <= 0f64 { return err("expected a positive finite adapter scale"); }
+    ok(scale)
+}
+
+// Add the scaled factored update to a matrix for ordinary inference.
+fn merge_lora(tensor.Tensor base, tensor.Tensor a, tensor.Tensor b, f64 alpha) -> result<tensor.Tensor> {
+    let scale = _lora_scale(base,a,b,alpha)?;
+    let change = tensor.matmul(a,b)?;
+    tensor.add(base,tensor.map_values(change,|item| item*scale)?)
+}
+
+// Adapt every use of a named weight, including tied projections. Reject
+// an input with any use other than the right side of a matrix product.
+// Each name gains .lora_a and .lora_b inputs. Leave the original operation
+// indices intact so the same training seed still makes the same dropout mask.
+fn lora(mut Graph plan, list<text> weights, f64 alpha) -> result<Graph> {
+    if !math.finite64(alpha) || alpha <= 0f64 { return err("expected positive finite alpha"); }
+    let start = list_len(plan.nodes);
+    if list_len(weights) == 0 || list_len(weights) > (4096-start)/2 {
+        return err("expected one or more adapter targets within the graph limit");
+    }
+    let mut targets = set<text>();
+    for name in weights {
+        if map_get(plan.names,name) != some(_Op::Input) || set_contains(targets,name) {
+            return err("expected distinct adapter input names");
+        }
+        set_insert(targets,name);
+    }
+    for name in weights {
+        plan = _add(plan,name+".lora_a",_Op::Input,[],[],0f64)?;
+        plan = _add(plan,name+".lora_b",_Op::Input,[],[],0f64)?;
+    }
+    let mut ordered = plan.nodes[start..];
+    let mut found = set<text>();
+    for i in 0..start {
+        let mut node = plan.nodes[i];
+        for j, source in node.sources {
+            if !set_contains(targets,source) { continue; }
+            if node.op != _Op::Matmul || j != 1 {
+                return err("each adapter target must be used only as the right matrix of matmul");
+            }
+            set_insert(found,source);
+            node.op = _Op::LowRank;
+            node.sources = [node.sources[0],source+".lora_a",source+".lora_b",source];
+            node.scalar = alpha;
+            put(plan.names,node.name,node.op);
+        }
+        push(ordered,node);
+    }
+    if set_len(found) != set_len(targets) { return err("unused adapter target"); }
+    plan.nodes = ordered;
+    ok(plan)
+}
+
+// Support all leading batch axes without tiling either factor.
+fn _lora_apply(list<tensor.Tensor> args, f64 alpha) -> result<tensor.Tensor> {
+    let scale = _lora_scale(args[3],args[1],args[2],alpha)?;
+    let base = tensor.matmul(args[0],args[3])?;
+    let change = tensor.matmul(tensor.matmul(args[0],args[1])?,args[2])?;
+    tensor.add(base,tensor.map_values(change,|item| item*scale)?)
+}
+
+// Recompute the narrow activation instead of retaining another tensor
+// per projection. W contributes to dX only. No dW buffer is allocated.
+fn _lora_pull(list<tensor.Tensor> args, f64 alpha, tensor.Tensor upstream,
+        bool input, bool first, bool second) -> result<list<tensor.Tensor>> {
+    let scale = _lora_scale(args[3],args[1],args[2],alpha)?;
+    let grad = tensor.map_values(upstream,|item| item*scale)?;
+    let narrow = tensor.matmul(args[0],args[1])?;
+    let upper = _matmul(narrow,args[2],grad,input || first,second)?;
+    if !input && !first { return ok([args[0],args[1],upper[1]]); }
+    let lower = _matmul(args[0],args[1],upper[0],input,first)?;
+    if !input { return ok([args[0],lower[1],upper[1]]); }
+    let frozen = _matmul(args[0],args[3],upstream,true,false)?;
+    ok([tensor.add(frozen[0],lower[0])?,lower[1],upper[1]])
+}

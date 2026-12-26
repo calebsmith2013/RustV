@@ -60,7 +60,7 @@ COMPILER_SOURCES += core/iter/iter.rv stdlib/modules/types/iter_types.rs
 COMPILER_SOURCES += core/matrix/matrix.rv
 COMPILER_SOURCES += core/initrd/initrd.rv core/initrd/cpio.rv
 COMPILER_SOURCES += core/physics/physics.rv core/physics/physics_contacts.rv core/physics/physics_solver.rv
-COMPILER_SOURCES += core/autodiff/autodiff.rv core/tensor/autodiff_ops.rv core/tensor/autodiff_recurrent.rv
+COMPILER_SOURCES += core/autodiff/autodiff.rv core/tensor/autodiff_ops.rv core/tensor/autodiff_recurrent.rv core/autodiff/autodiff_lora.rv
 COMPILER_SOURCES += core/safetensors/safetensors.rv
 COMPILER_SOURCES += core/multipart/multipart.rv
 COMPILER_SOURCES += core/sse/sse.rv
@@ -68,7 +68,7 @@ COMPILER_SOURCES += core/parquet/parquet.rv core/packed/packed.rv
 COMPILER_SOURCES += core/sensors/sensors.rv core/arduino/sensors_trace.rv
 COMPILER_SOURCES += core/datagrid/datagrid.rv core/datagrid/datagrid_edits.rv
 COMPILER_SOURCES += core/tokenizer/tokenizer.rv
-COMPILER_SOURCES += core/transformer/transformer.rv
+COMPILER_SOURCES += core/transformer/transformer.rv core/transformer/transformer_lora.rv
 COMPILER_SOURCES += core/http_stream/http_stream.rv core/time/calendar.rv core/time/utc.rv core/http/http_date.rv \
     core/http/http_content.rv core/http/http_response.rv core/http/http_tus.rv
 COMPILER_SOURCES += core/dsp/dsp.rv

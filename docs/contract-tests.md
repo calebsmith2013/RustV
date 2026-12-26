@@ -1178,7 +1178,7 @@ checkpoint taken before the first update restores the original model.
 
 ```sh
 python3 tools/contracts.py stdlib.autodiff stdlib.matrix stdlib.neural \
-    stdlib.quantized stdlib.recurrent stdlib.spatial stdlib.stats \
+    stdlib.lora stdlib.quantized stdlib.recurrent stdlib.spatial stdlib.stats \
     stdlib.stats_columns stdlib.stats_inputs stdlib.stats_series \
     stdlib.tensor stdlib.tensor_quantized stdlib.tensor_views \
     stdlib.tensor_sparse stdlib.transformer stdlib.safetensors \
@@ -1186,7 +1186,7 @@ python3 tools/contracts.py stdlib.autodiff stdlib.matrix stdlib.neural \
     --report build/contracts/models.json
 build/contracts/test-lab --verify-checks stdlib.autodiff stdlib.matrix \
     stdlib.neural stdlib.safetensors stdlib.stats stdlib.tensor \
-    stdlib.transformer build/contracts/models.json
+    stdlib.lora stdlib.transformer build/contracts/models.json
 ```
 
 Run `python3 tools/contracts.py stdlib.tensor --cases 2048` for generated
@@ -1205,6 +1205,12 @@ duplicate decoded keys, bad surrogate pairs and incomplete byte ranges.
 They compare little-endian samples across the 8,192-byte output buffer and
 check both signs at the transition from zero to the smallest subnormal
 and from the largest finite number to overflow.
+
+The [adapter tests](../tests/contracts/stdlib/lora.rv) compare gradients
+for two uses of the same projection with central differences of a scalar
+loop. They also check optimizer resume, frozen weights, malformed factor
+tables and mismatched model identifiers. Run `python3 tools/contracts.py
+stdlib.lora --stage 2 --cases 256` for this group.
 
 Run `python3 tools/contracts.py stdlib.transformer --stage 2 --cases 1024 --seed 908485`
 for the [decoder properties](../tests/contracts/stdlib/transformer.rv).

@@ -80,11 +80,15 @@ autodiff	gru	result<autodiff.Graph>	autodiff.Graph	text	text	text	autodiff.Gates
 autodiff	layer_norm	result<autodiff.Graph>	autodiff.Graph	text	text	f64
 autodiff	log	result<autodiff.Graph>	autodiff.Graph	text	text
 autodiff	log_softmax	result<autodiff.Graph>	autodiff.Graph	text	text	int
+autodiff	lora	result<autodiff.Graph>	autodiff.Graph	list<text>	f64
+autodiff	lora_factors	result<(tensor.Tensor, tensor.Tensor)>	tensor.Tensor	int	int
 autodiff	lstm	result<autodiff.Graph>	autodiff.Graph	text	text	text	text	autodiff.Gates	option<text>	bool
 autodiff	matmul	result<autodiff.Graph>	autodiff.Graph	text	text	text
 autodiff	max_pool2d	result<autodiff.Graph>	autodiff.Graph	text	text	int	int
 autodiff	mean	result<autodiff.Graph>	autodiff.Graph	text	text	int
 autodiff	mean_squared_error	result<autodiff.Graph>	autodiff.Graph	text	text	text
+autodiff	merge_lora	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor	tensor.Tensor	f64
+autodiff	minimize	result<autodiff.Adam>	autodiff.Adam	autodiff.Trace	f64	f64
 autodiff	multiply	result<autodiff.Graph>	autodiff.Graph	text	text	text
 autodiff	output	tensor.Tensor	autodiff.Trace
 autodiff	parameters	map<text, tensor.Tensor>	autodiff.Adam
@@ -3172,23 +3176,31 @@ tracing	open	option<text>	tracing.Filter	tracing.Span
 tracing	record	tracing.Span	tracing.Span	text	text
 tracing	span	result<tracing.Span>	int	option<tracing.Span>	text	text	text	int	map<text, text>
 transformer	Config	transformer.Config	int	int	int	int	int	int	f64
+transformer	adapt	result<transformer.Adapter>	transformer.Plan	transformer.Model	text	list<text>	int	f64	int
+transformer	adapter_steps	int	transformer.Adapter
+transformer	adapter_weights	map<text, tensor.Tensor>	transformer.Adapter
 transformer	cache	result<transformer.Cache>	transformer.Model	list<int>
+transformer	checkpoint_adapter	result<bytes>	transformer.Adapter
 transformer	config	transformer.Config	transformer.Model
 transformer	create	result<transformer.Model>	transformer.Config	int
 transformer	decode	result<transformer.Model>	bytes
 transformer	decode_quantized	result<transformer.QuantizedModel>	bytes
 transformer	dequantize	result<transformer.Model>	transformer.QuantizedModel
 transformer	encode	result<bytes>	transformer.Model	text
+transformer	encode_adapter	result<bytes>	transformer.Adapter	text
 transformer	encode_quantized	result<bytes>	transformer.QuantizedModel
 transformer	from_weights	result<transformer.Model>	transformer.Config	map<text, tensor.Tensor>
 transformer	generate	result<(transformer.Cache, list<int>)>	transformer.Cache	int	int	f64	f64	int	option<int>
 transformer	inspect	result<transformer.Config>	safetensors.Archive
 transformer	inspect_quantized	result<(transformer.Config, int, int)>	safetensors.Archive
 transformer	length	int	transformer.Cache
+transformer	load_adapter	result<transformer.Adapter>	transformer.Plan	transformer.Model	text	bytes
 transformer	logits	option<tensor.Tensor>	transformer.Cache
+transformer	merge_adapter	result<transformer.Model>	transformer.Adapter
 transformer	objective	result<autodiff.Trace>	transformer.Plan	transformer.Model	tensor.Tensor	tensor.Tensor	option<int>
 transformer	plan	result<transformer.Plan>	transformer.Config	int	list<int>
 transformer	predict	result<tensor.Tensor>	transformer.Plan	transformer.Model	tensor.Tensor
+transformer	predict_adapter	result<tensor.Tensor>	transformer.Adapter	tensor.Tensor
 transformer	push_token	result<transformer.Cache>	transformer.Cache	int
 transformer	quantize	result<transformer.QuantizedModel>	transformer.Model	int	int
 transformer	quantized_cache	result<transformer.Cache>	transformer.QuantizedModel	list<int>
@@ -3196,6 +3208,7 @@ transformer	quantized_config	transformer.Config	transformer.QuantizedModel
 transformer	quantized_weights	map<text, tensor.Quantized>	transformer.QuantizedModel
 transformer	shapes	result<map<text, list<int>>>	transformer.Config
 transformer	train	result<(autodiff.Adam, f64)>	transformer.Plan	autodiff.Adam	tensor.Tensor	tensor.Tensor	int	f64	f64
+transformer	train_adapter	result<(transformer.Adapter, f64)>	transformer.Adapter	tensor.Tensor	tensor.Tensor	int	f64	f64
 transformer	weights	map<text, tensor.Tensor>	transformer.Model
 tween	angle	f32	f32	f32	f32
 tween	approach	f32	f32	f32	f32

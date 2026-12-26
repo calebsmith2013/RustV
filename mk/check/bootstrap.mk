@@ -141,7 +141,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/plot.rs build/plot-stage2.rs
 	build/rustv2 emit-module --sdk-module dsp core/dsp/dsp.rv -o build/dsp-stage2.rs
 	cmp build/dsp.rs build/dsp-stage2.rs
-	build/rustv2 emit-module --sdk-module transformer core/transformer/transformer.rv -o build/transformer-stage2.rs
+	build/rustv2 emit-module --sdk-module transformer core/transformer/transformer.rv core/transformer/transformer_lora.rv -o build/transformer-stage2.rs
 	cmp build/transformer.rs build/transformer-stage2.rs
 	build/rustv2 emit-module --sdk-module http_stream core/http_stream/http_stream.rv core/time/calendar.rv core/time/utc.rv core/http/http_date.rv core/http/http_content.rv core/http/http_response.rv core/http/http_tus.rv -o build/http_stream-stage2.rs
 	cmp build/http_stream.rs build/http_stream-stage2.rs
@@ -174,7 +174,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/physics.rs build/physics-stage2.rs
 	build/rustv2 emit-module --sdk-module safetensors core/safetensors/safetensors.rv -o build/safetensors-stage2.rs
 	cmp build/safetensors.rs build/safetensors-stage2.rs
-	build/rustv2 emit-module --sdk-module autodiff core/autodiff/autodiff.rv core/tensor/autodiff_ops.rv core/tensor/autodiff_recurrent.rv -o build/autodiff-stage2.rs
+	build/rustv2 emit-module --sdk-module autodiff core/autodiff/autodiff.rv core/tensor/autodiff_ops.rv core/tensor/autodiff_recurrent.rv core/autodiff/autodiff_lora.rv -o build/autodiff-stage2.rs
 	cmp build/autodiff.rs build/autodiff-stage2.rs
 	build/rustv2 emit-module --sdk-module initrd core/initrd/initrd.rv core/initrd/cpio.rv -o build/initrd-stage2.rs
 	cmp build/initrd.rs build/initrd-stage2.rs

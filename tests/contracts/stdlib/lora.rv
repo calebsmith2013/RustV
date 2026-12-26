@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std autodiff as ad;
+use std transformer as tf;
+use std tensor as t;
+use std safetensors as st;
+use std math;
+use std test;
+
+// Produce small signed test matrices without relying on the factor initializer.
+fn tune_data(list<int> shape, int offset) -> result<t.Tensor> {
+    let mut size = 1;
+    for n in shape { size *= n; }
+    let mut data = list<f64>();
+    for i in 0..size {
+        push(data,math.real((offset%43+i*31)%43)/23f64-1f64);
+    }
+    t.create(shape,data)
+}
+
+// Independent scalar formula for two tied projections with 2*3 inputs.
+// Differentiate this function numerically, without any SDK matrix products.
+fn tune_loss(map<text,t.Tensor> values, text name, int at, f64 diff, int rank) -> result<f64> {
+    let mut rows = map<text,list<f64>>();
+    for key,item in values {
+        let mut row = t.data(item);
+        if name == key { row[at] += diff; }
+        put(rows,key,row);
+    }
+    let x = option_ok_or(map_get(rows,"x"),"input")?;
+    let w = option_ok_or(map_get(rows,"w"),"weight")?;
+    let a = option_ok_or(map_get(rows,"w.lora_a"),"left factor")?;
+    let b = option_ok_or(map_get(rows,"w.lora_b"),"right factor")?;
+    let y = option_ok_or(map_get(rows,"labels"),"labels")?;
+    let mut total = 0f64;
+    for row in 0..2 {
+        for col in 0..2 {
+            let mut pred = 0f64;
+            for k in 0..3 {
+                let mut change = 0f64;
+                for r in 0..rank { change += a[k*rank+r]*b[r*2+col]; }
+                pred += x[row*3+k]*(w[k*2+col]+1.5f64*change/math.real(rank));
+            }
+            let error = 2f64*pred-y[row*2+col];
+            total += error*error;
+        }
+    }
+    ok(total/4f64)
+}
+
+// Shapes [batch,1,in] and [in,out] also exercise reduction over broadcasts.
+fn test_lora_derivatives() -> result<unit> {
+    let mut g = ad.graph(["x","w","labels"])?;
+    g = ad.matmul(g,"one","x","w")?;
+    g = ad.matmul(g,"two","x","w")?;
+    g = ad.add(g,"both","one","two")?;
+    g = ad.mean_squared_error(g,"loss","both","labels")?;
+    let plan = ad.lora(g,["w"],1.5f64)?;
+    trials(|n| {
+        let rank = 1+n%2;
+        let seed = n%43;
+        let w = tune_data([3,2],seed+7)?;
+        let a = tune_data([3,rank],seed+9)?;
+        let b = tune_data([rank,2],seed+17)?;
+        let values = map["x"=>tune_data([2,1,3],seed)?,"w"=>w,
+            "w.lora_a"=>a,"w.lora_b"=>b,"labels"=>tune_data([2,1,2],seed+21)?];
+        let trace = ad.run(plan,values,"loss")?;
+        let actual = t.data(ad.output(trace))[0];
+        if math.abs64(actual-tune_loss(values,"",0,0f64,rank)?) > 1e-12f64 {
+            return err("tied update disagrees with scalar loop");
+        }
+        let derivatives = ad.gradients(trace)?;
+        if ad.gradient(derivatives,"w")? != t.filled([3,2],0f64)? { return err("base gradient"); }
+        for key in ["x","w.lora_a","w.lora_b"] {
+            let h = 1e-5f64;
+            for i,exact in t.data(ad.gradient(derivatives,key)?) {
+                let plus = tune_loss(values,key,i,h,rank)?;
+                let minus = tune_loss(values,key,i,-h,rank)?;
+                if math.abs64((plus-minus)/(2f64*h)-exact) > 1e-8f64 {
+                    return err(f"tied adapter derivative {key} at {i}");
+                }
+            }
+        }
+        let both = map["w.lora_a"=>a,"w.lora_b"=>b];
+        for subset in [both,map["w.lora_a"=>a],map["w.lora_b"=>b]] {
+            let state = ad.adam(subset)?;
+            let step = ad.minimize(state,trace,0.01f64,0.4f64)?;
+            if step != ad.step(state,derivatives,0.01f64,0.4f64)? {
+                return err("selective reverse changed optimizer update");
+            }
+        }
+        ok(())
+    })
+}
+
+// The full dW overflows even though dX, the only needed gradient, is finite.
+// Reversing through a frozen singular branch must not pollute an update.
+fn test_minimize_frozen() -> result<unit> {
+    let mut g = ad.graph(["x","w","label"])?;
+    g = ad.matmul(g,"out","x","w")?;
+    g = ad.mean_squared_error(g,"loss","out","label")?;
+    let x = t.filled([1,1],1e250f64)?;
+    let w = t.filled([1,1],1e-250f64)?;
+    let inputs = map["x"=>x,"w"=>w,"label"=>t.filled([1,1],-1e100f64)?];
+    let trace = ad.run(g,inputs,"loss")?;
+    let state = ad.adam(map["x"=>x])?;
+    if is_ok(ad.gradients(trace)) || ad.updates(ad.minimize(state,trace,0.1f64,0f64)?) != 1 ||
+        is_ok(ad.minimize(state,ad.run(g,inputs,"out")?,0.1f64,0f64)) ||
+        is_ok(ad.minimize(ad.adam(map["x"=>w])?,trace,0.1f64,0f64)) ||
+        is_ok(ad.minimize(ad.adam(map["wrong"=>w])?,trace,0.1f64,0f64)) {
+        return err("wrong reverse paths or lost input checks");
+    }
+    let mut square = ad.graph(["train","frozen"])?;
+    square = ad.square_root(square,"singular","frozen")?;
+    square = ad.add(square,"target","train","singular")?;
+    let one = t.filled([],1f64)?;
+    let view = ad.run(square,map["train"=>one,"frozen"=>t.filled([],0f64)?],"target")?;
+    let optimizer = ad.adam(map["train"=>one])?;
+    let learned = ad.minimize(optimizer,view,0.01f64,0f64)?;
+    if ad.parameters(learned) == ad.parameters(optimizer) || is_ok(ad.gradients(view)) {
+        return err("frozen ancestor was differentiated");
+    }
+    ok(())
+}
+// The first evaluation is unchanged even with dropout following the projection.
+// Reject reused inputs, generated-name collisions and unusable factor scales.
+fn test_lora_bounds() -> result<unit> {
+    let seed = 37;
+    let base = tune_data([3,2],0)?;
+    let (a,b) = ad.lora_factors(base,2,seed)?;
+    let alpha = 3f64;
+    if t.shape(a) != [3,2] || b != t.filled([2,2],0f64)? ||
+        (a,b) != ad.lora_factors(base,2,seed)? || (a,b) == ad.lora_factors(base,2,38)? ||
+        ad.merge_lora(base,a,b,alpha)? != base { return err("incorrect initialization"); }
+    let g = ad.matmul(ad.graph(["x","w","extra"])?, "z","x","w")?;
+    let plan = ad.dropout(g,"d","z",0.4f64)?;
+    let tuned = ad.lora(plan,["w"],alpha)?;
+    let x = tune_data([2,3],11)?;
+    let values = map["x"=>x,"w"=>base,"w.lora_a"=>a,"w.lora_b"=>b];
+    if ad.output(ad.train(tuned,values,"d",7)?) !=
+        ad.output(ad.train(plan,map["x"=>x,"w"=>base],"d",7)?) {
+        return err("adapter changed dropout mask");
+    }
+    for names in [list<text>(),["x"],["extra"],["missing"],["w","w"],["z"]] {
+        if is_ok(ad.lora(plan,names,alpha)) { return err("bad projection list"); }
+    }
+    let clash = ad.matmul(ad.graph(["x","w","w.lora_a"])?, "z","x","w")?;
+    let mixed = ad.add(g,"other","z","w")?;
+    if is_ok(ad.lora(clash,["w"],1f64)) || is_ok(ad.lora(mixed,["w"],1f64)) ||
+        is_ok(ad.lora(tuned,["w"],alpha)) || is_ok(ad.run(tuned,map["x"=>x,"w"=>base],"z")) ||
+        is_ok(ad.lora_factors(base,0,1)) || is_ok(ad.lora_factors(base,3,1)) ||
+        is_ok(ad.lora_factors(t.filled([3],1f64)?,1,1)) ||
+        is_ok(ad.merge_lora(base,b,a,alpha)) || is_ok(ad.merge_lora(base,a,a,alpha)) ||
+        is_ok(ad.merge_lora(base,a,b,math.from_bits64(1))) {
+        return err("invalid target use, dimensions or underflow");
+    }
+    for bad in [0f64,-1f64,math.from_bits64(0x7ff0000000000000),math.from_bits64(0x7ff8000000000001)] {
+        if is_ok(ad.lora(g,["w"],bad)) || is_ok(ad.merge_lora(base,a,b,bad)) {
+            return err("bad alpha");
+        }
+    }
+    ok(())
+}
+
+// Compare separate and merged inference, including projections on both sides
+// of a frozen attention block. A full training file must resume bit for bit.
+fn test_lora_decoder() -> result<unit> {
+    let c = tf.Config(7,5,4,2,2,8,0.2f64);
+    let model = tf.create(c,70)?;
+    let p = tf.plan(c,3,[1,2])?;
+    let ids = t.indices([2,3],[1,4,2,5,0,2])?;
+    let labels = t.indices([2,2],[6,2,3,0])?;
+    let targets = ["block.0.q","block.0.v","block.1.down","projection"];
+    let initial = tf.adapt(p,model,"revision A",targets,2,3f64,80)?;
+    let reverse = ["projection","block.1.down","block.0.v","block.0.q"];
+    if initial != tf.adapt(p,model,"revision A",reverse,2,3f64,80)? ||
+        tf.adapter_steps(initial) != 0 || map_len(tf.adapter_weights(initial)) != 8 ||
+        tf.predict_adapter(initial,ids)? != tf.predict(p,model,ids)? ||
+        tf.merge_adapter(initial)? != model { return err("adapter changed base predictions"); }
+    let (one,loss) = tf.train_adapter(initial,ids,labels,31,0.01f64,1f64)?;
+    if loss != t.data(ad.output(tf.objective(p,model,ids,labels,some(31))?))[0] ||
+        tf.adapter_steps(one) != 1 || tf.adapter_weights(one) == tf.adapter_weights(initial) {
+        return err("decoder first update");
+    }
+    let (two,_) = tf.train_adapter(one,ids,labels,32,0.01f64,1f64)?;
+    let checkpoint = tf.checkpoint_adapter(two)?;
+    let saved = tf.load_adapter(p,model,"revision A",checkpoint)?;
+    if saved != two || tf.adapter_steps(saved) != 2 ||
+        tf.train_adapter(saved,ids,labels,33,0.01f64,1f64)? !=
+        tf.train_adapter(two,ids,labels,33,0.01f64,1f64)? { return err("inexact optimizer restore"); }
+    let merged = tf.merge_adapter(saved)?;
+    let full = tf.weights(merged);
+    let original = tf.weights(model);
+    for key in map_keys(original) {
+        let changed = map_get(original,key) != map_get(full,key);
+        if changed != list_contains(targets,key) { return err(f"unexpected changed projection {key}"); }
+    }
+    let expected = tf.predict(p,merged,ids)?;
+    let separate = tf.predict_adapter(saved,ids)?;
+    if t.shape(expected) != t.shape(separate) { return err("logits shape"); }
+    for i,logit in t.data(expected) {
+        if math.abs64(logit-t.data(separate)[i]) > 1e-11f64 { return err("merged prediction"); }
+    }
+    for dtype in ["F64","F32","F16","BF16"] {
+        let delta = tf.encode_adapter(saved,dtype)?;
+        let archive = st.parse(delta)?;
+        let decoded = tf.load_adapter(p,model,"revision A",delta)?;
+        if tf.adapter_steps(decoded) != 0 || list_len(st.entries(archive)) != 8 ||
+            tf.adapter_weights(decoded) != st.tensors(archive)? ||
+            dtype == "F64" && tf.predict_adapter(decoded,ids)? != separate {
+            return err("delta contained base weights, stale moments or different factors");
+        }
+    }
+    if tf.create(c,70)? != model { return err("mutated frozen base"); }
+    ok(())
+}
+// Check shape, dtype, provenance and optimizer checks with valid containers.
+// Each file is deliberately inconsistent in one way.
+fn test_lora_archive_bounds() -> result<unit> {
+    let c = tf.Config(7,4,4,2,1,6,0f64);
+    let model = tf.create(c,10)?;
+    let p = tf.plan(c,2,[1])?;
+    let other = tf.plan(tf.Config(7,4,4,1,1,6,0f64),2,[1])?;
+    let targets = ["block.0.q","projection"];
+    let id = "weights-1";
+    let initial = tf.adapt(p,model,id,targets,2,4f64,7)?;
+    for names in [list<text>(),["embedding"],["position"],["missing"],["projection","projection"]] {
+        if is_ok(tf.adapt(p,model,id,names,2,4f64,7)) { return err("invalid decoder target"); }
+    }
+    let mut long = "";
+    for i in 0..128 { text_append(long,"ü"); }
+    for name in ["   ",long] {
+        if is_ok(tf.adapt(p,model,name,targets,2,4f64,7)) { return err("invalid base id"); }
+    }
+    if is_ok(tf.adapt(p,model,id,targets,0,1f64,7)) ||
+        is_ok(tf.adapt(p,model,id,targets,5,1f64,7)) ||
+        is_ok(tf.adapt(p,model,id,targets,2,math.from_bits64(1),7)) ||
+        is_ok(tf.adapt(other,model,id,targets,2,4f64,7)) || is_ok(tf.encode_adapter(initial,"I32")) {
+        return err("invalid adapter configuration");
+    }
+    let ids = t.indices([1,2],[1,4])?;
+    if is_ok(tf.predict_adapter(initial,t.indices([1,2],[7,1])?)) ||
+        is_ok(tf.train_adapter(initial,ids,ids,0,0.1f64,0f64)) ||
+        is_ok(tf.train_adapter(initial,ids,t.indices([1,1],[5])?,0,0f64,0f64)) {
+        return err("bad decoder batch or rate");
+    }
+    let checkpoint = tf.checkpoint_adapter(initial)?;
+    let raw = tf.encode_adapter(initial,"F64")?;
+    if is_ok(tf.load_adapter(p,model,"weights-2",raw)) || is_ok(tf.load_adapter(other,model,id,raw)) ||
+        is_ok(tf.load_adapter(p,model,id,raw[..16])) ||
+        is_ok(tf.load_adapter(p,model,id,tf.encode(model,"F64")?)) ||
+        is_ok(tf.decode(raw)) { return err("unchecked adapter format or base"); }
+    let archive = st.parse(raw)?;
+    let params = st.tensors(archive)?;
+    let metadata = st.metadata(archive);
+    for entry in [("rank","0"),("targets","3"),("target.0","projection"),("width","6"),
+        ("alpha_bits","0"),("alpha_bits","9221120237041090560"),("format","rustv-lora-adam-v1")] {
+        let mut changed = metadata;
+        put(changed,entry.0,entry.1);
+        if is_ok(tf.load_adapter(p,model,id,st.encode(params,"F64",changed)?)) {
+            return err("inconsistent adapter metadata");
+        }
+    }
+    let mut shapes = params;
+    put(shapes,"projection.lora_b",t.filled([7,2],0f64)?);
+    let mut extra = params;
+    put(extra,"projection",t.filled([4,7],0f64)?);
+    let training = st.parse(checkpoint)?;
+    let info = st.metadata(training);
+    let data = st.tensors(training)?;
+    let mut moments = data;
+    put(moments,"second/projection.lora_b",t.filled([2,7],-1f64)?);
+    let mut step = data;
+    put(step,"adam/step",t.filled([],0.25f64)?);
+    for bad in [st.encode(shapes,"F64",metadata)?,st.encode(extra,"F64",metadata)?,
+        st.encode(moments,"F64",info)?,st.encode(step,"F64",info)?,st.encode(data,"F32",info)?] {
+        if is_ok(tf.load_adapter(p,model,id,bad)) { return err("invalid optimizer or parameter table"); }
+    }
+    ok(())
+}

@@ -147,6 +147,25 @@ or storage format.
 
 [Flagwatch](../docs/text-models.md#train-and-check-flagwatch) uses a fixed split by assignment before generating prompt variants. Rebuild the fixture with the documented trainer. The bundled F32 file has two known held-out misses. If intentionally retraining, check `examples/ai/flags_test.rv`, the M shortcut and score in `examples/ai/flag_lab.rv`, the guide and the screenshot together. Re-run `examples/ai/flag_lab.json` in Lantern after changes.
 
+### Low-rank adapters
+
+`core/autodiff/autodiff_lora.rv` rewrites every right-hand product of a
+named matrix, including tied weights. Retain graph indices for dropout.
+The reverse pass in `core/autodiff/autodiff.rv` stops at the base but
+propagates dX. `minimize` marks descendants of optimizer inputs before
+reversing. Omitting the unused side of a matrix gradient also avoids a
+nonfinite derivative on a frozen parameter poisoning the update.
+See `core/tensor/autodiff_ops.rv` and `tests/contracts/stdlib/lora.rv`.
+
+`core/transformer/transformer_lora.rv` separates floating-point deltas
+(`rustv-lora-v1`) from F64 Adam state (`rustv-lora-adam-v1`). Use a stable
+base identifier because identical decoder shapes can have unrelated
+weights. `examples/ai/tune_flags.rv` derives it from the base file and
+resumes at step 24. Run the [example](../docs/text-models.md#change-the-answer-rule)
+and `python3 tools/contracts.py stdlib.lora stdlib.autodiff stdlib.transformer
+--stage 2 --cases 256`. Test Lab checks include central differences and
+inconsistent SafeTensors directories.
+
 ## Weighted navigation
 
 `core/navigation/navigation.rv` indexes a heap by cell so a better route can move an existing entry up. A* and multi-goal fields search backwards. Charge the cost of the cell the actor enters on the forward journey. The forward budget search charges its neighbor instead. Sight lines compare rational crossing times and test both side cells at a corner. Clearance is a horizontal and vertical pass over the wall mask, including the exterior.

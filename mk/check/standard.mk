@@ -103,6 +103,7 @@ check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs
 	build/rustv1 test examples/ai/loupe.rv examples/ai/loupe_samples.rv examples/ai/loupe_test.rv
 	build/rustv1 test examples/ai/tokens.rv
 	build/rustv1 check --fast examples/ai/flags.rv examples/ai/flag_samples.rv examples/ai/learn_flags.rv
+	build/rustv1 check --fast examples/ai/flags.rv examples/ai/flag_samples.rv examples/ai/tune_flags.rv
 	build/rustv1 check --fast examples/ai/flags.rv examples/ai/ask_flags.rv
 	build/rustv1 check --fast examples/ai/flags.rv examples/ai/flag_samples.rv examples/ai/compact_flags.rv
 	build/rustv1 test examples/ai/flags.rv examples/ai/flag_samples.rv examples/ai/flags_test.rv

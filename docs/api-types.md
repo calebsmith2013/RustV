@@ -1184,6 +1184,10 @@ An inference model with [grouped four-bit or eight-bit weights](api/transformer.
 
 A reusable computation graph for a configuration, sequence length and selected output positions. The model, batch and labels are inputs to each run.
 
+### `transformer.Adapter`
+
+A [decoder tuning session](api/transformer.md#fine-tune-a-decoder) with a fixed base model, a plan and named low-rank factors. Read the factors with `transformer.adapter_weights` and the update count with `transformer.adapter_steps`.
+
 ### `transformer.Cache`
 
 A decoder’s saved keys and values for a single prompt. Read the token count with `transformer.length` and the latest scores with `transformer.logits`.

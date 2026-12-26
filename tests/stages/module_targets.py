@@ -24,7 +24,7 @@ def command(driver, *args, success=True):
 # bytes only in its quantized operations).
 PARTS = {
     "arduino": ("arduino_records", "arduino_blocks", "arduino_control", "arduino_avr"),
-    "autodiff": ("autodiff_ops", "autodiff_recurrent"),
+    "autodiff": ("autodiff_ops", "autodiff_recurrent", "autodiff_lora"),
     "bytes": ("byte_search", "byte_runs", "byte_segments", "utf8_decode"),
     "disk": ("disk_tables",),
     "encoding": ("utf8_decode", "utf8_text", "encoding_sync"),
@@ -38,6 +38,7 @@ PARTS = {
     "sensors": ("sensors_trace",),
     "stats": ("stats_series",),
     "tensor": ("tensor_quantized", "tensor_spatial", "tensor_views", "tensor_sparse"),
+    "transformer": ("transformer_lora",),
     "tracing": ("json_string",),
     "text": ("byte_search", "text_case", "text_views", "text_segments", "text_ranges", "text_storage",
              "decimal", "decimal_shortest", "text_decimal"),

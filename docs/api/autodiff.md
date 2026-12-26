@@ -451,6 +451,79 @@ Export the scalar `adam/step` and each `value/`, `first/` and `second/` tensor k
 
 Restore the weights, moments and step counter together. Missing or additional entries, incompatible shapes, a negative second moment or a fractional step fail validation.
 
+## Adapt a frozen projection
+
+Low-rank adaptation (LoRA) lets a small pair of trainable matrices change a
+larger, fixed matrix. Suppose `W` maps three features to two scores. At rank
+one, `A` has shape `[3,1]` and `B` has shape `[1,2]`. The adapted operation
+computes `X W + (alpha / rank) (X A) B`. Starting with a zero `B` preserves
+the original scores while allowing the first optimizer step to update `B`.
+
+```rustv playground
+use std autodiff as ad;
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let w = t.filled([3,2],0.1f64)?;
+    let (a,b) = ad.lora_factors(w,1,21)?;
+    let x = t.create([1,3],[1f64,2f64,3f64])?;
+    let y = t.create([1,2],[1f64,0f64])?;
+    let mut g = ad.graph(["x","w","labels"])?;
+    g = ad.matmul(g,"scores","x","w")?;
+    g = ad.mean_squared_error(g,"loss","scores","labels")?;
+    g = ad.lora(g,["w"],2f64)?;
+    let factors = map["w.lora_a"=>a,"w.lora_b"=>b];
+    let inputs = map["x"=>x,"w"=>w,"labels"=>y,"w.lora_a"=>a,"w.lora_b"=>b];
+    let trace = ad.run(g,inputs,"loss")?;
+    let state = ad.minimize(ad.adam(factors)?,trace,0.01f64,1f64)?;
+    print(f"{ad.updates(state)} step, {map_len(ad.parameters(state))} factors");
+    if ad.merge_lora(w,a,b,2f64)? != w { return err("initial delta"); }
+    ok(())
+}
+```
+
+```text
+1 step, 2 factors
+```
+
+### `autodiff.lora_factors`
+
+Supply a matrix, a positive rank no greater than its smaller dimension,
+and a seed. The returned pair has shapes `[inputs,rank]` and
+`[rank,outputs]`. The first matrix uses a seeded uniform distribution
+with bound `1 / sqrt(inputs)`. The second is zero.
+
+### `autodiff.lora`
+
+Supply a graph, a nonempty list of distinct input names and positive
+finite `alpha`. Each input must appear only as the right operand of one
+or more `matmul` operations. A weight called `w` gains graph inputs
+`w.lora_a` and `w.lora_b`. Names and the 4,096-node limit are checked
+when adapting the graph. Shapes and the scaled coefficient are checked
+at evaluation. Every use of the same matrix shares its factors. Dropout
+keeps its original seed positions.
+
+Initialize Adam with the factors alone. Supply the base matrix and the
+latest factors at every forward pass. Reverse mode accumulates gradients
+for both factors and the features, and stops at the base matrix. Gradients
+from a later layer can still reach an earlier adapter through frozen layers.
+
+### `autodiff.minimize`
+
+Pass Adam state, a trace ending in a scalar loss, a positive learning rate
+and a nonnegative norm limit. Zero disables clipping. The update skips
+branches that cannot reach any parameter in the optimizer. Matrix products
+omit the unwanted input gradients. The same parameter freshness checks as
+`autodiff.step` apply. Use `autodiff.gradients` to inspect the full derivative.
+
+### `autodiff.merge_lora`
+
+Supply `W`, `A`, `B` and `alpha` to obtain `W + (alpha / rank) A B`.
+This creates a dense matrix for inference. The order of floating-point
+operations differs from the factored calculation, so use a tolerance
+when comparing scores. See [decoder adapters](transformer.md#fine-tune-a-decoder)
+for named projections, resumable training and small files.
+
 ## Carry state across a stream
 
 A recurrent layer updates one hidden vector per example at each step. You can predict one sample at a time or process a batch of recordings with different lengths. Give each recording its own row. A row of length zero leaves the original state intact.

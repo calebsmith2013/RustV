@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A tuning session owns an immutable decoder and an optimizer containing
+// only the two low-rank factors for each selected projection.
+use std autodiff;
+use std math;
+use std random;
+use std safetensors;
+use std tensor;
+use std text;
+
+eq struct Adapter(private Plan plan, private Model base, private text identity,
+    private list<text> targets, private int rank, private f64 alpha, private autodiff.Adam state);
+
+// Limit parameters before initialization or decoding. A complete F64
+// checkpoint needs three arrays per parameter and one step counter.
+fn _adapter_shapes(Config c, text identity, list<text> targets, int rank, f64 alpha)
+        -> result<map<text,list<int>>> {
+    if text.byte_len(identity) > 255 || text.trim(identity) == "" {
+        return err("expected a base model identifier of 1 to 255 bytes");
+    }
+    if list_len(targets) == 0 || list_len(targets) > 6*c.layers+1 || rank == 0 ||
+        !math.finite64(alpha) || alpha/math.real(rank) <= 0f64 {
+        return err("invalid adapter targets, rank or alpha");
+    }
+    let dims_by_name = shapes(c)?;
+    let mut result = map<text,list<int>>();
+    let mut count = 0;
+    for name in targets {
+        let some(dims) = map_get(dims_by_name,name) else { return err("unknown adapter target"); };
+        if _table(name) || map_contains(result,name+".lora_a") || rank > dims[0] || rank > dims[1] {
+            return err("expected distinct projection matrices with both dimensions at least rank");
+        }
+        count += (dims[0]+dims[1])*rank;
+        if count > 5592405 { return err("adapter optimizer checkpoint exceeds 16777216 elements"); }
+        put(result,name+".lora_a",[dims[0],rank]);
+        put(result,name+".lora_b",[rank,dims[1]]);
+    }
+    ok(result)
+}
+
+// Retain the original positions and dropout indices. The adapted graph
+// adds input slots for the factors without changing the base plan.
+fn _attach(Plan p, Model base, text identity, list<text> targets, int rank, f64 alpha,
+        autodiff.Adam state) -> result<Adapter> {
+    let graph = autodiff.lora(p.graph,targets,alpha)?;
+    let adapted = Plan(p.setup,p.steps,p.count,graph);
+    ok(Adapter(adapted,base,identity,targets,rank,alpha,state))
+}
+
+// Select projection, attention or feed-forward matrices by their exact
+// checkpoint names. Use the same seed for a reproducible initial delta
+// regardless of target order. The caller supplies the base revision.
+fn adapt(Plan p, Model base, text identity, mut list<text> targets, int rank, f64 alpha, int seed)
+        -> result<Adapter> {
+    if p.setup != base.setup { return err("model and plan use different configurations"); }
+    let _ = _adapter_shapes(p.setup,identity,targets,rank,alpha)?;
+    list_sort(targets);
+    let mut params = map<text,tensor.Tensor>();
+    for i, name in targets {
+        let original = option_ok_or(map_get(base.values,name),"missing base matrix")?;
+        let (a,b) = autodiff.lora_factors(original,rank,random.int_at(seed,i))?;
+        put(params,name+".lora_a",a);
+        put(params,name+".lora_b",b);
+    }
+    _attach(p,base,identity,targets,rank,alpha,autodiff.adam(params)?)
+}
+
+// Return the two trainable matrices per target, without base weights or moments.
+fn adapter_weights(Adapter adapter) -> map<text,tensor.Tensor> { autodiff.parameters(adapter.state) }
+
+// Count completed optimizer updates since initialization or checkpoint restore.
+fn adapter_steps(Adapter adapter) -> int { autodiff.updates(adapter.state) }
+
+// Add the current factors to the checked input table without modifying the base.
+fn _adapter_inputs(Adapter adapter, tensor.Tensor ids) -> result<map<text,tensor.Tensor>> {
+    let mut inputs = _inputs(adapter.plan,adapter.base,ids)?;
+    for name,item in adapter_weights(adapter) { put(inputs,name,item); }
+    ok(inputs)
+}
+
+// Score all selected positions with the separate factors and dropout disabled.
+fn predict_adapter(Adapter adapter, tensor.Tensor ids) -> result<tensor.Tensor> {
+    let inputs = _adapter_inputs(adapter,ids)?;
+    ok(autodiff.output(autodiff.run(adapter.plan.graph,inputs,"logits")?))
+}
+
+// Update just the factors and return the mean cross entropy before the
+// step. The trace discards paths that cannot change adapter parameters.
+fn train_adapter(mut Adapter adapter, tensor.Tensor ids, tensor.Tensor labels, int seed, f64 rate, f64 clip)
+        -> result<(Adapter,f64)> {
+    let mut inputs = _adapter_inputs(adapter,ids)?;
+    if tensor.shape(labels) != [tensor.shape(ids)[0],adapter.plan.count] {
+        return err("expected [batch, outputs] labels");
+    }
+    put(inputs,"labels",labels);
+    let trace = autodiff.train(adapter.plan.graph,inputs,"loss",seed)?;
+    adapter.state = autodiff.minimize(adapter.state,trace,rate,clip)?;
+    ok((adapter,tensor.data(autodiff.output(trace))[0]))
+}
+
+// Combine factors with the frozen base, once, for ordinary generation,
+// quantization or export. Neither source changes.
+fn merge_adapter(Adapter adapter) -> result<Model> {
+    let mut values = adapter.base.values;
+    let params = adapter_weights(adapter);
+    for name in adapter.targets {
+        let base = option_ok_or(map_get(values,name),"missing base matrix")?;
+        let a = option_ok_or(map_get(params,name+".lora_a"),"missing first factor")?;
+        let b = option_ok_or(map_get(params,name+".lora_b"),"missing second factor")?;
+        put(values,name,autodiff.merge_lora(base,a,b,adapter.alpha)?);
+    }
+    from_weights(adapter.base.setup,values)
+}
+
+// Include the base model identifier and the factor convention in the file.
+// The caller identifies the exact base. A configuration alone is ambiguous.
+fn _adapter_info(Adapter adapter, text format) -> map<text,text> {
+    let mut info = _metadata(adapter.base.setup,format);
+    put(info,"base",adapter.identity);
+    put(info,"rank",int_text(adapter.rank));
+    put(info,"alpha_bits",int_text(math.bits64(adapter.alpha)));
+    put(info,"targets",int_text(list_len(adapter.targets)));
+    for i, name in adapter.targets { put(info,"target."+int_text(i),name); }
+    info
+}
+
+// Export only the delta in a floating SafeTensors dtype. Loading this
+// file starts a fresh optimizer, suitable for inference or a new run.
+fn encode_adapter(Adapter adapter, text dtype) -> result<bytes> {
+    if !_float(dtype) { return err("expected floating point factors"); }
+    let info = _adapter_info(adapter,"rustv-lora-v1");
+    safetensors.encode(adapter_weights(adapter),dtype,info)
+}
+
+// Preserve the exact factors, moments and step. The base stays external.
+fn checkpoint_adapter(Adapter adapter) -> result<bytes> {
+    let info = _adapter_info(adapter,"rustv-lora-adam-v1");
+    safetensors.encode(autodiff.checkpoint(adapter.state)?,"F64",info)
+}
+
+// Before converting any tensor, check all expected keys, shapes and
+// types. A checkpoint and a weights-only delta have disjoint layouts.
+fn _adapter_entries(safetensors.Archive archive, map<text,list<int>> expected, bool training)
+        -> result<unit> {
+    let mut shapes = expected;
+    if training {
+        shapes = map<text,list<int>>();
+        put(shapes,"adam/step",list<int>());
+        for name,shape in expected {
+            for prefix in ["value/","first/","second/"] { put(shapes,prefix+name,shape); }
+        }
+    }
+    let entries = safetensors.entries(archive);
+    if list_len(entries) != map_len(shapes) { return err("wrong adapter tensor count"); }
+    for entry in entries {
+        if !_float(entry.dtype) || training && entry.dtype != "F64" ||
+            map_get(shapes,entry.name) != some(entry.shape) {
+            return err("invalid adapter tensor name, type or shape");
+        }
+    }
+    ok(())
+}
+
+// Attach a delta or resume an optimizer against the specified base.
+// Compare the caller's identifier exactly and revalidate the full
+// decoder configuration before allocating factors or optimizer state.
+fn load_adapter(Plan p, Model base, text identity, bytes data) -> result<Adapter> {
+    let archive = safetensors.parse(data)?;
+    let info = safetensors.metadata(archive);
+    let format = option_unwrap_or(map_get(info,"format"),"");
+    let training = format == "rustv-lora-adam-v1";
+    if !training && format != "rustv-lora-v1" { return err("unknown adapter format"); }
+    if map_get(info,"base") != some(identity) || p.setup != base.setup ||
+        _configuration(archive,format)? != base.setup { return err("adapter base mismatch"); }
+    let count = _number(info,"targets")?;
+    if count == 0 || count > 6*p.setup.layers+1 { return err("invalid adapter target count"); }
+    let mut targets = list<text>();
+    for i in 0..count {
+        let name = option_ok_or(map_get(info,"target."+int_text(i)),"missing adapter target")?;
+        push(targets,name);
+    }
+    let rank = _number(info,"rank")?;
+    let alpha = math.from_bits64(_number(info,"alpha_bits")?);
+    let shapes = _adapter_shapes(base.setup,identity,targets,rank,alpha)?;
+    _adapter_entries(archive,shapes,training)?;
+    let params = safetensors.tensors(archive)?;
+    let state = if training { autodiff.resume(params)? } else { autodiff.adam(params)? };
+    list_sort(targets);
+    _attach(p,base,identity,targets,rank,alpha,state)
+}

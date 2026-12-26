@@ -84,11 +84,15 @@ args	autodiff.gru	plan	name	input	hidden	gates	lengths	reverse
 args	autodiff.layer_norm	plan	name	input	epsilon
 args	autodiff.log	plan	name	input
 args	autodiff.log_softmax	plan	name	input	axis
+args	autodiff.lora	plan	weights	alpha
+args	autodiff.lora_factors	base	rank	seed
 args	autodiff.lstm	plan	name	input	hidden	cell	gates	lengths	reverse
 args	autodiff.matmul	plan	name	left	right
 args	autodiff.max_pool2d	plan	name	input	window	stride
 args	autodiff.mean	plan	name	input	axis
 args	autodiff.mean_squared_error	plan	name	prediction	targets
+args	autodiff.merge_lora	base	a	b	alpha
+args	autodiff.minimize	state	trace	rate	clip
 args	autodiff.multiply	plan	name	left	right
 args	autodiff.output	trace
 args	autodiff.parameters	state
@@ -3161,23 +3165,31 @@ args	tracing.open	rules	scope
 args	tracing.record	scope	key	value
 args	tracing.span	id	parent	target	level	name	start	fields
 args	transformer.Config	vocabulary	context	width	heads	layers	hidden	dropout
+args	transformer.adapt	p	base	identity	targets	rank	alpha	seed
+args	transformer.adapter_steps	adapter
+args	transformer.adapter_weights	adapter
 args	transformer.cache	model	prompt
+args	transformer.checkpoint_adapter	adapter
 args	transformer.config	model
 args	transformer.create	c	seed
 args	transformer.decode	data
 args	transformer.decode_quantized	data
 args	transformer.dequantize	model
 args	transformer.encode	m	dtype
+args	transformer.encode_adapter	adapter	dtype
 args	transformer.encode_quantized	model
 args	transformer.from_weights	c	values
 args	transformer.generate	state	count	k	p	temperature	seed	stop
 args	transformer.inspect	archive
 args	transformer.inspect_quantized	archive
 args	transformer.length	state
+args	transformer.load_adapter	p	base	identity	data
 args	transformer.logits	state
+args	transformer.merge_adapter	adapter
 args	transformer.objective	p	m	ids	labels	seed
 args	transformer.plan	c	steps	positions
 args	transformer.predict	p	m	ids
+args	transformer.predict_adapter	adapter	ids
 args	transformer.push_token	state	id
 args	transformer.quantize	model	bits	group
 args	transformer.quantized_cache	model	prompt
@@ -3185,6 +3197,7 @@ args	transformer.quantized_config	model
 args	transformer.quantized_weights	model
 args	transformer.shapes	c
 args	transformer.train	p	state	ids	labels	seed	rate	clip
+args	transformer.train_adapter	adapter	ids	labels	seed	rate	clip
 args	transformer.weights	model
 args	tween.angle	start	end	amount
 args	tween.approach	value	target	step

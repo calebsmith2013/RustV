@@ -605,6 +605,7 @@ toml	Document	-	none
 toml	Query	-	none
 tracing	Filter	-	eq
 tracing	Span	-	eq
+transformer	Adapter	-	eq
 transformer	Cache	-	eq
 transformer	Config	-	eq
 transformer	Model	-	eq

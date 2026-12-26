@@ -334,6 +334,8 @@ def rustv_sources():
     yield "sensors", ROOT / "core/arduino/sensors_trace.rv"
     yield "autodiff", ROOT / "core/tensor/autodiff_ops.rv"
     yield "autodiff", ROOT / "core/tensor/autodiff_recurrent.rv"
+    yield "autodiff", ROOT / "core/autodiff/autodiff_lora.rv"
+    yield "transformer", ROOT / "core/transformer/transformer_lora.rv"
     yield "tensor", ROOT / "core/tensor/tensor_quantized.rv"
     yield "tensor", ROOT / "core/tensor/tensor_spatial.rv"
     yield "tensor", ROOT / "core/tensor/tensor_views.rv"

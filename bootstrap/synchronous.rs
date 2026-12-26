@@ -457,6 +457,10 @@ fn compile_imports(
             if name == "autodiff" {
                 inputs.push((Path::new("core/tensor/autodiff_ops.rv"), include_str!("../core/tensor/autodiff_ops.rv")));
                 inputs.push((Path::new("core/tensor/autodiff_recurrent.rv"), include_str!("../core/tensor/autodiff_recurrent.rv")));
+                inputs.push((Path::new("core/autodiff/autodiff_lora.rv"), include_str!("../core/autodiff/autodiff_lora.rv")));
+            }
+            if name == "transformer" {
+                inputs.push((Path::new("core/transformer/transformer_lora.rv"), include_str!("../core/transformer/transformer_lora.rv")));
             }
             if name == "disk" {
                 inputs.push((Path::new("core/uefi/disk_tables.rv"), include_str!("../core/uefi/disk_tables.rv")));

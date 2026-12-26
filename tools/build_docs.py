@@ -477,7 +477,7 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                  "forms": [(ROOT / "core/forms/forms.rv").read_text(), (ROOT / "core/forms/forms_review.rv").read_text(), (ROOT / "core/forms/forms_design.rv").read_text()],
                  "navigation": [(ROOT / "core/navigation/navigation.rv").read_text()],
                  "autodiff": [core_source(part).read_text()
-                              for part in ("autodiff", "autodiff_ops", "autodiff_recurrent")],
+                              for part in ("autodiff", "autodiff_ops", "autodiff_recurrent", "autodiff_lora")],
                  "safetensors": [(ROOT / "core/safetensors/safetensors.rv").read_text()],
                  "sensors": [core_source(part).read_text()
                              for part in ("sensors", "sensors_trace")],
@@ -490,7 +490,7 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                             for part in ("tensor", "tensor_quantized", "tensor_spatial", "tensor_views", "tensor_sparse")],
                  "tokenizer": [(ROOT / "core/tokenizer/tokenizer.rv").read_text()],
                  "tracing": [(ROOT / "core/tracing/tracing.rv").read_text(), (ROOT / "core/json/json_string.rv").read_text()],
-                 "transformer": [(ROOT / "core/transformer/transformer.rv").read_text()],
+                 "transformer": [core_source(part).read_text() for part in ("transformer", "transformer_lora")],
                  "grid": [(ROOT / "core/grid/grid.rv").read_text()],
                  "collections": [collections],
                  "history": [(ROOT / "core/history/history.rv").read_text()],

@@ -51,8 +51,10 @@ fn _binary(_Op op, tensor.Tensor x, tensor.Tensor y, tensor.Tensor z,
     ok([tensor.create(sx, dx)?, tensor.create(sy, dy)?])
 }
 
-// Compute gradients for the two operands of a matrix product.
-fn _matmul(tensor.Tensor x, tensor.Tensor y, tensor.Tensor upstream) -> result<list<tensor.Tensor>> {
+// Only allocate and accumulate the requested derivatives. Return a
+// shared input in each ignored slot so callers can keep edge numbering.
+fn _matmul(tensor.Tensor x, tensor.Tensor y, tensor.Tensor upstream, bool take_x, bool take_y)
+        -> result<list<tensor.Tensor>> {
     let sx = tensor.shape(x);
     let sy = tensor.shape(y);
     let dims = tensor.shape(upstream);
@@ -65,8 +67,8 @@ fn _matmul(tensor.Tensor x, tensor.Tensor y, tensor.Tensor upstream) -> result<l
     let a = tensor.data(x);
     let b = tensor.data(y);
     let grad = tensor.data(upstream);
-    let mut dx = _zeros(list_len(a));
-    let mut dy = _zeros(list_len(b));
+    let mut dx = if take_x { _zeros(list_len(a)) } else { list<f64>() };
+    let mut dy = if take_y { _zeros(list_len(b)) } else { list<f64>() };
     for group in 0..list_len(grad) / (rows * cols) {
         let first = _project(group, batch, left) * rows * inner;
         let second = _project(group, batch, right) * inner * cols;
@@ -76,13 +78,15 @@ fn _matmul(tensor.Tensor x, tensor.Tensor y, tensor.Tensor upstream) -> result<l
                 for k in 0..inner {
                     let i = first + row * inner + k;
                     let j = second + k * cols + col;
-                    dx[i] += b[j] * g;
-                    dy[j] += a[i] * g;
+                    if take_x { dx[i] += b[j] * g; }
+                    if take_y { dy[j] += a[i] * g; }
                 }
             }
         }
     }
-    ok([tensor.create(sx, dx)?, tensor.create(sy, dy)?])
+    let left_grad = if take_x { tensor.create(sx,dx)? } else { x };
+    let right_grad = if take_y { tensor.create(sy,dy)? } else { y };
+    ok([left_grad,right_grad])
 }
 
 // Apply a unary derivative to each input and its upstream gradient.
@@ -491,14 +495,20 @@ fn _pattern(_Node node) -> result<tensor.Sparse> {
 
 // Dispatch the graph node's reverse operation with its upstream derivative.
 fn _pull(_Node node, list<tensor.Tensor> args, tensor.Tensor out,
-    tensor.Tensor upstream, option<int> seed) -> result<list<tensor.Tensor>> {
+    tensor.Tensor upstream, option<int> seed, option<set<text>> active) -> result<list<tensor.Tensor>> {
     let x = args[0];
     let op = node.op;
     let opts = node.args;
     if op == _Op::Add || op == _Op::Subtract || op == _Op::Multiply || op == _Op::Divide {
         return _binary(op, x, args[1], out, upstream);
     }
-    if op == _Op::Matmul { return _matmul(x, args[1], upstream); }
+    if op == _Op::Matmul {
+        return _matmul(x,args[1],upstream,_needed(active,node.sources[0]),_needed(active,node.sources[1]));
+    }
+    if op == _Op::LowRank {
+        return _lora_pull(args,node.scalar,upstream,_needed(active,node.sources[0]),
+            _needed(active,node.sources[1]),_needed(active,node.sources[2]));
+    }
     if op == _Op::Gru || op == _Op::Lstm { return _scan_pull(node,args,out,upstream); }
     if op == _Op::ReadState { return ok([_state_pull(x,opts[0],opts[1],upstream)?]); }
     if op == _Op::Reshape { return ok([tensor.reshape(upstream, tensor.shape(x))?]); }

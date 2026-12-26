@@ -59,7 +59,7 @@ use std tensor as t;
 use std autodiff as ad;
 
 fn main() -> result<unit> {
-    let c = tf.Config(6, 8, 4, 2, 1, 8, 0.1f64);
+    let c = tf.Config(6, 4, 2, 1, 1, 3, 0.1f64);
     let m = tf.create(c, 4)?;
     let plan = tf.plan(c, 3, [0, 2])?;
     let ids = t.indices([2, 3], [0, 1, 2, 2, 3, 4])?;
@@ -97,6 +97,109 @@ Also supply a `[batch, selected positions]` tensor of label IDs and an optional 
 ### `transformer.train`
 
 Use an Adam state initialized with all the weights. Supply the plan, state, IDs, labels, dropout seed, positive learning rate and nonnegative gradient norm limit. Zero disables clipping. Return the updated state and the loss from before the update. Use `transformer.from_weights(c, autodiff.parameters(state))` to evaluate the new parameters.
+
+## Fine-tune a decoder
+
+Keep a trained model and change its answers with a [low-rank
+adapter](autodiff.md#adapt-a-frozen-projection). This example updates
+the output projection, writes a small file and applies it to the same
+base. In an application, use a stable identifier for the exact base
+checkpoint. [Tune Flags](../../examples/ai/tune_flags.rv) uses the
+SHA-256 digest of its original file.
+
+```rustv playground
+use std transformer as tf;
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let c = tf.Config(7,4,4,2,1,8,0f64);
+    let base = tf.create(c,19)?;
+    let p = tf.plan(c,3,[2])?;
+    let start = tf.adapt(p,base,"demo-19",["projection"],2,4f64,31)?;
+    let ids = t.indices([1,3],[3,0,5])?;
+    let labels = t.indices([1,1],[1])?;
+    let (next,_) = tf.train_adapter(start,ids,labels,4,0.01f64,1f64)?;
+    let delta = tf.encode_adapter(next,"F32")?;
+    let loaded = tf.load_adapter(p,base,"demo-19",delta)?;
+    let scores = tf.predict_adapter(loaded,ids)?;
+    let count = map_len(tf.adapter_weights(loaded));
+    print(f"{tf.adapter_steps(next)} step, {count} factors, {t.size(scores)} scores");
+    let saved = tf.checkpoint_adapter(next)?;
+    if tf.load_adapter(p,base,"demo-19",saved)? != next { return err("resume"); }
+    let merged = tf.merge_adapter(loaded)?;
+    if tf.config(merged) != c { return err("configuration"); }
+    ok(())
+}
+```
+
+```text
+1 step, 2 factors, 7 scores
+```
+
+### `transformer.adapt`
+
+Supply a plan, matching model, base identifier, target names, rank,
+`alpha` and seed. Use `projection` or the matrices `q`, `k`, `v`, `o`,
+`up` and `down` within a zero-based block, such as `block.0.v`. The
+embedding and position tables are fixed. Targets must be distinct. Order
+does not affect initialization. The identifier must contain a non-space
+character and occupy at most 255 UTF-8 bytes.
+
+Use a positive rank that fits both dimensions of every target. The
+coefficient `alpha / rank` must be positive and finite. Factors are limited
+to 5,592,405 elements combined so both moments and the optimizer step fit
+the checkpoint element budget. The original model stays unchanged.
+
+### `transformer.adapter_weights`
+
+Read a map containing only the current factors. Each target contributes
+two entries such as `projection.lora_a` and `projection.lora_b`.
+
+### `transformer.adapter_steps`
+
+Read the number of completed Adam updates. Save the data order and any
+random seeds separately to reproduce a training run.
+
+### `transformer.predict_adapter`
+
+Pass an adapter and token IDs shaped `[batch,steps]`. Returns scores for
+the plan’s selected positions with dropout off. The initial scores agree
+with the unmodified model.
+
+### `transformer.train_adapter`
+
+Pass the adapter, token IDs, labels shaped `[batch,selected positions]`,
+dropout seed, learning rate and gradient norm limit. Returns the updated
+adapter and the mean loss from before the step. Only the factors are
+optimizer parameters.
+
+### `transformer.merge_adapter`
+
+Return a full model with each update folded into the corresponding
+projection. This works with ordinary generation, caching and quantization.
+Floating-point reassociation can cause small differences from separate
+evaluation.
+
+### `transformer.encode_adapter`
+
+Write a weights-only SafeTensors delta in `F64`, `F32`, `F16` or `BF16`.
+It stores the configuration, identifier, targets, rank and alpha together
+with the factor tensors. Reloading starts a fresh optimizer at step zero.
+
+### `transformer.checkpoint_adapter`
+
+Save the factors, both Adam moments and the step in `F64` for an exact
+restart. Keep the original model file alongside either kind of adapter.
+
+### `transformer.load_adapter`
+
+Pass a plan, base model, expected identifier and file bytes. Loading checks
+the configuration, identifier, target names, dimensions and tensor types
+before converting the factors. The file records the identifier supplied by
+the creator. The loader cannot infer the origin of the base weights. Compute
+the identifier from the base you actually loaded. The versioned formats
+`rustv-lora-v1` and `rustv-lora-adam-v1` use RustV projection names and
+matrix orientation.
 
 ## Continue a prompt
 

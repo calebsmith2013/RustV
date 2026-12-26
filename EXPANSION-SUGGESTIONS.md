@@ -70,7 +70,7 @@ Build on [Petal Post](examples/lantern/petal_post.rv), [Lantern](docs/api/lanter
 
 ## Tensors and machine learning
 
-The [tensor](docs/api/tensor.md) and [autodiff](docs/api/autodiff.md) libraries already support convolutions and recurrent models. [Strided views](docs/api/tensor.md#crop-a-batch-without-copying-pixels) and [sparse matrices](docs/api/tensor.md#aggregate-sparse-features) have explicit backward operations. [Loupe Studio](docs/learning.md#edit-a-sprite-in-loupe-studio) and [Flagwatch](docs/text-models.md) give the next additions small, reproducible workloads. [Sparse training](docs/api/autodiff.md#train-sparse-connections) adds graph derivatives for cropped, reversed and broadcast inputs and independent weights at fixed coordinates.
+The [tensor](docs/api/tensor.md) and [autodiff](docs/api/autodiff.md) libraries already support convolutions, recurrent models and [low-rank adapters](docs/text-models.md#change-the-answer-rule). [Strided views](docs/api/tensor.md#crop-a-batch-without-copying-pixels) and [sparse matrices](docs/api/tensor.md#aggregate-sparse-features) have explicit backward operations. [Loupe Studio](docs/learning.md#edit-a-sprite-in-loupe-studio) and [Flagwatch](docs/text-models.md) give the next additions small, reproducible workloads. [Sparse training](docs/api/autodiff.md#train-sparse-connections) adds graph derivatives for cropped, reversed and broadcast inputs and independent weights at fixed coordinates.
 
 | Proposed addition | First acceptance test |
 | --- | --- |
@@ -79,7 +79,6 @@ The [tensor](docs/api/tensor.md) and [autodiff](docs/api/autodiff.md) libraries 
 | Mixed precision with loss scaling | Store activations in a smaller format, accumulate updates at higher precision and skip a nonfinite step without corrupting optimizer state. |
 | Depthwise image models and spatial transforms | Add trainable depthwise blocks and differentiable grid sampling. Check border pixels, grouped channels and finite differences on a small rotated mask. |
 | Streaming training datasets | Shuffle file shards, prefetch bounded batches and apply seeded augmentations. Resume halfway through a shard and reproduce the next sample identities and updates. |
-| Fine-tuning with low-rank adapters | Freeze a Flagwatch checkpoint, train only adapter matrices and reload the small delta. Verify unchanged base weights and compare merged and separate predictions. |
 | Batched text decoding with reusable cache pages | Interleave prompts of different lengths, cancel one and reuse its storage. Match the logits of independent runs for every surviving sequence. |
 | Model import with an explicit supported operator set | Import a small ONNX classifier and compare selected intermediate tensors with saved reference values. Reject an unsupported operator with its graph location. |
 | Image annotation and evaluation | Correct proposed boxes and masks with the shared UI. Keep train and test inputs disjoint and report per-class precision, recall and overlap on a fixture set. |

@@ -8,22 +8,23 @@ Train a causal transformer. Import with `use std transformer;`.
 | --- | --- |
 | Create a model | `transformer.create`, `transformer.shapes`, `transformer.weights` |
 | Score selected positions | `transformer.plan`, `transformer.predict`, `transformer.objective` |
+| Fine-tune a decoder | `transformer.adapt`, `transformer.train_adapter`, `transformer.encode_adapter`, `transformer.load_adapter` |
 | Continue a prompt | `transformer.cache`, `transformer.push_token`, `transformer.length` |
 | Save and load weights | `transformer.encode`, `transformer.inspect`, `transformer.decode` |
 | Run a compressed decoder | `transformer.quantize`, `transformer.quantized_config`, `transformer.quantized_weights` |
 
 ## Source files
 
-[`transformer.rv`](transformer.rv)
+[`transformer.rv`](transformer.rv) · [Low-rank adapters](transformer_lora.rv)
 
 The [SDK adapter](../../stdlib/modules/transformer.rs) links the implementation to the native runtime.
 
 ## Tests
 
-[`stdlib.transformer`](../../tests/contracts/stdlib/transformer.rv) · [`stdlib.quantized`](../../tests/contracts/stdlib/quantized.rv)
+[`stdlib.lora`](../../tests/contracts/stdlib/lora.rv) · [`stdlib.transformer`](../../tests/contracts/stdlib/transformer.rv) · [`stdlib.quantized`](../../tests/contracts/stdlib/quantized.rv)
 
 Run from the repository root after building stage 2.
 
 ```sh
-python3 tools/contracts.py stdlib.transformer stdlib.quantized --stage 2
+python3 tools/contracts.py stdlib.lora stdlib.transformer stdlib.quantized --stage 2
 ```

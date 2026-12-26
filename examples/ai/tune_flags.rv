@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Teach Flagwatch to report the next flag in the cycle red, gold, jade,
+// blue, red. Only the projection's two small factors can change.
+use local flags;
+use local flag_samples;
+use std transformer as tf;
+use std tensor as t;
+use std bytes as buf;
+use std encoding;
+use std random;
+use std math;
+use std io;
+
+// Preserve the original assignment split and prompts. Change only the answer.
+fn shifted(int split) -> list<flag_samples.Case> {
+    let mut rows = list<flag_samples.Case>();
+    for row in flag_samples.rows(split) {
+        let next = if row.answer == 9 { 6 } else { row.answer+1 };
+        push(rows,flag_samples.Case(row.tokens,next));
+    }
+    rows
+}
+
+// Count predicted tokens in the same order as the supplied questions.
+fn correct(t.Tensor scores, list<flag_samples.Case> rows) -> result<int> {
+    let mut hits = 0;
+    for i,word in t.argmax(scores,2)? {
+        if word == rows[i].answer { hits += 1; }
+    }
+    ok(hits)
+}
+
+// Resume from the exact factors, moments and counter halfway through training.
+fn tune(tf.Plan p, tf.Model model, text revision) -> result<tf.Adapter> {
+    let mut adapter = tf.adapt(p,model,revision,["projection"],4,8f64,19)?;
+    let rows = shifted(0);
+    for i in 0..48 {
+        let step = tf.adapter_steps(adapter);
+        let (ids,labels) = flag_samples.batch(random.sample(rows,16,321+step))?;
+        let (next,loss) = tf.train_adapter(adapter,ids,labels,step,0.04f64,1f64)?;
+        adapter = next;
+        if (i+1)%12 == 0 { io.write_line(f"Step {i+1}   loss {loss:.5}")?; }
+        if step == 23 {
+            let archive = tf.checkpoint_adapter(adapter)?;
+            let loaded = tf.load_adapter(p,model,revision,archive)?;
+            if loaded != adapter { return err("changed optimizer checkpoint"); }
+            adapter = loaded;
+        }
+    }
+    ok(adapter)
+}
+
+// Reopen a weights-only file against the exact original checkpoint. Compare
+// separate and merged logits before publishing the delta to an optional path.
+fn main() -> result<unit> {
+    if list_len(args()) > 1 { return err("usage: tune_flags [DELTA.safetensors]"); }
+    let raw = embed_bytes("flags.safetensors");
+    let revision = encoding.sha256(raw);
+    let model = flags.load(raw)?;
+    let p = tf.plan(flags.config(),6,[5])?;
+    let adapter = tune(p,model,revision)?;
+    let delta = tf.encode_adapter(adapter,"F32")?;
+    let loaded = tf.load_adapter(p,model,revision,delta)?;
+    let merged = tf.merge_adapter(loaded)?;
+    let held = shifted(2);
+    let (ids,_) = flag_samples.batch(held)?;
+    let before = correct(tf.predict(p,model,ids)?,held)?;
+    let separate = tf.predict_adapter(loaded,ids)?;
+    let after = correct(separate,held)?;
+    let scores = tf.predict(p,merged,ids)?;
+    for value in t.data(t.subtract(scores,separate)?) {
+        if math.abs64(value) > 1e-10f64 { return err("merged logits differ"); }
+    }
+    io.write_line(f"Shifted held-out answers   {before}/{list_len(held)} before   {after}/{list_len(held)} after reload")?;
+    io.write_line(f"Base {buf.len(raw)} bytes   delta {buf.len(delta)} bytes")?;
+    if after <= before || after*10 < list_len(held)*9 || buf.len(delta) >= buf.len(raw) {
+        return err("expected a smaller file and at least 90% held-out accuracy");
+    }
+    if let some(path) = list_first(args()) {
+        let writer = io.stage(path)?;
+        io.write(writer,delta)?;
+        io.commit(writer)?;
+    }
+    ok(())
+}

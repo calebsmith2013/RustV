@@ -523,6 +523,7 @@ record	toml.Document
 record	toml.Query
 record	tracing.Filter	text level	map<text, text> targets
 record	tracing.Span	int id	int parent	text target	text level	text name	int start	map<text, text> fields
+record	transformer.Adapter
 record	transformer.Cache
 record	transformer.Config	int vocabulary	int context	int width	int heads	int layers	int hidden	f64 dropout
 record	transformer.Model

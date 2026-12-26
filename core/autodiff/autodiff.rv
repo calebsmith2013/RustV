@@ -10,7 +10,7 @@ copy enum _Op {
     Input, Add, Subtract, Multiply, Divide, Matmul, Relu, Sigmoid, Tanh, Exp, Log, Sqrt,
     Detach, Reshape, Permute, Gather, Concat, Sum, Mean, Softmax, LogSoftmax, LayerNorm,
     Convolution, TransposeConv, Pool, AveragePool, Shuffle, Unshuffle, Attention, Dropout, CrossEntropy, Squared, Embedding, Sparse,
-    Gru, Lstm, ReadState, Slice, Reverse, Broadcast, Neighbors, Weighted
+    Gru, Lstm, ReadState, Slice, Reverse, Broadcast, Neighbors, Weighted, LowRank
 }
 
 eq struct _Node(text name, _Op op, list<text> sources, list<int> args, f64 scalar, int index,
@@ -358,6 +358,7 @@ fn _apply(_Node step, list<tensor.Tensor> args, option<int> seed) -> result<tens
         _Op::Multiply { tensor.multiply(x, args[1]) }
         _Op::Divide { tensor.divide(x, args[1]) }
         _Op::Matmul { tensor.matmul(x, args[1]) }
+        _Op::LowRank { _lora_apply(args,step.scalar) }
         _Op::Relu { tensor.map_values(x, |v| math.max64(0f64, v)) }
         _Op::Sigmoid { tensor.map_values(x, |v| _sigmoid(v)) }
         _Op::Tanh { tensor.map_values(x, |v| _tanh(v)) }
@@ -471,27 +472,58 @@ fn value(Trace trace, text name) -> result<tensor.Tensor> {
     option_ok_or(map_get(trace.saved, name), f"value {name} was not recorded")
 }
 
-// Compute a vector-Jacobian product.
-fn backward(Trace trace, tensor.Tensor upstream) -> result<Gradients> {
+// A detached value, a discrete index and the fixed base of a low-rank
+// projection do not pass a derivative to their source.
+fn _edge(_Node node, int j) -> bool {
+    if node.op == _Op::Detach || node.op == _Op::LowRank && j == 3 { return false; }
+    if j == 1 && (node.op == _Op::Embedding || node.op == _Op::Sparse) { return false; }
+    if (node.op == _Op::Gru || node.op == _Op::Lstm) && node.args[1] != 0 &&
+        j+1 == list_len(node.sources) { return false; }
+    true
+}
+
+// A full request visits every differentiable edge. A training request
+// only follows paths that can lead back to an optimizer parameter.
+fn _needed(option<set<text>> active, text name) -> bool {
+    if let some(names) = active { return set_contains(names,name); }
+    true
+}
+
+// Mark descendants of trainable inputs in forward order. Scanning the
+// trace, rather than the original graph, excludes unrelated targets.
+fn _trainable(Trace trace, Adam state) -> set<text> {
+    let mut active = set<text>();
+    for node in trace.nodes {
+        if node.op == _Op::Input {
+            if map_contains(state.weights,node.name) { set_insert(active,node.name); }
+        } else {
+            for j, source in node.sources {
+                if _edge(node,j) && set_contains(active,source) {
+                    set_insert(active,node.name);
+                    break;
+                }
+            }
+        }
+    }
+    active
+}
+
+// Accumulate cotangents from every active use of a source, including
+// tied factors and repeated operands within one operation.
+fn _reverse(Trace trace, tensor.Tensor upstream, option<set<text>> active) -> result<Gradients> {
     if tensor.shape(upstream) != tensor.shape(trace.output) { return err("upstream shape mismatch"); }
     let last = list_len(trace.nodes) - 1;
     let mut slopes = map<text, tensor.Tensor>();
-    put(slopes, trace.nodes[last].name, upstream);
+    let target = trace.nodes[last].name;
+    if _needed(active,target) { put(slopes,target,upstream); }
     for i in 0..list_len(trace.nodes) {
         let node = trace.nodes[last - i];
-        // Stop at a detached edge. Multiplying an ancestor's undefined
-        // derivative by zero can otherwise poison an unrelated path.
         if node.op == _Op::Input || node.op == _Op::Detach { continue; }
         let some(grad) = map_get(slopes, node.name) else { continue; };
         let inputs = _args(node, trace.saved)?;
-        let parts = _pull(node, inputs, value(trace, node.name)?, grad, trace.seed)?;
-        // A source can occur on multiple edges, including both operands.
+        let parts = _pull(node, inputs, value(trace, node.name)?, grad, trace.seed, active)?;
         for j, name in node.sources {
-            // Skip discrete IDs and optional lengths. Their producers
-            // may have singular derivatives even with a zero seed.
-            if (node.op == _Op::Gru || node.op == _Op::Lstm) && node.args[1] != 0 &&
-                j+1 == list_len(node.sources) { continue; }
-            if j == 1 && (node.op == _Op::Embedding || node.op == _Op::Sparse) { continue; }
+            if !_edge(node,j) || !_needed(active,name) { continue; }
             if let some(prior) = map_get(slopes, name) {
                 put(slopes, name, tensor.add(prior, parts[j])?);
             } else {
@@ -500,6 +532,20 @@ fn backward(Trace trace, tensor.Tensor upstream) -> result<Gradients> {
         }
     }
     ok(Gradients(trace, slopes))
+}
+
+// Compute a vector-Jacobian product.
+fn backward(Trace trace, tensor.Tensor upstream) -> result<Gradients> {
+    _reverse(trace,upstream,none())
+}
+
+// Apply one Adam step to a scalar loss, skipping reverse paths that do
+// not reach any of its parameters. Keep the usual stale-parameter checks.
+fn minimize(Adam state, Trace trace, f64 rate, f64 clip) -> result<Adam> {
+    if tensor.rank(trace.output) != 0 { return err("expected a scalar loss"); }
+    let active = _trainable(trace,state);
+    let slopes = _reverse(trace,tensor.filled([],1f64)?,some(active))?;
+    step(state,slopes,rate,clip)
 }
 
 // Start backpropagation from a scalar with upstream weight one.

@@ -59,6 +59,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.mssql": ("mssql", "net"),
     "stdlib.parquet_nested": ("parquet",),
     "stdlib.parquet_pages": ("parquet",),
+    "stdlib.lora": ("autodiff", "transformer"),
     "stdlib.quantized": ("tensor", "transformer"),
     "stdlib.raster_farbfeld": ("raster",),
     "stdlib.raster_tga": ("raster",),

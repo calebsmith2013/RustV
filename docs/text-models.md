@@ -90,6 +90,38 @@ The [trainer](../examples/ai/learn_flags.rv) starts from a fixed seed. It uses t
 
 The included model answers 142 of 144 held-out questions correctly after reloading. Try `ash jade dune gold ? dune`. The correct answer is gold, but the model assigns over 98% to jade. Replace jade with blue and it gives blue over 97%. These are results on a fixed, tiny task. A high score can accompany a wrong answer even with a vocabulary of eleven words.
 
+## Change the answer rule
+
+[Tune Flags](../examples/ai/tune_flags.rv) keeps the same questions but
+teaches Flagwatch to give the **next** color in a cycle. Red becomes
+gold, gold becomes jade, jade becomes blue and blue becomes red. For
+`pine red reed blue ? pine` the new answer is gold.
+
+```sh
+build/rustv1 build examples/ai/flags.rv examples/ai/flag_samples.rv examples/ai/tune_flags.rv -o build/tune_flags
+build/tune_flags build/next-flag.safetensors
+```
+
+The [adapter](api/transformer.md#fine-tune-a-decoder) changes the output
+projection using just 108 trainable values. A rank of four needs a
+16-by-4 matrix and a 4-by-11 matrix. Their scaled product adjusts the
+scores while the 6,608 original parameters stay fixed. The example uses
+48 batches of 16 training questions. At step 24 it restores both matrices,
+the optimizer moments and the step number. It also uses the step to
+reproduce the next batch.
+
+On the 144 held-out questions with the new rule, the supplied model
+answered one correctly before training and 142 after reloading the
+896-byte F32 delta. The 28,120-byte base stays separate. The example
+computes its identifier from the original file bytes, verifies the
+merged and separate scores, then writes the delta if a path was supplied.
+Keep the base file if you plan to use the delta again.
+
+To continue training, save `transformer.checkpoint_adapter` instead.
+A weights-only delta starts a fresh Adam optimizer. To deploy with
+a single model file, call `transformer.merge_adapter` followed by
+`transformer.encode`. You can also quantize the merged model.
+
 ## Compare weight formats
 
 [Compact Flags](../examples/ai/compact_flags.rv) packs a trained model, saves it in memory, checks the reloaded weights and scores every held-out question. Run it without arguments to compare four and eight bits with 16 weights per scale.

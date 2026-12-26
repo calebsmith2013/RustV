@@ -77,7 +77,8 @@ build/forms.rs: core/forms/forms_review.rv core/forms/forms_design.rv
 build/datagrid.rs: core/datagrid/datagrid_edits.rv
 build/webapp.rs: core/webapp/webapp_service.rv core/json/json_string.rv
 build/ui.rs: core/ui/ui_view.rv core/ui/ui_overlay.rv core/ui/ui_canvas.rv core/ui/ui_input.rv
-build/autodiff.rs: core/tensor/autodiff_ops.rv core/tensor/autodiff_recurrent.rv
+build/autodiff.rs: core/tensor/autodiff_ops.rv core/tensor/autodiff_recurrent.rv core/autodiff/autodiff_lora.rv
+build/transformer.rs: core/transformer/transformer_lora.rv
 build/tensor.rs: core/tensor/tensor_quantized.rv core/tensor/tensor_spatial.rv core/tensor/tensor_views.rv core/tensor/tensor_sparse.rv
 build/random.rs: core/random/random_host.rv
 
