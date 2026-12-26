@@ -1280,6 +1280,12 @@ always reserves at least one byte after queued work and joins results
 in order. That final byte distinguishes a complete non-root subtree
 from a root, which needs its full compression input for output seeking.
 
+In `tests/contracts/stdlib/hash.rv`, `test_hash_reader_offsets` varies
+the prefix from 1 to 65,535 bytes and tests total sizes from 131,071
+through 131,076 bytes. This covers worker submission and the final
+read after an unaligned prefix with ordinary random draws.
+Run `python3 tools/contracts.py stdlib.hash --stage 2 --seed 1393137 --from-draw 0 --cases 96 --sdk-coverage --timeout 2400`.
+
 For the additional output windows in `test_hash_output_windows`, feed
 1,025 bytes of the reference pattern to Rust's `blake3::Hasher` and use
 `OutputReader::set_position` with 65,535 and 2^64 − 64. Read 65 and 64

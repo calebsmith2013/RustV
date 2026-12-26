@@ -2331,6 +2331,11 @@ bytes. They check key lengths around 32 bytes, output windows across
 byte 65,536 and through the largest `int` offset, empty reads and
 requests above the 16 MiB output limit. Replay `0` for a 327,691-byte
 file and `1` for a one-byte prefix followed by two 64 KiB blocks.
+With a prefix shorter than one 64 KiB block, a full block of worker
+input can end at byte 131,072. A worker can take that block only if
+there is more input. The generated tests compare both readers on a
+range of total input lengths around this boundary.
+
 Reusing a file name also checks that a shorter replacement leaves
 no bytes from the previous input.
 

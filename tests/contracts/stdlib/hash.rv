@@ -177,8 +177,13 @@ fn test_hash_reader_offsets() -> result<unit> {
     let workers = hash.pool(2)?;
     let input = hash_input(327691);
     trials(|n| {
-        let size = if n == 0 { 327691 } else if n == 1 { 131073 } else { draw(n,0)%513 };
-        let start = if n == 0 { 0 } else if n == 1 { 1 } else { draw(n,1)%(size+1) };
+        // After an unaligned prefix, the first complete worker batch
+        // ends at byte 131072. It needs at least one byte after it.
+        let near = n%8 == 2;
+        let size = if n == 0 { 327691 } else if n == 1 { 131073 }
+                   else if near { 131071+draw(n,3)%6 } else { draw(n,0)%513 };
+        let start = if n == 0 { 0 } else if n == 1 { 1 }
+                    else if near { 1+draw(n,1)%65535 } else { draw(n,1)%(size+1) };
         let base = hash.blake3();
         let prefix = hash.update(base,input[..start]);
         let rest = input[start..size];
