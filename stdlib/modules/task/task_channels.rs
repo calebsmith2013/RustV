@@ -12,14 +12,15 @@ use std::{
     time::Duration,
 };
 use super::task_buffer;
-use tokio::sync::{mpsc::error, watch, Mutex};
+use super::task_signal::Flag;
+use tokio::sync::{mpsc::error, Mutex};
 use tokio::time::Instant;
 
 #[derive(Clone)]
 pub struct Cancellation(Arc<Signal>);
 
 struct Signal {
-    stopped: watch::Sender<bool>,
+    stopped: Flag,
     parent: Option<Cancellation>,
     deadline: Option<Instant>,
 }
@@ -48,7 +49,7 @@ impl Cancellation {
 
     fn install(token: state::rv__Token<Cancellation, Instant>) -> Self {
         Self(Arc::new(Signal {
-            stopped: watch::channel(token.p_stopped).0,
+            stopped: Flag::new(token.p_stopped),
             parent: token.p_parent,
             deadline: token.p_expires,
         }))
@@ -61,18 +62,15 @@ impl Cancellation {
     pub(crate) fn stopped(&self) -> bool {
         let expired = self.0.deadline.is_some_and(|at| Instant::now() >= at);
         let mut lineage = self.lineage();
-        state::rv_is_cancelled(expired, || lineage.next().map(|token| *token.0.stopped.borrow()))
+        state::rv_is_cancelled(expired, || lineage.next().map(|token| token.0.stopped.is_set()))
     }
 
     pub(super) fn cancel(&self) -> bool {
-        state::rv_cancel(self.stopped(), || self.0.stopped.send_replace(true))
+        state::rv_cancel(self.stopped(), || self.0.stopped.replace())
     }
 
     async fn local(&self) {
-        // Subscribe before checking the current value so early and racing signals
-        // both work. This sender remains alive for the duration of the wait.
-        let mut state = self.0.stopped.subscribe();
-        let _ = state.wait_for(|v| *v).await;
+        self.0.stopped.wait().await;
     }
 
     pub(crate) async fn wait(&self) {

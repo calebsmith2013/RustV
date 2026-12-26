@@ -305,11 +305,27 @@ fn child<P,D>(P parent, option<D> inherited, option<D> requested,
     _Token(false, some(parent), deadline(inherited, requested, earlier))
 }
 
+// Check the flag while the host owns the listener list. A concurrent
+// publisher must either wait for the registration or have set the flag.
+fn _listen_local(bool stopped, mut fn() -> unit register) -> bool {
+    if stopped { return true; }
+    register();
+    false
+}
+
+// Only the first publisher detaches the waiting tasks. Wake all of them
+// after releasing their registrations. Report the previous flag to cancel.
+fn _notify_local(bool previous, mut fn() -> bool wake_one) -> bool {
+    if previous { return true; }
+    while wake_one() {}
+    false
+}
+
 eq enum _Listener { Ready, Local, Lineage }
 
 // Choose a local, already-ready or ancestor-aware cancellation listener.
 fn wait_cancelled(bool parent, fn() -> bool stopped) -> _Listener {
-    // A local watch subscribes before checking its bit. Only walk the
+    // Each local listener checks its flag while registering. Walk the
     // chain when it might save constructing a whole set of listeners.
     if !parent { return _Listener::Local; }
     if stopped() { _Listener::Ready } else { _Listener::Lineage }

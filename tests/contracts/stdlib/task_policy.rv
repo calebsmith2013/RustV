@@ -820,3 +820,29 @@ fn test_queue_admission_and_drain() -> result<unit> {
         ok(())
     })
 }
+
+fn test_signal_registration_and_publication() -> result<unit> {
+    trials(|n| {
+        let count = draw(n,0)%65;
+        let mut waiting = 0;
+        for i in 0..count {
+            test.expect(!_listen_local(false,|| { waiting+=1; }),"early cancellation");
+        }
+        test.equal(waiting,count);
+        let mut checks = 0;
+        let previous = _notify_local(false,|| {
+            checks+=1;
+            if waiting == 0 { return false; }
+            waiting-=1;
+            true
+        });
+        test.expect(!previous,"first publisher");
+        test.equal(checks,count+1);
+        test.equal(waiting,0);
+        test.expect(_listen_local(true,|| { waiting+=1; }),"late listener");
+        test.equal(waiting,0);
+        test.expect(_notify_local(true,|| { checks+=1; false }),"second publisher");
+        test.equal(checks,count+1);
+        ok(())
+    })
+}

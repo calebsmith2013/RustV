@@ -1,0 +1,87 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// One-way cancellation. Waiting futures borrow their signal and retire
+// their own entry on drop. No task or child token lives in the parent.
+use super::task_cache::state;
+use std::{
+    collections::BTreeMap,
+    future::poll_fn,
+    sync::{atomic::{AtomicBool, Ordering}, Mutex},
+    task::{Poll, Waker},
+};
+
+pub(super) struct Flag {
+    stopped: AtomicBool,
+    listeners: Mutex<BTreeMap<u128, Waker>>,
+}
+
+impl Flag {
+    // Preserve the token state selected by the scheduler.
+    pub(super) fn new(bool stopped) -> Self {
+        Self { stopped: AtomicBool::new(stopped), listeners: Mutex::new(BTreeMap::new()) }
+    }
+
+    // Walking ancestors needs no waiter registration or mutex.
+    pub(super) fn is_set(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+
+    // Publish before acquiring the listener lock. A waiter that has
+    // already seen false will finish registering before we detach it.
+    pub(super) fn replace(&self) -> bool {
+        let previous = self.stopped.swap(true, Ordering::AcqRel);
+        let mut batch = None;
+        state::rv__notify_local(previous, || {
+            let pending = batch.get_or_insert_with(|| {
+                let mut guard = self.listeners.lock().unwrap();
+                std::mem::take(&mut *guard).into_values()
+            });
+            let Some(waker) = pending.next() else { return false; };
+            waker.wake();
+            true
+        })
+    }
+
+    // A losing select branch removes only its own registration.
+    pub(super) async fn wait(&self) {
+        let mut listener = Listener { flag: self, ticket: None };
+        await_rust(poll_fn(|cx| {
+            if listener.ready(cx.waker().clone()) { Poll::Ready(()) }
+            else { Poll::Pending }
+        }))
+    }
+}
+
+struct Listener<'a> {
+    flag: &'a Flag,
+    ticket: Option<u128>,
+}
+
+impl Listener<'_> {
+    // Refresh the waker when a future moves between executors. Clone it
+    // before locking and release the displaced one after unlocking.
+    fn ready(&mut self, Waker waker) -> bool {
+        let mut retired = None;
+        let mut next = Some(waker);
+        let mut waiting = self.flag.listeners.lock().unwrap();
+        let ready = state::rv__listen_local(self.flag.is_set(), || {
+            let id = *self.ticket.get_or_insert_with(|| {
+                waiting.keys().next_back().map_or(0, |id| id+1)
+            });
+            retired = waiting.insert(id, next.take().unwrap());
+        });
+        drop(waiting);
+        drop(retired);
+        ready
+    }
+}
+
+impl Drop for Listener<'_> {
+    // Publication may already have detached the entire list.
+    fn drop(&mut self) {
+        if let Some(id) = self.ticket {
+            let retired = self.flag.listeners.lock().unwrap().remove(&id);
+            drop(retired);
+        }
+    }
+}
