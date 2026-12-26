@@ -272,6 +272,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("sqlite_policy", [core_source("sqlite_policy")], "emit-sync")
     translate("zip_writer", sdk_packages.ZIP_SOURCES, "emit-sync")
     zstd = ("tables", "write", "bits", "literals", "read", "checksum", "frame", "pages")
+    translate("block_io", [core_source("io_prefix")], "emit-sync")
     translate("zstandard", [ROOT / f"core/compression/zstd_{name}.rv" for name in zstd], "emit-sync", "--slices")
     translate("snappy", [ROOT / "core/compression/snappy.rv"], "emit-sync", "--slices")
     translate("native_core", [ROOT / "core/native/native_core.rv"], "emit-sync", "--export-runtime")

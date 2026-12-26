@@ -447,6 +447,8 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	python3 tests/library/compression.py
 	build/rustv2 emit-sync --slices $(ZSTD_SOURCES) -o build/zstandard-stage2.rs
 	cmp build/zstandard.rs build/zstandard-stage2.rs
+	build/rustv2 emit-sync $(BLOCK_IO_SOURCES) -o build/block_io-stage2.rs
+	cmp build/block_io.rs build/block_io-stage2.rs
 	python3 tests/library/zstandard.py
 	build/rustv2 emit-sync --slices core/compression/snappy.rv -o build/snappy-stage2.rs
 	cmp build/snappy.rs build/snappy-stage2.rs

@@ -187,6 +187,10 @@ build/compression.rs: $(COMPRESSION_SOURCES) build/rustv0 $(GENERATOR_RULES)
 ZSTD_SOURCES := core/compression/zstd_tables.rv core/compression/zstd_write.rv core/compression/zstd_bits.rv \
     core/compression/zstd_literals.rv core/compression/zstd_read.rv core/compression/zstd_checksum.rv \
     core/compression/zstd_frame.rv core/compression/zstd_pages.rv
+BLOCK_IO_SOURCES := $(PREFIX_SOURCE)
+build/block_io.rs: $(BLOCK_IO_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync $(BLOCK_IO_SOURCES))
+
 build/zstandard.rs: $(ZSTD_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --slices $(ZSTD_SOURCES))
 
@@ -416,7 +420,7 @@ SDK_SUPPORT := build/git_tree.rs build/git_history.rs build/lfs_checkout.rs buil
     build/csv.rs build/unicode_text.rs build/qr.rs build/raster.rs build/audio.rs build/file_time.rs \
     build/file_identity.rs build/tree_walk.rs build/directory_batch.rs build/http_policy.rs
 SDK_SUPPORT += build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs \
-    build/zstandard.rs build/snappy.rs build/digests.rs build/native_core.rs
+    build/zstandard.rs build/block_io.rs build/snappy.rs build/digests.rs build/native_core.rs
 SDK_SUPPORT += $(NATIVE_ADAPTERS)
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/local_listener.rs build/websocket.rs build/tls_io.rs \
     build/url_scope.rs build/task_state.rs build/host_counters.rs build/volume_roots.rs build/windows_counters.rs build/clock_state.rs build/mount_table.rs build/pressure_scope.rs build/sqlite_policy.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs \

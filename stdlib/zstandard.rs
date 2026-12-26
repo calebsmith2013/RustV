@@ -6,6 +6,9 @@ use std::io::{self, Read, Write};
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/zstandard.rs"));
 
+#[path = "zstd/block_io.rs"]
+mod blocks;
+
 fn invalid(code: u64) -> io::Error {
     let reason = match code {
         1 => "invalid Zstandard magic",
@@ -124,25 +127,15 @@ impl<R: Read> Decoder<R> {
         }
         let skip = self.next.p_skip;
         if skip > 0 {
-            let read = io::copy(&mut self.source.by_ref().take(skip), &mut io::sink())?;
+            let read = blocks::drain_input(&mut self.source, skip)?;
             if read != skip {
                 return Err(io::ErrorKind::UnexpectedEof.into());
             }
             self.next.p_skip = 0;
         }
         let input = &mut self.input[..self.next.p_need as usize];
-        if self.next.p_boundary {
-            loop {
-                match self.source.read(&mut input[..1]) {
-                    Ok(0) => return Ok(false),
-                    Ok(_) => break,
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(e) => return Err(e),
-                }
-            }
-            self.source.read_exact(&mut input[1..])?;
-        } else {
-            self.source.read_exact(input)?;
+        if !blocks::fill_input(&mut self.source, input, self.next.p_boundary)? {
+            return Ok(false);
         }
         let need = self.next.p_history as usize;
         if need > self.history.len() {
@@ -180,5 +173,50 @@ impl<R: Read> Read for Decoder<R> {
         dest[..n].copy_from_slice(&self.output[self.cursor..self.cursor + n]);
         self.cursor += n;
         Ok(n)
+    }
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::{Decoder, Encoder};
+    use std::io::{self, Read, Write};
+
+    struct Fragments<'a>(&'a [u8], bool);
+
+    impl Read for Fragments<'_> {
+        fn read(&mut self, part: &mut [u8]) -> io::Result<usize> {
+            self.1 = !self.1;
+            if self.1 {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            let count = part.len().min(3);
+            self.0.read(&mut part[..count])
+        }
+    }
+
+    fn decode(bytes: &[u8]) -> io::Result<Vec<u8>> {
+        let mut data = Vec::new();
+        Decoder::new(Fragments(bytes, false), 27).read_to_end(&mut data)?;
+        Ok(data)
+    }
+
+    #[test]
+    fn eof_is_optional_only_between_complete_frames() {
+        let mut enc = Encoder::new(Vec::new(), 3).unwrap();
+        enc.write_all(b"contents").unwrap();
+        let frame = enc.finish().unwrap();
+        let mut joined = frame.clone();
+        assert_eq!(decode(b"").unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        assert_eq!(decode(&frame).unwrap(), b"contents");
+        joined.extend_from_slice(&0x184d2a50u32.to_le_bytes());
+        joined.extend_from_slice(&8193u32.to_le_bytes());
+        joined.extend_from_slice(&[0; 8193]);
+        assert_eq!(decode(&joined[..joined.len()-1]).unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        assert_eq!(decode(&joined).unwrap(), b"contents");
+        joined.extend_from_slice(&frame);
+        for n in 1..frame.len() {
+            assert_eq!(decode(&joined[..joined.len()-n]).unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        }
+        assert_eq!(decode(&joined).unwrap(), b"contentscontents");
     }
 }
