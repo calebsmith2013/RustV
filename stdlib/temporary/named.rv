@@ -160,8 +160,11 @@ pub fn publish_new(&Path source, &Path destination) -> io::Result<()> {
         ok(())
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-    err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "atomic publication unavailable",
-    ))
+    {
+        let _ = (source, destination);
+        err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "atomic publication unavailable",
+        ))
+    }
 }
