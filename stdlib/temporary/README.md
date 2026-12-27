@@ -3,7 +3,8 @@
 [lib.rs](lib.rs) connects RustV file policy to native handles.
 [Anonymous files](anonymous.rs) and [named entries](named.rs) have
 different lifetimes. Exercise both with [tests.rs](tests.rs).
-See [the filesystem API](../../docs/api/fs.md) for RustV callers.
+The [integration test](tests/README.md) checks the exported entropy provider
+and the boundaries of its output slice. See [the filesystem API](../../docs/api/fs.md) for RustV callers.
 
 [Unix calls](unix.rs) pass native names to the OS for exclusive rename
 and fill random buffers on Linux and Android. The [RustV staging rules](../../core/fs/temporary_unix.rv)

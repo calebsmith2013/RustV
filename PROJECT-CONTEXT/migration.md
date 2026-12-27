@@ -519,6 +519,9 @@ fail. Stop before creation in that case. `verify` and `discard` check
 the open handle against the current entry. The internal `rustv_temp`
 crate in `stdlib/temporary` supplies operating system entropy, exclusive
 creation and guard lifetimes for `temp_space` and `fs.temporary_in`.
+The [entropy integration test](../stdlib/temporary/tests/README.md) needs
+`build/file_identity.rs` and an absolute `RUSTV_CORE_DIR` even when run on
+its own because it links the temporary file library.
 Keep `fs.build_dir` in `ADAPTER_SIGNATURES`. Its public single-use
 callback in `stdlib/modules/fs/fs_directory.rs` wraps the stateful
 callback in `core/fs/fs.rv`. Check the labels with `python3 tools/standard_signatures.py`
