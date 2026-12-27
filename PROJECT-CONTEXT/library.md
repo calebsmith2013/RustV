@@ -1916,6 +1916,8 @@ On a shared x86-64 Linux host, 15 interleaved optimized runs of 300,000 send/rec
 
 `tests/programs/concurrency/task_jobs.rv` exercises order, failures, cancellation, backoff and closure captures, including a job that depends on a later submission. Run `python3 tests/stages/task_channels.py` for the fixture, invalid calls and reference examples.
 
+Keep `extern crate self as rustv_modules` in `stdlib/modules/lib.rs`. Cargo passes its own compiled library to rustdoc as an external crate. Without a crate-level binding, imports in nested HTTP record macros can resolve to both that crate and a local alias via `use super::*`. Run `cargo test --doc --manifest-path stdlib/Cargo.toml -p rustv_modules` with the SDK environment.
+
 Private Rust module tests live in `stdlib/modules/tests/unit/`. Keep them below the integration-test directory so Cargo does not compile them again as standalone crates. `cargo test --manifest-path stdlib/Cargo.toml -p rustv_modules --tests` in the configured SDK build environment also discovers the public `portable` test.
 
 `stdlib/modules/task/task_clock.rv` shares deadline polling across channels, file watches, local streams, sockets, WebSocket messages and HTTP. A relative wait records the absolute deadline during construction. An HTTP stream reuses its deadline across slot acquisition, connection and reads. Preserve the ready-job tie break and the single timer poll after a job drains the cooperative budget. `stdlib/modules/tests/unit/task_clock.rs` uses a paused clock and non-Send payloads.

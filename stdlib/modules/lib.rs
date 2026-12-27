@@ -1,4 +1,8 @@
 //! RustV standard module implementations. The compiler imports only requested namespaces.
+// Nested record expansions also run under rustdoc, which supplies an
+// external crate of this name. Resolve SDK-internal imports to this crate.
+extern crate self as rustv_modules;
+
 use rustv_std::RvList;
 
 // Synchronous RustV modules share one runtime inside the native SDK.
