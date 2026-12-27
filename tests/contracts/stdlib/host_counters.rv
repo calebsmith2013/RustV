@@ -282,3 +282,41 @@ fn test_host_mach_replies() -> result<unit> {
         ok(())
     })
 }
+
+fn test_host_linux_open_and_online() -> result<unit> {
+    trials(|n| {
+        for arch in ["aarch64","arm","powerpc64","powerpc","m68k"] {
+            test.equal(_host_linux_open(arch),some(0x8800));
+        }
+        for arch in ["mips","mips64","mips32r6","mips64r6"] {
+            test.equal(_host_linux_open(arch),some(0x20080));
+        }
+        for arch in ["sparc","sparc64"] {
+            test.equal(_host_linux_open(arch),some(0x24000));
+        }
+        for arch in ["x86_64","x86","riscv32","riscv64","loongarch64","s390x","csky","hexagon"] {
+            test.equal(_host_linux_open(arch),some(0x20800));
+        }
+        test.equal(_host_linux_open("unknown"+int_text(n)),none());
+        let count = n%1024+1;
+        let mut calls = 0;
+        let online = _host_linux_cpus(some("0-"+int_text(count-1)+","+int_text(count+1)),|_| {
+            calls += 1;
+            none()
+        });
+        test.equal(online,some(count+1));
+        test.equal(calls,0);
+        for missing in [some(""),some("0-7,4-9"),none()] {
+            let fallback = _host_linux_cpus(missing,|key| {
+                test.equal(key,84);
+                calls += 1;
+                some(count)
+            });
+            test.equal(fallback,some(count));
+        }
+        test.equal(calls,3);
+        test.equal(_host_linux_cpus(none(),|_| some(0)),none());
+        test.equal(_host_linux_cpus(none(),|_| none()),none());
+        ok(())
+    })
+}

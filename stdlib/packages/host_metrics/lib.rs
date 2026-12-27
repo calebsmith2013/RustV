@@ -115,7 +115,6 @@ pub fn parallelism() -> Option<u64> {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 unsafe extern "C" {
     fn getloadavg(values: *mut f64, count: i32) -> i32;
-    #[cfg(target_os = "macos")]
     fn sysconf(name: i32) -> std::ffi::c_long;
 }
 

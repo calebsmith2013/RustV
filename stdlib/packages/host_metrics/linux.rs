@@ -7,14 +7,15 @@ fn read(name: &'static str, first_line: bool) -> Option<String> {
 }
 
 #[cfg(target_os = "linux")]
-fn bounded_read(name: &'static str, first_line: bool, maximum: u64) -> Option<String> {
+fn bounded_read(name: &str, first_line: bool, maximum: u64) -> Option<String> {
     use std::{
         fs::OpenOptions,
         os::unix::fs::OpenOptionsExt,
     };
+    let flags = rustv::rv__host_linux_open(std::env::consts::ARCH.into())?;
     let f = OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .custom_flags(i32::try_from(flags).ok()?)
         .open(name)
         .ok()?;
     if !f.metadata().ok()?.is_file() {
@@ -58,13 +59,12 @@ pub fn uptime() -> Option<u64> {
 
 #[cfg(target_os = "linux")]
 pub fn logical_processors() -> Option<u64> {
-    // A cpulist can contain holes when processors have been taken offline.
-    if let Some(n) = read("/sys/devices/system/cpu/online", true).and_then(rustv::rv__host_online) {
-        return Some(n);
-    }
-    // Minimal containers can omit sysfs.
-    // SAFETY: this constant selects a scalar count, with no pointer arguments.
-    u64::try_from(unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }).ok()
+    let online = read("/sys/devices/system/cpu/online", true);
+    rustv::rv__host_linux_cpus(online, |key| {
+        let key = i32::try_from(key).ok()?;
+        // SAFETY: sysconf takes a scalar selector and retains no pointers.
+        u64::try_from(unsafe { super::sysconf(key) }).ok()
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -83,6 +83,21 @@ fn parse_topology(raw: impl Into<String>, online: Option<u64>) -> (Option<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reading_a_counter_rejects_final_symlinks_and_directories() {
+        use std::{fs::File, os::fd::AsRawFd};
+
+        // The same procfs file is reachable directly and through a final
+        // symlink. A bounded read must only succeed on the direct path.
+        let path = "/proc/self/status";
+        let file = File::open(path).unwrap();
+        let link = format!("/proc/self/fd/{}", file.as_raw_fd());
+        assert!(bounded_read(path, true, 65536).is_some());
+        assert!(bounded_read(&link, true, 65536).is_none());
+        assert!(bounded_read("/proc", false, 65536).is_none());
+    }
 
     #[test]
     fn topology_counts_pairs_and_rejects_incomplete_or_repeated_ids() {

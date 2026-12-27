@@ -163,6 +163,7 @@ check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs
 	python3 tests/library/local_http.py build/rustv0 build/rustv1
 ifneq ($(or $(findstring -linux-gnu,$(RUST_HOST)),$(findstring -linux-musl,$(RUST_HOST))),)
 	$(CC) -std=c11 -fsyntax-only tests/programs/packages/clock_layout.c
+	$(CC) -std=c11 -fsyntax-only tests/programs/packages/host_linux.c
 endif
 ifneq ($(findstring -apple-darwin,$(RUST_HOST)),)
 	$(CC) -std=c11 -fsyntax-only tests/programs/packages/mount_layout.c

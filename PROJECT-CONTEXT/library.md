@@ -926,8 +926,14 @@ unit tests and `tests/programs/packages/host_metrics.rv` for the data contract.
 
 [`core/system/host_counters.rv`](../core/system/host_counters.rv) interprets
 the bounded Linux text and checks memory and topology across platforms.
-Linux sums ordered, disjoint online CPU ranges in RustV before falling back
-to sysconf. Keep this independent of process affinity. The Unix load adapter
+On Linux, `_host_linux_open` selects both `O_NOFOLLOW` and `O_NONBLOCK`
+for the target architecture. Unknown flags disable kernel file reads.
+`_host_linux_cpus` sums ordered, disjoint online CPU ranges before asking
+the system for `_SC_NPROCESSORS_ONLN`. Keep this independent of process
+affinity. Check the constants against GNU and musl headers via
+`tests/programs/packages/host_linux.c` in `make check-standard`.
+The package uses system symbols directly on Linux and macOS. Other SDK
+dependencies can still pull in the `libc` crate transitively. The Unix load adapter
 passes the count and three values to RustV. Reject partial samples, negative
 readings and nonfinite values.
 On macOS, keep the single host port and the aligned Mach output buffer in
