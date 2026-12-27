@@ -993,3 +993,52 @@ fn test_blocking_threads_and_handoffs() -> result<unit> {
         ok(())
     })
 }
+
+// Compare slot reuse and cancellation with a compact list of live jobs.
+fn test_pool_queue_reuse_and_shutdown() -> result<unit> {
+    trials(|n| {
+        let mut line = _work_line();
+        let mut expected = list<int>();
+        let mut peak = 0;
+        for step in 0..128 {
+            let op = draw(n,step)%10;
+            if op < 5 {
+                let (posted,id) = _work_post(line);
+                test.expect(!list_contains(expected,id),"reused a live job");
+                push(expected,id);
+                if list_len(expected)>peak { peak = list_len(expected); }
+                test.expect(id<peak,"job offset exceeds storage");
+                line = posted;
+            } else if op < 8 {
+                let divisor = op-4;
+                let mut seen = list<int>();
+                line = _work_cancel(line,|id| {
+                    push(seen,id);
+                    id%divisor == n%divisor
+                });
+                test.equal(seen,expected);
+                expected = [for id in expected if id%divisor != n%divisor { id }];
+            } else {
+                let (updated,found) = _work_next(line,false);
+                line = updated;
+                if list_len(expected) == 0 {
+                    test.equal(found,_WorkStep::Wait);
+                } else {
+                    test.equal(found,_WorkStep::Run(expected[0]));
+                    expected = [for i in 1..list_len(expected) { expected[i] }];
+                }
+            }
+            test.equal(list_len(line.links),peak);
+        }
+        for id in expected {
+            let (updated,found) = _work_next(line,true);
+            test.equal(found,_WorkStep::Run(id));
+            line = updated;
+        }
+        let (empty,stop) = _work_next(line,true);
+        test.equal(stop,_WorkStep::Stop);
+        let (_,again) = _work_next(empty,true);
+        test.equal(again,_WorkStep::Stop);
+        ok(())
+    })
+}

@@ -4,7 +4,6 @@ use super::task_channels::{until, Cancellation};
 use super::task_cache::state;
 use rustv_std::RvList;
 use std::{
-    collections::VecDeque,
     future::{poll_fn, Future},
     panic::AssertUnwindSafe,
     pin::Pin,
@@ -21,9 +20,58 @@ struct Job {
     slot: Permit,
 }
 
-#[derive(Default)]
+struct Work<T> {
+    order: Option<state::rv__WorkLine>,
+    payloads: Vec<Option<T>>,
+}
+
+impl<T> Work<T> {
+    // Keep the scheduling index unique even while a payload is borrowed.
+    fn new() -> Self {
+        Self { order: Some(state::rv__work_line()), payloads: Vec::new() }
+    }
+
+    // The index recycles empty entries before assigning a new offset.
+    fn post(&mut self, item: T) {
+        let (order, slot) = state::rv__work_post(self.order.take().unwrap());
+        self.order = Some(order);
+        let slot = slot as usize;
+        if slot == self.payloads.len() {
+            self.payloads.push(Some(item));
+        } else {
+            debug_assert!(self.payloads[slot].is_none());
+            self.payloads[slot] = Some(item);
+        }
+    }
+
+    // A pending poll holds neither the lock nor a reference to a slot.
+    fn poll(&mut self, closed: bool) -> Poll<Option<T>> {
+        use state::rv__WorkStep as Step;
+        let (order, step) = state::rv__work_next(self.order.take().unwrap(), closed);
+        self.order = Some(order);
+        match step {
+            Step::v_Wait => Poll::Pending,
+            Step::v_Stop => Poll::Ready(None),
+            Step::v_Run(id) => Poll::Ready(Some(self.payloads[id as usize].take().unwrap())),
+        }
+    }
+
+    // Return ownership to the caller. A destructor may submit another
+    // job and must run only after the queue lock has been released.
+    fn discard(&mut self, belongs: impl Fn(&T) -> bool) -> Vec<T> {
+        let mut removed = Vec::new();
+        self.order = Some(state::rv__work_cancel(self.order.take().unwrap(), |id| {
+            let slot = &mut self.payloads[id as usize];
+            if !belongs(slot.as_ref().unwrap()) { return false; }
+            removed.push(slot.take().unwrap());
+            true
+        }));
+        removed
+    }
+}
+
 struct Waiting {
-    jobs: VecDeque<Job>,
+    jobs: Work<Job>,
     closed: bool,
 }
 
@@ -53,25 +101,16 @@ impl Queue {
             // a stale wake, so always recheck under the queue lock.
             self.available.enter().await;
             let mut waiting = self.waiting.lock().unwrap();
-            if waiting.closed || !waiting.jobs.is_empty() {
-                return waiting.jobs.pop_front();
-            }
+            let closed = waiting.closed;
+            if let Poll::Ready(next) = waiting.jobs.poll(closed) { return next; }
         }
     }
 
     fn discard(&self, family: &Arc<Cancellation>) {
         // Dropping a job wakes its scope. Never do that under the queue lock.
-        let mut discarded = Vec::new();
-        let mut waiting = self.waiting.lock().unwrap();
-        for _ in 0..waiting.jobs.len() {
-            let job = waiting.jobs.pop_front().unwrap();
-            if Arc::ptr_eq(family, &job.family) {
-                discarded.push(job);
-            } else {
-                waiting.jobs.push_back(job);
-            }
-        }
-        drop(waiting);
+        let discarded = self.waiting.lock().unwrap().jobs.discard(|job| {
+            Arc::ptr_eq(family, &job.family)
+        });
         drop(discarded);
     }
 }
@@ -89,7 +128,7 @@ pub async fn rv_pool(workers: u64) -> Result<Pool, String> {
     let mut tasks = Jobs::new();
     state::rv_pool(workers, |index, plan| {
         let worker = queue.get_or_insert_with(|| Arc::new(Queue {
-            waiting: Mutex::default(),
+            waiting: Mutex::new(Waiting { jobs: Work::new(), closed: false }),
             available: Semaphore::empty(state::rv_pool_size(plan.clone()) as usize),
             slots: Arc::new(Semaphore::new(state::rv_pool_size(plan.clone()) as usize)),
             workers: plan,
@@ -308,7 +347,7 @@ where
     status.p_pending = state::rv_fork(false, waiting.closed, status.p_sealed, status.p_pending)?;
     let index = state.output.len();
     state.output.push(None);
-    waiting.jobs.push_back(Job {
+    waiting.jobs.post(Job {
         family: scope.stop.clone(),
         work: Box::pin(rustv_std::trace::child(Child(scope.clone()).run(index, work))),
         slot,
@@ -317,4 +356,9 @@ where
     drop(waiting);
     queue.available.release();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    include!("../tests/unit/task_queue.rs");
 }

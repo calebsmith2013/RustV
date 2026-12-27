@@ -1914,6 +1914,14 @@ secondary errors while draining without sleeping or creating giant pools.
 
 `stdlib/modules/task/task_worker.rv` wraps the worker future. Each poll or cancellation destructor installs an identity for this stack frame and restores the previous identity on exit. Only compare the address of the queue owned by the wrapper. Retaining it in an `Arc` prevents reuse while the stamp is installed. `stdlib/modules/tests/unit/task_worker.rs` exercises migration between threads, nested unwinding, and dropping an unpolled worker.
 
+`core/runtime/task_queue.rv` keeps a worker queue and a free list in one
+array of links. Positions identify opaque futures. Hand over the unique
+index before every mutation, then put it back before unlocking. On
+cancellation the callback moves matching jobs out and the scheduler
+relinks the survivors in order. Verify the list model with
+`python3 tools/contracts.py stdlib.task_policy` and allocation reuse with
+`stdlib/modules/tests/unit/task_queue.rs`.
+
 `stdlib/modules/task/task_pool.rs` runs a fixed set of scheduler tasks with one pending queue slot per worker. The empty semaphore counts one wake per accepted job up to the queue capacity. Recheck the queue after every wake because cancellation can discard an unstarted job. Shutdown closes both semaphores, so workers drain accepted jobs without waiting for more wakes. File watchers and scope drains use a single stored wake and release it outside their state locks. Under the queue lock check shutdown and the scope seal before committing an index. On failure, signal cancellation and remove waiting siblings. Drop user futures outside the lock. The owner drains child guards before returning an ordinary success or error. Dropping the owner signals cancellation. A worker cannot wait on or submit to the same pool.
 
 `core/parallel/parallel.rv` batches a lazy input with `iter.split_at` and a scope per batch. A failed batch emits one error and ends the stream. Tails capture completed results so abandoned iterations leave no background jobs. Selection can consume more than one batch to find a match. Pairwise reduction needs a finite input. Run `python3 tests/stages/task_channels.py` and `python3 tests/stages/parallel.py` on the SDK. The `tests/programs/concurrency/task_pool.rs` recipe in `mk/check/standard.mk` checks reuse by task ID, bounded submission, drop, concurrent close, panics and sibling cancellation with barriers and notifications.

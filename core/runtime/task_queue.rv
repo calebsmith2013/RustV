@@ -107,3 +107,66 @@ fn _return_slot(bool closed, int free, int limit, bool owns, bool queued) -> _Ha
     if free>=limit { return _HandOff::Keep; }
     _HandOff::Restore(free+1)
 }
+
+// Workers never own the queue between polls. Links identify opaque jobs
+// by slot plus one, so zero can terminate both chains. A cancelled job's
+// slot can be reused as soon as its payload leaves the lock.
+struct _WorkLine(list<int> links, int first, int last, int unused);
+eq enum _WorkStep { Wait, Stop, Run(int) }
+
+// Start without allocating any job slots.
+fn _work_line() -> _WorkLine {
+    _WorkLine(list<int>(),0,0,0)
+}
+
+// Append to the live chain, drawing from the free chain before growing.
+fn _work_post(mut _WorkLine line) -> (_WorkLine,int) {
+    let mut id = line.unused;
+    if id == 0 {
+        push(line.links,0);
+        id = list_len(line.links);
+    } else {
+        line.unused = line.links[id-1];
+        line.links[id-1] = 0;
+    }
+    if line.last == 0 { line.first = id; }
+    else { line.links[line.last-1] = id; }
+    line.last = id;
+    (line,id-1)
+}
+
+// A cancelled submission may leave a wake behind. Retry an empty open
+// line, and drain every accepted job before stopping a closed one.
+fn _work_next(mut _WorkLine line, bool closed) -> (_WorkLine,_WorkStep) {
+    let id = line.first;
+    if id == 0 {
+        if closed { return (line,_WorkStep::Stop); }
+        return (line,_WorkStep::Wait);
+    }
+    line.first = line.links[id-1];
+    if line.first == 0 { line.last = 0; }
+    line.links[id-1] = line.unused;
+    line.unused = id;
+    (line,_WorkStep::Run(id-1))
+}
+
+// Check each live payload once, in order. Only unlink jobs the caller
+// has taken away. Retained jobs keep their slots and their relative order.
+fn _work_cancel(mut _WorkLine line, mut fn(int) -> bool remove) -> _WorkLine {
+    let mut previous = 0;
+    let mut id = line.first;
+    while id != 0 {
+        let following = line.links[id-1];
+        if remove(id-1) {
+            if previous == 0 { line.first = following; }
+            else { line.links[previous-1] = following; }
+            line.links[id-1] = line.unused;
+            line.unused = id;
+        } else {
+            previous = id;
+        }
+        id = following;
+    }
+    line.last = previous;
+    line
+}
