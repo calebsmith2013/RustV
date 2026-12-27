@@ -151,20 +151,20 @@ pub mod task_buffer {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/task_buffer.rs"));
 }
 #[cfg(test)]
-#[path = "tests/task_buffer.rs"]
+#[path = "tests/unit/task_buffer.rs"]
 mod task_buffer_tests;
 #[doc(hidden)]
 pub mod task_gate {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/task_gate.rs"));
 }
 #[cfg(test)]
-#[path = "tests/task_gate.rs"]
+#[path = "tests/unit/task_gate.rs"]
 mod task_gate_tests;
 mod task_signal {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/task_signal.rs"));
 }
 #[cfg(test)]
-#[path = "tests/task_signal.rs"]
+#[path = "tests/unit/task_signal.rs"]
 mod task_signal_tests;
 #[path = "task/task_channels.rs"]
 mod task_channels;
@@ -173,7 +173,7 @@ pub mod task_set {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/task_set.rs"));
 }
 #[cfg(test)]
-#[path = "tests/task_set.rs"]
+#[path = "tests/unit/task_set.rs"]
 mod task_set_tests;
 #[path = "task/task_jobs.rs"]
 mod task_jobs;

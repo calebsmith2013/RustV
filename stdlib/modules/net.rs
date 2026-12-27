@@ -15,7 +15,7 @@ pub(crate) mod socket_io {
 }
 
 #[cfg(test)]
-#[path = "tests/socket_io.rs"]
+#[path = "tests/unit/socket_io.rs"]
 mod socket_io_tests;
 
 #[path = "net/net_output.rs"]

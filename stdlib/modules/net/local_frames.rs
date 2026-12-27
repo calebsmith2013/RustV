@@ -143,7 +143,7 @@ pub async fn rv_local_read_line(
 }
 
 #[cfg(test)]
-#[path = "../tests/local_input.rs"]
+#[path = "../tests/unit/local_input.rs"]
 mod local_input_tests;
 
 // The thread can outlive the socket when standard input is blocked.

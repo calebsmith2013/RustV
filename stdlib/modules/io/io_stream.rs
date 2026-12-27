@@ -105,7 +105,7 @@ mod blocks;
 pub(crate) use blocks::{drain_input, fill_input};
 
 #[cfg(test)]
-#[path = "../tests/input_blocks.rs"]
+#[path = "../tests/unit/input_blocks.rs"]
 mod input_tests;
 
 // Visit one prefix of the current buffer. Search in place and leave
