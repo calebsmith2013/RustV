@@ -96,6 +96,32 @@ fn optional_header_bounds() {
     }
 }
 
+// Fixed end-of-block codes can be followed by padding or another block.
+#[test]
+fn empty_fixed_blocks() {
+    let mut table = list![0xa5; rustv::rv_inflate_workspace() as usize];
+    let mut out = [0xcc; 4];
+    for padding in 0..64 {
+        let data = [99, 3, padding << 2, 255];
+        let result = rustv::rv_inflate(&data, 1, 2, 2, &mut out, &mut table);
+        assert_eq!((result.p_status, result.p_end, result.p_written), (0, 3, 2));
+    }
+    assert_eq!(out, [0xcc; 4]);
+    assert!(table.iter().all(|byte| *byte == 0xa5));
+    for data in [&[3][..], &[2, 0], &[2, 12]] {
+        let result = rustv::rv_inflate(data, 0, 0, 0, &mut out, &mut table);
+        assert_eq!(result.p_status, 5);
+    }
+    // Two empty fixed blocks packed into 20 bits.
+    let result = rustv::rv_inflate(&[2, 12, 0], 0, 0, 0, &mut out, &mut table);
+    assert_eq!((result.p_status, result.p_end, result.p_written), (0, 3, 0));
+    // The next block starts two bits into the second byte and stores Z.
+    let mixed = [2, 4, 1, 0, 254, 255, b'Z'];
+    let result = rustv::rv_inflate(&mixed, 0, 1, 2, &mut out, &mut table);
+    assert_eq!((result.p_status, result.p_end, result.p_written), (0, 7, 2));
+    assert_eq!(out, [0xcc, b'Z', 0xcc, 0xcc]);
+}
+
 // Reject malformed blocks and short workspaces without writing past a buffer.
 #[test]
 fn invalid_blocks_and_short_buffers() {

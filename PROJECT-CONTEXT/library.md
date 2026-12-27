@@ -1254,7 +1254,13 @@ in the matching checkout before extending a kit with gzip.
 `core/compression/deflate.rv` uses bounded match chains over the last 32 KiB. Level
 zero writes stored blocks. Other levels vary the search depth and fall
 back to stored blocks if fixed codes would expand the data further.
-`core/compression/inflate.rv` accepts stored, fixed and dynamic blocks. The two trees
+`core/compression/inflate.rv` accepts stored, fixed and dynamic blocks.
+A fixed block beginning with symbol 256 needs no tables. The peek
+includes the three header bits. Check bits 3 through 9, including the
+physical end of input, and preserve any following block. This avoids
+building both trees for every empty member of a large ZIP. Check the
+padding and truncation cases with `python3 tests/library/compression.py`.
+The two trees
 share a scratch buffer with the code lengths. The reader validates a
 distance against the current member before expanding an overlapping copy.
 `core/compression/gzip_read.rv` and `core/compression/gzip_write.rv` use `core/compression/checksum.rv`
