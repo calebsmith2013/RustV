@@ -4,6 +4,7 @@ use std bytes;
 use std encoding;
 use std text;
 use std task;
+use std net;
 use std test;
 
 fn fetch_route(http.Request request) -> result<http.Reply> {
@@ -153,12 +154,13 @@ fn test_fetch_redirect_counts() -> result<unit> {
 fn test_fetch_query_values() -> result<unit> {
     let raw = [" ","+","&","=","%","~","*","-_.","A9","\0","猫","😀","#"];
     let escaped = ["+","%2B","%26","%3D","%25","%7E","*","-_.","A9","%00","%E7%8C%AB","%F0%9F%98%80","%23"];
-    let server = http.listen("127.0.0.1:0",1024)?;
-    let jobs: task.Group<result<unit>> = task.group();
-    task.submit(jobs,server,|site| http.serve(site,0,fetch_route));
-    let client = http.client(2,10000)?;
-    let base = "http://"+server.address+"/body";
-    let checks = trials(|n| {
+    trials(|n| {
+        let server = http.listen("127.0.0.1:0",0)?;
+        let jobs: task.Group<result<unit>> = task.group();
+        defer task.cancel_group(jobs);
+        task.submit(jobs,server,|site| http.serve(site,2,fetch_route));
+        let client = http.client(1+draw(n,16)%4,10000)?;
+        let base = "http://"+server.address+"/body";
         let mut value = "";
         let mut encoded = "";
         let count = if n == 0 { list_len(raw) } else { n%15 };
@@ -180,8 +182,160 @@ fn test_fetch_query_values() -> result<unit> {
         test.equal(http.header_values(stream,"missing"),list<text>());
         test.equal(http.read_text(stream)?,expected);
         test.equal(http.send(client,original,text.byte_len(start))?.body,start);
+        let some(done) = task.next(jobs)? else { return err("query server stopped"); };
+        done?;
         ok(())
-    });
-    task.cancel_group(jobs);
-    checks
+    })
+}
+
+// Each accept serves exactly one request. Read to the end of the header
+// before closing so a short response is a normal end of stream.
+fn fetch_peer(net.Listener room, text tag, bytes message) -> result<unit> {
+    let some(peer) = net.tcp_accept(room,10000)? else { return err("missing fetch request"); };
+    defer net.tcp_close(peer);
+    let mut head = b"";
+    while is_none(bytes.find(head,b"\r\n\r\n")) {
+        let some(part) = net.tcp_read(peer,1024,10000)? else { return err("short fetch request"); };
+        head = bytes.concat(head,part);
+        if bytes.len(head)>8192 { return err("fetch header too long"); }
+    }
+    if !bytes.starts_with(head,encoding.bytes("GET /retry?"+tag+" HTTP/1.1\r\n")) ||
+        is_none(bytes.find(head,encoding.bytes("\r\nx-sample: "+tag+"\r\n"))) {
+        return err("request target or sample changed");
+    }
+    if bytes.len(message)>0 { net.tcp_write(peer,message,10000)?; }
+    net.tcp_finish(peer,10000)
+}
+
+// Only the last attempt carries X-Final. Earlier attempts either
+// close before the status, stop inside the body or report an error status.
+fn test_fetch_retry_inputs() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(room);
+    let root = "http://"+room.address+"/retry?";
+    trials(|n| {
+        let tag = int_text(n);
+        let body = tag+"水";
+        let size = text.byte_len(body);
+        let head = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: "+int_text(size)+"\r\n";
+        let short = encoding.bytes(head+"\r\n"+tag+"xx");
+        let failed = b"HTTP/1.1 503 Busy\r\nRetry-After: 0\r\nConnection: close\r\n\r\n";
+        let responses = [b"",short,failed];
+        let settled = n%2==0;
+        let final_head = if settled { head } else {
+            "HTTP/1.1 429 Busy\r\nConnection: close\r\nRetry-After: 0\r\nContent-Length: 999\r\n"
+        };
+        let last = encoding.bytes(final_head+"X-Final: "+tag+"\r\n\r\n"+body);
+        let retries = 1+draw(n,1)%2;
+        let jobs: task.Group<result<unit>> = task.group();
+        defer task.cancel_group(jobs);
+        task.submit(jobs,room,|site| {
+            for i in 0..retries {
+                fetch_peer(site,tag,responses[(n%3+i)%3])?;
+            }
+            fetch_peer(site,tag,last)
+        });
+        let response = http.get_retry_all(root+tag,map["X-Sample" => tag],size,retries,0,10)?;
+        let expected = if settled { (200,body) } else { (429,"") };
+        test.equal((response.status,response.body),expected);
+        test.equal(http.header(response,"x-FINAL"),some(tag));
+        let some(done) = task.next(jobs)? else { return err("retry peer stopped"); };
+        done?;
+        ok(())
+    })
+}
+
+// The first occurrence still owns the single-value lookup when it has
+// no text representation. A framing field must remain valid ASCII.
+fn test_fetch_opaque_fields() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(room);
+    let root = "http://"+room.address+"/retry?";
+    let head = b"HTTP/1.1 200 OK\r\n";
+    let tail = b"\r\nX-Note: fallback\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+    let names = [b"Content-Length: ",b"CoNnEcTiOn: ",b"Transfer-Encoding: ",b"Upgrade: ",
+                 b"no-colon",b"X-Note: \x7f",b"bad name: ",bytes.join([b"X-",hex"ff",b": "],b"")];
+    trials(|n| {
+        let tag = int_text(n);
+        let some(octet) = bytes.from_octets([128+n%128]) else { return err("missing octet"); };
+        let ending = bytes.concat(octet,tail);
+        let valid = bytes.join([head,b"X-Note: part",ending],b"");
+        let invalid = bytes.join([head,names[n%list_len(names)],ending],b"");
+        let jobs: task.Group<result<unit>> = task.group();
+        defer task.cancel_group(jobs);
+        task.submit(jobs,room,|site| {
+            fetch_peer(site,tag,valid)?;
+            fetch_peer(site,tag,invalid)
+        });
+        let headers = map["X-Sample" => tag];
+        let response = http.get(root+tag,headers,0)?;
+        test.equal((response.status,response.body),(200,""));
+        test.equal(http.header(response,"x-note"),none::<text>());
+        test.equal(http.header(response,"content-length"),some("0"));
+        test.expect(is_err(http.get(root+tag,headers,0)),"invalid response field");
+        let some(done) = task.next(jobs)? else { return err("field peer stopped"); };
+        done?;
+        ok(())
+    })
+}
+
+// A byte limit is final even with retries left. Queue a valid response
+// for the following request. A retry would consume it and succeed.
+fn test_fetch_limit_stops_retries() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(room);
+    let root = "http://"+room.address+"/retry?";
+    trials(|n| {
+        let tag = int_text(n);
+        let headers = map["X-Sample" => tag];
+        let head = "HTTP/1.1 200 OK\r\nConnection: close\r\n";
+        let size = text.byte_len(tag);
+        let length = if n%2==0 { "Content-Length: "+int_text(size+1)+"\r\n" } else { "" };
+        let over = encoding.bytes(head+length+"\r\n"+tag+"!");
+        let exact = encoding.bytes(head+"Content-Length: "+int_text(size)+"\r\n\r\n"+tag);
+        let jobs: task.Group<result<unit>> = task.group();
+        defer task.cancel_group(jobs);
+        task.submit(jobs,room,|site| {
+            fetch_peer(site,tag,over)?;
+            fetch_peer(site,tag,exact)
+        });
+        let answer = http.get_retry_all(root+tag,headers,size,1,0,10);
+        let err(reason) = answer else { return err("accepted an oversized response"); };
+        test.equal(reason,"response exceeds byte limit");
+        test.equal(http.get(root+tag,headers,size)?.body,tag);
+        let some(done) = task.next(jobs)? else { return err("byte limit peer stopped"); };
+        done?;
+        ok(())
+    })
+}
+
+// A delay just past the millisecond conversion limit must fail before
+// sleeping, whether the failure came from opening, reading or a status.
+fn test_fetch_retry_intervals() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(room);
+    let root = "http://"+room.address+"/retry?";
+    let failed = [b"",b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nxy",
+                  b"HTTP/1.1 503 Busy\r\nConnection: close\r\n\r\n"];
+    trials(|n| {
+        let tag = int_text(n);
+        let headers = map["X-Sample" => tag];
+        let url = root+tag;
+        let invalid = ["\0","\r","\n","\u{7f}"][n%4];
+        let malformed = map["X-Sample" => tag+invalid];
+        let err(why) = http.get_retry_all(url,malformed,3,1,0,10)
+            else { return err("accepted a control in a request field"); };
+        test.equal(why,"invalid HTTP header value");
+        test.expect(is_err(http.get_retry_all("/"+tag,headers,3,1,0,10)),"relative fetch target");
+        let jobs: task.Group<result<unit>> = task.group();
+        defer task.cancel_group(jobs);
+        task.submit(jobs,room,|site| fetch_peer(site,tag,failed[n%3]));
+        let seconds = if n%2==0 { MAX_INT/1000+1 } else { MAX_INT-draw(n,0)%1000 };
+        let err(reason) = http.get_retry_all(url,headers,3,1,seconds,10)
+            else { return err("accepted an oversized retry delay"); };
+        test.equal(reason,"request interval is too large");
+        let some(done) = task.next(jobs)? else { return err("interval peer stopped"); };
+        done?;
+        ok(())
+    })
 }

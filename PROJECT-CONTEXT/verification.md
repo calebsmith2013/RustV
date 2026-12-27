@@ -3329,6 +3329,14 @@ down in the query so the terminal response is independent of listener
 state. Replay `0` at both hop limits and one hop beyond each. Keep
 `http.query` and `http.header_values` inside the generated round trip.
 A fixed example of both calls left two entries without trial hits.
+The raw peer in `fetch_peer` checks each GET target and request field.
+Only the final attempt carries `X-Final`. For an excess byte, send a
+valid response on the next connection so an accidental retry succeeds
+and fails the assertion. Check the peer task result, including the two
+connections in the query test. Exercise retry interval conversion on
+the status, connection and body paths with the first overflowing second.
+Run `python3 tools/contracts.py stdlib.http_fetch --stage 2 --from-input 0 --cases 256`
+to exercise all opaque octets and each malformed field shape.
 
 Run `python3 tools/contracts.py stdlib.http stdlib.http_stream --stage 2 --seed 414151 --cases 128`
 to check streaming uploads. In `test_generated_upload_sinks`, drain each

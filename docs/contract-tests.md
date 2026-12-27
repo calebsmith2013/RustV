@@ -2023,6 +2023,17 @@ byte download limits. The listener stays on loopback. Query trials send
 the original and edited requests through one client. They check escaped
 bytes, the reported content length and whether the original query survives.
 
+Run `python3 tools/contracts.py stdlib.http_fetch --stage 2 --from-input 0 --cases 256`
+to cover every header byte from 128 to 255. An opaque first value must
+hide a later value of the same name during a single-value lookup.
+Framing fields must reject opaque bytes. The retry tests simulate an
+early close, a body one byte short and a 503 response. They check each
+request and the final reply, including an empty body after the last
+429. One excess byte must stop a download even with retries left.
+This check runs with and without a declared content length.
+The first retry interval that cannot fit in milliseconds must fail
+before a wait, regardless of how the preceding request failed.
+
 For streaming request bodies, run both sides of a transfer.
 
 ```sh
