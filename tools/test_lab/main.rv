@@ -6,13 +6,23 @@ use std encoding;
 use std random;
 use std json;
 
-struct Assets(text shell, text css, text script, list<Rule> rules);
+struct Assets(text shell, text css, text script);
+
+// The checked-in review list changes whenever a contributor adds tests.
+// Read it once per command and use that same text throughout verification.
+fn review_manifest() -> result<text> {
+    let file = path("tools/test_lab/checks.tsv");
+    match fs.read_text_bounded(file,1048576) {
+        ok(raw) { ok(raw) }
+        err(why) { err("Could not read tools/test_lab/checks.tsv. "+why) }
+    }
+}
 
 fn assets() -> result<Assets> {
     let shell = fs.read_text_bounded(path("tools/test_lab/index.html"),65536)?;
     let css = fs.read_text_bounded(path("tools/test_lab/lab.css"),131072)?;
     let script = fs.read_text_bounded(path("tools/test_lab/lab.js"),131072)?;
-    ok(Assets(shell,css,script,checked_rules(embed_text("checks.tsv"))?))
+    ok(Assets(shell,css,script))
 }
 
 fn offline_page(Assets files, text body) -> text {
@@ -21,8 +31,9 @@ fn offline_page(Assets files, text body) -> text {
     text_replace(offline,"<!-- report -->",body)
 }
 
-fn report_page(Assets files, ApiSources api, Report catalog, Report report, option<Report> baseline) -> text {
-    offline_page(files,render(catalog,[report],0,baseline,none(),api,files.rules))
+fn report_page(Assets files, list<Rule> rules, ApiSources api, Report catalog,
+               Report report, option<Report> baseline) -> text {
+    offline_page(files,render(catalog,[report],0,baseline,none(),api,rules))
 }
 
 fn stage_links(int shown, StageCalls calls) -> text {
@@ -41,17 +52,19 @@ fn stage_links(int shown, StageCalls calls) -> text {
         "<span>"+info+"</span><div class='stage-pages'>"+text_join(links,"")+"</div></div></nav>"
 }
 
-fn export_stages(Assets files, Report catalog, path target, list<path> sources) -> result<text> {
+fn export_stages(Assets files, text manifest, Report catalog, path target, list<path> sources) -> result<text> {
+    let rules = checked_rules(manifest)?;
     let api = public_api();
-    publish_stages(catalog,sources,embed_text("checks.tsv"),read_report,target,|report,prior,calls| {
+    publish_stages(catalog,sources,manifest,read_report,target,|report,prior,calls| {
         let body = stage_links(report.stage,calls) + stage_call_changes(calls) +
-            render(catalog,[report],0,prior,none(),api,files.rules);
+            render(catalog,[report],0,prior,none(),api,rules);
         offline_page(files,body)
     })
 }
 
-fn save_report(Assets files, ApiSources api, Report catalog, Report report, option<Report> baseline) -> result<unit> {
-    let page = report_page(files,api,catalog,report,baseline);
+fn save_report(Assets files, list<Rule> rules, ApiSources api, Report catalog,
+               Report report, option<Report> baseline) -> result<unit> {
+    let page = report_page(files,rules,api,catalog,report,baseline);
     fs.replace_text(path("build/contracts/index.html"),page)?;
     fs.replace_text(path("build/contracts/last.json"),json.encode_record(report)?)
 }
@@ -78,47 +91,54 @@ fn open_history(list<path> files) -> result<list<Report>> {
 fn main() -> result<unit> {
     fs.create_dirs(path("build/contracts"))?;
     let catalog = inventory()?;
+    let manifest = review_manifest()?;
     let argv = args();
     let count = list_len(argv);
     if (count == 2 || count == 3) && argv[0] == path("--review-progress") {
         let area = path_text(argv[1])?;
         let report = if count == 3 { some(read_report(argv[2])?) } else { none() };
-        print(review_progress(area, catalog, report, embed_text("checks.tsv"))?);
+        print(review_progress(area, catalog, report, manifest)?);
         return ok(());
     }
     if count == 1 && argv[0] == path("--verify-catalog") {
-        print(verify_catalog(catalog, embed_text("checks.tsv"))?);
+        print(verify_catalog(catalog, manifest)?);
         return ok(());
     }
     if count >= 1 && argv[0] == path("--verify-release") {
-        print(verify_release(catalog, argv[1..], embed_text("checks.tsv"), read_report)?);
+        print(verify_release(catalog, argv[1..], manifest, read_report)?);
         return ok(());
     }
     if count >= 1 && argv[0] == path("--verify-full") {
-        print(verify_files(catalog, argv[1..], embed_text("checks.tsv"), read_report)?);
+        print(verify_files(catalog, argv[1..], manifest, read_report)?);
         return ok(());
     }
     if count >= 3 && argv[0] == path("--verify-suites") {
         let selected = [for i in 1..count-1 { path_text(argv[i])? }];
         let report = read_report(argv[count-1])?;
-        print(verify_suites(selected,catalog,report,embed_text("checks.tsv"))?);
+        print(verify_suites(selected,catalog,report,manifest)?);
         return ok(());
     }
     if count >= 1 && argv[0] == path("--verify-stage-calls") {
-        print(verify_stage_calls(catalog, argv[1..], embed_text("checks.tsv"), read_report)?);
+        print(verify_stage_calls(catalog, argv[1..], manifest, read_report)?);
         return ok(());
     }
     if count >= 3 && argv[0] == path("--verify-checks") {
         let scopes = [for i in 1..count-1 { path_text(argv[i])? }];
         let report = read_report(argv[count-1])?;
-        print(verify_checks(scopes, catalog, report, embed_text("checks.tsv"))?);
+        print(verify_checks(scopes, catalog, report, manifest)?);
         return ok(());
     }
     let files = assets()?;
+    if count == 5 && argv[0] == path("--export-stages") {
+        print(export_stages(files,manifest,catalog,argv[1],argv[2..])?);
+        print("Saved three verified reports. Open index.html in the new directory.");
+        return ok(());
+    }
+    let rules = checked_rules(manifest)?;
     if count == 1 && argv[0] == path("--export-catalog") {
         // Use an empty history just like the initial live view. Do not
         // attach a previous run or replace its HTML and JSON reports.
-        let body = render(catalog,list<Report>(),0,none(),none(),public_api(),files.rules);
+        let body = render(catalog,list<Report>(),0,none(),none(),public_api(),rules);
         fs.replace_text(path("build/contracts/catalog.html"),offline_page(files,body))?;
         print("Saved build/contracts/catalog.html");
         return ok(());
@@ -126,13 +146,8 @@ fn main() -> result<unit> {
     if (count == 2 || (count == 4 && argv[2] == path("--baseline"))) && argv[0] == path("--export") {
         let report = read_report(argv[1])?;
         let baseline = if count == 4 { some(read_report(argv[3])?) } else { none() };
-        save_report(files,public_api(),catalog,report,baseline)?;
+        save_report(files,rules,public_api(),catalog,report,baseline)?;
         print("Saved build/contracts/index.html");
-        return ok(());
-    }
-    if count == 5 && argv[0] == path("--export-stages") {
-        print(export_stages(files,catalog,argv[1],argv[2..])?);
-        print("Saved three verified reports. Open index.html in the new directory.");
         return ok(());
     }
     let mut history = list<Report>();
@@ -146,7 +161,7 @@ fn main() -> result<unit> {
     let server = http.listen("127.0.0.1:0",16384)?;
     let key = encoding.hex(random.bytes(32)?);
     let session: task.Slot<Session> = task.slot();
-    let initial = Session(catalog,public_api(),history,0,0,false,none(),none(),0,0,"","",[]);
+    let initial = Session(catalog,public_api(),rules,history,0,0,false,none(),none(),0,0,"","",[]);
     task.slot_publish(session,0,initial);
     let site = Site(server.address,key,session,files);
     let handler: fn(http.Request) -> result<http.Reply> = |request| route(request,site);

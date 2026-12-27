@@ -2,7 +2,7 @@
 # RustV contract runner and Test Lab.
 
 .PHONY: check-contracts test-lab
-build/contracts/test-lab: $(wildcard tools/test_lab/*.rv) tools/test_lab/checks.tsv build/rustv1 build/sdk.version
+build/contracts/test-lab: $(wildcard tools/test_lab/*.rv) build/rustv1 build/sdk.version
 	mkdir -p build/contracts
 	build/rustv1 build tools/test_lab/*.rv -o $@
 

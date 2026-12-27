@@ -11,7 +11,8 @@ use std time;
 json strict struct Batch(list<text> suites, int completed, int failed, int total);
 json strict struct Refresh(int generation, int revision);
 json struct StageReview(int stage, int total, int passed, bool failed, bool gaps);
-struct Session(Report catalog, ApiSources api, list<Report> history, int generation, int revision, bool refreshing,
+struct Session(Report catalog, ApiSources api, list<Rule> rules, list<Report> history,
+               int generation, int revision, bool refreshing,
                option<Plan> active,
                option<Batch> current, int started, int since, text last, text error, list<StageReview> stages);
 struct Site(text address, text key, task.Slot<Session> session, Assets assets);
@@ -110,12 +111,20 @@ fn execute(task.Slot<Session> slot, mut Session state, Plan plan) -> result<Repo
     ok(report)
 }
 
-// Only replace the suite list after successful discovery. Suppress a
-// stale source match if the current checkout cannot be read.
+// Refresh the suites and review rules together. A partial write must
+// leave the previous pair available to history and offline exports.
+fn current_reviews() -> result<(Report,list<Rule>)> {
+    let catalog = inventory()?;
+    let rules = checked_rules(review_manifest()?)?;
+    ok((catalog,rules))
+}
+
 fn reload_catalog(mut Session state) -> Session {
-    match inventory() {
-        ok(current) {
+    match current_reviews() {
+        ok(pair) {
+            let (current,rules) = pair;
             state.catalog = current;
+            state.rules = rules;
             state.api = public_api();
         }
         err(reason) {
@@ -167,7 +176,8 @@ fn worker(task.Slot<Session> slot, Assets assets) {
                 }
                 list_insert(state.history,0,report);
                 list_truncate(state.history,HISTORY_LIMIT);
-                if let err(reason) = save_report(assets,state.api,state.catalog,report,list_get(state.history,1)) {
+                let baseline = list_get(state.history,1);
+                if let err(reason) = save_report(assets,state.rules,state.api,state.catalog,report,baseline) {
                     state.error += "Could not save the local report. " + reason;
                 }
             }
@@ -218,7 +228,7 @@ fn history_reply(text route, text query, Session state, Assets files) -> result<
     let response = if route == "/report.json" {
         reply(200,"application/json",json.encode_record(shown)?)?
     } else {
-        reply(200,"text/html",report_page(files,state.api,state.catalog,shown,prior))?
+        reply(200,"text/html",report_page(files,state.rules,state.api,state.catalog,shown,prior))?
     };
     http.with_header(response,"Content-Disposition","attachment")
 }
@@ -293,7 +303,9 @@ fn route(http.Request request, Site site) -> result<http.Reply> {
     if request.path == "/view" {
         let ok(index) = parse_int(request.query) else { return message(400,"Invalid report number."); };
         if index != 0 && index >= list_len(state.history) { return message(404,"Report expired."); }
-        return reply(200,"text/html",render(state.catalog,state.history,index,list_get(state.history,index+1),some(state.generation),state.api,site.assets.rules));
+        let baseline = list_get(state.history,index+1);
+        let page = render(state.catalog,state.history,index,baseline,some(state.generation),state.api,state.rules);
+        return reply(200,"text/html",page);
     }
     message(404,"Not found")
 }

@@ -72,7 +72,7 @@
       <p id="stage-guide" hidden>Run stages 0, 1 and 2 in order with the same settings. Each stage has its own report and batch timeout.</p>
       <p id="trial-guide">Leave the optional fields empty for 22 boundary inputs followed by random draws. To skip the boundaries, choose one field. First draw starts at a random draw index. First input tests consecutive values, ignoring the seed. Replay input tests one value. The time limit applies to each compile and test batch. The separate SDK build can take longer.</p>
       <div class="full-run">
-        <div><strong>Full check</strong><p id="check-scope">Runs every suite with these settings. Input trials must reach all tracked RustV functions and cover every measured compiler line and branch outcome.</p></div>
+        <div><strong>Full check</strong><p id="check-scope">Runs every suite. Trials must reach every tracked function and cover all measured compiler lines and branch outcomes. Android needs a Linux JDK. Windows uses a host simulation when Win64 support is unavailable.</p></div>
         <button id="verify" aria-describedby="check-scope"><svg class="icon"><use href="#play"/></svg>Run full check</button>
       </div>
     </section>
@@ -240,7 +240,7 @@
     <p>Expand a coverage section to review missed lines and branch outcomes. Select a function for its related tests. Locations refer to the sources used for the run.</p>
     <p>SDK coverage includes the measured library and Lantern. Direct source coverage shows RustV files linked into separate test programs to check private helpers, error paths and limits. Functions can appear in both sections. Kernel coverage comes from the slice adapter and includes native and SDL code. The counts are independent. Missing outcomes in these sections do not fail a full check.</p>
     <p>Results and coverage use the selected run’s inventory. Direct calls exclude private functions, SDK packages and host implementations.</p>
-    <p>Sources identifies the RustV files and tests. The catalog refreshes after every run. Choose Refresh suites beside the count to pick up test edits before running. This preserves recent results and keeps selections that still exist. If the identifiers differ, rebuild and rerun to check the current files. Archived suites remain available for review.</p>
+    <p>Sources identifies the RustV files and tests. The catalog refreshes after every run. Choose Refresh suites beside the count to reload tests and reviewed checks before running. If the checklist fails to load, the previous list stays available. Refreshing preserves recent results and keeps selections that still exist. If the identifiers differ, rebuild and rerun to check the current files. Archived suites remain available for review.</p>
     <p>RustV functions reached counts each source body once across core, stdlib and compiler. Expand the count to see missing probes, functions no test reached and shared definitions.</p>
     <p>Library entries count public RustV functions reached in the test SDK. Additional bodies include private helpers and platform-specific code. Expand the list to see helpers reached only by linking the source directly into a test program. A gap on a partial run can be covered by another suite.</p>
     <p>Kernel entries count exported SDL, rendering and audio functions and public native routines. These tests run through checked slices and always measure function entries.</p>

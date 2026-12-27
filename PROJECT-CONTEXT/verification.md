@@ -2498,7 +2498,13 @@ refresh, both reflect the current checkout. [Evidence](../tools/test_lab/evidenc
 uses case references from the catalog and outcomes from matching source
 identities. A probe hit alone cannot satisfy a direct test or assign
 a safety property. Keep [checks.tsv](../tools/test_lab/checks.tsv) aligned
-with the assertions in each named case. Rebuild after editing that file.
+with the assertions in each named case. Test Lab reads up to 1 MiB from
+the checkout once per command. Embedding a copy left a rebuilt catalog
+paired with old rules during source migrations. The live session swaps
+the tests and rules together on refresh or after a run. If either fails,
+keep the last pair and clear the source match. `python3 tests/test_lab.py`
+edits a private copy and checks the live view, download, command line
+and recovery after a malformed update.
 For trial counts, intersect the rule's names with both hit lists in that
 exact case and require a positive input count. Missing probes and fixed
 examples have no trial data. Keep pass status independent of hits. The

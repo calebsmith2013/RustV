@@ -107,6 +107,7 @@ fn checked_rules(text manifest) -> result<list<Rule>> {
     for line in text_split(manifest, "\n") {
         if line != "" && !text.starts_with(line, "#") { rows += 1; }
     }
+    if rows == 0 { return err("The safety checklist is empty."); }
     if list_len(rules) != rows { return err("Invalid or duplicate safety check."); }
     ok(rules)
 }

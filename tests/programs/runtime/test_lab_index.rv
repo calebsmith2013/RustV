@@ -388,6 +388,8 @@ fn check_catalog_plans(Report catalog, text rules) -> result<unit> {
     test.equal(verify_catalog(catalog,rules),ok(ready));
     test.expect(is_err(verify_catalog(catalog,rules+rules)), "duplicate review accepted");
     test.expect(is_err(verify_catalog(catalog,rules+"broken")), "bad review accepted");
+    test.expect(is_err(checked_rules("")), "empty checklist accepted");
+    test.expect(is_err(checked_rules("# comments only\n")), "missing reviews accepted");
     let mut changed = catalog;
     let mut extra = catalog.suites[0];
     let cases = extra.cases;

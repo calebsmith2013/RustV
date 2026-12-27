@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from queue import Queue
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1496,6 +1497,31 @@ def exercise(work, server):
     changes = view.split("<details id='catalog-edits'>", 1)[1].split("</details>", 1)[0]
     assert "New suite" in changes and "data-suite='stdlib.replacement'" in changes
     assert "data-suite='stdlib.bytes'" not in changes
+
+    # Change a reviewed assertion without rebuilding or restarting. A
+    # malformed update must leave the last good review in both views.
+    checklist = work / "tools/test_lab/checks.tsv"
+    previous = checklist.read_text(encoding="utf-8")
+    line = next(row for row in previous.splitlines() if "\tstdlib.math\ttest_math_scalar_words\t" in row)
+    marker = "Updated review of the floating point bit pattern"
+    replacement = line.rsplit("\t", 1)[0] + "\t" + marker
+    assert marker not in view
+    checklist.write_text(previous.replace(line, replacement), encoding="utf-8")
+    state = refresh(state, True)
+    download = f"/report.html?{state['generation']}.0"
+    for endpoint in ("/view?0", download):
+        assert marker in request("GET", endpoint, 200)
+    checklist.write_text(previous + "\nbroken\n", encoding="utf-8")
+    state = refresh(state, False)
+    assert "Invalid or duplicate safety check" in state["error"]
+    assert marker in request("GET", "/view?0", 200)
+    assert marker in request("GET", download, 200)
+    command = subprocess.run([LAB, "--verify-catalog"], cwd=work, capture_output=True,
+                             text=True, timeout=45)
+    assert command.returncode and "Invalid or duplicate safety check" in command.stderr, command
+    checklist.write_text(previous, encoding="utf-8")
+    state = refresh(state, True)
+    assert marker not in request("GET", "/view?0", 200)
     assert (work / "build/contracts/last.json").read_bytes() == saved_window
     assert (work / "build/contracts/index.html").read_text(encoding="utf-8") == offline
     if "--browser" in sys.argv:
@@ -1584,7 +1610,8 @@ def exercise(work, server):
 with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
     work = Path(tmp)
     (work / "tools").mkdir()
-    (work / "tools/test_lab").symlink_to(ROOT / "tools/test_lab", target_is_directory=True)
+    # Refresh checks edit only the private review list.
+    shutil.copytree(ROOT / "tools/test_lab", work / "tools/test_lab")
     # Forward ordinary runs to the source checkout. Simulate only the full
     # check so this regression never launches another full build inside it.
     (work / "tools/contracts.py").write_text(f"""

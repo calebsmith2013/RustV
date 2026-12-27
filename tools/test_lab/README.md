@@ -24,7 +24,9 @@ list. The case must reference each target directly or through a helper.
 
 `make check-contracts` checks the complete manifest against the current
 catalog and exercises mismatches, stale reports and partial results.
-Rebuild the dashboard after changing the embedded manifest. Run
+Use **Refresh suites** after editing the manifest. Test Lab also reads it
+at startup, after a run and on each verification or export. If a refresh
+fails, correct the file and refresh again. Run
 `python3 tests/test_lab.py --browser` with Playwright and Chromium to
 verify the live and offline controls.
 

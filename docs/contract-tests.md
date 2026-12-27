@@ -24,8 +24,11 @@ failing tests.
 
 Use `make check-contracts CONTRACT_FLAGS=--require-all` to have Test Lab
 [verify the full report](#verify-reviewed-checks) after a passing run.
-It checks the current catalog, the named trials for each function
-and the [standalone Windows kit](#check-the-standalone-win64-client).
+It checks the current catalog, the named trials for each function and
+the [Windows](#check-the-standalone-win64-client) and
+[Android](#check-the-android-client-on-a-linux-jvm) kits. Windows uses a
+host simulation where Win64 support is unavailable. Android needs a
+Linux JDK or a matching saved report.
 If the sources change during the run, review the saved report, rebuild
 and rerun the check.
 
@@ -326,10 +329,12 @@ sharing a report.
 The full value is in the JSON report. Test Lab compares the run with the
 catalog loaded at startup, after a run, on manual refresh or at export.
 In the live runner, choose **Refresh suites** beside the suite count to
-discover tests without starting a run. Your current report, comparison,
-filters and selections for suites that still exist stay in place. If
-discovery fails, the previous list remains available. Fix the reported
-error and refresh again. Refreshing does not rebuild the SDK.
+reload the tests and [review checklist](../tools/test_lab/checks.tsv)
+without starting a run. Your current report, comparison, filters and
+selections for suites that still exist stay in place. If discovery or
+checklist parsing fails, Test Lab keeps the previous list and marks
+its source match as unknown. Fix the error and refresh again.
+Refreshing does not rebuild the SDK.
 
 **Sources differ**
 means a RustV source or test changed. The report keeps its original totals.
@@ -377,7 +382,9 @@ build/contracts/test-lab --export build/contracts/math-run.json
 ## Verify reviewed checks
 
 Before a full run, check that every listed function has a reviewed test
-with generated inputs. Rebuild Test Lab after editing `checks.tsv`.
+with generated inputs. Each command reads the current `checks.tsv` from
+the checkout. After an edit, rerun the command or use **Refresh suites**
+in a running Test Lab.
 
 ```sh
 make build/contracts/test-lab
