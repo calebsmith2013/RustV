@@ -1627,6 +1627,11 @@ Run `python3 tools/contracts.py stdlib.parquet_metadata stdlib.parquet_storage -
 The shard helpers in `core/parquet/parquet_storage.rv` normally run behind
 `stdlib/parquet/storage.rv`. Keep the field constructors and value enums
 in `FRAGMENTS` so the shard tests can use them without file handles.
+The list and map cases use compact Thrift tables independent of the
+writer. In `test_parquet_branch_fields`, check that `_thrift` consumed
+the entire table before testing the schema error. For the child vector,
+a relative offset of three is invalid and four leads to an empty vector.
+Run `python3 tools/contracts.py stdlib.parquet_storage --from-input 0 --cases 150 --stage 2 --sdk-coverage --timeout 1200`.
 Group metadata, storage and level tests on `parquet_compact` in
 `tools/contracts.py`.
 Run `python3 tests/contract_runner.py` to check that each measured

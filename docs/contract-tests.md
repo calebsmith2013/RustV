@@ -1924,6 +1924,14 @@ compare every leaf path and reject incomplete schemas. A separate test
 changes one typed value in a nested row. Replay `9223372036854775808`
 to compare the smallest signed 64-bit integer with its neighbor.
 
+Use `--from-input 0 --cases 150` with `stdlib.parquet_storage` to check
+list and map schemas. The same repeated Boolean can represent a legacy
+list or an element in an explicit list. The tests preserve the extra
+record layer for `array` and `v_tuple` under a parent named `v`. They
+check dictionary key widths, fixed-size list lengths, map key and value
+paths, and whether the map declares its keys sorted. The error cases
+change individual fields and links and check the resulting diagnostics.
+
 Run `python3 tools/contracts.py stdlib.parquet_records --stage 2 --cases 128 --seed 24255`
 to [copy records](../tests/contracts/stdlib/parquet_records.rv) from one
 file into two row groups. The [storage fixture](../tests/contracts/parquet_fixture.rv)

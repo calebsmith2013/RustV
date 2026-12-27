@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std bytes as buf;
+use std encoding as enc;
 use std math;
 use std test;
 
@@ -135,6 +136,205 @@ fn test_parquet_physical_depth() -> result<unit> {
             let err(problem) = _columns(over,_absent()) else { return err("257 physical levels"); };
             test.equal(problem,"invalid Parquet schema depth");
         }
+        ok(())
+    })
+}
+
+// The same repeated scalar can represent a legacy list or the element
+// of an explicit LIST. Only an ordinary one-child group is a wrapper.
+// The reserved array and parent_tuple names retain the record layer.
+fn test_parquet_list_shapes() -> result<unit> {
+    trials(|n| {
+        let first = draw(n,0)%4096;
+        let optional = n%2==1;
+        let (outer,_) = _thrift(hex"35001801761502150600")?; // required v, LIST
+        let (repeated,_) = _thrift(hex"1500250418046974656d00")?; // repeated Boolean item
+        let (implicit,stop) = _branch([repeated],0,first,_absent())?;
+        test.equal((stop,implicit.first,implicit.span),(1,first,1));
+        test.equal((implicit.definition,implicit.repetition,implicit.repeated),(1,1,true));
+        test.equal(implicit.title,"List(non-null Boolean)");
+        let (pair,end) = _branch([outer,repeated],0,first,_absent())?;
+        test.equal((end,pair.title,pair.span),(2,implicit.title,1));
+        test.equal(_paths([pair])[0].names,["v","item"]);
+
+        let (leaf,_) = _thrift(if optional { hex"1500250218046974656d00" }
+                               else { hex"1500250018046974656d00" })?;
+        let (middle,_) = _thrift(match (n/2)%3 {
+            0 { hex"350418046c697374150200" }
+            1 { hex"350418056172726179150200" }
+            _ { hex"35041807765f7475706c65150200" }
+        })?;
+        let name = ["list","array","v_tuple"][(n/2)%3];
+        let (root,after) = _branch([outer,middle,leaf],0,first,_absent())?;
+        let child = root.children[0].children[0];
+        test.equal((after,child.first,child.span),(3,first,1));
+        test.equal((child.repetition,child.definition),(1,if optional { 2 } else { 1 }));
+        test.equal((child.nullable,child.repeated),(optional,false));
+        let paths = _paths([root]);
+        test.equal(list_len(paths),1);
+        test.equal(paths[0].names,["v",name,"item"]);
+        let description = if optional { "Boolean" } else { "non-null Boolean" };
+        let expected = if name=="list" { "List("+description+")" } else {
+            "List(non-null Struct(\"item\": "+description+"), field: '"+name+"')"
+        };
+        test.equal(root.title,expected);
+        let err(problem) = _branch([outer,leaf],0,first,_absent()) else {
+            return err("LIST with no repeated child");
+        };
+        test.equal(problem,"invalid Parquet LIST");
+        ok(())
+    })
+}
+
+// A repeated scalar takes its dictionary from the child hint. The
+// offsets below point to the sole child, then its integer key type.
+fn test_parquet_list_hints() -> result<unit> {
+    trials(|n| {
+        let (leaf,_) = _thrift(hex"1500250418046974656d00")?;
+        let width = 8 << (n%4);
+        let signed = (n/4)%2;
+        let start = n%64;
+        let mut data = buf.join([
+            hex"1000080000000000000000000000040010000000040000000100000014000000",
+            hex"0e000800000000000000000004000000100000000c000000",
+            hex"0800080000000400080000000c000000",
+            hex"08000c000400080008000000",enc.uint_le(width,4)?,enc.uint_le(signed,4)?
+        ],b"");
+        let (field,end) = _branch([leaf],0,start,_Hint(data,16))?;
+        let key = if signed==0 { "UInt" } else { "Int" };
+        test.equal((field.first,field.span,end),(start,1,1));
+        test.equal(field.title,"List(non-null Dictionary("+key+int_text(width)+", Boolean))");
+        let (at,bad,why) = match (n/8)%8 {
+            0 { (20,0,"invalid Arrow offset") }
+            1 { (24,0,"missing Arrow field") }
+            2 { (28,0,"invalid Arrow offset") }
+            3 { (52,0,"invalid Arrow offset") }
+            4 { (68,0,"invalid Arrow offset") }
+            5 { (76,9,"invalid Arrow field") } // Short integer width
+            6 { (78,12,"invalid Arrow field") } // Missing sign
+            _ { (84,width+1,"invalid Arrow dictionary key") }
+        };
+        data[at] = bad;
+        let err(detail) = _branch([leaf],0,start,_Hint(data,16)) else {
+            return err("accepted broken list hint");
+        };
+        test.equal(detail,why);
+        ok(())
+    })
+}
+
+// A short Arrow field descriptor with a union tag and a link to
+// the fixed-size list length or the map's keysSorted flag.
+fn parquet_type_hint(int tag, int value) -> result<bytes> {
+    ok(buf.join([hex"0c000c0000000000040008000c000000",enc.uint_le(tag,4)?,
+                 hex"0c000000060008000400000008000000",enc.uint_le(value,4)?],b""))
+}
+
+fn test_parquet_list_titles() -> result<unit> {
+    trials(|n| {
+        let size = [1,255,256,65536,2147483647][(n/5)%5];
+        let (tag,title) = match n%5 {
+            0 { (12,"List(") }
+            1 { (21,"LargeList(") }
+            2 { (25,"ListView(") }
+            3 { (26,"LargeListView(") }
+            _ { (16,"FixedSizeList("+int_text(size)+" x ") }
+        };
+        let (item,_) = _thrift(hex"1500250418046974656d00")?;
+        let (node,after) = _branch([item],0,0,_Hint(parquet_type_hint(tag,size)?,12))?;
+        test.equal((node.title,after),(title+"non-null Boolean)",1));
+        let mut hint = parquet_type_hint(16,size)?;
+        let (at,value,why) = match (n/25)%3 {
+            0 { (8,12,"invalid Arrow field") } // Tag lies outside the table.
+            1 { (20,3,"invalid Arrow offset") }
+            _ { (28,5,"invalid Arrow field") } // Only three bytes for the size.
+        };
+        hint[at] = value;
+        let err(detail) = _branch([item],0,0,_Hint(hint,12)) else {
+            return err("accepted damaged list type");
+        };
+        test.equal(detail,why);
+        ok(())
+    })
+}
+
+fn test_parquet_map_shapes() -> result<unit> {
+    trials(|n| {
+        let first = draw(n,0)%4096;
+        let (outer,_) = _thrift(hex"35001801761502150200")?; // v, MAP
+        let (pair,_) = _thrift(hex"35041807656e7472696573150400")?;
+        let (key,_) = _thrift(hex"1500250018036b657900")?;
+        let (value,_) = _thrift(hex"15002502180576616c756500")?;
+        let schema = [outer,pair,key,value];
+        let mut data = parquet_type_hint(17,n%2)?;
+        let (node,end) = _branch(schema,0,first,_Hint(data,12))?;
+        let order = if n%2==1 { "sorted" } else { "unsorted" };
+        let fields = "\"key\": non-null Boolean, \"value\": Boolean";
+        test.equal(node.title,"Map(\"entries\": non-null Struct("+fields+"), "+order+")");
+        test.equal((end,node.first,node.span),(4,first,2));
+        let children = node.children[0].children;
+        test.equal((children[0].first,children[1].first),(first,first+1));
+        test.equal((children[0].definition,children[1].definition),(1,2));
+        test.equal((children[0].repetition,children[1].repetition),(1,1));
+        let paths = _paths([node]);
+        test.equal(list_len(paths),2);
+        test.equal(paths[0].names,["v","entries","key"]);
+        test.equal(paths[1].names,["v","entries","value"]);
+
+        let (short,_) = _thrift(hex"35041807656e7472696573150200")?;
+        let broken = if n%2==0 { [outer,key] } else { [outer,short,key] };
+        let err(problem) = _branch(broken,0,first,_absent()) else {
+            return err("expected a repeated group with key and value");
+        };
+        test.equal(problem,"invalid Parquet MAP");
+        let (at,bad,why) = if (n/2)%2==0 { (20,0,"invalid Arrow offset") }
+                           else { (28,8,"invalid Arrow field") };
+        data[at] = bad;
+        let err(detail) = _branch(schema,0,first,_Hint(data,12)) else {
+            return err("accepted damaged map order hint");
+        };
+        test.equal(detail,why);
+        ok(())
+    })
+}
+
+// Give the compact reader a complete table each time. These errors
+// come from the schema fields, after decoding the Thrift container.
+fn test_parquet_branch_fields() -> result<unit> {
+    trials(|n| {
+        let (encoded,why) = match n%10 {
+            0 { (hex"1500250000","missing Parquet field 4") }
+            1 { (hex"150038017600","missing Parquet field 3") }
+            2 { (hex"1500250618017600","invalid Parquet repetition") }
+            3 { (hex"1800250018017600","invalid Parquet integer") } // Type
+            4 { (hex"15001800150018017600","invalid Parquet integer") } // Width
+            5 { (hex"15002500180176180000","invalid Parquet integer") } // Children
+            6 { (hex"15002500180176280000","invalid Parquet integer") } // Converted type
+            7 { (hex"150025001801766c0000","expected one Parquet logical type") }
+            8 { (hex"150e15021500180176252a00","invalid Parquet interval length") }
+            _ { (hex"1500250118017600","negative Parquet size") }
+        };
+        let (bad,end) = _thrift(encoded)?;
+        test.equal(end,buf.len(encoded));
+        let err(detail) = _branch([bad],0,0,_absent()) else {
+            return err("accepted invalid schema field");
+        };
+        test.equal(detail,why);
+
+        let (outer,_) = _thrift(hex"3500180176150200")?;
+        let (leaf,_) = _thrift(hex"1500250018017600")?;
+        let mut data = hex"10000800000000000000000000000400100000000400000000000000";
+        let (offset,issue) = if n%2==0 { (3,"invalid Arrow offset") }
+                              else { (4,"missing Arrow field") };
+        data[20] = offset;
+        let err(link) = _branch([outer,leaf],0,0,_Hint(data,16)) else {
+            return err("accepted incomplete child vector");
+        };
+        test.equal(link,issue);
+        let err(depth) = _branch([leaf],1,0,_absent()) else {
+            return err("read a field beyond the schema");
+        };
+        test.equal(depth,"invalid Parquet schema depth");
         ok(())
     })
 }
