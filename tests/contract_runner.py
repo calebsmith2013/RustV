@@ -188,6 +188,8 @@ for suite_name, required in {
     "stdlib.socket_ready": {"stdlib/modules/platform/socket_ready.rv", "stdlib/modules/net/tcp_stream.rv",
                             "tests/contracts/socket_ready_fixture.rv"},
     "stdlib.csv_columns": {"stdlib/modules/csv/csv_typed.rv", "tests/contracts/csv_columns_fixture.rv"},
+    "stdlib.pipe_queue": {"stdlib/modules/platform/windows_pipe.rv",
+                          "tests/contracts/pipe_device.rv", "tests/contracts/pipe_queue_fixture.rv"},
     "stdlib.pipe_jobs": {"stdlib/modules/platform/pipe_jobs.rv", "tests/contracts/pipe_fixture.rv"},
     "stdlib.local_frames": {
         "tests/contracts/local_fixture.rv", "tests/contracts/local_completion.rv",
@@ -666,6 +668,7 @@ for stem, targets in {
     "socket_io": {"bytes.concat"},
     "socket_ready": {"bytes.concat"},
     "csv_columns": {"csv.columns"},
+    "pipe_queue": {"bytes.get_range"},
     "pipe_jobs": {"bytes.concat"},
     "local_frames": {"bytes.concat", "encoding.bytes"},
     "temporary_handles": {"bytes.concat"},
@@ -1925,8 +1928,8 @@ impl<T: Writer> Writer for Buffer<T> {
         "stdlib.blocking_dispatch", "stdlib.serial_dispatch", "stdlib.timer_dispatch",
         "stdlib.replay_dispatch", "stdlib.channel_errors",
         "stdlib.pcm_output", "stdlib.socket_io", "stdlib.socket_retry", "stdlib.socket_ready",
-        "stdlib.csv_columns", "stdlib.pipe_jobs", "stdlib.local_frames", "stdlib.temporary_handles",
-        "stdlib.web_adapters", "stdlib.web_auth", "stdlib.bytes"])
+        "stdlib.csv_columns", "stdlib.pipe_jobs", "stdlib.pipe_queue", "stdlib.local_frames",
+        "stdlib.temporary_handles", "stdlib.web_adapters", "stdlib.web_auth", "stdlib.bytes"])
     batches = list(contracts.batches(chosen, "stdlib"))
     assert all(len(group) == 1 for group in batches) and len(batches) == len(chosen)
     jobs, = [s for s in chosen if s["name"] == "stdlib.blocking_dispatch"]
@@ -1976,6 +1979,11 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([columns], replay, None, frozen)
     assert columns["passed"], columns["error"]
     assert columns["results"]["test_csv_column_metadata"]["inputs"] == 1
+    queue, = [s for s in chosen if s["name"] == "stdlib.pipe_queue"]
+    assert queue["properties"] == ["test_pipe_queue"]
+    contracts.run_batch([queue], replay, None, frozen)
+    assert queue["passed"], queue["error"]
+    assert queue["results"]["test_pipe_queue"]["inputs"] == 1
     pipes, = [s for s in chosen if s["name"] == "stdlib.pipe_jobs"]
     assert pipes["properties"] == ["test_pipe_jobs"]
     contracts.run_batch([pipes], replay, None, frozen)

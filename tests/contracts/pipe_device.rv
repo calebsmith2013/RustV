@@ -1,0 +1,244 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Compile the selected stage's pipe implementation with scripted API
+// results. Raw handles and pointers serve only as opaque identifiers.
+#![allow(non_snake_case, unused_unsafe)]
+use std::{cell::Cell, ffi::c_void};
+
+type Raw = *mut c_void;
+
+thread_local! {
+    static ERROR: Cell<i32> = const { Cell::new(0) };
+    static OWNER: Cell<i32> = const { Cell::new(1) };
+    static FIRST: Cell<bool> = const { Cell::new(false) };
+    static OPENED: Cell<usize> = const { Cell::new(0) };
+    static STARTED: Cell<(u8,usize,usize,u32)> = const { Cell::new((0,0,0,0)) };
+    static PACKET: Cell<(usize,u32)> = const { Cell::new((0,0)) };
+    static CANCEL: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+mod windows_private {
+    use super::*;
+    pub struct SecurityAttributes;
+
+    pub fn with_attributes<T>(impl FnOnce(&mut SecurityAttributes) -> std::io::Result<T> create)
+        -> std::io::Result<T> {
+        create(&mut SecurityAttributes)
+    }
+
+    pub fn owned_pipe(Raw handle) -> std::io::Result<bool> {
+        assert_eq!(handle as usize,23);
+        match OWNER.get() {
+            -1 => err(std::io::Error::from_raw_os_error(6)),
+            n => ok(n==1),
+        }
+    }
+}
+
+mod pipe {
+    use crate::{CANCEL, ERROR, FIRST, OPENED, OWNER, PACKET, STARTED};
+
+    mod std {
+        pub use ::std::{collections,ptr,sync};
+
+        pub mod io {
+            pub use ::std::io::{ErrorKind,Result};
+            pub struct Error;
+            impl Error {
+                pub fn last_os_error() -> ::std::io::Error {
+                    ::std::io::Error::from_raw_os_error(crate::ERROR.get())
+                }
+                pub fn new(ErrorKind kind, &'static str message) -> ::std::io::Error {
+                    ::std::io::Error::new(kind,message)
+                }
+            }
+        }
+
+        pub mod os { pub mod windows { pub mod io {
+            pub type RawHandle = crate::Raw;
+            #[derive(Debug)]
+            pub struct OwnedHandle(usize);
+            pub trait AsRawHandle { fn as_raw_handle(&self) -> RawHandle; }
+            pub trait FromRawHandle { fn from_raw_handle(RawHandle raw) -> Self; }
+            impl AsRawHandle for OwnedHandle {
+                fn as_raw_handle(&self) -> RawHandle { self.0 as RawHandle }
+            }
+            impl FromRawHandle for OwnedHandle {
+                fn from_raw_handle(RawHandle raw) -> Self {
+                    assert!([17,23,31].contains(&(raw as usize)));
+                    Self(raw as usize)
+                }
+            }
+        } } }
+    }
+
+    include!("windows_pipe.rs");
+
+    fn created(usize id) -> RawHandle {
+        OPENED.set(OPENED.get()+1);
+        if ERROR.get()==0 { id as RawHandle } else { -1isize as RawHandle }
+    }
+
+    fn CreateNamedPipeW(*const u16 path, u32 flags, u32 mode, u32 instances, u32 output,
+                        u32 input, u32 timeout, *mut SecurityAttributes security) -> RawHandle {
+        assert!(!path.is_null() && !security.is_null());
+        assert_eq!(flags,if FIRST.get() { 0x4008_0003 } else { 0x4000_0003 });
+        assert_eq!((mode,instances,output,input,timeout),(8,255,65536,65536,0));
+        created(17)
+    }
+
+    fn CreateFileW(*const u16 path, u32 access, u32 share, *const SecurityAttributes security,
+                   u32 creation, u32 flags, RawHandle template) -> RawHandle {
+        assert!(!path.is_null() && security.is_null() && template.is_null());
+        assert_eq!((access,share,creation,flags),(0xc000_0000,0,3,0x4011_0000));
+        created(23)
+    }
+
+    fn CreateIoCompletionPort(RawHandle file, RawHandle port, usize key, u32 threads) -> RawHandle {
+        assert_eq!(key,0);
+        if port.is_null() {
+            assert_eq!((file as isize,threads),(-1,1));
+        } else {
+            assert_eq!((file as usize,port as usize,threads),(17,31,0));
+        }
+        if ERROR.get()==0 { 31usize as RawHandle } else { ptr::null_mut() }
+    }
+
+    fn GetQueuedCompletionStatus(RawHandle port, &mut u32 count, &mut usize key,
+                                 &mut *mut Control control, u32 wait) -> i32 {
+        assert_eq!((port as usize,wait,*key),(31,u32::MAX,0));
+        let (id,size) = PACKET.replace((0,0));
+        *control = id as *mut Control;
+        *count = size;
+        i32::from(ERROR.get()==0)
+    }
+
+    fn begin(u8 op, RawHandle file, *mut Control control, usize data, u32 size) -> i32 {
+        assert_eq!(file as usize,17);
+        assert!(!control.is_null());
+        STARTED.set((op,control as usize,data,size));
+        i32::from(ERROR.get()==0)
+    }
+    fn ConnectNamedPipe(RawHandle file, *mut Control control) -> i32 {
+        begin(1,file,control,0,0)
+    }
+    fn ReadFile(RawHandle file, *mut u8 data, u32 size, &mut u32 ignored, *mut Control control) -> i32 {
+        assert_eq!(*ignored,0);
+        begin(2,file,control,data as usize,size)
+    }
+    fn WriteFile(RawHandle file, *const u8 data, u32 size, &mut u32 ignored, *mut Control control) -> i32 {
+        assert_eq!(*ignored,0);
+        begin(3,file,control,data as usize,size)
+    }
+    fn CancelIoEx(RawHandle file, *const Control control) -> i32 {
+        assert_eq!(file as usize,17);
+        assert!(CANCEL.replace(Some(control as usize)).is_none());
+        1
+    }
+
+    fn failed<T>(io::Result<T> result, i32 code) {
+        assert_eq!(result.err().unwrap().raw_os_error(),Some(code));
+    }
+
+    fn open(bool first) -> io::Result<Arc<OwnedHandle>> {
+        FIRST.set(first);
+        OPENED.set(0);
+        assert_eq!(name("p🌱")?,vec![112,0xd83c,0xdf31,0]);
+        assert_eq!(server("x\0y",first).unwrap_err().kind(),io::ErrorKind::InvalidInput);
+        assert_eq!(client("\0").unwrap_err().kind(),io::ErrorKind::InvalidInput);
+        assert_eq!(OPENED.get(),0);
+        ERROR.set(5);
+        failed(server("p🌱",first),5);
+        failed(client("p🌱"),5);
+        failed(Queue::<u8>::new(),5);
+        ERROR.set(0);
+        OWNER.set(0);
+        assert_eq!(client("p🌱").unwrap_err().kind(),io::ErrorKind::PermissionDenied);
+        OWNER.set(-1);
+        failed(client("p🌱"),6);
+        OWNER.set(1);
+        assert_eq!(client("p🌱")?.as_raw_handle() as usize,23);
+        let file = server("p🌱",first)?;
+        assert_eq!(OPENED.get(),6);
+        ok(Arc::new(file))
+    }
+
+    fn submit(&'static Queue<u8> queue, &Arc<OwnedHandle> file, &Arc<u8> ticket,
+              Kind kind, list<u8> bytes, u8 op, i32 status) -> io::Result<usize> {
+        ERROR.set(status);
+        let address = if op==1 { 0 } else { bytes.as_ptr() as usize };
+        let size = bytes.len() as u32;
+        let id = queue.submit(file.clone(),kind,bytes,ticket.clone())?.unwrap();
+        assert_eq!(STARTED.get(),(op,id,address,size));
+        assert_eq!(Arc::strong_count(ticket),2);
+        ok(id)
+    }
+
+    fn finish(&Queue<u8> queue, usize id, &Arc<u8> ticket, u32 count)
+        -> io::Result<(list<u8>,usize)> {
+        PACKET.set((id,count));
+        let (actual,result) = queue.receive().unwrap();
+        assert!(Arc::ptr_eq(&actual,ticket));
+        assert_eq!(Arc::strong_count(ticket),2);
+        result
+    }
+
+    pub fn exercise(list<u8> input, list<u8> output, u32 received, u32 sent, bool first)
+        -> io::Result<(list<u8>,usize,list<u8>,usize)> {
+        use ::std::sync::OnceLock;
+        static DRIVER: OnceLock<Queue<u8>> = OnceLock::new();
+        let file = open(first)?;
+        let queue = DRIVER.get_or_init(|| Queue::new().unwrap());
+        assert!(queue.entries.lock().unwrap().is_empty());
+        ERROR.set(6);
+        failed(queue.attach(&file),6);
+        ERROR.set(0);
+        queue.attach(&file)?;
+
+        let (a,b,c) = (Arc::new(1),Arc::new(2),Arc::new(3));
+        // An already-connected pipe completes without a completion packet.
+        // The same error on an ordinary transfer must propagate.
+        ERROR.set(535);
+        assert!(queue.submit(file.clone(),Kind::Connect,vec![],c.clone())?.is_none());
+        failed(queue.submit(file.clone(),Kind::Read,vec![0],a.clone()),535);
+        ERROR.set(5);
+        failed(queue.submit(file.clone(),Kind::Write,vec![1],b.clone()),5);
+        assert!(queue.entries.lock().unwrap().is_empty());
+        assert_eq!(Arc::strong_count(&file),1);
+
+        // Even immediate successes stay registered until a packet arrives.
+        let read = submit(queue,&file,&a,Kind::Read,input,2,if first { 0 } else { 997 })?;
+        let write = submit(queue,&file,&b,Kind::Write,output,3,if first { 997 } else { 0 })?;
+        let connect = submit(queue,&file,&c,Kind::Connect,vec![],1,997)?;
+        assert_eq!(queue.entries.lock().unwrap().len(),3);
+        queue.cancel(connect,&Arc::new(3));
+        queue.cancel(0,&a);
+        assert!(CANCEL.get().is_none());
+        queue.cancel(connect,&c);
+        assert_eq!(CANCEL.replace(None),Some(connect));
+        assert_eq!(Arc::strong_count(&file),4);
+        assert_eq!(Arc::strong_count(&c),2);
+
+        ERROR.set(0);
+        assert!(queue.receive().is_none());
+        PACKET.set((usize::MAX,1));
+        assert!(queue.receive().is_none());
+        let (payload,written) = finish(queue,write,&b,sent)?;
+        PACKET.set((write,sent));
+        assert!(queue.receive().is_none());
+        ERROR.set(995);
+        failed(finish(queue,connect,&c,0),995);
+        queue.cancel(connect,&c);
+        assert!(CANCEL.get().is_none());
+        ERROR.set(0);
+        let (data,got) = finish(queue,read,&a,received)?;
+        assert_eq!((Arc::strong_count(&a),Arc::strong_count(&b),Arc::strong_count(&c)),(1,1,1));
+        assert_eq!(Arc::strong_count(&file),1);
+        assert!(queue.entries.lock().unwrap().is_empty());
+        close(&file);
+        assert_eq!(CANCEL.replace(None),Some(0));
+        ok((data,got,payload,written))
+    }
+}
+
+pub use pipe::exercise;

@@ -23,6 +23,8 @@ TEMPORARY_FIXTURES = {
     "temporary_platform.rs": "tests/contracts/temporary_platform.rv",
 }
 PIPES = "stdlib.pipe_jobs"
+PIPE_QUEUE = "stdlib.pipe_queue"
+PIPE_DEVICE = "tests/contracts/pipe_device.rv"
 LOCAL = "stdlib.local_frames"
 LOCAL_SUPPORT = {
     "local_completion.rs": "tests/contracts/local_completion.rv",
@@ -48,6 +50,7 @@ HOST = {
     READY: "tests/contracts/socket_ready_fixture.rv",
     TEMPORARY: "tests/contracts/temporary_fixture.rv",
     PIPES: "tests/contracts/pipe_fixture.rv",
+    PIPE_QUEUE: "tests/contracts/pipe_queue_fixture.rv",
     LOCAL: "tests/contracts/local_fixture.rv",
     COLUMNS: "tests/contracts/csv_columns_fixture.rv",
     CODECS: "tests/contracts/codec_fixture.rv",
@@ -101,6 +104,7 @@ SOURCES = {
     PARQUET: {},
     SOCKET: {"wire.rs": "stdlib/modules/net/socket_io.rv"},
     PIPES: {"pipe_jobs.rs": "stdlib/modules/platform/pipe_jobs.rv"},
+    PIPE_QUEUE: {"windows_pipe.rs": "stdlib/modules/platform/windows_pipe.rv"},
     LOCAL: {f"host_{stem}.rs": f"stdlib/modules/net/{stem}.rv" for stem in
             ("local_socket_windows", "local_socket_unavailable", "local_frames")},
     COLUMNS: {"csv_column.rs": "stdlib/modules/csv/csv_typed.rv"},
@@ -126,6 +130,8 @@ SOURCES = {
 
 
 def files(name):
+    if name == PIPE_QUEUE:
+        return {HOST[name], *SOURCES[name].values(), PIPE_DEVICE}
     if name == LOCAL:
         return {HOST[name], *SOURCES[name].values(), *LOCAL_SUPPORT.values(), *LOCAL_STATE,
                 "core/io/io_frame.rv", "core/io/io.rv"}
@@ -185,6 +191,14 @@ def runtime_column(code):
     return shape + "\n" + constructor.replace("pub const fn ", "pub fn ", 1)
 
 
+def disable_bindings(code, file):
+    """Keep the implementation and substitute exactly one platform interface."""
+    code, count = re.subn(r'(?m)^( *)(unsafe extern )', r'\1#[cfg(any())]\n\1\2', code)
+    if count != 1:
+        raise ValueError(f"unexpected platform bindings in {file}")
+    return code
+
+
 def temporary_variants(output, file, code):
     """Exercise off-target functions, keeping probes on the originals."""
     # Only declarations of external platform calls are disabled. The
@@ -201,9 +215,7 @@ def temporary_variants(output, file, code):
     for target, names in variants.get(file, {}).items():
         selected = "".join(native_body(code, key) for key in names)
         if target in ("windows_handle.rs", "windows_fill.rs", "blocks.rs"):
-            selected, count = re.subn(r'(?m)^( *)(unsafe extern )', r'\1#[cfg(any())]\n\1\2', selected)
-            if count != 1:
-                raise ValueError(f"unexpected platform bindings in {file}")
+            selected = disable_bindings(selected, file)
         (output / target).write_text(selected, encoding="utf-8")
 
 
@@ -330,6 +342,9 @@ def build(work, root, driver, suite, timeout, env, measured):
                        contract_coverage.definitions(root / source, include_browser=browser))
             keys = {key: source + "/" + key for key in symbols}
             code = contract_coverage.instrument_native(code, keys, include_browser=browser)
+        if name == PIPE_QUEUE:
+            code = disable_bindings(code, file)
+            (output / "pipe_device.rs").write_text(lower(PIPE_DEVICE), encoding="utf-8")
         if name == TEMPORARY:
             temporary_variants(output, file, code)
         if name == RETRY:
@@ -347,13 +362,15 @@ def build(work, root, driver, suite, timeout, env, measured):
         if file == "sdl_host_stream.rs":
             code += "\n" + lower(STREAM)
         (output / file).write_text(code, encoding="utf-8")
-    if name == TEMPORARY:
-        device = work / "librustv_temporary_devices.rlib"
-        run("rustc", "--edition=2021", "--crate-name=rustv_temporary_devices", "--crate-type=rlib",
+    if name in (TEMPORARY, PIPE_QUEUE):
+        stem = "temporary_devices" if name == TEMPORARY else "pipe_device"
+        crate = "rustv_" + stem
+        device = work / f"lib{crate}.rlib"
+        run("rustc", "--edition=2021", f"--crate-name={crate}", "--crate-type=rlib",
             "-Dunsafe-op-in-unsafe-fn", "-C", "overflow-checks=yes",
             "--extern", f"rustv_std={sdk}/librustv_std.rlib", "-L", sdk, "-L", sdk / "stdlib-deps",
-            output / "temporary_devices.rs", "-o", device)
-        flags.extend(["--extern", f"rustv_temporary_devices={device}"])
+            output / f"{stem}.rs", "-o", device)
+        flags.extend(["--extern", f"{crate}={device}"])
     if name == METRICS:
         device = work / "librustv_metric_devices.rlib"
         run("rustc", "--edition=2021", "--crate-name=rustv_metric_devices", "--crate-type=rlib",

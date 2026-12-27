@@ -1,0 +1,30 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+use std::sync::Arc;
+
+mod host {
+    use super::*;
+
+    pub async fn rv_pipe_buffers(Arc<[u8]> read, Arc<[u8]> write, int received, int sent, bool first)
+        -> result<(Arc<[u8]>,int,Arc<[u8]>,int), text> {
+        let (data,got,output,count) = rustv_pipe_device::exercise(
+            read.to_vec(),write.to_vec(),received as u32,sent as u32,first
+        ).map_err(|issue| issue.to_string())?;
+        ok((data.into(),got as u64,output.into(),count as u64))
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_pipe_queue()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_pipe_queue");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_pipe_queue");
+        std::process::ExitCode::SUCCESS
+    }))
+}

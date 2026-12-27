@@ -1853,3 +1853,4 @@ Limits	stdlib.seq	test_sequence_group_limits	seq.unique seq.unique_by seq.group_
 Limits	stdlib.seq	test_sequence_size_errors	seq.generate seq.chunks seq.windows seq.step_by seq.rotated	Reject zero widths, impossible byte sizes and out-of-range indices before callbacks. Check every position after the minimum signed rotation.
 Integrity	stdlib.csv_columns	test_csv_column_metadata	csv.columns	Keep the declared field order and check names, scalar widths, signs, optional and default flags across all twelve CSV types.
 Limits	stdlib.local_frames	test_local_frames	bytes.concat encoding.bytes	Check short writes and bounded reads through simulated Windows local connections. Preserve a pending accept, unread bytes and every relayed input byte.
+Limits	stdlib.pipe_queue	test_pipe_queue	bytes.get_range	Keep both buffers and match transfer counts to their own tickets when pipe requests finish out of order, fail or are cancelled.

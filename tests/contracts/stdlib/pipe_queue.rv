@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std test;
+
+// Keep the full owned buffer distinct from the transferred prefix.
+// Completions may arrive out of order, including a cancelled third job.
+host fn pipe_buffers(bytes read, bytes write, int received, int sent, bool first)
+    -> result<(bytes,int,bytes,int)>;
+
+fn test_pipe_queue() -> result<unit> {
+    trials(|n| {
+        let sizes = [0,1,2,255,8191,8192,8193,65535,65536,65537];
+        let r = sizes[n%10];
+        let w = sizes[(n/10)%10];
+        let input = sample_bytes(draw(n,0),r);
+        let output = sample_bytes(draw(n,1),w);
+        let receive = if n&1==0 { r } else { draw(n,2)%(r+1) };
+        let send = if n&2==0 { draw(n,3)%(w+1) } else { w };
+        let (data,got,payload,sent) = pipe_buffers(input,output,receive,send,n&4!=0)?;
+        test.equal((got,sent),(receive,send));
+        test.equal(bytes.get_range(data,0,some(got),false),some(input[..receive]));
+        test.equal(bytes.get_range(payload,0,some(sent),false),some(output[..send]));
+        test.equal(data,input);
+        test.equal(payload,output);
+        ok(())
+    })
+}

@@ -2230,6 +2230,15 @@ and repeated close. A pending read keeps its buffer when a wait is
 cancelled. Only the newest waiter should wake. Both the Windows poller
 and the pipe completion interface use in-process simulations.
 
+Run `python3 tools/contracts.py stdlib.pipe_queue --stage 2 --from-input 0 --cases 100`
+to exercise the [Windows completion queue](../tests/contracts/stdlib/pipe_queue.rv)
+itself with scripted platform calls. The test pairs ten read sizes with
+ten write sizes, from zero through 65,537 bytes. Each trial delivers the
+write completion, a cancellation and the read completion in that order.
+It checks both buffers, the transferred counts, which ticket receives
+each result and whether references are released after completion.
+These checks can run on any host. They do not test the Windows kernel.
+
 Run `python3 tools/contracts.py stdlib.local_frames --stage 2 --from-input 0 --cases 162`
 to check the [local connection tests](../tests/contracts/stdlib/local_frames.rv).
 They send a line in short writes and compare each byte, including the

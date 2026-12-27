@@ -3756,6 +3756,14 @@ A held completion permits cancellation and waker replacement without
 a scheduling race. Require the new waker before polling for the result.
 Check direct source hits for the operation and subscription drop paths.
 
+Run `python3 tools/contracts.py stdlib.pipe_queue --stage 2 --from-input 0 --cases 100 --sdk-coverage`.
+The [pipe device fixture](../tests/contracts/pipe_device.rv) links the
+lowered `stdlib/modules/platform/windows_pipe.rv` in its own library.
+`disable_bindings` requires exactly one external declaration block.
+The fixture treats addresses as opaque IDs and never dereferences them.
+Keep buffers and control blocks registered until completion.
+Queue cleanup and ticket identity are checked inside each trial.
+
 Run `python3 tools/contracts.py stdlib.local_frames --stage 2 --from-input 0 --cases 162 --sdk-coverage`.
 The [local fixture](../tests/contracts/local_fixture.rv) compiles the
 Windows and unavailable implementations alongside the policies in
