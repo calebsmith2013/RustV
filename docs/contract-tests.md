@@ -1260,6 +1260,18 @@ the final result is right. In `test_sequence_run_order`, distinct values
 share keys in separate runs. The tests compare `chunk_by` with adjacent
 slices and `group_by` with every matching position in the full input.
 
+Run `python3 tools/contracts.py stdlib.seq --stage 2 --from-input 0 --cases 486`
+for every pair of lengths in the zip trials and every pair of merge
+lengths at six shared keys. The [sequence tests](../tests/contracts/stdlib/seq.rv)
+distinguish an absent input from an element containing `none()`.
+Zero widths and strides must fail for every input size. A list too long
+to index or too large to represent in bytes must fail before invoking
+the generator. The tests check the order of forward and reverse visits, compare
+intermediate accumulator values and limit the number of partition probes
+to the number of times the input length can be halved before reaching zero.
+Choose **Limits** for the `seq` module in **Functions** to review those
+checks alongside allocation, window size and early return tests.
+
 Run `python3 tools/contracts.py language.iteration --stage 2 --cases 4096 --seed 1086239`.
 In `test_language_iterator_lifetime`, replay 0 for an empty source and
 18446744073709551615 for a nonempty source read to the end. The test

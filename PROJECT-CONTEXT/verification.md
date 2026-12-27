@@ -2707,6 +2707,17 @@ both the packed words and the logical index list. The Linux child in
 `rings.py` limits its address space to 128 MiB before requesting huge
 bitsets with invalid indices. The old allocation order aborted the child.
 
+For [sequence limits](../tests/contracts/stdlib/seq.rv), run
+`python3 tools/contracts.py stdlib.seq --stage 2 --from-draw 0 --cases 1024 --seed 1833137`.
+In `test_sequence_predicate_limits` the slot revision is the expected
+visit ordinal. Reading one element beyond a decision must fail even if
+the answer stays correct. Keep the zip comparisons nested so that a
+stored `none()` differs from padding. In `test_sequence_size_errors` use
+counts above the target’s index limit and lengths whose byte count cannot
+fit. These checks must fail before a callback. For `test_sequence_merge_limits`
+compute the stable order by grouping original positions independently
+of the merge implementation.
+
 For changes to lazy iterators and ordered list transforms, run
 `python3 tools/contracts.py stdlib.iter stdlib.seq --cases 1024`. Distinct
 payloads expose swapped operands. Slots count key evaluations, extra

@@ -4,10 +4,6 @@ use std seq;
 use std test;
 
 fn test_sequence_shapes() -> result<unit> {
-    test.expect(is_err(seq.chunks([1], 0)) && is_err(seq.windows([1], 0)), "zero width");
-    test.expect(is_err(seq.step_by([1], 0)), "zero step");
-    test.expect(is_err(seq.generate(MAX_INT, |i| { test.expect(false, "callback before allocation check"); i })),
-                "unrepresentable allocation");
     test.equal(seq.rotated([0, 1, 2], -9223372036854775808i64), [1, 2, 0]);
     test.equal(seq.rotated([0, 1, 2], 1i64), [1, 2, 0]);
     trials(|n| {
@@ -279,6 +275,321 @@ fn test_sequence_run_order() -> result<unit> {
         test.equal(seq.map_indexed(input, |i,x| x-i), [100; size]);
         test.equal(seq.filter_map_indexed(input, |i,x| bool_then_some(i%2 == 0, x-i)),
                    [100; (size+1)/2]);
+        ok(())
+    })
+}
+
+// Build the three sorted regions independently. Zero has no smaller
+// neighbor and MAX_INT has no larger one. Both can be absent.
+fn test_sequence_interval_edges() -> result<unit> {
+    trials(|n| {
+        let sizes = [0,1,2,3,7,8,9,15,16,17,31,32,33,127,128,129,255,256,257,1023,1024,1025];
+        let size = sizes[n%list_len(sizes)];
+        let keys = [0,MAX_INT,1,MAX_INT-1,MAX_INT/2,MAX_INT/2+1,draw(n,2)];
+        let key = keys[(n/list_len(sizes))%list_len(keys)];
+        let split = draw(n,0)%(size+1);
+        let repeated = draw(n,1)%(size-split+1);
+        let lo = if key==0 { 0 } else if n%4==0 { size } else { split };
+        let hi = if key==MAX_INT || n%4==1 { size }
+                 else if lo==size || n%4==2 { lo } else { lo+repeated };
+        let items = [for i in 0..size {
+            if i<lo { 0 } else if i<hi { key } else { MAX_INT }
+        }];
+        test.equal(seq.lower_bound(items,key),lo);
+        test.equal(seq.upper_bound(items,key),hi);
+        test.equal(seq.binary_search(items,key),bool_then_some(lo<hi,lo));
+
+        // A bisection can inspect at most one item per halving.
+        let mut width = size;
+        let mut depth = 0;
+        while width>0 { width = width/2; depth += 1; }
+        let levels = depth;
+        for inclusive in [false,true] {
+            let visits: task.Slot<int> = task.slot();
+            let boundary = seq.partition_point(items,|x| {
+                let i = task.slot_read(visits).revision;
+                test.expect(i<levels && task.slot_publish(visits,i,x),"partition probe limit");
+                x<key || (inclusive && x==key)
+            });
+            test.equal(boundary,if inclusive { hi } else { lo });
+            test.expect((task.slot_read(visits).revision==0)==(size==0),"empty partition");
+        }
+        ok(())
+    })
+}
+
+// A slot revision is the next permitted ordinal. It detects a repeated,
+// skipped or reordered call even when the final answer still matches.
+fn test_sequence_predicate_limits() -> result<unit> {
+    trials(|n| {
+        let size = n%65;
+        let xs = [for i in 0..size { i }];
+        let end = if size==0 { 0 } else { size-1 };
+        let positions = [0,size,end,MAX_INT,draw(n,1)%(size+1)];
+        let stop = positions[(n/65)%list_len(positions)];
+        let found = stop<size;
+        let forward = if found { stop+1 } else { size };
+        let backward = if found { size-stop } else { size };
+        let expected = bool_then_some(found,stop);
+        let first: task.Slot<int> = task.slot();
+        let last: task.Slot<int> = task.slot();
+        let any_hit: task.Slot<int> = task.slot();
+        let all_hit: task.Slot<int> = task.slot();
+        let chosen: task.Slot<int> = task.slot();
+        let mapped: task.Slot<int> = task.slot();
+        let prefix: task.Slot<int> = task.slot();
+        let rest: task.Slot<int> = task.slot();
+        test.equal(seq.position(xs,|x| {
+            test.expect(task.slot_publish(first,x,x),"position order");
+            x==stop
+        }),expected);
+        test.equal(seq.rposition(xs,|x| {
+            test.expect(task.slot_publish(last,size-1-x,x),"reverse position order");
+            x==stop
+        }),expected);
+        test.equal(seq.any(xs,|x| {
+            test.expect(task.slot_publish(any_hit,x,x),"any order");
+            x==stop
+        }),found);
+        test.equal(seq.all(xs,|x| {
+            test.expect(task.slot_publish(all_hit,x,x),"all order");
+            x!=stop
+        }),!found);
+        test.equal(seq.find(xs,|x| {
+            test.expect(task.slot_publish(chosen,x,x),"find order");
+            x==stop
+        }),expected);
+        test.equal(seq.find_map(xs,|x| {
+            test.expect(task.slot_publish(mapped,x,x),"find_map order");
+            bool_then_some(x==stop,MAX_INT-x)
+        }),bool_then_some(found,MAX_INT-stop));
+        let cut = if found { stop } else { size };
+        test.equal(seq.take_while(xs,|x| {
+            test.expect(task.slot_publish(prefix,x,x),"prefix order");
+            x!=stop
+        }),xs[..cut]);
+        test.equal(seq.drop_while(xs,|x| {
+            test.expect(task.slot_publish(rest,x,x),"suffix order");
+            x!=stop
+        }),xs[cut..]);
+        for log in [first,any_hit,all_hit,chosen,mapped,prefix,rest] {
+            test.equal(task.slot_read(log).revision,forward);
+        }
+        test.equal(task.slot_read(last).revision,backward);
+        ok(())
+    })
+}
+
+// Distinguish an input containing none from a missing input. A shorter
+// side cannot authorize a call past the last pair.
+fn test_sequence_unequal_lengths() -> result<unit> {
+    trials(|n| {
+        let lengths = [0,1,2,7,8,9,31,32,33,127,128,129];
+        let a = lengths[n%list_len(lengths)];
+        let b = lengths[(n/list_len(lengths))%list_len(lengths)];
+        let left = [for i in 0..a { bool_then_some(i%3!=0,i) }];
+        let right = [for i in 0..b { bool_then_some(i%4!=1,MAX_INT-i) }];
+        let short = if a<b { a } else { b };
+        let long = a+b-short;
+        let pairs = [for i in 0..short { (left[i],right[i]) }];
+        let padded = [for i in 0..long { (list_get(left,i),list_get(right,i)) }];
+        let mut interleaved = list<option<int>>();
+        for i in 0..long {
+            if i<a { push(interleaved,left[i]); }
+            if i<b { push(interleaved,right[i]); }
+        }
+        test.equal(seq.zip(left,right),pairs);
+        test.equal(seq.unzip(pairs),(left[..short],right[..short]));
+        test.equal(seq.interleave(left,right),interleaved);
+        let exact = seq.zip_exact(left,right);
+        if a==b { test.equal(exact,ok(pairs)); }
+        else { test.equal(exact,err(f"seq.zip_exact needs equal lengths, got {a} and {b}")); }
+        let zipped: task.Slot<int> = task.slot();
+        test.equal(seq.zip_with(left,right,|x,y| {
+            let i = task.slot_read(zipped).revision;
+            test.expect(i<short && task.slot_publish(zipped,i,i),"zip past the shorter side");
+            (x,y)
+        }),pairs);
+        test.equal(task.slot_read(zipped).revision,short);
+        let full: task.Slot<int> = task.slot();
+        test.equal(seq.zip_longest(left,right,|x,y| {
+            let i = task.slot_read(full).revision;
+            test.expect(i<long && task.slot_publish(full,i,i),"zip past the longer side");
+            (x,y)
+        }),padded);
+        test.equal(task.slot_read(full).revision,long);
+        ok(())
+    })
+}
+
+// Track original positions, including tied keys at both ends of the
+// integer range. An equal-length result can still lose a repeated item.
+fn test_sequence_merge_limits() -> result<unit> {
+    trials(|n| {
+        let sizes = [0,1,2,15,16,17,63,64,65];
+        let a = sizes[n%list_len(sizes)];
+        let b = sizes[(n/list_len(sizes))%list_len(sizes)];
+        let keys = [0,1,MAX_INT/2,MAX_INT/2+1,MAX_INT-1,MAX_INT];
+        let left_cut = draw(n,0)%(a+1);
+        let right_cut = draw(n,1)%(b+1);
+        let shared = keys[(n/list_len(sizes)/list_len(sizes))%list_len(keys)];
+        let left = [for i in 0..a { if i<left_cut { 0 } else { shared } }];
+        let right = [for i in 0..b { if i<right_cut { shared } else { MAX_INT } }];
+        let both = [..left,..right];
+        // Interchange the halves to put right-side items before left
+        // ones in key order while preserving earlier input on ties.
+        let mut ids = list<int>();
+        let values = [..right,..left];
+        for key in keys {
+            for i,x in values { if x==key { push(ids,i); } }
+        }
+        test.equal(list_len(ids),a+b);
+        test.equal(seq.merge(right,left),both);
+        let visits: task.Slot<int> = task.slot();
+        let merged = seq.merge_by([for i in 0..b { i }],[for i in b..b+a { i }],|i| {
+            test.expect(task.slot_publish(visits,i,i),"merge key order");
+            values[i]
+        });
+        test.equal(merged,ids);
+        test.equal(task.slot_read(visits).revision,a+b);
+        ok(())
+    })
+}
+
+// A single source element may produce zero, one or several results.
+// The independent model records both the retained and rejected positions.
+fn test_sequence_transform_sizes() -> result<unit> {
+    trials(|n| {
+        let size = n%67;
+        let xs = [for i in 0..size { i }];
+        let copies = [for i in xs { if n%3==0 { 0 } else if n%3==1 { 3 } else { draw(n,i)%4 } }];
+        let mut expanded = list<int>();
+        let mut retained = list<int>();
+        let mut rejected = list<int>();
+        let mut reflected = list<int>();
+        let mut kept = list<int>();
+        let mut indexed = list<(int,int)>();
+        for i,count in copies {
+            if count>0 { push(retained,i); push(kept,MAX_INT-i); }
+            else { push(rejected,i); }
+            push(reflected,MAX_INT-i);
+            push(indexed,(i,MAX_INT-i));
+            for j in 0..count { push(expanded,i); }
+        }
+        test.equal(seq.map(xs,|i| MAX_INT-i),reflected);
+        test.equal(seq.enumerate(reflected),indexed);
+        test.equal(seq.map_indexed(reflected,|i,x| (i,x)),indexed);
+        test.equal(seq.filter(xs,|i| copies[i]>0),retained);
+        test.equal(seq.filter_map(xs,|i| bool_then_some(copies[i]>0,MAX_INT-i)),kept);
+        test.equal(seq.filter_map_indexed(reflected,|i,x| bool_then_some(copies[i]>0,x)),kept);
+        let parts = seq.partition(xs,|i| copies[i]>0);
+        test.equal((parts.matched,parts.rest),(retained,rejected));
+        let calls: task.Slot<int> = task.slot();
+        test.equal(seq.flat_map(xs,|i| {
+            test.expect(task.slot_publish(calls,i,i),"flat_map skipped an empty group");
+            [i; copies[i]]
+        }),expanded);
+        test.equal(task.slot_read(calls).revision,size);
+        ok(())
+    })
+}
+
+fn test_sequence_accumulator_limits() -> result<unit> {
+    trials(|n| {
+        let initial = if n%2==0 { MAX_INT } else { draw(n,0) };
+        let values = [for i in 0..n%97 { draw(n,i+1) }];
+        let mut states = list<int>();
+        let mut state = initial;
+        let mut reduced = none::<int>();
+        let mut previous_states = list<int>();
+        for x in values {
+            state = (state>>1)^x;
+            push(states,state);
+            if let some(previous) = reduced {
+                push(previous_states,previous);
+                reduced = some((previous>>1)^x);
+            } else { reduced = some(x); }
+        }
+        test.equal(seq.fold(values,initial,|a,x| (a>>1)^x),state);
+        test.equal(seq.scan(values,initial,|a,x| (a>>1)^x),states);
+        let seen: task.Slot<int> = task.slot();
+        let expected = previous_states;
+        test.equal(seq.reduce(values,|a,x| {
+            let i = task.slot_read(seen).revision;
+            test.equal(list_get(expected,i),some(a));
+            test.expect(list_get(values,i+1)==some(x) && task.slot_publish(seen,i,x),"reduce order");
+            (a>>1)^x
+        }),reduced);
+        let size = list_len(values);
+        test.equal(task.slot_read(seen).revision,if size==0 { 0 } else { size-1 });
+        ok(())
+    })
+}
+
+// At the cardinality extremes, a nonempty list produces either one
+// bucket or one bucket per item. Ties retain their first position.
+fn test_sequence_group_limits() -> result<unit> {
+    trials(|n| {
+        let sizes = [0,1,2,3,31,32,33,255,256,257];
+        let size = sizes[n%list_len(sizes)];
+        let shape = n/list_len(sizes);
+        let distinct = shape%2==1;
+        let descending = (shape/2)%2==1;
+        let xs = [for i in 0..size { i }];
+        let keys = [for i in xs {
+            let rank = if distinct { i } else { 0 };
+            if descending { MAX_INT-rank } else { rank }
+        }];
+        let count = if distinct || size==0 { size } else { 1 };
+        let positions = xs[..count];
+        test.equal(seq.unique(keys),keys[..count]);
+        test.equal(seq.unique_by(xs,|i| keys[i]),positions);
+        let buckets = seq.group_by(xs,|i| keys[i]);
+        let totals = seq.count_by(xs,|i| keys[i]);
+        let runs = seq.chunk_by(xs,|i| keys[i]);
+        test.equal((map_len(buckets),map_len(totals),list_len(runs)),(count,count,count));
+        for i in positions {
+            let members = if distinct { [i] } else { xs };
+            test.equal(runs[i],members);
+            test.equal(map_get(buckets,keys[i]),some(members));
+            test.equal(map_get(totals,keys[i]),some(list_len(members)));
+        }
+        let smallest = if descending { list_last(positions) } else { list_first(positions) };
+        let largest = if descending { list_first(positions) } else { list_last(positions) };
+        test.equal(seq.min_by(xs,|i| keys[i]),smallest);
+        test.equal(seq.max_by(xs,|i| keys[i]),largest);
+        ok(())
+    })
+}
+
+// Invalid sizes have to fail before inspecting the first item. The
+// counts below exceed either a signed index or the byte size of a list
+// of 64-bit integers, even when the element count fits in an index.
+fn test_sequence_size_errors() -> result<unit> {
+    trials(|n| {
+        let size = n%65;
+        let values = [for i in 0..size { draw(n,i) }];
+        test.equal(seq.chunks(values,0),err("seq.chunks needs a positive width"));
+        test.equal(seq.windows(values,0),err("seq.windows needs a positive width"));
+        test.equal(seq.step_by(values,0),err("seq.step_by needs a positive step"));
+        let high = MAX_INT/2+1;
+        let limit = high | n;
+        for count in [limit,MAX_INT/8+1+n%1024] {
+            let oversized = seq.generate(count,|i| {
+                test.expect(false,"callback before allocation check");
+                i
+            });
+            test.equal(oversized,err("seq.generate cannot allocate the requested list"));
+        }
+        // Zero-sized elements still have to fit the signed index range.
+        test.expect(is_err(seq.generate(limit,|i| {
+            test.expect(false,"index checked after invoking the unit callback");
+            ()
+        })),"impossible length accepted");
+
+        let rotated = seq.rotated(values,-9223372036854775808i64);
+        test.equal(list_len(rotated),size);
+        for i,x in values { test.equal(rotated[(i+high%size)%size],x); }
         ok(())
     })
 }
