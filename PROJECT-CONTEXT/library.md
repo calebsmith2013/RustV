@@ -1718,7 +1718,9 @@ units for embedded NULs in RustV. Keep unpaired surrogates intact. The
 adapter requests delete-on-close for anonymous files and write-through
 without replacement for `MoveFileExW`. `stdlib/modules/random/entropy.rs`
 calls the Windows system provider directly. The modules and staging helper
-share this adapter through `rustv_temp::entropy`. Linux and Android keep
+share this adapter through `rustv_temp::entropy::fill`. Keep the slice
+test in `stdlib/temporary/tests/entropy.rs` so Cargo checks visibility
+from outside the helper crate with `cargo test -p rustv_temp --test entropy`. Linux and Android keep
 the kernel random source with blocking initialization and exact reads.
 `stdlib/temporary/unix.rs` passes native path bytes to exclusive rename.
 The helper has no external crate dependency. Check the Windows constants with

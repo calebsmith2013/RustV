@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std::io;
 
-pub(crate) fn fill(buffer: &mut [u8]) -> io::Result<()> {
+pub fn fill(buffer: &mut [u8]) -> io::Result<()> {
     use std::ffi::c_void;
     unsafe extern "C" {
         fn getentropy(buffer: *mut c_void, length: usize) -> std::ffi::c_int;

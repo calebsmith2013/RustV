@@ -4,7 +4,7 @@
 use std::io;
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub(crate) fn fill(buffer: &mut [u8]) -> io::Result<()> {
+pub fn fill(buffer: &mut [u8]) -> io::Result<()> {
     crate::unix::random(buffer)
 }
 
@@ -12,10 +12,10 @@ pub(crate) fn fill(buffer: &mut [u8]) -> io::Result<()> {
 #[path = "getentropy.rs"]
 mod getentropy;
 #[cfg(target_os = "macos")]
-pub(crate) use getentropy::fill;
+pub use getentropy::fill;
 
 #[cfg(windows)]
-pub(crate) fn fill(buffer: &mut [u8]) -> io::Result<()> {
+pub fn fill(buffer: &mut [u8]) -> io::Result<()> {
     const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 2;
     #[link(name = "bcrypt")]
     unsafe extern "system" {
@@ -44,7 +44,7 @@ pub(crate) fn fill(buffer: &mut [u8]) -> io::Result<()> {
     unix,
     not(any(target_os = "linux", target_os = "android", target_os = "macos"))
 ))]
-pub(crate) fn fill(buffer: &mut [u8]) -> io::Result<()> {
+pub fn fill(buffer: &mut [u8]) -> io::Result<()> {
     use std::io::Read;
     std::fs::File::open("/dev/urandom")?.read_exact(buffer)
 }
