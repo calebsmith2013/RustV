@@ -184,6 +184,8 @@ for suite_name, required in {
                                "core/system/host_counters.rv", "core/system/volume_roots.rv",
                                "core/system/windows_counters.rv", *contract_coverage.METRIC_ADAPTERS.values()},
     "stdlib.socket_io": {"stdlib/modules/net/socket_io.rv", "tests/contracts/socket_fixture.rv"},
+    "stdlib.socket_retry": {"stdlib/modules/net/net_host.rv", "tests/contracts/socket_retry_fixture.rv"},
+    "stdlib.socket_ready": {"stdlib/modules/platform/socket_ready.rv", "tests/contracts/socket_ready_fixture.rv"},
     "stdlib.web_adapters": {"stdlib/modules/color/adapter.rv", "stdlib/modules/raster/adapter.rv",
                             "stdlib/modules/sdl/stream.rv", "tests/contracts/web_stream.rv",
                             "tests/contracts/web_media.rv", "tests/contracts/web_fixture.rv"},
@@ -388,6 +390,24 @@ owners = {"Port.ready": "default", "forward.ready": "wrapper", "ready": "functio
 assert [key for key, _, _ in contract_coverage.native_functions(delegation)] == list(owners)
 instrumented = contract_coverage.instrument_native(delegation, owners)
 assert all(instrumented.count(contract_coverage.MARK + key + '"') == 1 for key in owners.values())
+# Only the fallback body may run under the simulator. A host-specific
+# replacement, a partial block or the next item must not receive credit.
+portable_wait = '''async fn on_socket() {
+    let end = "}"; // }
+    if retry { next(); }
+}
+'''
+gate = "#[cfg(not(any(unix, windows)))]\n// no poll adapter\n"
+extract = contracts.contract_adapters.socket_fallback
+assert extract(gate + portable_wait + "fn following() {}\n") == portable_wait
+for invalid in (portable_wait, gate + portable_wait[:-2], gate + portable_wait * 2):
+    try:
+        extract(invalid)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("ambiguous socket fallback")
+
 for file in ("socket_io", "tcp_stream"):
     source = (ROOT / f"stdlib/modules/net/{file}.rv").read_text()
     methods = {key for key, _, _ in contract_coverage.native_functions(source)}
@@ -516,6 +536,7 @@ for stem, targets in {
     "channel_errors": {"bytes.concat"},
     "pcm_output": {"wav.encode_pcm16"},
     "socket_io": {"bytes.concat"},
+    "socket_ready": {"bytes.concat"},
     "codec_streams": {"bytes.concat"},
     "metric_adapters": {"math.count_ones"},
     "web_adapters": {"bytes.join", "bytes.from_octets"},
@@ -1763,9 +1784,10 @@ impl<T: Writer> Writer for Buffer<T> {
     chosen = contracts.select(report["suites"], [
         "stdlib.blocking_dispatch", "stdlib.serial_dispatch", "stdlib.timer_dispatch",
         "stdlib.replay_dispatch", "stdlib.channel_errors",
-        "stdlib.pcm_output", "stdlib.socket_io", "stdlib.web_adapters", "stdlib.bytes"])
+        "stdlib.pcm_output", "stdlib.socket_io", "stdlib.socket_retry", "stdlib.socket_ready",
+        "stdlib.web_adapters", "stdlib.bytes"])
     batches = list(contracts.batches(chosen, "stdlib"))
-    assert all(len(group) == 1 for group in batches) and len(batches) == 9
+    assert all(len(group) == 1 for group in batches) and len(batches) == 11
     jobs, = [s for s in chosen if s["name"] == "stdlib.blocking_dispatch"]
     assert jobs["properties"] == ["test_blocking_queue_order"]
     timers, = [s for s in chosen if s["name"] == "stdlib.timer_dispatch"]
@@ -1794,6 +1816,18 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([wire], replay, None, frozen)
     assert wire["passed"], wire["error"]
     assert wire["results"]["test_socket_vector_prefix"]["inputs"] == 1
+    retry, = [s for s in chosen if s["name"] == "stdlib.socket_retry"]
+    assert retry["properties"] == ["test_socket_retry"]
+    contracts.run_batch([retry], replay, None, frozen)
+    assert retry["passed"], retry["error"]
+    assert retry["results"]["test_socket_retry"]["inputs"] == 1
+    ready, = [s for s in chosen if s["name"] == "stdlib.socket_ready"]
+    assert ready["properties"] == ["test_socket_ready"]
+    assert ready["calls"] == ["bytes.concat"]
+    assert [site["name"] for site in ready["references"]["test_socket_ready"]] == ready["calls"]
+    contracts.run_batch([ready], replay, None, frozen)
+    assert ready["passed"], ready["error"]
+    assert ready["results"]["test_socket_ready"]["inputs"] == 1
     contracts.run_batch([serial], replay, None, frozen)
     assert serial["passed"], serial["error"]
     assert serial["results"]["test_serial_driver"]["inputs"] == 1

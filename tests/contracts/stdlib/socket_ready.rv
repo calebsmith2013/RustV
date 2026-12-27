@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std test;
+
+// The scripted readiness adapter controls the wake sequence. The TCP
+// exchange uses the installed transport to check the received bytes.
+host fn check_ready(bool output, bool fail) -> result<unit>;
+host fn socket_exchange(bytes first, bytes second, bool prompt) -> result<bytes>;
+
+fn test_socket_ready() -> result<unit> {
+    trials(|n| {
+        check_ready(n&1!=0,n&2!=0)?;
+        let a = sample_bytes(n,n%17);
+        let b = sample_bytes(draw(n,0),n/17%17);
+        test.equal(socket_exchange(a,b,n&4!=0)?,bytes.concat(a,b));
+        ok(())
+    })
+}

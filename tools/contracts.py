@@ -56,6 +56,7 @@ EXTRA_MODULE_SUITES = {
     contract_adapters.CODECS: ("bytes",),
     contract_adapters.METRICS: ("math",),
     contract_adapters.SOCKET: ("bytes",),
+    contract_adapters.READY: ("bytes",),
     contract_adapters.WEB: ("bytes",),
     "stdlib.https": ("http", "net"),
     "stdlib.http_cache": ("http",),

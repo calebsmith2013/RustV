@@ -1,0 +1,154 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Drive the portable readiness queue with a scripted platform. A separate
+// TCP exchange below uses the target's real SDK and loopback interface.
+use rustv_std::prelude::*;
+use std::{
+    io::{self, ErrorKind, IoSlice, Read, Write},
+    sync::{Arc, Mutex, mpsc, atomic::{AtomicUsize, Ordering}},
+};
+mod socket_ready;
+
+mod windows_poll {
+    use super::*;
+
+    pub static ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
+    pub type Source = Arc<dyn Descriptor + Send + Sync>;
+    pub trait Descriptor {
+        fn check(&self, bool output) -> io::Result<bool>;
+    }
+
+    #[derive(Clone)]
+    pub struct Control {
+        mpsc::Sender<()> send,
+        Arc<Mutex<mpsc::Receiver<()>>> receive,
+    }
+    impl Control {
+        pub fn set_nonblocking(&self, bool enabled) -> io::Result<()> {
+            assert!(enabled);
+            ok(())
+        }
+    }
+    impl Write for &Control {
+        fn write(&mut self, &[u8] data) -> io::Result<usize> {
+            assert_eq!(data, &[1]);
+            self.send.send(()).unwrap();
+            ok(1)
+        }
+        fn flush(&mut self) -> io::Result<()> { ok(()) }
+    }
+
+    // Initialization can be retried after a failed control connection.
+    pub fn control_pair() -> io::Result<(Control, Control)> {
+        if ATTEMPTS.fetch_add(1,Ordering::SeqCst) == 0 {
+            return err(ErrorKind::AddrNotAvailable.into());
+        }
+        let (send, receive) = mpsc::channel();
+        let control = Control { send, receive: Arc::new(Mutex::new(receive)) };
+        ok((control.clone(),control))
+    }
+
+    pub fn ready(&Control control, &[(Source,bool)] sources) -> io::Result<Vec<bool>> {
+        if sources.is_empty() { control.receive.lock().unwrap().recv().unwrap(); }
+        sources.iter().map(|(file,output)| file.check(*output)).collect()
+    }
+}
+
+mod host {
+    use super::*;
+    use rustv_modules::net::{bind_listener, incoming, socket_io::AsyncWrite};
+    use std::{future::poll_fn, net::TcpStream, pin::Pin, time::Duration};
+
+    struct Signal { AtomicUsize calls, bool output, bool fail }
+    impl windows_poll::Descriptor for Signal {
+        fn check(&self, bool output) -> io::Result<bool> {
+            if output != self.output { return err(ErrorKind::InvalidInput.into()); }
+            match self.calls.fetch_add(1,Ordering::SeqCst) {
+                0 => err(ErrorKind::Interrupted.into()),
+                1 => ok(false),
+                2 if self.fail => err(ErrorKind::ConnectionReset.into()),
+                2 => ok(true),
+                _ => err(ErrorKind::InvalidData.into()),
+            }
+        }
+    }
+
+    pub async fn rv_check_ready(bool output, bool fail) -> result<(), text> {
+        let attempts = &windows_poll::ATTEMPTS;
+        if attempts.load(Ordering::SeqCst) == 0 {
+            let issue = socket_ready::initialize().unwrap_err();
+            assert_eq!(issue.kind(),ErrorKind::AddrNotAvailable);
+        }
+        for _ in 0..2 { socket_ready::initialize().map_err(|e| e.to_string())?; }
+        assert_eq!(attempts.load(Ordering::SeqCst),2);
+
+        let file = Arc::new(Signal { calls: AtomicUsize::new(0), output, fail });
+        let mut polls = 0;
+        let result = await_rust(socket_ready::perform(&file,output,|_| {
+            polls += 1;
+            match polls {
+                1 => err(ErrorKind::Interrupted.into()),
+                2 => err(ErrorKind::WouldBlock.into()),
+                _ => ok(17),
+            }
+        }));
+        assert_eq!(file.calls.load(Ordering::SeqCst),3);
+        if fail {
+            assert_eq!(result.unwrap_err().kind(),ErrorKind::ConnectionReset);
+            assert_eq!(polls,2);
+        } else {
+            assert_eq!(result.unwrap(),17);
+            assert_eq!(polls,3);
+        }
+        ok(())
+    }
+
+    // Check the native hint and write both slices through the real
+    // transport. Read at most one byte beyond the expected message.
+    async fn exchange(&[u8] first, &[u8] second, bool prompt) -> io::Result<Arc<[u8]>> {
+        let listener = Arc::new(bind_listener("127.0.0.1:0".parse().unwrap())?);
+        let limit = Duration::from_secs(10);
+        let peer = TcpStream::connect_timeout(&listener.local_addr()?,limit)?;
+        peer.set_read_timeout(some(limit))?;
+        let mut socket = await_rust(incoming(&listener))?;
+        socket.set_nodelay(prompt)?;
+        assert_eq!(socket.is_write_vectored(),cfg!(any(unix,windows)));
+        let size = len(first) + len(second);
+        let mut pieces = [IoSlice::new(&[]), IoSlice::new(first), IoSlice::new(&[]), IoSlice::new(second)];
+        let mut rest = &mut pieces[..];
+        let mut sent = 0;
+        loop {
+            let n = await_rust(poll_fn(|cx| Pin::new(&mut socket).poll_write_vectored(cx,rest)))?;
+            assert!(n <= size - sent);
+            sent += n;
+            if sent == size { break; }
+            if n == 0 { return err(ErrorKind::WriteZero.into()); }
+            IoSlice::advance_slices(&mut rest,n);
+        }
+        for _ in 0..2 { await_rust(poll_fn(|cx| Pin::new(&mut socket).poll_shutdown(cx)))?; }
+        let extra = [IoSlice::new(&[1])];
+        let issue = await_rust(poll_fn(|cx| Pin::new(&mut socket).poll_write_vectored(cx,&extra))).unwrap_err();
+        assert_eq!(issue.kind(),ErrorKind::BrokenPipe);
+        let mut data = Vec::new();
+        peer.take(size as u64 + 1).read_to_end(&mut data)?;
+        ok(data.into())
+    }
+
+    pub async fn rv_socket_exchange(Arc<[u8]> first, Arc<[u8]> second, bool prompt) -> result<Arc<[u8]>, text> {
+        await_rust(exchange(&first,&second,prompt)).map_err(|e| e.to_string())
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_socket_ready()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_socket_ready");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_socket_ready");
+        std::process::ExitCode::SUCCESS
+    }))
+}

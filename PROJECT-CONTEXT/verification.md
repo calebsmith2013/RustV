@@ -3644,20 +3644,34 @@ only passes a host runtime to fixtures that exercise that integration.
 Use `python3 tests/library/tls_client.py` for the fragmented TLS exchange
 and its independent 15 second deadline.
 
-Run `python3 tools/contracts.py stdlib.socket_io --stage 2 --from-draw 0 --cases 1024 --seed 1501137 --sdk-coverage`.
-`tools/contract_adapters.py` links `tests/contracts/support.rv` and the
-portable property to a native RustV sink and the selected stage's
-translation of `stdlib/modules/net/socket_io.rv`. This tests private
-vectored methods even on transports that only write contiguous buffers.
-`tests/contracts/socket_fixture.rv` also exercises owned and borrowed
-streams. Its scalar writer uses the trait default, and its reader touches
-the reserved suffix before returning a pending poll, an error or a short
-success. Only the successful prefix may remain in the caller's buffer.
+Run `python3 tools/contracts.py stdlib.socket_io stdlib.socket_retry stdlib.socket_ready --stage 2 --from-input 0 --cases 289 --sdk-coverage`.
+The selected stage's translation of `stdlib/modules/net/socket_io.rv`
+exercises private vectored methods even on transports that only write
+contiguous buffers. `tests/contracts/socket_fixture.rv` drives joined and
+split streams through boxed and borrowed transports using
+`parallel::run_app`. Check
+the trait defaults and forwarding macro separately. Fill the entire
+borrowed suffix before cancellation, failure, a short read and EOF so
+a leaked reservation changes the result. The 32 KiB allocation forces
+`append` to enforce its 16 KiB cap.
 Keep `fallback_wait` in `tcp_stream.rv` distinct from `wait_for` so that
 a host readiness notification cannot count for the timed fallback.
-Use the selected SDK's Tokio. Keep adapter hits in `source_hits` so
-`library.source_only` still distinguishes copied and SDK execution.
-`python3 tests/contract_runner.py` checks the separate batch and replay.
+
+`tools/contract_adapters.py` selects the guarded `on_socket` body from the
+chosen stage's translation of `stdlib/modules/net/net_host.rv` after
+instrumentation. `tests/contracts/socket_retry_fixture.rv` supplies the
+operation, including interruption and refusal. Credit the direct adapters in
+`source_hits` so `library.source_only` distinguishes their calls from the
+SDK's own. Run `python3 tests/contract_runner.py` to check extraction,
+separate batches and single-input replay.
+
+`tests/contracts/socket_ready_fixture.rv` supplies the Windows poller
+interface to the translated `stdlib/modules/platform/socket_ready.rv`.
+The first control pair fails. Retry, reuse and both readiness directions
+run through the same queue. Check initialization in direct source hits
+and the separate loopback exchange in the SDK's `TcpStream` hits.
+Keep `contract_adapters.READY` in `EXTRA_MODULE_SUITES` so the suite
+records a source line for its `bytes.concat` comparison.
 
 Run `python3 tools/contracts.py stdlib.net stdlib.websocket --stage 2 --cases 256 --seed 182713 --sdk-coverage --timeout 1200`.
 Keep `tcp_connect_detailed` and both directions of `tcp_finish` inside

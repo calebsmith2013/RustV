@@ -1,0 +1,46 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+
+mod host {
+    use std::{io::ErrorKind, sync::Arc, time::Duration};
+    include!("fallback.rs");
+
+    // The platform reports interruptions before and after an optional
+    // wait. It must never be polled again after the final outcome.
+    pub async fn rv_socket_retry(int value, int before, int after, bool wait,
+                                 bool output, bool fail) -> result<int, text> {
+        let token = Arc::new(value);
+        let mut calls = 0;
+        let last = before + u64::from(wait) + after;
+        let answer = await_rust(on_socket(&token, output, |seen| {
+            let index = calls;
+            calls += 1;
+            assert!(index <= last && std::ptr::eq(seen, &*token));
+            if wait && index == before { return err(ErrorKind::WouldBlock.into()); }
+            if index < last { return err(ErrorKind::Interrupted.into()); }
+            if fail { return err(ErrorKind::ConnectionRefused.into()); }
+            ok(*seen)
+        }));
+        if calls != last + 1 { return err("wrong retry count".into()); }
+        match answer {
+            err(e) if e.kind() == ErrorKind::ConnectionRefused => err("refused".into()),
+            err(e) => err(e.to_string()),
+            ok(n) => ok(n),
+        }
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_socket_retry()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_socket_retry");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_socket_retry");
+        std::process::ExitCode::SUCCESS
+    }))
+}

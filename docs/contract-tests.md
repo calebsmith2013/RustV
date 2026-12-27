@@ -2168,12 +2168,29 @@ closed. Idle listeners and UDP sockets must release their ports immediately.
 After canceling a pending accept, the poll thread has up to 1,023 ms of
 scheduled retry delays to release its last reference.
 
-Run `python3 tools/contracts.py stdlib.socket_io --stage 2 --from-draw 0 --cases 1024 --seed 1501137 --sdk-coverage`
-to check writes split across buffers. The [in-memory writer](../tests/contracts/socket_fixture.rv)
-first reports a pending operation, then accepts a bounded prefix and
-finally returns a broken pipe error. The test checks both values of the
-writer's support flag and compares the accepted bytes with `bytes.concat`
-at zero capacity, the buffer boundary and other limits. It opens no socket.
+Run `python3 tools/contracts.py stdlib.socket_io stdlib.socket_retry stdlib.socket_ready --stage 2 --from-input 0 --cases 289 --sdk-coverage`
+to cover all pairs of buffer lengths from zero through 16 bytes. The
+[in-memory writer](../tests/contracts/socket_fixture.rv) returns a pending
+poll, a short write and a broken pipe. Its scalar counterpart must stop
+at the first nonempty slice, flush before shutdown and reject another
+write. The reader fills every byte it borrows. The test checks that
+cancellation, an error and end of stream preserve the existing prefix.
+A successful read may add only the number of bytes it reports.
+
+The [retry tests](../tests/contracts/stdlib/socket_retry.rv) exercise the
+portable path even on systems that support socket readiness. The first
+128 inputs cover both transfer directions, success and refusal, an
+optional wait, and zero to three interruptions on either side of the
+wait. Both tests use in-memory transports.
+
+The [readiness test](../tests/contracts/stdlib/socket_ready.rv) supplies a
+scripted Windows polling interface to the RustV queue. It checks a failed
+startup, a successful retry and reuse of the same queue after interrupted
+polls. A separate loopback exchange uses the installed TCP transport. It
+sends two buffers with empty slices between them, shuts down the write
+side twice and requires the peer to receive exactly the concatenated
+bytes. Another write must report a broken pipe. The simulated poller
+does not exercise native Windows system calls.
 
 [Local TLS trials](../tests/contracts/stdlib/net_tls.rv) require the OpenSSL
 command to create a one-day test certificate. The runner starts a

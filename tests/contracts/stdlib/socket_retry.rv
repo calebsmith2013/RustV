@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// Run the socket fallback even when the host has a readiness adapter.
+host fn socket_retry(int value, int before, int after, bool wait, bool output, bool fail) -> result<int>;
+
+fn test_socket_retry() -> result<unit> {
+    trials(|n| {
+        let value = draw(n,0);
+        let fail = n&1!=0;
+        let output = n&2!=0;
+        let wait = n&4!=0;
+        let answer = socket_retry(value,n/8%4,n/32%4,wait,output,fail);
+        let expected = if fail { err::<int>("refused") } else { ok(value) };
+        test.equal(answer,expected);
+        ok(())
+    })
+}

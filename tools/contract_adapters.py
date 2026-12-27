@@ -15,6 +15,8 @@ PARQUET = "stdlib.parquet_records"
 CODECS = "stdlib.codec_streams"
 METRICS = "stdlib.metric_adapters"
 SOCKET = "stdlib.socket_io"
+RETRY = "stdlib.socket_retry"
+READY = "stdlib.socket_ready"
 PCM = "stdlib.pcm_output"
 WEB = "stdlib.web_adapters"
 HOST = {
@@ -26,6 +28,8 @@ HOST = {
     PCM: "tests/contracts/pcm_fixture.rv",
     PARQUET: "tests/contracts/parquet_fixture.rv",
     SOCKET: "tests/contracts/socket_fixture.rv",
+    RETRY: "tests/contracts/socket_retry_fixture.rv",
+    READY: "tests/contracts/socket_ready_fixture.rv",
     CODECS: "tests/contracts/codec_fixture.rv",
     METRICS: "tests/contracts/metric_fixture.rv",
     WEB: "tests/contracts/web_fixture.rv",
@@ -75,6 +79,8 @@ SOURCES = {
     # The typed row API is part of the SDK. No separately linked copy.
     PARQUET: {},
     SOCKET: {"wire.rs": "stdlib/modules/net/socket_io.rv"},
+    RETRY: {"fallback.rs": "stdlib/modules/net/net_host.rv"},
+    READY: {"socket_ready.rs": "stdlib/modules/platform/socket_ready.rv"},
     CODECS: contract_coverage.CODEC_ADAPTERS,
     METRICS: contract_coverage.METRIC_ADAPTERS,
     WEB: {
@@ -105,6 +111,26 @@ def files(name):
     if name == BLOCKING:
         return {HOST[name], *SOURCES[name].values(), "core/runtime/blocking_jobs.rv"}
     return {HOST[name], *SOURCES[name].values()} | ({STREAM, MEDIA} if name == WEB else set())
+
+
+def socket_fallback(code):
+    """Build the real non-polling path without compiling a second network stack."""
+    # Only this function in net_host is independent of the private SDK
+    # socket types. Preserve its body, including any measurement probe.
+    [(start, body)] = [(i, j) for key, i, j in contract_coverage.native_functions(code)
+                       if key == "on_socket"]
+    masked = contract_coverage.NON_CODE.sub(lambda m: " " * len(m[0]), code)
+    if not masked[:start].rstrip().endswith("#[cfg(not(any(unix, windows)))]"):
+        raise ValueError("expected the portable socket fallback")
+    depth = 1
+    for i in range(body, len(code)):
+        if masked[i] == "{":
+            depth += 1
+        elif masked[i] == "}":
+            depth -= 1
+            if not depth:
+                return code[start:i + 1] + "\n"
+    raise ValueError("unclosed portable socket fallback")
 
 
 def tokio(sdk):
@@ -193,6 +219,13 @@ def build(work, root, driver, suite, timeout, env, measured):
             symbols = contract_coverage.definitions(root / source, include_browser=browser)
             keys = {key: source + "/" + key for key in symbols}
             code = contract_coverage.instrument_native(code, keys, include_browser=browser)
+        if name == RETRY:
+            code = socket_fallback(code)
+        if name == READY:
+            # Exercise the Windows startup path with a scripted poller.
+            # Keep the queue, retry logic and their probes intact.
+            code = code.replace("#[cfg(unix)]", "#[cfg(any())]")
+            code = code.replace("#[cfg(windows)]", "#[cfg(all())]")
         if name == WEB:
             code = code.replace('target_family = "wasm"', "rustv_test_browser")
             code = code.replace('target_arch = "wasm32"', "rustv_test_browser")
