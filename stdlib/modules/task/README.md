@@ -10,7 +10,7 @@ Channel state, shared caches, jobs and worker pools connect
 - [`task_buffer.rv`](task_buffer.rv) stores pending messages and channel wakeups.
 - [`task_signal.rv`](task_signal.rv) wakes cancellation observers.
 - [`task_set.rv`](task_set.rv) collects completed jobs.
-- [`task_channels.rs`](task_channels.rs)
+- [`task_channels.rv`](task_channels.rv) connects channel operations to pending messages and token deadlines.
 - [`task_cache.rv`](task_cache.rv) stores cache payloads, signal sets and revisioned slots.
 - [`task_jobs.rv`](task_jobs.rv) moves completed values between groups, retries and ordered maps.
 - [`task_worker.rv`](task_worker.rv) restores the enclosing worker on return, suspension or panic.

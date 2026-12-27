@@ -1,5 +1,6 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Shared, bounded channels. A losing select branch must leave its message queued.
+// Shared, bounded channels. A losing select branch must leave its message queued.
 use super::task_cache::state;
 use super::task_clock::{race, timeout};
 use rustv_std::RvList;
@@ -28,8 +29,8 @@ struct Signal {
 }
 
 impl Drop for Signal {
+    // Release a long parent chain iteratively, stopping at the first shared token.
     fn drop(&mut self) {
-        // Iteratively release long, otherwise unreferenced ancestor chains.
         while let Some(Cancellation(parent)) = self.parent.take() {
             let Some(mut signal) = Arc::into_inner(parent) else {
                 break;
@@ -40,16 +41,19 @@ impl Drop for Signal {
 }
 
 impl Cancellation {
+    // Start a fresh signal with no ancestor or deadline.
     pub(super) fn new() -> Self {
         Self::install(state::rv_cancellation())
     }
 
-    fn branch(parent: Cancellation, deadline: Option<Instant>) -> Self {
+    // Pass the absolute inherited deadline to the RustV token policy.
+    fn branch(Cancellation parent, Option<Instant> deadline) -> Self {
         let inherited = parent.0.deadline;
         Self::install(state::rv_child(parent, inherited, deadline, |a, b| a < b))
     }
 
-    fn install(token: state::rv__Token<Cancellation, Instant>) -> Self {
+    // Bind the policy state to the native notification flag.
+    fn install(state::rv__Token<Cancellation, Instant> token) -> Self {
         Self(Arc::new(Signal {
             stopped: Flag::new(token.p_stopped),
             parent: token.p_parent,
@@ -57,86 +61,97 @@ impl Cancellation {
         }))
     }
 
+    // Visit the current token and each surviving ancestor exactly once.
     fn lineage(&self) -> impl Iterator<Item = &Self> {
         std::iter::successors(Some(self), |token| token.0.parent.as_ref())
     }
 
+    // Check expiry before inspecting the local and inherited stop flags.
     pub(crate) fn stopped(&self) -> bool {
         let expired = self.0.deadline.is_some_and(|at| Instant::now() >= at);
         let mut lineage = self.lineage();
         state::rv_is_cancelled(expired, || lineage.next().map(|token| token.0.stopped.is_set()))
     }
 
+    // Publish the first local transition that wins the cancellation race.
     pub(super) fn cancel(&self) -> bool {
         state::rv_cancel(self.stopped(), || self.0.stopped.replace())
     }
 
+    // Wait for this token alone without retaining any children.
     async fn local(&self) {
-        self.0.stopped.wait().await;
+        await_rust(self.0.stopped.wait());
     }
 
+    // Race the earliest inherited deadline against direct signal registrations.
     pub(crate) async fn wait(&self) {
         if let Some(at) = self.0.deadline {
-            let _ = race(self.signalled(), expires(at), true).await;
+            let _ = await_rust(race(self.signalled(), expires(at), true));
         } else {
-            self.signalled().await;
+            await_rust(self.signalled());
         }
     }
 
+    // Subscribe only to the signals needed for this token.
     async fn signalled(&self) {
         use state::rv__Listener as Listener;
         match state::rv_wait_cancelled(self.0.parent.is_some(), || self.stopped()) {
-            Listener::v_Local => return self.local().await,
+            Listener::v_Local => return await_rust(self.local()),
             Listener::v_Ready => return,
             Listener::v_Lineage => {}
         }
         // Listen directly. No background forwarding tasks or retained children.
         let signals = self.lineage().map(|token| async move {
-            token.local().await;
+            await_rust(token.local());
             Some(())
         });
-        first_ready(signals, 0).await;
+        await_rust(first_ready(signals, 0));
     }
 }
 
+// Construct a new root cancellation token.
 pub async fn rv_cancellation() -> Cancellation {
     Cancellation::new()
 }
 
-pub async fn rv_child(parent: Cancellation) -> Cancellation {
+// Share ancestry while allowing the child to stop independently.
+pub async fn rv_child(Cancellation parent) -> Cancellation {
     Cancellation::branch(parent, None)
 }
 
 // Check the clock even when the timer wheel has not yet delivered its
 // wakeup. Cancellation wins a tie with a message at the exact deadline.
-async fn expires(at: Instant) {
+async fn expires(Instant at) {
     let mut sleep = std::pin::pin!(tokio::time::sleep_until(at));
-    poll_fn(|cx| {
+    await_rust(poll_fn(|cx| {
         if Instant::now() >= at {
             Poll::Ready(())
         } else {
             sleep.as_mut().poll(cx)
         }
-    })
-    .await
+    }))
 }
 
-pub async fn rv_deadline(parent: Cancellation, milliseconds: u64) -> Cancellation {
+// Keep deadlines absolute so a resumed wait cannot extend its budget.
+pub async fn rv_deadline(Cancellation parent, u64 milliseconds) -> Cancellation {
     let at = Instant::now().checked_add(Duration::from_millis(milliseconds));
     Cancellation::branch(parent, at)
 }
 
-pub async fn rv_cancel(token: Cancellation) -> bool {
+// Stop a token and report whether this call changed its state.
+pub async fn rv_cancel(Cancellation token) -> bool {
     token.cancel()
 }
 
-pub async fn rv_is_cancelled(token: Cancellation) -> bool {
+// Include inherited cancellation and an elapsed deadline.
+pub async fn rv_is_cancelled(Cancellation token) -> bool {
     token.stopped()
 }
 
-pub async fn rv_wait_cancelled(token: Cancellation) {
+// Expose the current wait in the runtime task inspector.
+pub async fn rv_wait_cancelled(Cancellation token) {
     let _wait = rustv_std::trace::waiting("task.wait_cancelled", || None);
-    token.wait().await;
+    await_rust(token.wait());
 }
 
 pub type Sender<T = String> = task_buffer::Sender<T>;
@@ -150,6 +165,7 @@ struct Inbox<T> {
 pub struct Receiver<T = String>(Arc<Inbox<T>>);
 
 impl<T> Clone for Receiver<T> {
+    // All receiver handles share a single queue and closing signal.
     fn clone(&self) -> Self {
         Self(Arc::clone(&self.0))
     }
@@ -157,21 +173,23 @@ impl<T> Clone for Receiver<T> {
 
 #[derive(Clone)]
 pub struct Channel<T = String> {
-    pub p_sender: Sender<T>,
-    pub p_receiver: Receiver<T>,
+    pub Sender<T> p_sender,
+    pub Receiver<T> p_receiver,
 }
 
 #[derive(Clone)]
 pub struct Selected<T> {
-    pub p_index: u64,
-    pub p_value: T,
+    pub u64 p_index,
+    pub T p_value,
 }
 
-pub async fn rv_channel(capacity: u64) -> Result<Channel, String> {
-    rv_channel_of(capacity).await
+// Use text payloads for the unparameterized channel API.
+pub async fn rv_channel(u64 capacity) -> Result<Channel, String> {
+    await_rust(rv_channel_of(capacity))
 }
 
-pub async fn rv_channel_of<T>(capacity: u64) -> Result<Channel<T>, String> {
+// Construct the endpoints only after validating capacity.
+pub async fn rv_channel_of<T>(u64 capacity) -> Result<Channel<T>, String> {
     let mut endpoints = None;
     state::rv_channel_of(
         capacity,
@@ -195,6 +213,7 @@ use super::task::policy::{self, rv__SendMode as SendMode};
 struct Delivery<T>(Sender<T>, Option<T>);
 
 impl<T> rustv_std::RvAction<(SendMode,), Option<bool>> for Delivery<T> {
+    // Move the value once into the selected send operation.
     async fn rv_invoke(&mut self, (mode,): (SendMode,)) -> Option<bool> {
         let sender = &self.0;
         let value = self.1.take().expect("single delivery");
@@ -202,7 +221,7 @@ impl<T> rustv_std::RvAction<(SendMode,), Option<bool>> for Delivery<T> {
         match mode {
             SendMode::v_Wait => {
                 let _wait = rustv_std::trace::waiting("task.send", size);
-                sender.send(value).await.ok().map(|()| true)
+                await_rust(sender.send(value)).ok().map(|()| true)
             }
             SendMode::v_Immediate => match sender.try_send(value) {
                 Ok(()) => Some(true),
@@ -211,7 +230,7 @@ impl<T> rustv_std::RvAction<(SendMode,), Option<bool>> for Delivery<T> {
             },
             SendMode::v_Timed(ms) => {
                 let _wait = rustv_std::trace::waiting("task.send_timeout", size);
-                match sender.send_timeout(value, Duration::from_millis(ms)).await {
+                match await_rust(sender.send_timeout(value, Duration::from_millis(ms))) {
                     Ok(()) => Some(true),
                     Err(error::SendTimeoutError::Timeout(_)) => Some(false),
                     Err(error::SendTimeoutError::Closed(_)) => None,
@@ -221,41 +240,46 @@ impl<T> rustv_std::RvAction<(SendMode,), Option<bool>> for Delivery<T> {
     }
 }
 
-pub async fn rv_send<T>(sender: Sender<T>, value: T) -> Result<(), String> {
-    policy::rv_send(Delivery(sender, Some(value))).await
+// Wait for space and report a closed channel.
+pub async fn rv_send<T>(Sender<T> sender, T value) -> Result<(), String> {
+    await_rust(policy::rv_send(Delivery(sender, Some(value))))
 }
 
-pub async fn rv_try_send<T>(sender: Sender<T>, value: T) -> Result<bool, String> {
-    policy::rv_try_send(Delivery(sender, Some(value))).await
+// Try one immediate write, preserving the full and closed distinction.
+pub async fn rv_try_send<T>(Sender<T> sender, T value) -> Result<bool, String> {
+    await_rust(policy::rv_try_send(Delivery(sender, Some(value))))
 }
 
 /// A timeout drops the waiter without removing or enqueuing a message.
 pub async fn rv_send_timeout<T>(
-    sender: Sender<T>,
-    value: T,
-    milliseconds: u64,
+    Sender<T> sender,
+    T value,
+    u64 milliseconds,
 ) -> Result<bool, String> {
-    policy::rv_send_timeout(milliseconds, Delivery(sender, Some(value))).await
+    await_rust(policy::rv_send_timeout(milliseconds, Delivery(sender, Some(value))))
 }
 
 // The separately linked HTTP client must use the same cancellation
 // order and cooperative budget as a socket in the base SDK.
 #[doc(hidden)]
-pub async fn until<T>(token: &Cancellation, job: impl Future<Output = T>) -> Option<T> {
-    race(job, token.wait(), true).await
+// Poll cancellation first and drop the losing future in the caller.
+pub async fn until<T>(&Cancellation token, impl Future<Output = T> job) -> Option<T> {
+    await_rust(race(job, token.wait(), true))
 }
 
 use policy::rv__Timer as Timer;
 
-async fn limited<T>(mode: Timer, job: impl Future<Output = T>) -> Option<T> {
+// Apply one bounded poll or install the requested timer.
+async fn limited<T>(Timer mode, impl Future<Output = T> job) -> Option<T> {
     let Timer::v_Timed(ms) = mode else {
-        return race(job, std::future::ready(()), false).await;
+        return await_rust(race(job, std::future::ready(()), false));
     };
-    timeout(Duration::from_millis(ms), job).await.ok()
+    await_rust(timeout(Duration::from_millis(ms), job)).ok()
 }
 
-pub(super) async fn timed<T>(ms: u64, job: impl Future<Output = T>) -> Option<T> {
-    limited(policy::rv__timer(ms).await, job).await
+// Share the same duration policy with tasks, sockets and HTTP.
+pub(super) async fn timed<T>(u64 ms, impl Future<Output = T> job) -> Option<T> {
+    await_rust(limited(await_rust(policy::rv__timer(ms)), job))
 }
 
 // Borrow the pinned future for a single decision. Dropping either adapter
@@ -263,15 +287,16 @@ pub(super) async fn timed<T>(ms: u64, job: impl Future<Output = T>) -> Option<T>
 pub(super) struct Timed<F>(pub(super) F);
 
 impl<T, F: Future<Output = T> + Unpin> rustv_std::RvAction<(Timer,), Option<T>> for Timed<F> {
+    // Allow a bounded SDK probe to observe ready data even with a spent poll budget.
     async fn rv_invoke(&mut self, (mode,): (Timer,)) -> Option<T> {
         // A ready queue or join must remain observable after a long
         // sequence of immediate polls spends the task's cooperative
         // budget. Lift it only for this one bounded runtime probe.
         // Never bypass cooperative limits for arbitrary user callbacks.
         if matches!(mode, Timer::v_Poll) {
-            limited(mode, tokio::task::coop::unconstrained(&mut self.0)).await
+            await_rust(limited(mode, tokio::task::coop::unconstrained(&mut self.0)))
         } else {
-            limited(mode, &mut self.0).await
+            await_rust(limited(mode, &mut self.0))
         }
     }
 }
@@ -279,65 +304,73 @@ impl<T, F: Future<Output = T> + Unpin> rustv_std::RvAction<(Timer,), Option<T>> 
 pub(super) struct Until<'a, F>(pub(super) &'a Cancellation, pub(super) F);
 
 impl<T, F: Future<Output = T> + Unpin> rustv_std::RvAction<(), Option<T>> for Until<'_, F> {
+    // Borrow the caller’s pinned operation for the cancellation race.
     async fn rv_invoke(&mut self, (): ()) -> Option<T> {
-        until(self.0, &mut self.1).await
+        await_rust(until(self.0, &mut self.1))
     }
 }
 
-pub async fn rv_wait_cancelled_timeout(token: Cancellation, milliseconds: u64) -> bool {
+// Probe immediately for a zero duration or register a timed wait.
+pub async fn rv_wait_cancelled_timeout(Cancellation token, u64 milliseconds) -> bool {
     // The callable adapter requires a Send future. Give both callbacks
     // independent handles so they never borrow the cancellation parameter.
     let probe = token.clone();
-    let wait = std::pin::pin!(async move { token.wait().await });
-    policy::rv_wait_cancelled_timeout(milliseconds, async move || probe.stopped(), Timed(wait)).await
+    let signal = async move { await_rust(token.wait()) };
+    let wait = std::pin::pin!(signal);
+    await_rust(policy::rv_wait_cancelled_timeout(milliseconds, async move || probe.stopped(), Timed(wait)))
 }
 
+// Cancel an outstanding write before the caller regains control.
 pub async fn rv_send_until<T>(
-    sender: Sender<T>,
-    value: T,
-    token: Cancellation,
+    Sender<T> sender,
+    T value,
+    Cancellation token,
 ) -> Result<bool, String> {
     let send = std::pin::pin!(rv_send(sender, value));
-    policy::rv_send_until(Until(&token, send)).await
+    await_rust(policy::rv_send_until(Until(&token, send)))
 }
 
-pub async fn rv_close<T>(receiver: Receiver<T>) {
-    policy::rv_close(Shutdown(&receiver.0)).await
+// Wake an idle reader before acquiring its lock to seal the queue.
+pub async fn rv_close<T>(Receiver<T> receiver) {
+    await_rust(policy::rv_close(Shutdown(&receiver.0)))
 }
 
 struct Shutdown<'a, T>(&'a Inbox<T>);
 
 impl<T> rustv_std::RvAction<(bool,), ()> for Shutdown<'_, T> {
+    // Separate the close signal from the exclusive queue operation.
     async fn rv_invoke(&mut self, (notify,): (bool,)) {
         if notify {
             self.0.closing.cancel();
         } else {
-            self.0.queue.lock().await.close();
+            await_rust(self.0.queue.lock()).close();
         }
     }
 }
 
-pub async fn rv_receive<T>(receiver: Receiver<T>) -> Option<T> {
+// Drain buffered values before reporting a closed channel.
+pub async fn rv_receive<T>(Receiver<T> receiver) -> Option<T> {
     use state::rv__Take as Take;
     let _wait = rustv_std::trace::waiting("task.receive", || {
         receiver.0.queue.try_lock().map(|q| (q.len(), q.max_capacity()))
     });
-    let mut queue = receiver.0.queue.lock().await;
+    let mut queue = await_rust(receiver.0.queue.lock());
     let closing = &receiver.0.closing;
     match state::rv_receive(!queue.is_empty(), closing.stopped()) {
-        Take::v_Drain => return queue.recv().await,
+        Take::v_Drain => return await_rust(queue.recv()),
         Take::v_Listen => {
-            if let Some(message) = race(queue.recv(), closing.local(), true).await {
+            if let Some(message) = await_rust(race(queue.recv(), closing.local(), true)) {
                 return message;
             }
         }
         Take::v_Seal => {}
     }
     queue.close();
-    queue.recv().await
+    await_rust(queue.recv())
 }
 
-pub async fn rv_try_receive<T>(receiver: Receiver<T>) -> Result<Option<T>, String> {
+// Read only when the queue lock and a message are immediately available.
+pub async fn rv_try_receive<T>(Receiver<T> receiver) -> Result<Option<T>, String> {
     let mut queue = receiver.0.queue.try_lock();
     let mut output = None;
     let found = super::task_cache::state::rv_try_receive(queue.is_some(), || {
@@ -356,25 +389,27 @@ pub async fn rv_try_receive<T>(receiver: Receiver<T>) -> Result<Option<T>, Strin
 
 // Keep even non-Clone payloads in the caller. Losing the race drops
 // the pending read here, before returning control to the caller.
-async fn store_message<T>(output: &mut Option<T>, read: impl Future<Output = Option<T>>) -> bool {
-    *output = read.await;
+async fn store_message<T>(&mut Option<T> output, impl Future<Output = Option<T>> read) -> bool {
+    *output = await_rust(read);
     output.is_some()
 }
 
-pub async fn rv_receive_timeout<T>(receiver: Receiver<T>, milliseconds: u64) -> Option<T> {
+// Keep an interrupted receive from consuming a later arrival.
+pub async fn rv_receive_timeout<T>(Receiver<T> receiver, u64 milliseconds) -> Option<T> {
     let mut output = None;
     let found = {
         let read = std::pin::pin!(store_message(&mut output, rv_receive(receiver)));
-        policy::rv_receive_timeout(milliseconds, Timed(read)).await
+        await_rust(policy::rv_receive_timeout(milliseconds, Timed(read)))
     };
     if found { output } else { None }
 }
 
-pub async fn rv_receive_until<T>(receiver: Receiver<T>, token: Cancellation) -> Option<T> {
+// Return the payload only when the read wins the cancellation race.
+pub async fn rv_receive_until<T>(Receiver<T> receiver, Cancellation token) -> Option<T> {
     let mut output = None;
     let found = {
         let read = std::pin::pin!(store_message(&mut output, rv_receive(receiver)));
-        policy::rv_receive_until(Until(&token, read)).await
+        await_rust(policy::rv_receive_until(Until(&token, read)))
     };
     if found { output } else { None }
 }
@@ -382,12 +417,12 @@ pub async fn rv_receive_until<T>(receiver: Receiver<T>, token: Cancellation) -> 
 // Each wait owns its registration. Dropping the selection unregisters
 // every loser, including the ancestors of a cancelled child token.
 async fn first_ready<T, F: Future<Output = Option<T>>>(
-    futures: impl Iterator<Item = F>,
-    first: usize,
+    impl Iterator<Item = F> futures,
+    usize first,
 ) -> Option<Selected<T>> {
     use super::task_cache::state::{rv__sweep, rv__Sweep as Sweep};
     let mut waits: Vec<_> = futures.map(|work| Some(Box::pin(work))).collect();
-    poll_fn(|cx| {
+    await_rust(poll_fn(|cx| {
         let mut received = None;
         let choice = rv__sweep(first as u64, waits.len() as u64, |index| {
             poll_slot(&mut waits[index as usize], cx, &mut received)
@@ -400,59 +435,61 @@ async fn first_ready<T, F: Future<Output = Option<T>>>(
                 p_value: received.expect("ready input"),
             })),
         }
-    })
-    .await
+    }))
 }
 
-pub async fn rv_select<T>(receivers: RvList<Receiver<T>>) -> Option<Selected<T>> {
-    // Rotate once per call. The same call keeps its starting position
-    // across wakeups, even when another select polls the same queues.
+// Rotate the starting position once per selection.
+pub async fn rv_select<T>(RvList<Receiver<T>> receivers) -> Option<Selected<T>> {
+    // Keep the starting position across wakeups and concurrent selects.
     static FIRST: AtomicUsize = AtomicUsize::new(0);
     let start = super::task_cache::state::rv_select(receivers.len() as u64, || {
         FIRST.fetch_add(1, Ordering::Relaxed) as u64
     })? as usize;
-    first_ready(receivers.elements().map(rv_receive), start).await
+    await_rust(first_ready(receivers.elements().map(rv_receive), start))
 }
 
+// Race one selection against the caller’s duration limit.
 pub async fn rv_select_timeout<T>(
-    receivers: RvList<Receiver<T>>,
-    milliseconds: u64,
+    RvList<Receiver<T>> receivers,
+    u64 milliseconds,
 ) -> Option<Selected<T>> {
     let count = receivers.len() as u64;
     let mut output = None;
     let found = {
         let read = std::pin::pin!(store_message(&mut output, rv_select(receivers)));
-        policy::rv_select_timeout(count, milliseconds, Timed(read)).await
+        await_rust(policy::rv_select_timeout(count, milliseconds, Timed(read)))
     };
     if found { output } else { None }
 }
 
+// Leave every queue untouched when cancellation is already set.
 pub async fn rv_select_until<T>(
-    receivers: RvList<Receiver<T>>,
-    token: Cancellation,
+    RvList<Receiver<T>> receivers,
+    Cancellation token,
 ) -> Option<Selected<T>> {
     let count = receivers.len() as u64;
     let mut output = None;
     let found = {
         let read = std::pin::pin!(store_message(&mut output, rv_select(receivers)));
-        policy::rv_select_until(count, Until(&token, read)).await
+        await_rust(policy::rv_select_until(count, Until(&token, read)))
     };
     if found { output } else { None }
 }
 
 #[derive(Clone)]
 pub struct Choice<T, U> {
-    pub p_left: Option<T>,
-    pub p_right: Option<U>,
-    pub p_cancelled: bool,
-    pub p_timed_out: bool,
-    pub p_closed: bool,
+    pub Option<T> p_left,
+    pub Option<U> p_right,
+    pub bool p_cancelled,
+    pub bool p_timed_out,
+    pub bool p_closed,
 }
 
+// Retire a closed input so later sweeps cannot poll it again.
 fn poll_slot<T, F: Future<Output = Option<T>> + Unpin>(
-    slot: &mut Option<F>,
-    cx: &mut std::task::Context<'_>,
-    output: &mut Option<T>,
+    &mut Option<F> slot,
+    &mut std::task::Context<'_> cx,
+    &mut Option<T> output,
 ) -> Option<bool> {
     match std::pin::Pin::new(slot.as_mut()?).poll(cx) {
         Poll::Ready(Some(value)) => {
@@ -467,18 +504,19 @@ fn poll_slot<T, F: Future<Output = Option<T>> + Unpin>(
     }
 }
 
+// Pin both typed inputs until RustV chooses a terminal condition or a value.
 pub async fn rv_select_pair<T, U>(
-    left: Receiver<T>,
-    right: Receiver<U>,
-    token: Cancellation,
-    milliseconds: u64,
+    Receiver<T> left,
+    Receiver<U> right,
+    Cancellation token,
+    u64 milliseconds,
 ) -> Choice<T, U> {
     use super::task_cache::state::{rv__Choice as ChoiceState, rv__Interest as Interest, rv_select_pair};
     let at = Instant::now().checked_add(Duration::from_millis(milliseconds));
     let timer = async {
         match at {
-            Some(at) => expires(at).await,
-            None => std::future::pending().await,
+            Some(at) => await_rust(expires(at)),
+            None => await_rust(std::future::pending()),
         }
     };
     let mut clock = std::pin::pin!(timer);
@@ -489,7 +527,7 @@ pub async fn rv_select_pair<T, U>(
     let b = std::pin::pin!(rv_receive(right));
     let mut a = Some(a);
     let mut b = Some(b);
-    poll_fn(|cx| {
+    await_rust(poll_fn(|cx| {
         let mut p_left = None;
         let mut p_right = None;
         let choice = rv_select_pair(
@@ -509,13 +547,13 @@ pub async fn rv_select_pair<T, U>(
             ChoiceState::v_Left => "left",
             ChoiceState::v_Right => "right",
         });
+        let status = state::rv__pair_status(choice);
         Poll::Ready(Choice {
             p_left,
             p_right,
-            p_cancelled: matches!(choice, ChoiceState::v_Cancelled),
-            p_timed_out: matches!(choice, ChoiceState::v_TimedOut),
-            p_closed: matches!(choice, ChoiceState::v_Closed),
+            p_cancelled: status.p_cancelled,
+            p_timed_out: status.p_timed_out,
+            p_closed: status.p_closed,
         })
-    })
-    .await
+    }))
 }

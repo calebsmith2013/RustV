@@ -156,6 +156,17 @@ fn select(int count, mut fn() -> int advance) -> option<int> {
 eq enum _Interest { Cancellation, Deadline, Left, Right }
 eq enum _Choice { Pending, Cancelled, TimedOut, Closed, Left, Right }
 
+// Only a completed selection exposes flags to a caller. A pending poll
+// and either successful input have no terminal condition.
+eq struct _PairStatus(bool cancelled, bool timed_out, bool closed);
+
+// Keep cancellation, deadline and both-closed results mutually exclusive.
+fn _pair_status(_Choice outcome) -> _PairStatus {
+    _PairStatus(outcome == _Choice::Cancelled,
+                outcome == _Choice::TimedOut,
+                outcome == _Choice::Closed)
+}
+
 // Check cancellation first, then the deadline. A simultaneous message
 // stays in the queue in both cases. Alternate the first queue only when
 // the pair is actually polled. Closed inputs stay disabled on later polls.

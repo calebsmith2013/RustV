@@ -156,7 +156,7 @@ def type_metadata(api, records):
             comparisons[key] = ("ord" if "ord" in modifiers else
                                 "eq" if "eq" in modifiers or "copy" in modifiers else "none")
     # The channel and its two endpoints default to strings in the SDK.
-    source = (ROOT / "stdlib/modules/task/task_channels.rs").read_text(encoding="utf-8")
+    source = (ROOT / "stdlib/modules/task/task_channels.rv").read_text(encoding="utf-8")
     for name in re.findall(r"pub (?:type|struct) (\w+)<T = String>", source):
         declared["task", name] = "T=text"
     arities = {}

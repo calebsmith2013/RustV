@@ -3097,7 +3097,7 @@ the initial discovery response before counting calls. Otherwise the
 server may start just inside or outside the first trial.
 
 Run `python3 tools/contracts.py stdlib.task_inspection --stage 2 --replay 16676212159154118799 --sdk-coverage --timeout 1200`.
-`stdlib/modules/task/task_channels.rs` registers `task.send` before it
+`stdlib/modules/task/task_channels.rv` registers `task.send` before it
 checks for free space. `stdlib/trace.rs` can sample that wait during
 setup. In `tests/contracts/stdlib/task_inspection.rv`, prefill with
 `try_send`, check that one more send would block and inspect only the

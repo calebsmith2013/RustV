@@ -259,6 +259,8 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/task_buffer.rs build/task_buffer-stage2.rs
 	build/rustv2 project lower stdlib/modules/task/task_gate.rv >build/task_gate-stage2.rs
 	cmp build/task_gate.rs build/task_gate-stage2.rs
+	build/rustv2 project lower stdlib/modules/task/task_channels.rv >build/task_channels-stage2.rs
+	cmp build/task_channels.rs build/task_channels-stage2.rs
 	build/rustv2 project lower stdlib/modules/task/task_jobs.rv >build/task_jobs-stage2.rs
 	cmp build/task_jobs.rs build/task_jobs-stage2.rs
 	build/rustv2 project lower stdlib/modules/task/task_pool.rv >build/task_pool-stage2.rs

@@ -570,7 +570,7 @@ NATIVE_INTERFACES = {
     "qr": ("adapter.rv",),
     "raster": ("adapter.rv", "filters.rv"),
     "sdl": ("adapter.rv",),
-    "task": ("task_cache.rv", "task_pool.rv", "task_jobs.rv"),
+    "task": ("task_cache.rv", "task_pool.rv", "task_jobs.rv", "task_channels.rv"),
 }
 
 

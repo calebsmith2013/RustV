@@ -400,12 +400,14 @@ fn test_pair_priority() -> result<unit> {
             some(true)
         });
         test.equal(stopped, _Choice::Cancelled);
+        test.equal(_pair_status(stopped), _PairStatus(true,false,false));
         test.equal(probes, [_Interest::Cancellation]);
         let timer = select_pair(|| { turns += 1; n }, |input| {
             push(probes, input);
             some(input != _Interest::Cancellation)
         });
         test.equal(timer, _Choice::TimedOut);
+        test.equal(_pair_status(timer), _PairStatus(false,true,false));
         test.equal(turns, 0);
         test.equal(probes, [_Interest::Cancellation, _Interest::Cancellation, _Interest::Deadline]);
         for left in [none::<bool>(), some(false), some(true)] {
@@ -425,6 +427,7 @@ fn test_pair_priority() -> result<unit> {
                     else if is_none(left) && is_none(right) { _Choice::Closed }
                     else { _Choice::Pending };
                 test.equal(choice, expected);
+                test.equal(_pair_status(choice),_PairStatus(false,false,expected==_Choice::Closed));
                 test.equal(pulls, if leading == ready { 1 } else { 2 });
             }
         }
