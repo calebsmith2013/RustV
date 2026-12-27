@@ -937,6 +937,12 @@ for wheel transfer, page movement, capture and clipping. Keep `ui_view`
 mapped to `ui`. Replay `255` for a slider that extends left of the
 screen. A captured pointer at screen zero can still be inside the
 original track. Calculate its local pixel before applying insets.
+Run `python3 tools/contracts.py stdlib.ui --stage 2 --from-input 0 --cases 342 --sdk-coverage --timeout 1200`
+for `test_ui_menu_tab_order`. There are 171 anchor heights and the
+second pass reverses the direction of Tab at each height. At y=90
+both sides fit four 20-pixel rows and the menu opens below. Compare
+Escape and both Tab directions with a plain release from the same
+capture. The right edge is outside the menu even if it is on screen.
 
 Run `python3 tools/contracts.py stdlib.ui_canvas --stage 2 --seed 428651 --cases 2048`.
 Keep `fit_canvas`, `canvas_center` and `canvas_resize` in generated trials.

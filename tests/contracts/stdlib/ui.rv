@@ -1427,3 +1427,58 @@ fn test_ui_menu_input_limits() -> result<unit> {
         ok(())
     })
 }
+
+// Tab must dismiss the modal menu before interpreting the pointer
+// release. Only a clean Tab event reaches the underlying controls.
+fn test_ui_menu_tab_order() -> result<unit> {
+    let names = ["name","notify","level","mode","count","memo","help","cancel","ok"];
+    let initial = ui.view(ui_fixture()?,list<ui.Pane>())?;
+    trials(|n| {
+        let index = n%list_len(names);
+        let reverse = (n/list_len(names))%2==1;
+        let step = if reverse { list_len(names)-1 } else { 1 };
+        let view = ui.view_focus(initial,some(names[index]))?;
+        let d = ui.desktop(view,l.Rect(0,0,160,180),20)?;
+        let anchor = l.Rect(draw(n,0)%151,n%171,10,10);
+        let open = ui.open_menu(d,anchor,90,ui_commands(),some("open"))?;
+        let bounds = ui_popup(open)?.bounds;
+        let left = if anchor.x>70 { 70 } else { anchor.x };
+        // Neither side fits five rows when the anchor straddles the middle.
+        let height = if anchor.y>70 && anchor.y<100 { 80 } else { 100 };
+        // At y=90 the sides tie at four rows and the popup opens below.
+        let top = if anchor.y<=90 { anchor.y+10 } else { anchor.y-height };
+        test.equal(bounds,l.Rect(left,top,90,height));
+        let x = bounds.x+draw(n,2)%bounds.width;
+        let y = bounds.y+draw(n,3)%20;
+        let held = ui.dispatch(open,ui.pointer(x,y,true,true,false),n)?;
+        test.equal(ui_popup(held)?.rows[0].pressed,true);
+        let mut release = ui.pointer(x,y,false,false,true);
+        release.key = ui.Key::Tab;
+        release.shift = reverse;
+        let moved = ui.dispatch(held,release,n)?;
+        test.equal(ui.popup(moved),none());
+        test.equal(ui.chosen(moved),none());
+        test.equal(ui.action(ui_window(moved)),none());
+        test.equal(ui.focused(ui_window(moved)),some(names[(index+step)%list_len(names)]));
+        // Escape also dismisses, but leaves focus in place.
+        release.key = ui.Key::Escape;
+        let escaped = ui.dispatch(held,release,n)?;
+        test.equal(ui.popup(escaped),none());
+        test.equal(ui.chosen(escaped),none());
+        test.equal(ui.focused(ui_window(escaped)),some(names[index]));
+        // The right edge belongs to the outside. Releasing there
+        // clears capture, while a new press dismisses the menu.
+        let edge = bounds.x+bounds.width;
+        let dropped = ui.dispatch(held,ui.pointer(edge,y,false,false,true),n)?;
+        test.equal(ui_popup(dropped)?.rows[0].pressed,false);
+        test.equal(ui.chosen(dropped),none());
+        let closed = ui.dispatch(dropped,ui.pointer(edge,y,true,true,false),n)?;
+        test.equal(ui.popup(closed),none());
+        test.equal(ui.chosen(closed),none());
+        // The same snapshot still has a live capture without Tab.
+        let selected = ui.dispatch(held,ui.pointer(x,y,false,false,true),n)?;
+        test.equal(ui.chosen(selected),some(ui_commands()[0]));
+        test.equal(ui.focused(ui_window(selected)),some(names[index]));
+        ok(())
+    })
+}

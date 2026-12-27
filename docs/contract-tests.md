@@ -4129,6 +4129,14 @@ whether returning to the grab point restores the exact original offset.
 They also check disabled controls, replacement by name, the smallest
 scrollable size, and the limits of 128 panes and 64-bit coordinates.
 
+Run `python3 tools/contracts.py stdlib.ui --stage 2 --from-input 0 --cases 342`
+to place a menu at each possible anchor height on the test desktop.
+The test holds the first command down and compares releases from
+the same state. A plain release chooses the command. Adding Tab or
+Shift+Tab dismisses it and moves focus forward or backward. Escape keeps focus
+in place. A release on the right edge only drops capture, while a
+new press there closes the menu.
+
 Run `python3 tools/contracts.py stdlib.ui_canvas --stage 2 --seed 428651 --cases 2048`
 to check aspect ratios and pointer positions after resizing. The
 [canvas tests](../tests/contracts/stdlib/ui_canvas.rv) center a source
