@@ -309,3 +309,74 @@ fn test_regex_unicode_runs() -> result<unit> {
         ok(())
     })
 }
+
+// Compare a folded byte range to individual ASCII pairs. Ranges may
+// start in one alphabet and end in the other, including punctuation.
+fn test_regex_ascii_fold_ranges() -> result<unit> {
+    let edges = [(0,64),(64,65),(65,65),(65,90),(89,91),(91,96),(96,97),
+                 (97,122),(122,123),(123,127),(64,123),(76,110),(127,128),
+                 (128,255),(0,255),(255,255)];
+    let table = option_ok_or(bytes.from_octets([for c in 0..256 { c }]),"byte table")?;
+    trials(|n| {
+        let a = draw(n,0)%256;
+        let b = draw(n,1)%256;
+        let (low,high) = if n < list_len(edges) { edges[n] }
+            else if a <= b { (a,b) } else { (b,a) };
+        let left = encoding.hex(option_ok_or(bytes.from_octets([low]),"left")?);
+        let right = encoding.hex(option_ok_or(bytes.from_octets([high]),"right")?);
+        let range = "\\x" + left + "-\\x" + right;
+        let data = if n < list_len(edges) { table } else { sample_bytes(n,n%41) };
+        for negate in [false,true] {
+            let sign = if negate { "^" } else { "" };
+            let expression = "(?i-u:[" + sign + range + "])";
+            let source = compile_bytes(expression,false,false,false)?;
+            let sdk = regex.compile_bytes(expression,false,false,false)?;
+            let mut keep = list<int>();
+            for i in 0..bytes.len(data) {
+                let c = data[i];
+                let letter = (65 <= c && c <= 90) || (97 <= c && c <= 122);
+                let other = if letter { c ^ 32 } else { c };
+                let inside = (low <= c && c <= high) || (low <= other && other <= high);
+                if inside == negate { push(keep,c); }
+            }
+            let expected = option_ok_or(bytes.from_octets(keep),"remaining bytes")?;
+            let found = bytes.len(expected) < bytes.len(data);
+            test.equal(matches_bytes(source,data),found);
+            test.equal(regex.matches_bytes(sdk,data),found);
+            test.equal(replace_bytes(source,data,b"",0,true),expected);
+            test.equal(regex.replace_bytes(sdk,data,b"",0,true),expected);
+            if !negate {
+                test.equal(is_ok(compile(expression)),high < 128);
+                test.equal(is_ok(regex.compile(expression)),high < 128);
+            }
+        }
+        ok(())
+    })
+}
+
+// Unicode simple folding includes the Kelvin sign and long s. The same
+// two ASCII letters in a byte-mode class have only one partner each.
+fn test_regex_unicode_fold_offsets() -> result<unit> {
+    trials(|n| {
+        let (letter,lower,extra) = if n%2 == 0 { ("K","k","K") } else { ("S","s","ſ") };
+        let pad = text.repeat("🌱",n/2%9);
+        let input = pad + extra + lower + "雪" + letter + extra;
+        let start = text.byte_len(pad);
+        let middle = start + text.byte_len(extra);
+        let last = middle + 4;
+        let end = text.byte_len(input);
+        for ascii in [false,true] {
+            let flags = if ascii { "i-u" } else { "i" };
+            let expression = "(?" + flags + ":[" + letter + "]+)";
+            let source = compile(expression)?;
+            let sdk = regex.compile(expression)?;
+            let left = if ascii { (middle,middle+1,lower) } else { (start,middle+1,extra+lower) };
+            let right = if ascii { (last,last+1,letter) } else { (last,end,letter+extra) };
+            let a = [for m in find_all(source,input) { (m.start,m.end,m.text) }];
+            let b = [for m in regex.find_all(sdk,input) { (m.start,m.end,m.text) }];
+            test.equal(a,[left,right]);
+            test.equal(b,[left,right]);
+        }
+        ok(())
+    })
+}

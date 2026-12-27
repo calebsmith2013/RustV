@@ -1679,3 +1679,5 @@ Integrity	compiler.expressions	test_compiler_argument_edges	compiler.constrain_a
 Integrity	stdlib.raster_svg_filters	test_svg_filter_gamma	raster.decode_svg	Compare channel complements in sRGB and linear light before and after a shifted pass
 Limits	stdlib.raster_svg_filters	test_svg_filter_local_units	raster.decode_svg	Check fractional offsets, clipped primitive regions and empty filter output across a full viewport
 Integrity	stdlib.qr	test_qr_version_fields	qr.encode qr.size qr.version qr.dark qr.image qr.read_bytes	Verify both version fields, byte capacities and decoded payloads for versions 7 through 10 and alignment patterns in version 32
+Limits	stdlib.regex_budget	test_regex_ascii_fold_ranges	regex.compile regex.compile_bytes regex.matches_bytes regex.replace_bytes	Compare folded byte ranges and their complements with ASCII pairs, exact retained bytes and text pattern limits.
+Integrity	stdlib.regex_budget	test_regex_unicode_fold_offsets	regex.compile regex.find_all	Check Kelvin sign and long s case partners, match text and UTF-8 offsets with Unicode folding enabled and disabled.

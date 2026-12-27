@@ -317,6 +317,14 @@ several minutes to check 67,108,864 token visits and one extra input
 byte. Distinct bytes within each sample keep the reduction per pass
 predictable without reproducing the trainer.
 
+Run `python3 tools/contracts.py stdlib.regex_budget --stage 2 --from-input 0 --cases 16 --sdk-coverage --timeout 1200`.
+In `test_regex_ascii_fold_ranges` these inputs cover both sides of each
+ASCII alphabet and 127/128. Check all 256 octets against each range and
+its complement before sampling random endpoints. Fold only letters in
+the reference calculation. Keep the Kelvin sign and long s in
+`test_regex_unicode_fold_offsets` to distinguish ASCII from Unicode folds
+in the direct and SDK copies of `core/regex/regex_unicode.rv`.
+
 Run `python3 tools/contracts.py stdlib.regex --stage 2 --from-input 0 --cases 256 --sdk-coverage --timeout 2400`.
 In `test_regex_ascii_shorthands`, keep the non-ASCII whitespace, digit
 and invalid byte after the test byte. Check complements against the
