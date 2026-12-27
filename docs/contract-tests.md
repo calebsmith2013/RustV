@@ -1007,7 +1007,10 @@ paths with missing edges and use the rest to predict the longest path,
 the distance from either of two sources and which edges are redundant.
 They also restore a search with an impossible distance or a broken
 predecessor chain. Replay `18446744073709551615` for a complete acyclic
-graph and `0` for the empty edge set.
+graph and `0` for the empty edge set. Use `--from-input 0 --cases 81` to
+check complete graphs on zero through eight vertices, including repeated
+edges, loops and every prefix of the vertex list. Another trial closes a
+chain into a ring and checks the length and every step of the cycle.
 
 ```sh
 python3 tools/contracts.py stdlib.graph --stage 2 --cases 1024 --seed 1240137 --sdk-coverage --timeout 1200 --report build/contracts/graph.json

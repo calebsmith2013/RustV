@@ -314,3 +314,122 @@ fn test_graph_dag_paths() -> result<unit> {
         ok(())
     })
 }
+
+// A complete digraph with loops has exactly size squared distinct edges.
+// Supply the same links twice and ask for subsets with repeated and absent keys.
+fn test_graph_dense_limits() -> result<unit> {
+    trials(|n| {
+        let size = n%9;
+        let missing = MAX_INT-size;
+        let keys = [for i in 0..size { MAX_INT-(size-1-i) }];
+        let mut pairs = list<(int,int)>();
+        let mut upper = list<(int,int)>();
+        for x in keys {
+            for y in keys {
+                push(pairs,(x,y));
+                if x<=y { push(upper,(x,y)); }
+            }
+        }
+        let mut repeated = pairs;
+        list_extend(repeated,pairs);
+        let full = g.directed(repeated);
+        test.equal(g.edges(full),pairs);
+        test.equal(g.edges(g.undirected(upper)),pairs);
+        test.equal(g.edges(g.transpose(full)),pairs);
+        test.equal(g.nodes(full),keys);
+        test.equal(g.node_count(full),size);
+        test.equal(g.edge_count(full),size*size);
+        test.equal(g.sources(full),list<int>());
+        test.equal(g.sinks(full),list<int>());
+        test.equal(g.isolated(full),list<int>());
+        let ins = g.in_degrees(full);
+        let outs = g.out_degrees(full);
+        test.equal((map_len(ins),map_len(outs)),(size,size));
+        for k in keys {
+            test.equal(g.neighbors(full,k),keys);
+            test.equal(g.predecessors(full,k),keys);
+            test.equal((map_get(ins,k),map_get(outs,k)),(some(size),some(size)));
+        }
+        test.expect(!g.has_node(full,missing),"extra vertex");
+        test.equal(g.neighbors(full,missing),list<int>());
+        test.equal(g.predecessors(full,missing),list<int>());
+        let split = (n/9)%(size+1);
+        let prefix = keys[..split];
+        let mut requested = [missing,missing];
+        list_extend(requested,prefix);
+        list_extend(requested,prefix);
+        let part = g.induced(full,requested);
+        test.equal(g.nodes(part),prefix);
+        test.equal(g.edge_count(part),split*split);
+        let extra = g.add_node(part,missing);
+        test.equal(g.isolated(extra),[missing]);
+        let both = g.intersection(extra,full);
+        test.equal(g.nodes(both),prefix);
+        test.equal(g.edges(both),g.edges(part));
+        let merged = g.union(extra,full);
+        test.equal(g.node_count(merged),size+1);
+        test.equal(g.edges(merged),pairs);
+        test.equal(g.nodes(g.remove_node(merged,missing)),keys);
+        if size>0 {
+            let cut = g.disconnect(g.disconnect(full,MAX_INT,MAX_INT),MAX_INT,MAX_INT);
+            test.equal(g.edge_count(cut),size*size-1);
+            test.expect(!g.has_edge(cut,MAX_INT,MAX_INT),"self loop after disconnect");
+            test.equal(g.edges(g.connect(cut,MAX_INT,MAX_INT)),pairs);
+            let smaller = g.remove_node(full,MAX_INT);
+            test.equal(g.edge_count(smaller),(size-1)*(size-1));
+            test.equal(g.node_count(smaller),size-1);
+        }
+        test.equal(g.edges(full),pairs);
+        ok(())
+    })
+}
+
+// Use descending keys. A chain has the longest possible shortest path.
+// Closing its last edge produces a cycle of size+1 entries including the repeat.
+fn test_graph_path_limits() -> result<unit> {
+    trials(|n| {
+        let size = 1+n%12;
+        let keys = [for i in 0..size { MAX_INT-i }];
+        let first = keys[0];
+        let last = keys[size-1];
+        let absent = last-1;
+        let links = [for i in 1..size { (keys[i-1],keys[i]) }];
+        let line = g.add_node(g.directed(links),first);
+        let distances = g.distances_from(line,[absent,first,first,absent]);
+        test.equal(map_len(distances),size);
+        let routes = g.routes(line,first);
+        test.equal(g.distance(routes,absent),none());
+        for i,key in keys {
+            test.equal(map_get(distances,key),some(i));
+            test.equal(g.distance(routes,key),some(i));
+        }
+        test.equal(g.depth_first(line,first),keys);
+        test.equal(g.shortest_path(line,first,last),some(keys));
+        test.equal(g.shortest_path(line,last,absent),none());
+        test.equal(g.reachable(line,last,first),size==1);
+        test.equal(g.longest_path(line)?,keys);
+        test.equal(g.topological(line)?,keys);
+        test.equal(g.topological_layers(line)?,[for k in keys { [k] }]);
+        let dense = g.closure(line);
+        test.equal(g.edge_count(dense),size*(size-1)/2);
+        test.equal(g.edge_count(g.reduction(dense)?),size-1);
+        let ring = g.connect(line,last,first);
+        let some(walk) = g.cycle(ring) else { return err("missing cycle"); };
+        test.equal(list_len(walk),size+1);
+        test.equal(walk[0],walk[size]);
+        test.equal(set_len(set_from(walk)),size);
+        for i in 0..size { test.expect(g.has_edge(ring,walk[i],walk[i+1]),"cycle edge"); }
+        test.expect(!g.is_acyclic(ring),"ring accepted as acyclic");
+        test.equal(is_some(g.bipartition(ring)),size%2==0);
+        test.equal(g.edge_count(g.closure(ring)),size*size);
+        test.equal(g.reachable(ring,last,first),true);
+        let mut ascending = keys;
+        list_reverse(ascending);
+        test.equal(g.components(ring),[ascending]);
+        test.equal(g.strong_components(ring),[ascending]);
+        let folded = g.condensation(ring);
+        test.equal(g.nodes(folded),[ascending]);
+        test.equal(g.edge_count(folded),0);
+        ok(())
+    })
+}

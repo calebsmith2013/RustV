@@ -3670,6 +3670,10 @@ distances and `stdlib/ranges.rv` for scheduling). In `test_graph_dag_paths`
 the low ten bits select edges in topological order. Keep the node keys out
 of numeric order so that the longest path tie check exercises key ordering.
 Run `python3 tools/contracts.py stdlib.graph --stage 2 --cases 1024 --seed 1240137 --sdk-coverage --timeout 1200`.
+Use `--from-input 0 --cases 81` for all size and subset combinations in
+`test_graph_dense_limits`. In `test_graph_path_limits` a descending chain
+of n keys has a shortest path with n vertices. Closing it visits n+1 keys
+including the repeat. Keep the one-node loop in this sweep.
 Run `python3 tools/contracts.py stdlib.ids stdlib.ids_sequence --stage 2 --from-input 0 --cases 275 --sdk-coverage --timeout 2400`.
 Keep the network bit and parser checks in `stdlib.ids`. The
 `ids_sequence` suite links `core/ids/ids.rv` and the `_suffix` function
