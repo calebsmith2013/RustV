@@ -14,6 +14,7 @@ use std::{
 struct Slots {
     closed: bool,
     free: usize,
+    limit: usize,
     next: u128,
     waiting: BTreeMap<u128, Waker>,
 }
@@ -30,7 +31,7 @@ impl Slots {
     // Reserve the slot by removing the ticket. Later arrivals cannot use
     // that capacity, even if its owner has not run again.
     fn give(&mut self, bool owns) -> Option<Waker> {
-        match state::rv__return_slot(self.closed, self.free as u64, owns, !self.waiting.is_empty()) {
+        match state::rv__return_slot(self.closed, self.free as u64, self.limit as u64, owns, !self.waiting.is_empty()) {
             HandOff::v_Keep => None,
             HandOff::v_Transfer => self.waiting.pop_first().map(|(_, w)| w),
             HandOff::v_Restore(free) => {
@@ -102,14 +103,26 @@ impl Semaphore {
 
     // Start with no reservations. Never preallocate per possible slot.
     pub fn new(usize free) -> Self {
-        assert!(free <= Self::MAX_PERMITS);
+        Self::with_capacity(free, free)
+    }
+
+    // Hold at most one outstanding wake per unit of work. A single
+    // slot coalesces repeated event notifications, while a pool can
+    // remember every job submitted before its idle workers start.
+    pub(super) fn empty(usize limit) -> Self {
+        Self::with_capacity(0, limit)
+    }
+
+    // Returning a slot moves one waiter or increments the bounded count.
+    fn with_capacity(usize free, usize limit) -> Self {
+        assert!(free <= limit && limit <= Self::MAX_PERMITS);
         Self(Lock::new(Slots {
-            closed: false, free, next: 0, waiting: BTreeMap::new(),
+            closed: false, free, limit, next: 0, waiting: BTreeMap::new(),
         }))
     }
 
     // Charge the executor's cooperative budget on completed waits only.
-    async fn enter(&self) -> bool {
+    pub(super) async fn enter(&self) -> bool {
         let mut claim = Claim { gate: self, ticket: None };
         await_rust(poll_fn(|cx| {
             let budget = std::task::ready!(tokio::task::coop::poll_proceed(cx));
@@ -125,7 +138,7 @@ impl Semaphore {
     }
 
     // Return exactly one unit of capacity, waking at most one waiter.
-    fn release(&self) {
+    pub(super) fn release(&self) {
         let next = self.0.lock().unwrap().give(true);
         wake(next);
     }

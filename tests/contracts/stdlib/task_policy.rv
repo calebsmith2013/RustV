@@ -907,7 +907,8 @@ fn test_slot_reservations_and_returns() -> result<unit> {
                         test.equal(admitted,_Admission::Enter(free-debit));
                     }
                     for queued in [true,false] {
-                        let returned = _return_slot(closed,free,owns,queued);
+                        let returned = _return_slot(closed,free,MAX_INT,owns,queued);
+                        test.equal(_return_slot(closed,free,free,owns,false),_HandOff::Keep);
                         if !owns || closed { test.equal(returned,_HandOff::Keep); }
                         else if !queued { test.equal(returned,_HandOff::Restore(free+1)); }
                         else { test.equal(returned,_HandOff::Transfer); }

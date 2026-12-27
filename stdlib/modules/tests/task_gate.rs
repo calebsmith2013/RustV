@@ -139,3 +139,30 @@ fn callbacks_may_reenter_after_a_handoff() {
     drop(wait);
     assert!(lock.try_lock().is_some());
 }
+
+#[test]
+fn bounded_notifications_preserve_bursts_and_coalesce_surplus() {
+    let ready = Semaphore::empty(2);
+    let start = || Box::pin(ready.enter());
+    let signal = Arc::new(Signal::default());
+    for _ in 0..10 {
+        ready.release();
+    }
+    assert!(done(poll(&mut start(), &signal)));
+    assert!(done(poll(&mut start(), &signal)));
+    let (mut a, mut b, mut c) = (start(), start(), start());
+    assert!(poll(&mut a, &signal).is_pending());
+    assert!(poll(&mut b, &signal).is_pending());
+    assert!(poll(&mut c, &signal).is_pending());
+    ready.release();
+    ready.release();
+    assert_eq!(signal.count(), 2);
+    assert!(done(poll(&mut b, &signal)));
+    drop(a);
+    assert_eq!(signal.count(), 3);
+    assert!(done(poll(&mut c, &signal)));
+    assert!(poll(&mut start(), &signal).is_pending());
+    ready.close();
+    ready.release();
+    assert!(!done(poll(&mut start(), &signal)));
+}

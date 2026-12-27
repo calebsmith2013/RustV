@@ -13,7 +13,6 @@ use std::{
 };
 use super::task_set::Jobs;
 use crate::task_gate::{Mutex as AsyncMutex, MutexGuard, Permit, Semaphore};
-use tokio::sync::Notify;
 
 struct Job {
     family: Arc<Cancellation>,
@@ -30,7 +29,7 @@ struct Waiting {
 struct Queue {
     workers: state::rv__Workers,
     waiting: Mutex<Waiting>,
-    available: Notify,
+    available: Semaphore,
     slots: Arc<Semaphore>,
 }
 
@@ -49,8 +48,7 @@ impl Queue {
     }
 
     async fn serve(&self) {
-        // Release both the queue slot and the registered wakeup before
-        // running user code. Only idle workers should receive new jobs.
+        // Return the admission slot before running the accepted job.
         while let Some(job) = self.next().await {
             drop(job.slot);
             job.work.await;
@@ -59,17 +57,13 @@ impl Queue {
 
     async fn next(&self) -> Option<Job> {
         loop {
-            // Register before checking the queue. Concurrent notifications
-            // must wake distinct idle workers, even on a burst of jobs.
-            let mut ready = std::pin::pin!(self.available.notified());
-            ready.as_mut().enable();
-            {
-                let mut waiting = self.waiting.lock().unwrap();
-                if waiting.closed || !waiting.jobs.is_empty() {
-                    return waiting.jobs.pop_front();
-                }
+            // Each submission posts one wake. A discarded job can leave
+            // a stale wake, so always recheck under the queue lock.
+            self.available.enter().await;
+            let mut waiting = self.waiting.lock().unwrap();
+            if waiting.closed || !waiting.jobs.is_empty() {
+                return waiting.jobs.pop_front();
             }
-            ready.await;
         }
     }
 
@@ -104,7 +98,7 @@ pub async fn rv_pool(workers: u64) -> Result<Pool, String> {
     state::rv_pool(workers, |index, plan| {
         let worker = queue.get_or_insert_with(|| Arc::new(Queue {
             waiting: Mutex::default(),
-            available: Notify::new(),
+            available: Semaphore::empty(state::rv_pool_size(plan.clone()) as usize),
             slots: Arc::new(Semaphore::new(state::rv_pool_size(plan.clone()) as usize)),
             workers: plan,
         })).clone();
@@ -137,7 +131,7 @@ impl rustv_std::RvAction<(bool,), Option<bool>> for Drain<'_> {
             let queue = &self.pool.queue;
             queue.waiting.lock().unwrap().closed = true;
             queue.slots.close();
-            queue.available.notify_waiters();
+            queue.available.close();
             self.tasks = Some(self.pool.tasks.lock().await);
         }
         self.tasks.as_mut().expect("join lock").join_next().await.map(|job| job.is_ok())
@@ -175,7 +169,7 @@ pub struct Batch<T> {
     queue: Arc<Queue>,
     stop: Arc<Cancellation>,
     sealed: Cancellation,
-    drained: Notify,
+    drained: Semaphore,
 }
 
 pub type Scope<T> = Arc<Batch<T>>;
@@ -197,7 +191,7 @@ impl<T> Batch<T> {
         self.state.lock().unwrap().update(|old| state::rv__scope_end(old, None));
         self.sealed.cancel();
         while self.state.lock().unwrap().status.p_pending != 0 {
-            self.drained.notified().await;
+            self.drained.enter().await;
         }
         let (error, items) = {
             let mut state = self.state.lock().unwrap();
@@ -252,7 +246,7 @@ pub async fn rv_scope<T>(
         queue: queue.clone(),
         stop: Arc::new(Cancellation::new()),
         sealed: Cancellation::new(),
-        drained: Notify::new(),
+        drained: Semaphore::empty(1),
     });
     let mut owner = Owner(Some(scope.clone()));
     // A failed child can interrupt a body blocked on another child.
@@ -269,8 +263,10 @@ struct Child<T>(Scope<T>);
 impl<T> Drop for Child<T> {
     fn drop(&mut self) {
         let mut state = self.0.state.lock().unwrap();
-        if state.update(state::rv__scope_complete) {
-            self.0.drained.notify_one();
+        let drained = state.update(state::rv__scope_complete);
+        drop(state);
+        if drained {
+            self.0.drained.release();
         }
     }
 }
@@ -327,6 +323,6 @@ where
     });
     drop(state);
     drop(waiting);
-    queue.available.notify_one();
+    queue.available.release();
     Ok(())
 }

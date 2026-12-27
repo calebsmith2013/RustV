@@ -2,7 +2,7 @@
 // Bounded event delivery shared by individual and coalescing readers.
 use rustv_std::RvList;
 use std::{path::PathBuf, sync::Mutex};
-use tokio::sync::Notify;
+use crate::task_gate::Semaphore;
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/watch_queue.rs"));
 
@@ -23,12 +23,17 @@ impl Change {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct Events {
     // Allocate the two stacks on the first edit. Move the queue into
     // RustV while holding the lock so unique lists can reuse their storage.
     queue: Mutex<Option<rustv::rv__Events<Change>>>,
-    ready: Notify,
+    ready: Semaphore,
+}
+
+impl Default for Events {
+    fn default() -> Self {
+        Self { queue: Mutex::default(), ready: Semaphore::empty(1) }
+    }
 }
 
 impl Events {
@@ -42,7 +47,7 @@ impl Events {
             Change::rescan,
         ));
         drop(queue);
-        self.ready.notify_one();
+        self.ready.release();
     }
 
     pub(crate) async fn take(&self, coalesce: bool) -> Change {
@@ -57,14 +62,17 @@ impl Events {
                     };
                     if more {
                         *queue = Some(rest);
-                        self.ready.notify_one();
+                    }
+                    drop(queue);
+                    if more {
+                        self.ready.release();
                     }
                     if let Some(first) = first {
                         return first;
                     }
                 }
             }
-            self.ready.notified().await;
+            self.ready.enter().await;
         }
     }
 }

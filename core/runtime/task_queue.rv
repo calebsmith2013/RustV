@@ -100,7 +100,10 @@ fn _admit_slot(bool closed, int free, bool reserved) -> _Admission {
 
 // Cancelling an ordinary waiter removes its place without creating space.
 // Once closed, no later return or cancellation may reopen the pool.
-fn _return_slot(bool closed, int free, bool owns, bool queued) -> _HandOff {
+fn _return_slot(bool closed, int free, int limit, bool owns, bool queued) -> _HandOff {
     if closed || !owns { return _HandOff::Keep; }
-    if queued { _HandOff::Transfer } else { _HandOff::Restore(free+1) }
+    if queued { return _HandOff::Transfer; }
+    // Repeated notifications may accumulate while all consumers are busy.
+    if free>=limit { return _HandOff::Keep; }
+    _HandOff::Restore(free+1)
 }
