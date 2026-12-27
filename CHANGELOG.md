@@ -403,6 +403,7 @@
 
 ### Fixed
 
+- The [WebSocket client guide](docs/api/net.md#exchange-websocket-messages) links to the verified TCP example in Markdown and in both HTML manuals.
 - Clean [portable](docs/portable-sdk.md) and native Gitbox SDK builds generate the archive and compression sources before compiling the Rust source importer.
 - [Contract coverage](docs/contract-tests.md) now records calls and source locations immediately after a prompt with no newline. Blank lines between measurements can no longer displace failure messages. Measured SDK builds keep the standalone Zstandard package free of SDK dependencies while recording shared stream helpers in the SDK.
 - [Test Lab](docs/contract-tests.md#use-test-lab) links the SQL Server TLS policy check to the socket upgrade and all three session entry points. The contract runner checks both source files behind bounded stream reads.

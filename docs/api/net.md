@@ -264,7 +264,7 @@ fn main() -> result<unit> {
 
 ### `net.ws_connect`
 
-Open a `ws://` or `wss://` URL. The timeout covers name resolution, connection and handshake. TLS uses the same bundled roots as [verified TCP](#nettcp_start_tls). URL credentials and fragments return errors.
+Open a `ws://` or `wss://` URL. The timeout covers name resolution, connection and handshake. TLS uses the same bundled roots as [verified TCP](#upgrade-tcp-to-verified-tls). URL credentials and fragments return errors.
 
 ### `net.ws_accept`
 

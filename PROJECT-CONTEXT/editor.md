@@ -72,6 +72,11 @@ Compare the filename, source and attachment snapshot before applying a visual ed
 `docs/tiles.js` recognizes typed `list<list<int>>` bindings to `json.decode(embed_text(...))?` relative to the open source tab. Keep file selection static, validate integer rows, preserve whitespace and replace changed attachments in one undoable operation. `docs/editor.js` passes the same snapshot to the file panel, draft and ZIP exporter.
 
 Run `node tests/browser/tiles.cjs` and, after `make docs`, `node tests/browser/tiles_browser.cjs`.
+Use the topic heading for cross-links within an API module. For example,
+`#upgrade-tcp-to-verified-tls` in `docs/api/net.md` resolves both on GitHub
+and through `api_routes` in `tools/docs_read.py`. A Markdown symbol slug
+can differ from its interactive call route. Verify with `make docs`.
+
 `tools/build_docs.py` checks links to tools after all guide and API examples
 are available. `tools/docs_read.py` points those links at the interactive
 manual, including offline.
