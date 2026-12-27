@@ -80,6 +80,7 @@ record	db.Config	int port	text user	text database	int timeout_ms
 record	db.Remote	text hostname	db.Config config	option<bytes> authority
 record	db.Statement	text sql	list<option<text>> values
 record	db.Table	list<text> columns	list<list<option<text>>> rows	int affected
+record	decimal.Value
 record	devices.Button
 record	devices.Calibration
 record	devices.Encoder

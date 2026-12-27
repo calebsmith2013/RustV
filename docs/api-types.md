@@ -370,6 +370,14 @@ The clamped `int offset`, `int maximum`, half-open visible range `int first` to 
 
 The source `int index`, visible `layout.Rect bounds` and `int clipped` pixels to skip at the top of this item.
 
+### `decimal.Value`
+
+An [exact amount](api/decimal.md) with up to 38 coefficient digits. The scale is part of equality. Use `decimal.compare` to compare numbers independently of the scale. Construct values with `decimal.parse` or `decimal.from_units`.
+
+### `decimal.Rounding`
+
+One of `Exact`, `TowardZero`, `AwayFromZero`, `Floor`, `Ceiling`, `HalfEven`, `HalfUp` and `HalfDown`. See the [rounding table](api/decimal.md#choose-a-rounding-rule) for positive and negative ties.
+
 ### `datagrid.Draft`
 
 A stable `text row` key, zero-based `int column`, baseline `text original`, proposed `text value`, optional `option<text> issue` and `int revision`. Retrieve it from [the edit store](api/datagrid.md#edit-a-row-across-a-sort) and keep the revision that initiated a validation or commit.

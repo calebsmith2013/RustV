@@ -127,7 +127,7 @@ check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs
 	build/rustv1 check --fast --lib examples/arduino/trace.rv
 	build/rustv1 check --fast --lib examples/arduino/meter.rv
 	build/rustv1 check --fast --lib examples/arduino/register_bank.rv
-	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/buffer.rv tests/contracts/stdlib/elf.rv tests/contracts/stdlib/pe.rv tests/contracts/stdlib/uefi.rv tests/contracts/stdlib/disk.rv tests/contracts/stdlib/fat.rv tests/contracts/stdlib/initrd.rv tests/contracts/stdlib/packed.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/buffer.rv tests/contracts/stdlib/elf.rv tests/contracts/stdlib/pe.rv tests/contracts/stdlib/uefi.rv tests/contracts/stdlib/disk.rv tests/contracts/stdlib/fat.rv tests/contracts/stdlib/initrd.rv tests/contracts/stdlib/packed.rv tests/contracts/stdlib/decimal.rv
 	build/rustv1 check --fast examples/os/compile.rv
 	build/rustv1 check --fast examples/os/inspect.rv
 	python3 tests/stages/numeric.py

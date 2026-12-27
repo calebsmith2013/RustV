@@ -165,6 +165,8 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/sensors.rs build/sensors-stage2.rs
 	build/rustv2 emit-module --sdk-module datagrid core/datagrid/datagrid.rv core/datagrid/datagrid_edits.rv -o build/datagrid-stage2.rs
 	cmp build/datagrid.rs build/datagrid-stage2.rs
+	build/rustv2 emit-module --sdk-module decimal core/decimal/decimal.rv -o build/decimal-stage2.rs
+	cmp build/decimal.rs build/decimal-stage2.rs
 	build/rustv2 emit-module core/database/db.rv -o build/db-stage2.rs
 	cmp build/db.rs build/db-stage2.rs
 	build/rustv2 emit-module core/database/mssql/mssql.rv core/database/mssql/tds_rpc.rv core/database/mssql/tds_rows.rv core/database/db_client.rv core/database/mssql/tds_session.rv core/database/mssql/tds_login.rv core/database/mssql/tds_values.rv -o build/mssql-stage2.rs

@@ -26,6 +26,7 @@ shared_module!(binary);
 shared_module!(buffer);
 shared_module!(collections);
 shared_module!(datagrid);
+shared_module!(decimal);
 shared_module!(devices);
 shared_module!(disk);
 shared_module!(dsp);

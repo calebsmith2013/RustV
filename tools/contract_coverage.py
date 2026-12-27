@@ -413,7 +413,7 @@ class Measurement:
         # stdlib/modules/text_values.rs calls the text module embedded in
         # unicode_text.rs. It also includes the shared decimal helpers.
         inputs_text = [path for path, mod in public_sources.items() if mod == "text"]
-        inputs_text.extend(["core/bytes/byte_search.rv", "core/text/decimal.rv", "core/text/decimal_shortest.rv"])
+        inputs_text.extend(["core/bytes/byte_search.rv", "core/text/decimal_parse.rv", "core/text/decimal_shortest.rv"])
         if self.detailed:
             files = {path for output, sources in modules if output.name not in STANDALONE_OUTPUTS
                      for path in sources if not path.startswith(NATIVE_ADAPTER)}

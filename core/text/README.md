@@ -30,7 +30,7 @@ Search and format Unicode text. Import with `use std text;`.
 
 ## Source files
 
-[`text.rv`](text.rv) [`decimal.rv`](decimal.rv) [`decimal_shortest.rv`](decimal_shortest.rv) [`math_text.rv`](math_text.rv) [`text_case.rv`](text_case.rv) [View all sources](.)
+[`text.rv`](text.rv) [`decimal_parse.rv`](decimal_parse.rv) [`decimal_shortest.rv`](decimal_shortest.rv) [`math_text.rv`](math_text.rv) [`text_case.rv`](text_case.rv) [View all sources](.)
 
 The [SDK adapter](../../stdlib/modules/text.rs) links the implementation to the native runtime.
 

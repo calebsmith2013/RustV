@@ -154,7 +154,7 @@ Use the [language guide](docs/language.md), [native slice rules](docs/native.md)
 
 ## Data and storage
 
-Build on [database drivers](docs/databases.md), [SQLite batches](docs/api/sqlite_store.md), [Parquet](docs/api/parquet.md), [streams](docs/api/streams.md), [archives](docs/api/archive.md) and [local storage](docs/api/storage.md).
+Build on [database drivers](docs/databases.md), [exact decimals](docs/api/decimal.md), [SQLite batches](docs/api/sqlite_store.md), [Parquet](docs/api/parquet.md), [streams](docs/api/streams.md), [archives](docs/api/archive.md) and [local storage](docs/api/storage.md).
 
 | Proposed addition | First acceptance test |
 | --- | --- |
@@ -163,7 +163,6 @@ Build on [database drivers](docs/databases.md), [SQLite batches](docs/api/sqlite
 | Additional SQL Server deployments | Add opt-in strict TDS 8.0, federated authentication and multi-result procedures. Check certificate and connection policies independently for each service. |
 | Typed query bindings and paged cursors | Check named parameters and nullable row fields against a fixture schema. Cancel a large query between pages and verify that another writer can proceed. |
 | Bounded table processing | Filter and join CSV and Parquet inputs larger than memory. Spill intermediate rows to temporary files and compare ordering, nulls and aggregates with a small in-memory model. |
-| Exact decimal values and explicit rounding | Import decimal quantities from text, aggregate them, round at a requested scale and export without passing through binary floating point. Include negative ties and overflow. |
 | Durable application documents | Save a document, its assets and undo history as one revision. Interrupt each write, recover a complete revision and detect edits made by another window. |
 | Streaming archive extraction | Select entries without loading an entire archive. Enforce destination and byte limits and leave the previous destination intact after a truncated member. |
 | Incremental directory indexing | Update an index after renames, missed watcher events and a restart. Compare it with a clean scan and avoid following directory cycles. |

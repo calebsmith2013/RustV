@@ -146,7 +146,7 @@ SYNTAX_TABLES := core/syntax/syntax_java.bin core/syntax/syntax_go.bin core/synt
 build/syntax_machine.rs: $(SYNTAX_SOURCES) $(SYNTAX_TABLES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(SYNTAX_SOURCES))
 
-PARQUET_NUMBER_SOURCES := core/text/decimal.rv core/text/decimal_shortest.rv core/parquet/parquet_number.rv
+PARQUET_NUMBER_SOURCES := core/text/decimal_parse.rv core/text/decimal_shortest.rv core/parquet/parquet_number.rv
 build/parquet_number.rs: $(PARQUET_NUMBER_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(PARQUET_NUMBER_SOURCES))
 
@@ -288,7 +288,7 @@ build/error.rs: core/error/error.rv build/rustv0 $(GENERATOR_RULES)
 
 JSON_SCAN_SOURCES := core/bytes/utf8_decode.rv core/json/json_string.rv core/json/json_path.rv \
     core/json/json_scan.rv core/json/json_raw.rv core/json/json_pages.rv core/json/json_stream.rv core/storage/storage.rv \
-    core/runtime/storage_list.rv core/json/json_value.rv core/text/decimal.rv core/json/json_numbers.rv \
+    core/runtime/storage_list.rv core/json/json_value.rv core/text/decimal_parse.rv core/json/json_numbers.rv \
     core/json/json_parse.rv core/json/json_typed.rv core/json/json_access.rv core/json/json_compact.rv \
     core/json/json_binding.rv core/json/json_groups.rv \
     core/desktop/desktop_messages.rv core/runtime/vault_json.rv core/runtime/service_json.rv \
@@ -305,7 +305,7 @@ REGEX_TEMPLATE_SOURCES := core/bytes/byte_search.rv core/bytes/utf8_decode.rv co
 build/regex_template.rs: $(REGEX_TEMPLATE_SOURCES) core/regex/unicode_regex.bin build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(REGEX_TEMPLATE_SOURCES))
 
-CSV_SOURCES := core/csv/csv.rv core/csv/csv_columns.rv core/bytes/byte_integer.rv core/csv/csv_cursor.rv core/text/decimal.rv \
+CSV_SOURCES := core/csv/csv.rv core/csv/csv_columns.rv core/bytes/byte_integer.rv core/csv/csv_cursor.rv core/text/decimal_parse.rv \
     core/text/decimal_shortest.rv core/csv/csv_float.rv core/csv/csv_input.rv core/csv/csv_output.rv
 build/csv.rs: $(CSV_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(CSV_SOURCES))
@@ -396,7 +396,7 @@ build/service.rs: $(SERVICE_SOURCES) build/rustv0 $(GENERATOR_RULES)
 build/native_core.rs: core/native/native_core.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --export-runtime $<)
 
-STATS_COLUMNS := core/stats/stats_columns.rv core/stats/table_summary.rv core/text/decimal.rv core/bytes/byte_integer.rv \
+STATS_COLUMNS := core/stats/stats_columns.rv core/stats/table_summary.rv core/text/decimal_parse.rv core/bytes/byte_integer.rv \
     core/stats/stats_fields.rv
 build/stats_columns.rs: $(STATS_COLUMNS) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(STATS_COLUMNS))

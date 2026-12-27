@@ -21,7 +21,7 @@ def normalized(power):
 
 
 def verify_table():
-    source = (ROOT / "core/text/decimal.rv").read_text(encoding="utf-8")
+    source = (ROOT / "core/text/decimal_parse.rv").read_text(encoding="utf-8")
     blocks = re.findall(r"(\d+|_) \{ _Power\((\d+), (0x\w+), (0x\w+)\) \}", source)
     assert len(blocks) == 44
     for i, (tag, exponent, high, low) in enumerate(blocks):

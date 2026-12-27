@@ -66,6 +66,7 @@ COMPILER_SOURCES += core/multipart/multipart.rv
 COMPILER_SOURCES += core/sse/sse.rv
 COMPILER_SOURCES += core/parquet/parquet.rv core/packed/packed.rv
 COMPILER_SOURCES += core/sensors/sensors.rv core/arduino/sensors_trace.rv
+COMPILER_SOURCES += core/decimal/decimal.rv
 COMPILER_SOURCES += core/datagrid/datagrid.rv core/datagrid/datagrid_edits.rv
 COMPILER_SOURCES += core/tokenizer/tokenizer.rv
 COMPILER_SOURCES += core/transformer/transformer.rv core/transformer/transformer_lora.rv
@@ -113,7 +114,7 @@ COMPILER_SOURCES += core/math/math.rv core/math/elementary.rv core/math/angles.r
 COMPILER_SOURCES += $(wildcard core/native/native_*.rv) \
     core/compression/deflate.rv core/compression/inflate.rv core/raster/raster_binary.rv core/raster/raster_png_blocks.rv \
     core/raster/raster_photo_blocks.rv $(wildcard core/raster/jpeg/*.rv core/raster/webp/*.rv)
-COMPILER_SOURCES += core/text/text.rv core/text/text_case.rv core/text/text_views.rv core/text/text_segments.rv core/text/text_ranges.rv core/text/text_storage.rv core/text/decimal.rv \
+COMPILER_SOURCES += core/text/text.rv core/text/text_case.rv core/text/text_views.rv core/text/text_segments.rv core/text/text_ranges.rv core/text/text_storage.rv core/text/decimal_parse.rv \
     core/text/decimal_shortest.rv core/text/text_decimal.rv core/text/unicode_case.bin \
     core/unicode/LICENSE.unicode.txt stdlib/modules/types/text_types.rs
 BYTE_SOURCES := core/bytes/bytes.rv core/bytes/byte_search.rv core/bytes/byte_runs.rv core/bytes/byte_segments.rv \
@@ -175,7 +176,7 @@ IMPORT_INPUTS += stdlib/zip.rs stdlib/modules/hash/sha256_stream.rs build/librar
 
 # Modules built by the shared emit-module rule in mk/library.mk.
 CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer cli collections crypto \
-    csv_file cuid datagrid db devices disk docopt dotenv dsp editing elf encoding env error_context fat firmware forms fs \
+    csv_file cuid datagrid db decimal devices disk docopt dotenv dsp editing elf encoding env error_context fat firmware forms fs \
     fs_stream geo glob graph grid history html http http_client http_stream ids initrd io iter json json_records \
     layout log math matrix modbus mqtt mssql multipart music mysql navigation net neural numeric object_id option packed \
     parallel parquet pcm pe physics plot postgres random random_native ranges regex resample result safetensors sensors seq \

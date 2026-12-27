@@ -1,0 +1,362 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exact fixed-point amounts for database columns, measurements and invoices.
+// Store the unscaled magnitude least significant digit first. Only zero has
+// an empty coefficient. Public values keep their scale, including final zeros.
+use std text as utf8;
+
+// Equal records preserve both the number and its scale. Use compare for
+// numeric ordering when the stored precision can differ between sources.
+eq struct Value(private bool negative, private list<int> coefficient, private int places);
+
+// Exact rejects discarded nonzero digits. HalfUp resolves a tie away from
+// zero and HalfDown toward zero. HalfEven keeps an even last digit.
+copy enum Rounding { Exact, TowardZero, AwayFromZero, Floor, Ceiling, HalfEven, HalfUp, HalfDown }
+
+// Drop high zero digits after subtraction or a long division.
+fn _trim(mut list<int> digits) -> list<int> {
+    while list_last(digits) == some(0) { list_pop(digits); }
+    digits
+}
+
+// Every public calculation passes this boundary after its final rounding.
+// Signless zero still retains the requested number of decimal places.
+fn _finish(bool negative, list<int> digits, int places) -> result<Value> {
+    if places > 38 { return err("decimal scale must be between 0 and 38"); }
+    if list_len(digits) > 38 { return err("decimal coefficient exceeds 38 digits"); }
+    ok(Value(negative && list_len(digits) > 0,digits,places))
+}
+
+// Parse a signed or unsigned ASCII decimal. Require digits on both sides
+// of an optional point. Do not reinterpret exponents, separators or spaces.
+fn parse(text input) -> result<Value> {
+    let size = utf8.byte_len(input);
+    if size == 0 || size > 256 { return err("expected 1 to 256 decimal bytes"); }
+    // The interpreter and native SDK both expose scalar iteration. For
+    // ASCII input each byte is one complete scalar and all indices agree.
+    let symbols = utf8.codepoints(input);
+    if list_len(symbols) != size { return err("expected ASCII decimal digits"); }
+    let sign = symbols[0];
+    let first = if sign == 43 || sign == 45 { 1 } else { 0 };
+    if first == size { return err("expected digits after the decimal sign"); }
+    let mut digits = list<int>();
+    let mut point = false;
+    let mut places = 0;
+    for i in first..size {
+        let ch = symbols[i];
+        if ch == 46 {
+            if point || i == first || i+1 == size { return err("expected digits around one decimal point"); }
+            point = true;
+        } else {
+            if ch < 48 || ch > 57 { return err("expected ASCII decimal digits"); }
+            if point { places += 1; }
+            if ch != 48 || list_len(digits) > 0 { push(digits,ch-48); }
+        }
+    }
+    list_reverse(digits);
+    _finish(sign == 45,digits,places)
+}
+
+// Convert a count of signed minor units without taking the absolute value
+// of a signed minimum in its original integer type.
+fn from_units(i64 units, int places) -> result<Value> {
+    let number = parse(i64_text(units))?;
+    _finish(number.negative,number.coefficient,places)
+}
+
+// Return the number of stored digits after the point.
+fn scale(Value value) -> int { value.places }
+
+// Return true for zero at any scale.
+fn is_zero(Value value) -> bool { list_len(value.coefficient) == 0 }
+
+// Discard only the sign. Magnitude and scale stay unchanged.
+fn absolute(Value value) -> Value { Value(false,value.coefficient,value.places) }
+
+// Reverse the sign of a nonzero amount while preserving the scale.
+fn negate(Value value) -> Value {
+    Value(!value.negative && !is_zero(value),value.coefficient,value.places)
+}
+
+// Read a decimal digit, padding the high end of a magnitude with zeros.
+fn _digit(list<int> digits, int i) -> int {
+    if i >= list_len(digits) { return 0; }
+    digits[i]
+}
+
+// Render exactly the stored precision with one leading zero for a fraction.
+// Every coefficient is bounded, so all index differences here are small.
+fn format(Value value) -> text {
+    let mut out = if value.negative { "-" } else { "" };
+    let mut n = list_len(value.coefficient);
+    if n <= value.places { n = value.places + 1; }
+    while n > 0 {
+        if n == value.places { text_append(out,"."); }
+        n -= 1;
+        text_push_codepoint(out,48+_digit(value.coefficient,n));
+    }
+    out
+}
+
+// Scale an intermediate integer by a power of ten. Zero stays canonical.
+fn _shift(list<int> digits, int count) -> list<int> {
+    if count == 0 || list_len(digits) == 0 { return digits; }
+    let mut out = list<int>();
+    for _ in 0..count { push(out,0); }
+    for digit in digits { push(out,digit); }
+    out
+}
+
+// Compare normalized unsigned magnitudes. Inspect high digits first.
+fn _order(list<int> left, list<int> right) -> i64 {
+    let mut i = list_len(left);
+    if i < list_len(right) { return -1i64; }
+    if i > list_len(right) { return 1i64; }
+    while i > 0 {
+        i -= 1;
+        if left[i] < right[i] { return -1i64; }
+        if left[i] > right[i] { return 1i64; }
+    }
+    0i64
+}
+
+// Align both operands at their finer scale. The wide representation
+// avoids rejecting an intermediate that later cancels in a subtraction.
+fn _aligned(Value a, Value b) -> (list<int>,list<int>,int) {
+    let at = if a.places > b.places { a.places } else { b.places };
+    (_shift(a.coefficient,at-a.places),_shift(b.coefficient,at-b.places),at)
+}
+
+// Return -1, 0 or 1 for numeric order, ignoring insignificant final zeros.
+fn compare(Value left, Value right) -> i64 {
+    if left.negative != right.negative { return if left.negative { -1i64 } else { 1i64 }; }
+    let (a,b,_) = _aligned(left,right);
+    if left.negative { _order(b,a) } else { _order(a,b) }
+}
+
+// Add aligned magnitudes. One digit pair and a carry total at most 19.
+fn _plus(list<int> left, list<int> right) -> list<int> {
+    let mut out = list<int>();
+    let mut carry = 0;
+    let mut i = 0;
+    while i < list_len(left) || i < list_len(right) || carry != 0 {
+        let n = _digit(left,i) + _digit(right,i) + carry;
+        push(out,n%10);
+        carry = n/10;
+        i += 1;
+    }
+    out
+}
+
+// Subtract a smaller or equal magnitude. Add ten before subtracting the
+// digit and borrow so unsigned intermediate arithmetic cannot underflow.
+fn _minus(list<int> left, list<int> right) -> list<int> {
+    let mut out = list<int>();
+    let mut borrow = 0;
+    for i,digit in left {
+        let n = 10 + digit - borrow - _digit(right,i);
+        push(out,n%10);
+        borrow = if n < 10 { 1 } else { 0 };
+    }
+    _trim(out)
+}
+
+// Combine signed values without narrowing a running total between rows.
+fn _combine(Value a, Value b) -> Value {
+    let (x,y,places) = _aligned(a,b);
+    if a.negative == b.negative { return Value(a.negative,_plus(x,y),places); }
+    let order = _order(x,y);
+    if order == 0i64 { return Value(false,[],places); }
+    if order < 0i64 { Value(b.negative,_minus(y,x),places) }
+    else { Value(a.negative,_minus(x,y),places) }
+}
+
+// Add two amounts exactly at the finer input scale.
+fn add(Value left, Value right) -> result<Value> {
+    let row = _combine(left,right);
+    _finish(row.negative,row.coefficient,row.places)
+}
+
+// Subtract the second amount at the finer input scale.
+fn subtract(Value left, Value right) -> result<Value> { add(left,negate(right)) }
+
+// Keep an exact total at the finest input scale. Only the final result
+// must fit 38 digits. An empty input has value zero and scale zero.
+fn sum(list<Value> values) -> result<Value> {
+    let mut row = Value(false,[],0);
+    for value in values { row = _combine(row,value); }
+    _finish(row.negative,row.coefficient,row.places)
+}
+
+// Accumulate one row of decimal products at a time. Each temporary is at
+// most 9 * 9 + 9 + 9, including the digit already stored and the carry.
+fn _product(list<int> a, list<int> b) -> list<int> {
+    if list_len(a) == 0 || list_len(b) == 0 { return []; }
+    let n = list_len(a) + list_len(b);
+    let mut out = [for _ in 0..n { 0 }];
+    for i,x in a {
+        let mut carry = 0;
+        for j,y in b {
+            let part = out[i+j] + x*y + carry;
+            out[i+j] = part%10;
+            carry = part/10;
+        }
+        out[i+list_len(b)] = carry;
+    }
+    _trim(out)
+}
+
+// Divide nonnegative integers with a nonzero divisor. The previous
+// remainder is smaller than the divisor, so each step takes at most nine
+// subtractions. Keeping the remainder allows one final rounding decision.
+fn _quotient(list<int> numerator, list<int> divisor) -> (list<int>,list<int>) {
+    let mut quotient = list<int>();
+    let mut rest = list<int>();
+    let mut n = list_len(numerator);
+    while n > 0 {
+        n -= 1;
+        let digit = numerator[n];
+        if list_len(rest) > 0 {
+            rest = _shift(rest,1);
+            rest[0] = digit;
+        } else if digit != 0 {
+            push(rest,digit);
+        }
+        let mut part = 0;
+        while _order(rest,divisor) >= 0i64 {
+            rest = _minus(rest,divisor);
+            part += 1;
+        }
+        push(quotient,part);
+    }
+    list_reverse(quotient);
+    (_trim(quotient),rest)
+}
+
+// Decide whether an inexact division increases the magnitude. Compare
+// twice the whole remainder with the divisor, including all sticky digits.
+fn _increase(bool negative, list<int> digits, list<int> rest, list<int> divisor,
+    Rounding mode) -> result<bool> {
+    if list_len(rest) == 0 { return ok(false); }
+    if mode == Rounding::Exact { return err("decimal result needs rounding"); }
+    if mode == Rounding::TowardZero { return ok(false); }
+    if mode == Rounding::AwayFromZero { return ok(true); }
+    if mode == Rounding::Floor { return ok(negative); }
+    if mode == Rounding::Ceiling { return ok(!negative); }
+    let cmp = _order(_plus(rest,rest),divisor);
+    if cmp != 0i64 { return ok(cmp > 0i64); }
+    if mode == Rounding::HalfEven { return ok(_digit(digits,0)%2 == 1); }
+    ok(mode == Rounding::HalfUp)
+}
+
+// Finish a scaled quotient, including any carry from rounding the last digit.
+fn _rounded(bool negative, list<int> numerator, list<int> divisor, int places,
+    Rounding mode) -> result<Value> {
+    let (digits,rest) = _quotient(numerator,divisor);
+    if _increase(negative,digits,rest,divisor,mode)? {
+        return _finish(negative,_plus(digits,[1]),places);
+    }
+    _finish(negative,digits,places)
+}
+
+// Extend a scale by padding, or discard low decimal places in one step.
+fn _scaled(bool negative, list<int> digits, int from, int places, Rounding mode) -> result<Value> {
+    if places > 38 { return err("decimal scale must be between 0 and 38"); }
+    if places >= from { return _finish(negative,_shift(digits,places-from),places); }
+    _rounded(negative,digits,_shift([1],from-places),places,mode)
+}
+
+// Change the number of fractional digits using the selected rounding rule.
+fn rescale(Value value, int places, Rounding mode) -> result<Value> {
+    _scaled(value.negative,value.coefficient,value.places,places,mode)
+}
+
+// Convert to signed minor units and reject counts outside the i64 range.
+fn units(Value value, int places, Rounding mode) -> result<i64> {
+    let rounded = rescale(value,places,mode)?;
+    parse_i64(format(Value(rounded.negative,rounded.coefficient,0)))
+}
+
+// Multiply at the sum of the two scales. Reject a result that needs more
+// than 38 coefficient digits or 38 fractional places, including final zeros.
+fn multiply(Value left, Value right) -> result<Value> {
+    _finish(left.negative != right.negative,_product(left.coefficient,right.coefficient),
+        left.places + right.places)
+}
+
+// Multiply before rounding so a wide intermediate can still yield an
+// exact representable amount at the requested scale.
+fn multiply_to(Value left, Value right, int places, Rounding mode) -> result<Value> {
+    _scaled(left.negative != right.negative,_product(left.coefficient,right.coefficient),
+        left.places + right.places,places,mode)
+}
+
+// Divide directly at the requested scale. Shift only one operand and
+// preserve the full remainder until the last rounding decision.
+fn divide(Value left, Value right, int places, Rounding mode) -> result<Value> {
+    if is_zero(right) { return err("decimal division by zero"); }
+    if places > 38 { return err("decimal scale must be between 0 and 38"); }
+    let n = places + right.places;
+    let negative = left.negative != right.negative;
+    if n >= left.places {
+        return _rounded(negative,_shift(left.coefficient,n-left.places),right.coefficient,places,mode);
+    }
+    _rounded(negative,left.coefficient,_shift(right.coefficient,left.places-n),places,mode)
+}
+
+// Return the remainder from division toward zero. Nonzero remainders
+// have the dividend's sign and always keep the finer input scale.
+fn remainder(Value left, Value right) -> result<Value> {
+    if is_zero(right) { return err("decimal division by zero"); }
+    let (a,b,places) = _aligned(left,right);
+    let (_,rest) = _quotient(a,b);
+    _finish(left.negative,rest,places)
+}
+
+// Give larger fractional remainders smaller keys. Fixed-width ASCII
+// makes the ordering independent of the machine's integer width.
+fn _rank(list<int> rest, int width) -> text {
+    let mut out = "";
+    let mut i = width;
+    while i > 0 {
+        i -= 1;
+        text_push_codepoint(out,57-_digit(rest,i));
+    }
+    out
+}
+
+// Split an amount into 1 to 4096 shares at its original scale. At least
+// one weight must be positive. Hand out any leftover minor units in order
+// of largest fractional remainder, using input order for equal fractions.
+// Splitting a refund gives the negative of every original share.
+fn allocate(Value amount, list<int> weights) -> result<list<Value>> {
+    let count = list_len(weights);
+    if count == 0 || count > 4096 { return err("expected 1 to 4096 decimal weights"); }
+    let mut factors = list<Value>();
+    let mut total = list<int>();
+    for weight in weights {
+        let factor = parse(int_text(weight))?;
+        total = _plus(total,factor.coefficient);
+        push(factors,factor);
+    }
+    if list_len(total) == 0 { return err("at least one weight must be positive"); }
+    let mut shares = list<Value>();
+    let mut order = list<(text,int)>();
+    let mut left = amount.coefficient;
+    for i,factor in factors {
+        let (part,rest) = _quotient(_product(amount.coefficient,factor.coefficient),total);
+        left = _minus(left,part);
+        push(order,(_rank(rest,list_len(total)),i));
+        push(shares,_finish(amount.negative,part,amount.places)?);
+    }
+    // Every discarded fraction is less than one minor unit. The sum
+    // left to distribute is therefore strictly smaller than count.
+    if list_len(left) != 0 {
+        list_sort(order);
+        let extra = parse_int(format(Value(false,left,0)))?;
+        for j in 0..extra {
+            let (_,index) = order[j];
+            shares[index] = _finish(amount.negative,_plus(shares[index].coefficient,[1]),amount.places)?;
+        }
+    }
+    ok(shares)
+}

@@ -129,6 +129,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("csv", StandardLibrary::Modules),
     ("datagrid", StandardLibrary::Modules),
     ("db", StandardLibrary::Modules),
+    ("decimal", StandardLibrary::Modules),
     ("desktop", StandardLibrary::Modules),
     ("devices", StandardLibrary::Modules),
     ("disk", StandardLibrary::Modules),

@@ -518,6 +518,24 @@ args	db.scalar	table
 args	db.select_by	dialect	table	columns	key	value
 args	db.statement	sql	values
 args	db.update_by	dialect	table	columns	values	key	value
+args	decimal.absolute	value
+args	decimal.add	left	right
+args	decimal.allocate	amount	weights
+args	decimal.compare	left	right
+args	decimal.divide	left	right	places	mode
+args	decimal.format	value
+args	decimal.from_units	units	places
+args	decimal.is_zero	value
+args	decimal.multiply	left	right
+args	decimal.multiply_to	left	right	places	mode
+args	decimal.negate	value
+args	decimal.parse	input
+args	decimal.remainder	left	right
+args	decimal.rescale	value	places	mode
+args	decimal.scale	value
+args	decimal.subtract	left	right
+args	decimal.sum	values
+args	decimal.units	value	places	mode
 args	decode_png	data
 args	desktop.next	session
 args	desktop.open	sdk	layout	fb	keyboard	pointer

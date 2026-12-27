@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std decimal as d;
+use std test;
+
+// Keep the scale supplied by the database, while folding zero's sign.
+fn test_decimal_text() -> result<unit> {
+    let parsed = d.parse("+000014.2300")?;
+    let other = d.parse("14.23")?;
+    test.equal(d.format(parsed),"14.2300");
+    test.equal(d.scale(parsed),4);
+    test.equal(d.compare(parsed,other),0i64);
+    test.expect(parsed != other,"scale is part of the stored value");
+    test.equal(d.absolute(d.negate(parsed)),parsed);
+    test.equal(d.negate(d.negate(parsed)),parsed);
+    test.equal(d.format(d.negate(d.parse("-00.000")?)),"0.000");
+    test.expect(d.is_zero(d.parse("-0")?),"normalize negative zero");
+    test.equal(d.format(d.sum([])?),"0");
+    for a in ["", "+", "-", ".", ".0", "+.2", "2.", "-1.2.3", "1,00", "1_0",
+        "1e2", "NaN", "Inf", "00 3", " 1", "1\n", "--4", "+-0", "１", "١", "💰"] {
+        test.expect(is_err(d.parse(a)),"decimal grammar");
+    }
+    let mut padding = "";
+    for i in 0..255 { text_append(padding,"0"); }
+    test.equal(d.format(d.parse(padding+"7")?),"7");
+    test.expect(is_err(d.parse(padding+"07")),"input byte limit");
+    ok(())
+}
+
+// Check carry, cancellation at the final scale and both precision limits.
+fn test_decimal_limits() -> result<unit> {
+    let nines = "99999999999999999999999999999999999999";
+    let top = d.parse(nines)?;
+    let one = d.parse("1")?;
+    let unit = d.parse("0.00000000000000000000000000000000000001")?;
+    test.equal(d.sum([top,one,d.negate(top)])?,one);
+    test.equal(d.sum([top,unit,d.negate(top)])?,unit);
+    test.equal(d.format(d.subtract(one,unit)?),"0."+nines);
+    test.equal(d.compare(unit,one),-1i64);
+    test.equal(d.compare(d.negate(unit),d.negate(one)),1i64);
+    test.equal(d.compare(d.negate(unit),unit),-1i64);
+    test.equal(d.multiply_to(top,d.parse("1.00")?,0,d.Rounding::Exact)?,top);
+    test.equal(d.divide(unit,unit,0,d.Rounding::Exact)?,one);
+    test.equal(d.divide(unit,top,38,d.Rounding::Ceiling)?,unit);
+    test.expect(is_err(d.parse("1"+nines)),"39 digits");
+    test.expect(is_err(d.parse("0.0"+nines)),"39 places");
+    test.expect(is_err(d.add(top,one)),"carry into digit 39");
+    test.expect(is_err(d.subtract(d.negate(top),one)),"negative overflow");
+    test.expect(is_err(d.multiply(top,top)),"wide coefficient");
+    test.expect(is_err(d.multiply(unit,unit)),"wide scale");
+    test.expect(is_err(d.multiply_to(top,top,0,d.Rounding::HalfUp)),"wide final coefficient");
+    test.expect(is_err(d.from_units(0i64,39)),"unit scale");
+    test.expect(is_err(d.rescale(one,38,d.Rounding::Exact)),"scale extension");
+    test.expect(is_err(d.rescale(unit,~0,d.Rounding::Floor)),"unbounded scale");
+    test.expect(is_err(d.divide(top,unit,38,d.Rounding::Floor)),"wide quotient");
+    test.expect(is_err(d.divide(unit,one,39,d.Rounding::Floor)),"quotient scale");
+    test.expect(is_err(d.divide(unit,d.parse("-0")?,0,d.Rounding::Exact)),"zero divisor");
+    test.expect(is_err(d.remainder(top,d.parse("0.00")?)),"zero divisor");
+    test.expect(is_err(d.units(d.parse("9223372036854775808")?,0,d.Rounding::Exact)),"i64 overflow");
+    test.expect(is_err(d.units(d.parse("-9223372036854775809")?,0,d.Rounding::Exact)),"i64 underflow");
+    ok(())
+}
+
+// A discarded digit of five may be followed by additional nonzero digits.
+// Check the modes on both sides of zero, with ties at even and odd digits.
+fn test_decimal_rounding() -> result<unit> {
+    let modes = [d.Rounding::TowardZero,d.Rounding::AwayFromZero,d.Rounding::Floor,
+        d.Rounding::Ceiling,d.Rounding::HalfEven,d.Rounding::HalfUp,d.Rounding::HalfDown];
+    let positive = ["2","3","2","3","2","3","2"];
+    let negative = ["-2","-3","-3","-2","-2","-3","-2"];
+    let half = d.parse("2.5000")?;
+    let lower = d.parse("2.4999999999999999999999999999999999999")?;
+    let higher = d.parse("2.5000000000000000000000000000000000001")?;
+    let two = d.parse("2")?;
+    let five = d.parse("5")?;
+    for i,mode in modes {
+        test.equal(d.format(d.rescale(half,0,mode)?),positive[i]);
+        test.equal(d.format(d.divide(five,d.negate(two),0,mode)?),negative[i]);
+        test.equal(d.format(d.multiply_to(d.parse("-1.25")?,two,0,mode)?),negative[i]);
+        if i >= 4 {
+            test.equal(d.rescale(lower,0,mode)?,two);
+            test.equal(d.format(d.rescale(higher,0,mode)?),"3");
+        }
+    }
+    let even = d.Rounding::HalfEven;
+    test.equal(d.format(d.divide(d.parse("7")?,two,0,even)?),"4");
+    test.equal(d.format(d.rescale(d.parse("-0.005")?,2,even)?),"0.00");
+    test.equal(d.format(d.rescale(d.parse("9.995")?,2,even)?),"10.00");
+    test.equal(d.format(d.rescale(d.parse("-0.1")?,0,d.Rounding::Floor)?),"-1");
+    test.equal(d.format(d.rescale(d.parse("-0.1")?,0,d.Rounding::Ceiling)?),"0");
+    test.equal(d.format(d.rescale(half,2,d.Rounding::Exact)?),"2.50");
+    test.equal(d.format(d.divide(two,d.parse("3")?,7,even)?),"0.6666667");
+    test.equal(d.format(d.remainder(d.parse("-7.30")?,d.parse("-2")?)?),"-1.30");
+    test.expect(is_err(d.rescale(half,0,d.Rounding::Exact)),"inexact change");
+    test.expect(is_err(d.divide(two,d.parse("3")?,38,d.Rounding::Exact)),"nonterminating quotient");
+    ok(())
+}
+
+// Tie handling must retain the first occurrence even across zero weights.
+// Adding all positive weights in a machine int would overflow in this case.
+fn test_decimal_allocations() -> result<unit> {
+    let net = d.parse("0.05")?;
+    let thirds = d.allocate(net,[~0,0,~0,~0])?;
+    test.equal([for part in thirds { d.format(part) }],["0.02","0.00","0.02","0.01"]);
+    let ratio = d.allocate(d.parse("-7.01")?,[1,2,3])?;
+    test.equal([for part in ratio { d.format(part) }],["-1.17","-2.34","-3.50"]);
+    test.equal(d.allocate(net,[1])?,[net]);
+    test.expect(is_err(d.allocate(net,[])),"empty recipients");
+    test.expect(is_err(d.allocate(net,[0,0])),"zero denominator");
+    let full = [for i in 0..4096 { 1 }];
+    let shares = d.allocate(net,full)?;
+    test.equal(list_len(shares),4096);
+    test.equal(d.sum(shares)?,net);
+    test.equal(d.format(shares[4]),"0.01");
+    test.equal(d.format(shares[5]),"0.00");
+    test.expect(is_err(d.allocate(net,[for i in 0..4097 { 1 }])),"split count");
+    ok(())
+}
+
+// Round-trip signed inputs including both endpoints at every valid scale.
+fn test_decimal_units() -> result<unit> {
+    trials(|n| {
+        let u = if n >= 1<<63 { -1i64-parse_i64(int_text(~n))? } else { parse_i64(int_text(n))? };
+        let places = draw(n,0)%39;
+        let value = d.from_units(u,places)?;
+        test.equal(d.scale(value),places);
+        test.equal(d.parse(d.format(value))?,value);
+        test.equal(d.units(value,places,d.Rounding::Exact)?,u);
+        test.equal(d.format(d.add(value,d.negate(value))?),d.format(d.from_units(0i64,places)?));
+        ok(())
+    })
+}
+
+// Compare scaled arithmetic against small integer expressions. All products
+// in this reference fit in a signed word, including the tie comparison.
+fn test_decimal_arithmetic() -> result<unit> {
+    trials(|n| {
+        let a = parse_i64(int_text(n%2000001))?-1000000i64;
+        let b = parse_i64(int_text(1+draw(n,0)%1000))?;
+        let x = d.from_units(a,2)?;
+        let y = d.from_units(b,1)?;
+        let exact = d.Rounding::Exact;
+        test.equal(d.units(d.add(x,y)?,2,exact)?,a+b*10i64);
+        test.equal(d.units(d.subtract(x,y)?,2,exact)?,a-b*10i64);
+        test.equal(d.units(d.multiply(x,y)?,3,exact)?,a*b);
+        test.equal(d.units(d.remainder(x,y)?,2,exact)?,a%(b*10i64));
+        let magnitude = if a < 0i64 { -a } else { a };
+        let q = magnitude/b;
+        let twice = 2i64*(magnitude%b);
+        let target = if twice > b || (twice == b && q%2i64 == 1i64) { q+1i64 } else { q };
+        let quotient = d.divide(x,y,1,d.Rounding::HalfEven)?;
+        test.equal(d.units(quotient,1,exact)?,if a < 0i64 { -target } else { target });
+        test.equal(d.multiply_to(x,y,3,exact)?,d.multiply(x,y)?);
+        test.equal(d.divide(d.multiply(x,y)?,y,2,exact)?,x);
+        ok(())
+    })
+}
+
+// Every recipient gets a floor or ceiling of their mathematical share.
+// Also verify conservation, zero weights and symmetry under a refund.
+fn test_decimal_split() -> result<unit> {
+    trials(|n| {
+        let count = 1+draw(n,0)%12;
+        let mut weights = [for i in 0..count { draw(n,i+1)%17 }];
+        weights[0] += 1;
+        let mut total = 0;
+        for w in weights { total += w; }
+        let amount = n%1000001;
+        let value = d.from_units(parse_i64(int_text(amount))?,draw(n,20)%39)?;
+        let shares = d.allocate(value,weights)?;
+        let reversed = d.allocate(d.negate(value),weights)?;
+        test.equal(list_len(shares),count);
+        test.equal(d.sum(shares)?,value);
+        for i,share in shares {
+            test.equal(d.scale(share),d.scale(value));
+            test.equal(d.negate(share),reversed[i]);
+            let floor = amount*weights[i]/total;
+            let ceil = (amount*weights[i]+total-1)/total;
+            let part = d.units(share,d.scale(value),d.Rounding::Exact)?;
+            test.expect(part == parse_i64(int_text(floor))? || part == parse_i64(int_text(ceil))?,
+                "recipient quota");
+        }
+        ok(())
+    })
+}

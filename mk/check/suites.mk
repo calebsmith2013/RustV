@@ -26,6 +26,8 @@ check-system: compiler
 	build/test-probes
 
 check-examples: compiler
+	build/rustv1 run examples/invoice.rv > build/invoice.actual
+	printf 'Subtotal 17.35\nTax 1.43\nTotal 18.78\nShare 1 is 9.39\nShare 2 is 4.70\nShare 3 is 4.69\n' | cmp - build/invoice.actual
 	build/rustv1 run examples/sensor_peaks.rv > build/sensor-peaks.actual
 	printf 'freezer -14 above limit\nhumidity 45 within limit\n' | cmp - build/sensor-peaks.actual
 	build/rustv1 build examples/station_report.rv -o build/station-report

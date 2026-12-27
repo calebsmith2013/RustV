@@ -372,7 +372,7 @@ assert {"replay_input", "replay_schema", "replay_checks", "replay_output", "json
 assert {"test_json_page_cuts", "test_json_page_fragments", "test_json_page_atoms",
         "test_json_page_writer", "test_json_snapshot_budget"} <= set(storage["properties"])
 assert {"json_scan", "json_raw", "json_typed", "service_json", "vault_json", "json_pages",
-        "json_snapshot", "json_compact", "decimal", "decimal_shortest", "csv_float"} <= set(
+        "json_snapshot", "json_compact", "decimal_parse", "decimal_shortest", "csv_float"} <= set(
             contracts.COMPANIONS[storage["name"]])
 snapshots, = contracts.select(report["suites"], ["stdlib.json_roundtrip"])
 assert {"test_json_snapshot_pages", "test_json_snapshot_positions"} <= set(snapshots["properties"])

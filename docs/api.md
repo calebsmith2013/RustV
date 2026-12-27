@@ -134,6 +134,7 @@ Include `callback.rs` in the host and compile it with a compatible LanternEngine
 - [`bytes` · Inspect and slice binary data](api/bytes.md)
 - [`crypto` · Authenticate data and verify signatures](api/crypto.md)
 - [`csv` · Read, write and index CSV records](api/csv.md)
+- [`decimal` · Calculate exact amounts](api/decimal.md)
 - [`editing` · Edit a line of text](api/editing.md)
 - [`encoding` · Convert text, bytes and digests](api/encoding.md)
 - [`forms` · Validate and submit a form](api/forms.md)

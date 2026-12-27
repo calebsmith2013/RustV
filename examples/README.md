@@ -7,6 +7,7 @@ from a built checkout. Each folder below explains how its inputs fit together.
 | --- | --- |
 | Games, graphics and interactive programs | [Lantern](lantern/README.md) |
 | HTTP services and browser forms | [Web applications](web/README.md) |
+| Total a CSV invoice and split the bill | [Exact decimal arithmetic](invoice.rv) |
 | Models, inference and image processing | [AI](ai/README.md) |
 | Firmware and low-level programs | [Operating systems](os/README.md), [Arduino](arduino/README.md), [connected devices](iot/README.md) |
 | An application with several source files | [Modules](modules/README.md), [local packages](stations/README.md) |

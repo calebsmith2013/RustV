@@ -27,7 +27,7 @@ LIBRARIES = {"rustv_std", "rustv_modules"}
 # and SQL Server. Check both lists in tests/compiler/generated_sources.py.
 CORE_MODULES = (
     "algorithms", "arduino", "atlas", "autodiff", "binary", "buffer", "cli", "collections", "crypto",
-    "csv_file", "cuid", "datagrid", "db", "devices", "disk", "docopt", "dotenv", "dsp", "editing",
+    "csv_file", "cuid", "datagrid", "db", "decimal", "devices", "disk", "docopt", "dotenv", "dsp", "editing",
     "elf", "encoding", "env", "error_context", "fat", "firmware", "forms", "fs", "fs_stream",
     "geo", "glob", "graph", "grid", "history", "html", "http_client", "http_stream", "ids",
     "initrd", "io", "iter", "json", "json_records", "layout", "log", "math", "matrix", "modbus",
@@ -253,13 +253,13 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("stats_series", [ROOT / "core/stats/stats_series.rv"], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
     scanner = ("utf8_decode", "json_string", "json_path", "json_scan", "json_raw", "json_pages", "json_stream", "storage", "storage_list",
-               "json_value", "decimal", "json_numbers", "json_parse", "json_typed", "json_access", "json_compact",
+               "json_value", "decimal_parse", "json_numbers", "json_parse", "json_typed", "json_access", "json_compact",
                "json_binding", "json_groups", "desktop_messages", "vault_json", "service_json",
                "replay_input", "replay_schema", "replay_checks", "replay_output", "replay_ticks",
                "storage_output", "worker_messages")
     translate("json_scan", [core_source(name) for name in scanner], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
-    csv_sources = ("csv", "csv_columns", "byte_integer", "csv_cursor", "decimal", "decimal_shortest", "csv_float", "csv_input", "csv_output")
+    csv_sources = ("csv", "csv_columns", "byte_integer", "csv_cursor", "decimal_parse", "decimal_shortest", "csv_float", "csv_input", "csv_output")
     regex = ["byte_search", "utf8_decode", "regex_template", "regex_unicode", "regex_ranges", "regex_escape",
              "regex_class", "regex_groups", "regex_parse", "regex_program", "regex_assert", "regex_search",
              "regex_filter", "regex_runs", "regex_api", "regex_rewrite"]
@@ -286,7 +286,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
               "syntax_external", "syntax_cpp", "syntax_rust", "syntax_script", "syntax_python", "syntax_strings")
     translate("syntax_machine", [core_source(x) for x in syntax], "emit-sync", "--inline")
     translate("parquet_number", [core_source(part) for part in
-              ("decimal", "decimal_shortest", "parquet_number")], "emit-sync", "--inline")
+              ("decimal_parse", "decimal_shortest", "parquet_number")], "emit-sync", "--inline")
     translate("sqlite_policy", [core_source("sqlite_policy")], "emit-sync")
     translate("zip_writer", sdk_packages.ZIP_SOURCES, "emit-sync")
     zstd = ("tables", "write", "bits", "literals", "read", "checksum", "frame", "pages")
@@ -305,7 +305,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
               "--use-runtime", "crate::native_core::rustv")
     translate("service", [ROOT / "core/runtime/service_policy.rv", ROOT / "core/service/service.rv"], "emit-sync",
               "--use-runtime", "crate::native_core::rustv")
-    stats = ("stats_columns", "table_summary", "decimal", "byte_integer", "stats_fields")
+    stats = ("stats_columns", "table_summary", "decimal_parse", "byte_integer", "stats_fields")
     translate("stats_columns", [core_source(name) for name in stats], "emit-sync",
               "--use-runtime", "crate::native_core::rustv")
     translate("glob_walk", [ROOT / "core/fs/glob_walk.rv", ROOT / "core/fs/glob_cursor.rv"],

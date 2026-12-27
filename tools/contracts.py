@@ -222,7 +222,7 @@ COMPANIONS = {
                            "replay_input", "replay_schema", "replay_checks", "replay_output", "replay_ticks",
                            "storage", "storage_output", "worker_messages",
                            "service_json", "vault_json", "json_pages", "json_snapshot", "json_compact",
-                           "decimal", "decimal_shortest", "csv_float"),
+                           "decimal_parse", "decimal_shortest", "csv_float"),
     "stdlib.system": ("desktop_messages", "json_string", "json_path"),
     "stdlib.tls_io": ("tls_io", "web_roots"),
     "stdlib.task_policy": ("task", "task_state", "task_schedule", "task_queue"),

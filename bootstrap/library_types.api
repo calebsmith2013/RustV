@@ -82,6 +82,8 @@ db	Dialect	-
 db	Remote	-	eq
 db	Statement	-	eq
 db	Table	-	eq
+decimal	Rounding	-
+decimal	Value	-	eq
 desktop	Session	-
 devices	Button	-	eq
 devices	Calibration	-	eq

@@ -14,7 +14,7 @@ platform adapters and packages. A helper can serve several modules.
 | Games and graphics | [Lantern](lantern/lantern.rv) and [engine helpers](lantern/), [SDL](sdl/), [audio](audio/audio.rv) and [playback](audio/), [physics](physics/), [navigation](navigation/navigation.rv), [raster images](raster/), [color](color/), [QR codes](qr/) |
 | Applications | [UI](ui/ui.rv) and [widget helpers](ui/), [forms](forms/forms.rv), [data grids](datagrid/datagrid.rv), [layout](layout/layout.rv), [command lines](cli/) |
 | Web and networking | [Sockets](net/net.rv) and [WebSocket helpers](net/), [HTTP](http/http.rv), [streaming](http_stream/http_stream.rv), [client, protocol and storage](http/), [web applications](webapp/webapp.rv), [URLs](url/) |
-| Databases | [SQL builders, PostgreSQL, MySQL and SQL Server](database/) |
+| Databases | [Exact decimals](decimal/), [SQL builders, PostgreSQL, MySQL and SQL Server](database/) |
 | Models and data | [Tensors and differentiation](tensor/), [neural networks](neural/neural.rv), [transformers](transformer/transformer.rv), [vision](vision/vision.rv), [statistics](stats/), [random numbers](random/) |
 | Operating systems | [UEFI](uefi/uefi.rv) and [image builder](uefi/), [freestanding routines](native/), [ELF](elf/elf.rv), [disk layouts](disk/disk.rv), [FAT](fat/fat.rv) |
 | Boards and devices | [Arduino](arduino/arduino.rv) and [board helpers](arduino/), [sensors](sensors/sensors.rv), [wire formats](wire/wire.rv), [Modbus](modbus/modbus.rv), [MQTT](mqtt/mqtt.rv) |

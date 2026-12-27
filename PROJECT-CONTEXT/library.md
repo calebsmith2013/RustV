@@ -152,6 +152,24 @@ edits, controls, overlapping matches and radix round trips. Check
 `tests/programs/text/text_edit.rv` natively and in `tests/browser/docs_worker.cjs`, then
 run `python3 tests/compiler/synchronous.py` to test standalone imports.
 
+## Exact amounts
+
+[`std decimal`](../docs/api/decimal.md) keeps the unscaled magnitude in
+least-significant-digit order. Zero has no digits and keeps its scale.
+[The implementation](../core/decimal/decimal.rv) uses wider temporaries for
+alignment, products and division. Keep the entire remainder until the
+rounding decision. `sum` checks only the final width to allow cancellation.
+`allocate` uses the same division and resolves equal fractions by input
+index. Its total weight may exceed a machine word.
+
+The shared binary floating-point reader is `core/text/decimal_parse.rv`.
+Keep the two file stems distinct because the synchronous compiler and
+coverage tools resolve sources by name. Run
+`python3 tools/contracts.py stdlib.decimal stdlib.text_decimal --stage 2`,
+`python3 tests/stages/decimal_text.py` and `make check-examples`. The
+[contracts](../tests/contracts/stdlib/decimal.rv) check signed boundaries,
+scaled integer identities, ties and the quota of each recipient.
+
 ## Shared text storage
 
 `stdlib/modules/types/text_types.rs` defines the shared `text.View` representation.
@@ -397,7 +415,7 @@ delimiters, malformed input and deep nesting, including installed drivers.
 ## Typed CSV
 
 Both SDK builders compile the synchronous codec from `core/csv/csv.rv`,
-`core/csv/csv_columns.rv`, `core/bytes/byte_integer.rv`, `core/csv/csv_cursor.rv`, `core/text/decimal.rv`, `core/text/decimal_shortest.rv`,
+`core/csv/csv_columns.rv`, `core/bytes/byte_integer.rv`, `core/csv/csv_cursor.rv`, `core/text/decimal_parse.rv`, `core/text/decimal_shortest.rv`,
 `core/csv/csv_float.rv`, `core/csv/csv_input.rv` and `core/csv/csv_output.rv`.
 It runs inside workers without an async runtime.
 `stdlib/modules/csv/csv_format.rs` adapts lists and native workers.
@@ -480,7 +498,7 @@ for calls whose codecs borrow callbacks. Test with
 `core/bytes/byte_integer.rv` checks signed and unsigned field ranges, with an
 optional hexadecimal prefix only for typed CSV. Statistics accepts decimal
 integers, then tries the finite binary64 reader.
-`core/text/decimal.rv` reads bytes from a callback for JSON, CSV, statistics and text.
+`core/text/decimal_parse.rv` reads bytes from a callback for JSON, CSV, statistics and text.
 `_decimal` tracks up to 19 significant digits in a word. It validates
 the entire exponent even for zero and keeps the last nonzero position.
 Only a longer coefficient or an uncertain rounding decision needs a

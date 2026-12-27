@@ -640,6 +640,24 @@ db	scalar	result<option<text>>	db.Table
 db	select_by	result<db.Statement>	db.Dialect	text	list<text>	text	text
 db	statement	result<db.Statement>	text	list<option<text>>
 db	update_by	result<db.Statement>	db.Dialect	text	list<text>	list<option<text>>	text	text
+decimal	absolute	decimal.Value	decimal.Value
+decimal	add	result<decimal.Value>	decimal.Value	decimal.Value
+decimal	allocate	result<list<decimal.Value>>	decimal.Value	list<int>
+decimal	compare	i64	decimal.Value	decimal.Value
+decimal	divide	result<decimal.Value>	decimal.Value	decimal.Value	int	decimal.Rounding
+decimal	format	text	decimal.Value
+decimal	from_units	result<decimal.Value>	i64	int
+decimal	is_zero	bool	decimal.Value
+decimal	multiply	result<decimal.Value>	decimal.Value	decimal.Value
+decimal	multiply_to	result<decimal.Value>	decimal.Value	decimal.Value	int	decimal.Rounding
+decimal	negate	decimal.Value	decimal.Value
+decimal	parse	result<decimal.Value>	text
+decimal	remainder	result<decimal.Value>	decimal.Value	decimal.Value
+decimal	rescale	result<decimal.Value>	decimal.Value	int	decimal.Rounding
+decimal	scale	int	decimal.Value
+decimal	subtract	result<decimal.Value>	decimal.Value	decimal.Value
+decimal	sum	result<decimal.Value>	list<decimal.Value>
+decimal	units	result<i64>	decimal.Value	int	decimal.Rounding
 desktop	next	result<option<text>>	desktop.Session
 desktop	open	result<desktop.Session>	path	text	text	text	text
 desktop	resume_virtual	result<desktop.Session>	path	text	path

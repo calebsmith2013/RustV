@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep prices as text while reading CSV. Arithmetic never needs a float.
+use std csv;
+use std decimal as d;
+
+csv struct Line(text item, int count, text price);
+
+// Require whole cents before multiplying each price by its quantity.
+fn subtotal(list<Line> lines) -> result<d.Value> {
+    let mut amounts = list<d.Value>();
+    for line in lines {
+        let price = d.rescale(d.parse(line.price)?,2,d.Rounding::Exact)?;
+        let count = d.parse(int_text(line.count))?;
+        push(amounts,d.multiply(count,price)?);
+    }
+    d.sum(amounts)
+}
+
+// Round once on the subtotal, then share the bill in an agreed ratio.
+fn main() -> result<unit> {
+    let data = "item,count,price\nnotebook,3,4.95\npencil,5,0.70\ncoupon,1,-1.00\n";
+    let net = subtotal(csv.decode::<Line>(data)?)?;
+    let tax = d.multiply_to(net,d.parse("0.0825")?,2,d.Rounding::HalfEven)?;
+    let due = d.add(net,tax)?;
+    print(f"Subtotal {d.format(net)}");
+    print(f"Tax {d.format(tax)}");
+    print(f"Total {d.format(due)}");
+    for i,part in d.allocate(due,[2,1,1])? {
+        print(f"Share {i+1} is {d.format(part)}");
+    }
+    ok(())
+}

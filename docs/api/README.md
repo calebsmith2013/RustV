@@ -46,6 +46,7 @@ Find a module by task. Each guide contains examples and a reference for its publ
 | [`bytes`](bytes.md) | Inspect and slice binary data | [core/bytes](../../core/bytes/README.md) |
 | [`crypto`](crypto.md) | Authenticate data and verify signatures | [core/crypto](../../core/crypto/README.md) |
 | [`csv`](csv.md) | Read, write and index CSV records | [core/csv](../../core/csv/README.md) |
+| [`decimal`](decimal.md) | Calculate exact amounts | [core/decimal](../../core/decimal/README.md) |
 | [`editing`](editing.md) | Edit a line of text | [core/editing](../../core/editing/README.md) |
 | [`encoding`](encoding.md) | Convert text, bytes and digests | [core/encoding](../../core/encoding/README.md) |
 | [`forms`](forms.md) | Validate and submit a form | [core/forms](../../core/forms/README.md) |
