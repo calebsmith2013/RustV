@@ -1597,6 +1597,13 @@ multi-million-element record. Hand-built vtables cover both signs
 of the object offset. Keep the compact number reference based on
 division to check the decoder’s shifts independently.
 
+In `test_parquet_annotation_errors`, keep the root table intact while
+truncating a linked descriptor. `test_parquet_arrow_vectors` points
+each offset at the same final four bytes. Truncate the target or the
+last offset independently. To check the scalar dispatch and dictionary
+paths, add `--report build/contracts/types.json` to the run above and
+use `build/contracts/test-lab --verify-coverage direct core/parquet/parquet_types.rv/_atom core/parquet/parquet_hint.rv/_dict_key build/contracts/types.json`.
+
 Run `python3 tools/contracts.py stdlib.parquet_metadata stdlib.parquet_storage --stage 2 --cases 256 --seed 329538 --sdk-coverage --timeout 1200`.
 The shard helpers in `core/parquet/parquet_storage.rv` normally run behind
 `stdlib/parquet/storage.rv`. Keep the field constructors and value enums

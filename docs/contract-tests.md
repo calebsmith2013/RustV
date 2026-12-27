@@ -1896,6 +1896,15 @@ Arrow tests cover offset direction, dictionary widths and time units.
 Replay `0` and `1` for lists of 14 and 15 items, where the count
 moves from the header into a separate integer.
 
+Use `--from-input 0 --cases 32` to cross eight decimal precisions with
+four requested widths. Both the logical annotation and the older
+converted type must yield the expected width, digits and scale. The
+[metadata tests](../tests/contracts/stdlib/parquet_metadata.rv) also
+check date, interval and timestamp units. A missing required field,
+truncated Arrow descriptor or invalid dictionary width must return an
+error. Replay `7` to check all eight offsets of a field vector whose
+last target ends exactly at the input limit.
+
 Run `python3 tools/contracts.py stdlib.parquet_storage --stage 2 --seed 529416 --cases 4096`
 for the [shard checks](../tests/contracts/stdlib/parquet_storage.rv).
 They rebuild the writer’s fields from compact metadata and Arrow hints,
