@@ -314,3 +314,74 @@ fn test_svg_filter_color_matrix() -> result<unit> {
         ok(())
     })
 }
+
+// The linearRGB pass stores each intermediate in an eight-bit channel.
+// Reference pairs use the sRGB transfer curve, byte quantization, then
+// a complement in linear light before conversion back to display bytes.
+fn test_svg_filter_gamma() -> result<unit> {
+    let input = [0,1,10,11,16,32,64,88,100,127,128,160,200,242,254,255];
+    let output = [255,255,255,255,255,253,249,244,240,230,229,210,174,95,22,0];
+    trials(|n| {
+        let ri = n%16;
+        let gi = draw(n,1)%16;
+        let bi = draw(n,2)%16;
+        let r = input[ri];
+        let g = input[gi];
+        let b = input[bi];
+        let paint = f"<feFlood flood-color='rgb({r},{g},{b})'/>";
+        let matrix = "<feColorMatrix color-interpolation-filters='linearRGB' "+
+            "values='-1 0 0 0 1  0 -1 0 0 1  0 0 -1 0 1  0 0 0 1 0'/>";
+        let linear = (output[ri]<<24) | (output[gi]<<16) | (output[bi]<<8) | 255;
+        let display = ((255-r)<<24) | ((255-g)<<16) | ((255-b)<<8) | 255;
+        let shift = 1+draw(n,3)%9;
+        let end = vf_apply(paint+matrix)?;
+        let next = vf_apply(paint+matrix+f"<feOffset dx='{shift}'/>")?;
+        let plain = vf_apply(paint+"<feColorMatrix values='-1 0 0 0 1  0 -1 0 0 1  0 0 -1 0 1  0 0 0 1 0'/>")?;
+        for y in 0..5 {
+            for x in 0..9 {
+                test.equal(image_pixel(end,x,y),linear);
+                test.equal(image_pixel(next,x,y),if x<shift { 0 } else { linear });
+                test.equal(image_pixel(plain,x,y),display);
+            }
+        }
+        ok(())
+    })
+}
+
+// In objectBoundingBox coordinates the same fraction describes a
+// different number of pixels on each axis. Check the full viewport.
+fn test_svg_filter_local_units() -> result<unit> {
+    trials(|n| {
+        let a = 1+draw(n,0)%5;
+        let b = 1+draw(n,1)%4;
+        let w = 2*a;
+        let h = 2*b;
+        let start = "<svg xmlns='http://www.w3.org/2000/svg' width='15' height='11'>"+
+            "<filter id='q' filterUnits='userSpaceOnUse' primitiveUnits='objectBoundingBox' "+
+            "x='0' y='0' width='15' height='11'>";
+        let shape = f"</filter><rect fill='red' x='3' y='2' width='{w}' height='{h}' filter='url(#q)'/></svg>";
+        let left = (n&1) != 0;
+        let up = (n&2) != 0;
+        let dx = if left { "-0.5" } else { "0.5" };
+        let dy = if up { "-0.5" } else { "0.5" };
+        let shifted = raster.decode_svg(encoding.bytes(start+f"<feOffset dx='{dx}' dy='{dy}'/>"+shape))?;
+        let clipped = "<feFlood flood-color='lime' x='.5' y='0' width='.5' height='.5'/>";
+        let corner = raster.decode_svg(encoding.bytes(start+clipped+shape))?;
+        let empty = raster.decode_svg(encoding.bytes(start+shape))?;
+        test.equal((image_width(shifted),image_height(shifted)),(15,11));
+        for y in 0..11 {
+            for x in 0..15 {
+                let px = if left { x+a } else { x };
+                let py = if up { y+b } else { y };
+                let x0 = if left { 3 } else { 3+a };
+                let y0 = if up { 2 } else { 2+b };
+                let hit = px>=x0 && px<x0+w && py>=y0 && py<y0+h;
+                let inside = x>=3+a && x<3+w && y>=2 && y<2+b;
+                test.equal(image_pixel(shifted,x,y),if hit { 0xff0000ff } else { 0 });
+                test.equal(image_pixel(corner,x,y),if inside { 0x00ff00ff } else { 0 });
+                test.equal(image_pixel(empty,x,y),0);
+            }
+        }
+        ok(())
+    })
+}

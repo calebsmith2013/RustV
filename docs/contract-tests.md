@@ -3227,6 +3227,11 @@ and clip the painted rectangle at the image boundary. Replay `0` in
 `test_svg_pattern_limits` to check the thirteenth nested pattern, a
 tile one pixel over its surface budget and a width of 16,385.
 
+Run `python3 tools/contracts.py stdlib.raster_svg_filters --stage 2 --from-input 0 --cases 16`
+to compare the same color matrix in sRGB and linear light. The trials
+also vary the width and height of a rectangle and check fractional
+offsets, clipped regions and an empty filter at every output pixel.
+
 The [filter tests](../tests/contracts/stdlib/raster_svg_filters.rv)
 check the resulting pixels, including erosion and dilation against
 a direct scan of the sample rectangle. Check saturation, hue rotation

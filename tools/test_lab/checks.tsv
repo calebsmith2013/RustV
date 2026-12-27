@@ -1676,3 +1676,5 @@ Integrity	stdlib.syntax_inputs	test_python_continued_rows	syntax.parse syntax.no
 Limits	stdlib.syntax_inputs	test_cpp_raw_edges	syntax.parse syntax.nodes syntax.within syntax.text	Match C++ raw delimiters through 16 characters, reject overlong delimiters and bound UTF-8 content
 Integrity	compiler.expressions	test_compiler_constraint_order	compiler.constraint_slot	Fill only unused initializer constraints for the same expression and skip opaque or identical types
 Integrity	compiler.expressions	test_compiler_argument_edges	compiler.constrain_argument	Track unary inputs in source order and attach declarations to argument constraints
+Integrity	stdlib.raster_svg_filters	test_svg_filter_gamma	raster.decode_svg	Compare channel complements in sRGB and linear light before and after a shifted pass
+Limits	stdlib.raster_svg_filters	test_svg_filter_local_units	raster.decode_svg	Check fractional offsets, clipped primitive regions and empty filter output across a full viewport

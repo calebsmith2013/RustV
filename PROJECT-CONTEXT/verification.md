@@ -732,6 +732,13 @@ or large radii will miss pixels near the opposite edge. Browser kernels
 can differ by a pixel at small radii. The pixel suite links unmodified
 declarations through `FRAGMENTS` to check control points, premultiplied
 bytes and out-of-range channel indices separately from image decoding.
+Run `python3 tools/contracts.py stdlib.raster_svg_filters --stage 2 --from-draw 0 --cases 128 --seed 1489137 --sdk-coverage --timeout 1200`.
+The reference values in `test_svg_filter_gamma` round the linear channel
+to a byte before taking its complement. Compare conversion at the last
+pass with conversion before a following offset. `test_svg_filter_local_units`
+uses rectangles with even widths and heights so half-unit offsets and
+subregions have exact pixel boundaries.
+
 Keep the delimiter offset from `_sv_part` when trimming a transform name
 or local URL. A space before the delimiter must not shift the next token.
 
