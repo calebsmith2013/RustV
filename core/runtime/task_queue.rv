@@ -40,18 +40,36 @@ fn _queue_close(bool sealed, bool discard, mut fn() -> unit clear,
 
 // The executor can notify a job more than once, including after a poll
 // has collected its result. Only registered jobs can enter the ready list.
-struct _Completions(map<int,bool> live, list<int> arrivals, list<int> batch);
+struct _Completions(int issued, map<int,bool> live, list<int> arrivals, list<int> batch);
 
 // Keep incoming notifications separate from the batch being polled.
 fn _completions() -> _Completions {
-    _Completions(map<int,bool>(),list<int>(),list<int>())
+    _Completions(0,map<int,bool>(),list<int>(),list<int>())
 }
 
-// A new handle starts unqueued. Its first poll either delivers a result
-// immediately or registers the executor's completion notification.
-fn _track_job(mut _Completions queue, int id) -> _Completions {
+// Job numbers never repeat, even when a delayed wake arrives after a
+// result was collected. Refuse the next job before the counter wraps.
+fn _register_job(mut _Completions queue) -> (_Completions,option<int>) {
+    if queue.issued==18446744073709551615 { return (queue,none()); }
+    let id = queue.issued;
+    queue.issued += 1;
     put(queue.live,id,false);
-    queue
+    (queue,some(id))
+}
+
+// One pass is bounded by the number of live handles at its start.
+// A pending job can wake again during the poll. Let the next pass
+// collect that notification instead of spinning on the same handle.
+eq enum _JobPoll { Empty, Park, Ready, Again }
+
+// A missing candidate parks the caller. A ready result ends the scan.
+fn _scan_jobs(int count, mut fn() -> option<bool> attempt) -> _JobPoll {
+    if count==0 { return _JobPoll::Empty; }
+    for index in 0..count {
+        let some(done) = attempt() else { return _JobPoll::Park; };
+        if done { return _JobPoll::Ready; }
+    }
+    _JobPoll::Again
 }
 
 // One wake suffices until the next poll of this job. Notify the consumer

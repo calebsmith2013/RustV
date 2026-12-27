@@ -57,7 +57,6 @@ impl Drop for Waiting {
 pub struct Jobs<T> {
     inbox: Arc<Mutex<Inbox>>,
     handles: BTreeMap<u64, (JoinHandle<T>, Waker)>,
-    next: u64,
 }
 
 impl<T> Jobs<T> {
@@ -68,7 +67,6 @@ impl<T> Jobs<T> {
                 order: Some(state::rv__completions()), consumer: None,
             })),
             handles: BTreeMap::new(),
-            next: 0,
         }
     }
 
@@ -85,14 +83,15 @@ impl<T> Jobs<T> {
         F: Future<Output = T> + Send + 'static,
         T: Send + 'static,
     {
-        let id = self.next;
-        self.next = id.checked_add(1).expect("task group exhausted its job identifiers");
+        let number = {
+            let mut inbox = self.inbox.lock().unwrap();
+            let (order, id) = state::rv__register_job(inbox.order.take().unwrap());
+            inbox.order = Some(order);
+            id
+        };
+        let id = number.expect("task group exhausted its job identifiers");
         let event = Waker::from(Arc::new(Event { id, inbox: Arc::downgrade(&self.inbox) }));
         let finish = Finish(event.clone());
-        {
-            let mut inbox = self.inbox.lock().unwrap();
-            inbox.order = Some(state::rv__track_job(inbox.order.take().unwrap(), id));
-        }
         let handle = tokio::spawn(async move {
             let _finish = finish;
             work.await
@@ -116,23 +115,30 @@ impl<T> Jobs<T> {
     // The finish guard can run just before the executor publishes the
     // result. Polling with the job's waker rearms that exact registration.
     fn collect(&mut self, Option<&Waker> consumer) -> Poll<Option<Result<T, JoinError>>> {
-        if self.handles.is_empty() { return Poll::Ready(None); }
+        use state::rv__JobPoll as Step;
         let mut waiting = consumer.cloned();
-        for _ in 0..self.handles.len() {
-            let Some(id) = self.candidate(&mut waiting) else { return Poll::Pending; };
+        let mut result = None;
+        let step = state::rv__scan_jobs(self.handles.len() as u64, || {
+            let id = self.candidate(&mut waiting)?;
             let (handle, event) = self.handles.get_mut(&id).unwrap();
             let ready = Pin::new(handle).poll(&mut Context::from_waker(event));
-            if let Poll::Ready(value) = ready {
-                let mut inbox = self.inbox.lock().unwrap();
-                inbox.order = Some(state::rv__forget_job(inbox.order.take().unwrap(), id));
-                drop(inbox);
-                self.handles.remove(&id);
-                return Poll::Ready(Some(value));
+            let Poll::Ready(value) = ready else { return Some(false); };
+            let mut inbox = self.inbox.lock().unwrap();
+            inbox.order = Some(state::rv__forget_job(inbox.order.take().unwrap(), id));
+            drop(inbox);
+            self.handles.remove(&id);
+            result = Some(value);
+            Some(true)
+        });
+        match step {
+            Step::v_Empty => Poll::Ready(None),
+            Step::v_Ready => Poll::Ready(result),
+            Step::v_Park => Poll::Pending,
+            Step::v_Again => {
+                if let Some(waker) = waiting { waker.wake(); }
+                Poll::Pending
             }
         }
-        // Bound each poll even when the executor reschedules immediately.
-        if let Some(waker) = waiting { waker.wake(); }
-        Poll::Pending
     }
 
     // A cancelled wait leaves all uncollected work in the group.

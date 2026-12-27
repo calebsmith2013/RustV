@@ -903,7 +903,9 @@ fn test_ready_notifications() -> result<unit> {
         let mut expected = list<int>();
         let mut retired = list<bool>();
         for id in 0..size {
-            queue = _track_job(queue,id);
+            let (next,number) = _register_job(queue);
+            test.equal(number,some(id));
+            queue = next;
             push(retired,false);
         }
         for step in 0..128 {
@@ -939,6 +941,66 @@ fn test_ready_notifications() -> result<unit> {
         test.equal(found,none());
         let (_,again) = _poll_job(empty);
         test.equal(again,none());
+        ok(())
+    })
+}
+
+fn test_completion_numbers_and_stale_wakes() -> result<unit> {
+    let mut queue = _completions();
+    queue.issued = MAX_INT-1;
+    let (full,last) = _register_job(queue);
+    test.equal(last,some(MAX_INT-1));
+    let (still_full,extra) = _register_job(full);
+    test.equal(extra,none());
+    let (notified,fresh) = _wake_job(still_full,MAX_INT-1);
+    test.expect(fresh,"last job lost");
+    let (done,number) = _poll_job(notified);
+    test.equal(number,last);
+    let (used,more) = _register_job(_forget_job(done,MAX_INT-1));
+    test.equal(more,none());
+    trials(|n| {
+        let mut stream = _completions();
+        for id in 0..1+n%32 {
+            let (next,handle) = _register_job(stream);
+            test.equal(handle,some(id));
+            let (awake,first) = _wake_job(next,id);
+            test.expect(first,"new job was never announced");
+            stream = _forget_job(awake,id);
+        }
+        let (next,current) = _register_job(stream);
+        let (stale,accepted) = _wake_job(next,n%32);
+        test.expect(!accepted,"retired job reused");
+        let (live,announced) = _wake_job(stale,1+n%32);
+        test.expect(announced,"new job lost");
+        let (_,chosen) = _poll_job(live);
+        test.equal(chosen,current);
+        ok(())
+    })
+}
+
+fn test_bounded_completion_polls() -> result<unit> {
+    trials(|n| {
+        let capacity = n%24;
+        let end = draw(n,0)%(capacity+3);
+        for ready in [false,true] {
+            let mut calls = 0;
+            let outcome = _scan_jobs(capacity,|| {
+                let index = calls;
+                calls += 1;
+                if index!=end { return some(false); }
+                if ready { some(true) } else { none() }
+            });
+            if capacity==0 {
+                test.equal(outcome,_JobPoll::Empty);
+                test.equal(calls,0);
+            } else if end>=capacity {
+                test.equal(outcome,_JobPoll::Again);
+                test.equal(calls,capacity);
+            } else {
+                test.equal(outcome,if ready { _JobPoll::Ready } else { _JobPoll::Park });
+                test.equal(calls,end+1);
+            }
+        }
         ok(())
     })
 }
