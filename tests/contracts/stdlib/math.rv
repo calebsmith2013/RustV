@@ -1008,3 +1008,189 @@ fn test_math_total_order() -> result<unit> {
         ok(())
     })
 }
+
+// A single clear bit must survive each permutation at the same position
+// as the corresponding set bit. Exercise the sign bit in both directions.
+fn test_math_word_limits() -> result<unit> {
+    trials(|n| {
+        let bit = n%64;
+        let flag = 1<<bit;
+        for inverted in [false,true] {
+            let flip = if inverted { MAX_INT } else { 0 };
+            let signed = m.i64_from_bits(flip^flag);
+            test.equal(m.i64_bits(signed),flip^flag);
+            test.equal(m.count_ones(signed),if inverted { 63 } else { 1 });
+            test.equal(m.count_zeros(signed),if inverted { 1 } else { 63 });
+            let trailing = if !inverted { bit } else if bit==0 { 1 } else { 0 };
+            test.equal(m.trailing_zeros(signed),trailing);
+            test.equal(m.i64_bits(m.reverse_bits(signed)),flip^(1<<(63-bit)));
+            let swapped = 8*(7-bit/8)+bit%8;
+            test.equal(m.i64_bits(m.swap_bytes64(signed)),flip^(1<<swapped));
+            for amount in [0,1,63,64,65,MAX_INT,draw(n,0)] {
+                let offset = amount%64;
+                let left = flip^(1<<((bit+offset)%64));
+                let right = flip^(1<<((bit+64-offset)%64));
+                test.equal(m.i64_bits(m.rotate_left(signed,amount)),left);
+                test.equal(m.i64_bits(m.rotate_right(signed,amount)),right);
+            }
+        }
+        ok(())
+    })
+}
+
+// Sweep adjacent finite, infinite and NaN encodings on both sides of
+// zero. Comparing the raw output also observes payloads and signed zero.
+fn test_math_class_limits() -> result<unit> {
+    trials(|n| {
+        let small = 1+n%0x7fffff;
+        let large = 1+n%0xfffffffffffff;
+        let edge = 0x7f800000;
+        let wide = 0x7ff0000000000000;
+        for word in [0,1,0x7fffff,0x800000,edge-small,edge-1,edge,edge+1,edge+small] {
+            let positive = m.from_bits(word);
+            let negative = m.from_bits(0xffffffff80000000|word);
+            test.expect(m.total_less(negative,positive) && !m.total_less(positive,negative),
+                        "single sign ordering");
+            for sign in [0,0x80000000] {
+                let value = m.from_bits(word|sign);
+                test.equal(m.bits(value),word|sign);
+                test.equal(m.bits(m.abs(value)),word);
+                test.equal(m.finite(value),word<edge);
+                test.equal(m.is_infinite(value),word==edge);
+                test.equal(m.is_nan(value),word>edge);
+                if word>edge { test.expect(m.is_nan(m.signum(value)),"NaN sign"); }
+                else { test.equal(m.bits(m.signum(value)),sign|0x3f800000); }
+            }
+        }
+        for word in [0,1,0xfffffffffffff,0x10000000000000,wide-large,wide-1,wide,wide+1,wide+large] {
+            let positive = m.from_bits64(word);
+            let negative = m.from_bits64(0x8000000000000000|word);
+            test.expect(m.total_less64(negative,positive) && !m.total_less64(positive,negative),
+                        "double sign ordering");
+            for sign in [0,0x8000000000000000] {
+                let value = m.from_bits64(word|sign);
+                test.equal(m.bits64(value),word|sign);
+                test.equal(m.bits64(m.abs64(value)),word);
+                test.equal(m.finite64(value),word<wide);
+                test.equal(m.is_infinite64(value),word==wide);
+                test.equal(m.is_nan64(value),word>wide);
+            }
+        }
+        // Consecutive doubles immediately below 2^64 are 2^11 apart.
+        let top = 0x43f0000000000000;
+        let distance = 1+n%4096;
+        let below = m.from_bits64(top-distance);
+        let expected = MAX_INT-(distance*2048-1);
+        for value in [below,m.from_bits64(top-1)] {
+            let number = if value==below { expected } else { MAX_INT-2047 };
+            test.equal(m.truncate_u64(value),some(number));
+            test.equal(m.floor_int(value),some(number));
+        }
+        for value in [m.from_bits64(top),m.from_bits64(top+distance),-m.from_bits64(large)] {
+            test.equal(m.truncate_u64(value),none());
+            test.equal(m.floor_int(value),none());
+        }
+        test.equal(m.truncate_u64(m.from_bits64(large)),some(0));
+        test.equal(m.floor_int(-0f64),some(0));
+        ok(())
+    })
+}
+
+// Index every positive power of two from the least subnormal to the
+// highest finite exponent. Build the reference without converting via log.
+fn test_math_power_limits() -> result<unit> {
+    trials(|n| {
+        let word = n%2098;
+        let power = m.real(word)-1074f64;
+        let bits = if word<52 { 1<<word } else { (word-51)<<52 };
+        let value = m.from_bits64(bits);
+        test.equal(m.log2_64(value),power);
+        test.close64(m.log10_64(value),power*0.3010299956639812f64,1e-13f64);
+        test.close64(m.ln64(value),power*0.6931471805599453f64,2e-13f64);
+        test.equal(m.bits64(m.pow64(2f64,power)),bits);
+        if word%2==0 {
+            let root = (word/2+486)<<52;
+            test.equal(m.bits64(m.sqrt64(value)),root);
+        }
+        let short = n%277;
+        let exponent = m.from_int(short)-149f32;
+        let single = m.from_bits(if short<23 { 1<<short } else { (short-22)<<23 });
+        test.equal(m.log2(single),exponent);
+        test.close(m.log10(single),exponent*0.30103f32,8e-6f32);
+        let fraction = 1+n%53;
+        let shift = m.from_bits64((1023-fraction)<<52);
+        test.close64(m.ln_1p64(shift-1f64),-m.real(fraction)*0.6931471805599453f64,1e-14f64);
+        let infinity = m.from_bits64(0x7ff0000000000000);
+        test.equal(m.ln_1p64(-1f64),-infinity);
+        test.expect(m.is_nan64(m.ln_1p64(m.from_bits64(0xbff0000000000001))),"log below domain");
+        test.equal(m.pow64(2f64,1024f64),infinity);
+        test.equal(m.pow64(2f64,-1075f64),0f64);
+        ok(())
+    })
+}
+
+// Use intervals that straddle the separate overflow thresholds for
+// exp(x) and sinh(x). At the other end, preserve tiny signed changes.
+fn test_math_growth_limits() -> result<unit> {
+    trials(|n| {
+        let tiny = 1+n%0xfffffffffffff;
+        for sign in [0,1<<63] {
+            let x = m.from_bits64(sign|tiny);
+            test.equal(m.bits64(m.exp_m1_64(x)),sign|tiny);
+            test.equal(m.bits64(m.sinh64(x)),sign|tiny);
+            test.equal(m.exp64(x),1f64);
+        }
+        let fraction = m.real(n%1024)/4096f64;
+        let first = 709f64+fraction;
+        let between = first+1f64;
+        let beyond = first+2f64;
+        let infinity = m.from_bits64(0x7ff0000000000000);
+        test.expect(m.finite64(m.exp64(first)) && m.finite64(m.exp_m1_64(first)),"early overflow");
+        test.equal(m.exp64(between),infinity);
+        test.equal(m.exp_m1_64(between),infinity);
+        let mid = m.sinh64(between);
+        test.expect(m.finite64(mid) && mid>1e308f64,"lost finite half exponential");
+        test.equal(m.sinh64(-between),-mid);
+        test.equal(m.sinh64(beyond),infinity);
+        test.equal(m.sinh64(-beyond),-infinity);
+        test.equal(m.exp64(-746f64-fraction),0f64);
+        test.equal(m.exp_m1_64(-746f64-fraction),-1f64);
+        ok(())
+    })
+}
+
+fn test_math_angle_limits() -> result<unit> {
+    trials(|n| {
+        let negative = 1<<63;
+        let a = m.from_bits64(1+n%0x7fefffffffffffff);
+        for y in [0f64,-0f64] {
+            let sign = m.bits64(y);
+            test.equal(m.bits64(m.atan2_64(y,a)),sign);
+            test.equal(m.bits64(m.atan2_64(y,-a)),sign|m.bits64(m.pi64()));
+        }
+        test.equal(m.atan2_64(a,0f64),m.pi64()/2f64);
+        test.equal(m.atan2_64(-a,-0f64),-m.pi64()/2f64);
+        let angle = m.real(n%721)-360f64;
+        let single = m.narrow(angle);
+        let radians = m.radians64(angle);
+        let short = m.radians(single);
+        test.close64(radians,angle*m.pi64()/180f64,2e-15f64);
+        test.close(short,single*m.pi()/180f32,1e-6f32);
+        test.close64(m.degrees64(radians),angle,1e-13f64);
+        test.close(m.degrees(short),single,0.0000611f32);
+        for input in [radians,a,-a] {
+            let (s,c) = m.sin_cos64(input);
+            test.expect(m.abs64(s)<=1f64 && m.abs64(c)<=1f64,"double outside unit interval");
+            test.close64(s*s+c*c,1f64,5e-16f64);
+        }
+        let large = m.from_bits(1+n%0x7f7fffff);
+        for input in [short,large,-large] {
+            let (s,c) = m.sin_cos(input);
+            test.expect(m.abs(s)<=1f32 && m.abs(c)<=1f32,"single outside unit interval");
+            test.close(s*s+c*c,1f32,2e-7f32);
+        }
+        test.equal(m.bits64(m.sin_cos64(-0f64).0),negative);
+        test.equal(m.bits(m.sin_cos(-0f32).0),1<<31);
+        ok(())
+    })
+}

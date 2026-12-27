@@ -443,10 +443,11 @@ build/contracts/test-lab --verify-checks compiler build/contracts/compiler-run.j
 
 Choose `compiler`, `stdlib`, `kernel` or `lantern` to verify a whole area.
 Use `stdlib.MODULE` to check one standard library module. For example,
-the checks for `math` span two suites.
+the checks for `math` span five suites. Two adapter suites check bit
+counts when testing metric field counts and time limits.
 
 ```sh
-python3 tools/contracts.py stdlib.math stdlib.math_f32 --stage 2 --cases 512 --seed 1212137 --sdk-coverage --timeout 1200 --report build/contracts/math-run.json
+python3 tools/contracts.py stdlib.math stdlib.math_bytes stdlib.math_f32 stdlib.metric_adapters stdlib.unix_host --stage 2 --cases 512 --seed 1212137 --sdk-coverage --timeout 1200 --report build/contracts/math-run.json
 build/contracts/test-lab --verify-checks stdlib.math build/contracts/math-run.json
 ```
 
@@ -1158,6 +1159,13 @@ parsing a generated finite number. They vary the sign and the digits
 after an exact midpoint between adjacent floats. Integer powers of ten
 exercise the exact decimal conversion even with `--cases 1`. Run both with
 `python3 tools/contracts.py stdlib.math stdlib.text --seed 738126 --cases 2048`.
+
+Run `python3 tools/contracts.py stdlib.math_bytes --stage 2 --from-input 0 --cases 65536`
+to try every pair of byte values. The [byte checks](../tests/contracts/stdlib/math_bytes.rv)
+compare signed and unsigned results, including division by zero and the
+unrepresentable quotient of −128 divided by −1. Use `stdlib.math` with
+`--from-input 0 --cases 2098` for every finite positive power of two in
+both floating-point formats.
 
 Run `python3 tools/contracts.py stdlib.math --stage 2 --seed 1017553 --cases 1024`.
 The [floating-point tests](../tests/contracts/stdlib/math.rv) divide

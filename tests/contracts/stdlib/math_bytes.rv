@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math as m;
+use std test;
+
+// Use a wider signed quotient to check both bounds of the byte API.
+// Replaying 0..65536 covers every pair of signed and unsigned bytes.
+fn test_math_byte_limits() -> result<unit> {
+    trials(|n| {
+        let a = n&255;
+        let b = (n>>8)&255;
+        let left = option_ok_or(to_u8(a),"byte conversion")?;
+        let right = option_ok_or(to_u8(b),"byte conversion")?;
+        let x = bit_cast::<i8>(left);
+        let y = bit_cast::<i8>(right);
+        let wide = option_ok_or(to_i64(x),"sign extension")?;
+        let divisor = option_ok_or(to_i64(y),"sign extension")?;
+        let difference = if wide>=divisor { wide-divisor } else { divisor-wide };
+        test.equal(m.abs_diff(x,y),option_ok_or(to_int(difference),"distance")?);
+        test.equal(m.wrapping_add(left,right),option_ok_or(to_u8((a+b)&255),"sum")?);
+        test.equal(m.wrapping_sub(left,right),option_ok_or(to_u8((256+a-b)&255),"difference")?);
+        test.equal(m.wrapping_mul(left,right),option_ok_or(to_u8((a*b)&255),"product")?);
+        test.equal(bit_cast::<u8>(m.wrapping_add(x,y)),m.wrapping_add(left,right));
+        test.equal(bit_cast::<u8>(m.wrapping_sub(x,y)),m.wrapping_sub(left,right));
+        test.equal(bit_cast::<u8>(m.wrapping_mul(x,y)),m.wrapping_mul(left,right));
+        if divisor==0i64 || (wide == -128i64 && divisor == -1i64) {
+            test.equal(m.checked_div_euclid(x,y),none());
+            test.equal(m.checked_rem_euclid(x,y),none());
+        } else {
+            let mut quotient = wide/divisor;
+            let mut remainder = wide%divisor;
+            if remainder<0i64 {
+                if divisor<0i64 { quotient += 1i64; remainder -= divisor; }
+                else { quotient -= 1i64; remainder += divisor; }
+            }
+            let q = option_ok_or(m.checked_div_euclid(x,y),"missing byte quotient")?;
+            let r = option_ok_or(m.checked_rem_euclid(x,y),"missing byte remainder")?;
+            test.equal(to_i64(q),some(quotient));
+            test.equal(to_i64(r),some(remainder));
+            test.expect(remainder>=0i64 && remainder<128i64,"byte remainder bound");
+        }
+        ok(())
+    })
+}

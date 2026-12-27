@@ -2993,8 +2993,9 @@ from the checkout, including unreferenced functions. Require every
 reviewed case, even for a name another case already reached. Keep the
 source, property flag, references and both hit lists tied to that case.
 For `--verify-checks stdlib.math`, compare the whole library count first,
-then select the exact `math.` prefix in every suite. Include both
-`stdlib.math` and `stdlib.math_f32` when collecting the report.
+then select the exact `math.` prefix in every suite. Collect the three
+math suites plus `stdlib.metric_adapters` and `stdlib.unix_host` because
+both adapters also have named checks for bit counts.
 `test_lab_module_verification` checks module boundaries, omitted suites,
 duplicate suites and inconsistent counts.
 The suite inspector and `--verify-suites SUITE... REPORT.json` share
@@ -3870,6 +3871,13 @@ uses integers with at most 24 or 53 bits so the scaled values are
 exact. The remaining fallback in `math.floor_multiple_i64` follows a
 positive-step guard. Integer remainder can fail only for a zero divisor
 or the signed minimum divided by minus one.
+Run `python3 tools/contracts.py stdlib.math_bytes --stage 2 --from-input 0 --cases 65536`
+for all 256 by 256 byte pairs. Keep this suite separate so exhaustive runs
+do not repeat unrelated floating-point tests. `test_math_byte_limits` uses
+wider arithmetic for signed division and the low byte for wrapping results.
+Run `python3 tools/contracts.py stdlib.math --stage 2 --from-input 0 --cases 2098`
+for every finite positive binary power, including subnormal exponents.
+
 Run `python3 tools/contracts.py stdlib.math --stage 2 --seed 1017553 --cases 1024 --sdk-coverage --timeout 1200`.
 Keep `stdlib.math_f32` in `EXTRA_MODULE_SUITES`. These trials name the
 single-precision functions and reach them directly. Testing a double
@@ -3881,7 +3889,7 @@ native test's `sqrt` calls the host. A binary32 midpoint needs at most
 25 bits and its square at most 50. Keep the independent bounds as well
 as the host comparison. Run `python3 tests/interop/native_library.py` to
 verify export selection.
-Run `python3 tools/contracts.py stdlib.math stdlib.math_f32 --stage 2 --seed 1212137 --cases 512 --sdk-coverage --timeout 1200`.
+Run `python3 tools/contracts.py stdlib.math stdlib.math_bytes stdlib.math_f32 stdlib.metric_adapters stdlib.unix_host --stage 2 --seed 1212137 --cases 512 --sdk-coverage --timeout 1200`.
 In `test_math_signed_bit_positions` compare each destination bit.
 Reversing two rotations can hide a shared direction error. For total
 order, compare words within each sign instead of using the SDK's key
