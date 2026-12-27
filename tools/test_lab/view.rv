@@ -379,6 +379,7 @@ fn summary(Report report) -> text {
     if let some(check) = report.full_check {
         tone = if check.passed { "passed" } else { "failed" };
         title = if check.passed { "Full check passed" } else { "Full check failed" };
+        if is_some(report.winhttp) { title = "SDK · " + title; }
         title += f" · Stage {report.stage}";
     }
     let stamp = option_unwrap_or(report.started,"");
@@ -450,6 +451,61 @@ fn trial_summary(Sources src, Report shown) -> text {
     }
     "<section class='trial-summary' aria-label='Input trial coverage'><h3>Input trial coverage</h3>" +
         f"<div>{meters}</div><p>{note}</p></section>"
+}
+
+fn winhttp_panel(WinKit kit, int stage, option<WinKit> current) -> text {
+    let total = list_len(kit.client);
+    let mut clients = int_text(total);
+    let support = list_len(kit.support);
+    let mut program = f"python3 tools/contract_winhttp.py --stage {stage}";
+    let mut command = program;
+    let mut label = "Verification pending";
+    let mut note = "Full checks run the Windows executable when available and use a host simulation otherwise.";
+    let mut host = false;
+    let mut first = map<text,text>();
+    if let some(run) = kit.proof {
+        first = run.first_inputs;
+        label = if run.count == 1 { "1 input passed" } else { f"{run.count} inputs passed" };
+        host = run.mode == "host";
+        let reached = list_len(run.hits) - support;
+        clients = f"{reached}/{total}";
+        label += if host { " · Host simulation" } else { " · Win64 executable" };
+        note = if host {
+            f"Stage {stage} · Seed {run.seed}. A loopback transport replaced the {total-reached} Windows-only functions."
+        } else {
+            f"Stage {stage} · Seed {run.seed}. The client list shows the first input to reach each function."
+        };
+        program += " --mode "+run.mode;
+        command = program + f" --seed {run.seed} --cases {run.trials}";
+        if let some(value) = run.replay { command += " --replay "+value; }
+        if let some(value) = run.from_draw { command += " --from-draw "+value; }
+        if let some(value) = run.from_input { command += " --from-input "+value; }
+    }
+    if let some(plan) = current {
+        if kit.source_id != plan.source_id { label += " · Source kit changed"; }
+    }
+    let mut out = list<text>();
+    push(out,"<details class='gaps helpers' id='winhttp-coverage'>" +
+         f"<summary>Win64 source kit · {label} · {clients} client and {support} support functions</summary>" +
+         f"<p>{note} These counts are separate from the SDK totals.</p>" +
+         f"<div class='win-command'><code>{command}</code><button type='button' class='small' data-winhttp='{command}'>" +
+         icon("copy")+"Copy command</button></div>");
+    for client in [true,false] {
+        let title = if client { "Client" } else { "Builder, example and checks" };
+        let names = if client { kit.client } else { kit.support };
+        push(out,f"<h3>{title}</h3><ul>");
+        for name in names {
+            let short = escape(text_replace(name,"stdlib/windows/",""));
+            let action = if let some(value) = map_get(first,name) {
+                f"<button type='button' class='small' data-winhttp='{program} --replay {value}' " +
+                f"aria-label='Copy Win64 replay command for {short}, input {value}'>" + icon("copy") + value + "</button>"
+            } else if host && client { "<span>Win64 only</span>" } else { "" };
+            push(out,f"<li><code>{short}</code>{action}</li>");
+        }
+        push(out,"</ul>");
+    }
+    push(out,"</details>");
+    text_join(out,"")
 }
 
 fn source_summary(Sources src, list<text> direct, list<text> untouched, Report shown, bool by_case) -> text {
@@ -944,6 +1000,7 @@ fn render(Report catalog, list<Report> history, int index, option<Report> baseli
         for name in direct { push(out,f"<code>{escape(name)}</code>"); }
         push(out,"</div></details>");
     }
+    if let some(kit) = shown.winhttp { push(out,winhttp_panel(kit,shown.stage,catalog.winhttp)); }
     let mut panels = list<text>();
     push(out,"<div class='review'><section class='table-card'><div class='scroll'><table>" +
              "<thead><tr><th><input id='select-all' type='checkbox' aria-label='Select visible suites'></th>" +

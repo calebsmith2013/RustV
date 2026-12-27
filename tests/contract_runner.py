@@ -19,10 +19,127 @@ import contracts
 import contract_coverage
 import contract_kernels
 import contract_sites
+import contract_winhttp
 import stdlib_progress
 
 report = contracts.catalog()
 assert re.fullmatch("[0-9a-f]{64}", report["source_id"])
+
+# Platform evidence is optional for SDK work, but a supplied file must
+# cover the exact client, helper inventory, compiler stage and input plan.
+kit = report["winhttp"]
+assert not kit.get("proof") and kit["client"] and kit["support"]
+assert {key.rsplit("/", 1)[0] for key in kit["client"] + kit["support"]} == contract_winhttp.SOURCES
+assert contract_winhttp.SOURCES <= report["file_ids"].keys()
+last = str(contracts.MAX_INT)
+observed = {name: last for name in kit["client"]}
+proof = dict(mode="win64", stage=2, source_id=kit["source_id"], hits=sorted(kit["client"] + kit["support"]),
+             first_inputs=observed, seed=last, trials=2, count=2, replay=None,
+             from_input=str(contracts.MAX_INT - 1), from_draw=None)
+
+
+def checked_kit(data):
+    return contract_winhttp.validate(data, kit, 2, contracts.trial_sequence)
+
+
+assert checked_kit(proof) == proof
+portable = contract_winhttp.client_names(kit, "host")
+assert portable and portable < set(kit["client"])
+simulation = dict(proof, mode="host", hits=sorted(portable | set(kit["support"])),
+                  first_inputs=dict.fromkeys(portable, last))
+assert checked_kit(simulation) == simulation
+with patch.object(contract_winhttp.shutil, "which", return_value=None):
+    assert contract_winhttp.mode_for("auto", "rustc", "wine") == "host"
+    try:
+        contract_winhttp.mode_for("win64", "rustc", "wine")
+    except ValueError as error:
+        assert "requires" in str(error)
+    else:
+        raise AssertionError("silently simulated a required Win64 run")
+with patch.object(contract_winhttp.shutil, "which", return_value="/test"), \
+        patch.object(contract_winhttp.subprocess, "run", side_effect=subprocess.CalledProcessError(1, [])):
+    try:
+        contract_winhttp.mode_for("auto", "rustc", "runner")
+    except subprocess.CalledProcessError:
+        pass
+    else:
+        raise AssertionError("silently simulated a failed compiler command")
+assert checked_kit(dict(proof, from_input=None, replay=last, count=1))
+client = kit["client"][0]
+for delta in (dict(mode="unknown"), dict(mode="host"), dict(stage=1), dict(stage=True),
+              dict(source_id="0"*64), dict(seed=42),
+              dict(seed=str(1 << 64)), dict(from_input=last), dict(from_draw="0"),
+              dict(count=1), dict(trials=False), dict(replay=last), dict(hits=proof["hits"][:-1]),
+              dict(hits=proof["hits"] + [client]), dict(hits=[None]),
+              dict(first_inputs={k: v for k, v in observed.items() if k != client}),
+              dict(first_inputs={**observed, client: "0"}), dict(first_inputs={**observed, client: 1}),
+              dict(first_inputs={**observed, "unknown": last})):
+    try:
+        checked_kit(dict(proof, **delta))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(f"accepted invalid Win64 report {delta}")
+
+
+# Full checks gather their own platform result unless one was supplied.
+# Exercise the actual input selection without invoking a compiler here.
+def check_platform_run(require_all, supplied=None):
+    args = Namespace(require_all=require_all, strict=True, suites=[], winhttp_report=supplied,
+                     json=True, cases=2, stage=2, seed=contracts.MAX_INT, replay=None, from_draw=None,
+                     from_input=contracts.MAX_INT - 1, report=None, list=False, measure_stdlib=True,
+                     sdk_coverage=True)
+    initial = dict(suites=report["suites"][:1], missing=[], winhttp=dict(kit))
+    with patch.object(contracts, "catalog", return_value=initial), \
+            patch.object(contract_winhttp, "execute", return_value=dict(simulation)) as platform, \
+            patch.object(contract_coverage, "measure"), patch.object(contracts, "execute", return_value=True), \
+            redirect_stdout(StringIO()):
+        assert contracts.run(args, None, ROOT) == 0
+    if require_all and supplied is None:
+        platform.assert_called_once()
+        assert list(platform.call_args.args[2]) == [str(contracts.MAX_INT - 1), last]
+    else:
+        platform.assert_not_called()
+    return initial["winhttp"].get("proof")
+
+
+assert check_platform_run(False) is None
+assert check_platform_run(True) == simulation
+assert "Missing Win64 check or host simulation" in contracts.coverage_gaps(dict(winhttp=kit))
+assert "Missing Win64 check or host simulation" not in contracts.coverage_gaps(dict(winhttp=dict(kit, proof=simulation)))
+
+
+marker = (contract_coverage.MARK + client + "\n").encode()
+trace = b"RustV trial 4\n" + marker + b"RustV trial 5\nRustV trials done\n"
+assert contract_winhttp.events(marker) == ({client}, {})
+assert contract_winhttp.events(trace, ("4", "5")) == ({client}, {client: "4"})
+for broken in (trace.split(b"RustV trials done")[0], trace.replace(b"4", b"6"), trace + trace,
+               trace.replace(b"RustV trial 5\n", b""), b"RustV trials done\n"):
+    try:
+        contract_winhttp.events(broken, ("4", "5"))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("accepted incomplete Win64 input trace")
+with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+    result = Path(tmp) / "kit.json"
+    contract_winhttp.write_report(result, proof)
+    assert check_platform_run(True, result) == proof
+    assert contract_winhttp.read_report(result, kit, 2, contracts.trial_sequence) == proof
+    try:
+        contract_winhttp.write_report(result, {})
+    except FileExistsError:
+        pass
+    else:
+        raise AssertionError("overwrote a previous Win64 result")
+    result.write_bytes(b" " * (1024 * 1024 + 1))
+    try:
+        contract_winhttp.read_report(result, kit, 2, contracts.trial_sequence)
+    except ValueError as error:
+        assert "1 MiB" in str(error)
+    else:
+        raise AssertionError("read an oversized Win64 result")
+
 # A file new to this checkout has no old coverage sites to match against.
 # Keep current declarations and explicitly linked inputs in the catalog.
 inputs_by_suite = {suite["name"]: set(suite["input_files"]) for suite in report["suites"]}
@@ -1065,8 +1182,10 @@ fn main() {
     # The checkout may gain tests during this script. Compare the two
     # outputs of each invocation against the same source inventory.
     assert data["started"].endswith("+00:00") and data["suites"]
-    header, *lines = saved.stdout.decode().splitlines()
+    header, platform, *lines = saved.stdout.decode().splitlines()
     assert "compiler functions" in header
+    assert "Separate Win64 kit" in platform and "verification pending" in platform
+    assert data["winhttp"]["client"] and data["winhttp"]["support"] and not data["winhttp"].get("proof")
     assert [line.split() for line in lines] == [
         [s["name"], str(len(s["cases"])), "tests,", str(len(s["calls"])), "direct", "calls"]
         for s in data["suites"]]
@@ -1361,7 +1480,11 @@ impl<T: Writer> Writer for Buffer<T> {
 ''', encoding="utf-8")
     assert list(contract_coverage.definitions(extra)) == ["future", *methods]
     extra_copy = work / "new"
+    (first / "stdlib/windows/extra.rv").write_text("fn future() {}", encoding="utf-8")
     contracts.snapshot(extra_copy, first)
+    assert contract_winhttp.catalog(extra_copy) == kit
+    (extra_copy / "stdlib/windows/README.md").write_text("different", encoding="utf-8")
+    assert contract_winhttp.fingerprint(extra_copy) != kit["source_id"]
     relative = "stdlib/new/module.rv/"
     note = "core/music/notes.rv/note_number"
     paths = "core/glob/glob.rv/paths"
@@ -1372,6 +1495,8 @@ impl<T: Writer> Writer for Buffer<T> {
                            b=dict(hits=["kernel.note_number", "kernel.note_frequency"], inputs=1,
                                   trial_hits=["kernel.note_number"])))], measured)
     assert sources["executed"] == 2 and note in sources["shared"]
+    assert "stdlib/windows/extra.rv/future" in sources["unassigned"]
+    assert not set(proof["hits"]).intersection(sources["unassigned"])
     assert sources["targets"][note] == [note, "kernel.note_number"]
     assert sources["targets"]["core/music/notes.rv/note_frequency"] == ["kernel.note_frequency"]
     assert paths in sources["shared"] and paths in sources["missing"]

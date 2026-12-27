@@ -734,7 +734,26 @@ async function test(browser) {
     assert.ok(await previous.isDisabled());
     assert.ok(await page.isHidden(".file-scope"));
 
+    await page.goto(pathToFileURL("winhttp-host.html").href);
+    await page.click("#winhttp-coverage summary");
+    const system = page.locator("#winhttp-coverage li").filter({ hasText: "winhttp.rv/" });
+    assert.ok(await system.count() > 0);
+    assert.equal(await system.locator("button").count(), 0);
+    assert.match(await system.first().textContent(), /Win64 only/);
     await page.goto(pathToFileURL("trials.html").href);
+    const kit = page.locator("#winhttp-coverage");
+    assert.match(await kit.textContent(), /Win64 source kit · 2 inputs passed/);
+    await kit.locator("summary").click();
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+        value: {writeText: async command => { window.copied = command; }}
+    }));
+    await kit.locator(".win-command button").click();
+    assert.equal(await page.evaluate(() => window.copied),
+                 "python3 tools/contract_winhttp.py --stage 1 --mode win64 --seed 18446744073709551615 --cases 2 --from-input 18446744073709551614");
+    await kit.locator("li button").first().click();
+    assert.equal(await page.evaluate(() => window.copied),
+                 "python3 tools/contract_winhttp.py --stage 1 --mode win64 --replay 18446744073709551615");
+    await kit.locator("summary").click();
     await page.click("#source-coverage > summary");
     assert.ok(await page.isVisible(".trial-summary"));
     assert.match(await page.textContent(".trial-summary"), /exclude 1 native function/);

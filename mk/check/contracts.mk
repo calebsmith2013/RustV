@@ -23,6 +23,16 @@ endif
 	status=0; python3 tools/contracts.py --stage 2 --strict --timeout 420 $(CONTRACT_FLAGS) --report "$$work/result.json" || status=$$?; \
 	if test -s "$$work/result.json"; then build/contracts/test-lab --export "$$work/result.json"; fi; \
 	if test "$$status" -eq 0 && test -n "$(filter --require-all,$(CONTRACT_FLAGS))"; then \
-		build/contracts/test-lab --verify-full "$$work/result.json"; \
+		build/contracts/test-lab $(if $(filter 1,$(CONTRACT_RELEASE)),--verify-release,--verify-full) "$$work/result.json"; \
 	fi; \
 	exit "$$status"
+
+# Keep the platform report private until the combined run validates its
+# source kit, stage, input stream and hit inventory.
+.PHONY: check-release-contracts
+check-release-contracts: build/rustv2
+	@set -eu; mkdir -p build/contracts; work=$$(mktemp -d build/contracts/.winhttp-XXXXXXXX); \
+	trap 'rm -f "$$work/winhttp.json"; rmdir "$$work"' EXIT; \
+	$(MAKE) --no-print-directory check-winhttp-contracts WINHTTP_REPORT="$$work/winhttp.json"; \
+	$(MAKE) --no-print-directory check-contracts CONTRACT_RELEASE=1 \
+		CONTRACT_FLAGS="$(CONTRACT_FLAGS) --require-all --sdk-coverage --winhttp-report $$work/winhttp.json"

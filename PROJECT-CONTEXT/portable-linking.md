@@ -174,6 +174,12 @@ The Windows loopback tests cover byte budgets, challenges, redirects and
 UTF-8 transfers. They do not establish that a remote certificate is trusted.
 The release HTTP component has its own dependency and target requirements.
 
+`make check-winhttp-contracts` uses the same staged files. The host
+fallback validates the offline builder's arguments and substitutes a
+loopback transport in its temporary output. Keep the native
+`winhttp.rv` functions out of simulated hits. To require the Windows
+binary, use `make check-winhttp-contracts WINHTTP_MODE=win64`.
+
 `tools/lantern_package.py` uses `stdlib/windows/inputs.txt` to stage and verify
 `sources/winhttp` for both desktop record profiles. [Rebuild after moving
 the kit](../docs/portable-sdk.md#build-from-an-installed-lantern-sdk) with Cargo

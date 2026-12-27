@@ -1,0 +1,25 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! The shipped builder must request the usual Windows library and pass
+//! real lowered sources. Substitute a host transport only in this build.
+use std::{env, fs, io, path::PathBuf, process::Command};
+
+fn main() -> io::Result<()> {
+    let args = env::args_os().skip(1).collect::<list<_>>();
+    let dir = PathBuf::from(env::var_os("RUSTV_CORE_DIR").ok_or_else(|| io::Error::other("missing sources"))?);
+    if len(args) != 10 || args[0] != "--edition=2024" || args[1] != "--crate-name=rustv_winhttp" ||
+       args[2] != "--target=x86_64-pc-windows-gnu" || args[3] != "-Clinker=x86_64-w64-mingw32-gcc" ||
+       args[4] != "-Copt-level=2" || args[5] != "-Coverflow-checks=yes" ||
+       args[6] != dir.join("lib.rs") || args[7] != "--crate-type=rlib" ||
+       args[8] != "-o" || args[9] != dir.join("librustv_winhttp.rlib") {
+        return err(io::Error::other("unexpected Windows build request"));
+    }
+    let source = fs::read_to_string(dir.join("lib.rs"))?;
+    fs::write(dir.join("simulated.rs"),source.replace("#[cfg(windows)]",""))?;
+    fs::copy("simulation.rs",dir.join("winhttp.rs"))?;
+    let backend = env::var_os("RUSTV_TEST_BACKEND").ok_or_else(|| io::Error::other("missing host backend"))?;
+    let status = Command::new(backend).args(&args[..2]).args(&args[4..6]).arg("-Funsafe-code")
+        .arg(dir.join("simulated.rs")).args(&args[7..]).status()?;
+    if !status.success() { return err(io::Error::other("host compilation failed")); }
+    ok(())
+}

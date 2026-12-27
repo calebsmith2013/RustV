@@ -3,6 +3,7 @@ use std json;
 use std fs;
 use std math;
 use std process;
+use std random;
 use std text;
 
 // The protocol is shared with tools/contracts.py. Large integers arrive as
@@ -34,6 +35,10 @@ json sparse struct FullCheck(bool passed, list<text> gaps, option<bool> require_
                              option<bool> require_case_references);
 json struct TrialCalls(int total, int executed, list<text> missing);
 json struct BatchTime(list<text> suites, int milliseconds);
+json strict struct WinRun(text mode, int stage, text source_id, text seed, int trials, int count,
+                          option<text> replay, option<text> from_draw, option<text> from_input,
+                          list<text> hits, map<text,text> first_inputs);
+json sparse struct WinKit(text source_id, list<text> client, list<text> support, option<WinRun> proof);
 json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<text> missing,
                           int stage, text seed, int trials, option<text> replay,
                           option<Coverage> coverage, option<f64> seconds,
@@ -45,7 +50,7 @@ json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<tex
                           option<Coverage> sdk_coverage,
                           option<Coverage> direct_coverage, option<Coverage> kernel_coverage,
                           option<list<text>> boundary_inputs, option<map<text,text>> file_ids,
-                          option<list<BatchTime>> batch_times);
+                          option<list<BatchTime>> batch_times, option<WinKit> winhttp);
 json strict struct Plan(list<text> suites, int stage, text seed, int trials, option<text> replay, bool measure,
                         option<bool> require_all, option<text> from_draw, option<text> from_input,
                         option<bool> sdk_coverage, option<int> timeout,
@@ -384,6 +389,76 @@ fn valid_batch_times(set<text> suites, list<BatchTime> batches, f64 seconds) -> 
     set_len(timed) == set_len(suites)
 }
 
+// The source kit runs in its own Windows process. A catalog may carry
+// the complete list without a run. Never fold it into the SDK totals.
+fn valid_winhttp(WinKit kit, int stage, list<text> edges) -> result<unit> {
+    if !valid_digest(kit.source_id) || list_len(kit.client) == 0 || list_len(kit.support) == 0 {
+        return err("Invalid Win64 source inventory.");
+    }
+    let mut expected = set<text>();
+    for client in [true,false] {
+        let names = if client { kit.client } else { kit.support };
+        let files = if client { ["lib.rv","winhttp.rv"] } else { ["checks.rv","example.rv","build.rv"] };
+        for name in names {
+            let parts = text_split(name,"/");
+            if list_len(parts) != 4 || parts[0] != "stdlib" || parts[1] != "windows" ||
+               !list_contains(files,parts[2]) || parts[3] == "" || !set_insert(expected,name) {
+                return err("Invalid Win64 function name.");
+            }
+        }
+    }
+    let some(run) = kit.proof else { return ok(()); };
+    if run.source_id != kit.source_id || run.stage != stage {
+        return err("Win64 sources or compiler stage differ.");
+    }
+    if run.mode == "host" {
+        // The simulation substitutes only the WinHTTP transport. Reject
+        // any claim that its input reached a native Windows handle.
+        for name in kit.client {
+            if text.starts_with(name,"stdlib/windows/winhttp.rv/") { set_remove(expected,name); }
+        }
+    } else if run.mode != "win64" { return err("Unknown Win64 verification mode."); }
+    if run.trials == 0 || run.trials > 100000 || !decimal(run.seed) ||
+       !valid_range(run.from_draw,run.trials,run.replay) || !valid_range(run.from_input,run.trials,run.replay) ||
+       (is_some(run.from_draw) && is_some(run.from_input)) {
+        return err("Invalid Win64 input settings.");
+    }
+    let mut pending = set<text>();
+    for name, input in run.first_inputs {
+        if !set_contains(expected,name) || !decimal(input) { return err("Invalid Win64 input."); }
+        set_insert(pending,input);
+    }
+    for name in kit.client {
+        if set_contains(expected,name) && is_none(map_get(run.first_inputs,name)) {
+            return err("Missing Win64 client input.");
+        }
+    }
+    for name in run.hits {
+        if !set_remove(expected,name) { return err("Unexpected Win64 hit."); }
+    }
+    if set_len(expected) != 0 { return err("Missing Win64 hit."); }
+    if let some(input) = run.replay {
+        if !decimal(input) || run.count != 1 { return err("Invalid Win64 replay."); }
+        set_remove(pending,input);
+    } else {
+        let mut count = run.trials;
+        if is_none(run.from_draw) && is_none(run.from_input) {
+            count += list_len(edges);
+            for edge in edges { set_remove(pending,edge); }
+        }
+        if run.count != count { return err("Incomplete Win64 input count."); }
+        let first = parse_int(option_unwrap_or(run.from_input,option_unwrap_or(run.from_draw,"0")))?;
+        let seed = parse_int(run.seed)?;
+        for i in 0..run.trials {
+            if set_len(pending) == 0 { break; }
+            let n = if is_some(run.from_input) { first+i } else { random.int_at(seed,first+i) };
+            set_remove(pending,int_text(n));
+        }
+    }
+    if set_len(pending) > 0 { return err("Win64 input is outside this run."); }
+    ok(())
+}
+
 fn read_report(path file) -> result<Report> {
     let report = json.decode::<Report>(fs.read_text_bounded(file, REPORT_BYTES)?)?;
     if let some(id) = report.source_id {
@@ -422,6 +497,9 @@ fn read_report(path file) -> result<Report> {
         for value in edges {
             if !decimal(value) { return err("Invalid boundary input."); }
         }
+    }
+    if let some(kit) = report.winhttp {
+        valid_winhttp(kit,report.stage,option_unwrap_or(report.boundary_inputs,list<text>()))?;
     }
     if let some(cov) = report.coverage {
         // A saved report can come from another checkout. Validate before

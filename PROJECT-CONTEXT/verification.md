@@ -1584,7 +1584,7 @@ distinction between a timeout and an ordinary driver failure. Clear the
 active input after a group finishes and leave the interrupted row's
 coverage empty.
 
-For `--require-all`, every body must also be reached inside `trial_group`
+For `--require-all`, every SDK body must also be reached inside `trial_group`
 or a kernel input trial. Only measured SDK builds enable the Cargo feature
 `rustv_temp/contract-probes`. Both stderr paths in `stdlib/prelude.rs`
 observe the `RustV trial` and `RustV trials done` markers. A process runs
@@ -2488,6 +2488,23 @@ name. Allow additional fixed examples. Use this early check when
 `check-contracts` receives `--require-all`. Keep `--verify-full` after the
 run to check actual results and trial hits. The RustV fixtures in
 `tests/programs/runtime/test_lab_index.rv` exercise both paths.
+
+The standalone Win64 source kit has its own inventory. Keep only the
+five shipped client, builder, example and check files in
+`tools/contract_winhttp.py:SOURCES` outside SDK totals. Extra RustV
+files still need probes. Derive the kit identity from the packaging
+inputs and the three fixtures in `tests/contracts/winhttp_*.rv`.
+Run fixed and generated checks in separate processes so a fixed hit
+cannot satisfy a client input. Every shipped helper must run. The
+host simulator can claim only client functions from `lib.rv`.
+`--require-all` collects this evidence unless a matching
+`--winhttp-report` was supplied. In `tools/test_lab/verify.rv`,
+`--verify-full` checks the recorded kit against the current inventory.
+`--verify-release` also checks SDK instrumentation, both input plans
+and agreement on the platform mode across stages.
+Reproduce with `make check-winhttp-contracts WINHTTP_MODE=host`,
+`python3 tests/contract_runner.py` and `make check-release-contracts`.
+See [platform checks](../docs/contract-tests.md#check-the-standalone-win64-client).
 
 The `check-contracts` recipe in `mk/check/contracts.mk` exports a completed
 report before running the independent RustV check. Keep the runner's

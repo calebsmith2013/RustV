@@ -24,7 +24,8 @@ failing tests.
 
 Use `make check-contracts CONTRACT_FLAGS=--require-all` to have Test Lab
 [verify the full report](#verify-reviewed-checks) after a passing run.
-It checks the current catalog and the named trials for each function.
+It checks the current catalog, the named trials for each function
+and the [standalone Windows kit](#check-the-standalone-win64-client).
 If the sources change during the run, review the saved report, rebuild
 and rerun the check.
 
@@ -465,6 +466,49 @@ Use `--verify-checks` for an entire module or area and `--verify-full`
 for the complete inventory. These commands read reports without replacing
 the current dashboard. Passing trials show what ran on those inputs.
 They cannot establish safety for every possible input.
+
+### Check the standalone Win64 client
+
+The Windows client ships as a separate source kit. A full check
+(`--require-all`) builds that kit with the selected compiler stage and
+uses the SDK run's seed, boundaries and generated inputs. Test Lab
+shows the kit's results separately from SDK function and line counts.
+A focused SDK run leaves the kit pending unless you supply a report.
+
+```sh
+make check-winhttp-contracts
+WINHTTP_MODE=host python3 tools/contract_winhttp.py --stage 2 --replay 0
+WINHTTP_MODE=win64 python3 tools/contract_winhttp.py --stage 2 --seed 1519137 --cases 256
+```
+
+- The default mode is `auto`. With the GNU Win64 target, MinGW linker
+  and Windows runner available, it executes a Windows binary. Set
+  `WINHTTP_BACKEND` to the backend compiler and `WINHTTP_RUNNER` to
+  the Wine executable if needed. Use `win64` to require that path.
+  A failed build or test fails the check.
+- When Windows support is absent, the host simulation runs the same
+  builder, example, portable client and input checks. A RustV loopback
+  transport replaces the WinHTTP calls. The panel marks those functions
+  **Win64 only**. The simulation cannot test Windows handles or TLS.
+- Each trial checks a normalized host, address and header byte limits,
+  deadlines, UTF-8 boundaries and response lengths. The local server
+  checks the POST body and request path. Replies with and without a
+  length header must fit exactly at four bytes and fail at three.
+  Open **Win64 source kit** in Test Lab to copy a replay command.
+
+To reuse a platform run, save a new file with
+`python3 tools/contract_winhttp.py --stage 2 --report build/contracts/windows.json`
+and pass `--winhttp-report build/contracts/windows.json` to
+`tools/contracts.py`. The file must match the stage and source kit.
+Its input settings stay visible even if they differ from the SDK run.
+
+Use `make check-release-contracts` for a measured stage 2 run with
+an independent platform check. Set `WINHTTP_MODE=win64` if Windows
+execution is required. To verify existing full reports, use
+`build/contracts/test-lab --verify-release` with one report or all
+three stages. Both the SDK and kit must include fixed boundaries and
+generated inputs. The kit must use the same mode, seed and number of
+draws across stages.
 
 ### Verify a full run or compare three stages
 

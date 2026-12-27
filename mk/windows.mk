@@ -31,3 +31,8 @@ check-winhttp: check-winhttp-host compiler-winhttp build/windows/example.rs
 	RUSTV_CORE_DIR="$(abspath build)" "$(WINHTTP_BACKEND)" $(WINHTTP_FLAGS) $(WINHTTP_TARGET) \
 		--test build/windows/lib.rs -o build/windows/winhttp-tests.exe
 	$(WINHTTP_RUNNER) build/windows/winhttp-tests.exe --test-threads=1
+
+.PHONY: check-winhttp-contracts
+check-winhttp-contracts: check-winhttp-host build/rustv2
+	python3 tools/contract_winhttp.py --stage 2 --backend "$(WINHTTP_BACKEND)" --runner "$(WINHTTP_RUNNER)" \
+		$(WINHTTP_CONTRACT_FLAGS) $(if $(WINHTTP_REPORT),--report "$(WINHTTP_REPORT)")

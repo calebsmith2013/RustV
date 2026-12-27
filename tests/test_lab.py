@@ -805,6 +805,23 @@ def export(work):
         failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
         assert failed.returncode and b"Invalid compiler coverage" in failed.stderr, failed
         assert page.read_text(encoding="utf-8") == html
+    assert "Win64 source kit · Verification pending" in html
+    kit = focused["winhttp"]
+    key = kit["client"][0]
+    proof = dict(mode="win64", source_id=kit["source_id"], stage=focused["stage"], seed=LIMIT, trials=2,
+                 replay=None, from_input=str(int(LIMIT) - 1), from_draw=None, count=2,
+                 hits=sorted(kit["client"] + kit["support"]), first_inputs=dict.fromkeys(kit["client"], LIMIT))
+    for changed in (dict(mode="host"), dict(mode="other"), dict(stage=(proof["stage"] + 1) % 3),
+                    dict(source_id="0"*64),
+                    dict(count=1), dict(seed=str(1 << 64)), dict(hits=proof["hits"][:-1]),
+                    dict(first_inputs={}), dict(first_inputs={**proof["first_inputs"], key: "0"}),
+                    dict(first_inputs={**proof["first_inputs"], key: LIMIT+"x"})):
+        invalid = dict(focused, winhttp=dict(kit, proof=dict(proof, **changed)))
+        source.write_text(json.dumps(invalid), encoding="utf-8")
+        result = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+        assert result.returncode and b"Win64" in result.stderr, result
+        assert page.read_text(encoding="utf-8") == html
+    focused["winhttp"] = dict(kit, proof=proof)
     # Current measured reports identify locations seen only outside trials.
     sample.update(example_lines=[10], trial_taken=0, example_outcomes=[dict(site, arm=0, label="if true")])
     coverage.update(trial_lines=1, trial_taken=0)
@@ -813,6 +830,7 @@ def export(work):
     html = page.read_text(encoding="utf-8")
     assert "Input trials reached 1/3 lines and 0/2 outcomes" in html
     assert "The bars exclude 1 native function with entry probes only." in html
+    assert "Win64 source kit · 2 inputs passed" in html and f"--replay {LIMIT}" in html
     assert "aria-label='Lines reached' value='1' max='3'" in html
     assert "aria-label='Branch outcomes taken' value='0' max='2'" in html
     assert "aria-label='Functions with complete coverage' value='0' max='1'" in html
@@ -829,6 +847,17 @@ def export(work):
         assert page.read_text(encoding="utf-8") == html
     if "--browser" in sys.argv:
         (work / "trials.html").write_text(html, encoding="utf-8")
+    portable = [name for name in kit["client"] if "/lib.rv/" in name]
+    simulation = dict(proof, mode="host", hits=sorted(portable + kit["support"]),
+                      first_inputs=dict.fromkeys(portable, LIMIT))
+    source.write_text(json.dumps(dict(focused, winhttp=dict(kit, proof=simulation))), encoding="utf-8")
+    subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
+    simulated = page.read_text(encoding="utf-8")
+    assert f'Host simulation · {len(portable)}/{len(kit["client"])} client' in simulated
+    assert "--mode host --replay" in simulated and "Win64 only" in simulated
+    if "--browser" in sys.argv:
+        (work / "winhttp-host.html").write_text(simulated, encoding="utf-8")
+    focused["winhttp"] = kit
     focused.pop("sources")
     # The largest line gap is a function whose setup hit every line.
     # The largest branch gap belongs to a different function.

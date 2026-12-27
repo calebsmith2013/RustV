@@ -125,7 +125,7 @@ fn caller_deadline_is_independent_of_the_worker() {
 }
 
 #[cfg(windows)]
-mod wire {
+pub(crate) mod wire {
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
@@ -133,7 +133,7 @@ mod wire {
 
     // Accept one local request. Read the declared bytes independent of TCP
     // packet boundaries. Bound the fixture too so a failed connect cannot hang it.
-    fn serve(&'static str response) -> (text, JoinHandle<(text, text)>) {
+    pub(crate) fn serve(&'static str response) -> (text, JoinHandle<(text, text)>) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = format!("http://{}/messages?q=a%2Fb", listener.local_addr().unwrap());

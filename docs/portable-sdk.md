@@ -123,6 +123,9 @@ installed RustV importer and a backend with the Windows target, pass
 `WINHTTP_IMPORT=/path/to/rustv-import` and `WINHTTP_BACKEND=/path/to/rustc`
 to Make. Run `make check-winhttp` with Wine to build and run the Windows
 loopback tests. Set `WINHTTP_RUNNER` to the Wine executable if needed.
+For [generated client checks](contract-tests.md#check-the-standalone-win64-client)
+run `make check-winhttp-contracts`. This also works on hosts without a
+Windows toolchain by substituting a local test transport.
 
 The [status example](../stdlib/windows/example.rv) accepts a trusted
 service origin and requests `/status`. For a service running on loopback

@@ -22,7 +22,9 @@ import contract_coverage
 import contract_sites
 import contract_kernels
 import contract_adapters
+import contract_winhttp
 import docs_api
+import lantern_package
 from sdk_packages import CORE_PATHS, core_source
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -390,6 +392,8 @@ def snapshot(destination, source=ROOT):
                source / "stdlib/sdl.lock", source / "stdlib/sdl/README.md", source / "stdlib/sdl/src/README.md",
                source / "tools/rustv_sdl.py", source / "tools/game_sources.py",
                *(source / "stdlib/sdl").glob("LICENSE*.txt")]
+    support.extend(path for path in lantern_package.windows_inputs(source).values()
+                   if path.suffix not in (".rv", ".bin"))
     for path in (*snapshot_files(source), *support):
         copy = destination / path.relative_to(source)
         copy.parent.mkdir(parents=True, exist_ok=True)
@@ -603,7 +607,7 @@ def catalog(root=ROOT):
                            properties=cases if area == "kernel" else list(property_cases(source))))
     std = set().union(*public.values())
     return dict(suites=suites, stdlib=len(std), compiler=len(frontend), kernels=len(exports),
-                lantern_exports=len(lantern), **source_manifest(root),
+                lantern_exports=len(lantern), winhttp=contract_winhttp.catalog(root), **source_manifest(root),
                 boundary_inputs=list(trial_sequence(0, 0, None)),
                 missing=sorted((std | set(frontend.values()) | set(exports.values()) | set(lantern.values())) - covered))
 
@@ -1430,6 +1434,10 @@ def source_coverage(root, suites, measurement):
     web = set(contract_adapters.SOURCES[contract_adapters.WEB].values())
     for path in source_files(root):
         file = path.relative_to(root).as_posix()
+        # Only the five independently measured kit files run outside
+        # the SDK. A new, unassigned file must still block a full check.
+        if file in contract_winhttp.SOURCES:
+            continue
         for name in contract_coverage.definitions(path, include_browser=True):
             body = f"{file}/{name}"
             if body in declared:
@@ -1492,6 +1500,8 @@ def trial_calls(suites):
 def coverage_gaps(report):
     """Explain why an otherwise successful measured run is incomplete."""
     gaps = []
+    if "winhttp" in report and not report["winhttp"].get("proof"):
+        gaps.append("Missing Win64 check or host simulation")
     if report.get("missing"):
         gaps.append("No direct call: " + ", ".join(report["missing"]))
     calls = report.get("trial_calls")
@@ -1667,7 +1677,7 @@ def execute(report, args, measurement, root=ROOT):
                 print("No Lantern hit:", ", ".join(lantern["missing"]))
             print("Library entries {executed}/{public}, additional bodies {observed}/{helpers}".format(**library))
             print(f'{len(library["source_only"])} additional bodies reached only through direct source tests')
-            print("Unique RustV bodies {executed}/{total}".format(**sources),
+            print("Unique SDK and compiler RustV bodies {executed}/{total}".format(**sources),
                   f'({len(sources["unassigned"])} without probes)')
             print("During input trials {trial_executed}/{total}".format(**sources),
                   f'({len(sources["examples_only"])} only outside trials)')
@@ -1691,8 +1701,11 @@ def main():
     parser.add_argument("--strict", action="store_true", help="require all std, kernel, Lantern and compiler functions")
     parser.add_argument("--require-all", action="store_true",
                         help="include --strict --measure-stdlib and require input trials to reach "
-                             "all RustV bodies, all measured compiler lines and branch outcomes, "
-                             "and each named entry in a test that references it")
+                             "all SDK and compiler bodies, all measured compiler lines and branch outcomes, "
+                             "and each named entry in a test that references it. Also check the Win64 source "
+                             "kit, using a host simulation when the Win64 toolchain is unavailable")
+    parser.add_argument("--winhttp-report", type=Path, metavar="FILE",
+                        help="attach separately verified Win64 source kit coverage to a measured run")
     parser.add_argument("--measure-stdlib", action="store_true",
                         help="build an isolated SDK with RustV function entry probes")
     parser.add_argument("--sdk-coverage", action="store_true",
@@ -1715,7 +1728,7 @@ def main():
     args = parser.parse_args()
     if args.require_all:
         args.strict = args.measure_stdlib = True
-    if args.sdk_coverage:
+    if args.sdk_coverage or args.winhttp_report:
         args.measure_stdlib = True
     if not 0 <= args.seed <= MAX_INT or args.replay is not None and not 0 <= args.replay <= MAX_INT:
         parser.error("seed and replay input must fit unsigned 64-bit integers")
@@ -1742,12 +1755,18 @@ def main():
         with run_directory() as tmp:
             snapshot(Path(tmp))
             return run(args, parser, Path(tmp))
-    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-        parser.error(str(exc))
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        detail = (getattr(exc, "stderr", None) or b"")
+        if isinstance(detail, bytes):
+            detail = detail.decode("utf-8", "replace")
+        parser.error(str(exc) + ("\n" + detail[-4000:] if detail else ""))
 
 
 def run(args, parser, root):
     report = catalog(root)
+    kit = report["winhttp"]
+    if args.winhttp_report:
+        kit["proof"] = contract_winhttp.read_report(args.winhttp_report, kit, args.stage, trial_sequence)
     try:
         suites = select(report["suites"], args.suites)
     except ValueError as exc:
@@ -1767,6 +1786,14 @@ def run(args, parser, root):
               f'{len(report["missing"])} without direct calls in the full inventory', flush=True)
         if args.strict and report["missing"]:
             print("Missing:", ", ".join(report["missing"]))
+    if args.require_all and "proof" not in kit:
+        kit["proof"] = contract_winhttp.measure(args, root, kit, trial_sequence)
+    if not args.json and not args.progress_json:
+        if "proof" in kit:
+            print(contract_winhttp.summary(kit, kit["proof"]), flush=True)
+        else:
+            print(f'Separate Win64 kit: {len(kit["client"])} client and {len(kit["support"])} support functions, '
+                  'verification pending', flush=True)
     if args.list:
         if not args.json:
             for s in suites:

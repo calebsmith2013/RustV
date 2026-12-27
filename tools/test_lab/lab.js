@@ -1403,6 +1403,8 @@ document.addEventListener('DOMContentLoaded', () => {
       $($('#snapshot').dataset.fromInput ? '#from-input' : '#from-draw').focus();
       return;
     }
+    const winhttp = target.closest('[data-winhttp]');
+    if (winhttp) return copy(winhttp.dataset.winhttp);
     if (target.closest('.launch')) run([active]);
     const replay = target.closest('.replay');
     try {

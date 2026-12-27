@@ -1,0 +1,94 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Generated checks for the separately linked Win64 JSON client.
+//! The runner supplies the same decimal input sequence as support.rv.
+use super::*;
+
+// Widths are bytes. A correct prefix of a scalar can still be invalid text.
+fn response_limits(int n) {
+    let unit = ["a", "α", "雪", "🌱"][(n & 3) as usize];
+    let sample = unit.repeat(1 + (n >> 2) as usize % 65);
+    let size = sample.len();
+    let status = 100 + (n % 500) as u16;
+    for expected in [none(), some(size)] {
+        let hit = finish(status, sample.as_bytes().to_vec(), expected, size).unwrap();
+        assert_eq!(hit, Response { status, body: sample.clone() });
+        assert_eq!(finish(status, sample.as_bytes().to_vec(), expected, size - 1), Err(Error::Limit));
+    }
+    for declared in [size - 1, size + 1] {
+        assert_eq!(finish(status, sample.as_bytes().to_vec(), Some(declared), size), Err(Error::Malformed));
+    }
+    if unit.len() > 1 {
+        let short = sample.as_bytes()[..size - 1].to_vec();
+        assert_eq!(finish(status, short, None, size), Err(Error::Malformed));
+    }
+}
+
+// Vary both the path length and the field boundary. Parsing these
+// addresses must not cause a connection to the example domain.
+fn request_limits(int n) {
+    let port = 1024 + n % 64000;
+    let bare = format!("https://bu\u{308}cher.example:{port}");
+    let (base, host) = origin(&bare).unwrap();
+    assert_eq!(host, "xn--bcher-kva.example");
+    assert_eq!(base, format!("https://{host}:{port}/"));
+    let prefix = "https://example.org/";
+    let address = format!("{prefix}{}", "a".repeat(MAX_ADDRESS - prefix.len()));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let exact = Request::prepare(&address, none(), none(), 32, deadline).unwrap();
+    assert_eq!(exact.peer.p_target.len(), MAX_ADDRESS - prefix.len() + 1);
+    assert!((1..=30_000).contains(&exact.remaining().unwrap()));
+    assert!(matches!(Request::prepare(&(address+"b"), None, None, 32, deadline), Err(Error::Limit)));
+    let value = "A".repeat(MAX_FIELD);
+    assert!(field(&value));
+    assert!(!field(&(value + "Z")));
+    let mut word = "valid".repeat(1 + (n % 43) as usize);
+    let invalid = ['\0', '\n', '\r', '\t', '\u{7f}', 'ñ'][(n % 6) as usize];
+    word.insert((n >> 8) as usize % (word.len() + 1), invalid);
+    assert!(matches!(Request::prepare(&base, Some(&word), None, 32, deadline), Err(Error::Invalid)));
+    let expired = Request::prepare(&base, none(), none(), 32, Instant::now()).unwrap();
+    assert_eq!(expired.remaining(), Err(Error::Timeout));
+}
+
+// Exercise the actual system boundary only through the local test peer.
+#[cfg(windows)]
+fn transfer(int n) {
+    let exact = n % 2 == 0;
+    let limit = if exact { 4 } else { 3 };
+    let client = Client::new("RustV/1", 10_000, limit).unwrap();
+    let payload = format!("\"{}\"", "🌱".repeat((n % 64) as usize));
+    let response = "HTTP/1.1 201 Created\r\nContent-Length: 4\r\nConnection: close\r\n\r\n\"α\"";
+    let (address, server) = checks::wire::serve(response);
+    let received = client.post(&address, none(), payload.clone());
+    let (head, data) = server.join().unwrap();
+    assert!(head.starts_with("POST /messages?q=a%2Fb HTTP/1.1\r\n"));
+    assert_eq!(data, payload);
+    let expected = if exact {
+        ok(Response { status: 201, body: "\"α\"".into() })
+    } else { err(Error::Limit) };
+    assert_eq!(received, expected);
+    // Without a declared size, the reader needs one more read to
+    // distinguish an exact fit from one byte beyond the cap.
+    let stream = "HTTP/1.1 201 Created\r\nConnection: close\r\n\r\n\"α\"";
+    let (url, other) = checks::wire::serve(stream);
+    let answer = client.get(&url, none());
+    let (request, body) = other.join().unwrap();
+    assert!(request.starts_with("GET /messages?q=a%2Fb HTTP/1.1\r\n"));
+    assert!(body.is_empty());
+    assert_eq!(answer, expected);
+}
+
+#[test]
+fn generated_client() {
+    let values = std::fs::read_to_string("trials.txt").unwrap();
+    assert!(!values.is_empty());
+    for word in values.lines() {
+        let n = word.parse::<u64>().unwrap();
+        eprintln!("RustV trial {n}");
+        request_limits(n);
+        response_limits(n);
+        #[cfg(windows)]
+        transfer(n);
+    }
+    eprintln!("RustV trials done");
+}

@@ -249,7 +249,7 @@ def entry_probe(key):
         f' ::rustv_std::prelude::contract_probes::body(&SEEN, "{MARK}{key}"); }}\n')
 
 
-def instrument_native(generated, names, *, include_browser=False):
+def instrument_native(generated, names, probe=entry_probe, *, include_browser=False):
     """Fail closed if native lowering adds, removes or changes any body."""
     spans = list(native_functions(generated, include_browser=include_browser))
     if {name for name, _, _ in spans} != names.keys():
@@ -257,7 +257,7 @@ def instrument_native(generated, names, *, include_browser=False):
     parts = []
     pos = 0
     for name, _, end in spans:
-        parts.extend((generated[pos:end], entry_probe(names[name])))
+        parts.extend((generated[pos:end], probe(names[name])))
         pos = end
     return "".join([*parts, generated[pos:]])
 

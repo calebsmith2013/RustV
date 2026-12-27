@@ -10,13 +10,13 @@ LICENSE = Path(__file__).resolve().parents[1] / "LICENSE"
 
 
 
-def windows_inputs():
+def windows_inputs(root=None):
     """Use one ordered, explicit list for the source bundle and its RustV driver."""
-    root = LICENSE.parent
+    root = root or LICENSE.parent
     source = root / "stdlib/windows"
     names = ("build.rv", "checks.rv", "example.rv", "lib.rv", "winhttp.rv", "inputs.txt", "README.md")
     files = {name: source / name for name in names}
-    files["LICENSE"] = LICENSE
+    files["LICENSE"] = root / "LICENSE"
     for line in (source / "inputs.txt").read_text().splitlines():
         match = re.fullmatch(r"(unicode|url|data) (core/(?:bytes|url|unicode)/(?:[a-z_][a-z0-9_]*\.(?:rv|bin)|LICENSE\.unicode\.txt))", line)
         if not match:
@@ -25,10 +25,10 @@ def windows_inputs():
     return files
 
 
-def windows_sources(folder, *, stage=False):
+def windows_sources(folder, *, stage=False, root=None):
     """Copy only explicit source inputs and verify each packaged byte before export."""
     paths = {}
-    for name, source in windows_inputs().items():
+    for name, source in windows_inputs(root).items():
         file = folder / name
         if stage:
             file.parent.mkdir(parents=True, exist_ok=True)

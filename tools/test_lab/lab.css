@@ -307,6 +307,13 @@ progress::-moz-progress-bar { background: var(--tone,var(--green)); }
 .review-actions button { max-width: 100%; height: auto; min-height: 34px; white-space: normal; }
 .requirements summary { color: #9f2936; }
 .requirements p { margin-top: 9px; overflow-wrap: anywhere; font-size: 13px; }
+#winhttp-coverage { overflow-wrap: anywhere; }
+#winhttp-coverage h3 { margin: 16px 0 7px; font-size: 13px; }
+#winhttp-coverage p { color: var(--muted); }
+#winhttp-coverage ul { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,330px),1fr)); gap: 1px 18px; margin: 0; padding: 0; }
+#winhttp-coverage li, .win-command { display: flex; flex-wrap: wrap; gap: 5px 10px; align-items: center; justify-content: space-between; padding: 5px 0; border-top: 1px solid var(--rule); }
+#winhttp-coverage code { font-size: 12px; min-width: 0; }
+#winhttp-coverage button { max-width: 100%; font-variant-numeric: tabular-nums; }
 .gaps.helpers { padding: 10px 15px; background: white; border-color: var(--rule); }
 .gaps.helpers summary { color: #53626d; font-size: 13px; }
 .sources p { margin-top: 10px; font-size: 13px; color: var(--muted); }

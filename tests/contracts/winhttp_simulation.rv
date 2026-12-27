@@ -1,0 +1,67 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Test transport for a host without WinHTTP. Only the local fixtures in
+//! checks.rv, winhttp_trials.rv and the example server can be addressed.
+use super::{Error, Reply, Request, finish};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::time::Duration;
+
+// Decode the simple, trailer-free chunks served by the local test peer.
+fn chunks(mut &[u8] input, usize limit) -> result<list<u8>, Error> {
+    let mut output = Vec::new();
+    loop {
+        let end = input.windows(2).position(|v| v == b"\r\n").ok_or(Error::Malformed)?;
+        let line = std::str::from_utf8(&input[..end]).map_err(|_| Error::Malformed)?;
+        let count = usize::from_str_radix(line,16).map_err(|_| Error::Malformed)?;
+        input = &input[end+2..];
+        if count > limit - len(output) { return err(Error::Limit); }
+        if count > len(input) || !input[count..].starts_with(b"\r\n") { return err(Error::Malformed); }
+        if count == 0 { return ok(output); }
+        output.extend_from_slice(&input[..count]);
+        input = &input[count+2..];
+    }
+}
+
+// A strict subset of HTTP for the controlled responses in this test.
+// No DNS, proxies, TLS, redirects or retries are part of the simulation.
+pub(super) fn exchange(&str agent, &Request call) -> Reply {
+    let peer = &call.peer;
+    if peer.p_tls || peer.p_hostname != "127.0.0.1" { return err(Error::Invalid); }
+    let port = u16::try_from(peer.p_port).map_err(|_| Error::Invalid)?;
+    let address = SocketAddr::from(([127,0,0,1],port));
+    let wait = Duration::from_millis(call.remaining()? as u64);
+    let mut socket = TcpStream::connect_timeout(&address,wait).map_err(|_| Error::Transport)?;
+    socket.set_read_timeout(some(wait)).map_err(|_| Error::Transport)?;
+    socket.set_write_timeout(some(wait)).map_err(|_| Error::Transport)?;
+    let method = if is_some(call.body) { "POST" } else { "GET" };
+    let payload = call.body.as_deref().unwrap_or("").as_bytes();
+    write!(socket,"{method} {} HTTP/1.1\r\nHost: {address}\r\nUser-Agent: {agent}\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n",
+           peer.p_target,call.headers,payload.len()).map_err(|_| Error::Transport)?;
+    socket.write_all(payload).map_err(|_| Error::Transport)?;
+    let mut reply = Vec::new();
+    socket.take(65537).read_to_end(&mut reply).map_err(|_| Error::Transport)?;
+    if len(reply) > 65536 { return err(Error::Limit); }
+    let end = reply.windows(4).position(|v| v == b"\r\n\r\n").ok_or(Error::Malformed)?;
+    let head = std::str::from_utf8(&reply[..end]).map_err(|_| Error::Malformed)?;
+    let mut lines = head.split("\r\n");
+    let status = lines.next().and_then(|s| s.split_whitespace().nth(1))
+        .and_then(|v| v.parse::<u16>().ok()).ok_or(Error::Malformed)?;
+    if !(100..=599).contains(&status) { return err(Error::Malformed); }
+    let mut expected = none();
+    let mut chunked = false;
+    for line in lines {
+        let (key,value) = line.split_once(':').ok_or(Error::Malformed)?;
+        if key.eq_ignore_ascii_case("content-length") {
+            let size = value.trim().parse::<usize>().map_err(|_| Error::Malformed)?;
+            if size > call.limit { return err(Error::Limit); }
+            expected = some(size);
+        }
+        if key.eq_ignore_ascii_case("transfer-encoding") {
+            chunked = value.trim().eq_ignore_ascii_case("chunked");
+        }
+    }
+    let bytes = &reply[end+4..];
+    let body = if chunked { chunks(bytes,call.limit)? } else { bytes.to_vec() };
+    finish(status,body,expected,call.limit)
+}
