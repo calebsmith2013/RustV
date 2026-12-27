@@ -103,3 +103,33 @@ fn _watch_snapshots(mut map<path, Stamp> before, mut fn() -> bool closed,
     }
     ok(())
 }
+
+// Keep the descriptor budget independent of the depth of a watched tree.
+// NetBSD uses a 32-bit filter, the other BSDs encode -4 as a short.
+struct _VnodePlan(int filter, int changes, int notes, int opens);
+
+// Subscribe to every metadata change and never follow a replaced link.
+fn _vnode_plan(int count, bool netbsd) -> option<_VnodePlan> {
+    if count==0 || count>512 { return none(); }
+    let filter = if netbsd { 3 } else { 0xfffc };
+    some(_VnodePlan(filter, 0x21, 0x7f, 0x8104))
+}
+
+// Only open regular files and directories, even when other nodes have permissions.
+fn _vnode_target(int mode) -> bool {
+    let kind = mode & 0xf000;
+    kind==0x4000 || kind==0x8000
+}
+
+// Check cancellation every 100 ms and force a comparison after two seconds.
+fn _vnode_slice(int elapsed_ms, bool stopped) -> int {
+    if stopped || elapsed_ms>=2000 { return 0; }
+    if elapsed_ms>1900 { return 2000-elapsed_ms; }
+    100
+}
+
+// An EV_ERROR requires metadata polling. Unrelated wakeups carry no hint.
+fn _vnode_hint(int expected, int filter, int flags) -> result<bool> {
+    if (flags & 0x4000)!=0 { return err("kqueue watch failed"); }
+    ok(expected==filter)
+}

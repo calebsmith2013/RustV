@@ -175,3 +175,45 @@ fn test_snapshot_worker_overflow() -> result<unit> {
         ok(())
     })
 }
+
+fn test_vnode_registration() -> result<unit> {
+    trials(|n| {
+        for netbsd in [true,false] {
+            for count in [0,1,511,512,513,n%1024] {
+                let plan = _vnode_plan(count,netbsd);
+                if let some(p) = plan {
+                    test.expect(count>0 && count<=512,"descriptor budget");
+                    test.equal(p.filter,if netbsd { 3 } else { 65532 });
+                    test.equal(p.changes,33);
+                    test.equal(p.notes,127);
+                    test.equal(p.opens,33028);
+                    test.expect(_vnode_hint(p.filter,p.filter,0x8000)?,"matching vnode");
+                    test.expect(!_vnode_hint(p.filter,4,0)?,"unrelated filter");
+                    test.expect(is_err(_vnode_hint(p.filter,p.filter,0xc001)),"invalid subscription");
+                } else {
+                    test.expect(count==0 || count>512,"polling fallback");
+                }
+            }
+        }
+        for kind in [0,1,2,4,6,8,10,12,14,15,n%16] {
+            test.equal(_vnode_target(kind*4096+n%4096),kind==4 || kind==8);
+        }
+        ok(())
+    })
+}
+
+fn test_vnode_rescan() -> result<unit> {
+    trials(|n| {
+        for elapsed in [0,1,1899,1900,1901,1999,2000,2001,n%3000] {
+            test.equal(_vnode_slice(elapsed,true),0);
+            let delay = _vnode_slice(elapsed,false);
+            if elapsed>=2000 { test.equal(delay,0); }
+            else {
+                test.expect(delay>0 && delay<=100,"bounded stop latency");
+                test.expect(delay==100 || delay+elapsed==2000,"periodic metadata scan");
+                test.expect(delay+elapsed<=2000,"rescan deadline");
+            }
+        }
+        ok(())
+    })
+}

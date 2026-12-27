@@ -1809,8 +1809,11 @@ and compare native metadata, never file contents. Match renames by device
 and inode for directories and single-link files. Stop after 256 edits
 and request a rescan. A scan error retires the worker. Calling
 `fs.watch_paths` again takes a new snapshot. On FreeBSD, NetBSD, OpenBSD
-and DragonFly, `watch_bsd.rs` uses kqueue to wake the comparison and
-rescans at least every two seconds. Use the 200 ms polling fallback
+and DragonFly, `core/fs/watch_snapshot.rv` selects vnode registrations,
+controls the two-second rescan deadline and rejects error notifications.
+`watch_bsd.rs` keeps files live. `kqueue.rs` transfers a single record
+per call so different native strides are safe. Verify each BSD header with
+`cc -std=gnu11 -fsyntax-only tests/programs/runtime/kqueue_layout.c`. Use the 200 ms polling fallback
 for trees over 512 entries, special files and descriptor limits.
 `_watch_snapshots` in `core/fs/watch_snapshot.rv` checks cancellation
 before waiting and before scanning, replaces the watch only after changes
@@ -1818,7 +1821,7 @@ and reports overflow once. `watch_poll.rs` owns the thread, descriptor
 lifetimes and metadata calls. Run
 `python3 tools/contracts.py stdlib.watch_snapshot --stage 2` for
 synthetic changes. `make check-standard` runs `tests/programs/storage/watch_events.rs`
-for the shared queue, polling on native stream hosts and Linux moves.
+for the shared queue, snapshot changes, BSD vnode hints and Linux moves.
 `python3 tests/library/file_streams.py` exercises recursive roots, replacement
 and file filters against the active backend on every host.
 

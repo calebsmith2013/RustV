@@ -17,3 +17,6 @@ name queries, and the descriptor layout used by the worker timeout.
 
 [Linux inotify](inotify_layout.c) checks watch masks, descriptor flags,
 lookup errors and field offsets against the target headers.
+
+[BSD kqueue](kqueue_layout.c) checks the event buffer, flags, timeout
+and count types used by the vnode watcher against native headers.
