@@ -974,6 +974,15 @@ value from a list inside the cast, then check the remaining list. Replays
 also test malformed type names in both operand positions and preserve NaN
 payloads through nested casts.
 
+To check inverse sine and cosine, run
+`python3 tools/contracts.py stdlib.math --stage 2 --seed 1533137 --from-draw 0 --cases 4096`.
+Each input tests both signs and samples around 1/2, √(1/2) and the
+ends of the domain. The angles coincide at √(1/2). A separate
+power series checks the two results within four representable steps.
+Zero and the endpoints must match exactly. Values just outside the
+domain must return NaN. Use `--replay 0` to include both signed zeros
+and the endpoints.
+
 Run `python3 tools/contracts.py stdlib.math stdlib.math_f32 --stage 2 --seed 1051537 --cases 512 --sdk-coverage --timeout 1200`.
 The [single-precision trials](../tests/contracts/stdlib/math_f32.rv)
 compare the result with a series evaluated in double precision near zero.

@@ -1714,3 +1714,4 @@ Limits	stdlib.decimal	test_decimal_allocations	decimal.allocate decimal.sum	Reje
 Integrity	stdlib.decimal	test_decimal_units	decimal.from_units decimal.units decimal.parse decimal.format decimal.add decimal.negate	Recover signed integer counts after a scaled text round trip and cancel opposite amounts
 Integrity	stdlib.decimal	test_decimal_arithmetic	decimal.add decimal.subtract decimal.multiply decimal.multiply_to decimal.divide decimal.remainder decimal.units	Check exact integer identities, signed remainders and half-even quotient rounding
 Integrity	stdlib.decimal	test_decimal_split	decimal.allocate decimal.sum decimal.negate decimal.units	Conserve the amount and bound each share by its exact floor and ceiling including refunds
+Limits	stdlib.math	test_math_inverse_series	math.asin64 math.acos64	Compare inverse angles to an independent series near zero, cancellation and both domain endpoints

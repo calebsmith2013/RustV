@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check scalar Rust import against a compiled reference at the bit level."""
+"""Check scalar Rust import against rustc, including inverse angle error bounds."""
 from pathlib import Path
 import subprocess
 import sys
@@ -57,6 +57,8 @@ pub fn safe(n: i64) -> Option<i64> { n.checked_add(-1) }
 pub fn ratio(n: i64) -> Option<i64> { n.checked_div(-1) }
 pub fn quotient(n: i64, d: i64) -> Option<i64> { n.checked_div_euclid(d) }
 pub fn modulus(n: i64, d: i64) -> Option<i64> { n.checked_rem_euclid(d) }
+pub fn inverse_sine(n: f64) -> f64 { n.asin() }
+pub fn inverse_cosine(n: f64) -> f64 { n.acos() }
 pub fn angle(n: f64) -> f64 { n.asin() - n.acos() }
 pub fn bounds() -> i64 { -9_223_372_036_854_775_808i64 }
 pub fn bits(n: i64) -> u64 { n as u64 }
@@ -99,8 +101,41 @@ checks = r"""
 mod reference;
 mod emitted;
 use emitted::rustv as rv;
+
+fn check_angle(x: f64) {
+    let a = rv::rv_inverse_sine(x);
+    let c = rv::rv_inverse_cosine(x);
+    let difference = rv::rv_angle(x);
+    if !(-1.0..=1.0).contains(&x) {
+        assert!(a.is_nan() && c.is_nan() && difference.is_nan(), "x={x:?}");
+        return;
+    }
+    // RustV uses its own inverse functions. Compare each component
+    // before cancellation and require exact subtraction of those results.
+    let limit = if x == 0.0 || x.abs() == 1.0 { 0 } else { 4 };
+    for (name, got, expected) in [
+        ("asin", a, reference::inverse_sine(x)),
+        ("acos", c, reference::inverse_cosine(x)),
+    ] {
+        assert!(got.is_finite() && got.to_bits().abs_diff(expected.to_bits()) <= limit,
+                "{name}({x:?}) = {got:?}, expected {expected:?} within {limit} ULPs");
+    }
+    assert_eq!(difference.to_bits(), (a - c).to_bits(), "x={x:?}");
+    let expected = reference::angle(x);
+    assert!((difference - expected).abs() <= 4.0 * f64::EPSILON,
+            "angle({x:?}) = {difference:?}, expected {expected:?}");
+}
+
 fn main() {
+    for center in [0.0_f64, 0.5, 0.5778901167472738, std::f64::consts::FRAC_1_SQRT_2, 1.0] {
+        let bits = center.to_bits();
+        for raw in bits.saturating_sub(1)..=bits + 1 {
+            check_angle(f64::from_bits(raw));
+            check_angle(-f64::from_bits(raw));
+        }
+    }
     for n in [0.0, -0.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN, -f64::NAN] {
+        check_angle(n);
         assert_eq!(rv::rv_class32(n as f32), reference::class32(n as f32));
         assert_eq!(rv::rv_class64(n), reference::class64(n));
     }
@@ -128,7 +163,7 @@ fn main() {
             assert_eq!(rv::rv_modulus(n,d),reference::modulus(n,d));
         }
         let unit = (n as f64) / i64::MAX as f64;
-        assert_eq!(rv::rv_angle(unit).to_bits(),reference::angle(unit).to_bits());
+        check_angle(unit);
         assert_eq!(rv::rv_magnitude(n),reference::magnitude(n));
         assert_eq!(rv::rv_ratio32(value, 19),reference::ratio32(value, 19));
         assert_eq!(rv::rv_half(value),reference::half(value));

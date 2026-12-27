@@ -724,6 +724,64 @@ fn test_math_inverse_angles() -> result<unit> {
     })
 }
 
+// The library uses atan2. Evaluate the arcsine series independently,
+// factoring each term by the previous one. For |x| <= 1/2 the omitted
+// tail is smaller than |x| * (1/4)^30 * 4/3.
+fn inverse_series(f64 x) -> f64 {
+    let square = x*x;
+    let mut tail = 0f64;
+    for i in 0..29 {
+        let k = m.real(2*(29-i));
+        tail = square*((k-1f64)*(k-1f64))/(k*(k+1f64))*(1f64+tail);
+    }
+    x + x*tail
+}
+
+fn check_inverse_words(int word, int sine, int cosine) -> result<unit> {
+    let x = m.from_bits64(word);
+    let a = m.asin64(x);
+    let c = m.acos64(x);
+    test.expect(m.abs64(a) <= m.pi64()/2f64 && c >= 0f64 && c <= m.pi64(), "inverse range");
+    let limit = if x == 0f64 || m.abs64(x) == 1f64 { 0 } else { 4 };
+    test.expect(m.abs_diff(m.bits64(a), sine) <= limit, "asin64 representable steps");
+    test.expect(m.abs_diff(m.bits64(c), cosine) <= limit, "acos64 representable steps");
+    ok(())
+}
+
+fn test_math_inverse_series() -> result<unit> {
+    // Rounded from 90 decimal digits. Include the scalar import replay,
+    // both neighbors of sqrt(1/2) and the last interior value before one.
+    check_inverse_words(0x3fe27e136a038ea5,0x3fe3b76d69763089,0x3fee8c893f1229a8)?;
+    check_inverse_words(0xbfda260d66a75f86,0xbfdaefdaba680163,0x3fffddf202de2d71)?;
+    check_inverse_words(0x3feca6d5fbdb8e27,0x3ff1bf7ebd7ee7f8,0x3fdd89f25b15147f)?;
+    check_inverse_words(0x3fe6a09e667f3bcc,0x3fe921fb54442d17,0x3fe921fb54442d19)?;
+    check_inverse_words(0x3fe6a09e667f3bcd,0x3fe921fb54442d19,0x3fe921fb54442d18)?;
+    check_inverse_words(0x3fefffffffffffff,0x3ff921fb50442d18,0x3e50000000000000)?;
+    trials(|n| {
+        let pi = 3.141592653589793f64;
+        let half = pi/2f64;
+        let uniform = m.real(n & 0x1fffffffffffff)/9007199254740992f64;
+        let gap = n % 1025;
+        for t in [uniform, m.from_bits64(n & 0xfffffffffffff),
+                  m.from_bits64(0x3fdffffffffffe00+gap), m.from_bits64(0x3fe6a09e667f39cd+gap),
+                  m.from_bits64(0x3ff0000000000000-gap)] {
+            // Half-angle reduction keeps the series inside its short interval.
+            let large = t > 0.5f64;
+            let s = inverse_series(if large { m.sqrt64((1f64-t)/2f64) } else { t });
+            let a = if large { half-2f64*s } else { s };
+            let c = if large { 2f64*s } else { half-s };
+            let other = if large { pi-c } else { half+s };
+            check_inverse_words(m.bits64(t),m.bits64(a),m.bits64(c))?;
+            check_inverse_words(m.bits64(-t),m.bits64(-a),m.bits64(other))?;
+        }
+        let outside = m.from_bits64(0x3ff0000000000001+gap);
+        for x in [outside, -outside, m.from_bits64(0x7ff0000000000000 | n)] {
+            test.expect(m.is_nan64(m.asin64(x)) && m.is_nan64(m.acos64(x)), "inverse domain");
+        }
+        ok(())
+    })
+}
+
 fn test_math_reduced_angles() -> result<unit> {
     test.equal(m.bits64(m.sin64(-0f64)), 0x8000000000000000);
     test.equal(m.bits64(m.tan64(-0f64)), 0x8000000000000000);

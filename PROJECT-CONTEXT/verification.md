@@ -3121,8 +3121,16 @@ Reversing two rotations can hide a shared direction error. For total
 order, compare words within each sign instead of using the SDK's key
 transform. `test_f32_game_replay_bits` keeps the fixed reference values
 and generates distances up to 4,095 encodings around each cutoff.
-The 31 math checks reached all 128 named functions during input trials
-on each compiler stage.
+In `test_math_inverse_series`, reduce the magnitude to at most 1/2
+and use the arcsine series instead of the library's arctangent.
+Check both sides of the reduction point, cancellation and ±1. The
+fixed reference words are rounded once from 90 decimal digits with
+the exact binary64 inputs. For example, evaluate
+`float(mpmath.asin(float.fromhex("0x1.27e136a038ea5p-1"))).hex()`
+with `mpmath.mp.dps = 90`. The tests need no external math package.
+Run `python3 tools/contracts.py stdlib.math stdlib.math_f32 --stage 2 --seed 1533137 --from-draw 0 --cases 4096 --sdk-coverage --timeout 1200`.
+All 32 reviewed checks reached all 128 named functions between them
+on each stage.
 
 Run `python3 tools/contracts.py stdlib.numeric --stage 2 --seed 1184137 --cases 1024 --sdk-coverage --timeout 1200`.
 In `tests/contracts/stdlib/numeric.rv`, trace callbacks to check sample

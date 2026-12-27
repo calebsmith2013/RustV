@@ -733,6 +733,13 @@ and the browser precision case in `tests/browser/docs_worker.cjs`.
 `pi/4`. Inspect the sign bits before dividing so `atan2_64` distinguishes
 both sides of the negative axis at signed zero. Factor `1-x*x` for
 inverse sine and cosine to preserve the small factor near either endpoint.
+In `tests/interop/rust_import_numeric.py`, require exact subtraction of
+the imported components. At `0x1.27e136a038ea5p-1`, a single step in
+the inverse sine moves the difference by two steps. Closer to
+`sqrt(1/2)` this effect grows. Compare each component with the host
+within four representable steps and bound the absolute error of the
+difference by four times binary64 epsilon. Endpoints and signed zero
+must still match exactly.
 `_angle` uses split multiples of `pi/2` below 2^19. For larger inputs
 `_wide_angle` multiplies nine limbs of `2/pi` by the significand and keeps
 the quadrant and 156 fractional bits. Recompute the table and compare

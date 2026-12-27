@@ -79,6 +79,8 @@ The importer handles finite literals, numeric constants initialized with a liter
 
 The generated code uses [math functions](api/math.md) for checked signed arithmetic, supported wrapping operations, conversions, minima, maxima, trigonometry, logs and exponentials. Conversions using `as` cover `i64`, `u64`, 64-bit `usize`, `f32` and `f64`, including promotion of `u8` operands. Converting a float to an integer truncates it and saturates at the target limits. Converting a signed integer to an unsigned integer preserves its bits. Arbitrary narrowing to smaller integer widths remains outside the subset.
 
+Imported `asin` and `acos` use RustV's angle calculations. Rounding can differ by a few steps from a host Rust build. Near the square root of one half, the two angles are nearly equal. Compare their difference with an absolute tolerance because a small change in one angle can be large relative to the difference.
+
 Use checked methods when overflow is part of the algorithm. The importer maps `checked_add`, `checked_sub` and `checked_mul` on 64-bit integers to option-returning functions. Signed `checked_div` and `checked_rem` truncate toward zero. Use `checked_div_euclid` and `checked_rem_euclid` for a nonnegative remainder. For explicit modulo arithmetic, unsigned `wrapping_add`, `wrapping_sub` and `wrapping_mul` retain wrapping behavior.
 
 ## Supported Rust
