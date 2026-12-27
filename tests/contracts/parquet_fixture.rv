@@ -85,11 +85,13 @@ include!("contract.rs");
 
 // Keep the same replay, assertion and failure markers as standard trials.
 fn main() -> std::process::ExitCode {
-    if let err(problem) = rustv_std::block_on(rv_test_parquet_records()) {
-        eprintln!("{problem}");
-        eprintln!("FAILED  test_parquet_records");
-        return std::process::ExitCode::FAILURE;
-    }
-    eprintln!("ok  test_parquet_records");
-    std::process::ExitCode::SUCCESS
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(problem) = await_rust(rv_test_parquet_records()) {
+            eprintln!("{problem}");
+            eprintln!("FAILED  test_parquet_records");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_parquet_records");
+        std::process::ExitCode::SUCCESS
+    }))
 }

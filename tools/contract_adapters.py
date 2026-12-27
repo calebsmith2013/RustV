@@ -135,8 +135,11 @@ def build(work, root, driver, suite, timeout, env, measured):
     (work / "main.rs").write_text(lower(HOST[name]), encoding="utf-8")
     output = work
     flags = []
+    # The remaining hosted fixtures check scheduler integration explicitly.
+    if name in (TIMERS, BLOCKING, SERIAL):
+        flags += ["--extern", f"tokio={tokio(sdk)}"]
     if name in (TIMERS, BLOCKING):
-        flags = ["--cfg", 'feature="shared-runtime"']
+        flags += ["--cfg", 'feature="shared-runtime"']
     if name == REPLAY:
         run(driver, "emit-sync", "--inline", root / "core/runtime/ready_tasks.rv",
             "-o", "ready_policy.rs")
@@ -214,7 +217,7 @@ def build(work, root, driver, suite, timeout, env, measured):
         flags.extend(["--extern", f"rustv_audio_device={device}"])
     app = work / ("adapters.exe" if os.name == "nt" else "adapters")
     run("rustc", *flags, "--edition=2021", "-Funsafe-code", "-Aunused", "-Anonstandard_style",
-        "-C", "overflow-checks=yes", "--extern", f"tokio={tokio(sdk)}",
+        "-C", "overflow-checks=yes",
         "--extern", f"rustv_std={sdk}/librustv_std.rlib", "--extern", f"rustv_modules={sdk}/librustv_modules.rlib",
         "-L", sdk, "-L", sdk / "stdlib-deps", "main.rs", "-o", app)
     return app

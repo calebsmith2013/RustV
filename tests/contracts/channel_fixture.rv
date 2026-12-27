@@ -60,12 +60,13 @@ mod host {
 include!("contract.rs");
 
 fn main() -> std::process::ExitCode {
-    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-    if let err(issue) = runtime.block_on(rv_test_channel_error_ownership()) {
-        eprintln!("{issue}");
-        eprintln!("FAILED  test_channel_error_ownership");
-        return std::process::ExitCode::FAILURE;
-    }
-    eprintln!("ok  test_channel_error_ownership");
-    std::process::ExitCode::SUCCESS
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_channel_error_ownership()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_channel_error_ownership");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_channel_error_ownership");
+        std::process::ExitCode::SUCCESS
+    }))
 }

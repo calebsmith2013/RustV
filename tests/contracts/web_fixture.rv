@@ -63,12 +63,13 @@ mod host {
 include!("contract.rs");
 
 fn main() -> std::process::ExitCode {
-    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-    if let err(problem) = runtime.block_on(rv_test_web_adapters()) {
-        eprintln!("{problem}");
-        eprintln!("FAILED  test_web_adapters");
-        return std::process::ExitCode::FAILURE;
-    }
-    eprintln!("ok  test_web_adapters");
-    std::process::ExitCode::SUCCESS
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(problem) = await_rust(rv_test_web_adapters()) {
+            eprintln!("{problem}");
+            eprintln!("FAILED  test_web_adapters");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_web_adapters");
+        std::process::ExitCode::SUCCESS
+    }))
 }

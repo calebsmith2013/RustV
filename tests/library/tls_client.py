@@ -20,11 +20,11 @@ def build(app):
     deps = (directory / "sdk-deps.list").read_text().splitlines()
     command = ["rustc", "--edition=2021", ROOT / "tests/programs/concurrency/tls_client.rs",
                "-L", f"dependency={directory}", "-L", f"dependency={directory / 'stdlib-deps'}",
+               "--extern", f"rustv_std={directory / 'librustv_std.rlib'}",
                "--extern", f"rustv_modules={directory / 'librustv_modules.rlib'}", "-o", app]
-    for name in ("tokio", "rustls"):
-        item, = [line for line in deps if line.startswith(f"stdlib-deps/lib{name}-")
-                 and line.endswith(".rlib")]
-        command.extend(["--extern", f"{name}={directory / item}"])
+    tls, = [line for line in deps if line.startswith("stdlib-deps/librustls-")
+            and line.endswith(".rlib")]
+    command.extend(["--extern", f"rustls={directory / tls}"])
     subprocess.run(command, env=dict(os.environ, RUSTV_CORE_DIR=str(directory)),
                    check=True, timeout=150)
 

@@ -90,13 +90,15 @@ mod host {
 
 include!("contract.rs");
 
-// Drive only the outer contract with the host. Its schedule runs standalone.
+// Run the contract on RustV workers and its nested replays on this thread.
 fn main() -> std::process::ExitCode {
-    if let err(issue) = rustv_std::block_on(rv_test_paused_driver()) {
-        eprintln!("{issue}");
-        eprintln!("FAILED  test_paused_driver");
-        return std::process::ExitCode::FAILURE;
-    }
-    eprintln!("ok  test_paused_driver");
-    std::process::ExitCode::SUCCESS
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_paused_driver()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_paused_driver");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_paused_driver");
+        std::process::ExitCode::SUCCESS
+    }))
 }

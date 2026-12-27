@@ -19,12 +19,13 @@ include!("contract.rs");
 
 // Use the same trial tracing and error markers as the other native adapters.
 fn main() -> std::process::ExitCode {
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    if let err(problem) = runtime.block_on(rv_test_pcm_output()) {
-        eprintln!("{problem}");
-        eprintln!("FAILED  test_pcm_output");
-        return std::process::ExitCode::FAILURE;
-    }
-    eprintln!("ok  test_pcm_output");
-    std::process::ExitCode::SUCCESS
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(problem) = await_rust(rv_test_pcm_output()) {
+            eprintln!("{problem}");
+            eprintln!("FAILED  test_pcm_output");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_pcm_output");
+        std::process::ExitCode::SUCCESS
+    }))
 }

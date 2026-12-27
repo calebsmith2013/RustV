@@ -103,11 +103,13 @@ include!("contract.rs");
 
 // Report the ordinary trial markers, including for a single replay.
 fn main() -> std::process::ExitCode {
-    if let err(problem) = rustv_std::block_on(rv_test_codec_streams()) {
-        eprintln!("{problem}");
-        eprintln!("FAILED  test_codec_streams");
-        return std::process::ExitCode::FAILURE;
-    }
-    eprintln!("ok  test_codec_streams");
-    std::process::ExitCode::SUCCESS
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(problem) = await_rust(rv_test_codec_streams()) {
+            eprintln!("{problem}");
+            eprintln!("FAILED  test_codec_streams");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_codec_streams");
+        std::process::ExitCode::SUCCESS
+    }))
 }

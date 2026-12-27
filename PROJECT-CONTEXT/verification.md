@@ -3626,6 +3626,12 @@ refresh in `stdlib/modules/platform/socket_ready.rv`. Only those cases
 retry the bind. Keep the immediate checks for idle listeners and UDP,
 then use the old aliases while the replacements own the ports.
 
+Run the private channel, socket, codec, PCM, metric, Parquet, replay and browser
+fixtures through the RustV parallel entry point. `tools/contract_adapters.py`
+only passes a host runtime to fixtures that exercise that integration.
+Use `python3 tests/library/tls_client.py` for the fragmented TLS exchange
+and its independent 15 second deadline.
+
 Run `python3 tools/contracts.py stdlib.socket_io --stage 2 --from-draw 0 --cases 1024 --seed 1501137 --sdk-coverage`.
 `tools/contract_adapters.py` links `tests/contracts/support.rv` and the
 portable property to a native RustV sink and the selected stage's

@@ -160,14 +160,11 @@ async fn run() {
     }
 }
 
-fn main() {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(async {
-            tokio::time::timeout(Duration::from_secs(15), run())
-                .await
-                .unwrap()
-        });
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        rustv_modules::task_clock::timeout(Duration::from_secs(15), run())
+            .await
+            .expect("TLS exchange timed out");
+        std::process::ExitCode::SUCCESS
+    }))
 }
