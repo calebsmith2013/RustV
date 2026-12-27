@@ -1,5 +1,6 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Reusable asynchronous workers with ordered, cancellable task scopes.
+// Reusable asynchronous workers with ordered, cancellable task scopes.
 use super::task_channels::{until, Cancellation};
 use super::task_cache::state;
 use rustv_std::RvList;
@@ -32,7 +33,7 @@ impl<T> Work<T> {
     }
 
     // The index recycles empty entries before assigning a new offset.
-    fn post(&mut self, item: T) {
+    fn post(&mut self, T item) {
         let (order, slot) = state::rv__work_post(self.order.take().unwrap());
         self.order = Some(order);
         let slot = slot as usize;
@@ -45,7 +46,7 @@ impl<T> Work<T> {
     }
 
     // A pending poll holds neither the lock nor a reference to a slot.
-    fn poll(&mut self, closed: bool) -> Poll<Option<T>> {
+    fn poll(&mut self, bool closed) -> Poll<Option<T>> {
         use state::rv__WorkStep as Step;
         let (order, step) = state::rv__work_next(self.order.take().unwrap(), closed);
         self.order = Some(order);
@@ -58,7 +59,7 @@ impl<T> Work<T> {
 
     // Return ownership to the caller. A destructor may submit another
     // job and must run only after the queue lock has been released.
-    fn discard(&mut self, belongs: impl Fn(&T) -> bool) -> Vec<T> {
+    fn discard(&mut self, impl Fn(&T) -> bool belongs) -> Vec<T> {
         let mut removed = Vec::new();
         self.order = Some(state::rv__work_cancel(self.order.take().unwrap(), |id| {
             let slot = &mut self.payloads[id as usize];
@@ -83,30 +84,33 @@ struct Queue {
 }
 
 impl Queue {
+    // Check the active worker before any operation that might wait.
     fn current(&self) -> Option<u64> {
         task_worker::current(self, self.workers.clone())
     }
 
+    // Return the permit before polling the job so a producer can refill the slot.
     async fn serve(&self) {
-        // Return the admission slot before running the accepted job.
-        while let Some(job) = self.next().await {
+        while let Some(job) = await_rust(self.next()) {
             drop(job.slot);
-            job.work.await;
+            await_rust(job.work);
         }
     }
 
+    // Consume stale wakes without retiring a running worker.
     async fn next(&self) -> Option<Job> {
         loop {
             // Each submission posts one wake. A discarded job can leave
             // a stale wake, so always recheck under the queue lock.
-            self.available.enter().await;
+            await_rust(self.available.enter());
             let mut waiting = self.waiting.lock().unwrap();
             let closed = waiting.closed;
             if let Poll::Ready(next) = waiting.jobs.poll(closed) { return next; }
         }
     }
 
-    fn discard(&self, family: &Arc<Cancellation>) {
+    // Detach the failed family before any child guard runs.
+    fn discard(&self, &Arc<Cancellation> family) {
         // Dropping a job wakes its scope. Never do that under the queue lock.
         let discarded = self.waiting.lock().unwrap().jobs.discard(|job| {
             Arc::ptr_eq(family, &job.family)
@@ -123,7 +127,8 @@ struct Workers {
 #[derive(Clone)]
 pub struct Pool(Arc<Workers>);
 
-pub async fn rv_pool(workers: u64) -> Result<Pool, String> {
+// Start the requested workers on a single admission queue.
+pub async fn rv_pool(u64 workers) -> Result<Pool, String> {
     let mut queue = None;
     let mut tasks = Jobs::new();
     state::rv_pool(workers, |index, plan| {
@@ -133,7 +138,7 @@ pub async fn rv_pool(workers: u64) -> Result<Pool, String> {
             slots: Arc::new(Semaphore::new(state::rv_pool_size(plan.clone()) as usize)),
             workers: plan,
         })).clone();
-        tasks.spawn(task_worker::scope(worker.clone(), index, async move { worker.serve().await }));
+        tasks.spawn(task_worker::scope(worker.clone(), index, async move { await_rust(worker.serve()) }));
     })?;
     Ok(Pool(Arc::new(Workers {
         queue: queue.expect("at least one worker"),
@@ -141,11 +146,13 @@ pub async fn rv_pool(workers: u64) -> Result<Pool, String> {
     })))
 }
 
-pub async fn rv_pool_size(pool: Pool) -> u64 {
+// Return the configured number of workers, including idle ones.
+pub async fn rv_pool_size(Pool pool) -> u64 {
     state::rv_pool_size(pool.0.queue.workers.clone())
 }
 
-pub async fn rv_worker_index(pool: Pool) -> Option<u64> {
+// Report the current worker only for the owning pool.
+pub async fn rv_worker_index(Pool pool) -> Option<u64> {
     pool.0.queue.current()
 }
 
@@ -157,21 +164,23 @@ struct Drain<'a> {
 }
 
 impl rustv_std::RvAction<(bool,), Option<bool>> for Drain<'_> {
+    // Keep the join guard until all workers have been collected.
     async fn rv_invoke(&mut self, (stop,): (bool,)) -> Option<bool> {
         if stop {
             let queue = &self.pool.queue;
             queue.waiting.lock().unwrap().closed = true;
             queue.slots.close();
             queue.available.close();
-            self.tasks = Some(self.pool.tasks.lock().await);
+            self.tasks = Some(await_rust(self.pool.tasks.lock()));
         }
-        self.tasks.as_mut().expect("join lock").join_next().await.map(|job| job.is_ok())
+        await_rust(self.tasks.as_mut().expect("join lock").join_next()).map(|job| job.is_ok())
     }
 }
 
-pub async fn rv_close_pool(pool: Pool) -> Result<(), String> {
+// Stop accepting submissions and wait for all workers to finish.
+pub async fn rv_close_pool(Pool pool) -> Result<(), String> {
     let worker = pool.0.queue.current().is_some();
-    super::task::policy::rv_close_pool(worker, Drain { pool: &pool.0, tasks: None }).await
+    await_rust(super::task::policy::rv_close_pool(worker, Drain { pool: &pool.0, tasks: None }))
 }
 
 // One body owns a scope. Copies can submit while it is open, but do not
@@ -186,7 +195,7 @@ impl<T> State<T> {
     // A long error must not be copied for every cancelled job.
     fn update(
         &mut self,
-        apply: impl FnOnce(state::rv__ScopeStatus) -> (state::rv__ScopeStatus, bool),
+        impl FnOnce(state::rv__ScopeStatus) -> (state::rv__ScopeStatus, bool) apply,
     ) -> bool {
         let old = std::mem::replace(&mut self.status, state::rv__scope_new());
         let (status, notify) = apply(old);
@@ -206,7 +215,8 @@ pub struct Batch<T> {
 pub type Scope<T> = Arc<Batch<T>>;
 
 impl<T> Batch<T> {
-    fn fail(&self, error: String) {
+    // Only the first failure needs to cancel queued and running children.
+    fn fail(&self, String error) {
         {
             let mut state = self.state.lock().unwrap();
             if !state.update(|old| state::rv__scope_end(old, Some(error))) {
@@ -218,12 +228,9 @@ impl<T> Batch<T> {
         self.queue.discard(&self.stop);
     }
 
+    // Wait for every child guard before collecting results in admission order.
     async fn join(&self) -> Result<RvList<T>, String> {
-        self.state.lock().unwrap().update(|old| state::rv__scope_end(old, None));
-        self.sealed.cancel();
-        while self.state.lock().unwrap().status.p_pending != 0 {
-            self.drained.enter().await;
-        }
+        await_rust(super::task::policy::rv__scope_join(Finish(self)));
         let (error, items) = {
             let mut state = self.state.lock().unwrap();
             (state.status.p_error.take(), std::mem::take(&mut state.output))
@@ -237,8 +244,24 @@ impl<T> Batch<T> {
     }
 }
 
+struct Finish<'a, T>(&'a Batch<T>);
+
+impl<T> rustv_std::RvAction<(bool,), u64> for Finish<'_, T> {
+    // Observe pending work under the state lock, but never suspend there.
+    async fn rv_invoke(&mut self, (seal,): (bool,)) -> u64 {
+        if seal {
+            self.0.state.lock().unwrap().update(|old| state::rv__scope_end(old, None));
+            self.0.sealed.cancel();
+        } else {
+            await_rust(self.0.drained.enter());
+        }
+        self.0.state.lock().unwrap().status.p_pending
+    }
+}
+
 struct Owner<T>(Option<Scope<T>>);
 impl<T> Drop for Owner<T> {
+    // Dropping the owner also stops a body abandoned by the caller.
     fn drop(&mut self) {
         if let Some(scope) = self.0.take() {
             scope.fail("task scope cancelled".into());
@@ -249,20 +272,20 @@ impl<T> Drop for Owner<T> {
 // Poll in the caller's task. The body may borrow its caller, and a
 // losing stop race must drop all of the body's outstanding work here.
 async fn guarded<T>(
-    work: impl Future<Output = Result<T, String>>,
-    child: bool,
+    impl Future<Output = Result<T, String>> work,
+    bool child,
 ) -> Result<T, String> {
     let mut work = std::pin::pin!(work);
-    poll_fn(|cx| {
+    await_rust(poll_fn(|cx| {
         std::panic::catch_unwind(AssertUnwindSafe(|| work.as_mut().poll(cx)))
             .unwrap_or_else(|_| Poll::Ready(Err(state::rv__scope_panic(child))))
-    })
-    .await
+    }))
 }
 
+// Run a single body with ordered results and shared cancellation.
 pub async fn rv_scope<T>(
-    pool: Pool,
-    body: impl AsyncFnOnce(Scope<T>) -> Result<(), String>,
+    Pool pool,
+    impl AsyncFnOnce(Scope<T>) -> Result<(), String> body,
 ) -> Result<RvList<T>, String> {
     let queue = &pool.0.queue;
     let status = state::rv_scope(
@@ -281,10 +304,10 @@ pub async fn rv_scope<T>(
     });
     let mut owner = Owner(Some(scope.clone()));
     // A failed child can interrupt a body blocked on another child.
-    if let Some(Err(error)) = until(&scope.stop, guarded(body(scope.clone()), false)).await {
+    if let Some(Err(error)) = await_rust(until(&scope.stop, guarded(body(scope.clone()), false))) {
         scope.fail(error);
     }
-    let result = scope.join().await;
+    let result = await_rust(scope.join());
     owner.0 = None;
     result
 }
@@ -292,6 +315,7 @@ pub async fn rv_scope<T>(
 struct Child<T>(Scope<T>);
 
 impl<T> Drop for Child<T> {
+    // Notify the owner even when the executor never polled the child.
     fn drop(&mut self) {
         let mut state = self.0.state.lock().unwrap();
         let drained = state.update(state::rv__scope_complete);
@@ -303,9 +327,10 @@ impl<T> Drop for Child<T> {
 }
 
 impl<T> Child<T> {
-    async fn run(self, index: usize, work: impl Future<Output = Result<T, String>>) {
+    // Keep each completed payload in its original submission slot.
+    async fn run(self, usize index, impl Future<Output = Result<T, String>> work) {
         let scope = &self.0;
-        if let Some(result) = until(&scope.stop, guarded(work, true)).await {
+        if let Some(result) = await_rust(until(&scope.stop, guarded(work, true))) {
             match result {
                 Ok(value) => scope.state.lock().unwrap().output[index] = Some(value),
                 Err(error) => scope.fail(error),
@@ -314,10 +339,11 @@ impl<T> Child<T> {
     }
 }
 
+// Recheck pool and scope state after the wait for an admission slot.
 pub async fn rv_fork<T, U, TryJob, Fut>(
-    scope: Scope<U>,
-    value: T,
-    function: TryJob,
+    Scope<U> scope,
+    T value,
+    TryJob function,
 ) -> Result<(), String>
 where
     U: Send + 'static,
@@ -334,8 +360,7 @@ where
             state.status.p_pending,
         )?;
     }
-    let slot = until(&scope.sealed, queue.slots.clone().acquire_owned())
-        .await
+    let slot = await_rust(until(&scope.sealed, queue.slots.clone().acquire_owned()))
         .ok_or_else(state::rv__scope_closed)?
         .ok_or_else(state::rv__pool_closed)?;
     let work = function(value);
@@ -356,9 +381,4 @@ where
     drop(waiting);
     queue.available.release();
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    include!("../tests/unit/task_queue.rs");
 }

@@ -237,13 +237,14 @@ build/task_signal.rs: stdlib/modules/task/task_signal.rv
 build/task_set.rs: stdlib/modules/task/task_set.rv
 build/task_buffer.rs: stdlib/modules/task/task_buffer.rv
 build/task_gate.rs: stdlib/modules/task/task_gate.rv
+build/task_pool.rs: stdlib/modules/task/task_pool.rv
 build/task_cache.rs: stdlib/modules/task/task_cache.rv
 build/task_worker.rs: stdlib/modules/task/task_worker.rv
 build/task_clock.rs: stdlib/modules/task/task_clock.rv
 build/task_blocking.rs: stdlib/modules/task/task_blocking.rv
 build/task_error.rs: stdlib/modules/task/task_error.rv
 build/shared_modules.rs: stdlib/modules/shared_modules.rv
-NATIVE_ADAPTERS := build/shared_modules.rs build/hash_compare.rs build/task_buffer.rs build/task_blocking.rs build/task_clock.rs build/task_worker.rs build/task_gate.rs build/task_cache.rs build/task_error.rs build/task_set.rs build/task_signal.rs build/net_host.rs build/socket_io.rs build/tls_client.rs \
+NATIVE_ADAPTERS := build/shared_modules.rs build/hash_compare.rs build/task_buffer.rs build/task_blocking.rs build/task_clock.rs build/task_worker.rs build/task_gate.rs build/task_cache.rs build/task_pool.rs build/task_error.rs build/task_set.rs build/task_signal.rs build/net_host.rs build/socket_io.rs build/tls_client.rs \
     build/http_listener.rs build/http_server.rs
 build/http_listener.rs build/http_server.rs: build/%.rs: stdlib/modules/http/%.rv
 build/hash_compare.rs: stdlib/modules/hash/hash_compare.rv

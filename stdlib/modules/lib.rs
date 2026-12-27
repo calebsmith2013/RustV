@@ -203,8 +203,13 @@ pub mod task_set {
 mod task_set_tests;
 #[path = "task/task_jobs.rs"]
 mod task_jobs;
-#[path = "task/task_pool.rs"]
-mod task_pool;
+mod task_pool {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/task_pool.rs"));
+    #[cfg(test)]
+    mod tests {
+        include!("tests/unit/task_queue.rs");
+    }
+}
 pub mod task {
     pub use super::task_buffer::error;
     pub use super::task_cache::*;

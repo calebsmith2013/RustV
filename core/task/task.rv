@@ -133,6 +133,14 @@ fn close_pool(bool worker, mut fn(bool) -> option<bool> join) -> result<unit> {
     ok(())
 }
 
+// Seal the scope once, before checking its pending count. Each later
+// call waits for the drain signal and reads the count again. A finished
+// scope, including one whose children already failed, needs no wake.
+fn _scope_join(mut fn(bool) -> int pending) {
+    let mut seal = true;
+    while pending(seal) != 0 { seal = false; }
+}
+
 // Notify an idle receiver before trying to take its lock. Reversing
 // these steps deadlocks when that receiver is waiting on an empty queue.
 fn close(mut fn(bool) -> unit stop) {

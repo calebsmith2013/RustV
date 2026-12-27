@@ -1042,3 +1042,25 @@ fn test_pool_queue_reuse_and_shutdown() -> result<unit> {
         ok(())
     })
 }
+
+fn test_scope_seal_before_drain() -> result<unit> {
+    trials(|n| {
+        for count in [0,1,n,MAX_INT] {
+            let mut calls = 0;
+            let mut seals = 0;
+            let extra = draw(n,0)%8;
+            _scope_join(|seal| {
+                calls += 1;
+                if seal {
+                    seals += 1;
+                    return count;
+                }
+                if calls <= extra+1 { return count; }
+                0
+            });
+            test.equal(seals,1);
+            test.equal(calls,if count == 0 { 1 } else { 2+extra });
+        }
+        ok(())
+    })
+}
