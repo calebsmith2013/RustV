@@ -545,8 +545,16 @@ integer and exponent pair and reject the next array index. Check that
 Compare both stream cursors with the byte length, including when a
 generated exponent would overflow and the input must stay untouched.
 
+Run `python3 tools/contracts.py stdlib.state_files stdlib.json_roundtrip --stage 2 --seed 1635137 --cases 128 --sdk-coverage --timeout 1200`.
+`test_json_result_pages` covers public text, byte, value and compressed
+reads of both result variants. The full SDK can use `serde-records`.
+Keep `test_binding_result_limits` for the direct RustV path through
+`core/json/json_groups.rv`. A refill failure before the payload must
+leave the visit count at zero. After the payload there must be one
+visit, even when the enclosing brace cannot be read.
+
 Run `python3 tools/contracts.py stdlib.json stdlib.json_limits stdlib.json_roundtrip stdlib.structured_text stdlib.state_files --stage 2 --cases 256 --seed 1258137 --sdk-coverage --timeout 1200`
-for all 24 reviewed JSON checks. In `test_json_integer_widths`, compute
+for the reviewed JSON checks. In `test_json_integer_widths`, compute
 the binary32 bits from the integer using shifts and the discarded bits.
 Converting through binary64 first can round a neighbor to the midpoint.
 In `test_json_retry_positions`, include the consumed first record when

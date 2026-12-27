@@ -383,3 +383,65 @@ fn test_json_integer_widths() -> result<unit> {
         ok(())
     })
 }
+
+// Err is a valid payload. Keep it distinct from an error returned by
+// the decoder, including when a tag or its value crosses an input page.
+fn test_json_result_pages() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"result.json.zst");
+    trials(|n| {
+        let label = sample_text(n)+"🍇";
+        let good = n%2==0;
+        let number = if n==6 { 67 } else { n };
+        let value: result<int,text> = if good { ok(number) } else { err(label) };
+        let payload = if good { int_text(number) } else { json.encode_record(label)? };
+        let tag = if good { "\"Ok\"" } else { "\"Err\"" };
+        let key = if good { "\"\\u004fk\"" } else { "\"E\\u0072r\"" };
+        let canonical = "{"+tag+":"+payload+"}";
+        test.equal(json.encode_record(value)?,canonical);
+        let slot = n%4;
+        let pieces = ["{",key,":",payload,"}"];
+        let mut raw = "";
+        for i,part in pieces {
+            raw += part;
+            if i==slot {
+                let count = if n<=8 { 65536-text.byte_len(raw) } else { draw(n,1)%17 };
+                raw += text.repeat(" ",count);
+            }
+        }
+        // Put the page break inside the escaped tag, a decimal
+        // token or the final four-byte character of the Err string.
+        if n==4 || n==5 {
+            raw = "{"+text.repeat(" ",65532)+key+":"+payload+"}";
+        } else if n==6 || n==7 {
+            let head = "{"+key+":";
+            let used = if good { 1 } else { text.byte_len(payload)-3 };
+            raw = head+text.repeat(" ",65536-text.byte_len(head)-used)+payload+"}";
+        }
+        test.equal(json.decode::<result<int,text>>(raw)?,value);
+        test.equal(json.decode_bytes::<result<int,text>>(encoding.bytes(raw))?,value);
+        test.equal(json.from_value::<result<int,text>>(json.parse(raw)?)?,value);
+        let frame = page_frame(raw)?;
+        let size = text.byte_len(raw);
+        let limit = bytes.len(frame);
+        io.with_writer(file,|out| io.write(out,frame))?;
+        test.equal(json.read_zstd::<result<int,text>>(file,limit,size)?,value);
+        test.expect(is_err(json.read_zstd::<result<int,text>>(file,limit-1,size)),"result compressed bound");
+        test.expect(is_err(json.read_zstd::<result<int,text>>(file,limit,size-1)),"result decoded bound");
+        if n<=8 {
+            let cut = option_ok_or(bytes.get_range(frame,0,some(limit-1),false),"short result frame")?;
+            io.with_writer(file,|out| io.write(out,cut))?;
+            test.expect(is_err(json.read_zstd::<result<int,text>>(file,limit,size)),"truncated result frame");
+        }
+        // A second key is invalid even when both payloads are well typed.
+        let extra = "{\"Ok\":"+int_text(n)+",\"Err\":"+json.encode_record(label)?+"}";
+        test.expect(is_err(json.from_value::<result<int,text>>(json.parse(extra)?)),"result tree arity");
+        let unknown = "{\"ok\":"+int_text(n)+"}";
+        for bad in [extra,unknown,"{\"O\\q\":"+payload+"}","{"+tag+payload+"}",tag,canonical+"0",
+                    "{\"Ok\":-1}","{\"Err\":null}","{"+tag+":"+payload] {
+            test.expect(is_err(json.decode::<result<int,text>>(bad)),"invalid result text");
+            test.expect(is_err(json.decode_bytes::<result<int,text>>(encoding.bytes(bad))),"invalid result bytes");
+        }
+        ok(())
+    })
+}

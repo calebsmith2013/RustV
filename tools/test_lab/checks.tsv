@@ -1780,3 +1780,4 @@ Limits	kernel.presentation	test_kernel_nearest_rotation	kernel.sdl_rotate	Compar
 Integrity	kernel.scale	test_kernel_nearest_strides	kernel.sdl_nearest	Compare all eight pixel widths on padded rows with exact and one-byte-short spans
 Limits	kernel.scale	test_kernel_nearest_drift	kernel.sdl_nearest	Locate the exact fixed-point transition on both sides of 190-fold enlargement
 Integrity	kernel.scale	test_kernel_bilinear_grid	kernel.sdl_bilinear	Check each channel at exact sample centers with and without vertical rounding and neighbor reuse
+Limits	stdlib.json_roundtrip	test_json_result_pages	json.decode json.decode_bytes json.encode_record json.from_value json.parse json.read_zstd	Separate Err payloads from decode errors across split tags, UTF-8 and exact compressed and decoded limits

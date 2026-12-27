@@ -1167,6 +1167,67 @@ fn test_binding_result() -> result<unit> {
     })
 }
 
+// Exercise the RustV result reader directly, including failures between
+// tokens. A failed page must not consume the next field or retry a child.
+fn test_binding_result_limits() -> result<unit> {
+    trials(|n| {
+        let digits = int_text(n);
+        let good = n%2==0;
+        let key = if good { "\"Ok\"" } else { "\"Err\"" };
+        let head = "{"+key+":";
+        let raw = head+digits+"}";
+        let mut visits = 0;
+        let mut item = binding_bytes(raw);
+        item.depth = 126;
+        let full = _bind_result(_bind_fixed,item,|success,child| {
+            visits += 1;
+            test.equal(success,good);
+            test.equal(child.depth,127);
+            _bind_scalar(_bind_fixed,child,"int").report
+        });
+        test.equal(full.issue,none());
+        test.equal(full.at,text.byte_len(raw));
+        test.equal(visits,1);
+        for level in [127,128,MAX_INT] {
+            item.depth = level;
+            let stop = _bind_result(_bind_fixed,item,|success,child| {
+                visits += 1;
+                _bind_ok(0)
+            });
+            test.equal(stop.at,0);
+            test.expect(stop.located && text.starts_with(option_unwrap_or(stop.issue,""),
+                        "recursion limit exceeded"),"result depth bound");
+        }
+        let damaged = _bind_result(_bind_fixed,binding_bytes("{\"O\\q\":0}"),|success,child| {
+            visits += 1;
+            _bind_ok(0)
+        });
+        test.expect(damaged.located && is_some(damaged.issue),"invalid result escape");
+        test.equal(damaged.at,1);
+        test.equal(visits,1);
+
+        let padding = text.repeat(" ",n%9);
+        let fault = "page "+digits;
+        for i,prefix in ["{","{"+key,head,head+digits] {
+            let input = binding_bytes(prefix+padding);
+            let stopped = _bind_result(|advance| {
+                if advance { return err(fault); }
+                ok(none())
+            },input,|success,child| {
+                visits += 1;
+                test.equal(success,good);
+                _bind_scalar(_bind_fixed,child,"int").report
+            });
+            test.equal(stopped.issue,some(fault));
+            test.expect(stopped.located,"page error location");
+            test.equal(stopped.at,if i==0 { 1+n%9 } else if i==3 { text.byte_len(prefix) }
+                                  else { 1+text.byte_len(key) });
+            test.equal(visits,if i==3 { 2 } else { 1 });
+        }
+        ok(())
+    })
+}
+
 fn test_binding_entry_paths() -> result<unit> {
     trials(|n| {
         let key = int_text(n);

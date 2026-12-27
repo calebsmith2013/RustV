@@ -2484,6 +2484,14 @@ The tests verify exact byte budgets and retain the previous file after
 a rejected replacement. For malformed records, the text and snapshot
 decoders must agree on the error category, line and byte column.
 
+In `test_json_result_pages`, replay 4 or 5 to split an escaped result
+tag across pages, 6 to split a number or 7 to split an emoji. A valid
+`Err` must decode as data. A truncated frame, an extra key or a budget
+one byte too small must fail the read. The companion
+`test_binding_result_limits` in `stdlib.state_files` checks the RustV
+reader at depths 126 and 127 and counts visits to the payload when
+the input stops between tokens.
+
 The [state file tests](../tests/contracts/stdlib/state_files.rv) label
 token endings before splitting the input into pages. They compare
 the writer's output with independently assembled JSON and check that a
