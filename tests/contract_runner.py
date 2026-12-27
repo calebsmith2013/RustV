@@ -267,6 +267,12 @@ assert outputs["task_children.rs"] == ["stdlib/modules/task/task_children.rv"]
 assert outputs["task_timers.rs"] == ["stdlib/modules/task/task_timers.rv"]
 assert outputs["task_session.rs"] == ["stdlib/modules/task/task_session.rv"]
 assert outputs["task_replay.rs"] == ["stdlib/modules/task/task_replay.rv"]
+# Keep exported temporary handles in the SDK inventory. A unit test
+# compiled by Cargo must never count towards the production library.
+for module, source in contract_coverage.docs_api.sdk_packages.TEMPORARY_HOST.items():
+    assert outputs[module + ".rs"] == [source.relative_to(contracts.ROOT).as_posix()]
+assert outputs["rustv_temp_tests.rs"] == []
+assert outputs["rustv_temp_test_entropy.rs"] == []
 assert outputs["test_host.rs"] == ["stdlib/modules/test/adapter.rv"]
 for part in ("adapter", "api", "events", "input", "model", "output",
              "record_binding", "record_collections", "record_field", "record_pages", "record_values",

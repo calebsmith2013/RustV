@@ -36,6 +36,13 @@ def lantern_sources(root=ROOT):
 
 FILE_TIME_SOURCES = [core_source(name) for name in ("calendar", "utc", "entry_times")]
 IDENTITY_SOURCES = [core_source(name) for name in ("file_identity", "temporary_unix", "unix_open")]
+TEMPORARY_HOST = {
+    "rustv_temp": ROOT / "stdlib/temporary/lib.rv",
+    **{f"rustv_temp_{name}": ROOT / f"stdlib/temporary/{name}.rv"
+       for name in ("anonymous", "identity", "named", "unix")},
+    **{f"rustv_temp_{name}": ROOT / f"stdlib/modules/random/{name}.rv"
+       for name in ("entropy", "getentropy")},
+}
 DIRECTORY_SOURCES = [core_source(name) for name in ("directory_batch", "entry_times", "io_prefix", "unix_open")]
 METRIC_SOURCES = [core_source(name) for name in ("metric_text", "io_prefix", "unix_open")]
 COMPRESSION_SOURCES = [core_source(name)

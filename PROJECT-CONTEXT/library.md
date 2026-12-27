@@ -1109,19 +1109,19 @@ while `tests/stages/sdk_signatures.py` checks its SDK signatures.
 ### Temporary files and directories
 
 The opt-in `temp_space` package and `fs.temporary_in` use the same RustV
-temporary entry policy. `stdlib/temporary/lib.rs` exposes an entry guard
+temporary entry policy. `stdlib/temporary/lib.rv` exposes an entry guard
 for the native bindings. The last handle attempts cleanup. A path copy
 does not hold a guard. Verification and removal are separate operations.
 Keep paths stable during final drop.
 
-`stdlib/temporary/anonymous.rs` opens a seekable scratch file for child
+`stdlib/temporary/anonymous.rv` opens a seekable scratch file for child
 processes. Linux tries `O_TMPFILE` with `O_EXCL`. Where that is unavailable,
 RustV verifies and unlinks a private file before handing out its handle.
 Windows denies other opens and arranges deletion on last close. A failed
 identity check must leave the name alone and return no writable handle.
 The package tests force a named fallback and test a cloned handle.
 
-`stdlib/temporary/tests.rs` covers collisions, error propagation and
+`stdlib/temporary/tests.rv` covers collisions, error propagation and
 identity. Check raw Unix parent bytes in the exclusive-create callback.
 If fixture setup reports `EILSEQ`, use a Unicode parent for the disk
 round trip. This lets macOS volumes enforce their filename rules.
@@ -1795,7 +1795,7 @@ Permission-preserving writes inspect links before accepting an exact mode.
 `stdlib/modules/fs/fs_write.rs` holds the native temporary file and non-Unix
 permissions in the worker. Run `python3 tools/contracts.py stdlib.fs`.
 
-`stdlib/temporary/named.rs` supplies file handles and the no-overwrite
+`stdlib/temporary/named.rv` supplies file handles and the no-overwrite
 rename shared by staged writers, directory publication and Git checkout.
 On Unix use `symlink_metadata` for the second identity query. Reopening
 the file for reading would break publication after restoring mode `000`.
@@ -1811,13 +1811,13 @@ waits still use the original deadline. Run `python3 tools/contracts.py stdlib.fs
 The staging helper checks the nine mode bits and scans native Windows code
 units for embedded NULs in RustV. Keep unpaired surrogates intact. The
 adapter requests delete-on-close for anonymous files and write-through
-without replacement for `MoveFileExW`. `stdlib/modules/random/entropy.rs`
+without replacement for `MoveFileExW`. `stdlib/modules/random/entropy.rv`
 calls the Windows system provider directly. The modules and staging helper
 share this adapter through `rustv_temp::entropy::fill`. Keep the slice
-test in `stdlib/temporary/tests/entropy.rs` so Cargo checks visibility
+test in `stdlib/temporary/tests/entropy.rv` so Cargo checks visibility
 from outside the helper crate with `cargo test -p rustv_temp --test entropy`. Linux and Android keep
 the kernel random source with blocking initialization and exact reads.
-`stdlib/temporary/unix.rs` passes native path bytes to exclusive rename.
+`stdlib/temporary/unix.rv` passes native path bytes to exclusive rename.
 The helper has no external crate dependency. Check the Windows constants with
 `x86_64-w64-mingw32-gcc -std=c11 -fsyntax-only tests/programs/packages/temporary_layout.c`.
 Run `python3 tools/contracts.py stdlib.identity`.

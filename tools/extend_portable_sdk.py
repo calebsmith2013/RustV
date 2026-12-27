@@ -98,7 +98,10 @@ def legacy_temporary(pack, flags, driver, work, manifest):
     env = dict(os.environ, RUSTV_CORE_DIR=str(work))
     args = list(flags)
     args[args.index("--crate-name") + 1] = "rustv_temp"
-    args.append(ROOT / "stdlib/temporary/lib.rs")
+    for name, source in sdk_packages.TEMPORARY_HOST.items():
+        lower(driver, source, work / (name + ".rs"))
+    env["CARGO_PKG_NAME"] = "rustv_temp"
+    args.append(ROOT / "bootstrap/native_library.rs")
     deps = pack / "stdlib-deps"
     output = deps / "librustv_temp-002.rlib"
     if output.exists() or any(deps.glob("librustv_temp-*.rlib")):

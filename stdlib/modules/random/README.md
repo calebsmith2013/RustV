@@ -3,7 +3,7 @@
 Operating system entropy, deterministic generators and stream state connect
 [the RustV random sources](../../../core/random/README.md) to the native SDK.
 
-- [`entropy.rs`](entropy.rs)
+- [System input](entropy.rv) and [the Darwin reader](getentropy.rv)
 - [`seeded.rs`](seeded.rs)
 - [`random_stream.rs`](random_stream.rs)
 

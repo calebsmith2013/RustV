@@ -106,6 +106,8 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("gzip_memory", [ROOT / "stdlib/modules/compression/gzip_memory.rv"], "project", "lower")
     for package in sdk_packages.NATIVE_PACKAGES:
         translate("pkg_" + package, [ROOT / "stdlib/packages" / package / "lib.rv"], "project", "lower")
+    translate("rustv_temp_tests", [ROOT / "stdlib/temporary/tests.rv"], "project", "lower")
+    translate("rustv_temp_test_entropy", [ROOT / "stdlib/temporary/tests/entropy.rv"], "project", "lower")
     translate("socket_pair_tests", [ROOT / "tests/programs/runtime/socket_pair_tests.rv"], "project", "lower")
     for tests in sorted((ROOT / "tests/programs/packages").glob("*_tests.rv")):
         translate("pkg_" + tests.stem, [tests], "project", "lower")
@@ -122,6 +124,8 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     for name in ("host_counters", "pressure_scope"):
         translate(name, [core_source(name), *sdk_packages.METRIC_SOURCES], "emit-sync")
     translate("file_identity", sdk_packages.IDENTITY_SOURCES, "emit-sync")
+    for name, source in sdk_packages.TEMPORARY_HOST.items():
+        translate(name, [source], "project", "lower")
     for name in ("tree_walk", "volume_roots", "windows_counters", "clock_state"):
         translate(name, [core_source(name)], "emit-sync")
     for name in CORE_MODULES:

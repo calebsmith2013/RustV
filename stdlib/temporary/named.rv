@@ -1,6 +1,7 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Exclusive, named staging files. RustV verifies the source and chooses
-//! which filesystem operation may publish it.
+// Exclusive, named staging files. RustV verifies the source and chooses
+// which filesystem operation may publish it.
 use super::{id, Entry};
 use std::{
     fs::{self, File},
@@ -11,13 +12,15 @@ use std::{
 pub struct NamedFile(Entry);
 
 impl NamedFile {
-    pub fn new_in(parent: impl AsRef<Path>) -> io::Result<Self> {
+    // Create a new staging file with owner-only Unix permissions.
+    pub fn new_in(impl AsRef<Path> parent) -> io::Result<Self> {
         Self::with_mode(parent.as_ref(), 0o600)
     }
 
-    pub fn with_mode(parent: &Path, mode: u64) -> io::Result<Self> {
+    // Validate the requested mode before creating an exclusive staging file.
+    pub fn with_mode(&Path parent, int mode) -> io::Result<Self> {
         if !id::rv__temporary_mode(mode) {
-            return Err(io::Error::new(
+            return err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "invalid file mode",
             ));
@@ -35,34 +38,40 @@ impl NamedFile {
     /// For callers that install a private security descriptor at creation.
     /// The supplied operation must exclusively create a new file.
     pub fn with_opener(
-        parent: &Path,
-        mut create_new: impl FnMut(&Path) -> io::Result<File>,
+        &Path parent,
+        mut impl FnMut(&Path) -> io::Result<File> create_new,
     ) -> io::Result<Self> {
         Entry::create(parent, ".tmp", "", false, |name| create_new(name).map(Some)).map(Self)
     }
 
+    // Transfer path ownership to the entry guard without deleting the file.
     pub(super) fn into_entry(self) -> Entry {
         self.0
     }
 
+    // Borrow the staging path while the file is still guarded.
     pub fn path(&self) -> &Path {
         self.0.path()
     }
 
+    // Borrow the handle captured during exclusive creation.
     pub fn as_file(&self) -> &File {
         &self.0.entry().p_original.p_handle
     }
 
-    pub fn persist(self, destination: impl AsRef<Path>) -> io::Result<()> {
+    // Publish the verified entry and allow replacement at the destination.
+    pub fn persist(self, impl AsRef<Path> destination) -> io::Result<()> {
         self.install(destination.as_ref(), true)
     }
 
-    pub fn persist_noclobber(self, destination: impl AsRef<Path>) -> io::Result<()> {
+    // Publish only if the destination can be created exclusively.
+    pub fn persist_noclobber(self, impl AsRef<Path> destination) -> io::Result<()> {
         self.install(destination.as_ref(), false)
     }
 
-    fn install(self, destination: &Path, replace: bool) -> io::Result<()> {
-        let mut cause = None;
+    // Follow the policy's rename or link decision and preserve native errors.
+    fn install(self, &Path destination, bool replace) -> io::Result<()> {
+        let mut cause = none();
         let moved = id::rv_publish(
             self.0.entry().clone(),
             destination.to_owned(),
@@ -75,12 +84,12 @@ impl NamedFile {
                     v_Link => fs::hard_link(from, to),
                 };
                 match result {
-                    Ok(()) => Ok(true),
-                    Err(e) if matches!(method, v_Exclusive) && unsupported(&e) => Ok(false),
-                    Err(e) => {
+                    ok(()) => ok(true),
+                    err(e) if matches!(method, v_Exclusive) && unsupported(&e) => ok(false),
+                    err(e) => {
                         let message = e.to_string();
-                        cause = Some(e);
-                        Err(message)
+                        cause = some(e);
+                        err(message)
                     }
                 }
             },
@@ -89,33 +98,36 @@ impl NamedFile {
         if moved {
             self.0.keep();
         }
-        Ok(())
+        ok(())
     }
 }
 
 impl Write for NamedFile {
-    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+    // Return the prefix written by the underlying file handle.
+    fn write(&mut self, &[u8] data) -> io::Result<usize> {
         self.as_file().write(data)
     }
 
+    // Forward pending output to the file without promising storage durability.
     fn flush(&mut self) -> io::Result<()> {
         self.as_file().flush()
     }
 }
 
-fn unsupported(error: &io::Error) -> bool {
+// Ask whether this platform error permits a hard-link fallback.
+fn unsupported(&io::Error error) -> bool {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use std::env::consts;
-        if let Some(code) = error.raw_os_error() {
-            return id::rv__rename_fallback(consts::OS.into(), consts::ARCH.into(), code as u64);
+        if let some(code) = error.raw_os_error() {
+            return id::rv__rename_fallback(consts::OS.into(), consts::ARCH.into(), code as int);
         }
     }
     error.kind() == io::ErrorKind::Unsupported
 }
 
 /// Never replace an entry another publisher has just created.
-pub fn publish_new(source: &Path, destination: &Path) -> io::Result<()> {
+pub fn publish_new(&Path source, &Path destination) -> io::Result<()> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         super::unix::publish(source, destination)
@@ -126,27 +138,29 @@ pub fn publish_new(source: &Path, destination: &Path) -> io::Result<()> {
         const MOVEFILE_WRITE_THROUGH: u32 = 8;
         #[link(name = "kernel32")]
         unsafe extern "system" {
-            fn MoveFileExW(source: *const u16, destination: *const u16, flags: u32) -> i32;
+            // Move a terminated UTF-16 path using the selected replacement flags.
+            fn MoveFileExW(*const u16 source, *const u16 destination, u32 flags) -> i32;
         }
-        fn wide(path: &Path) -> io::Result<Vec<u16>> {
-            let mut name: Vec<_> = path.as_os_str().encode_wide().collect();
-            if !id::rv__temporary_windows_name(name.len() as u64, |i| name[i as usize].into()) {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "NUL in path"));
+        // Reject interior NULs before appending the Windows path terminator.
+        fn wide(&Path path) -> io::Result<list<u16>> {
+            let mut name: list<_> = path.as_os_str().encode_wide().collect();
+            if !id::rv__temporary_windows_name(len(name) as int, |i| name[i as usize].into()) {
+                return err(io::Error::new(io::ErrorKind::InvalidInput, "NUL in path"));
             }
-            name.push(0);
-            Ok(name)
+            push(name, 0);
+            ok(name)
         }
         let from = wide(source)?;
         let to = wide(destination)?;
         // Both buffers are NUL-terminated and live through the call. Omit
         // REPLACE_EXISTING so a concurrent publisher keeps its entry.
         if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
-            return Err(io::Error::last_os_error());
+            return err(io::Error::last_os_error());
         }
-        Ok(())
+        ok(())
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-    Err(io::Error::new(
+    err(io::Error::new(
         io::ErrorKind::Unsupported,
         "atomic publication unavailable",
     ))

@@ -1,6 +1,7 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Keep an open handle for each temporary entry. RustV checks its kind
-//! and compares identities before publication, traversal or cleanup.
+// Keep an open handle for each temporary entry. RustV checks its kind
+// and compares identities before publication, traversal or cleanup.
 mod host {
     use super::rustv::rv_Info;
     use std::{fs::File, path::PathBuf, sync::Arc};
@@ -9,11 +10,13 @@ mod host {
 
     pub(crate) type Handle = Arc<File>;
 
-    pub(super) fn rv_child(parent: PathBuf, leaf: String) -> PathBuf {
+    // Join a validated single path component to its native parent.
+    pub(super) fn rv_child(PathBuf parent, text leaf) -> PathBuf {
         parent.join(leaf)
     }
 
-    pub(super) fn rv_remove_entry(name: PathBuf, directory: bool) -> Result<(), String> {
+    // Remove a file or a directory tree after the policy verifies its identity.
+    pub(super) fn rv_remove_entry(PathBuf name, bool directory) -> result<(), text> {
         let result = if directory {
             std::fs::remove_dir_all(name)
         } else {
@@ -23,7 +26,11 @@ mod host {
     }
 
     #[cfg(unix)]
-    pub(super) fn rv_open_entry(name: PathBuf) -> Result<Handle, String> {
+    pub(super) use self::open_entry_unix as rv_open_entry;
+
+    // Open the final component using the flags selected for this Unix target.
+    #[cfg(unix)]
+    pub(super) fn open_entry_unix(PathBuf name) -> result<Handle, text> {
         use std::{env::consts, os::unix::fs::OpenOptionsExt};
         let flags = super::rustv::rv__identity_flags(consts::OS.into(), consts::ARCH.into())
             .ok_or("file identity unavailable")?;
@@ -36,26 +43,39 @@ mod host {
     }
 
     #[cfg(unix)]
-    pub(super) fn rv_information(handle: Handle) -> Result<rv_Info, String> {
+    pub(super) use self::information_unix as rv_information;
+
+    // Read metadata from the captured handle even after its name changes.
+    #[cfg(unix)]
+    pub(super) fn information_unix(Handle handle) -> result<rv_Info, text> {
         handle.metadata().map(info).map_err(|e| e.to_string())
     }
 
     // A writer can restore mode 000 before committing. Inspect the
     // name without requiring read access or following a final symlink.
     #[cfg(unix)]
-    pub(super) fn rv_observe(name: PathBuf) -> Result<rv_Info, String> {
+    pub(super) use self::observe_unix as rv_observe;
+
+    // Inspect the named entry without following its final symbolic link.
+    #[cfg(unix)]
+    pub(super) fn observe_unix(PathBuf name) -> result<rv_Info, text> {
         std::fs::symlink_metadata(name)
             .map(info)
             .map_err(|e| e.to_string())
     }
 
     #[cfg(not(unix))]
-    pub(super) fn rv_observe(name: PathBuf) -> Result<rv_Info, String> {
+    pub(super) use self::observe_portable as rv_observe;
+
+    // Compare non-Unix entries using the same handle queries as creation.
+    #[cfg(not(unix))]
+    pub(super) fn observe_portable(PathBuf name) -> result<rv_Info, text> {
         rv_information(rv_open_entry(name)?)
     }
 
+    // Map device, inode and entry kind to the portable identity record.
     #[cfg(unix)]
-    fn info(info: std::fs::Metadata) -> rv_Info {
+    fn info(std::fs::Metadata info) -> rv_Info {
         use std::os::unix::fs::MetadataExt;
         rv_Info(
             info.is_dir(),
@@ -69,7 +89,11 @@ mod host {
     }
 
     #[cfg(windows)]
-    pub(super) fn rv_open_entry(name: PathBuf) -> Result<Handle, String> {
+    pub(super) use self::open_entry_windows as rv_open_entry;
+
+    // Open a file, directory or reparse point for identity checks without reading data.
+    #[cfg(windows)]
+    pub(super) fn open_entry_windows(PathBuf name) -> result<Handle, text> {
         use std::os::windows::fs::OpenOptionsExt;
         const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
         const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
@@ -82,7 +106,11 @@ mod host {
     }
 
     #[cfg(windows)]
-    pub(super) fn rv_information(handle: Handle) -> Result<rv_Info, String> {
+    pub(super) use self::information_windows as rv_information;
+
+    // Read a volume and file identifier using the available handle query.
+    #[cfg(windows)]
+    pub(super) fn information_windows(Handle handle) -> result<rv_Info, text> {
         use std::{
             ffi::c_void,
             os::windows::{fs::MetadataExt, io::AsRawHandle},
@@ -94,30 +122,32 @@ mod host {
         #[repr(C, align(8))]
         #[derive(Default)]
         struct FileId {
-            volume: u64,
-            low: u64,
-            high: u64,
+            int volume,
+            int low,
+            int high,
         }
 
         #[repr(C)]
         #[derive(Default)]
         struct LegacyId {
-            attributes_and_times: [u32; 7],
-            volume: u32,
-            length_and_links: [u32; 3],
-            high: u32,
-            low: u32,
+            [u32; 7] attributes_and_times,
+            u32 volume,
+            [u32; 3] length_and_links,
+            u32 high,
+            u32 low,
         }
 
         #[link(name = "kernel32")]
         unsafe extern "system" {
+            // Write the selected information class to a buffer of the supplied byte size.
             fn GetFileInformationByHandleEx(
-                handle: *mut c_void,
-                class: i32,
-                data: *mut c_void,
-                size: u32,
+                *mut c_void handle,
+                i32 class,
+                *mut c_void data,
+                u32 size,
             ) -> i32;
-            fn GetFileInformationByHandle(handle: *mut c_void, data: *mut LegacyId) -> i32;
+            // Read the legacy volume serial and high and low file index words.
+            fn GetFileInformationByHandle(*mut c_void handle, *mut LegacyId data) -> i32;
         }
 
         let info = handle.metadata().map_err(|e| e.to_string())?;
@@ -145,29 +175,37 @@ mod host {
             )
         } != 0
         {
-            return Ok(make(id.volume, id.low, id.high, true));
+            return ok(make(id.volume, id.low, id.high, true));
         }
         let error = io::Error::last_os_error();
         let code = error.raw_os_error().unwrap_or_default() as u32;
         if !super::rustv::rv__identity_windows_fallback(code.into()) {
-            return Err(error.to_string());
+            return err(error.to_string());
         }
         let mut id = LegacyId::default();
         // SAFETY: the same live handle and a writable BY_HANDLE_FILE_INFORMATION.
         if unsafe { GetFileInformationByHandle(raw, &mut id) } == 0 {
-            return Err(io::Error::last_os_error().to_string());
+            return err(io::Error::last_os_error().to_string());
         }
-        Ok(make(id.volume.into(), id.low.into(), id.high.into(), false))
+        ok(make(id.volume.into(), id.low.into(), id.high.into(), false))
     }
 
     #[cfg(not(any(windows, unix)))]
-    pub(super) fn rv_open_entry(_: PathBuf) -> Result<Handle, String> {
-        Err("file identity unavailable".to_owned())
+    pub(super) use self::open_entry_unsupported as rv_open_entry;
+
+    // Refuse ownership when the platform has no identity handle.
+    #[cfg(not(any(windows, unix)))]
+    pub(super) fn open_entry_unsupported(PathBuf _) -> result<Handle, text> {
+        err("file identity unavailable".to_owned())
     }
 
     #[cfg(not(any(windows, unix)))]
-    pub(super) fn rv_information(_: Handle) -> Result<rv_Info, String> {
-        Err("file identity unavailable".to_owned())
+    pub(super) use self::information_unsupported as rv_information;
+
+    // Report an unsupported platform instead of inventing an identity.
+    #[cfg(not(any(windows, unix)))]
+    pub(super) fn information_unsupported(Handle _) -> result<rv_Info, text> {
+        err("file identity unavailable".to_owned())
     }
 }
 

@@ -1,0 +1,66 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Platform calls for native random values. No seeded or time-based fallback.
+#[cfg(not(target_os = "macos"))]
+use std::io;
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub use self::fill_linux as fill;
+
+// Use the shared Linux or Android reader for the entire buffer.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub fn fill_linux(&mut [u8] buffer) -> io::Result<()> {
+    crate::unix::random(buffer)
+}
+
+#[cfg(target_os = "macos")]
+mod getentropy { include!(concat!(env!("RUSTV_CORE_DIR"), "/rustv_temp_getentropy.rs")); }
+#[cfg(target_os = "macos")]
+pub use getentropy::fill;
+
+#[cfg(windows)]
+pub use self::fill_windows as fill;
+
+// Reject unrepresentable lengths before asking Windows for the requested bytes.
+#[cfg(windows)]
+pub fn fill_windows(&mut [u8] buffer) -> io::Result<()> {
+    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 2;
+    #[link(name = "bcrypt")]
+    unsafe extern "system" {
+        // Fill the requested number of bytes using the indicated provider flags.
+        fn BCryptGenRandom(*mut std::ffi::c_void provider, *mut u8 data, u32 size, u32 flags) -> i32;
+    }
+    let size = u32::try_from(len(buffer)).map_err(|_| io::ErrorKind::InvalidInput)?;
+    // SAFETY: the preferred system provider takes a null algorithm
+    // handle. The slice provides exactly size writable bytes.
+    let status = unsafe {
+        BCryptGenRandom(
+            std::ptr::null_mut(),
+            buffer.as_mut_ptr(),
+            size,
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        )
+    };
+    if status < 0 {
+        return err(io::Error::other(format!(
+            "BCryptGenRandom status {status:#x}"
+        )));
+    }
+    ok(())
+}
+
+#[cfg(all(
+    unix,
+    not(any(target_os = "linux", target_os = "android", target_os = "macos"))
+))]
+pub use self::fill_device as fill;
+
+#[cfg(all(
+    unix,
+    not(any(target_os = "linux", target_os = "android", target_os = "macos"))
+))]
+// Read exactly the requested bytes from the Unix random device.
+pub fn fill_device(&mut [u8] buffer) -> io::Result<()> {
+    use std::io::Read;
+    std::fs::File::open("/dev/urandom")?.read_exact(buffer)
+}

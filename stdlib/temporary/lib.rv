@@ -1,0 +1,139 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Native handles for the RustV temporary entry policy.
+// Share one native entropy provider with the standard modules.
+mod provider { include!(concat!(env!("RUSTV_CORE_DIR"), "/rustv_temp_entropy.rs")); }
+pub mod entropy { pub use super::provider::fill; }
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+mod unix { include!(concat!(env!("RUSTV_CORE_DIR"), "/rustv_temp_unix.rs")); }
+mod file_identity { include!(concat!(env!("RUSTV_CORE_DIR"), "/rustv_temp_identity.rs")); }
+
+mod anonymous { include!(concat!(env!("RUSTV_CORE_DIR"), "/rustv_temp_anonymous.rs")); }
+pub use anonymous::anonymous;
+mod named { include!(concat!(env!("RUSTV_CORE_DIR"), "/rustv_temp_named.rs")); }
+pub use named::{publish_new, NamedFile};
+
+use file_identity::rustv as id;
+use std::{
+    fs::{DirBuilder, File},
+    io,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+// Read the two halves of a fresh name suffix from the system provider.
+fn random() -> result<id::rv_Suffix, text> {
+    let mut bytes = [0; 16];
+    entropy::fill(&mut bytes).map_err(|e| e.to_string())?;
+    ok(id::rv_Suffix(
+        u64::from_le_bytes(bytes[..8].try_into().unwrap()),
+        u64::from_le_bytes(bytes[8..].try_into().unwrap()),
+    ))
+}
+
+/// The original open handle lives until the guard is consumed or dropped.
+pub struct Entry(option<id::rv_Temporary>);
+
+impl Entry {
+    // Resolve the parent once and let the policy retry only name collisions.
+    fn create(
+        &Path parent,
+        &str prefix,
+        &str suffix,
+        bool directory,
+        mut impl FnMut(&Path) -> io::Result<option<File>> exclusive,
+    ) -> io::Result<Self> {
+        let mut cause = none();
+        let result = id::rv_temporary(
+            std::path::absolute(parent)?,
+            prefix.to_owned(),
+            suffix.to_owned(),
+            directory,
+            random,
+            |name| match exclusive(&name) {
+                ok(some(file)) => ok(some(Arc::new(file))),
+                ok(none()) => id::rv_open_entry(name).map(Some),
+                err(e) if e.kind() == io::ErrorKind::AlreadyExists => ok(none()),
+                err(e) => {
+                    let message = e.to_string();
+                    cause = some(e);
+                    err(message)
+                }
+            },
+        );
+        result
+            .map(|entry| Self(some(entry)))
+            .map_err(|message| cause.unwrap_or_else(|| io::Error::other(message)))
+    }
+
+    // Make a guarded directory under the system temporary directory.
+    pub fn scratch() -> io::Result<Self> {
+        Self::directory(&std::env::temp_dir(), ".tmp")
+    }
+
+    // Use a random suffix after the supplied directory prefix.
+    pub fn directory(&Path parent, &str prefix) -> io::Result<Self> {
+        Self::directory_with_suffix(parent, prefix, "")
+    }
+
+    // Create one directory with the requested prefix and extension.
+    pub fn directory_with_suffix(&Path parent, &str prefix, &str suffix) -> io::Result<Self> {
+        let builder = &mut DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        Self::create(parent, prefix, suffix, true, |name| {
+            builder.create(name).map(|()| none())
+        })
+    }
+
+    // Create an exclusive file and transfer its cleanup guard to the caller.
+    pub fn file(&Path parent) -> io::Result<Self> {
+        NamedFile::new_in(parent).map(NamedFile::into_entry)
+    }
+
+    // Borrow the original identity while the guard still owns the entry.
+    fn entry(&self) -> &id::rv_Temporary {
+        self.0.as_ref().unwrap()
+    }
+
+    // Borrow the name captured at creation, even if the path has been moved.
+    pub fn path(&self) -> &Path {
+        &self.entry().p_name
+    }
+
+    // Compare the recorded identity with the entry at another path.
+    pub fn matches(&self, &Path name) -> io::Result<bool> {
+        let entry = self.entry();
+        id::rv_matches(entry.p_original.clone(), name.to_owned()).map_err(io::Error::other)
+    }
+
+    // Check that the original name still refers to the captured entry.
+    pub fn verify(&self) -> io::Result<()> {
+        id::rv_verify(self.entry().clone()).map_err(io::Error::other)
+    }
+
+    // Release the guard without deleting the entry and return its original path.
+    pub fn keep(mut self) -> PathBuf {
+        self.0.take().unwrap().p_name
+    }
+
+    // Attempt cleanup once and return any identity or filesystem error.
+    pub fn close(mut self) -> io::Result<()> {
+        id::rv_discard(self.0.take().unwrap()).map_err(io::Error::other)
+    }
+}
+
+impl Drop for Entry {
+    // Discard a still-owned entry without reporting errors during unwinding.
+    fn drop(&mut self) {
+        if let some(entry) = self.0.take() {
+            let _ = id::rv_discard(entry);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests { include!(concat!(env!("RUSTV_CORE_DIR"), "/rustv_temp_tests.rs")); }

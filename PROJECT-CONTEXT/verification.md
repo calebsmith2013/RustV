@@ -3291,7 +3291,13 @@ reports simulated observations and sentinel removal errors. The
 [identity suite](../tests/contracts/stdlib/identity.rv) changes an
 observation during the exclusive install callback to test revalidation
 before the link fallback. The real OS checks stay in
-`stdlib/temporary/tests.rs`. Never credit a fixture line as a source hit.
+`stdlib/temporary/tests.rv`. Never credit a fixture line as a source hit.
+
+Build `make build/vendor.toml temporary-sources` and run
+`RUSTV_CORE_DIR="$PWD/build" cargo test --offline --locked --manifest-path stdlib/Cargo.toml --config build/vendor.toml --target-dir build/cargo -p rustv_temp`.
+The package tests named, unnamed and guarded entries. The separate
+`entropy` target imports the same public provider as the file and color
+modules. It checks slice boundaries, including zero-length buffers.
 Use `python3 tools/contracts.py stdlib.identity stdlib.platform stdlib.playback stdlib.xml_input --measure-stdlib`
 and inspect `library.source_only` in the JSON report. The SDK entry
 requirement for public functions stays independent of source LCOV.

@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{id, io, Arc, Entry, File, Path};
 
@@ -6,7 +7,8 @@ pub fn anonymous() -> io::Result<File> {
     anonymous_in(&std::env::temp_dir())
 }
 
-pub(super) fn anonymous_in(parent: &Path) -> io::Result<File> {
+// Use an unnamed file where possible and delegate fallback to the RustV policy.
+pub(super) fn anonymous_in(&Path parent) -> io::Result<File> {
     let file = id::rv_anonymous(
         parent.to_owned(),
         cfg!(windows),
@@ -17,10 +19,11 @@ pub(super) fn anonymous_in(parent: &Path) -> io::Result<File> {
     Arc::try_unwrap(file).map_err(|_| io::Error::other("shared temporary file handle"))
 }
 
+// Try Linux unnamed storage and distinguish unsupported operations from failures.
 #[cfg(target_os = "linux")]
-fn unnamed(parent: &Path) -> io::Result<Option<Arc<File>>> {
+fn unnamed(&Path parent) -> io::Result<option<Arc<File>>> {
     use std::{env::consts::ARCH, os::unix::fs::OpenOptionsExt};
-    let policy = id::rv__linux_temp(ARCH.to_owned()).ok_or(io::ErrorKind::Unsupported)?;
+    let policy = ok_or(id::rv__linux_temp(ARCH.to_owned()), io::ErrorKind::Unsupported)?;
     match File::options()
         .read(true)
         .write(true)
@@ -28,24 +31,29 @@ fn unnamed(parent: &Path) -> io::Result<Option<Arc<File>>> {
         .custom_flags(policy.p_flags as i32)
         .open(parent)
     {
-        Ok(file) => Ok(Some(Arc::new(file))),
-        Err(error) => {
+        ok(file) => ok(some(Arc::new(file))),
+        err(error) => {
             let code = error.raw_os_error().unwrap_or_default();
-            if id::rv__unnamed_fallback(policy, code as u64) {
-                Ok(None)
+            if id::rv__unnamed_fallback(policy, code as int) {
+                ok(none())
             } else {
-                Err(error)
+                err(error)
             }
         }
     }
 }
 
 #[cfg(not(target_os = "linux"))]
-fn unnamed(_: &Path) -> io::Result<Option<Arc<File>>> {
-    Ok(None)
+use self::named_only as unnamed;
+
+// Request staging on targets without the Linux unnamed-file operation.
+#[cfg(not(target_os = "linux"))]
+fn named_only(&Path _) -> io::Result<option<Arc<File>>> {
+    ok(none())
 }
 
-pub(super) fn staged(parent: &Path) -> io::Result<id::rv_Temporary> {
+// Keep an open handle while the policy arranges unlink or deletion on close.
+pub(super) fn staged(&Path parent) -> io::Result<id::rv_Temporary> {
     #[cfg(windows)]
     let mut entry = {
         use std::os::windows::fs::OpenOptionsExt;
@@ -66,5 +74,5 @@ pub(super) fn staged(parent: &Path) -> io::Result<id::rv_Temporary> {
     #[cfg(not(windows))]
     let mut entry = Entry::file(parent)?;
     // The RustV caller now owns the cleanup decision.
-    Ok(entry.0.take().unwrap())
+    ok(entry.0.take().unwrap())
 }

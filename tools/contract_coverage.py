@@ -105,7 +105,10 @@ def trial_environment(args):
 # source and the lowered module must name the same methods, even when two
 # implementations provide rv_invoke. Bodies use ordinary block syntax.
 NATIVE_ADAPTER = ("stdlib/modules/", "stdlib/audio/", "stdlib/audio_device/", "stdlib/packages/",
-                  "stdlib/parquet/", "stdlib/snap/", "stdlib/zstd/")
+                  "stdlib/parquet/", "stdlib/snap/", "stdlib/zstd/",
+                  # The test targets live beside their library. Count only
+                  # production inputs used by the portable SDK.
+                  *(p.relative_to(ROOT).as_posix() for p in docs_api.sdk_packages.TEMPORARY_HOST.values()))
 NATIVE_ITEM = re.compile(
     r"^impl(?=[\s<])([^{;]*)\{|"
     r"^(?:(?:pub(?:\([^)]+\))?[ \t]+)?trait[ \t]+|macro_rules![ \t]*)(\w+)[^{;]*\{|"

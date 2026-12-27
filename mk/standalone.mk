@@ -49,10 +49,8 @@ $(STANDALONE_LIBS): mk/standalone.mk build/toolchain.id
 $(STANDALONE_DEPS)/librustv_sys.rlib: native/sys.rs $(wildcard native/*.rs) | $(STANDALONE_DEPS)
 	$(call compile_staged,rustc $(STANDALONE_FLAGS) --crate-name rustv_sys native/sys.rs)
 
-$(STANDALONE_DEPS)/librustv_temp.rlib: $(wildcard stdlib/temporary/*.rs) stdlib/file_identity.rs \
-    $(wildcard stdlib/modules/random/*.rs) build/file_identity.rs | $(STANDALONE_DEPS)
-	$(call compile_staged,RUSTV_CORE_DIR="$(abspath build)" rustc $(STANDALONE_FLAGS) \
-	    --crate-name rustv_temp stdlib/temporary/lib.rs)
+$(STANDALONE_DEPS)/librustv_temp.rlib: bootstrap/native_library.rs $(TEMP_HOST) build/file_identity.rs | $(STANDALONE_DEPS)
+	$(call standalone_adapter,rustv_temp)
 
 $(STANDALONE)/librustv_std.rlib: $(STANDALONE_DEPS)/librustv_sys.rlib $(RUNTIME_SOURCES) \
     stdlib/lib.rs stdlib/callbacks.rs stdlib/executor.rs stdlib/unix.rs stdlib/prelude.rs stdlib/trace.rs \

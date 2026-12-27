@@ -1,0 +1,20 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use std::io;
+
+// Ask Darwin for system bytes in blocks no larger than 256 bytes.
+pub fn fill(&mut [u8] buffer) -> io::Result<()> {
+    use std::ffi::c_void;
+    unsafe extern "C" {
+        // Return the system status for a single bounded request.
+        fn getentropy(*mut c_void buffer, usize length) -> std::ffi::c_int;
+    }
+    for block in buffer.chunks_mut(256) {
+        // SAFETY: getentropy fills at most 256 bytes synchronously.
+        // The exclusive slice remains live for the entire call.
+        if unsafe { getentropy(block.as_mut_ptr().cast(), len(block)) } != 0 {
+            return err(io::Error::last_os_error());
+        }
+    }
+    ok(())
+}
