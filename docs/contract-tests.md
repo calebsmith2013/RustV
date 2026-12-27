@@ -827,6 +827,11 @@ bytes and the two trees together need 86. A smaller limit must produce
 the expected entry or traversal error. The largest unsigned limit must
 still give the same two files.
 
+Replay 5 in `stdlib.git` for two transient failures followed by a
+permanent error. Replay 11 to check the combined message after three
+transient failures and an unsuccessful fallback. The test records the
+retry delays and messages using callbacks without contacting a server.
+
 ```sh
 python3 tools/contracts.py stdlib.git --stage 2 --cases 256 --seed 1268137 \
     --sdk-coverage --timeout 1200 --report build/contracts/git-review.json
@@ -1040,6 +1045,12 @@ Replay 0 and 1 for input size, and 2 and 7 for UTF-8 output size.
 Other trials place a PDF signature across the end of the 1,024-byte
 search window and check the timeout sent to the worker. The public
 entry points run against an empty directory.
+
+Replay 2 and 3 in `stdlib.document` to compare a 120,000 ms timeout
+with one just above it. Both must pass exactly 120,000 ms to the
+converter callback. A partial, altered or shifted ZIP signature must
+stop the call. The tests also compare ZIP signatures in MOBI and AZW
+files with lengths of 68 and 69 bytes.
 
 Run `python3 tools/contracts.py stdlib.desktop --stage 2 --cases 128 --seed 934100 --sdk-coverage`.
 A failed capture must preserve the previous file byte for byte. On
@@ -2274,7 +2285,10 @@ doesn't fit in 64 bits must produce an error for wall time. Replays `0`,
 clock check only assumes ordering for the monotonic clock. `test_read_clocks`
 calls `time.sleep` with a zero, one or two millisecond delay inside the
 generated trial. It checks for early wakeups without imposing an upper
-bound on scheduler latency.
+bound on scheduler latency. The direct `sleep_ms` test uses the same
+short delays. It also supplies simulated clock readings one millisecond
+before the end of a full timer interval, exactly at that interval and
+at the requested deadline.
 
 Run `python3 tools/contracts.py stdlib.clock_virtual stdlib.clock_read --stage 2 --cases 512 --seed 1339137`.
 The [virtual timer tests](../tests/contracts/stdlib/clock_virtual.rv)

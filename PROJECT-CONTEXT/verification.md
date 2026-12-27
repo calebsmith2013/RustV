@@ -607,9 +607,11 @@ Keep `stdlib.clock_virtual` in its own `--virtual-time` batch in
 `tools/contracts.py`. The event at the start of each trial prevents
 multiweek waits on a real clock. Check full intervals through the SDK's
 `time.sleep` in `core/time/clock_read.rv`. The direct companion uses a
-fixed elapsed clock, so it only sleeps for zero milliseconds. The
-`stdlib.clock_read` suite also checks short real waits and simulated
-backward clock changes. `stdlib.test` expects a real scheduler.
+fixed elapsed clock. Keep real calls to `sleep_ms` in
+`test_wait_intervals` at zero, one or two milliseconds. A longer wait
+that enters the interval loop would never reach its deadline with this
+clock. For large intervals, compare `_wait_remaining` against known
+elapsed times, including a backward clock change. `stdlib.test` expects a real scheduler.
 
 Run `python3 tools/contracts.py stdlib.clock_read stdlib.time stdlib.time_zones stdlib.http_retry stdlib.http_listener --stage 2 --seed 1228137 --cases 512 --sdk-coverage --timeout 1200`.
 Link `calendar.rv` and `utc.rv` in `stdlib.time` for pre-epoch
@@ -3015,7 +3017,10 @@ page and clearing the search. Raw HTML retains every entry.
 Run `python3 tools/contracts.py stdlib.git stdlib.test --cases 256 --seed 761399`
 after editing Git or the assertion library. Keep `git_history` in
 `FRAGMENTS` so its RustV argument construction runs against the suite’s
-local process callbacks. The SDK exercises the real tree reader and
+local process callbacks. In `test_clone_retry_reports`, count attempts,
+record the 500 and 1,000 ms delays and check the last failure before
+allowing the fallback. No network or sleep is needed for this test.
+The SDK exercises the real tree reader and
 rejects malformed revisions before invoking an engine. Keep the public
 calls in `test_git_workspace_refusals` and `test_git_local_fast_forward`
 inside trials. A dirty checkout alone returns before the RustV fetch and
@@ -3682,7 +3687,10 @@ Run `python3 tools/contracts.py stdlib.document --stage 2 --cases 128 --seed 934
 to check `core/document/document.rv`. Restrict the large buffers to
 the first four edge cases. Reject excess input before calling the
 converter and count the output bytes after conversion. Verify the
-four public calls against a missing converter pack.
+four public calls against a missing converter pack. The
+`test_document_archive_routes` callback counts converter starts. Check
+ZIP signatures at offset zero, a 120,000 ms timeout ceiling and the
+separate length check for MOBI and AZW.
 
 Run `python3 tools/contracts.py stdlib.desktop --stage 2 --cases 128 --seed 934100 --sdk-coverage`
 for the six public display calls. On Linux `tools/contract_engines.py`

@@ -222,3 +222,42 @@ fn test_document_deadline_and_output() -> result<unit> {
         ok(())
     })
 }
+
+// Only check the short signature used to select the converter. The
+// fake worker receives a normalized filename and a bounded timeout.
+fn test_document_archive_routes() -> result<unit> {
+    trials(|n| {
+        let (ext,lower,worker) = [("DocX","docx","/usr/bin/libreoffice"),
+            ("ODT","odt","/usr/bin/libreoffice"),("ePub","epub","/usr/bin/ebook-convert")][n%3];
+        let marker = if n&1==0 { [80,75,3,4] } else { [80,75,5,6] };
+        let header = _doc_bytes(marker);
+        let mut damaged = marker;
+        let slot = (n/2)%4;
+        damaged[slot] ^= 1 << (draw(n,1)%8);
+        let short = buf.index_range(header,0,some(slot),false);
+        let limit = [0,119999,120000,120001,MAX_INT,draw(n,2)][n%6];
+        let data = buf.concat(header,sample_bytes(n,draw(n,3)%64));
+        let mut calls = 0;
+        let value = sample_text(n);
+        let converted = extract_for(ext,data,limit,|plan| {
+            calls += 1;
+            test.equal(plan.file,"/work/document."+lower);
+            test.equal(plan.args[0],worker);
+            test.equal(plan.timeout,if limit>120000 { 120000 } else { limit });
+            ok(value)
+        });
+        test.equal(converted,ok(value));
+        for bad in [short,_doc_bytes(damaged),buf.concat(b".",data)] {
+            let refused = extract_for(ext,bad,limit,|plan| { calls += 1; ok(value) });
+            test.equal(refused,err("document signature differs from its extension"));
+        }
+        test.equal(calls,1);
+
+        let prefix = buf.concat(header,encoding.bytes(text.repeat("x",64)));
+        for suffix in ["azw","azw3","mobi"] {
+            test.equal(_signature(suffix,prefix),false);
+            test.equal(_signature(suffix,buf.concat(prefix,b"x")),true);
+        }
+        ok(())
+    })
+}

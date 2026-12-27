@@ -1086,3 +1086,43 @@ fn test_git_local_transport() -> result<unit> {
         ok(())
     })
 }
+
+// Use only callbacks. No repository, remote or process is involved.
+// A permanent error after a retry must stop even on the last attempt.
+fn test_clone_retry_reports() -> result<unit> {
+    trials(|n| {
+        let name = "tree "+int_text(n);
+        let before = n%3;
+        let outcome = (n/3)%4;
+        let quiet = n&16!=0;
+        let detail = "request "+int_text(draw(n,0));
+        let mut attempts = 0;
+        let mut delays = list<int>();
+        let mut fallbacks = 0;
+        let status = clone_external(name,false,quiet,|| {
+            attempts += 1;
+            if attempts>before {
+                if outcome==0 { return none(); }
+                if outcome==1 { return some(_Failure(_Transport::Other,"bad ref",detail)); }
+            }
+            some(_Failure(_Transport::Network,"connection reset",detail))
+        },|delay,message| {
+            push(delays,delay);
+            let number = list_len(delays)+1;
+            let line = f"retry HTTPS clone with built-in transport ({number}/3) after transient error: {detail}";
+            test.equal(message,if quiet { "" } else { line });
+        },|| {
+            fallbacks += 1;
+            if outcome==3 { err("offline") } else { ok(()) }
+        });
+        let expected = if outcome>=2 { 3 } else { before+1 };
+        test.equal(attempts,expected);
+        test.equal(fallbacks,if outcome>=2 { 1 } else { 0 });
+        test.equal(delays,if expected==1 { list<int>() } else if expected==2 { [500] } else { [500,1000] });
+        let message = f"HTTPS clone failed for {name}: built-in HTTPS transport failed after {expected} attempt(s): {detail}";
+        if outcome==1 { test.equal(status,err(message)); }
+        else if outcome==3 { test.equal(status,err(message+"; SDK Git fallback failed: offline")); }
+        else { test.equal(status,ok(())); }
+        ok(())
+    })
+}
