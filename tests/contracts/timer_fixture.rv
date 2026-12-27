@@ -2,6 +2,7 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use rustv_std::prelude::*;
 
+#[cfg(feature = "shared-runtime")]
 mod blocking {
     // This private current-thread executor belongs to the fixture.
     pub(super) fn owner() -> Option<tokio::runtime::Handle> {
@@ -16,21 +17,28 @@ mod timers;
 mod host {
     use super::*;
     use std::{future::Future, task::{Context, Waker}, time::Duration};
+    #[cfg(feature = "shared-runtime")]
     use tokio::time::Instant;
+    #[cfg(feature = "shared-runtime")]
+    use timers::{sleep_for, sleep_until};
+    #[cfg(not(feature = "shared-runtime"))]
+    use std::time::Instant;
+    #[cfg(not(feature = "shared-runtime"))]
+    use timers::{shared as sleep_until, standalone as sleep_for};
 
     // Arm a long wait first. The new deadline must interrupt the clock's
     // previous wait. Discard the first future before the next input.
     pub async fn rv_timer_wake(u64 delay) -> result<bool, text> {
-        let mut long = Box::pin(timers::sleep_until(Instant::now() + Duration::from_secs(3600)));
+        let mut long = Box::pin(sleep_until(Instant::now() + Duration::from_secs(3600)));
         let mut context = Context::from_waker(Waker::noop());
         if long.as_mut().poll(&mut context).is_ready() { return err("early deadline".into()); }
-        await_rust(timers::sleep_for(Duration::ZERO));
+        await_rust(sleep_for(Duration::ZERO));
         let start = Instant::now();
         let span = Duration::from_millis(delay);
-        await_rust(timers::sleep_for(span));
+        await_rust(sleep_for(span));
         if start.elapsed() < span { return err("early relative wake".into()); }
         let until = Instant::now() + span;
-        await_rust(timers::sleep_until(until));
+        await_rust(sleep_until(until));
         drop(long);
         ok(Instant::now() >= until)
     }
@@ -39,8 +47,12 @@ mod host {
 include!("contract.rs");
 
 fn main() -> std::process::ExitCode {
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
-    if let err(issue) = runtime.block_on(rv_test_timer_wake()) {
+    #[cfg(feature = "shared-runtime")]
+    let outcome = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap()
+        .block_on(rv_test_timer_wake());
+    #[cfg(not(feature = "shared-runtime"))]
+    let outcome = rustv_std::block_on_native(rv_test_timer_wake());
+    if let err(issue) = outcome {
         eprintln!("{issue}");
         eprintln!("FAILED  test_timer_wake");
         return std::process::ExitCode::FAILURE;

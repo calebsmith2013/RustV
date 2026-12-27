@@ -1,7 +1,9 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use rustv_std::prelude::*;
+#[cfg(feature = "shared-runtime")]
 use std::sync::OnceLock;
+#[cfg(feature = "shared-runtime")]
 static EXECUTOR: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
 #[allow(unused, nonstandard_style)]
@@ -12,19 +14,34 @@ mod host {
     use super::*;
     use std::{future::Future, sync::mpsc, task::{Context, Waker}, time::Duration};
 
+    async fn submit<T: Send + 'static>(std::sync::Arc<blocking::Pool> pool,
+                                        impl FnOnce() -> T + Send + 'static work) -> T {
+        #[cfg(feature = "shared-runtime")]
+        return await_rust(blocking::execute(Some(pool), work));
+        #[cfg(not(feature = "shared-runtime"))]
+        return await_rust(blocking::dispatch(move |job| pool.submit(job), true, work));
+    }
+
     // Reserve the only worker before submitting any payload. A manual
     // poll proves every request joined the queue before release, without
     // relying on how the host schedules two threads.
     pub async fn rv_blocking_burst(RvList<u64> values, u64 salt) -> result<RvList<u64>, text> {
+        #[cfg(feature = "shared-runtime")]
         if blocking::shared().is_none() { return err("wrong executor".into()); }
         let private = blocking::Pool::standalone(1, "isolated");
-        let detached = await_rust(blocking::execute(Some(private), || {
-            tokio::runtime::Handle::try_current().is_err()
+        let caller = std::thread::current().id();
+        let detached = await_rust(submit(private, move || {
+            #[cfg(feature = "shared-runtime")]
+            assert!(tokio::runtime::Handle::try_current().is_err());
+            std::thread::current().id() != caller
         }));
-        if !detached { return err("standalone worker inherited a host".into()); }
+        if !detached { return err("standalone worker ran inline".into()); }
+        #[cfg(feature = "shared-runtime")]
         let pool = blocking::Pool::new(1);
+        #[cfg(not(feature = "shared-runtime"))]
+        let pool = blocking::Pool::standalone(1, "ordered");
         let (release,wait) = mpsc::channel();
-        let mut first = Box::pin(blocking::execute(Some(pool.clone()), move || {
+        let mut first = Box::pin(submit(pool.clone(), move || {
             wait.recv_timeout(Duration::from_secs(30))
         }));
         let mut context = Context::from_waker(Waker::noop());
@@ -33,7 +50,7 @@ mod host {
         let mut results = Vec::new();
         for value in values.into_vec() {
             let tx = sent.clone();
-            let mut request = Box::pin(blocking::execute(Some(pool.clone()), move || {
+            let mut request = Box::pin(submit(pool.clone(), move || {
                 tx.send(value).unwrap();
                 value ^ salt
             }));
@@ -54,8 +71,12 @@ mod host {
 include!("contract.rs");
 
 fn main() -> std::process::ExitCode {
-    let runtime = EXECUTOR.get_or_init(|| tokio::runtime::Builder::new_current_thread().build().unwrap());
-    if let err(issue) = runtime.block_on(rv_test_blocking_queue_order()) {
+    #[cfg(feature = "shared-runtime")]
+    let outcome = EXECUTOR.get_or_init(|| tokio::runtime::Builder::new_current_thread().build().unwrap())
+        .block_on(rv_test_blocking_queue_order());
+    #[cfg(not(feature = "shared-runtime"))]
+    let outcome = rustv_std::block_on_native(rv_test_blocking_queue_order());
+    if let err(issue) = outcome {
         eprintln!("{issue}");
         eprintln!("FAILED  test_blocking_queue_order");
         return std::process::ExitCode::FAILURE;

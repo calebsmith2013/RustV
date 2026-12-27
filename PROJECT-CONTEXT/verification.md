@@ -3655,7 +3655,12 @@ then use the old aliases while the replacements own the ports.
 
 Run the private channel, socket, codec, PCM, metric, Parquet, replay and browser
 fixtures through the RustV parallel entry point. `tools/contract_adapters.py`
-only passes a host runtime to fixtures that exercise that integration.
+selects an embedding runtime for the timer, blocking and serial fixtures
+only when it belongs to the SDK. Honor `sdk-deps.list` even if an old
+runtime remains on disk. Without it, use the exact measured dependencies.
+Run `python3 tools/contracts.py stdlib.timer_dispatch stdlib.blocking_dispatch stdlib.serial_dispatch --stage 2 --cases 64`
+on each profile. Both paths check early deadlines, FIFO dispatch and
+worker isolation.
 Use `python3 tests/library/tls_client.py` for the fragmented TLS exchange
 and its independent 15 second deadline.
 

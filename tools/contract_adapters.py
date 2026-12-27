@@ -179,9 +179,12 @@ def tokio(sdk):
     manifest = sdk / "sdk-deps.list"
     if manifest.is_file():
         deps = manifest.read_text(encoding="utf-8").splitlines()
-        library, = [sdk / name for name in deps if re.fullmatch(r"stdlib-deps/libtokio-[\da-f]+\.rlib", name)]
+        libraries = [sdk / name for name in deps if re.fullmatch(r"stdlib-deps/libtokio-[\da-f]+\.rlib", name)]
     else:
-        library, = (sdk / "stdlib-deps").glob("libtokio-*.rlib")
+        libraries = list((sdk / "stdlib-deps").glob("libtokio-*.rlib"))
+    if not libraries:
+        return None
+    library, = libraries
     return library
 
 
@@ -201,11 +204,10 @@ def build(work, root, driver, suite, timeout, env, measured):
     (work / "main.rs").write_text(lower(HOST[name]), encoding="utf-8")
     output = work
     flags = []
-    # The remaining hosted fixtures check scheduler integration explicitly.
-    if name in (TIMERS, BLOCKING, SERIAL):
-        flags += ["--extern", f"tokio={tokio(sdk)}"]
-    if name in (TIMERS, BLOCKING):
-        flags += ["--cfg", 'feature="shared-runtime"']
+    # Exercise the embedding path only when the SDK provides it. Normal
+    # kits can run all three fixtures directly on the RustV scheduler.
+    if name in (TIMERS, BLOCKING, SERIAL) and (runtime := tokio(sdk)):
+        flags += ["--extern", f"tokio={runtime}", "--cfg", 'feature="shared-runtime"']
     if name == REPLAY:
         run(driver, "emit-sync", "--inline", root / "core/runtime/ready_tasks.rv",
             "-o", "ready_policy.rs")

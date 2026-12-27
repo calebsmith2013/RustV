@@ -397,6 +397,23 @@ owners = {"Port.ready": "default", "forward.ready": "wrapper", "ready": "functio
 assert [key for key, _, _ in contract_coverage.native_functions(delegation)] == list(owners)
 instrumented = contract_coverage.instrument_native(delegation, owners)
 assert all(instrumented.count(contract_coverage.MARK + key + '"') == 1 for key in owners.values())
+# In-place rebuilds can leave an old runtime beside a native SDK.
+with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
+    sdk = Path(tmp)
+    deps = sdk / "stdlib-deps"
+    deps.mkdir()
+    runtime = contracts.contract_adapters.tokio
+    assert runtime(sdk) is None
+    host = deps / "libtokio-abcd.rlib"
+    host.touch()
+    assert runtime(sdk) == host
+    manifest = sdk / "sdk-deps.list"
+    manifest.write_text("stdlib-deps/libtokio_macros-aaaa.so\n", encoding="utf-8")
+    assert runtime(sdk) is None
+    (deps / "libtokio-ffff.rlib").touch()
+    manifest.write_text("stdlib-deps/libtokio-abcd.rlib\n", encoding="utf-8")
+    assert runtime(sdk) == host
+
 # Only the fallback body may run under the simulator. A host-specific
 # replacement, a partial block or the next item must not receive credit.
 portable_wait = '''async fn on_socket() {
