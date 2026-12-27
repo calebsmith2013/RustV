@@ -1,0 +1,82 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// An in-memory writer exposes the hint, pending poll, short write and
+// error independently. No scheduler timing or network is involved.
+use rustv_std::prelude::*;
+use std::{io::{self, IoSlice}, pin::Pin, sync::Arc, task::{Context, Poll, Waker}};
+use tokio::io::AsyncWrite;
+
+mod wire;
+mod host {
+    use super::*;
+
+    struct Sink { bool hint, usize limit, usize calls, Vec<u8> data }
+
+    impl AsyncWrite for Sink {
+        fn is_write_vectored(&self) -> bool { self.hint }
+
+        fn poll_write(self: Pin<&mut Self>, &mut Context<'_> _cx, &[u8] _data) -> Poll<io::Result<usize>> {
+            panic!("a vectored write was changed into a scalar write");
+        }
+
+        fn poll_write_vectored(mut self: Pin<&mut Self>, &mut Context<'_> cx,
+                               &[IoSlice<'_>] chunks) -> Poll<io::Result<usize>> {
+            self.calls += 1;
+            if self.calls == 1 {
+                cx.waker().wake_by_ref();
+                return Poll::Pending;
+            }
+            if self.calls > 2 { return Poll::Ready(err(io::ErrorKind::BrokenPipe.into())); }
+            for chunk in chunks {
+                let n = len(chunk).min(self.limit - len(self.data));
+                self.data.extend_from_slice(&chunk[..n]);
+            }
+            Poll::Ready(ok(len(self.data)))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, &mut Context<'_> _cx) -> Poll<io::Result<()>> {
+            Poll::Ready(ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, &mut Context<'_> _cx) -> Poll<io::Result<()>> {
+            Poll::Ready(ok(()))
+        }
+    }
+
+    pub async fn rv_socket_prefix(Arc<[u8]> first, Arc<[u8]> second, int capacity) -> result<Arc<[u8]>, text> {
+        let mut sink = Sink { hint: capacity % 2 == 0, limit: capacity as usize, calls: 0, data: Vec::new() };
+        let hint = sink.hint;
+        let (_, mut writer) = wire::split(wire::join((),&mut sink));
+        if writer.is_write_vectored() != hint { return err("lost scatter/gather hint".into()); }
+        let pieces = [IoSlice::new(&[]),IoSlice::new(&first),IoSlice::new(&[]),IoSlice::new(&second)];
+        let mut cx = Context::from_waker(Waker::noop());
+        if Pin::new(&mut writer).poll_write_vectored(&mut cx,&pieces).is_ready() {
+            return err("lost pending write".into());
+        }
+        let Poll::Ready(ok(n)) = Pin::new(&mut writer).poll_write_vectored(&mut cx,&pieces) else {
+            return err("second poll must accept a prefix".into());
+        };
+        let Poll::Ready(err(issue)) = Pin::new(&mut writer).poll_write_vectored(&mut cx,&pieces) else {
+            return err("lost write error".into());
+        };
+        drop(writer);
+        if issue.kind() != io::ErrorKind::BrokenPipe || sink.calls != 3 || n != len(sink.data) || n > sink.limit {
+            return err("poll count, prefix length or error kind changed".into());
+        }
+        ok(sink.data.into())
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let status = runtime.block_on(rv_test_socket_vector_prefix());
+    if let err(issue) = status {
+        eprintln!("{issue}");
+        eprintln!("FAILED  test_socket_vector_prefix");
+        return std::process::ExitCode::FAILURE;
+    }
+    eprintln!("ok  test_socket_vector_prefix");
+    std::process::ExitCode::SUCCESS
+}

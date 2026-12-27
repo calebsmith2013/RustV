@@ -1785,6 +1785,13 @@ transaction or report success while the transaction is still open.
 The [TCP checks](../tests/contracts/stdlib/net.rv) verify that old handles
 stay closed after a failed upgrade.
 
+Run `python3 tools/contracts.py stdlib.socket_io --stage 2 --from-draw 0 --cases 1024 --seed 1501137 --sdk-coverage`
+to check writes split across buffers. The [in-memory writer](../tests/contracts/socket_fixture.rv)
+first reports a pending operation, then accepts a bounded prefix and
+finally returns a broken pipe error. The test checks both values of the
+writer's support flag and compares the accepted bytes with `bytes.concat`
+at zero capacity, the buffer boundary and other limits. It opens no socket.
+
 [Local TLS trials](../tests/contracts/stdlib/net_tls.rv) require the OpenSSL
 command to create a one-day test certificate. The runner starts a
 [RustV server](../tests/contracts/tls_peer.rv) on IPv4 loopback, gives the

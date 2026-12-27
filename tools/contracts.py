@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter, defaultdict
 from contextlib import contextmanager, nullcontext
+from copy import copy
 from datetime import datetime, timezone
 from functools import lru_cache
 import hashlib
@@ -20,6 +21,7 @@ import time
 import contract_coverage
 import contract_sites
 import contract_kernels
+import contract_sockets
 import docs_api
 from sdk_packages import CORE_PATHS, core_source
 
@@ -46,6 +48,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.watch_queue": ("fs",),
     "stdlib.fs_stream": ("fs",),
     "stdlib.net_tls": ("net",),
+    contract_sockets.SUITE: ("bytes",),
     "stdlib.https": ("http", "net"),
     "stdlib.http_content": ("http", "http_stream"),
     "stdlib.http_fetch": ("http",),
@@ -534,6 +537,8 @@ def suite_sources(root, name, calls, owners):
     paths.add("tests/contracts/support.rv")
     if name == "stdlib.net_tls":
         paths.add("tests/contracts/tls_peer.rv")
+    if name == contract_sockets.SUITE:
+        paths.update((contract_sockets.WIRE, contract_sockets.HOST))
     for stem in COMPANIONS.get(name, ()):
         paths.add(core_source(stem, root).relative_to(root).as_posix())
         if stem in HOST_MODULES:
@@ -1184,6 +1189,34 @@ def local_tls(suites, parent, root, env):
                 peer.kill()
 
 
+def run_socket_batch(suites, args, root, driver, env, measurement):
+    suite, = suites
+    case, = suite["cases"]
+    env["RUSTV_TEST_CASE"] = case
+    with run_directory() as tmp:
+        work = Path(tmp)
+        env["TMPDIR"] = tmp
+        try:
+            app = contract_sockets.build(work, root, driver, suite["source"], args.timeout, env,
+                                         measurement is not None)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            detail = (getattr(error, "stderr", None) or b"").decode("utf-8", "replace")
+            record_results(suites, 1, {}, f"Socket fixture build failed: {error}\n{detail}")
+            return
+        # A call through the separately linked adapter proves source
+        # coverage. Do not credit it to the SDK's own copy.
+        local = copy(measurement)
+        if local is not None:
+            local.hits = set()
+        interrupted = {}
+        code, (results, details) = invoke([app], work, env, args.timeout, local, interrupted=interrupted)
+        if local is not None:
+            direct = {key for key in local.hits if key.startswith(contract_sockets.WIRE + "/")}
+            measurement.source_hits.update(direct)
+            measurement.hits.update(local.hits - direct)
+        record_results(suites, code, results, details, interrupted=interrupted)
+
+
 def run_batch(suites, args, measurement=None, root=ROOT):
     sdk = measurement.sdk if measurement is not None else ROOT / "build"
     driver = sdk / f"rustv{args.stage}"
@@ -1203,6 +1236,8 @@ def run_batch(suites, args, measurement=None, root=ROOT):
         # Use the selected compiler and SDK for every generated program.
         env["RUSTV_CONTRACT_DRIVER"] = str(driver.resolve())
     env.pop("RUSTV_CONTRACT_PROBES", None)
+    if suites[0]["name"] == contract_sockets.SUITE:
+        return run_socket_batch(suites, args, root, driver, env, measurement)
     if any(suite["name"] == "stdlib.io" for suite in suites):
         # invoke supplies the null device and a private output log.
         env["RUSTV_CONTRACT_STDIO"] = "redirected"
@@ -1364,6 +1399,8 @@ def batches(group, area):
         modules = COMPANIONS.get(name, ())
         if name in owners:
             shared[owners[name]].append(suite)
+        elif name == contract_sockets.SUITE:
+            yield [suite]
         # Environment trials inherit non-Unicode values. Virtual timers
         # pause the scheduler. The inspector must own a fresh file.
         elif name in {"stdlib.env", "stdlib.clock_virtual", "stdlib.task_inspection"} or name in STORAGE_SUITES or name in TARGET_SOURCES or any(

@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+
+// The native fixture polls a joined writer through a split stream.
+host fn socket_prefix(bytes first, bytes second, int capacity) -> result<bytes>;
+
+fn test_socket_vector_prefix() -> result<unit> {
+    trials(|n| {
+        let left = n%17;
+        let right = draw(n,0)%17;
+        let a = sample_bytes(n,left);
+        let b = sample_bytes(draw(n,1),right);
+        let full = bytes.concat(a,b);
+        let size = left + right;
+        for cap in [0,1,left,left+1,size,size+1,draw(n,2)%34] {
+            let expected = if cap < size { cap } else { size };
+            let actual = socket_prefix(a,b,cap)?;
+            if actual != full[..expected] {
+                return err("joined writer changed the accepted prefix");
+            }
+        }
+        ok(())
+    })
+}

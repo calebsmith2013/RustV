@@ -33,6 +33,7 @@ for suite_name, required in {
     "stdlib.math_f32": {"core/math/angles.rv", "core/math/elementary.rv"},
     "compiler.operations": {"compiler/operations.rv"},
     "stdlib.net_tls": {"tests/contracts/tls_peer.rv"},
+    "stdlib.socket_io": {"stdlib/modules/net/socket_io.rv", "tests/contracts/socket_fixture.rv"},
     "stdlib.io_frame": {"core/io/io_frame.rv", "core/io/io.rv"},
     "stdlib.playback": {"tests/contracts/playback_host.rv"},
     "stdlib.tree_walk": {"core/fs/tree_walk.rv", "tests/contracts/tree_host.rv"},
@@ -147,6 +148,7 @@ for stem, targets in {
     "filesystem": {"fs.create_text", "fs.read_range_stamped", "fs.read_text_bounded"},
     "math_f32": {"math.exp", "math.exp_m1", "math.ln", "math.ln_1p", "math.log2", "math.log10",
                  "math.asin", "math.acos", "math.atan2", "math.sin", "math.cos", "math.tan", "math.pow"},
+    "socket_io": {"bytes.concat"},
     "time_zones": {"time.zone_offset", "time.format_zoned"},
     "url_inputs": {"url.host", "url.ip", "url.parse", "url.resolve",
                    "url.network", "url.contains_ip", "url.contains_network"},
@@ -1339,6 +1341,17 @@ impl<T: Writer> Writer for Buffer<T> {
                        strict=False, require_all=False, json=True)
     assert contracts.execute(adapters, native, direct, frozen)
     assert adapters["timeout"] == native.timeout
+    # The private writer links to the same support.rv as other suites,
+    # even without SDK probes. Give it its own build and replay process.
+    chosen = contracts.select(report["suites"], ["stdlib.socket_io", "stdlib.bytes"])
+    batches = list(contracts.batches(chosen, "stdlib"))
+    assert all(len(group) == 1 for group in batches) and len(batches) == 2
+    wire, = [s for s in chosen if s["name"] == "stdlib.socket_io"]
+    assert wire["properties"] == ["test_socket_vector_prefix"]
+    replay = Namespace(**{**vars(native), "replay": 0})
+    contracts.run_batch([wire], replay, None, frozen)
+    assert wire["passed"], wire["error"]
+    assert wire["results"]["test_socket_vector_prefix"]["inputs"] == 1
     assert adapters["library"]["executed"] == 0
     assert adapters["library"]["source_only"] == [
         "core/bytes/encoding_sync.rv/bytes", "core/bytes/encoding_sync.rv/text",
