@@ -3242,6 +3242,14 @@ returning a UTF-8 argument, finishing without a newline or echoing a
 line through a pipe. Capture limits count bytes. Only a decimal number
 varies in the shell test. Other arguments pass directly to the child.
 
+Run `python3 tools/contracts.py stdlib.process stdlib.unix_host --stage 2 --sdk-coverage --replay 0`
+to check the child log and the [Unix callbacks](../tests/contracts/stdlib/unix_host.rv).
+The SDK keeps coverage logging out of the interval between fork and
+exec. A separate fixture runs the session and descriptor callbacks
+with simulated successes and errors. It also checks that the largest
+signed 32-bit wait reaches the poller and larger values are rejected
+before the call.
+
 `test_process_log_refusal` blocks a log rotation with a directory and
 checks that the previous bytes survive. Replays `0`, `1` and `2` also
 run a background child on non-Windows hosts and compare both files

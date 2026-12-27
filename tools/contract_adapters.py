@@ -24,7 +24,8 @@ TEMPORARY_FIXTURES = {
 }
 PIPES = "stdlib.pipe_jobs"
 PIPE_QUEUE = "stdlib.pipe_queue"
-PIPE_DEVICE = "tests/contracts/pipe_device.rv"
+UNIX_HOST = "stdlib.unix_host"
+DEVICES = {PIPE_QUEUE: "pipe_device", UNIX_HOST: "unix_device"}
 LOCAL = "stdlib.local_frames"
 LOCAL_SUPPORT = {
     "local_completion.rs": "tests/contracts/local_completion.rv",
@@ -51,6 +52,7 @@ HOST = {
     TEMPORARY: "tests/contracts/temporary_fixture.rv",
     PIPES: "tests/contracts/pipe_fixture.rv",
     PIPE_QUEUE: "tests/contracts/pipe_queue_fixture.rv",
+    UNIX_HOST: "tests/contracts/unix_fixture.rv",
     LOCAL: "tests/contracts/local_fixture.rv",
     COLUMNS: "tests/contracts/csv_columns_fixture.rv",
     CODECS: "tests/contracts/codec_fixture.rv",
@@ -105,6 +107,8 @@ SOURCES = {
     SOCKET: {"wire.rs": "stdlib/modules/net/socket_io.rv"},
     PIPES: {"pipe_jobs.rs": "stdlib/modules/platform/pipe_jobs.rv"},
     PIPE_QUEUE: {"windows_pipe.rs": "stdlib/modules/platform/windows_pipe.rv"},
+    UNIX_HOST: {stem + ".rs": "stdlib/modules/platform/" + stem + ".rv"
+                for stem in ("unix_process", "unix_host")},
     LOCAL: {f"host_{stem}.rs": f"stdlib/modules/net/{stem}.rv" for stem in
             ("local_socket_windows", "local_socket_unavailable", "local_frames")},
     COLUMNS: {"csv_column.rs": "stdlib/modules/csv/csv_typed.rv"},
@@ -130,8 +134,8 @@ SOURCES = {
 
 
 def files(name):
-    if name == PIPE_QUEUE:
-        return {HOST[name], *SOURCES[name].values(), PIPE_DEVICE}
+    if name in DEVICES:
+        return {HOST[name], *SOURCES[name].values(), f"tests/contracts/{DEVICES[name]}.rv"}
     if name == LOCAL:
         return {HOST[name], *SOURCES[name].values(), *LOCAL_SUPPORT.values(), *LOCAL_STATE,
                 "core/io/io_frame.rv", "core/io/io.rv"}
@@ -342,9 +346,12 @@ def build(work, root, driver, suite, timeout, env, measured):
                        contract_coverage.definitions(root / source, include_browser=browser))
             keys = {key: source + "/" + key for key in symbols}
             code = contract_coverage.instrument_native(code, keys, include_browser=browser)
-        if name == PIPE_QUEUE:
+        if name == PIPE_QUEUE or file == "unix_process.rs":
             code = disable_bindings(code, file)
-            (output / "pipe_device.rs").write_text(lower(PIPE_DEVICE), encoding="utf-8")
+        if file == "unix_host.rs":
+            # Run the real display and poll helpers independently of the
+            # host cfg, without the nested includes or unit tests.
+            code = "".join(native_body(code, key) for key in ("group", "inherit", "wait_readable"))
         if name == TEMPORARY:
             temporary_variants(output, file, code)
         if name == RETRY:
@@ -362,8 +369,11 @@ def build(work, root, driver, suite, timeout, env, measured):
         if file == "sdl_host_stream.rs":
             code += "\n" + lower(STREAM)
         (output / file).write_text(code, encoding="utf-8")
-    if name in (TEMPORARY, PIPE_QUEUE):
-        stem = "temporary_devices" if name == TEMPORARY else "pipe_device"
+    if name in DEVICES:
+        stem = DEVICES[name]
+        (output / f"{stem}.rs").write_text(lower(f"tests/contracts/{stem}.rv"), encoding="utf-8")
+    if name == TEMPORARY or name in DEVICES:
+        stem = DEVICES.get(name, "temporary_devices")
         crate = "rustv_" + stem
         device = work / f"lib{crate}.rlib"
         run("rustc", "--edition=2021", f"--crate-name={crate}", "--crate-type=rlib",

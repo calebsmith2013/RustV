@@ -3651,6 +3651,15 @@ launches. Use the public calls for live capture and pipes. Link
 `core/runtime/process_io.rv` directly to test discard errors and observe
 close-before-wait ordering without a race.
 
+Replay `python3 tools/contracts.py stdlib.process stdlib.unix_host --stage 2 --sdk-coverage --replay 0`.
+On Unix, a probe inside `new_session` wrote a record into the redirected
+log before exec and broke `test_process_log_refusal` at its exact byte
+limit. A child still has the parent’s arguments at this point.
+`sdk_native_probe` in `tools/contract_coverage.py` leaves both pre-exec
+callbacks free of logging. Exercise the same bodies in the [Unix fixture](../tests/contracts/unix_device.rv)
+with simulated system calls. Review `PRE_EXEC` when adding a new hook.
+`tests/contract_runner.py` checks the hook list and both probe modes.
+
 Replay `python3 tools/contracts.py stdlib.process --stage 1 --seed 828383 --sdk-coverage --replay 1`.
 The driver starts a case without arguments. Its copies inherit
 `RUSTV_TEST_CASE` and receive the operation as an argument. Keep

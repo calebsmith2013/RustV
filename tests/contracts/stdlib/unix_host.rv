@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+use std test;
+
+// The poll API takes a nonnegative signed 32-bit count. A value that
+// needs the sign bit must be rejected before reaching the poller.
+host fn unix_operations(int millis, bool ready) -> result<option<bool>>;
+
+fn test_unix_host() -> result<unit> {
+    trials(|n| {
+        let ready = n&1!=0;
+        let values = [0,1,2147483646,2147483647,2147483648,2147483649,MAX_INT,n,draw(n,0)];
+        for delay in values {
+            let fits = math.leading_zeros(delay)>=33;
+            test.equal(fits,delay<=2147483647);
+            let reply = unix_operations(delay,ready)?;
+            test.equal(reply,if fits { some(ready) } else { none() });
+        }
+        ok(())
+    })
+}

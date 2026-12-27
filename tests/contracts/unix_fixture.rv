@@ -1,0 +1,25 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+
+mod host {
+    use super::*;
+
+    pub async fn rv_unix_operations(int millis, bool ready) -> result<option<bool>,text> {
+        rustv_unix_device::check(millis,ready).map_err(|issue| issue.to_string())
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_unix_host()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_unix_host");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_unix_host");
+        std::process::ExitCode::SUCCESS
+    }))
+}

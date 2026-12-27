@@ -61,6 +61,7 @@ EXTRA_MODULE_SUITES = {
     contract_adapters.TEMPORARY: ("bytes",),
     contract_adapters.PIPES: ("bytes",),
     contract_adapters.PIPE_QUEUE: ("bytes",),
+    contract_adapters.UNIX_HOST: ("math",),
     contract_adapters.LOCAL: ("bytes", "encoding"),
     contract_adapters.COLUMNS: ("csv",),
     contract_adapters.WEB: ("bytes",),

@@ -188,6 +188,8 @@ for suite_name, required in {
     "stdlib.socket_ready": {"stdlib/modules/platform/socket_ready.rv", "stdlib/modules/net/tcp_stream.rv",
                             "tests/contracts/socket_ready_fixture.rv"},
     "stdlib.csv_columns": {"stdlib/modules/csv/csv_typed.rv", "tests/contracts/csv_columns_fixture.rv"},
+    "stdlib.unix_host": {"stdlib/modules/platform/unix_process.rv", "stdlib/modules/platform/unix_host.rv",
+                         "tests/contracts/unix_device.rv", "tests/contracts/unix_fixture.rv"},
     "stdlib.pipe_queue": {"stdlib/modules/platform/windows_pipe.rv",
                           "tests/contracts/pipe_device.rv", "tests/contracts/pipe_queue_fixture.rv"},
     "stdlib.pipe_jobs": {"stdlib/modules/platform/pipe_jobs.rv", "tests/contracts/pipe_fixture.rv"},
@@ -415,6 +417,33 @@ support = {key: key for key, _, _ in contract_coverage.native_functions(conditio
 assert support.keys() == choices.keys() | {"setup", "hidden", "example"}
 with_tests = contract_coverage.instrument_native(conditional, support, include_tests=True)
 assert with_tests.count(contract_coverage.MARK) == len(support)
+
+# Logging between fork and exec would leak probe records into the
+# detached log. Check the actual callbacks, including the display hook.
+callbacks = set()
+for path in (ROOT / "stdlib/modules").rglob("*"):
+    if path.suffix not in (".rv", ".rs"):
+        continue
+    raw = path.read_text(encoding="utf-8")
+    if "pre_exec" in raw:
+        code = contract_coverage.NON_CODE.sub(" ", raw)
+        calls = re.findall(r"\.pre_exec\s*\(\s*(?:move\s*\|\|\s*)?crate::unix_process::(\w+)", code)
+        assert len(calls) == len(re.findall(r"\.pre_exec\s*\(", code)), path
+        callbacks.update(calls)
+assert callbacks == {"new_session", "inherit"}
+checked = set()
+for stem in ("unix_process", "unix_host"):
+    source = f"stdlib/modules/platform/{stem}.rv"
+    code = (ROOT / source).read_text(encoding="utf-8")
+    names = {k: source + "/" + k for k in contract_coverage.definitions(ROOT / source)}
+    sdk = contract_coverage.instrument_native(code, names, contract_coverage.sdk_native_probe)
+    fixture = contract_coverage.instrument_native(code, names)
+    for name, key in names.items():
+        marker = contract_coverage.MARK + key + '"'
+        assert marker in fixture and (marker in sdk) == (name not in callbacks)
+        if name in callbacks:
+            checked.add(key)
+assert checked == contract_coverage.PRE_EXEC
 
 # A runtime marker in a const function breaks schema constants. The
 # isolated runtime copy changes only the qualifier and gets its own probe.
@@ -668,6 +697,7 @@ for stem, targets in {
     "socket_io": {"bytes.concat"},
     "socket_ready": {"bytes.concat"},
     "csv_columns": {"csv.columns"},
+    "unix_host": {"math.leading_zeros"},
     "pipe_queue": {"bytes.get_range"},
     "pipe_jobs": {"bytes.concat"},
     "local_frames": {"bytes.concat", "encoding.bytes"},
@@ -1928,7 +1958,7 @@ impl<T: Writer> Writer for Buffer<T> {
         "stdlib.blocking_dispatch", "stdlib.serial_dispatch", "stdlib.timer_dispatch",
         "stdlib.replay_dispatch", "stdlib.channel_errors",
         "stdlib.pcm_output", "stdlib.socket_io", "stdlib.socket_retry", "stdlib.socket_ready",
-        "stdlib.csv_columns", "stdlib.pipe_jobs", "stdlib.pipe_queue", "stdlib.local_frames",
+        "stdlib.csv_columns", "stdlib.pipe_jobs", "stdlib.pipe_queue", "stdlib.local_frames", "stdlib.unix_host",
         "stdlib.temporary_handles", "stdlib.web_adapters", "stdlib.web_auth", "stdlib.bytes"])
     batches = list(contracts.batches(chosen, "stdlib"))
     assert all(len(group) == 1 for group in batches) and len(batches) == len(chosen)
@@ -1979,6 +2009,11 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([columns], replay, None, frozen)
     assert columns["passed"], columns["error"]
     assert columns["results"]["test_csv_column_metadata"]["inputs"] == 1
+    host, = [s for s in chosen if s["name"] == "stdlib.unix_host"]
+    assert host["properties"] == ["test_unix_host"]
+    contracts.run_batch([host], replay, None, frozen)
+    assert host["passed"], host["error"]
+    assert host["results"]["test_unix_host"]["inputs"] == 1
     queue, = [s for s in chosen if s["name"] == "stdlib.pipe_queue"]
     assert queue["properties"] == ["test_pipe_queue"]
     contracts.run_batch([queue], replay, None, frozen)

@@ -1,0 +1,91 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The SDK runs two of these callbacks in a forked child. Exercise
+// the same lowered bodies here before any fork, with scripted results.
+// No session, user, group, file descriptor or machine name is changed.
+#![allow(unused_unsafe)]
+mod platform {
+    use ::std::cell::Cell;
+
+    mod std {
+        pub use ::std::ffi;
+        pub mod io {
+            pub use ::std::io::{ErrorKind,Result};
+            pub struct Error;
+            impl Error {
+                pub fn last_os_error() -> ::std::io::Error {
+                    ::std::io::Error::from_raw_os_error(9)
+                }
+            }
+        }
+        pub mod fs { pub struct File(pub i32); }
+        pub mod os { pub mod fd {
+            pub trait AsRawFd { fn as_raw_fd(&self) -> i32; }
+            impl AsRawFd for super::super::fs::File {
+                fn as_raw_fd(&self) -> i32 { self.0 }
+            }
+        } }
+    }
+
+    thread_local! {
+        static FAIL: Cell<bool> = const { Cell::new(false) };
+        static MILLIS: Cell<Option<i32>> = const { Cell::new(None) };
+        static READY: Cell<bool> = const { Cell::new(false) };
+    }
+
+    fn geteuid() -> u32 { 101 }
+    fn getegid() -> u32 { 202 }
+    fn gethostname(*mut c_char name, usize length) -> c_int {
+        // Leave the zero-initialized name intact on success.
+        assert!(!name.is_null());
+        assert_eq!(length,1024);
+        if FAIL.get() { -1 } else { 0 }
+    }
+    fn setsid() -> c_int { if FAIL.get() { -1 } else { 42 } }
+    fn fcntl(c_int file, c_int operation, c_int value) -> c_int {
+        assert_eq!((file,operation,value),(71,2,0));
+        if FAIL.get() { -1 } else { 0 }
+    }
+
+    trait AsFd { fn id(&self) -> i32; }
+    impl AsFd for std::fs::File { fn id(&self) -> i32 { self.0 } }
+    fn input(&impl AsFd file) -> i32 { file.id() }
+    fn wait(&mut [i32] events, c_int timeout) -> ::std::io::Result<bool> {
+        assert_eq!(events,&[71]);
+        assert!(MILLIS.replace(Some(timeout)).is_none());
+        ok(READY.get())
+    }
+
+    include!("unix_process.rs");
+    include!("unix_host.rs");
+
+    pub fn check(int millis, bool ready) -> ::std::io::Result<option<bool>> {
+        let file = std::fs::File(71);
+        FAIL.set(true);
+        assert_eq!(new_session().unwrap_err().raw_os_error(),Some(9));
+        assert_eq!(inherit(&file).unwrap_err().raw_os_error(),Some(9));
+        assert!(hostname().is_none());
+        FAIL.set(false);
+        new_session()?;
+        inherit(&file)?;
+        assert_eq!((user(),group()),(101,202));
+        assert_eq!(hostname().as_deref(),Some(""));
+
+        READY.set(ready);
+        let reply = wait_readable(&file,millis);
+        let waited = MILLIS.replace(none());
+        match reply {
+            ok(value) => {
+                assert_eq!(waited.map(|n| n as u64),Some(millis));
+                ok(some(value))
+            }
+            err(issue) if issue.kind()==io::ErrorKind::InvalidInput => {
+                assert!(waited.is_none());
+                ok(none())
+            }
+            err(issue) => err(issue),
+        }
+    }
+}
+
+pub use platform::check;

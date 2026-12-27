@@ -322,6 +322,19 @@ def entry_probe(key):
         f' ::rustv_std::prelude::contract_probes::body(&SEEN, "{MARK}{key}"); }}\n')
 
 
+# Command::pre_exec runs in a forked child. Logging or locking here can
+# interfere with redirected streams and cannot be assumed safe after fork.
+# These bodies are measured in an ordinary process by stdlib.unix_host.
+PRE_EXEC = frozenset({
+    "stdlib/modules/platform/unix_process.rv/new_session",
+    "stdlib/modules/platform/unix_host.rv/inherit",
+})
+
+
+def sdk_native_probe(key):
+    return "" if key in PRE_EXEC else entry_probe(key)
+
+
 def instrument_native(generated, names, probe=entry_probe, *, include_browser=False, include_tests=False):
     """Fail closed if native lowering adds, removes or changes any body."""
     spans = list(native_functions(generated, include_browser=include_browser, include_tests=include_tests))
@@ -527,7 +540,7 @@ class Measurement:
             dest = self.sdk / output.name
             if names:
                 raw = output.read_text(encoding="utf-8")
-                code = (instrument_native(raw, names) if sources[0].startswith(NATIVE_ADAPTER)
+                code = (instrument_native(raw, names, sdk_native_probe) if sources[0].startswith(NATIVE_ADAPTER)
                         else instrument(raw, names))
                 if output.name == "unicode_text.rs":
                     # wrap and _word have namesakes in the outer Unicode module.
