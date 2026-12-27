@@ -341,6 +341,7 @@ record	native.IoApic	int id	int address	int first
 record	native.IoEvent	option<native.SerialEvent> serial	option<native.AtaEvent> disk	option<native.AtaDrive> drive	option<native.KeySample> keyboard	option<native.MouseSample> mouse
 record	native.IoReply
 record	native.IrqOverride	int irq	int interrupt	int polarity	int trigger
+record	native.IrqRoute	int source	int interrupt	bool active_low	bool level
 record	native.JsonIndex	int tokens	int bytes	int depth
 record	native.JsonToken	int start	int end	int next
 record	native.KeyEvent	int code	bool pressed	bool repeat	native.Modifiers modifiers	option<int> ascii
@@ -375,6 +376,7 @@ record	native.Png	int width	int height	int depth	int color	bool interlaced	bool 
 record	native.PngSpace	int output	int scratch
 record	native.Point	int x	int y
 record	native.Pointer	int x	int y	int buttons
+record	native.Redirection	int selector	int low	int high
 record	native.SerialEvent	bool opened	bool more	option<int> data	int errors
 record	native.SerialReply	native.Writer output	bool more	option<int> status
 record	native.Sprite	int width	int height	int left	int top	int columns	int rows

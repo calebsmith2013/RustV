@@ -224,3 +224,55 @@ fn ecam_address(Ecam area, int bus, int device, int function, int offset) -> opt
         device > 31 || function > 7 || offset >= 4096 { return none(); }
     some(area.base + (bus << 20) + (device << 15) + (function << 12) + offset)
 }
+
+// The resolved ISA signal and the global input selected by firmware.
+// Unspecified ISA flags mean active high, edge triggered.
+copy struct IrqRoute(int source, int interrupt, bool active_low, bool level);
+copy struct Redirection(int selector, int low, int high);
+
+// Resolve one ISA line through a checksummed MADT. _apics validates all
+// record strides and source numbers before this bounded second walk.
+fn isa_route(native.View madt, int source) -> option<IrqRoute> {
+    if source > 15 { return none(); }
+    let info = apic_info(madt)?;
+    let mut route = IrqRoute(source,source,false,false);
+    let mut at = 44;
+    while at < info.length {
+        if native.u8(madt,at) == 2 && native.u8(madt,at+3) == source {
+            let flags = native.u16(madt,at+8);
+            if flags > 15 { return none(); }
+            route = IrqRoute(source,native.u32(madt,at+4),(flags&3)==3,(flags&12)==12);
+        }
+        at += native.u8(madt,at+1);
+    }
+    // Do not redirect a signal explicitly assigned to an NMI or to
+    // another ISA override. An implicit identity mapping can be displaced.
+    at = 44;
+    while at < info.length {
+        let kind = native.u8(madt,at);
+        if kind == 3 && (native.u8(madt,at+1) < 8 || native.u32(madt,at+4) == route.interrupt) {
+            return none();
+        }
+        if kind == 2 && native.u8(madt,at+3) != source && native.u32(madt,at+4) == route.interrupt {
+            return none();
+        }
+        at += native.u8(madt,at+1);
+    }
+    some(route)
+}
+
+// Build a fixed, physical-destination entry. The selector names the low
+// half. Reserve vectors 0 through 31, reject a broadcast destination and
+// require that the last high selector still fits the eight-bit window.
+fn io_apic_entry(IoApic controller, int inputs, IrqRoute route, int vector,
+    int destination, bool masked) -> option<Redirection> {
+    if inputs == 0 || inputs > 120 || controller.first > 0x100000000-inputs ||
+        route.interrupt < controller.first || route.interrupt-controller.first >= inputs ||
+        vector < 32 || vector > 255 || destination >= 255 { return none(); }
+    let pin = route.interrupt-controller.first;
+    let mut word = vector;
+    if route.active_low { word |= 1<<13; }
+    if route.level { word |= 1<<15; }
+    if masked { word |= 1<<16; }
+    some(Redirection(16+2*pin,word,destination<<24))
+}

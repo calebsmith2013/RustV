@@ -2136,6 +2136,7 @@ call	native.BlockPart	--S--	host
 call	native.Fault	--S--	host
 call	native.Gate	--S--	host
 call	native.Interrupt	--S--	host
+call	native.IrqRoute	--S--	host
 call	native.JsonIndex	--S--	host
 call	native.JsonToken	--S--	host
 call	native.KeyEvent	--S--	host
@@ -2149,6 +2150,7 @@ call	native.Png	--S--	host
 call	native.PngSpace	--S--	host
 call	native.Point	--S--	host
 call	native.Pointer	--S--	host
+call	native.Redirection	--S--	host
 call	native.SerialEvent	--S--	host
 call	native.SerialReply	--S--	host
 call	native.VirtioDisk	--S--	host
@@ -2306,6 +2308,8 @@ call	native.interrupt_control	--S--	host
 call	native.interrupt_event	--S--	host
 call	native.interrupt_hardware	--S--	host
 call	native.io_apic	--S--	host
+call	native.io_apic_entry	--S--	host
+call	native.io_apic_plan	--S--	host
 call	native.io_control	--S--	host
 call	native.io_data	--S--	host
 call	native.io_event	--S--	host
@@ -2315,6 +2319,7 @@ call	native.io_serial	--S--	host
 call	native.io_until	--S--	host
 call	native.io_wait	--S--	host
 call	native.irq_override	--S--	host
+call	native.isa_route	--S--	host
 call	native.json_index	--S--	host
 call	native.json_member	--S--	host
 call	native.json_string	--S--	host
@@ -2483,6 +2488,7 @@ call	native.x64_flags	--S--	host
 call	native.x64_gate	--S--	host
 call	native.x64_init	--S--	host
 call	native.x64_interrupt_map	--S--	host
+call	native.x64_io_apic_map	--S--	host
 call	native.x64_map	--S--	host
 call	native.x64_merge	--S--	host
 call	native.x64_page_fault	--S--	host
@@ -3591,6 +3597,7 @@ call	uefi.link_events	FPSWB	-
 call	uefi.link_faults	FPSWB	-
 call	uefi.link_interrupts	FPSWB	-
 call	uefi.link_io	FPSWB	-
+call	uefi.link_io_apic	FPSWB	-
 call	uefi.link_keyboard	FPSWB	-
 call	uefi.link_mouse	FPSWB	-
 call	uefi.link_paged	FPSWB	-

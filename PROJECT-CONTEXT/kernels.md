@@ -248,9 +248,29 @@ Run `python3 tools/contracts.py kernel.work kernel.mailbox --stage 2 --cases 384
 
 ## Interrupt wakeups
 
-`examples/os/compile.rv` generates the `--interrupts [--keyboard]` adapter and implicitly selects ACPI and fault tables. `uefi.link_interrupts` reserves a device page then the fault page. In `core/uefi/uefi_fault.rv` only the selected PIC vectors and two spurious deliveries skip the normalized fault prefix. The only maskable-interrupt window is `STI; HLT; CLI`. The handlers use IST1, save RAX and leave a report and count at offsets 8 and 16 in the private latch page. Clearing IF in the return frame prevents overwriting a report before consumption. A single callback runs with interrupts masked on the original stack. Slow work can lose device edges.
+`examples/os/compile.rv` generates the `--interrupts [--keyboard]` adapter and implicitly selects ACPI and fault tables. `uefi.link_interrupts` reserves a device page then the fault page. In `core/uefi/uefi_fault.rv` only the selected IRQ vectors and their spurious deliveries skip the normalized fault prefix. The only maskable-interrupt window is `STI; HLT; CLI`. The handlers use IST1, save RAX and leave a report and count at offsets 8 and 16 in the private latch page. Clearing IF in the return frame prevents overwriting a report before consumption. A single callback runs with interrupts masked on the original stack. Slow work can lose device edges.
 
 The reference is a QEMU q35 boot CPU with xAPIC at `0xfee00000` in virtual-wire mode. `native.x64_interrupt_map` adds this single supervisor page to the fault map. `native.interrupt_hardware` checks ACPI before touching either controller. The PC path assumes the conventional PAT slot 3 and working PIT and PIC routing. It has no AP startup or physical-board qualification.
+
+With `--interrupts --io-apic`, `native.isa_route` follows the
+[ACPI MADT](https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html)
+and refuses displaced ISA inputs and NMI conflicts. The PC plan is for a
+single quiescent 24-input window at `0xfec00000`. Keep the page optional in
+`native.x64_io_apic_map`. `uefi.link_io_apic` sets the high mode bit in
+`Kernel.irq`. The opening return packs two 24-bit slots above the low
+byte 128. Later waits return exactly 128. Validate the live controller
+before enabling either pin, mask LINT0 and both PICs, then write the
+physical boot CPU destination before the control word. The masked bank
+check prevents taking over a live firmware route. Selectors and window
+accesses follow the [I/O APIC register layout](https://pdos.csail.mit.edu/6.828/2017/readings/ia32/ioapic.pdf).
+A device delivery gets one local EOI. A spurious vector gets none.
+The emitter and default PIC path share the same latch and stack.
+
+Use `make compiler-os` followed by
+`build/rustv1 run tests/programs/kernel/uefi_qemu.rv tests/programs/kernel/uefi_faults.rv -- --interrupts`.
+Compare timer-only and keyboard boots in each mode. Routed images must
+read back the programmed entries before issuing the `RI` trace.
+x2APIC, multiple controller banks and physical machines remain unverified.
 
 Run `make check-os` for the [boot checks](../tests/programs/kernel/uefi_faults.rv) and `python3 tools/contracts.py kernel.acpi kernel.clock kernel.fault stdlib.uefi --stage 2 --cases 256` for table declarations, report bits, permissions and all vector destinations. See [Pulse](../examples/os/pulse.rv) and the [guide](../docs/kernels.md#sleep-between-interrupts).
 

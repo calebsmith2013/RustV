@@ -447,6 +447,8 @@ fn main() -> result<unit> {
         elf.Symbol("install",1,2,0,1,2,1),elf.Symbol("report",1,2,0,1,3,1)];
     let obj = elf.relocatable64(62,true,[part],names,list<elf.Relocation>())?;
     let program = uefi.link_interrupts(obj,"entry","read","","install","report",true)?;
+    let routed = uefi.link_io_apic(obj,"entry","read","","install","report",true)?;
+    if uefi.summary(program).entry != uefi.summary(routed).entry { return err("different layout"); }
     print(int_text(uefi.summary(program).entry));
     ok(())
 }
@@ -464,3 +466,20 @@ Pass an x64 ELF object or archive, entry, ACPI collector, optional page setup, d
 2. The entry receives `(native.Buffer video, native.View boot, native.Buffer work, int report, int ticks)`. Decode the final two words with `native.interrupt_event`. At opening, require `native.interrupt_hardware` with the same keyboard choice. Return a word from `native.interrupt_control`.
 
 The loader reserves one device page and one fault page before the linked code. Timed polling, serial and ATA handoffs have incompatible entry contracts.
+
+### `uefi.link_io_apic`
+
+Use the same entry, ACPI capture, page, exception and keyboard arguments as
+`uefi.link_interrupts`. If you install new page tables, build them with
+[`native.x64_io_apic_map`](native.md#resolve-isa-interrupt-routes).
+On the opening call, validate [`native.io_apic_plan`](native.md#resolve-isa-interrupt-routes)
+with the same keyboard setting. If the kernel wants to sleep, return that
+plan on the opening call only. Later waits return 128. Every callback
+can stop with a status of 0 through 127.
+
+The opening plan uses byte 0 for 128, bytes 1–3 for the timer and bytes
+4–6 for the optional keyboard. Each slot holds a 16-bit unmasked control
+word and an eight-bit low selector in little-endian order. Unused bytes
+are zero. The loader checks selectors and control bits before programming
+the controller. The [source adapter](../kernels.md#route-interrupts-through-the-io-apic)
+supplies this protocol.

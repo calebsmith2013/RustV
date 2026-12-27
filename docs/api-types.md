@@ -3088,6 +3088,18 @@ An ISA source IRQ and its global system interrupt. Zero flags inherit bus defaul
 
 `int irq` · `int interrupt` · `int polarity` · `int trigger`
 
+### `native.IrqRoute`
+
+An [ISA route](api/native.md#resolve-isa-interrupt-routes) with the global interrupt and signal settings after applying firmware overrides.
+
+`int source` · `int interrupt` · `bool active_low` · `bool level`
+
+### `native.Redirection`
+
+The [I/O APIC register selector](api/native.md#resolve-isa-interrupt-routes) and two 32-bit halves of a fixed redirection entry.
+
+`int selector` · `int low` · `int high`
+
 ### `native.PciBar`
 
 A base address register uses a zero-based slot. The width is 20, 32 or 64 bits. An I/O port uses the low 32-bit format.

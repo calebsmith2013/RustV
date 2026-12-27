@@ -112,17 +112,19 @@ const IRQ_ACK = 0x2480;
 const IRQ_RESUME = 0x2490;
 const IRQ_FAIL = 0x24c0;
 const IRQ_STOP = 0x24e0;
+const APIC_CHECK = 0x2500;
+const APIC_ARM = 0x2700;
 
 // Return the entry address of the optional interrupt page.
 fn _interrupt_start() -> int { IRQ_OPEN }
 
-// Use master IRQ0 and optionally IRQ1. A masked master IRQ7 and the
-// local APIC spurious vector have no in-service bit to acknowledge.
+// Use IRQ0 and optionally IRQ1. Handle a spurious IRQ7 only with the
+// master PIC. Neither it nor the local spurious vector needs an EOI.
 fn _interrupt_vector(int mask, int vector) -> int {
     if mask == 0 { return 0; }
     if vector == 32 { return IRQ_TICK; }
-    if vector == 33 && mask == 3 { return IRQ_KEY; }
-    if vector == 39 || vector == 239 { return IRQ_RESUME; }
+    if vector == 33 && (mask&2) != 0 { return IRQ_KEY; }
+    if (vector == 39 && (mask&4) == 0) || vector == 239 { return IRQ_RESUME; }
     0
 }
 
@@ -138,7 +140,7 @@ fn _interrupt_call(_Block block, int entry, int next) -> _Block {
 
 // Check CPUID and IA32_APIC_BASE on the boot CPU. Support enabled
 // xAPIC at the conventional physical address, never x2APIC MMIO.
-fn _interrupt_open(int entry) -> _Block {
+fn _interrupt_open(int entry, bool io_apic) -> _Block {
     let mut x = _Block(IRQ_OPEN,hex"b8010000000fa281e22002000081fa20020000"); // MSR, APIC
     x = _relative(x,hex"0f85",IRQ_FAIL);
     x = _emit(x,hex"b91b0000000f3285d2"); // RDMSR, upper address
@@ -146,19 +148,90 @@ fn _interrupt_open(int entry) -> _Block {
     x = _emit(x,hex"3d0009e0fe"); // BSP | enabled | 0xfee00000
     x = _relative(x,hex"0f85",IRQ_FAIL);
     x = _emit(x,hex"4883ec1031c0488904244889442408");
+    if io_apic { return _apic_open(x,entry); }
     _interrupt_call(x,entry,IRQ_SETUP)
 }
 
-// Select PC virtual-wire delivery on LINT0. Retain the firmware NMI
+// The first successful callback returns 0x80 followed by one or two
+// three-byte route slots. R12 preserves the slots while setting up the
+// PIT and keyboard. All subsequent calls use the plain wait protocol.
+fn _apic_open(_Block block, int entry) -> _Block {
+    let mut x = _relative(_emit(_invoke(block,entry),hex"483d80000000"),hex"0f82",IRQ_STOP);
+    x = _relative(_emit(x,hex"3c80"),hex"0f85",IRQ_FAIL); // low byte exactly 128
+    x = _emit(x,hex"48c1e8084989c4"); // R12 = RAX >> 8
+    _relative(x,hex"e9",APIC_CHECK)
+}
+
+// Check a fixed interrupt vector, physical delivery, an even selector
+// and a pin below 24. Only polarity and trigger mode may vary.
+fn _apic_slot(_Block block, bool keyboard) -> _Block {
+    let mut x = _emit(block,hex"4c89e0"); // RAX = slots
+    if keyboard {
+        x = _emit(x,hex"48c1e81889c14431e1f7c10000ff00"); // compare selectors
+        x = _relative(x,hex"0f84",IRQ_FAIL);
+    }
+    x = _emit(x,hex"89c125ff5f0100"); // AND EAX,0x15fff
+    x = _relative(_emit(x,if keyboard { hex"83f821" } else { hex"83f820" }),hex"0f85",IRQ_FAIL);
+    x = _emit(x,hex"c1e9100fb6c983e91083f92e"); // (selector - 16) <= 46
+    _relative(x,hex"0f87",IRQ_FAIL)
+}
+
+// Require a 24-input controller in a quiescent state. Do not take over
+// a live or pending firmware route. The selector is always a DWORD write
+// and the window at +16 is always read as a DWORD.
+fn _apic_check(bool keyboard) -> _Block {
+    let mut x = _Block(APIC_CHECK,hex"4c89e0");
+    x = _emit(x,if keyboard { hex"48c1e830" } else { hex"48c1e818" });
+    x = _relative(x,hex"0f85",IRQ_FAIL); // unused bits
+    x = _apic_slot(x,false);
+    if keyboard { x = _apic_slot(x,true); }
+    x = _emit(x,hex"ba0000e0fe448b4220"); // EDX = LAPIC, R8D = physical destination
+    x = _emit(x,hex"4181e0000000ff4181f8000000ff");
+    x = _relative(x,hex"0f84",IRQ_FAIL); // never broadcast
+    x = _emit(x,hex"bf0000c0fec707010000008b4710"); // EDI = IOAPIC, read version
+    x = _emit(x,hex"250000ff003d00001700");
+    x = _relative(x,hex"0f85",IRQ_FAIL);
+    x = _emit(x,hex"b910000000");
+    let next = _here(x);
+    x = _emit(x,hex"890f8b471025005001003d00000100"); // mask, remote IRR, delivery status
+    x = _relative(x,hex"0f85",IRQ_FAIL);
+    x = _relative(_emit(x,hex"83c10283f940"),hex"0f82",next);
+    _relative(x,hex"e9",IRQ_SETUP)
+}
+
+// Publish the physical destination before unmasking its pin. Read back
+// both halves and ignore only the hardware-owned status and unused bits.
+fn _apic_route(_Block block, bool keyboard) -> _Block {
+    let mut x = _emit(block,hex"4c89e0"); // RAX = slots
+    if keyboard { x = _emit(x,hex"48c1e818"); }
+    x = _emit(x,hex"89c1c1e9100fb6c90fb7c0"); // ECX = low selector, EAX = control
+    x = _emit(x,hex"ffc1890f448947108b5710"); // write and read back destination
+    x = _emit(x,hex"81e2000000ff4439c2");
+    x = _relative(x,hex"0f85",IRQ_FAIL);
+    x = _emit(x,hex"ffc9890f894710334710a9ffaf0100");
+    _relative(x,hex"0f85",IRQ_FAIL)
+}
+
+// R8D and EDI survive the port initialization. The emulator readiness
+// marker follows the last readback so keyboard input can arrive at once.
+fn _apic_arm(bool keyboard, bool emulator) -> _Block {
+    let mut x = _apic_route(_Block(APIC_ARM,b""),false);
+    if keyboard { x = _apic_route(x,true); }
+    _relative(_signal(_signal(x,emulator,82),emulator,73),hex"e9",IRQ_WAIT)
+}
+
+// Select virtual-wire delivery or mask LINT0 for the I/O APIC path. Retain the firmware NMI
 // route on LINT1. Mask the APIC timer before programming PIT channel 0.
-fn _interrupt_setup(bool keyboard) -> _Block {
+fn _interrupt_setup(bool keyboard, bool io_apic) -> _Block {
     let mut x = _Block(IRQ_SETUP,hex"b0ffe621e6a1ba0000e0fe"); // mask both PICs
     x = _emit(x,hex"c7822003000000000100"); // LVT timer masked
     x = _emit(x,hex"c782f0000000ef010000"); // local APIC, spurious vector 239
-    x = _emit(x,hex"c7825003000000070000"); // LINT0 ExtINT
+    x = _emit(x,if io_apic { hex"c7825003000000000100" } else { hex"c7825003000000070000" });
     x = _emit(x,hex"c7828000000000000000"); // TPR 0
-    x = _emit(x,hex"b011e620e6a0b020e621b028e6a1"); // initialize, vectors 32 and 40
-    x = _emit(x,hex"b004e621b002e6a1b001e621e6a1"); // cascade, 8086 mode
+    if !io_apic {
+        x = _emit(x,hex"b011e620e6a0b020e621b028e6a1"); // vectors 32 and 40
+        x = _emit(x,hex"b004e621b002e6a1b001e621e6a1"); // cascade, 8086 mode
+    }
     x = _emit(x,hex"b0ffe621e6a1b034e643b09ce640b02ee640"); // 11932 clocks, rate generator
     _relative(x,hex"e9",if keyboard { IRQ_KEYS } else { IRQ_ARM })
 }
@@ -212,24 +285,40 @@ fn _interrupt_key(int at) -> _Block {
     _relative(x,hex"e9",IRQ_ACK)
 }
 
-// Acknowledge the master PIC once and restore RAX. Clear IF in the
+// Acknowledge one controller and restore RAX. Clear IF in the
 // return frame before IRETQ so no second delivery can replace a report.
 fn _interrupt_parts(Kernel program, bool emulator, _Addresses a) -> result<list<b.Patch>> {
     let at = a.faults+8200;
-    let keys = program.irq == 3;
-    let arm = _Block(IRQ_ARM,if keys { hex"b0fce621" } else { hex"b0fee621" });
+    let keys = (program.irq&2) != 0;
+    let routed = (program.irq&4) != 0;
+    let arm = if routed {
+        _relative(_Block(IRQ_ARM,b""),hex"e9",APIC_ARM)
+    } else {
+        let pic = _Block(IRQ_ARM,if keys { hex"b0fce621" } else { hex"b0fee621" });
+        _relative(_signal(pic,emulator,73),hex"e9",IRQ_WAIT)
+    };
+    let ack = if routed {
+        // Write zero to the local EOI register, pop RAX and fall through.
+        _Block(IRQ_ACK,hex"b8b000e0fec700000000005890909090")
+    } else {
+        _relative(_Block(IRQ_ACK,hex"b020e62058"),hex"e9",IRQ_RESUME)
+    };
     let mut tick = _relative(_Block(IRQ_TICK,hex"50b820000000"),hex"8905",at);
     tick = _relative(tick,hex"48ff05",at+8);
     let fail = _signal(_Block(IRQ_FAIL,b""),emulator,88);
     let mut pieces = [
-        _part(_interrupt_open(program.entry)), _part(_interrupt_setup(keys)),
-        _part(_relative(_signal(arm,emulator,73),hex"e9",IRQ_WAIT)),
+        _part(_interrupt_open(program.entry,routed)), _part(_interrupt_setup(keys,routed)),
+        _part(arm),
         _part(_interrupt_wait(at,program.entry)), _part(_relative(tick,hex"e9",IRQ_ACK)),
-        _part(_relative(_Block(IRQ_ACK,hex"b020e62058"),hex"e9",IRQ_RESUME)),
+        _part(ack),
         _part(_Block(IRQ_RESUME,hex"4881642410fffdffff48cf")),
         _part(_stop(_emit(fail,hex"b878000000"),emulator)),
         _part(_stop(_Block(IRQ_STOP,b""),emulator))
     ];
+    if routed {
+        push(pieces,_part(_apic_check(keys)));
+        push(pieces,_part(_apic_arm(keys,emulator)));
+    }
     if keys {
         push(pieces,_part(_interrupt_keyboard()));
         push(pieces,_part(_interrupt_key(at)));

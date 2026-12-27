@@ -6,7 +6,7 @@
 [Disk survey](disk_survey.rv) and [the boot card](boot_card.rv)
 exercise image handling and startup information. [Pulse](pulse.rv) uses
 [returning timer and keyboard interrupts](../../docs/kernels.md#sleep-between-interrupts)
-to sleep between updates. [File Reader](disk_file.rv) runs from
+to sleep between updates. Choose the legacy PIC or [I/O APIC](../../docs/kernels.md#route-interrupts-through-the-io-apic) with the same kernel entry. [File Reader](disk_file.rv) runs from
 [ATA or a VirtIO disk](../../docs/kernels.md#read-a-virtio-disk) with
 separate entry functions and one shared filesystem reader.
 

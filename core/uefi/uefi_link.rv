@@ -98,6 +98,16 @@ fn link_interrupts(bytes object, text entry, text collect, text prepare, text in
     ok(program)
 }
 
+// Link the PC I/O APIC adapter. The opening callback returns a checked
+// routing plan from native.io_apic_plan when it requests another event.
+// A paged image must map both interrupt controller windows.
+fn link_io_apic(bytes object, text entry, text collect, text prepare, text install,
+    text report, bool keyboard) -> result<Kernel> {
+    let mut program = link_interrupts(object,entry,collect,prepare,install,report,keyboard)?;
+    program.irq |= 4;
+    ok(program)
+}
+
 // Ask the firmware's existing PCI I/O drivers for an inventory. Leave
 // all address assignment, bus ownership and device control to firmware.
 fn with_pci(mut Kernel program) -> Kernel {

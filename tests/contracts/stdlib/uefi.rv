@@ -438,6 +438,8 @@ fn test_uefi_returning_interrupts() -> result<unit> {
         elf.Symbol("pages",1,2,0,1,32,8)];
     let obj = elf.relocatable64(62,true,[code],symbols,list<elf.Relocation>())?;
     for bad in ["","entry","pages","tables","report","absent"] {
+        test.expect(is_err(uefi.link_io_apic(obj,"entry",bad,"pages","tables","report",true)),
+            "I/O APIC requires a separate ACPI callback");
         test.expect(is_err(uefi.link_interrupts(obj,"entry",bad,"pages","tables","report",true)),
             "interrupt setup requires a separate ACPI callback");
     }
@@ -446,21 +448,32 @@ fn test_uefi_returning_interrupts() -> result<unit> {
         let options = uefi.Options(4096+(n%8)*4096,65536,65536,(mask&1)!=0);
         let keys = (mask&2)!=0;
         let paging = if (mask&4)!=0 { "pages" } else { "" };
-        let program = uefi.link_interrupts(obj,"entry","capture",paging,"tables","report",keys)?;
+        let routed = (mask&8)!=0;
+        let program = if routed { uefi.link_io_apic(obj,"entry","capture",paging,"tables","report",keys)? }
+            else { uefi.link_interrupts(obj,"entry","capture",paging,"tables","report",keys)? };
         test.equal(uefi.summary(program).entry,0x4000);
         for invalid in [uefi.with_timer(program),uefi.with_serial(program),uefi.with_ata(program)] {
             test.expect(is_err(uefi.application(invalid,options,b"")),"interrupt loop excludes polling");
         }
         let file = uefi.application(program,options,sample_bytes(n,draw(n,1)%4097))?;
         let exe = pe.parse(file)?;
-        test.equal(uefi_word(exe,file,0x2300,4)?,if keys { 0x21e6fcb0 } else { 0x21e6feb0 });
+        if routed {
+            test.equal(uefi_word(exe,file,0x2300,5)?,0x000003fbe9);
+            test.equal(uefi_word(exe,file,0x2480,5)?,0xfee000b0b8);
+            test.equal(uefi_word(exe,file,0x2485,7)?,0x580000000000c7);
+            test.equal(uefi_word(exe,file,0x2500,7)?,if keys { 0x30e8c148e0894c } else { 0x18e8c148e0894c });
+            test.equal(uefi_word(exe,file,0x2700,3)?,0xe0894c);
+            test.equal(uefi_word(exe,file,0x2100,6)?,0xa1e621e6ffb0);
+        } else {
+            test.equal(uefi_word(exe,file,0x2300,4)?,if keys { 0x21e6fcb0 } else { 0x21e6feb0 });
+            test.equal(uefi_word(exe,file,0x2480,4)?,0x20e620b0);
+        }
         test.equal(uefi_word(exe,file,0x2348,3)?,0xfaf4fb);
-        test.equal(uefi_word(exe,file,0x2480,4)?,0x20e620b0);
         test.equal(uefi_word(exe,file,0x2499,2)?,0xcf48);
         for vector in 0..256 {
             let at = 0x3200+12*vector;
             let dest = if vector == 32 { 0x2400 } else if keys && vector == 33 { 0x2440 }
-                else if vector == 39 || vector == 239 { 0x2490 } else { 0x30a0 };
+                else if (!routed && vector == 39) || vector == 239 { 0x2490 } else { 0x30a0 };
             test.equal(uefi_word(exe,file,at+7,1)?,0xe9);
             test.equal(uefi_word(exe,file,at+8,4)?+at+12,0x100000000+dest);
             if dest != 0x30a0 {

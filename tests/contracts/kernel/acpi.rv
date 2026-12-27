@@ -266,3 +266,132 @@ export fn test_kernel_interrupt_controller(int n, native.View data, native.Buffe
     }
     return 0;
 }
+
+// Build one PC MADT with a movable timer, a keyboard override and a
+// declared first port. Exercise the same firmware walk used at startup.
+export fn test_kernel_isa_routes(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if !native.little_endian() { return 0; }
+    let madt = native.region(work,n%16,96);
+    let fadt = native.region(work,128+n%16,116);
+    table_head(fadt,b"FACP",116);
+    native.put_u8(fadt,8,3);
+    native.put_u16(fadt,109,2);
+    table_sum(fadt,116,9);
+    let f = native.view(fadt);
+    let m = native.view(madt);
+    let pin = 2+_draw(n,1)%22;
+    table_head(madt,b"APIC",84);
+    native.put_u32(madt,36,0xfee00000);
+    native.put_u32(madt,40,1);
+    native.copy(madt,44,hex"0008010001000000",0,8);
+    native.copy(madt,52,hex"010c02000000c0fe00000000",0,12);
+    native.copy(madt,64,hex"020a0000020000000000020a0001010000000000",0,20);
+    native.put_u32(madt,68,pin);
+    for flags in 0..17 {
+        native.put_u16(madt,72,flags);
+        table_sum(madt,84,9);
+        let plan = native.io_apic_plan(m,f,true);
+        if flags>15 || (flags&3)==2 || (flags&12)==8 {
+            if plan != none() || native.isa_route(m,0) != none() {
+                return violation(report,b"reserved signal bits");
+            }
+        } else {
+            let low = (flags&3)==3;
+            let level = (flags&12)==12;
+            let some(timer) = native.isa_route(m,0) else { return violation(report,b"timer route"); };
+            let some(key) = native.isa_route(m,1) else { return violation(report,b"key route"); };
+            let entry = 32 | (if low { 8192 } else { 0 }) | (if level { 32768 } else { 0 });
+            let one = 128+(entry<<8)+((16+2*pin)<<24);
+            if timer.source != 0 || timer.interrupt != pin || timer.active_low != low || timer.level != level ||
+                key.source != 1 || key.interrupt != 1 || key.active_low || key.level ||
+                plan != some(one+0x12002100000000) || native.io_apic_plan(m,f,false) != some(one) {
+                return violation(report,b"route polarity, trigger or slot encoding");
+            }
+        }
+    }
+    native.put_u16(madt,72,0);
+    native.put_u32(madt,4,74);
+    table_sum(madt,74,9);
+    let some(key) = native.isa_route(m,1) else { return violation(report,b"implicit key route"); };
+    if key.active_low || key.level || key.interrupt != 1 || native.isa_route(m,16) != none() ||
+        native.isa_route(m,~0) != none() || native.io_apic_plan(m,native.slice(f,0,0),true) != none() ||
+        native.io_apic_plan(m,f,true) == none() || native.io_apic_plan(native.slice(m,0,73),f,true) != none() {
+        return violation(report,b"defaults or missing firmware");
+    }
+    native.put_u32(madt,68,1);
+    table_sum(madt,74,9);
+    if native.io_apic_plan(m,f,true) != none() || native.isa_route(m,1) != none() {
+        return violation(report,b"displaced identity route");
+    }
+    native.put_u32(madt,4,84);
+    native.put_u32(madt,68,pin);
+    native.put_u32(madt,78,pin);
+    table_sum(madt,84,9);
+    if native.io_apic_plan(m,f,true) != none() || native.isa_route(m,0) != none() {
+        return violation(report,b"two overrides share a pin");
+    }
+    native.put_u8(madt,74,3);
+    table_sum(madt,84,9);
+    if native.io_apic_plan(m,f,false) != none() { return violation(report,b"NMI collision"); }
+    native.put_u8(madt,74,2);
+    native.put_u32(madt,78,1);
+    native.put_u32(madt,68,24);
+    table_sum(madt,84,9);
+    if native.io_apic_plan(m,f,false) != none() { return violation(report,b"timer outside input bank"); }
+    native.put_u32(madt,68,pin);
+    for field in 0..3 {
+        native.put_u32(madt,56,if field==0 { 0xfec01000 } else { 0xfec00000 });
+        native.put_u32(madt,60,if field==1 { 1 } else { 0 });
+        if field==2 {
+            native.copy(madt,84,hex"010c03000010c0fe18000000",0,12);
+            native.put_u32(madt,4,96);
+        }
+        table_sum(madt,if field==2 { 96 } else { 84 },9);
+        if native.io_apic_plan(m,f,true) != none() { return violation(report,b"unexpected controller"); }
+    }
+    return 0;
+}
+
+// Compare both halves of a redirection entry with an independent layout,
+// including the final representable selector and the top 32-bit GSI.
+export fn test_kernel_io_apic_entries(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if !native.little_endian() { return 0; }
+    let madt = native.region(work,0,56);
+    table_head(madt,b"APIC",56);
+    native.put_u32(madt,36,0xfee00000);
+    native.copy(madt,44,hex"010c02000000c0fe00000000",0,12);
+    let inputs = if n%4==0 { 120 } else { 1+_draw(n,0)%120 };
+    let first = 0x100000000-inputs;
+    native.put_u32(madt,52,first);
+    table_sum(madt,56,9);
+    let some(device) = native.io_apic(native.view(madt),0) else { return violation(report,b"controller"); };
+    let vector = 32+_draw(n,1)%224;
+    let cpu = _draw(n,2)%255;
+    let pin = if n%2==0 { inputs-1 } else { _draw(n,3)%inputs };
+    let signal = native.IrqRoute(0,first+pin,(n&2)!=0,(n&4)!=0);
+    let mut expected = vector;
+    if (n&2)!=0 { expected += 8192; }
+    if (n&4)!=0 { expected += 32768; }
+    for mask in 0..2 {
+        let some(value) = native.io_apic_entry(device,inputs,signal,vector,cpu,mask==1)
+            else { return violation(report,b"fixed delivery"); };
+        if value.selector != 16+pin*2 || value.high != cpu*16777216 ||
+            value.low != expected+mask*65536 {
+            return violation(report,b"redirection table layout");
+        }
+    }
+    if native.io_apic_entry(device,inputs,signal,31,cpu,false) != none() ||
+        native.io_apic_entry(device,inputs,signal,256,cpu,false) != none() ||
+        native.io_apic_entry(device,inputs,signal,vector,255,false) != none() ||
+        native.io_apic_entry(device,inputs,signal,vector,~0,false) != none() ||
+        native.io_apic_entry(device,0,signal,vector,cpu,false) != none() ||
+        native.io_apic_entry(device,121,signal,vector,cpu,false) != none() ||
+        native.io_apic_entry(device,inputs+1,signal,vector,cpu,false) != none() ||
+        native.io_apic_entry(device,inputs,native.IrqRoute(1,first-1,false,false),vector,cpu,false) != none() ||
+        native.io_apic_entry(device,inputs,native.IrqRoute(1,first+inputs,false,false),vector,cpu,false) != none() {
+        return violation(report,b"selector, pin or destination bounds");
+    }
+    return 0;
+}

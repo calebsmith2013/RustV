@@ -175,9 +175,45 @@ fn kernel(native.Buffer video, native.View boot, native.Buffer work,
 
 The [opening event](api/native.md#decode-a-returning-interrupt) runs once. Return `none()` to sleep again, or `some(0)` through `some(127)` to stop. The loader uses `STI` immediately followed by `HLT`. A hardware stub saves the report, acknowledges the device and returns with `IRETQ`. RustV code runs on its normal stack with interrupts disabled. Keep callbacks short. A slow callback can coalesce timer edges or lose input. Use the [PM timer](#run-periodic-jobs) for elapsed time.
 
-This opt-in path takes ownership of PIT channel 0 and the legacy interrupt controllers on the boot processor. It selects a divisor of 11,932 (about 100 Hz) and vectors 32 and 33. It requires an enabled xAPIC at `0xfee00000` and a legacy PIC declared by ACPI. An optional translated PS/2 keyboard needs the firmware's 8042 flag. The reference target is QEMU with OVMF. Test in a disposable guest. Other routing, x2APIC and physical boards are unqualified.
+By default this path takes ownership of PIT channel 0 and the legacy interrupt controllers on the boot processor. It selects a divisor of 11,932 (about 100 Hz) and vectors 32 and 33. It requires an enabled xAPIC at `0xfee00000` and a legacy PIC declared by ACPI. An optional translated PS/2 keyboard needs the firmware's 8042 flag. The reference target is QEMU with OVMF. Test in a disposable guest. See [I/O APIC routing](#route-interrupts-through-the-io-apic) for another delivery path. x2APIC and physical boards are unqualified.
 
 `--interrupts` includes ACPI capture and [fault handling](#stop-on-a-kernel-fault). Pair it with `--paging` for guarded stacks. The adapter rejects `--timer`, `--mouse`, `--serial` and `--ata`, which use polling callbacks. Emulator logs include `I` after arming the controller. A failed setup returns 120.
+
+## Route interrupts through the I/O APIC
+
+Run [Pulse](../examples/os/pulse.rv) with the same callback and keyboard
+decoder. Add `--io-apic` to change how the interrupts reach the processor.
+
+```sh
+build/rustv-os --interrupts --io-apic --keyboard --paging \
+    --workspace 4096 --stack 65536 examples/os/pulse.rv -o build/routed.img
+```
+
+The adapter reads [ISA interrupt overrides](api/native.md#resolve-isa-interrupt-routes)
+from the ACPI tables. In particular, IRQ0 may arrive on input 2. The
+adapter also applies the specified polarity and trigger mode. The timer
+still arrives as vector 32 and a key as vector 33. Both legacy PICs and
+the local virtual-wire input stay masked. A delivered device interrupt
+ends with one local APIC acknowledgement.
+
+This path targets a quiescent QEMU q35 guest with one 24-input I/O APIC
+at `0xfec00000`, a local xAPIC at `0xfee00000` and ISA devices. It checks
+that all inputs start masked and idle. Use the normal `--interrupts` path
+for the legacy PIC. Neither adapter starts secondary processors. The
+routed build requires `--interrupts` and rejects the same polling flags.
+
+For a disposable boot test, run the timer and keyboard checks in both modes.
+
+```sh
+make compiler-os
+build/rustv1 run tests/programs/kernel/uefi_qemu.rv \
+    tests/programs/kernel/uefi_faults.rv -- --interrupts
+```
+
+In emulator builds `R` means the loader read back the routed entries.
+`I` marks readiness for the first interrupt. The keyboard check sends a
+press and release, then requires another eight timer deliveries. A test
+image using `--emulator` writes to QEMU debug ports. Run it only in QEMU.
 
 ## Run periodic jobs
 

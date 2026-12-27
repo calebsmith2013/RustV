@@ -25,7 +25,7 @@ fn declarations(path file) -> result<list<packed.Layout>> {
 }
 
 fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool serial, bool ata, bool timer, bool keyboard, bool mouse,
-    bool faults, bool custom, bool interrupts, bool virtio, text entry) -> result<uefi.Kernel> {
+    bool faults, bool custom, bool interrupts, bool io_apic, bool virtio, text entry) -> result<uefi.Kernel> {
     // A RustV adapter makes the compiler type-check the entry contract.
     // No parsing of generated headers or dependence on argument names.
     let dir = fs.temporary()?;
@@ -36,14 +36,22 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
         "    return kernel(video, boot, work);\n}\n";
     if interrupts {
         let keys = if keyboard { "true" } else { "false" };
+        let tables = "native.boot_table(boot,b\"APIC\",0), native.boot_table(boot,b\"FACP\",0)," + keys;
+        let check = if io_apic {
+            "    let mut plan = 128;\n" +
+            "    if event.opened {\n" +
+            "        let some(routes) = native.io_apic_plan(" + tables + ") else { return 120; };\n" +
+            "        plan = routes;\n    }\n"
+        } else {
+            "    if event.opened && !native.interrupt_hardware(" + tables + ") { return 120; }\n"
+        };
+        let arm = if io_apic { "    if word == 128 { return plan; }\n" } else { "" };
         adapter_text = "use native;\n" +
             "export fn rustv_handoff(native.Buffer video, native.View boot, native.Buffer work, " +
             "int report, int ticks) -> int {\n" +
-            "    let some(event) = native.interrupt_event(report,ticks) else { return 120; };\n" +
-            "    if event.opened && !native.interrupt_hardware(native.boot_table(boot,b\"APIC\",0), " +
-            "native.boot_table(boot,b\"FACP\",0)," + keys + ") { return 120; }\n" +
+            "    let some(event) = native.interrupt_event(report,ticks) else { return 120; };\n" + check +
             "    let some(word) = native.interrupt_control(kernel(video,boot,work,event)) else { return 120; };\n" +
-            "    return word;\n}\n";
+            arm + "    return word;\n}\n";
     } else if timer && (serial || ata || keyboard) {
         let console = if serial { "true" } else { "false" };
         let disk = if ata { "true" } else { "false" };
@@ -140,7 +148,7 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
             show + "    return n;\n}\n";
     }
     if paging {
-        let build = if interrupts { "native.x64_interrupt_map" }
+        let build = if io_apic { "native.x64_io_apic_map" } else if interrupts { "native.x64_interrupt_map" }
             else if faults { "native.x64_fault_map" } else { "native.x64_boot_map" };
         adapter_text = adapter_text +
             "export fn rustv_prepare(native.View boot, native.Buffer arena, int layout, int bits) -> int {\n" +
@@ -212,6 +220,10 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
         let setup = if paging { "rv_rustv_prepare" } else { "" };
         let collect = if acpi { "rv_rustv_collect" } else { "" };
         if interrupts {
+            if io_apic {
+                return uefi.link_io_apic(object,"rv_rustv_handoff",collect,setup,
+                    "rv_rustv_tables","rv_rustv_fault",keyboard);
+            }
             return uefi.link_interrupts(object,"rv_rustv_handoff",collect,setup,
                 "rv_rustv_tables","rv_rustv_fault",keyboard);
         }
@@ -249,6 +261,8 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
 fn program(cli.Matches flags, list<path> files) -> result<uefi.Kernel> {
     let custom = cli.has(flags,"fault-handler");
     let interrupts = cli.has(flags,"interrupts");
+    let io_apic = cli.has(flags,"io-apic");
+    if io_apic && !interrupts { return err("--io-apic requires --interrupts"); }
     if interrupts && (cli.has(flags,"timer") || cli.has(flags,"serial") ||
         cli.has(flags,"ata") || cli.has(flags,"mouse")) {
         return err("--interrupts supports --keyboard and cannot share a polling device loop");
@@ -285,7 +299,7 @@ fn program(cli.Matches flags, list<path> files) -> result<uefi.Kernel> {
     }
     let driver = option_unwrap_or(cli.get_path(flags, "compiler"), fs.join(fs.application_dir()?, "rustv1"));
     compile(driver, files, cli.has(flags, "paging"), interrupts || timer || cli.has(flags, "acpi"),
-        cli.has(flags, "serial"), cli.has(flags, "ata"), timer, keyboard, mouse, faults, custom, interrupts, virtio, entry)
+        cli.has(flags, "serial"), cli.has(flags, "ata"), timer, keyboard, mouse, faults, custom, interrupts, io_apic, virtio, entry)
 }
 
 fn size(cli.Matches flags, text name, int fallback) -> result<int> {
@@ -400,7 +414,7 @@ fn run(cli.Matches flags) -> result<unit> {
             return err("--emit-layout requires one .rvp declaration and a .rv destination");
         }
         for key in ["volume-mib", "disk-id", "partition-id", "compiler", "resource", "file", "checksum",
-            "entry", "workspace", "stack", "map", "timer", "keyboard", "mouse", "acpi", "pci", "paging", "serial", "ata", "virtio-block", "faults", "fault-handler", "interrupts", "symbols", "emulator"] {
+            "entry", "workspace", "stack", "map", "timer", "keyboard", "mouse", "acpi", "pci", "paging", "serial", "ata", "virtio-block", "faults", "fault-handler", "interrupts", "io-apic", "symbols", "emulator"] {
             if cli.has(flags, key) { return err("kernel options cannot be combined with --emit-layout"); }
         }
         distinct(files[0], output)?;
@@ -413,7 +427,7 @@ fn run(cli.Matches flags) -> result<unit> {
         cli.has(flags, "partition-id")) { return err("disk options require .img output"); }
     if kind == "cpio" {
         if !cli.has(flags, "file") { return err("use --file NAME=PATH to build a .cpio archive"); }
-        for name in ["compiler", "entry", "workspace", "stack", "map", "paging", "timer", "keyboard", "mouse", "acpi", "pci", "serial", "ata", "virtio-block", "faults", "fault-handler", "interrupts", "symbols", "emulator", "input"] {
+        for name in ["compiler", "entry", "workspace", "stack", "map", "paging", "timer", "keyboard", "mouse", "acpi", "pci", "serial", "ata", "virtio-block", "faults", "fault-handler", "interrupts", "io-apic", "symbols", "emulator", "input"] {
             if cli.has(flags, name) { return err("kernel inputs and options require .efi or .img output"); }
         }
         let data = resource(flags, output)?;
@@ -475,6 +489,7 @@ fn main() -> result<int> {
         cli.flag("acpi", "", "Capture ACPI hardware tables before entering a source kernel"),
         cli.flag("pci", "", "Read PCI functions from UEFI before leaving boot services"),
         cli.flag("symbols", "", "Include function ranges, source file names and declaration lines in the boot record"),
+        cli.flag("io-apic", "", "Use the PC I/O APIC for --interrupts with ACPI signal overrides"),
         cli.flag("interrupts", "", "Sleep between PC timer and optional --keyboard IRQs with x64 fault tables"),
         cli.flag("faults", "", "Install x64 exception tables and show a register report on a fault"),
         cli.flag("fault-handler", "", "Install exception tables and use a RustV fault callback for display"),

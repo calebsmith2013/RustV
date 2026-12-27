@@ -3459,6 +3459,22 @@ To reproduce the partial-sample check, run
 `python3 tools/contracts.py stdlib.sdl_audio --stage 2 --replay 0`.
 A one-byte suffix is invalid for a 16-bit sample even at zero gain.
 
+## Check interrupt routing
+
+Run `python3 tools/contracts.py kernel.acpi kernel.clock kernel.fault stdlib.uefi --stage 2 --seed 816144 --cases 256`.
+The [ACPI cases](../tests/contracts/kernel/acpi.rv) vary trigger mode,
+polarity and the signal number, then recalculate table checksums. They
+reject competing routes, reserved encodings and out-of-range selectors.
+The [paging checks](../tests/contracts/kernel/fault.rv) walk both device
+pages, their neighbours and guarded stacks. The [loader cases](../tests/contracts/stdlib/uefi.rv)
+resolve every vector in the image and inspect the acknowledgement
+sequence for each controller.
+
+Run the [QEMU checks](kernels.md#route-interrupts-through-the-io-apic)
+to exercise actual delivery in a disposable guest. The timer-only image
+uses the firmware mappings. The keyboard image switches to guarded
+tables, receives a key and resumes the timer.
+
 ## Check native and SDL kernels
 
 The [SDL module tests](../tests/contracts/stdlib/sdl.rv) exercise all 73

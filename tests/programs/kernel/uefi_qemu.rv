@@ -1334,7 +1334,8 @@ fn main() -> result<unit> {
     fs.replace_text(resource, "boot test")?;
     let sdk = path("build/rustv-os");
     if args() == [path("--finch")] { return finch_checks(sdk,root.path,esp,target,log); }
-    if list_len(args()) != 0 { return err("expected --finch or no arguments"); }
+    if args() == [path("--interrupts")] { return interrupt_checks(sdk,root.path,esp,target,log); }
+    if list_len(args()) != 0 { return err("expected --finch, --interrupts or no arguments"); }
     let verify = path("tests/programs/kernel/uefi_kernel.rv");
     let emulator = path("--emulator");
     let output = path("-o");

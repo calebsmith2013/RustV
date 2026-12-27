@@ -211,3 +211,24 @@ fn interrupt_control(option<int> status) -> option<int> {
     }
     some(128)
 }
+
+// Build the opening return word for the one-controller PC handoff.
+// Each 24-bit slot holds a low selector over a 16-bit unmasked entry.
+// The loader reads the bootstrap processor's actual xAPIC ID and the
+// controller's hardware capacity before changing a redirection entry.
+fn io_apic_plan(native.View madt, native.View fadt, bool keyboard) -> option<int> {
+    if !interrupt_hardware(madt,fadt,keyboard) { return none(); }
+    let info = apic_info(madt)?;
+    let controller = io_apic(madt,0)?;
+    if info.controllers != 1 || controller.first != 0 || controller.address != 0xfec00000 {
+        return none();
+    }
+    let timer = io_apic_entry(controller,24,isa_route(madt,0)?,32,0,false)?;
+    let mut word = 128 | (timer.low<<8) | (timer.selector<<24);
+    if keyboard {
+        let key = io_apic_entry(controller,24,isa_route(madt,1)?,33,0,false)?;
+        if key.selector == timer.selector { return none(); }
+        word |= (key.low<<32) | (key.selector<<48);
+    }
+    some(word)
+}

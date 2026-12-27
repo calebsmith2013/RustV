@@ -1351,6 +1351,95 @@ Encode `none()` as a request to sleep again (128). Encode `some(code)` as the sa
 
 Build the [fault and guard mappings](#map-exception-stacks-and-draw-a-report), then identity-map one 4 KiB supervisor device page at `0xfee00000`. It is writable, non-executable and selects PAT index 3. Use inactive page storage and discard it if either operation fails.
 
+## Resolve ISA interrupt routes
+
+Use the [MADT](#read-interrupt-controllers) to translate a device's ISA
+line into a global system interrupt. This example prepares a masked
+timer entry for a 24-input I/O APIC. It writes nothing to the controller.
+
+```rustv
+use native;
+
+fn packed(native.Redirection entry) -> int {
+    return (entry.high<<32) | entry.low;
+}
+
+export fn timer_entry(native.View madt, int destination) -> int {
+    let some(controller) = native.io_apic(madt,0) else { return 0; };
+    let some(route) = native.isa_route(madt,0) else { return 0; };
+    let some(entry) = native.io_apic_entry(controller,24,route,32,destination,true)
+        else { return 0; };
+    return packed(entry);
+}
+
+export fn check_defaults() -> bool {
+    let timer = native.IrqRoute(0,2,false,false);
+    let masked = native.Redirection(16+timer.interrupt*2,65536+32,1<<24);
+    return masked.selector == 20 && packed(masked) == 0x0100000000010020;
+}
+
+export fn open_routes(native.View madt, native.View fadt) -> int {
+    let some(plan) = native.io_apic_plan(madt,fadt,true) else { return 120; };
+    return plan;
+}
+
+export fn routed_pages(native.Buffer tables, native.View boot,
+    int ro, int rw, int record, int bits) -> int {
+    let some(root) = native.x64_io_apic_map(tables,boot,ro,rw,record,bits) else { return 0; };
+    return root;
+}
+```
+
+### `native.IrqRoute`
+
+An ISA `source`, global `interrupt` and two signal properties. For
+example, `native.IrqRoute(0,2,false,false)` describes IRQ0 delivered to
+input 2 on a controller starting at zero, active high and edge triggered.
+
+### `native.isa_route`
+
+Resolve IRQs 0 through 15. With no override, use the same interrupt
+number. A bus-default polarity or trigger means active high or edge
+triggered for ISA. A bad table, invalid signal flags for the selected
+line, an explicit override taking the same input or a conflicting
+non-maskable interrupt returns `none()`. The [ACPI interrupt source
+override](https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html#interrupt-source-override-structure)
+describes this mapping.
+
+### `native.Redirection`
+
+`selector` names the low register, `selector + 1` the high register.
+`low` carries the vector and signal settings. `high` carries the
+physical destination in bits 24 through 31. The constructor stores raw
+fields. Use `native.io_apic_entry` to compute a checked entry.
+
+### `native.io_apic_entry`
+
+Prepare a fixed physical delivery for vector 32 through 255 and
+destination 0 through 254. Reserve a distinct local spurious vector in
+your kernel. Supply the hardware's input count, one more than the maximum
+redirection index. It must be 1 through 120 so both selectors fit in
+eight bits. The controller's range must fit a 32-bit global interrupt
+space and include the requested signal. Otherwise the result is `none()`.
+Setting `masked` keeps the delivery disabled. This function does no I/O.
+
+### `native.io_apic_plan`
+
+Create the [opening word](uefi.md#link-a-sleeping-kernel) for the PC timer and
+optional keyboard. In addition to `native.interrupt_hardware` this needs
+a single I/O APIC at `0xfec00000` starting at interrupt zero. Each
+requested signal must fit a distinct input below 24. The loader checks
+the live register bank and supplies the bootstrap processor's destination
+ID. Source kernels can use [`--io-apic`](../kernels.md#route-interrupts-through-the-io-apic)
+without building this word themselves.
+
+### `native.x64_io_apic_map`
+
+Build `native.x64_interrupt_map` and add one 4 KiB page at `0xfec00000`
+for the I/O APIC. Both windows are supervisor-only, writable and
+non-executable with PAT selector 3. Use inactive storage and discard the
+tables on failure.
+
 ## Schedule a kernel callback
 
 A [timer entry](../kernels.md#run-periodic-jobs) receives a ready event and returns one alarm. This example waits 10 ms from the first reading, then stops. To check it on the host, pass a valid FADT and 64 writable bytes to `check_timer`. The adapter reads two simulated samples.

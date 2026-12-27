@@ -51,7 +51,8 @@ Use `use native;` for the host buffer operations in the public guide. The freest
 | Browse an in-memory FAT volume | `native.fat_mount`, `native.fat_name_bytes`, `native.fat_open` |
 | Read named boot files | `native.initrd_count`, `native.initrd_entry`, `native.initrd_name` |
 | Inspect a firmware snapshot | `native.boot_tables`, `native.boot_table`, `native.acpi_root` |
-| Read interrupt controllers | `native.apic_info`, `native.apic_processor`, `native.io_apic` |
+| Read interrupt controllers | `native.apic_info`, `native.apic_processor`, `native.io_apic`, `native.irq_override` |
+| [Resolve ISA interrupt routes](../../docs/api/native.md#resolve-isa-interrupt-routes) | `native.isa_route`, `native.io_apic_entry`, `native.io_apic_plan`, `native.x64_io_apic_map` |
 | Locate a PCIe configuration register | `native.mcfg_count`, `native.mcfg_region`, `native.ecam_address` |
 | Supply a firmware collector | `native.acpi_request` |
 | Inspect a PCI inventory | `native.pci_inventory`, `native.pci_location`, `native.pci_config` |

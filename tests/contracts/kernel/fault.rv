@@ -202,6 +202,20 @@ export fn test_kernel_pages_fault_layout(int n, native.View data, native.Buffer 
         native.x64_translate(tables,hole+12288) != none() {
         return violation(report,b"xAPIC page reach or permissions");
     }
+    if native.x64_translate(tables,0xfec00000) != none() ||
+        native.x64_io_apic_map(out,boot,8192,12288,16384,bits) != root {
+        return violation(report,b"I/O APIC page is opt-in");
+    }
+    let some(io) = native.x64_walk(tables,0xfec00000+offset) else {
+        return violation(report,b"I/O APIC page missing");
+    };
+    if !io.flags.writable || io.flags.user || io.flags.executable || io.flags.pat != 3 ||
+        io.size != 4096 || native.x64_translate(tables,0xfec00000+offset) != some(0xfec00000+offset) ||
+        native.x64_translate(tables,0xfebfffff) != none() || native.x64_translate(tables,0xfec01000) != none() ||
+        native.x64_translate(tables,0xfee00000+offset) != some(0xfee00000+offset) ||
+        native.x64_translate(tables,hole+12288) != none() {
+        return violation(report,b"I/O APIC window reach or permissions");
+    }
     return 0;
 }
 

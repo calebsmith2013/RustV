@@ -12,7 +12,7 @@ These are open ideas from the 0.1.0 development cycle. The [development notes](P
 | [Resume a browser upload](#http-and-web-applications) | Close a tab midway and finish the transfer after the receiver restarts | Waypoint and Carry |
 | [Design a game route](#lantern-and-game-tools) | Draw a path and immediately play it | Petal Post and the shared canvas |
 | [Restore an animation](#tensors-and-machine-learning) | Compare frames, correct one and export the sheet | Loupe Studio and sprite atlases |
-| [Route device interrupts](#operating-systems) | Deliver timer and keyboard events through the I/O APIC with ACPI routing | [Pulse](examples/os/pulse.rv) and the x64 interrupt tables |
+| [Extend interrupt delivery](#operating-systems) | Select a destination across two interrupt controllers and wake a second processor | [PC routing](docs/kernels.md#route-interrupts-through-the-io-apic) and [Pulse](examples/os/pulse.rv) |
 | [Check a physical board](#boards-and-connected-devices) | Compare real serial and timing traces to emulator output | Register Bank and Panel Meter |
 | [Edit a long capture](#audio-and-signals) | Zoom, trim and filter a recording larger than available memory | Listening Room and the DSP filters |
 
@@ -91,7 +91,7 @@ The [kernel guide](docs/kernels.md) covers the current x64 UEFI handoff, polled 
 
 | Proposed addition | First acceptance test |
 | --- | --- |
-| More PC interrupt controllers | Route the timer and keyboard through an I/O APIC with ACPI interrupt overrides. Exercise x2APIC, stalled inputs and interrupt storms alongside the [legacy PIC path](docs/kernels.md#sleep-between-interrupts). |
+| More PC interrupt controllers | Extend [I/O APIC routing](docs/kernels.md#route-interrupts-through-the-io-apic) to multiple register banks and processor destinations. Exercise x2APIC, stalled inputs and interrupt storms alongside the [legacy PIC path](docs/kernels.md#sleep-between-interrupts). |
 | Interrupt routing and deferred work | Route events from two devices into bounded per-CPU queues. Stall a consumer, count overflow and recover without losing the next timer tick. |
 | Typed device registers and DMA buffers | Describe register widths, access modes, alignment and buffer ownership in RustV. Exercise a simulated device that completes late and reject reuse of a buffer still in flight. |
 | Live virtual memory management | Map, protect and unmap pages after boot. Exercise two address spaces using the same virtual address and roll back a failed mapping without leaking frames. |

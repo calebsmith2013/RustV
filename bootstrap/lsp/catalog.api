@@ -3228,6 +3228,7 @@ args	uefi.link_events	object	entry	collect	prepare	serial	ata
 args	uefi.link_faults	object	entry	collect	prepare	install	report	devices
 args	uefi.link_interrupts	object	entry	collect	prepare	install	report	keyboard
 args	uefi.link_io	object	entry	collect	prepare
+args	uefi.link_io_apic	object	entry	collect	prepare	install	report	keyboard
 args	uefi.link_keyboard	object	entry	collect	prepare	serial	ata
 args	uefi.link_mouse	object	entry	collect	prepare	serial	ata
 args	uefi.link_paged	object	entry	prepare
@@ -3480,6 +3481,7 @@ call	native.BlockPart	native.BlockPart	int input	int output	int length
 call	native.Fault	native.Fault	int vector	int error	int rip	int cs	int flags	int rsp	int ss	int cr2	int cr3
 call	native.Gate	native.Gate	int address	int selector	int stack	int privilege	bool trap
 call	native.Interrupt	native.Interrupt	bool opened	int vector	int ticks	option<native.KeySample> keyboard
+call	native.IrqRoute	native.IrqRoute	int source	int interrupt	bool active_low	bool level
 call	native.JsonIndex	native.JsonIndex	int tokens	int bytes	int depth
 call	native.JsonToken	native.JsonToken	int start	int end	int next
 call	native.KeyEvent	native.KeyEvent	int code	bool pressed	bool repeat	native.Modifiers modifiers	option<int> ascii
@@ -3493,6 +3495,7 @@ call	native.Png	native.Png	int width	int height	int depth	int color	bool interla
 call	native.PngSpace	native.PngSpace	int output	int scratch
 call	native.Point	native.Point	int x	int y
 call	native.Pointer	native.Pointer	int x	int y	int buttons
+call	native.Redirection	native.Redirection	int selector	int low	int high
 call	native.SerialEvent	native.SerialEvent	bool opened	bool more	option<int> data	int errors
 call	native.SerialReply	native.SerialReply	native.Writer output	bool more	option<int> status
 call	native.VirtioDisk	native.VirtioDisk	bool opened	int sectors	int entries	int lba	int fault
@@ -3650,6 +3653,8 @@ call	native.interrupt_control	option<int>	option<int> status
 call	native.interrupt_event	option<native.Interrupt>	int report	int ticks
 call	native.interrupt_hardware	bool	native.View madt	native.View fadt	bool keyboard
 call	native.io_apic	option<native.IoApic>	native.View madt	int index
+call	native.io_apic_entry	option<native.Redirection>	native.IoApic controller	int inputs	native.IrqRoute route	int vector	int destination	bool masked
+call	native.io_apic_plan	option<int>	native.View madt	native.View fadt	bool keyboard
 call	native.io_control	option<int>	native.Buffer slot	native.IoEvent event	native.IoReply reply
 call	native.io_data	native.View	native.View pair	native.IoEvent event
 call	native.io_event	option<native.IoEvent>	native.View pair	int task	int report
@@ -3659,6 +3664,7 @@ call	native.io_serial	native.IoReply	native.SerialReply reply
 call	native.io_until	native.IoReply	native.IoReply reply	int deadline
 call	native.io_wait	native.IoReply	native.Writer output
 call	native.irq_override	option<native.IrqOverride>	native.View madt	int index
+call	native.isa_route	option<native.IrqRoute>	native.View madt	int source
 call	native.json_index	option<native.JsonIndex>	native.View data	native.Buffer table
 call	native.json_member	option<int>	native.View data	native.View table	int object	native.View name
 call	native.json_string	option<int>	native.View quoted	native.Buffer output
@@ -3827,6 +3833,7 @@ call	native.x64_flags	option<native.PageFlags>	bool writable	bool executable	boo
 call	native.x64_gate	option<native.Gate>	native.View table	int vector
 call	native.x64_init	bool	native.Buffer space	int base	int physical_bits
 call	native.x64_interrupt_map	option<int>	native.Buffer space	native.View boot	int ro	int rw	int record	int physical_bits
+call	native.x64_io_apic_map	option<int>	native.Buffer space	native.View boot	int ro	int rw	int record	int physical_bits
 call	native.x64_map	bool	native.Buffer space	int start	int physical	int size	int count	native.PageFlags flags
 call	native.x64_merge	bool	native.Buffer space	int start	int size
 call	native.x64_page_fault	option<native.PageFault>	native.Fault event

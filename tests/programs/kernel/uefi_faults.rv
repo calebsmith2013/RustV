@@ -100,6 +100,9 @@ fn interrupt_checks(path sdk, path root, path esp, path target, path log) -> res
         push(flags,path(option_name));
         if command(sdk,flags)? == 0 { return err("mixed interrupt and polling entries"); }
     }
+    if command(sdk,[source,path("--io-apic"),path("-o"),target])? == 0 {
+        return err("I/O APIC accepted without an interrupt entry");
+    }
     if command(sdk,base)? != 0 { return err("timer interrupt compilation failed"); }
     boot(esp,log,false,74,"EAFKI")?;
     let resource = fs.join(root,"keys");
@@ -108,5 +111,14 @@ fn interrupt_checks(path sdk, path root, path esp, path target, path log) -> res
     list_extend(keys,[path("--paging"),path("--keyboard"),path("--pci"),
         path("--stack"),path("65536"),path("--resource"),resource]);
     if command(sdk,keys)? != 0 { return err("keyboard interrupt compilation failed"); }
-    keyboard_boot(machine(esp,log,true,"max",2,false,"none")?,log,["a"],80,75,"EAFPKI")
+    keyboard_boot(machine(esp,log,true,"max",2,false,"none")?,log,["a"],80,75,"EAFPKI")?;
+    // Keep both PICs masked. R follows the final I/O APIC readback and
+    // I marks the first interrupt window, exactly as in the PIC run.
+    let mut routed = base;
+    push(routed,path("--io-apic"));
+    if command(sdk,routed)? != 0 { return err("routed timer compilation failed"); }
+    boot(esp,log,false,74,"EAFKRI")?;
+    push(keys,path("--io-apic"));
+    if command(sdk,keys)? != 0 { return err("routed keyboard compilation failed"); }
+    keyboard_boot(machine(esp,log,true,"max",2,false,"none")?,log,["a"],80,75,"EAFPKRI")
 }

@@ -392,6 +392,7 @@ native	IoApic	-	eq
 native	IoEvent	-	eq
 native	IoReply	-	eq
 native	IrqOverride	-	eq
+native	IrqRoute	-	eq
 native	JsonIndex	-	eq
 native	JsonToken	-	eq
 native	KeyEvent	-	eq
@@ -426,6 +427,7 @@ native	Png	-	eq
 native	PngSpace	-	eq
 native	Point	-	eq
 native	Pointer	-	eq
+native	Redirection	-	eq
 native	SerialEvent	-	eq
 native	SerialReply	-	eq
 native	Sprite	-	eq

@@ -102,10 +102,12 @@ Input	stdlib.elf	test_elf_reject_corrupt_headers	elf.parse	Reject corrupt object
 Input	stdlib.fat	test_fat_corrupt_metadata	fat.parse fat.read	Check damaged volume and directory metadata
 Integrity	stdlib.fat	test_fat_fragmented_and_broken_chains	fat.chain fat.read_range	Detect broken file chains during reads
 Input	stdlib.uefi	test_uefi_link_rejects_unsupported_input	uefi.link	Reject unsupported objects before creating a firmware image
-Integrity	stdlib.uefi	test_uefi_returning_interrupts	uefi.link_interrupts uefi.application	Check all 256 vector destinations in both keyboard modes and reject conflicting callback contracts
+Integrity	stdlib.uefi	test_uefi_returning_interrupts	uefi.link_interrupts uefi.link_io_apic uefi.application	Check all 256 vector destinations for both controllers and keyboard modes and reject conflicting callback contracts
+Integrity	kernel.acpi	test_kernel_isa_routes	kernel.native.isa_route kernel.native.io_apic_plan	Resolve ACPI polarity and trigger overrides and reject NMI collisions or unexpected controllers
+Limits	kernel.acpi	test_kernel_io_apic_entries	kernel.native.io_apic_entry	Bound fixed delivery to representable input selectors, interrupt vectors and physical destination IDs
 Input	kernel.acpi	test_kernel_interrupt_controller	kernel.native.interrupt_hardware	Reject missing controller declarations, bad checksums, truncated tables and unexpected APIC addresses
 Input	kernel.clock	test_kernel_interrupt_report	kernel.native.interrupt_event kernel.native.interrupt_control	Reject reserved report bits and exit codes outside the seven-bit range
-Security	kernel.fault	test_kernel_pages_fault_layout	kernel.native.x64_interrupt_map kernel.native.x64_fault_map	Keep stack guards and expose one supervisor-only non-executable device page only in interrupt mode
+Security	kernel.fault	test_kernel_pages_fault_layout	kernel.native.x64_interrupt_map kernel.native.x64_io_apic_map kernel.native.x64_fault_map	Keep stack guards and expose only the selected supervisor device pages without execution rights
 Limits	stdlib.uefi	test_uefi_table_bounds	uefi.link_faults	Check table sizes in a fault-enabled firmware image
 Input	stdlib.firmware	test_firmware_bad_extents	firmware.image firmware.pages	Check invalid image extents before page generation
 Input	stdlib.firmware	test_firmware_uf2_fields	firmware.read_uf2	Check UF2 block fields before accepting an image

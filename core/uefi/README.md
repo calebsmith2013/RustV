@@ -18,7 +18,7 @@ Link a RustV kernel for UEFI. Import with `use std uefi;`.
 | Link a combined console and disk entry | `uefi.link_io` |
 | Link a timed device entry | `uefi.link_events`, `uefi.link_keyboard`, `uefi.link_mouse` |
 | Link an exception handler | `uefi.link_faults` |
-| Link a sleeping kernel | `uefi.link_interrupts` |
+| Link a sleeping kernel | `uefi.link_interrupts`, [`uefi.link_io_apic`](../../docs/api/uefi.md#uefilink_io_apic) |
 
 ## Source files
 

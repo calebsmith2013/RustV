@@ -246,6 +246,16 @@ fn x64_interrupt_map(native.Buffer space, native.View boot, int ro, int rw, int 
     some(root)
 }
 
+// Extend the guarded interrupt map with only the PC I/O APIC window.
+// The handoff separately verifies the MADT before accessing either page.
+fn x64_io_apic_map(native.Buffer space, native.View boot, int ro, int rw, int record,
+    int physical_bits) -> option<int> {
+    let root = x64_interrupt_map(space,boot,ro,rw,record,physical_bits)?;
+    let device = x64_flags(true,false,false,false,3)?;
+    if !x64_map(space,0xfec00000,0xfec00000,4096,1,device) { return none(); }
+    some(root)
+}
+
 // Optional function ranges between the boot header and resource. All
 // pointers here remain numerical image-relative or record offsets.
 copy struct Symbol(int address, int size, int offset, int line,
