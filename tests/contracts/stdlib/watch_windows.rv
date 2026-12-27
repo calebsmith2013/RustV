@@ -145,3 +145,19 @@ fn test_windows_notification_delivery() -> result<unit> {
         ok(())
     })
 }
+
+fn test_windows_completion_status() -> result<unit> {
+    trials(|n| {
+        let size = 1+n%32768;
+        test.expect(_notice_wake(true,n),"null shutdown packet");
+        test.expect(_notice_wake(false,258),"bounded wait expired");
+        test.expect(!_notice_wake(false,259+n%65536),"unexpected queue error");
+        test.equal(_notice_size(size,0,none()),ok(0));
+        test.equal(_notice_size(size,size,none()),ok(size));
+        test.equal(_notice_size(size,size+1,none()),err("invalid directory notification length"));
+        test.equal(_notice_size(size,n,some((1022,"enumerate"))),ok(0));
+        let message = "error "+int_text(n);
+        test.equal(_notice_size(size,n,some((5,message))),err(message));
+        ok(())
+    })
+}

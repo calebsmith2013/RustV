@@ -86,3 +86,18 @@ fn _deliver_notices(bytes data, option<list<u16>> pending,
     }
     ok(next)
 }
+
+// A null packet can be the explicit shutdown signal or WAIT_TIMEOUT.
+// Preserve an unexpected port error for the caller.
+fn _notice_wake(bool success, int error) -> bool { success || error == 258 }
+
+// ERROR_NOTIFY_ENUM_DIR has the same meaning as an empty notification
+// batch. Other I/O errors must keep their platform message.
+fn _notice_size(int capacity, int count, option<(int,text)> failure) -> result<int> {
+    if let some(error) = failure {
+        if error.0 == 1022 { return ok(0); }
+        return err(error.1);
+    }
+    if count > capacity { return err("invalid directory notification length"); }
+    ok(count)
+}

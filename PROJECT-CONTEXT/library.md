@@ -1734,6 +1734,10 @@ the original UTF-16 names to the watched directory. Some
 implementations pack records on two-byte boundaries. Read the headers
 as bytes and reject any offset that overlaps the name. Run
 `python3 tools/contracts.py stdlib.watch_windows --stage 2` on any host.
+`_notice_size` checks successful lengths and maps `ERROR_NOTIFY_ENUM_DIR`
+to an empty batch. `_notice_wake` accepts a shutdown packet or a timeout.
+Verify the native `OVERLAPPED` layout and notification flags with
+`x86_64-w64-mingw32-gcc -std=c11 -fsyntax-only tests/programs/runtime/watch_layout.c`.
 `watch_windows.rs` uses one private completion port per active set and
 one outstanding read per directory handle. Cancel and drain all packets
 on shutdown and partial registration. Each completion returns one

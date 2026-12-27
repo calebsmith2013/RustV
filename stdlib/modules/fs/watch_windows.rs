@@ -19,21 +19,66 @@ use std::{
     },
     thread,
 };
-use windows_sys::Win32::{
-    Foundation::{ERROR_NOTIFY_ENUM_DIR, INVALID_HANDLE_VALUE, WAIT_TIMEOUT},
-    Globalization::{CompareStringOrdinal, CSTR_EQUAL},
-    Storage::FileSystem::{
-        ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
-        FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_ATTRIBUTES, FILE_NOTIFY_CHANGE_CREATION,
-        FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
-        FILE_NOTIFY_CHANGE_SECURITY, FILE_NOTIFY_CHANGE_SIZE, FILE_SHARE_DELETE, FILE_SHARE_READ,
-        FILE_SHARE_WRITE,
-    },
-    System::IO::{
-        CancelIoEx, CreateIoCompletionPort, GetQueuedCompletionStatus, PostQueuedCompletionStatus,
-        OVERLAPPED,
-    },
-};
+
+// See tests/programs/runtime/watch_layout.c for native layout and flags.
+type Handle = *mut std::ffi::c_void;
+const INVALID_HANDLE_VALUE: Handle = -1isize as Handle;
+const CSTR_EQUAL: i32 = 2;
+const FILE_LIST_DIRECTORY: u32 = 1;
+const FILE_SHARE_READ: u32 = 1;
+const FILE_SHARE_WRITE: u32 = 2;
+const FILE_SHARE_DELETE: u32 = 4;
+const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
+// File and directory names, attributes, size, last write, creation and security.
+const CHANGES: u32 = 0x15f;
+
+#[repr(C)]
+#[derive(Default)]
+struct Overlapped {
+    internal: usize,
+    internal_high: usize,
+    offset: [u32; 2],
+    event: usize,
+}
+
+type CompletionRoutine = unsafe extern "system" fn(u32, u32, *mut Overlapped);
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn CompareStringOrdinal(
+        left: *const u16,
+        left_size: i32,
+        right: *const u16,
+        right_size: i32,
+        ignore_case: i32,
+    ) -> i32;
+    fn CreateIoCompletionPort(file: Handle, port: Handle, key: usize, workers: u32) -> Handle;
+    fn GetQueuedCompletionStatus(
+        port: Handle,
+        count: *mut u32,
+        key: *mut usize,
+        operation: *mut *mut Overlapped,
+        milliseconds: u32,
+    ) -> i32;
+    fn PostQueuedCompletionStatus(
+        port: Handle,
+        count: u32,
+        key: usize,
+        operation: *const Overlapped,
+    ) -> i32;
+    fn ReadDirectoryChangesW(
+        directory: Handle,
+        data: Handle,
+        capacity: u32,
+        subtree: i32,
+        mask: u32,
+        returned: *mut u32,
+        operation: *mut Overlapped,
+        callback: Option<CompletionRoutine>,
+    ) -> i32;
+    fn CancelIoEx(file: Handle, operation: *const Overlapped) -> i32;
+}
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/watch_windows.rs"));
 
@@ -137,7 +182,7 @@ impl Directory {
 // OVERLAPPED has a DWORD-aligned size, as required for the byte buffer.
 #[repr(C)]
 struct Read {
-    operation: OVERLAPPED,
+    operation: Overlapped,
     bytes: [u8; 32 * 1024],
 }
 
@@ -150,16 +195,9 @@ struct Requests {
 impl Requests {
     fn start(&mut self, index: usize, mut read: Box<Read>) -> io::Result<()> {
         let folder = &self.directories[index];
-        read.operation = OVERLAPPED::default();
+        read.operation = Overlapped::default();
         let size = read.bytes.len() as u32;
         let data = Box::into_raw(read);
-        let changes = FILE_NOTIFY_CHANGE_FILE_NAME
-            | FILE_NOTIFY_CHANGE_DIR_NAME
-            | FILE_NOTIFY_CHANGE_ATTRIBUTES
-            | FILE_NOTIFY_CHANGE_SIZE
-            | FILE_NOTIFY_CHANGE_LAST_WRITE
-            | FILE_NOTIFY_CHANGE_CREATION
-            | FILE_NOTIFY_CHANGE_SECURITY;
         // SAFETY: one operation per file. Transfer the stable allocation to the
         // port until its packet arrives, including after cancellation.
         let queued = unsafe {
@@ -168,7 +206,7 @@ impl Requests {
                 ptr::addr_of_mut!((*data).bytes).cast(),
                 size,
                 folder.recursive.into(),
-                changes,
+                CHANGES,
                 ptr::null_mut(),
                 data.cast(),
                 None,
@@ -215,7 +253,7 @@ impl Requests {
                 .start(
                     index,
                     Box::new(Read {
-                        operation: OVERLAPPED::default(),
+                        operation: Overlapped::default(),
                         bytes: [0; 32 * 1024],
                     }),
                 )
@@ -240,11 +278,10 @@ impl Requests {
             )
         };
         if operation.is_null() {
-            if ok == 0 {
-                let error = io::Error::last_os_error();
-                if error.raw_os_error() != Some(WAIT_TIMEOUT as i32) {
-                    return Err(error);
-                }
+            let error = io::Error::last_os_error();
+            let code = error.raw_os_error().unwrap_or_default() as u32;
+            if !rustv::rv__notice_wake(ok != 0, code.into()) {
+                return Err(error);
             }
             return Ok(None);
         }
@@ -265,16 +302,15 @@ impl Requests {
             let Some((index, read, result)) = self.receive().map_err(|e| e.to_string())? else {
                 continue;
             };
-            let n = match result {
-                Ok(count) => count,
-                Err(e) if e.raw_os_error() == Some(ERROR_NOTIFY_ENUM_DIR as i32) => 0,
-                Err(e) => return Err(e.to_string()),
+            let (count, failure) = match result {
+                Ok(count) => (count, None),
+                Err(error) => {
+                    let code = error.raw_os_error().unwrap_or_default() as u32;
+                    (0, Some((u64::from(code), error.to_string())))
+                }
             };
-            let data: Arc<[u8]> = Arc::from(
-                read.bytes
-                    .get(..n)
-                    .ok_or("invalid directory notification length")?,
-            );
+            let n = rustv::rv__notice_size(read.bytes.len() as u64, count as u64, failure)?;
+            let data: Arc<[u8]> = Arc::from(&read.bytes[..n as usize]);
             self.start(index, read).map_err(|e| e.to_string())?;
             self.directories[index].deliver(data, events)?;
         }

@@ -3,6 +3,7 @@
 Fixtures for command parsing, terminal streams, structured errors and the Test Lab index. The contract recipe supplies the dashboard sources for the index test.
 
 - [`cli_parser.rv`](cli_parser.rv)
+- [Windows file watcher layout](watch_layout.c)
 - [`console_io.rv`](console_io.rv) and the [Windows layout check](console_layout.c)
 - [`detailed_errors.rv`](detailed_errors.rv)
 - [`test_lab_index.rv`](test_lab_index.rv)
