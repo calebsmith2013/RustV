@@ -5274,6 +5274,13 @@ membership. It checks every predecessor after each change, including
 keys that store `none()`. Replay a failing input to repeat the entire
 sequence from its initial state.
 
+Run `python3 tools/contracts.py language.storage --stage 2 --from-input 0 --cases 136`
+to check byte slices of length zero through sixteen. `test_byte_view_edits`
+changes the next byte during iteration. It checks that the loop visits
+the original values and that earlier chunk and window views still
+produce the original bytes on a second pass. It also checks `byte_replace`
+with invalid values and indices, including `MAX_INT`.
+
 The [import tests](../tests/contracts/compiler/dispatch.rv) count every
 lookup in a graph with repeated roots, shared dependencies and a cycle.
 Each name must be requested once, in traversal order. With no roots

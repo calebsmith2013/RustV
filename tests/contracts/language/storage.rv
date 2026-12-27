@@ -320,3 +320,69 @@ fn test_list_edit_trace() -> result<unit> {
         ok(())
     })
 }
+
+// Edit a slice during traversal, then consume views that were created
+// before the first write. The model uses indices into the parent and
+// a separate list for expected writes to the slice.
+fn test_byte_view_edits() -> result<unit> {
+    trials(|n| {
+        let size = n%17;
+        let first = 1+draw(n,0)%4;
+        let parent = sample_bytes(n,size+first+2);
+        let original = [for i in 0..size { byte_at(parent,first+i) }];
+        let mut model = original;
+        let mut data = parent[first..first+size];
+        let saved = data;
+        let width = match (n/17)%4 {
+            0 { 1 }
+            1 { 1+draw(n,1)%9 }
+            2 { size+1 }
+            _ { MAX_INT }
+        };
+        let chunks = bytes.chunks(data,width);
+        let exact = bytes.chunks_exact(data,width);
+        let windows = bytes.windows(data,width);
+        let mut visits = 0;
+        for i, octet in data {
+            test.equal((i,octet),(visits,original[i]));
+            visits += 1;
+            // Always replace the next byte. A traversal reading the
+            // edited buffer would see the complement on its next step.
+            let next = (i+1)%size;
+            let value = model[next] ^ 255;
+            if i%2==0 {
+                test.equal(byte_replace(data,next,value),some(model[next]));
+            } else {
+                data[next] ^= 255;
+            }
+            model[next] = value;
+            test.equal(byte_replace(data,next,256),none::<int>());
+            test.equal(byte_replace(data,next,MAX_INT),none::<int>());
+            test.equal(data[next],value);
+        }
+        test.equal(visits,size);
+        for bad in [size,size+1,MAX_INT] {
+            test.equal(byte_replace(data,bad,0),none::<int>());
+            test.equal(bytes.get(data,bad),none::<int>());
+            test.equal(byte_at(data,bad),256);
+        }
+        test.equal(bytes.len(data),size);
+        for i in 0..size {
+            test.equal((data[i],saved[i],parent[first+i]),(model[i],original[i],original[i]));
+        }
+        test.equal(parent,sample_bytes(n,size+first+2));
+        let whole = size/width*width;
+        for pass in 0..2 {
+            test.equal(bytes.join([for part in chunks { part }],b""),saved);
+            test.equal(bytes.join([for part in exact { part }],b""),saved[..whole]);
+            let mut at = 0;
+            for part in windows {
+                test.expect(at<=size && width<=size-at,"window escaped original slice");
+                test.equal(part,saved[at..at+width]);
+                at += 1;
+            }
+            test.equal(at,if width<=size { size-width+1 } else { 0 });
+        }
+        ok(())
+    })
+}

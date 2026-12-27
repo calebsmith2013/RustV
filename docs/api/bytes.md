@@ -1,6 +1,8 @@
 # Inspect and slice binary data
 
-Byte buffers are immutable. Use zero-based offsets for individual octets and ranges. Convert text at the boundary with [encoding](encoding.md), or use views to iterate without building a list of every piece.
+Use zero-based offsets for individual octets and ranges. Convert text at the boundary with [encoding](encoding.md), or use views to iterate without building a list of every piece.
+
+A mutable buffer supports [indexed writes](../language.md#edit-an-element). Earlier copies and iterators retain the original bytes. If the index or value might be out of range, use `byte_replace(data, index, value)`. It returns `some(old)` on success or `none()` without changing the buffer.
 
 ## Build and inspect a buffer
 
