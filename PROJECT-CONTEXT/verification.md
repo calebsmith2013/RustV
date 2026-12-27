@@ -3067,6 +3067,15 @@ The format initialization failure in `sdl_convert_pixels` follows the
 format lookup and both fixed 32-byte descriptor allocations. Unknown
 names return earlier. These trials leave that internal failure unclaimed.
 
+Run `python3 tools/contracts.py kernel.presentation --stage 2 --cases 256 --seed 1616137 --sdk-coverage --timeout 1200`.
+In `test_kernel_nearest_rotation`, the fixed coefficients for 4/5 and
+3/5 are 4 and 3 times 13,107. Positive multiples of five land just
+below a pixel edge. Negative multiples land just above it. Together
+with the quarter turns this reached all 96 lines and 60 outcomes of
+`sdl_rotation`, `rotate_quarter` and `sdl_rotate`. Also run
+`python3 tests/sdk/kernel_byte_order.py kernel.presentation --stage 2 --seed 1616137 --cases 512`
+with the PowerPC64 tools to check byte and word copies on big endian.
+
 Run `python3 tools/contracts.py kernel.video kernel.packed --stage 2 --cases 512 --seed 1468137 --from-draw 0 --sdk-coverage --timeout 1200`.
 In `test_kernel_video_crops`, mark samples by visiting each pixel so
 the reference handles shared chroma independently of the row spans

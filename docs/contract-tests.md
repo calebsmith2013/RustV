@@ -3926,6 +3926,14 @@ formats must preserve NaN payloads, infinities, signed zero and the spare
 byte of XRGB. For black pixels, alpha must survive the trip from sRGB to
 HDR10 and back even when the format moves it to another byte.
 
+Run `python3 tools/contracts.py kernel.presentation --stage 2 --seed 1616137 --cases 1024`
+for [rotation tests](../tests/contracts/kernel/presentation.rv).
+The quarter-turn test follows every source pixel through the flips
+and turns, including the last byte of a row with no trailing padding.
+It checks short input and output buffers before comparing the pixels.
+The nearest-sample test rotates a seven-by-seven grid into a larger
+square and checks the untouched corners as well as the sampled colors.
+
 Run `python3 tools/contracts.py kernel.render --stage 2 --seed 1539137 --cases 1024`.
 The [sprite trials](../tests/contracts/kernel/render.rv) check all seven
 blend modes with the exact visible pixel budget and one pixel less.

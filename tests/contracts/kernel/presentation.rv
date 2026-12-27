@@ -70,3 +70,135 @@ export fn test_kernel_rotation(int n, native.View data, native.Buffer out,
     if painted < 32 || painted > 64 { return violation(report, b"rotated coverage"); }
     return 0;
 }
+
+// Follow each source pixel through the flips and then one clockwise
+// step at a time. The rows have independent pitches and no final pad.
+export fn test_kernel_quarter_turns(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let w = 1+_draw(n,0)%9;
+    let h = 1+_draw(n,1)%8;
+    let turns = n%4;
+    let flip_x = n&4 != 0;
+    let flip_y = n&8 != 0;
+    let size = if n&16 == 0 { 1 } else { 4 };
+    let center = SdlPoint2(math.from_int(w)/2.0,math.from_int(h)/2.0);
+    let angle = math.real(turns*90) - if n&32 == 0 { 0.0f64 } else { 360.0f64 };
+    let rotation = sdl_rotation(w,h,angle,center);
+    let width = if turns%2==0 { w } else { h };
+    let height = if turns%2==0 { h } else { w };
+    if rotation.quarter!=math.i64_from_bits(turns) || math.i64_bits(rotation.bounds.w)!=width ||
+        math.i64_bits(rotation.bounds.h)!=height {
+        return violation(report,b"quarter turn dimensions");
+    }
+    let from = SdlPlane(w,h,w*size+_draw(n,2)%5);
+    let to = SdlPlane(width,height,width*size+1+_draw(n,3)%4);
+    let used = (h-1)*from.pitch+w*size;
+    let need = (height-1)*to.pitch+width*size;
+    for y in 0..h {
+        for x in 0..w {
+            for k in 0..size {
+                native.put_u8(work,y*from.pitch+x*size+k,(y*w+x+73*k+(n&255))&255);
+            }
+        }
+    }
+    let src = native.slice(native.view(work),0,used);
+    let short = native.slice(native.view(work),0,used-1);
+    let dst = native.region(out,3,need);
+    let small = native.region(out,3,need-1);
+    // Even a valid destination for a different source size must fail.
+    let other = sdl_rotation(w+1,h,angle,center);
+    let wide = if turns%2==0 { SdlPlane(w+1,h,(w+1)*size) } else { SdlPlane(h,w+1,h*size) };
+    if sdl_rotate(short,from,dst,to,size,rotation,center,flip_x,flip_y,false) ||
+        sdl_rotate(src,from,small,to,size,rotation,center,flip_x,flip_y,false) ||
+        sdl_rotate(src,from,dst,to,2,rotation,center,flip_x,flip_y,false) ||
+        sdl_rotate(src,from,out,wide,size,other,center,flip_x,flip_y,false) || !guard(out,0) {
+        return violation(report,b"quarter turn accepted a short or incompatible plane");
+    }
+    if !sdl_rotate(src,from,dst,to,size,rotation,center,flip_x,flip_y,n&64!=0) ||
+        !guard(native.region(out,0,3),0) || !guard(out,3+need) {
+        return violation(report,b"quarter turn output extent");
+    }
+    for y in 0..h {
+        for x in 0..w {
+            let mut dx = if flip_x { w-1-x } else { x };
+            let mut dy = if flip_y { h-1-y } else { y };
+            for step in 0..turns {
+                let rows = if step%2==0 { h } else { w };
+                let next = rows-1-dy;
+                dy = dx;
+                dx = next;
+            }
+            for k in 0..size {
+                let value = native.u8(native.view(dst),dy*to.pitch+dx*size+k);
+                if value!=((y*w+x+73*k+(n&255))&255) {
+                    return violation(report,b"quarter turn channel order");
+                }
+            }
+        }
+    }
+    for y in 1..height {
+        let at = (y-1)*to.pitch+width*size;
+        if !guard(native.region(dst,at,to.pitch-width*size),0) {
+            return violation(report,b"quarter turn row padding");
+        }
+    }
+    return 0;
+}
+
+// The destination center is (5,5) in pixel indices. The 3:4:5
+// rotation maps it back to (3,3). Both fixed coefficients round
+// toward zero, so a positive whole step lands just short of its edge.
+export fn test_kernel_nearest_rotation(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = if n&1 == 0 { 1 } else { 4 };
+    let flip_x = n&2 != 0;
+    let flip_y = n&4 != 0;
+    let center = SdlPoint2(3.5,3.5);
+    let box = SdlRect(-2i64,-2i64,11i64,11i64);
+    let spin = SdlRotation(box,0.8f64,-0.6f64,-1i64);
+    let from = SdlPlane(7,7,7*size);
+    let to = SdlPlane(11,11,11*size);
+    for i in 0..49*size {
+        native.put_u8(work,i,(i+(n&255))&255);
+    }
+    let src = native.slice(native.view(work),0,49*size);
+    let dst = native.region(out,0,121*size);
+    let bad = SdlPoint2(math.from_bits(0x7fc00000),3.5);
+    if sdl_rotate(src,from,dst,to,size,spin,bad,false,false,false) ||
+        sdl_rotate(src,from,dst,to,size,SdlRotation(box,0.0f64,1.1f64,-1i64),center,false,false,false) ||
+        sdl_rotate(src,from,dst,to,size,SdlRotation(box,1.0f64,0.0f64,4i64),center,false,false,false) ||
+        !guard(out,0) {
+        return violation(report,b"invalid rotation parameters");
+    }
+    // Smoothing only applies to four-byte pixels. Indexed samples
+    // remain discrete even when the caller requests interpolation.
+    let smooth = size==1 && n&8 != 0;
+    if !sdl_rotate(src,from,dst,to,size,spin,center,flip_x,flip_y,smooth) ||
+        !guard(out,121*size) {
+        return violation(report,b"nearest rotation extent");
+    }
+    for y in 0..11 {
+        for x in 0..11 {
+            let u = 4*x+3*y;
+            let v = 3*(10-x)+4*y;
+            let at = (y*11+x)*size;
+            if u<20 || u>55 || v<20 || v>55 {
+                if !guard(native.region(dst,at,size),0) {
+                    return violation(report,b"nearest rotation painted outside source");
+                }
+            } else {
+                let col = (u-20-if u>35 { 1 } else { 0 })/5;
+                let row = (v-20-if v>35 { 1 } else { 0 })/5;
+                let sx = if flip_x { 6-col } else { col };
+                let sy = if flip_y { 6-row } else { row };
+                for k in 0..size {
+                    let expected = ((7*sy+sx)*size+k+(n&255))&255;
+                    if native.u8(native.view(dst),at+k)!=expected {
+                        return violation(report,b"nearest rotation sampled wrong pixel");
+                    }
+                }
+            }
+        }
+    }
+    return 0;
+}
