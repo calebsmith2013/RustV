@@ -1276,7 +1276,9 @@ def run_batch(suites, args, measurement=None, root=ROOT):
         for name in ("NO_COLOR", "FORCE_COLOR", "CLICOLOR_FORCE", "CLICOLOR",
                      "TERM", "COLORTERM", "TERM_PROGRAM"):
             env.pop(name, None)
-        env.update(CI="1", IGNORE_IS_TERMINAL="1", RUSTV_CONTRACT_TERMINAL="ci")
+        # Reach the service marker lookup even when the host exports CI=1.
+        env.update(CI="false", NODE="", BUILDKITE="0", IGNORE_IS_TERMINAL="1",
+                   RUSTV_CONTRACT_TERMINAL="ci")
     coverage = None
     with run_directory() as tmp, eeprom_directory(suites, tmp) as chip:
         work = Path(tmp)

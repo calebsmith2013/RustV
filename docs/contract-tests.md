@@ -1630,7 +1630,13 @@ python3 tools/contracts.py stdlib.unicode --stage 2 --replay 0
 
 The [terminal tests](../tests/contracts/stdlib/terminal.rv) check the color
 code for every name and bright variant. They reject control characters
-and trailing bytes. The [Unicode tests](../tests/contracts/stdlib/unicode.rv)
+and trailing bytes. The runner sets a CI service variable to `0`
+and checks that both output streams support basic colors. Run
+`python3 tests/stages/terminal_detection.py` to check the 35 service
+variables individually. It checks empty and zero values, similar names,
+explicit overrides and terminal attachment.
+
+The [Unicode tests](../tests/contracts/stdlib/unicode.rv)
 assemble lines from cells with known widths. They check the exact prefix,
 remainder, shortened marker and wrapped lines, including a view inside a
 larger string. Replay zero to test the 16 MiB padding limit.

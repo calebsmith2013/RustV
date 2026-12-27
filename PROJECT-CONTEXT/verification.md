@@ -1256,6 +1256,12 @@ to avoid building a large volume on every draw. Reproduce with
 `python3 tools/contracts.py stdlib.fat --cases 256 --seed 776197`.
 For the other properties run
 `python3 tools/contracts.py stdlib.cli stdlib.terminal stdlib.fat_info --from-draw 0 --seed 1477271 --cases 128 --measure-stdlib`.
+In `tools/contracts.py`, set `CI=false` and clear `NODE` for the
+terminal fixture. A recognized label or Node suffix would bypass the
+service lookup in `core/terminal/terminal.rv`. Presence of `BUILDKITE`
+enables basic colors even at zero. Run `python3 tests/stages/terminal_detection.py`
+to exercise all 35 independent markers and similar names with a clean
+environment, then check both color flags and stream sizes.
 
 Run `python3 tools/contracts.py stdlib.unicode stdlib.text stdlib.text_decimal --stage 2 --seed 1344137 --cases 512 --sdk-coverage --timeout 1200`.
 With `RUSTV_FROM_INPUT=0 RUSTV_CASES=11172`, filter the RustV tests

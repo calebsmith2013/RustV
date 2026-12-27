@@ -71,10 +71,30 @@ def settings():
     ]:
         yield {**attached, "TERM": "xterm", key: value}, expected
     for key, value in [("COLORTERM", ""), ("CI", "1"), ("CI", "true"), ("CI", "woodpecker"),
-                       ("NODE", "/app//heroku/node/bin/node"), ("GITHUB_ACTION", ""),
-                       ("GITLAB_CI", "0"), ("BUILDKITE", "true"), ("CLICOLOR", "")]:
+                       ("NODE", "/app//heroku/node/bin/node"), ("CLICOLOR", "")]:
         yield {**attached, key: value}, 1
+    # The presence of a service variable is enough even if CI is false
+    # and the variable would be disabled as an ordinary color override.
+    services = (
+        "APPVEYOR", "BITBUCKET_DEPLOYMENT", "BITRISE_IO", "BUDDY_WORKSPACE_ID",
+        "BUILDER_OUTPUT", "BUILDKITE", "CIRCLECI", "CIRRUS_CI", "CI_NAME",
+        "CODEBUILD_SRC_DIR", "DRONE", "DSARI", "GERRIT_PROJECT", "GITHUB_ACTION",
+        "GITLAB_CI", "GITLAB_DEPLOYMENT", "GO_PIPELINE_NAME", "HUDSON_URL",
+        "JENKINS_URL", "MAGNUM", "NETLIFY", "NEVERCODE", "NOW_BUILDER",
+        "NOW_GITHUB_DEPLOYMENT", "RENDER", "SAIL_CI", "SEMAPHORE", "SHIPPABLE",
+        "STRIDER", "SYSTEM_TEAMFOUNDATIONCOLLECTIONURI", "TASKCLUSTER_ROOT_URL",
+        "TDDIUM", "TRAVIS", "WERCKER", "bamboo.buildKey",
+    )
+    for service in services:
+        yield {**attached, "CI": "false", service: ""}, 1
+        yield {**attached, "CI": "false", service: "0"}, 1
+        yield {**attached, service + "_OTHER": "true"}, int(os.name == "nt")
     yield {**attached, "CLICOLOR": "0", "CI": "false"}, int(os.name == "nt")
+    for key, value in [("CI", "TRUE"), ("CI", "woodpecker "), ("CI", "01"),
+                       ("NODE", "/app/heroku/node/bin/node"), ("NODE", "//heroku/node/bin/node ")]:
+        yield {**attached, key: value}, int(os.name == "nt")
+    yield {**attached, "NO_COLOR": "1", "GITHUB_ACTION": "1"}, 0
+    yield {"CI": "true", "GITLAB_CI": "1"}, 0
 
 
 def run(program, variables, ttys=None, args=()):

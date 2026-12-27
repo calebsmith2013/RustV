@@ -19,6 +19,9 @@ fn test_terminal_sequences() -> result<unit> {
         let r = n & 255;
         let colors = if n%2==0 { t.stdout_colors() } else { t.stderr_colors() };
         test.expect(!colors.truecolor || colors.palette && colors.basic, "terminal color capability");
+        if env.get("RUSTV_CONTRACT_TERMINAL") == some("ci") {
+            test.equal((colors.basic,colors.palette,colors.truecolor),(true,false,false));
+        }
         let code = t.rgb(r,r,r)?;
         test.equal(code + t.reset_foreground(), f"\x1b[38;2;{r:03};{r:03};{r:03}m\x1b[39m");
         if let some(size) = t.size() {
