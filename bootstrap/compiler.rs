@@ -418,6 +418,57 @@ struct PlaygroundCalls {
 }
 
 impl Libraries {
+    #[cfg(rv_scanner)]
+    fn native_headers(&self, module_only: bool, shared: bool, visual: bool) -> (String, String) {
+        let program = scanner::rv_ProgramMode {
+            p_complete: self.complete_types,
+            p_has_main: self.has_main,
+            p_children: self.has_spawn,
+            p_tests: self.test_harness,
+            p_module_only: module_only,
+            p_cargo: self.for_cargo,
+            p_external: self.external,
+            p_packages: !self.packages.is_empty(),
+            p_imports: !self.cargo_imports.is_empty(),
+            p_lantern: self.lantern,
+            p_synchronous: self.synchronous,
+            p_web: self.compiled_web,
+            p_playground: self.playground.is_some(),
+            p_abi: self.abi.is_some(),
+            p_host_declarations: self.host_declarations,
+            p_host_functions: self.has_host_functions,
+        };
+        let modules = self.standard.iter().map(|name| {
+            (name.clone(), synchronous::supports(name))
+        }).collect();
+        scanner::rv_native_headers(program, scanner::RvList::new(modules), shared, visual)
+    }
+
+    // Stage zero cannot depend on the program wrapper it is about to emit.
+    #[cfg(not(rv_scanner))]
+    fn native_headers(&self, module_only: bool, shared: bool, visual: bool) -> (String, String) {
+        let mut code = String::from("#![forbid(unsafe_code)]\n");
+        code.push_str(if !module_only && self.serial_entry() {
+            "use rustv_std::prelude::serial::*;\n"
+        } else {
+            "use rustv_std::prelude::*;\n"
+        });
+        if shared {
+            code.push_str("use rustv_sdk::{core as rustv_std, modules as rustv_modules, parquet as rustv_parquet, audio as rustv_audio, lantern as rustv_lantern};\n");
+        }
+        if visual {
+            code.push_str("use rustv_visual as lantern;\n");
+        } else if self.lantern {
+            code.push_str("use rustv_lantern as lantern;\n");
+        }
+        let mut helper = String::new();
+        if self.standard.contains("desktop") || self.standard.contains("document") || self.standard.contains("lfs") || self.standard.contains("process") {
+            helper.push_str("async fn rv_sdk_path() -> std::path::PathBuf { std::env::var_os(\"RUSTV_SDK\").map(Into::into).unwrap_or_else(|| std::path::PathBuf::from(env!(\"RUSTV_BUILD_SDK\"))) }");
+        }
+        (code, helper)
+    }
+
+    #[cfg(not(rv_scanner))]
     // A standalone program can drive its one future on the calling thread.
     // Imported code must not depend on a background scheduler. Use the same
     // conservative module set we can already embed in synchronous hosts.
@@ -439,6 +490,23 @@ impl Libraries {
         self.standard
             .iter()
             .any(|module| standard_library(module) == Some(wanted))
+    }
+}
+
+#[cfg(not(rv_scanner))]
+fn seed_entry(code: &mut String, module_only: bool, with_engine: bool) {
+    if module_only {
+        // The Cargo bridge also checks a binary target. Its entry point
+        // should not impose a main function on a collection of helpers.
+        code.push_str("fn main() {}");
+    } else {
+        code.push_str("fn main() -> std::process::ExitCode { let _trace = rustv_std::trace::start(); if let Some(ca) = option_env!(\"RUSTV_CA_BUNDLE\") { if std::env::var_os(\"SSL_CERT_FILE\").is_none() { std::env::set_var(\"SSL_CERT_FILE\", ca); } } run_app(Box::pin(");
+        if with_engine {
+            code.push_str("lantern::run_lantern_main(rv_main())");
+        } else {
+            code.push_str("async { rv_main().await.exit_status() }");
+        }
+        code.push_str(")) }");
     }
 }
 
@@ -1708,24 +1776,9 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
     if libraries.game_loop && libraries.lantern && !with_engine && interface.is_none() {
         return Err("lantern.run and lantern.sketch need the Lantern SDK. Check this compiler with rustv1 --lantern. A portable release kit can install the engine with rustv sdk add lantern. You can also use the HTML playground.".into());
     }
-    let mut code = String::from("#![forbid(unsafe_code)]\n");
-    code.push_str(if !module_only && libraries.serial_entry() {
-        "use rustv_std::prelude::serial::*;\n"
-    } else {
-        "use rustv_std::prelude::*;\n"
-    });
-    if shared {
-        code.push_str("use rustv_sdk::{core as rustv_std, modules as rustv_modules, parquet as rustv_parquet, audio as rustv_audio, lantern as rustv_lantern};\n");
-    }
-    if with_engine || interface.is_some() {
-        code.push_str("use rustv_visual as lantern;\n");
-    } else if libraries.lantern {
-        code.push_str("use rustv_lantern as lantern;\n");
-    }
+    let (mut code, helper) = libraries.native_headers(module_only, shared, with_engine || interface.is_some());
     code.push_str(&items);
-    if libraries.standard.contains("desktop") || libraries.standard.contains("document") || libraries.standard.contains("lfs") || libraries.standard.contains("process") {
-        code.push_str("async fn rv_sdk_path() -> std::path::PathBuf { std::env::var_os(\"RUSTV_SDK\").map(Into::into).unwrap_or_else(|| std::path::PathBuf::from(env!(\"RUSTV_BUILD_SDK\"))) }");
-    }
+    code.push_str(&helper);
     if let Some(runner) = harness {
         code.push_str(&runner.code);
         #[cfg(not(target_arch = "wasm32"))]
@@ -1733,18 +1786,11 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
             coverage.runtime(&mut code);
             runner.coverage = Some(coverage);
         }
-    } else if module_only {
-        // The Cargo bridge also checks a binary target. Its entry point
-        // should not impose a main function on a collection of helpers.
-        code.push_str("fn main() {}");
     } else {
-        code.push_str("fn main() -> std::process::ExitCode { let _trace = rustv_std::trace::start(); if let Some(ca) = option_env!(\"RUSTV_CA_BUNDLE\") { if std::env::var_os(\"SSL_CERT_FILE\").is_none() { std::env::set_var(\"SSL_CERT_FILE\", ca); } } run_app(Box::pin(");
-        if with_engine {
-            code.push_str("lantern::run_lantern_main(rv_main())");
-        } else {
-            code.push_str("async { rv_main().await.exit_status() }");
-        }
-        code.push_str(")) }");
+        #[cfg(rv_scanner)]
+        code.push_str(&scanner::rv_native_entry(module_only, with_engine));
+        #[cfg(not(rv_scanner))]
+        seed_entry(&mut code, module_only, with_engine);
     }
     if let Some(file) = &host {
         code = synchronous::application(file, &items)?;

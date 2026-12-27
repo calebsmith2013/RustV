@@ -17,6 +17,10 @@ it through [Test Lab](../tools/test_lab/README.md). Use
 [Build reuse](build_reuse.rv) checks executable identity, build records
 and tool overrides for the bundled Linux compiler.
 
+[Native entry points](entrypoints.rv) selects the scheduler, imported
+interfaces, SDK location helper and application wrapper. [Program checks](../tests/contracts/compiler/entrypoints.rv)
+exercise partial modules and host, engine and standalone modes.
+
 [Source locations](source_sites.rv) maps token offsets to lines and columns
 for errors, runtime frames and test failures. [The contracts](../tests/contracts/compiler/source_sites.rv)
 check ordering, path quoting and synchronous and asynchronous frames.

@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+fn program_options(int exclude) -> ProgramMode {
+    ProgramMode(exclude!=1,exclude!=2,exclude==3,exclude==4,exclude==5,exclude==6,
+                exclude==7,exclude==8,exclude==9,exclude==10,exclude==11,
+                exclude==12,exclude==13,exclude==14,exclude==15,exclude==16)
+}
+
+fn test_compiler_program_mode() -> result<unit> {
+    trials(|n| {
+        let choice = n%17;
+        let mode = program_options(choice);
+        test.equal(single_future(mode),choice==0);
+        let shared = draw(n,1)%2==1;
+        let visual = choice==10 && draw(n,2)%2==1;
+        let (header,helper) = native_headers(mode,[("math",true),("graph",true)],shared,visual);
+        let mut expected = "#![forbid(unsafe_code)]\nuse rustv_std::prelude::";
+        if choice==0 { text_append(expected,"serial::"); }
+        text_append(expected,"*;\n");
+        if shared {
+            text_append(expected,"use rustv_sdk::{core as rustv_std, modules as rustv_modules, parquet as rustv_parquet, audio as rustv_audio, lantern as rustv_lantern};\n");
+        }
+        if visual { text_append(expected,"use rustv_visual as lantern;\n"); }
+        else if choice==10 { text_append(expected,"use rustv_lantern as lantern;\n"); }
+        test.equal(header,expected);
+        test.equal(helper,"");
+        ok(())
+    })
+}
+
+fn test_compiler_native_imports() -> result<unit> {
+    for partial in ["url","unicode","encoding"] {
+        let (header,_) = native_headers(program_options(0),[(partial,true)],false,false);
+        test.expect(!text_contains(header,"serial::"),"incomplete embedded module");
+    }
+    trials(|n| {
+        let sdk = ["desktop","document","lfs","process"][n%4];
+        let mut names = [("text",true),("task",false)];
+        if n%3==0 { push(names,(sdk,false)); }
+        if n%2==0 { push(names,("math",true)); }
+        let (header,helper) = native_headers(program_options(0),names,false,false);
+        test.equal(header,"#![forbid(unsafe_code)]\nuse rustv_std::prelude::*;\n");
+        test.equal(text_contains(helper,"async fn rv_sdk_path()"),n%3==0);
+        test.equal(text_contains(helper,"RUSTV_BUILD_SDK"),n%3==0);
+        test.equal(text_contains(helper,"RUSTV_SDK"),n%3==0);
+        ok(())
+    })
+}
+
+fn test_compiler_native_main() -> result<unit> {
+    trials(|n| {
+        let module_only = n%4>=2;
+        let engine = n%2==1;
+        let entry = native_entry(module_only,engine);
+        if module_only {
+            test.equal(entry,"fn main() {}");
+        } else {
+            let app = if engine { "lantern::run_lantern_main(rv_main())" }
+                      else { "async { rv_main().await.exit_status() }" };
+            test.expect(text.ends_with(entry,"run_app(Box::pin("+app+")) }"),"application call");
+            test.expect(text_contains(entry,"rustv_std::trace::start()"),"trace startup");
+            test.expect(text_contains(entry,"var_os(\"SSL_CERT_FILE\").is_none()"),"respect caller trust settings");
+        }
+        ok(())
+    })
+}

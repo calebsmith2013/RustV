@@ -66,6 +66,16 @@ with TemporaryDirectory(prefix="RustV entry ") as tmp:
         assert run(app, "fail") == (1, b"", b"Error: stop\n")
         assert not payload.exists()
 
+        # An unused function in a separate source still counts. Reorder
+        # the files so the main function cannot reset whole-program state.
+        main.write_text('fn main() { print("only main"); }', encoding="utf-8")
+        other.write_text(CHILD, encoding="utf-8")
+        selection(driver, root, main, other, serial=False)
+        selection(driver, root, other, main, serial=False)
+        for module in ("url", "unicode", "encoding"):
+            main.write_text(f"use std {module}; fn main() {{}}", encoding="utf-8")
+            selection(driver, root, main, serial=False)
+
         main.write_text(PARENT, encoding="utf-8")
         other.write_text(CHILD, encoding="utf-8")
         selection(driver, root, other, main, serial=False)

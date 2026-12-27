@@ -455,10 +455,17 @@ For stale token positions, return the ordinary no-transfer sentinel before any i
 
 ### Native entry point
 
-`Libraries::serial_entry` in `bootstrap/compiler.rs` uses the complete import
-set and a file-wide `has_spawn` flag. Keep that flag separate from the
-per-function join list, which resets after each body. Include unused
-functions, nested callbacks and every source file. The standalone path
+`compiler/entrypoints.rv` selects the application prelude, SDK path helper
+and executable wrapper. `Libraries::native_headers` in `bootstrap/compiler.rs`
+supplies the complete import set and the whole-program `has_spawn` flag.
+Keep this flag separate from the per-function join list, which resets after
+each body. Include unused functions, nested callbacks and every source file.
+Stage zero has independent header and entry emitters. Keep scanning
+imports for `rv_sdk_path` even when the scheduler choice is known. Run
+`python3 tools/contracts.py compiler.entrypoints` and
+`python3 tests/stages/runtime_selection.py` on all three stages.
+
+The standalone path
 imports `stdlib/prelude.rs`'s `serial` module by glob to preserve shadowing.
 The RustV loop in `core/runtime/blocking_jobs.rv` polls one future. The
 adapter in `stdlib/modules/task/task_serial.rv` keeps a private pending bit

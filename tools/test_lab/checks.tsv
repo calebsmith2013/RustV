@@ -443,6 +443,9 @@ Integrity	compiler.source_sites	test_compiler_trace_expressions	compiler.trace_e
 Limits	compiler.diagnostic_spans	test_compiler_token_bounds	compiler.diagnostic_end compiler.diagnostic_fallback	Keep the end of a diagnostic within the source and respect the next token boundary
 Limits	compiler.diagnostic_spans	test_compiler_cached_positions	compiler.diagnostic_position	Match line and column results across checkpoint boundaries and long input lines
 Integrity	compiler.diagnostic_spans	test_compiler_diagnostic_json	compiler.diagnostic_entry compiler.diagnostic_location compiler.diagnostic_note	Check the exact JSON for a located diagnostic including Unicode paths, byte ranges and notes
+Input	compiler.entrypoints	test_compiler_program_mode	compiler.single_future compiler.native_headers	Select the standalone driver only for a complete native main and check every independent exclusion
+Input	compiler.entrypoints	test_compiler_native_imports	compiler.native_headers	Check partial modules and keep scanning for SDK paths after selecting the shared scheduler
+Input	compiler.entrypoints	test_compiler_native_main	compiler.native_entry	Check module stubs, engine startup, tracing and the application exit status
 Input	compiler.dispatch	test_compiler_call_locations	compiler.invocation_expression	Check argument order, callback and default prefixes, assertion guards and runtime locations for all five entry points
 Input	compiler.dispatch	test_compiler_loop_sources	compiler.loop_target	Use iterator views for four complete loop sources and leave unrelated or shadowing names intact
 Input	compiler.dispatch	test_compiler_widening_calls	compiler.call_width compiler.fits_integer compiler.plan_call	Accept known integer widths and reject invalid width conversions in either direction
