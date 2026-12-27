@@ -310,6 +310,13 @@ progress::-moz-progress-bar { background: var(--tone,var(--green)); }
 .gaps.helpers { padding: 10px 15px; background: white; border-color: var(--rule); }
 .gaps.helpers summary { color: #53626d; font-size: 13px; }
 .sources p { margin-top: 10px; font-size: 13px; color: var(--muted); }
+.trial-summary { margin-top: 15px; padding: 14px; background: white; border: 1px solid var(--rule); border-radius: 10px; }
+.trial-summary h3 { margin: 0; font-size: 14px; }
+.trial-summary > div { display: grid; gap: 14px 24px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 218px), 1fr)); margin-top: 12px; }
+.trial-summary b, .trial-summary span { display: block; font-size: 13px; }
+.trial-summary span { display: flex; justify-content: space-between; flex-wrap: wrap; margin: 4px 0 6px; font-variant-numeric: tabular-nums; }
+.trial-summary .partial { --tone: var(--blue); }
+.trial-summary strong { color: var(--tone,var(--green)); }
 .source-filter, .source-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .source-filter input { flex: 1 1 170px; min-width: 0; max-width: min(380px, 100%); }
 .source-filter input, .source-filter button, .source-heading select { height: 34px; font-size: 13px; }

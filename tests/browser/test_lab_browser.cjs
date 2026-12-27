@@ -735,6 +735,11 @@ async function test(browser) {
     assert.ok(await page.isHidden(".file-scope"));
 
     await page.goto(pathToFileURL("trials.html").href);
+    await page.click("#source-coverage > summary");
+    assert.ok(await page.isVisible(".trial-summary"));
+    assert.deepEqual(await page.locator(".trial-summary progress").evaluateAll(
+        meters => meters.map(meter => [meter.value, meter.max])), [[1, 3], [0, 2], [0, 1]]);
+    await page.click("#source-coverage > summary");
     await page.click(".by-function > summary");
     await page.selectOption("#path-status", "outside");
     assert.equal(await page.textContent("#path-count"), "1 of 1");

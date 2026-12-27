@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// One body can run in the SDK, the kernel and a direct source test. It
+// misses a location only when every measured copy misses that location.
+struct SourceTotals(int lines, int hit, int branches, int taken, int complete, int uncertain);
+
+fn trial_line_gaps(list<FunctionCoverage> copies) -> int {
+    let mut missed = set<int>();
+    for i, item in copies {
+        let fixed = option_unwrap_or(item.example_lines,list<int>());
+        let missing = [..item.uncovered,..fixed];
+        if i == 0 {
+            missed = set_from(missing);
+        } else {
+            missed = set[for line in missing if set_contains(missed,line) { line }];
+        }
+        if set_len(missed) == 0 { return 0; }
+    }
+    set_len(missed)
+}
+
+// Block numbers belong to a single build. Match branches across builds
+// by their source position and arm, and require the labels to agree.
+fn trial_outcome_gaps(list<FunctionCoverage> copies) -> option<int> {
+    for item in copies {
+        if item.trial_taken == some(item.branches) { return some(0); }
+    }
+    let mut missed = map<(int,int,int),text>();
+    for i, item in copies {
+        let fixed = option_unwrap_or(item.example_outcomes,list<Outcome>());
+        let mut current = map<(int,int,int),text>();
+        for site in [..item.unobserved,..fixed] {
+            let some(column) = site.column else { return none(); };
+            let some(label) = site.label else { return none(); };
+            let key = (site.line,column,site.arm);
+            if is_some(map_get(current,key)) { return none(); }
+            put(current,key,label);
+        }
+        if i == 0 {
+            missed = current;
+        } else {
+            let mut common = map<(int,int,int),text>();
+            for key, label in current {
+                if let some(previous) = map_get(missed,key) {
+                    if previous != label { return none(); }
+                    put(common,key,label);
+                }
+            }
+            missed = common;
+        }
+    }
+    some(map_len(missed))
+}
+
+// Only combine validated reports with a complete source inventory. A
+// partial run can omit whole direct source files. Keep its per-target
+// figures available without treating unmeasured code as covered.
+fn source_totals(Sources src, list<Coverage> routes) -> option<SourceTotals> {
+    let some(targets) = src.targets else { return none(); };
+    if list_len(src.unassigned) > 0 || is_none(src.trial_executed) { return none(); }
+    let mut owners = map<text,text>();
+    for body, names in targets {
+        for name in names { put(owners,name,body); }
+    }
+    let mut groups = map<text,list<FunctionCoverage>>();
+    for route in routes {
+        let some(items) = route.functions else { return none(); };
+        for item in items {
+            if is_none(item.trial_lines) || is_none(item.trial_taken) { return none(); }
+            let body = option_unwrap_or(map_get(owners,item.name),item.name);
+            let mut copies = option_unwrap_or(map_get(groups,body),list<FunctionCoverage>());
+            push(copies,item);
+            put(groups,body,copies);
+        }
+    }
+    if map_len(groups) != src.total { return none(); }
+    let mut locations = set<(text,int)>();
+    let mut lines = 0;
+    let mut hit = 0;
+    let mut branches = 0;
+    let mut taken = 0;
+    let mut complete = 0;
+    let mut uncertain = 0;
+    for body, copies in groups {
+        let first = copies[0];
+        if !set_insert(locations,(first.source,first.start)) { return none(); }
+        for item in copies {
+            if item.source != first.source || item.start != first.start ||
+               item.lines != first.lines || item.branches != first.branches { return none(); }
+        }
+        lines += first.lines;
+        branches += first.branches;
+        let single = list_len(copies) == 1;
+        let gaps = if single { first.lines - option_unwrap_or(first.trial_lines,0) }
+                   else { trial_line_gaps(copies) };
+        hit += first.lines - gaps;
+        let remaining = if single { some(first.branches - option_unwrap_or(first.trial_taken,0)) }
+                        else { trial_outcome_gaps(copies) };
+        if let some(count) = remaining {
+            taken += first.branches - count;
+            if gaps == 0 && count == 0 { complete += 1; }
+        } else {
+            uncertain += 1;
+        }
+    }
+    some(SourceTotals(lines,hit,branches,taken,complete,uncertain))
+}

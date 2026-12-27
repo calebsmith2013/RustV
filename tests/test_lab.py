@@ -780,11 +780,14 @@ def export(work):
     sample = dict(name="compiler.choose", source="compiler/example.rv", start=8, lines=3, hit=2,
                   trial_lines=1, branches=2, taken=1, uncovered=[11], unobserved=[site])
     coverage = dict(lines=3, hit=2, branches=2, taken=1, missed=[], functions=[sample])
-    focused = dict(fixture, compiler=1, coverage=coverage)
+    inventory = dict(total=1, executed=1, missing=[], unassigned=[], shared=[], examples_only=[],
+                     trial_executed=1, targets={})
+    focused = dict(fixture, compiler=1, coverage=coverage, sources=inventory)
     source.write_text(json.dumps(focused), encoding="utf-8")
     subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
     html = page.read_text(encoding="utf-8")
     assert "1 partial" in html and "compiler/example.rv:8" in html
+    assert "class='trial-summary'" not in html  # No per-trial outcome locations.
     assert "Gap counts use all recorded hits" in html and "value='trial-gaps'" not in html
     assert "Browse 1 source file" in html and "reached across all tests" in html
     assert "1 missed line</span><span>1 missed outcome" in html
@@ -808,6 +811,9 @@ def export(work):
     subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
     html = page.read_text(encoding="utf-8")
     assert "Input trials reached 1/3 lines and 0/2 outcomes" in html
+    assert "aria-label='Lines reached' value='1' max='3'" in html
+    assert "aria-label='Branch outcomes taken' value='0' max='2'" in html
+    assert "aria-label='Functions with complete coverage' value='0' max='1'" in html
     assert "Outside trials only (1)" in html and "data-outside" in html
     assert "Lines reached only outside input trials</b> 10" in html and "9:17 if true" in html
     for changes, location in [({"trial_lines": 0}, {}), ({"trial_taken": 1}, {}),
@@ -821,6 +827,7 @@ def export(work):
         assert page.read_text(encoding="utf-8") == html
     if "--browser" in sys.argv:
         (work / "trials.html").write_text(html, encoding="utf-8")
+    focused.pop("sources")
     # The largest line gap is a function whose setup hit every line.
     # The largest branch gap belongs to a different function.
     partial = dict(sample, name="compiler.branch", trial_lines=2, example_lines=[])

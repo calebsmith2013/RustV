@@ -2424,7 +2424,7 @@ exact case and require a positive input count. Missing probes and fixed
 examples have no trial data. Keep pass status independent of hits. The
 `verify_safety_trials` fixture covers a hit in an unrelated case.
 Verify the join with
-`build/rustv1 test tools/test_lab/model.rv tools/test_lab/directory.rv tools/test_lab/evidence.rv tools/test_lab/verify.rv tests/programs/runtime/test_lab_index.rv`.
+`build/rustv1 test tools/test_lab/model.rv tools/test_lab/directory.rv tools/test_lab/evidence.rv tools/test_lab/verify.rv tools/test_lab/source_totals.rv tests/programs/runtime/test_lab_index.rv`.
 Run `build/contracts/test-lab --verify-checks compiler REPORT.json`
 after a measured compiler run. In `verify.rv` derive the expected names
 from the checkout, including unreferenced functions. Require every
@@ -2441,7 +2441,7 @@ the same plan, boundary list, file identities and complete input passes
 as a full run. Each named target must have a trial hit in its own case.
 An unreviewed suite cannot earn a verified result. Keep `--verify-full`
 independent of focused selection and preserve its inventory checks.
-Run `build/rustv1 test tools/test_lab/model.rv tools/test_lab/directory.rv tools/test_lab/evidence.rv tools/test_lab/verify.rv tests/programs/runtime/test_lab_index.rv`,
+Run `build/rustv1 test tools/test_lab/model.rv tools/test_lab/directory.rv tools/test_lab/evidence.rv tools/test_lab/verify.rv tools/test_lab/source_totals.rv tests/programs/runtime/test_lab_index.rv`,
 then `python3 tests/test_lab.py --browser` after rebuilding Test Lab.
 See [the audio example](../docs/contract-tests.md#verify-selected-suites).
 
@@ -2661,6 +2661,14 @@ measured bodies approached the previous 8 MiB limit. Check the exact
 limit and the first byte over with `verify_review_command` in
 `tests/test_lab.py`. Replay must select the suite beside
 the input, even when the inspector was opened from another suite.
+
+In `tools/test_lab/source_totals.rv`, combine only a complete set of
+measured bodies, using `sources.targets` to group aliases. A location is
+missing if every copy missed it, including hits outside trials only.
+Block numbers differ by build. For shared gaps require unique line,
+column and arm triples and matching labels. Retain just line totals when
+an outcome cannot be matched. Run `test_lab_source_totals` with the
+Test Lab unit command above. Leave per-target checks independent.
 
 `source_coverage` maps file and function pairs to test probe names in
 `sources.targets`. List only translations needed in source review to

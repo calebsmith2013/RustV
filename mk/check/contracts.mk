@@ -16,7 +16,7 @@ endif
 	rustc --edition=2021 --test bootstrap/compiler.rs -o build/contracts/compiler-seed
 	build/contracts/compiler-seed
 	python3 tests/contract_runner.py
-	build/rustv1 test tools/test_lab/model.rv tools/test_lab/directory.rv tools/test_lab/evidence.rv tools/test_lab/verify.rv tests/programs/runtime/test_lab_index.rv
+	build/rustv1 test tools/test_lab/model.rv tools/test_lab/directory.rv tools/test_lab/evidence.rv tools/test_lab/verify.rv tools/test_lab/source_totals.rv tests/programs/runtime/test_lab_index.rv
 	python3 tests/test_lab.py
 	@set -eu; work=$$(mktemp -d build/contracts/.check-XXXXXXXX); \
 	trap 'rm -f "$$work/result.json"; rmdir "$$work"' EXIT; \

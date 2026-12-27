@@ -421,12 +421,38 @@ fn source_targets(text heading, list<text> names, map<text,list<text>> targets) 
         text_join(entries,"") + "</div></section>"
 }
 
-fn source_summary(Sources src, list<text> direct, list<text> untouched, option<TrialCalls> calls, bool by_case) -> text {
+fn trial_meter(text label, int value, int total) -> text {
+    if total == 0 { return ""; }
+    let percent = escape(metric_percent(value,total));
+    let state = if value == total { "full" } else { "partial" };
+    f"<div class='{state}'><b>{label}</b><span>{value} of {total} <strong>{percent}</strong></span>" +
+        f"<progress aria-label='{label}' value='{value}' max='{total}'></progress></div>"
+}
+
+fn trial_summary(Sources src, Report shown) -> text {
+    let mut routes = list<Coverage>();
+    for route in [shown.coverage,shown.sdk_coverage,shown.direct_coverage,shown.kernel_coverage] {
+        if let some(cov) = route { push(routes,cov); }
+    }
+    let some(totals) = source_totals(src,routes) else { return ""; };
+    let mut meters = trial_meter("Lines reached",totals.hit,totals.lines);
+    let mut note = "Shared code counts once. A function is complete when input trials reach every measured line and branch outcome across its copies.";
+    if totals.uncertain == 0 {
+        meters += trial_meter("Branch outcomes taken",totals.taken,totals.branches);
+        meters += trial_meter("Functions with complete coverage",totals.complete,src.total);
+    } else {
+        note = "Shared code counts once. Some branch locations could not be matched across copies. Review outcomes by target below.";
+    }
+    "<section class='trial-summary' aria-label='Input trial coverage'><h3>Input trial coverage</h3>" +
+        f"<div>{meters}</div><p>{note}</p></section>"
+}
+
+fn source_summary(Sources src, list<text> direct, list<text> untouched, Report shown, bool by_case) -> text {
     let examples = option_unwrap_or(src.examples_only,list<text>());
     let targets = option_unwrap_or(src.targets,map<text,list<text>>());
     let mut detail = "";
     let mut missing_calls = list<text>();
-    if let some(count) = calls {
+    if let some(count) = shown.trial_calls {
         if count.total > 0 {
             let owner = if by_case { "test that references them" } else { "suite that calls them" };
             detail = f"<p>{count.executed} of {count.total} named functions reached in input trials of a {owner}.</p>";
@@ -448,7 +474,7 @@ fn source_summary(Sources src, list<text> direct, list<text> untouched, option<T
         else { "" };
     f"<details class='gaps sources {tone}' id='source-coverage'><summary>{src.executed} of {src.total} RustV functions reached{info}</summary>" +
         "<p>Each function in core, stdlib and compiler counts once, including methods and private helpers.</p>" +
-        detail + "<div class='source-filter' hidden>" +
+        detail + trial_summary(src,shown) + "<div class='source-filter' hidden>" +
         "<input id='source-search' type='search' placeholder='Find a function or file' aria-label='Find a source function, file or probe'>" +
         "<button id='source-clear'>Clear</button><output for='source-search'></output></div>" +
         source_group(missed,missing_calls) +
@@ -907,7 +933,7 @@ fn render(Report catalog, list<Report> history, int index, option<Report> baseli
         else { list<text>() };
     if let some(src) = shown.sources {
         let by_case = !list_contains([for suite in shown.suites { is_some(suite.references) }],false);
-        push(out,source_summary(src,direct,untouched,shown.trial_calls,by_case));
+        push(out,source_summary(src,direct,untouched,shown,by_case));
     } else if list_len(direct) > 0 {
         push(out,f"<details class='gaps helpers'><summary>{list_len(direct)} helpers reached only through direct source tests</summary><div class='chips'>");
         for name in direct { push(out,f"<code>{escape(name)}</code>"); }

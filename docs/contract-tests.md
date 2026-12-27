@@ -4003,6 +4003,14 @@ Trial coverage records the union of hits across inputs. Use a single
 `--replay` to see what one input reaches. Older reports without
 `trial_executed` distinguish whole test cases only.
 
+When every function has measurements, **Input trial coverage** shows
+the lines and branch outcomes reached during trials. The last bar counts
+functions where trials reached every measured line and outcome. A shared
+function can reach one branch in an SDK test and another in a direct
+test. This view counts each location once. Use the separate target views
+to check what each copy did. Older reports with ambiguous branch locations
+can show just the line count.
+
 The JSON `trial_calls` object counts distinct entries listed by the
 selected suites. Each suite’s `references` map lists source locations by
 test case. The runner follows names of local helpers, including callbacks
