@@ -237,6 +237,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
               "crate::unicode::shared::rustv")
     translate("tls_io", [core_source("tls_io"), core_source("web_roots")], "emit-sync", "--inline")
     translate("task_signal", [ROOT / "stdlib/modules/task/task_signal.rv"], "project", "lower")
+    translate("task_set", [ROOT / "stdlib/modules/task/task_set.rv"], "project", "lower")
     translate("task_buffer", [ROOT / "stdlib/modules/task/task_buffer.rv"], "project", "lower")
     translate("hash_compare", [ROOT / "stdlib/modules/hash/hash_compare.rv"], "project", "lower")
     for module, names in (("net", ("net_host", "socket_io", "tls_client")), ("http", ("http_listener", "http_server"))):

@@ -244,6 +244,8 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/task.rs build/task-stage2.rs
 	build/rustv2 project lower stdlib/modules/task/task_signal.rv >build/task_signal-stage2.rs
 	cmp build/task_signal.rs build/task_signal-stage2.rs
+	build/rustv2 project lower stdlib/modules/task/task_set.rv >build/task_set-stage2.rs
+	cmp build/task_set.rs build/task_set-stage2.rs
 	build/rustv2 project lower stdlib/modules/task/task_buffer.rv >build/task_buffer-stage2.rs
 	cmp build/task_buffer.rs build/task_buffer-stage2.rs
 	build/rustv2 emit-sync --inline $(TASK_STATE) -o build/task_state-stage2.rs

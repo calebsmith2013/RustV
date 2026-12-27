@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 //! Read-only HTTP/1 for local applications. Share the RustV request
 //! decoder and response writer with the native server.
-use rustv_modules::{http_listener as wire, task_buffer};
+use rustv_modules::{http_listener as wire, task_buffer, task_set::Jobs};
 use rustv_std::prelude::TaskFuture;
 use std::{
     net::Ipv4Addr,
@@ -12,7 +12,7 @@ use std::{
 use tokio::{
     net::{TcpListener, TcpStream},
     sync::Mutex as AsyncMutex,
-    task::{JoinHandle, JoinSet},
+    task::JoinHandle,
     time::timeout,
 };
 
@@ -125,7 +125,7 @@ struct Serving {
     port: u16,
     queue: task_buffer::Sender<Request>,
     stop: task_buffer::Receiver<()>,
-    active: JoinSet<()>,
+    active: Jobs<()>,
 }
 
 impl rustv_std::RvAction<(u64,), Result<Option<u64>, String>> for Serving {
@@ -134,6 +134,7 @@ impl rustv_std::RvAction<(u64,), Result<Option<u64>, String>> for Serving {
         use std::future::{poll_fn, Future};
         use std::task::Poll;
 
+        let _listening = self.active.listening();
         let mut stop = std::pin::pin!(self.stop.recv());
         poll_fn(|cx| {
             if !tokio::task::coop::has_budget_remaining() {
@@ -201,7 +202,7 @@ pub fn listen(port: u64) -> TaskFuture<Result<Listener, String>> {
         let port = socket.local_addr().map_err(|e| e.to_string())?.port();
         let (queue, requests) = task_buffer::channel(capacity as usize);
         let (tx, rx) = task_buffer::channel(1);
-        let serving = Serving { listener: socket, port, queue, stop: rx, active: JoinSet::new() };
+        let serving = Serving { listener: socket, port, queue, stop: rx, active: Jobs::new() };
         let task = tokio::spawn(serve(serving, capacity));
         Ok(Listener {
             p_port: port.into(),

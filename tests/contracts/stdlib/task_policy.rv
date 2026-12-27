@@ -846,3 +846,50 @@ fn test_signal_registration_and_publication() -> result<unit> {
         ok(())
     })
 }
+
+fn test_ready_notifications() -> result<unit> {
+    trials(|n| {
+        let size = 1+draw(n,0)%25;
+        let mut queue = _completions();
+        let mut expected = list<int>();
+        let mut retired = list<bool>();
+        for id in 0..size {
+            queue = _track_job(queue,id);
+            push(retired,false);
+        }
+        for step in 0..128 {
+            let id = draw(n,2*step+1)%(size+2);
+            let op = draw(n,2*step+2)%16;
+            if op < 9 {
+                let accept = id<size && !retired[id] && !list_contains(expected,id);
+                let (updated,notify) = _wake_job(queue,id);
+                test.equal(notify,accept);
+                if accept { push(expected,id); }
+                queue = updated;
+            } else if op==9 && id<size {
+                queue = _forget_job(queue,id);
+                retired[id] = true;
+                expected = [for live in expected if live!=id { live }];
+            } else {
+                let (updated,found) = _poll_job(queue);
+                queue = updated;
+                if list_len(expected)==0 {
+                    test.equal(found,none());
+                } else {
+                    test.equal(found,some(expected[0]));
+                    expected = [for i in 1..list_len(expected) { expected[i] }];
+                }
+            }
+        }
+        for id in expected {
+            let (updated,found) = _poll_job(queue);
+            test.equal(found,some(id));
+            queue = updated;
+        }
+        let (empty,found) = _poll_job(queue);
+        test.equal(found,none());
+        let (_,again) = _poll_job(empty);
+        test.equal(again,none());
+        ok(())
+    })
+}

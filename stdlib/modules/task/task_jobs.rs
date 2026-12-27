@@ -4,12 +4,12 @@ use super::task_cache::state;
 use super::task_channels::{timed, until, Cancellation, Timed, Until};
 use rustv_std::RvList;
 use std::{future::Future, sync::Arc, time::Duration};
-use tokio::task::JoinSet;
+use super::task_set::Jobs;
 
 // Access both fields under the same lock. The executor owns futures and
 // wakeups, while the scheduler counts jobs until they leave the set.
 struct Members<T> {
-    set: JoinSet<T>,
+    set: Jobs<T>,
     jobs: state::rv__Jobs,
 }
 
@@ -22,7 +22,7 @@ pub type Group<T> = Arc<TaskSet<T>>;
 pub async fn rv_group<T>() -> Group<T> {
     Arc::new(TaskSet {
         tasks: std::sync::Mutex::new(Members {
-            set: JoinSet::new(),
+            set: Jobs::new(),
             jobs: state::rv_group(),
         }),
         consumer: tokio::sync::Mutex::new(()),
@@ -42,10 +42,11 @@ where
 }
 
 pub async fn rv_next<T: 'static>(group: Group<T>) -> Result<Option<T>, String> {
-    // A JoinSet stores one consumer waker. Serialize receives, but release
+    // Each group has one consumer waker. Serialize receives, but release
     // the task-set lock between polls so other tasks can submit more work.
     let _wait = rustv_std::trace::waiting("task.next", || None);
     let _consumer = group.consumer.lock().await;
+    let _listening = group.tasks.lock().unwrap().set.listening();
     use state::{rv_next as next, rv__Join as Join};
     std::future::poll_fn(|cx| {
         use std::task::Poll;
@@ -117,7 +118,7 @@ pub async fn rv_cancel_group<T: 'static>(group: Group<T>) {
 }
 
 // A named action keeps the group and results in a single owner. The
-// runtime moves each value directly from the JoinSet into its output.
+// runtime moves each value directly from the group into its output.
 struct Collect<T, U> {
     group: Group<T>,
     output: Vec<U>,
@@ -170,18 +171,18 @@ pub async fn rv_try_gather<T: 'static>(
 
 use super::task::policy::{self, rv__MapStep as MapStep};
 
-// JoinSet aborts unfinished work when the caller drops its future. Each
+// The job set aborts unfinished work when the caller drops its future. Each
 // output moves directly into the slot for its original input, without Clone.
 struct Mapping<T, F, U> {
     input: RvList<T>,
     function: F,
-    jobs: JoinSet<(usize, Result<U, String>)>,
+    jobs: Jobs<(usize, Result<U, String>)>,
     output: Vec<Option<U>>,
 }
 
 impl<T, F, U> Mapping<T, F, U> {
     fn new(input: RvList<T>, function: F) -> Self {
-        Self { input, function, jobs: JoinSet::new(), output: Vec::new() }
+        Self { input, function, jobs: Jobs::new(), output: Vec::new() }
     }
 
     fn finish(self) -> RvList<U> {

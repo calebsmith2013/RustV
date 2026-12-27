@@ -1,13 +1,10 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Dropping the serving task also cancels its in-flight connections.
-use crate::{http_listener as wire, net::ServerTls};
+use crate::{http_listener as wire, net::ServerTls, task_set::Jobs};
 use tokio::io::{AsyncRead, AsyncWrite};
 use std::{future::Future, sync::Arc, time::Duration};
-use tokio::{
-    net::{TcpListener, TcpStream},
-    task::JoinSet,
-};
+use tokio::net::{TcpListener, TcpStream};
 
 #[allow(
     dead_code,
@@ -128,7 +125,7 @@ use application::rv__ServeStep as ServeStep;
 struct Serving<F> {
     Listener listener,
     Arc<F> handler,
-    JoinSet<()> active,
+    Jobs<()> active,
 }
 
 impl<F, Fut> rustv_std::RvAction<(ServeStep,), result<int, text>> for Serving<F>
@@ -166,6 +163,6 @@ where
     F: Fn(Request) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = result<Reply, text>> + Send + 'static,
 {
-    let mut serving = Serving { listener, handler: Arc::new(handler), active: JoinSet::new() };
+    let mut serving = Serving { listener, handler: Arc::new(handler), active: Jobs::new() };
     await_rust(application::rv_serve(max_connections, &mut serving))
 }

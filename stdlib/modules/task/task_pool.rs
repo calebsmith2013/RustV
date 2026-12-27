@@ -11,10 +11,8 @@ use std::{
     sync::{Arc, Mutex},
     task::Poll,
 };
-use tokio::{
-    sync::{Mutex as AsyncMutex, Notify, OwnedSemaphorePermit, Semaphore},
-    task::JoinSet,
-};
+use super::task_set::Jobs;
+use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedSemaphorePermit, Semaphore};
 
 struct Job {
     family: Arc<Cancellation>,
@@ -93,7 +91,7 @@ impl Queue {
 
 struct Workers {
     queue: Arc<Queue>,
-    tasks: AsyncMutex<JoinSet<()>>,
+    tasks: AsyncMutex<Jobs<()>>,
 }
 
 #[derive(Clone)]
@@ -101,7 +99,7 @@ pub struct Pool(Arc<Workers>);
 
 pub async fn rv_pool(workers: u64) -> Result<Pool, String> {
     let mut queue = None;
-    let mut tasks = JoinSet::new();
+    let mut tasks = Jobs::new();
     state::rv_pool(workers, |index, plan| {
         let worker = queue.get_or_insert_with(|| Arc::new(Queue {
             waiting: Mutex::default(),
@@ -129,7 +127,7 @@ pub async fn rv_worker_index(pool: Pool) -> Option<u64> {
 // future, a subsequent close can acquire it and finish draining the set.
 struct Drain<'a> {
     pool: &'a Workers,
-    tasks: Option<tokio::sync::MutexGuard<'a, JoinSet<()>>>,
+    tasks: Option<tokio::sync::MutexGuard<'a, Jobs<()>>>,
 }
 
 impl rustv_std::RvAction<(bool,), Option<bool>> for Drain<'_> {

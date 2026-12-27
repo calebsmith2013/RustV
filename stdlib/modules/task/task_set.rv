@@ -1,0 +1,172 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep opaque join handles here. RustV owns the live registrations,
+// deduplication and order in which the consumer polls completed tasks.
+use super::task_cache::state;
+use std::{
+    collections::BTreeMap,
+    future::{poll_fn, Future},
+    pin::Pin,
+    sync::{Arc, Mutex, Weak},
+    task::{Context, Poll, Wake, Waker},
+};
+use tokio::task::{JoinError, JoinHandle};
+
+struct Inbox {
+    order: Option<state::rv__Completions>,
+    consumer: Option<Waker>,
+}
+
+struct Event {
+    id: u64,
+    inbox: Weak<Mutex<Inbox>>,
+}
+
+impl Wake for Event {
+    // Ignore late notifications. A waker never owns its job or the set.
+    fn wake(self: Arc<Self>) {
+        let Some(inbox) = self.inbox.upgrade() else { return; };
+        let mut guard = inbox.lock().unwrap();
+        let (order, fresh) = state::rv__wake_job(guard.order.take().unwrap(), self.id);
+        guard.order = Some(order);
+        let consumer = if fresh { guard.consumer.take() } else { None };
+        drop(guard);
+        if let Some(waker) = consumer { waker.wake(); }
+    }
+}
+
+struct Finish(Waker);
+
+impl Drop for Finish {
+    // Notify for normal returns, panics and cancellation, including
+    // cancellation before the executor polls the task for the first time.
+    fn drop(&mut self) { self.0.wake_by_ref(); }
+}
+
+pub struct Waiting(Arc<Mutex<Inbox>>);
+
+impl Drop for Waiting {
+    // A timeout can end the wait while all children remain suspended.
+    // Retire its waker before another consumer takes the same position.
+    fn drop(&mut self) {
+        let retired = self.0.lock().unwrap().consumer.take();
+        drop(retired);
+    }
+}
+
+pub struct Jobs<T> {
+    inbox: Arc<Mutex<Inbox>>,
+    handles: BTreeMap<u64, (JoinHandle<T>, Waker)>,
+    next: u64,
+}
+
+impl<T> Jobs<T> {
+    // A group with no handles needs no background task.
+    pub fn new() -> Self {
+        Self {
+            inbox: Arc::new(Mutex::new(Inbox {
+                order: Some(state::rv__completions()), consumer: None,
+            })),
+            handles: BTreeMap::new(),
+            next: 0,
+        }
+    }
+
+    // The caller serializes consumers until this registration is dropped.
+    pub fn listening(&self) -> Waiting { Waiting(self.inbox.clone()) }
+
+    // Cancelling work does not retire it. The consumer still joins it.
+    pub fn len(&self) -> usize { self.handles.len() }
+
+    // Move the guard into the future before spawning, so even an unpolled
+    // job produces a notification if the executor discards it.
+    pub fn spawn<F>(&mut self, F work)
+    where
+        F: Future<Output = T> + Send + 'static,
+        T: Send + 'static,
+    {
+        let id = self.next;
+        self.next = id.checked_add(1).expect("task group exhausted its job identifiers");
+        let event = Waker::from(Arc::new(Event { id, inbox: Arc::downgrade(&self.inbox) }));
+        let finish = Finish(event.clone());
+        {
+            let mut inbox = self.inbox.lock().unwrap();
+            inbox.order = Some(state::rv__track_job(inbox.order.take().unwrap(), id));
+        }
+        let handle = tokio::spawn(async move {
+            let _finish = finish;
+            work.await
+        });
+        self.handles.insert(id, (handle, event));
+    }
+
+    // Take the next notification or register the sole consumer while
+    // holding the same mutex. Drop a displaced waker outside that mutex.
+    fn candidate(&self, &mut Option<Waker> waiting) -> Option<u64> {
+        let mut inbox = self.inbox.lock().unwrap();
+        let (order, next) = state::rv__poll_job(inbox.order.take().unwrap());
+        inbox.order = Some(order);
+        let retired = inbox.consumer.take();
+        if next.is_none() { inbox.consumer = waiting.take(); }
+        drop(inbox);
+        drop(retired);
+        next
+    }
+
+    // The finish guard can run just before the executor publishes the
+    // result. Polling with the job's waker rearms that exact registration.
+    fn collect(&mut self, Option<&Waker> consumer) -> Poll<Option<Result<T, JoinError>>> {
+        if self.handles.is_empty() { return Poll::Ready(None); }
+        let mut waiting = consumer.cloned();
+        for _ in 0..self.handles.len() {
+            let Some(id) = self.candidate(&mut waiting) else { return Poll::Pending; };
+            let (handle, event) = self.handles.get_mut(&id).unwrap();
+            let ready = Pin::new(handle).poll(&mut Context::from_waker(event));
+            if let Poll::Ready(value) = ready {
+                let mut inbox = self.inbox.lock().unwrap();
+                inbox.order = Some(state::rv__forget_job(inbox.order.take().unwrap(), id));
+                drop(inbox);
+                self.handles.remove(&id);
+                return Poll::Ready(Some(value));
+            }
+        }
+        // Bound each poll even when the executor reschedules immediately.
+        if let Some(waker) = waiting { waker.wake(); }
+        Poll::Pending
+    }
+
+    // A cancelled wait leaves all uncollected work in the group.
+    pub fn poll_join_next(&mut self, &mut Context<'_> cx) -> Poll<Option<Result<T, JoinError>>> {
+        self.collect(Some(cx.waker()))
+    }
+
+    // Suspend only if the set is nonempty and no job can be collected.
+    pub async fn join_next(&mut self) -> Option<Result<T, JoinError>> {
+        let _waiting = self.listening();
+        await_rust(poll_fn(|cx| self.poll_join_next(cx)))
+    }
+
+    // Do not register a consumer for a nonblocking reap.
+    pub fn try_join_next(&mut self) -> Option<Result<T, JoinError>> {
+        match self.collect(None) {
+            Poll::Ready(value) => value,
+            Poll::Pending => None,
+        }
+    }
+
+    // Preserve completed results even when cancelling the rest.
+    pub fn abort_all(&self) {
+        for (handle, _) in self.handles.values() { handle.abort(); }
+    }
+
+    // An interrupted shutdown leaves the remaining handles joinable.
+    pub async fn shutdown(&mut self) {
+        self.abort_all();
+        while await_rust(self.join_next()).is_some() {}
+    }
+}
+
+impl<T> Drop for Jobs<T> {
+    // Dropping a group must not detach its uncollected jobs.
+    fn drop(&mut self) { self.abort_all(); }
+}

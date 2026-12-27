@@ -229,8 +229,9 @@ build/url_scope.rs: $(URL_SOURCES) core/url/url_idna.bin core/url/url_mappings.b
 # Native RustV implements comparison, sockets, TLS and HTTP. Lowering writes
 # to stdout, so use the same staging and change detection as emit-module.
 build/task_signal.rs: stdlib/modules/task/task_signal.rv
+build/task_set.rs: stdlib/modules/task/task_set.rv
 build/task_buffer.rs: stdlib/modules/task/task_buffer.rv
-NATIVE_ADAPTERS := build/hash_compare.rs build/task_buffer.rs build/task_signal.rs build/net_host.rs build/socket_io.rs build/tls_client.rs \
+NATIVE_ADAPTERS := build/hash_compare.rs build/task_buffer.rs build/task_set.rs build/task_signal.rs build/net_host.rs build/socket_io.rs build/tls_client.rs \
     build/http_listener.rs build/http_server.rs
 build/http_listener.rs build/http_server.rs: build/%.rs: stdlib/modules/http/%.rv
 build/hash_compare.rs: stdlib/modules/hash/hash_compare.rv
