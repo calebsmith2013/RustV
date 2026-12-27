@@ -5538,6 +5538,15 @@ python3 tools/contracts.py compiler.entrypoints --stage 2 --from-input 0 --cases
 build/contracts/test-lab --verify-suites compiler.entrypoints build/contracts/entrypoints.json
 ```
 
+Run `python3 tools/contracts.py compiler.entrypoints compiler.dispatch --stage 2 --from-input 0 --cases 256`
+to exercise all eight selection bits. The tests check the list of SDK
+archives, flag order, the eight-thread ceiling and how often the driver
+reads SDK features. [Target checks](../tests/contracts/compiler/dispatch.rv)
+compare short, full and oversize target lists in plain text and JSON.
+Only the first five columns can add target names. The same sweep checks
+U+0000 through U+00FF at the start and end of target identifiers and counts
+version file reads for SDK manifests with missing or duplicate fields.
+
 The [import trials](../tests/contracts/compiler/entrypoints.rv) combine
 33 local adapters, five modules that can start parallel work and four
 services. The 5,280 inputs vary three embedded flags independently.

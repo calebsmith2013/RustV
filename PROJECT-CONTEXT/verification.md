@@ -2383,6 +2383,16 @@ counters. The formatters receive text after escaping. Run
 multibyte text. Require unchanged JSON bytes, the same formatted lines
 as the small snapshot and empty stdout on both rejection paths.
 
+Run `python3 tools/contracts.py compiler.entrypoints compiler.dispatch --stage 2 --from-input 0 --cases 256 --measure-stdlib --timeout 1200`
+for the archive and backend policies in `compiler/entrypoints.rv` and
+capability rows in `compiler/targets.rv`. Check both callbacks independently
+when workers are disabled. Include 0, 8, 9 and `MAX_INT` CPUs and duplicate
+or partial SDK feature lines. Exercise target lists with zero through six
+bytes. Only five positions may produce names. Unknown columns must use
+the fallback diagnostic and plain text must skip JSON quoting. Use the same sweep
+for `valid_target` to cover U+0000 through U+00FF in target names.
+Reject missing or duplicate identity fields before opening the version file.
+
 Run `python3 tools/contracts.py compiler.entrypoints --stage 2 --from-input 0 --cases 5280 --measure-stdlib --timeout 1200`.
 In `test_compiler_import_order`, vary the embedded flags independently
 and compare exact prelude imports. Check the SDK helper even after a

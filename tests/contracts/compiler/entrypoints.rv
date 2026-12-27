@@ -352,3 +352,51 @@ fn test_compiler_backend_flags() -> result<unit> {
         ok(())
     })
 }
+
+// Feature names must be whole lines. Duplicate markers add no flags and
+// a reported CPU count is bounded before it becomes a command argument.
+fn test_compiler_backend_limits() -> result<unit> {
+    trials(|n| {
+        let marker = "parallel-frontend";
+        let bad = " "+marker+"\n"+marker+"-x\ndata-libs\0\n";
+        let good = "data-libs\r\n"+marker+"\r\ndata-libs\n"+marker;
+        for available in [0,1,2,7,8,9,MAX_INT,n] {
+            for enabled in [true,false] {
+                let mut reads = 0;
+                let mut queries = 0;
+                let mode = BackendMode(true,false,true,false,false,true,true);
+                let options = backend_flags(mode,|| { queries+=1; available },
+                    || { reads+=1; if enabled { good } else { bad } });
+                test.equal((queries,reads),(1,1));
+                let mut expected = list<text>();
+                if enabled { push(expected,"--cfg"); push(expected,"rustv_data"); }
+                push(expected,"-Copt-level=3");
+                push(expected,"-Coverflow-checks=yes");
+                if enabled && available>1 {
+                    let workers = if available>=8 { 8 } else { available };
+                    push(expected,"-Zthreads="+int_text(workers));
+                }
+                test.equal(options,expected);
+                test.expect(list_len(options)<=5,"unexpected extra flag");
+            }
+        }
+        let mut calls = 0;
+        let mut reads = 0;
+        let external = BackendMode(false,false,false,true,false,false,true);
+        let flags = backend_flags(external,|| { calls+=1; n },|| { reads+=1; good });
+        test.equal(flags,[]);
+        test.expect(!shared_sdk(true,false,true,true,|| { test.expect(false,"external SDK probe"); true }),"external used local SDK");
+        test.equal((calls,reads),(0,0));
+        for enabled in [false,true] {
+            let files = native_archives(enabled,enabled,enabled,enabled,true,true);
+            test.equal(list_len(files),if enabled { 5 } else { 1 });
+            test.equal(files[0],("rustv_std","librustv_std.rlib",none::<text>()));
+            test.expect(is_none(list_get(files,list_len(files))),"extra archive");
+            if enabled {
+                test.equal(files[1].2,some("components/http/deps"));
+                test.equal(files[4].0,"rustv_lantern");
+            }
+        }
+        ok(())
+    })
+}

@@ -377,3 +377,86 @@ fn test_compiler_pack_version() -> result<unit> {
         ok(())
     })
 }
+
+// Mode strings can end before the fifth target. An extra byte must not
+// create a sixth label or shift a diagnostic onto the WebAssembly target.
+fn test_compiler_capability_limits() -> result<unit> {
+    trials(|n| {
+        let labels = ["full","portable","sync","web","playground"];
+        let mut modes = "";
+        let mut expected = list<text>();
+        for i in 0..7 {
+            test.equal(capability_targets(modes),expected);
+            let joined = text_join(expected,", ");
+            test.equal(capability_description(modes,"-"),"Targets include "+joined);
+            let calls: task.Slot<int> = task.slot();
+            let plain = capability_row(false,MAX_INT,"call","edge",modes,"-","",|s| {
+                task.slot_publish(calls,0,1);
+                s
+            });
+            test.equal(plain,"call edge  "+joined);
+            test.equal(task.slot_read(calls).revision,0);
+            let row = capability_row(true,n,"std","edge",modes,"-","",|s| {
+                let before = task.slot_read(calls).revision;
+                test.expect(task.slot_publish(calls,before,before),"untracked quote");
+                "\""+s+"\""
+            });
+            let quoted = [for s in expected { "\""+s+"\"" }];
+            test.equal(row,"{\"kind\":\"std\",\"name\":\"edge\",\"targets\":["+
+                       text_join(quoted,",")+"],\"requires\":null,\"installed\":true}");
+            test.equal(task.slot_read(calls).revision,2+list_len(expected));
+            let allowed = i==5 || ((n>>i)&1)==1;
+            text_append(modes,if allowed { "X" } else { "-" });
+            if i<5 && allowed { push(expected,labels[i]); }
+        }
+        for column in [5,6,MAX_INT] {
+            let message = option_ok_or(target_problem(column,false,"std","edge","full"),"no hint")?;
+            test.equal(message,"std edge is unavailable in this target\n  = Use `rustv build` with the full SDK.");
+            test.equal(target_problem(column,false,"std","edge",""),none());
+        }
+        ok(())
+    })
+}
+
+// Enumerate the byte-sized scalars in both positions of a target name.
+// Repeat a field at the very end, beyond unrelated entries. An invalid
+// manifest must not ask the driver to read a version file.
+fn test_compiler_manifest_limits() -> result<unit> {
+    trials(|n| {
+        let mut c = "";
+        text_push_codepoint(c,n%256);
+        let alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+        let first = text_contains(alphabet,c);
+        let rest = first || text_contains("-_.",c);
+        test.equal(valid_target(c),first);
+        test.equal(valid_target(c+"x"),first);
+        test.equal(valid_target("x"+c),rest);
+        test.equal(valid_target("x"+c+"z"),rest);
+        test.expect(!valid_target(""),"empty target");
+
+        let key = "commit-hash: ";
+        let mut fields = ["portable","target: a","host: b",key+"c"];
+        for i in 0..n%65 { push(fields,"other: "+int_text(i)); }
+        test.equal(sdk_field(fields,key),ok("c"));
+        push(fields,key+int_text(n));
+        let issue = "duplicate SDK field "+key;
+        test.equal(sdk_field(fields,key),err(issue));
+        let mut reads = 0;
+        let pack = sdk_pack(text_join(fields,"\n"),"pack","a","b","c","v",|| {
+            reads+=1;
+            ok("v")
+        });
+        test.equal(pack,err(issue));
+        for (input,absent) in [("portable\nhost: b\ncommit-hash: c","target: "),
+                               ("portable\ntarget: a\ncommit-hash: c","host: "),
+                               ("portable\ntarget: a\nhost: b","commit-hash: ")] {
+            let missing = sdk_pack(input,"pack","a","b","c","v",|| {
+                reads+=1;
+                ok("v")
+            });
+            test.equal(missing,err("missing SDK field "+absent));
+        }
+        test.equal(reads,0);
+        ok(())
+    })
+}
