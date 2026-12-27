@@ -256,3 +256,37 @@ fn _host_cpuid(fn(int) -> (int,int,int,int) query) -> option<text> {
     }
     _host_brand(buf.from_octets(octets)?,false)
 }
+
+// A shorter VM reply can still provide the first word, the count of free
+// pages. Never consult a rejected reply or read past the supplied buffer.
+fn _host_mach_free(bool success, int count, int capacity, fn(int) -> int word) -> option<int> {
+    if !success || count == 0 || count > capacity { return none(); }
+    some(word(0))
+}
+
+// The Darwin CPU flavor supplies four consecutive counters. Idle is third.
+fn _host_mach_cpu(bool success, int count, fn(int) -> int word) -> option<(int,int)> {
+    if !success || count != 4 { return none(); }
+    _host_mach_ticks(count,2,word)
+}
+
+// The supported Darwin targets store multiword sysctl fields low byte first.
+// Call only after checking the size of the entire record.
+fn _host_darwin_u64(int offset, fn(int) -> int read) -> int {
+    _host_word(offset,read) + 4294967296*_host_word(offset+4,read)
+}
+
+// The first two 64-bit words of xsw_usage hold the total and available
+// bytes. An unavailable swap reading must leave physical memory usable.
+fn _host_mach_swap(int size, fn(int) -> int read) -> (option<int>,option<int>) {
+    if size != 32 { return (none(),none()); }
+    (some(_host_darwin_u64(0,read)),some(_host_darwin_u64(8,read)))
+}
+
+// Only the signed seconds field of timeval contributes to whole seconds.
+fn _host_mach_uptime(int now, int size, fn(int) -> int read) -> option<int> {
+    if size != 16 { return none(); }
+    let boot = _host_darwin_u64(0,read);
+    if boot > 9223372036854775807 { return none(); }
+    _host_elapsed(now,boot)
+}

@@ -253,3 +253,32 @@ fn test_host_processor_labels() -> result<unit> {
         ok(())
     })
 }
+
+fn test_host_mach_replies() -> result<unit> {
+    trials(|n| {
+        let words = [n%4294967296,42,73,9];
+        let first = words[0];
+        test.equal(_host_mach_free(true,n%38+1,38,|i| words[i]),some(first));
+        test.equal(_host_mach_cpu(true,4,|i| words[i]),some((first+124,73)));
+        test.equal(_host_darwin_u64(0,|i| (n >> (8*i))%256),n);
+        let empty = list<int>();
+        test.equal(_host_mach_free(false,38,38,|i| empty[i]),none());
+        test.equal(_host_mach_free(true,0,38,|i| empty[i]),none());
+        test.equal(_host_mach_free(true,39,38,|i| empty[i]),none());
+        test.equal(_host_mach_cpu(false,4,|i| empty[i]),none());
+        let boot = n%9223372036854775808;
+        test.equal(_host_mach_uptime(n,16,|i| (boot >> (8*i))%256),some(n-boot));
+        test.equal(_host_mach_uptime(HOST_MAX_INT,16,|i| 255),none());
+        test.equal(_host_mach_uptime(0,16,|i| 1),none());
+        let swap = _host_mach_swap(32,|i| {
+            if i < 8 { (n >> (8*i))%256 } else { ((HOST_MAX_INT-n) >> (8*(i-8)))%256 }
+        });
+        test.equal(swap,(some(n),some(HOST_MAX_INT-n)));
+        for count in [0,1,2,3,5,15,17,31,33,HOST_MAX_INT] {
+            test.equal(_host_mach_cpu(true,count,|i| empty[i]),none());
+            test.equal(_host_mach_swap(count,|i| empty[i]),(none(),none()));
+            test.equal(_host_mach_uptime(n,count,|i| empty[i]),none());
+        }
+        ok(())
+    })
+}

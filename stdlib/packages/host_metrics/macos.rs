@@ -1,96 +1,95 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{rustv, Memory, Ticks};
 use std::{
-    ffi::CStr,
-    mem::{size_of, zeroed},
+    ffi::{c_char, c_void, CStr},
     ptr,
     sync::OnceLock,
     time::{SystemTime, UNIX_EPOCH},
 };
 
-// mach/mach_init.h. libc deprecated this binding and mach2 0.4 does not
-// export it. Use the system symbol with the native mach_port_t type.
+// Mach reports counts in 32-bit words. Check these declarations against
+// both Darwin SDK layouts in tests/programs/packages/host_layout.c.
+const HOST_CPU_LOAD_INFO: i32 = 3;
+const HOST_VM_INFO64: i32 = 4;
+const SC_PAGESIZE: i32 = 29;
+
+#[repr(C, align(8))]
+struct VmStats([u32; 38]);
+
 unsafe extern "C" {
-    fn mach_host_self() -> libc::mach_port_t;
+    fn mach_host_self() -> u32;
+    fn host_statistics(host: u32, flavor: i32, data: *mut i32, count: *mut u32) -> i32;
+    fn host_statistics64(host: u32, flavor: i32, data: *mut i32, count: *mut u32) -> i32;
+    fn sysctlbyname(
+        name: *const c_char,
+        data: *mut c_void,
+        size: *mut usize,
+        new_value: *mut c_void,
+        new_size: usize,
+    ) -> i32;
 }
 
 // Retain a single send right for the process, independent of sample count.
-fn host() -> libc::mach_port_t {
-    static PORT: OnceLock<libc::mach_port_t> = OnceLock::new();
+fn host() -> u32 {
+    static PORT: OnceLock<u32> = OnceLock::new();
     // SAFETY: no pointer arguments. The host port is shared within this process.
     *PORT.get_or_init(|| unsafe { mach_host_self() })
 }
 
-// SAFETY: callers must select a plain integer or C record with no invalid
-// bit patterns and a kernel entry of precisely that type.
-unsafe fn scalar<T>(name: &CStr) -> Option<T> {
-    let mut out: T = unsafe { zeroed() };
-    let mut size = size_of::<T>();
-    // SAFETY: name is NUL-terminated. Output points to size writable bytes,
-    // and passing a null new-value pointer requests a read only.
+// Read-only sysctl with a bounded buffer. No typed reads of kernel memory.
+fn query(name: &CStr, out: &mut [u8]) -> Option<usize> {
+    let mut size = out.len();
+    // SAFETY: name is NUL-terminated. The output has size writable bytes
+    // and the null new-value pointer requests a read only.
     let rc = unsafe {
-        libc::sysctlbyname(
+        sysctlbyname(
             name.as_ptr(),
-            (&mut out as *mut T).cast(),
+            out.as_mut_ptr().cast(),
             &mut size,
             ptr::null_mut(),
             0,
         )
     };
-    (rc == 0 && size == size_of::<T>()).then_some(out)
+    (rc == 0 && size <= out.len()).then_some(size)
+}
+
+fn scalar<const N: usize>(name: &CStr) -> Option<[u8; N]> {
+    let mut data = [0; N];
+    (query(name, &mut data)? == N).then_some(data)
 }
 
 pub fn memory() -> Option<Memory> {
-    // SAFETY: hw.memsize is a 64-bit integer. The statistics flavor, output
-    // type and count are tied by the Mach API, which measures in integers.
-    let total = unsafe { scalar::<u64>(c"hw.memsize") }?;
-    let mut pages: libc::vm_statistics64 = unsafe { zeroed() };
-    let mut count = libc::HOST_VM_INFO64_COUNT;
+    let total = u64::from_ne_bytes(scalar(c"hw.memsize")?);
+    let mut pages = VmStats([0; 38]);
+    let mut count = pages.0.len() as u32;
+    // SAFETY: the flavor selects a vm_statistics64 record. The aligned
+    // buffer holds count writable words. Neither pointer is retained.
     let result = unsafe {
-        libc::host_statistics64(
-            host(),
-            libc::HOST_VM_INFO64,
-            ptr::addr_of_mut!(pages).cast(),
-            &mut count,
-        )
+        host_statistics64(host(), HOST_VM_INFO64, pages.0.as_mut_ptr().cast(), &mut count)
     };
-    if result != libc::KERN_SUCCESS || count == 0 {
-        return None;
-    }
-    let page_size = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).ok()?;
-    // SAFETY: vm.swapusage returns xsw_usage. The kernel reports bytes.
-    let swap = unsafe { scalar::<libc::xsw_usage>(c"vm.swapusage") };
-    rustv::rv__host_mach_memory(
-        total,
-        pages.free_count.into(),
-        page_size,
-        swap.as_ref().map(|s| s.xsu_total),
-        swap.as_ref().map(|s| s.xsu_avail),
-    )
-    .map(Memory::from_counters)
+    let free = rustv::rv__host_mach_free(
+        result == 0, count.into(), pages.0.len() as u64,
+        |i| u64::from(pages.0[i as usize]),
+    )?;
+    // SAFETY: this Darwin selector takes no pointer arguments.
+    let size = u64::try_from(unsafe { super::sysconf(SC_PAGESIZE) }).ok()?;
+    let mut swap = [0; 32];
+    let length = query(c"vm.swapusage", &mut swap).unwrap_or(0);
+    let (capacity, available) =
+        rustv::rv__host_mach_swap(length as u64, |i| u64::from(swap[i as usize]));
+    rustv::rv__host_mach_memory(total, free, size, capacity, available).map(Memory::from_counters)
 }
 
 pub fn cpu() -> Option<Ticks> {
-    // SAFETY: host_cpu_load_info contains only integer counters. The flavor
-    // and count match the writable record and the call retains no pointer.
-    let mut load: libc::host_cpu_load_info = unsafe { zeroed() };
-    let mut count = libc::HOST_CPU_LOAD_INFO_COUNT;
+    let mut ticks = [0u32; 4];
+    let mut count = ticks.len() as u32;
+    // SAFETY: the flavor selects four CPU state counters. Each occupies
+    // one writable word in ticks and the call retains no pointer.
     let result = unsafe {
-        libc::host_statistics(
-            host(),
-            libc::HOST_CPU_LOAD_INFO,
-            ptr::addr_of_mut!(load).cast(),
-            &mut count,
-        )
+        host_statistics(host(), HOST_CPU_LOAD_INFO, ticks.as_mut_ptr().cast(), &mut count)
     };
-    if result != libc::KERN_SUCCESS || count != libc::HOST_CPU_LOAD_INFO_COUNT {
-        return None;
-    }
-    let (total, idle) = rustv::rv__host_mach_ticks(
-        load.cpu_ticks.len() as u64,
-        libc::CPU_STATE_IDLE as u64,
-        |i| u64::from(load.cpu_ticks[i as usize]),
-    )?;
+    let (total, idle) =
+        rustv::rv__host_mach_cpu(result == 0, count.into(), |i| u64::from(ticks[i as usize]))?;
     Some(Ticks {
         p_total: total,
         p_idle: idle,
@@ -100,40 +99,26 @@ pub fn cpu() -> Option<Ticks> {
 }
 
 pub fn uptime() -> Option<u64> {
-    // SAFETY: the boot-time sysctl returns a timeval record.
-    let boot = unsafe { scalar::<libc::timeval>(c"kern.boottime") }?;
+    let mut boot = [0; 16];
+    let size = query(c"kern.boottime", &mut boot)?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
-    rustv::rv__host_elapsed(now, u64::try_from(boot.tv_sec).ok()?)
+    rustv::rv__host_mach_uptime(now, size as u64, |i| u64::from(boot[i as usize]))
+}
+
+fn processors(name: &CStr) -> Option<u64> {
+    u64::try_from(i32::from_ne_bytes(scalar(name)?)).ok()
 }
 
 pub fn logical_processors() -> Option<u64> {
-    // SAFETY: hw.logicalcpu returns a signed 32-bit integer.
-    let count = unsafe { scalar::<i32>(c"hw.logicalcpu") }?;
-    u64::try_from(count).ok()
+    processors(c"hw.logicalcpu")
 }
 
 pub(super) fn processor_details(_: Option<u64>) -> (Option<String>, Option<u64>) {
-    // SAFETY: hw.physicalcpu returns the active core count as a signed int.
-    let cores = unsafe { scalar::<i32>(c"hw.physicalcpu") }.and_then(|n| u64::try_from(n).ok());
-    (brand(), cores)
+    (brand(), processors(c"hw.physicalcpu"))
 }
 
 fn brand() -> Option<String> {
     let mut label = [0u8; 512];
-    let mut size = label.len();
-    // SAFETY: the NUL-terminated name selects a read-only sysctl. The
-    // supplied size is the number of writable bytes in label.
-    let rc = unsafe {
-        libc::sysctlbyname(
-            c"machdep.cpu.brand_string".as_ptr(),
-            label.as_mut_ptr().cast(),
-            &mut size,
-            ptr::null_mut(),
-            0,
-        )
-    };
-    if rc != 0 {
-        return None;
-    }
-    rustv::rv__host_brand(label.get(..size)?.into(), true)
+    let size = query(c"machdep.cpu.brand_string", &mut label)?;
+    rustv::rv__host_brand(label[..size].into(), true)
 }

@@ -930,10 +930,14 @@ Linux sums ordered, disjoint online CPU ranges in RustV before falling back
 to sysconf. Keep this independent of process affinity. The Unix load adapter
 passes the count and three values to RustV. Reject partial samples, negative
 readings and nonfinite values.
-On macOS, keep the Mach record layout and sysctl calls in the host.
-RustV checks the page product, reads CPU ticks with the platform idle index
-and subtracts the boot timestamp. The Mach free count includes speculative
-pages. Test the values independently of platform access with the same suite.
+On macOS, keep the single host port and the aligned Mach output buffer in
+the adapter. The SDK reads the system symbols directly. RustV accepts
+the first VM word from a short reply but requires all four CPU counters.
+The VM free count includes speculative pages. RustV checks the page product,
+decodes the two little-endian swap counters and subtracts the signed boot
+seconds. A partial swap record leaves physical memory usable. Check these
+sizes, field offsets and selectors on Intel and ARM with `make check-standard`
+(`tests/programs/packages/host_layout.c`).
 `_host_brand` validates and trims only the bytes before the first NUL.
 The macOS sysctl must include a terminator. Windows x86-64 can use all
 48 bytes. `_host_cpuid` checks the maximum extended leaf before reading

@@ -113,10 +113,17 @@ pub fn parallelism() -> Option<u64> {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+unsafe extern "C" {
+    fn getloadavg(values: *mut f64, count: i32) -> i32;
+    #[cfg(target_os = "macos")]
+    fn sysconf(name: i32) -> std::ffi::c_long;
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn load() -> Option<Load> {
     let mut loads = [0.0; 3];
     // SAFETY: getloadavg receives a writable array of exactly three doubles.
-    let count = unsafe { libc::getloadavg(loads.as_mut_ptr(), 3) };
+    let count = unsafe { getloadavg(loads.as_mut_ptr(), 3) };
     let (one, five, fifteen) =
         rustv::rv__host_load(count.try_into().ok()?, loads[0], loads[1], loads[2])?;
     Some(Load { p_one: one, p_five: five, p_fifteen: fifteen })
