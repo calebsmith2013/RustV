@@ -489,7 +489,10 @@ suspended child tasks with `make check-standalone-sdk`. `stdlib/modules/time.rs`
 elapsed time through the driver clock to preserve controlled clocks in
 hosted tests. Check `tests/programs/concurrency/local_services.rv` on
 its own and together with a source that spawns a child. Both cases are
-part of `tests/stages/runtime_selection.py`.
+part of `tests/stages/runtime_selection.py`. Keep the parser probe
+`standalone_syntax.rv` separate. The portable installer runs the same
+utilities but excludes `std syntax` in `bootstrap/targets.rs`. Both probes
+execute in `tests/sdk/standalone.py`.
 The RustV loop in `core/runtime/blocking_jobs.rv` polls one future. The
 adapter in `stdlib/modules/task/task_serial.rv` keeps a private pending bit
 and condition variable. A wake before the wait is retained, duplicate wakes

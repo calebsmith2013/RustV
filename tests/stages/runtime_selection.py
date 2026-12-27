@@ -80,6 +80,11 @@ with TemporaryDirectory(prefix="RustV entry ") as tmp:
         services = ROOT / "tests/programs/concurrency/local_services.rv"
         selection(driver, root, services, serial=True)
         selection(driver, root, services, other, parallel=True)
+        # The portable installer exercises the utilities too. Syntax is
+        # available to the source-built and standalone SDKs.
+        syntax = services.with_name("standalone_syntax.rv")
+        selection(driver, root, syntax, serial=True)
+        selection(driver, root, syntax, other, parallel=True)
         subprocess.run([driver, "build", services, "-o", app], check=True, timeout=120)
         assert run(app) == (0, b"utilities\n", b"")
         main.write_text('use std log; fn main() { log.debug("root"); }', encoding="utf-8")

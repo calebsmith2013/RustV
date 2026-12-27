@@ -76,7 +76,8 @@ def check(kit, work):
 
     for name, expected in (("task_jobs", "tasks"), ("task_scope", "scoped"),
                            ("task_pools", "pool scopes"), ("task_stats", "ok"),
-                           ("parallel", "parallel iterators"), ("local_services", "utilities")):
+                           ("parallel", "parallel iterators"), ("local_services", "utilities"),
+                           ("standalone_syntax", "syntax")):
         shutil.copyfile(callbacks.with_name(name + ".rv"), source)
         run(compiler, "build", source, "-o", app)
         assert run(app).stdout.strip() == expected, name

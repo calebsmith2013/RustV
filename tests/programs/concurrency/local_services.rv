@@ -3,7 +3,6 @@ use std color;
 use std env;
 use std glob;
 use std ids;
-use std syntax;
 use std time;
 use std uuid;
 use std xml;
@@ -23,8 +22,6 @@ fn main() -> result<unit> {
     if !glob.matches_segments("???","雪") { return err("glob"); }
     if color.hex(color.rgb(255,0,0))!="#ff0000" { return err("color"); }
     if xml.elements("<root><item/></root>")?!=["root","item"] { return err("markup"); }
-    let tree = syntax.parse("rust","fn example() { value(); }")?;
-    if list_len(syntax.nodes(tree,["function_item"],2))!=1 { return err("syntax"); }
     print("utilities");
     ok(())
 }
