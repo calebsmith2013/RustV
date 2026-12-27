@@ -171,24 +171,44 @@ fn test_net_ports_and_half_close() -> result<unit> {
 }
 
 fn test_net_last_reference() -> result<unit> {
-    let listener = net.tcp_listen("127.0.0.1:0")?;
-    let copy = listener;
-    test.expect(is_none(net.tcp_accept(copy, 0)?), "empty queue");
-    net.listener_close(listener);
-    net.listener_close(copy);
-    let err(closed) = net.tcp_accept(copy, 0) else { return err("accepted after close"); };
-    test.equal(closed, "socket closed");
-    let replacement = net.tcp_listen(copy.address)?;
-    net.listener_close(replacement);
-    let udp = net.udp_bind("127.0.0.1:0")?;
-    let alias = udp;
-    net.udp_close(udp);
-    net.udp_close(alias);
-    let other = net.udp_bind(alias.address)?;
-    let err(done) = net.udp_receive(alias, 0) else { return err("received after close"); };
-    test.equal(done, "socket closed");
-    net.udp_close(other);
-    ok(())
+    trials(|n| {
+        let listener = net.tcp_listen("127.0.0.1:0")?;
+        let copy = listener;
+        let mode = n%3;
+        if mode == 1 { test.expect(is_none(net.tcp_accept(copy,0)?),"empty TCP queue"); }
+        if mode == 2 { test.expect(is_none(net.ws_accept(copy,0)?),"empty upgrade queue"); }
+        net.listener_close(listener);
+        let err(closed) = net.tcp_accept(copy,0) else { return err("accepted after close"); };
+        test.equal(closed,"socket closed");
+        net.listener_close(copy);
+
+        // A cancelled wait can leave the poll thread holding one snapshot
+        // until it processes the removal. An idle listener has no waiter.
+        let mut bound = net.tcp_listen(copy.address);
+        if mode != 0 {
+            for delay in [1,2,4,8,16,32,64,128,256,512] {
+                if is_ok(bound) { break; }
+                sleep(delay);
+                bound = net.tcp_listen(copy.address);
+            }
+        }
+        let replacement = bound?;
+        test.equal((replacement.address,replacement.port),(copy.address,copy.port));
+        let err(old) = net.ws_accept(copy,0) else { return err("revived listener"); };
+        test.equal(old,"socket closed");
+        net.listener_close(replacement);
+
+        let udp = net.udp_bind("127.0.0.1:0")?;
+        let alias = udp;
+        net.udp_close(udp);
+        net.udp_close(alias);
+        let other = net.udp_bind(alias.address)?;
+        test.equal((other.address,other.port),(alias.address,alias.port));
+        let err(done) = net.udp_receive(alias,0) else { return err("received after close"); };
+        test.equal(done,"socket closed");
+        net.udp_close(other);
+        ok(())
+    })
 }
 
 fn test_net_pending_close() -> result<unit> {
@@ -303,4 +323,49 @@ fn test_net_start_tls() -> result<unit> {
     })?;
     net.listener_close(listener);
     ok(())
+}
+
+// Abandon one read with a partial header or body. The other direction
+// must remain usable, and a retry with a different limit or read mode
+// must recover the original bytes without consuming the next frame.
+fn test_net_split_retry() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let client = net.tcp_connect(room.address,SOCKET_MS)?;
+    let some(server) = net.tcp_accept(room,SOCKET_MS)? else { return err("accept"); };
+    net.listener_close(room);
+    let checked = trials(|n| {
+        let size = 1+draw(n,1)%512;
+        let payload = sample_bytes(n,size);
+        let prefix = option_ok_or(bytes.from_octets([0,0,size>>8,size&255]),"prefix")?;
+        let frame = bytes.concat(prefix,payload);
+        let cut = if n%6<4 { 1+n%6 } else { 4+draw(n,2)%size };
+        net.tcp_write(client,frame[..cut],SOCKET_MS)?;
+        let framed = (n/6)%2==0;
+        if framed {
+            test.equal(net.tcp_receive_frame(server,size,2)?,none());
+        } else {
+            test.equal(net.tcp_read_exact(server,size+4,2)?,none());
+        }
+        test.equal(net.tcp_read_exact(server,0,SOCKET_MS)?,some(b""));
+        let reply = sample_bytes(draw(n,3),1+n%13);
+        net.tcp_send_frame(server,reply,SOCKET_MS)?;
+        test.equal(net.tcp_receive_frame(client,bytes.len(reply),SOCKET_MS)?,some(reply));
+
+        let rest = bytes.concat(frame[cut..],hex"00000002a55a");
+        net.tcp_write(client,rest,SOCKET_MS)?;
+        if framed {
+            test.equal(net.tcp_read_exact(server,4,SOCKET_MS)?,some(prefix));
+            test.equal(net.tcp_read_exact(server,size,SOCKET_MS)?,some(payload));
+        } else {
+            let err(problem) = net.tcp_receive_frame(server,size-1,SOCKET_MS)
+                else { return err("short receive limit"); };
+            test.equal(problem,"TCP message exceeds the receive limit");
+            test.equal(net.tcp_receive_frame(server,size,SOCKET_MS)?,some(payload));
+        }
+        test.equal(net.tcp_receive_frame(server,2,SOCKET_MS)?,some(hex"a55a"));
+        ok(())
+    });
+    net.tcp_close(client);
+    net.tcp_close(server);
+    checked
 }

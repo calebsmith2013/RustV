@@ -2153,7 +2153,17 @@ transaction test checks fixed boundaries and bound application statements.
 It rejects status flags that would allow a batch to start outside a
 transaction or report success while the transaction is still open.
 The [TCP checks](../tests/contracts/stdlib/net.rv) verify that old handles
-stay closed after a failed upgrade.
+stay closed after a failed upgrade. They also pause a read partway through
+a length field or the payload. The peer must still receive a reply. A retry
+using the other read mode must recover the original bytes and leave the next
+frame intact, even after a receive limit one byte too small.
+
+Run `python3 tools/contracts.py stdlib.net --stage 2 --cases 256 --seed 1643137 --timeout 1200`
+to repeat the loopback exchanges. The port reuse check closes aliases,
+binds the original address again and verifies that the old handles remain
+closed. Idle listeners and UDP sockets must release their ports immediately.
+After canceling a pending accept, the poll thread has up to 1,023 ms of
+scheduled retry delays to release its last reference.
 
 Run `python3 tools/contracts.py stdlib.socket_io --stage 2 --from-draw 0 --cases 1024 --seed 1501137 --sdk-coverage`
 to check writes split across buffers. The [in-memory writer](../tests/contracts/socket_fixture.rv)

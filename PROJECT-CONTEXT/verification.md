@@ -3610,6 +3610,14 @@ per task before its operation times out. In `net_lifetime.rv`, close
 from inside the accept callback and check the revision after closing
 through multiple aliases.
 
+In `test_net_split_retry`, alternate exact and framed reads after a partial
+header or body and check a sentinel frame after the retry. Keep the
+same-address rebind in `test_net_last_reference`. A canceled TCP or
+WebSocket accept can leave a listener in a poll snapshot until the next
+refresh in `stdlib/modules/platform/socket_ready.rv`. Only those cases
+retry the bind. Keep the immediate checks for idle listeners and UDP,
+then use the old aliases while the replacements own the ports.
+
 Run `python3 tools/contracts.py stdlib.socket_io --stage 2 --from-draw 0 --cases 1024 --seed 1501137 --sdk-coverage`.
 `tools/contract_adapters.py` links `tests/contracts/support.rv` and the
 portable property to a native RustV sink and the selected stage's
