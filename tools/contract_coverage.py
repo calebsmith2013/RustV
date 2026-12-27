@@ -42,12 +42,20 @@ CODEC_MODULES = {
     "snappy.rs": ("snappy",),
 }
 
-# Zstandard also includes the read and write loops without the SDK.
-# Measure these in io_read.rs and io_write.rs, not as slice kernels.
+# The standalone fixture reaches helpers shared by compressed and ordinary files.
+CODEC_ADAPTERS = {
+    "snap.rs": "stdlib/snap/lib.rv", "snap_raw.rs": "stdlib/snap/raw.rv",
+    "zstd.rs": "stdlib/zstd/lib.rv", "zstd_bulk.rs": "stdlib/zstd/bulk.rv",
+    "zstd_stream.rs": "stdlib/zstd/stream.rv", "zstd_blocks.rs": "stdlib/zstd/block_io.rv",
+    "io_input_blocks.rs": "stdlib/modules/io/input_blocks.rv",
+    "io_output_blocks.rs": "stdlib/modules/io/output_blocks.rv",
+}
+# Even the adapters shared with regular file streams are included in
+# the standalone codec. Record their entries in the direct fixture only.
 # OS-specific PCM drivers link separately from the safe playback host.
 # Rebuild them from the same snapshot even on hosts that cannot run them.
 PCM_OUTPUTS = {"rustv_audio_device.rs", "pcm_alsa.rs", "pcm_audio_queue.rs", "pcm_wave_out.rs", "pcm_unavailable.rs"}
-STANDALONE_OUTPUTS = {*CODEC_MODULES, "block_io.rs", *PCM_OUTPUTS}
+STANDALONE_OUTPUTS = {*CODEC_MODULES, *CODEC_ADAPTERS, "block_io.rs", *PCM_OUTPUTS}
 
 
 def worker_environment(parent, *, timed=False):
@@ -83,7 +91,8 @@ def trial_environment(args):
 # Native SDK adapters keep their spelling when lowered. Both the RustV
 # source and the lowered module must name the same methods, even when two
 # implementations provide rv_invoke. Bodies use ordinary block syntax.
-NATIVE_ADAPTER = ("stdlib/modules/", "stdlib/audio/", "stdlib/audio_device/", "stdlib/packages/", "stdlib/parquet/")
+NATIVE_ADAPTER = ("stdlib/modules/", "stdlib/audio/", "stdlib/audio_device/", "stdlib/packages/",
+                  "stdlib/parquet/", "stdlib/snap/", "stdlib/zstd/")
 NATIVE_ITEM = re.compile(
     r"^impl(?=[\s<])([^{;]*)\{|^(\})|"
     r"^[ \t]*(?:pub(?:\([^)]+\))?[ \t]+)?(?:(?:async|unsafe|const|extern)[ \t]+)*"

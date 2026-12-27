@@ -41,8 +41,13 @@ with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
     work = Path(tmp)
     exe = work / ("zstandard.exe" if os.name == "nt" else "zstandard")
     env = dict(os.environ, RUSTV_CORE_DIR=str(BUILD))
+    source = work / "zstandard_tests.rs"
+    importer = BUILD / ("rustv-import.exe" if os.name == "nt" else "rustv-import")
+    with source.open("wb") as output:
+        subprocess.run([importer, "--project", "lower", ROOT / "tests/programs/formats/zstandard.rv"],
+                       stdout=output, check=True, cwd=ROOT, timeout=60)
     subprocess.run(["rustc", "--edition=2021", "--test", "-O", "-C", "overflow-checks=yes",
-                    ROOT / "tests/programs/formats/zstandard.rs", "-o", exe], env=env, check=True, timeout=180)
+                    source, "-o", exe], env=env, check=True, timeout=180)
     subprocess.run([exe], cwd=work, check=True, timeout=60)
     if program := shutil.which("zstd"):
         exchange(work, exe, program)

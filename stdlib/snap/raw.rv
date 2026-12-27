@@ -1,0 +1,52 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{rustv, Error};
+
+/// Return the largest encoded block length, or zero if it cannot fit.
+pub fn max_compress_len(usize size) -> usize {
+    unwrap_or(usize::try_from(rustv::rv_snappy_bound(size as int)), 0)
+}
+
+/// Validate the Snappy size prefix and convert it to a native slice length.
+pub fn decompress_len(&[u8] data) -> result<usize, Error> {
+    let result = rustv::rv_snappy_size(data);
+    if !result.p_valid {
+        return err(Error("invalid Snappy page length"));
+    }
+    usize::try_from(result.p_size).map_err(|_| Error("Snappy page too large"))
+}
+
+pub struct Encoder(list<u8>);
+
+impl Encoder {
+    /// Allocate a reusable encoder table for raw Snappy blocks.
+    pub fn new() -> Self {
+        Self(list![0; rustv::rv_snappy_space() as usize])
+    }
+
+    /// Encode one raw block into the supplied slice and return the bytes written.
+    pub fn compress(&mut self, &[u8] data, &mut [u8] output) -> result<usize, Error> {
+        let n = rustv::rv_snappy_pack(data, output, &mut self.0);
+        if n == 0 {
+            return err(Error("invalid Snappy page size or short output"));
+        }
+        ok(n as usize)
+    }
+}
+
+pub struct Decoder;
+
+impl Decoder {
+    /// Create a stateless raw Snappy decoder.
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Decode one block, distinguishing empty output from a failed operation.
+    pub fn decompress(&mut self, &[u8] data, &mut [u8] output) -> result<usize, Error> {
+        let n = rustv::rv_snappy_unpack(data, output);
+        n.checked_sub(1)
+            .map(|size| size as usize)
+            .ok_or(Error("invalid Snappy block or short output"))
+    }
+}

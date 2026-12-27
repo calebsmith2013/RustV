@@ -28,6 +28,10 @@ the SDK. [Writer tests](parquet_partial.rv) run separately with
 | [Kernel](kernel/README.md) | Native, device, media and SDL routines |
 | [Lantern](lantern/README.md) | Game state and engine calculations |
 
+The [codec fixture](codec_fixture.rv) links the same native adapters
+as Parquet. Its [generated input suite](stdlib/codec_streams.rv)
+checks page and stream behavior separately from the kernel tests.
+
 The [runner tests](../contract_runner.py) exercise attribution, snapshots
 and coverage. Keep the [reviewed checks](../../tools/test_lab/checks.tsv)
 aligned with the specific assertions they describe.

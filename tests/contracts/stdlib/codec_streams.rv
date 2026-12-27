@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+
+// The fixture writes two independent frames, skips an intervening
+// application marker, then reads the stream across short transfers.
+host fn codec_frames(bytes left, bytes right, int chunk) -> result<bytes>;
+
+fn test_codec_streams() -> result<unit> {
+    trials(|n| {
+        let first = sample_bytes(n,n%129);
+        let second = if n%7==0 { b"" } else { sample_bytes(draw(n,0),draw(n,1)%193) };
+        let result = codec_frames(first,second,1+draw(n,2)%23)?;
+        if bytes.concat(first,second)!=result {
+            return err("frame boundary changed concatenated data");
+        }
+        ok(())
+    })
+}

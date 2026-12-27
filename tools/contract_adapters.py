@@ -11,6 +11,7 @@ TIMERS = "stdlib.timer_dispatch"
 SERIAL = "stdlib.serial_dispatch"
 CHANNEL = "stdlib.channel_errors"
 PARQUET = "stdlib.parquet_records"
+CODECS = "stdlib.codec_streams"
 SOCKET = "stdlib.socket_io"
 PCM = "stdlib.pcm_output"
 WEB = "stdlib.web_adapters"
@@ -22,6 +23,7 @@ HOST = {
     PCM: "tests/contracts/pcm_fixture.rv",
     PARQUET: "tests/contracts/parquet_fixture.rv",
     SOCKET: "tests/contracts/socket_fixture.rv",
+    CODECS: "tests/contracts/codec_fixture.rv",
     WEB: "tests/contracts/web_fixture.rv",
 }
 STREAM = "tests/contracts/web_stream.rv"
@@ -50,6 +52,7 @@ SOURCES = {
     # The typed row API is part of the SDK. No separately linked copy.
     PARQUET: {},
     SOCKET: {"wire.rs": "stdlib/modules/net/socket_io.rv"},
+    CODECS: contract_coverage.CODEC_ADAPTERS,
     WEB: {
         "color_host.rs": "stdlib/modules/color/adapter.rv",
         "raster_host.rs": "stdlib/modules/raster/adapter.rv",
@@ -65,6 +68,10 @@ def files(name):
         return {HOST[name], *SOURCES[name].values(), "core/runtime/timer_queue.rv"}
     if name == PCM:
         return {HOST[name], *SOURCES[name].values(), *PCM_CORE, *PCM_FIXTURES.values(), PCM_STREAM}
+    if name == CODECS:
+        kernels = {f"core/compression/{stem}.rv" for group in contract_coverage.CODEC_MODULES.values()
+                   for stem in group}
+        return {HOST[name], *SOURCES[name].values(), *kernels, "core/io/io_prefix.rv", "core/io/io_send.rv"}
     if name == BLOCKING:
         return {HOST[name], *SOURCES[name].values(), "core/runtime/blocking_jobs.rv"}
     return {HOST[name], *SOURCES[name].values()} | ({STREAM, MEDIA} if name == WEB else set())
@@ -108,6 +115,13 @@ def build(work, root, driver, suite, timeout, env, measured):
     if name == BLOCKING:
         run(driver, "emit-sync", "--inline", root / "core/runtime/blocking_jobs.rv",
             "-o", "blocking_policy.rs")
+    if name == CODECS:
+        # The standalone packages cannot depend on the SDK's test sink.
+        # Reuse their real core inputs and instrument only the wrappers.
+        output = work / "build"
+        standalone = [*contract_coverage.CODEC_MODULES, "block_io.rs"]
+        contract_coverage.emit_modules(work, [output / file for file in standalone])
+        child["RUSTV_CORE_DIR"] = str(output)
     if name == WEB:
         # Re-emit plain cores so this separately linked test never claims
         # SDK lines. Only select the browser conditions in the adapters.

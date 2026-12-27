@@ -7,5 +7,7 @@ Archive, packet, encryption and delimited-record fixtures.
 - [`byte_comparison.rv`](byte_comparison.rv) checks equal buffers and full HMAC tags on the native and web targets.
 - [`crypto.rv`](crypto.rv)
 - [`csv_records.rv`](csv_records.rv)
+- [`snappy.rv`](snappy.rv) checks raw block limits and overlapping copies.
+- [`zstandard.rv`](zstandard.rv) checks streaming, page bounds and partial errors. Run both with `make check-codecs`.
 
 [Program index](../README.md) · [Test drivers](../../README.md)

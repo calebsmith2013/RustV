@@ -1,13 +1,15 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 
-#[path = "../../../stdlib/snap/lib.rs"]
-mod snappy;
+mod snappy {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/snap.rs"));
+}
 use snappy::raw::{decompress_len, max_compress_len, Decoder, Encoder};
 
-fn decode(data: &[u8], expected: &[u8]) {
+fn decode(&[u8] data, &[u8] expected) {
     assert_eq!(decompress_len(data).unwrap(), expected.len());
-    let mut out = vec![0xff; expected.len() + 1];
+    let mut out = list![0xff; expected.len() + 1];
     let n = Decoder::new().decompress(data, &mut out).unwrap();
     assert_eq!(n, expected.len());
     assert_eq!(&out[..n], expected);
@@ -22,13 +24,13 @@ fn literals_and_copies() {
     decode(&[11, 0, b'a', 39, 1, 0, 0, 0], b"aaaaaaaaaaa");
     // A 65536-byte literal and a four-byte offset outside the 16-bit range.
     let bytes = [b'A', b'B', b'C', b'D'].repeat(16384);
-    let mut encoded = vec![0x84, 0x80, 4, 244, 255, 255];
+    let mut encoded = list![0x84, 0x80, 4, 244, 255, 255];
     encoded.extend_from_slice(&bytes);
     encoded.extend_from_slice(&[15, 0, 0, 1, 0]);
     decode(&encoded, &[bytes.as_slice(), b"ABCD"].concat());
     // The long literal forms are also legal for short strings.
     for bytes in 1..=4 {
-        let mut literal = vec![3, (59 + bytes) << 2, 2];
+        let mut literal = list![3, (59 + bytes) << 2, 2];
         literal.resize(bytes as usize + 2, 0);
         literal.extend_from_slice(b"abc");
         decode(&literal, b"abc");
@@ -40,8 +42,8 @@ fn bounded_round_trips() {
     let mut encoder = Encoder::new();
     for n in [0, 1, 4, 5, 60, 61, 127, 128, 257, 65535, 65536, 131073] {
         for pattern in [1, 19, 251] {
-            let data: Vec<u8> = (0..n).map(|i| (i % pattern) as u8).collect();
-            let mut encoded = vec![0; max_compress_len(n)];
+            let data: list<u8> = (0..n).map(|i| (i % pattern) as u8).collect();
+            let mut encoded = list![0; max_compress_len(n)];
             let size = encoder.compress(&data, &mut encoded).unwrap();
             decode(&encoded[..size], &data);
             if n > 4096 {

@@ -8,6 +8,11 @@ Handle ownership, local I/O and read and write operations connect
 - [`io_read.rs`](io_read.rs)
 - [`io_write.rs`](io_write.rs)
 
+[Input blocks](input_blocks.rv) and [output blocks](output_blocks.rv)
+lend slices to the RustV stream loops and preserve the original system
+error across callbacks. The [Zstandard adapter](../../zstd/README.md)
+uses the same code for files and in-memory buffers.
+
 See [the io API](../../../docs/api/io.md) for caller-visible
 behavior and [the adapter index](../README.md) for shared build inputs.
 

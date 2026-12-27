@@ -24,6 +24,19 @@ check-project-tools: compiler build/rustv2
 	build/rustv2 mcp --stdio --project "$$work/demo" < tests/stages/project/requests.jsonl > "$$work/replies"; \
 	build/rustv1 run tests/stages/project/replies.rv -- "$$work/replies"
 
+# The standalone adapters share no dependencies with the application runtime.
+build/snappy_tests.rs: tests/programs/formats/snappy.rv build/rustv-import $(GENERATOR_RULES)
+	$(call emit_source,build/rustv-import --project lower $<,,,stdout)
+
+build/test-snappy: build/snappy_tests.rs build/snappy.rs build/snap.rs build/snap_raw.rs
+	$(call compile_staged,RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 -O -C overflow-checks=yes --test $<)
+
+.PHONY: check-codecs
+check-codecs: build/test-snappy build/zstandard.rs build/block_io.rs $(CODEC_ADAPTERS)
+	build/test-snappy
+	python3 tests/library/zstandard.py
+
+check-bootstrap: check-codecs
 check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs build/sound.rs build/light_pass.rs build/lantern_api.rs bootstrap-report check-project-tools
 	cmp build/sdk_image.rs build/sdk_image-stage2.rs
 	build/rustv2 --emit-embedded-sdk -o build/sdk_image-stage3.rs
@@ -499,11 +512,8 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/zstandard.rs build/zstandard-stage2.rs
 	build/rustv2 emit-sync $(BLOCK_IO_SOURCES) -o build/block_io-stage2.rs
 	cmp build/block_io.rs build/block_io-stage2.rs
-	python3 tests/library/zstandard.py
 	build/rustv2 emit-sync --slices core/compression/snappy.rv -o build/snappy-stage2.rs
 	cmp build/snappy.rs build/snappy-stage2.rs
-	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 -O -C overflow-checks=yes --test tests/programs/formats/snappy.rs -o build/test-snappy
-	build/test-snappy
 	build/rustv2 emit-sync core/system/host_counters.rv $(METRIC_SOURCES) -o build/host_counters-stage2.rs
 	cmp build/host_counters.rs build/host_counters-stage2.rs
 	build/rustv2 emit-sync core/system/volume_roots.rv -o build/volume_roots-stage2.rs

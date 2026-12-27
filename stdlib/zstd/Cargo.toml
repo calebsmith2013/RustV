@@ -7,4 +7,7 @@ description = "RustV Zstandard streams and the page API used by Parquet"
 publish = false
 
 [lib]
-path = "lib.rs"
+path = "../../bootstrap/native_library.rs"
+
+[lints.rust]
+unsafe_code = "forbid"

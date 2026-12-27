@@ -1596,6 +1596,15 @@ would also pull the stream loops into the slice-only kernel tests.
 standalone package to Rust metadata without the SDK.
 
 The standalone Parquet codec crates cannot call `rustv_std` probes.
+Keep the shared byte callbacks in `CODEC_ADAPTERS` too. The
+`stdlib.codec_streams` fixture uses the normal uninstrumented core
+sources and inserts body counters only into the separately linked
+native wrappers. This distinguishes those entries from SDK calls.
+Run `make check-codecs` and `python3 tools/contracts.py stdlib.codec_streams --stage 2 --cases 128 --sdk-coverage --timeout 1200`.
+A terminal I/O error can leave a partial block in the underlying file.
+The failed stream must reject further data so no prefix is replayed.
+An interruption without progress remains retryable.
+
 `tools/contract_coverage.py` emits their normal SDK files from the
 snapshot. `tools/contract_kernels.py` measures these sources in the
 slice build. Keep `CODEC_MODULES` in `mk/library.mk` order. The discovery

@@ -173,6 +173,9 @@ for suite_name, required in {
     "stdlib.math_f32": {"core/math/angles.rv", "core/math/elementary.rv"},
     "compiler.operations": {"compiler/operations.rv"},
     "stdlib.net_tls": {"tests/contracts/tls_peer.rv"},
+    "stdlib.codec_streams": {"tests/contracts/codec_fixture.rv", "core/io/io_send.rv",
+                             "core/io/io_prefix.rv", "core/compression/zstd_frame.rv",
+                             "core/compression/snappy.rv", *contract_coverage.CODEC_ADAPTERS.values()},
     "stdlib.channel_errors": {"stdlib/modules/task/task_error.rv", "tests/contracts/channel_fixture.rv"},
     "stdlib.parquet_records": {"tests/contracts/parquet_fixture.rv"},
     "stdlib.socket_io": {"stdlib/modules/net/socket_io.rv", "tests/contracts/socket_fixture.rv"},
@@ -392,6 +395,7 @@ for stem, targets in {
     "channel_errors": {"bytes.concat"},
     "pcm_output": {"wav.encode_pcm16"},
     "socket_io": {"bytes.concat"},
+    "codec_streams": {"bytes.concat"},
     "web_adapters": {"bytes.join", "bytes.from_octets"},
     "time_zones": {"time.zone_offset", "time.format_zoned"},
     "url_inputs": {"url.host", "url.ip", "url.parse", "url.resolve",
@@ -1494,16 +1498,20 @@ fn test_fixed() -> bool { "trials(" != "" }
     streams = [first / "build" / name for name in ("io_read.rs", "io_write.rs")]
     blocks = first / "build/block_io.rs"
     sites = contract_sites.SdkCoverage({"core/bytes/bytes.rv", "core/initrd/cpio.rv", *outputs[blocks.name]})
-    contract_coverage.emit_modules(first, [output, *streams, *codecs, blocks], sites)
+    wrappers = [first / "build" / name for name in contract_coverage.CODEC_ADAPTERS]
+    contract_coverage.emit_modules(first, [output, *streams, *codecs, *wrappers, blocks], sites, native=True)
     for sdk_output in [output, *streams]:
         assert "contract_probes::site" in sdk_output.read_text(encoding="utf-8"), sdk_output.name
-    for package_output in [*codecs, blocks]:
+    for package_output in [*codecs, *wrappers, blocks]:
         assert "contract_probes::" not in package_output.read_text(encoding="utf-8"), package_output.name
     # Compile the actual package without linking rustv_std. A leaked
     # probe would introduce a dependency on the SDK that uses the codec.
-    subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=metadata",
-                    "--crate-name=zstd", ROOT / "stdlib/zstd/lib.rs", "-o", first / "libzstd.rmeta"],
-                   env=dict(os.environ, RUSTV_CORE_DIR=str(first / "build")), check=True, timeout=60)
+    for codec in ("snap", "zstd"):
+        subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--emit=metadata",
+                        "-Funsafe-code", "--crate-name", codec, ROOT / "bootstrap/native_library.rs",
+                        "-o", first / f"lib{codec}.rmeta"],
+                       env=dict(os.environ, RUSTV_CORE_DIR=str(first / "build"), CARGO_PKG_NAME=codec),
+                       check=True, timeout=60)
     body = output.read_text(encoding="utf-8").split("pub fn rv_len(", 1)[1].split("\n}", 1)[0]
     assert "424242" in body
     assert "424242" not in (frozen / "core/bytes/bytes.rv").read_text(encoding="utf-8")
@@ -1624,6 +1632,11 @@ impl<T: Writer> Writer for Buffer<T> {
     wire, = [s for s in chosen if s["name"] == "stdlib.socket_io"]
     assert wire["properties"] == ["test_socket_vector_prefix"]
     replay = Namespace(**{**vars(native), "replay": 0})
+    streams, = contracts.select(report["suites"], ["stdlib.codec_streams"])
+    assert streams["properties"] == ["test_codec_streams"]
+    contracts.run_batch([streams], replay, None, frozen)
+    assert streams["passed"], streams["error"]
+    assert streams["results"]["test_codec_streams"]["inputs"] == 1
     contracts.run_batch([wire], replay, None, frozen)
     assert wire["passed"], wire["error"]
     assert wire["results"]["test_socket_vector_prefix"]["inputs"] == 1

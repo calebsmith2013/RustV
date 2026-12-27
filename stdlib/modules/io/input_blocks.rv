@@ -1,0 +1,54 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Borrow the caller's buffer directly. RustV plans each slice, including
+// the retry after an interruption. Keep the OS error for native callers.
+use super::rustv;
+use std::io::{self, Read};
+
+/// Read once, mapping interruption to a retry and retaining terminal errors.
+fn attempt(
+    &mut impl Read input,
+    &mut [u8] part,
+    &mut option<io::Error> cause,
+) -> result<option<int>, text> {
+    match input.read(part) {
+        ok(n) => ok(some(n as int)),
+        err(e) if e.kind() == io::ErrorKind::Interrupted => ok(none()),
+        err(e) => {
+            *cause = some(e);
+            err(String::new())
+        }
+    }
+}
+
+/// Fill a block or report clean initial EOF when the read is optional.
+pub(crate) fn fill_input(
+    &mut impl Read input,
+    &mut [u8] data,
+    bool optional,
+) -> io::Result<bool> {
+    let mut cause = none();
+    let mut eof = false;
+    rustv::rv__fill_input(len(data) as int, optional, |offset, count| {
+        let part = &mut data[offset as usize..][..count as usize];
+        let n = attempt(input, part, &mut cause)?;
+        eof = n == some(0);
+        ok(n)
+    })
+    .map_err(|message| {
+        cause.unwrap_or_else(|| {
+            let kind = if eof { io::ErrorKind::UnexpectedEof } else { io::ErrorKind::InvalidData };
+            io::Error::new(kind, message)
+        })
+    })
+}
+
+/// Consume up to the requested byte limit using a fixed scratch buffer.
+pub(crate) fn drain_input(&mut impl Read input, int limit) -> io::Result<int> {
+    let mut buffer = [0; 8192];
+    let mut cause = none();
+    rustv::rv__collect_input(limit, len(buffer) as int, false, |size| {
+        attempt(input, &mut buffer[..size as usize], &mut cause)
+    })
+    .map_err(|message| cause.unwrap_or_else(|| io::Error::new(io::ErrorKind::InvalidData, message)))
+}

@@ -3745,6 +3745,14 @@ The Zstandard tests measure the compression code separately.
 
 ## Check compression kernels
 
+Run `make check-codecs` to build the native RustV [Snappy](../tests/programs/formats/snappy.rv)
+and [Zstandard](../tests/programs/formats/zstandard.rv) tests. When a `zstd`
+command is installed, the test exchanges frames in both directions. The
+[stream trials](../tests/contracts/stdlib/codec_streams.rv) compare joined
+bytes with decoded frames across skippable markers. They also check the
+unwritten byte after each Snappy output and the prefix left by a failed
+Zstandard page. Run `python3 tools/contracts.py stdlib.codec_streams --stage 2 --cases 128`.
+
 ```sh
 python3 tools/contracts.py kernel.snappy kernel.zstandard --stage 2 --cases 1024 --seed 917338 --sdk-coverage
 python3 tools/contracts.py kernel.snappy --replay 1

@@ -14,6 +14,8 @@ fn library_source(text file) -> bool {
          text.starts_with(file, "stdlib/packages/") ||
          text.starts_with(file, "stdlib/parquet/") ||
          text.starts_with(file, "stdlib/modules/color/") ||
+         text.starts_with(file, "stdlib/modules/io/") ||
+         text.starts_with(file, "stdlib/snap/") || text.starts_with(file, "stdlib/zstd/") ||
          text.starts_with(file, "stdlib/modules/qr/") ||
          text.starts_with(file, "stdlib/modules/raster/") ||
          text.starts_with(file, "stdlib/modules/sdl/") ||

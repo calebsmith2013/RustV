@@ -1727,6 +1727,7 @@ Integrity	stdlib.regex_budget	test_regex_unicode_fold_offsets	regex.compile rege
 Limits	lantern.particles	test_lantern_burst_limits	lantern.sparks	Sample stationary bursts at both edges and reject excess counts, nonfinite motion, invalid timing and off-screen travel.
 Limits	lantern.particles	test_lantern_emitter_limits	lantern.particles	Bound particle cycles, phase rounding and color, including a trajectory where only the tail leaves the canvas.
 Integrity	stdlib.socket_io	test_socket_vector_prefix	bytes.concat	Compare concatenated chunks with the exact prefix accepted through joined and split socket adapters after a pending poll, including empty parts and a final write error.
+Integrity	stdlib.codec_streams	test_codec_streams	bytes.concat	Compare joined frame contents with independent Snappy and Zstandard block checks, cursor guards and a skipped application marker
 Integrity	stdlib.web_adapters	test_web_adapters	bytes.from_octets bytes.join	Compare borrowed pixels and packed tiles, clip sprites, check rotation and stereo output caps, and retain storage charges until the last stream owner closes.
 Limits	compiler.source_sites	test_compiler_site_boundaries	compiler.source_positions compiler.source_table	Keep repeated and reversed byte offsets in registration order through the final Unicode scalar and emit exactly one row per site
 Limits	kernel.packed	test_kernel_integer_blends	kernel.sdl_blit_generated kernel.sdl_blit_pixels	Check straight, premultiplied and multiplied ARGB lanes, tint rounding, saturation and rejection of short rows

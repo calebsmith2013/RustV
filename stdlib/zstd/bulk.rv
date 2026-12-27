@@ -1,0 +1,93 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{rustv, zstd_safe};
+use std::io::{self, Cursor};
+use std::marker::PhantomData;
+
+// Parquet reserves the page budget and appends at the current length.
+// Lend only that allocation. On error leave every previous page intact.
+/// Lend only the reserved tail and restore the original length on failure.
+fn append(
+    &mut Cursor<&mut list<u8>> dest,
+    usize limit,
+    impl FnOnce(&mut [u8]) -> option<usize> encode,
+) -> io::Result<usize> {
+    let at = len(dest.get_ref());
+    let available = dest.get_ref().capacity() - at;
+    if dest.position() != at as int || limit > available {
+        return err(io::ErrorKind::WriteZero.into());
+    }
+    let buffer = dest.get_mut();
+    buffer.resize(at + limit, 0);
+    let some(n) = encode(&mut buffer[at..]).filter(|n| *n <= limit) else {
+        buffer.truncate(at);
+        return err(io::ErrorKind::InvalidData.into());
+    };
+    buffer.truncate(at + n);
+    dest.set_position((at + n) as int);
+    ok(n)
+}
+
+pub struct Compressor<'a> {
+    list<u8> work,
+    int level,
+    PhantomData<&'a ()> marker,
+}
+
+impl Compressor<'static> {
+    /// Prepare reusable compression buffers for one page at a time.
+    pub fn new(i32 level) -> io::Result<Self> {
+        let mut work = list![0; rustv::rv_zstd_encode_space() as usize];
+        if !rustv::rv_zstd_encode_init(&mut work) {
+            return err(io::ErrorKind::InvalidInput.into());
+        }
+        ok(Self {
+            work,
+            level: level.max(0) as int,
+            marker: PhantomData,
+        })
+    }
+
+    /// Append one independent frame after the cursor’s existing prefix.
+    pub fn compress_to_buffer(
+        &mut self,
+        &[u8] input,
+        &mut Cursor<&mut list<u8>> dest,
+    ) -> io::Result<usize> {
+        let bound = zstd_safe::compress_bound(len(input));
+        append(dest, bound, |output| {
+            let n = rustv::rv_zstd_pack_page(input, output, &mut self.work, self.level);
+            (n != 0).then_some(n as usize)
+        })
+    }
+}
+
+pub struct Decompressor<'a> {
+    list<u8> work,
+    list<u8> block,
+    PhantomData<&'a ()> marker,
+}
+
+impl Decompressor<'static> {
+    /// Allocate reusable tables and one block for decoding pages.
+    pub fn new() -> io::Result<Self> {
+        ok(Self {
+            work: list![0; rustv::rv_zstd_decode_space() as usize],
+            block: list![0; rustv::rv_zstd_block_size() as usize],
+            marker: PhantomData,
+        })
+    }
+
+    /// Decode into the existing allocation after the cursor’s prefix.
+    pub fn decompress_to_buffer(
+        &mut self,
+        &[u8] input,
+        &mut Cursor<&mut list<u8>> dest,
+    ) -> io::Result<usize> {
+        let available = dest.get_ref().capacity() - len(dest.get_ref());
+        append(dest, available, |output| {
+            let n = rustv::rv_zstd_unpack_page(input, output, &mut self.work, &mut self.block);
+            (n as usize).checked_sub(1)
+        })
+    }
+}

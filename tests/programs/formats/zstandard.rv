@@ -1,12 +1,14 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 #![forbid(unsafe_code)]
 
-#[path = "../../../stdlib/zstd/lib.rs"]
-mod zstandard;
+mod zstandard {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/zstd.rs"));
+}
 use std::io::{self, Read, Write};
 use zstandard::{Decoder, Encoder};
 
-fn encode(bytes: &[u8], level: u64, chunk: usize) -> Vec<u8> {
+fn encode(&[u8] bytes, int level, usize chunk) -> list<u8> {
     let mut encoder = Encoder::new(Vec::new(), level).unwrap();
     for part in bytes.chunks(chunk) {
         encoder.write_all(part).unwrap();
@@ -14,17 +16,17 @@ fn encode(bytes: &[u8], level: u64, chunk: usize) -> Vec<u8> {
     encoder.finish().unwrap()
 }
 
-fn decode(bytes: &[u8]) -> io::Result<Vec<u8>> {
+fn decode(&[u8] bytes) -> io::Result<list<u8>> {
     let mut decoder = Decoder::new(bytes, 27);
     let mut result = Vec::new();
     decoder.read_to_end(&mut result)?;
-    Ok(result)
+    ok(result)
 }
 
 #[test]
 fn block_sizes_and_flush() {
     for n in [0, 1, 2, 11, 32, 4095, 131071, 131072, 131073, 393216] {
-        let bytes: Vec<u8> = (0..n).map(|i| (i % 251) as u8).collect();
+        let bytes: list<u8> = (0..n).map(|i| (i % 251) as u8).collect();
         for level in [1, 3] {
             let data = encode(&bytes, level, 43);
             assert_eq!(data, encode(&bytes, level, 262144));
@@ -59,7 +61,7 @@ fn blocks_and_frame_boundaries() {
     assert_eq!(decode(&frames).unwrap(), plain);
     assert!(decode(&skip[..10]).is_err());
     assert!(decode(&frames[..frames.len() - 1]).is_err());
-    for i in 0..coded.len() {
+    for i in 0..len(coded) {
         assert!(decode(&coded[..i]).is_err(), "accepted {i}-byte prefix");
     }
 }
@@ -109,19 +111,19 @@ fn frame_checks() {
 
 struct Short<T>(T, bool);
 impl<T: Read> Read for Short<T> {
-    fn read(&mut self, dest: &mut [u8]) -> io::Result<usize> {
+    fn read(&mut self, &mut [u8] dest) -> io::Result<usize> {
         self.1 = !self.1;
         if self.1 {
-            return Err(io::ErrorKind::Interrupted.into());
+            return err(io::ErrorKind::Interrupted.into());
         }
-        let n = dest.len().min(3);
+        let n = len(dest).min(3);
         self.0.read(&mut dest[..n])
     }
 }
 
 impl<T: Write> Write for Short<T> {
-    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        self.0.write(&data[..data.len().min(2)])
+    fn write(&mut self, &[u8] data) -> io::Result<usize> {
+        self.0.write(&data[..len(data).min(2)])
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -147,9 +149,9 @@ fn short_transfers() {
     assert!(limited.finish().is_err());
 }
 
-fn pack_page(data: &[u8], encoder: &mut zstandard::bulk::Compressor<'static>) -> Vec<u8> {
+fn pack_page(&[u8] data, &mut zstandard::bulk::Compressor<'static> encoder) -> list<u8> {
     let mut buffer = b"earlier".to_vec();
-    buffer.reserve(zstandard::zstd_safe::compress_bound(data.len()));
+    buffer.reserve(zstandard::zstd_safe::compress_bound(len(data)));
     let mut cursor = io::Cursor::new(&mut buffer);
     cursor.set_position(7);
     let n = encoder.compress_to_buffer(data, &mut cursor).unwrap();
@@ -165,22 +167,22 @@ fn pack_page(data: &[u8], encoder: &mut zstandard::bulk::Compressor<'static>) ->
 }
 
 fn unpack_page(
-    data: &[u8],
-    size: usize,
-    decoder: &mut zstandard::bulk::Decompressor<'static>,
-) -> io::Result<Vec<u8>> {
+    &[u8] data,
+    usize size,
+    &mut zstandard::bulk::Decompressor<'static> decoder,
+) -> io::Result<list<u8>> {
     let mut buffer = b"earlier".to_vec();
     buffer.reserve(size);
     let mut cursor = io::Cursor::new(&mut buffer);
     cursor.set_position(7);
     let result = decoder.decompress_to_buffer(data, &mut cursor);
     assert_eq!(&buffer[..7], b"earlier");
-    if result.is_err() {
+    if is_err(result) {
         assert_eq!(buffer.len(), 7);
     }
     let n = result?;
     assert_eq!(buffer.len(), n + 7);
-    Ok(buffer.split_off(7))
+    ok(buffer.split_off(7))
 }
 
 #[test]
@@ -188,7 +190,7 @@ fn page_sizes_and_reuse() {
     let mut encoder = zstandard::bulk::Compressor::new(3).unwrap();
     let mut decoder = zstandard::bulk::Decompressor::new().unwrap();
     for n in [0, 1, 255, 256, 65791, 65792, 131072, 400003] {
-        let data: Vec<u8> = (0..n).map(|i| (i % 241) as u8).collect();
+        let data: list<u8> = (0..n).map(|i| (i % 241) as u8).collect();
         let page = pack_page(&data, &mut encoder);
         assert_eq!(decode(&page).unwrap(), data);
         assert_eq!(unpack_page(&page, n, &mut decoder).unwrap(), data);
@@ -233,4 +235,140 @@ fn reference_frames() {
         *data.last_mut().unwrap() ^= 1;
         assert!(decode(&data).is_err());
     }
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::{Decoder, Encoder};
+    use std::io::{self, Read, Write};
+
+    struct Fragments<'a>(&'a [u8], bool);
+
+    impl Read for Fragments<'_> {
+        fn read(&mut self, &mut [u8] part) -> io::Result<usize> {
+            self.1 = !self.1;
+            if self.1 {
+                return err(io::ErrorKind::Interrupted.into());
+            }
+            let count = len(part).min(3);
+            self.0.read(&mut part[..count])
+        }
+    }
+
+    fn decode(&[u8] bytes) -> io::Result<list<u8>> {
+        let mut data = Vec::new();
+        Decoder::new(Fragments(bytes, false), 27).read_to_end(&mut data)?;
+        ok(data)
+    }
+
+    #[test]
+    fn interrupted_output_preserves_each_byte_and_honors_flush() {
+        #[derive(Default)]
+        struct Parts {
+            list<u8> sent,
+            bool interrupted,
+            usize flushed,
+        }
+        impl Write for Parts {
+            fn write(&mut self, &[u8] part) -> io::Result<usize> {
+                self.interrupted = !self.interrupted;
+                if self.interrupted {
+                    return err(io::ErrorKind::Interrupted.into());
+                }
+                let n = len(part).min(3);
+                self.sent.extend_from_slice(&part[..n]);
+                ok(n)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                self.flushed += 1;
+                if self.flushed == 1 { return err(io::ErrorKind::Interrupted.into()); }
+                ok(())
+            }
+        }
+        let mut enc = Encoder::new(Parts::default(), 3).unwrap();
+        enc.write_all(b"contents").unwrap();
+        enc.flush().unwrap();
+        enc.write_all(b" after flush").unwrap();
+        let out = enc.finish().unwrap();
+        assert_eq!(out.flushed, 2);
+        assert_eq!(decode(&out.sent).unwrap(), b"contents after flush");
+    }
+
+    #[test]
+    fn eof_is_optional_only_between_complete_frames() {
+        let mut enc = Encoder::new(Vec::new(), 3).unwrap();
+        enc.write_all(b"contents").unwrap();
+        let frame = enc.finish().unwrap();
+        let mut joined = frame.clone();
+        assert_eq!(decode(b"").unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        assert_eq!(decode(&frame).unwrap(), b"contents");
+        joined.extend_from_slice(&0x184d2a50u32.to_le_bytes());
+        joined.extend_from_slice(&8193u32.to_le_bytes());
+        joined.extend_from_slice(&[0; 8193]);
+        assert_eq!(decode(&joined[..joined.len()-1]).unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        assert_eq!(decode(&joined).unwrap(), b"contents");
+        joined.extend_from_slice(&frame);
+        for n in 1..len(frame) {
+            assert_eq!(decode(&joined[..joined.len()-n]).unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        }
+        assert_eq!(decode(&joined).unwrap(), b"contentscontents");
+    }
+}
+
+// The sink accepts a prefix and reports a permanent error once. If a
+// failed compressor tries that block again, the sink would now accept it.
+#[test]
+fn partial_write_never_replays_a_block() {
+    struct Sink { list<u8> data, bool fail, usize left }
+    impl Write for Sink {
+        fn write(&mut self, &[u8] part) -> io::Result<usize> {
+            if self.fail && self.left == 0 {
+                self.fail = false;
+                return err(io::ErrorKind::BrokenPipe.into());
+            }
+            let n = if self.fail { self.left.min(len(part)) } else { len(part) };
+            if self.fail { self.left -= n; }
+            self.data.extend_from_slice(&part[..n]);
+            ok(n)
+        }
+        fn flush(&mut self) -> io::Result<()> { ok(()) }
+    }
+    // One initial frame header, then a single byte of the next block.
+    let mut bytes = Vec::new();
+    let mut header = Encoder::new(&mut bytes, 1).unwrap();
+    header.flush().unwrap();
+    drop(header);
+    let keep = len(bytes) + 1;
+    let mut sink = Sink { data: Vec::new(), fail: true, left: keep };
+    let mut encoder = Encoder::new(&mut sink, 1).unwrap();
+    encoder.write_all(b"one interrupted page").unwrap();
+    assert_eq!(encoder.flush().unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+    assert!(encoder.flush().is_err());
+    assert!(encoder.write(b"other").is_err());
+    assert!(encoder.finish().is_err());
+    assert_eq!(sink.data.len(), keep);
+}
+
+// A failed read may have consumed part of a header. Do not turn the
+// next complete frame into a substitute for the missing prefix.
+#[test]
+fn partial_read_keeps_the_next_frame_unread() {
+    struct Input { list<u8> next, usize calls }
+    impl Read for Input {
+        fn read(&mut self, &mut [u8] dest) -> io::Result<usize> {
+            self.calls += 1;
+            if self.calls == 1 { dest[0] = 40; return ok(1); }
+            if self.calls == 2 { return err(io::ErrorKind::ConnectionReset.into()); }
+            self.next.as_slice().read(dest)
+        }
+    }
+    let mut input = Input { next: encode(b"remaining", 1, 4), calls: 0 };
+    let mut decoder = Decoder::new(&mut input, 27);
+    let mut data = [77u8; 16];
+    assert_eq!(decoder.read(&mut data).unwrap_err().kind(), io::ErrorKind::ConnectionReset);
+    assert!(decoder.read(&mut data).is_err());
+    assert_eq!(decoder.read(&mut []).unwrap(),0);
+    assert_eq!(data,[77; 16]);
+    drop(decoder);
+    assert_eq!(input.calls,2);
 }

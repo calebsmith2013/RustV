@@ -163,9 +163,9 @@ See `stdlib/modules/bytes/byte_search.rs` and `tests/sdk/shared_sync.py`.
 
 - `core/archive/archive.rv` replaces `tar` and defines all five archive operations. `stdlib/modules/archive.rs` owns the file and commits the finished stream. Compare decompressed records and failed writes with `python3 tests/stages/archive_writer.py` and repository snapshots with `python3 tests/gitbox/gitbox.py build/gitbox`.
 
-- `core/compression/zstd_frame.rv` drives the bounded [Zstandard](https://www.rfc-editor.org/rfc/rfc8878.html) reader for JSON snapshots. The `core/compression/zstd_*.rv` kernels own history, sequence tables, compressed literals, checksums and the archive and snapshot writer. `stdlib/zstandard.rs` supplies I/O and storage. Build `block_io.rs` from `core/io/io_prefix.rv` separately. The slice interface exports only codec entries and value records. The decoder passes `boundary` to `_fill_input` so a missing next frame ends the stream and a partial frame still fails. Skip payloads by reading a bounded prefix at a time. `core/compression/zstd_pages.rv` adds sized frames for Parquet and lends the output buffer as history. `stdlib/zstd/` supplies a private buffer adapter to Parquet and the full SDK. Both use direct local dependencies. The Rust consumer in `ports/gitbox/compat/` delegates storage to the same worker. Verify the SDK graph with `python3 tests/sdk/vendor_sources.py`. Run `make build/zstandard.rs` and `python3 tests/library/zstandard.py` with the `zstd` command installed for independent exchange tests.
+- `core/compression/zstd_frame.rv` drives the bounded [Zstandard](https://www.rfc-editor.org/rfc/rfc8878.html) reader for JSON snapshots. The `core/compression/zstd_*.rv` kernels own history, sequence tables, compressed literals, checksums and the archive and snapshot writer. `stdlib/zstd/stream.rv` supplies I/O and storage. Build `block_io.rs` from `core/io/io_prefix.rv` separately. The slice interface exports only codec entries and value records. The decoder passes `boundary` to `_fill_input` so a missing next frame ends the stream and a partial frame still fails. Skip payloads by reading a bounded prefix at a time. `core/compression/zstd_pages.rv` adds sized frames for Parquet and lends the output buffer as history. `stdlib/zstd/` supplies a private buffer adapter to Parquet and the full SDK. Both use direct local dependencies. The Rust consumer in `ports/gitbox/compat/` delegates storage to the same worker. Verify the SDK graph with `python3 tests/sdk/vendor_sources.py`. Run `make check-codecs` with the `zstd` command installed for independent exchange tests.
 
-- `core/compression/snappy.rv` handles raw [Snappy blocks](https://github.com/google/snappy/blob/main/format_description.txt) for Parquet. `stdlib/snap/` lends slices to the generated encoder and decoder. Accept four-byte offsets and overlapping copies even though the writer limits its search to 65535 bytes. The encoder falls back to a literal if a match would expand the page. Run `make build/snappy.rs`, then `RUSTV_CORE_DIR="$PWD/build" rustc --test --edition=2021 tests/programs/formats/snappy.rs -o build/test-snappy && build/test-snappy`.
+- `core/compression/snappy.rv` handles raw [Snappy blocks](https://github.com/google/snappy/blob/main/format_description.txt) for Parquet. `stdlib/snap/` lends slices to the generated encoder and decoder. Accept four-byte offsets and overlapping copies even though the writer limits its search to 65535 bytes. The encoder falls back to a literal if a match would expand the page. Run `make check-codecs` to build both adapters and the native RustV tests without a complete SDK.
 
 - `core/xml/xml.rv` replaces `quick-xml` for text and file inputs. The private native runtime in `core/native/native_core.rv` exports byte operations to the cursor. Keep the named fill callback in `_step` and the direct reader assignment in `elements` so the compiler transfers the open-tag stack. See [XML events](library.md#xml-events) and run `python3 tests/stages/xml_stream.py`.
 
@@ -390,7 +390,7 @@ advance a pipe past its limit. Run `python3 tests/stages/file_ops.py`
 and `python3 tests/library/git_updates.py`. Only an exact request fails on
 early EOF. Subtract delivered bytes before sizing the next request.
 `_fill_input` supplies offsets into borrowed buffers for WAV, stamped reads,
-staged comparisons and hash workers. `stdlib/input_blocks.rs` preserves
+staged comparisons and hash workers. `stdlib/modules/io/input_blocks.rv` preserves
 the native error and drains WAV metadata or a child diagnostic without
 allocating the skipped bytes. Only an optional block may be absent at EOF.
 Check `stdlib.io_policy` and the `input_tests` module of `rustv_modules`.
@@ -439,7 +439,7 @@ owner once and holds the temporary handle until the rename. Take it before
 the first cancellation check to invalidate every copy. Check again after
 file sync. Never report cancellation after publication. Native errors
 retain their causes. `core/io/io_send.rv` supplies byte ranges and flush retries for
-normal writers and Zstandard. Both use `stdlib/output_blocks.rs` to preserve
+normal writers and Zstandard. Both use `stdlib/modules/io/output_blocks.rv` to preserve
 errors during a partial write. A byte range in `_Send::Part` refers to a borrowed
 buffer. Hold the same lock through short writes, retries and the final
 flush to standard output. Staged writes stay buffered until flush or commit.

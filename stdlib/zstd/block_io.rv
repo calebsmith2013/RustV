@@ -1,20 +1,22 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Compile callbacks separately from the slice-only codec interface.
 include!(concat!(env!("RUSTV_CORE_DIR"), "/block_io.rs"));
 
-#[path = "../input_blocks.rs"]
+#[path = "io_input_blocks.rs"]
 mod input;
 pub(super) use input::{drain_input, fill_input};
 
-#[path = "../output_blocks.rs"]
+#[path = "io_output_blocks.rs"]
 mod output;
 pub(super) use output::write_buffer;
 
-pub(super) fn flush(out: &mut dyn std::io::Write) -> std::io::Result<()> {
-    let mut cause = None;
+/// Retry an interrupted flush and return the original error on failure.
+pub(super) fn flush(&mut dyn std::io::Write out) -> std::io::Result<()> {
+    let mut cause = none();
     rustv::rv_flush(|step| {
         output::send_once(out, &[], step).map_err(|e| {
-            cause = Some(e);
+            cause = some(e);
             String::new()
         })
     })

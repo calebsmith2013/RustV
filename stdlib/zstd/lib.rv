@@ -1,0 +1,32 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Internal adapter for the Parquet page codec and RustV streams.
+// The package name lets the workspace select this implementation without
+// editing Parquet. Only the calls needed by those consumers are supported.
+
+#[path = "zstd_stream.rs"]
+mod stream;
+
+use stream::rustv;
+pub use stream::{Decoder, Encoder};
+
+pub mod zstd_safe {
+    use super::rustv;
+
+    /// Return the allocation bound for a single compressed page.
+    pub fn compress_bound(usize size) -> usize {
+        rustv::rv_zstd_page_bound(size as int) as usize
+    }
+
+    /// Distinguish a known size from an unspecified size and an invalid header.
+    pub fn get_frame_content_size(&[u8] data) -> result<option<int>, std::io::Error> {
+        let result = rustv::rv_zstd_content_size(data);
+        if !result.p_valid {
+            return err(std::io::ErrorKind::InvalidData.into());
+        }
+        ok(result.p_known.then_some(result.p_size))
+    }
+}
+
+#[path = "zstd_bulk.rs"]
+pub mod bulk;

@@ -1,0 +1,205 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Bounded Read and Write adapters for the RustV Zstandard kernels. Keep
+//! borrowed output files usable and return the sink only after the final
+//! block has been written. The caller owns publication and durability.
+use std::io::{self, Read, Write};
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/zstandard.rs"));
+
+#[path = "zstd_blocks.rs"]
+mod blocks;
+
+/// Translate a codec failure into an invalid-data error.
+fn invalid(int code) -> io::Error {
+    let reason = match code {
+        1 => "invalid Zstandard magic",
+        2 => "invalid Zstandard frame header",
+        3 => "Zstandard frame requires a dictionary",
+        4 => "Zstandard window exceeds size limit",
+        5 => "invalid Zstandard block",
+        6 => "Zstandard content length mismatch",
+        7 => "Zstandard checksum mismatch",
+        _ => "invalid Zstandard buffer size",
+    };
+    io::Error::new(io::ErrorKind::InvalidData, reason)
+}
+
+pub struct Encoder<W> {
+    W sink,
+    int level,
+    list<u8> work,
+    list<u8> input,
+    list<u8> output,
+    bool failed,
+}
+
+impl<W: Write> Encoder<W> {
+    /// Write the frame header and allocate space for the next block.
+    pub fn new(mut W sink, int level) -> io::Result<Self> {
+        let block = rustv::rv_zstd_block_size() as usize;
+        let mut work = list![0; rustv::rv_zstd_encode_space() as usize];
+        let mut output = list![0; block + 6];
+        let head = rustv::rv_zstd_header(&mut output) as usize;
+        if head == 0 || !rustv::rv_zstd_encode_init(&mut work) {
+            return err(invalid(8));
+        }
+        blocks::write_buffer(&mut sink, &output[..head])?;
+        ok(Self {
+            sink,
+            level,
+            work,
+            input: Vec::with_capacity(block),
+            output,
+            failed: false,
+        })
+    }
+
+    /// Write one complete block, marking the last block when requested.
+    fn block(&mut self, bool last) -> io::Result<()> {
+        if self.failed { return err(io::Error::other("Zstandard frame write already failed")); }
+        // The compressor advances its history before the sink can report
+        // a short write. Never replay the block after a terminal error.
+        self.failed = true;
+        let size = rustv::rv_zstd_encode_block(
+            &self.input,
+            &mut self.output,
+            &mut self.work,
+            self.level,
+            last,
+        ) as usize;
+        if size == 0 || size > len(self.output) {
+            return err(invalid(8));
+        }
+        blocks::write_buffer(&mut self.sink, &self.output[..size])?;
+        self.failed = false;
+        clear(self.input);
+        ok(())
+    }
+
+    /// Write the last block and return the sink only after it succeeds.
+    pub fn finish(mut self) -> io::Result<W> {
+        self.block(true)?;
+        ok(self.sink)
+    }
+}
+
+impl<W: Write> Write for Encoder<W> {
+    /// Accept a prefix into the current block and emit the preceding full block.
+    fn write(&mut self, &[u8] data) -> io::Result<usize> {
+        if self.failed { return err(io::Error::other("Zstandard frame write already failed")); }
+        if is_empty(data) {
+            return ok(0);
+        }
+        let block = rustv::rv_zstd_block_size() as usize;
+        if len(self.input) == block {
+            self.block(false)?;
+        }
+        let n = len(data).min(block - len(self.input));
+        self.input.extend_from_slice(&data[..n]);
+        ok(n)
+    }
+
+    /// Emit pending bytes without ending the frame, then flush the sink.
+    fn flush(&mut self) -> io::Result<()> {
+        if self.failed { return err(io::Error::other("Zstandard frame write already failed")); }
+        if !is_empty(self.input) {
+            self.block(false)?;
+        }
+        blocks::flush(&mut self.sink)
+    }
+}
+
+pub struct Decoder<R> {
+    R source,
+    int max_log,
+    rustv::rv_ZstdStep next,
+    usize cursor,
+    list<u8> input,
+    list<u8> output,
+    bool failed,
+    list<u8> work,
+    list<u8> history,
+}
+
+impl<R: Read> Decoder<R> {
+    /// Start a streaming decoder with a maximum base-two window exponent.
+    pub fn new(R source, int max_log) -> Self {
+        let block = rustv::rv_zstd_block_size() as usize;
+        let mut work = list![0; rustv::rv_zstd_decode_space() as usize];
+        Self {
+            source,
+            max_log,
+            next: rustv::rv_zstd_begin(&mut work),
+            cursor: 0,
+            input: list![0; block],
+            output: list![0; block],
+            work,
+            history: Vec::new(),
+            failed: false,
+        }
+    }
+
+    /// Read one decoder step, including any skippable frame payload.
+    fn advance(&mut self) -> io::Result<bool> {
+        if self.next.p_error != 0 {
+            return err(invalid(self.next.p_error));
+        }
+        let skip = self.next.p_skip;
+        if skip > 0 {
+            let read = blocks::drain_input(&mut self.source, skip)?;
+            if read != skip {
+                return err(io::ErrorKind::UnexpectedEof.into());
+            }
+            self.next.p_skip = 0;
+        }
+        let count = usize::try_from(self.next.p_need).map_err(|_| invalid(8))?;
+        let input = self.input.get_mut(..count).ok_or_else(|| invalid(8))?;
+        if !blocks::fill_input(&mut self.source, input, self.next.p_boundary)? {
+            return ok(false);
+        }
+        let need = usize::try_from(self.next.p_history).map_err(|_| invalid(8))?;
+        if need > len(self.history) {
+            let target = need.checked_next_power_of_two().ok_or_else(|| invalid(8))?;
+            self.history
+                .try_reserve_exact(target - len(self.history))
+                .map_err(io::Error::other)?;
+            self.history.resize(need, 0);
+        }
+        self.next = rustv::rv_zstd_next(
+            input,
+            &mut self.work,
+            &mut self.history,
+            &mut self.output,
+            self.max_log,
+        );
+        if self.next.p_error != 0 {
+            return err(invalid(self.next.p_error));
+        }
+        if self.next.p_written > len(self.output) as int { return err(invalid(8)); }
+        self.cursor = 0;
+        ok(true)
+    }
+}
+
+impl<R: Read> Read for Decoder<R> {
+    /// Copy decoded bytes into the caller’s slice and retain any unused suffix.
+    fn read(&mut self, &mut [u8] dest) -> io::Result<usize> {
+        if is_empty(dest) {
+            return ok(0);
+        }
+        if self.failed { return err(io::Error::other("Zstandard frame read already failed")); }
+        while self.cursor == self.next.p_written as usize {
+            // A short read followed by an error has consumed part of the
+            // header or block. The next byte cannot begin a fresh retry.
+            self.failed = true;
+            let ready = self.advance()?;
+            self.failed = false;
+            if !ready { return ok(0); }
+        }
+        let n = len(dest).min(self.next.p_written as usize - self.cursor);
+        dest[..n].copy_from_slice(&self.output[self.cursor..self.cursor + n]);
+        self.cursor += n;
+        ok(n)
+    }
+}

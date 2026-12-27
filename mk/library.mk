@@ -231,6 +231,18 @@ URL_SOURCES := core/unicode/unicode_properties.rv core/url/url_address.rv core/u
 build/url_scope.rs: $(URL_SOURCES) core/url/url_idna.bin core/url/url_mappings.bin build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::unicode::shared::rustv $(URL_SOURCES))
 
+# Standalone page packages and shared short-I/O adapters are native RustV.
+build/snap.rs: stdlib/snap/lib.rv
+build/snap_raw.rs: stdlib/snap/raw.rv
+build/zstd.rs: stdlib/zstd/lib.rv
+build/zstd_stream.rs: stdlib/zstd/stream.rv
+build/zstd_blocks.rs: stdlib/zstd/block_io.rv
+build/zstd_bulk.rs: stdlib/zstd/bulk.rv
+build/io_input_blocks.rs: stdlib/modules/io/input_blocks.rv
+build/io_output_blocks.rs: stdlib/modules/io/output_blocks.rv
+CODEC_ADAPTERS := build/snap.rs build/snap_raw.rs build/zstd.rs build/zstd_stream.rs build/zstd_blocks.rs \
+    build/zstd_bulk.rs build/io_input_blocks.rs build/io_output_blocks.rs
+
 # Native RustV implements comparison, sockets, TLS and HTTP. Lowering writes
 # to stdout, so use the same staging and change detection as emit-module.
 build/task_signal.rs: stdlib/modules/task/task_signal.rv
@@ -263,7 +275,7 @@ build/rustv_audio_device.rs: stdlib/audio_device/lib.rv
 PCM_DRIVERS := build/pcm_alsa.rs build/pcm_audio_queue.rs build/pcm_wave_out.rs build/pcm_unavailable.rs
 $(PCM_DRIVERS): build/pcm_%.rs: stdlib/audio_device/%.rv
 build/shared_modules.rs: stdlib/modules/shared_modules.rv
-NATIVE_ADAPTERS := build/shared_modules.rs build/hash_compare.rs build/task_buffer.rs build/task_blocking.rs build/task_timers.rs build/task_children.rs build/task_serial.rs build/task_clock.rs build/task_worker.rs build/task_gate.rs build/task_cache.rs build/task_pool.rs build/task_jobs.rs build/task_channels.rs build/task_error.rs build/task_set.rs build/task_signal.rs build/net_host.rs build/socket_io.rs build/tls_client.rs \
+NATIVE_ADAPTERS := $(CODEC_ADAPTERS) build/shared_modules.rs build/hash_compare.rs build/task_buffer.rs build/task_blocking.rs build/task_timers.rs build/task_children.rs build/task_serial.rs build/task_clock.rs build/task_worker.rs build/task_gate.rs build/task_cache.rs build/task_pool.rs build/task_jobs.rs build/task_channels.rs build/task_error.rs build/task_set.rs build/task_signal.rs build/net_host.rs build/socket_io.rs build/tls_client.rs \
     build/http_listener.rs build/http_server.rs
 build/http_listener.rs build/http_server.rs: build/%.rs: stdlib/modules/http/%.rv
 build/hash_compare.rs: stdlib/modules/hash/hash_compare.rv

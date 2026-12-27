@@ -1,0 +1,21 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Raw page calls used by Parquet. The SDK supplies the workspace and
+// output slices, and the RustV codec parses and emits every tag.
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/snappy.rs"));
+
+#[derive(Debug)]
+pub struct Error(&'static str);
+
+impl std::fmt::Display for Error {
+    /// Describe the raw page error without logging the caller’s data.
+    fn fmt(&self, &mut std::fmt::Formatter<'_> out) -> std::fmt::Result {
+        out.write_str(self.0)
+    }
+}
+
+impl std::error::Error for Error {}
+
+#[path = "snap_raw.rs"]
+pub mod raw;

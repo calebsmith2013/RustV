@@ -194,8 +194,9 @@ pub fn rv_stage_detailed(file: PathBuf) -> TaskFuture<Result<Writer, Error>> {
     }))
 }
 
-#[path = "../../output_blocks.rs"]
-mod blocks;
+mod blocks {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/io_output_blocks.rs"));
+}
 use blocks::send_once;
 pub(crate) use blocks::write_buffer;
 

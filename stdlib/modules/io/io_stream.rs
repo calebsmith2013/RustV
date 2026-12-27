@@ -100,8 +100,9 @@ mod prefix;
 #[doc(hidden)]
 pub use prefix::read_prefix;
 
-#[path = "../../input_blocks.rs"]
-mod blocks;
+mod blocks {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/io_input_blocks.rs"));
+}
 pub(crate) use blocks::{drain_input, fill_input};
 
 #[cfg(test)]

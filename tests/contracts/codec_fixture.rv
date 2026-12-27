@@ -1,0 +1,113 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Link the standalone page and stream adapters with unmeasured codec kernels.
+use rustv_std::prelude::*;
+#[path = "build/snap.rs"]
+mod snap;
+#[path = "build/zstd.rs"]
+mod zstd;
+
+mod host {
+    use super::{snap, zstd};
+    use std::io::{Cursor, Read, Write};
+    use std::sync::Arc;
+
+    // Decode just the caller's bytes and check the unused byte after them.
+    fn raw(&[u8] data) -> result<(), text> {
+        let mut packed = list![0; snap::raw::max_compress_len(data.len())];
+        let n = snap::raw::Encoder::new().compress(data,&mut packed).map_err(|e| e.to_string())?;
+        let size = snap::raw::decompress_len(&packed[..n]).map_err(|e| e.to_string())?;
+        if size != len(data) { return err("Snappy size prefix changed".into()); }
+        let mut plain = list![197; size+1];
+        let mut decoder = snap::raw::Decoder::new();
+        let count = decoder.decompress(&packed[..n], &mut plain).map_err(|e| e.to_string())?;
+        if count != size || &plain[..size] != data || plain[size] != 197 {
+            return err("Snappy output crossed the selected prefix".into());
+        }
+        if size != 0 && decoder.decompress(&packed[..n],&mut plain[..size-1]).is_ok() {
+            return err("short Snappy output succeeded".into());
+        }
+        let error = snap::raw::decompress_len(&[]).unwrap_err();
+        if error.to_string().is_empty() { return err("missing Snappy error".into()); }
+        ok(())
+    }
+
+    // Page writes start at a caller-owned prefix. An invalid cursor or
+    // malformed page must leave both the prefix and cursor intact.
+    fn page(&[u8] data) -> std::io::Result<()> {
+        let mut encoder = zstd::bulk::Compressor::new(3)?;
+        let mut packed = b"kept".to_vec();
+        packed.reserve_exact(zstd::zstd_safe::compress_bound(len(data)));
+        let mut sink = Cursor::new(&mut packed);
+        assert!(encoder.compress_to_buffer(data,&mut sink).is_err());
+        assert_eq!(sink.position(),0);
+        sink.set_position(4);
+        let n = encoder.compress_to_buffer(data,&mut sink)?;
+        assert_eq!(sink.position(),4+n as u64);
+        assert_eq!(&packed[..4],b"kept");
+        let size = zstd::zstd_safe::get_frame_content_size(&packed[4..])?;
+        assert_eq!(size,Some(data.len() as u64));
+        let mut decoder = zstd::bulk::Decompressor::new()?;
+        let mut unpacked = b"prefix".to_vec();
+        unpacked.reserve_exact(len(data));
+        let mut out = Cursor::new(&mut unpacked);
+        out.set_position(6);
+        assert!(decoder.decompress_to_buffer(b"bad",&mut out).is_err());
+        assert_eq!(out.position(),6);
+        assert_eq!(out.get_ref().as_slice(),b"prefix");
+        let read = decoder.decompress_to_buffer(&packed[4..],&mut out)?;
+        assert_eq!(read,data.len());
+        assert_eq!(out.position(),6+data.len() as u64);
+        assert_eq!(&unpacked[..6],b"prefix");
+        assert_eq!(&unpacked[6..],data);
+        ok(())
+    }
+
+    // Read concatenated frames one small slice at a time. The marker
+    // contains three opaque bytes which must never reach the output.
+    fn frames(&[u8] first, &[u8] second, usize chunk) -> std::io::Result<list<u8>> {
+        let mut stream = Vec::new();
+        for (i,data) in [first,second].into_iter().enumerate() {
+            if i == 1 {
+                stream.extend_from_slice(&[0x50,0x2a,0x4d,0x18,3,0,0,0,9,8,7]);
+            }
+            let mut writer = zstd::Encoder::new(&mut stream,1)?;
+            for part in data.chunks(chunk) { writer.write_all(part)?; }
+            if i == 0 { writer.flush()?; }
+            writer.finish()?;
+        }
+        let mut decoded = Vec::new();
+        let mut reader = zstd::Decoder::new(stream.as_slice(),27);
+        let mut block = [0u8; 24];
+        loop {
+            let n = reader.read(&mut block[..chunk])?;
+            if n == 0 { break; }
+            decoded.extend_from_slice(&block[..n]);
+            assert!(decoded.len() <= first.len()+second.len());
+        }
+        assert!(zstd::Decoder::new(&b"bad!"[..],27).read(&mut block).is_err());
+        ok(decoded)
+    }
+
+    // Check the block API and the stream API on the same generated input.
+    pub async fn rv_codec_frames(Arc<[u8]> first, Arc<[u8]> second, int chunk) -> result<Arc<[u8]>, text> {
+        if !(1..=24).contains(&chunk) { return err("invalid read size".into()); }
+        raw(&first)?;
+        raw(&second)?;
+        page(&first).map_err(|e| e.to_string())?;
+        frames(&first,&second,chunk as usize).map(Arc::from).map_err(|e| e.to_string())
+    }
+}
+
+include!("contract.rs");
+
+// Report the ordinary trial markers, including for a single replay.
+fn main() -> std::process::ExitCode {
+    if let err(problem) = rustv_std::block_on(rv_test_codec_streams()) {
+        eprintln!("{problem}");
+        eprintln!("FAILED  test_codec_streams");
+        return std::process::ExitCode::FAILURE;
+    }
+    eprintln!("ok  test_codec_streams");
+    std::process::ExitCode::SUCCESS
+}
