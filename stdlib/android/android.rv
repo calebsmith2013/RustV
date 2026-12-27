@@ -1,0 +1,93 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! HTTP requests on the Android platform. The SDK worker owns its
+//! connection, with the same framing and URL policy as desktop clients.
+
+use super::{Client, Error, Request, Reply, finish, jni::Frame};
+
+impl Client {
+    /// Start a worker after SDL initialization. Use the platform trust
+    /// store and server identity checks with the application's policy.
+    pub fn new(&str agent, int timeout_ms, usize limit) -> result<Self, Error> {
+        Self::start(agent, timeout_ms, limit, exchange)
+    }
+}
+
+#[cfg(target_os = "android")]
+unsafe extern "C" {
+    // SDL attaches the calling thread on demand. The environment stays
+    // on this worker and SDL detaches it when the thread exits.
+    fn SDL_GetAndroidJNIEnv() -> *mut std::ffi::c_void;
+}
+
+// Never retain the activity or the environment of the calling thread.
+fn exchange(&str agent, &Request call) -> Reply {
+    #[cfg(target_os = "android")]
+    let env = unsafe { SDL_GetAndroidJNIEnv() };
+    #[cfg(rustv_test_jni)]
+    let (_thread, env) = super::jvm_checks::attach()?;
+    // The platform attaches this worker before entering its frame. Drop
+    // the frame before the host fixture detaches the thread.
+    let java = unsafe { Frame::enter(env) }?;
+    transfer(&java,agent,call)
+}
+
+// The platform decodes transport chunks. Only accept plain bytes after
+// that step, with one unambiguous length when the server supplied one.
+fn framing(option<&str> length, option<&str> transfer, option<&str> encoding, usize limit)
+    -> result<option<usize>,Error> {
+    if encoding.is_some_and(|s| !s.eq_ignore_ascii_case("identity")) ||
+        transfer.is_some_and(|s| !s.eq_ignore_ascii_case("chunked") || length.is_some()) {
+        return err(Error::Malformed);
+    }
+    let some(value) = length else { return ok(none()); };
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) { return err(Error::Malformed); }
+    let count = value.parse::<usize>().map_err(|_| Error::Limit)?;
+    if count > limit { return err(Error::Limit); }
+    ok(some(count))
+}
+
+// Apply the prevalidated fields to a fresh connection. Framing checks
+// happen before opening the response stream or allocating body storage.
+pub(super) fn transfer(&Frame java, &str agent, &Request call) -> Reply {
+    let connection = java.connect(call)?;
+    connection.configure(call.remaining()?)?;
+    connection.header("User-Agent",agent)?;
+    for line in call.headers.lines() {
+        let (name,value) = line.split_once(": ").ok_or(Error::Invalid)?;
+        connection.header(name,value)?;
+    }
+    if let some(body) = &call.body {
+        call.remaining()?;
+        connection.post(body.as_bytes())?;
+    }
+    call.remaining()?;
+    let status = connection.status()?;
+    let expected = framing(connection.framing("Content-Length")?.as_deref(),
+        connection.framing("Transfer-Encoding")?.as_deref(),
+        connection.framing("Content-Encoding")?.as_deref(),call.limit)?;
+    let bytes = connection.read(call,status)?;
+    call.remaining()?;
+    finish(status,bytes,expected,call.limit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The limit is inclusive. Reject unexpected compression, duplicate
+    // framing, a signed length and huge values before reading the body.
+    #[test]
+    fn check_response_fields() {
+        assert_eq!(framing(Some("16"),None,Some("IDENTITY"),16),Ok(Some(16)));
+        assert_eq!(framing(None,Some("Chunked"),None,0),Ok(None));
+        assert_eq!(framing(Some("17"),None,None,16),Err(Error::Limit));
+        assert_eq!(framing(Some("99999999999999999999"),None,None,16),Err(Error::Limit));
+        assert_eq!(framing(None,None,Some("gzip"),16),Err(Error::Malformed));
+        assert_eq!(framing(Some("16"),Some("chunked"),None,16),Err(Error::Malformed));
+        assert_eq!(framing(None,Some("gzip"),None,16),Err(Error::Malformed));
+        for invalid in ["", "-1", "+1", "1 2", "1,1"] {
+            assert_eq!(framing(Some(invalid),None,None,16),Err(Error::Malformed));
+        }
+    }
+}

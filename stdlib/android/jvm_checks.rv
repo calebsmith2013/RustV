@@ -1,0 +1,80 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Exercise the Android boundary with a real, checked JNI table. This
+//! host-only fixture never ships a VM, Java classes or a mock transport.
+//! The same loopback peers and client queue run on Windows and the JVM.
+
+use super::Error;
+use std::ffi::{c_char,c_void};
+use std::ptr::null_mut;
+use std::sync::OnceLock;
+
+type Raw = *mut c_void;
+type VM = *mut *const Invocation;
+
+#[repr(C)]
+struct Setting {
+    *mut c_char value,
+    Raw data,
+}
+
+#[repr(C)]
+struct Init {
+    i32 version,
+    i32 count,
+    *mut Setting options,
+    u8 ignore_unknown,
+}
+
+// These are invocation slots four and five in the JNI specification.
+#[repr(C)]
+struct Invocation {
+    [*const c_void; 4] _before_attach,
+    unsafe extern "system" fn(VM, *mut Raw, Raw) -> i32 attach,
+    unsafe extern "system" fn(VM) -> i32 detach,
+}
+
+#[link(name = "jvm")]
+unsafe extern "system" {
+    // Initialize this test process's one VM with checked calls enabled.
+    fn JNI_CreateJavaVM(*mut VM vm, *mut Raw env, *mut Init options) -> i32;
+    // Let each test worker obtain the process VM on its own thread.
+    fn JNI_GetCreatedJavaVMs(*mut VM machines, i32 capacity, *mut i32 used) -> i32;
+}
+
+// Share only initialization status. No JNI environments, connections or
+// local references cross the boundary between test threads.
+fn create() -> bool {
+    let mut options = [c"-Xcheck:jni",c"-Xmx64m",c"-XX:ActiveProcessorCount=2"]
+        .map(|s| Setting { value: s.as_ptr().cast_mut(), data: null_mut() });
+    let mut config = Init { version: 0x00010008, count: options.len() as i32,
+        options: options.as_mut_ptr(), ignore_unknown: 0 };
+    let mut vm: VM = null_mut();
+    let mut env = null_mut();
+    let status = unsafe { JNI_CreateJavaVM(&mut vm, &mut env, &mut config) };
+    if status != 0 || vm.is_null() || env.is_null() { return false; }
+    // A newly created VM has already attached the creating thread.
+    unsafe { ((**vm).detach)(vm) == 0 }
+}
+
+pub(super) struct Thread(VM);
+
+impl Drop for Thread {
+    // Mirror SDL's automatic thread detach after the local frame is gone.
+    fn drop(&mut self) {
+        unsafe { ((**self.0).detach)(self.0) };
+    }
+}
+
+// A native thread has to acquire its own environment from the process VM.
+pub(super) fn attach() -> result<(Thread, Raw), Error> {
+    static INITIALIZED: OnceLock<bool> = OnceLock::new();
+    if !*INITIALIZED.get_or_init(create) { return err(Error::Unavailable); }
+    let mut vm: VM = null_mut();
+    let mut count = 0;
+    let status = unsafe { JNI_GetCreatedJavaVMs(&mut vm, 1, &mut count) };
+    if status != 0 || count != 1 || vm.is_null() { return err(Error::Unavailable); }
+    let mut env = null_mut();
+    if unsafe { ((**vm).attach)(vm,&mut env,null_mut()) } != 0 { return err(Error::Unavailable); }
+    ok((Thread(vm), env))
+}

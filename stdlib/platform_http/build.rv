@@ -1,0 +1,127 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Build a Win64 or Android HTTP adapter from the sources in a relocated SDK.
+
+use std::env;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+// Leave compiler diagnostics attached to the originating process.
+fn run(&mut Command command, &str phase) -> io::Result<()> {
+    let status = command.status()?;
+    if status.success() { return ok(()); }
+    err(io::Error::other(format!("{phase} failed with {status}")))
+}
+
+// The package contains only these two ordered translation groups and
+// the data files they embed. Keep the relative tree intact when moving it.
+fn inputs(&Path source) -> io::Result<(list<PathBuf>, list<PathBuf>)> {
+    let mut unicode = Vec::new();
+    let mut url = Vec::new();
+    let invalid = || io::Error::other("invalid HTTP client input list");
+    for line in fs::read_to_string(source.join("inputs.txt"))?.lines() {
+        let (group, path) = line.split_once(' ').ok_or_else(invalid)?;
+        if !path.starts_with("core/") || path.contains('\\') || path.contains(':')
+            || path.split('/').any(|part| matches!(part, "" | ".." | "."))
+        { return err(invalid()); }
+        let file = source.join(path);
+        if !file.is_file() { return err(io::Error::other(format!("missing HTTP client input {path}"))); }
+        match group {
+            "unicode" => push(unicode, file),
+            "url" => push(url, file),
+            "data" => (),
+            _ => return err(invalid()),
+        }
+    }
+    if is_empty(unicode) || is_empty(url) { return err(invalid()); }
+    ok((unicode, url))
+}
+
+// Select the one target library. Android applications supply SDL at link
+// time. Keep the shared Windows profile aligned with the host simulator.
+#[derive(Clone, Copy)]
+enum Profile { Windows, WindowsTests, Arm64, X86, JvmTests }
+
+impl Profile {
+    // Keep the original Win64 invocation and reject mixed or partial flags.
+    fn parse(&[std::ffi::OsString] args) -> io::Result<Self> {
+        if args.len() == 4 { return ok(Self::Windows); }
+        if args.len() == 5 {
+            if args[4] == "--test" { return ok(Self::WindowsTests); }
+            if args[4] == "--test-jvm" { return ok(Self::JvmTests); }
+            if args[4] == "--android-arm64" { return ok(Self::Arm64); }
+            if args[4] == "--android-x86_64" { return ok(Self::X86); }
+        }
+        err(io::Error::other("usage: build-http COMPILER BACKEND SOURCES NEW_OUTPUT [--test | --test-jvm | --android-arm64 | --android-x86_64]"))
+    }
+
+    // Lower only the requested platform boundary and its dependencies.
+    fn sources(self) -> &'static [&'static str] {
+        match self {
+            Self::Windows => &["lib", "winhttp"],
+            Self::WindowsTests => &["lib", "winhttp", "checks"],
+            Self::JvmTests => &["lib", "android", "jni", "checks", "jvm_checks"],
+            Self::Arm64 | Self::X86 => &["lib", "android", "jni"],
+        }
+    }
+
+    // Return the target and module identity expected by the client.
+    fn target(self) -> (option<&'static str>, &'static str) {
+        match self {
+            Self::JvmTests => (none(), "rustv_android_http"),
+            Self::Windows | Self::WindowsTests => (some("x86_64-pc-windows-gnu"), "rustv_winhttp"),
+            Self::Arm64 => (some("aarch64-linux-android"), "rustv_android_http"),
+            Self::X86 => (some("x86_64-linux-android"), "rustv_android_http"),
+        }
+    }
+}
+
+// Every output belongs to this invocation. Do not reuse a previous
+// library when the target or any of its source files have changed.
+fn build(&Path driver, &Path backend, &Path source, &Path destination, Profile profile) -> io::Result<()> {
+    let (unicode, url) = inputs(source)?;
+    fs::create_dir(destination)?;
+    let out = fs::canonicalize(destination)?;
+    run(Command::new(driver).args(["emit-sync", "--export-runtime"])
+        .args(unicode).arg("-o").arg(out.join("unicode_text.rs")), "compile Unicode")?;
+    run(Command::new(driver).args(["emit-sync", "--use-runtime", "crate::unicode::shared::rustv"])
+        .args(url).arg("-o").arg(out.join("url_scope.rs")), "compile URL policy")?;
+    for name in profile.sources() {
+        run(Command::new(driver).args(["project", "lower"]).arg(source.join(format!("{name}.rv")))
+            .stdout(fs::File::create(out.join(format!("{name}.rs")))?), "lower HTTP client")?;
+    }
+    let mut command = Command::new(backend);
+    let (target, name) = profile.target();
+    command.env("RUSTV_CORE_DIR", &out)
+        .args(["--edition=2024", &format!("--crate-name={name}")]);
+    if let some(target) = target { command.arg(format!("--target={target}")); }
+    if matches!(profile, Profile::JvmTests) {
+        let jvm = env::var_os("ANDROID_HTTP_JVM").map(PathBuf::from)
+            .or_else(|| env::var_os("JAVA_HOME").map(|p| PathBuf::from(p).join("lib/server")))
+            .filter(|p| p.join("libjvm.so").is_file())
+            .ok_or_else(|| io::Error::other("set JAVA_HOME to a Linux JDK with lib/server/libjvm.so"))?;
+        command.args(["--cfg", "rustv_test_jni", "--test", "-Dwarnings", "-Coverflow-checks=yes", "-L"])
+            .arg(jvm).arg(out.join("lib.rs")).arg("-o").arg(out.join("jvm-tests"));
+        return run(&mut command, "build JNI client tests");
+    }
+    if matches!(profile, Profile::Windows | Profile::WindowsTests) {
+        command.arg("-Clinker=x86_64-w64-mingw32-gcc");
+    }
+    command.args(["-Copt-level=2", "-Coverflow-checks=yes"]).arg(out.join("lib.rs"));
+    if matches!(profile, Profile::WindowsTests) {
+        command.arg("--test").arg("-o").arg(out.join("winhttp-tests.exe"));
+    } else {
+        command.args(["--crate-type=rlib", "-o"]).arg(out.join(format!("lib{name}.rlib")));
+    }
+    run(&mut command, "build HTTP client")
+}
+
+// Accept OS paths without converting them to shell words.
+fn main() -> io::Result<()> {
+    let args = env::args_os().skip(1).collect::<list<_>>();
+    let profile = Profile::parse(&args)?;
+    build(Path::new(&args[0]), Path::new(&args[1]), Path::new(&args[2]),
+        Path::new(&args[3]), profile)
+}

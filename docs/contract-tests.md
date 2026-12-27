@@ -469,11 +469,12 @@ They cannot establish safety for every possible input.
 
 ### Check the standalone Win64 client
 
-The Windows client ships as a separate source kit. A full check
-(`--require-all`) builds that kit with the selected compiler stage and
-uses the SDK run's seed, boundaries and generated inputs. Test Lab
-shows the kit's results separately from SDK function and line counts.
-A focused SDK run leaves the kit pending unless you supply a report.
+Windows and Android clients share a source kit. A full check
+(`--require-all`) builds both transports with the selected compiler stage
+and uses the SDK run's seed, boundaries and generated inputs. Test Lab
+shows each transport separately from SDK function and line counts.
+A focused SDK run leaves them pending unless you supply reports. The
+Android check needs a Linux JDK or a saved report from a Linux host.
 
 ```sh
 make check-winhttp-contracts
@@ -507,13 +508,32 @@ and pass `--winhttp-report build/contracts/windows.json` to
 `tools/contracts.py`. The file must match the stage and source kit.
 Its input settings stay visible even if they differ from the SDK run.
 
+### Check the Android client on a Linux JVM
+
+Run the [Android client](../stdlib/android/README.md) against a local
+HTTP server. The transport opens Java connections through JNI. Test Lab
+lists Android functions under **Android JNI source kit** and counts the
+shared queue, URL policy and builder once in the Windows panel.
+
+```sh
+make check-android-http-contracts
+python3 tools/contract_winhttp.py --mode jvm --stage 2 --replay 0
+python3 tools/contract_winhttp.py --mode jvm --stage 2 --report build/contracts/android.json
+```
+
+If `javac` is outside your search path, set `JAVA_HOME` to a Linux JDK.
+The runner loads `lib/server/libjvm.so` and enables checked JNI calls.
+Use `--android-http-report build/contracts/android.json` to attach a
+previous run. The first input for each client function has a replay
+button. Use an Android emulator or device to check SDL thread attachment,
+application permissions, platform trust and app lifecycle.
+
 Use `make check-release-contracts` for a measured stage 2 run with
-an independent platform check. Set `WINHTTP_MODE=win64` if Windows
-execution is required. To verify existing full reports, use
-`build/contracts/test-lab --verify-release` with one report or all
-three stages. Both the SDK and kit must include fixed boundaries and
-generated inputs. The kit must use the same mode, seed and number of
-draws across stages.
+both clients. Set `WINHTTP_MODE=win64` to require Windows execution.
+To verify existing full reports, use `build/contracts/test-lab
+--verify-release` with one report or all three stages. The SDK and both
+clients must include fixed boundaries and generated inputs. Each client
+must use the same mode, seed and number of draws across stages.
 
 ### Verify a full run or compare three stages
 

@@ -27,12 +27,13 @@ endif
 	fi; \
 	exit "$$status"
 
-# Keep the platform report private until the combined run validates its
-# source kit, stage, input stream and hit inventory.
+# The combined run verifies both reports against the staged source kit,
+# compiler stage, input streams and hit inventories.
 .PHONY: check-release-contracts
 check-release-contracts: build/rustv2
-	@set -eu; mkdir -p build/contracts; work=$$(mktemp -d build/contracts/.winhttp-XXXXXXXX); \
-	trap 'rm -f "$$work/winhttp.json"; rmdir "$$work"' EXIT; \
+	@set -eu; mkdir -p build/contracts; work=$$(mktemp -d build/contracts/.platform-XXXXXXXX); \
+	trap 'rm -f "$$work/winhttp.json" "$$work/android.json"; rmdir "$$work"' EXIT; \
 	$(MAKE) --no-print-directory check-winhttp-contracts WINHTTP_REPORT="$$work/winhttp.json"; \
+	$(MAKE) --no-print-directory check-android-http-contracts ANDROID_HTTP_REPORT="$$work/android.json"; \
 	$(MAKE) --no-print-directory check-contracts CONTRACT_RELEASE=1 \
-		CONTRACT_FLAGS="$(CONTRACT_FLAGS) --require-all --sdk-coverage --winhttp-report $$work/winhttp.json"
+		CONTRACT_FLAGS="$(CONTRACT_FLAGS) --require-all --sdk-coverage --winhttp-report $$work/winhttp.json --android-http-report $$work/android.json"

@@ -415,7 +415,8 @@ fn full_input_counts(Report catalog, Report report) -> result<list<int>> {
         return err("A report for the current source is required.");
     }
     let some(check) = report.full_check else { return err("Expected a full check report."); };
-    if let some(plan) = catalog.winhttp { verified_kit(plan,report)?; }
+    if let some(plan) = catalog.winhttp { verified_kit(plan,report,false)?; }
+    if let some(plan) = catalog.android_http { verified_kit(plan,report,true)?; }
     if !check.passed || check.require_case_references != some(true) ||
        check.require_compiler_trials != some(true) {
         return err("Expected a passing full check with case references and compiler trial coverage.");
@@ -443,12 +444,15 @@ fn verify_full(Report catalog, Report report, text manifest) -> result<(text,lis
     for count in counts { inputs += count; }
     let summary = f"Stage {report.stage}  {total} tests passed, {inputs} property inputs";
     let mut lines = [summary,checked];
-    if let some(kit) = report.winhttp {
+    for item in [report.winhttp,report.android_http] {
+        let some(kit) = item else { continue; };
         if let some(run) = kit.proof {
             let client_count = list_len(kit.client);
             let helpers = list_len(kit.support);
             let clients = list_len(run.hits)-helpers;
-            let mode = if run.mode == "host" { "Host simulation" } else { "Win64 executable" };
+            let mode = if run.mode == "host" { "Host simulation" }
+                       else if run.mode == "jvm" { "Android JNI on a host JVM" }
+                       else { "Win64 executable" };
             push(lines,f"{mode}  {clients}/{client_count} client functions reached in {run.count} inputs, {helpers} support functions exercised");
         }
     }
@@ -486,40 +490,53 @@ fn verify_files(Report catalog, list<path> files, text manifest,
     ok(text_join(lines, "\n"))
 }
 
-fn verified_kit(WinKit plan, Report report) -> result<WinRun> {
-    let some(kit) = report.winhttp else { return err("Missing Win64 inventory."); };
-    let some(run) = kit.proof else { return err("Win64 verification pending."); };
+// Match the exact source, role and function set before accepting input hits.
+fn verified_kit(PlatformKit plan, Report report, bool android) -> result<PlatformRun> {
+    let item = if android { report.android_http } else { report.winhttp };
+    let platform = if android { "Android JNI" } else { "Win64" };
+    let some(kit) = item else { return err(f"Missing {platform} inventory."); };
+    let some(run) = kit.proof else { return err(f"{platform} verification pending."); };
     if kit.source_id != plan.source_id || kit.client != plan.client || kit.support != plan.support {
-        return err("Win64 inventory differs from the current source kit.");
+        return err(f"{platform} inventory differs from the current source kit.");
     }
-    valid_winhttp(kit,report.stage,option_unwrap_or(report.boundary_inputs,list<text>()))?;
+    valid_platform(kit,report.stage,option_unwrap_or(report.boundary_inputs,list<text>()),android)?;
     ok(run)
 }
 
-// A release needs a normal seed plus boundary run for the SDK and
-// for the independently built Win64 source kit. Keep both counts visible.
+// Release checks need the whole range and the same platform mode across
+// all stages. The SDK and each separately linked client have their own plan.
+fn release_plan(text label, PlatformRun run, option<PlatformRun> previous) -> result<unit> {
+    if is_some(run.replay) || is_some(run.from_input) || is_some(run.from_draw) {
+        return err("Release verification requires boundary and generated inputs.");
+    }
+    if let some(prior) = previous {
+        if prior.seed != run.seed || prior.trials != run.trials || prior.mode != run.mode {
+            return err(f"{label} input plans differ between stages.");
+        }
+    }
+    ok(())
+}
+
 fn verify_release(Report catalog, list<path> files, text manifest,
                   fn(path) -> result<Report> load) -> result<text> {
-    if is_none(catalog.winhttp) { return err("Missing Win64 catalog."); }
-    let mut previous = none::<WinRun>();
+    let some(windows) = catalog.winhttp else { return err("Missing Win64 catalog."); };
+    let some(android) = catalog.android_http else { return err("Missing Android JNI catalog."); };
+    let mut previous = none::<PlatformRun>();
+    let mut mobile = none::<PlatformRun>();
     verify_files(catalog,files,manifest,|file| {
         let report = load(file)?;
-        // verify_full checks the inventory and each input below.
-        let some(kit) = report.winhttp else { return err("Missing Win64 inventory."); };
-        let some(run) = kit.proof else { return err("Win64 verification pending."); };
-        if is_some(run.replay) || is_some(run.from_input) || is_some(run.from_draw) ||
-           is_some(report.replay) || is_some(report.from_input) || is_some(report.from_draw) {
+        let win = verified_kit(windows,report,false)?;
+        let jni = verified_kit(android,report,true)?;
+        if is_some(report.replay) || is_some(report.from_input) || is_some(report.from_draw) {
             return err("Release verification requires boundary and generated inputs.");
         }
         if is_none(report.sdk_coverage) || is_none(report.direct_coverage) || is_none(report.kernel_coverage) {
             return err("Release verification requires --sdk-coverage.");
         }
-        if let some(prior) = previous {
-            if prior.seed != run.seed || prior.trials != run.trials || prior.mode != run.mode {
-                return err("Win64 input plans differ between stages.");
-            }
-        }
-        previous = some(run);
+        release_plan("Win64",win,previous)?;
+        release_plan("Android JNI",jni,mobile)?;
+        previous = some(win);
+        mobile = some(jni);
         ok(report)
     })
 }

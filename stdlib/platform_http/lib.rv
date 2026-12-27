@@ -1,6 +1,6 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Blocking JSON requests for native Windows clients built from the RustV
+//! Blocking JSON requests for native Windows and Android clients built from the RustV
 //! source SDK. One worker per client bounds the caller's total wait even
 //! when a name lookup or a stream of short reads outlasts its deadline.
 
@@ -9,6 +9,12 @@ use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 mod winhttp;
+#[cfg(any(target_os = "android", rustv_test_jni))]
+mod android;
+#[cfg(any(target_os = "android", rustv_test_jni))]
+mod jni;
+#[cfg(all(test, rustv_test_jni))]
+mod jvm_checks;
 #[cfg(test)]
 mod checks;
 
@@ -99,7 +105,7 @@ struct Request {
 }
 
 impl Request {
-    // Copy only bounded inputs for the worker. WinHTTP owns the length and
+    // Copy only bounded inputs for the worker. The transport owns the length and
     // host fields, callers can only supply a single Authorization value.
     fn prepare(&str address, option<&str> authorization, option<text> body,
         usize limit, Instant deadline) -> result<Self, Error> {
@@ -120,7 +126,7 @@ impl Request {
         ok(Self { peer, headers, body, limit, deadline })
     }
 
-    // Round up to at least one millisecond. Zero disables a WinHTTP timeout.
+    // Round up to at least one millisecond. Zero disables a platform timeout.
     fn remaining(&self) -> result<i32, Error> {
         let left = self.deadline.saturating_duration_since(Instant::now());
         if left.is_zero() { return err(Error::Timeout); }
@@ -169,7 +175,7 @@ impl Client {
         let timeout = Duration::from_millis(timeout_ms);
         let name = agent.to_owned();
         let (send, receive) = mpsc::sync_channel::<Job>(1);
-        std::thread::Builder::new().name("rustv-winhttp".into()).spawn(move || {
+        std::thread::Builder::new().name("rustv-http".into()).spawn(move || {
             while let ok(job) = receive.recv() {
                 let result = job.call.remaining().and_then(|_| exchange(&name, &job.call));
                 let _ = job.reply.send(result);

@@ -1,0 +1,324 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Thread-local JNI boundary for java.net.HttpURLConnection. Only this
+//! module can construct references or select the signatures for Java calls.
+//! A worker enters one local frame per transfer. No local is retained
+//! across transfers or shared with another thread.
+
+use super::{Error, Request};
+use std::ffi::{CStr, CString, c_char, c_void};
+use std::ptr::null_mut;
+
+type Raw = *mut c_void;
+type Env = *mut *const Functions;
+type Answer<T> = result<T, Error>;
+
+// The A forms of JNI methods take an array of jvalue unions. The long
+// member ensures the correct size and alignment even for boolean arguments.
+#[repr(C)]
+union Arg {
+    flag: u8,
+    number: i32,
+    object: Raw,
+    _wide: i64,
+}
+
+// Slot positions are part of the JNI ABI. Account explicitly for every
+// unused pointer up to ExceptionCheck. The boundary only uses functions
+// present on both Android and the host JVM. No variadic calls are needed.
+#[repr(C)]
+struct Functions {
+    [*const c_void; 6] _before_class,
+    unsafe extern "system" fn(Env, *const c_char) -> Raw find_class,
+    [*const c_void; 10] _before_clear,
+    unsafe extern "system" fn(Env) clear,
+    *const c_void _fatal,
+    unsafe extern "system" fn(Env, i32) -> i32 push,
+    unsafe extern "system" fn(Env, Raw) -> Raw pop,
+    [*const c_void; 9] _before_new,
+    unsafe extern "system" fn(Env, Raw, Raw, *const Arg) -> Raw construct,
+    unsafe extern "system" fn(Env, Raw) -> Raw class,
+    unsafe extern "system" fn(Env, Raw, Raw) -> u8 instance,
+    unsafe extern "system" fn(Env, Raw, *const c_char, *const c_char) -> Raw method,
+    [*const c_void; 2] _before_object,
+    unsafe extern "system" fn(Env, Raw, Raw, *const Arg) -> Raw call_object,
+    [*const c_void; 14] _before_int,
+    unsafe extern "system" fn(Env, Raw, Raw, *const Arg) -> i32 call_int,
+    [*const c_void; 11] _before_void,
+    unsafe extern "system" fn(Env, Raw, Raw, *const Arg) call_void,
+    [*const c_void; 100] _before_length,
+    unsafe extern "system" fn(Env, Raw) -> i32 length,
+    [*const c_void; 2] _before_string,
+    unsafe extern "system" fn(Env, *const c_char) -> Raw new_string,
+    [*const c_void; 8] _before_array,
+    unsafe extern "system" fn(Env, i32) -> Raw new_bytes,
+    [*const c_void; 23] _before_get,
+    unsafe extern "system" fn(Env, Raw, i32, i32, *mut i8) get_bytes,
+    [*const c_void; 7] _before_set,
+    unsafe extern "system" fn(Env, Raw, i32, i32, *const i8) set_bytes,
+    [*const c_void; 11] _before_region,
+    unsafe extern "system" fn(Env, Raw, i32, i32, *mut u16) region,
+    [*const c_void; 7] _before_check,
+    unsafe extern "system" fn(Env) -> u8 pending,
+}
+
+// Every method result is checked before another Java call. Do not log
+// Java exceptions, which can include request addresses or header values.
+pub(super) struct Frame {
+    Env env,
+    bool entered,
+}
+
+impl Frame {
+    /// Enter a local reference frame owned only by this thread.
+    /// Safety requires a valid JNI environment for the current thread
+    /// with the same lifetime as this frame and no pending exception.
+    pub(super) unsafe fn enter(Raw address) -> Answer<Self> {
+        let env = address.cast::<*const Functions>();
+        if env.is_null() || unsafe { (*env).is_null() } { return err(Error::Unavailable); }
+        let mut java = Frame { env, entered: false };
+        let status = unsafe { (java.api().push)(env, 96) };
+        java.entered = status == 0;
+        java.check()?;
+        if !java.entered { return err(Error::Unavailable); }
+        ok(java)
+    }
+
+    // The environment table remains valid for the current JNI thread.
+    fn api(&self) -> &Functions { unsafe { &**self.env } }
+
+    // JNI leaves exceptions pending until the current thread clears them.
+    fn check(&self) -> Answer<()> {
+        if unsafe { (self.api().pending)(self.env) } != 0 {
+            unsafe { (self.api().clear)(self.env) };
+            return err(Error::Transport);
+        }
+        ok(())
+    }
+
+    // Require a non-null class, method identifier or local object.
+    fn required(&self, Raw item) -> Answer<Raw> {
+        self.check()?;
+        if item.is_null() { return err(Error::Transport); }
+        ok(item)
+    }
+
+    // Only platform classes are resolved on the attached worker thread.
+    fn find(&self, &CStr name) -> Answer<Raw> {
+        self.required(unsafe { (self.api().find_class)(self.env, name.as_ptr()) })
+    }
+
+    // Use a static descriptor for the expected return kind and arguments.
+    fn method(&self, Raw class, &CStr name, &CStr signature) -> Answer<Raw> {
+        self.required(unsafe { (self.api().method)(self.env, class, name.as_ptr(), signature.as_ptr()) })
+    }
+
+    // Raw objects stay in this frame, including the class returned here.
+    fn lookup(&self, Raw object, &CStr name, &CStr signature) -> Answer<Raw> {
+        let class = self.required(unsafe { (self.api().class)(self.env, object) })?;
+        self.method(class, name, signature)
+    }
+
+    // Only validated ASCII is sent through NewStringUTF. Send JSON as
+    // bytes to preserve every UTF-8 character, including supplementary ones.
+    fn string(&self, &str value) -> Answer<Raw> {
+        if !value.is_ascii() { return err(Error::Invalid); }
+        let bytes = CString::new(value).map_err(|_| Error::Invalid)?;
+        self.required(unsafe { (self.api().new_string)(self.env, bytes.as_ptr()) })
+    }
+
+    // The caller uses the same descriptor for the method and argument array.
+    fn void(&self, Raw object, &CStr name, &CStr signature, &[Arg] args) -> Answer<()> {
+        let id = self.lookup(object,name,signature)?;
+        unsafe { (self.api().call_void)(self.env, object, id, args.as_ptr()) };
+        self.check()
+    }
+
+    // Null is meaningful for an absent header or an empty error stream.
+    fn object(&self, Raw object, &CStr name, &CStr signature, &[Arg] args) -> Answer<Raw> {
+        let id = self.lookup(object,name,signature)?;
+        let value = unsafe { (self.api().call_object)(self.env, object, id, args.as_ptr()) };
+        self.check()?;
+        ok(value)
+    }
+
+    // Confirm that the OS returned the expected connection type before
+    // applying any request headers. Keep the platform's TLS defaults.
+    pub(super) fn connect(&self, &Request request) -> Answer<Connection<'_>> {
+        let scheme = if request.peer.p_tls { "https" } else { "http" };
+        let address = format!("{scheme}://{}{}", request.peer.p_authority, request.peer.p_target);
+        let args = [Arg { object: self.string(&address)? }];
+        let class = self.find(c"java/net/URL")?;
+        let constructor = self.method(class,c"<init>",c"(Ljava/lang/String;)V")?;
+        let url = self.required(unsafe { (self.api().construct)(self.env,class,constructor,args.as_ptr()) })?;
+        let raw = self.required(self.object(url,c"openConnection",c"()Ljava/net/URLConnection;",&[])?)?;
+        let kind = self.find(if request.peer.p_tls {
+            c"javax/net/ssl/HttpsURLConnection"
+        } else { c"java/net/HttpURLConnection" })?;
+        let matches = unsafe { (self.api().instance)(self.env,raw,kind) };
+        self.check()?;
+        if matches == 0 { return err(Error::Transport); }
+        ok(Connection { frame: self, raw })
+    }
+}
+
+impl Drop for Frame {
+    // Pop every local reference, even on an exception or an early timeout.
+    fn drop(&mut self) {
+        if self.entered { unsafe { (self.api().pop)(self.env, null_mut()) }; }
+    }
+}
+
+// A connection borrows its local frame. Closing a Java stream cannot
+// invalidate a reference that another request is still using.
+pub(super) struct Connection<'a> {
+    &'a Frame frame,
+    Raw raw,
+}
+
+impl Connection<'_> {
+    // The caller supplies validated single-line header fields.
+    pub(super) fn header(&self, &str name, &str value) -> Answer<()> {
+        let java = self.frame;
+        java.void(self.raw,c"setRequestProperty",c"(Ljava/lang/String;Ljava/lang/String;)V",
+            &[Arg { object: java.string(name)? }, Arg { object: java.string(value)? }])
+    }
+
+    // Disable implicit redirects and cached replies before connecting.
+    // Bound every transport wait, even when the caller times out first.
+    pub(super) fn configure(&self, i32 millis) -> Answer<()> {
+        let java = self.frame;
+        for name in [c"setInstanceFollowRedirects",c"setUseCaches"] {
+            java.void(self.raw,name,c"(Z)V",&[Arg { flag: 0 }])?;
+        }
+        for name in [c"setConnectTimeout",c"setReadTimeout"] {
+            java.void(self.raw,name,c"(I)V",&[Arg { number: millis }])?;
+        }
+        self.header("Accept-Encoding","identity")
+    }
+
+    // Stream a fixed byte count. Do not let the platform replay a POST
+    // automatically after a challenge or redirection.
+    pub(super) fn post(&self, &[u8] body) -> Answer<()> {
+        let java = self.frame;
+        let count = i32::try_from(body.len()).map_err(|_| Error::Limit)?;
+        java.void(self.raw,c"setDoOutput",c"(Z)V",&[Arg { flag: 1 }])?;
+        java.void(self.raw,c"setRequestMethod",c"(Ljava/lang/String;)V",
+            &[Arg { object: java.string("POST")? }])?;
+        java.void(self.raw,c"setFixedLengthStreamingMode",c"(I)V",&[Arg { number: count }])?;
+        let data = java.required(unsafe { (java.api().new_bytes)(java.env,count) })?;
+        if count != 0 {
+            unsafe { (java.api().set_bytes)(java.env,data,0,count,body.as_ptr().cast()) };
+            java.check()?;
+        }
+        let stream = java.required(java.object(self.raw,c"getOutputStream",c"()Ljava/io/OutputStream;",&[])?)?;
+        let result = java.void(stream,c"write",c"([B)V",&[Arg { object: data }]);
+        let closed = java.void(stream,c"close",c"()V",&[]);
+        result.and(closed)
+    }
+
+    // Java uses -1 for an unparseable HTTP status.
+    pub(super) fn status(&self) -> Answer<u16> {
+        let java = self.frame;
+        let id = java.lookup(self.raw,c"getResponseCode",c"()I")?;
+        let code = unsafe { (java.api().call_int)(java.env,self.raw,id,std::ptr::null()) };
+        java.check()?;
+        if !(100..=599).contains(&code) { return err(Error::Malformed); }
+        ok(code as u16)
+    }
+
+    // Read only short framing fields. An absent field and a malformed
+    // value have different meanings for the response length check.
+    pub(super) fn framing(&self, &str name) -> Answer<option<text>> {
+        let java = self.frame;
+        let field = java.object(self.raw,c"getHeaderField",c"(Ljava/lang/String;)Ljava/lang/String;",
+            &[Arg { object: java.string(name)? }])?;
+        if field.is_null() { return ok(none()); }
+        let len = unsafe { (java.api().length)(java.env,field) };
+        java.check()?;
+        if !(1..=64).contains(&len) { return err(Error::Malformed); }
+        let mut words = [0u16; 64];
+        unsafe { (java.api().region)(java.env,field,0,len,words.as_mut_ptr()) };
+        java.check()?;
+        let value = String::from_utf16(&words[..len as usize]).map_err(|_| Error::Malformed)?;
+        ok(some(value))
+    }
+
+    // Reuse one Java buffer and method identifier for the entire body.
+    // Each read is bounded by the remaining budget and one lookahead byte.
+    fn consume(&self, Raw stream, &Request request) -> Answer<list<u8>> {
+        const CHUNK: usize = 8192;
+        let java = self.frame;
+        let bytes = java.required(unsafe { (java.api().new_bytes)(java.env, CHUNK as i32) })?;
+        let id = java.lookup(stream,c"read",c"([BII)I")?;
+        let mut buffer = Vec::<u8>::new();
+        loop {
+            request.remaining()?;
+            let n = CHUNK.min(request.limit - buffer.len() + 1);
+            let args = [Arg { object: bytes }, Arg { number: 0 }, Arg { number: n as i32 }];
+            let count = unsafe { (java.api().call_int)(java.env,stream,id,args.as_ptr()) };
+            java.check()?;
+            if count == -1 { return ok(buffer); }
+            if count <= 0 || count as usize > n { return err(Error::Malformed); }
+            let at = buffer.len();
+            let next = at + count as usize;
+            if next > request.limit { return err(Error::Limit); }
+            buffer.resize(next,0);
+            unsafe { (java.api().get_bytes)(java.env,bytes,0,count,buffer[at..].as_mut_ptr().cast()) };
+            java.check()?;
+        }
+    }
+
+    // An HTTP error can have an ordinary JSON body or no stream at all.
+    pub(super) fn read(&self, &Request request, u16 status) -> Answer<list<u8>> {
+        let java = self.frame;
+        let name = if status >= 400 { c"getErrorStream" } else { c"getInputStream" };
+        let stream = java.object(self.raw,name,c"()Ljava/io/InputStream;",&[])?;
+        if stream.is_null() && status >= 400 { return ok(Vec::new()); }
+        java.required(stream)?;
+        let result = self.consume(stream,request);
+        let closed = java.void(stream,c"close",c"()V",&[]);
+        let data = result?;
+        closed?;
+        ok(data)
+    }
+}
+
+impl Drop for Connection<'_> {
+    // Disconnect before popping the local frame, including on I/O errors.
+    fn drop(&mut self) {
+        let _ = self.frame.void(self.raw,c"disconnect",c"()V",&[]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Check the selected JNI function slots and the union's native width.
+    #[test]
+    fn abi_layout() {
+        use std::mem::{offset_of, size_of};
+        let word = size_of::<Raw>();
+        assert_eq!(size_of::<Arg>(),8);
+        assert_eq!(size_of::<Functions>(),229*word);
+        assert_eq!(offset_of!(Functions,find_class),6*word);
+        assert_eq!(offset_of!(Functions,clear),17*word);
+        assert_eq!(offset_of!(Functions,push),19*word);
+        assert_eq!(offset_of!(Functions,pop),20*word);
+        assert_eq!(offset_of!(Functions,construct),30*word);
+        assert_eq!(offset_of!(Functions,class),31*word);
+        assert_eq!(offset_of!(Functions,instance),32*word);
+        assert_eq!(offset_of!(Functions,method),33*word);
+        assert_eq!(offset_of!(Functions,call_object),36*word);
+        assert_eq!(offset_of!(Functions,call_int),51*word);
+        assert_eq!(offset_of!(Functions,call_void),63*word);
+        assert_eq!(offset_of!(Functions,length),164*word);
+        assert_eq!(offset_of!(Functions,new_string),167*word);
+        assert_eq!(offset_of!(Functions,new_bytes),176*word);
+        assert_eq!(offset_of!(Functions,get_bytes),200*word);
+        assert_eq!(offset_of!(Functions,set_bytes),208*word);
+        assert_eq!(offset_of!(Functions,region),220*word);
+        assert_eq!(offset_of!(Functions,pending),228*word);
+    }
+}

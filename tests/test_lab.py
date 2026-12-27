@@ -806,6 +806,8 @@ def export(work):
         assert failed.returncode and b"Invalid compiler coverage" in failed.stderr, failed
         assert page.read_text(encoding="utf-8") == html
     assert "Win64 source kit · Verification pending" in html
+    assert "Android JNI source kit · Verification pending" in html
+    mobile = focused["android_http"]
     kit = focused["winhttp"]
     key = kit["client"][0]
     proof = dict(mode="win64", source_id=kit["source_id"], stage=focused["stage"], seed=LIMIT, trials=2,
@@ -821,6 +823,15 @@ def export(work):
         result = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
         assert result.returncode and b"Win64" in result.stderr, result
         assert page.read_text(encoding="utf-8") == html
+    jvm = dict(proof, mode="jvm", source_id=mobile["source_id"],
+               hits=sorted(mobile["client"] + mobile["support"]), first_inputs=dict.fromkeys(mobile["client"], LIMIT))
+    for changed in (dict(mode="win64"), dict(mode="host"), dict(hits=jvm["hits"][1:]), dict(first_inputs={})):
+        invalid = dict(focused, android_http=dict(mobile, proof=dict(jvm, **changed)))
+        source.write_text(json.dumps(invalid), encoding="utf-8")
+        result = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
+        assert result.returncode and b"Android JNI" in result.stderr, result
+        assert page.read_text(encoding="utf-8") == html
+    focused["android_http"] = dict(mobile, proof=jvm)
     focused["winhttp"] = dict(kit, proof=proof)
     # Current measured reports identify locations seen only outside trials.
     sample.update(example_lines=[10], trial_taken=0, example_outcomes=[dict(site, arm=0, label="if true")])
@@ -831,6 +842,8 @@ def export(work):
     assert "Input trials reached 1/3 lines and 0/2 outcomes" in html
     assert "The bars exclude 1 native function with entry probes only." in html
     assert "Win64 source kit · 2 inputs passed" in html and f"--replay {LIMIT}" in html
+    assert "Android JNI source kit · 2 inputs passed · Linux host JVM" in html
+    assert f"--mode jvm --replay {LIMIT}" in html
     assert "aria-label='Lines reached' value='1' max='3'" in html
     assert "aria-label='Branch outcomes taken' value='0' max='2'" in html
     assert "aria-label='Functions with complete coverage' value='0' max='1'" in html
@@ -857,6 +870,7 @@ def export(work):
     assert "--mode host --replay" in simulated and "Win64 only" in simulated
     if "--browser" in sys.argv:
         (work / "winhttp-host.html").write_text(simulated, encoding="utf-8")
+    focused["android_http"] = mobile
     focused["winhttp"] = kit
     focused.pop("sources")
     # The largest line gap is a function whose setup hit every line.
@@ -1113,7 +1127,21 @@ def verify_full_trial_gate(work, source, page):
                             replay="0", from_input=None, from_draw=None, count=1,
                             hits=clients+[support], first_inputs=dict.fromkeys(clients,"0"))
         assert "Full check passed" in render(2, 2, True)
+    # Preserve reports from before shared sources moved out of windows/.
     del report["winhttp"]
+    client = "stdlib/android/android.rv/Client.new"
+    support = "stdlib/android/jvm_checks.rv/attach"
+    mobile = dict(source_id="b"*64, client=[client], support=[support])
+    report["android_http"] = mobile
+    render(2, 2, False)
+    check.update(passed=False, gaps=["Missing Android JNI checks on a host JVM"])
+    assert "Android JNI source kit · Verification pending" in render(2, 2, True)
+    check.update(passed=True, gaps=[])
+    mobile["proof"] = dict(mode="jvm", stage=1, source_id=mobile["source_id"], seed=LIMIT,
+                           trials=1, replay="0", from_input=None, from_draw=None, count=1,
+                           hits=[client, support], first_inputs={client: "0"})
+    assert "Full check passed" in render(2, 2, True)
+    del report["android_http"]
     # Both failures can occur with every test passing. Navigation is
     # derived from validated counts, even if diagnostic text changes.
     check.update(passed=False, gaps=["Compiler coverage", "Missing call"])

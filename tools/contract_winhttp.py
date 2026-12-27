@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Measure the separate Win64 JSON client using the shipped source kit."""
+"""Measure the Win64 and Android JSON clients using the shipped source kit."""
 
 import argparse
 import hashlib
@@ -19,7 +19,21 @@ import lantern_package
 ROOT = Path(__file__).resolve().parents[1]
 CLIENT = ("lib.rv", "winhttp.rv")
 SUPPORT = ("checks.rv", "example.rv", "build.rv")
-SOURCES = frozenset("stdlib/windows/" + file for file in CLIENT + SUPPORT)
+SHARED = frozenset(("lib.rv", "build.rv", "checks.rv"))
+ANDROID_CLIENT = ("android.rv", "jni.rv")
+ANDROID_SUPPORT = ("jvm_checks.rv",)
+# These fixed tests live beside private definitions to test layout and framing.
+ANDROID_TESTS = {"stdlib/android/android.rv/check_response_fields", "stdlib/android/jni.rv/abi_layout"}
+
+
+def source_path(file):
+    if file in ANDROID_CLIENT + ANDROID_SUPPORT:
+        return "stdlib/android/" + file
+    return "stdlib/" + ("platform_http/" if file in SHARED else "windows/") + file
+
+
+SOURCES = frozenset(map(source_path, CLIENT + SUPPORT))
+ANDROID_SOURCES = frozenset(map(source_path, ANDROID_CLIENT + ANDROID_SUPPORT))
 TRIALS = "tests/contracts/winhttp_trials.rv"
 SIMULATION = "tests/contracts/winhttp_simulation.rv"
 BACKEND = "tests/contracts/winhttp_backend.rv"
@@ -28,12 +42,12 @@ MAX_INT = (1 << 64) - 1
 
 
 def functions(root, files):
-    return {f"stdlib/windows/{file}/{name}" for file in files
-            for name in coverage.definitions(root / "stdlib/windows" / file)}
+    return {f"{source_path(file)}/{name}" for file in files
+            for name in coverage.definitions(root / source_path(file))}
 
 
 def fingerprint(root=ROOT):
-    files = lantern_package.windows_inputs(root)
+    files = lantern_package.platform_http_inputs(root)
     for path in (TRIALS, SIMULATION, BACKEND):
         files[path] = root / path
     digest = hashlib.sha256()
@@ -50,7 +64,7 @@ def probe(key):
 
 
 def marked(source, raw):
-    keys = {name: f"stdlib/windows/{source.name}/{name}" for name in coverage.definitions(source)}
+    keys = {name: f"{source_path(source.name)}/{name}" for name in coverage.definitions(source)}
     return coverage.instrument_native(raw.decode("utf-8"), keys, probe)
 
 
@@ -64,10 +78,10 @@ def events(log, inputs=()):
         if line.startswith("RustV trial "):
             trial = line.removeprefix("RustV trial ")
             if done or trial != next(expected, None):
-                raise ValueError("unexpected Win64 trial input")
+                raise ValueError("unexpected HTTP client trial input")
         elif line == "RustV trials done":
             if trial is None or done:
-                raise ValueError("unexpected end of Win64 trials")
+                raise ValueError("unexpected end of HTTP client trials")
             done = True
             trial = None
         elif line.startswith(coverage.MARK):
@@ -76,7 +90,7 @@ def events(log, inputs=()):
             if trial is not None:
                 first.setdefault(key, trial)
     if bool(inputs) != done or next(expected, None) is not None:
-        raise ValueError("incomplete Win64 trial sequence")
+        raise ValueError("incomplete HTTP client trial sequence")
     return hits, first
 
 
@@ -138,27 +152,50 @@ def mode_for(mode, backend, runner):
 
 
 def client_names(kit, mode):
+    if any(name.startswith("stdlib/android/") for name in kit["client"]):
+        if mode != "jvm":
+            raise ValueError("expected the Android JNI checks on a host JVM")
+        return set(kit["client"])
     if mode == "win64":
         return set(kit["client"])
     if mode == "host":
         # Do not claim the Windows handle operations for the replacement transport.
-        return {key for key in kit["client"] if key.startswith("stdlib/windows/lib.rv/")}
+        return {key for key in kit["client"] if key.startswith("stdlib/platform_http/lib.rv/")}
     raise ValueError("unknown Win64 verification mode")
+
+
+def host_jvm(env):
+    """Resolve the host JVM separately from the cross-compilation toolchain."""
+    if jvm := os.environ.get("ANDROID_HTTP_JVM"):
+        lib = Path(jvm)
+    elif home := os.environ.get("JAVA_HOME"):
+        lib = Path(home) / "lib/server"
+    elif javac := shutil.which("javac"):
+        lib = Path(javac).resolve().parents[1] / "lib/server"
+    else:
+        lib = Path("/usr/lib/jvm/default-java/lib/server")
+    lib = lib.resolve()
+    if not (lib / "libjvm.so").is_file():
+        raise ValueError("set JAVA_HOME to a Linux JDK or supply --android-http-report")
+    env["ANDROID_HTTP_JVM"] = str(lib)
+    env["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, (str(lib), env.get("LD_LIBRARY_PATH"))))
+    return lib
 
 
 def execute(args, work, inputs, root):
     driver = ROOT / "build" / f"rustv{args.stage}"
     backend = shutil.which(args.backend)
     if not backend:
-        raise ValueError("missing WINHTTP_BACKEND")
-    mode = mode_for(args.mode, backend, args.runner)
+        raise ValueError("missing HTTP test backend")
+    jvm = args.mode == "jvm"
+    mode = "jvm" if jvm else mode_for(args.mode, backend, args.runner)
     host = mode == "host"
-    runner = [args.runner] if not host and args.runner else []
+    runner = [args.runner] if mode == "win64" and args.runner else []
     env = coverage.worker_environment(os.environ)
     kit = work / "source"
     output = work / "generated"
     before = fingerprint(root)
-    lantern_package.windows_sources(kit, stage=True, root=root)
+    lantern_package.platform_http_sources(kit, stage=True, root=root)
 
     def run(*command):
         return subprocess.run(command, cwd=work, env=env, check=True, timeout=args.timeout,
@@ -168,9 +205,11 @@ def execute(args, work, inputs, root):
         return run(driver, "project", "lower", path).stdout
 
     # Run the actual offline builder, including its input list and the
-    # selected stage's Unicode, URL and Windows translations.
+    # selected stage's Unicode, URL and platform translations.
     builder = work / ("builder.exe" if os.name == "nt" else "builder")
-    (work / "build.rs").write_text(marked(kit / "build.rv", lower(kit / "build.rv")), encoding="utf-8")
+    builder_source = lower(kit / "build.rv")
+    code = builder_source.decode() if jvm else marked(kit / "build.rv", builder_source)
+    (work / "build.rs").write_text(code, encoding="utf-8")
     run(backend, "--edition=2024", "-Dwarnings", "build.rs", "-o", builder)
     compiler = backend
     target = (f"--target={TARGET}", f"-Clinker={LINKER}")
@@ -183,20 +222,30 @@ def execute(args, work, inputs, root):
         (work / "backend.rs").write_bytes(lower(root / BACKEND))
         run(backend, "--edition=2024", "-Dwarnings", "-Funsafe-code", "backend.rs", "-o", compiler)
         target = ("-Funsafe-code",)
-    built = run(builder, driver, compiler, kit, output)
+    if jvm:
+        target = ("--cfg", "rustv_test_jni", "-L", host_jvm(env))
+    built = run(builder, driver, compiler, kit, output, *(["--test-jvm"] if jvm else []))
     hits = events(built.stderr)[0]
-    # Exercise the example with the uninstrumented library first.
-    (work / "example.rs").write_text(marked(kit / "example.rv", lower(kit / "example.rv")), encoding="utf-8")
-    run(backend, "--edition=2024", *target, "-Dwarnings", "--extern",
-        f"rustv_winhttp={output}/librustv_winhttp.rlib", "example.rs", "-o", "status.exe")
-    hits.update(example(run, [*runner, work / "status.exe"]))
+    if jvm:
+        # Exercise the exact binary built by the relocated source kit first.
+        run(output / "jvm-tests", "--test-threads=1")
+    else:
+        (work / "example.rs").write_text(marked(kit / "example.rv", lower(kit / "example.rv")), encoding="utf-8")
+        run(backend, "--edition=2024", *target, "-Dwarnings", "--extern",
+            f"rustv_winhttp={output}/librustv_winhttp.rlib", "example.rs", "-o", "status.exe")
+        hits.update(example(run, [*runner, work / "status.exe"]))
 
     env["RUSTV_CORE_DIR"] = str(output)
 
     def transport(code):
-        return code.replace(b"#[cfg(windows)]", b"") if host else code
+        if not host:
+            return code
+        return code.replace(b"#[cfg(windows)]", b"").replace(
+            b'#[cfg(any(windows, target_os = "android", rustv_test_jni))]', b'')
 
-    for file in (*CLIENT, "checks.rv"):
+    # Shared code is already measured under Win64 or host simulation.
+    files = ("lib.rv", "checks.rv", *ANDROID_CLIENT, *ANDROID_SUPPORT) if jvm else (*CLIENT, "checks.rv")
+    for file in files:
         source = kit / file
         dest = work / source.with_suffix(".rs").name
         if file == "winhttp.rv" and host:
@@ -204,7 +253,8 @@ def execute(args, work, inputs, root):
             continue
         raw = lower(source) if file == "checks.rv" else (output / dest.name).read_bytes()
         suffix = "\nmod trials;\n" if file == "lib.rv" else ""
-        dest.write_text(marked(source, transport(raw)) + suffix, encoding="utf-8")
+        code = raw.decode() if jvm and file in SHARED else marked(source, transport(raw))
+        dest.write_text(code + suffix, encoding="utf-8")
     (work / "trials.rs").write_bytes(transport(lower(root / TRIALS)))
     (work / "trials.txt").write_text("\n".join(inputs) + "\n", encoding="ascii")
     run(backend, "--edition=2024", *target, "-Dwarnings", "-Coverflow-checks=yes",
@@ -216,11 +266,17 @@ def execute(args, work, inputs, root):
     tested, first = events(sampled.stderr, inputs)
     hits.update(tested)
     if before != fingerprint(root):
-        raise ValueError("Win64 sources changed during the checks")
+        raise ValueError("HTTP client sources changed during the checks")
     return dict(mode=mode, stage=args.stage, source_id=before, hits=sorted(hits), first_inputs=first)
 
 
-def catalog(root):
+def catalog(root, android=False):
+    if android:
+        names = functions(root, ANDROID_CLIENT)
+        if not ANDROID_TESTS <= names:
+            raise ValueError("Android fixed test inventory changed")
+        return dict(source_id=fingerprint(root), client=sorted(names - ANDROID_TESTS),
+                    support=sorted(functions(root, ANDROID_SUPPORT) | ANDROID_TESTS))
     return dict(source_id=fingerprint(root), client=sorted(functions(root, CLIENT)),
                 support=sorted(functions(root, SUPPORT)))
 
@@ -228,7 +284,7 @@ def catalog(root):
 def decimal(value):
     if (type(value) is not str or not 1 <= len(value) <= 20 or not value.isascii()
             or not value.isdecimal() or str(int(value)) != value or int(value) > MAX_INT):
-        raise ValueError("invalid Win64 seed or input")
+        raise ValueError("invalid HTTP client seed or input")
     return int(value)
 
 
@@ -236,36 +292,36 @@ def validate(report, kit, stage, sequence):
     if not isinstance(report, dict) or set(report) != {
             "mode", "hits", "source_id", "stage", "seed", "first_inputs", "count", "trials",
             "replay", "from_draw", "from_input"}:
-        raise ValueError("invalid Win64 report fields")
+        raise ValueError("invalid HTTP client report fields")
     if type(report["stage"]) is not int or report["stage"] != stage:
-        raise ValueError("Win64 compiler stage differs")
+        raise ValueError("HTTP client compiler stage differs")
     if report["source_id"] != kit["source_id"]:
-        raise ValueError("Win64 report does not match the source kit")
+        raise ValueError("HTTP client report does not match the source kit")
     count = report["trials"]
     if type(count) is not int or not 1 <= count <= 100000:
-        raise ValueError("invalid Win64 trial count")
+        raise ValueError("invalid HTTP client trial count")
     cursors = [None if v is None else decimal(v) for v in
                (report["replay"], report["from_draw"], report["from_input"])]
     if (sum(v is not None for v in cursors) > 1 or
             any(v is not None and v + count - 1 > MAX_INT for v in cursors[1:])):
-        raise ValueError("invalid Win64 trial range")
+        raise ValueError("invalid HTTP client trial range")
     inputs = sequence(decimal(report["seed"]), count, *cursors)
     if type(report["count"]) is not int or report["count"] != len(inputs):
-        raise ValueError("incomplete Win64 input count")
+        raise ValueError("incomplete HTTP client input count")
     client = client_names(kit, report["mode"])
     all_names = client | set(kit["support"])
     hits = report["hits"]
     if not isinstance(hits, list) or not all(isinstance(v, str) for v in hits):
-        raise ValueError("invalid Win64 hit list")
+        raise ValueError("invalid HTTP client hit list")
     if hits != sorted(all_names):
-        raise ValueError("Win64 coverage differs: " + ", ".join(sorted(all_names ^ set(hits))))
+        raise ValueError("HTTP client coverage differs: " + ", ".join(sorted(all_names ^ set(hits))))
     first = report["first_inputs"]
     if not isinstance(first, dict) or not all(isinstance(v, str) for v in first.values()):
-        raise ValueError("invalid Win64 first inputs")
+        raise ValueError("invalid HTTP client first inputs")
     if gap := client - first.keys():
-        raise ValueError("no Win64 input reached: " + ", ".join(sorted(gap)))
+        raise ValueError("no HTTP client input reached: " + ", ".join(sorted(gap)))
     if not first.keys() <= all_names or not set(first.values()) <= set(inputs):
-        raise ValueError("invalid Win64 trial evidence")
+        raise ValueError("invalid HTTP client trial evidence")
     return report
 
 
@@ -273,11 +329,11 @@ def read_report(path, kit, stage, sequence):
     with path.open("rb") as stream:
         data = stream.read(1024 * 1024 + 1)
     if len(data) > 1024 * 1024:
-        raise ValueError("Win64 report exceeds 1 MiB")
+        raise ValueError("HTTP client report exceeds 1 MiB")
     try:
         report = json.loads(data)
     except (ValueError, RecursionError) as error:
-        raise ValueError("invalid Win64 JSON report") from error
+        raise ValueError("invalid HTTP client JSON report") from error
     return validate(report, kit, stage, sequence)
 
 
@@ -290,9 +346,12 @@ def write_report(path, report):
         os.link(output, path)
 
 
-def measure(args, root, kit, sequence):
+def measure(args, root, kit, sequence, *, android=False):
     """Use the SDK's trial selection when run as part of a full check."""
     args = argparse.Namespace(**(options() | vars(args)))
+    if android:
+        args.mode = "jvm"
+        args.backend = os.environ.get("ANDROID_HTTP_BACKEND", "rustc")
     inputs = sequence(args.seed, args.cases, args.replay, args.from_draw, args.from_input)
     directory = ROOT / "build/contracts"
     directory.mkdir(exist_ok=True, parents=True)
@@ -307,16 +366,17 @@ def measure(args, root, kit, sequence):
 
 def summary(kit, report):
     client = len(client_names(kit, report["mode"]))
-    label = "Host simulation" if report["mode"] == "host" else "Win64 executable"
+    label = {"host": "Host simulation", "win64": "Win64 executable",
+             "jvm": "Android JNI on a host JVM"}[report["mode"]]
     return (f'{label} stage {report["stage"]}: {client}/{len(kit["client"])} client functions reached in '
-            f'{report["count"]} inputs, {len(kit["support"])} builder, example and check functions exercised')
+            f'{report["count"]} inputs, {len(kit["support"])} support functions exercised')
 
 
 def main():
     from contracts import trial_sequence
     p = argparse.ArgumentParser(description=__doc__)
     defaults = options()
-    p.add_argument("--mode", choices=("auto", "host", "win64"), default=defaults["mode"])
+    p.add_argument("--mode", choices=("auto", "host", "win64", "jvm"), default=defaults["mode"])
     p.add_argument("--backend", default=defaults["backend"])
     p.add_argument("--runner", default=defaults["runner"])
     p.add_argument("--stage", type=int, choices=(0, 1, 2), default=2)
@@ -338,7 +398,7 @@ def main():
         p.error("input or draw range exceeds the largest value")
     if args.report and (os.path.lexists(args.report) or not args.report.parent.is_dir()):
         p.error("--report needs a new file in an existing directory")
-    kit = catalog(ROOT)
+    kit = catalog(ROOT, args.mode == "jvm")
     report = measure(args, ROOT, kit, trial_sequence)
     print(summary(kit, report))
     if args.report:

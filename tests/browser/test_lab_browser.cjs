@@ -754,6 +754,16 @@ async function test(browser) {
     assert.equal(await page.evaluate(() => window.copied),
                  "python3 tools/contract_winhttp.py --stage 1 --mode win64 --replay 18446744073709551615");
     await kit.locator("summary").click();
+    const android = page.locator("#android-http-coverage");
+    assert.match(await android.textContent(), /Android JNI source kit · 2 inputs passed · Linux host JVM/);
+    await android.locator("summary").click();
+    await android.locator(".win-command button").click();
+    assert.equal(await page.evaluate(() => window.copied),
+                 "python3 tools/contract_winhttp.py --stage 1 --mode jvm --seed 18446744073709551615 --cases 2 --from-input 18446744073709551614");
+    await android.locator("li button").first().click();
+    assert.equal(await page.evaluate(() => window.copied),
+                 "python3 tools/contract_winhttp.py --stage 1 --mode jvm --replay 18446744073709551615");
+    await android.locator("summary").click();
     await page.click("#source-coverage > summary");
     assert.ok(await page.isVisible(".trial-summary"));
     assert.match(await page.textContent(".trial-summary"), /exclude 1 native function/);

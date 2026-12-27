@@ -17,7 +17,7 @@ local = Path(sys.argv[2]).resolve() if len(sys.argv) == 3 else sdk.LOCAL
 revision = (local / "lantern-engine/REVISION").read_text().strip()
 notice = (local / "lantern-engine/NOTICE").read_text()
 assert revision == sdk.REVISION and revision in notice
-sdk.lantern_package.windows_sources(local / "sources/winhttp")
+sdk.lantern_package.platform_http_sources(local / "sources/winhttp")
 for helper in ("cargo_build.py", "native_pack.py", "native_pack.rv", "native_libraries.py", "native_test.rv"):
     assert (local / helper).read_bytes() == (ROOT / "tools" / helper).read_bytes(), helper
 licensed = sdk.lantern_package.verify(local / "lantern-engine", sdk.SOURCE)

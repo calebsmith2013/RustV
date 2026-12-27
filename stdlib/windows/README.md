@@ -4,10 +4,10 @@ The [Windows build](https://github.com/ktheindifferent/RustV/blob/main/docs/port
 
 | Source | Role |
 | --- | --- |
-| [lib.rv](lib.rv) | Shared URL and Unicode policies, queue capacity, caller deadline, UTF-8 and response size |
+| [lib.rv](../platform_http/lib.rv) | Shared URL and Unicode policies, queue capacity, caller deadline, UTF-8 and response size |
 | [winhttp.rv](winhttp.rv) | Native declarations, request lifetimes and bounded reads through the Windows system library |
-| [checks.rv](checks.rv) | Deterministic policy tests and local socket fixtures |
-| [build.rv](build.rv), [inputs.txt](inputs.txt) | Rebuild the adapter from an installed Lantern SDK and its ordered URL, Unicode and data inputs |
+| [checks.rv](../platform_http/checks.rv) | Deterministic policy tests and local socket fixtures |
+| [build.rv](../platform_http/build.rv), [inputs.txt](../platform_http/inputs.txt) | Rebuild the adapter from an installed Lantern SDK and its ordered URL, Unicode and data inputs |
 | [example.rv](example.rv) | Send `GET /status` to a service selected on the command line |
 
 ## Using the library

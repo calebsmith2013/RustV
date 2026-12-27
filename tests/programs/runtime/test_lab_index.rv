@@ -424,10 +424,13 @@ fn check_catalog_plans(Report catalog, text rules) -> result<unit> {
 fn check_kit_release(Report catalog, list<path> paths, text rules,
                      fn(path) -> result<Report> load) -> result<unit> {
     let id = text.repeat("a",64);
-    let client = "stdlib/windows/lib.rv/Client.get";
-    let helper = "stdlib/windows/build.rv/main";
+    let client = "stdlib/platform_http/lib.rv/Client.get";
+    let helper = "stdlib/platform_http/build.rv/main";
     let mut plan = catalog;
-    plan.winhttp = some(WinKit(id,[client],[helper],none()));
+    plan.winhttp = some(PlatformKit(id,[client],[helper],none()));
+    let bridge = "stdlib/android/jni.rv/Frame.enter";
+    let attach = "stdlib/android/jvm_checks.rv/attach";
+    plan.android_http = some(PlatformKit(id,[bridge],[attach],none()));
     test.expect(is_err(verify_release(plan,paths,rules,load)),"accepted an SDK-only release");
     // The CLI validates these totals before passing a report to the
     // release verifier. Supply all four areas to check that gate here.
@@ -441,8 +444,10 @@ fn check_kit_release(Report catalog, list<path> paths, text rules,
     let evidence: fn(path) -> result<Report> = |file| {
         let mut report = template;
         report.stage = if file == path("zero") { 0 } else if file == path("two") { 2 } else { 1 };
-        let run = WinRun("win64",report.stage,id,"42",2,4,none(),none(),none(),[client,helper],map[client => "0"]);
-        report.winhttp = some(WinKit(id,[client],[helper],some(run)));
+        let run = PlatformRun("win64",report.stage,id,"42",2,4,none(),none(),none(),[client,helper],map[client => "0"]);
+        report.winhttp = some(PlatformKit(id,[client],[helper],some(run)));
+        let mobile = PlatformRun("jvm",report.stage,id,"42",2,4,none(),none(),none(),[bridge,attach],map[bridge => "0"]);
+        report.android_http = some(PlatformKit(id,[bridge],[attach],some(mobile)));
         let measured = some(Coverage(0,0,0,0,[],none(),none(),none()));
         report.sdk_coverage = measured;
         report.kernel_coverage = measured;
@@ -451,13 +456,41 @@ fn check_kit_release(Report catalog, list<path> paths, text rules,
     };
     let summary = verify_release(plan,paths,rules,evidence)?;
     test.expect(text_contains(summary,"Win64 executable  1/1 client functions"),"missing Win64 summary");
+    test.expect(text_contains(summary,"Android JNI on a host JVM  1/1 client functions"),"missing Android summary");
+    let absent: fn(path) -> result<Report> = |file| {
+        let mut report = evidence(file)?;
+        report.android_http = none();
+        ok(report)
+    };
+    test.equal(verify_release(plan,paths,rules,absent),err("Missing Android JNI inventory."));
+    let other: fn(path) -> result<Report> = |file| {
+        let mut report = evidence(file)?;
+        if report.stage == 1 {
+            let mobile = PlatformRun("jvm",1,id,"77",2,4,none(),none(),none(),[bridge,attach],map[bridge => "0"]);
+            report.android_http = some(PlatformKit(id,[bridge],[attach],some(mobile)));
+        }
+        ok(report)
+    };
+    test.equal(verify_release(plan,paths,rules,other),err("Android JNI input plans differ between stages."));
+    let mut jvm = PlatformRun("jvm",2,id,"42",2,2,none(),none(),some("0"),[bridge,attach],map[bridge => "1"]);
+    valid_platform(PlatformKit(id,[bridge],[attach],some(jvm)),2,[],true)?;
+    jvm.mode = "host";
+    test.expect(is_err(valid_platform(PlatformKit(id,[bridge],[attach],some(jvm)),2,[],true)),
+                "accepted a simulated Android transport");
+    jvm.mode = "jvm";
+    jvm.hits = [attach];
+    test.expect(is_err(valid_platform(PlatformKit(id,[bridge],[attach],some(jvm)),2,[],true)),
+                "accepted missing Android client coverage");
+    let mut old = plan;
+    old.android_http = some(PlatformKit(text.repeat("b",64),[bridge],[attach],none()));
+    test.expect(is_err(verify_release(old,paths,rules,evidence)),"accepted an older Android kit");
     let transport = "stdlib/windows/winhttp.rv/exchange";
     let mut host = plan;
-    host.winhttp = some(WinKit(id,[client,transport],[helper],none()));
+    host.winhttp = some(PlatformKit(id,[client,transport],[helper],none()));
     let simulated_report: fn(path) -> result<Report> = |file| {
         let mut report = evidence(file)?;
-        let run = WinRun("host",report.stage,id,"42",2,4,none(),none(),none(),[client,helper],map[client => "0"]);
-        report.winhttp = some(WinKit(id,[client,transport],[helper],some(run)));
+        let run = PlatformRun("host",report.stage,id,"42",2,4,none(),none(),none(),[client,helper],map[client => "0"]);
+        report.winhttp = some(PlatformKit(id,[client,transport],[helper],some(run)));
         ok(report)
     };
     let partial = verify_release(host,paths,rules,simulated_report)?;
@@ -477,29 +510,29 @@ fn check_kit_release(Report catalog, list<path> paths, text rules,
     let changed: fn(path) -> result<Report> = |file| {
         let mut report = evidence(file)?;
         if report.stage == 1 {
-            let run = WinRun("win64",1,id,"43",2,4,none(),none(),none(),[client,helper],map[client => "1"]);
-            report.winhttp = some(WinKit(id,[client],[helper],some(run)));
+            let run = PlatformRun("win64",1,id,"43",2,4,none(),none(),none(),[client,helper],map[client => "1"]);
+            report.winhttp = some(PlatformKit(id,[client],[helper],some(run)));
         }
         ok(report)
     };
     test.equal(verify_release(plan,paths,rules,changed),err("Win64 input plans differ between stages."));
     let mut stale = plan;
-    stale.winhttp = some(WinKit(text.repeat("c",64),[client],[helper],none()));
+    stale.winhttp = some(PlatformKit(text.repeat("c",64),[client],[helper],none()));
     test.expect(is_err(verify_release(stale,paths,rules,evidence)),"accepted an older Win64 kit");
-    let mut run = WinRun("win64",2,id,"42",2,2,none(),none(),some("18446744073709551614"),
+    let mut run = PlatformRun("win64",2,id,"42",2,2,none(),none(),some("18446744073709551614"),
                      [client,helper],map[client => "18446744073709551615"]);
-    valid_winhttp(WinKit(id,[client],[helper],some(run)),2,[])?;
+    valid_platform(PlatformKit(id,[client],[helper],some(run)),2,[],false)?;
     let native = "stdlib/windows/winhttp.rv/Handle.response";
     let mut simulated = run;
     simulated.mode = "host";
-    valid_winhttp(WinKit(id,[client,native],[helper],some(simulated)),2,[])?;
+    valid_platform(PlatformKit(id,[client,native],[helper],some(simulated)),2,[],false)?;
     simulated.hits = [client,helper,native];
-    test.expect(is_err(valid_winhttp(WinKit(id,[client,native],[helper],some(simulated)),2,[])),
+    test.expect(is_err(valid_platform(PlatformKit(id,[client,native],[helper],some(simulated)),2,[],false)),
                 "gave a host simulation credit for a Windows function");
     run.from_input = some("18446744073709551615");
-    test.expect(is_err(valid_winhttp(WinKit(id,[client],[helper],some(run)),2,[])),"wrapped an input range");
+    test.expect(is_err(valid_platform(PlatformKit(id,[client],[helper],some(run)),2,[],false)),"wrapped an input range");
     run.from_input = some("0");
-    test.expect(is_err(valid_winhttp(WinKit(id,[client],[helper],some(run)),2,[])),"credited an unrelated input");
+    test.expect(is_err(valid_platform(PlatformKit(id,[client],[helper],some(run)),2,[],false)),"credited an unrelated input");
     ok(())
 }
 

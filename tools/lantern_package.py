@@ -9,33 +9,36 @@ GPL = "GPL-3.0-only"
 LICENSE = Path(__file__).resolve().parents[1] / "LICENSE"
 
 
-
-def windows_inputs(root=None):
+def platform_http_inputs(root=None):
     """Use one ordered, explicit list for the source bundle and its RustV driver."""
     root = root or LICENSE.parent
-    source = root / "stdlib/windows"
-    names = ("build.rv", "checks.rv", "example.rv", "lib.rv", "winhttp.rv", "inputs.txt", "README.md")
+    source = root / "stdlib/platform_http"
+    names = ("build.rv", "checks.rv", "lib.rv", "inputs.txt", "README.md")
     files = {name: source / name for name in names}
+    for platform, modules in (("windows", ("example.rv", "winhttp.rv")),
+                              ("android", ("android.rv", "jni.rv", "jvm_checks.rv"))):
+        for name in modules:
+            files[name] = root / "stdlib" / platform / name
     files["LICENSE"] = root / "LICENSE"
     for line in (source / "inputs.txt").read_text().splitlines():
         match = re.fullmatch(r"(unicode|url|data) (core/(?:bytes|url|unicode)/(?:[a-z_][a-z0-9_]*\.(?:rv|bin)|LICENSE\.unicode\.txt))", line)
         if not match:
-            raise ValueError("invalid Windows client input list")
+            raise ValueError("invalid platform HTTP client input list")
         files[match[2]] = root / match[2]
     return files
 
 
-def windows_sources(folder, *, stage=False, root=None):
+def platform_http_sources(folder, *, stage=False, root=None):
     """Copy only explicit source inputs and verify each packaged byte before export."""
     paths = {}
-    for name, source in windows_inputs(root).items():
+    for name, source in platform_http_inputs(root).items():
         file = folder / name
         if stage:
             file.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, file)
         if (file.is_symlink() or not file.is_file() or file.resolve() != folder.resolve() / name
                 or file.read_bytes() != source.read_bytes()):
-            raise ValueError(f"Windows client input changed: {name}. Rebuild the Lantern SDK.")
+            raise ValueError(f"platform HTTP client input changed: {name}. Rebuild the Lantern SDK.")
         paths["sources/winhttp/" + name] = file
     return paths
 

@@ -31,6 +31,11 @@ kit = report["winhttp"]
 assert not kit.get("proof") and kit["client"] and kit["support"]
 assert {key.rsplit("/", 1)[0] for key in kit["client"] + kit["support"]} == contract_winhttp.SOURCES
 assert contract_winhttp.SOURCES <= report["file_ids"].keys()
+android = report["android_http"]
+assert not android.get("proof") and android["client"] and android["support"]
+assert {key.rsplit("/", 1)[0] for key in android["client"] + android["support"]} == contract_winhttp.ANDROID_SOURCES
+assert contract_winhttp.ANDROID_SOURCES <= report["file_ids"].keys()
+assert not contract_winhttp.ANDROID_SOURCES & contract_winhttp.SOURCES
 last = str(contracts.MAX_INT)
 observed = {name: last for name in kit["client"]}
 proof = dict(mode="win64", stage=2, source_id=kit["source_id"], hits=sorted(kit["client"] + kit["support"]),
@@ -43,6 +48,17 @@ def checked_kit(data):
 
 
 assert checked_kit(proof) == proof
+jvm = dict(proof, mode="jvm", source_id=android["source_id"], hits=sorted(android["client"] + android["support"]),
+           first_inputs=dict.fromkeys(android["client"], last))
+assert contract_winhttp.validate(jvm, android, 2, contracts.trial_sequence) == jvm
+for delta in (dict(mode="win64"), dict(mode="host"), dict(stage=1), dict(source_id="a"*64),
+              dict(hits=jvm["hits"][:-1]), dict(first_inputs={}), dict(first_inputs=observed)):
+    try:
+        contract_winhttp.validate(dict(jvm, **delta), android, 2, contracts.trial_sequence)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(f"accepted invalid Android report {delta}")
 portable = contract_winhttp.client_names(kit, "host")
 assert portable and portable < set(kit["client"])
 simulation = dict(proof, mode="host", hits=sorted(portable | set(kit["support"])),
@@ -66,7 +82,7 @@ with patch.object(contract_winhttp.shutil, "which", return_value="/test"), \
         raise AssertionError("silently simulated a failed compiler command")
 assert checked_kit(dict(proof, from_input=None, replay=last, count=1))
 client = kit["client"][0]
-for delta in (dict(mode="unknown"), dict(mode="host"), dict(stage=1), dict(stage=True),
+for delta in (dict(mode="jvm"), dict(mode="unknown"), dict(mode="host"), dict(stage=1), dict(stage=True),
               dict(source_id="0"*64), dict(seed=42),
               dict(seed=str(1 << 64)), dict(from_input=last), dict(from_draw="0"),
               dict(count=1), dict(trials=False), dict(replay=last), dict(hits=proof["hits"][:-1]),
@@ -84,27 +100,30 @@ for delta in (dict(mode="unknown"), dict(mode="host"), dict(stage=1), dict(stage
 
 # Full checks gather their own platform result unless one was supplied.
 # Exercise the actual input selection without invoking a compiler here.
-def check_platform_run(require_all, supplied=None):
+def check_platform_run(require_all, supplied=None, supplied_jvm=None):
+    def measured(options, _work, inputs, _root):
+        assert list(inputs) == [str(contracts.MAX_INT - 1), last]
+        return dict(jvm if options.mode == "jvm" else simulation)
+
     args = Namespace(require_all=require_all, strict=True, suites=[], winhttp_report=supplied,
+                     android_http_report=supplied_jvm,
                      json=True, cases=2, stage=2, seed=contracts.MAX_INT, replay=None, from_draw=None,
                      from_input=contracts.MAX_INT - 1, report=None, list=False, measure_stdlib=True,
                      sdk_coverage=True)
-    initial = dict(suites=report["suites"][:1], missing=[], winhttp=dict(kit))
+    initial = dict(suites=report["suites"][:1], missing=[], winhttp=dict(kit), android_http=dict(android))
     with patch.object(contracts, "catalog", return_value=initial), \
-            patch.object(contract_winhttp, "execute", return_value=dict(simulation)) as platform, \
+            patch.object(contract_winhttp, "execute", side_effect=measured) as platform, \
             patch.object(contract_coverage, "measure"), patch.object(contracts, "execute", return_value=True), \
             redirect_stdout(StringIO()):
         assert contracts.run(args, None, ROOT) == 0
-    if require_all and supplied is None:
-        platform.assert_called_once()
-        assert list(platform.call_args.args[2]) == [str(contracts.MAX_INT - 1), last]
-    else:
-        platform.assert_not_called()
+    assert platform.call_count == (sum(p is None for p in (supplied, supplied_jvm)) if require_all else 0)
+    assert initial["android_http"].get("proof") == (jvm if require_all or supplied_jvm else None)
     return initial["winhttp"].get("proof")
 
 
 assert check_platform_run(False) is None
 assert check_platform_run(True) == simulation
+assert "Missing Android JNI checks on a host JVM" in contracts.coverage_gaps(dict(android_http=android))
 assert "Missing Win64 check or host simulation" in contracts.coverage_gaps(dict(winhttp=kit))
 assert "Missing Win64 check or host simulation" not in contracts.coverage_gaps(dict(winhttp=dict(kit, proof=simulation)))
 
@@ -125,6 +144,10 @@ with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
     result = Path(tmp) / "kit.json"
     contract_winhttp.write_report(result, proof)
     assert check_platform_run(True, result) == proof
+    jvm_result = Path(tmp) / "android.json"
+    contract_winhttp.write_report(jvm_result, jvm)
+    assert check_platform_run(True, result, jvm_result) == proof
+    assert check_platform_run(True, None, jvm_result) == simulation
     assert contract_winhttp.read_report(result, kit, 2, contracts.trial_sequence) == proof
     try:
         contract_winhttp.write_report(result, {})
@@ -1190,7 +1213,9 @@ fn main() {
     # The checkout may gain tests during this script. Compare the two
     # outputs of each invocation against the same source inventory.
     assert data["started"].endswith("+00:00") and data["suites"]
-    header, platform, *lines = saved.stdout.decode().splitlines()
+    header, platform, mobile, *lines = saved.stdout.decode().splitlines()
+    assert "Separate Android JNI kit" in mobile and "verification pending" in mobile
+    assert data["android_http"]["client"] and not data["android_http"].get("proof")
     assert "compiler functions" in header
     assert "Separate Win64 kit" in platform and "verification pending" in platform
     assert data["winhttp"]["client"] and data["winhttp"]["support"] and not data["winhttp"].get("proof")
@@ -1489,9 +1514,11 @@ impl<T: Writer> Writer for Buffer<T> {
     assert list(contract_coverage.definitions(extra)) == ["future", *methods]
     extra_copy = work / "new"
     (first / "stdlib/windows/extra.rv").write_text("fn future() {}", encoding="utf-8")
+    (first / "stdlib/android/extra.rv").write_text("fn future() {}", encoding="utf-8")
     contracts.snapshot(extra_copy, first)
+    assert contract_winhttp.catalog(extra_copy, android=True) == android
     assert contract_winhttp.catalog(extra_copy) == kit
-    (extra_copy / "stdlib/windows/README.md").write_text("different", encoding="utf-8")
+    (extra_copy / "stdlib/platform_http/README.md").write_text("different", encoding="utf-8")
     assert contract_winhttp.fingerprint(extra_copy) != kit["source_id"]
     relative = "stdlib/new/module.rv/"
     note = "core/music/notes.rv/note_number"
@@ -1504,6 +1531,8 @@ impl<T: Writer> Writer for Buffer<T> {
                                   trial_hits=["kernel.note_number"])))], measured)
     assert sources["executed"] == 2 and note in sources["shared"]
     assert "stdlib/windows/extra.rv/future" in sources["unassigned"]
+    assert "stdlib/android/extra.rv/future" in sources["unassigned"]
+    assert not set(jvm["hits"]).intersection(sources["unassigned"])
     assert not set(proof["hits"]).intersection(sources["unassigned"])
     assert sources["targets"][note] == [note, "kernel.note_number"]
     assert sources["targets"]["core/music/notes.rv/note_frequency"] == ["kernel.note_frequency"]

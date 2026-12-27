@@ -453,14 +453,19 @@ fn trial_summary(Sources src, Report shown) -> text {
         f"<div>{meters}</div><p>{note}</p></section>"
 }
 
-fn winhttp_panel(WinKit kit, int stage, option<WinKit> current) -> text {
+// Display the transport, execution environment and replay command together.
+fn platform_panel(PlatformKit kit, int stage, option<PlatformKit> current, bool android) -> text {
+    let group = if android { "android-http" } else { "winhttp" };
+    let platform = if android { "Android JNI" } else { "Win64" };
     let total = list_len(kit.client);
     let mut clients = int_text(total);
     let support = list_len(kit.support);
     let mut program = f"python3 tools/contract_winhttp.py --stage {stage}";
-    let mut command = program;
+    let mut command = if android { program + " --mode jvm" } else { program };
     let mut label = "Verification pending";
-    let mut note = "Full checks run the Windows executable when available and use a host simulation otherwise.";
+    let mut note = if android {
+        "Full checks use Java networking on a Linux host. Run device tests separately to check Android system policies."
+    } else { "Full checks run the Windows executable when available and use a host simulation otherwise." };
     let mut host = false;
     let mut first = map<text,text>();
     if let some(run) = kit.proof {
@@ -469,8 +474,12 @@ fn winhttp_panel(WinKit kit, int stage, option<WinKit> current) -> text {
         host = run.mode == "host";
         let reached = list_len(run.hits) - support;
         clients = f"{reached}/{total}";
-        label += if host { " · Host simulation" } else { " · Win64 executable" };
-        note = if host {
+        label += if host { " · Host simulation" }
+                 else if android { " · Linux host JVM" }
+                 else { " · Win64 executable" };
+        note = if android {
+            f"Stage {stage} · Seed {run.seed}. These checks use a Linux JVM with checked JNI calls. Device networking and permissions need Android tests."
+        } else if host {
             f"Stage {stage} · Seed {run.seed}. A loopback transport replaced the {total-reached} Windows-only functions."
         } else {
             f"Stage {stage} · Seed {run.seed}. The client list shows the first input to reach each function."
@@ -485,20 +494,21 @@ fn winhttp_panel(WinKit kit, int stage, option<WinKit> current) -> text {
         if kit.source_id != plan.source_id { label += " · Source kit changed"; }
     }
     let mut out = list<text>();
-    push(out,"<details class='gaps helpers' id='winhttp-coverage'>" +
-         f"<summary>Win64 source kit · {label} · {clients} client and {support} support functions</summary>" +
+    push(out,f"<details class='gaps helpers' id='{group}-coverage'>" +
+         f"<summary>{platform} source kit · {label} · {clients} client and {support} support functions</summary>" +
          f"<p>{note} These counts are separate from the SDK totals.</p>" +
          f"<div class='win-command'><code>{command}</code><button type='button' class='small' data-winhttp='{command}'>" +
          icon("copy")+"Copy command</button></div>");
     for client in [true,false] {
-        let title = if client { "Client" } else { "Builder, example and checks" };
+        let title = if client { "Client" } else if android { "JVM setup and checks" } else { "Builder, example and checks" };
         let names = if client { kit.client } else { kit.support };
         push(out,f"<h3>{title}</h3><ul>");
         for name in names {
-            let short = escape(text_replace(name,"stdlib/windows/",""));
+            let short = if android { escape(text_replace(name,"stdlib/android/","")) }
+                        else { escape(text_replace(text_replace(name,"stdlib/windows/",""),"stdlib/platform_http/","")) };
             let action = if let some(value) = map_get(first,name) {
                 f"<button type='button' class='small' data-winhttp='{program} --replay {value}' " +
-                f"aria-label='Copy Win64 replay command for {short}, input {value}'>" + icon("copy") + value + "</button>"
+                f"aria-label='Copy {platform} replay command for {short}, input {value}'>" + icon("copy") + value + "</button>"
             } else if host && client { "<span>Win64 only</span>" } else { "" };
             push(out,f"<li><code>{short}</code>{action}</li>");
         }
@@ -1000,7 +1010,8 @@ fn render(Report catalog, list<Report> history, int index, option<Report> baseli
         for name in direct { push(out,f"<code>{escape(name)}</code>"); }
         push(out,"</div></details>");
     }
-    if let some(kit) = shown.winhttp { push(out,winhttp_panel(kit,shown.stage,catalog.winhttp)); }
+    if let some(kit) = shown.winhttp { push(out,platform_panel(kit,shown.stage,catalog.winhttp,false)); }
+    if let some(kit) = shown.android_http { push(out,platform_panel(kit,shown.stage,catalog.android_http,true)); }
     let mut panels = list<text>();
     push(out,"<div class='review'><section class='table-card'><div class='scroll'><table>" +
              "<thead><tr><th><input id='select-all' type='checkbox' aria-label='Select visible suites'></th>" +

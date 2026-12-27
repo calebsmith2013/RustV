@@ -1,6 +1,6 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Generated checks for the separately linked Win64 JSON client.
+//! Generated checks for the separately linked Win64 and Android clients.
 //! The runner supplies the same decimal input sequence as support.rv.
 use super::*;
 
@@ -51,7 +51,7 @@ fn request_limits(int n) {
 }
 
 // Exercise the actual system boundary only through the local test peer.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "android", rustv_test_jni))]
 fn transfer(int n) {
     let exact = n % 2 == 0;
     let limit = if exact { 4 } else { 3 };
@@ -87,7 +87,7 @@ fn generated_client() {
         eprintln!("RustV trial {n}");
         request_limits(n);
         response_limits(n);
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "android", rustv_test_jni))]
         transfer(n);
     }
     eprintln!("RustV trials done");

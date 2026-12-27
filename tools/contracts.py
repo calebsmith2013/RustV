@@ -393,7 +393,7 @@ def snapshot(destination, source=ROOT):
                source / "stdlib/sdl.lock", source / "stdlib/sdl/README.md", source / "stdlib/sdl/src/README.md",
                source / "tools/rustv_sdl.py", source / "tools/game_sources.py",
                *(source / "stdlib/sdl").glob("LICENSE*.txt")]
-    support.extend(path for path in lantern_package.windows_inputs(source).values()
+    support.extend(path for path in lantern_package.platform_http_inputs(source).values()
                    if path.suffix not in (".rv", ".bin"))
     for path in (*snapshot_files(source), *support):
         copy = destination / path.relative_to(source)
@@ -608,7 +608,8 @@ def catalog(root=ROOT):
                            properties=cases if area == "kernel" else list(property_cases(source))))
     std = set().union(*public.values())
     return dict(suites=suites, stdlib=len(std), compiler=len(frontend), kernels=len(exports),
-                lantern_exports=len(lantern), winhttp=contract_winhttp.catalog(root), **source_manifest(root),
+                lantern_exports=len(lantern), winhttp=contract_winhttp.catalog(root),
+                android_http=contract_winhttp.catalog(root, android=True), **source_manifest(root),
                 boundary_inputs=list(trial_sequence(0, 0, None)),
                 missing=sorted((std | set(frontend.values()) | set(exports.values()) | set(lantern.values())) - covered))
 
@@ -1436,9 +1437,9 @@ def source_coverage(root, suites, measurement):
     web = set(contract_adapters.SOURCES[contract_adapters.WEB].values())
     for path in source_files(root):
         file = path.relative_to(root).as_posix()
-        # Only the five independently measured kit files run outside
+        # Only the independently measured platform files run outside
         # the SDK. A new, unassigned file must still block a full check.
-        if file in contract_winhttp.SOURCES:
+        if file in contract_winhttp.SOURCES or file in contract_winhttp.ANDROID_SOURCES:
             continue
         for name in contract_coverage.definitions(path, include_browser=True):
             body = f"{file}/{name}"
@@ -1504,6 +1505,8 @@ def coverage_gaps(report):
     gaps = []
     if "winhttp" in report and not report["winhttp"].get("proof"):
         gaps.append("Missing Win64 check or host simulation")
+    if "android_http" in report and not report["android_http"].get("proof"):
+        gaps.append("Missing Android JNI checks on a host JVM")
     if report.get("missing"):
         gaps.append("No direct call: " + ", ".join(report["missing"]))
     calls = report.get("trial_calls")
@@ -1705,9 +1708,11 @@ def main():
                         help="include --strict --measure-stdlib and require input trials to reach "
                              "all SDK and compiler bodies, all measured compiler lines and branch outcomes, "
                              "and each named entry in a test that references it. Also check the Win64 source "
-                             "kit, using a host simulation when the Win64 toolchain is unavailable")
+                             "kit (host simulation if necessary) and Android JNI on a Linux JVM")
     parser.add_argument("--winhttp-report", type=Path, metavar="FILE",
                         help="attach separately verified Win64 source kit coverage to a measured run")
+    parser.add_argument("--android-http-report", type=Path, metavar="FILE",
+                        help="attach separately verified Android HTTP coverage from a Linux JVM")
     parser.add_argument("--measure-stdlib", action="store_true",
                         help="build an isolated SDK with RustV function entry probes")
     parser.add_argument("--sdk-coverage", action="store_true",
@@ -1730,7 +1735,7 @@ def main():
     args = parser.parse_args()
     if args.require_all:
         args.strict = args.measure_stdlib = True
-    if args.sdk_coverage or args.winhttp_report:
+    if args.sdk_coverage or args.winhttp_report or args.android_http_report:
         args.measure_stdlib = True
     if not 0 <= args.seed <= MAX_INT or args.replay is not None and not 0 <= args.replay <= MAX_INT:
         parser.error("seed and replay input must fit unsigned 64-bit integers")
@@ -1766,9 +1771,11 @@ def main():
 
 def run(args, parser, root):
     report = catalog(root)
-    kit = report["winhttp"]
-    if args.winhttp_report:
-        kit["proof"] = contract_winhttp.read_report(args.winhttp_report, kit, args.stage, trial_sequence)
+    platforms = (("Win64", report["winhttp"], args.winhttp_report),
+                 ("Android JNI", report["android_http"], args.android_http_report))
+    for _, kit, path in platforms:
+        if path:
+            kit["proof"] = contract_winhttp.read_report(path, kit, args.stage, trial_sequence)
     try:
         suites = select(report["suites"], args.suites)
     except ValueError as exc:
@@ -1788,14 +1795,16 @@ def run(args, parser, root):
               f'{len(report["missing"])} without direct calls in the full inventory', flush=True)
         if args.strict and report["missing"]:
             print("Missing:", ", ".join(report["missing"]))
-    if args.require_all and "proof" not in kit:
-        kit["proof"] = contract_winhttp.measure(args, root, kit, trial_sequence)
-    if not args.json and not args.progress_json:
-        if "proof" in kit:
-            print(contract_winhttp.summary(kit, kit["proof"]), flush=True)
-        else:
-            print(f'Separate Win64 kit: {len(kit["client"])} client and {len(kit["support"])} support functions, '
-                  'verification pending', flush=True)
+    for label, kit, _ in platforms:
+        if args.require_all and "proof" not in kit:
+            kit["proof"] = contract_winhttp.measure(args, root, kit, trial_sequence,
+                                                     android=kit is report["android_http"])
+        if not args.json and not args.progress_json:
+            if "proof" in kit:
+                print(contract_winhttp.summary(kit, kit["proof"]), flush=True)
+            else:
+                print(f'Separate {label} kit: {len(kit["client"])} client and {len(kit["support"])} support '
+                      'functions, verification pending', flush=True)
     if args.list:
         if not args.json:
             for s in suites:

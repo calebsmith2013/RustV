@@ -124,7 +124,7 @@ fn caller_deadline_is_independent_of_the_worker() {
     let _ = resume.send(());
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "android", rustv_test_jni))]
 pub(crate) mod wire {
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
@@ -134,6 +134,11 @@ pub(crate) mod wire {
     // Accept one local request. Read the declared bytes independent of TCP
     // packet boundaries. Bound the fixture too so a failed connect cannot hang it.
     pub(crate) fn serve(&'static str response) -> (text, JoinHandle<(text, text)>) {
+        serve_bytes(response.as_bytes())
+    }
+
+    // The peer can return incomplete UTF-8 independently of the test source.
+    fn serve_bytes(&'static [u8] response) -> (text, JoinHandle<(text, text)>) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = format!("http://{}/messages?q=a%2Fb", listener.local_addr().unwrap());
@@ -164,13 +169,13 @@ pub(crate) mod wire {
             }
             let mut body = vec![0; size];
             input.read_exact(&mut body).unwrap();
-            socket.write_all(response.as_bytes()).unwrap();
+            socket.write_all(response).unwrap();
             (head, String::from_utf8(body).unwrap())
         });
         (address, handle)
     }
 
-    // Check UTF-8 bytes and the exact target on a real Windows socket.
+    // Check UTF-8 bytes and the exact target on a real platform socket.
     #[test]
     fn post_json_and_preserve_status() {
         let (address, server) = serve("HTTP/1.1 201 Created\r\nContent-Length: 4\r\nConnection: close\r\n\r\n\"α\"");
@@ -202,6 +207,38 @@ pub(crate) mod wire {
             assert!(!head.to_ascii_lowercase().contains("authorization:"));
             assert_eq!(result.unwrap().status, code);
         }
+    }
+
+    // An empty POST must retain its method even if it has no upload bytes.
+    #[test]
+    fn empty_post_accepts_a_no_content_reply() {
+        let (address, server) = serve("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+        let client = Client::new("Demo",5000,8).unwrap();
+        let reply = client.post(&address,none(),String::new());
+        let (head,body) = server.join().unwrap();
+        assert!(head.starts_with("POST /messages?q=a%2Fb HTTP/1.1\r\n"));
+        assert!(body.is_empty());
+        assert_eq!(reply.unwrap(),Response { status:204, body:String::new() });
+    }
+
+    // A failed exchange cannot supply a partial value or poison this
+    // worker's next request. The OS may signal EOF or a transport error.
+    #[test]
+    fn incomplete_replies_are_discarded_before_reuse() {
+        let client = Client::new("Demo",5000,8).unwrap();
+        for bytes in [
+            b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nok".as_slice(),
+            b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\n\xc3".as_slice(),
+        ] {
+            let (address, server) = serve_bytes(bytes);
+            let reply = client.get(&address,none());
+            server.join().unwrap();
+            assert!(matches!(reply, Err(Error::Malformed | Error::Transport)), "{reply:?}");
+        }
+        let (address, server) = serve("HTTP/1.1 404 Missing\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+        let reply = client.get(&address,none());
+        server.join().unwrap();
+        assert_eq!(reply.unwrap(),Response {status:404, body:"{}".into()});
     }
 
     // Exercise both announced lengths and bodies with unknown final size.

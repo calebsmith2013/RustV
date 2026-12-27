@@ -169,6 +169,45 @@ Link the application to `$out/client/librustv_winhttp.rlib`. Each invocation
 creates its own destination. The builder refuses to overwrite an existing
 folder. Use the same compiler, backend and source bundle for both invocations.
 
+### Call a JSON service from Android
+
+RustV-SDL applications can use the [Android client](../stdlib/android/README.md)
+through the same `origin`, `Client` and `Response` interface as Win64.
+Use the SDK's direct application build with the Android target standard
+library and NDK. Choose a trusted, fixed HTTPS origin. Grant Internet access
+in the app manifest. Android's
+[HTTPS connection](https://developer.android.com/reference/javax/net/ssl/HttpsURLConnection)
+uses the application's trust configuration. The client explicitly disables
+[automatic redirects](https://developer.android.com/reference/java/net/HttpURLConnection#setInstanceFollowRedirects(boolean))
+and caching. The URL policy permits cleartext only for loopback. Device
+policy can disallow even that exception.
+
+The source kit keeps both targets in `sources/winhttp` so existing Windows
+build scripts can use the same path. In a Linux SDK, set `RUSTV_SDK` to
+the absolute kit directory and select the matching backend in `PATH`.
+
+```sh
+driver="$RUSTV_SDK/rustv1"
+src="$RUSTV_SDK/sources/winhttp"
+backend=$(command -v rustc)
+out=$(mktemp -d)
+"$driver" project lower "$src/build.rv" > "$out/build.rs"
+"$backend" --edition=2024 "$out/build.rs" -o "$out/build-http"
+"$out/build-http" "$driver" "$backend" "$src" "$out/device" --android-arm64
+"$out/build-http" "$driver" "$backend" "$src" "$out/emulator" --android-x86_64
+```
+
+Pass `--extern rustv_android_http=<output>/librustv_android_http.rlib` and
+link RustV-SDL for the selected ABI. Initialize SDL before constructing a
+client. The client thread asks [SDL for its Android JNI environment](https://wiki.libsdl.org/SDL3/SDL_GetAndroidJNIEnv)
+on each transfer. A request may still reach the server if the caller times
+out. Handle write retries in the application.
+
+For a local build use `make compiler-android-http`. Set
+`ANDROID_HTTP_TARGET=x86_64-linux-android` for the emulator. On Linux,
+`make check-android-http-host JAVA_HOME=/path/to/jdk` runs the local
+fixture through a checked Java VM without an Android SDK.
+
 ## Add Lantern to a release kit
 
 The base kit can run `rustv play` and export a self-contained HTML game

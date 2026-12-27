@@ -2511,28 +2511,34 @@ name. Allow additional fixed examples. Use this early check when
 run to check actual results and trial hits. The RustV fixtures in
 `tests/programs/runtime/test_lab_index.rv` exercise both paths.
 
-The standalone Win64 source kit has its own inventory. Keep only the
-five shipped client, builder, example and check files in
-`tools/contract_winhttp.py:SOURCES` outside SDK totals. Extra RustV
-files still need probes. Derive the kit identity from the packaging
-inputs and the three fixtures in `tests/contracts/winhttp_*.rv`.
-Run fixed and generated checks in separate processes so a fixed hit
-cannot satisfy a client input. Every shipped helper must run. The
-host simulator can claim only client functions from `lib.rv`.
-`--require-all` collects this evidence unless a matching
-`--winhttp-report` was supplied. In `tools/test_lab/verify.rv`,
-`--verify-full` checks the recorded kit against the current inventory.
-`--verify-release` also checks SDK instrumentation, both input plans
-and agreement on the platform mode across stages.
+The standalone HTTP kit has two inventories. In `tools/contract_winhttp.py`
+`SOURCES` covers the shared builder, client, Win64 transport, example and
+checks. `ANDROID_SOURCES` adds the Android client, JNI and JVM fixture.
+Exclude only those files from SDK totals. Extra files still need probes.
+Both reports identify the packaged sources and the three fixtures in
+`tests/contracts/winhttp_*.rv`. Separate fixed and generated processes
+keep fixed examples from satisfying client trials. Every helper must run.
+The Windows simulator claims only shared client functions. The JVM checks
+use actual Java streams with checked JNI. Validate app lifecycle and trust
+on Android separately.
+
+`--require-all` collects both results unless the caller supplied matching
+`--winhttp-report` and `--android-http-report` files. In
+`tools/test_lab/verify.rv`, `--verify-full` checks the kit inventories.
+`--verify-release` also checks SDK instrumentation and matching input
+plans and platform modes across stages.
+
 Keep `complete_measurement` in `tools/test_lab/model.rv` consistent with
 `coverage_gaps` in `tools/contracts.py`. A catalog or failed run can have
 a pending kit. A full pass with an inventory needs a validated result
-even in a standalone export. Older reports without an inventory stay
-readable. Run `make build/contracts/test-lab && python3 tests/test_lab.py`
-for both modes and for preservation of the previous review page after
-a rejected export.
+even in a standalone export. Older reports without a kit or with the
+original `stdlib/windows/` source paths stay readable. Test all modes
+and preservation of the previous review page after a rejected export
+with `make build/contracts/test-lab && python3 tests/test_lab.py`.
+
 Reproduce with `make check-winhttp-contracts WINHTTP_MODE=host`,
-`python3 tests/contract_runner.py` and `make check-release-contracts`.
+`make check-android-http-contracts`, `python3 tests/contract_runner.py`
+and `make check-release-contracts`.
 See [platform checks](../docs/contract-tests.md#check-the-standalone-win64-client).
 
 The `check-contracts` recipe in `mk/check/contracts.mk` exports a completed

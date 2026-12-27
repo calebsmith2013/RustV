@@ -186,7 +186,7 @@ loopback transport in its temporary output. Keep the native
 `winhttp.rv` functions out of simulated hits. To require the Windows
 binary, use `make check-winhttp-contracts WINHTTP_MODE=win64`.
 
-`tools/lantern_package.py` uses `stdlib/windows/inputs.txt` to stage and verify
+`tools/lantern_package.py` uses `stdlib/platform_http/inputs.txt` to stage and verify
 `sources/winhttp` for both desktop record profiles. [Rebuild after moving
 the kit](../docs/portable-sdk.md#build-from-an-installed-lantern-sdk) with Cargo
 off PATH. Compare the generated `unicode_text.rs` and `url_scope.rs` with
@@ -482,3 +482,23 @@ installed export checks on both Apple architectures.
 `bootstrap/targets.rs` similarly prepends the embedded host `lib` for native
 compiler processes: rustc's `rust-objcopy` needs it when stripping optimized
 builds. `tests/sdk/reproducible.py` checks this with loader paths cleared.
+
+## Direct Android HTTP
+
+The [shared client](../stdlib/platform_http/lib.rv) owns the URL, field
+and length policies, deadline and queue. Keep `sources/winhttp` in the
+distributed kit for existing applications. `tools/lantern_package.py`
+checks each installed source against the checkout. The same [builder](../stdlib/platform_http/build.rv)
+accepts `--android-arm64` or `--android-x86_64` for an Android library.
+Use `--test-jvm` with a Linux JDK to produce the host `jvm-tests` binary
+in a new output directory. Run this before instrumenting the same files.
+
+[Android](../stdlib/android/android.rv) uses the calling worker's SDL
+environment. [JNI](../stdlib/android/jni.rv) keeps one bounded local
+reference frame per transfer, checks exceptions on each call, and uses
+byte arrays for bodies so UTF-8 never passes through modified UTF-8.
+Keep the platform TLS defaults and redirect policy when changing headers.
+Run `make check-android-http-host JAVA_HOME=/path/to/jdk` to check JNI
+slots and exchange real local HTTP replies. Test the SDL environment
+and application lifecycle separately on a device. Run `make check-winhttp`
+after changing the request queue or shared fixtures.

@@ -35,10 +35,10 @@ json sparse struct FullCheck(bool passed, list<text> gaps, option<bool> require_
                              option<bool> require_case_references);
 json struct TrialCalls(int total, int executed, list<text> missing);
 json struct BatchTime(list<text> suites, int milliseconds);
-json strict struct WinRun(text mode, int stage, text source_id, text seed, int trials, int count,
+json strict struct PlatformRun(text mode, int stage, text source_id, text seed, int trials, int count,
                           option<text> replay, option<text> from_draw, option<text> from_input,
                           list<text> hits, map<text,text> first_inputs);
-json sparse struct WinKit(text source_id, list<text> client, list<text> support, option<WinRun> proof);
+json sparse struct PlatformKit(text source_id, list<text> client, list<text> support, option<PlatformRun> proof);
 json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<text> missing,
                           int stage, text seed, int trials, option<text> replay,
                           option<Coverage> coverage, option<f64> seconds,
@@ -50,7 +50,7 @@ json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<tex
                           option<Coverage> sdk_coverage,
                           option<Coverage> direct_coverage, option<Coverage> kernel_coverage,
                           option<list<text>> boundary_inputs, option<map<text,text>> file_ids,
-                          option<list<BatchTime>> batch_times, option<WinKit> winhttp);
+                          option<list<BatchTime>> batch_times, option<PlatformKit> winhttp, option<PlatformKit> android_http);
 json strict struct Plan(list<text> suites, int stage, text seed, int trials, option<text> replay, bool measure,
                         option<bool> require_all, option<text> from_draw, option<text> from_input,
                         option<bool> sdk_coverage, option<int> timeout,
@@ -169,8 +169,10 @@ fn valid_trial_calls(TrialCalls calls, list<Suite> suites) -> bool {
 fn complete_measurement(Report report, FullCheck check) -> bool {
     // Reports saved before the separate kit have no inventory. When
     // present, the kit needs the same evidence as a live full run.
-    if let some(kit) = report.winhttp {
-        if is_none(kit.proof) { return false; }
+    for item in [report.winhttp,report.android_http] {
+        if let some(kit) = item {
+            if is_none(kit.proof) { return false; }
+        }
     }
     let some(cov) = report.coverage else { return false; };
     if check.require_case_references == some(true) && check.require_compiler_trials != some(true) { return false; }
@@ -394,56 +396,69 @@ fn valid_batch_times(set<text> suites, list<BatchTime> batches, f64 seconds) -> 
     set_len(timed) == set_len(suites)
 }
 
-// The source kit runs in its own Windows process. A catalog may carry
-// the complete list without a run. Never fold it into the SDK totals.
-fn valid_winhttp(WinKit kit, int stage, list<text> edges) -> result<unit> {
+// Keep the independently built clients separate from the SDK counts.
+// A catalog can carry the current inventory without an attached run.
+fn valid_platform(PlatformKit kit, int stage, list<text> edges, bool android) -> result<unit> {
+    let platform = if android { "Android JNI" } else { "Win64" };
     if !valid_digest(kit.source_id) || list_len(kit.client) == 0 || list_len(kit.support) == 0 {
-        return err("Invalid Win64 source inventory.");
+        return err(f"Invalid {platform} source inventory.");
     }
     let mut expected = set<text>();
     for client in [true,false] {
         let names = if client { kit.client } else { kit.support };
-        let files = if client { ["lib.rv","winhttp.rv"] } else { ["checks.rv","example.rv","build.rv"] };
+        let files = if android {
+            if client { ["android/android.rv","android/jni.rv"] }
+            else { ["android/jvm_checks.rv","android/android.rv","android/jni.rv"] }
+        } else if client {
+            // Saved Windows reports can predate the shared HTTP directory.
+            // Verification against the current inventory still checks every path.
+            ["platform_http/lib.rv","windows/lib.rv","windows/winhttp.rv"]
+        } else {
+            ["platform_http/checks.rv","platform_http/build.rv","windows/example.rv",
+             "windows/checks.rv","windows/build.rv"]
+        };
         for name in names {
             let parts = text_split(name,"/");
-            if list_len(parts) != 4 || parts[0] != "stdlib" || parts[1] != "windows" ||
-               !list_contains(files,parts[2]) || parts[3] == "" || !set_insert(expected,name) {
-                return err("Invalid Win64 function name.");
+            if list_len(parts) != 4 || parts[0] != "stdlib" ||
+               !list_contains(files,parts[1]+"/"+parts[2]) || parts[3] == "" || !set_insert(expected,name) {
+                return err(f"Invalid {platform} function name.");
             }
         }
     }
     let some(run) = kit.proof else { return ok(()); };
     if run.source_id != kit.source_id || run.stage != stage {
-        return err("Win64 sources or compiler stage differ.");
+        return err(f"{platform} sources or compiler stage differ.");
     }
-    if run.mode == "host" {
+    if android {
+        if run.mode != "jvm" { return err("Expected Android JNI on a host JVM."); }
+    } else if run.mode == "host" {
         // The simulation substitutes only the WinHTTP transport. Reject
         // any claim that its input reached a native Windows handle.
         for name in kit.client {
             if text.starts_with(name,"stdlib/windows/winhttp.rv/") { set_remove(expected,name); }
         }
-    } else if run.mode != "win64" { return err("Unknown Win64 verification mode."); }
+    } else if run.mode != "win64" { return err(f"Unknown {platform} verification mode."); }
     if run.trials == 0 || run.trials > 100000 || !decimal(run.seed) ||
        !valid_range(run.from_draw,run.trials,run.replay) || !valid_range(run.from_input,run.trials,run.replay) ||
        (is_some(run.from_draw) && is_some(run.from_input)) {
-        return err("Invalid Win64 input settings.");
+        return err(f"Invalid {platform} input settings.");
     }
     let mut pending = set<text>();
     for name, input in run.first_inputs {
-        if !set_contains(expected,name) || !decimal(input) { return err("Invalid Win64 input."); }
+        if !set_contains(expected,name) || !decimal(input) { return err(f"Invalid {platform} input."); }
         set_insert(pending,input);
     }
     for name in kit.client {
         if set_contains(expected,name) && is_none(map_get(run.first_inputs,name)) {
-            return err("Missing Win64 client input.");
+            return err(f"Missing {platform} client input.");
         }
     }
     for name in run.hits {
-        if !set_remove(expected,name) { return err("Unexpected Win64 hit."); }
+        if !set_remove(expected,name) { return err(f"Unexpected {platform} hit."); }
     }
-    if set_len(expected) != 0 { return err("Missing Win64 hit."); }
+    if set_len(expected) != 0 { return err(f"Missing {platform} hit."); }
     if let some(input) = run.replay {
-        if !decimal(input) || run.count != 1 { return err("Invalid Win64 replay."); }
+        if !decimal(input) || run.count != 1 { return err(f"Invalid {platform} replay."); }
         set_remove(pending,input);
     } else {
         let mut count = run.trials;
@@ -451,7 +466,7 @@ fn valid_winhttp(WinKit kit, int stage, list<text> edges) -> result<unit> {
             count += list_len(edges);
             for edge in edges { set_remove(pending,edge); }
         }
-        if run.count != count { return err("Incomplete Win64 input count."); }
+        if run.count != count { return err(f"Incomplete {platform} input count."); }
         let first = parse_int(option_unwrap_or(run.from_input,option_unwrap_or(run.from_draw,"0")))?;
         let seed = parse_int(run.seed)?;
         for i in 0..run.trials {
@@ -460,7 +475,7 @@ fn valid_winhttp(WinKit kit, int stage, list<text> edges) -> result<unit> {
             set_remove(pending,int_text(n));
         }
     }
-    if set_len(pending) > 0 { return err("Win64 input is outside this run."); }
+    if set_len(pending) > 0 { return err(f"{platform} input is outside this run."); }
     ok(())
 }
 
@@ -504,7 +519,10 @@ fn read_report(path file) -> result<Report> {
         }
     }
     if let some(kit) = report.winhttp {
-        valid_winhttp(kit,report.stage,option_unwrap_or(report.boundary_inputs,list<text>()))?;
+        valid_platform(kit,report.stage,option_unwrap_or(report.boundary_inputs,list<text>()),false)?;
+    }
+    if let some(kit) = report.android_http {
+        valid_platform(kit,report.stage,option_unwrap_or(report.boundary_inputs,list<text>()),true)?;
     }
     if let some(cov) = report.coverage {
         // A saved report can come from another checkout. Validate before

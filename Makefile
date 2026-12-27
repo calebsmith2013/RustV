@@ -54,4 +54,4 @@ include mk/check/standard.mk
 include mk/gitbox.mk
 include mk/linux.mk
 include mk/lantern.mk
-include mk/windows.mk
+include mk/platform_http.mk

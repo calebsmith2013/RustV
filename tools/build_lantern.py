@@ -429,7 +429,7 @@ def build(repository, test=False, *, direct=False):
         # Keep the build drivers with the exact port used for the binding.
         # Cargo and cross builds can use the staged SDK after it moves.
         rustv_sdl.include_sources(staging / "sources/rustv-sdl")
-        lantern_package.windows_sources(staging / "sources/winhttp", stage=True)
+        lantern_package.platform_http_sources(staging / "sources/winhttp", stage=True)
         base_version, tokio = snapshot_sdk(staging, direct=direct)
         binding = bind_engine(staging, visual, tokio)
         if test:
