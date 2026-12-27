@@ -4789,6 +4789,14 @@ next argument. A predicate must use the original value. An indexed read
 returns the original byte or the sentinel `256` outside its bounds.
 The replacement must still take effect exactly once.
 
+Run `python3 tools/contracts.py compiler.subscripts language.read_order --stage 2 --cases 512 --seed 1554137`
+to compare emitted expressions with runtime behavior. The tests change
+the list while computing each endpoint and check which values the slice
+keeps. They also change a list of records while reading a field or
+comparing an element. For text, the last byte of a multibyte character
+is a valid inclusive end. Every cut inside that character must fail a
+checked read.
+
 ## Check compiler scans and record layouts
 
 ```sh

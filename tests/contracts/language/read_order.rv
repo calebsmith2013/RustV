@@ -90,3 +90,101 @@ fn test_language_read_snapshots() -> result<unit> {
         ok(())
     })
 }
+
+// Both slice bounds run after the receiver. Replacing the list with a
+// different one of the same length makes the snapshot visible in the result.
+fn test_language_slice_operands() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%12;
+        let first = draw(n,0)%count;
+        let last = first+draw(n,1)%(count-first);
+        let original = [for i in 0..count { 100+i }];
+        let mut items = original;
+        let mut effects = list<int>();
+        let mut part = items[read_step(|| {
+            items = [200;count];
+            push(effects,1);
+            first
+        })..=read_step(|| {
+            items = [300;count];
+            push(effects,2);
+            last
+        })];
+        let expected = [for i in first..last+1 { 100+i }];
+        test.equal((part,items,effects),(expected,[300;count],[1,2]));
+        test.equal(original[first..last+1],expected);
+        test.equal(original[count..],list<int>());
+        test.equal(original[..=last],original[..last+1]);
+        part[0] = 7;
+        test.equal(original[first],100+first);
+        test.equal(list_get_range(original,first,some(last),true),some(expected));
+        test.equal(list_get_range(original,count,some(count),false),some(list<int>()));
+        for bad in [count,count+1,MAX_INT] {
+            test.expect(is_none(list_get_range(original,first,some(bad),true)),"inclusive past end");
+            test.expect(is_none(list_get(original,bad)),"index past end");
+        }
+        ok(())
+    })
+}
+
+// The inclusive end of a text slice denotes a byte, which may be the
+// final continuation byte of a scalar. Construct the expected text first.
+fn test_language_slice_scalars() -> result<unit> {
+    trials(|n| {
+        let left = sample_text(n);
+        let right = sample_text(draw(n,0));
+        let middle = ["é","雪","🌱"][n%3];
+        let whole = left+middle+right;
+        let lo = bytes.len(encoding.bytes(left));
+        let hi = lo+bytes.len(encoding.bytes(middle));
+        test.equal(whole[lo..=hi-1],middle);
+        test.equal(whole[lo..hi],middle);
+        test.equal(whole[..lo],left);
+        test.equal(whole[hi..],right);
+        test.equal(whole[lo..lo],"");
+        test.equal(text.get_range(whole,lo,some(hi-1),true),some(middle));
+        test.equal(text.get_range(whole,lo,some(MAX_INT),true),none::<text>());
+        for offset in lo+1..hi {
+            test.equal(text.get_range(whole,offset,some(hi),false),none::<text>());
+            test.equal(text.get_range(whole,lo,some(offset),false),none::<text>());
+            test.equal(text.get_range(whole,lo,some(offset-1),true),none::<text>());
+        }
+        ok(())
+    })
+}
+
+eq struct ReadPayload(text label, list<int> values);
+eq struct ReadRow(int number, ReadPayload body);
+
+// A comparison can borrow a stable place. Replacing the list while
+// evaluating the index must still read the original element exactly once.
+fn test_language_subscript_snapshots() -> result<unit> {
+    trials(|n| {
+        let at = n%3;
+        let label = sample_text(n);
+        let old = ReadRow(n,ReadPayload(label,[n,at]));
+        let fresh = ReadRow(n^1,ReadPayload(label+"!",[at]));
+        let mut rows = [old;3];
+        let saved = rows[at];
+        let field = rows[at].body.values;
+        let mut visits = 0;
+        let snapshot = rows[read_step(|| {
+            rows = [fresh;3];
+            visits += 1;
+            at
+        })].body.label;
+        test.equal((snapshot,visits),(label,1));
+        test.equal(rows[at].body.values,[at]);
+        test.equal((saved.number,saved.body.label,field),(n,label,[n,at]));
+        let same = rows[read_step(|| {
+            rows = [old;3];
+            visits += 1;
+            at
+        })] == fresh;
+        test.expect(same,"comparison read the new receiver");
+        test.equal((rows[at].number,visits),(n,2));
+        test.equal(list_get(rows,at),some(old));
+        test.expect(is_none(list_get(rows,3)) && is_none(list_get(rows,MAX_INT)),"record index past end");
+        ok(())
+    })
+}

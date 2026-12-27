@@ -2296,6 +2296,14 @@ replaces the binding used by the first operand. Compare to the original
 bytes and check the final binding and effect count on every access,
 including the first invalid byte and `MAX_INT`. The temporary length
 case records nested calls, a borrowed view and a skipped operand.
+For changes to `compiler/subscripts.rv`, run
+`python3 tools/contracts.py compiler.subscripts language.read_order --stage 2 --cases 512 --seed 1554137`
+and repeat with stages 0 and 1. The compiler checks cover the emitted
+expressions. The language tests replace a list with another of the same
+size while evaluating the index or slice bounds. A wrong snapshot still
+has valid indices, so check the value and the order of side effects.
+For UTF-8, compare the direct slice with the original scalar and check
+every interior boundary with `text.get_range`.
 
 Run `python3 tools/contracts.py language.iteration --stage 2 --cases 4096 --seed 1086239`.
 In `test_language_iterator_lifetime`, compare the slot history with a
