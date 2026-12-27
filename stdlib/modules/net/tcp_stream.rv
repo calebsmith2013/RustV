@@ -1,0 +1,155 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The two directions may be borrowed by different tasks. Remember a
+// pending wait separately for each, without lending the caller's buffer.
+use std::{
+    future::Future,
+    io::{self, IoSlice, Read, Write},
+    net::{Shutdown, SocketAddr, TcpStream as Socket},
+    pin::Pin,
+    sync::Arc,
+    task::{ready, Context, Poll},
+};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+
+type Wait = Pin<Box<dyn Future<Output = io::Result<()>> + Send>>;
+
+#[derive(Default)]
+struct Interest {
+    option<Wait> pending,
+}
+
+impl Interest {
+    // Recheck after each wake. A timeout can discard the caller's
+    // future, so a subsequent poll must supply its own buffer and waker.
+    fn poll<T, F>(
+        &mut self,
+        &mut Context<'_> cx,
+        &Arc<Socket> socket,
+        bool output,
+        mut F transfer,
+    ) -> Poll<io::Result<T>>
+    where F: FnMut(&Socket) -> io::Result<T> {
+        loop {
+            if let some(wait) = &mut self.pending {
+                let result = ready!(wait.as_mut().poll(cx));
+                self.pending = none();
+                result?;
+            }
+            let result = ready!(rustv_std::budget::attempt(cx, |_| Poll::Ready(transfer(socket))));
+            match result {
+                err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    self.pending = some(Box::pin(wait_for(socket.clone(), output)));
+                }
+                outcome => return Poll::Ready(outcome),
+            }
+        }
+    }
+}
+
+// No transfer runs in the watcher. Only this stream's owner may do I/O.
+#[cfg(any(unix, windows))]
+async fn wait_for(Arc<Socket> socket, bool output) -> io::Result<()> {
+    await_rust(crate::socket_ready::wait(&socket, output))
+}
+
+// Keep nonblocking semantics on targets without a readiness adapter.
+#[cfg(not(any(unix, windows)))]
+async fn wait_for(Arc<Socket> _socket, bool _output) -> io::Result<()> {
+    await_rust(rustv_std::budget::pause(std::time::Duration::from_millis(1)));
+    ok(())
+}
+
+pub struct TcpStream {
+    Arc<Socket> socket,
+    Interest input,
+    Interest output,
+    bool finished,
+}
+
+impl TcpStream {
+    // Borrow the host connector only while opening an outbound socket.
+    pub async fn connect<A: tokio::net::ToSocketAddrs>(A address) -> io::Result<Self> {
+        let stream = await_rust(tokio::net::TcpStream::connect(address))?;
+        Self::from_std(stream.into_std()?)
+    }
+
+    // Accepted sockets need not inherit the listener's nonblocking flag.
+    pub(super) fn from_std(Socket socket) -> io::Result<Self> {
+        socket.set_nonblocking(true)?;
+        ok(Self {
+            socket: Arc::new(socket),
+            input: Interest::default(),
+            output: Interest::default(),
+            finished: false,
+        })
+    }
+
+    // Report the interface chosen by the operating system.
+    pub(super) fn local_addr(&self) -> io::Result<SocketAddr> { self.socket.local_addr() }
+
+    // Report the peer actually connected after name resolution.
+    pub(super) fn peer_addr(&self) -> io::Result<SocketAddr> { self.socket.peer_addr() }
+
+    // Allow the HTTP transport to send small messages immediately.
+    pub fn set_nodelay(&self, bool enabled) -> io::Result<()> { self.socket.set_nodelay(enabled) }
+
+    // A completed write shutdown is final. Reading may continue until EOF.
+    fn send<F>(&mut self, &mut Context<'_> cx, F write) -> Poll<io::Result<usize>>
+    where F: FnMut(&Socket) -> io::Result<usize> {
+        if self.finished {
+            return Poll::Ready(err(io::ErrorKind::BrokenPipe.into()));
+        }
+        self.output.poll(cx, &self.socket, true, write)
+    }
+}
+
+impl AsyncRead for TcpStream {
+    // Only advance a borrowed buffer by the number of bytes actually read.
+    fn poll_read(self: Pin<&mut Self>, &mut Context<'_> cx,
+                 &mut ReadBuf<'_> target) -> Poll<io::Result<()>> {
+        if target.remaining() == 0 { return Poll::Ready(ok(())); }
+        let this = self.get_mut();
+        let count = ready!(this.input.poll(cx, &this.socket, false, |mut socket| {
+            socket.read(target.initialize_unfilled())
+        }))?;
+        target.advance(count);
+        Poll::Ready(ok(()))
+    }
+}
+
+impl AsyncWrite for TcpStream {
+    // The peer can be waiting for this block while our own read is parked.
+    fn poll_write(self: Pin<&mut Self>, &mut Context<'_> cx,
+                  &[u8] data) -> Poll<io::Result<usize>> {
+        if data.is_empty() { return Poll::Ready(ok(0)); }
+        self.get_mut().send(cx, |mut socket| socket.write(data))
+    }
+
+    // Expose scatter/gather for packet headers and payloads.
+    fn is_write_vectored(&self) -> bool { cfg!(any(unix, windows)) }
+
+    // A short write reports the total sent across all slices.
+    fn poll_write_vectored(self: Pin<&mut Self>, &mut Context<'_> cx,
+                           &[IoSlice<'_>] parts) -> Poll<io::Result<usize>> {
+        if parts.iter().all(|part| part.is_empty()) { return Poll::Ready(ok(0)); }
+        self.get_mut().send(cx, |mut socket| socket.write_vectored(parts))
+    }
+
+    // Data is handed to the OS directly, without an intermediate buffer.
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(ok(()))
+    }
+
+    // Discard an interrupted write registration and send FIN only once.
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        if !this.finished {
+            this.output.pending = none();
+            this.socket.shutdown(Shutdown::Write)?;
+            this.finished = true;
+        }
+        Poll::Ready(ok(()))
+    }
+}

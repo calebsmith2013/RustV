@@ -45,7 +45,7 @@ pub(super) async fn rv_lookup(
 }
 
 // Bind only the validated socket address. No name resolution is needed.
-pub(crate) fn bind_listener(SocketAddr endpoint) -> std::io::Result<TcpListener> {
+pub fn bind_listener(SocketAddr endpoint) -> std::io::Result<TcpListener> {
     let listener = TcpListener::bind(endpoint)?;
     listener.set_nonblocking(true)?;
     ok(listener)
@@ -53,9 +53,8 @@ pub(crate) fn bind_listener(SocketAddr endpoint) -> std::io::Result<TcpListener>
 
 // Accept on the calling task. A removed waiter can never steal the next
 // client, even if a poll snapshot still holds the listener open.
-pub(crate) async fn incoming(&Arc<TcpListener> socket) -> std::io::Result<TcpStream> {
+pub async fn incoming(&Arc<TcpListener> socket) -> std::io::Result<TcpStream> {
     let (stream, _) = await_rust(on_socket(socket, false, TcpListener::accept))?;
-    stream.set_nonblocking(true)?;
     TcpStream::from_std(stream)
 }
 

@@ -6,7 +6,16 @@ use rustv_std::RvList;
 use std::{future::Future, net::{SocketAddr, TcpListener, UdpSocket}, sync::Arc, time::Duration};
 use crate::task_gate::Mutex;
 use crate::task_clock::timeout;
-use tokio::net::TcpStream;
+#[doc(hidden)]
+#[forbid(unsafe_code)]
+pub mod tcp_stream {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/tcp_stream.rs"));
+}
+use tcp_stream::TcpStream;
+
+#[cfg(test)]
+#[path = "tests/unit/tcp_stream.rs"]
+mod tcp_stream_tests;
 
 pub(crate) mod socket_io {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/socket_io.rs"));
@@ -40,9 +49,8 @@ mod protocol {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/net.rs"));
 }
 pub use host::ServerTls;
-pub(crate) use host::incoming;
-#[cfg(feature = "full")]
-pub(crate) use host::bind_listener;
+#[doc(hidden)]
+pub use host::{bind_listener, incoming};
 pub use protocol::{
     rv_replace_tls, rv_server_tls, rv_tcp_server_tls,
     rv_resolve, rv_tcp_connect, rv_tcp_connect_detailed, rv_tcp_finish, rv_tcp_listen, rv_tcp_read,
@@ -187,7 +195,7 @@ pub struct Connection {
 async fn connection(socket: TcpStream) -> std::io::Result<Connection> {
     let local = socket.local_addr()?;
     let peer = socket.peer_addr()?;
-    let (input, output) = socket.into_split();
+    let (input, output) = socket_io::split(socket);
     Ok(Connection {
         p_address: local.to_string(),
         p_peer: peer.to_string(),

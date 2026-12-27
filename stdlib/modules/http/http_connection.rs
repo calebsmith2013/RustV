@@ -15,10 +15,8 @@ use std::{
     time::Duration,
 };
 use crate::task_clock::timeout;
-use tokio::{
-    io::{AsyncRead, AsyncWrite, ReadBuf},
-    net::TcpStream,
-};
+use crate::net::tcp_stream::TcpStream;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 trait Socket: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<S: AsyncRead + AsyncWrite + Send + Unpin> Socket for S {}

@@ -303,7 +303,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("hash_compare", [ROOT / "stdlib/modules/hash/hash_compare.rv"], "project", "lower")
     translate("socket_ready", [ROOT / "stdlib/modules/platform/socket_ready.rv"], "project", "lower")
     translate("pipe_jobs", [ROOT / "stdlib/modules/platform/pipe_jobs.rv"], "project", "lower")
-    for module, names in (("net", ("net_host", "socket_io", "tls_client")), ("http", ("http_listener", "http_server"))):
+    for module, names in (("net", ("net_host", "socket_io", "tcp_stream", "tls_client")), ("http", ("http_listener", "http_server"))):
         for name in names:
             translate(name, [ROOT / "stdlib/modules" / module / (name + ".rv")], "project", "lower")
     websocket = ("digest_blocks", "sha1", "websocket_upgrade", "websocket_frame")

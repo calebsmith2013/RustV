@@ -5,7 +5,7 @@ use crate::{http_listener as wire, net::ServerTls, task_set::Jobs};
 use tokio::io::{AsyncRead, AsyncWrite};
 use std::{future::Future, sync::Arc, time::Duration};
 use std::net::TcpListener;
-use tokio::net::TcpStream;
+use crate::net::tcp_stream::TcpStream;
 
 #[allow(
     dead_code,

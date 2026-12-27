@@ -510,7 +510,13 @@ interrupts `WSAPoll`. The watcher never reads application packets or
 accepts clients. The TCP, WebSocket and HTTP accept paths call `incoming`
 in `stdlib/modules/net/net_host.rv`. It registers only when a nonblocking
 accept returns `WouldBlock`. Set the accepted socket nonblocking explicitly
-before handing it to the stream adapter. Other
+before handing it to the stream adapter.
+`stdlib/modules/net/tcp_stream.rv` uses independent read and write waits
+for TCP, HTTP, WebSockets and the local HTTP package. A wait retains
+the socket and a wake handle, never the supplied byte slices. Test
+`stdlib/modules/tests/unit/tcp_stream.rs`, `tests/library/net.py` and
+`tests/library/local_http.py`. The outbound connector and I/O traits
+still use Tokio. Other
 targets without a polling adapter retry nonblocking operations on a timer.
 Exercise `stdlib/modules/tests/unit/socket_ready.rs` and
 `python3 tools/contracts.py stdlib.net stdlib.net_lifetime`. Readiness can race another

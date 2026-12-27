@@ -5,12 +5,12 @@ use rust native;
 use rustv_modules::{http_listener as wire, task_buffer, task_gate::Mutex as AsyncMutex, task_set::Jobs};
 use rustv_std::prelude::TaskFuture;
 use std::{
-    net::Ipv4Addr,
+    net::{Ipv4Addr, TcpListener},
     sync::{Arc, Mutex},
     time::Duration,
 };
 use rustv_modules::task_clock::timeout;
-use tokio::net::{TcpListener, TcpStream};
+use rustv_modules::net::{bind_listener, incoming, tcp_stream::TcpStream};
 
 #[allow(unused, nonstandard_style)]
 mod policy {
@@ -123,7 +123,7 @@ async fn connection(
 }
 
 struct Serving {
-    TcpListener listener,
+    Arc<TcpListener> listener,
     u16 port,
     task_buffer::Sender<Request> queue,
     task_buffer::Receiver<()> stop,
@@ -139,6 +139,7 @@ impl rustv_std::RvAction<(int,), result<option<int>, text>> for Serving {
 
         let _listening = self.active.listening();
         let mut stop = std::pin::pin!(self.stop.recv());
+        let mut accept = std::pin::pin!(incoming(&self.listener));
         await_rust(poll_fn(|cx| {
             if !rustv_std::budget::has_budget_remaining() {
                 cx.waker().wake_by_ref();
@@ -150,10 +151,10 @@ impl rustv_std::RvAction<(int,), result<option<int>, text>> for Serving {
                     Wait::v_Complete => self.active.poll_join_next(cx).is_ready()
                         .then(|| ok(some(len(self.active) as int))),
                     Wait::v_Accept => {
-                        let Poll::Ready(result) = self.listener.poll_accept(cx) else {
+                        let Poll::Ready(result) = accept.as_mut().poll(cx) else {
                             return none();
                         };
-                        some(result.map(|(stream, _)| {
+                        some(result.map(|stream| {
                             self.active.spawn(connection(
                                 stream, self.port, self.queue.clone(), Duration::from_millis(deadline),
                             ));
@@ -200,13 +201,12 @@ pub struct Listener {
 pub fn listen(int port) -> TaskFuture<result<Listener, text>> {
     Box::pin(async move {
         let (port, capacity) = await_rust(application::rv__local_bind(port))?;
-        let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, port as u16))
-            .await
+        let socket = bind_listener((Ipv4Addr::LOCALHOST, port as u16).into())
             .map_err(|e| e.to_string())?;
         let port = socket.local_addr().map_err(|e| e.to_string())?.port();
         let (queue, requests) = task_buffer::channel(capacity as usize);
         let (tx, rx) = task_buffer::channel(1);
-        let serving = Serving { listener: socket, port, queue, stop: rx, active: Jobs::new() };
+        let serving = Serving { listener: Arc::new(socket), port, queue, stop: rx, active: Jobs::new() };
         let task = rustv_std::launch_service(Box::pin(serve(serving, capacity)));
         ok(Listener {
             p_port: port.into(),
