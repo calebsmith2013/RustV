@@ -3465,6 +3465,16 @@ cell covers each output pixel. The dash test checks the offset through
 an odd pattern, then checks solid strokes for invalid lengths, all-zero
 lists and the first entry beyond the 1,024-length limit.
 
+The arc test compares a path with radii too small to reach its endpoint
+against an exact half ellipse. It checks both sweep directions and
+keeps pixels outside the selected half transparent. Zero and extremely
+small horizontal radii must yield the straight chord.
+
+The mask test intersects a clip path, mask contents and mask region.
+It checks the result after translation in both user space and bounding
+box units. The nesting test compares one through six nested masks with
+a plain rectangle and checks the error returned for a seventh mask.
+
 In `test_svg_paint_order_and_alpha`, compare
 both sides of a rectangle edge. The other trials check marker positions,
 scaled strokes, clipping rules and the difference between luminance

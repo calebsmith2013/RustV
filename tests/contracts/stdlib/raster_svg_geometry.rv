@@ -525,3 +525,95 @@ fn test_svg_dash_limits() -> result<unit> {
         ok(())
     })
 }
+
+// The chord spans a full diameter after SVG scales up both radii.
+// Either large-arc flag then describes the same half ellipse.
+fn test_svg_arc_scaling() -> result<unit> {
+    trials(|n| {
+        let sweep = n%2;
+        let large = n/2%2;
+        let radius = 2+n/4%2;
+        let cx = radius*2+draw(n,0)%(17-radius*4);
+        let start = cx-radius*2;
+        let end = cx+radius*2;
+        let cy = 2+draw(n,1)%5;
+        let move = f"M{start} {cy}";
+        let short = move+f"a{radius} 1 0 {large} {sweep} {radius*4} 0Z";
+        let exact = move+f"A{radius*2} 2 0 {1-large} {sweep} {end} {cy}Z";
+        let frame = vg_scene(f"<path fill='red' d='{short}'/>")?;
+        let reference = vg_scene(f"<path fill='red' d='{exact}'/>")?;
+        test.equal(image_bytes(frame),image_bytes(reference));
+        test.equal(image_pixel(frame,cx,cy-sweep),0xff0000ff);
+        // Zero and numerically unusable radii both fall back to
+        // the chord. Closing it one row below gives a solid strip.
+        let rx = if n/8%2==0 { "0" } else { "1e-200" };
+        let line = move+f"A{rx} 2 0 {large} {sweep} {end} {cy}v1H{start}Z";
+        let strip = vg_scene(f"<path fill='red' d='{line}'/>")?;
+        let rect = f"<rect x='{start}' y='{cy}' width='{radius*4}' height='1' fill='red'/>";
+        test.equal(image_bytes(strip),image_bytes(vg_scene(rect)?));
+        for y in 0..8 {
+            for x in 0..16 {
+                if x<start || x>=end || y<cy-2*sweep || y>=cy+2*(1-sweep) {
+                    test.equal(image_pixel(frame,x,y),0);
+                }
+            }
+        }
+        ok(())
+    })
+}
+
+// Intersect three different boundaries in local coordinates, then
+// translate the shape. Mask units and content units are independent.
+fn test_svg_mask_regions() -> result<unit> {
+    trials(|n| {
+        let x0 = draw(n,0)%9;
+        let y0 = draw(n,1)%5;
+        let dx = n%2;
+        let dy = n/2%2;
+        let shape = f"<rect transform='translate({x0} {y0})' width='8' height='4' fill='red'";
+        let clip = "<clipPath id='c' clipPathUnits='objectBoundingBox'>" +
+            "<rect width='.75' height='1'/></clipPath>";
+        let content = "<rect width='1' height='.75' fill='white'/></mask>";
+        let units = if n/4%2==0 {
+            f"maskUnits='userSpaceOnUse' x='{dx*2}' y='{dy}' width='6' height='3'"
+        } else {
+            f"maskUnits='objectBoundingBox' x='{dx*25}%' y='{dy*25}%' width='75%' height='75%'"
+        };
+        let mask = f"<mask id='m' maskContentUnits='objectBoundingBox' {units}>"+content;
+        let frame = vg_scene(clip+mask+shape+" clip-path='url(#c)' mask='url(#m)'/>")?;
+        // A reference with the wrong element type has no effect.
+        let plain = vg_scene(clip+mask+shape+" clip-path='url(#m)' mask='url(#c)'/>")?;
+        for y in 0..8 {
+            for x in 0..16 {
+                let inside = x>=x0 && x<x0+8 && y>=y0 && y<y0+4;
+                let visible = x>=x0+2*dx && x<x0+6 && y>=y0+dy && y<y0+3;
+                test.equal(image_pixel(plain,x,y),if inside { 0xff0000ff } else { 0 });
+                test.equal(image_pixel(frame,x,y),if visible { 0xff0000ff } else { 0 });
+            }
+        }
+        ok(())
+    })
+}
+
+// Each nested mask needs two surfaces. Six masks use the full
+// twelve-layer allowance and a seventh must stop before allocation.
+fn test_svg_mask_depth() -> result<unit> {
+    trials(|n| {
+        let width = 1+draw(n,0)%16;
+        let height = 1+draw(n,1)%8;
+        let rect = f"<rect width='{width}' height='{height}' fill='white'";
+        let mut defs = "<mask id='m0'>"+rect+"/></mask>";
+        for i in 1..7 {
+            defs += f"<mask id='m{i}'>"+rect+f" mask='url(#m{i-1})'/></mask>";
+        }
+        let fill = "<rect width='16' height='8' fill='white'";
+        let depth = n%6;
+        let frame = vg_scene(defs+fill+f" mask='url(#m{depth})'/>")?;
+        test.equal(image_bytes(frame),image_bytes(vg_scene(rect+"/>")?));
+        let err(issue) = vg_scene(defs+fill+" mask='url(#m6)'/>") else {
+            return err("seventh mask accepted");
+        };
+        test.expect(text.ends_with(issue,"SVG surface limit exceeded"),issue);
+        ok(())
+    })
+}

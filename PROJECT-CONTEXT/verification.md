@@ -784,6 +784,18 @@ without `defer` and 252 strokes. For the grids use both orientations,
 each origin from 0 to 4 on each axis, nine alignments for each of
 `meet` and `slice`, and one `none` per origin. Try every offset for
 steps 1 to 3. Treat the 1,025-entry fallback as a RustV limit.
+The same command exercises `test_svg_arc_scaling` and `test_svg_mask_regions`.
+Use a 16 by 8 Chromium canvas to check the expectations. Both flag
+values, both sweep directions, radii 2 and 3, each fitting horizontal
+center and rows 2 through 6 gave 280 matching half ellipses. For the
+masks, each of 45 origins times eight unit and offset choices gave
+the expected pixel rectangle, including the unchanged shape with
+references to the wrong element types.
+In `test_svg_mask_depth`, each mask uses two layers. Six reach the
+12-layer allowance and the seventh returns
+`SVG surface limit exceeded`. A zero radius and `1e-200` take distinct
+fallback paths in `_sv_arc`. Close each path one row below its chord
+to check the resulting line against a rectangle.
 
 Run `python3 tools/contracts.py stdlib.raster_svg stdlib.raster_svg_input stdlib.raster_svg_geometry stdlib.raster_svg_filters stdlib.raster_svg_pixels --stage 2 --seed 734515 --cases 256 --sdk-coverage --timeout 1200`.
 Run `python3 tools/contracts.py stdlib.raster_svg_filters stdlib.raster_svg_geometry stdlib.raster_jpeg stdlib.raster_webp stdlib.raster_vp8 --stage 2 --seed 1335137 --cases 256 --sdk-coverage --timeout 1200`.

@@ -1760,3 +1760,6 @@ Limits	stdlib.tensor_quantized	test_tensor_chunk_edges	tensor.quantize tensor.fr
 Integrity	stdlib.tensor_quantized	test_tensor_scale_edges	tensor.quantize tensor.quantized_codes tensor.quantized_scales tensor.dequantize	Preserve finite positive binary32 scales and reject values rounded to zero or infinity
 Limits	stdlib.tensor_quantized	test_tensor_packed_shape_limits	tensor.quantize tensor.from_quantized tensor.quantized_rows tensor.quantized_linear	Reject invalid scales, empty row selections and oversized outputs before expanding packed weights
 Integrity	stdlib.ui	test_ui_menu_tab_order	ui.action ui.chosen ui.desktop ui.dispatch ui.focused ui.open_menu ui.pointer ui.popup ui.view_focus	Check popup bounds and dismiss a captured menu on Tab or Shift+Tab without activating its command
+Integrity	stdlib.raster_svg_geometry	test_svg_arc_scaling	raster.decode_svg	Compare undersized SVG arc radii with exact half ellipses and verify the selected side of the chord
+Limits	stdlib.raster_svg_geometry	test_svg_mask_regions	raster.decode_svg	Intersect translated mask regions with local clipping and check references to the wrong element type
+Limits	stdlib.raster_svg_geometry	test_svg_mask_depth	raster.decode_svg	Preserve the visible area through six nested masks and reject the seventh at the surface limit
