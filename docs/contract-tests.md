@@ -1105,8 +1105,9 @@ of each call and leave the original cause unchanged.
 The [task inspector test](../tests/contracts/stdlib/task_inspection.rv)
 runs alone with a new snapshot file. It fills one queue with `try_send`
 and checks that one more value would not fit. It checks both queue lengths
-and capacities while one worker waits to send and another waits to receive,
-then verifies delivery in order after both resume. Run
+and capacities while one worker waits to send and another waits to receive.
+It waits until a later snapshot reports a longer wait for both workers,
+then checks delivery in order after both resume. Run
 `python3 tools/contracts.py stdlib.task_inspection --stage 2`.
 
 The [environment tests](../tests/contracts/stdlib/env.rv) run in a separate
@@ -1996,6 +1997,9 @@ python3 tools/contracts.py stdlib.mysql --stage 2 --seed 1190137 --cases 512
 
 The [SQL Server tests](../tests/contracts/stdlib/mssql.rv) build TDS packets
 and check decoded numbers, null cells, UTF-16 values and packet order.
+The SQL API test reserves a loopback address. It checks cursor decoding
+and invalid size and key errors before starting the HTTP server. It then
+checks the requests and responses with the live server.
 The [negotiation tests](../tests/contracts/stdlib/net_tds.rv) simulate PRELOGIN
 directories and fragmented TLS flights. A refusing loopback peer checks that
 no LOGIN7 follows a failed upgrade. The [session tests](../tests/contracts/stdlib/tds_session.rv)

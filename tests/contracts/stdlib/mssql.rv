@@ -48,9 +48,26 @@ fn sql_api_serve(http.Listener listener) -> result<unit> {
 // must be rejected before an insecure connection can be made.
 fn test_mssql_api() -> result<unit> {
     let server = http.listen("127.0.0.1:0", 512)?;
+    let root = "http://" + server.address + "/api/";
+    trials(|n| {
+        // Bind the address but start the server only after the trials.
+        // Invalid requests must fail locally without a serving worker.
+        let local = mssql.client(root,none(),1+n%5000)?;
+        let cursor = int_text(n);
+        let ready = json.parse("{\"value\":[],\"nextLink\":\"?$after="+cursor+"%2B\"}")?;
+        test.equal(mssql.page(ready)?.after,some(cursor+"+"));
+        let err(selection) = mssql.select_rows(local,"Books",["id"],1001+n%500,none())
+            else { return err("oversize page"); };
+        test.equal(selection,"invalid SQL API selection size");
+        let err(key_error) = mssql.delete_row(local,"Books","id",text.repeat("a",257+n%32))
+            else { return err("oversize key"); };
+        test.equal(key_error,"invalid SQL API key");
+        ok(())
+    })?;
+
     let jobs: task.Group<result<unit>> = task.group();
     task.submit(jobs, server, sql_api_serve);
-    let root = "http://" + server.address + "/api/";
+    defer task.cancel_group(jobs);
     test.expect(is_err(mssql.client(root, some("test_token"), 1000)), "insecure bearer");
     test.expect(is_err(mssql.client("https://example.org/api", some("a\r\nb"), 1000)), "header injection");
     test.expect(is_err(mssql.client("http://example.org", none(), 1000)), "nonlocal HTTP");
@@ -72,21 +89,7 @@ fn test_mssql_api() -> result<unit> {
         test.expect(is_err(mssql.delete_row(service, "Books", "id", key)), "unsafe entity path");
     }
     test.expect(is_err(mssql.page(json.parse("{\"value\":[],\"nextLink\":\"?$after=a&$after=b\"}")?)), "duplicate cursor");
-    task.cancel_group(jobs);
-    trials(|n| {
-        // The fixture is closed. Both requests must fail local validation.
-        let local = mssql.client(root,none(),1+n%5000)?;
-        let cursor = int_text(n);
-        let ready = json.parse("{\"value\":[],\"nextLink\":\"?$after="+cursor+"%2B\"}")?;
-        test.equal(mssql.page(ready)?.after,some(cursor+"+"));
-        let err(selection) = mssql.select_rows(local,"Books",["id"],1001+n%500,none())
-            else { return err("oversize page"); };
-        test.equal(selection,"invalid SQL API selection size");
-        let err(key_error) = mssql.delete_row(local,"Books","id",text.repeat("a",257+n%32))
-            else { return err("oversize key"); };
-        test.equal(key_error,"invalid SQL API key");
-        ok(())
-    })
+    ok(())
 }
 
 // Construct a TDS response fragment independently from the SDK encoder.

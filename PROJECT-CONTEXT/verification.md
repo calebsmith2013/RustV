@@ -3150,6 +3150,15 @@ checks for free space. `stdlib/trace.rs` can sample that wait during
 setup. In `tests/contracts/stdlib/task_inspection.rv`, prefill with
 `try_send`, check that one more send would block and inspect only the
 first trial. Keep the length and capacity assertions for both workers.
+Require both wait times to advance before delivery so the test also
+checks a later snapshot when the first read already sees both waits.
+
+Run `python3 tools/contracts.py stdlib.task_inspection stdlib.mssql --stage 2 --seed 1524137 --cases 256 --sdk-coverage --timeout 1200`.
+On this seed the three-stage call comparison saw `time.sleep` on two
+stages and five task cleanup functions on just one in `test_mssql_api`.
+Bind the SQL fixture before the local validation trials and submit it
+afterwards. Server shutdown can otherwise overlap the trials. Keep the
+comparison sensitive to indirect calls.
 
 Run `python3 tools/contracts.py stdlib.task --stage 2 --cases 128 --seed 934100 --sdk-coverage`
 for `task.select_pair` and `task.send_timeout`. Start with a new pair

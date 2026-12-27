@@ -9,29 +9,41 @@ use std time;
 
 fn check_waiting_queues(path snapshot, int size) -> result<unit> {
     let start = time.monotonic_ms();
+    let mut previous = none::<(int,int)>();
     while time.monotonic_ms()-start < 15000 {
         let view = json.parse(fs.read_text_bounded(snapshot,1048576)?)?;
-        let mut full = false;
-        let mut empty = false;
+        let mut full = none::<int>();
+        let mut empty = none::<int>();
         for job in json.array(option_ok_or(json.get(view,"tasks"),"missing tasks")?)? {
             let some(wait) = json.get(job,"wait") else { continue; };
             let some(operation) = json.get(wait,"operation") else { continue; };
             let name = json.text(operation);
             if name!=some("task.send") && name!=some("task.receive") { continue; }
+            let elapsed = option_ok_or(json.int(option_ok_or(json.get(wait,"milliseconds"),"missing wait time")?),"invalid wait time")?;
             let used = json.int(option_ok_or(json.get(wait,"queued"),"missing queue length")?);
             let limit = json.int(option_ok_or(json.get(wait,"capacity"),"missing queue capacity")?);
             if name==some("task.send") {
                 test.equal((used,limit),(some(size),some(size)));
-                full = true;
+                full = some(elapsed);
             } else {
                 test.equal((used,limit),(some(0),some(size+1)));
-                empty = true;
+                empty = some(elapsed);
             }
         }
-        if full && empty { return ok(()); }
+        // Reading the same snapshot twice cannot demonstrate that the
+        // inspector keeps reporting both queues while the workers wait.
+        if let (some(sent),some(received)) = (full,empty) {
+            if let some((a,b)) = previous {
+                test.expect(sent>=a && received>=b,"queue wait time went backwards");
+                if sent>a && received>b { return ok(()); }
+            }
+            previous = some((sent,received));
+        } else {
+            test.expect(is_none(previous),"blocked queue disappeared before delivery");
+        }
         time.sleep(5);
     }
-    err("did not see both the blocked send and receive")
+    err("did not see both queue wait times advance")
 }
 
 fn test_inspected_channels() -> result<unit> {
