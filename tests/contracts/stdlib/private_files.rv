@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std test;
+
+host fn private_exchange(path root, bytes input, int part) -> result<bytes>;
+
+// Use an empty directory as a known existing parent. All operations
+// on the child go through the in-memory Windows calls in the fixture.
+fn test_private_files() -> result<unit> {
+    trials(|n| {
+        let folder = fs.temporary()?;
+        let name = fs.join(folder.path,"state");
+        let sizes = [0,1,2,255,256,8191,8192,8193,16385];
+        let data = sample_bytes(draw(n,1),sizes[n%list_len(sizes)]);
+        let part = if n%9==1 { 1 } else { 1+draw(n,2)%1024 };
+        test.equal(private_exchange(name,data,part)?,data);
+        test.expect(!fs.exists(name)?,"simulated state escaped its fixture");
+        ok(())
+    })
+}

@@ -1,0 +1,284 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Only the operating system and temporary-file operations are scripted.
+// Use the real policy, stream collectors, read limit and publication order.
+#![allow(non_snake_case,unused_imports,unused_unsafe)]
+use std::{cell::RefCell,ffi::c_void,io as sys,path::{Path,PathBuf}};
+
+mod fs_write { include!("policy.rs"); }
+mod io {
+    include!("buffers.rs");
+    mod read { include!("read_prefix.rs"); }
+    mod write { include!("output_blocks.rs"); }
+    pub use read::read_prefix;
+    pub(crate) use write::write_buffer;
+}
+
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
+enum Fault { #[default] Clear, Exists, Open, Kind, Link, Foreign, Lookup, Write, Sync, Rename }
+
+#[derive(Default)]
+struct Store {
+    Fault fault,
+    PathBuf root,
+    usize parents,
+    usize created,
+    usize checked,
+    u32 mode,
+    bool synced,
+    usize published,
+    usize part,
+    usize read,
+    list<u8> data,
+    u8 home,
+}
+thread_local! {
+    static STORE: RefCell<Store> = RefCell::new(Store::default());
+}
+fn state<T>(impl FnOnce(&mut Store) -> T run) -> T {
+    STORE.with(|cell| run(&mut cell.borrow_mut()))
+}
+fn fault() -> Fault { state(|s| s.fault) }
+fn set(Fault code) {
+    state(|s| {
+        s.fault=code;
+        s.checked=0;
+        s.mode=0;
+        s.read=0;
+        s.synced=false;
+    });
+}
+
+mod windows_private {
+    use super::*;
+    pub struct SecurityAttributes;
+    pub fn wide_path(&Path path) -> sys::Result<list<u16>> {
+        ok(path.to_string_lossy().encode_utf16().chain([0]).collect())
+    }
+    pub fn with_attributes<T>(impl FnOnce(&mut SecurityAttributes) -> sys::Result<T> call)
+        -> sys::Result<T> {
+        call(&mut SecurityAttributes)
+    }
+    pub fn owner_only(&Path _path) -> sys::Result<bool> {
+        state(|s| s.checked+=1);
+        if fault()==Fault::Lookup { return err(sys::Error::from_raw_os_error(9)); }
+        ok(fault()!=Fault::Foreign)
+    }
+}
+
+pub mod storage {
+    use super::*;
+    pub struct Metadata(bool);
+    impl Metadata {
+        pub fn is_dir(&self) -> bool { self.0 && fault()!=Fault::Kind }
+        pub fn is_file(&self) -> bool { !self.0 && fault()!=Fault::Kind }
+        pub fn file_attributes(&self) -> u32 {
+            if fault()==Fault::Link { 0x420 } else { 0x20 }
+        }
+    }
+    pub fn symlink_metadata(&Path _path) -> sys::Result<Metadata> { ok(Metadata(true)) }
+    pub fn create_dir_all(&Path parent) -> sys::Result<()> {
+        state(|s| {
+            assert_eq!(parent,s.root.parent().unwrap());
+            s.parents+=1;
+        });
+        ok(())
+    }
+
+    #[derive(Debug)]
+    pub struct File;
+    impl File {
+        pub fn metadata(&self) -> sys::Result<Metadata> { ok(Metadata(false)) }
+        pub fn from_raw_handle(*mut c_void handle) -> File {
+            assert_eq!(handle as usize,33);
+            File
+        }
+        pub fn sync_all(&self) -> sys::Result<()> {
+            if fault()==Fault::Sync { return err(sys::ErrorKind::Other.into()); }
+            state(|s| s.synced=true);
+            ok(())
+        }
+    }
+    impl sys::Read for File {
+        fn read(&mut self, &mut [u8] out) -> sys::Result<usize> {
+            state(|s| {
+                let n = out.len().min(s.part).min(s.data.len()-s.read);
+                out[..n].copy_from_slice(&s.data[s.read..s.read+n]);
+                s.read+=n;
+                ok(n)
+            })
+        }
+    }
+    pub struct OpenOptions(bool,u32);
+    impl OpenOptions {
+        pub fn new() -> Self { Self(false,0) }
+        pub fn read(&mut self, bool enabled) -> &mut Self { self.0=enabled; self }
+        pub fn custom_flags(&mut self, u32 flags) -> &mut Self { self.1=flags; self }
+        pub fn open(&self, &Path path) -> sys::Result<File> {
+            assert_eq!((self.0,self.1),(true,0x0020_0000));
+            state(|s| {
+                assert_eq!(path,s.root);
+                s.read=0;
+            });
+            ok(File)
+        }
+    }
+}
+
+mod rustv_temp {
+    use super::*;
+    use storage::File;
+
+    pub struct NamedFile(PathBuf,File,list<u8>);
+    impl NamedFile {
+        pub fn with_opener(&Path parent, impl FnOnce(&Path) -> sys::Result<File> open)
+            -> sys::Result<Self> {
+            state(|s| assert_eq!(parent,s.root.parent().unwrap()));
+            let path = parent.join("staging");
+            let file = open(&path)?;
+            ok(Self(path,file,vec![]))
+        }
+        pub fn path(&self) -> &Path { &self.0 }
+        pub fn as_file(&self) -> &File { &self.1 }
+        pub fn persist(self, &Path path) -> sys::Result<()> {
+            state(|s| {
+                assert_eq!(path,s.root);
+                assert!(s.synced);
+                if s.fault==Fault::Rename { return err(sys::ErrorKind::Other.into()); }
+                s.published+=1;
+                s.data=self.2;
+                ok(())
+            })
+        }
+    }
+    impl sys::Write for NamedFile {
+        fn write(&mut self, &[u8] bytes) -> sys::Result<usize> {
+            if fault()==Fault::Write { return ok(0); }
+            let n = state(|s| s.part.min(bytes.len()));
+            self.2.extend_from_slice(&bytes[..n]);
+            ok(n)
+        }
+        fn flush(&mut self) -> sys::Result<()> { ok(()) }
+    }
+}
+
+mod platform {
+    use crate::{rustv_temp, state, fault, Fault};
+    mod std {
+        pub use ::std::{ffi,path,ptr};
+        pub use crate::storage as fs;
+        pub mod os { pub mod windows {
+            pub mod fs { pub trait MetadataExt {} pub trait OpenOptionsExt {} }
+            pub mod io { pub trait FromRawHandle {} }
+        } }
+        pub mod io {
+            pub use ::std::io::{ErrorKind,Result};
+            pub struct Error;
+            impl Error {
+                pub fn last_os_error() -> ::std::io::Error {
+                    if crate::fault()==crate::Fault::Exists {
+                        return ErrorKind::AlreadyExists.into();
+                    }
+                    ErrorKind::PermissionDenied.into()
+                }
+                pub fn new(ErrorKind kind, &'static str message) -> ::std::io::Error {
+                    ::std::io::Error::new(kind,message)
+                }
+                pub fn other(&'static str message) -> ::std::io::Error {
+                    ::std::io::Error::other(message)
+                }
+            }
+        }
+        pub mod env {
+            pub fn var_os(text key) -> option<::std::ffi::OsString> {
+                crate::state(|s| match (s.home,key.as_str()) {
+                    (0,"XDG_DATA_HOME") => some(s.root.clone().into_os_string()),
+                    (1,"LOCALAPPDATA") => some(s.root.join("local").into_os_string()),
+                    (_,"XDG_DATA_HOME") => some("relative".into()),
+                    (_,"LOCALAPPDATA") => none(),
+                    _ => panic!("unexpected lookup"),
+                })
+            }
+        }
+    }
+    include!("private_state.rs");
+
+    fn CreateDirectoryW(*const u16 name, *const SecurityAttributes security) -> i32 {
+        assert!(!name.is_null() && !security.is_null());
+        state(|s| s.created+=1);
+        i32::from(!matches!(fault(),Fault::Open | Fault::Exists))
+    }
+    fn CreateFileW(*const u16 name, u32 access, u32 share, *const SecurityAttributes attrs,
+                   u32 mode, u32 flags, *mut c_void template) -> *mut c_void {
+        assert!(!name.is_null() && !attrs.is_null() && template.is_null());
+        assert_eq!((access,share,flags),(0xc000_0000,7,0x0020_0000));
+        state(|s| s.mode=mode);
+        if fault()==Fault::Open { -1isize as *mut c_void } else { 33usize as *mut c_void }
+    }
+}
+
+fn check_owner(&Path path) -> sys::Result<()> {
+    use platform::*;
+    directory(path.parent().unwrap())?;
+    assert_eq!(state(|s| s.created),0);
+    directory(path)?;
+    set(Fault::Exists);
+    directory(path)?;
+    assert_eq!(state(|s| (s.created,s.parents,s.checked)),(2,2,1));
+    set(Fault::Open);
+    assert_eq!(directory(path).unwrap_err().kind(),sys::ErrorKind::PermissionDenied);
+    assert!(lockfile(path.into()).is_err());
+    assert!(publish(path,b"new").is_err());
+    assert_eq!(state(|s| s.checked),0);
+
+    for issue in [Fault::Kind,Fault::Link,Fault::Foreign,Fault::Lookup] {
+        set(issue);
+        let failure = directory(path).unwrap_err();
+        if issue==Fault::Lookup {
+            assert_eq!(failure.raw_os_error(),Some(9));
+        } else {
+            assert_eq!(failure.kind(),sys::ErrorKind::PermissionDenied);
+        }
+        assert!(lockfile(path.into()).is_err());
+        assert!(read_regular(path,1).is_err());
+        assert!(publish(path,b"new").is_err());
+        let calls = if matches!(issue,Fault::Link | Fault::Kind) { 0 } else { 4 };
+        assert_eq!(state(|s| (s.checked,s.read,s.synced)),(calls,0,false));
+    }
+    set(Fault::Clear);
+    lockfile(path.into())?;
+    assert_eq!(state(|s| (s.mode,s.checked)),(4,1));
+    ok(())
+}
+
+pub fn exercise(&Path root, &[u8] input, usize part) -> sys::Result<list<u8>> {
+    use platform::*;
+    state(|s| *s=Store { root:root.to_owned(), part, data:b"old".to_vec(), ..Store::default() });
+    assert_eq!(data_home()?,root);
+    state(|s| s.home=1);
+    assert_eq!(data_home()?,root.join("local"));
+    state(|s| s.home=2);
+    assert!(data_home().is_err());
+    check_owner(root)?;
+
+    for issue in [Fault::Write,Fault::Sync,Fault::Rename] {
+        set(issue);
+        let failure = publish(root,b"replacement").unwrap_err();
+        if issue==Fault::Write { assert_eq!(failure.kind(),sys::ErrorKind::WriteZero); }
+        assert_eq!(state(|s| s.synced),issue==Fault::Rename);
+        assert_eq!(state(|s| (s.mode,s.published)),(1,0));
+        assert_eq!(read_regular(root,3)?,b"old");
+    }
+    set(Fault::Clear);
+    publish(root,input)?;
+    assert_eq!(state(|s| (s.mode,s.published,s.synced)),(1,1,true));
+    let n = len(input);
+    if n>0 {
+        for limit in [0,n-1] {
+            assert_eq!(read_regular(root,limit).unwrap_err().to_string(),"private file exceeds size limit");
+            assert_eq!(state(|s| s.read),limit+1);
+        }
+    }
+    assert_eq!(read_regular(root,n+1)?,input);
+    read_regular(root,n)
+}

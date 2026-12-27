@@ -1857,3 +1857,4 @@ Integrity	stdlib.csv_columns	test_csv_column_metadata	csv.columns	Keep the decla
 Limits	stdlib.local_frames	test_local_frames	bytes.concat encoding.bytes	Check short writes and bounded reads through simulated Windows local connections. Preserve a pending accept, unread bytes and every relayed input byte.
 Limits	stdlib.pipe_queue	test_pipe_queue	bytes.get_range	Keep both buffers and match transfer counts to their own tickets when pipe requests finish out of order, fail or are cancelled.
 Limits	stdlib.unix_host	test_unix_host	math.leading_zeros	Reject wait times above the signed 32-bit maximum before polling and verify session and descriptor errors with simulated Unix calls.
+Limits	stdlib.private_files	test_private_files	fs.temporary fs.join fs.exists	Check Windows private file types and ownership, the one-byte overrun check, and the bytes kept after a failed write, sync or rename.

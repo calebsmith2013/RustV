@@ -489,6 +489,14 @@ modules for this suite. The runner follows local helpers but only lists
 calls from those modules. `python3 tests/contract_runner.py` checks the
 TOML case references used by Test Lab.
 
+Run `python3 tools/contracts.py stdlib.private_files --stage 2 --from-input 0 --cases 27 --sdk-coverage`.
+The [private file fixture](../tests/contracts/private_device.rv) compiles
+`private_state_windows.rv` with the private entry and data home policies
+from `core/fs/fs_write.rv`. Use the real prefix and output loops so the
+device sees the requested bytes, including the one-byte overrun check.
+Reject a wrong file kind or a reparse point before asking for ownership.
+The in-memory file changes only on a successful persist after sync.
+
 Run `python3 tools/contracts.py stdlib.temporary_handles stdlib.filesystem stdlib.identity --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1200`.
 The [temporary handle test](../tests/contracts/stdlib/temporary_handles.rv)
 compares a normal anonymous file with one forced through the staged

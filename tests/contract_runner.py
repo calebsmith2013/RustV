@@ -188,6 +188,10 @@ for suite_name, required in {
     "stdlib.socket_ready": {"stdlib/modules/platform/socket_ready.rv", "stdlib/modules/net/tcp_stream.rv",
                             "tests/contracts/socket_ready_fixture.rv"},
     "stdlib.csv_columns": {"stdlib/modules/csv/csv_typed.rv", "tests/contracts/csv_columns_fixture.rv"},
+    "stdlib.private_files": {"tests/contracts/private_fixture.rv", "tests/contracts/private_device.rv",
+                             "stdlib/modules/platform/private_state_windows.rv",
+                             "stdlib/modules/io/read_prefix.rv", "stdlib/modules/io/output_blocks.rv",
+                             "core/fs/fs_write.rv", "core/io/io_prefix.rv", "core/io/io_send.rv"},
     "stdlib.unix_host": {"stdlib/modules/platform/unix_process.rv", "stdlib/modules/platform/unix_host.rv",
                          "tests/contracts/unix_device.rv", "tests/contracts/unix_fixture.rv"},
     "stdlib.pipe_queue": {"stdlib/modules/platform/windows_pipe.rv",
@@ -697,6 +701,7 @@ for stem, targets in {
     "socket_io": {"bytes.concat"},
     "socket_ready": {"bytes.concat"},
     "csv_columns": {"csv.columns"},
+    "private_files": {"fs.exists", "fs.join", "fs.temporary"},
     "unix_host": {"math.leading_zeros"},
     "pipe_queue": {"bytes.get_range"},
     "pipe_jobs": {"bytes.concat"},
@@ -1958,7 +1963,8 @@ impl<T: Writer> Writer for Buffer<T> {
         "stdlib.blocking_dispatch", "stdlib.serial_dispatch", "stdlib.timer_dispatch",
         "stdlib.replay_dispatch", "stdlib.channel_errors",
         "stdlib.pcm_output", "stdlib.socket_io", "stdlib.socket_retry", "stdlib.socket_ready",
-        "stdlib.csv_columns", "stdlib.pipe_jobs", "stdlib.pipe_queue", "stdlib.local_frames", "stdlib.unix_host",
+        "stdlib.csv_columns", "stdlib.pipe_jobs", "stdlib.pipe_queue", "stdlib.local_frames",
+        "stdlib.unix_host", "stdlib.private_files",
         "stdlib.temporary_handles", "stdlib.web_adapters", "stdlib.web_auth", "stdlib.bytes"])
     batches = list(contracts.batches(chosen, "stdlib"))
     assert all(len(group) == 1 for group in batches) and len(batches) == len(chosen)
@@ -2009,6 +2015,11 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([columns], replay, None, frozen)
     assert columns["passed"], columns["error"]
     assert columns["results"]["test_csv_column_metadata"]["inputs"] == 1
+    private, = [s for s in chosen if s["name"] == "stdlib.private_files"]
+    assert private["properties"] == ["test_private_files"]
+    contracts.run_batch([private], replay, None, frozen)
+    assert private["passed"], private["error"]
+    assert private["results"]["test_private_files"]["inputs"] == 1
     host, = [s for s in chosen if s["name"] == "stdlib.unix_host"]
     assert host["properties"] == ["test_unix_host"]
     contracts.run_batch([host], replay, None, frozen)

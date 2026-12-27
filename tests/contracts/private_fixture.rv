@@ -1,0 +1,27 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+use std::{path::PathBuf,sync::Arc};
+
+mod host {
+    use super::*;
+
+    pub async fn rv_private_exchange(PathBuf root, Arc<[u8]> input, int part) -> result<Arc<[u8]>,text> {
+        rustv_private_device::exercise(&root,&input,part as usize)
+            .map(Into::into).map_err(|issue| issue.to_string())
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_private_files()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_private_files");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_private_files");
+        std::process::ExitCode::SUCCESS
+    }))
+}

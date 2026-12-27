@@ -25,7 +25,13 @@ TEMPORARY_FIXTURES = {
 PIPES = "stdlib.pipe_jobs"
 PIPE_QUEUE = "stdlib.pipe_queue"
 UNIX_HOST = "stdlib.unix_host"
-DEVICES = {PIPE_QUEUE: "pipe_device", UNIX_HOST: "unix_device"}
+PRIVATE = "stdlib.private_files"
+DEVICES = {PIPE_QUEUE: "pipe_device", UNIX_HOST: "unix_device", PRIVATE: "private_device"}
+PRIVATE_IO = ("core/io/io_prefix.rv", "core/io/io_send.rv")
+PRIVATE_SUPPORT = {
+    "read_prefix.rs": "stdlib/modules/io/read_prefix.rv",
+    "output_blocks.rs": "stdlib/modules/io/output_blocks.rv",
+}
 LOCAL = "stdlib.local_frames"
 LOCAL_SUPPORT = {
     "local_completion.rs": "tests/contracts/local_completion.rv",
@@ -53,6 +59,7 @@ HOST = {
     PIPES: "tests/contracts/pipe_fixture.rv",
     PIPE_QUEUE: "tests/contracts/pipe_queue_fixture.rv",
     UNIX_HOST: "tests/contracts/unix_fixture.rv",
+    PRIVATE: "tests/contracts/private_fixture.rv",
     LOCAL: "tests/contracts/local_fixture.rv",
     COLUMNS: "tests/contracts/csv_columns_fixture.rv",
     CODECS: "tests/contracts/codec_fixture.rv",
@@ -107,6 +114,7 @@ SOURCES = {
     SOCKET: {"wire.rs": "stdlib/modules/net/socket_io.rv"},
     PIPES: {"pipe_jobs.rs": "stdlib/modules/platform/pipe_jobs.rv"},
     PIPE_QUEUE: {"windows_pipe.rs": "stdlib/modules/platform/windows_pipe.rv"},
+    PRIVATE: {"private_state.rs": "stdlib/modules/platform/private_state_windows.rv"},
     UNIX_HOST: {stem + ".rs": "stdlib/modules/platform/" + stem + ".rv"
                 for stem in ("unix_process", "unix_host")},
     LOCAL: {f"host_{stem}.rs": f"stdlib/modules/net/{stem}.rv" for stem in
@@ -135,7 +143,10 @@ SOURCES = {
 
 def files(name):
     if name in DEVICES:
-        return {HOST[name], *SOURCES[name].values(), f"tests/contracts/{DEVICES[name]}.rv"}
+        paths = {HOST[name], *SOURCES[name].values(), f"tests/contracts/{DEVICES[name]}.rv"}
+        if name == PRIVATE:
+            paths.update(("core/fs/fs_write.rv", *PRIVATE_IO, *PRIVATE_SUPPORT.values()))
+        return paths
     if name == LOCAL:
         return {HOST[name], *SOURCES[name].values(), *LOCAL_SUPPORT.values(), *LOCAL_STATE,
                 "core/io/io_frame.rv", "core/io/io.rv"}
@@ -264,6 +275,14 @@ def build(work, root, driver, suite, timeout, env, measured):
     if name in (TIMERS, REPLAY):
         run(driver, "emit-sync", "--inline", root / "core/runtime/timer_queue.rv",
             "-o", "timer_policy.rs")
+    if name == PRIVATE:
+        # Use the real attribute policy and bounded stream collectors.
+        policy = (root / "core/fs/fs_write.rv").read_text(encoding="utf-8")
+        (work / "policy.rv").write_text(policy[policy.index("fn _private_entry("):], encoding="utf-8")
+        run(driver, "emit-sync", "policy.rv", "-o", "policy.rs")
+        run(driver, "emit-sync", *(root / path for path in PRIVATE_IO), "-o", "buffers.rs")
+        for file, source in PRIVATE_SUPPORT.items():
+            (work / file).write_text(lower(source), encoding="utf-8")
     if name == LOCAL:
         # Use the shared policies for waits, frame lengths and short writes.
         # Only the three host adapters contribute direct source probes.
@@ -346,7 +365,7 @@ def build(work, root, driver, suite, timeout, env, measured):
                        contract_coverage.definitions(root / source, include_browser=browser))
             keys = {key: source + "/" + key for key in symbols}
             code = contract_coverage.instrument_native(code, keys, include_browser=browser)
-        if name == PIPE_QUEUE or file == "unix_process.rs":
+        if name in (PIPE_QUEUE, PRIVATE) or file == "unix_process.rs":
             code = disable_bindings(code, file)
         if file == "unix_host.rs":
             # Run the real display and poll helpers independently of the
