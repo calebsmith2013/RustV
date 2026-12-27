@@ -1316,6 +1316,15 @@ unexpected memory accesses. The `let … else` sketches check both paths.
 A failed pattern must return before any store. A successful pattern
 writes the expected two bytes to SRAM.
 
+The [AVR interpreter](../tests/contracts/stdlib/arduino_math.rv) also
+checks both bytes of every store during arithmetic and array updates.
+Replay inputs 0 through 4 in `stdlib.arduino_math` for addition,
+subtraction, multiplication, division and remainder. The first three
+wrap on `u16` and halt on an out-of-range index result. A zero divisor
+must halt before the store in both modes. For an indexed update,
+reading a second array element must preserve the destination address
+and the old value, even when both indices select the same element.
+
 The record sketches swap fields, copy fixed arrays and restore a saved
 record. The test checks the address and value of each store, including
 temporary copies. It rejects reads from unwritten memory and checks the

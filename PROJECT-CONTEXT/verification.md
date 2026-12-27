@@ -861,6 +861,14 @@ ranges can report a different column than the value that revealed the
 problem. In `arduino_math.rv`, the record fixture permits only calls
 to the first helper after the 11-word startup code. Count the live
 return addresses in the stack budget and check each byte of SRAM.
+
+Run `python3 tools/contracts.py stdlib.arduino_math --stage 2 --cases 256 --seed 1642137 --sdk-coverage --timeout 1200`.
+In `test_avr_compound_assignments` and `test_avr_indexed_update`,
+trace the address and value of every byte written by the generated
+instructions and distinguish a halt from a return. Keep the expected
+word offsets independent of the AVR Z register. In `test_avr_array_slots`,
+compare a constant index with a computed one and check the message and
+column for each of ten rejected assignments or reads.
 The clock trials in `test_board_clock_plan` reserve an increasing prefix
 of PWM pins in statements after the conflict. Recompile with the suggested
 pin and check the exact remaining list. In `test_board_bus_plan`, SDA and
