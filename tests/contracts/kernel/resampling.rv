@@ -163,3 +163,126 @@ export fn test_kernel_arm_resampling(int n, native.View data, native.Buffer out,
     if !(energy > 0.25 && energy < 6.0) { return violation(report,b"ARM signal lost or amplified"); }
     return 0;
 }
+
+// Equal rates need neither phase nor a filter. Direct copies need no
+// scratch space. Channel conversion uses at most one block of floats.
+export fn test_kernel_matching_rates(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let hz = match n%3 { 0 { 8000 } 1 { 192000 } _ { 8000+_draw(n,0)%184001 } };
+    let pcm = if native.little_endian() { 0x8010 } else { 0x9010 };
+    let real = if native.little_endian() { 0x8120 } else { 0x9120 };
+    let from = SdlAudioSpec(pcm,1,hz);
+    let swap = SdlAudioSpec(pcm^0x1000,1,hz);
+    let to = SdlAudioSpec(real,2,hz);
+    let count = array[0,4095,4096,4097,2147483647][n%5];
+    let big = sdl_audio_plan(2*count,from,to);
+    let block = if count<4096 { count } else { 4096 };
+    if !big.valid || big.frames != count || big.size != 8*count || big.work != 8*block ||
+       sdl_audio_plan(2*2147483648,from,to).valid ||
+       sdl_audio_plan(2,SdlAudioSpec(pcm,1,7999),to).valid ||
+       sdl_audio_plan(2,from,SdlAudioSpec(real,2,192001)).valid {
+        return violation(report,b"matching rate frame, workspace or sample rate limit");
+    }
+    let frames = 1+_draw(n,1)%113;
+    let size = 2*frames;
+    let full = 8*frames;
+    let direct = sdl_audio_plan(size,from,from);
+    let reverse = sdl_audio_plan(size,from,swap);
+    let batch = sdl_audio_batch(size,from,to,0,false);
+    if !direct.valid || direct.frames != frames || direct.size != size || direct.work != 0 ||
+       !reverse.valid || reverse.frames != frames || reverse.size != size || reverse.work != 0 ||
+       !batch.output.valid || batch.output.frames != frames || batch.output.size != full ||
+       batch.output.work != full || batch.next != 0 || batch.keep != 0 {
+        return violation(report,b"matching rates left a streaming tail or required extra space");
+    }
+    let input = native.region(work,0,size);
+    for i in 0..frames { native.put_u16(input,2*i,_draw(n,i+2)&0xffff); }
+    let src = native.view(input);
+    let scratch = native.region(work,512,full);
+    let dst = native.region(out,0,full);
+    if sdl_convert_clip(dst,native.slice(src,0,size-1),scratch,from,to) ||
+       sdl_convert_clip(native.region(out,0,full-1),src,scratch,from,to) ||
+       sdl_convert_clip(native.region(out,0,full+1),src,scratch,from,to) ||
+       sdl_convert_clip(dst,src,native.region(work,512,full-1),from,to) ||
+       sdl_push_audio(dst,src,scratch,from,to,1,false,b"") ||
+       !guard(out,0) || !guard(work,size) {
+        return violation(report,b"matching rates accepted a partial frame, wrong buffer or phase");
+    }
+    let empty = native.region(work,512,0);
+    let bytes = native.region(out,0,size);
+    if !sdl_convert_clip(bytes,src,empty,from,from) || !native.equal(native.view(bytes),src) ||
+       !sdl_convert_clip(bytes,src,empty,from,swap) || !guard(out,size) || !guard(work,size) {
+        return violation(report,b"direct PCM copy or endian swap required workspace");
+    }
+    for i in 0..size {
+        if native.u8(native.view(bytes),i) != native.u8(src,i^1) {
+            return violation(report,b"clip endian swap moved a sample");
+        }
+    }
+    let stream = native.region(out,full,full);
+    if !sdl_convert_clip(dst,src,scratch,from,to) || !guard(out,full) ||
+       !sdl_push_audio(stream,src,scratch,from,to,0,false,b"") || !guard(out,2*full) ||
+       !native.equal(native.view(dst),native.view(stream)) || !guard(work,512+full) ||
+       !guard(native.region(work,0,512),size) {
+        return violation(report,b"matching rate clip and unflushed stream disagree");
+    }
+    for i in 0..frames {
+        let word = _draw(n,i+2)&0xffff;
+        let expected = (math.from_int(word^0x8000)-32768.0)/32768.0;
+        if native.u16(src,2*i) != word || native.f32(native.view(dst),8*i) != expected ||
+           native.f32(native.view(dst),8*i+4) != expected {
+            return violation(report,b"mono PCM sample changed or missed a stereo lane");
+        }
+    }
+    return 0;
+}
+
+// At twice the input rate each step is half an input frame. Starting
+// q steps into the clip must produce exactly the suffix beginning at q.
+export fn test_kernel_cached_filter(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let from = SdlAudioSpec(8,1,24000);
+    let to = SdlAudioSpec(8,1,48000);
+    let size = 1+_draw(n,0)%96;
+    let q = n%13;
+    let origin = q<<31;
+    let count = if 2*size>q { 2*size-q } else { 0 };
+    let batch = sdl_audio_batch(size,from,to,origin,true);
+    let plan = batch.output;
+    if !plan.valid || plan.frames != count || plan.size != count || plan.work>4096 ||
+       batch.next != 0 || batch.keep != 0 || sdl_audio_batch(size,from,to,13<<31,true).output.valid {
+        return violation(report,b"half-frame starting position or flush count");
+    }
+    let input = native.region(out,512,size);
+    for i in 0..size { native.put_u8(input,i,_draw(n,i+1)&255); }
+    let src = native.view(input);
+    let cache = native.region(out,768,1536);
+    let check = native.region(out,2304,1536);
+    let taps = native.view(cache);
+    if !sdl_resample_filter(cache,6) || !guard(out,2304) || !native.copy(check,0,taps,0,1536) {
+        return violation(report,b"six-lobe filter did not fit the planned table");
+    }
+    let prefix = native.region(out,0,512);
+    let whole = native.region(prefix,0,2*size);
+    let tail = native.region(prefix,2*size,count);
+    let scratch = native.region(work,0,plan.work);
+    if sdl_push_audio(tail,src,scratch,from,to,origin,true,native.slice(taps,0,1535)) ||
+       sdl_push_audio(tail,src,scratch,from,to,origin,true,native.slice(native.view(out),768,1537)) ||
+       !guard(prefix,0) || !guard(work,0) {
+        return violation(report,b"a supplied filter must be exactly 1536 bytes");
+    }
+    if !sdl_convert_clip(whole,src,work,from,to) || !guard(prefix,2*size) ||
+       !native.fill_u8(work,0,native.capacity(work),0xa5) ||
+       !sdl_push_audio(tail,src,scratch,from,to,origin,true,taps) ||
+       !native.equal(native.view(tail),native.slice(native.view(whole),2*size-count,count)) ||
+       !native.equal(taps,native.view(check)) || !guard(prefix,2*size+count) ||
+       !guard(native.region(out,512,256),size) || !guard(out,3840) || !guard(work,plan.work) {
+        return violation(report,b"cached filter changed the half-frame suffix or write extent");
+    }
+    for i in 0..size {
+        if native.u8(src,i) != (_draw(n,i+1)&255) {
+            return violation(report,b"cached filter conversion modified the source");
+        }
+    }
+    return 0;
+}

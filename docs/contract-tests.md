@@ -3593,6 +3593,14 @@ reference rows at two scales. Replay inputs 0 through 55 to cover
 all 14 symbols at both scales, including the micro sign, Greek mu
 and the four arrow directions.
 
+Run `python3 tools/contracts.py kernel.resampling kernel.packed --stage 2 --cases 1024 --seed 1482137`.
+The audio tests compare both stereo channels with the original signed
+mono samples at equal rates. At twice the sample rate, they start
+at each valid half-frame offset and compare the output from a cached
+filter with the corresponding part of the whole clip. The [packed pixel tests](../tests/contracts/kernel/packed.rv)
+check where alpha and unused bytes go on odd and even rows. Short
+buffers must leave the destination unchanged.
+
 Run `python3 tools/contracts.py kernel.samples kernel.resampling --stage 2 --cases 512 --seed 312561`.
 The [downmix test](../tests/contracts/kernel/samples.rv) checks each stereo
 channel against a wider calculation. The [resampling test](../tests/contracts/kernel/resampling.rv)

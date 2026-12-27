@@ -2728,6 +2728,15 @@ in the second byte. The conversion API preserves embedded NULs and must
 round-trip complete scalars. Use a checked transfer size for allocations,
 since the texture ABI truncates products to 32 bits.
 
+Run `python3 tools/contracts.py kernel.resampling kernel.packed --stage 2 --cases 1024 --seed 1482137 --from-draw 0 --sdk-coverage --timeout 1200`.
+For matching rates, plan up to the signed frame limit without allocating
+the output. Convert small PCM clips and check each stereo lane against
+signed sample values. In `test_kernel_cached_filter` compare a 2× stream
+starting at half-frame step `q` with the whole clip from output byte `q`.
+Use all 13 legal steps and reject an extra byte or a missing byte in the
+filter. `test_kernel_swizzle_lanes` keeps the destination X byte for
+scalar XRGB to XBGR and sets it to 255 for the SIMD path.
+
 Run `python3 tools/contracts.py kernel.video kernel.packed --stage 2 --cases 512 --seed 1468137 --from-draw 0 --sdk-coverage --timeout 1200`.
 In `test_kernel_video_crops`, mark samples by visiting each pixel so
 the reference handles shared chroma independently of the row spans

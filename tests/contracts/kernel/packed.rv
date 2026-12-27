@@ -159,3 +159,58 @@ export fn test_kernel_packed_keyed(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+// A moved alpha byte, a new opaque alpha byte and a reserved byte obey
+// different rules. Check independent lanes on odd and even row widths.
+export fn test_kernel_swizzle_lanes(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let w = 1+n%127;
+    let size = 4*w;
+    let rows = SdlRows(SdlPlane(w,1,size),false);
+    let argb = pixel_format(work,0,0x16362004);
+    let rgba = pixel_format(work,32,0x16462004);
+    let xrgb = pixel_format(work,64,0x16161804);
+    let xbgr = pixel_format(work,96,0x16561804);
+    let op = SdlCopy(0,0xffffffff,0);
+    let input = native.region(work,128,size);
+    for i in 0..w { native.put_u32(input,4*i,_draw(n,i)&0xffffffff); }
+    let src = native.view(input);
+    let moved = native.region(out,0,size);
+    let opaque = native.region(out,size,size);
+    let saved = native.region(out,2*size,size);
+    let filled = native.region(out,3*size,size);
+    if sdl_blit_packed(native.slice(src,0,size-1),rows,argb,moved,rows,rgba,op,false) ||
+       sdl_blit_packed(src,rows,xrgb,native.region(out,0,size-1),rows,xbgr,op,true) ||
+       !guard(out,0) {
+        return violation(report,b"short packed row changed the destination");
+    }
+    if !sdl_blit_packed(src,rows,argb,moved,rows,rgba,op,false) || !guard(out,size) ||
+       !sdl_blit_packed(src,rows,xrgb,opaque,rows,rgba,op,false) || !guard(out,2*size) {
+        return violation(report,b"relocating the alpha lane changed the span");
+    }
+    for i in 0..w { native.put_u32(saved,4*i,_draw(n,w+i)&0xffffffff); }
+    if !sdl_blit_packed(src,rows,xrgb,saved,rows,xbgr,op,false) || !guard(out,3*size) ||
+       !sdl_blit_packed(src,rows,xrgb,filled,rows,xbgr,op,true) || !guard(out,4*size) ||
+       !guard(work,128+size) {
+        return violation(report,b"red and blue exchange changed the row span");
+    }
+    let same = native.region(out,4*size,size);
+    if !sdl_blit_packed(src,rows,argb,same,rows,argb,op,true) ||
+       !native.equal(native.view(same),src) || !guard(out,5*size) {
+        return violation(report,b"identity swizzle changed packed data or padding");
+    }
+    for i in 0..w {
+        let word = _draw(n,i)&0xffffffff;
+        let rgb = (word&0xffffff)<<8;
+        let bgr = ((word&255)<<16) | (word&0xff00) | ((word>>16)&255);
+        let pad = _draw(n,w+i)&0xff000000;
+        if native.u32(src,4*i) != word ||
+           native.u32(native.view(moved),4*i) != (rgb | (word>>24)) ||
+           native.u32(native.view(opaque),4*i) != (rgb | 255) ||
+           native.u32(native.view(saved),4*i) != (bgr | pad) ||
+           native.u32(native.view(filled),4*i) != (bgr | 0xff000000) {
+            return violation(report,b"wrong color, alpha or reserved byte in packed pixel");
+        }
+    }
+    return 0;
+}

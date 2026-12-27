@@ -1669,3 +1669,6 @@ Limits	kernel.video	test_kernel_video_crops	kernel.sdl_video_patch	Copy only the
 Integrity	kernel.packed	test_kernel_packed_keyed	kernel.sdl_blit_packed	Preserve skipped RGB565 pixels and row padding during keyed copies with opposite row orders
 Limits	kernel.samples	test_kernel_pcm_overlap	kernel.sdl_convert_samples	Check in-place PCM expansion, clipping, half-step rounding and unchanged bytes after contraction
 Integrity	kernel.samples	test_kernel_signed_pcm	kernel.sdl_convert_samples kernel.sdl_swap_audio	Round-trip signed bytes through wider PCM, clip endpoints and reject partial words before writing
+Limits	kernel.resampling	test_kernel_matching_rates	kernel.sdl_audio_plan kernel.sdl_audio_batch kernel.sdl_convert_clip kernel.sdl_push_audio	Check equal-rate clip and stream sizes, exact PCM lanes and rejection before any write on short buffers
+Integrity	kernel.packed	test_kernel_swizzle_lanes	kernel.sdl_blit_packed	Move or fill alpha and preserve or replace the reserved byte on odd and even packed rows
+Limits	kernel.resampling	test_kernel_cached_filter	kernel.sdl_resample_filter kernel.sdl_audio_batch kernel.sdl_convert_clip kernel.sdl_push_audio	Compare a cached filter at every half-frame offset with the exact suffix of a complete clip and reject incorrect table lengths
