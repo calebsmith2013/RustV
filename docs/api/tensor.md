@@ -575,6 +575,93 @@ Apply the transpose of the linear map above. The same filters map `outputs` chan
 
 After the settings, pass `extra_y` and `extra_x`. Each is smaller than its stride. The output length is `(input - 1) * stride + span + extra - before - after` and must be positive. To match a particular encoder input, set `extra` to the remainder of `(original + before + after - span) % stride`. This resolves a size ambiguity at the trailing edge. A newly included pixel can receive a nonzero contribution. See [shared gradients](autodiff.md#train-a-tied-encoder-and-decoder).
 
+## Sample and transform an image
+
+A spatial transform answers a question for each output pixel. Where in the
+input should its color come from? Map the centers once, then reuse those
+coordinates for every channel. This example rotates a two-by-two image
+clockwise and checks how many times each input contributed.
+
+```rustv playground
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let image = t.create([1,2,2,1],[1f64,2f64,3f64,4f64])?;
+    let turn = t.create([1,2,3],[0f64,1f64,0f64,-1f64,0f64,0f64])?;
+    let grid = t.affine_grid2d(turn,2,2,true)?;
+    let identity = t.filled([1,1,1,1],1f64)?;
+    let features = t.depthwise2d(image,identity,1,0)?;
+    let frame = t.grid_sample2d(features,grid,true,true)?;
+    let pixels = t.data(frame);
+    print(f"{pixels[0]:.0} {pixels[1]:.0}");
+    print(f"{pixels[2]:.0} {pixels[3]:.0}");
+    let ones = t.filled(t.shape(frame),1f64)?;
+    let (source,points) = t.grid_sample2d_backward(features,grid,ones,true,true)?;
+    let matrix = t.affine_grid2d_backward(points,true)?;
+    let zeros = t.filled([1,2,3],0f64)?;
+    print(f"one visit each {source == ones}   pinned corners {matrix == zeros}");
+    ok(())
+}
+```
+
+```text
+3 1
+4 2
+one visit each true   pinned corners true
+```
+
+### `tensor.depthwise2d`
+
+Filter each input channel independently. Pass an image shaped
+`[batch,height,width,channels]` and weights shaped
+`[kernel_height,kernel_width,channels,multiplier]`, a positive stride and
+symmetric zero padding. Each channel `c` produces `multiplier` consecutive
+outputs starting at `c * multiplier`. A multiplier of one keeps the channel
+count. To mix the results, follow this operation with a one-by-one
+`tensor.conv2d`.
+
+### `tensor.affine_grid2d`
+
+Supply one `[2,3]` matrix per batch element, a positive output height and
+width, and `align_corners`. The first row evaluates `a*x + b*y + tx`,
+the second `c*x + d*y + ty`. Positive x points right and positive y points
+down. The result is `[batch,height,width,2]` in x then y order. A positive
+`tx` samples farther right, so visible objects move left. Use the same
+alignment setting when sampling. A singleton output axis has center zero.
+
+### `tensor.grid_sample2d`
+
+Pass an NHWC image, a grid shaped `[batch,output_height,output_width,2]`,
+`align_corners` and `border`. Each grid point selects up to four input
+pixels. Bilinear interpolation gives one output value per input channel.
+Images and grids must have equal batch counts.
+
+| Setting | Meaning |
+| --- | --- |
+| `align_corners = true` | −1 and 1 select the first and last pixel centers. A singleton input axis always selects its one center. |
+| `align_corners = false` | −1 and 1 select the outer edges, half a pixel beyond the first and last centers. |
+| `border = true` | Clamp each coordinate to the nearest valid center. |
+| `border = false` | Every tap beyond the image contributes zero. A sample near an edge can still have live taps. |
+
+### `tensor.grid_sample2d_backward`
+
+Pass the image, grid, upstream derivative with the exact output shape,
+and both settings from the forward call. The pair contains derivatives
+of the image and of the grid, each in its original shape. Repeated
+samples add to a pixel. Grid derivatives sum over channels and include
+the scale from normalized coordinates to pixels. At an interior pixel
+center the derivative uses the interval to the right or below. A clamped
+coordinate at either end has zero derivative. With zero padding a
+coordinate a full pixel or more beyond the last live center contributes
+no derivative.
+
+### `tensor.affine_grid2d_backward`
+
+Supply the grid derivative and the alignment flag. Each output location
+contributes to the same six coefficients for its batch element. This
+returns `[batch,2,3]`. To update the matrix automatically, see
+[Learn an image transform](autodiff.md#learn-an-image-transform).
+
 ## Move channels into pixels
 
 A filter can predict a square of output pixels in separate channels. Rearrange them for display without interpolating. Here the four values in one pixel become a 2 × 2 image with one channel.

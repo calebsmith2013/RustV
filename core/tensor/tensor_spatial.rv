@@ -188,3 +188,179 @@ fn pixel_unshuffle(Tensor x, int factor) -> result<Tensor> {
     let tiles = reshape(x,[d[0],h,factor,w,factor,d[3]])?;
     reshape(permute(tiles,[0,1,3,5,2,4])?,[d[0],h,w,d[3]*factor*factor])
 }
+
+// Run one filter bank per input channel. The last axis selects the channel multiplier.
+fn depthwise2d(Tensor x, Tensor filters, int stride, int padding) -> result<Tensor> {
+    if rank(x) != 4 || rank(filters) != 4 || filters.dims[2] != x.dims[3] {
+        return err("expected NHWC images and [height,width,channels,multiplier] weights");
+    }
+    let f = filters.dims;
+    // C and M are contiguous, and the product was checked by tensor creation.
+    let bank = reshape(filters,[f[0],f[1],1,f[2]*f[3]])?;
+    conv2d_with(x,bank,Conv2d(stride,stride,1,1,padding,padding,padding,padding,f[2]))
+}
+
+// Sample the center of a pixel on the normalized output grid.
+fn _grid_center(int i, int count, bool align_corners) -> f64 {
+    if count == 1 { return 0f64; }
+    if align_corners { math.real(2*i)/math.real(count-1)-1f64 }
+    else { math.real(2*i+1)/math.real(count)-1f64 }
+}
+
+// Map output centers to normalized input coordinates with one [2,3] matrix per image.
+fn affine_grid2d(Tensor transforms, int height, int width, bool align_corners) -> result<Tensor> {
+    if rank(transforms) != 3 || transforms.dims[1] != 2 || transforms.dims[2] != 3 {
+        return err("expected affine transforms shaped [batch,2,3]");
+    }
+    let dims = [transforms.dims[0],height,width,2];
+    _size(dims)?;
+    let mut grid = list<f64>();
+    for b in 0..dims[0] {
+        for r in 0..height {
+            let y = _grid_center(r,height,align_corners);
+            for c in 0..width {
+                let x = _grid_center(c,width,align_corners);
+                for axis in 0..2 {
+                    let i = b*6+axis*3;
+                    push(grid,transforms.values[i]*x+transforms.values[i+1]*y+transforms.values[i+2]);
+                }
+            }
+        }
+    }
+    _checked(dims,grid)
+}
+
+// Accumulate derivatives of the two affine rows from an upstream [batch,height,width,2] grid.
+fn affine_grid2d_backward(Tensor upstream, bool align_corners) -> result<Tensor> {
+    let s = upstream.dims;
+    if rank(upstream) != 4 || s[3] != 2 { return err("expected paired grid derivatives"); }
+    let dims = [s[0],2,3];
+    let n = _size(dims)?;
+    let mut dt = [for _ in 0..n { 0f64 }];
+    for b in 0..s[0] {
+        for r in 0..s[1] {
+            let y = _grid_center(r,s[1],align_corners);
+            for c in 0..s[2] {
+                let x = _grid_center(c,s[2],align_corners);
+                for axis in 0..2 {
+                    let g = upstream.values[((b*s[1]+r)*s[2]+c)*2+axis];
+                    let i = b*6+axis*3;
+                    dt[i] += x*g;
+                    dt[i+1] += y*g;
+                    dt[i+2] += g;
+                }
+            }
+        }
+    }
+    _checked(dims,dt)
+}
+
+// The sentinel index count represents a zero-valued sample beyond an edge.
+copy struct _GridAxis(int low, int high, f64 fraction, f64 slope);
+
+// Resolve one normalized coordinate, including its derivative with respect to the input grid.
+fn _grid_axis(f64 value, int count, bool align, bool border) -> _GridAxis {
+    let last = count-1;
+    if align && last == 0 { return _GridAxis(0,count,0f64,0f64); }
+    let scale = math.real(if align { last } else { count })*0.5f64;
+    // Even a single half-pixel axis has no live taps outside [-4,4].
+    // Clip before multiplying so every finite coordinate can be sampled.
+    let v = math.max64(-4f64,math.min64(value,4f64));
+    let p = (v+1f64)*scale-(if align { 0f64 } else { 0.5f64 });
+    if border && p <= 0f64 { return _GridAxis(0,count,0f64,0f64); }
+    if border && p >= math.real(last) { return _GridAxis(last,count,0f64,0f64); }
+    if p <= -1f64 || p >= math.real(count) { return _GridAxis(count,count,0f64,0f64); }
+    if p < 0f64 { return _GridAxis(count,0,p+1f64,scale); }
+    let some(i) = math.floor_int(p) else { return _GridAxis(count,count,0f64,0f64); };
+    _GridAxis(i,i+1,p-math.real(i),scale)
+}
+
+// Check both tensors before allocating an output or accumulating derivatives.
+fn _grid_shape(Tensor x, Tensor grid) -> result<list<int>> {
+    if rank(x) != 4 || rank(grid) != 4 || x.dims[0] != grid.dims[0] || grid.dims[3] != 2 {
+        return err("expected NHWC images and [batch,height,width,2] coordinates");
+    }
+    let dims = [grid.dims[0],grid.dims[1],grid.dims[2],x.dims[3]];
+    _size(dims)?;
+    ok(dims)
+}
+
+// Convert a pair of tap indices into a flat channel offset. size(x) marks padding.
+fn _grid_index(Tensor x, int batch, int row, int col) -> int {
+    let d = x.dims;
+    if row >= d[1] || col >= d[2] { return size(x); }
+    ((batch*d[1]+row)*d[2]+col)*d[3]
+}
+
+// Reuse one stencil across every channel at this output pixel.
+copy struct _GridPoint(int tl, int tr, int bl, int br, f64 u, f64 v, f64 sx, f64 sy);
+
+// Read x first and y second, with the same border rules for both passes.
+fn _grid_point(Tensor x, Tensor grid, int i, bool align, bool border) -> _GridPoint {
+    let batch = i/(grid.dims[1]*grid.dims[2]);
+    let a = _grid_axis(grid.values[i*2],x.dims[2],align,border);
+    let b = _grid_axis(grid.values[i*2+1],x.dims[1],align,border);
+    _GridPoint(_grid_index(x,batch,b.low,a.low),_grid_index(x,batch,b.low,a.high),
+        _grid_index(x,batch,b.high,a.low),_grid_index(x,batch,b.high,a.high),
+        a.fraction,b.fraction,a.slope,b.slope)
+}
+
+// Read one channel, treating a tap outside the image as zero.
+fn _grid_value(Tensor x, int offset, int channel) -> f64 {
+    if offset == size(x) { 0f64 } else { x.values[offset+channel] }
+}
+
+// Blend neighboring pixel values along one dimension.
+fn _blend(f64 a, f64 b, f64 t) -> f64 {
+    (1f64-t)*a+t*b
+}
+
+// Bilinearly sample an NHWC image at normalized (x,y) pairs with zero or clamped borders.
+fn grid_sample2d(Tensor x, Tensor grid, bool align_corners, bool border) -> result<Tensor> {
+    let dims = _grid_shape(x,grid)?;
+    let mut out = list<f64>();
+    for i in 0..size(grid)/2 {
+        let p = _grid_point(x,grid,i,align_corners,border);
+        for c in 0..dims[3] {
+            let top = _blend(_grid_value(x,p.tl,c),_grid_value(x,p.tr,c),p.u);
+            let bottom = _blend(_grid_value(x,p.bl,c),_grid_value(x,p.br,c),p.u);
+            push(out,_blend(top,bottom,p.v));
+        }
+    }
+    _checked(dims,out)
+}
+
+// Return image and coordinate derivatives, adding contributions from repeated samples.
+fn grid_sample2d_backward(Tensor x, Tensor grid, Tensor upstream, bool align_corners,
+    bool border) -> result<(Tensor,Tensor)> {
+    let dims = _grid_shape(x,grid)?;
+    if upstream.dims != dims { return err("grid sample gradient shape mismatch"); }
+    let n = size(x);
+    let mut dx = [for _ in 0..n { 0f64 }];
+    let mut dg = list<f64>();
+    for i in 0..size(grid)/2 {
+        let p = _grid_point(x,grid,i,align_corners,border);
+        let left = 1f64-p.u;
+        let top = 1f64-p.v;
+        let mut du = 0f64;
+        let mut dv = 0f64;
+        for c in 0..dims[3] {
+            let g = upstream.values[i*dims[3]+c];
+            if g == 0f64 { continue; }
+            if p.tl < n { dx[p.tl+c] += g*top*left; }
+            if p.tr < n { dx[p.tr+c] += g*top*p.u; }
+            if p.bl < n { dx[p.bl+c] += g*p.v*left; }
+            if p.br < n { dx[p.br+c] += g*p.v*p.u; }
+            let tl = _grid_value(x,p.tl,c);
+            let tr = _grid_value(x,p.tr,c);
+            let bl = _grid_value(x,p.bl,c);
+            let br = _grid_value(x,p.br,c);
+            // Subtract interpolated edges to avoid evaluating unused corner differences.
+            if p.sx != 0f64 { du += g*(_blend(tr,br,p.v)-_blend(tl,bl,p.v)); }
+            if p.sy != 0f64 { dv += g*(_blend(bl,br,p.u)-_blend(tl,tr,p.u)); }
+        }
+        push(dg,du*p.sx);
+        push(dg,dv*p.sy);
+    }
+    ok((_checked(x.dims,dx)?,_checked(grid.dims,dg)?))
+}

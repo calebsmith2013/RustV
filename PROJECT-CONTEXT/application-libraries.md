@@ -60,6 +60,17 @@ Run `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors` for central 
 
 ## Spatial layers
 
+`core/tensor/tensor_spatial.rv` maps depthwise HWCM weights to grouped
+HWIO without rearranging elements. Restore HWCM on the way back in
+`core/tensor/autodiff_ops.rv`. Both grid passes use `_grid_point`. A tap
+at `size(x)` means zero padding and must never index an image. The
+alignment flag affects both grid generation and sampling. Singleton
+axes need their own derivative checks. Use `python3 tools/contracts.py
+stdlib.image_models --stage 2 --cases 256` for independent triangle
+weights, central differences on a mask and affine map, repeated samples, singleton
+axes and failed shape checks. Run `build/rustv2 run examples/ai/align_chart.rv`
+to recover a rotated, scaled and translated chart in four updates.
+
 `core/tensor/tensor_spatial.rv` uses the same HWIO weights for both directions.
 The input-channel axis is local to one group. The output axis spans all
 groups. The forward and transposed maps share the loop over valid taps.

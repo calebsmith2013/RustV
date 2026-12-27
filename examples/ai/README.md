@@ -1,5 +1,11 @@
 # Models and inference
 
+Run `rustv run examples/ai/align_chart.rv` to train a spatial transformer
+on four calibration points. [The program](align_chart.rv) uses independent
+channel filters and learns all six affine coefficients in four steps.
+[Learn an image transform](../../docs/api/autodiff.md#learn-an-image-transform)
+walks through the coordinate gradients.
+
 [learn_flags.rv](learn_flags.rv) trains the flag example.
 [tune_flags.rv](tune_flags.rv) freezes that model and teaches it a new
 answer rule with a low-rank projection. It restores a training checkpoint,

@@ -597,6 +597,67 @@ Read the final hidden state and optional cell from any trace that evaluated the 
 
 Each scan reserves `.states` for its trajectory. For a GRU, allow `batch*(steps+1)*H` saved elements. An LSTM needs twice as many. Each trajectory must fit the [tensor limit](tensor.md), and selected views also count toward the graph's trace budget. The backward pass recomputes each step's gates.
 
+## Learn an image transform
+
+A registration model can learn where to read a source image from a few
+target pixels. Here a four-pixel image has a horizontal ramp of two units
+and a vertical ramp of four. Sampling the center gives a value of four.
+The last column of the affine derivative tells you how much a translation
+along either axis would change that value.
+
+```rustv playground
+use std autodiff as ad;
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let mut g = ad.graph(["image","filter","matrix"])?;
+    g = ad.depthwise2d(g,"features","image","filter",1,0)?;
+    g = ad.affine_grid2d(g,"grid","matrix",1,1,true)?;
+    g = ad.grid_sample2d(g,"pixel","features","grid",true,true)?;
+    let x = t.create([1,2,2,1],[1f64,3f64,5f64,7f64])?;
+    let kernel = t.filled([1,1,1,1],1f64)?;
+    let matrix = t.create([1,2,3],[1f64,0f64,0f64,0f64,1f64,0f64])?;
+    let run = ad.run(g,map["image"=>x,"filter"=>kernel,"matrix"=>matrix],"pixel")?;
+    let slopes = ad.backward(run,t.filled([1,1,1,1],1f64)?)?;
+    let a = t.data(ad.gradient(slopes,"matrix")?);
+    print(f"center {t.data(ad.output(run))[0]:.0}   shifts {a[2]:.0} and {a[5]:.0}");
+    ok(())
+}
+```
+
+```text
+center 4   shifts 1 and 2
+```
+
+To recover a transformation from four target points, run
+[the calibration example](../../examples/ai/align_chart.rv). It averages
+each channel separately and trains only the matrix.
+
+Run `rustv run examples/ai/align_chart.rv` from a source checkout.
+
+### `autodiff.depthwise2d`
+
+Name the image and kernel nodes, then supply a stride and symmetric
+padding. The kernel gradient keeps the original
+`[height,width,channels,multiplier]` shape. A channel contributes
+only to its own filter bank.
+
+### `autodiff.affine_grid2d`
+
+Name the transform node and give an output height, width and alignment
+flag. Each matrix maps output centers into the input image. An axis with
+one output pixel has coordinate zero, so the column multiplying it gets
+no gradient. Use several noncollinear output points to fit all six entries.
+
+### `autodiff.grid_sample2d`
+
+Name the source and grid nodes, followed by the alignment and border
+flags. Gradients flow to both inputs. Repeated samples accumulate. With a
+clamped border, a coordinate pinned to an edge has zero derivative along
+that axis. Start inside the image when training a translation. The
+[tensor guide](tensor.md#sample-and-transform-an-image) describes the
+coordinate system and zero padding.
+
 ## Train a tied encoder and decoder
 
 Use the same filter to encode and decode a small image. Unshuffling packs each 2 × 2 block into four channels. Shuffling it back preserves the pixels and the gradient. The encoder samples alternate columns. An output adjustment of one restores the fourth column when decoding. Finally, average each block. The gradient of the sum of those averages includes both uses of the filter.

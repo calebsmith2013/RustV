@@ -16,6 +16,8 @@ Compute with tensors. Import with `use std tensor;`.
 | Use class IDs | `tensor.indices`, `tensor.embedding`, `tensor.sparse_cross_entropy` |
 | Rank and sample classes | `tensor.top_k`, `tensor.sample` |
 | Attend to previous tokens | `tensor.attention` |
+| Warp a batch of images | `tensor.affine_grid2d`, `tensor.grid_sample2d`, `tensor.grid_sample2d_backward`, `tensor.affine_grid2d_backward` |
+| Filter one channel at a time | `tensor.depthwise2d` |
 | Filter an image | `tensor.conv2d`, `tensor.max_pool2d` |
 | Reconstruct an image | `tensor.conv2d_with`, `tensor.conv_transpose2d` |
 | Move channels into pixels | `tensor.avg_pool2d`, `tensor.pixel_shuffle`, `tensor.pixel_unshuffle` |
@@ -29,10 +31,10 @@ The [shared module list](../../stdlib/modules/shared_modules.rv) connects this s
 
 ## Tests
 
-[`stdlib.tensor`](../../tests/contracts/stdlib/tensor.rv) · [`stdlib.tensor_views`](../../tests/contracts/stdlib/tensor_views.rv) · [`stdlib.tensor_sparse`](../../tests/contracts/stdlib/tensor_sparse.rv) · [`stdlib.autodiff_sparse`](../../tests/contracts/stdlib/autodiff_sparse.rv) · [`stdlib.tensor_quantized`](../../tests/contracts/stdlib/tensor_quantized.rv) · [`stdlib.quantized`](../../tests/contracts/stdlib/quantized.rv)
+[`stdlib.tensor`](../../tests/contracts/stdlib/tensor.rv) · [`stdlib.tensor_views`](../../tests/contracts/stdlib/tensor_views.rv) · [`stdlib.tensor_sparse`](../../tests/contracts/stdlib/tensor_sparse.rv) · [`stdlib.image_models`](../../tests/contracts/stdlib/image_models.rv) · [`stdlib.autodiff_sparse`](../../tests/contracts/stdlib/autodiff_sparse.rv) · [`stdlib.tensor_quantized`](../../tests/contracts/stdlib/tensor_quantized.rv) · [`stdlib.quantized`](../../tests/contracts/stdlib/quantized.rv)
 
 Run from the repository root after building stage 2.
 
 ```sh
-python3 tools/contracts.py stdlib.tensor stdlib.tensor_views stdlib.tensor_sparse stdlib.autodiff_sparse stdlib.tensor_quantized stdlib.quantized --stage 2
+python3 tools/contracts.py stdlib.tensor stdlib.tensor_views stdlib.tensor_sparse stdlib.image_models stdlib.autodiff_sparse stdlib.tensor_quantized stdlib.quantized --stage 2
 ```

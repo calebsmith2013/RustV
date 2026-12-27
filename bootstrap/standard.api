@@ -58,6 +58,7 @@ audio	play_wav	result<unit>	path
 autodiff	Gates	autodiff.Gates	text	text	text	text
 autodiff	adam	result<autodiff.Adam>	map<text, tensor.Tensor>
 autodiff	add	result<autodiff.Graph>	autodiff.Graph	text	text	text
+autodiff	affine_grid2d	result<autodiff.Graph>	autodiff.Graph	text	text	int	int	bool
 autodiff	attention	result<autodiff.Graph>	autodiff.Graph	text	text	text	text	bool
 autodiff	avg_pool2d	result<autodiff.Graph>	autodiff.Graph	text	text	int	int
 autodiff	backward	result<autodiff.Gradients>	autodiff.Trace	tensor.Tensor
@@ -68,6 +69,7 @@ autodiff	conv2d	result<autodiff.Graph>	autodiff.Graph	text	text	text	int	int
 autodiff	conv2d_with	result<autodiff.Graph>	autodiff.Graph	text	text	text	tensor.Conv2d
 autodiff	conv_transpose2d	result<autodiff.Graph>	autodiff.Graph	text	text	text	tensor.Conv2d	int	int
 autodiff	cross_entropy	result<autodiff.Graph>	autodiff.Graph	text	text	text
+autodiff	depthwise2d	result<autodiff.Graph>	autodiff.Graph	text	text	text	int	int
 autodiff	detach	result<autodiff.Graph>	autodiff.Graph	text	text
 autodiff	divide	result<autodiff.Graph>	autodiff.Graph	text	text	text
 autodiff	dropout	result<autodiff.Graph>	autodiff.Graph	text	text	f64
@@ -77,6 +79,7 @@ autodiff	gather	result<autodiff.Graph>	autodiff.Graph	text	text	int	list<int>
 autodiff	gradient	result<tensor.Tensor>	autodiff.Gradients	text
 autodiff	gradients	result<autodiff.Gradients>	autodiff.Trace
 autodiff	graph	result<autodiff.Graph>	list<text>
+autodiff	grid_sample2d	result<autodiff.Graph>	autodiff.Graph	text	text	text	bool	bool
 autodiff	gru	result<autodiff.Graph>	autodiff.Graph	text	text	text	autodiff.Gates	option<text>	bool
 autodiff	layer_norm	result<autodiff.Graph>	autodiff.Graph	text	text	f64
 autodiff	log	result<autodiff.Graph>	autodiff.Graph	text	text
@@ -2961,6 +2964,8 @@ task	worker_index	option<int>	task.Pool
 tensor	Conv2d	tensor.Conv2d	int	int	int	int	int	int	int	int	int
 tensor	Entry	tensor.Entry	int	int	f64
 tensor	add	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor
+tensor	affine_grid2d	result<tensor.Tensor>	tensor.Tensor	int	int	bool
+tensor	affine_grid2d_backward	result<tensor.Tensor>	tensor.Tensor	bool
 tensor	argmax	result<list<int>>	tensor.Tensor	int
 tensor	at	option<f64>	tensor.Tensor	list<int>
 tensor	attention	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor	tensor.Tensor	bool
@@ -2972,6 +2977,7 @@ tensor	conv2d_with	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor	tensor.Conv
 tensor	conv_transpose2d	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor	tensor.Conv2d	int	int
 tensor	create	result<tensor.Tensor>	list<int>	list<f64>
 tensor	data	list<f64>	tensor.Tensor
+tensor	depthwise2d	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor	int	int
 tensor	dequantize	tensor.Tensor	tensor.Quantized
 tensor	divide	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor
 tensor	embedding	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor
@@ -2979,6 +2985,8 @@ tensor	filled	result<tensor.Tensor>	list<int>	f64
 tensor	from_quantized	result<tensor.Quantized>	bytes	tensor.Tensor	int	int	int
 tensor	from_rows	result<tensor.Tensor>	list<list<f64>>
 tensor	gather	result<tensor.Tensor>	tensor.Tensor	int	list<int>
+tensor	grid_sample2d	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor	bool	bool
+tensor	grid_sample2d_backward	result<(tensor.Tensor, tensor.Tensor)>	tensor.Tensor	tensor.Tensor	tensor.Tensor	bool	bool
 tensor	indices	result<tensor.Tensor>	list<int>	list<int>
 tensor	layer_norm	result<tensor.Tensor>	tensor.Tensor	f64
 tensor	log_softmax	result<tensor.Tensor>	tensor.Tensor	int

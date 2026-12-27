@@ -551,6 +551,22 @@ fn _pull(_Node node, list<tensor.Tensor> args, tensor.Tensor out,
         return ok([_softmax(out, opts[0], op == _Op::LogSoftmax, upstream)?]);
     }
     if op == _Op::LayerNorm { return ok([_norm(x, out, node.scalar, upstream)?]); }
+    if op == _Op::Depthwise {
+        // Flatten the channel and multiplier axes exactly as in tensor.depthwise2d.
+        let f = tensor.shape(args[1]);
+        let bank = tensor.reshape(args[1],[f[0],f[1],1,f[2]*f[3]])?;
+        let pad = opts[1];
+        let p = tensor.Conv2d(opts[0],opts[0],1,1,pad,pad,pad,pad,f[2]);
+        let pair = _conv(x,bank,p,upstream,false)?;
+        return ok([pair[0],tensor.reshape(pair[1],f)?]);
+    }
+    if op == _Op::AffineGrid {
+        return ok([tensor.affine_grid2d_backward(upstream,opts[2] == 1)?]);
+    }
+    if op == _Op::GridSample {
+        let (image,grid) = tensor.grid_sample2d_backward(x,args[1],upstream,opts[0] == 1,opts[1] == 1)?;
+        return ok([image,grid]);
+    }
     if op == _Op::Convolution || op == _Op::TransposeConv {
         return _conv(x,args[1],_conv_spec(opts),upstream,op == _Op::TransposeConv);
     }

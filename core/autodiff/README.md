@@ -10,6 +10,7 @@ Differentiate a tensor computation. Import with `use std autodiff;`.
 | Transform features | `autodiff.square_root`, `autodiff.log`, `autodiff.exp` |
 | Train sparse connections | `autodiff.view_slice`, `autodiff.view_reverse`, `autodiff.view_broadcast`, `autodiff.sparse_matmul`, `autodiff.sparse_linear` |
 | Select and normalize channels | `autodiff.reshape`, `autodiff.permute`, `autodiff.gather` |
+| Learn an image transform | `autodiff.depthwise2d`, `autodiff.affine_grid2d`, `autodiff.grid_sample2d` |
 | Classify a tiny image | `autodiff.conv2d`, `autodiff.max_pool2d`, `autodiff.matmul` |
 | Train on token IDs | `autodiff.embedding`, `autodiff.sparse_cross_entropy` |
 | Attend to earlier tokens | `autodiff.attention`, `autodiff.dropout`, `autodiff.train` |
@@ -26,10 +27,10 @@ The [shared module list](../../stdlib/modules/shared_modules.rv) connects this s
 
 ## Tests
 
-[`stdlib.lora`](../../tests/contracts/stdlib/lora.rv) · [`stdlib.autodiff`](../../tests/contracts/stdlib/autodiff.rv) · [`stdlib.autodiff_sparse`](../../tests/contracts/stdlib/autodiff_sparse.rv) · [`stdlib.recurrent`](../../tests/contracts/stdlib/recurrent.rv) · [`stdlib.spatial`](../../tests/contracts/stdlib/spatial.rv)
+[`stdlib.lora`](../../tests/contracts/stdlib/lora.rv) · [`stdlib.autodiff`](../../tests/contracts/stdlib/autodiff.rv) · [`stdlib.image_models`](../../tests/contracts/stdlib/image_models.rv) · [`stdlib.autodiff_sparse`](../../tests/contracts/stdlib/autodiff_sparse.rv) · [`stdlib.recurrent`](../../tests/contracts/stdlib/recurrent.rv) · [`stdlib.spatial`](../../tests/contracts/stdlib/spatial.rv)
 
 Run from the repository root after building stage 2.
 
 ```sh
-python3 tools/contracts.py stdlib.lora stdlib.autodiff stdlib.autodiff_sparse stdlib.recurrent stdlib.spatial --stage 2
+python3 tools/contracts.py stdlib.lora stdlib.autodiff stdlib.image_models stdlib.autodiff_sparse stdlib.recurrent stdlib.spatial --stage 2
 ```

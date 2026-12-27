@@ -9,7 +9,7 @@ use std text;
 copy enum _Op {
     Input, Add, Subtract, Multiply, Divide, Matmul, Relu, Sigmoid, Tanh, Exp, Log, Sqrt,
     Detach, Reshape, Permute, Gather, Concat, Sum, Mean, Softmax, LogSoftmax, LayerNorm,
-    Convolution, TransposeConv, Pool, AveragePool, Shuffle, Unshuffle, Attention, Dropout, CrossEntropy, Squared, Embedding, Sparse,
+    Convolution, TransposeConv, Depthwise, AffineGrid, GridSample, Pool, AveragePool, Shuffle, Unshuffle, Attention, Dropout, CrossEntropy, Squared, Embedding, Sparse,
     Gru, Lstm, ReadState, Slice, Reverse, Broadcast, Neighbors, Weighted, LowRank
 }
 
@@ -225,6 +225,29 @@ fn conv_transpose2d(Graph plan, text name, text input, text filters,
     _spatial(plan,name,input,filters,settings,true,extra_y,extra_x)
 }
 
+// Train a separate spatial filter bank for each input channel.
+fn depthwise2d(Graph plan, text name, text input, text filters, int stride, int padding)
+    -> result<Graph> {
+    if stride == 0 || padding > 16_777_216 { return err("invalid depthwise convolution options"); }
+    _add(plan,name,_Op::Depthwise,[input,filters],[stride,padding],0f64)
+}
+
+// Turn trainable [batch,2,3] matrices into normalized (x,y) sample locations.
+fn affine_grid2d(Graph plan, text name, text transforms, int height, int width, bool align_corners)
+    -> result<Graph> {
+    if height == 0 || width == 0 || width > 8_388_608/height {
+        return err("invalid affine grid dimensions");
+    }
+    _add(plan,name,_Op::AffineGrid,[transforms],[height,width,if align_corners { 1 } else { 0 }],0f64)
+}
+
+// Sample NHWC images with bilinear interpolation and propagate gradients to images and grid.
+fn grid_sample2d(Graph plan, text name, text input, text grid, bool align_corners, bool border)
+    -> result<Graph> {
+    let options = [if align_corners { 1 } else { 0 },if border { 1 } else { 0 }];
+    _add(plan,name,_Op::GridSample,[input,grid],options,0f64)
+}
+
 // Average complete square windows.
 fn avg_pool2d(Graph plan, text name, text input, int window, int stride) -> result<Graph> {
     if window == 0 || stride == 0 { return err("invalid pooling options"); }
@@ -392,6 +415,9 @@ fn _apply(_Node step, list<tensor.Tensor> args, option<int> seed) -> result<tens
         _Op::Softmax { tensor.softmax(x, opts[0]) }
         _Op::LogSoftmax { tensor.log_softmax(x, opts[0]) }
         _Op::LayerNorm { tensor.layer_norm(x, step.scalar) }
+        _Op::Depthwise { tensor.depthwise2d(x,args[1],opts[0],opts[1]) }
+        _Op::AffineGrid { tensor.affine_grid2d(x,opts[0],opts[1],opts[2] == 1) }
+        _Op::GridSample { tensor.grid_sample2d(x,args[1],opts[0] == 1,opts[1] == 1) }
         _Op::Convolution { tensor.conv2d_with(x,args[1],_conv_spec(opts)) }
         _Op::TransposeConv { tensor.conv_transpose2d(x,args[1],_conv_spec(opts),opts[9],opts[10]) }
         _Op::AveragePool { tensor.avg_pool2d(x,opts[0],opts[1]) }

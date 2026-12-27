@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std tensor as t;
+use std autodiff as ad;
+use std math;
+
+// Build small integer images and seeds so channel and batch swaps are observable.
+fn image_samples(list<int> shape, int seed) -> result<t.Tensor> {
+    let mut n = 1;
+    for d in shape { n *= d; }
+    t.create(shape,[for i in 0..n { math.real(draw(seed,i)%15)-7f64 }])
+}
+
+// Evaluate the scalar output corresponding to a complete upstream derivative.
+fn image_pair(t.Tensor a, t.Tensor b) -> result<f64> {
+    if t.shape(a) != t.shape(b) { return err("mismatched test tensors"); }
+    let mut total = 0f64;
+    let values = t.data(b);
+    for i,v in t.data(a) { total += v*values[i]; }
+    ok(total)
+}
+
+// A multiplier selects adjacent outputs of exactly one input channel.
+fn test_depthwise_filters() -> result<unit> {
+    let graph = ad.graph(["x","w"])?;
+    trials(|n| {
+        let channels = 1+n%3;
+        let multiplier = 1+draw(n,0)%4;
+        let stride = 1+draw(n,1)%2;
+        let pad = draw(n,2)%3;
+        let x = image_samples([1+n%2,3,4,channels],n)?;
+        let w = image_samples([2,3,channels,multiplier],draw(n,3))?;
+        let y = t.depthwise2d(x,w,stride,pad)?;
+        let bank = t.reshape(w,[2,3,1,channels*multiplier])?;
+        let p = t.Conv2d(stride,stride,1,1,pad,pad,pad,pad,channels);
+        let grouped = t.conv2d_with(x,bank,p)?;
+        let plan = ad.depthwise2d(graph,"y","x","w",stride,pad)?;
+        let trace = ad.run(plan,map["x"=>x,"w"=>w],"y")?;
+        if y != grouped || ad.output(trace) != y { return err("depthwise forward"); }
+        let probe = image_samples(t.shape(y),draw(n,4))?;
+        let slopes = ad.backward(trace,probe)?;
+        let dw = ad.gradient(slopes,"w")?;
+        let dx = ad.gradient(slopes,"x")?;
+        // Unit impulses isolate a filter derivative and an image derivative.
+        let tap = draw(n,5)%t.size(w);
+        let sample = draw(n,6)%t.size(x);
+        let mut a = [for j in 0..t.size(w) { 0f64 }];
+        let mut b = [for j in 0..t.size(x) { 0f64 }];
+        a[tap] = 1f64;
+        b[sample] = 1f64;
+        let left = t.depthwise2d(x,t.create(t.shape(w),a)?,stride,pad)?;
+        let right = t.depthwise2d(t.create(t.shape(x),b)?,w,stride,pad)?;
+        if t.shape(dw) != t.shape(w) || t.shape(dx) != t.shape(x) ||
+            t.data(dw)[tap] != image_pair(left,probe)? ||
+            t.data(dx)[sample] != image_pair(right,probe)? {
+            return err("depthwise channel derivative");
+        }
+        ok(())
+    })
+}
+
+// Compute a triangle kernel for every source pixel, without index rounding or tap selection.
+fn sample_weight(f64 value, int pixel, int count, bool align, bool border) -> f64 {
+    let pos = if align { (value+1f64)*math.real(count-1)/2f64 }
+        else { ((value+1f64)*math.real(count)-1f64)/2f64 };
+    let center = if border { math.min64(math.max64(0f64,pos),math.real(count-1)) } else { pos };
+    math.max64(0f64,1f64-math.abs64(center-math.real(pixel)))
+}
+
+// Cover rectangular batches, repeated coordinates, padding and both coordinate conventions.
+fn test_grid_samples() -> result<unit> {
+    trials(|n| {
+        let align = n%2 == 0;
+        let border = n%4 < 2;
+        let batch = 1+draw(n,0)%2;
+        let height = 1+draw(n,1)%5;
+        let width = 1+draw(n,2)%6;
+        let channels = 1+draw(n,3)%3;
+        let x = image_samples([batch,height,width,channels],n)?;
+        let values = t.data(x);
+        let points = [for i in 0..batch*12 { math.real(draw(n,4+i)%41)/8f64-2.5f64 }];
+        let grid = t.create([batch,3,2,2],points)?;
+        let result_image = t.grid_sample2d(x,grid,align,border)?;
+        let mut expected = list<f64>();
+        for i in 0..batch*6 {
+            let start = (i/6)*height*width;
+            for c in 0..channels {
+                let mut pixel = 0f64;
+                for r in 0..height {
+                    let v = sample_weight(points[i*2+1],r,height,align,border);
+                    for j in 0..width {
+                        let u = sample_weight(points[i*2],j,width,align,border);
+                        pixel += values[(start+r*width+j)*channels+c]*u*v;
+                    }
+                }
+                push(expected,pixel);
+            }
+        }
+        if result_image != t.create([batch,3,2,channels],expected)? { return err("triangle weights"); }
+        let g = image_samples(t.shape(result_image),draw(n,4))?;
+        let (dx,dg) = t.grid_sample2d_backward(x,grid,g,align,border)?;
+        if t.shape(dg) != t.shape(grid) || image_pair(dx,x)? != image_pair(g,result_image)? {
+            return err("sample transpose");
+        }
+        ok(())
+    })
+}
+
+// Probe the affine map at one perturbed coefficient.
+fn warp_value(t.Tensor source, t.Tensor matrix, t.Tensor upstream, bool align, bool border)
+    -> result<f64> {
+    let g = t.affine_grid2d(matrix,2,3,align)?;
+    image_pair(t.grid_sample2d(source,g,align,border)?,upstream)
+}
+
+// Compare all six affine coefficients with independent central differences inside an open cell.
+fn test_affine_gradients() -> result<unit> {
+    let graph = ad.graph(["image","matrix"])?;
+    trials(|n| {
+        let align = n%2 == 0;
+        let border = n%4 < 2;
+        let x = image_samples([2,2,2,2],n)?;
+        let probe = image_samples([2,2,3,2],draw(n,0))?;
+        let matrices = [0.25f64,0.0625f64,0.125f64,0.125f64,0.25f64,-0.0625f64,
+                        -0.125f64,0.125f64,0.125f64,0.1875f64,0.0625f64,0f64];
+        let theta = t.create([2,2,3],matrices)?;
+        let mapped = ad.affine_grid2d(graph,"xy","matrix",2,3,align)?;
+        let plan = ad.grid_sample2d(mapped,"y","image","xy",align,border)?;
+        let pass = ad.run(plan,map["image"=>x,"matrix"=>theta],"y")?;
+        let grads = ad.backward(pass,probe)?;
+        let grid = t.affine_grid2d(theta,2,3,align)?;
+        let (pixels,coords) = t.grid_sample2d_backward(x,grid,probe,align,border)?;
+        let affine = t.affine_grid2d_backward(coords,align)?;
+        if ad.output(pass) != t.grid_sample2d(x,grid,align,border)? ||
+            ad.gradient(grads,"xy")? != coords || ad.gradient(grads,"image")? != pixels ||
+            ad.gradient(grads,"matrix")? != affine || t.shape(affine) != [2,2,3] {
+            return err("affine graph gradients");
+        }
+        let step = 0.0009765625f64;
+        for j in 0..12 {
+            let mut hi = matrices;
+            let mut lo = matrices;
+            hi[j] += step;
+            lo[j] -= step;
+            let above = warp_value(x,t.create([2,2,3],hi)?,probe,align,border)?;
+            let below = warp_value(x,t.create([2,2,3],lo)?,probe,align,border)?;
+            let difference = (above-below)/(2f64*step);
+            if math.abs64(t.data(affine)[j]-difference) > 1e-8f64 {
+                return err(f"affine difference {j}");
+            }
+        }
+        ok(())
+    })
+}
+
+// Check singular axes, exact corners, far coordinates, and gradients of repeated samples.
+fn test_grid_edges() -> result<unit> {
+    trials(|n| {
+        let color = math.real(n%23)+1f64;
+        let pixel = t.filled([1,1,1,1],color)?;
+        let grid = t.create([1,1,4,2],[-1f64,-1f64,1f64,1f64,-1e308f64,1e308f64,0f64,0f64])?;
+        let full = t.filled([1,1,4,1],color)?;
+        let seed = t.filled([1,1,4,1],1f64)?;
+        let partial = t.create([1,1,4,1],[color/4f64,color/4f64,0f64,color])?;
+        let (dx,dg) = t.grid_sample2d_backward(pixel,grid,seed,false,true)?;
+        let (zero,edges) = t.grid_sample2d_backward(pixel,grid,seed,false,false)?;
+        let z = color/4f64;
+        let half = -color/2f64;
+        let expected = t.create([1,1,4,2],[z,z,-z,-z,0f64,0f64,half,half])?;
+        if t.grid_sample2d(pixel,grid,true,false)? != full ||
+            t.grid_sample2d(pixel,grid,false,true)? != full ||
+            t.grid_sample2d(pixel,grid,false,false)? != partial ||
+            dx != t.filled([1,1,1,1],4f64)? || dg != t.filled(t.shape(grid),0f64)? ||
+            zero != t.filled([1,1,1,1],1.5f64)? || edges != expected {
+            return err("one-pixel input");
+        }
+        let identity = t.create([1,2,3],[1f64,0f64,0f64,0f64,1f64,0f64])?;
+        let center = t.affine_grid2d(identity,1,1,true)?;
+        let block = t.create([1,2,2,1],[color,2f64*color,3f64*color,4f64*color])?;
+        let extremes = t.create([1,1,2,2],[-1e308f64,1e308f64,1e308f64,-1e308f64])?;
+        let corners = t.create([1,1,2,1],[3f64*color,2f64*color])?;
+        if center != t.filled([1,1,1,2],0f64)? ||
+            t.grid_sample2d(block,extremes,true,true)? != corners ||
+            t.grid_sample2d(block,extremes,false,false)? != t.filled([1,1,2,1],0f64)? ||
+            t.grid_sample2d(block,center,true,false)? != t.filled([1,1,1,1],color*2.5f64)? {
+            return err("one-pixel output or distant coordinates");
+        }
+        ok(())
+    })
+}
+
+// Reject invalid geometry and nonfinite results before an invalid tensor reaches training.
+fn test_image_model_limits() -> result<unit> {
+    let graph = ad.graph(["x","w"])?;
+    trials(|n| {
+        let v = math.real(n%13)+2f64;
+        let x = t.filled([1,1,1,1],v)?;
+        let one = t.filled([1],v)?;
+        let matrix = t.filled([1,2,3],1e308f64)?;
+        let grid = t.filled([1,1,1,2],0f64)?;
+        let bad = t.filled([2,1,1,2],1f64)?;
+        let wide = t.filled([1,1,1,4097],v)?;
+        let tall = t.filled([1,4096,1,2],0f64)?;
+        if is_ok(t.depthwise2d(x,grid,0,0)) || is_ok(t.depthwise2d(wide,x,1,0)) ||
+            is_ok(t.depthwise2d(x,one,1,0)) || is_ok(t.depthwise2d(one,x,1,0)) ||
+            is_ok(t.depthwise2d(x,x,1,MAX_INT)) || is_ok(t.depthwise2d(x,t.filled(t.shape(x),1e308f64)?,1,0)) ||
+            is_ok(t.grid_sample2d(wide,tall,true,false)) || is_ok(t.grid_sample2d(x,x,false,true)) ||
+            is_ok(t.grid_sample2d(x,bad,true,true)) || is_ok(t.grid_sample2d(one,grid,true,true)) ||
+            is_ok(t.grid_sample2d(x,one,true,true)) ||
+            is_ok(t.grid_sample2d_backward(x,grid,one,false,false)) ||
+            is_ok(t.grid_sample2d_backward(x,x,x,false,false)) ||
+            is_ok(t.affine_grid2d(x,1,1,true)) || is_ok(t.affine_grid2d(t.filled([1,2,2],v)?,1,1,true)) ||
+            is_ok(t.affine_grid2d(matrix,MAX_INT,2,false)) || is_ok(t.affine_grid2d(matrix,1,0,true)) ||
+            is_ok(t.affine_grid2d(matrix,2,2,true)) || is_ok(t.affine_grid2d_backward(x,true)) {
+            return err("invalid spatial geometry or overflow accepted");
+        }
+        let huge = t.filled([1,1,2,2],1e308f64)?;
+        let repeat = t.filled([1,1,2,2],0f64)?;
+        let seed = t.filled([1,1,2,1],1e308f64)?;
+        if is_ok(t.grid_sample2d_backward(x,repeat,seed,true,true)) ||
+            is_ok(t.affine_grid2d_backward(huge,true)) {
+            return err("nonfinite accumulated derivatives accepted");
+        }
+        let layer = ad.depthwise2d(graph,"y","x","w",1,0)?;
+        let warper = ad.grid_sample2d(graph,"y","x","w",true,true)?;
+        if is_ok(ad.depthwise2d(graph,"y","x","w",0,0)) ||
+            is_ok(ad.depthwise2d(graph,"y","x","w",1,MAX_INT)) ||
+            is_ok(ad.affine_grid2d(graph,"y","x",0,1,true)) ||
+            is_ok(ad.affine_grid2d(graph,"y","x",1,0,true)) ||
+            is_ok(ad.affine_grid2d(graph,"y","x",2,MAX_INT,true)) ||
+            is_ok(ad.grid_sample2d(graph,"y","x","missing",false,false)) ||
+            is_ok(ad.run(layer,map["x"=>wide,"w"=>x],"y")) ||
+            is_ok(ad.run(warper,map["x"=>x,"w"=>bad],"y")) {
+            return err("invalid image graph accepted");
+        }
+        ok(())
+    })
+}
+
+// Rotate a small mask through the two normalized axes, then move one sample in each direction.
+fn test_mask_rotation() -> result<unit> {
+    trials(|n| {
+        let align = n%2 == 0;
+        let fg = 1f64+math.real(draw(n,1)%17);
+        let mask = t.create([1,3,3,1],[fg,0f64,0f64,fg,fg,0f64,0f64,0f64,0f64])?;
+        let turn = t.create([1,2,3],[0f64,1f64,0f64,-1f64,0f64,0f64])?;
+        let grid = t.affine_grid2d(turn,3,3,align)?;
+        let rotated = t.grid_sample2d(mask,grid,align,true)?;
+        let expected = [0f64,fg,fg,0f64,fg,0f64,0f64,0f64,0f64];
+        for i,v in t.data(rotated) {
+            if math.abs64(v-expected[i]) > 1e-10f64 { return err("rotated mask"); }
+        }
+        let coordinates = [0.25f64,-0.25f64,-0.25f64,0.25f64,0.25f64,0.25f64];
+        let shape = [1,1,3,2];
+        let probe = image_samples([1,1,3,1],n)?;
+        let samples = t.create(shape,coordinates)?;
+        let (_,dg) = t.grid_sample2d_backward(mask,samples,probe,align,false)?;
+        let delta = 1f64/1024f64;
+        for i in 0..6 {
+            let mut more = coordinates;
+            let mut less = coordinates;
+            more[i] += delta;
+            less[i] -= delta;
+            let a = t.grid_sample2d(mask,t.create(shape,more)?,align,false)?;
+            let b = t.grid_sample2d(mask,t.create(shape,less)?,align,false)?;
+            let difference = (image_pair(a,probe)?-image_pair(b,probe)?)/(2f64*delta);
+            if math.abs64(difference-t.data(dg)[i]) > 1e-8f64 { return err("mask coordinate derivative"); }
+        }
+        ok(())
+    })
+}

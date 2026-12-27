@@ -113,6 +113,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.tensor_sparse": ("tensor",),
     "stdlib.autodiff_sparse": ("tensor", "autodiff"),
     "stdlib.spatial": ("tensor", "autodiff"),
+    "stdlib.image_models": ("tensor", "autodiff"),
     "stdlib.text_decimal": ("text",),
     "stdlib.clock_read": ("time",),
     "stdlib.clock_virtual": ("time", "test"),

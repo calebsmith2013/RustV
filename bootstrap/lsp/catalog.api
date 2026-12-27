@@ -62,6 +62,7 @@ args	audio.play_wav	path
 args	autodiff.Gates	weight_ih	weight_hh	bias_ih	bias_hh
 args	autodiff.adam	weights
 args	autodiff.add	plan	name	left	right
+args	autodiff.affine_grid2d	plan	name	transforms	height	width	align_corners
 args	autodiff.attention	plan	name	query	key	value	causal
 args	autodiff.avg_pool2d	plan	name	input	window	stride
 args	autodiff.backward	trace	upstream
@@ -72,6 +73,7 @@ args	autodiff.conv2d	plan	name	input	filters	stride	padding
 args	autodiff.conv2d_with	plan	name	input	filters	settings
 args	autodiff.conv_transpose2d	plan	name	input	filters	settings	extra_y	extra_x
 args	autodiff.cross_entropy	plan	name	logits	targets
+args	autodiff.depthwise2d	plan	name	input	filters	stride	padding
 args	autodiff.detach	plan	name	input
 args	autodiff.divide	plan	name	left	right
 args	autodiff.dropout	plan	name	input	probability
@@ -81,6 +83,7 @@ args	autodiff.gather	plan	name	input	axis	indices
 args	autodiff.gradient	derivatives	name
 args	autodiff.gradients	trace
 args	autodiff.graph	inputs
+args	autodiff.grid_sample2d	plan	name	input	grid	align_corners	border
 args	autodiff.gru	plan	name	input	hidden	gates	lengths	reverse
 args	autodiff.layer_norm	plan	name	input	epsilon
 args	autodiff.log	plan	name	input
@@ -2933,6 +2936,8 @@ args	temp_space.file_path	file
 args	tensor.Conv2d	stride_y	stride_x	dilation_y	dilation_x	top	bottom	left	right	groups
 args	tensor.Entry	row	column	value
 args	tensor.add	a	b
+args	tensor.affine_grid2d	transforms	height	width	align_corners
+args	tensor.affine_grid2d_backward	upstream	align_corners
 args	tensor.argmax	x	axis
 args	tensor.at	x	indices
 args	tensor.attention	query	key	value	causal
@@ -2944,6 +2949,7 @@ args	tensor.conv2d_with	x	filters	settings
 args	tensor.conv_transpose2d	x	filters	settings	extra_y	extra_x
 args	tensor.create	dims	values
 args	tensor.data	x
+args	tensor.depthwise2d	x	filters	stride	padding
 args	tensor.dequantize	matrix
 args	tensor.divide	a	b
 args	tensor.embedding	table	ids
@@ -2951,6 +2957,8 @@ args	tensor.filled	dims	value
 args	tensor.from_quantized	codes	scales	columns	bits	group
 args	tensor.from_rows	rows
 args	tensor.gather	x	axis	indices
+args	tensor.grid_sample2d	x	grid	align_corners	border
+args	tensor.grid_sample2d_backward	x	grid	upstream	align_corners	border
 args	tensor.indices	dims	ids
 args	tensor.layer_norm	x	epsilon
 args	tensor.log_softmax	x	axis

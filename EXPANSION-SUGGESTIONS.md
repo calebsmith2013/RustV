@@ -76,7 +76,7 @@ The [tensor](docs/api/tensor.md) and [autodiff](docs/api/autodiff.md) libraries 
 | Frame-by-frame restoration in Loupe Studio | Open an atlas, compare two independently selected frames and retouch one. Export the sequence and verify frame names, order, transparency and untouched images. |
 | Graph memory planning and activation recomputation | Train the same network with two memory budgets. Recompute selected activations with the same dropout decisions and compare gradients and peak memory. |
 | Mixed precision with loss scaling | Store activations in a smaller format, accumulate updates at higher precision and skip a nonfinite step without corrupting optimizer state. |
-| Depthwise image models and spatial transforms | Add trainable depthwise blocks and differentiable grid sampling. Check border pixels, grouped channels and finite differences on a small rotated mask. |
+| Multiscale image registration | Start with [trainable sampling grids](docs/api/autodiff.md#learn-an-image-transform). Align a shifted low-resolution mask, refine the map at full resolution and compare the recovered corners with known landmarks. |
 | Streaming training datasets | Shuffle file shards, prefetch bounded batches and apply seeded augmentations. Resume halfway through a shard and reproduce the next sample identities and updates. |
 | Batched text decoding with reusable cache pages | Interleave prompts of different lengths, cancel one and reuse its storage. Match the logits of independent runs for every surviving sequence. |
 | Model import with an explicit supported operator set | Import a small ONNX classifier and compare selected intermediate tensors with saved reference values. Reject an unsupported operator with its graph location. |
