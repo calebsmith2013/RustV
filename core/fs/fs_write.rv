@@ -263,3 +263,34 @@ fn temporary_in(path parent, mut fn(path,text) -> result<path> reserve,
     if !same(name)? { return err("temporary entry changed"); }
     ok(())
 }
+
+// A reparse point can redirect a file or directory even when the visible
+// entry has the expected kind. Reject it before asking about the owner.
+fn _private_entry(bool expected, int attributes) -> bool {
+    expected && (attributes & 0x400) == 0
+}
+
+// Only ordinary allow entries carry the SID layout understood here.
+// Deny entries grant no rights. Reject unfamiliar grants without decoding.
+fn _private_grant(int kind, fn() -> (bool,bool,bool) identify) -> bool {
+    if kind == 1 { return true; }
+    if kind != 0 { return false; }
+    let (owner,system,administrators) = identify();
+    owner || system || administrators
+}
+
+// The account SID comes from the current process. Name the owner explicitly
+// and protect the new entry against inherited grants from the parent.
+fn _private_descriptor(text user) -> text {
+    "O:"+user+"D:P(A;OICI;GA;;;"+user+")"
+}
+
+// Preserve native path units while choosing the first absolute data root.
+fn _private_windows_home(fn(text) -> option<path> lookup, fn(path) -> bool absolute) -> option<path> {
+    for key in ["XDG_DATA_HOME","LOCALAPPDATA"] {
+        if let some(folder) = lookup(key) {
+            if absolute(folder) { return some(folder); }
+        }
+    }
+    none()
+}

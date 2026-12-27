@@ -820,3 +820,41 @@ fn test_workspace_before_use() -> result<unit> {
         ok(())
     })
 }
+
+fn test_private_windows_files() -> result<unit> {
+    trials(|n| {
+        let flags = n & 0xfffffbff;
+        test.expect(_private_entry(true,flags),"direct entry");
+        test.expect(!_private_entry(false,flags),"wrong kind");
+        test.expect(!_private_entry(true,flags | 0x400),"reparse point");
+        for kind in [1,2,3,4,5+n%251] {
+            let accepted = _private_grant(kind,|| {
+                test.expect(false,"only ordinary grants have this SID layout");
+                (true,true,true)
+            });
+            test.equal(accepted,kind==1);
+        }
+        for mask in 0..8 {
+            let accepted = _private_grant(0,|| ((mask&1)!=0,(mask&2)!=0,(mask&4)!=0));
+            test.equal(accepted,mask!=0);
+        }
+        let owner = "S-1-5-21-"+int_text(n%65536);
+        test.equal(_private_descriptor(owner),"O:"+owner+"D:P(A;OICI;GA;;;"+owner+")");
+        let first = path("preferred-"+int_text(n));
+        let fallback = path("local");
+        let chosen = _private_windows_home(|name| {
+            test.equal(name,"XDG_DATA_HOME");
+            some(first)
+        },|p| p==first);
+        test.equal(chosen,some(first));
+        let second = _private_windows_home(|name| {
+            if name=="XDG_DATA_HOME" { return some(first); }
+            test.equal(name,"LOCALAPPDATA");
+            some(fallback)
+        },|p| p==fallback);
+        test.equal(second,some(fallback));
+        test.equal(_private_windows_home(|_| none(),|_| true),none());
+        test.equal(_private_windows_home(|_| some(first),|_| false),none());
+        ok(())
+    })
+}

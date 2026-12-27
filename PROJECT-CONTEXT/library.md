@@ -1242,7 +1242,16 @@ For versioned JSON, preserve raw numbers, reject duplicate and unknown fields an
 On Windows, inheriting the directory's permissions alone can leave a file
 owned by the Administrators group. Use `with_attributes` at creation in
 `private_state_windows.rs` for the directory, lock and temporary data file.
-Keep the owner, permissions and reparse checks on existing files. The
+Keep the owner, permissions and reparse checks on existing files.
+`core/fs/fs_write.rv` selects the first absolute Windows data directory,
+prepares the owner string and checks the entry kind, reparse flag and
+grant type. Read a SID only from an ordinary allow entry. Preserve the
+owner, Local System and Administrators checks. `windows_private.rs` owns
+the descriptors and calls DPAPI with current-user scope. Keep the
+declarations in `windows_security.rs` in sync with the SDK headers via
+`x86_64-w64-mingw32-gcc -std=c11 -fsyntax-only tests/programs/runtime/private_layout.c`.
+Run `python3 tools/contracts.py stdlib.fs_policy` on any host. Other
+libraries may still require `windows-sys` transitively. The
 installed SDK tests check the resulting owner and protected DACL on each
 Windows host after concurrent saves. Use the built-in .NET Framework file
 and directory APIs from `powershell.exe`. On the ARM64 runner the `Get-Acl`

@@ -171,6 +171,7 @@ ifneq ($(findstring -windows-gnu,$(RUST_HOST)),)
 	$(CC) -std=c11 -fsyntax-only tests/programs/packages/temporary_layout.c
 	$(CC) -std=c11 -fsyntax-only tests/programs/runtime/console_layout.c
 	$(CC) -std=c11 -fsyntax-only tests/programs/runtime/watch_layout.c
+	$(CC) -std=c11 -fsyntax-only tests/programs/runtime/private_layout.c
 endif
 ifneq ($(findstring -apple-darwin,$(RUST_HOST)),)
 	$(CC) -std=c11 -fsyntax-only tests/programs/packages/mount_layout.c

@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Validate the Windows records and selectors used for private SDK files.
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0601
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <aclapi.h>
+#include <sddl.h>
+#include <wincrypt.h>
+#include <stddef.h>
+
+_Static_assert(sizeof(SECURITY_ATTRIBUTES) == 3 * sizeof(void *), "attribute layout changed");
+_Static_assert(offsetof(SECURITY_ATTRIBUTES, lpSecurityDescriptor) == sizeof(void *), "descriptor moved");
+_Static_assert(offsetof(SECURITY_ATTRIBUTES, bInheritHandle) == 2 * sizeof(void *), "inherit bit moved");
+_Static_assert(sizeof(TOKEN_USER) == 2 * sizeof(void *) && offsetof(TOKEN_USER, User.Sid) == 0, "user SID moved");
+_Static_assert(sizeof(ACL) == 8 && offsetof(ACL, AceCount) == 4, "ACL layout changed");
+_Static_assert(sizeof(ACE_HEADER) == 4 && offsetof(ACE_HEADER, AceSize) == 2, "ACE header changed");
+_Static_assert(offsetof(ACCESS_ALLOWED_ACE, SidStart) == 8, "allowed SID moved");
+_Static_assert(ACCESS_ALLOWED_ACE_TYPE == 0 && ACCESS_DENIED_ACE_TYPE == 1, "ACE kinds changed");
+_Static_assert(offsetof(SID, SubAuthorityCount) == 1 && offsetof(SID, SubAuthority) == 8, "SID layout changed");
+_Static_assert(WinLocalSystemSid == 22 && WinBuiltinAdministratorsSid == 26, "principal IDs changed");
+_Static_assert(SE_FILE_OBJECT == 1 && SDDL_REVISION_1 == 1 && TokenUser == 1 && TOKEN_QUERY == 8, "selector changed");
+_Static_assert(OWNER_SECURITY_INFORMATION == 1 && DACL_SECURITY_INFORMATION == 4, "query flags changed");
+_Static_assert(GENERIC_READ == 0x80000000 && GENERIC_WRITE == 0x40000000, "access changed");
+_Static_assert(FILE_FLAG_OPEN_REPARSE_POINT == 0x00200000 && FILE_ATTRIBUTE_REPARSE_POINT == 0x400, "link flags changed");
+_Static_assert(CREATE_NEW == 1 && OPEN_ALWAYS == 4, "creation flags changed");
+_Static_assert((FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE) == 7, "sharing changed");
+_Static_assert(sizeof(DATA_BLOB) == 2 * sizeof(void *) && offsetof(DATA_BLOB, pbData) == sizeof(void *), "blob layout changed");
+_Static_assert(CRYPTPROTECT_UI_FORBIDDEN == 1, "provider flag changed");
