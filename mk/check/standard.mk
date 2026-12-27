@@ -145,7 +145,7 @@ check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs check-aud
 	build/rustv1 test examples/ai/flags.rv examples/ai/flag_samples.rv examples/ai/flags_test.rv
 	build/rustv1 check --fast examples/ai/ribbons.rv examples/ai/ribbon_samples.rv examples/ai/learn_ribbons.rv
 	build/rustv1 test examples/ai/ribbons.rv examples/ai/ribbon_samples.rv examples/ai/ribbons_test.rv
-	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/navigation.rv tests/contracts/stdlib/layout.rv tests/contracts/stdlib/forms.rv tests/contracts/stdlib/forms_review.rv tests/contracts/stdlib/forms_design.rv tests/contracts/stdlib/forms_pages.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/navigation.rv tests/contracts/stdlib/layout.rv tests/contracts/stdlib/forms.rv tests/contracts/stdlib/forms_review.rv tests/contracts/stdlib/forms_design.rv tests/contracts/stdlib/forms_pages.rv tests/contracts/stdlib/forms_draft.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/strokes.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/atlas.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/vision.rv

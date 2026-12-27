@@ -342,6 +342,19 @@ page to display, `option<text> invalid` for the first failing field key
 and `bool complete` for a successful final submission. An intermediate
 step and Back both return `complete` set to false.
 
+### `forms.Draft`
+
+An opaque record of an unfinished form, its record scope, its original
+values and a bounded undo history. Use [`forms.draft_form`](api/forms.md#recover-unfinished-edits)
+to get a form snapshot for the UI.
+
+### `forms.Conflict`
+
+A disagreement on the field identified by `text name`. Compare the last
+shared value in `text original` with the user's edit in `text local` and
+the latest saved value in `text current`. Pass the whole item and the
+user's choice to `forms.merge_draft`.
+
 ### `forms.Review`
 
 An editor's form snapshot and current request state. Only use a ticket with its original review sequence. Start once with `forms.review` and advance with `forms.recheck`.

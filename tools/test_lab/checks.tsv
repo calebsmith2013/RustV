@@ -245,6 +245,10 @@ Integrity	stdlib.forms_design	test_forms_design_edits	forms.insert_field forms.m
 Integrity	stdlib.forms_design	test_forms_design_rules	forms.replace_field forms.rules forms.with_rules forms.bind_design	Retarget validation on rename and reject submissions with a stale or repeated key
 Integrity	stdlib.forms_design	test_forms_design_roundtrip	forms.design forms.headings forms.instantiate forms.encode_design forms.decode_design	Round-trip seven control kinds and four comparisons without persisting draft values
 Input	stdlib.forms_design	test_forms_design_invalid	forms.decode_design forms.encode_design	Reject truncation, unknown rules, invalid defaults and oversized design documents
+Integrity	stdlib.forms_draft	test_draft_history	forms.start_draft forms.draft_edit forms.draft_form forms.history_size forms.undo forms.redo	Compare every cursor position to independent form snapshots after the oldest edit expires
+Integrity	stdlib.forms_draft	test_draft_recovery	forms.encode_draft forms.restore_draft	Recover Unicode drafts and redo branches without saving untouched fields or approving unfinished input
+Integrity	stdlib.forms_draft	test_draft_conflicts	forms.draft_conflicts forms.merge_draft	Check all three values before merging and reject stale or duplicate decisions
+Limits	stdlib.forms_draft	test_draft_limits	forms.start_draft forms.draft_edit forms.encode_draft forms.restore_draft	Reject malformed or truncated histories, oversized data, wrong records and disabled or incompatible fields
 Integrity	stdlib.forms_pages	test_page_boundaries	forms.with_page_breaks forms.page_breaks forms.page_count forms.page_range forms.page_for	Preserve ordered page membership across editing, empty pages and invalid boundary proposals
 Integrity	stdlib.forms_pages	test_page_format	forms.encode_design forms.decode_design	Round-trip paged documents and reject missing, extra and malformed boundary rows
 Integrity	stdlib.forms_pages	test_page_navigation	forms.advance_page forms.page_for	Check only visible controls before the final step, revisit failed rules and preserve later drafts on Back

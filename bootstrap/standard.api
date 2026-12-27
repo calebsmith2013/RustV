@@ -948,14 +948,19 @@ forms	date	forms.Field	text	text	text
 forms	decode_design	result<forms.Design>	text
 forms	design	result<forms.Design>	text	text	list<forms.Field>	list<forms.Rule>
 forms	dirty	bool	forms.Form
+forms	draft_conflicts	result<list<forms.Conflict>>	forms.Draft	forms.Form
+forms	draft_edit	result<forms.Draft>	forms.Draft	text	text
+forms	draft_form	forms.Form	forms.Draft
 forms	edit	result<forms.Form>	forms.Form	text	text
 forms	enable	result<forms.Form>	forms.Form	text	bool
 forms	enabled	bool	forms.Form	text
 forms	encode_design	result<text>	forms.Design
+forms	encode_draft	result<text>	forms.Draft
 forms	field	option<forms.Field>	forms.Form	text
 forms	fields	list<forms.Field>	forms.Form
 forms	headings	(text, text)	forms.Design
 forms	hint	forms.Field	forms.Field	text
+forms	history_size	(int, int)	forms.Draft
 forms	input	forms.Field	text	text	text	int
 forms	insert_field	result<forms.Design>	forms.Design	int	forms.Field
 forms	instantiate	forms.Form	forms.Design
@@ -963,6 +968,7 @@ forms	integer	forms.Field	text	text	int	int	int
 forms	issues	list<forms.Issue>	forms.Form
 forms	local_issue	result<option<text>>	forms.Form	text
 forms	memo	forms.Field	text	text	text	int
+forms	merge_draft	result<forms.Form>	forms.Draft	forms.Form	list<(forms.Conflict, bool)>
 forms	message	option<text>	forms.Form	text
 forms	move_field	result<forms.Design>	forms.Design	text	int
 forms	number	result<int>	forms.Form	text
@@ -972,20 +978,24 @@ forms	page_for	result<int>	forms.Design	text
 forms	page_range	result<(int, int)>	forms.Design	int
 forms	pairs	result<list<(text, text)>>	forms.Form
 forms	recheck	result<forms.Review>	forms.Review	forms.Form
+forms	redo	forms.Draft	forms.Draft
 forms	reject	result<forms.Form>	forms.Form	text	text
 forms	remove_field	result<forms.Design>	forms.Design	text
 forms	replace_field	result<forms.Design>	forms.Design	text	forms.Field
 forms	required	forms.Field	forms.Field
 forms	reset	forms.Form	forms.Form
 forms	resolve	result<forms.Review>	forms.Review	int	list<forms.Issue>
+forms	restore_draft	result<forms.Draft>	forms.Form	text	text
 forms	review	forms.Review	forms.Form
 forms	reviewed	forms.Form	forms.Review
 forms	rules	list<forms.Rule>	forms.Design
 forms	slider	forms.Field	text	text	int	int	int	int
+forms	start_draft	result<forms.Draft>	forms.Form	text	int
 forms	submit	forms.Form	forms.Form
 forms	ticket	option<int>	forms.Review
 forms	toggle	forms.Field	text	text	bool
 forms	touch	result<forms.Form>	forms.Form	text
+forms	undo	forms.Draft	forms.Draft
 forms	valid	bool	forms.Form
 forms	value	result<text>	forms.Form	text
 forms	with_page_breaks	result<forms.Design>	forms.Design	list<int>

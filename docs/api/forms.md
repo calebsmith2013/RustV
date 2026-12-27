@@ -531,3 +531,118 @@ All posted values, including the page index and hidden inputs, come from
 the browser. Recheck permissions, prices and availability in the application.
 Use server-side state with `forms.advance_page` when answers are sensitive
 or the order of steps is significant.
+
+## Recover unfinished edits
+
+Keep a draft per record. In this example the original title changes in
+two windows. The first window restores its undo history, compares both
+titles, then keeps its own title and the other window's new print count.
+Try changing `true` to `false` in the decision.
+
+```rustv playground
+use std forms as f;
+
+fn main() -> result<unit> {
+    let base = f.create([f.input("title","Print","Tide",24),
+        f.integer("copies","Copies",1,1,99)])?;
+    let blank = f.start_draft(base,"orders/7/v1",8)?;
+    let named = f.draft_edit(blank,"title","Ferry")?;
+    let editing = f.draft_edit(named,"copies","")?;
+    let saved_text = f.encode_draft(f.undo(editing))?;
+
+    let other = f.edit(base,"title","Harbour")?;
+    let latest = f.commit(f.edit(other,"copies","4")?)?;
+    let recovered = f.restore_draft(latest,"orders/7/v1",saved_text)?;
+    let (past,future) = f.history_size(recovered);
+    print(f"Undo {past}, redo {future}");
+    let retry = f.draft_form(f.redo(recovered));
+    print(if f.valid(retry) { "Ready" } else { "Finish the number" });
+
+    let issues = f.draft_conflicts(recovered,latest)?;
+    for item in issues { print(item.local + " or " + item.current); }
+    let choices = [for item in issues { (item,true) }];
+    let merged = f.merge_draft(recovered,latest,choices)?;
+    let order = f.commit(merged)?;
+    print(f.value(order,"title")? + " x " + f.value(order,"copies")?);
+    ok(())
+}
+```
+
+```text
+Undo 1, redo 1
+Finish the number
+Ferry or Harbour
+Ferry x 4
+```
+
+[Print Studio](../../examples/lantern/print_studio.rv) connects these calls
+to a panel and a [versioned local save](storage.md#save-only-if-the-record-is-current).
+The journal is plain text. It can include earlier values that someone
+deleted. Keep secrets out of forms that persist history. Use a different
+scope for each record and change it for incompatible schema revisions.
+
+### `forms.start_draft`
+
+Begin with the pristine result of `create`, `reset` or `commit`. The scope
+is a single line of 1 to 256 UTF-8 bytes. Use a history limit from 1 to
+256 edits. A scope helps catch mistakes when reopening records. Check
+permission to edit the record separately.
+
+### `forms.draft_edit`
+
+Set an enabled field by name. Invalid inputs remain editable. The raw value
+can use up to 1 MiB. Repeating the normalized value preserves redo. A
+different value drops the redo steps. Past the limit, the oldest change
+remains in the form and can no longer be undone.
+
+### `forms.draft_form`
+
+Read a snapshot for rendering or validation. The snapshot's reset point
+is the draft's baseline. Reconcile it with the latest accepted form before
+using it as a submission.
+
+### `forms.history_size`
+
+Read the number of undo and redo steps, in that order. Disable an action
+when its count reaches zero.
+
+### `forms.undo`
+
+Step back across one field edit. At the oldest retained value, return the
+same draft.
+
+### `forms.redo`
+
+Apply the next undone edit. At the newest value, return the same draft.
+
+### `forms.encode_draft`
+
+Write the scope, cursor, changed values, their originals and up to 256
+history steps. Controls that are unchanged and have no history are omitted.
+The entire encoded document has a 1 MiB limit, including escapes and row
+separators. A storage provider can have a smaller limit. Keep the previous
+recovery copy when a write fails.
+
+### `forms.restore_draft`
+
+Supply the current clean form, the expected scope and the complete saved
+text including its final newline. The reader checks counts and quoted
+values, maps controls by name and rejects missing, duplicate, disabled
+or mistyped controls. New and untouched fields come from the current
+form. It preserves unfinished inputs. Validation messages, prior authorizations
+and conflict decisions are never restored.
+
+### `forms.draft_conflicts`
+
+Compare the draft with a fresh clean form with the same schema and enabled
+controls. The result lists fields in declaration order where both sides
+changed the original to different values.
+
+### `forms.merge_draft`
+
+Pass each displayed conflict back in order with `true` for the local
+value or `false` for the current saved one. An empty list is enough when
+there are no conflicts. The call checks the decisions against the current
+values. If they are stale, compare again. The returned form is uncommitted
+and resets to the latest saved values. Reapply application rules and check
+the storage version when publishing.

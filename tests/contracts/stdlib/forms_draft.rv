@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std forms as f;
+use std test;
+use std text;
+
+// Model two editors working from the same accepted values. The default
+// for "private" must never be serialized while it stays untouched.
+fn journal_base() -> result<f.Form> {
+    f.create([f.input("private","Account","omit-this-value",48),
+        f.required(f.input("title","Title","One",32)),f.integer("count","Count",2,1,999),
+        f.memo("note","Note","",128)])
+}
+
+// Compare a sliding undo window with independent snapshots at every
+// cursor position. Both directions can cross field boundaries.
+fn test_draft_history() -> result<unit> {
+    let base = journal_base()?;
+    let start = f.start_draft(base,"history",2)?;
+    test.equal(f.undo(start),start);
+    test.equal(f.redo(start),start);
+    let one = f.draft_edit(start,"note","snow\r\n雪")?;
+    test.equal(f.draft_edit(one,"note","snow\n雪")?,one);
+    let two = f.draft_edit(one,"count","five")?;
+    test.expect(!f.valid(f.draft_form(two)),"keep invalid input for repair");
+    test.equal(f.draft_edit(f.undo(two),"count","2")?,f.undo(two));
+    let branch = f.draft_edit(f.undo(two),"count","3")?;
+    test.equal(f.redo(branch),branch);
+    test.equal(f.history_size(branch),(2,0));
+    test.equal(f.value(f.draft_form(two),"count")?,"five");
+    trials(|n| {
+        let limit = 1 + n%6;
+        let mut journal = f.start_draft(base,"steps",limit)?;
+        let mut states = [base];
+        let mut form = base;
+        for i in 0..10 {
+            let name = ["note","count","title"][draw(n,i)%3];
+            let value = int_text(i) + sample_text(draw(n,i));
+            journal = f.draft_edit(journal,name,value)?;
+            form = f.edit(form,name,value)?;
+            push(states,form);
+        }
+        for i in 0..limit+1 {
+            test.equal(f.history_size(journal),(limit-i,i));
+            test.equal(f.draft_form(journal),states[10-i]);
+            journal = f.undo(journal);
+        }
+        for i in 0..limit+1 {
+            test.equal(f.draft_form(journal),states[10-limit+i]);
+            journal = f.redo(journal);
+        }
+        ok(())
+    })
+}
+
+// Save edits that have fallen out of the window, a partially undone
+// history, invalid drafts, quoted delimiters and supplementary scalars.
+fn test_draft_recovery() -> result<unit> {
+    let base = journal_base()?;
+    let empty = f.start_draft(base,"order-3/v1",2)?;
+    test.equal(f.restore_draft(base,"order-3/v1",f.encode_draft(empty)?)?,empty);
+    let title = f.draft_edit(empty,"title","")?;
+    let note = f.draft_edit(title,"note","\\n\n\t🌱\"")?;
+    let changed = f.draft_edit(note,"count","bad")?;
+    let raw = f.encode_draft(changed)?;
+    test.expect(!text_contains(raw,"omit-this-value"),"omit untouched controls");
+    test.expect(is_err(f.restore_draft(base,"order-2/v1",raw)),"wrong record");
+    let fresh = f.commit(f.edit(base,"private","another account")?)?;
+    let restored = f.restore_draft(fresh,"order-3/v1",raw)?;
+    test.equal(f.value(f.draft_form(restored),"private")?,"another account");
+    test.equal(f.value(f.draft_form(f.undo(f.undo(restored))),"title")?,"");
+    test.expect(!f.valid(f.merge_draft(restored,fresh,[])?),"restore never approves invalid edits");
+    trials(|n| {
+        let key = "orders/7#" + int_text(n);
+        let mut journal = f.start_draft(base,key,1+n%7)?;
+        for i in 0..7 {
+            let name = if i%2 == 0 { "title" } else { "note" };
+            journal = f.draft_edit(journal,name,sample_text(draw(n,i)))?;
+        }
+        for i in 0..draw(n,7)%8 { journal = f.undo(journal); }
+        let data = f.encode_draft(journal)?;
+        let next = f.restore_draft(base,key,data)?;
+        test.equal(next,journal);
+        test.equal(f.redo(next),f.redo(journal));
+        test.equal(f.encode_draft(next)?,data);
+        ok(())
+    })
+}
+
+// Saving during review must preserve the old baseline. A later change
+// to a disputed field invalidates the user's old choice. A later change
+// elsewhere is retained. The reset point is always the latest form.
+fn test_draft_conflicts() -> result<unit> {
+    let base = journal_base()?;
+    let first = f.draft_edit(f.start_draft(base,"review",5)?,"title","Mine")?;
+    let both = f.draft_edit(first,"count","4")?;
+    let remote = f.commit(f.edit(f.edit(base,"count","3")?,"title","Theirs")?)?;
+    let journal = f.restore_draft(remote,"review",f.encode_draft(both)?)?;
+    let found = f.draft_conflicts(journal,remote)?;
+    test.equal(list_len(found),2);
+    test.equal(found[0].name,"title");
+    test.equal(found[0].original,"One");
+    test.equal(found[0].local,"Mine");
+    test.equal(found[0].current,"Theirs");
+    let answers = [(found[0],true),(found[1],false)];
+    test.expect(is_err(f.merge_draft(journal,remote,[])),"missing review");
+    test.expect(is_err(f.merge_draft(journal,remote,[(found[1],true),(found[1],true)])),"duplicate");
+    test.expect(is_err(f.merge_draft(journal,base,answers)),"conflicts disappeared");
+    let changed = f.commit(f.edit(remote,"title","Another")?)?;
+    test.expect(is_err(f.merge_draft(journal,changed,answers)),"stale review");
+    let intact = f.commit(f.edit(remote,"note","unrelated")?)?;
+    let merged = f.merge_draft(journal,intact,answers)?;
+    test.equal(f.value(merged,"title")?,"Mine");
+    test.equal(f.value(merged,"count")?,"3");
+    test.equal(f.value(merged,"note")?,"unrelated");
+    test.equal(f.reset(merged),intact);
+    test.equal(f.changes(merged),["title"]);
+    trials(|n| {
+        let local = int_text(1+n%7);
+        let other = int_text(1+draw(n,8)%7);
+        let saved = f.commit(f.edit(base,"count",other)?)?;
+        let edits = f.draft_edit(f.start_draft(base,"stock",4)?,"count",local)?;
+        let conflicts = f.draft_conflicts(edits,saved)?;
+        let disputed = local != "2" && other != "2" && local != other;
+        test.equal(list_len(conflicts),if disputed { 1 } else { 0 });
+        let keep = draw(n,9)%2 == 0;
+        let chosen = [for item in conflicts { (item,keep) }];
+        let result_form = f.merge_draft(edits,saved,chosen)?;
+        let expected = if local == "2" || (disputed && !keep) { other } else { local };
+        test.equal(f.value(result_form,"count")?,expected);
+        test.equal(f.reset(result_form),saved);
+        ok(())
+    })
+}
+
+// Treat saved text as untrusted. A partial write, unknown name, duplicate
+// baseline, disabled field or oversized row must never produce a form.
+fn test_draft_limits() -> result<unit> {
+    let base = journal_base()?;
+    for limit in [0,257,~0] {
+        test.expect(is_err(f.start_draft(base,"test",limit)),"invalid history capacity");
+    }
+    for scope in ["","\t","x\n",text.repeat("x",257)] {
+        test.expect(is_err(f.start_draft(base,scope,1)),"invalid scope");
+    }
+    let journal = f.start_draft(base,"test",256)?;
+    let rejected = f.edit(base,"title","dirty")?;
+    test.expect(is_err(f.start_draft(rejected,"test",4)),"need saved state");
+    test.expect(is_err(f.draft_edit(journal,"absent","v")),"unknown control");
+    let held = f.enable(base,"title",false)?;
+    test.expect(is_err(f.draft_edit(f.start_draft(held,"test",4)?,"title","v")),"disabled control");
+    test.expect(is_err(f.draft_conflicts(journal,held)),"enabled set changed");
+    test.expect(is_err(f.draft_conflicts(journal,rejected)),"clean values only");
+    let raw = f.encode_draft(f.draft_edit(journal,"title","two")?)?;
+    test.expect(is_err(f.restore_draft(held,"test",raw)),"disabled since save");
+    let changed = f.create([f.memo("title","Title","",16)])?;
+    test.expect(is_err(f.restore_draft(changed,"test",raw)),"kind changed");
+    let header = "draft\t1\t\"test\"\t2\t1\t1\t1\n";
+    let row = "value\ttitle\tinput\t\"One\"\t\"One\"\n";
+    let action = "edit\ttitle\t\"next\"\n";
+    let normal = header+row+action;
+    test.equal(f.value(f.draft_form(f.restore_draft(base,"test",normal)?),"title")?,"next");
+    for corrupt in ["",normal+"x\n",text.repeat("\n",4354),text.repeat("\t",7)+"\n",
+        text_replace(normal,"draft\t1","draft\t2"),text_replace(normal,"\"test\"","\"\\z\""),
+        text_replace(normal,"next","One"),text_replace(normal,"next","\u{1}"),
+        text_replace(normal,"next","abc\"def"),text_replace(normal,"edit\ttitle","edit\tcount"),
+        text_replace(normal,"edit\ttitle","edit\tmissing"),text_replace(normal,"edit","step"),
+        header+"value\tnote\tmemo\t\"\"\t\"\\r\"\nedit\tnote\t\"next\"\n",
+        text_replace(header,"\t2\t1\t1\t1","\t2\t1\t2\t1")+row+row+action,
+        text_replace(header,"\t2\t1\t1\t1","\t2\t2\t1\t1")+row+action,
+        text_replace(header,"\t2\t1\t1\t1","\t1\t1\t1\t2")+row+action+action] {
+        test.expect(is_err(f.restore_draft(base,"test",corrupt)),"invalid draft");
+    }
+    let large = text.repeat("x",1048576);
+    test.expect(is_err(f.draft_edit(journal,"title",large+"x")),"oversized input");
+    test.expect(is_err(f.encode_draft(f.draft_edit(journal,"title",large)?)),"encoded size");
+    test.expect(is_err(f.restore_draft(base,"test",large+"\n")),"size before splitting");
+    trials(|n| {
+        let doc = f.encode_draft(f.draft_edit(journal,"title","*" + sample_text(n))?)?;
+        let short = text.take_chars(doc,n%text.char_count(doc));
+        test.expect(is_err(f.restore_draft(base,"test",short)),"incomplete snapshot");
+        test.expect(is_err(f.restore_draft(base,"test",doc+"edit\ttitle\t\"x\"\n")),"extra step");
+        ok(())
+    })
+}

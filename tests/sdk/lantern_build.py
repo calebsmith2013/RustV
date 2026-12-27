@@ -87,12 +87,18 @@ assert sdk.engine_api("audio").count("pub fn stereo_frames(") == 1
 # A replay or preview would divert those writes to temporary memory.
 with TemporaryDirectory(prefix="signal-desk-") as work:
     environment = dict(os.environ, RUSTV_STORAGE_DIR=work, RUSTV_DESK_TEST=work)
-    for name in ("RUSTV_LANTERN_REPLAY", "RUSTV_LANTERN_PREVIEW_FILE"):
+    for name in ("RUSTV_LANTERN_REPLAY", "RUSTV_LANTERN_PREVIEW_FILE", "RUSTV_LANTERN_RECORD"):
         environment.pop(name, None)
     desk = ROOT / "examples/lantern/signal_desk.rv"
     assert desk.stat().st_size <= 32768, "keep the app within the Playground file limit"
     subprocess.run([local / "rustv1", "test", desk,
                     ROOT / "tests/programs/lantern/signal_desk_save.rv"],
+                   env=environment, check=True, timeout=180)
+
+    studio = ROOT / "examples/lantern/print_studio.rv"
+    assert studio.stat().st_size <= 32768, "keep the form within the Playground file limit"
+    subprocess.run([local / "rustv1", "test", studio,
+                    ROOT / "tests/programs/lantern/print_studio_save.rv"],
                    env=environment, check=True, timeout=180)
 
 # Check that a build script or a cached library with the opposite feature

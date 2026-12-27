@@ -1,0 +1,26 @@
+use std forms as f;
+
+fn main() -> result<unit> {
+    let base = f.create([f.input("title","Print","Tide",24),
+        f.integer("copies","Copies",1,1,99)])?;
+    let blank = f.start_draft(base,"orders/7/v1",8)?;
+    let named = f.draft_edit(blank,"title","Ferry")?;
+    let editing = f.draft_edit(named,"copies","")?;
+    let saved_text = f.encode_draft(f.undo(editing))?;
+
+    let other = f.edit(base,"title","Harbour")?;
+    let latest = f.commit(f.edit(other,"copies","4")?)?;
+    let recovered = f.restore_draft(latest,"orders/7/v1",saved_text)?;
+    let (past,future) = f.history_size(recovered);
+    print(f"Undo {past}, redo {future}");
+    let retry = f.draft_form(f.redo(recovered));
+    print(if f.valid(retry) { "Ready" } else { "Finish the number" });
+
+    let issues = f.draft_conflicts(recovered,latest)?;
+    for item in issues { print(item.local + " or " + item.current); }
+    let choices = [for item in issues { (item,true) }];
+    let merged = f.merge_draft(recovered,latest,choices)?;
+    let order = f.commit(merged)?;
+    print(f.value(order,"title")? + " x " + f.value(order,"copies")?);
+    ok(())
+}

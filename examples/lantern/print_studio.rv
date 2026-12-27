@@ -13,7 +13,13 @@ use std text;
 const APP = "rustv.print-studio";
 
 json struct Edition(text title, text palette, int height, bool border, int copies, text day, text note);
-struct Studio(ui.Panel panel, bool dark, text status);
+// A separate slot contains only an explicit recovery copy. Keep the
+// previous save token so another editor cannot lose work to a stale tab.
+const SCOPE = "print-studio/edition/v1";
+json struct Recovery(text journal);
+struct Choices(list<f.Conflict> fields, list<(f.Conflict,bool)> decisions, ui.Panel panel);
+struct Studio(ui.Panel panel, bool dark, text status, f.Draft journal,
+    option<storage.Save> token, bool keeping, option<Choices> review);
 copy struct Inks(int sky, int sun, int far, int hill, int water, int dark, int light);
 
 fn schema() -> result<f.Form> {
@@ -39,6 +45,9 @@ fn controls(f.Form data) -> result<list<ui.Control>> {
     push(items, ui.button("color", "Light / dark", actions[0]));
     push(items, ui.reset("reset", "Revert", actions[1]));
     push(items, ui.submit("save", "Save edition", actions[2]));
+    push(items,ui.button("undo","Undo",l.Rect(534,21,60,34)));
+    push(items,ui.button("redo","Redo",l.Rect(600,21,60,34)));
+    push(items,ui.button("keep","Keep draft",l.Rect(666,21,102,34)));
     ok(items)
 }
 
@@ -64,14 +73,171 @@ fn decode_design(text source) -> result<f.Form> {
     f.commit(data?)
 }
 
-fn initial() -> result<Studio> {
-    let mut model = schema()?;
-    let mut message = "Ready";
-    if let some(save) = storage.load_versioned(APP, "edition", 1)? {
-        model = decode_design(save.data)?;
-        message = "Opened local edition";
+// Refresh both the display and hit testing after an undo or a reload.
+fn history_buttons(mut Studio s) -> result<Studio> {
+    let (past,future) = f.history_size(s.journal);
+    s.panel = ui.enable(s.panel,"undo",past != 0)?;
+    s.panel = ui.enable(s.panel,"redo",future != 0)?;
+    ok(s)
+}
+
+// Read the last published edition independently of unfinished work.
+fn accepted(option<storage.Save> saved) -> result<f.Form> {
+    if let some(value) = saved { return decode_design(value.data); }
+    schema()
+}
+
+// A recovered panel may contain invalid typed text. Pointer-only controls
+// must always have a value that their input handlers can manipulate.
+fn printable(f.Draft journal) -> result<unit> {
+    let (past,future) = f.history_size(journal);
+    if past + future > 24 { return err("unexpected print history"); }
+    let mut state = journal;
+    for i in 0..past { state = f.undo(state); }
+    for i in 0..past+future+1 {
+        let model = f.draft_form(state);
+        for key in ["sun","palette","border"] {
+            if is_some(f.local_issue(model,key)?) { return err("invalid print option"); }
+        }
+        state = f.redo(state);
     }
-    ok(Studio(ui.panel(model, controls(model)?)?, false, message))
+    ok(())
+}
+
+// Restore plain text only. Stored decisions never skip a fresh review.
+fn open_work(f.Form saved, storage.Save token) -> result<option<f.Draft>> {
+    let previous: Recovery = json.decode(token.data)?;
+    if previous.journal == "" { return ok(none()); }
+    let journal = f.restore_draft(saved,SCOPE,previous.journal)?;
+    printable(journal)?;
+    ok(some(journal))
+}
+
+// Keep damaged work intact until the user explicitly chooses to replace it.
+fn initial() -> result<Studio> {
+    let edition = storage.load_versioned(APP,"edition",1)?;
+    let saved = accepted(edition)?;
+    let mut journal = f.start_draft(saved,SCOPE,24)?;
+    let mut message = if is_some(edition) { "Opened local edition" } else { "Ready" };
+    let mut keeping = false;
+    let token = storage.load_versioned(APP,"recovery",1)?;
+    if let some(slot) = token {
+        match open_work(saved,slot) {
+            ok(work) {
+                if let some(restored) = work {
+                    journal = restored;
+                    keeping = true;
+                    message = "Reopened draft with history";
+                }
+            }
+            err(_) { message = "Unreadable draft. Keep draft replaces it."; }
+        }
+    }
+    let model = f.draft_form(journal);
+    let panel = ui.panel(model,controls(model)?)?;
+    history_buttons(Studio(panel,false,message,journal,token,keeping,none()))
+}
+
+// Compare the current slot before replacing it.
+// An empty journal marks a completed or discarded draft. Reload the
+// token only if it still matches the bytes just written.
+fn store_work(mut Studio s, bool keep) -> result<Studio> {
+    let raw = if keep { f.encode_draft(s.journal)? } else { "" };
+    let record = json.encode_record(Recovery(raw))?;
+    if !storage.replace_versioned(APP,"recovery",s.token,1,record)? {
+        return err("another editor changed the draft");
+    }
+    let some(saved) = storage.load_versioned(APP,"recovery",1)? else {
+        return err("draft slot removed");
+    };
+    if saved.data != record { return err("draft changed after writing"); }
+    s.token = some(saved);
+    s.keeping = keep;
+    ok(s)
+}
+
+// A failed write leaves the editor and all undo steps usable in memory.
+fn remember(mut Studio s) -> Studio {
+    match store_work(s,true) {
+        ok(next) {
+            let mut stored = next;
+            stored.status = if storage.persistent() { "Draft kept on this device" } else { "Draft kept for this session" };
+            stored
+        }
+        err(_) {
+            s.status = "Draft write failed. Keep this window open.";
+            s
+        }
+    }
+}
+
+// Saving and Revert both install a clean reset point. Clear only this
+// editor's recovery slot. A newer draft in another window wins.
+fn fresh(mut Studio s, f.Form model, text message) -> result<Studio> {
+    s.journal = f.start_draft(model,SCOPE,24)?;
+    s.panel = ui.replace(s.panel,model,controls(model)?)?;
+    s.review = none();
+    s.status = message;
+    if s.keeping {
+        match store_work(s,false) {
+            ok(done) { return history_buttons(done); }
+            err(_) {
+                s.keeping = false;
+                s.status = message + ". Draft slot unchanged.";
+            }
+        }
+    }
+    history_buttons(s)
+}
+
+// Collect choices in the current field order. Keep the editor frozen
+// behind this panel until all answers are ready or the user cancels.
+fn review_panel(list<f.Conflict> fields) -> result<Choices> {
+    let panel = ui.panel(f.create([])?,[
+        ui.button("local","Use mine",l.Rect(101,333,282,42)),
+        ui.button("saved","Use saved",l.Rect(417,333,282,42)),
+        ui.button("cancel","Cancel",l.Rect(332,405,136,35))])?;
+    ok(Choices(fields,[],panel))
+}
+
+// Compare with a fresh snapshot on each submission, even after a review.
+// Then use exactly that snapshot as the expected value of the write.
+fn publish(mut Studio s, list<(f.Conflict,bool)> decisions) -> result<Studio> {
+    let latest = storage.load_versioned(APP,"edition",1)?;
+    let model = accepted(latest)?;
+    let disputed = f.draft_conflicts(s.journal,model)?;
+    let shown = [for (item,_) in decisions { item }];
+    if shown != disputed {
+        if list_len(disputed) != 0 {
+            s.review = some(review_panel(disputed)?);
+        } else {
+            s.review = none();
+            s.status = "Edition changed. Review and save again.";
+        }
+        return ok(s);
+    }
+    let current = f.merge_draft(s.journal,model,decisions)?;
+    let payload = encode_design(current)?;
+    if !storage.replace_versioned(APP,"edition",latest,1,payload)? {
+        s.review = none();
+        s.status = "Edition changed. Save again to review.";
+        return ok(s);
+    }
+    let message = if storage.persistent() { "Saved locally" } else { "Saved for this session" };
+    print(f"Saved {f.value(current,"title")?} / {f.number(current,"copies")?} prints");
+    fresh(s,f.commit(current)?,message)
+}
+
+// Keep any local work available after a failed read or rejected save.
+fn attempt(mut Studio s, list<(f.Conflict,bool)> decisions) -> Studio {
+    match publish(s,decisions) {
+        ok(next) { next }
+        err(_) {
+            s.review = none();
+            s.status = "Unable to save this edition";
+            s
+        }
+    }
 }
 
 fn palette(text name) -> Inks {
@@ -168,36 +334,116 @@ fn poster(art.Frame page, f.Form model) -> result<unit> {
     art.label(page, x, y + 287.0, "STUDIO    /    COASTAL SERIES", c.hill, small)
 }
 
-fn frame(art.Frame page, art.Input event, Studio old) -> result<option<Studio>> {
-    let mut p = art.panel_input(old.panel, event)?;
-    let mut dark = old.dark;
-    let mut message = old.status;
-    if let some(action) = ui.action(p) {
-        if action == "color" {
-            dark = !dark;
+// A single input frame can update several fields. Record changed values
+// in schema order without disturbing the panel's focus or selection.
+fn editor_step(mut Studio s, art.Input event) -> result<Studio> {
+    let old = ui.model(s.panel);
+    let p = art.panel_input(s.panel,event)?;
+    let action = option_unwrap_or(ui.action(p),"");
+    s.panel = p;
+    if action == "reset" {
+        if let ok(saved) = storage.load_versioned(APP,"edition",1) {
+            if let ok(model) = accepted(saved) { return fresh(s,model,"Restored saved values"); }
         }
-        if action == "reset" {
-            message = "Restored saved values";
-        }
-        if action == "save" {
-            let current = ui.model(p);
-            let payload = encode_design(current)?;
-            match storage.save_versioned(APP, "edition", 1, payload) {
-                ok(_) {
-                    p = ui.replace(p, f.commit(current)?, ui.controls(p))?;
-                    message = if storage.persistent() {
-                        "Saved locally"
-                    } else {
-                        "Saved for this session"
-                    };
-                    print(f"Saved {f.value(current,"title")?} / {f.number(current,"copies")?} prints");
-                }
-                err(_) {
-                    message = "Unable to save this edition";
-                }
+        s.panel = ui.replace(p,old,ui.controls(p))?;
+        s.status = "Unable to reload. Kept local edits.";
+        return ok(s);
+    }
+    let now = ui.model(p);
+    let mut changed = false;
+    if now != old {
+        for item in f.fields(now) {
+            let value = f.value(now,item.name)?;
+            if value != f.value(old,item.name)? {
+                s.journal = f.draft_edit(s.journal,item.name,value)?;
+                changed = true;
             }
         }
     }
+    if action == "undo" || action == "redo" {
+        s.journal = if action == "undo" { f.undo(s.journal) } else { f.redo(s.journal) };
+        s.panel = ui.replace(p,f.draft_form(s.journal),ui.controls(p))?;
+        changed = true;
+    }
+    if action == "color" { s.dark = !s.dark; }
+    if changed {
+        s = history_buttons(s)?;
+        s.status = if f.dirty(ui.model(s.panel)) { "Unsaved changes" } else { "Ready" };
+    }
+    if action == "keep" || (changed && s.keeping) { s = remember(s); }
+    if action == "save" { s = attempt(s,[]); }
+    ok(s)
+}
+
+// Freeze the editor during review. Do not pass the click that opened
+// the comparison through to either decision button.
+fn advance_review(mut Studio s, mut Choices review, art.Input event) -> result<Studio> {
+    review.panel = art.panel_input(review.panel,event)?;
+    if let some(action) = ui.action(review.panel) {
+        if action == "cancel" {
+            s.review = none();
+            s.status = "Comparison cancelled. Kept local edits.";
+            return ok(s);
+        }
+        let item = review.fields[list_len(review.decisions)];
+        push(review.decisions,(item,action == "local"));
+        if list_len(review.decisions) == list_len(review.fields) {
+            return ok(attempt(s,review.decisions));
+        }
+    }
+    s.review = some(review);
+    ok(s)
+}
+
+// Fit the longest allowed note into five lines. Mark line breaks and
+// tabs explicitly so the two versions remain distinguishable.
+fn comparison_value(art.Frame page, f32 x, text value, int ink) -> result<unit> {
+    let mut left = text_replace(text_replace(value,"\n","↵"),"\t","→");
+    if left == "" { left = "(empty)"; }
+    for i in 0..5 {
+        if left == "" { break; }
+        art.label(page,x,200.0+math.from_int(i)*21.0,text.take_chars(left,24),ink,
+            art.typeface("comfortable",1))?;
+        left = text.drop_chars(left,24);
+    }
+    ok(())
+}
+
+// Show one disagreement at a time with the values next to their actions.
+fn draw_review(art.Frame page, Choices review) -> result<unit> {
+    let style = art.panel_style(false);
+    let index = list_len(review.decisions);
+    let item = review.fields[index];
+    let field = option_ok_or(f.field(schema()?,item.name),"unknown print field")?;
+    art.clear(page,0xe0e9e6);
+    art.rounded_rect(page,67.0,48.0,666,423,12,0xfffdf4)?;
+    art.text(page,102.0,82.0,2,"EDITION CHANGED",style.ink)?;
+    let count = f"{index+1} / {list_len(review.fields)}";
+    art.label(page,626.0,82.0,count,style.muted,art.typeface("comfortable",1))?;
+    art.label(page,102.0,116.0,"Choose a version of "+field.label,style.ink,art.typeface("comfortable",1))?;
+    art.rect(page,101.0,154.0,282,160,0xf3eee4)?;
+    art.rect(page,417.0,154.0,282,160,0xe0e9e6)?;
+    art.text(page,119.0,172.0,1,"YOUR DRAFT",style.ink)?;
+    art.text(page,435.0,172.0,1,"SAVED EDITION",style.ink)?;
+    comparison_value(page,119.0,item.local,style.ink)?;
+    comparison_value(page,435.0,item.current,style.ink)?;
+    art.draw_panel(page,review.panel,style)
+}
+
+// Advance the active panel, then draw the resulting model and live proof.
+fn frame(art.Frame page, art.Input event, Studio old) -> result<option<Studio>> {
+    let mut s = old;
+    if let some(review) = old.review {
+        s = advance_review(old,review,event)?;
+    } else {
+        s = editor_step(old,event)?;
+    }
+    if let some(review) = s.review {
+        draw_review(page,review)?;
+        return ok(some(s));
+    }
+    let p = s.panel;
+    let dark = s.dark;
     let style = art.panel_style(dark);
     let form = ui.model(p);
     let stage = if dark {
@@ -226,16 +472,9 @@ fn frame(art.Frame page, art.Input event, Studio old) -> result<option<Studio>> 
     art.label(page, 43.0, 455.0, f"PROOF    /    {series} COPIES", style.ink, text_style)?;
     art.label(page, 43.0, 475.0, "COASTAL SERIES    /    01", style.muted, text_style)?;
     art.text(page, 380.0, 31.0, 2, "NEW EDITION", style.ink)?;
-    let state = if text_contains(message, "Unable") {
-        message
-    } else if f.dirty(form) {
-        "Unsaved changes"
-    } else {
-        message
-    };
-    art.label(page, 380.0, 59.0, state, style.muted, text_style)?;
-    art.draw_panel(page, p, style)?;
-    ok(some(Studio(p, dark, message)))
+    art.label(page,380.0,65.0,s.status,style.muted,text_style)?;
+    art.draw_panel(page,p,style)?;
+    ok(some(s))
 }
 
 fn test_print_studio_round_trip() -> result<unit> {

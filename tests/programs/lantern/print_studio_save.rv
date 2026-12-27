@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Build alongside examples/lantern/print_studio.rv in a private test store.
+use std env;
+use std forms as f;
+use std storage;
+use std test;
+use std ui;
+
+// Install an edit exactly as the editor would after accepting panel input.
+fn studio_edit(mut Studio s, text key, text value) -> result<Studio> {
+    s.journal = f.draft_edit(s.journal,key,value)?;
+    s.panel = ui.replace(s.panel,f.draft_form(s.journal),ui.controls(s.panel))?;
+    history_buttons(s)
+}
+
+// Restore validates the whole cursor history, including future steps
+// that could reintroduce a bad slider through Redo.
+fn test_studio_recovered_controls() -> result<unit> {
+    let base = f.start_draft(schema()?,SCOPE,24)?;
+    let broken = f.draft_edit(base,"sun","200")?;
+    test.expect(is_err(printable(broken)),"invalid current slider");
+    test.expect(is_err(printable(f.undo(broken))),"invalid future slider");
+    test.expect(is_err(printable(f.draft_edit(broken,"sun","50")?)),"invalid past slider");
+    test.expect(is_err(printable(f.draft_edit(base,"border","yes")?)),"invalid toggle");
+    test.expect(is_err(printable(f.draft_edit(base,"palette","red")?)),"invalid palette");
+    printable(f.draft_edit(base,"copies","")?)?;
+    ok(())
+}
+
+// Simulate closing, opening two windows, publishing a concurrent edit
+// and changing the published value again while a review is on screen.
+fn test_studio_reopen_and_review() -> result<unit> {
+    let some(work) = env.get("RUSTV_DESK_TEST") else { return err("run make check-lantern"); };
+    if work == "" || env.get("RUSTV_STORAGE_DIR") != some(work) || !storage.persistent() ||
+        is_some(storage.load(APP,"edition")?) || is_some(storage.load(APP,"recovery")?) {
+        return err("expected an empty temporary store");
+    }
+    let blank = initial()?;
+    test.expect(!ui.enabled(blank.panel,"undo"),"nothing to undo at startup");
+    let local = studio_edit(blank,"title","Ferry")?;
+    let editing = studio_edit(local,"copies","")?;
+    test.expect(is_none(storage.load(APP,"recovery")?),"recovery is opt-in");
+    let first = store_work(editing,true)?;
+    let reopened = initial()?;
+    test.expect(reopened.keeping && ui.enabled(reopened.panel,"undo"),"reopen history");
+    test.equal(f.value(ui.model(reopened.panel),"copies")?,"");
+    test.equal(f.undo(reopened.journal),f.undo(editing.journal));
+    let fixed = store_work(studio_edit(reopened,"copies","8")?,true)?;
+    test.expect(is_err(store_work(first,true)),"older tab cannot replace the draft");
+    let reset = fresh(first,schema()?,"Reverted")?;
+    test.expect(!reset.keeping,"older tab cannot clear the new draft");
+    test.equal(f.value(ui.model(initial()?.panel),"copies")?,"8");
+
+    let remote = studio_edit(blank,"title","Harbour")?;
+    let other = publish(studio_edit(remote,"note","Gallery")?,[])?;
+    test.expect(is_none(other.review),"first publication");
+    let review = publish(fixed,[])?;
+    let old = option_ok_or(review.review,"missing first comparison")?;
+    test.equal(list_len(old.fields),1);
+    test.equal(old.fields[0].name,"title");
+    test.equal(old.fields[0].current,"Harbour");
+    let later = publish(studio_edit(other,"title","Jetty")?,[])?;
+    let stale = publish(review,[(old.fields[0],true)])?;
+    let again = option_ok_or(stale.review,"stale choice was accepted")?;
+    test.equal(again.fields[0].current,"Jetty");
+    let saved = publish(stale,[(again.fields[0],true)])?;
+    test.equal(f.value(ui.model(saved.panel),"title")?,"Ferry");
+    test.equal(f.value(ui.model(saved.panel),"note")?,"Gallery");
+    test.equal(f.value(ui.model(saved.panel),"copies")?,"8");
+    test.expect(!saved.keeping && !f.dirty(ui.model(saved.panel)),"published clean state");
+    let clean = initial()?;
+    test.expect(!clean.keeping && !ui.enabled(clean.panel,"undo"),"retire published history");
+    let challenge = publish(studio_edit(later,"title","Reef")?,[])?;
+    let changed = option_ok_or(challenge.review,"missing final comparison")?;
+    let accepted_other = publish(challenge,[(changed.fields[0],false)])?;
+    test.equal(f.value(ui.model(accepted_other.panel),"title")?,"Ferry");
+    test.equal(f.value(ui.model(accepted_other.panel),"copies")?,"8");
+    ok(())
+}

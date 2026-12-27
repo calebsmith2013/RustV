@@ -871,6 +871,20 @@ The app stores each column in six bits and gets note frequencies from `music.fre
 
 With a Lantern SDK, run `rustv run examples/lantern/print_studio.rv`. Change the ink set with a click near either end of its control. Drag the sun height or focus it and use the arrow keys. Use Tab and Shift+Tab to change fields. A missing title or invalid date prevents a save and focuses the first error. Revert restores the last saved edition. Save edition replaces the application's `edition` slot in the `rustv.print-studio` storage namespace. It contains the title, palette, settings, pickup date and notes in plain text.
 
+**Undo** and **Redo** follow the last 24 edits across controls. Choose
+**Keep draft** to save the current order and update the recovery copy
+on each subsequent edit. The status line tells you whether it will survive
+closing the app. The copy includes deleted text in the undo history.
+Use sample data and keep secrets out of the notes.
+
+Reopen Print Studio to continue. **Save edition** compares your changes
+with the last published copy. If another editor changed the same field,
+choose **Use mine** or **Use saved** for each disagreement. **Cancel**
+returns to the draft. **Revert** reloads the published edition. A successful
+save or revert stops recovery writes and clears your copy if it is still
+current. The [draft API](api/forms.md#recover-unfinished-edits) also
+works without a window.
+
 Export the app and its [sample input](../examples/lantern/print_studio.json) to a single local web page with the Lantern Web component.
 
 ```sh

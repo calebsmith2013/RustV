@@ -185,6 +185,15 @@
     "goal": "2024-03-01\n00:00:00 UTC\n"
   },
   {
+    "id": "drafts",
+    "title": "Reopen a print order",
+    "description": "Two editors change the same title. Restore an unfinished form and its undo history, then keep the new print count from the other editor.",
+    "path": "docs/tutorials/drafts.rv",
+    "output": "Undo 1, redo 1\nFinish the number\nFerry or Harbour\nFerry x 4\n",
+    "challenge": "Choose the saved title in the conflict decision. Keep the new print count and leave the unfinished edit in the redo history.",
+    "goal": "Undo 1, redo 1\nFinish the number\nFerry or Harbour\nHarbour x 4\n"
+  },
+  {
     "id": "checkpoint",
     "title": "Save a checkpoint",
     "description": "Write a seven-byte save file and read it back. The first two bytes mark the file as RV. The score goes high byte first, while the signed offset goes low byte first. Choose Save checkpoint.bin to keep the file.",

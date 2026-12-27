@@ -3,6 +3,10 @@
 Start with [air_mail.rv](air_mail.rv) or [firefly_cove.rv](firefly_cove.rv)
 for game state and input. [color_study.rv](color_study.rv) and
 [ferry_assets.rv](ferry_assets.rv) show drawing and asset handling.
+[Print Studio](print_studio.rv) shows a live proof, cross-field undo and
+optional draft recovery. Its [replay](print_studio.json) completes an order.
+Open two windows to compare competing editions before saving.
+
 [Signal Desk](signal_desk.rv) edits a virtual table. Its [selection
 replay](signal_desk.json) and [batch review](signal_desk_review.json)
 exercise the same app. Open two native windows and edit the same wind

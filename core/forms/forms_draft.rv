@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Local edit history spans several controls. Save only the changed controls
+// and their history. A reopened form gets all other values from the caller.
+use std text;
+use std source as literal;
+
+eq struct Draft(private text scope, private Form data, private int limit,
+    private list<(int,text,text)> steps, private int cursor);
+eq struct Conflict(text name, text original, text local, text current);
+
+// Bind a new journal to one record and schema version. Start from a clean
+// form so the first undo never promotes a pending edit to a saved value.
+fn start_draft(Form saved, text scope, int limit) -> result<Draft> {
+    if text.byte_len(scope) == 0 || text.byte_len(scope) > 256 || !_clean(scope,false) {
+        return err("expected a draft scope of 1 to 256 bytes on one line");
+    }
+    if limit == 0 || limit > 256 { return err("expected a history limit of 1 to 256"); }
+    if saved != reset(saved) {
+        return err("start a draft from a clean form");
+    }
+    ok(Draft(scope,reset(saved),limit,list<(int,text,text)>(),0))
+}
+
+// Get a snapshot for the UI. Marking it visited or applying validation
+// rules never changes the values or history kept by this journal.
+fn draft_form(Draft journal) -> Form { journal.data }
+
+// Return counts of available undo and redo operations, in that order.
+fn history_size(Draft journal) -> (int,int) {
+    (journal.cursor,list_len(journal.steps) - journal.cursor)
+}
+
+// Keep one normalized edit, including locally invalid text. An unchanged
+// value preserves redo. Branching after undo discards only the old future.
+// When full, forget the oldest step but retain its effect on the form.
+fn draft_edit(mut Draft journal, text name, text value) -> result<Draft> {
+    if text.byte_len(value) > 1048576 { return err("draft value exceeds 1 MiB"); }
+    let i = _index(journal.data,name)?;
+    let old = journal.data.draft[i];
+    let next = edit(journal.data,name,value)?;
+    if old == next.draft[i] { return ok(journal); }
+    let begin = if journal.cursor == journal.limit { 1 } else { 0 };
+    let mut steps = journal.steps[begin..journal.cursor];
+    push(steps,(i,old,next.draft[i]));
+    journal.cursor = list_len(steps);
+    journal.steps = steps;
+    journal.data = next;
+    ok(journal)
+}
+
+// Undo one edit across all controls. At the oldest retained value the
+// journal stays unchanged.
+fn undo(mut Draft journal) -> Draft {
+    if journal.cursor > 0 {
+        journal.cursor -= 1;
+        let (i,before,_) = journal.steps[journal.cursor];
+        journal.data.draft[i] = before;
+    }
+    journal
+}
+
+// Reapply the next edit, if any. The latest value is a fixed point.
+fn redo(mut Draft journal) -> Draft {
+    if journal.cursor < list_len(journal.steps) {
+        let (i,_,after) = journal.steps[journal.cursor];
+        journal.data.draft[i] = after;
+        journal.cursor += 1;
+    }
+    journal
+}
+
+// Only a clean, current copy can supply values for untouched controls.
+// A change to the fields or enabled set needs a fresh restore.
+fn _draft_target(Draft journal, Form latest) -> result<unit> {
+    if latest != reset(latest) || latest.fields != journal.data.fields ||
+        latest.inactive != journal.data.inactive {
+        return err("expected a clean form with matching fields and enabled controls");
+    }
+    ok(())
+}
+
+// Find disagreements in field order. Independent changes, identical edits
+// and edits undone back to the original never need a decision.
+fn draft_conflicts(Draft journal, Form latest) -> result<list<Conflict>> {
+    _draft_target(journal,latest)?;
+    let mut found = list<Conflict>();
+    for i, field in latest.fields {
+        let old = journal.data.saved[i];
+        let mine = journal.data.draft[i];
+        let theirs = latest.saved[i];
+        if mine != old && theirs != old && mine != theirs {
+            push(found,Conflict(field.name,old,mine,theirs));
+        }
+    }
+    ok(found)
+}
+
+// Pass each displayed conflict back with true for local, false for current.
+// Recheck all three values against the latest form before making any edit.
+// The result is still a draft. Run validation rules and commit separately.
+fn merge_draft(Draft journal, mut Form latest, list<(Conflict,bool)> answers) -> result<Form> {
+    let disputed = draft_conflicts(journal,latest)?;
+    if list_len(disputed) != list_len(answers) {
+        return err("answer each current form conflict once");
+    }
+    let mut keep = map<text,bool>();
+    for i, (shown,local) in answers {
+        if shown != disputed[i] { return err("stale or reordered form conflict"); }
+        put(keep,shown.name,local);
+    }
+    for i, field in latest.fields {
+        if journal.data.draft[i] != journal.data.saved[i] && option_unwrap_or(map_get(keep,field.name),true) {
+            latest.draft[i] = journal.data.draft[i];
+        }
+    }
+    ok(latest)
+}
+
+// Bound the accumulated output before joining rows. The final newline
+// belongs to the format so an interrupted last row is detectable.
+fn _draft_size(int total, text row) -> result<int> {
+    let next = total + text.byte_len(row) + 1;
+    if next > 1048576 { return err("form draft exceeds 1 MiB"); }
+    ok(next)
+}
+
+// Encode only controls that changed or still appear in history. Each
+// starts with the original saved value and the value before its oldest
+// retained edit. A single cursor preserves undo and redo across controls.
+// This is plain text, including the undo history. Never store secrets.
+fn encode_draft(Draft journal) -> result<text> {
+    let mut first = map<int,text>();
+    for (i,before,_) in journal.steps {
+        if !map_contains(first,i) { put(first,i,before); }
+    }
+    let mut rows = list<text>();
+    let mut size = 0;
+    for i, field in journal.data.fields {
+        let old = journal.data.saved[i];
+        let value = journal.data.draft[i];
+        if old == value && !map_contains(first,i) { continue; }
+        let base = option_unwrap_or(map_get(first,i),value);
+        if text.byte_len(old) > 1048576 || text.byte_len(base) > 1048576 {
+            return err("draft value exceeds 1 MiB");
+        }
+        let row = text_join(["value",field.name,_kind_token(field.kind),
+            literal.quote(old),literal.quote(base)],"\t");
+        size = _draft_size(size,row)?;
+        push(rows,row);
+    }
+    let header = text_join(["draft","1",literal.quote(journal.scope),int_text(journal.limit),
+        int_text(journal.cursor),int_text(list_len(rows)),int_text(list_len(journal.steps))],"\t");
+    size = _draft_size(size,header)?;
+    for (i,_,after) in journal.steps {
+        let row = text_join(["edit",journal.data.fields[i].name,literal.quote(after)],"\t");
+        size = _draft_size(size,row)?;
+        push(rows,row);
+    }
+    if list_len(rows) == 0 { return ok(header + "\n"); }
+    ok(header + "\n" + text_join(rows,"\n") + "\n")
+}
+
+// Check dimensions before splitting into rows. Numeric columns use the
+// same bounded decimal parser as saved form designs.
+fn _draft_rows(text raw) -> result<list<text>> {
+    if text.byte_len(raw) > 1048576 || !text.ends_with(raw,"\n") {
+        return err("expected a complete form draft up to 1 MiB");
+    }
+    let mut lines = 0;
+    let mut tabs = 0;
+    for c in text.codepoints(raw) {
+        if c == 10 {
+            lines += 1;
+            if lines > 4353 { return err("too many draft rows"); }
+            tabs = 0;
+        } else if c == 9 {
+            tabs += 1;
+            if tabs > 6 { return err("too many draft columns"); }
+        } else if c < 32 || c == 127 { return err("unescaped character in draft"); }
+    }
+    ok(text.lines(raw))
+}
+
+// Preserve invalid input, but require the same newline normalization
+// used by edit. A saved value cannot bypass the current form's rules.
+fn _draft_value(Field field, text quoted) -> result<text> {
+    let value = literal.unquote(quoted)?;
+    if _normalize(field,value) != value { return err("noncanonical memo line ending"); }
+    ok(value)
+}
+
+// Reopen one record against its latest clean form. Resolve controls by
+// name, check their kinds and enabled state and replay into a private
+// copy. No saved validation flags or conflict decisions are trusted.
+fn restore_draft(Form latest, text scope, text raw) -> result<Draft> {
+    let rows = _draft_rows(raw)?;
+    let head = _design_row(rows,0,"draft",7)?;
+    if head[1] != "1" || literal.unquote(head[2])? != scope {
+        return err("wrong form draft version or scope");
+    }
+    let limit = _design_count(head[3])?;
+    let pos = _design_count(head[4])?;
+    let count = _design_count(head[5])?;
+    let total = _design_count(head[6])?;
+    let mut journal = start_draft(latest,scope,limit)?;
+    if pos > total || total > limit || list_len(rows) != 1 + count + total {
+        return err("inconsistent form draft counts");
+    }
+    let mut seen = set<int>();
+    let mut saved = latest.saved;
+    let mut values = latest.saved;
+    for n in 0..count {
+        let row = _design_row(rows,n+1,"value",5)?;
+        let i = _index(latest,row[1])?;
+        let field = latest.fields[i];
+        if set_contains(seen,i) || !enabled(latest,row[1]) || row[2] != _kind_token(field.kind) {
+            return err("duplicate or incompatible draft field");
+        }
+        set_insert(seen,i);
+        saved[i] = _draft_value(field,row[3])?;
+        values[i] = _draft_value(field,row[4])?;
+    }
+    // Build the history in one forward pass. Only the cursor position
+    // needs a snapshot. Replaying every edit through the public history
+    // operations would repeatedly copy the entire retained prefix.
+    let mut current = values;
+    let mut steps = list<(int,text,text)>();
+    for n in 0..total {
+        let row = _design_row(rows,1+count+n,"edit",3)?;
+        let i = _index(latest,row[1])?;
+        if !set_contains(seen,i) { return err("edit has no original field"); }
+        let after = _draft_value(latest.fields[i],row[2])?;
+        if values[i] == after { return err("empty draft step"); }
+        push(steps,(i,values[i],after));
+        values[i] = after;
+        if pos == n + 1 { current = values; }
+    }
+    journal.data.saved = saved;
+    journal.data.draft = current;
+    journal.steps = steps;
+    journal.cursor = pos;
+    ok(journal)
+}

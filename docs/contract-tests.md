@@ -1977,6 +1977,12 @@ areas. A failed cross-field rule must return to the page containing
 the invalid field. HTML rendering rejects a changed field definition
 even when all field names still match.
 
+Run `python3 tools/contracts.py stdlib.forms_draft --stage 2 --cases 512`
+to compare the undo window with independent snapshots at every step.
+Replays retain invalid values and the redo cursor. Changing a disputed
+field after review must invalidate the old answer. Truncated drafts,
+oversized rows, changed control kinds and duplicate answers are errors.
+
 ## Check pending edits and typed requests
 
 ```sh

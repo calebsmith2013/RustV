@@ -840,14 +840,19 @@ args	forms.date	name	label	initial
 args	forms.decode_design	raw
 args	forms.design	title	caption	controls	rules
 args	forms.dirty	form
+args	forms.draft_conflicts	journal	latest
+args	forms.draft_edit	journal	name	value
+args	forms.draft_form	journal
 args	forms.edit	form	name	value
 args	forms.enable	form	name	active
 args	forms.enabled	form	name
 args	forms.encode_design	plan
+args	forms.encode_draft	journal
 args	forms.field	form	name
 args	forms.fields	form
 args	forms.headings	plan
 args	forms.hint	field	help
+args	forms.history_size	journal
 args	forms.input	name	label	initial	limit
 args	forms.insert_field	plan	at	item
 args	forms.instantiate	plan
@@ -855,6 +860,7 @@ args	forms.integer	name	label	initial	minimum	maximum
 args	forms.issues	form
 args	forms.local_issue	form	name
 args	forms.memo	name	label	initial	limit
+args	forms.merge_draft	journal	latest	answers
 args	forms.message	form	name
 args	forms.move_field	plan	name	at
 args	forms.number	form	name
@@ -864,20 +870,24 @@ args	forms.page_for	plan	name
 args	forms.page_range	plan	page
 args	forms.pairs	form
 args	forms.recheck	previous	form
+args	forms.redo	journal
 args	forms.reject	form	name	message
 args	forms.remove_field	plan	name
 args	forms.replace_field	plan	name	item
 args	forms.required	field
 args	forms.reset	form
 args	forms.resolve	current	token	problems
+args	forms.restore_draft	latest	scope	raw
 args	forms.review	form
 args	forms.reviewed	current
 args	forms.rules	plan
 args	forms.slider	name	label	initial	minimum	maximum	step
+args	forms.start_draft	saved	scope	limit
 args	forms.submit	form
 args	forms.ticket	current
 args	forms.toggle	name	label	initial
 args	forms.touch	form	name
+args	forms.undo	journal
 args	forms.valid	form
 args	forms.value	form	name
 args	forms.with_page_breaks	plan	starts

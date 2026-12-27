@@ -12,6 +12,8 @@ Validate and submit a form. Import with `use std forms;`.
 | Describe a booking | `forms.create`, `forms.input`, `forms.memo` |
 | Guide the next edit | `forms.issues`, `forms.local_issue`, `forms.message`, `forms.touch` |
 | Read a complete submission | `forms.enable`, `forms.enabled`, `forms.bind` |
+| [Recover unfinished edits](../../docs/api/forms.md#recover-unfinished-edits) | `forms.start_draft`, `forms.draft_edit`, `forms.undo`, `forms.redo`, `forms.encode_draft`, `forms.restore_draft` |
+| Review another editor's changes | `forms.draft_conflicts`, `forms.merge_draft` |
 | Save a new reset point | `forms.changes`, `forms.commit`, `forms.reset` |
 | Validate related fields and ignore late replies | `forms.apply_rules`, `forms.review`, `forms.resolve` |
 

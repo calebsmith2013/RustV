@@ -9,6 +9,7 @@ Programs and replays for rendering, camera movement, collision and controls. Som
 - [`contacts.rv`](contacts.rv)
 - [Form Studio](form_studio.rv) covers editor changes, previews and concurrent saves. Its [HTTP checks](form_studio_web.rv) parse and serialize requests. The [project checks](form_studio_cli.rv) create both templates and exercise collision handling.
 - [`ink_capture.rv`](ink_capture.rv) checks the dimensions and full contents of Lantern Ink’s initial software frame on standard input.
+- [`print_studio_save.rv`](print_studio_save.rv) checks recovery across windows, redo validation and changes during review using an empty temporary store.
 - [`sdk_profile.rv`](sdk_profile.rv) verifies the installed driver’s record profile and library checksums for both Lantern kits.
 - [`signal_desk_save.rv`](signal_desk_save.rv) runs the table example against fresh temporary saves under `make check-lantern`. It changes the saved file twice while one window reviews an edit.
 

@@ -225,6 +225,21 @@ grammar excludes `@`. Rebuild the pane after a page change to reset
 capture and reveal the focus. Run
 `python3 tools/contracts.py --stage 2 stdlib.forms_design stdlib.forms_pages stdlib.ui_input`.
 
+### Recoverable form history
+
+`core/forms/forms_draft.rv` keeps a bounded list of normalized edits.
+For each affected field the file records its original saved value and
+the value immediately before its oldest retained edit. These can differ
+after eviction. Restore maps by name and kind and uses the latest clean
+form for untouched controls. Compare both the saved and current values
+before applying decisions. A successful merge still needs validation and
+a conditional write. Never persist prior approvals or reviewed choices.
+
+Check `python3 tools/contracts.py stdlib.forms_draft --stage 2 --cases 128`.
+`tests/sdk/lantern_build.py` runs `tests/programs/lantern/print_studio_save.rv`
+against a temporary store. Print Studio uses a separate recovery slot
+and a compare-and-replace blank marker to avoid clearing a newer draft.
+
 ## Image editors and split panes
 
 `core/ui/ui_canvas.rv` maps half-open edges up and pointer positions down. The 2²⁰ bounds keep products during anchored zoom in range. A divider keeps its last requested fraction through temporary layout constraints. Run `python3 tools/contracts.py --stage 2 --cases 256 stdlib.ui_canvas` to check inverse mappings, edge coordinates and capture rollback.

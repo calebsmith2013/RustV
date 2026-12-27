@@ -313,6 +313,7 @@ to take your own edits with you.
 | [Score the team](index.html#play/podium) | Use one generic function to collect names and scores, then award bonus points. |
 | [Encode bytes](index.html#play/bytes) | Convert buffers to and from hex. |
 | [Time a recording across midnight](index.html#play/midnight) | Convert a sample counter to a UTC finish time on leap day. |
+| [Reopen a print order](index.html#play/drafts) | Restore undo history and settle a disagreement between two editors. |
 | [Save a checkpoint](index.html#play/checkpoint) | Write a seven-byte save file, read it back and download it. |
 | [Read bit fields](index.html#play/masks) | Extract fields with shifts and masks. |
 | [Build a word counter](index.html#play/words) | Use an ordered map and write CSV. |
