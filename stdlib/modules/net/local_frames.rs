@@ -52,7 +52,7 @@ use crate::io::pipelines::rv__Peer as Peer;
 impl rustv_std::RvAction<(u64,), Result<Peer<LocalStream>, String>> for Dial {
     async fn rv_invoke(&mut self, (delay,): (u64,)) -> Result<Peer<LocalStream>, String> {
         if delay != 0 {
-            rustv_std::sleep_for(Duration::from_millis(delay)).await;
+            rustv_std::budget::pause(Duration::from_millis(delay)).await;
         }
         self.open().await
     }
@@ -79,6 +79,7 @@ mod frames {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/io_frame.rs"));
 }
 
+#[cfg(windows)]
 pub async fn rv_local_write_line(stream: LocalStream, line: String) -> Result<(), String> {
     bounded(stream.interval(), async {
         let packet = frames::rustv::rv_local_write_line(line);
@@ -94,7 +95,18 @@ struct LocalInput<R> {
     offset: usize,
 }
 
-impl<R: tokio::io::AsyncRead + Unpin> LocalInput<R> {
+trait LocalBytes {
+    async fn append(&mut self, data: &mut Vec<u8>, maximum: usize) -> io::Result<usize>;
+}
+
+#[cfg(any(windows, test))]
+impl<R: tokio::io::AsyncRead + Unpin> LocalBytes for R {
+    async fn append(&mut self, data: &mut Vec<u8>, maximum: usize) -> io::Result<usize> {
+        crate::net::socket_io::extend(self, data, maximum, maximum).await
+    }
+}
+
+impl<R: LocalBytes> LocalInput<R> {
     fn new(stream: R) -> Self {
         Self { stream, pending: Vec::new(), offset: 0 }
     }
@@ -125,7 +137,7 @@ impl<R: tokio::io::AsyncRead + Unpin> LocalInput<R> {
                         self.offset = 0;
                     }
                     let n = limit as usize;
-                    eof = crate::net::socket_io::extend(&mut self.stream, &mut self.pending, n, n).await? == 0;
+                    eof = self.stream.append(&mut self.pending, n).await? == 0;
                 }
             }
         }

@@ -287,9 +287,16 @@ pub mod env;
 #[cfg(unix)]
 #[path = "platform/unix_process.rs"]
 mod unix_process;
-#[cfg(all(unix, any(feature = "full", target_os = "linux", target_os = "android")))]
+#[cfg(unix)]
 #[path = "platform/unix_poll.rs"]
 mod unix_poll;
+#[cfg(unix)]
+mod unix_ready {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/unix_ready.rs"));
+}
+#[cfg(all(test, unix))]
+#[path = "tests/unit/unix_ready.rs"]
+mod unix_ready_tests;
 #[cfg(unix)]
 #[path = "platform/private_state.rs"]
 mod private_state;

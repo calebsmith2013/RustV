@@ -9,24 +9,20 @@ use std::{
     time::Duration,
 };
 use crate::task_gate::Mutex;
-use tokio::{
-    net::{
-        unix::{OwnedReadHalf, OwnedWriteHalf},
-        UnixListener, UnixStream,
-    },
-};
+use std::os::unix::net::UnixStream;
+#[path = "../platform/unix_dial.rs"]
+mod dial;
 
 pub type LocalStream = Arc<LocalConnection>;
 pub struct LocalConnection {
-    reader: Mutex<LocalInput<OwnedReadHalf>>,
-    writer: Mutex<OwnedWriteHalf>,
+    reader: Mutex<LocalInput<Socket>>,
+    writer: Mutex<Arc<UnixStream>>,
     interval: RwLock<Wait>,
 }
-fn connection(stream: UnixStream, interval: Wait) -> LocalStream {
-    let (reader, writer) = stream.into_split();
+fn connection(stream: Arc<UnixStream>, interval: Wait) -> LocalStream {
     Arc::new(LocalConnection {
-        reader: Mutex::new(LocalInput::new(reader)),
-        writer: Mutex::new(writer),
+        reader: Mutex::new(LocalInput::new(Socket(stream.clone()))),
+        writer: Mutex::new(stream),
         interval: RwLock::new(interval),
     })
 }
@@ -46,8 +42,9 @@ struct Dial {
 
 impl Dial {
     async fn open(&self) -> Result<Peer<LocalStream>, String> {
-        match UnixStream::connect(&self.path).await {
-            Ok(stream) => Ok(Peer::v_Ready(connection(stream, self.interval.clone()))),
+        match dial::open(&self.path).await {
+            Ok(Some(stream)) => Ok(Peer::v_Ready(connection(stream, self.interval.clone()))),
+            Ok(None) => Ok(Peer::v_Busy),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Peer::v_Missing),
             Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => Ok(Peer::v_Refused),
             Err(e) => Err(e.to_string()),
@@ -56,28 +53,64 @@ impl Dial {
 }
 include!("local_frames.rs");
 
-// Standard input can remain blocked after the peer closes. Use a standalone
-// pump thread so a short-lived relay can exit in either direction.
+struct Socket(Arc<UnixStream>);
+
+impl LocalBytes for Socket {
+    async fn append(&mut self, data: &mut Vec<u8>, maximum: usize) -> io::Result<usize> {
+        use std::io::Read;
+        // Only expose spare bytes while the syscall runs. Cancellation
+        // during the wait leaves exactly the partial frame we had read.
+        crate::unix_ready::perform(&self.0, false, |mut socket| {
+            let size = data.len();
+            data.resize(size + maximum, 0);
+            let result = socket.read(&mut data[size..]);
+            data.truncate(size + result.as_ref().copied().unwrap_or(0));
+            result
+        }).await
+    }
+}
+
+struct Packet<'a> {
+    stream: &'a Arc<UnixStream>,
+    data: &'a [u8],
+}
+
+impl rustv_std::RvAction<(u64,), Result<u64, String>> for Packet<'_> {
+    async fn rv_invoke(&mut self, (offset,): (u64,)) -> Result<u64, String> {
+        use std::io::Write;
+        let part = &self.data[offset as usize..];
+        crate::unix_ready::perform(self.stream, true, |mut socket| socket.write(part))
+            .await
+            .map(|written| written as u64)
+            .map_err(|error| error.to_string())
+    }
+}
+
+pub async fn rv_local_write_line(stream: LocalStream, line: String) -> Result<(), String> {
+    bounded(stream.interval(), async {
+        let packet = frames::rustv::rv_local_write_line(line);
+        let writer = stream.writer.lock().await;
+        let write = Packet { stream: &writer, data: packet.as_bytes() };
+        pipelines::rv__local_output(packet.len() as u64, write).await
+    }).await
+}
+
 pub async fn rv_local_forward_stdin(stream: LocalStream) -> Result<(), String> {
-    use std::os::fd::AsFd;
-    let owned = stream
-        .writer
-        .lock()
-        .await
-        .as_ref()
-        .as_fd()
-        .try_clone_to_owned()
-        .map_err(|e| e.to_string())?;
-    let socket = std::os::unix::net::UnixStream::from(owned);
-    let mut target = UnixStream::from_std(socket).map_err(|e| e.to_string())?;
-    let runtime = tokio::runtime::Handle::current();
+    use std::io::Write;
+    let socket = stream.writer.lock().await.clone();
     std::thread::Builder::new()
         .name("rustv-local-stdin".into())
         .spawn(move || {
-            pump_stdin(|bytes| runtime.block_on(crate::net::socket_io::send(&mut target, bytes)));
-            if let Ok(sock) = target.into_std() {
-                let _ = sock.shutdown(std::net::Shutdown::Both);
-            }
+            let mut target = &*socket;
+            pump_stdin(|bytes| loop {
+                match target.write(bytes) {
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        crate::unix_poll::writable(&*socket)?;
+                    }
+                    result => return result,
+                }
+            });
+            let _ = socket.shutdown(std::net::Shutdown::Both);
         })
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -85,7 +118,7 @@ pub async fn rv_local_forward_stdin(stream: LocalStream) -> Result<(), String> {
 
 pub type LocalListener = Arc<BoundLocalSocket>;
 pub struct BoundLocalSocket {
-    listener: UnixListener,
+    listener: Arc<std::os::unix::net::UnixListener>,
     file: PathBuf,
     dev: u64,
     ino: u64,
@@ -129,7 +162,7 @@ pub async fn rv_local_bind(file: PathBuf) -> Result<Option<LocalListener>, Strin
         };
         let available = frames::rustv::rv_local_bind(
             existing.as_ref().map(|meta| meta.file_type().is_socket()),
-            || match std::os::unix::net::UnixStream::connect(&file) {
+            || match dial::probe(&file) {
                 Ok(_) => Ok(true),
                 Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => Ok(false),
                 Err(error) => Err(error.to_string()),
@@ -155,16 +188,14 @@ pub async fn rv_local_bind(file: PathBuf) -> Result<Option<LocalListener>, Strin
     })
     .await
     .map_err(|e| e.to_string())?;
-    bound
-        .map(|(listener, file, dev, ino)| {
-            Ok(Arc::new(BoundLocalSocket {
-                listener: UnixListener::from_std(listener).map_err(|e| e.to_string())?,
-                file,
-                dev,
-                ino,
-            }))
+    Ok(bound.map(|(listener, file, dev, ino)| {
+        Arc::new(BoundLocalSocket {
+            listener: Arc::new(listener),
+            file,
+            dev,
+            ino,
         })
-        .transpose()
+    }))
 }
 
 pub async fn rv_local_accept(
@@ -172,8 +203,21 @@ pub async fn rv_local_accept(
     timeout_ms: u64,
 ) -> Result<Option<LocalStream>, String> {
     accept_with(timeout_ms, async {
-        let (stream, _) = listener.listener.accept().await?;
-        Ok(connection(stream, pipelines::rv_local_timeout(0).await))
+        let stream = loop {
+            match listener.listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    if timeout_ms == 0 {
+                        return std::future::pending().await;
+                    }
+                    crate::unix_ready::wait(&listener.listener, false).await?;
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        stream.set_nonblocking(true)?;
+        Ok(connection(Arc::new(stream), pipelines::rv_local_timeout(0).await))
     })
     .await
 }

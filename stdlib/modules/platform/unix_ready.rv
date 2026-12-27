@@ -1,0 +1,162 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Readiness only promises a retry. A cancelled wait must never consume
+// a byte or accept a connection on behalf of a caller which has left.
+use super::unix_poll::{self, Source};
+use std::{
+    collections::BTreeMap,
+    future::poll_fn,
+    io::{self, Write},
+    os::fd::AsFd,
+    os::unix::net::UnixStream,
+    sync::{Arc, Mutex},
+    task::{Poll, Waker},
+};
+
+struct Pending {
+    file: Source,
+    output: bool,
+    wake: Waker,
+}
+
+#[derive(Default)]
+struct Queue {
+    next: u128,
+    waiting: BTreeMap<u128, Pending>,
+    done: BTreeMap<u128, io::Result<()>>,
+}
+
+struct Driver {
+    queue: Mutex<Queue>,
+    changed: UnixStream,
+}
+
+impl Driver {
+    // A registration is level-triggered. A full control socket already
+    // guarantees the watcher will refresh its snapshot.
+    fn refresh(&self) -> io::Result<()> {
+        let mut control = &self.changed;
+        loop {
+            match control.write(&[1]) {
+                Ok(_) => return ok(()),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return ok(()),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    // The poll thread borrows descriptors from this snapshot, never from
+    // a task. Closing and reusing a descriptor cannot satisfy another wait.
+    fn watch(&self, UnixStream control) {
+        loop {
+            let (ids, sources): (Vec<_>, Vec<_>) = self.queue.lock().unwrap().waiting.iter()
+                .map(|(&id, item)| (id, (item.file.clone(), item.output))).unzip();
+            let events = unix_poll::ready(&control, &sources);
+            drop(sources);
+            if matches!(&events, Err(error) if error.kind() == io::ErrorKind::Interrupted) {
+                continue;
+            }
+            let mut ready = Vec::new();
+            let mut queue = self.queue.lock().unwrap();
+            for (at, id) in ids.into_iter().enumerate() {
+                let result = match &events {
+                    Ok(flags) if !flags[at] => continue,
+                    Ok(_) => Ok(()),
+                    Err(error) => Err(error.raw_os_error().map(io::Error::from_raw_os_error)
+                        .unwrap_or_else(|| io::Error::from(error.kind()))),
+                };
+                if let Some(item) = queue.waiting.remove(&id) {
+                    queue.done.insert(id, result);
+                    ready.push(item);
+                }
+            }
+            drop(queue);
+            for item in ready { item.wake.wake(); }
+        }
+    }
+}
+
+// Start at the first pending operation. A socket or thread creation error
+// belongs to that caller and does not prevent a later retry.
+fn shared() -> io::Result<Arc<Driver>> {
+    static INSTANCE: Mutex<Option<Arc<Driver>>> = Mutex::new(None);
+    let mut slot = INSTANCE.lock().unwrap();
+    if let Some(driver) = &*slot { return ok(driver.clone()); }
+    let (control, changed) = UnixStream::pair()?;
+    control.set_nonblocking(true)?;
+    changed.set_nonblocking(true)?;
+    let driver = Arc::new(Driver { queue: Mutex::new(Queue::default()), changed });
+    let worker = driver.clone();
+    std::thread::Builder::new().name("rustv-poll".into()).spawn(move || worker.watch(control))?;
+    *slot = Some(driver.clone());
+    ok(driver)
+}
+
+struct Registration {
+    driver: Arc<Driver>,
+    ticket: Option<u128>,
+}
+
+impl Drop for Registration {
+    // If cancellation wins before the snapshot returns, discard the
+    // waiter now. Otherwise discard the unobserved completion.
+    fn drop(&mut self) {
+        if let Some(id) = self.ticket.take() {
+            let mut queue = self.driver.queue.lock().unwrap();
+            let old = queue.waiting.remove(&id);
+            queue.done.remove(&id);
+            drop(queue);
+            if old.is_some() { let _ = self.driver.refresh(); }
+        }
+    }
+}
+
+// Register once per WouldBlock. A new poll can move the same future to
+// another executor, so replace its waker without changing the ticket.
+pub(super) async fn wait<T: AsFd + Send + Sync + 'static>(&Arc<T> file, bool output) -> io::Result<()> {
+    let mut claim = Registration { driver: shared()?, ticket: None };
+    await_rust(poll_fn(|cx| {
+        let wake = cx.waker().clone();
+        let mut queue = claim.driver.queue.lock().unwrap();
+        if let Some(id) = claim.ticket {
+            if let Some(result) = queue.done.remove(&id) {
+                claim.ticket = None;
+                return Poll::Ready(result);
+            }
+            let item = queue.waiting.get_mut(&id).unwrap();
+            let old = std::mem::replace(&mut item.wake, wake);
+            drop(queue);
+            drop(old);
+        } else {
+            queue.next += 1;
+            let id = queue.next;
+            queue.waiting.insert(id, Pending { file: file.clone(), output, wake });
+            claim.ticket = Some(id);
+            drop(queue);
+            if let Err(error) = claim.driver.refresh() { return Poll::Ready(Err(error)); }
+        }
+        Poll::Pending
+    }))
+}
+
+// Try the nonblocking operation before registering and again after any
+// wakeup. Another task may have consumed the same readiness indication.
+pub(super) async fn perform<T, U, F>(&Arc<T> file, bool output, mut F operation) -> io::Result<U>
+where
+    T: AsFd + Send + Sync + 'static,
+    F: FnMut(&T) -> io::Result<U>,
+{
+    loop {
+        let result = await_rust(poll_fn(|cx| rustv_std::budget::attempt(cx, |_| {
+            Poll::Ready(operation(file))
+        })));
+        match result {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                await_rust(wait(file, output))?;
+            }
+            result => return result,
+        }
+    }
+}

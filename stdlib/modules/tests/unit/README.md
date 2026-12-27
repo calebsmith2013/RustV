@@ -6,6 +6,7 @@ These tests use private state in their owning modules. Keep the public
 | Checks | What they exercise |
 | --- | --- |
 | [Input blocks](input_blocks.rs) and [local input](local_input.rs) | Buffer boundaries, partial reads and message framing |
+| [Unix readiness](unix_ready.rs) | Waker replacement, cancellation, simultaneous interests and hangup |
 | [Socket I/O](socket_io.rs) | Vectored operations and transfer progress |
 | [Buffers](task_buffer.rs) and [cache](task_cache.rs) | Task storage, replacement and value lifetimes |
 | [Channels](task_channels.rs) | Stream producer cancellation on close and final receiver drop |

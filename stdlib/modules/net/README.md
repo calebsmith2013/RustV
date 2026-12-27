@@ -6,7 +6,7 @@ Host sockets, local transports, TLS clients and servers and WebSocket integratio
 - [Socket operations](net_host.rv) bind TCP and UDP, resolve addresses and transfer ownership of a plaintext socket during a verified upgrade.
 - [TLS transport](tls_client.rv) loads server identities, replaces them for future handshakes and supplies the asynchronous read, write, flush and shutdown operations that the RustV state machine requests from rustls.
 - [Shared writes](net_output.rs) pass partial prefix and payload writes back to the RustV write loop.
-- [Local sockets](local_socket.rs) connect processes on one host. The [Windows adapter](local_socket_windows.rs) uses named pipes.
+- [Local sockets](local_socket.rs) connect processes on one host. On Unix the [readiness queue](../platform/unix_ready.rv) handles accepts, reads and writes. The [Windows adapter](local_socket_windows.rs) uses named pipes.
 - [WebSockets](net_websocket.rs) connect the frame parser to sockets and verified TLS.
 
 The socket and TLS sources use native RustV. [Socket I/O](socket_io.rv) polls one operation at a time and discards unused receive space on cancellation. `make build/net_host.rs build/socket_io.rs build/tls_client.rs` lowers them into the SDK build directory. Run `python3 tools/contracts.py stdlib.net stdlib.net_tls stdlib.https` for local connection tests.

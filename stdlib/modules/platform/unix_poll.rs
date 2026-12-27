@@ -7,6 +7,7 @@ use std::{
 };
 
 const POLLIN: i16 = 1;
+const POLLOUT: i16 = 4;
 
 #[repr(C)]
 struct Slot<'a> {
@@ -51,6 +52,36 @@ fn wait(slots: &mut [Slot<'_>], timeout: c_int) -> io::Result<bool> {
         return Err(io::Error::last_os_error());
     }
     Ok(result > 0)
+}
+
+pub(super) type Source = std::sync::Arc<dyn AsFd + Send + Sync>;
+
+// Wait for reads, writes, hangups or errors without holding the queue
+// lock. Only drain the internal wake socket. The task owns all user I/O.
+pub(super) fn ready(control: &std::os::unix::net::UnixStream, files: &[(Source, bool)]) -> io::Result<Vec<bool>> {
+    use io::Read;
+    let mut slots = Vec::with_capacity(files.len() + 1);
+    slots.push(input(control));
+    for (file, output) in files {
+        slots.push(Slot {
+            fd: file.as_fd(),
+            events: if *output { POLLOUT } else { POLLIN },
+            received: 0,
+        });
+    }
+    wait(&mut slots, -1)?;
+    if slots[0].received != 0 {
+        let mut wake = control;
+        let _ = wake.read(&mut [0; 1024]);
+    }
+    Ok(slots[1..].iter().map(|slot| slot.received != 0).collect())
+}
+
+// The isolated stdin relay may block without occupying a task worker.
+pub(super) fn writable(file: &impl AsFd) -> io::Result<()> {
+    let mut slot = input(file);
+    slot.events = POLLOUT;
+    wait(&mut [slot], -1).map(|_| ())
 }
 
 #[cfg(feature = "full")]

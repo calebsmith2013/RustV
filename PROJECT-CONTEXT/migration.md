@@ -475,7 +475,13 @@ adapter compares device and inode before unlinking a refused socket.
 On Windows the ownership check precedes reuse and a pipe is never
 unlinked. Check collisions with `python3 tests/library/streams.py`.
 `core/io/io.rv` sets the reply budget for `local_exchange_line` and
-distinguishes absent and refused addresses from a busy pipe. The
+distinguishes absent and refused addresses from a busy pipe or Unix
+listener. Use `rustv_std::budget::pause` for the retry delay so both
+standalone and hosted callers use their own clock. On the Linux and Android architectures checked in
+`tests/programs/runtime/unix_process.c` and on Apple targets, use
+`stdlib/modules/platform/unix_dial.rs` for nonblocking opens and live
+listener probes. Wait for writability and check the socket error after
+an in-progress connect. Other Unix ABIs keep the hosted constructor. The
 adapter wraps one timer around the entire `local_connect` retry
 loop, including each sleep. Zero disables that timer. `local_timeout` decodes a stream interval once
 on open or update. Read its snapshot before a timed operation, then
@@ -483,6 +489,18 @@ release the interval lock before waiting on either half of the stream. `local_ac
 uses a single poll for zero, even when another Windows caller holds
 the listener mutex. Put that lock inside the timed future. A timeout
 returns `none()` from accept and an error from a message operation.
+On Unix, try the nonblocking listener before registering with
+`stdlib/modules/platform/unix_ready.rv`. A single thread polls a snapshot
+of owned descriptors through `unix_poll.rs`. Readiness can race another
+caller. Always retry the operation in the task. Dropping a wait unregisters
+its ticket and interrupts the watcher, without accepting a peer. The same queue wakes local stream reads and
+writes. `unix_ready.rv` charges a turn for each syscall. Append to the
+partial frame only while the read itself runs. The RustV `_local_output`
+loop in `core/io/io.rv` advances only by the number of bytes written.
+Keep a single deadline and writer guard around the entire line. The
+isolated stdin relay can wait synchronously for output, even after the
+caller has returned.
+Run `python3 tests/stages/io_scopes.py` and `python3 tests/library/streams.py`.
 `local_frames.rs` lends the pinned operation to each policy through
 `RvAction`. Pass a concrete `Dial` to the RustV connect loop. Two nested `AsyncFn` borrows prevented `task.submit` from establishing `Send`. Exercise a submitted connection with `python3 tools/contracts.py stdlib.io` and `build/rustv2 check ports/gitbox/*.rv`. Check cancellation with `python3 tests/stages/io_scopes.py`.
 In `io_local.rs` the explicit `rv_local_accept`, `rv_local_connect` and `rv_local_timeout`

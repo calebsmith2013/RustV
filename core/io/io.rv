@@ -227,3 +227,16 @@ fn _local_message<T>(_LocalWait mode, mut fn(_LocalWait) -> option<result<T>> wa
     };
     outcome
 }
+
+// Write one framed local message without releasing the writer between
+// short transfers. Leave cancellation and the deadline around the whole line.
+fn _local_output(int length, mut fn(int) -> result<int> write) -> result<unit> {
+    let mut offset = 0;
+    while offset < length {
+        let count = write(offset)?;
+        if count == 0 { return err("write zero"); }
+        if count > length-offset { return err("socket write exceeded the buffer size"); }
+        offset += count;
+    }
+    ok(())
+}

@@ -299,10 +299,11 @@ build/rustv_audio_device.rs: stdlib/audio_device/lib.rv
 PCM_DRIVERS := build/pcm_alsa.rs build/pcm_audio_queue.rs build/pcm_wave_out.rs build/pcm_unavailable.rs
 $(PCM_DRIVERS): build/pcm_%.rs: stdlib/audio_device/%.rv
 build/shared_modules.rs: stdlib/modules/shared_modules.rv
-NATIVE_ADAPTERS := $(CODEC_ADAPTERS) build/shared_modules.rs build/hash_compare.rs build/task_buffer.rs build/task_blocking.rs build/task_timers.rs build/task_budget.rs build/task_children.rs build/task_serial.rs build/task_clock.rs build/task_worker.rs build/task_gate.rs build/task_cache.rs build/task_pool.rs build/task_jobs.rs build/task_channels.rs build/task_error.rs build/task_set.rs build/task_signal.rs build/net_host.rs build/socket_io.rs build/tls_client.rs \
+NATIVE_ADAPTERS := $(CODEC_ADAPTERS) build/shared_modules.rs build/hash_compare.rs build/task_buffer.rs build/task_blocking.rs build/task_timers.rs build/task_budget.rs build/task_children.rs build/task_serial.rs build/task_clock.rs build/task_worker.rs build/task_gate.rs build/task_cache.rs build/task_pool.rs build/task_jobs.rs build/task_channels.rs build/task_error.rs build/task_set.rs build/task_signal.rs build/unix_ready.rs build/net_host.rs build/socket_io.rs build/tls_client.rs \
     build/http_listener.rs build/http_server.rs
 build/http_listener.rs build/http_server.rs: build/%.rs: stdlib/modules/http/%.rv
 build/hash_compare.rs: stdlib/modules/hash/hash_compare.rv
+build/unix_ready.rs: stdlib/modules/platform/unix_ready.rv
 build/net_host.rs build/socket_io.rs build/tls_client.rs: build/%.rs: stdlib/modules/net/%.rv
 # Keep the synchronous compiler's Series type definitions identical in
 # the SDK. The generated series adapter and its types live side by side.

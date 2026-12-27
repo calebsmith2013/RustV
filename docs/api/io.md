@@ -343,7 +343,7 @@ fn main() -> result<unit> {
 
 ### `io.local_connect`
 
-Connect to a Unix socket and apply the millisecond timeout to the connection and subsequent I/O. A missing or refused socket gives `none()`. Zero disables the timeout.
+Connect to a Unix socket and apply the millisecond timeout to the connection and subsequent I/O. A missing or refused socket gives `none()`. A busy listener can take several attempts. They share the original timeout. Zero disables the timeout.
 
 ### `io.local_exchange_line`
 
