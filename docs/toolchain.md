@@ -203,7 +203,7 @@ for resolving two libraries with the same module and type names.
 
 From a project root or its `src` directory, open `rustv env`. Use **Ctrl+N** for a new name, **Enter** to replace the selected value, **Ctrl+K** to remove it, **Ctrl+O** to write and **Ctrl+X** to exit. Use the arrow keys to navigate. **Ctrl+U** clears the active field and **Ctrl+C** cancels it. Value fields start empty and display a mask. Pressing Enter with an empty field stores an empty value.
 
-The full-screen editor uses a Unix terminal with system `stty`. Use `rustv env --line` for a prompt with `list`, `set NAME`, `unset NAME`, `save` and `quit`. Other terminals use this mode automatically. Pass `--project DIRECTORY` to select a different RustV project root.
+The full-screen editor uses [`terminal.with_screen`](api/terminal.md#read-individual-keys-in-the-alternate-screen) on Linux, macOS and Windows consoles with virtual terminal support. The SDK saves the terminal modes and restores them when you leave. Use `rustv env --line` for a prompt with `list`, `set NAME`, `unset NAME`, `save` and `quit`. Other terminals use this mode automatically. Pass `--project DIRECTORY` to select a different RustV project root.
 
 ```sh
 rustv env --set DATABASE_URL

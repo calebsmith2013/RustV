@@ -1,0 +1,109 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Borrow both handles from the standard streams for the whole callback.
+// Never reopen a console when the caller redirected a stream.
+use std::{
+    ffi::c_void,
+    io::{self, IsTerminal},
+    os::windows::io::{AsHandle, AsRawHandle, BorrowedHandle},
+};
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Read the flags for a live console buffer.
+    fn GetConsoleMode(*mut c_void handle, *mut u32 mode) -> i32;
+    // Update only the console buffer named by the handle.
+    fn SetConsoleMode(*mut c_void handle, u32 mode) -> i32;
+}
+
+// Read a mode word without changing it.
+fn mode(BorrowedHandle<'_> handle) -> io::Result<u32> {
+    let mut flags = 0;
+    // SAFETY: the handle is borrowed and the flags outlive this call.
+    if unsafe { GetConsoleMode(handle.as_raw_handle(), &mut flags) } == 0 {
+        return err(io::Error::last_os_error());
+    }
+    ok(flags)
+}
+
+// Report errors before any input prompt is displayed.
+fn apply(BorrowedHandle<'_> handle, u32 flags) -> io::Result<()> {
+    // SAFETY: the handle is borrowed and no pointer is retained.
+    if unsafe { SetConsoleMode(handle.as_raw_handle(), flags) } == 0 {
+        return err(io::Error::last_os_error());
+    }
+    ok(())
+}
+
+pub(super) struct Restore<'a> {
+    BorrowedHandle<'a> input,
+    u32 original,
+    bool changed,
+    option<(BorrowedHandle<'a>, u32)> output,
+}
+
+impl<'a> Restore<'a> {
+    // Save the original flags before touching the input handle.
+    fn save(&'a io::Stdin input) -> io::Result<Self> {
+        let handle = input.as_handle();
+        ok(Self { input: handle, original: mode(handle)?, changed: false, output: none() })
+    }
+
+    // Mark the input changed immediately after SetConsoleMode succeeds.
+    fn hide(&mut self, u32 flags) -> io::Result<()> {
+        apply(self.input, flags)?;
+        self.changed = true;
+        if mode(self.input)? & 4 != 0 {
+            return err(io::Error::other("terminal echo is still active"));
+        }
+        ok(())
+    }
+
+    // Restore both handles even if the first operation reports an error.
+    pub(super) fn restore(&mut self) -> io::Result<()> {
+        let input = if self.changed { apply(self.input, self.original) } else { ok(()) };
+        if is_ok(input) { self.changed = false; }
+        if let some((handle, original)) = self.output {
+            apply(handle, original)?;
+            self.output = none();
+        }
+        input
+    }
+}
+
+impl Drop for Restore<'_> {
+    // Retry outstanding updates when a callback fails or its future is dropped.
+    fn drop(&mut self) {
+        let _ = self.restore();
+    }
+}
+
+// Enable virtual terminal processing for output and individual input
+// events. Older console hosts can decline these flags and use line mode.
+pub(super) fn begin<'a>(&'a io::Stdin input, &'a io::Stdout output) -> io::Result<option<Restore<'a>>> {
+    let mut guard = Restore::save(input)?;
+    let handle = output.as_handle();
+    let original = mode(handle)?;
+    // ENABLE_PROCESSED_OUTPUT and ENABLE_VIRTUAL_TERMINAL_PROCESSING.
+    if is_err(apply(handle, original | 0x0005)) { return ok(none()); }
+    guard.output = some((handle, original));
+    // Use virtual terminal input with processed, line and echo input off.
+    let flags = (guard.original & !0x0007) | 0x0200;
+    if is_err(guard.hide(flags)) {
+        guard.restore()?;
+        return ok(none());
+    }
+    ok(some(guard))
+}
+
+// For an ordinary prompt preserve line editing and clear echo alone.
+pub(super) fn secret(text prompt) -> result<option<text>, text> {
+    let input = io::stdin();
+    if !input.is_terminal() { return super::prompted(&mut input.lock(), &prompt, true); }
+    let _lease = super::session::claim()?;
+    let mut guard = Restore::save(&input).map_err(|e| e.to_string())?;
+    guard.hide(super::read::rustv::rv__console_hidden(guard.original)).map_err(|e| e.to_string())?;
+    let answer = super::prompted(&mut input.lock(), &prompt, true);
+    guard.restore().map_err(|e| e.to_string())?;
+    answer
+}

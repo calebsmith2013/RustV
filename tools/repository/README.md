@@ -17,8 +17,9 @@ in the index, including files under hidden, tracked directories.
   [Windows](../../stdlib/windows/), [Android](../../stdlib/android/), [Lantern adapters](../../native/lantern/),
   [engine callbacks](../../native/synchronous/), [SDL adapters](../../stdlib/modules/sdl/README.md)
   and [portable SDL sources](../../stdlib/sdl/src/). Put a `//` description
-  immediately above the declaration, including its modifiers. Single-line
-  native attributes may appear between the note and the signature. A callback
+  immediately above the declaration, including its modifiers. Native
+  attributes can span multiple lines between the note and signature.
+  Leave no blank line between them. A callback
   type, quoted example or commented-out declaration adds no requirement.
 - [main.rv](main.rv) reports missing descriptions by file, line and name.
   Review each description with the implementation. This check detects

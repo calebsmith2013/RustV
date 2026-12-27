@@ -1,0 +1,203 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Unix terminal handles and exact restoration of the original termios record.
+use super::read::rustv;
+use std::{
+    ffi::c_int,
+    io::{self, IsTerminal},
+    mem::MaybeUninit,
+    os::fd::{AsFd, AsRawFd, BorrowedFd},
+};
+
+#[cfg(target_vendor = "apple")]
+type Flag = std::ffi::c_ulong;
+#[cfg(not(target_vendor = "apple"))]
+type Flag = u32;
+
+#[cfg(any(
+    target_env = "musl",
+    target_os = "android",
+    target_os = "aix",
+    target_os = "nto",
+    target_os = "solaris",
+    target_os = "illumos",
+    target_os = "cygwin",
+    target_os = "emscripten"
+))]
+type Request = c_int;
+#[cfg(not(any(
+    target_env = "musl",
+    target_os = "android",
+    target_os = "aix",
+    target_os = "nto",
+    target_os = "solaris",
+    target_os = "illumos",
+    target_os = "cygwin",
+    target_os = "emscripten"
+)))]
+type Request = std::ffi::c_ulong;
+
+// tcgetattr and tcsetattr use libc's struct termios. Preserve the opaque
+// speeds, control characters and padding. See tests/programs/runtime/tty_layout.c.
+#[repr(C, align(16))]
+#[derive(Clone, Copy)]
+struct Modes {
+    Flag input,
+    Flag output,
+    Flag control,
+    Flag local,
+    [MaybeUninit<u8>; 256] rest,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct Window {
+    u16 rows,
+    u16 columns,
+    u16 x_pixels,
+    u16 y_pixels,
+}
+
+extern "C" {
+    // Copy the active terminal state into the supplied storage.
+    #[cfg_attr(
+        all(target_os = "linux", target_env = "gnu", target_arch = "sparc64"),
+        link_name = "tcgetattr@GLIBC_2.2"
+    )]
+    fn tcgetattr(c_int fd, *mut Modes modes) -> c_int;
+    // Apply the saved or modified state on this descriptor.
+    #[cfg_attr(
+        all(target_os = "linux", target_env = "gnu", target_arch = "sparc64"),
+        link_name = "tcsetattr@GLIBC_2.2"
+    )]
+    fn tcsetattr(c_int fd, c_int action, *const Modes modes) -> c_int;
+    // Query the screen using the platform's window size request.
+    fn ioctl(c_int fd, Request request, ...) -> c_int;
+}
+
+// Look up target-specific flags and request codes in the shared I/O policy.
+fn settings() -> rustv::rv__Tty {
+    rustv::rv__tty_settings(
+        std::env::consts::OS.into(),
+        std::env::consts::ARCH.into(),
+        cfg!(target_env = "musl"),
+    )
+}
+
+// Read character columns and rows from one attached stream.
+pub(crate) fn dimensions(impl AsFd + IsTerminal handle) -> option<(int, int)> {
+    if !handle.is_terminal() {
+        return none();
+    }
+    let mut size = Window::default();
+    let fd = handle.as_fd().as_raw_fd();
+    let request = settings().p_window as Request;
+    // SAFETY: TIOCGWINSZ fills one winsize. The stream and storage outlive the call.
+    if unsafe { ioctl(fd, request, &mut size as *mut Window) } < 0 {
+        return none();
+    }
+    some((size.columns.into(), size.rows.into()))
+}
+
+// Read the exact mode words and preserve every other byte for tcsetattr.
+fn current(BorrowedFd<'_> fd) -> io::Result<Modes> {
+    let mut value = MaybeUninit::<Modes>::zeroed();
+    // SAFETY: the buffer is aligned and larger than libc's termios.
+    if unsafe { tcgetattr(fd.as_raw_fd(), value.as_mut_ptr()) } < 0 {
+        return err(io::Error::last_os_error());
+    }
+    // SAFETY: all four flag words were initialized. The opaque suffix
+    // remains MaybeUninit storage and is transferred back without decoding.
+    ok(unsafe { value.assume_init() })
+}
+
+// Only the screen owner can change or restore the captured input mode.
+pub(super) struct Restore<'a> {
+    BorrowedFd<'a> fd,
+    rustv::rv__Tty tty,
+    option<Modes> saved,
+}
+
+impl Restore<'_> {
+    // Both arguments live for the duration of this immediate mode change.
+    fn apply(&self, &Modes modes) -> io::Result<()> {
+        // SAFETY: modes came from tcgetattr on this live descriptor.
+        if unsafe { tcsetattr(self.fd.as_raw_fd(), self.tty.p_now as c_int, modes) } < 0 {
+            return err(io::Error::last_os_error());
+        }
+        ok(())
+    }
+
+    // Some terminals only honor part of a request. Verify that input
+    // echo is off before any prompt can accept a confidential value.
+    fn hide(&mut self, Modes saved, &Modes modes) -> io::Result<()> {
+        self.saved = some(saved);
+        self.apply(modes)?;
+        if current(self.fd)?.local & self.tty.p_echo as Flag != 0 {
+            return err(io::Error::other("terminal echo is still active"));
+        }
+        ok(())
+    }
+
+    // Keep canonical input for a one-line prompt and restore it on return.
+    fn change(&mut self, bool quiet) -> io::Result<()> {
+        if !quiet { return self.restore(); }
+        let saved = current(self.fd)?;
+        let mut modes = saved;
+        modes.local = rustv::rv__tty_quiet(modes.local.into(), self.tty.p_echo) as Flag;
+        self.hide(saved, &modes)
+    }
+
+    // Keep the saved copy on failure so Drop makes a second attempt.
+    pub(super) fn restore(&mut self) -> io::Result<()> {
+        if let some(saved) = &self.saved {
+            self.apply(saved)?;
+            self.saved = none();
+        }
+        ok(())
+    }
+}
+
+impl Drop for Restore<'_> {
+    // Cover unwinding, cancelled callbacks and failed explicit restoration.
+    fn drop(&mut self) {
+        let _ = self.restore();
+    }
+}
+
+// Enter byte-at-a-time input without changing output processing, parity
+// or the baud rate. The C library selects the target's control indexes.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) fn begin<'a>(&'a io::Stdin input, &io::Stdout _output) -> io::Result<option<Restore<'a>>> {
+    extern "C" {
+        // Adjust a private copy of the caller's termios settings in place.
+        fn cfmakeraw(*mut Modes modes);
+    }
+    let mut guard = Restore { fd: input.as_fd(), tty: settings(), saved: none() };
+    let saved = current(guard.fd)?;
+    let mut modes = saved;
+    // SAFETY: the structure was initialized on this target by tcgetattr.
+    unsafe { cfmakeraw(&mut modes); }
+    modes.output = saved.output;
+    modes.control = saved.control;
+    guard.hide(saved, &modes)?;
+    ok(some(guard))
+}
+
+// Read a hidden line under the same input lease as the screen editor.
+pub(super) fn secret(text prompt) -> result<option<text>, text> {
+    let stdin = io::stdin();
+    // Serialize mode changes with readers sharing the process's stdin.
+    let _lease = if stdin.is_terminal() { some(super::session::claim()?) } else { none() };
+    let mut input = stdin.lock();
+    let mut guard = Restore {
+        fd: stdin.as_fd(),
+        tty: settings(),
+        saved: none(),
+    };
+    rustv::rv__tty_prompt(
+        stdin.is_terminal(),
+        |quiet| guard.change(quiet).map_err(|e| e.to_string()),
+        || super::prompted(&mut input, &prompt, true),
+    )
+}

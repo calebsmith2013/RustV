@@ -3030,6 +3030,7 @@ args	terminal.rgb	red	green	blue
 args	terminal.size
 args	terminal.stderr_colors
 args	terminal.stdout_colors
+args	terminal.with_screen	run
 args	test.Counterexample	seed	index	trial	original	value	reason	attempts
 args	test.advance	milliseconds
 args	test.check	seed	count	generate	shrink	verify

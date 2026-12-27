@@ -152,15 +152,16 @@ fn checked_operation<'a>(
         "algorithms" | "binary" | "error" | "graph" | "grid" | "history" | "iter" | "matrix" | "initrd" | "physics" | "autodiff" | "safetensors" | "multipart" | "sse" | "sensors" | "packed" | "datagrid" | "compression" | "decimal" | "tokenizer" | "transformer" | "http_stream" | "dsp" | "plot" | "strokes" | "vision" | "atlas" | "fat" | "disk" | "buffer" | "elf" | "pe" | "uefi" | "arduino" | "firmware" | "source" | "modbus" | "mqtt" | "wire" | "devices" | "html" | "webapp" | "ui" | "layout" | "forms" | "navigation" | "neural" | "tensor" | "music" | "numeric" |
         "option" | "parallel" | "ranges" | "result" | "stats" | "task" | "test" | "unicode" => module,
         "fs" | "io" => "file",
+        "terminal" => "terminal",
         _ => return Ok(None),
     };
     if let Some((arguments, callbacks)) = semantic_types::operation_layout(target) {
-        // Only callback-based file operations need special parsing. Other
-        // file operations keep the normal asynchronous I/O path.
-        if matches!(module, "fs" | "io") && callbacks.is_empty() { return Ok(None); }
+        // File and terminal callbacks borrow the caller until they return.
+        // Other operations keep the normal asynchronous I/O path.
+        if matches!(module, "fs" | "io" | "terminal") && callbacks.is_empty() { return Ok(None); }
         return Ok(Some(Operation { module, name, arguments, callbacks }));
     }
-    if matches!(module, "fs" | "io") { return Ok(None); }
+    if matches!(module, "fs" | "io" | "terminal") { return Ok(None); }
     let mut message = format!("unknown {kind} operation {module}.{name}");
     if let Some(best) = spelling::closest(name, semantic_types::operation_names(module)) {
         message.push_str(&format!("\n  = did you mean `{best}`?"));

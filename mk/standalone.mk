@@ -19,7 +19,7 @@ STANDALONE_GENERATED := shared_modules $(STANDALONE_SHARED) bytes error error_co
     json_snapshot_host json_source_host json_pages_host json_stream_host \
     json json_records json_scan storage_host process tree_walk fs fs_lexical fs_paths fs_read fs_stream fs_write \
     io io_frame io_input_blocks io_output_blocks io_read io_write read_prefix unix_ready pipe_jobs \
-    watch_queue watch_windows watch_snapshot inotify fsevents terminal toml wav wav_host
+    watch_queue watch_windows watch_snapshot inotify fsevents terminal terminal_session terminal_unix terminal_windows toml wav wav_host
 STANDALONE_GENERATED += command_modules db env_host syntax_host url_host
 STANDALONE_RUNTIME := blocking_jobs child_jobs ready_tasks timer_queue task_blocking task_children \
     task_budget task_serial task_timers mount_table unix_open

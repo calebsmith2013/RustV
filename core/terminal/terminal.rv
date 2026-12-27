@@ -146,3 +146,16 @@ fn size() -> option<Size> {
     }
     none()
 }
+
+
+// Ask the host to bracket the callback with a terminal lease and mode guards.
+host fn interact(fn() -> result<unit> run) -> result<bool>;
+
+// Run an interactive screen once, or return false without invoking the
+// callback when either stream is redirected or the terminal is unsuitable.
+fn with_screen(fn() -> result<unit> run) -> result<bool> {
+    if !io.stdin_terminal() || !io.stdout_terminal() || env.get("TERM") == some("dumb") {
+        return ok(false);
+    }
+    interact(run)
+}

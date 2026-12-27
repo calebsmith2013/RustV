@@ -1,0 +1,163 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Drive only a newly created project. Keep screen bytes and file values out
+// of assertions and diagnostic messages, including on failed test runs.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod console {
+    use std::{
+        ffi::c_int,
+        fs::{self, File},
+        io::{Read, Write},
+        mem::MaybeUninit,
+        os::fd::{AsRawFd, FromRawFd},
+        path::Path,
+        process::{Child, Command},
+        ptr,
+        sync::mpsc,
+        time::{Duration, Instant},
+    };
+
+    #[cfg(target_os = "linux")]
+    type Flag = u32;
+    #[cfg(target_os = "macos")]
+    type Flag = std::ffi::c_ulong;
+
+    // Read only the four leading mode words. Leave the target-specific
+    // speeds, control characters and padding opaque.
+    #[repr(C, align(16))]
+    struct Modes {
+        [Flag; 4] flags,
+        [MaybeUninit<u8>; 256] rest,
+    }
+
+    #[cfg_attr(target_os = "linux", link(name = "util"))]
+    unsafe extern "C" {
+        // Allocate two fresh descriptors at a known character size.
+        fn openpty(*mut c_int master, *mut c_int slave, *mut i8 name,
+                   *const Modes modes, *const [u16; 4] size) -> c_int;
+        // Borrow a live terminal descriptor for the duration of this call.
+        fn tcgetattr(c_int fd, *mut Modes modes) -> c_int;
+    }
+
+    // Duplicate the two ends with close-on-exec before starting a child.
+    fn pair() -> (File, File) {
+        let (mut a, mut b) = (-1, -1);
+        let size = [24, 80, 0, 0];
+        // SAFETY: both outputs are writable, size is a winsize record,
+        // and neither a name buffer nor an initial mode is requested.
+        unsafe {
+            assert_eq!(openpty(&mut a, &mut b, ptr::null_mut(), ptr::null(), &size), 0);
+            let master = File::from_raw_fd(a);
+            let slave = File::from_raw_fd(b);
+            (master.try_clone().unwrap(), slave.try_clone().unwrap())
+        }
+    }
+
+    // Read the actual mode, including any bits set before starting RustV.
+    fn flags(&File file) -> [Flag; 4] {
+        let mut value = MaybeUninit::<Modes>::uninit();
+        // SAFETY: the aligned storage covers termios on both test targets.
+        unsafe {
+            assert_eq!(tcgetattr(file.as_raw_fd(), value.as_mut_ptr()), 0);
+            value.assume_init().flags
+        }
+    }
+
+    struct Running(Child);
+
+    impl Drop for Running {
+        // Stop the test launcher on a timeout or failed assertion.
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    // Drain the master while the editor redraws. A screen may exceed the
+    // kernel's buffer even when the entire key sequence fits in one write.
+    fn exercise(&Path driver, &Path root, bool screen) {
+        let (mut master, slave) = pair();
+        let before = flags(&slave);
+        assert_ne!(before[3] & 8, 0);
+        let mut child = Running(Command::new(driver).arg("env").arg("--project").arg(root)
+            .env("TERM", if screen { "xterm-256color" } else { "dumb" })
+            .stdin(slave.try_clone().unwrap()).stdout(slave.try_clone().unwrap())
+            .stderr(slave.try_clone().unwrap()).spawn().unwrap());
+
+        let mut reader = master.try_clone().unwrap();
+        let (send, recv) = mpsc::sync_channel(8);
+        let drain = std::thread::spawn(move || {
+            let mut buf = [0; 4096];
+            while let ok(n) = reader.read(&mut buf) {
+                if n == 0 || send.send(buf[..n].to_vec()).is_err() { break; }
+            }
+        });
+        let deadline = Instant::now() + Duration::from_secs(300);
+        let mut wire = String::new();
+        let mut sent = false;
+        let mut stopped = false;
+        loop {
+            assert!(Instant::now() < deadline, "editor did not finish");
+            // Check exit before draining all pending output to avoid
+            // racing the final write. The parent keeps the slave open.
+            if !stopped {
+                if let some(status) = child.0.try_wait().unwrap() {
+                    assert!(status.success(), "editor command failed");
+                    stopped = true;
+                }
+            }
+            match recv.recv_timeout(Duration::from_millis(50)) {
+                ok(bytes) => wire.push_str(&String::from_utf8_lossy(&bytes)),
+                err(mpsc::RecvTimeoutError::Timeout) if stopped => break,
+                err(mpsc::RecvTimeoutError::Timeout) => continue,
+                err(_) => panic!("terminal closed early"),
+            }
+            assert!(wire.len() < 262144);
+            if !sent && screen && wire.contains("Values are hidden") {
+                assert_eq!(flags(&slave)[3] & 8, 0, "echo still active");
+                // Add a bracketed paste, then cancel an attempted replacement.
+                master.write_all(b"\x0eSCREEN_TEST\r\x1b[200~synthetic_72\x1b[201~\r").unwrap();
+                master.write_all(b"\rdiscard_23\x03\x0f\x18").unwrap();
+                sent = true;
+            } else if !sent && !screen && wire.contains("env> ") {
+                assert_eq!(flags(&slave), before);
+                master.write_all(b"list\nquit\n").unwrap();
+                sent = true;
+            }
+        }
+        assert!(sent);
+        assert_eq!(flags(&slave), before);
+        assert!(wire.contains("SCREEN_TEST"));
+        assert!(!wire.contains("synthetic_72") && !wire.contains("discard_23"));
+        if screen {
+            assert!(wire.contains("\x1b[?1049h\x1b[?2004h"));
+            assert!(wire.contains("************"));
+            assert!(wire.contains("\x1b[?2004l") && wire.contains("\x1b[?1049l"));
+        } else {
+            assert!(!wire.contains('\x1b'));
+        }
+        drop(slave);
+        drain.join().unwrap();
+        let saved = fs::read_to_string(root.join(".env")).unwrap();
+        assert!(saved.trim() == "SCREEN_TEST=\"synthetic_72\"");
+    }
+
+    // Refuse an existing project even if invoked outside the Makefile.
+    pub fn run() {
+        let mut args = std::env::args_os().skip(1);
+        let driver = args.next().unwrap();
+        let project = args.next().unwrap();
+        let root = Path::new(&project);
+        assert!(!root.try_exists().unwrap());
+        assert!(Command::new(&driver).arg("new").arg(root).status().unwrap().success());
+        exercise(Path::new(&driver), root, true);
+        exercise(Path::new(&driver), root, false);
+        println!("Screen editing, private values, terminal restoration and line fallback passed");
+    }
+}
+
+// Other platforms run the shared keyboard, display and project checks.
+fn main() {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    console::run();
+}

@@ -999,9 +999,11 @@ On Linux, `core/system/metric_text.rv` budgets one extra byte and counts the
 first LF when reading one line. Open files with the package's existing
 platform checks. Only `stdlib/modules/io/sample_text.rv` can discard a suffix from
 these single-use files. A shared cursor needs the buffered stream path.
-Unix prompt and size rules live in `core/io/io_read.rv`. Hold the
-stdin lock while `stdlib/modules/io/unix_terminal.rs` saves and restores
-the termios record so overlapping reads cannot exchange echo states.
+Unix prompt and size rules live in `core/io/io_read.rv`. The
+[terminal adapters](../native/terminal/README.md) share one nonblocking
+lease for private input and interactive screens. Hold the stdin lock for
+a single prompt. Never hold it across a screen callback, which reads
+from stdin itself. A per-platform guard restores the original modes.
 `python3 tests/library/streams.py` checks pseudo-terminal flags while
 the prompt is visible and after valid and invalid UTF-8. Verify sizes
 with `cc -std=c11 -fsyntax-only tests/programs/runtime/tty_layout.c`.

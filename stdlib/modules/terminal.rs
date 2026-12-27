@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Bind one screen size query. RustV selects the stream and formats colors.
+//! Bind screen size and scoped input. RustV selects streams and formats colors.
 
 #[allow(unused, nonstandard_style)]
 mod generated {
@@ -7,6 +7,8 @@ mod generated {
     use rustv_std::prelude::*;
 
     mod host {
+        pub(super) use crate::io::session::rv_interact;
+
         #[cfg(unix)]
         pub(super) async fn rv_dimensions(stream: u64) -> Option<(u64, u64)> {
             use crate::io::terminal::dimensions as read;
@@ -63,5 +65,5 @@ mod generated {
 
 pub use generated::{
     rv_Colors as Colors, rv_Size as Size, rv_foreground, rv_reset_foreground, rv_rgb, rv_size,
-    rv_stderr_colors, rv_stdout_colors,
+    rv_stderr_colors, rv_stdout_colors, rv_with_screen,
 };

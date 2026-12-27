@@ -14,10 +14,13 @@ bootstrap-report: build/rustv2
 
 .PHONY: check-project-tools
 check-project-tools: compiler build/rustv2
+	build/rustv2 project lower tests/stages/project/console.rv >build/check_project_console.rs
+	rustc --edition=2021 -Dwarnings build/check_project_console.rs -o build/check-project-console
 	build/rustv2 test tools/project/files.rv tools/project/env.rv tools/project/keys.rv tools/project/screen.rv tests/stages/project/env_test.rv
 	build/rustv2 test tools/project/files.rv tools/project/mcp.rv tools/project/rpc.rv tests/stages/project/mcp_test.rv
 	@set -eu; work=$$(mktemp -d build/.project-tools.XXXXXXXX); \
 	trap 'rm -rf "$$work"' EXIT; \
+	build/check-project-console build/rustv2 "$$work/console"; \
 	build/rustv1 new "$$work/demo"; \
 	printf '%s\n' synthetic_fixture | build/rustv1 env --project "$$work/demo" --set DEMO_KEY; \
 	test "$$(build/rustv2 env --project "$$work/demo" --example)" = DEMO_KEY=; \
@@ -322,6 +325,10 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/stats_table.rs build/stats_table-stage2.rs
 	build/rustv2 emit-module core/terminal/terminal.rv -o build/terminal-stage2.rs
 	cmp build/terminal.rs build/terminal-stage2.rs
+	@set -eu; for name in session unix windows; do \
+		build/rustv2 project lower native/terminal/$$name.rv >build/terminal_$$name-stage2.rs; \
+		cmp build/terminal_$$name.rs build/terminal_$$name-stage2.rs; \
+	done
 	build/rustv2 emit-module core/toml/toml.rv $(TOML_SOURCES) -o build/toml-stage2.rs
 	cmp build/toml.rs build/toml-stage2.rs
 	build/rustv2 emit-sync $(SEEDED_SOURCES) -o build/seeded-stage2.rs

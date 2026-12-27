@@ -60,3 +60,45 @@ Read the terminal dimensions in character cells as `columns` and `rows`.
 The first usable size wins. RustV checks stdout, stderr and stdin in
 that order and skips zero dimensions. If all three checks fail, the
 result is `none()`.
+
+## Read individual keys in the alternate screen
+
+A full-screen command can read a byte without waiting for Enter. This example
+shows a prompt, returns to the original screen after the first byte, and
+prints a message when the terminal cannot run an interactive session.
+
+```rustv
+use std io;
+use std terminal;
+
+fn wait_for_key() -> result<unit> {
+    io.write_text("Press a key to return.")?;
+    let key = io.read_byte(io.stdin())?;
+    if key == none() { return err("Input closed"); }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    if !terminal.with_screen(|| wait_for_key())? {
+        print("Interactive screen unavailable.");
+    }
+    ok(())
+}
+```
+
+### `terminal.with_screen`
+
+Run one callback with keyboard echo off and byte-at-a-time input. Return
+`ok(true)` after it succeeds. The callback can use `io.read_byte` and
+`io.write_text`. A key or a pasted string may produce multiple bytes.
+Bracketed paste is enabled for terminals that support it.
+
+Use `ok(false)` to choose a line or file interface. The callback is skipped
+when input or output is redirected, `TERM=dumb`, or a screen is unavailable
+on the target. Screen mode supports Linux, macOS and Windows consoles with
+virtual terminal input and output. A nested session or private prompt, an
+I/O failure or an error from the callback can return an error.
+
+The SDK leaves the alternate screen and restores the original terminal
+modes when the callback returns. It also attempts cleanup on cancellation.
+Always return from the callback. Forcing the process to exit can bypass cleanup.

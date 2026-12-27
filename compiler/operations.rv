@@ -46,8 +46,8 @@ fn native_statistics(text item) -> bool {
     }
 }
 
-// Look up a signature at most once. A regular file operation may be
-// supplied by the host. Only its callback forms need special parsing.
+// Look up a signature at most once. For file and terminal operations,
+// only callback forms borrow an asynchronous function argument.
 // When a callback can re-enter the caller, keep the nested future boxed.
 // JSON snapshots and worker-backed encoding also need indirection.
 copy struct LibraryCall(bool checked, bool direct);
@@ -56,7 +56,7 @@ fn library_operation(text module, mut fn() -> text item, mut fn() -> option<bool
     -> result<LibraryCall> {
     match module {
         "text" | "math" { return ok(LibraryCall(false,true)); }
-        "fs" | "io" { return ok(LibraryCall(header() == some(true),false)); }
+        "fs" | "io" | "terminal" { return ok(LibraryCall(header() == some(true),false)); }
         "json" {
             let direct = match item() {
                 "decode" | "from_value" | "encode_record" | "encode_record_pretty" |

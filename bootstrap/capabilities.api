@@ -3406,6 +3406,7 @@ call	terminal.rgb	FP---	-
 call	terminal.size	FP---	-
 call	terminal.stderr_colors	FP---	-
 call	terminal.stdout_colors	FP---	-
+call	terminal.with_screen	FP---	-
 call	test.Counterexample	FP---	-
 call	test.advance	FP---	-
 call	test.check	FP---	-

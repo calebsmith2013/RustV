@@ -1,4 +1,7 @@
-# Native game and canvas host
+# Native hosts
+
+[Terminal adapters](terminal/README.md) read the window dimensions, hide
+private input and restore screen sessions on return.
 
 The [engine API](../docs/api/engine.md) enters through the [synchronous
 bindings](synchronous/README.md). They lend the application a frame and

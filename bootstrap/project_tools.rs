@@ -6,9 +6,9 @@ use std::{
     env,
     ffi::OsString,
     fs,
-    io::{self, IsTerminal, Write},
-    path::{Path, PathBuf},
-    process::{Command, Stdio},
+    io::{self, IsTerminal},
+    path::PathBuf,
+    process::Command,
 };
 
 const EDITOR: &[(&str, &str)] = &[
@@ -48,48 +48,6 @@ fn project(server: bool, args: &mut Vec<OsString>) -> Result<Option<PathBuf>> {
         Ok(dir) => Ok(Some(dir)),
         Err(_) if server => Ok(None),
         Err(e) => Err(e),
-    }
-}
-
-// The bootstrap owns terminal state while the RustV child handles input.
-// Use only a system stty at a fixed location, without a shell or PATH search.
-struct Screen(&'static str, String);
-
-impl Screen {
-    fn enter() -> Option<Self> {
-        if !cfg!(unix) || env::var_os("TERM").is_some_and(|term| term == "dumb") {
-            return None;
-        }
-        let stty = ["/bin/stty", "/usr/bin/stty"]
-            .into_iter()
-            .find(|file| Path::new(file).is_file())?;
-        let saved = Command::new(stty)
-            .arg("-g")
-            .stdin(Stdio::inherit())
-            .output()
-            .ok()?;
-        if !saved.status.success() {
-            return None;
-        }
-        let guard = Self(
-            stty,
-            String::from_utf8(saved.stdout).ok()?.trim().to_owned(),
-        );
-        let status = Command::new(stty)
-            .args([
-                "-icanon", "-echo", "-isig", "-ixon", "-icrnl", "min", "1", "time", "0",
-            ])
-            .status()
-            .ok()?;
-        status.success().then_some(guard)
-    }
-}
-
-impl Drop for Screen {
-    fn drop(&mut self) {
-        let _ = Command::new(self.0).arg(&self.1).status();
-        let _ = io::stdout().write_all(b"\x1b[?2004l\x1b[0m\x1b[?25h\x1b[?1049l");
-        let _ = io::stdout().flush();
     }
 }
 
@@ -133,7 +91,6 @@ pub(super) fn run(server: bool, options: &[OsString]) -> Result<()> {
     if let Some(dir) = &root {
         command.current_dir(dir);
     }
-    let mut screen = None;
     if server {
         let catalog = work.0.join("standard.json");
         fs::write(&catalog, lsp::console_signatures()).map_err(|e| e.to_string())?;
@@ -146,19 +103,13 @@ pub(super) fn run(server: bool, options: &[OsString]) -> Result<()> {
                 "language"
             });
     } else if args.is_empty() {
-        screen = Screen::enter();
-        command.arg(if screen.is_some() {
-            "--screen"
-        } else {
-            "--line"
-        });
+        command.arg("--screen");
     } else {
         command.args(args);
     }
     let status = command
         .status()
         .map_err(|e| format!("cannot start project tool: {e}"))?;
-    drop(screen);
     if !status.success() {
         return Err(format!("project tool exited with {status}"));
     }

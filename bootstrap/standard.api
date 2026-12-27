@@ -3058,6 +3058,7 @@ terminal	rgb	result<text>	int	int	int
 terminal	size	option<terminal.Size>
 terminal	stderr_colors	terminal.Colors
 terminal	stdout_colors	terminal.Colors
+terminal	with_screen	result<bool>	fn() -> result<unit>
 test	Counterexample	<T>	test.Counterexample<T>	int	int	int	T	T	text	int
 test	advance	result<unit>	int
 test	check	<T>	result<option<test.Counterexample<T>>>	int	int	fn(int) -> T	fn(T) -> list<T>	fn(T) -> result<unit>

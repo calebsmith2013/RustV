@@ -2,6 +2,7 @@
 use std terminal as t;
 use std test;
 use std env;
+use std io;
 
 fn test_terminal_sequences() -> result<unit> {
     if let some(size) = t.size() { test.expect(size.columns > 0 && size.rows > 0, "terminal dimensions"); }
@@ -45,6 +46,18 @@ fn test_terminal_sequences() -> result<unit> {
         }
         for i in 0..5 {
             test.equal(t.foreground("#" + channels[..i] + "é" + channels[i+2..]), none());
+        }
+        ok(())
+    })
+}
+
+// A redirected tool must never enter the callback, consume input or
+// send terminal control sequences to the output file.
+fn test_terminal_screen() -> result<unit> {
+    trials(|n| {
+        if !io.stdin_terminal() || !io.stdout_terminal() || env.get("TERM") == some("dumb") {
+            let message = "unexpected callback " + int_text(n);
+            test.equal(t.with_screen(|| err(message))?, false);
         }
         ok(())
     })

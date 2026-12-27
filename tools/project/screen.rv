@@ -151,7 +151,6 @@ fn screen_editor(ConfigFile initial) -> result<unit> {
     let mut view = config_view(draft)?;
     let mut at = 0;
     let mut status = "Values are hidden. Enter replaces the selected value.";
-    io.write_text("\x1b[?1049h\x1b[?2004h")?;
     loop {
         let size = dimensions();
         let count = list_len(view.keys);

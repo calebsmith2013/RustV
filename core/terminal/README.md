@@ -7,6 +7,7 @@ Adapt output to the terminal. Import with `use std terminal;`.
 | Task | Start with |
 | --- | --- |
 | Print a status line with a fallback | `terminal.stdout_colors`, `terminal.stderr_colors`, `terminal.foreground` |
+| Read individual keys in the alternate screen | `terminal.with_screen` |
 
 ## Source files
 

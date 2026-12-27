@@ -1,6 +1,6 @@
 # Project settings and assistant tools
 
-[Project commands](../../docs/toolchain.md#configure-project-settings) embed two small RustV programs. Both use [`std dotenv`](../../docs/api/dotenv.md) and the regular-file checks in [files.rv](files.rv). The [bootstrap launcher](../../bootstrap/project_tools.rs) selects a project once and owns the terminal while the editor runs.
+[Project commands](../../docs/toolchain.md#configure-project-settings) embed two small RustV programs. Both use [`std dotenv`](../../docs/api/dotenv.md) and the regular-file checks in [files.rv](files.rv). The [bootstrap launcher](../../bootstrap/project_tools.rs) selects a project once. The editor requests a [screen session](../../docs/api/terminal.md#read-individual-keys-in-the-alternate-screen) only when both standard streams are interactive.
 
 | Command | Source |
 | --- | --- |

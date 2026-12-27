@@ -1282,6 +1282,7 @@ Limits	stdlib.editing	test_editing_unicode	editing.erase editing.insert editing.
 Input	stdlib.editing	test_editing_committed_controls	editing.select editing.selected editing.navigate editing.insert editing.erase	Keep control-only pastes inert and clip replacements without splitting multibyte scalars
 Integrity	stdlib.log	test_log_levels	log.debug log.error log.info log.warn	Capture all four levels in a child process and check exact message bytes, newline, task label and output stream
 Limits	stdlib.terminal	test_terminal_sequences	terminal.foreground terminal.reset_foreground terminal.rgb terminal.size terminal.stderr_colors terminal.stdout_colors	Bound RGB channels, verify escape sequences and check dimensions and color capability ordering
+Limits	stdlib.terminal	test_terminal_screen	terminal.with_screen	Skip the callback on redirected streams and dumb terminals
 Input	stdlib.terminal	test_terminal_names	terminal.foreground	Accept exact color names and reject control sequences, NULs and malformed hexadecimal channels
 Concurrency	stdlib.parallel	test_parallel_order	parallel.filter parallel.filter_map parallel.map parallel.reduce parallel.try_for_each parallel.try_map	Preserve input order, stop at a failing worker batch and bound consumption of lazy iterators
 Concurrency	stdlib.parallel	test_parallel_closed_pool	parallel.filter parallel.filter_map parallel.map parallel.reduce parallel.try_for_each	Return a single error on a closed pool and never invoke its filter callback

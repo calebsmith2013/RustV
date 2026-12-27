@@ -32,7 +32,7 @@ fn test_core_call_forms() -> result<unit> {
 fn test_operation_lookup() -> result<unit> {
     trials(|n| {
         let header = [none::<bool>(),some(false),some(true)][n%3];
-        for module in ["io","fs","seq","collections","algorithms","task","uefi","unicode"] {
+        for module in ["io","fs","terminal","seq","collections","algorithms","task","uefi","unicode"] {
             let mut count = 0;
             let mut requested = 0;
             let decision = library_operation(module,|| {
@@ -44,7 +44,7 @@ fn test_operation_lookup() -> result<unit> {
             });
             test.equal(count,1);
             test.equal(requested,0);
-            if module == "io" || module == "fs" {
+            if module == "io" || module == "fs" || module == "terminal" {
                 test.equal(decision,ok(LibraryCall(header == some(true),false)));
             } else if let some(callbacks) = header {
                 test.equal(decision,ok(LibraryCall(true,module != "task" && !callbacks)));

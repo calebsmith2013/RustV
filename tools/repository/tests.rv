@@ -45,6 +45,8 @@ fn test_source_comments() -> result<unit> {
         "included sources");
     test.expect(library_source("stdlib/modules/csv/stream.rv") && library_source("stdlib/modules/json/pages.rv") &&
         library_source("stdlib/modules/toml/values.rv"), "streaming record adapters");
+    test.expect(library_source("native/terminal/session.rv") && library_source("native/terminal/windows.rv") &&
+        library_source("native/terminal/unix.rv"), "terminal ownership and restoration");
     test.expect(library_source("stdlib/modules/archive/adapter.rv") && library_source("stdlib/modules/docopt/adapter.rv") &&
         library_source("stdlib/modules/stats/table.rv") && library_source("stdlib/modules/unicode/adapter.rv") &&
         library_source("stdlib/modules/wav/adapter.rv") && library_source("stdlib/modules/xml/adapter.rv"),
@@ -67,6 +69,19 @@ fn test_source_comments() -> result<unit> {
     test.expect(library_source("stdlib/android/jni.rv"), "Android transport");
     test.expect(!library_source("tests/contracts/stdlib/time.rv") &&
         !library_source("core/time/README.md") && !library_source("stdlib/lantern/source.rv"), "separate trees");
+    ok(())
+}
+
+// Attribute arguments can contain lists and quoted delimiters. Require
+// the note to touch the first attribute and the last one to touch the fn.
+fn test_attribute_comments() -> result<unit> {
+    let annotations = "#[cfg_attr(\n    unix,\n    link_name = \"a]b\"\n)]\n#[inline]\n";
+    let code = "// Read the original mode.\n" + annotations + "fn read() { let x = b'['; }\n" +
+        "// Gap below attributes.\n" + annotations + "\nfn no_note() {}\n" +
+        "// Another item.\n[1,2]\nfn wrong() {}\n" +
+        "// Balanced lists.\n#[check(items = [1,2])]\npub fn last() {}";
+    test.equal(declarations(code)?,[Declaration("read",7,true),Declaration("no_note",15,false),
+        Declaration("wrong",18,false),Declaration("last",21,true)]);
     ok(())
 }
 

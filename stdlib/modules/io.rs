@@ -3,8 +3,16 @@ use rustv_std::{prelude::TaskFuture, worker};
 use std::io;
 
 #[cfg(unix)]
-#[path = "io/unix_terminal.rs"]
-pub(crate) mod terminal;
+pub(crate) mod terminal {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/terminal_unix.rs"));
+}
+#[cfg(windows)]
+pub(crate) mod terminal {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/terminal_windows.rs"));
+}
+pub(crate) mod session {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/terminal_session.rs"));
+}
 #[path = "io/io_handle.rs"]
 mod handle;
 #[path = "io/io_read.rs"]
@@ -55,56 +63,17 @@ pub fn rv_prompt_line(prompt: String) -> TaskFuture<Result<Option<String>, Strin
     Box::pin(worker(move || prompted(&mut io::stdin().lock(), &prompt, false)))
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn rv_secret_line(prompt: String) -> TaskFuture<Result<Option<String>, String>> {
     Box::pin(worker(move || terminal::secret(prompt)))
 }
 
 #[cfg(not(any(unix, windows)))]
 pub fn rv_secret_line(_: String) -> TaskFuture<Result<Option<String>, String>> {
-    Box::pin(async { Err("private terminal input currently requires Linux".into()) })
+    Box::pin(async { Err("private terminal input is unavailable on this target".into()) })
 }
 
 include!("io/io_local.rs");
-
-#[cfg(windows)]
-pub fn rv_secret_line(prompt: String) -> TaskFuture<Result<Option<String>, String>> {
-    use std::io::IsTerminal;
-    use std::ffi::c_void;
-    const STD_INPUT_HANDLE: u32 = (-10i32) as u32;
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetStdHandle(stream: u32) -> *mut c_void;
-        fn GetConsoleMode(handle: *mut c_void, mode: *mut u32) -> i32;
-        fn SetConsoleMode(handle: *mut c_void, mode: u32) -> i32;
-    }
-    Box::pin(worker(move || {
-        struct Restore(*mut c_void, u32);
-        impl Drop for Restore {
-            fn drop(&mut self) {
-                // SAFETY: restore the mode observed on this borrowed handle.
-                unsafe { SetConsoleMode(self.0, self.1); }
-            }
-        }
-        let _restore = if io::stdin().is_terminal() {
-            // SAFETY: Windows owns the standard input handle. The mode
-            // pointer remains writable until GetConsoleMode returns.
-            unsafe {
-                let h = GetStdHandle(STD_INPUT_HANDLE);
-                let mut mode = 0;
-                if GetConsoleMode(h, &mut mode) == 0
-                    || SetConsoleMode(h, read::rustv::rv__console_hidden(mode)) == 0
-                {
-                    return Err(io::Error::last_os_error().to_string());
-                }
-                Some(Restore(h, mode))
-            }
-        } else {
-            None
-        };
-        prompted(&mut io::stdin().lock(), &prompt, true)
-    }))
-}
 
 // Record literals inline the two private constructor calls.
 #[allow(dead_code, unused_parens, unused_braces, unused_variables, non_camel_case_types, non_snake_case)]

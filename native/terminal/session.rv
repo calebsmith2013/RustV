@@ -1,0 +1,73 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep one owner of the process's terminal modes even when a callback
+// yields to another task. Never hold a stdin or stdout lock across await.
+use std::sync::atomic::{AtomicBool, Ordering};
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+pub(super) struct Lease;
+
+// Reject overlapping private prompts and nested screen sessions.
+pub(super) fn claim() -> result<Lease, text> {
+    ACTIVE.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .map(|_| Lease)
+        .map_err(|_| "terminal input is already in use".to_owned())
+}
+
+impl Drop for Lease {
+    // Release the reservation only after all terminal state is restored.
+    fn drop(&mut self) {
+        ACTIVE.store(false, Ordering::Release);
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+struct Display(bool);
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+impl Display {
+    // Exit paste mode, clear styling and return to the original screen.
+    fn leave(&mut self) -> result<(), text> {
+        if self.0 {
+            super::write_message(&mut std::io::stdout().lock(), "\x1b[?2004l\x1b[0m\x1b[?25h\x1b[?1049l")?;
+            self.0 = false;
+        }
+        ok(())
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+impl Drop for Display {
+    // Leave the display on a cancelled future or a partial entry sequence.
+    fn drop(&mut self) {
+        let _ = self.leave();
+    }
+}
+
+// The lease, platform guard and display are dropped in reverse order.
+// Check restoration explicitly on normal returns, including app errors.
+pub(crate) async fn rv_interact(impl AsyncFnOnce() -> result<(), text> run) -> result<bool, text> {
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    {
+        let _lease = claim()?;
+        let input = std::io::stdin();
+        let output = std::io::stdout();
+        let some(mut mode) = super::terminal::begin(&input, &output).map_err(|e| e.to_string())? else {
+            return ok(false);
+        };
+        let mut screen = Display(true);
+        super::write_message(&mut output.lock(), "\x1b[?1049h\x1b[?2004h")?;
+        let outcome = await_rust(run());
+        let leave = screen.leave();
+        drop(screen);
+        mode.restore().map_err(|e| e.to_string())?;
+        leave?;
+        outcome?;
+        ok(true)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        let _ = run;
+        ok(false)
+    }
+}

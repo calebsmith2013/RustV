@@ -321,6 +321,10 @@ build/json_pages_host.rs: stdlib/modules/json/pages.rv
 build/json_stream_host.rs: stdlib/modules/json/stream.rv
 NATIVE_ADAPTERS += build/csv_format_host.rs build/csv_stream_host.rs build/json_source_host.rs build/record_nodes_host.rs \
     build/toml_values.rs build/json_snapshot_host.rs build/json_pages_host.rs build/json_stream_host.rs
+build/terminal_session.rs: native/terminal/session.rv
+build/terminal_unix.rs: native/terminal/unix.rv
+build/terminal_windows.rs: native/terminal/windows.rv
+NATIVE_ADAPTERS += build/terminal_session.rs build/terminal_unix.rs build/terminal_windows.rs
 
 build/docopt_host.rs: stdlib/modules/docopt/adapter.rv
 build/stats_host.rs: stdlib/modules/stats/adapter.rv
