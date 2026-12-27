@@ -209,6 +209,7 @@ for suite_name, required in {
                              "stdlib/modules/io/read_prefix.rv", "stdlib/modules/io/output_blocks.rv",
                              "core/fs/fs_write.rv", "core/io/io_prefix.rv", "core/io/io_send.rv"},
     "stdlib.unix_host": {"stdlib/modules/platform/unix_process.rv", "stdlib/modules/platform/unix_host.rv",
+                         "stdlib/modules/platform/unix_poll.rv",
                          "tests/contracts/unix_device.rv", "tests/contracts/unix_fixture.rv"},
     "stdlib.pipe_queue": {"stdlib/modules/platform/windows_pipe.rv",
                           "tests/contracts/pipe_device.rv", "tests/contracts/pipe_queue_fixture.rv"},
@@ -458,7 +459,7 @@ for path in (ROOT / "stdlib/modules").rglob("*"):
         callbacks.update(calls)
 assert callbacks == {"new_session", "inherit"}
 checked = set()
-for stem in ("unix_process", "unix_host"):
+for stem in ("unix_process", "unix_host", "unix_poll"):
     source = f"stdlib/modules/platform/{stem}.rv"
     code = (ROOT / source).read_text(encoding="utf-8")
     names = {k: source + "/" + k for k in contract_coverage.definitions(ROOT / source)}

@@ -31,6 +31,7 @@ mod platform {
         static FAIL: Cell<bool> = const { Cell::new(false) };
         static MILLIS: Cell<Option<i32>> = const { Cell::new(None) };
         static READY: Cell<bool> = const { Cell::new(false) };
+        static SIGNALS: Cell<u64> = const { Cell::new(0) };
     }
 
     fn geteuid() -> u32 { 101 }
@@ -49,15 +50,48 @@ mod platform {
 
     trait AsFd { fn id(&self) -> i32; }
     impl AsFd for std::fs::File { fn id(&self) -> i32 { self.0 } }
-    fn input(&impl AsFd file) -> i32 { file.id() }
-    fn wait(&mut [i32] events, c_int timeout) -> ::std::io::Result<bool> {
-        assert_eq!(events,&[71]);
+    const POLLIN: i16 = 1;
+    const POLLOUT: i16 = 4;
+    const POLLHUP: i16 = 16;
+    struct Slot { i32 fd, i16 events, i16 received }
+    fn input(&impl AsFd file) -> Slot {
+        Slot { fd: file.id(), events: POLLIN, received: 0 }
+    }
+    fn wait(&mut [Slot] slots, c_int timeout) -> ::std::io::Result<bool> {
+        let size = len(slots);
+        assert_eq!(slots[0].fd,71);
+        if slots[0].events == POLLOUT {
+            assert_eq!((size,timeout),(1,-1));
+            if FAIL.get() { return err(io::Error::last_os_error()); }
+            return ok(true);
+        }
+        assert_eq!(slots[0].events,POLLIN);
+        if size == 2 {
+            assert_eq!((slots[1].fd,slots[1].events,timeout),(72,POLLIN,-1));
+            let bits = SIGNALS.get();
+            slots[0].received = if bits & 1 == 0 { 0 } else { POLLHUP };
+            slots[1].received = if bits & 2 == 0 { POLLHUP } else { POLLIN | POLLHUP };
+            return ok(true);
+        }
+        assert_eq!(size,1);
         assert!(MILLIS.replace(Some(timeout)).is_none());
         ok(READY.get())
     }
 
     include!("unix_process.rs");
     include!("unix_host.rs");
+    include!("unix_poll.rs");
+
+    pub fn poll(int bits) -> ::std::io::Result<(bool,bool,bool)> {
+        let file = std::fs::File(71);
+        SIGNALS.set(bits);
+        let (stopped,readable) = watch(&file,&std::fs::File(72))?;
+        FAIL.set(bits & 4 != 0);
+        let writer = writable(&file);
+        FAIL.set(false);
+        if let err(issue) = &writer { assert_eq!(issue.raw_os_error(),Some(9)); }
+        ok((stopped,readable,writer.is_ok()))
+    }
 
     pub fn check(int millis, bool ready) -> ::std::io::Result<option<bool>> {
         let file = std::fs::File(71);
@@ -88,4 +122,4 @@ mod platform {
     }
 }
 
-pub use platform::check;
+pub use platform::{check,poll};

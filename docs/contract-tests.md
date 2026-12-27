@@ -3365,6 +3365,9 @@ exec. A separate fixture runs the session and descriptor callbacks
 with simulated successes and errors. It also checks that the largest
 signed 32-bit wait reaches the poller and larger values are rejected
 before the call.
+The same fixture checks input and cancellation independently when a
+descriptor hangs up. It checks that a write requests `POLLOUT`, waits
+without a timeout and propagates the poller's error.
 
 `test_process_log_refusal` blocks a log rotation with a directory and
 checks that the previous bytes survive. Replays `0`, `1` and `2` also

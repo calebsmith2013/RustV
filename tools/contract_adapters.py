@@ -145,7 +145,7 @@ SOURCES = {
     BSD: {"host_kqueue.rs": "stdlib/modules/fs/kqueue.rv",
           "watch_bsd.rs": "stdlib/modules/fs/watch_bsd.rv"},
     UNIX_HOST: {stem + ".rs": "stdlib/modules/platform/" + stem + ".rv"
-                for stem in ("unix_process", "unix_host")},
+                for stem in ("unix_process", "unix_host", "unix_poll")},
     LOCAL: {f"host_{stem}.rs": f"stdlib/modules/net/{stem}.rv" for stem in
             ("local_socket_windows", "local_socket_unavailable", "local_frames")},
     COLUMNS: {"csv_column.rs": "stdlib/modules/csv/csv_typed.rv"},
@@ -455,9 +455,11 @@ def build(work, root, driver, suite, timeout, env, measured):
             code = "".join(native_body(code, key) for key, _, _ in
                            contract_coverage.native_functions(code))
         if file == "unix_host.rs":
-            # Run the real display and poll helpers independently of the
+            # Run the real display helpers independently of the
             # host cfg, without the nested includes or unit tests.
-            code = "".join(native_body(code, key) for key in ("group", "inherit", "wait_readable"))
+            code = "".join(native_body(code, key) for key in ("group", "inherit"))
+        if file == "unix_poll.rs":
+            code = "".join(native_body(code, key) for key in ("writable", "watch", "wait_readable"))
         if name == TEMPORARY:
             temporary_variants(output, file, code)
         if name == RETRY:

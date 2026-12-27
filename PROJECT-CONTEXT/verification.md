@@ -3765,6 +3765,11 @@ limit. A child still has the parent’s arguments at this point.
 callbacks free of logging. Exercise the same bodies in the [Unix fixture](../tests/contracts/unix_device.rv)
 with simulated system calls. Review `PRE_EXEC` when adding a new hook.
 `tests/contract_runner.py` checks the hook list and both probe modes.
+The hosted and standalone kits now share `wait_readable` in
+`stdlib/modules/platform/unix_poll.rv`. Link it with `watch` and
+`writable` in `tests/contracts/unix_device.rv`. The scripted poller
+checks the requested descriptors, event masks and timeout. A stop
+hangup signals cancellation even when input arrives at the same time.
 
 Replay `python3 tools/contracts.py stdlib.process --stage 1 --seed 828383 --sdk-coverage --replay 1`.
 The driver starts a case without arguments. Its copies inherit

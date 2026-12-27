@@ -5,9 +5,15 @@ use std test;
 // The poll API takes a nonnegative signed 32-bit count. A value that
 // needs the sign bit must be rejected before reaching the poller.
 host fn unix_operations(int millis, bool ready) -> result<option<bool>>;
+host fn unix_poll(int bits) -> result<(bool,bool,bool)>;
 
 fn test_unix_host() -> result<unit> {
     trials(|n| {
+        // A hangup on the stop descriptor cancels a wait. A hangup on
+        // the source alone does not mean there are bytes left to read.
+        for bits in [0,1,2,3,4,5,6,7,n] {
+            test.equal(unix_poll(bits)?,(bits&1!=0,bits&2!=0,bits&4==0));
+        }
         let ready = n&1!=0;
         let values = [0,1,2147483646,2147483647,2147483648,2147483649,MAX_INT,n,draw(n,0)];
         for delay in values {

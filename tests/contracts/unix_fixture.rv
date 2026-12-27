@@ -5,6 +5,10 @@ use rustv_std::prelude::*;
 mod host {
     use super::*;
 
+    pub async fn rv_unix_poll(int bits) -> result<(bool,bool,bool),text> {
+        rustv_unix_device::poll(bits).map_err(|issue| issue.to_string())
+    }
+
     pub async fn rv_unix_operations(int millis, bool ready) -> result<option<bool>,text> {
         rustv_unix_device::check(millis,ready).map_err(|issue| issue.to_string())
     }
