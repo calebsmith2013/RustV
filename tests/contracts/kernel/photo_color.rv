@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use native;
 
-// One 4:2:0 unit, four neutral luma blocks, Cb and Cr displaced by
+// One unit, four neutral luma blocks, Cb and Cr displaced by
 // opposite signs of 64. A quantizer of eight makes these the DC deltas.
 // The expected two RGB values were also checked with djpeg.
 export fn test_kernel_photo_chroma(int n, native.View data, native.Buffer out,
     native.Buffer work, native.Buffer report) -> int {
-    let w = 5 + _draw(n, 0)%12;
-    let h = 1 + _draw(n, 1)%16;
+    // The same four luma blocks can form a square, a row or a column.
+    // Include planes with only one or two horizontal chroma samples.
+    let x = 1 << (n%3);
+    let y = 4/x;
+    let w = 1+(n/3)%(8*x);
+    let h = 1+_draw(n, 1)%(8*y);
     let frame = hex"ffc00011080001000503012200021100031100";
     let tables = hex"ffc4002700010100000000000000000000000000000007100100000000000000000000000000000000";
     let scan = hex"ffda000c03010002000300003f00";
@@ -18,6 +22,7 @@ export fn test_kernel_photo_chroma(int n, native.View data, native.Buffer out,
     native.copy(work, 71, frame, 0, 19);
     native.put_u8(work, 77, h);
     native.put_u8(work, 79, w);
+    native.put_u8(work, 82, (x<<4)+y);
     native.copy(work, 90, tables, 0, 41);
     native.copy(work, 131, scan, 0, 14);
     native.copy(work, 145, codes, 0, 6);
@@ -44,6 +49,13 @@ export fn test_kernel_photo_chroma(int n, native.View data, native.Buffer out,
         if !native.equal(native.slice(native.view(dst), 4*i, 4), expected) {
             return violation(report, b"YCbCr conversion");
         }
+    }
+    // Keep the first component valid. Reject an unknown second one
+    // or a third component that repeats the first identifier.
+    if n%2==0 { native.put_u8(work,138,4); }
+    else { native.put_u8(work,140,1); }
+    if native.photo_decode(file,dst,pool)!=none() {
+        return violation(report,b"subsampled component identifiers");
     }
     if !guard(work, pos+count) || !guard(native.region(work, 151, pos-151), 0) ||
         !guard(out, offset+need) || !guard(native.region(out, 0, offset), 0) {
@@ -93,6 +105,302 @@ export fn test_kernel_photo_reversible(int n, native.View data, native.Buffer ou
     if native.photo_decode(file, dst, pool) != none() || !guard(out, need) ||
         native.u8(native.view(work), 66) != 0xa5 || !guard(work, 83) {
         return violation(report, b"malformed reversible scan");
+    }
+    0
+}
+
+// Compute the padded sample count independently from small three-plane
+// headers. No pixels need to be allocated for the two large boundary cases.
+export fn test_kernel_photo_frame_sizes(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let x = 1+n%4;
+    let y = 1+(n/4)%2;
+    let tag = 0xc0+(n/8)%4;
+    let depth = if tag==0xc3 { 2+_draw(n,0)%15 } else { 8 };
+    let w = 1+_draw(n,1)%65;
+    let h = 1+_draw(n,2)%33;
+    let cell = if tag==0xc3 { 1 } else { 8 };
+    let scale = if tag==0xc3 { 2 } else if tag==0xc2 { 128 } else { 64 };
+    let across = 1+(w-1)/(cell*x);
+    let down = 1+(h-1)/(cell*y);
+    let need = 9728 + across*down*(x*y+2)*scale;
+    native.copy(work,0,hex"ffd8ffc00011080001000103011100021100031100",0,21);
+    native.put_u8(work,3,tag);
+    native.put_u8(work,6,depth);
+    native.put_u8(work,8,h);
+    native.put_u8(work,10,w);
+    native.put_u8(work,13,(x<<4)+y);
+    let file = native.slice(native.view(work),0,21);
+    let some(info) = native.photo_layout(file) else { return violation(report,b"sample layout"); };
+    if info.width!=w || info.height!=h || info.pixels!=4*w*h || info.scratch!=need ||
+        info.predictive!=(tag==0xc3) || info.progressive!=(tag==0xc2) || info.depth!=depth {
+        return violation(report,b"sample counts or precision");
+    }
+    for cut in 0..21 {
+        if native.photo_layout(native.slice(file,0,cut))!=none() {
+            return violation(report,b"partial frame accepted");
+        }
+    }
+    match n%20 {
+        0 { native.put_u8(work,2,0); } // missing marker prefix
+        1 { native.put_u8(work,3,0); }
+        2 { native.put_u8(work,3,0xda); }
+        3 { native.put_u8(work,3,0xd9); }
+        4 { native.put_u8(work,5,16); }
+        5 { native.put_u8(work,6,1); }
+        6 { native.put_u8(work,6,17); }
+        7 { native.put_u8(work,3,0xc0); native.put_u8(work,6,9); }
+        8 { native.put_u8(work,8,0); }
+        9 { native.put_u8(work,10,0); }
+        10 { native.put_u8(work,11,2); }
+        11 { native.put_u8(work,15,1); } // duplicate plane
+        12 { native.put_u8(work,13,0x01); }
+        13 { native.put_u8(work,13,0x10); }
+        14 { native.put_u8(work,13,0x51); }
+        15 { native.put_u8(work,13,0x15); }
+        16 { native.put_u8(work,14,4); }
+        17 { native.put_u8(work,3,0xc3); native.put_u8(work,14,1); }
+        18 { native.put_u8(work,13,0x33); } // eleven units in one MCU
+        _ { native.put_u8(work,5,1); }
+    }
+    let dst = native.region(work,64,3);
+    if native.photo_layout(file)!=none() || native.photo_decode(file,dst,out)!=none() {
+        return violation(report,b"invalid frame accepted");
+    }
+
+    // 8192 squared is the pixel limit. Four planes also fill exactly
+    // the sample budget. Trading pixels across the axes can reduce the
+    // area but require another whole row of padded 8x8 blocks.
+    native.copy(work,0,hex"ffd8ffc00014082000200004011100021100031100041100",0,24);
+    let large = native.slice(native.view(work),0,24);
+    let some(full) = native.photo_layout(large) else { return violation(report,b"pixel limit"); };
+    if full.pixels!=268435456 || full.scratch!=9728+268435456 ||
+        native.photo_decode(large,dst,out)!=none() { return violation(report,b"sample limit"); }
+    native.put_u8(work,8,1);
+    if native.photo_layout(large)!=none() { return violation(report,b"large canvas"); }
+    native.put_uint(work,7,8195,2,false);
+    native.put_uint(work,9,8189,2,false);
+    if native.photo_layout(large)!=none() || !guard(work,24) || !guard(out,0) {
+        return violation(report,b"sample padding or writes during sizing");
+    }
+    0
+}
+
+// An F0 symbol skips exactly sixteen AC coefficients. A band can end
+// on the last zero without an extra end-of-band code.
+export fn test_kernel_photo_zero_runs(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let runs = 1+n%3;
+    let first = 1+(n/3)%(64-16*runs);
+    let last = first+16*runs-1;
+    let w = 1+_draw(n,0)%8;
+    let h = 1+_draw(n,1)%8;
+    native.copy(work,0,hex"ffd8ffc2000b080001000801011100ffdb004300",0,20);
+    native.put_u8(work,8,h);
+    native.put_u8(work,10,w);
+    native.fill_u8(work,20,64,1);
+    // Use one-bit codes for a zero DC difference and a zero run.
+    let codes = hex"ffc400260001000000000000000000000000000000001001000000000000000000000000000000f0";
+    native.copy(work,84,codes,0,40);
+    native.copy(work,124,hex"ffda00080101000000007fffda000801010001100000ffd9",0,24);
+    native.put_u8(work,142,first);
+    native.put_u8(work,143,last);
+    native.put_u8(work,145,(1<<(8-runs))-1);
+    let file = native.slice(native.view(work),0,148);
+    let some(info) = native.photo_layout(file) else { return violation(report,b"AC run layout"); };
+    let bytes = 4*w*h;
+    let size = 9728+128;
+    let dst = native.region(work,192,bytes);
+    let pool = native.region(out,0,size);
+    if !info.progressive || !info.grayscale || info.pixels!=bytes || info.scratch!=size ||
+        native.photo_decode(file,dst,pool)!=some(0) {
+        return violation(report,b"exact AC run");
+    }
+    for i in 0..w*h {
+        if native.read_uint(native.view(dst),4*i,4,true)!=some(0xff808080) {
+            return violation(report,b"AC run changed gray");
+        }
+    }
+
+    // Shorten the band, then try a nonzero value past its end.
+    native.put_u8(work,143,last-1);
+    if native.photo_decode(file,dst,pool)!=none() { return violation(report,b"AC run exceeded band"); }
+    native.put_u8(work,143,first+14);
+    native.put_u8(work,123,0xf1);
+    if native.photo_decode(file,dst,pool)!=none() { return violation(report,b"AC index outside band"); }
+    // A magnitude of seven shifted left by thirteen exceeds the
+    // signed coefficient range. The other inputs request eleven bits
+    // for a magnitude or fourteen missing end-of-band bits.
+    match n%3 {
+        0 { native.put_u8(work,123,11); }
+        1 { native.put_u8(work,123,0xe0); }
+        _ {
+            native.put_u8(work,123,3);
+            native.put_u8(work,144,13);
+            native.put_u8(work,145,0x7f);
+        }
+    }
+    if native.photo_decode(file,dst,pool)!=none() || !guard(work,192+bytes) ||
+        !guard(native.region(work,148,44),0) || !guard(out,size) {
+        return violation(report,b"invalid AC code or escaped buffer");
+    }
+    0
+}
+
+// One zero symbol per block. Restart numbers start over at each scan
+// and wrap after RST7. A sequential block needs both DC and AC bits.
+fn photo_restart_codes(native.Buffer work, int start, int blocks, bool sequential) -> int {
+    for i in 0..blocks {
+        let pos = start+3*i;
+        native.put_u8(work,pos,if sequential { 0x3f } else { 0x7f });
+        if i+1<blocks {
+            native.put_u8(work,pos+1,255);
+            native.put_u8(work,pos+2,0xd0+i%8);
+        }
+    }
+    start+3*blocks-2
+}
+
+export fn test_kernel_photo_restart_codes(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let sequential = n%2==0;
+    let blocks = 2+(n/2)%11;
+    let width = 8*blocks;
+    let height = 1+_draw(n,0)%3;
+    native.copy(work,0,hex"ffd8ffc2000b080001000801011100ffdb004300",0,20);
+    if sequential { native.put_u8(work,3,0xc0); }
+    native.put_u8(work,8,height);
+    native.put_u8(work,10,width);
+    native.fill_u8(work,20,64,1);
+    let codes = hex"ffc40026000100000000000000000000000000000000100100000000000000000000000000000000";
+    native.copy(work,84,codes,0,40);
+    native.copy(work,124,hex"ffdd00040001ffda0008010100000000",0,16);
+    if sequential { native.put_u8(work,138,63); }
+    let after = photo_restart_codes(work,140,blocks,sequential);
+    let end = if sequential { after } else {
+        native.copy(work,after,hex"ffda0008010100013f00",0,10);
+        photo_restart_codes(work,after+10,blocks,false)
+    };
+    native.copy(work,end,hex"fffe0002ffd9",0,6);
+    let file = native.slice(native.view(work),0,end+6);
+    let some(info) = native.photo_layout(file) else { return violation(report,b"restart layout"); };
+    let size = width*height*4;
+    let need = 9728+blocks*(if sequential { 64 } else { 128 });
+    let dst = native.region(work,256,size);
+    let pool = native.region(out,0,need);
+    if info.pixels!=size || info.scratch!=need || info.progressive==sequential ||
+        native.photo_decode(file,dst,pool)!=some(0) {
+        return violation(report,b"restart order across scans");
+    }
+    for i in 0..width*height {
+        if native.read_uint(native.view(dst),4*i,4,true)!=some(0xff808080) {
+            return violation(report,b"restart changed gray");
+        }
+    }
+
+    // A nonzero run cannot span a restart or appear in a sequential
+    // scan. Restore the table before independently changing a marker.
+    native.put_u8(work,123,0x10);
+    if native.photo_decode(file,dst,pool)!=none() { return violation(report,b"illegal AC run"); }
+    native.put_u8(work,123,0);
+    match (n/22)%8 {
+        0 {
+            let i = _draw(n,1)%(blocks-1);
+            native.put_u8(work,142+3*i,0xd0+(i+1)%8);
+        }
+        1 { native.put_u8(work,127,3); } // invalid restart interval size
+        2 { native.put_u8(work,125,0xc2); } // second frame
+        3 { native.put_u8(work,125,0xd9); } // end before the first scan
+        4 { native.put_u8(work,131,0xf1); } // unsupported marker
+        5 { native.put_u8(work,134,2); } // unavailable second component
+        6 { native.put_u8(work,135,2); } // unknown component identifier
+        _ { native.put_u8(work,141,0); } // missing restart marker
+    }
+    if native.photo_decode(file,dst,pool)!=none() || !guard(work,256+size) ||
+        !guard(native.region(work,end+6,250-end),0) || !guard(out,need) {
+        return violation(report,b"restart validation or guards");
+    }
+    0
+}
+
+// Send one coefficient per scan. Use eight passes (Al = 7 down to
+// zero) for each of the first 63 coefficients and nine for the last.
+// Zero DC differences, end-of-band codes and correction bits all have
+// the same one-bit encoding. Stopping early still yields neutral gray.
+export fn test_kernel_photo_scan_limit(int n, native.View data, native.Buffer out,
+    native.Buffer pixels, native.Buffer report) -> int {
+    let work = native.region(out,0,6144);
+    let w = 1+_draw(n,1)%8;
+    let h = 1+_draw(n,2)%8;
+    let count = match n%12 {
+        0 { 512 }
+        1 { 511 }
+        _ { 10+_draw(n,0)%501 }
+    };
+    native.copy(work,0,hex"ffd8ffc2000b080001000801011100ffdb004300",0,20);
+    native.put_u8(work,8,h);
+    native.put_u8(work,10,w);
+    native.fill_u8(work,20,64,1);
+    let codes = hex"ffc40026000100000000000000000000000000000000100100000000000000000000000000000000";
+    native.copy(work,84,codes,0,40);
+    let mut end = 124;
+    for i in 0..count {
+        let band = i/8;
+        let low = (if band==63 { 8 } else { 7 }) - i%8;
+        let high = if i%8==0 { 0 } else { low+1 };
+        native.copy(work,end,hex"ffda00080101000000007f",0,11);
+        native.put_u8(work,end+7,band);
+        native.put_u8(work,end+8,band);
+        native.put_u8(work,end+9,(high<<4)+low);
+        end += 11;
+    }
+    native.copy(work,end,hex"ffd9",0,2);
+    let file = native.slice(native.view(work),0,end+2);
+    let size = w*h*4;
+    let dst = native.region(pixels,0,size);
+    let need = 9728+128;
+    let pool = native.region(out,6144,need);
+    let some(info) = native.photo_layout(file) else { return violation(report,b"scan header"); };
+    if !info.progressive || info.scratch!=need || info.pixels!=size ||
+        native.photo_decode(file,dst,pool)!=some(0) {
+        return violation(report,b"progressive scan count");
+    }
+    for i in 0..w*h {
+        if native.read_uint(native.view(dst),4*i,4,true)!=some(0xff808080) {
+            return violation(report,b"zero coefficient changed gray");
+        }
+    }
+
+    if count==512 {
+        // Finish coefficient 63 from bit one to bit zero. With 512
+        // complete scans already present, the decoder must stop here.
+        native.copy(work,end,hex"ffda00080101003f3f107fffd9",0,13);
+        end += 11;
+    } else if n%2==0 {
+        native.put_u8(work,123,0x10); // EOB run exceeds the one-block scan.
+    } else {
+        native.put_u8(work,124+9*11+10,0xff); // No bits for the first AC refinement.
+    }
+    let changed = native.slice(native.view(work),0,end+2);
+    if native.photo_decode(changed,dst,pool)!=none() {
+        return violation(report,b"scan limit or entropy");
+    }
+    if count==512 {
+        // Turn the last DC refinement into a comment of the same
+        // length. The exact same final AC refinement now fits.
+        native.copy(work,124+7*11,hex"fffe0009",0,4);
+        native.fill_u8(dst,0,size,0xa5);
+        if native.photo_decode(changed,dst,pool)!=some(0) {
+            return violation(report,b"valid last AC refinement");
+        }
+        for i in 0..w*h {
+            if native.read_uint(native.view(dst),4*i,4,true)!=some(0xff808080) {
+                return violation(report,b"skipping zero DC correction changed gray");
+            }
+        }
+    }
+    if !guard(work,end+2) || !guard(pixels,size) || !guard(out,6144+need) {
+        return violation(report,b"progressive scan guards");
     }
     0
 }

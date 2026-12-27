@@ -3548,7 +3548,13 @@ python3 tests/sdk/kernel_byte_order.py kernel.png kernel.png_deflate kernel.phot
   broken checksums reach the decompressor.
 - [JPEG color tests](../tests/contracts/kernel/photo_color.rv) check
   subsampled chroma, all seven lossless predictors and a reversible
-  nine-bit color transform. The [scan tests](../tests/contracts/kernel/photo_scans.rv)
+  nine-bit color transform. They check the workspace required for a
+  padded frame, zero runs at the last coefficient and restart markers
+  across both sequential and progressive scans. Replay `0` in
+  `test_kernel_photo_scan_limit` to compare 512 and 513 scans. A
+  same-length comment in place of an earlier scan brings the file
+  back within the limit without moving the final correction.
+  The [scan tests](../tests/contracts/kernel/photo_scans.rv)
   check prediction after a restart counter wraps, interleaved RGB,
   reversible RGBA, YCbCr, CMYK and YCCK. For baseline JPEG, replay
   `test_kernel_photo_ink` with inputs 3, 4 and 5 to compare normal CMYK,

@@ -1815,3 +1815,7 @@ Limits	stdlib.raster_tiff	test_tiff_directory_limits	raster.decode raster.decode
 Limits	stdlib.raster_tiff	test_tiff_tile_budgets	raster.decode raster.decode_as	Validate tile counts and padding before following block offsets at the exact image budget and one tile over
 Limits	stdlib.parquet_pages	test_parquet_footer_fields	parquet.inspect parquet.read_page	Check both file versions, metadata properties, row totals and the sum of stored sizes before projecting pages
 Input	stdlib.parquet_pages	test_parquet_schema_fields	parquet.inspect parquet.read_page	Reject invalid physical nodes, field types, repetitions, child counts and widths above the signed column limit
+Limits	kernel.photo_color	test_kernel_photo_frame_sizes	kernel.native.photo_layout kernel.native.photo_decode	Check sampling and padding across JPEG frame types, reject partial headers and enforce both canvas and plane limits
+Limits	kernel.photo_color	test_kernel_photo_zero_runs	kernel.native.photo_layout kernel.native.photo_decode	Decode exact 16-coefficient JPEG zero runs and reject a run or coefficient outside the spectral band
+Integrity	kernel.photo_color	test_kernel_photo_restart_codes	kernel.native.photo_layout kernel.native.photo_decode	Reconstruct sequential and progressive scans across the restart counter wrap and reject runs crossing a restart
+Limits	kernel.photo_color	test_kernel_photo_scan_limit	kernel.native.photo_layout kernel.native.photo_decode	Check neutral pixels through 512 progressive JPEG scans and reject scan 513, incomplete refinements and runs beyond the final block

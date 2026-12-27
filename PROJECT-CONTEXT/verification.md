@@ -1960,6 +1960,13 @@ from the intended output. `test_kernel_photo_ink` uses baseline DC
 coefficients with quantizer eight. For each group of three inputs keep
 the same colors, dimensions and black level across the three encodings.
 Check every output channel against integer division and the remainder.
+`test_kernel_photo_scan_limit` sends eight scans for each coefficient
+and a ninth for the last one. After verifying that scan 513 fails,
+replace the final DC correction with a comment of equal length. The
+last AC correction at the same byte offset must now work. Reserve the
+first 6,144 bytes of `out` for the encoded JPEG and use the rest for
+scratch space. The kernel host gives `work` only 4,096 bytes. Run
+`python3 tools/contracts.py kernel.photo_color --stage 2 --from-input 0 --cases 240 --timeout 1200`.
 The band fixture uses two to sixteen blocks.
 Run `python3 tools/contracts.py kernel.photo_scans --stage 2 --from-input 0 --cases 240` to cross those widths
 with 8- and 16-bit tables, both refinement methods and all four edits.
