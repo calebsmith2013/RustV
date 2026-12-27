@@ -6,7 +6,7 @@ use crate::csv_format::Rows;
 use crate::native_core::rustv::RvList as NativeList;
 use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::sync::{Arc, Mutex, OnceLock};
-use tokio::sync::Semaphore;
+use crate::task_gate::Semaphore;
 
 #[derive(Clone)]
 pub(crate) struct Data {
@@ -191,12 +191,12 @@ mod host {
         // The RustV scheduler limits each batch. Share blocking capacity
         // across simultaneous descriptions and hold the permit through
         // the actual computation even when a waiting caller is cancelled.
-        static SLOTS: OnceLock<Semaphore> = OnceLock::new();
+        static SLOTS: OnceLock<Arc<Semaphore>> = OnceLock::new();
         let permit = if workers == 1 {
             None
         } else {
-            let slots = SLOTS.get_or_init(|| Semaphore::new(workers as usize));
-            Some(slots.acquire().await.map_err(|e| e.to_string())?)
+            let slots = SLOTS.get_or_init(|| Arc::new(Semaphore::new(workers as usize)));
+            Some(slots.clone().acquire_owned().await.ok_or("worker pool closed")?)
         };
         worker(move || {
             let _slot = permit;

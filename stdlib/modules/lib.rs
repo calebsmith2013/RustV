@@ -153,6 +153,13 @@ pub mod task_buffer {
 #[cfg(test)]
 #[path = "tests/task_buffer.rs"]
 mod task_buffer_tests;
+#[doc(hidden)]
+pub mod task_gate {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/task_gate.rs"));
+}
+#[cfg(test)]
+#[path = "tests/task_gate.rs"]
+mod task_gate_tests;
 mod task_signal {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/task_signal.rs"));
 }

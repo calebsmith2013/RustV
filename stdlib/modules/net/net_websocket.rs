@@ -6,10 +6,10 @@ use super::protocol::{
     self as session, rv__WsEvent as Step, rv__WsRead as Input, rv__WsWrite as Output,
 };
 use std::sync::Arc;
+use crate::task_gate::Mutex;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::TcpStream,
-    sync::Mutex,
 };
 use socket_io::{ReadHalf, WriteHalf};
 use rustls::pki_types::ServerName;

@@ -893,3 +893,28 @@ fn test_ready_notifications() -> result<unit> {
         ok(())
     })
 }
+
+fn test_slot_reservations_and_returns() -> result<unit> {
+    trials(|n| {
+        for free in [0,1,n%1024,draw(n,0)%MAX_INT,MAX_INT-1] {
+            for closed in [true,false] {
+                for owns in [true,false] {
+                    let admitted = _admit_slot(closed,free,owns);
+                    if closed { test.equal(admitted,_Admission::Closed); }
+                    else if !owns && free==0 { test.equal(admitted,_Admission::Park); }
+                    else {
+                        let debit = if owns { 0 } else { 1 };
+                        test.equal(admitted,_Admission::Enter(free-debit));
+                    }
+                    for queued in [true,false] {
+                        let returned = _return_slot(closed,free,owns,queued);
+                        if !owns || closed { test.equal(returned,_HandOff::Keep); }
+                        else if !queued { test.equal(returned,_HandOff::Restore(free+1)); }
+                        else { test.equal(returned,_HandOff::Transfer); }
+                    }
+                }
+            }
+        }
+        ok(())
+    })
+}

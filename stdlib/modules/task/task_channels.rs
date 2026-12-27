@@ -13,7 +13,8 @@ use std::{
 };
 use super::task_buffer;
 use super::task_signal::Flag;
-use tokio::sync::{mpsc::error, Mutex};
+use crate::task_gate::{Mutex, Semaphore};
+use tokio::sync::mpsc::error;
 use tokio::time::Instant;
 
 #[derive(Clone)]
@@ -174,7 +175,7 @@ pub async fn rv_channel_of<T>(capacity: u64) -> Result<Channel<T>, String> {
     state::rv_channel_of(
         capacity,
         usize::MAX as u64,
-        tokio::sync::Semaphore::MAX_PERMITS as u64,
+        Semaphore::MAX_PERMITS as u64,
         |plan| endpoints = Some((task_buffer::channel(plan.p_capacity as usize), plan.p_first)),
     )?;
     let ((sender, receiver), first) = endpoints.expect("validated channel capacity");
@@ -370,7 +371,7 @@ impl<T> rustv_std::RvAction<(bool,), ()> for Shutdown<'_, T> {
 pub async fn rv_receive<T>(receiver: Receiver<T>) -> Option<T> {
     use state::rv__Take as Take;
     let _wait = rustv_std::trace::waiting("task.receive", || {
-        receiver.0.queue.try_lock().ok().map(|q| (q.len(), q.max_capacity()))
+        receiver.0.queue.try_lock().map(|q| (q.len(), q.max_capacity()))
     });
     let mut queue = receiver.0.queue.lock().await;
     let closing = &receiver.0.closing;
@@ -388,7 +389,7 @@ pub async fn rv_receive<T>(receiver: Receiver<T>) -> Option<T> {
 }
 
 pub async fn rv_try_receive<T>(receiver: Receiver<T>) -> Result<Option<T>, String> {
-    let mut queue = receiver.0.queue.try_lock().ok();
+    let mut queue = receiver.0.queue.try_lock();
     let mut output = None;
     let found = super::task_cache::state::rv_try_receive(queue.is_some(), || {
         match queue.as_mut().expect("exclusive receiver").try_recv() {

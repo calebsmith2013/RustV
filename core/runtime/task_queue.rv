@@ -84,3 +84,23 @@ fn _poll_job(mut _Completions queue) -> (_Completions,option<int>) {
         }
     }
 }
+
+// Each returned permit goes straight to the oldest pending task.
+// It stays reserved until that task runs or hands it on by cancelling.
+eq enum _Admission { Closed, Park, Enter(int) }
+eq enum _HandOff { Keep, Transfer, Restore(int) }
+
+// A reservation was already debited. A new caller can only use a free slot.
+fn _admit_slot(bool closed, int free, bool reserved) -> _Admission {
+    if closed { return _Admission::Closed; }
+    if reserved { return _Admission::Enter(free); }
+    if free==0 { return _Admission::Park; }
+    _Admission::Enter(free-1)
+}
+
+// Cancelling an ordinary waiter removes its place without creating space.
+// Once closed, no later return or cancellation may reopen the pool.
+fn _return_slot(bool closed, int free, bool owns, bool queued) -> _HandOff {
+    if closed || !owns { return _HandOff::Keep; }
+    if queued { _HandOff::Transfer } else { _HandOff::Restore(free+1) }
+}

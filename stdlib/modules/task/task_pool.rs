@@ -12,12 +12,13 @@ use std::{
     task::Poll,
 };
 use super::task_set::Jobs;
-use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedSemaphorePermit, Semaphore};
+use crate::task_gate::{Mutex as AsyncMutex, MutexGuard, Permit, Semaphore};
+use tokio::sync::Notify;
 
 struct Job {
     family: Arc<Cancellation>,
     work: Pin<Box<dyn Future<Output = ()> + Send>>,
-    slot: OwnedSemaphorePermit,
+    slot: Permit,
 }
 
 #[derive(Default)]
@@ -127,7 +128,7 @@ pub async fn rv_worker_index(pool: Pool) -> Option<u64> {
 // future, a subsequent close can acquire it and finish draining the set.
 struct Drain<'a> {
     pool: &'a Workers,
-    tasks: Option<tokio::sync::MutexGuard<'a, Jobs<()>>>,
+    tasks: Option<MutexGuard<'a, Jobs<()>>>,
 }
 
 impl rustv_std::RvAction<(bool,), Option<bool>> for Drain<'_> {
@@ -309,7 +310,7 @@ where
     let slot = until(&scope.sealed, queue.slots.clone().acquire_owned())
         .await
         .ok_or_else(state::rv__scope_closed)?
-        .map_err(|_| state::rv__pool_closed())?;
+        .ok_or_else(state::rv__pool_closed)?;
     let work = function(value);
     // Sealing and shutdown race with an awaited permit. Recheck both
     // under the locks that linearize admission before committing the job.

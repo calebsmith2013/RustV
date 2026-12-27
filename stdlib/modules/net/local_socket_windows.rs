@@ -2,7 +2,8 @@
 use crate::encoding::Sha256;
 use std::{io, os::windows::{ffi::OsStrExt, io::AsRawHandle}, path::{Path,PathBuf}, pin::Pin,
     sync::{Arc,RwLock}, time::Duration};
-use tokio::{io::{AsyncRead, AsyncWrite}, sync::Mutex,
+use crate::task_gate::Mutex;
+use tokio::{io::{AsyncRead, AsyncWrite},
     net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions}};
 
 pub type LocalStream = Arc<LocalConnection>;

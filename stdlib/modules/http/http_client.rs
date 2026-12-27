@@ -4,10 +4,8 @@ use super::{byte, policy::rustv as policy};
 use crate::task_channels::{rv_cancel, rv_cancellation, until, Cancellation};
 use rustv_std::{prelude::TaskFuture, RvList};
 use std::{sync::Arc, time::Duration};
-use tokio::{
-    sync::{Mutex, OwnedSemaphorePermit, Semaphore},
-    time::{timeout_at, Instant},
-};
+use crate::task_gate::{Mutex, MutexGuard, Permit, Semaphore};
+use tokio::time::{timeout_at, Instant};
 
 #[derive(Clone)]
 pub struct Client {
@@ -136,7 +134,7 @@ mod requests {
                 let slot = timeout_at(deadline, client.slots.acquire_owned())
                     .await
                     .map_err(|_| super::super::TIMEOUT)?
-                    .map_err(|_| "HTTP client unavailable")?;
+                    .ok_or("HTTP client unavailable")?;
                 super::super::open(client.transport, wire, maximum, deadline, Some(slot))
                     .await
                     .map_err(|e| e.0)
@@ -173,7 +171,7 @@ struct Download {
     response: Incoming,
     deadline: Instant,
     remaining: u64,
-    _slot: Option<OwnedSemaphorePermit>,
+    _slot: Option<Permit>,
 }
 
 struct Cursor {
@@ -202,7 +200,7 @@ async fn open(
     wire: rv__Wire,
     maximum: u64,
     deadline: Instant,
-    slot: Option<OwnedSemaphorePermit>,
+    slot: Option<Permit>,
 ) -> Result<Stream, (String, bool)> {
     if Instant::now() >= deadline {
         return Err((TIMEOUT.to_owned(), true));
@@ -281,7 +279,6 @@ impl Cursor {
 
 use requests::{rv__ChunkStep as ChunkStep, rv__Release as Release};
 use rustv_std::RvAction;
-use tokio::sync::MutexGuard;
 
 struct Chunks<'a> {
     stream: &'a Stream,

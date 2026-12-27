@@ -8,12 +8,12 @@ use std::{
     sync::{Arc, RwLock},
     time::Duration,
 };
+use crate::task_gate::Mutex;
 use tokio::{
     net::{
         unix::{OwnedReadHalf, OwnedWriteHalf},
         UnixListener, UnixStream,
     },
-    sync::Mutex,
 };
 
 pub type LocalStream = Arc<LocalConnection>;

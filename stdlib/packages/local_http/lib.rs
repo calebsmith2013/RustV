@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 //! Read-only HTTP/1 for local applications. Share the RustV request
 //! decoder and response writer with the native server.
-use rustv_modules::{http_listener as wire, task_buffer, task_set::Jobs};
+use rustv_modules::{http_listener as wire, task_buffer, task_gate::Mutex as AsyncMutex, task_set::Jobs};
 use rustv_std::prelude::TaskFuture;
 use std::{
     net::Ipv4Addr,
@@ -11,7 +11,6 @@ use std::{
 };
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::Mutex as AsyncMutex,
     task::JoinHandle,
     time::timeout,
 };

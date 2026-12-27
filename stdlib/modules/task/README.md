@@ -3,6 +3,10 @@
 Channel state, shared caches, jobs and worker pools connect
 [the RustV task sources](../../../core/task/README.md) to the native SDK.
 
+- [`task_gate.rv`](task_gate.rv) orders lock and permit requests and transfers reservations on cancellation.
+- [`task_buffer.rv`](task_buffer.rv) stores pending messages and channel wakeups.
+- [`task_signal.rv`](task_signal.rv) wakes cancellation observers.
+- [`task_set.rv`](task_set.rv) collects completed jobs.
 - [`task_channels.rs`](task_channels.rs)
 - [`task_cache.rs`](task_cache.rs)
 - [`task_jobs.rs`](task_jobs.rs)

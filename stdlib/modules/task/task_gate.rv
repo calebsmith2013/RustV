@@ -1,0 +1,215 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// FIFO admission for sockets, job queues and bounded work. Only a short
+// state transition holds the system lock. All executor callbacks run outside.
+use super::task_cache::state::{self, rv__Admission as Admission, rv__HandOff as HandOff};
+use std::{
+    collections::BTreeMap,
+    future::poll_fn,
+    ops::{Deref, DerefMut},
+    sync::{Arc, Mutex as Lock},
+    task::{Poll, Waker},
+};
+
+struct Slots {
+    closed: bool,
+    free: usize,
+    next: u128,
+    waiting: BTreeMap<u128, Waker>,
+}
+
+pub struct Semaphore(Lock<Slots>);
+pub struct Permit(Arc<Semaphore>);
+
+struct Claim<'a> {
+    gate: &'a Semaphore,
+    ticket: Option<u128>,
+}
+
+impl Slots {
+    // Reserve the slot by removing the ticket. Later arrivals cannot use
+    // that capacity, even if its owner has not run again.
+    fn give(&mut self, bool owns) -> Option<Waker> {
+        match state::rv__return_slot(self.closed, self.free as u64, owns, !self.waiting.is_empty()) {
+            HandOff::v_Keep => None,
+            HandOff::v_Transfer => self.waiting.pop_first().map(|(_, w)| w),
+            HandOff::v_Restore(free) => {
+                self.free = free as usize;
+                None
+            }
+        }
+    }
+}
+
+// Complete a handoff without calling back into the executor under the lock.
+fn wake(Option<Waker> next) {
+    if let Some(task) = next { task.wake(); }
+}
+
+impl Claim<'_> {
+    // A parked task can move to another executor. Replace its waker
+    // without changing its position. A try-lock never queues.
+    fn poll(&mut self, Option<Waker> waker) -> Poll<bool> {
+        let mut slots = self.gate.0.lock().unwrap();
+        let mut old = None;
+        let reserved = self.ticket.is_some_and(|id| !slots.waiting.contains_key(&id));
+        let result = match state::rv__admit_slot(slots.closed, slots.free as u64, reserved) {
+            Admission::v_Closed => {
+                self.ticket = None;
+                Poll::Ready(false)
+            }
+            Admission::v_Park => {
+                if let Some(task) = waker {
+                    let id = *self.ticket.get_or_insert_with(|| {
+                        let id = slots.next;
+                        slots.next += 1;
+                        id
+                    });
+                    old = slots.waiting.insert(id, task);
+                }
+                Poll::Pending
+            }
+            Admission::v_Enter(free) => {
+                slots.free = free as usize;
+                self.ticket = None;
+                Poll::Ready(true)
+            }
+        };
+        drop(slots);
+        drop(old);
+        result
+    }
+}
+
+impl Drop for Claim<'_> {
+    // Removing a parked ticket needs no wake. A missing ticket means
+    // the owner was granted a slot or the entire gate was closed.
+    fn drop(&mut self) {
+        let Some(id) = self.ticket else { return; };
+        let mut slots = self.gate.0.lock().unwrap();
+        let old = slots.waiting.remove(&id);
+        let next = slots.give(old.is_none());
+        drop(slots);
+        drop(old);
+        wake(next);
+    }
+}
+
+impl Semaphore {
+    // Preserve the capacity boundary accepted by the existing channel
+    // and HTTP APIs on both 32-bit and 64-bit hosts.
+    pub const MAX_PERMITS: usize = usize::MAX >> 3;
+
+    // Start with no reservations. Never preallocate per possible slot.
+    pub fn new(usize free) -> Self {
+        assert!(free <= Self::MAX_PERMITS);
+        Self(Lock::new(Slots {
+            closed: false, free, next: 0, waiting: BTreeMap::new(),
+        }))
+    }
+
+    // Charge the executor's cooperative budget on completed waits only.
+    async fn enter(&self) -> bool {
+        let mut claim = Claim { gate: self, ticket: None };
+        await_rust(poll_fn(|cx| {
+            let budget = std::task::ready!(tokio::task::coop::poll_proceed(cx));
+            let result = claim.poll(Some(cx.waker().clone()));
+            if result.is_ready() { budget.made_progress(); }
+            result
+        }))
+    }
+
+    // Return a movable permit that can outlive the client or producer.
+    pub async fn acquire_owned(self: Arc<Self>) -> Option<Permit> {
+        if await_rust(self.enter()) { Some(Permit(self)) } else { None }
+    }
+
+    // Return exactly one unit of capacity, waking at most one waiter.
+    fn release(&self) {
+        let next = self.0.lock().unwrap().give(true);
+        wake(next);
+    }
+
+    // Block admission before notifying all suspended claimants.
+    pub fn close(&self) {
+        let mut slots = self.0.lock().unwrap();
+        slots.closed = true;
+        let waiting = std::mem::take(&mut slots.waiting);
+        drop(slots);
+        for task in waiting.into_values() { task.wake(); }
+    }
+}
+
+impl Drop for Permit {
+    // Owning the permit ties its release to completion or cancellation.
+    fn drop(&mut self) {
+        self.0.release();
+    }
+}
+
+// A guard owns the boxed value during suspension. Moving the box keeps
+// large socket buffers out of the async state machine and needs no unsafe
+// cell access. No system mutex is ever held across an await.
+pub struct Mutex<T> {
+    gate: Semaphore,
+    value: Lock<Option<Box<T>>>,
+}
+
+pub struct MutexGuard<'a, T> {
+    owner: &'a Mutex<T>,
+    value: Option<Box<T>>,
+}
+
+impl<T> Mutex<T> {
+    // The only slot grants exclusive access to the value.
+    pub fn new(T value) -> Self {
+        Self { gate: Semaphore::new(1), value: Lock::new(Some(Box::new(value))) }
+    }
+
+    // Transfer ownership only after taking the slot.
+    fn guard(&self) -> MutexGuard<'_, T> {
+        MutexGuard { owner: self, value: self.value.lock().unwrap().take() }
+    }
+
+    // This private single-slot gate is never closed.
+    pub async fn lock(&self) -> MutexGuard<'_, T> {
+        let entered = await_rust(self.gate.enter());
+        assert!(entered);
+        self.guard()
+    }
+
+    // Inspection must not queue or steal a reservation.
+    pub fn try_lock(&self) -> Option<MutexGuard<'_, T>> {
+        let mut claim = Claim { gate: &self.gate, ticket: None };
+        (claim.poll(None) == Poll::Ready(true)).then(|| self.guard())
+    }
+
+    // Reunite split streams once the last shared owner is gone.
+    pub fn into_inner(self) -> T {
+        *self.value.into_inner().unwrap().unwrap()
+    }
+}
+
+impl<T> Deref for MutexGuard<'_, T> {
+    type Target = T;
+
+    // Only the current guard holds the box.
+    fn deref(&self) -> &T {
+        self.value.as_deref().unwrap()
+    }
+}
+
+impl<T> DerefMut for MutexGuard<'_, T> {
+    // Mutations are preserved on cancellation as well as success.
+    fn deref_mut(&mut self) -> &mut T {
+        self.value.as_deref_mut().unwrap()
+    }
+}
+
+impl<T> Drop for MutexGuard<'_, T> {
+    // Publish the value before waking another task.
+    fn drop(&mut self) {
+        *self.owner.value.lock().unwrap() = self.value.take();
+        self.owner.gate.release();
+    }
+}

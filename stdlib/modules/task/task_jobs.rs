@@ -15,7 +15,7 @@ struct Members<T> {
 
 pub struct TaskSet<T> {
     tasks: std::sync::Mutex<Members<T>>,
-    consumer: tokio::sync::Mutex<()>,
+    consumer: crate::task_gate::Mutex<()>,
 }
 pub type Group<T> = Arc<TaskSet<T>>;
 
@@ -25,7 +25,7 @@ pub async fn rv_group<T>() -> Group<T> {
             set: Jobs::new(),
             jobs: state::rv_group(),
         }),
-        consumer: tokio::sync::Mutex::new(()),
+        consumer: crate::task_gate::Mutex::new(()),
     })
 }
 
