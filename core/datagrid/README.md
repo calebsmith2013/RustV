@@ -18,7 +18,7 @@ Browse a virtual table. Import with `use std datagrid;`.
 
 [`datagrid.rv`](datagrid.rv) [`datagrid_edits.rv`](datagrid_edits.rv)
 
-The [SDK adapter](../../stdlib/modules/datagrid.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

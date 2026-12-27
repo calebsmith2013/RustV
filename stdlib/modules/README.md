@@ -5,6 +5,12 @@ Start in [core](../../core/README.md) for the RustV source underlying a
 call. This directory contains the remaining host implementations,
 type bridges and bindings to generated code.
 
+[shared_modules.rv](shared_modules.rv) lists modules that use their core
+implementation unchanged in both the native SDK and compiled web programs.
+Each `shared_module!(name);` loads the generated body for `name`. Register
+these modules here in alphabetical order. Put platform-specific wrappers
+beside this file and declare them in the host that needs them.
+
 | Boundary | Files |
 | --- | --- |
 | Buffers and encoded data | [Bytes](bytes/README.md), [text](text/README.md), [regular expressions](regex/README.md), [CSV](csv/README.md), [JSON](json/README.md) |

@@ -13,7 +13,7 @@ Sample pixels and numeric signals. Import with `use std resample;`.
 
 [`resample.rv`](resample.rv)
 
-The [SDK adapter](../../stdlib/modules/resample.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

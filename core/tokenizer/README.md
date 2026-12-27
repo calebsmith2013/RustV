@@ -15,7 +15,7 @@ Tokenize bytes and text. Import with `use std tokenizer;`.
 
 [`tokenizer.rv`](tokenizer.rv)
 
-The [SDK adapter](../../stdlib/modules/tokenizer.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

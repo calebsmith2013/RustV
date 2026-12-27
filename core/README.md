@@ -26,4 +26,4 @@ Large image codecs have their own folders under [raster/](raster/). Keep embedde
 
 ## Find the rest of a feature
 
-For `tensor`, see [the reference](../docs/api/tensor.md), [the SDK adapter](../stdlib/modules/tensor.rs) and [the contracts](../tests/contracts/stdlib/tensor.rv). For integration tests, use the [test index](../tests/README.md). For build rules and how to expose a new call, see [repository layout](../PROJECT-CONTEXT/structure.md) and [standard library development](../PROJECT-CONTEXT/library.md).
+For `tensor`, see [the reference](../docs/api/tensor.md), [the shared module list](../stdlib/modules/shared_modules.rv) and [the contracts](../tests/contracts/stdlib/tensor.rv). For integration tests, use the [test index](../tests/README.md). For build rules and how to expose a new call, see [repository layout](../PROJECT-CONTEXT/structure.md) and [standard library development](../PROJECT-CONTEXT/library.md).

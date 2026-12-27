@@ -15,7 +15,7 @@ Compile RustV for Arduino boards. Import with `use std arduino;`.
 
 [`arduino.rv`](arduino.rv) [`arduino_avr.rv`](arduino_avr.rv) [`arduino_blocks.rv`](arduino_blocks.rv) [`arduino_control.rv`](arduino_control.rv) [`arduino_pins.rv`](arduino_pins.rv) [`arduino_records.rv`](arduino_records.rv) [`avr_settings.rv`](avr_settings.rv) [View all sources](.)
 
-The [SDK adapter](../../stdlib/modules/arduino.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

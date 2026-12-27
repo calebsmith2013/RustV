@@ -13,7 +13,7 @@ Work with pen and pointer strokes. Import with `use std strokes;`.
 
 [`strokes.rv`](strokes.rv)
 
-The [SDK adapter](../../stdlib/modules/strokes.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

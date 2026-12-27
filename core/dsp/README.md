@@ -15,7 +15,7 @@ Filter audio and sensor readings. Import with `use std dsp;`.
 
 [`dsp.rv`](dsp.rv)
 
-The [SDK adapter](../../stdlib/modules/dsp.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

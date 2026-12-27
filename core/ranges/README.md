@@ -17,7 +17,7 @@ Work with spans and coverage. Import with `use std ranges;`.
 
 [`ranges.rv`](ranges.rv)
 
-The [SDK adapter](../../stdlib/modules/ranges.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

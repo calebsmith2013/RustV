@@ -14,7 +14,7 @@ Assemble and patch byte buffers. Import with `use std buffer;`.
 
 [`buffer.rv`](buffer.rv)
 
-The [SDK adapter](../../stdlib/modules/buffer.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

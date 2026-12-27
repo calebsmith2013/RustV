@@ -12,7 +12,7 @@ Read and build FAT volumes. Import with `use std fat;`.
 
 [`fat.rv`](fat.rv)
 
-The [SDK adapter](../../stdlib/modules/fat.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

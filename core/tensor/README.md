@@ -25,7 +25,7 @@ Compute with tensors. Import with `use std tensor;`.
 
 [`tensor.rv`](tensor.rv) [`tensor_views.rv`](tensor_views.rv) [`tensor_sparse.rv`](tensor_sparse.rv) [`autodiff_ops.rv`](autodiff_ops.rv) [`autodiff_recurrent.rv`](autodiff_recurrent.rv) [`tensor_quantized.rv`](tensor_quantized.rv) [`tensor_spatial.rv`](tensor_spatial.rv)
 
-The [SDK adapter](../../stdlib/modules/tensor.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

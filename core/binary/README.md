@@ -19,7 +19,7 @@ Read and write binary records. Import with `use std binary;`.
 
 [`binary.rv`](binary.rv)
 
-The [SDK adapter](../../stdlib/modules/binary.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

@@ -15,7 +15,7 @@ Write and transpose a melody. Import with `use std music;`.
 
 [`music.rv`](music.rv) [`notes.rv`](notes.rv)
 
-The [SDK adapter](../../stdlib/modules/music.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

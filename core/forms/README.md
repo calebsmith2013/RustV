@@ -18,7 +18,7 @@ Validate and submit a form. Import with `use std forms;`.
 
 [`forms.rv`](forms.rv) [`forms_review.rv`](forms_review.rv) [`forms_design.rv`](forms_design.rv)
 
-The [SDK adapter](../../stdlib/modules/forms.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

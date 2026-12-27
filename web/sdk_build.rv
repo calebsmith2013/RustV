@@ -57,6 +57,7 @@ fn main() -> io::Result<()> {
     let generated = Path::new(&args[2]).canonicalize()?;
     let provider = Path::new(&args[3]).canonicalize()?.join("src/lib.rs");
     if !provider.is_file() || !generated.join("binary.rs").is_file() ||
+        !generated.join("shared_modules.rs").is_file() ||
         !sysroot.join("lib/rustlib/wasm32-unknown-unknown/lib").is_dir() {
         return err(io::Error::other("missing worker sources or WebAssembly target"));
     }

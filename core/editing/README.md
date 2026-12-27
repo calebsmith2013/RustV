@@ -13,7 +13,7 @@ Edit a line of text. Import with `use std editing;`.
 
 [`editing.rv`](editing.rv)
 
-The [SDK adapter](../../stdlib/modules/editing.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

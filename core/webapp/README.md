@@ -15,7 +15,7 @@ Route requests and decode form data. Import with `use std webapp;`.
 
 [`webapp.rv`](webapp.rv) [`webapp_service.rv`](webapp_service.rv) [`json_string.rv`](../json/json_string.rv)
 
-The [SDK adapter](../../stdlib/modules/webapp.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

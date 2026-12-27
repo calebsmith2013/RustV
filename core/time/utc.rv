@@ -3,7 +3,7 @@
 // formatting subset usable with the 0.0.2 synchronous compiler.
 fn _pad(int value, int width) -> text {
     let mut divisor = 1;
-    for i in 1..width { divisor = divisor * 10; }
+    for _ in 1..width { divisor = divisor * 10; }
     let mut prefix = "";
     while divisor > 1 && value < divisor {
         prefix = prefix + "0";

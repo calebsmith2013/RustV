@@ -21,7 +21,7 @@ Frame HTTP requests and streamed replies. Import with `use std http_stream;`.
 
 [`http_stream.rv`](http_stream.rv)
 
-The [SDK adapter](../../stdlib/modules/http_stream.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

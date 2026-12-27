@@ -25,7 +25,7 @@ Build a point-and-click panel. Import with `use std ui;`.
 
 [`ui.rv`](ui.rv) [`ui_input.rv`](ui_input.rv) [`ui_canvas.rv`](ui_canvas.rv) [`ui_overlay.rv`](ui_overlay.rv) [`ui_view.rv`](ui_view.rv)
 
-The [SDK adapter](../../stdlib/modules/ui.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

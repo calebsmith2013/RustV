@@ -14,7 +14,7 @@ Sample switches, timers and sensors. Import with `use std devices;`.
 
 [`devices.rv`](devices.rv)
 
-The [SDK adapter](../../stdlib/modules/devices.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

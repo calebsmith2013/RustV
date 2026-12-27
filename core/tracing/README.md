@@ -13,7 +13,7 @@ Record events and spans. Import with `use std tracing;`.
 
 [`tracing.rv`](tracing.rv)
 
-The [SDK adapter](../../stdlib/modules/tracing.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

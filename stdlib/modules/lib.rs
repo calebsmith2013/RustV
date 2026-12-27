@@ -9,9 +9,7 @@ mod native_core {
 #[cfg(feature = "serde-records")]
 pub use serde;
 pub mod cli;
-pub mod algorithms;
-pub mod binary;
-pub mod collections;
+include!(concat!(env!("RUSTV_CORE_DIR"), "/shared_modules.rs"));
 pub mod color;
 pub mod crypto;
 #[allow(unused, nonstandard_style)]
@@ -56,29 +54,22 @@ pub mod dotenv {
 }
 pub mod geo;
 pub mod glob;
-pub mod graph;
-pub mod grid;
 pub mod hash;
 pub mod ids;
-pub mod music;
 pub mod net;
 mod tls_client {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/tls_client.rs"));
 }
-pub mod pcm;
 #[cfg(feature = "graphics")]
 pub mod qr;
 #[cfg(feature = "graphics")]
 pub mod raster;
-pub mod resample;
 #[cfg(feature = "graphics")]
 #[forbid(unsafe_code)]
 pub mod sdl {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/sdl_host_adapter.rs"));
 }
 pub mod seq;
-pub mod option;
-pub mod result;
 #[path = "statistics.rs"]
 pub mod stats;
 pub mod storage;
@@ -89,60 +80,16 @@ pub mod test;
 #[path = "../output_file.rs"]
 mod output_file;
 pub mod toml;
-pub mod tween;
-pub mod editing;
-pub mod history;
 pub mod iter;
 pub mod uuid;
 #[path = "math_values.rs"]
 pub mod math;
-pub mod matrix;
-pub mod fat;
-pub mod atlas;
-pub mod vision;
-pub mod strokes;
-pub mod plot;
-pub mod dsp;
-pub mod tracing;
-pub mod transformer;
-pub mod http_stream;
 // Native loopback servers share the transport. The WebAssembly SDK
 // imports the HTTP codec directly and has no socket runtime.
 #[doc(hidden)]
 pub mod http_listener {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/http_listener.rs"));
 }
-pub mod tokenizer;
-pub mod packed;
-pub mod sensors;
-pub mod datagrid;
-pub mod sse;
-pub mod multipart;
-pub mod physics;
-pub mod safetensors;
-pub mod autodiff;
-pub mod initrd;
-pub mod disk;
-pub mod buffer;
-pub mod elf;
-pub mod pe;
-pub mod uefi;
-pub mod arduino;
-pub mod firmware;
-pub mod source;
-pub mod modbus;
-pub mod mqtt;
-pub mod wire;
-pub mod devices;
-pub mod html;
-pub mod webapp;
-pub mod ui;
-pub mod layout;
-pub mod forms;
-pub mod navigation;
-pub mod neural;
-pub mod tensor;
-pub mod numeric;
 pub mod parallel;
 #[cfg(feature = "full")]
 pub mod syntax;
@@ -188,7 +135,6 @@ mod random_stream;
 #[path = "random/seeded.rs"]
 mod seeded;
 pub mod random;
-pub mod ranges;
 pub mod time;
 #[path = "task/task_cache.rs"]
 mod task_cache;

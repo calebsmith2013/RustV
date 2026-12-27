@@ -14,7 +14,7 @@ Pack a sprite atlas. Import with `use std atlas;`.
 
 [`atlas.rv`](atlas.rv)
 
-The [SDK adapter](../../stdlib/modules/atlas.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

@@ -37,7 +37,7 @@ fn chunks(Reply response, Producer producer) -> result<Content> {
 fn field(mut Content source, text name, text value) -> result<Content> {
     let key = text.ascii_lower(name);
     if set_contains(set["etag","last-modified","accept-ranges","content-range"],key) {
-        for (k,v) in source.response.fields {
+        for (k,_) in source.response.fields {
             if text.ascii_lower(k) == key { return err("duplicate representation field"); }
         }
     }

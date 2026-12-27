@@ -14,7 +14,7 @@ Upload files with multipart forms. Import with `use std multipart;`.
 
 [`multipart.rv`](multipart.rv)
 
-The [SDK adapter](../../stdlib/modules/multipart.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

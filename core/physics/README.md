@@ -16,7 +16,7 @@ Simulate rigid bodies in two dimensions. Import with `use std physics;`.
 
 [`physics.rv`](physics.rv) [`physics_contacts.rv`](physics_contacts.rv) [`physics_solver.rv`](physics_solver.rv)
 
-The [SDK adapter](../../stdlib/modules/physics.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

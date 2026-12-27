@@ -22,7 +22,7 @@ Differentiate a tensor computation. Import with `use std autodiff;`.
 
 [`autodiff.rv`](autodiff.rv) · [Low-rank adapters](autodiff_lora.rv) · [Reverse rules and sparse operations](../tensor/autodiff_ops.rv) · [Recurrent networks](../tensor/autodiff_recurrent.rv)
 
-The [SDK adapter](../../stdlib/modules/autodiff.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

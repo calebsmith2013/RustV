@@ -15,7 +15,7 @@ Route across weighted terrain. Import with `use std navigation;`.
 
 [`navigation.rv`](navigation.rv)
 
-The [SDK adapter](../../stdlib/modules/navigation.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

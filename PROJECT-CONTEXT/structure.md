@@ -38,6 +38,18 @@ Run `make -j2 check-contracts` and check for jobserver warnings even when Make s
 
 ## Library sources
 
+The [shared module list](../stdlib/modules/shared_modules.rv) binds core
+implementations directly in both `stdlib/modules/lib.rs` and `web/lib.rs`.
+Use `shared_module!(name);` only when the generated module needs the common
+prelude and no host adapter or extra aliases. `mk/library.mk` and
+`tools/build_portable_sdk.py` lower the list after building the importer.
+`tools/docs_api.py` reads the original RustV declarations. Run
+`python3 tests/stages/module_targets.py` and `python3 tests/compiler/generated_sources.py`
+to compare registrations, targets and build inputs. `make check-bootstrap`
+compares this shared list with the stage-two translation. The 0.0.2
+synchronous compiler also accepts `for _ in 1..width` in `core/time/utc.rv`.
+Keep that formatter usable by older package-only installs.
+
 See the [core index](../core/README.md) for a map by topic. Most primary files follow `core/<name>/<name>.rv`. Shared codecs, transport and low-level code use family folders, including `core/database/`, `core/compression/` and `core/runtime/`. Start from the [API directory](../docs/api/README.md) when a public import spans files. Maintain unique RustV basenames across these folders. The build generates flat names in `build/` and direct contract tests may translate temporary copies of individual files. The [SDK index](../tools/sdk_packages.py) and [library rules](../mk/library.mk) both reject collisions.
 
 - Run `make check-layout` in a checkout after staging source paths and directory guides. [The RustV checker](../tools/repository/README.md) uses the Git index to ignore build products and submodule internals. It also checks for one API index link per published module. The manual builder treats `docs/api/README.md` as navigation.

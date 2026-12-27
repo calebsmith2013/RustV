@@ -1,0 +1,75 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Native programs, console workers and Lantern workers share these exact
+// module boundaries. Each body comes from the matching core RustV sources.
+// Keep adapters with platform calls or extra type aliases outside this list.
+macro_rules! shared_module {
+    ($name:ident) => {
+        #[allow(dead_code, unused_parens, unused_braces, non_camel_case_types,
+                non_snake_case, non_upper_case_globals)]
+        pub mod $name {
+            // A module can start using another RustV namespace without a
+            // second change to this binding or to the web runtime.
+            #[allow(unused_imports)]
+            use crate as rustv_modules;
+            use rustv_std::prelude::*;
+            include!(concat!(env!("RUSTV_CORE_DIR"), "/", stringify!($name), ".rs"));
+        }
+    };
+}
+
+shared_module!(algorithms);
+shared_module!(arduino);
+shared_module!(atlas);
+shared_module!(autodiff);
+shared_module!(binary);
+shared_module!(buffer);
+shared_module!(collections);
+shared_module!(datagrid);
+shared_module!(devices);
+shared_module!(disk);
+shared_module!(dsp);
+shared_module!(editing);
+shared_module!(elf);
+shared_module!(fat);
+shared_module!(firmware);
+shared_module!(forms);
+shared_module!(graph);
+shared_module!(grid);
+shared_module!(history);
+shared_module!(html);
+shared_module!(http_stream);
+shared_module!(initrd);
+shared_module!(layout);
+shared_module!(matrix);
+shared_module!(modbus);
+shared_module!(mqtt);
+shared_module!(multipart);
+shared_module!(music);
+shared_module!(navigation);
+shared_module!(neural);
+shared_module!(numeric);
+shared_module!(option);
+shared_module!(packed);
+shared_module!(pcm);
+shared_module!(pe);
+shared_module!(physics);
+shared_module!(plot);
+shared_module!(ranges);
+shared_module!(resample);
+shared_module!(result);
+shared_module!(safetensors);
+shared_module!(sensors);
+shared_module!(source);
+shared_module!(sse);
+shared_module!(strokes);
+shared_module!(tensor);
+shared_module!(tokenizer);
+shared_module!(tracing);
+shared_module!(transformer);
+shared_module!(tween);
+shared_module!(uefi);
+shared_module!(ui);
+shared_module!(vision);
+shared_module!(webapp);
+shared_module!(wire);

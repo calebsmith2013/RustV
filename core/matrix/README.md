@@ -16,7 +16,7 @@ Calculate with vectors and matrices. Import with `use std matrix;`.
 
 [`matrix.rv`](matrix.rv)
 
-The [SDK adapter](../../stdlib/modules/matrix.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

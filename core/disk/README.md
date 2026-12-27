@@ -13,7 +13,7 @@ Read and build partitioned disks. Import with `use std disk;`.
 
 [`disk.rv`](disk.rv)
 
-The [SDK adapter](../../stdlib/modules/disk.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

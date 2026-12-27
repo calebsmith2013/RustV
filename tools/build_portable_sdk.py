@@ -239,6 +239,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("task_signal", [ROOT / "stdlib/modules/task/task_signal.rv"], "project", "lower")
     translate("task_set", [ROOT / "stdlib/modules/task/task_set.rv"], "project", "lower")
     translate("task_buffer", [ROOT / "stdlib/modules/task/task_buffer.rv"], "project", "lower")
+    translate("shared_modules", [ROOT / "stdlib/modules/shared_modules.rv"], "project", "lower")
     translate("hash_compare", [ROOT / "stdlib/modules/hash/hash_compare.rv"], "project", "lower")
     for module, names in (("net", ("net_host", "socket_io", "tls_client")), ("http", ("http_listener", "http_server"))):
         for name in names:

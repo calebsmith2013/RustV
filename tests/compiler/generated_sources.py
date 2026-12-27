@@ -103,6 +103,10 @@ def source_inputs():
     native = {Path(output).stem for output in outputs.split()}
     portable = set(build_portable_sdk.CORE_MODULES)
     assert len(portable) == len(build_portable_sdk.CORE_MODULES)
+    registry = (ROOT / "stdlib/modules/shared_modules.rv").read_text()
+    shared = re.findall(r"^shared_module!\((\w+)\);$", registry, re.M)
+    assert shared and shared == sorted(set(shared)) and set(shared) <= native & portable
+    assert "build/shared_modules.rs" in support.split()
     assert native - portable == {"http", "mssql"} and not portable - native, native ^ portable
 
     with tempfile.TemporaryDirectory(prefix="RustV native SDK ") as temp:

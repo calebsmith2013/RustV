@@ -24,7 +24,7 @@ Link a RustV kernel for UEFI. Import with `use std uefi;`.
 
 [`uefi.rv`](uefi.rv) [`disk_playground.rv`](disk_playground.rv) [`disk_tables.rv`](disk_tables.rv) [`fat_tables.rv`](fat_tables.rv) [`uefi_virtio.rv`](uefi_virtio.rv) [`uefi_ata.rv`](uefi_ata.rv) [View all sources](.)
 
-The [SDK adapter](../../stdlib/modules/uefi.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

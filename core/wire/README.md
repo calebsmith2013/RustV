@@ -13,7 +13,7 @@ Frame a serial stream. Import with `use std wire;`.
 
 [`wire.rv`](wire.rv)
 
-The [SDK adapter](../../stdlib/modules/wire.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

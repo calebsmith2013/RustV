@@ -610,9 +610,19 @@ def collect(*, records=None, rustv_functions=None):
     sources = {}
     for module, path in rustv_sources():
         sources.setdefault(module, []).append(path)
-    for group in modules():
+    # The native and web runtimes include the same list of unmodified
+    # modules. Their signatures come entirely from the core RustV files.
+    shared = re.findall(r"^shared_module!\((\w+)\);$", (STDLIB / "shared_modules.rv").read_text(), re.M)
+    registered = modules()
+    if len(shared) != len(set(shared)) or not set(shared) <= sources.keys() & set(registered):
+        raise ValueError("duplicate or unregistered entry in shared_modules.rv")
+    for group in registered:
         directory = STDLIB
-        if group in ("parquet", "audio"):
+        if group in shared:
+            if group in inline or (STDLIB / f"{group}.rs").exists():
+                raise ValueError(f"extra adapter for shared module {group}")
+            source = ""
+        elif group in ("parquet", "audio"):
             directory = ROOT / "stdlib" / group
             source = (directory / "lib.rs").read_text()
         elif group in inline:

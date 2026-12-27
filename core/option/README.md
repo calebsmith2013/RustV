@@ -19,7 +19,7 @@ Work with optional values. Import with `use std option;`.
 
 [`option.rv`](option.rv)
 
-The [SDK adapter](../../stdlib/modules/option.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

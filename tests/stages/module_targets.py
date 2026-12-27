@@ -95,8 +95,14 @@ documented = sorted(re.findall(r"\(api/(\w+)\.md", table))
 capabilities = (ROOT / "bootstrap/capabilities.api").read_text(encoding="utf-8")
 sync_labels = sorted(re.findall(r"^std\t(\w+)\t..S..\t", capabilities, re.M))
 web = (ROOT / "web/lib.rs").read_text(encoding="utf-8")
+shared = (ROOT / "stdlib/modules/shared_modules.rv").read_text(encoding="utf-8")
+bindings = re.findall(r"^shared_module!\((\w+)\);$", shared, re.M)
+assert bindings == sorted(set(bindings)) and bindings
+for host in (web, (ROOT / "stdlib/modules/lib.rs").read_text(encoding="utf-8")):
+    assert host.count('include!(concat!(env!("RUSTV_CORE_DIR"), "/shared_modules.rs"));') == 1
+    assert not set(bindings).intersection(re.findall(r"^pub mod (\w+)", host, re.M))
 # The runner routes console or Lantern entry points outside use std.
-exports = sorted(set(re.findall(r"^pub mod (\w+)", web, re.M)) - {"prelude", "lantern", "runner"})
+exports = sorted((set(bindings) | set(re.findall(r"^pub mod (\w+)", web, re.M))) - {"prelude", "lantern", "runner"})
 with TemporaryDirectory(prefix="RustV module inventories ") as tmp:
     work = Path(tmp)
     path = work / "imports.rv"

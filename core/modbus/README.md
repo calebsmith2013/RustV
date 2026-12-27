@@ -17,7 +17,7 @@ Read sensors and simulate devices with Modbus. Import with `use std modbus;`.
 
 [`modbus.rv`](modbus.rv)
 
-The [SDK adapter](../../stdlib/modules/modbus.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

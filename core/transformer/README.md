@@ -17,7 +17,7 @@ Train a causal transformer. Import with `use std transformer;`.
 
 [`transformer.rv`](transformer.rv) · [Low-rank adapters](transformer_lora.rv)
 
-The [SDK adapter](../../stdlib/modules/transformer.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 

@@ -15,7 +15,7 @@ Animate a value or sample a curve. Import with `use std tween;`.
 
 [`tween.rv`](tween.rv)
 
-The [SDK adapter](../../stdlib/modules/tween.rs) links the implementation to the native runtime.
+The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 
