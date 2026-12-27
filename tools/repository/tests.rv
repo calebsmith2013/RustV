@@ -44,6 +44,7 @@ fn test_source_comments() -> result<unit> {
         library_source("native/synchronous/canvas.rv") && library_source("stdlib/sdl/src/color.rv"),
         "included sources");
     test.expect(library_source("stdlib/modules/sdl/stream.rv"), "native SDL adapters");
+    test.expect(library_source("stdlib/windows/winhttp.rv"), "native Windows client");
     test.expect(!library_source("tests/contracts/stdlib/time.rv") &&
         !library_source("core/time/README.md") && !library_source("stdlib/lantern/source.rv"), "separate trees");
     ok(())

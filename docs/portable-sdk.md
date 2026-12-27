@@ -104,6 +104,68 @@ Try `rustv run fetch.rv -- https://example.org/`. Check the installed kit
 with `rustv check --for installed fetch.rv`. The `portable` check profile
 describes a base kit without optional components.
 
+### Call a JSON service from Win64
+
+A native Windows game or desktop application can send a GET or a JSON
+POST without the asynchronous SDK. This [RustV Windows client](../stdlib/windows/README.md)
+uses the standard URL and Unicode modules and links Windows' WinHTTP
+library directly. The following source build runs on x86-64 Linux with
+a backend supporting `x86_64-pc-windows-gnu` and MinGW-w64.
+
+```sh
+make compiler-winhttp
+make check-winhttp-host
+```
+
+The first target builds `build/windows/librustv_winhttp.rlib`. The second
+runs the URL, input limit and deadline checks locally. To select an
+installed RustV importer and a backend with the Windows target, pass
+`WINHTTP_IMPORT=/path/to/rustv-import` and `WINHTTP_BACKEND=/path/to/rustc`
+to Make. Run `make check-winhttp` with Wine to build and run the Windows
+loopback tests. Set `WINHTTP_RUNNER` to the Wine executable if needed.
+
+The [status example](../stdlib/windows/example.rv) accepts a trusted
+service origin and requests `/status`. For a service running on loopback
+port 8080, run the following commands after `make check-winhttp`.
+
+```sh
+wine build/windows/status.exe http://127.0.0.1:8080
+```
+
+To use the client in a native RustV module, pass
+`--extern rustv_winhttp=build/windows/librustv_winhttp.rlib` to the same
+backend when linking the Windows application. `rustv_winhttp::Client::new`
+takes the user agent, total deadline in milliseconds and response byte
+budget. Send requests from a worker to keep the application's event
+loop responsive. HTTPS uses Windows trust settings. The cleartext HTTP
+exception is limited to loopback hosts. Redirects return their original
+HTTP status. Use a fixed, trusted service for authenticated requests.
+It is possible to contact private hosts. Do not use this API to fetch
+URLs submitted by untrusted users.
+
+#### Build from an installed Lantern SDK
+
+New Lantern SDKs carry the client and its URL tables in
+`sources/winhttp`. You can build the library from that directory offline.
+Start with an absolute `RUSTV_SDK` path to the desktop kit, a matching
+backend for the Win64 target and a fresh output directory.
+
+```sh
+driver="$RUSTV_SDK/rustv1"
+src="$RUSTV_SDK/sources/winhttp"
+backend=$(command -v rustc)
+out=$(mktemp -d)
+"$driver" project lower "$src/build.rv" > "$out/build.rs"
+"$backend" --edition=2024 "$out/build.rs" -o "$out/build-winhttp"
+"$out/build-winhttp" "$driver" "$backend" "$src" "$out/client"
+"$out/build-winhttp" "$driver" "$backend" "$src" "$out/tests" --test
+wine "$out/tests/winhttp-tests.exe" --test-threads=1
+```
+
+Link the application to `$out/client/librustv_winhttp.rlib`. Each invocation
+creates its own destination. The builder refuses to overwrite an existing
+folder. Use the same compiler, backend and source bundle for both invocations.
+
 ## Add Lantern to a release kit
 
 The base kit can run `rustv play` and export a self-contained HTML game

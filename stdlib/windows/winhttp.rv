@@ -1,0 +1,190 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Synchronous WinHTTP boundary. Only this module owns system handles.
+//! All pointers refer to storage kept alive for the complete native call.
+
+use super::{Error, Reply, Request, finish};
+use std::ffi::c_void;
+use std::mem::{size_of, size_of_val};
+use std::ptr::{null, null_mut};
+
+type Raw = *mut c_void;
+const NO_PROXY: u32 = 1;
+const SECURE: u32 = 0x00800000;
+const ESCAPE_DISABLE: u32 = 0x40;
+const DISABLE_FEATURE: u32 = 63;
+const DISABLE_COOKIES: u32 = 1;
+const DISABLE_REDIRECTS: u32 = 2;
+const DISABLE_AUTHENTICATION: u32 = 4;
+const QUERY_NUMBER: u32 = 0x20000000;
+const STATUS_CODE: u32 = 19;
+const CONTENT_LENGTH: u32 = 5;
+const HEADER_NOT_FOUND: i32 = 12150;
+
+// Match the synchronous signatures in winhttp.h. INTERNET_PORT is a WORD,
+// DWORD_PTR has pointer width and BOOL is a signed 32-bit integer.
+#[link(name = "winhttp")]
+unsafe extern "system" {
+    // Start one session without automatic proxy discovery or callbacks.
+    fn WinHttpOpen(*const u16 agent, u32 access, *const u16 proxy, *const u16 bypass, u32 flags) -> Raw;
+    // Select the canonical ASCII hostname and the effective port.
+    fn WinHttpConnect(Raw session, *const u16 name, u16 port, u32 reserved) -> Raw;
+    // Prepare an origin-form request with no referer.
+    fn WinHttpOpenRequest(Raw connection, *const u16 verb, *const u16 target, *const u16 version,
+        *const u16 referer, *const *const u16 accept, u32 flags) -> Raw;
+    // Apply a checked request option of the given size in bytes.
+    fn WinHttpSetOption(Raw request, u32 flag, Raw data, u32 size) -> i32;
+    // Bound each phase of a synchronous operation in milliseconds.
+    fn WinHttpSetTimeouts(Raw handle, i32 resolve, i32 connect, i32 send, i32 receive) -> i32;
+    // Submit headers and the complete body in a single operation.
+    fn WinHttpSendRequest(Raw request, *const u16 headers, u32 count, Raw data, u32 size,
+        u32 total, usize context) -> i32;
+    // Wait for the server's response headers.
+    fn WinHttpReceiveResponse(Raw request, Raw reserved) -> i32;
+    // Read a numeric status or a UTF-16 header value.
+    fn WinHttpQueryHeaders(Raw request, u32 info, *const u16 name, Raw data, *mut u32 size,
+        *mut u32 index) -> i32;
+    // Read up to capacity bytes and report the number actually transferred.
+    fn WinHttpReadData(Raw request, Raw buffer, u32 capacity, *mut u32 read) -> i32;
+    // Release a single non-null session, connection or request.
+    fn WinHttpCloseHandle(Raw handle) -> i32;
+}
+
+struct Handle(Raw);
+
+impl Drop for Handle {
+    // Requests are declared last and drop before their connection and session.
+    fn drop(&mut self) {
+        // SAFETY: the wrapper is unique, non-null and does not escape this worker.
+        unsafe { WinHttpCloseHandle(self.0); }
+    }
+}
+
+impl Handle {
+    // Convert a null return before any operation can use the handle.
+    fn own(Raw value) -> result<Self, Error> {
+        if value.is_null() { err(Error::Transport) } else { ok(Self(value)) }
+    }
+
+    // Set phase deadlines on the session and refresh them on the request.
+    fn bound(&self, &Request call) -> result<(), Error> {
+        let ms = call.remaining()?;
+        // SAFETY: this is a live session or request. All durations are positive.
+        success(unsafe { WinHttpSetTimeouts(self.0, ms, ms, ms, ms) })
+    }
+
+    // Disable stateful and automatic behavior before writing a single header.
+    fn isolate(&self) -> result<(), Error> {
+        let mut policy = DISABLE_COOKIES | DISABLE_REDIRECTS | DISABLE_AUTHENTICATION;
+        // SAFETY: the option expects exactly one writable DWORD.
+        success(unsafe { WinHttpSetOption(self.0, DISABLE_FEATURE,
+            (&mut policy as *mut u32).cast(), size_of::<u32>() as u32) })
+    }
+
+    // WinHTTP writes the status as a DWORD when QUERY_NUMBER is present.
+    fn status(&self) -> result<u16, Error> {
+        let mut value = 0u32;
+        let mut size = size_of::<u32>() as u32;
+        // SAFETY: data and size are distinct, writable DWORDs. Use the standard header ID.
+        success(unsafe { WinHttpQueryHeaders(self.0, STATUS_CODE | QUERY_NUMBER, null(),
+            (&mut value as *mut u32).cast(), &mut size, null_mut()) })?;
+        if size != 4 || !(100..=599).contains(&value) { return err(Error::Malformed); }
+        ok(value as u16)
+    }
+
+    // Query as text so an oversized value cannot wrap through a DWORD.
+    fn length(&self, usize limit) -> result<option<usize>, Error> {
+        let mut data = [0u16; 32];
+        let mut size = size_of_val(&data) as u32;
+        // SAFETY: supply the complete byte capacity of this fixed UTF-16 array.
+        let status = unsafe { WinHttpQueryHeaders(self.0, CONTENT_LENGTH, null(),
+            data.as_mut_ptr().cast(), &mut size, null_mut()) };
+        if status == 0 {
+            if std::io::Error::last_os_error().raw_os_error() == some(HEADER_NOT_FOUND) {
+                return ok(none());
+            }
+            return err(Error::Malformed);
+        }
+        // Successful string queries exclude the terminating zero in size.
+        if size == 0 || size % 2 != 0 || size as usize >= size_of_val(&data) {
+            return err(Error::Malformed);
+        }
+        let mut length = 0usize;
+        for word in &data[..size as usize / 2] {
+            if !(48..=57).contains(word) { return err(Error::Malformed); }
+            length = length * 10 + usize::from(*word - 48);
+            if length > limit { return err(Error::Limit); }
+        }
+        ok(some(length))
+    }
+
+    // Read one byte beyond the available budget to distinguish an exact fit
+    // from an excessive reply with no declared length. Never retain that byte.
+    fn response(&self, &Request call) -> Reply {
+        let status = self.status()?;
+        if matches!(status, 204 | 304) { return finish(status, Vec::new(), some(0), call.limit); }
+        let expected = self.length(call.limit)?;
+        let mut body = Vec::new();
+        let mut buffer = [0u8; 16384];
+        loop {
+            self.bound(call)?;
+            let left = call.limit - body.len();
+            let count = buffer.len().min(left + 1);
+            let mut received = 0u32;
+            // SAFETY: count is within buffer, received is a separate writable DWORD.
+            success(unsafe { WinHttpReadData(self.0, buffer.as_mut_ptr().cast(),
+                count as u32, &mut received) })?;
+            let used = received as usize;
+            if used == 0 { break; }
+            if used > left || used > count { return err(Error::Limit); }
+            body.extend_from_slice(&buffer[..used]);
+        }
+        finish(status, body, expected, call.limit)
+    }
+}
+
+// Avoid putting OS messages or fragments of the request into diagnostics.
+fn success(i32 status) -> result<(), Error> {
+    if status == 0 { err(Error::Transport) } else { ok(()) }
+}
+
+// All inputs are checked before conversion. No interior zero can be present.
+fn wide(&str input) -> list<u16> {
+    input.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+// The session uses the system trust store and default TLS validation.
+// Disable WinHTTP escaping only after RustV has serialized the target.
+pub(super) fn exchange(&str agent, &Request call) -> Reply {
+    let peer = &call.peer;
+    let port = u16::try_from(peer.p_port).map_err(|_| Error::Invalid)?;
+    let flags = ESCAPE_DISABLE | if peer.p_tls { SECURE } else { 0 };
+    let identity = wide(agent);
+    let host = wide(&peer.p_hostname);
+    let verb = wide(if is_some(call.body) { "POST" } else { "GET" });
+    let target = wide(&peer.p_target);
+    let headers = wide(&call.headers);
+    let body = call.body.as_deref().unwrap_or("").as_bytes();
+    let size = u32::try_from(body.len()).map_err(|_| Error::Limit)?;
+    let data = if is_empty(body) { null_mut() } else { body.as_ptr().cast_mut().cast() };
+    // SAFETY: all wide strings have a final zero, optional pointers are null
+    // and the synchronous session is kept alive until all children close.
+    let session = Handle::own(unsafe { WinHttpOpen(identity.as_ptr(), NO_PROXY, null(), null(), 0) })?;
+    session.bound(call)?;
+    // SAFETY: session and host are live. The reserved argument must be zero.
+    let connection = Handle::own(unsafe { WinHttpConnect(session.0, host.as_ptr(), port, 0) })?;
+    // SAFETY: the connection and strings outlive the new request.
+    let request = Handle::own(unsafe { WinHttpOpenRequest(connection.0, verb.as_ptr(), target.as_ptr(),
+        null(), null(), null(), flags) })?;
+    request.isolate()?;
+    request.bound(call)?;
+    // SAFETY: the API treats the optional buffer as input. The request owns
+    // no references past its close. The immutable body and headers outlive
+    // both ReceiveResponse and close, including on early returns.
+    success(unsafe { WinHttpSendRequest(request.0, headers.as_ptr(), (headers.len() - 1) as u32,
+        data, size, size, 0) })?;
+    request.bound(call)?;
+    // SAFETY: this handle has successfully submitted a synchronous request.
+    success(unsafe { WinHttpReceiveResponse(request.0, null_mut()) })?;
+    request.response(call)
+}

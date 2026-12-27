@@ -9,6 +9,37 @@ GPL = "GPL-3.0-only"
 LICENSE = Path(__file__).resolve().parents[1] / "LICENSE"
 
 
+
+def windows_inputs():
+    """Use one ordered, explicit list for the source bundle and its RustV driver."""
+    root = LICENSE.parent
+    source = root / "stdlib/windows"
+    names = ("build.rv", "checks.rv", "example.rv", "lib.rv", "winhttp.rv", "inputs.txt", "README.md")
+    files = {name: source / name for name in names}
+    files["LICENSE"] = LICENSE
+    for line in (source / "inputs.txt").read_text().splitlines():
+        match = re.fullmatch(r"(unicode|url|data) (core/(?:bytes|url|unicode)/(?:[a-z_][a-z0-9_]*\.(?:rv|bin)|LICENSE\.unicode\.txt))", line)
+        if not match:
+            raise ValueError("invalid Windows client input list")
+        files[match[2]] = root / match[2]
+    return files
+
+
+def windows_sources(folder, *, stage=False):
+    """Copy only explicit source inputs and verify each packaged byte before export."""
+    paths = {}
+    for name, source in windows_inputs().items():
+        file = folder / name
+        if stage:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, file)
+        if (file.is_symlink() or not file.is_file() or file.resolve() != folder.resolve() / name
+                or file.read_bytes() != source.read_bytes()):
+            raise ValueError(f"Windows client input changed: {name}. Rebuild the Lantern SDK.")
+        paths["sources/winhttp/" + name] = file
+    return paths
+
+
 def source_manifest(tree):
     """Hash the staged Git export, including any RustV adapters."""
     if tree.is_symlink() or not tree.is_dir():

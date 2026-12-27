@@ -1,0 +1,209 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Blocking JSON requests for native Windows clients built from the RustV
+//! source SDK. One worker per client bounds the caller's total wait even
+//! when a name lookup or a stream of short reads outlasts its deadline.
+
+use std::sync::mpsc::{self, SyncSender};
+use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+mod winhttp;
+#[cfg(test)]
+mod checks;
+
+mod unicode {
+    pub(crate) mod shared {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/unicode_text.rs"));
+    }
+}
+
+mod url {
+    mod host {
+        // IDNA uses the same normalization tables as the full standard library.
+        pub(super) fn rv_nfc(text value) -> text {
+            crate::unicode::shared::rustv::rv_normalize(value, "nfc".into()).expect("NFC is supported")
+        }
+    }
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/url_scope.rs"));
+}
+
+const MAX_BYTES: usize = 16 * 1024 * 1024;
+const MAX_ADDRESS: usize = 8192;
+const MAX_FIELD: usize = 4096;
+
+/// Failures never contain the URL, response data or authorization header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Invalid,
+    Limit,
+    Busy,
+    Unavailable,
+    Timeout,
+    Transport,
+    Malformed,
+}
+
+/// A complete UTF-8 response, including for HTTP errors and redirects.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Response {
+    pub u16 status,
+    pub text body,
+}
+
+// Reject ambiguous raw input before the URL parser trims or rewrites it.
+// The OS will only see the canonical ASCII host, port and origin-form target.
+fn parse(&str address) -> result<url::rustv::rv_Value, Error> {
+    if address.len() > MAX_ADDRESS { return err(Error::Limit); }
+    if address.contains(['#', '\\']) || address.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return err(Error::Invalid);
+    }
+    let (_, rest) = address.split_once("://").ok_or(Error::Invalid)?;
+    let authority = rest.split(['/', '?']).next().ok_or(Error::Invalid)?;
+    if is_empty(authority) || authority.contains('@') { return err(Error::Invalid); }
+    let value = url::rustv::rv_parse(address.into()).map_err(|_| Error::Invalid)?;
+    let name = value.p_hostname.as_str();
+    let local = matches!(name, "127.0.0.1" | "localhost" | "[::1]");
+    if (value.p_scheme != "https" && !(value.p_scheme == "http" && local))
+        || is_empty(name) || !name.is_ascii() || value.p_port == some(0)
+        || !is_empty(value.p_username) || !is_empty(value.p_password) || is_some(value.p_fragment)
+    { return err(Error::Invalid); }
+    ok(value)
+}
+
+/// Normalize a bare HTTPS or local HTTP origin. Return its URL with one
+/// trailing slash and its ASCII hostname, including IPv6 literal brackets.
+pub fn origin(&str address) -> result<(text, text), Error> {
+    let (_, rest) = address.split_once("://").ok_or(Error::Invalid)?;
+    if rest.strip_suffix('/').unwrap_or(rest).contains(['/', '?']) {
+        return err(Error::Invalid);
+    }
+    let value = parse(address)?;
+    let host = value.p_hostname.clone();
+    ok((url::rustv::rv_text(value), host))
+}
+
+// Keep each field to one printable ASCII line with no folding or padding.
+fn field(&str value) -> bool {
+    !is_empty(value) && value.len() <= MAX_FIELD && value.trim() == value &&
+        value.bytes().all(|b| (32..=126).contains(&b))
+}
+
+// Neither a Debug formatter nor a diagnostic should serialize this record.
+struct Request {
+    url::rustv::rv__SocketUrl peer,
+    text headers,
+    option<text> body,
+    usize limit,
+    Instant deadline,
+}
+
+impl Request {
+    // Copy only bounded inputs for the worker. WinHTTP owns the length and
+    // host fields, callers can only supply a single Authorization value.
+    fn prepare(&str address, option<&str> authorization, option<text> body,
+        usize limit, Instant deadline) -> result<Self, Error> {
+        if body.as_ref().is_some_and(|s| s.len() > MAX_BYTES) { return err(Error::Limit); }
+        let mut headers = String::from("Accept: application/json\r\n");
+        if let some(value) = authorization {
+            if !field(value) { return err(Error::Invalid); }
+            headers.push_str("Authorization: ");
+            headers.push_str(value);
+            headers.push_str("\r\n");
+        }
+        if is_some(body) { headers.push_str("Content-Type: application/json\r\n"); }
+        let peer = url::rustv::rv__url_peer(parse(address)?);
+        if peer.p_target.len() > MAX_ADDRESS { return err(Error::Limit); }
+        if !peer.p_target.starts_with('/') || !peer.p_target.bytes().all(|v| v.is_ascii_graphic()) {
+            return err(Error::Invalid);
+        }
+        ok(Self { peer, headers, body, limit, deadline })
+    }
+
+    // Round up to at least one millisecond. Zero disables a WinHTTP timeout.
+    fn remaining(&self) -> result<i32, Error> {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() { return err(Error::Timeout); }
+        ok(left.as_millis().clamp(1, i32::MAX as u128) as i32)
+    }
+}
+
+// Require a complete body for a declared byte length. Check the cap even
+// if the transport omitted a length. Never expose a partial JSON document.
+fn finish(u16 status, list<u8> bytes, option<usize> expected, usize limit) -> result<Response, Error> {
+    if bytes.len() > limit { return err(Error::Limit); }
+    if expected.is_some_and(|len| len != bytes.len()) { return err(Error::Malformed); }
+    let body = String::from_utf8(bytes).map_err(|_| Error::Malformed)?;
+    ok(Response { status, body })
+}
+
+type Reply = result<Response, Error>;
+struct Job {
+    Request call,
+    SyncSender<Reply> reply,
+}
+
+/// A blocking client with one active operation and one waiting slot.
+/// Drop stops the worker after the current platform operation returns.
+pub struct Client {
+    SyncSender<Job> send,
+    Duration timeout,
+    usize limit,
+}
+
+impl Client {
+    /// Set one whole-call deadline (1 to 120,000 ms) and an inclusive
+    /// response byte limit (0 to 16 MiB). The agent is one printable line.
+    #[cfg(windows)]
+    pub fn new(&str agent, int timeout_ms, usize limit) -> result<Self, Error> {
+        Self::start(agent, timeout_ms, limit, winhttp::exchange)
+    }
+
+    // Keep OS handles on the worker. Each reply has its own channel so a
+    // late completion can never be delivered to the next caller.
+    fn start(&str agent, int timeout_ms, usize limit,
+        impl Fn(&str, &Request) -> Reply + Send + 'static exchange) -> result<Self, Error> {
+        if !field(agent) || !(1..=120_000).contains(&timeout_ms) || limit > MAX_BYTES {
+            return err(Error::Invalid);
+        }
+        let timeout = Duration::from_millis(timeout_ms);
+        let name = agent.to_owned();
+        let (send, receive) = mpsc::sync_channel::<Job>(1);
+        std::thread::Builder::new().name("rustv-winhttp".into()).spawn(move || {
+            while let ok(job) = receive.recv() {
+                let result = job.call.remaining().and_then(|_| exchange(&name, &job.call));
+                let _ = job.reply.send(result);
+            }
+        }).map_err(|_| Error::Unavailable)?;
+        ok(Self { send, timeout, limit })
+    }
+
+    /// Send a single GET. The optional value is the complete authorization field.
+    pub fn get(&self, &str address, option<&str> authorization) -> Reply {
+        self.request(address, authorization, none())
+    }
+
+    /// Post an already encoded JSON document using UTF-8.
+    pub fn post(&self, &str address, option<&str> authorization, text body) -> Reply {
+        self.request(address, authorization, some(body))
+    }
+
+    // Do not block on enqueue or retry a POST after a timeout.
+    fn request(&self, &str address, option<&str> authorization, option<text> body) -> Reply {
+        let deadline = Instant::now() + self.timeout;
+        let call = Request::prepare(address, authorization, body, self.limit, deadline)?;
+        let (reply, receive) = mpsc::sync_channel(1);
+        call.remaining()?;
+        self.send.try_send(Job { call, reply }).map_err(|cause| match cause {
+            mpsc::TrySendError::Full(_) => Error::Busy,
+            mpsc::TrySendError::Disconnected(_) => Error::Unavailable,
+        })?;
+        let wait = deadline.saturating_duration_since(Instant::now());
+        let result = receive.recv_timeout(wait).map_err(|cause| match cause {
+            mpsc::RecvTimeoutError::Timeout => Error::Timeout,
+            mpsc::RecvTimeoutError::Disconnected => Error::Unavailable,
+        })?;
+        if Instant::now() >= deadline { return err(Error::Timeout); }
+        result
+    }
+}

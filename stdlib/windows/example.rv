@@ -1,0 +1,20 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Show the status and JSON byte count from a trusted service.
+
+use rustv_winhttp::Client;
+
+// Accept a bare origin so the application controls the destination path.
+fn main() -> result<(), text> {
+    let input = std::env::args_os().nth(1)
+        .and_then(|value| value.into_string().ok())
+        .ok_or_else(|| "expected the service origin".to_owned())?;
+    let (base, host) = rustv_winhttp::origin(&input)
+        .map_err(|_| "expected an HTTPS or loopback HTTP origin".to_owned())?;
+    let client = Client::new("Notes/1.0", 5000, 1024 * 1024)
+        .map_err(|_| "could not start the HTTP worker".to_owned())?;
+    let response = client.get(&format!("{base}status"), none())
+        .map_err(|error| format!("could not read status: {error:?}"))?;
+    println!("{host} returned {} and {} bytes", response.status, response.body.len());
+    ok(())
+}

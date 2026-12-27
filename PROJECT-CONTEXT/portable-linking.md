@@ -159,6 +159,25 @@ browsers. On Linux x86-64 with Rust 1.100.1 the component download was
 native executable. Compare sizes per build. The installer suite exercises
 graphical exports and the complete language fixtures after adding Lantern.
 
+## Standalone Windows HTTP
+
+Run `make check-winhttp-host` and `make check-winhttp` on Linux with
+the GNU Win64 target, MinGW and Wine. The [native client](../stdlib/windows/README.md)
+uses the same generated URL and Unicode modules as the SDK, plus a small
+synchronous system binding. Keep WinHTTP handles on one worker and the
+body allocation live until its request handle closes. Set timeouts on
+the host operation and retain the separate caller deadline. Reusing a
+reply channel across requests could give a late result to a later caller.
+The Windows loopback tests cover byte budgets, challenges, redirects and
+UTF-8 transfers. They do not establish that a remote certificate is trusted.
+The release HTTP component has its own dependency and target requirements.
+
+`tools/lantern_package.py` uses `stdlib/windows/inputs.txt` to stage and verify
+`sources/winhttp` for both desktop record profiles. [Rebuild after moving
+the kit](../docs/portable-sdk.md#build-from-an-installed-lantern-sdk) with Cargo
+off PATH. Compare the generated `unicode_text.rs` and `url_scope.rs` with
+those from `mk/library.mk` whenever their module lists or tables change.
+
 ## Optional HTTP client
 
 The release kit builds `local_http` against the shared `rustv_modules`

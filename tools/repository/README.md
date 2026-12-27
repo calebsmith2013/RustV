@@ -13,7 +13,7 @@ in the index, including files under hidden, tracked directories.
   web URLs, queries and fragments. It never opens a link target.
 - [annotations.rv](annotations.rv) uses [the RustV scanner](../../docs/api/source.md)
   to find named functions, methods, trait declarations and host calls in
-  [core](../../core/), [Lantern adapters](../../native/lantern/),
+  [core](../../core/), [Windows HTTP](../../stdlib/windows/), [Lantern adapters](../../native/lantern/),
   [engine callbacks](../../native/synchronous/), [SDL adapters](../../stdlib/modules/sdl/README.md)
   and [portable SDL sources](../../stdlib/sdl/src/). Put a `//` description
   immediately above the declaration, including its modifiers. Single-line

@@ -303,6 +303,8 @@ build/rustv1 run tests/programs/lantern/ink_capture.rv < "$out/ink.ppm"
 
 The checker reads the entire 640 × 360 software frame. A headless run can check replay and rendering, but still test the game on Windows with its real display, audio and input devices.
 
+For a game's online worker, [build the Win64 JSON client](portable-sdk.md#call-a-json-service-from-win64) with the same backend as the engine. Keep network waits off the rendering thread.
+
 ### Resume a game from a private file
 
 The [checkpoint example](../tests/programs/lantern/checkpoint.rv) saves a format version, player ID and visit count in a JSON array. Run it twice in a new application directory. The second process should print `Player 9007199254740993, visit 2`.

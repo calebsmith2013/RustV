@@ -24,6 +24,7 @@ how to measure the remaining native code and dependencies.
 | [hash](modules/hash/), [random](modules/random/), [stats](modules/stats/) | Digest streams, entropy and table adapters |
 | [git](modules/git/), [platform](modules/platform/), [task](modules/task/) | Repository integration, desktop and service hooks, worker and task state |
 | [SDL adapters](modules/sdl/), [SDL sources](sdl/), [Lantern pin](lantern.lock) | Graphics and device integration. See the [engine notes](../PROJECT-CONTEXT/lantern.md) for the pinned repositories. |
+| [Windows client](windows/) | Native GET and JSON POST requests in standalone Win64 source builds |
 | [packages/](packages/) | Individually selectable SDK packages, each with its own manifest |
 | [Cargo.toml](Cargo.toml), [vendor/](vendor/) | Workspace membership and inputs for offline builds |
 

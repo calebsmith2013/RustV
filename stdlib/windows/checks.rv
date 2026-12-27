@@ -1,0 +1,223 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! URL and deadline tests run on the build host as well as the Windows target.
+//! Transport tests bind only to an ephemeral local loopback socket.
+
+use super::*;
+
+// Exercise the same URL and NFC tables as full SDK applications.
+#[test]
+fn origins_use_idna_and_default_ports() {
+    for (input, address, host) in [
+        ("HTTPS://EXAMPLE.org:443", "https://example.org/", "example.org"),
+        ("https://bücher.example", "https://xn--bcher-kva.example/", "xn--bcher-kva.example"),
+        ("https://bu\u{308}cher.example", "https://xn--bcher-kva.example/", "xn--bcher-kva.example"),
+        ("http://[::1]:8042/", "http://[::1]:8042/", "[::1]"),
+        ("http://localhost:80", "http://localhost/", "localhost"),
+        ("http://127.0.0.1:9999", "http://127.0.0.1:9999/", "127.0.0.1"),
+    ] {
+        assert_eq!(origin(input).unwrap(), (address.to_owned(), host.to_owned()), "{input}");
+    }
+}
+
+// An origin has one authority and no query or path for a caller to inherit.
+#[test]
+fn reject_malformed_or_nonlocal_cleartext_origins() {
+    for address in ["http://example.org", "ftp://localhost", "https:example.org", "https:///example.org",
+        "https://@example.org", "https://user@example.org/", "https://example.org/a/..",
+        "https://example.org:0", "https://example.org:70000", "https://example.org?",
+        "https://example.org#", "http://localhost.invalid", "http://[::2]", "https://example.org//",
+        "https://example.org\\", "https://exa\tmple.org", "https://example.org/\0"] {
+        assert!(origin(address).is_err(), "{address}");
+    }
+    assert_eq!(origin(&format!("https://{}", "a".repeat(MAX_ADDRESS))), Err(Error::Limit));
+}
+
+// A fixed address, agent and serialized body reach the worker exactly once.
+#[test]
+fn prepare_one_encoded_request() {
+    let client = Client::start("Demo/1", 10_000, 32, |name, call| {
+        assert_eq!(name, "Demo/1");
+        assert!(call.peer.p_tls);
+        assert_eq!(call.peer.p_port, 8443);
+        assert_eq!(call.peer.p_hostname, "example.org");
+        assert_eq!(call.peer.p_target, "/notes/%E2%9C%93?tag=a%2Fb");
+        assert_eq!(call.headers, "Accept: application/json\r\nAuthorization: Test value\r\nContent-Type: application/json\r\n");
+        assert_eq!(call.body.as_deref(), Some("{\"n\":1}"));
+        assert_eq!(call.limit, 32);
+        finish(201, b"{}".to_vec(), some(2), call.limit)
+    }).unwrap();
+    let response = client.post("https://EXAMPLE.ORG:8443/notes/✓?tag=a%2Fb",
+        some("Test value"), "{\"n\":1}".into()).unwrap();
+    assert_eq!(response.status, 201);
+    assert_eq!(response.body, "{}");
+}
+
+// Invalid input never reaches the transport.
+#[test]
+fn enforce_budgets_and_single_line_fields() {
+    for (agent, ms, size) in [("", 1, 0), ("two\nlines", 1, 1), ("a", 0, 1),
+        ("a", 120_001, 0), ("a", 5000, MAX_BYTES + 1)] {
+        assert!(matches!(Client::start(agent, ms, size, |_, _| unreachable!()), Err(Error::Invalid)));
+    }
+    let client = Client::start("Demo/1", 5000, 1, |_, _| unreachable!()).unwrap();
+    for value in ["", " two", "a ", "a\tb", "c\r\nd", "x\0", "é", "b\u{7f}"] {
+        assert_eq!(client.get("https://example.org/", Some(value)), Err(Error::Invalid));
+    }
+    assert_eq!(client.get("https://example.org", Some(&"a".repeat(MAX_FIELD + 1))), Err(Error::Invalid));
+    for address in ["http://example.org/notes", "https://user@example.org/", "https://example.org/a#b"] {
+        assert_eq!(client.get(address, None), Err(Error::Invalid));
+    }
+    assert_eq!(client.post("https://example.org", None, "x".repeat(MAX_BYTES + 1)), Err(Error::Limit));
+}
+
+// The cap counts octets. Reject malformed and incomplete data before decoding JSON.
+#[test]
+fn count_received_bytes_and_require_complete_utf8() {
+    assert_eq!(finish(204, vec![], Some(0), 0).unwrap().body, "");
+    assert_eq!(finish(201, "α".as_bytes().to_vec(), Some(2), 2).unwrap().body, "α");
+    assert_eq!(finish(200, vec![1], Some(2), 2), Err(Error::Malformed));
+    assert_eq!(finish(200, vec![1], None, 0), Err(Error::Limit));
+    assert_eq!(finish(200, vec![0xc3], None, 1), Err(Error::Malformed));
+}
+
+// Hold one operation beyond its deadline. A queued job that expires must
+// never start, and the next caller should receive only its own reply.
+#[test]
+fn stale_jobs_do_not_block_or_change_later_replies() {
+    let (ready, arrived) = mpsc::sync_channel(1);
+    let (resume, waiting) = mpsc::sync_channel(1);
+    let client = Client::start("Demo", 5000, 32, move |_, call| {
+        if call.peer.p_target == "/slow" {
+            ready.send(()).unwrap();
+            waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+            return finish(409, vec![], none(), 32);
+        }
+        assert_eq!(call.peer.p_target, "/new");
+        finish(200, vec![], none(), 32)
+    }).unwrap();
+    let (reply, receiver) = mpsc::sync_channel(1);
+    let call = Request::prepare("https://example.org/slow", none(), none(), 32,
+        Instant::now() + Duration::from_secs(5)).unwrap();
+    client.send.try_send(Job { call, reply }).unwrap();
+    arrived.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (reply, expired) = mpsc::sync_channel(1);
+    let call = Request::prepare("https://example.org/stale", none(), some("{}".into()), 32,
+        Instant::now()).unwrap();
+    client.send.try_send(Job { call, reply }).unwrap();
+    assert_eq!(client.get("https://example.org/busy", None), Err(Error::Busy));
+    drop(receiver);
+    resume.send(()).unwrap();
+    assert_eq!(expired.recv_timeout(Duration::from_secs(5)).unwrap(), Err(Error::Timeout));
+    assert_eq!(client.get("https://example.org/new", None).unwrap().status, 200);
+}
+
+// A caller returns on its own deadline, including during a stalled read.
+#[test]
+fn caller_deadline_is_independent_of_the_worker() {
+    let (resume, waiting) = mpsc::sync_channel(1);
+    let client = Client::start("Demo", 30, 1, move |_, _| {
+        let _ = waiting.recv_timeout(Duration::from_secs(10));
+        err(Error::Transport)
+    }).unwrap();
+    assert_eq!(client.get("https://example.org", None), Err(Error::Timeout));
+    let _ = resume.send(());
+}
+
+#[cfg(windows)]
+mod wire {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::thread::{self, JoinHandle};
+
+    // Accept one local request. Read the declared bytes independent of TCP
+    // packet boundaries. Bound the fixture too so a failed connect cannot hang it.
+    fn serve(&'static str response) -> (text, JoinHandle<(text, text)>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = format!("http://{}/messages?q=a%2Fb", listener.local_addr().unwrap());
+        let handle = thread::spawn(move || {
+            let end = Instant::now() + Duration::from_secs(10);
+            let mut socket = loop {
+                match listener.accept() {
+                    ok((socket, _)) => break socket,
+                    err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < end =>
+                        thread::sleep(Duration::from_millis(5)),
+                    err(e) => panic!("no local request: {e}"),
+                }
+            };
+            socket.set_nonblocking(false).unwrap();
+            socket.set_read_timeout(some(Duration::from_secs(5))).unwrap();
+            let mut input = BufReader::new(&socket);
+            let mut head = String::new();
+            let mut size = 0usize;
+            loop {
+                let mut line = String::new();
+                assert!(input.read_line(&mut line).unwrap() > 0);
+                if line == "\r\n" { break; }
+                if let some(count) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    size = count.trim().parse().unwrap();
+                }
+                head.push_str(&line);
+                assert!(head.len() < 8192 && size <= 8192);
+            }
+            let mut body = vec![0; size];
+            input.read_exact(&mut body).unwrap();
+            socket.write_all(response.as_bytes()).unwrap();
+            (head, String::from_utf8(body).unwrap())
+        });
+        (address, handle)
+    }
+
+    // Check UTF-8 bytes and the exact target on a real Windows socket.
+    #[test]
+    fn post_json_and_preserve_status() {
+        let (address, server) = serve("HTTP/1.1 201 Created\r\nContent-Length: 4\r\nConnection: close\r\n\r\n\"α\"");
+        let client = Client::new("Demo/1", 5000, 4).unwrap();
+        let result = client.post(&address, some("Test value"), "\"α\"".into());
+        let (head, body) = server.join().unwrap();
+        assert!(head.starts_with("POST /messages?q=a%2Fb HTTP/1.1\r\n"), "{head}");
+        assert_eq!(head.matches("Test value").count(), 1);
+        let lower = head.to_ascii_lowercase();
+        for field in ["authorization: test value", "user-agent: demo/1", "content-type: application/json"] {
+            assert!(lower.contains(field), "missing {field} in {lower}");
+        }
+        assert_eq!(body, "\"α\"");
+        assert_eq!(result.unwrap(), Response { status: 201, body: "\"α\"".into() });
+    }
+
+    // Return redirects and HTTP errors to the caller without following them.
+    #[test]
+    fn no_redirect_or_automatic_challenge_retry() {
+        let client = Client::new("Demo/1", 5000, 16).unwrap();
+        for (code, response) in [
+            (307, "HTTP/1.1 307 Temporary Redirect\r\nLocation: /other\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+            (401, "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"local\"\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"),
+        ] {
+            let (address, server) = serve(response);
+            let result = client.get(&address, none());
+            let (head, _) = server.join().unwrap();
+            assert!(head.starts_with("GET /messages?q=a%2Fb HTTP/1.1\r\n"));
+            assert!(!head.to_ascii_lowercase().contains("authorization:"));
+            assert_eq!(result.unwrap().status, code);
+        }
+    }
+
+    // Exercise both announced lengths and bodies with unknown final size.
+    #[test]
+    fn limit_streamed_and_declared_replies() {
+        let client = Client::new("Demo", 5000, 4).unwrap();
+        for (response, expected) in [
+            ("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\nab\r\n2\r\ncd\r\n0\r\n\r\n", ok(Response { status: 200, body: "abcd".into() })),
+            ("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\nab\r\n3\r\ncde\r\n0\r\n\r\n", err(Error::Limit)),
+            ("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\n", err(Error::Limit)),
+            ("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n12345", err(Error::Limit)),
+        ] {
+            let (address, server) = serve(response);
+            let result = client.get(&address, none());
+            server.join().unwrap();
+            assert_eq!(result, expected);
+        }
+    }
+}

@@ -17,6 +17,7 @@ Run Make from the repository root. The [Makefile](../Makefile) sets the default 
 | [gitbox.mk](gitbox.mk) | Gitbox, MCP and reference comparisons |
 | [linux.mk](linux.mk) | Linux archives and full SDK tests |
 | [lantern.mk](lantern.mk) | Lantern native and web compilers, tests and SDK archives |
+| [windows.mk](windows.mk) | Win64 JSON client for direct source builds and local transport tests |
 
 Use `make -n check-standard` to inspect a suite or `make -nB build/tensor.rs` to see the inputs to one generated module. For the programs behind these commands, see the [test index](../tests/README.md).
 

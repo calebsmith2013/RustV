@@ -129,6 +129,7 @@ if lantern:
             or source_lock.read_bytes() != rustv_sdl.LOCK.read_bytes()):
         raise SystemExit("RustV-SDL source lock changed. Rebuild with make compiler-lantern.")
     files["sources/rustv-sdl/sdl.lock"] = source_lock
+    files.update(lantern_package.windows_sources(visual.parent / "sources/winhttp"))
     for name in rustv_sdl.direct_files(sdl_source):
         files["sources/rustv-sdl/" + name] = sdl_source / name
     files["licenses/License.sdl3-sys.md"] = sdl_source / "bindings/License.sdl3-sys.md"
