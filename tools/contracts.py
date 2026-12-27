@@ -226,7 +226,7 @@ COMPANIONS = {
                            "decimal_parse", "decimal_shortest", "csv_float"),
     "stdlib.system": ("desktop_messages", "json_string", "json_path"),
     "stdlib.tls_io": ("tls_io", "web_roots"),
-    "stdlib.task_policy": ("task", "task_state", "task_schedule", "task_queue", "blocking_jobs"),
+    "stdlib.task_policy": ("task", "task_state", "task_schedule", "task_queue", "blocking_jobs", "child_jobs"),
     "stdlib.url_policy": (
         "unicode_properties", "url", "url_address", "url_parts", "url_number", "url_punycode",
         "url_idna", "url_host", "url_path", "url_value", "url_transport", "url_scope",

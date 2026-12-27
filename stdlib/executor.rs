@@ -1,5 +1,4 @@
 use std::sync::OnceLock;
-use tokio::task::JoinHandle;
 
 #[allow(unused, nonstandard_style)]
 mod blocking_policy {
@@ -36,28 +35,23 @@ pub async fn worker<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static
     blocking::execute(blocking::shared(), work).await
 }
 
-/// A plain Tokio handle detaches its task on drop. Keep the guard alive
-/// during the parent's work and while awaiting each child in join_tasks.
-pub struct ChildTask(JoinHandle<()>);
+#[allow(unused, nonstandard_style)]
+mod child_policy {
+    use crate::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/child_jobs.rs"));
+}
 
-impl Drop for ChildTask {
-    fn drop(&mut self) {
-        self.0.abort();
+mod children {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/task_children.rs"));
+
+    #[cfg(test)]
+    mod tests {
+        include!("tests/unit/children.rs");
     }
 }
 
-pub async fn join_tasks(tasks: Vec<ChildTask>) {
-    let mut failure = None;
-    for mut task in tasks {
-        let _wait = trace::waiting("join children", || None);
-        if let Err(err) = (&mut task.0).await {
-            failure = Some(err);
-        }
-    }
-    if let Some(err) = failure {
-        panic!("child task failed: {err}");
-    }
-}
+pub use children::{join_tasks, ChildTask};
+
 pub async fn rv_sleep(ms: u64) {
     let _wait = trace::waiting("sleep", || None);
     tokio::time::sleep(Duration::from_millis(ms)).await;

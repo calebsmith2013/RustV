@@ -1067,3 +1067,25 @@ fn test_scope_seal_before_drain() -> result<unit> {
         ok(())
     })
 }
+
+fn test_child_joins_drain_failures() -> result<unit> {
+    trials(|n| {
+        let count = n%32;
+        for fail in [0,1,2,count] {
+            let mut calls = 0;
+            let result_value = _join_children(count,|| {
+                calls += 1;
+                if fail != 0 && calls%fail == 0 { return err(int_text(calls)); }
+                ok(())
+            });
+            test.equal(calls,count);
+            if fail == 0 || count < fail {
+                test.equal(result_value,ok(()));
+            } else {
+                let last = count-count%fail;
+                test.equal(result_value,err("child task failed: "+int_text(last)));
+            }
+        }
+        ok(())
+    })
+}

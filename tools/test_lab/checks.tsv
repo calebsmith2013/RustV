@@ -36,6 +36,7 @@ Integrity	stdlib.net	test_net_tcp_frames	net.tcp_send_frame net.tcp_receive_fram
 Concurrency	stdlib.net	test_net_pending_close	net.tcp_connect net.tcp_accept net.tcp_read net.udp_receive net.tcp_close net.listener_close net.udp_close	Check both peer addresses and wake each socket waiter once when closing handles
 Concurrency	stdlib.task	test_task_queue_boundaries	task.channel task.channel_of task.close task.select task.send task.try_send task.try_receive	Bound queue capacity and check message order and closure without blocking on a full queue
 Concurrency	stdlib.task	test_read_timeouts_leave_future_messages_available	task.receive_timeout task.select_timeout task.receive_until task.select_until	Leave messages available after an expired read and check empty and closed selections
+Concurrency	stdlib.task	test_spawn_joins_each_child	task.signals task.mark task.take_mark task.marked	Verify that every spawned child finishes its mark before the parent returns
 Concurrency	stdlib.task	test_task_retry_limits	task.retry task.retry_until task.cancellation task.cancel	Bound attempt counts and reject a cancelled retry before invoking the operation
 Security	stdlib.db	test_db_binding	db.insert_row db.select_by db.update_by db.delete_by	Separate bound values from SQL and require selectors on changes
 Input	stdlib.db	test_db_identifier_alphabet	db.identifier	Check all 128 ASCII bytes in the first and second identifier positions

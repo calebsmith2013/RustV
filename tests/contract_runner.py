@@ -231,7 +231,9 @@ assert outputs["task_cache.rs"] == ["stdlib/modules/task/task_cache.rv"]
 assert outputs["task_worker.rs"] == ["stdlib/modules/task/task_worker.rv"]
 assert outputs["task_clock.rs"] == ["stdlib/modules/task/task_clock.rv"]
 assert outputs["task_blocking.rs"] == ["stdlib/modules/task/task_blocking.rv"]
+assert outputs["task_children.rs"] == ["stdlib/modules/task/task_children.rv"]
 assert outputs["blocking_jobs.rs"] == ["core/runtime/blocking_jobs.rv"]
+assert outputs["child_jobs.rs"] == ["core/runtime/child_jobs.rv"]
 assert outputs["task_error.rs"] == ["stdlib/modules/task/task_error.rv"]
 assert outputs["net_host.rs"] == ["stdlib/modules/net/net_host.rv"]
 assert outputs["socket_io.rs"] == ["stdlib/modules/net/socket_io.rv"]
@@ -492,7 +494,7 @@ assert [inspected] in list(contracts.batches([calendar, inspected, listener], "s
 tasks, = contracts.select(report["suites"], ["stdlib.task_policy"])
 assert {"test_worker_and_channel_limits", "test_cache_slot_ownership", "test_capped_delays",
         "test_collector_drains_after_failure", "test_queue_rotation_and_revisions"} <= set(tasks["properties"])
-assert contracts.COMPANIONS[tasks["name"]] == ("task", "task_state", "task_schedule", "task_queue", "blocking_jobs")
+assert contracts.COMPANIONS[tasks["name"]] == ("task", "task_state", "task_schedule", "task_queue", "blocking_jobs", "child_jobs")
 urls, = contracts.select(report["suites"], ["stdlib.url_policy"])
 assert {"test_socket_records", "test_origin_and_user_fields", "test_punycode_scalar_limits"} <= set(urls["properties"])
 assert "test_url_invalid_blocks" in urls["properties"]

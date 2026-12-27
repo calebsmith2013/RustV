@@ -451,3 +451,22 @@ fn test_task_cancel_group_and_reuse() -> result<unit> {
         ok(())
     })
 }
+
+fn mark_children(task.Signals seen, int count) {
+    for child in 0..count {
+        spawn task.mark(seen,int_text(child));
+    }
+}
+
+fn test_spawn_joins_each_child() -> result<unit> {
+    trials(|n| {
+        let seen = task.signals();
+        let count = n%12;
+        mark_children(seen,count);
+        for child in 0..count {
+            test.expect(task.take_mark(seen,int_text(child)),"child left behind");
+        }
+        test.expect(!task.marked(seen,int_text(count)),"extra child");
+        ok(())
+    })
+}

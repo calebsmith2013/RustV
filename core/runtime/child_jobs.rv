@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A parent owns its children until every join finishes. Preserve the
+// final failure in spawn order, even if a later child finished first.
+fn _join_children(int count, mut fn() -> result<unit> join) -> result<unit> {
+    let mut failure = none::<text>();
+    for index in 0..count {
+        if let err(issue) = join() { failure = some(issue); }
+    }
+    if let some(issue) = failure { return err("child task failed: "+issue); }
+    ok(())
+}

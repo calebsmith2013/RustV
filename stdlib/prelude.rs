@@ -37,9 +37,7 @@ pub fn rv_stderr(text: String) -> TaskFuture<()> {
     Box::pin(super::rv_stderr(text))
 }
 
-pub fn schedule(child: TaskFuture<()>) -> ChildTask {
-    ChildTask(tokio::spawn(trace::child(child)))
-}
+pub use super::children::schedule;
 
 // Selected only for standalone programs with one application future.
 // Timers and blocking operations still use Tokio. With no other runnable
