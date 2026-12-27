@@ -23,7 +23,27 @@ fn test_decimal_text() -> result<unit> {
     for i in 0..255 { text_append(padding,"0"); }
     test.equal(d.format(d.parse(padding+"7")?),"7");
     test.expect(is_err(d.parse(padding+"07")),"input byte limit");
-    ok(())
+    // A signed integer plus up to eighteen fractional zeros always fits.
+    // Check the stored scale and a malformed neighbor for every input.
+    trials(|n| {
+        let digits = int_text(n);
+        let mut tail = "";
+        let places = 1+draw(n,0)%18;
+        for i in 0..places { text_append(tail,"0"); }
+        let raw = digits+"."+tail;
+        let value = d.parse("+00"+raw)?;
+        let negative = d.parse("-"+raw)?;
+        test.equal(d.scale(value),places);
+        test.equal(d.format(value),raw);
+        test.equal(d.compare(value,d.parse(digits)?),0i64);
+        test.equal(d.absolute(negative),value);
+        test.equal(d.negate(value),negative);
+        test.equal(d.is_zero(value),n==0);
+        test.expect(d.is_zero(d.sum([negative,value])?),"cancel at the retained scale");
+        let bad = ["+",".","_","x"," ","e","١"][draw(n,1)%7];
+        test.expect(is_err(d.parse(raw+bad)),"reject trailing bytes");
+        ok(())
+    })
 }
 
 // Check carry, cancellation at the final scale and both precision limits.
@@ -57,7 +77,27 @@ fn test_decimal_limits() -> result<unit> {
     test.expect(is_err(d.remainder(top,d.parse("0.00")?)),"zero divisor");
     test.expect(is_err(d.units(d.parse("9223372036854775808")?,0,d.Rounding::Exact)),"i64 overflow");
     test.expect(is_err(d.units(d.parse("-9223372036854775809")?,0,d.Rounding::Exact)),"i64 underflow");
-    ok(())
+    // Exercise exact recovery next to the coefficient boundary and
+    // force a final carry at every generated positive offset.
+    trials(|n| {
+        let units = parse_i64(int_text(1+n%100000))?;
+        let step = d.from_units(units,0)?;
+        let edge = d.parse("99999999999999999999999999999999999999")?;
+        let inside = d.subtract(edge,step)?;
+        let exact = d.Rounding::Exact;
+        test.equal(d.add(inside,step)?,edge);
+        test.equal(d.sum([edge,step,d.negate(edge)])?,step);
+        test.equal(d.units(d.subtract(edge,inside)?,0,exact)?,units);
+        test.expect(is_err(d.add(edge,step)),"coefficient overflow");
+        test.expect(is_err(d.multiply(edge,d.add(step,step)?)),"product overflow");
+        test.equal(d.multiply_to(edge,d.parse("1.000")?,0,exact)?,edge);
+        let invalid = 39+draw(n,0)%1000;
+        test.expect(is_err(d.rescale(step,invalid,exact)),"scale overflow");
+        test.expect(is_err(d.divide(step,edge,invalid,exact)),"division scale overflow");
+        let zero = d.from_units(0i64,draw(n,1)%39)?;
+        test.expect(is_err(d.remainder(inside,zero)),"zero remainder divisor");
+        ok(())
+    })
 }
 
 // A discarded digit of five may be followed by additional nonzero digits.
@@ -92,7 +132,29 @@ fn test_decimal_rounding() -> result<unit> {
     test.equal(d.format(d.remainder(d.parse("-7.30")?,d.parse("-2")?)?),"-1.30");
     test.expect(is_err(d.rescale(half,0,d.Rounding::Exact)),"inexact change");
     test.expect(is_err(d.divide(two,d.parse("3")?,38,d.Rounding::Exact)),"nonterminating quotient");
-    ok(())
+    // Use integer parity as an independent reference for exact tie ties.
+    trials(|n| {
+        let whole = parse_i64(int_text(n%1000000))?;
+        let sign = if draw(n,0)%2==0 { 1i64 } else { -1i64 };
+        let odd = d.from_units(sign*(whole*2i64+1i64),0)?;
+        let tie = d.from_units(sign*(whole*10i64+5i64),1)?;
+        let down = d.from_units(sign*whole,0)?;
+        let up = d.from_units(sign*(whole+1i64),0)?;
+        let nearest = if whole%2i64==0i64 { down } else { up };
+        let floor = if sign < 0i64 { up } else { down };
+        let ceil = if sign < 0i64 { down } else { up };
+        let expected = [down,up,floor,ceil,nearest,up,down];
+        let divisor = d.from_units(2i64,0)?;
+        let factor = d.from_units(5i64,1)?;
+        for i,mode in modes {
+            test.equal(d.divide(odd,divisor,0,mode)?,expected[i]);
+            test.equal(d.multiply_to(odd,factor,0,mode)?,expected[i]);
+            test.equal(d.rescale(tie,0,mode)?,expected[i]);
+        }
+        test.equal(d.remainder(odd,divisor)?,d.from_units(sign,0)?);
+        test.expect(is_err(d.rescale(tie,0,d.Rounding::Exact)),"tie is inexact");
+        ok(())
+    })
 }
 
 // Tie handling must retain the first occurrence even across zero weights.
@@ -113,7 +175,24 @@ fn test_decimal_allocations() -> result<unit> {
     test.equal(d.format(shares[4]),"0.01");
     test.equal(d.format(shares[5]),"0.00");
     test.expect(is_err(d.allocate(net,[for i in 0..4097 { 1 }])),"split count");
-    ok(())
+    // Equal, near-maximum weights can overflow a word when summed.
+    // The first recipients must receive the indivisible units.
+    trials(|n| {
+        let count = 2+draw(n,0)%20;
+        let weight = ~0-draw(n,1)%10000;
+        let amount = n%1000000;
+        let scale = draw(n,2)%39;
+        let value = d.from_units(parse_i64(int_text(amount))?,scale)?;
+        let parts = d.allocate(value,[for i in 0..count { weight }])?;
+        test.equal(d.sum(parts)?,value);
+        test.equal(list_len(parts),count);
+        for i,part in parts {
+            let extra = if i < amount%count { 1 } else { 0 };
+            test.equal(part,d.from_units(parse_i64(int_text(amount/count+extra))?,scale)?);
+        }
+        test.expect(is_err(d.allocate(value,[for i in 0..count { 0 }])),"zero weight total");
+        ok(())
+    })
 }
 
 // Round-trip signed inputs including both endpoints at every valid scale.
