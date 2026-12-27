@@ -282,6 +282,8 @@ fn test_directory_display_budget() -> result<unit> {
     test.equal(directory(path("missing")),err("no folder"));
     test.equal(directory(path("base"))?,("base","",["a","base"]));
     trials(|n| {
+        if n%2==0 { test.equal(directory(path("missing")),err("no folder")); }
+        else { test.equal(directory(path("base"))?,("base","",["a","base"])); }
         let item = "雪" + int_text(n);
         test.equal(directory(path(item))?,(item,"dir",["a",item]));
         if n % 16 == 1 {
@@ -872,6 +874,304 @@ fn test_private_unix_mode() -> result<unit> {
                 test.expect(!_private_unix(user,user,base+bit),"group or other access");
             }
         }
+        ok(())
+    })
+}
+
+// Use one byte to vary the publication mode, the observed destination
+// and independent failures. Only the first relevant failure may escape.
+fn test_publication_states() -> result<unit> {
+    trials(|n| {
+        let replace = n&1 != 0;
+        let compare = n&2 != 0;
+        let expected = n&4 != 0;
+        let kind = (n>>3)&3;
+        let identity: result<option<bool>> = match kind {
+            0 { ok(none()) } 1 { ok(some(false)) }
+            2 { ok(some(true)) } _ { err("metadata") }
+        };
+        let name = "item-"+int_text(n);
+        let valid = if expected { kind==2 } else { kind==0 };
+        let issue = if kind==3 { "cannot inspect "+name+": metadata" }
+                    else { name+" changed before publication" };
+        let version = _version(path(name),expected,identity);
+        test.equal(version,if valid { ok(()) } else { err(issue) });
+
+        let stage_failed = n&32 != 0;
+        let bytes_changed = n&64 != 0;
+        let write_failed = n&128 != 0;
+        let mut staged = 0;
+        let mut observed = 0;
+        let mut compared = 0;
+        let mut writes = 0;
+        let outcome = publish_staged(replace,compare,
+            || { staged += 1; if stage_failed { err("stage") } else { ok(()) } },
+            || { observed += 1; version },
+            || { compared += 1; if bytes_changed { err("content") } else { ok(()) } },
+            |overwrite| {
+                writes += 1;
+                test.equal(overwrite,replace);
+                if write_failed { err("publish") } else { ok(()) }
+            });
+        let inspect = !stage_failed && replace;
+        let check_bytes = inspect && valid && compare;
+        let save = !stage_failed && (!replace || (valid && (!compare || !bytes_changed)));
+        let error = if stage_failed { "stage" }
+                    else if inspect && !valid { issue }
+                    else if check_bytes && bytes_changed { "content" }
+                    else if write_failed { "publish" } else { "" };
+        test.equal(outcome,if error=="" { ok(()) } else { err(error) });
+        test.equal(staged,1);
+        test.equal(observed,if inspect { 1 } else { 0 });
+        test.equal(compared,if check_bytes { 1 } else { 0 });
+        test.equal(writes,if save { 1 } else { 0 });
+        ok(())
+    })
+}
+
+// Races between directory verification and the final step must not
+// result in a second attempt or substitute a different destination.
+fn test_directory_completion() -> result<unit> {
+    trials(|n| {
+        let live = n&1 != 0;
+        let changed = n&2 != 0;
+        let failed = n&4 != 0;
+        let absent = n&8 != 0;
+        let target = path("tree-"+int_text(n));
+        let reason = if !live { "temporary directory already consumed" }
+            else if changed { "changed" } else if failed { "failed" } else { "" };
+        let wanted = if reason=="" { ok(()) } else { err(reason) };
+        for mode in 0..3 {
+            let mut trace = list<int>();
+            let status = _directory_trial(mode,live,target,|action| {
+                match action {
+                    _DirStep::Verify {
+                        push(trace,0);
+                        if changed { return err("changed"); }
+                        return ok(none());
+                    }
+                    _DirStep::Keep { push(trace,1); }
+                    _DirStep::Discard { push(trace,2); }
+                    _DirStep::Publish(dest) {
+                        test.equal(dest,target);
+                        push(trace,3);
+                    }
+                }
+                if failed { return err("failed"); }
+                if absent { ok(none()) } else { ok(some(target)) }
+            });
+            let steps = if !live { list<int>() } else if changed { [0] } else { [0,mode+1] };
+            test.equal(trace,steps);
+            if mode==0 && absent && reason=="" {
+                test.equal(status,err("missing kept directory path"));
+            } else { test.equal(status,wanted); }
+        }
+        ok(())
+    })
+}
+
+fn _directory_trial(int mode, bool live, path target, mut fn(_DirStep) -> result<option<path>> step) -> result<unit> {
+    if mode==1 { return discard_dir(live,step); }
+    if mode==2 { return publish_dir(live,target,step); }
+    test.equal(keep_dir(live,step)?,target);
+    ok(())
+}
+
+// Feed entries in reverse order, with every combination of kind bits.
+// Fail at a generated position, including the read that would report EOF.
+fn test_directory_reader_states() -> result<unit> {
+    trials(|n| {
+        let count = n%17;
+        let mut source = list<(path,bool,bool,bool)>();
+        let mut wanted = list<(path,text)>();
+        let kinds = ["other","file","directory","directory","link","link","link","link"];
+        for i in 0..count {
+            let name = path(int_text(100+i)+"-雪");
+            let flags = (i+n/17)%8;
+            push(source,(name,flags&4!=0,flags&2!=0,flags&1!=0));
+            push(wanted,(name,kinds[flags]));
+        }
+        let cut = draw(n,0)%(count+1);
+        for fail in [false,true] {
+            let mut reads = 0;
+            let found = entries(|| {
+                let pos = reads;
+                reads += 1;
+                if fail && pos==cut { return err("entry "+int_text(pos)); }
+                if pos==count { return ok(none()); }
+                ok(some(source[count-1-pos]))
+            });
+            if fail {
+                test.equal(found,err("entry "+int_text(cut)));
+                test.equal(reads,cut+1);
+            } else {
+                test.equal(found,ok(wanted));
+                test.equal(reads,count+1);
+            }
+        }
+        ok(())
+    })
+}
+
+// Check a retained file identity and model deletion errors separately
+// from a parent sync failure after the deletion has already happened.
+fn test_removal_states() -> result<unit> {
+    trials(|n| {
+        let label = if n&64==0 { "base" } else { "item-"+int_text(n) };
+        let name = path(label);
+        let parent_name = if label=="base" { "." } else { "dir" };
+        let regular = n&1!=0;
+        let mut captures = 0;
+        let captured = if n&2==0 { ok(n) } else { err("capture") };
+        let stamp = file_stamp(name,regular,|| { captures += 1; captured });
+        test.equal(captures,if regular { 1 } else { 0 });
+        test.equal(stamp,if regular { captured } else { err(label+" is not a regular file") });
+
+        let can_open = n&4==0;
+        let sync = n&8==0;
+        let failure = (n>>4)&3;
+        let message = ["","interrupted","missing","denied"][failure];
+        let mut opened = 0;
+        let mut compared = 0;
+        let mut deleted = 0;
+        let mut flushed = 0;
+        let status = remove_stamped(name,|folder| {
+            opened += 1;
+            test.equal(folder,path(parent_name));
+            if can_open { ok(()) } else { err("open") }
+        },|| {
+            compared += 1;
+            if n&2!=0 { err("metadata") } else { ok(regular) }
+        },|| {
+            remove_file(|| {
+                deleted += 1;
+                if failure==0 { ok(()) } else { err(_PathIssue(message,failure==1,failure==2,false)) }
+            })
+        },|| {
+            flushed += 1;
+            if sync { ok(()) } else { err("flush") }
+        });
+        let allowed = can_open && n&3==1;
+        let issue = if !can_open { "cannot open "+parent_name+": open" }
+            else if n&2!=0 { "metadata" }
+            else if !regular { label+" changed before removal" }
+            else if failure!=0 { "cannot remove "+label+": "+message }
+            else if !sync { "cannot sync parent of "+label+": flush" }
+            else { "" };
+        test.equal(status,if issue=="" { ok(()) } else { err(issue) });
+        test.equal(opened,1);
+        test.equal(compared,if can_open { 1 } else { 0 });
+        test.equal(deleted,if allowed { 1 } else { 0 });
+        test.equal(flushed,if allowed && failure==0 { 1 } else { 0 });
+        ok(())
+    })
+}
+
+// A retry after an interruption may still fail. A parent may also
+// disappear after the walk turns around to create missing children.
+fn test_path_retry_stops() -> result<unit> {
+    trials(|n| {
+        let absent = _PathIssue("absent",false,true,false);
+        let denied = _PathIssue("denied",false,false,false);
+        let present = _PathIssue("present",false,false,true);
+        let mut probes = 0;
+        let interruptions = n%5;
+        let seen = exists(|| {
+            probes += 1;
+            if probes<=interruptions { return err(_PathIssue("again",true,false,false)); }
+            if n&1==0 { err(absent) } else { err(denied) }
+        });
+        test.equal(seen,if n&1==0 { ok(false) } else { err("denied") });
+        test.equal(probes,interruptions+1);
+
+        let depth = 2+n%16;
+        // An existing file at the requested path must stop the
+        // descent before trying to create any parent.
+        let mut conflicts = 0;
+        let mut creates = 0;
+        test.equal(create_dirs(depth,|end| some(end-1),|end| {
+            test.equal(end,depth);
+            creates += 1;
+            err(present)
+        },|end| {
+            test.equal(end,depth);
+            conflicts += 1;
+            false
+        }),err("present"));
+        test.equal((creates,conflicts),(1,1));
+        let cut = 2+draw(n,0)%(depth-1);
+        let failure = n%4;
+        let mut order = list<int>();
+        let mut kinds = list<int>();
+        let mut returning = false;
+        let outcome = create_dirs(depth,|end| some(end-1),|end| {
+            push(order,end);
+            if end==1 { returning = true; return ok(()); }
+            if !returning { return err(absent); }
+            if end!=cut { return ok(()); }
+            if failure==1 { err(absent) } else if failure==2 { err(present) }
+            else if failure==3 { err(denied) } else { ok(()) }
+        },|end| { push(kinds,end); false });
+        let stop = if failure==0 { depth } else { cut };
+        let message = ["","absent","present","denied"][failure];
+        test.equal(outcome,if failure==0 { ok(()) } else { err(message) });
+        test.equal(kinds,if failure==2 { [cut] } else { list<int>() });
+        test.equal(list_len(order),depth+stop-1);
+        for i in 0..depth { test.equal(order[i],depth-i); }
+        for i in 2..stop+1 { test.equal(order[depth+i-2],i); }
+        ok(())
+    })
+}
+
+fn test_short_host_replies() -> result<unit> {
+    trials(|n| {
+        let length = n%65536;
+        test.equal(_ceiling(MAX_INT),MAX_INT);
+        test.equal(_ceiling(length),length+1);
+        let mut reads = 0;
+        test.equal(read_stamped(length,length,|maximum| {
+            reads += 1;
+            test.equal(maximum,length);
+            err("read")
+        }),err("read"));
+        test.equal(reads,1);
+        let mut feeds = 0;
+        test.equal(sha256_stamped(65536+length,|amount| {
+            feeds += 1;
+            if feeds==1 {
+                test.equal(amount,65536);
+                return ok(some(65536));
+            }
+            test.equal(amount,length+1);
+            ok(some(amount+1))
+        }),err("read exceeds digest buffer"));
+        test.equal(feeds,2);
+
+        let mut attempts = 0;
+        let missing = n%3==0;
+        let verified = n%3==2;
+        let name = if missing { path("base") } else { path("output") };
+        let staged = stage_text(name,none(),|| {
+            attempts += 1;
+            if verified { ok(()) } else { err("verify") }
+        },|folder,mode,old| {
+            test.expect(verified,"write before verification");
+            test.equal((folder,mode,old),(path("dir"),0o600,none::<int>()));
+            err("stage")
+        });
+        test.equal(attempts,if missing { 0 } else { 1 });
+        test.equal(staged,err(["missing output directory","verify","stage"][n%3]));
+        let mut starts = 0;
+        let resolved = n&1==1;
+        let copied = copy_tree(true,false,n,n,|| {
+            if resolved { ok((path("src"),path("dst"),false)) } else { err("resolve") }
+        },|source,folder,a,b,c,d| {
+            starts += 1;
+            test.equal((a,b),(n,n));
+            err("copy")
+        },|| err("publish"));
+        test.equal(copied,if resolved { err("copy") } else { err("resolve") });
+        test.equal(starts,if resolved { 1 } else { 0 });
         ok(())
     })
 }

@@ -2529,6 +2529,16 @@ incorrect byte counts and simulate failures at inspection, staging,
 publication and directory sync. The display tests vary UTF-8 name sizes
 independently of the number of entries.
 
+Use `python3 tools/contracts.py stdlib.fs_policy --stage 2 --from-input 0 --cases 272`
+to cover all 256 combinations of publication settings, destination
+state and callback failures. The tests count calls to each step. A
+failed check must stop publication, and a failed sync after removal
+must never trigger a second deletion. The directory tests check empty
+lists through 16 entries and all eight combinations of file type flags.
+A read error, even at the final read, must return no partial list.
+If a file blocks directory creation, stop at that path. Retry an
+interrupted existence check but preserve the first permanent error.
+
 The [directory walker](../tests/contracts/stdlib/tree_walk.rv) reads
 up to 18 levels from scripted directory streams. Each stream returns
 a read error followed by a file. The tests check depth, sibling order,

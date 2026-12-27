@@ -465,6 +465,18 @@ inotify tests enabled. If watch
 registration fails with ENOSPC, check the per-user quota separately from
 disk usage and repeat the checks in an isolated guest when needed.
 
+Run `python3 tools/contracts.py stdlib.fs_policy --stage 2 --from-input 0 --cases 272 --sdk-coverage --timeout 1200`.
+In `test_publication_states` the low byte selects replacement, content
+comparison, expected presence, four metadata replies and three failure
+flags. Keep `test_directory_completion` on the public keep, discard and
+publish wrappers. `test_removal_states` simulates a failed parent sync
+after successful removal. `test_directory_reader_states` injects a
+read failure at a generated position and counts the exact calls.
+In `test_path_retry_stops`, check creation attempts separately from
+prefix calculations. The implementation determines the parent offset
+before trying each path. `test_short_host_replies` checks a read error,
+a digest reply one byte over budget and an early staging failure.
+
 Run `python3 tools/contracts.py stdlib.tree_walk --stage 2 --from-input 0 --cases 90 --sdk-coverage --timeout 1200`.
 The direct suite links `core/fs/tree_walk.rv` to a queue per reader in
 `tests/contracts/tree_host.rv`. Clones must share the unread position.
