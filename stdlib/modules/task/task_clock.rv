@@ -1,10 +1,11 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-// Shared, non-spawning waits. The host supplies a timer and the current
-// executor budget. RustV chooses the polling order and owns both futures.
+// Shared waits use the SDK clock and the current executor's poll budget.
+// RustV chooses the polling order without spawning either future.
 use super::task_cache::state::{self, rv__Outcome as Outcome, rv__WaitFor as WaitFor};
 use std::{future::{poll_fn, Future}, task::Poll, time::Duration};
-use tokio::{task::coop::{has_budget_remaining, unconstrained}, time::{sleep_until, Instant}};
+use rustv_std::sleep_until;
+use tokio::{task::coop::{has_budget_remaining, unconstrained}, time::Instant};
 
 // Cancellation probes the stop condition first. Deadlines allow a ready
 // job to finish even when the timer also fires on that poll.

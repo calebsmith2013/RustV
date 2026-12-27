@@ -22,3 +22,7 @@ RUSTV_CORE_DIR="$PWD/build" RUSTV_GLOB_RS="$PWD/build/glob.rs" \
     --manifest-path stdlib/Cargo.toml --config build/vendor.toml \
     --target-dir build/cargo -p rustv_std --lib
 ```
+
+[timers.rs](timers.rs) checks wake handle replacement, abandoned
+registrations, shared sleepers and paused hosts. [Clock waits](../../modules/task/task_timers.rv)
+use the [timer queue](../../../core/runtime/timer_queue.rv) on the shared executor.

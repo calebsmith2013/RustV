@@ -15,6 +15,23 @@ mod blocking {
     }
 }
 
+#[allow(unused, nonstandard_style)]
+mod timer_policy {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/timer_queue.rs"));
+}
+
+mod timers {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/task_timers.rs"));
+
+    #[cfg(test)]
+    mod tests {
+        include!("tests/unit/timers.rs");
+    }
+}
+
+#[doc(hidden)]
+pub use timers::{sleep_for, sleep_until};
+
 mod serial_driver {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/task_serial.rs"));
 
@@ -70,7 +87,7 @@ pub async fn rv_sleep(ms: u64) {
     if serial_driver::active() {
         thread::sleep(duration);
     } else {
-        tokio::time::sleep(duration).await;
+        sleep_for(duration).await;
     }
 }
 pub async fn rv_print(text: String) {

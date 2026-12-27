@@ -52,7 +52,7 @@ use crate::io::pipelines::rv__Peer as Peer;
 impl rustv_std::RvAction<(u64,), Result<Peer<LocalStream>, String>> for Dial {
     async fn rv_invoke(&mut self, (delay,): (u64,)) -> Result<Peer<LocalStream>, String> {
         if delay != 0 {
-            tokio::time::sleep(Duration::from_millis(delay)).await;
+            rustv_std::sleep_for(Duration::from_millis(delay)).await;
         }
         self.open().await
     }

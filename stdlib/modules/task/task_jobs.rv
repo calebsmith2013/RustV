@@ -369,7 +369,7 @@ pub async fn backoff(u64 delay) {
     use policy::rv__Timer as Timer;
     match await_rust(policy::rv__timer(delay)) {
         Timer::v_Poll => await_rust(tokio::task::yield_now()),
-        Timer::v_Timed(ms) => await_rust(tokio::time::sleep(Duration::from_millis(ms))),
+        Timer::v_Timed(ms) => await_rust(rustv_std::sleep_for(Duration::from_millis(ms))),
     }
 }
 

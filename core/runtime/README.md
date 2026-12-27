@@ -9,3 +9,7 @@ stream budgets and download metadata for [compiled web apps](../../web/runtime/R
 Use [the library recipes](../../mk/library.mk) to see which callers
 compile each file. Keep source basenames unique across the
 [standard library](../README.md), including helpers used by several targets.
+
+[Timer registrations](timer_queue.rv) use an ordered map of absolute
+deadlines and unique registration numbers. [Queue checks](../../tests/contracts/stdlib/timer_queue.rv)
+compare insertion, cancellation and delivery against a sorted list.

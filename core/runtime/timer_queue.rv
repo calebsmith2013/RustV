@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The clock supplies ordered instants, the executor supplies opaque wake
+// handles. Only the queue owns registration numbers and dispatch order.
+struct _Timers<T: ord, W>(int issued, map<(T,int),W> waiting);
+enum _TimerStep<T,W> { Idle(int), Wait(T), Fire(W) }
+
+// Equal deadlines fire in registration order.
+fn _timers<T: ord, W>() -> _Timers<T,W> {
+    _Timers(0,map<(T,int),W>())
+}
+
+// An idle thread may retire only if nothing arrived during its wait.
+fn _timer_empty<T: ord, W>(_Timers<T,W> timers) -> bool {
+    map_len(timers.waiting) == 0
+}
+
+// Never reuse the number of a previously fired timer. Its future might
+// still be waiting for the executor to poll or discard it.
+fn _timer_arm<T: ord, W>(mut _Timers<T,W> timers, T at, W wake)
+        -> (_Timers<T,W>,option<(int,bool)>) {
+    if timers.issued == 18446744073709551615 { return (timers,none()); }
+    let id = timers.issued;
+    timers.issued += 1;
+    let earlier = match map_first_key(timers.waiting) {
+        some((first,_)) { at < first }
+        none() { true }
+    };
+    put(timers.waiting,(at,id),wake);
+    (timers,some((id,earlier)))
+}
+
+// Preserve tie order if an executor moves the future to a different task.
+// A missing registration has already fired. Never put it back.
+fn _timer_refresh<T: ord, W>(mut _Timers<T,W> timers, T at, int id, W wake)
+        -> (_Timers<T,W>,option<W>) {
+    let old = map_get(timers.waiting,(at,id));
+    if is_some(old) { put(timers.waiting,(at,id),wake); }
+    (timers,old)
+}
+
+// Return the old handle so it can be released after unlocking the queue.
+// Removing the head also invalidates the clock thread's current wait.
+fn _timer_cancel<T: ord, W>(mut _Timers<T,W> timers, T at, int id)
+        -> (_Timers<T,W>,option<W>,bool) {
+    let first = map_first_key(timers.waiting) == some((at,id));
+    let removed = map_take(timers.waiting,(at,id));
+    (timers,removed,first)
+}
+
+// Remove just one due timer per step. Wake outside the lock and recheck
+// the clock on every turn, including after a premature notification.
+fn _timer_step<T: ord, W>(mut _Timers<T,W> timers, T now)
+        -> (_Timers<T,W>,_TimerStep<T,W>) {
+    while let some((at,id)) = map_first_key(timers.waiting) {
+        if now < at { return (timers,_TimerStep::Wait(at)); }
+        if let some(wake) = map_take(timers.waiting,(at,id)) {
+            return (timers,_TimerStep::Fire(wake));
+        }
+    }
+    (timers,_TimerStep::Idle(10000))
+}

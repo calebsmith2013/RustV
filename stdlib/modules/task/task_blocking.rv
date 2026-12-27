@@ -36,7 +36,7 @@ struct Driver(Option<Arc<Threads>>);
 
 // Only the SDK owns workers on the process-wide executor. Other runtimes
 // keep control of thread limits, shutdown and paused-time bookkeeping.
-fn owner() -> Option<tokio::runtime::Handle> {
+pub(super) fn owner() -> Option<tokio::runtime::Handle> {
     let handle = super::EXECUTOR.get()?.handle();
     let current = tokio::runtime::Handle::try_current().ok()?;
     if handle.id() == current.id() { Some(current) } else { None }

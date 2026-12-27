@@ -1,0 +1,176 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// RustV owns deadlines and registrations. One OS thread supplies elapsed
+// time to the shared queue. A host executor retains its own clock.
+use super::timer_policy::{self as policy, rv__TimerStep as Step};
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::{Arc, Condvar, Mutex, OnceLock},
+    task::{Context, Poll, Waker},
+    time::{Duration, Instant},
+};
+
+type Schedule = policy::rv__Timers<Instant, Arc<Waker>>;
+
+struct State {
+    timers: Option<Schedule>,
+    running: bool,
+}
+
+struct Clock {
+    state: Mutex<State>,
+    changed: Condvar,
+}
+
+impl Clock {
+    // Do not start a clock thread until the first suspended wait.
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new(State { timers: Some(policy::rv__timers()), running: false }),
+            changed: Condvar::new(),
+        })
+    }
+
+    // Recompute the head under the submission lock on every wake. Task
+    // wakers can run arbitrary code, including submitting another timer.
+    fn run(&self) {
+        let mut state = self.state.lock().unwrap();
+        loop {
+            let (timers, step) = policy::rv__timer_step(state.timers.take().unwrap(), Instant::now());
+            state.timers = Some(timers);
+            match step {
+                Step::v_Fire(wake) => {
+                    drop(state);
+                    // A panicking host waker cannot disable later deadlines.
+                    let _ = std::panic::catch_unwind(move || wake.wake_by_ref());
+                    state = self.state.lock().unwrap();
+                }
+                Step::v_Wait(at) => {
+                    let left = at.saturating_duration_since(Instant::now());
+                    state = self.changed.wait_timeout(state, left).unwrap().0;
+                }
+                Step::v_Idle(ms) => {
+                    let empty = |s: &mut State| policy::rv__timer_empty(s.timers.as_ref().unwrap().clone());
+                    let (queue, timeout) = self.changed.wait_timeout_while(
+                        state, Duration::from_millis(ms), empty,
+                    ).unwrap();
+                    state = queue;
+                    if timeout.timed_out() && empty(&mut state) {
+                        state.running = false;
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct Alarm {
+    at: Instant,
+    clock: Arc<Clock>,
+    slot: Option<(u64, Arc<Waker>)>,
+}
+
+impl Alarm {
+    // Release the old wake handle only after unlocking, even if already fired.
+    fn cancel(&mut self) {
+        let Some((id, wake)) = self.slot.take() else { return };
+        let mut state = self.clock.state.lock().unwrap();
+        let (timers, removed, changed) = policy::rv__timer_cancel(
+            state.timers.take().unwrap(), self.at, id,
+        );
+        state.timers = Some(timers);
+        drop(state);
+        if changed { self.clock.changed.notify_one(); }
+        drop((removed, wake));
+    }
+}
+
+impl Drop for Alarm {
+    // Dropping a cancelled race must not retain an executor task.
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+impl Future for Alarm {
+    type Output = ();
+
+    // A replacement keeps the original queue position. If the thread
+    // took the old handle in the meantime, the deadline has been reached.
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        let alarm = self.get_mut();
+        if Instant::now() >= alarm.at {
+            alarm.cancel();
+            return Poll::Ready(());
+        }
+        if alarm.slot.as_ref().is_some_and(|(_, wake)| wake.will_wake(cx.waker())) {
+            return Poll::Pending;
+        }
+        let wake = Arc::new(cx.waker().clone());
+        let mut state = alarm.clock.state.lock().unwrap();
+        if let Some((id, _)) = alarm.slot {
+            let (timers, old) = policy::rv__timer_refresh(
+                state.timers.take().unwrap(), alarm.at, id, wake.clone(),
+            );
+            state.timers = Some(timers);
+            drop(state);
+            if old.is_none() {
+                alarm.slot = None;
+                return Poll::Ready(());
+            }
+            alarm.slot = Some((id, wake));
+            return Poll::Pending;
+        }
+        if !state.running {
+            let clock = alarm.clock.clone();
+            let started = std::thread::Builder::new().name("rustv-clock".into()).spawn(move || clock.run());
+            if let Err(issue) = started {
+                drop(state);
+                panic!("create RustV clock thread: {issue}");
+            }
+            state.running = true;
+        }
+        let (timers, issued) = policy::rv__timer_arm(
+            state.timers.take().unwrap(), alarm.at, wake.clone(),
+        );
+        state.timers = Some(timers);
+        drop(state);
+        let (id, changed) = issued.expect("timer registrations exhausted");
+        alarm.slot = Some((id, wake));
+        if changed { alarm.clock.changed.notify_one(); }
+        Poll::Pending
+    }
+}
+
+// Avoid even initializing a shared queue on a foreign or paused clock.
+fn shared(Instant at) -> Alarm {
+    static CLOCK: OnceLock<Arc<Clock>> = OnceLock::new();
+    Alarm { at, clock: CLOCK.get_or_init(Clock::new).clone(), slot: None }
+}
+
+#[doc(hidden)]
+// Use the absolute time chosen before the job started, including for
+// cancellation probes that run after a pending network operation.
+pub async fn sleep_until(tokio::time::Instant at) {
+    if super::blocking::owner().is_some() {
+        await_rust(shared(at.into_std()));
+    } else {
+        await_rust(tokio::time::sleep_until(at));
+    }
+}
+
+#[doc(hidden)]
+// A zero-duration sleep must still give other tasks a chance to run.
+pub async fn sleep_for(Duration duration) {
+    if super::blocking::owner().is_none() {
+        await_rust(tokio::time::sleep(duration));
+    } else if duration.is_zero() {
+        await_rust(tokio::task::yield_now());
+    } else if let Some(at) = Instant::now().checked_add(duration) {
+        await_rust(shared(at));
+    } else {
+        await_rust(std::future::pending::<()>());
+    }
+}

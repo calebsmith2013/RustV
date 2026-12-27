@@ -122,7 +122,7 @@ pub async fn rv_child(Cancellation parent) -> Cancellation {
 // Check the clock even when the timer wheel has not yet delivered its
 // wakeup. Cancellation wins a tie with a message at the exact deadline.
 async fn expires(Instant at) {
-    let mut sleep = std::pin::pin!(tokio::time::sleep_until(at));
+    let mut sleep = std::pin::pin!(rustv_std::sleep_until(at));
     await_rust(poll_fn(|cx| {
         if Instant::now() >= at {
             Poll::Ready(())

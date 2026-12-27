@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// A sorted list is the reference for the ordered queue. Mix earlier
+// insertions, tied instants, cancellations and stale executor polls.
+fn test_timer_queue_order() -> result<unit> {
+    trials(|n| {
+        let mut timers = _timers::<int,int>();
+        let mut live = list<(int,int)>();
+        let mut times = list<int>();
+        let mut values = list<int>();
+        for i in 0..80 {
+            let action = draw(n,i*3)%10;
+            let choice = draw(n,i*3+1);
+            let value = draw(n,i*3+2);
+            let count = list_len(times);
+            let empty = list_len(live) == 0;
+            test.equal(_timer_empty(timers),empty);
+            test.equal(map_len(timers.waiting),list_len(live));
+            if action < 4 || count == 0 {
+                let at = choice%11;
+                let earlier = empty || at < live[0].0;
+                let (next,issued) = _timer_arm(timers,at,value);
+                test.equal(issued,some((count,earlier)));
+                timers = next;
+                push(times,at);
+                push(values,value);
+                push(live,(at,count));
+                list_sort_unstable(live);
+            } else if action < 7 {
+                let id = choice%count;
+                let at = times[id];
+                let exists = list_contains(live,(at,id));
+                let old = if exists { some(values[id]) } else { none() };
+                if action == 6 {
+                    let (next,replaced) = _timer_refresh(timers,at,id,value);
+                    timers = next;
+                    test.equal(replaced,old);
+                    values[id] = value;
+                } else {
+                    let (next,removed,head) = _timer_cancel(timers,at,id);
+                    timers = next;
+                    test.equal(removed,old);
+                    test.equal(head,!empty && live[0].1 == id);
+                    live = [for pair in live if pair.1 != id { pair }];
+                }
+            } else {
+                let now = choice%12;
+                let (next,step) = _timer_step(timers,now);
+                timers = next;
+                if empty {
+                    let _TimerStep::Idle(ms) = step else { return err("waiting on an empty queue"); };
+                    test.equal(ms,10000);
+                } else if live[0].0 > now {
+                    let _TimerStep::Wait(at) = step else { return err("early timer wake"); };
+                    test.equal(at,live[0].0);
+                } else {
+                    let _TimerStep::Fire(wake) = step else { return err("missed timer"); };
+                    test.equal(wake,values[live[0].1]);
+                    live = live[1..];
+                }
+            }
+        }
+        for (at,id) in live {
+            let (next,step) = _timer_step(timers,at);
+            timers = next;
+            let _TimerStep::Fire(wake) = step else { return err("missing final wake"); };
+            test.equal(wake,values[id]);
+        }
+        test.equal(_timer_empty(timers),true);
+        ok(())
+    })
+}
+
+// A fired or abandoned handle must never refer to a later registration.
+fn test_timer_queue_limits() -> result<unit> {
+    trials(|n| {
+        let maximum = 18446744073709551615;
+        let mut start = _timers::<int,int>();
+        start.issued = maximum-1;
+        let (last,number) = _timer_arm(start,maximum,n);
+        test.equal(number,some((maximum-1,true)));
+        let (full,extra) = _timer_arm(last,0,1);
+        test.equal(extra,none());
+        let (pending,old,head) = _timer_cancel(full,0,maximum-1);
+        test.equal((old,head),(none(),false));
+        let (done,step) = _timer_step(pending,maximum);
+        let _TimerStep::Fire(wake) = step else { return err("lost maximum deadline"); };
+        test.equal(wake,n);
+        let (empty,stale) = _timer_refresh(done,maximum,maximum-1,2);
+        test.equal(stale,none());
+        let (still,more) = _timer_arm(empty,1,3);
+        test.equal(more,none());
+        test.equal(_timer_empty(still),true);
+        ok(())
+    })
+}

@@ -7,6 +7,7 @@ import subprocess
 import contract_coverage
 
 BLOCKING = "stdlib.blocking_dispatch"
+TIMERS = "stdlib.timer_dispatch"
 SERIAL = "stdlib.serial_dispatch"
 CHANNEL = "stdlib.channel_errors"
 SOCKET = "stdlib.socket_io"
@@ -14,6 +15,7 @@ PCM = "stdlib.pcm_output"
 WEB = "stdlib.web_adapters"
 HOST = {
     BLOCKING: "tests/contracts/blocking_fixture.rv",
+    TIMERS: "tests/contracts/timer_fixture.rv",
     SERIAL: "tests/contracts/serial_fixture.rv",
     CHANNEL: "tests/contracts/channel_fixture.rv",
     PCM: "tests/contracts/pcm_fixture.rv",
@@ -38,6 +40,7 @@ SOURCES = {
         "pcm_audio_queue.rs": "stdlib/audio_device/audio_queue.rv",
         "pcm_wave_out.rs": "stdlib/audio_device/wave_out.rv",
     },
+    TIMERS: {"timers.rs": "stdlib/modules/task/task_timers.rv"},
     BLOCKING: {"blocking.rs": "stdlib/modules/task/task_blocking.rv"},
     # Run the SDK entry point itself. There is no separately lowered copy.
     SERIAL: {},
@@ -54,6 +57,8 @@ SOURCES = {
 
 
 def files(name):
+    if name == TIMERS:
+        return {HOST[name], *SOURCES[name].values(), "core/runtime/timer_queue.rv"}
     if name == PCM:
         return {HOST[name], *SOURCES[name].values(), *PCM_CORE, *PCM_FIXTURES.values(), PCM_STREAM}
     if name == BLOCKING:
@@ -89,6 +94,9 @@ def build(work, root, driver, suite, timeout, env, measured):
     (work / "main.rs").write_text(lower(HOST[name]), encoding="utf-8")
     output = work
     flags = []
+    if name == TIMERS:
+        run(driver, "emit-sync", "--inline", root / "core/runtime/timer_queue.rv",
+            "-o", "timer_policy.rs")
     if name == BLOCKING:
         run(driver, "emit-sync", "--inline", root / "core/runtime/blocking_jobs.rv",
             "-o", "blocking_policy.rs")

@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// Use the same wake path as an SDK deadline after cancelling a longer wait.
+host fn timer_wake(int delay) -> result<bool>;
+
+fn test_timer_wake() -> result<unit> {
+    trials(|n| {
+        test.equal(timer_wake(1+draw(n,0)%3)?,true);
+        ok(())
+    })
+}

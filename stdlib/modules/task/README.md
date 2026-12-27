@@ -6,6 +6,7 @@ Channel state, shared caches, jobs and worker pools connect
 - [`task_blocking.rv`](task_blocking.rv) dispatches blocking operations and wakes their callers.
 - [`task_children.rv`](task_children.rv) holds child guards until their parent joins them.
 - [`task_serial.rv`](task_serial.rv) drives a single application and remembers early wakes.
+- [`task_timers.rv`](task_timers.rv) wakes tasks from the shared deadline queue or the embedding host clock.
 - [`task_clock.rv`](task_clock.rv) polls jobs against cancellation and deadlines.
 - [`task_gate.rv`](task_gate.rv) orders lock and permit requests and transfers reservations on cancellation.
 - [`task_error.rv`](task_error.rv) returns undelivered payloads to native senders.

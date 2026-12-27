@@ -238,6 +238,8 @@ assert outputs["task_worker.rs"] == ["stdlib/modules/task/task_worker.rv"]
 assert outputs["task_clock.rs"] == ["stdlib/modules/task/task_clock.rv"]
 assert outputs["task_blocking.rs"] == ["stdlib/modules/task/task_blocking.rv"]
 assert outputs["task_children.rs"] == ["stdlib/modules/task/task_children.rv"]
+assert outputs["task_timers.rs"] == ["stdlib/modules/task/task_timers.rv"]
+assert outputs["timer_queue.rs"] == ["core/runtime/timer_queue.rv"]
 assert outputs["task_serial.rs"] == ["stdlib/modules/task/task_serial.rv"]
 assert outputs["blocking_jobs.rs"] == ["core/runtime/blocking_jobs.rv"]
 assert outputs["clock_session.rs"] == ["core/runtime/clock_session.rv"]
@@ -1590,12 +1592,14 @@ impl<T: Writer> Writer for Buffer<T> {
     # The private writer links to the same support.rv as other suites,
     # even without SDK probes. Give it its own build and replay process.
     chosen = contracts.select(report["suites"], [
-        "stdlib.blocking_dispatch", "stdlib.serial_dispatch", "stdlib.channel_errors",
+        "stdlib.blocking_dispatch", "stdlib.serial_dispatch", "stdlib.timer_dispatch", "stdlib.channel_errors",
         "stdlib.pcm_output", "stdlib.socket_io", "stdlib.web_adapters", "stdlib.bytes"])
     batches = list(contracts.batches(chosen, "stdlib"))
-    assert all(len(group) == 1 for group in batches) and len(batches) == 7
+    assert all(len(group) == 1 for group in batches) and len(batches) == 8
     jobs, = [s for s in chosen if s["name"] == "stdlib.blocking_dispatch"]
     assert jobs["properties"] == ["test_blocking_queue_order"]
+    timers, = [s for s in chosen if s["name"] == "stdlib.timer_dispatch"]
+    assert timers["properties"] == ["test_timer_wake"]
     serial, = [s for s in chosen if s["name"] == "stdlib.serial_dispatch"]
     assert serial["properties"] == ["test_serial_driver"]
     errors, = [s for s in chosen if s["name"] == "stdlib.channel_errors"]
