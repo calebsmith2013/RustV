@@ -54,6 +54,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`stats`](api/stats.md) | Compute [quantiles and sample statistics](api/stats.md#describe-a-distribution), [track rolling percentiles](api/stats.md#track-moving-percentiles), [fit a trend](api/stats.md#fit-a-trend-line) or collect [column summaries and frequencies](data.md#summarize-observations). |
 | [`storage`](api/storage.md) | Save text, settings and high scores. Standalone games can keep progress. Recordings, replays and playground sessions have isolated saves. |
 | [`terminal`](api/terminal.md) | Detect [terminal dimensions and color capabilities](cli.md#display-bytes-in-a-terminal) and create ANSI foreground sequences. |
+| [`compression`](api/compression.md) | Compress byte buffers as gzip, raw Snappy or Zstandard. Set an output limit when decoding. |
 | [`crypto`](api/crypto.md) | Generate random bytes, authenticate messages, derive keys and use AES-256-GCM or Ed25519 in native programs. |
 | [`hash`](api/hash.md) | Incrementally hash buffers, files and streams with [BLAKE3](cli.md#hash-a-stream), or [check chunks with CRC-32 and Adler-32](api/hash.md#check-a-compressed-stream). |
 | [`toml`](api/toml.md) | Read typed configuration and [query or edit TOML documents](toml.md) while keeping key order and comments. |

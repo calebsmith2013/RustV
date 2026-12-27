@@ -128,6 +128,12 @@ const run = (source, args = [], stdin = "") => execute({binary, source, args, st
     assert.equal(checked.status, 0, checked.error || checked.stderr);
 }
 {
+    const checked = run(fs.readFileSync(path.join(__dirname, "../programs/formats/compression_buffers.rv"), "utf8"));
+    assert.equal(checked.status, 0, checked.error || checked.stderr);
+    const large = run('use std compression; fn main() { let value = compression.unsnappy(hex"00",131073); print(f"{is_err(value)}"); }');
+    assert.equal(large.stdout, "true\n", large.error || large.stderr);
+}
+{
     const checked = run(fs.readFileSync(path.join(__dirname, "../programs/formats/csv_tabs.rv"), "utf8"));
     assert.equal(checked.status, 0, checked.error || checked.stderr);
     const tooMany = run(`use std csv;

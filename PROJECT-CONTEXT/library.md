@@ -1208,6 +1208,28 @@ Check `tests/programs/packages/volume_metrics.rv` with both installed SDK driver
 target, then run the native build. `tests/sdk/portable_sdk.py` includes this
 check whenever the package is installed.
 
+## Bounded byte compression
+
+[The public API](../docs/api/compression.md) is `core/compression/compression.rv`.
+The private DEFLATE kernel already uses `build/compression.rs` in the
+bootstrap importer, so generate the public declarations as `compression_api.rs`.
+The SDK, compiled web runtime and playground include one
+[worker](../stdlib/modules/compression/adapter.rv). The playground checks
+its 128 KiB budget before running a decoder. Return header lengths as
+decimal strings for the full 64-bit Zstandard size in JavaScript.
+
+`zstd_unpack_bounded` in `core/compression/zstd_pages.rv` returns zero
+on error. Otherwise it returns one plus a valid size or one plus the first
+block end beyond the supplied buffer. Discard an incomplete buffer and
+retry from the start after checking the budget. `zstd_unpack_page` keeps
+the fixed-size Parquet API. Raw Snappy checks its length against both
+the output budget and a conservative bound on decoded bytes per tag.
+
+Run `python3 tools/contracts.py stdlib.compression kernel.zstandard kernel.snappy --sdk-coverage --stage 2`
+and `node tests/browser/docs_worker.cjs` after building the manual.
+For older portable SDKs without project support build `build/rustv-import`
+in the matching checkout before extending a kit with gzip.
+
 ## gzip
 
 `core/compression/deflate.rv` uses bounded match chains over the last 32 KiB. Level
@@ -1219,19 +1241,19 @@ distance against the current member before expanding an overlapping copy.
 `core/compression/gzip_read.rv` and `core/compression/gzip_write.rv` use `core/compression/checksum.rv`
 for the header and payload checksums. The reader bounds each filename
 and comment at 65,535 bytes before NUL. Keep the status codes in
-`core/compression/inflate.rv` and the diagnostics in `stdlib/compression.rs` in
-sync. `tests/programs/formats/compression.rs` checks every prefix of an optional header
+`core/compression/inflate.rv` and the diagnostics in `stdlib/modules/compression/gzip_memory.rv` in
+sync. `tests/programs/formats/compression.rv` checks every prefix of an optional header
 and distinguishes short input from overlong fields. The SVGZ path in
 `core/raster/svg/raster_svg.rv` deliberately reads only the first member,
 as the original single-member decoder did. Check exact and oversized
 documents and bad trailers with `python3 tests/stages/raster_filters.py`.
 
-The host in `stdlib/compression.rs` starts with at most 64 KiB for
+The host in `stdlib/modules/compression/gzip_memory.rv` starts with at most 64 KiB for
 decoding. If the buffer fills, the reader keeps counting, checks all
 block lengths against the inclusive limit and returns the exact size.
 The second pass verifies every CRC. Never allocate from the trailer's
 32-bit size. It wraps for large inputs. Generate the codec with
-`make build/compression.rs` and run `python3 tests/library/compression.py`.
+`make build/compression.rs build/gzip_memory.rs` and run `python3 tests/library/compression.py`.
 Also check the older kit as described in [architecture](architecture.md).
 
 ## ZIP output

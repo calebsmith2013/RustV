@@ -1,32 +1,36 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Allocate buffers for the RustV compression kernels. Only the requested
 // output length crosses the boundary. An untrusted trailer cannot allocate.
 include!(concat!(env!("RUSTV_CORE_DIR"), "/compression.rs"));
 
-fn buffer(bytes: u64) -> Result<Vec<u8>, String> {
+// Reserve a fallible, initialized destination for one bounded operation.
+pub(super) fn buffer(int bytes) -> result<list<u8>, text> {
     let size = usize::try_from(bytes).map_err(|_| "compression buffer too large")?;
     let mut output = Vec::new();
     output.try_reserve_exact(size).map_err(|e| e.to_string())?;
     output.resize(size, 0);
-    Ok(output)
+    ok(output)
 }
 
-pub(crate) fn encode(input: &[u8], level: u64) -> Result<Vec<u8>, String> {
+// Use the stored-block bound so incompressible input still fits.
+pub(crate) fn encode(&[u8] input, int level) -> result<list<u8>, text> {
     if level > 9 {
-        return Err("gzip compression level must be in 0..=9".into());
+        return err("gzip compression level must be in 0..=9".into());
     }
-    let size = input.len() as u64;
+    let size = len(input) as int;
     let mut table = buffer(rustv::rv_deflate_workspace(size, level))?;
     let mut output = buffer(rustv::rv_gzip_bound(size))?;
     let written = rustv::rv_gzip_compress(input, level, &mut output, &mut table);
     if written == 0 {
-        return Err("gzip compression failed".into());
+        return err("gzip compression failed".into());
     }
     output.truncate(written as usize);
-    Ok(output)
+    ok(output)
 }
 
-pub(crate) fn decode(input: &[u8], limit: u64) -> Result<Vec<u8>, String> {
+// Decode and validate every member with one shared output budget.
+pub(crate) fn decode(&[u8] input, int limit) -> result<list<u8>, text> {
     expand(
         input,
         limit,
@@ -35,32 +39,33 @@ pub(crate) fn decode(input: &[u8], limit: u64) -> Result<Vec<u8>, String> {
     )
 }
 
+// Retry an exact-size decode only after the counting pass accepts the lengths.
 pub(crate) fn expand(
-    input: &[u8],
-    limit: u64,
-    too_large: &str,
-    read: impl Fn(&mut [u8], &mut [u8]) -> rustv::rv_InflateResult,
-) -> Result<Vec<u8>, String> {
+    &[u8] input,
+    int limit,
+    &str too_large,
+    impl Fn(&mut [u8], &mut [u8]) -> rustv::rv_InflateResult read,
+) -> result<list<u8>, text> {
     let mut table = buffer(rustv::rv_inflate_workspace())?;
     // For short messages the initial buffer often suffices. On overflow
     // the reader keeps checking lengths and counts the exact space needed.
-    let mut output = buffer(limit.min((input.len() as u64).saturating_mul(3)).min(65536))?;
+    let mut output = buffer(limit.min((len(input) as int).saturating_mul(3)).min(65536))?;
     loop {
         let result = read(&mut output, &mut table);
         match result.p_status {
-            0 if result.p_written > output.len() as u64 => {
+            0 if result.p_written > len(output) as int => {
                 output = buffer(result.p_written)?;
             }
             0 => {
                 output.truncate(result.p_written as usize);
-                return Ok(output);
+                return ok(output);
             }
-            2 => return Err(too_large.into()),
-            3 => return Err("invalid gzip header".into()),
-            4 => return Err("corrupt gzip stream does not have a matching checksum".into()),
-            5 => return Err("unexpected end of file".into()),
-            6 => return Err("gzip header field too long".into()),
-            _ => return Err("corrupt deflate stream".into()),
+            2 => return err(too_large.into()),
+            3 => return err("invalid gzip header".into()),
+            4 => return err("corrupt gzip stream does not have a matching checksum".into()),
+            5 => return err("unexpected end of file".into()),
+            6 => return err("gzip header field too long".into()),
+            _ => return err("corrupt deflate stream".into()),
         }
     }
 }

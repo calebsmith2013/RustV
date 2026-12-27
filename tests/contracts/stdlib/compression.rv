@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std bytes;
+use std compression;
 use std encoding;
 use std hash;
 use std test;
@@ -390,6 +391,143 @@ fn test_gzip_header_limits() -> result<unit> {
         let mut broken = both;
         broken[bytes.len(both)-8] ^= 1;
         gzip_refusal(broken,size,checksum)?;
+        ok(())
+    })
+}
+
+// Compare the std buffer API with the SDK package and take arbitrary binary
+// input across the stored, literal, run-length and compressed representations.
+fn test_compression_round_trips() -> result<unit> {
+    let long = encoding.bytes(text.repeat("abcde12345", 39323));
+    let packed = compression.zstd(long, 3)?;
+    test.equal(compression.unzstd(packed, bytes.len(long))?, long);
+    test.expect(is_err(compression.unzstd(packed, bytes.len(long)-1)), "multi-block limit");
+    // The last block ends exactly on the byte budget, including empty frames.
+    let joined = bytes.join([packed, compression.zstd(b"", 2)?, packed], b"");
+    test.equal(compression.unzstd(joined, 2*bytes.len(long))?, bytes.concat(long, long));
+    trials(|n| {
+        let length = n % 258;
+        let data = sample_bytes(n, length);
+        let gz = compression.gzip(data, n % 10)?;
+        let raw = compression.snappy(data)?;
+        let framed = compression.zstd(data, 1 + n % 3)?;
+        test.equal(gz, await_rust(gzip.compress(data, n % 10))?);
+        test.equal(compression.gunzip(gz, length)?, data);
+        test.equal(compression.unsnappy(raw, length)?, data);
+        test.equal(compression.unzstd(framed, length)?, data);
+        test.equal(compression.snappy_size(raw)?, length);
+        test.equal(compression.zstd_frame_size(framed)?, some(length));
+        if length > 0 {
+            test.expect(is_err(compression.gunzip(gz, length-1)), "gzip limit");
+            test.expect(is_err(compression.unsnappy(raw, length-1)), "Snappy limit");
+            test.expect(is_err(compression.unzstd(framed, length-1)), "Zstandard limit");
+        }
+        let part = draw(n, 1) % bytes.len(framed);
+        test.expect(is_err(compression.unzstd(framed[..part], length)), "short frame");
+        let stop = draw(n, 2) % bytes.len(raw);
+        test.expect(is_err(compression.unsnappy(raw[..stop], length)), "short block");
+        let end = draw(n, 3) % bytes.len(gz);
+        test.expect(is_err(compression.gunzip(gz[..end], length)), "short member");
+        ok(())
+    })
+}
+
+// Exercise non-RustV wire vectors and distinguish declared from verified sizes.
+fn test_compression_framing() -> result<unit> {
+    let stream = hex"28b52ffd0038190000616263";
+    let skip = hex"502a4d180100000021";
+    let run = hex"28b52ffd20031b00007a";
+    let checked = hex"28b52ffd240001000099e9d851";
+    let frames = bytes.join([stream, skip, checked, run], b"");
+    test.expect(is_none(compression.zstd_frame_size(stream)?), "stream size omitted");
+    test.equal(compression.zstd_frame_size(checked)?, some(0));
+    test.equal(compression.zstd_frame_size(skip)?, some(0));
+    test.equal(compression.unzstd(checked, 0)?, b"");
+    test.equal(compression.unzstd(frames, 6)?, b"abczzz");
+    test.expect(is_err(compression.unzstd(frames, 5)), "shared frame budget");
+    test.expect(is_err(compression.unzstd(frames[..bytes.len(frames)-1], 6)), "truncated tail");
+    let a = compression.gzip(b"abc", 0)?;
+    let b = compression.gzip(b"zzz", 9)?;
+    let members = bytes.concat(a, b);
+    test.equal(compression.gunzip(members, 6)?, b"abczzz");
+    test.expect(is_err(compression.gunzip(members, 5)), "shared member budget");
+    test.expect(is_err(compression.gunzip(bytes.concat(members, b"x"), 7)), "trailing garbage");
+    // One three-byte literal and an overlapping six-byte copy, distance three.
+    let raw = hex"0908616263160300";
+    test.equal(compression.unsnappy(raw, 9)?, b"abcabcabc");
+    test.expect(is_err(compression.unsnappy(bytes.concat(raw, raw), 18)), "two raw blocks");
+    test.equal(compression.snappy_size(hex"ffffffff0f")?, 4294967295);
+    let huge = hex"28b52ffde0ffffffffffffffff";
+    test.equal(compression.zstd_frame_size(huge)?, some(MAX_INT));
+    test.expect(is_err(compression.unzstd(huge, 8)), "size alone is no frame");
+    trials(|n| {
+        // Build one literal-only raw block and one final Zstandard block
+        // directly. The decoder must accept streams from another writer.
+        let width = 1 + n%31;
+        let data = sample_bytes(n,width);
+        let head = option_ok_or(bytes.from_octets([width,4*(width-1)]),"literal header")?;
+        let block = bytes.concat(head,data);
+        test.equal(compression.snappy_size(block)?,width);
+        test.equal(compression.unsnappy(block,width)?,data);
+        test.expect(is_err(compression.unsnappy(bytes.concat(block,block),2*width)),"extra block");
+        let fields = option_ok_or(bytes.from_octets([width,8*width+1,0,0]),"frame length")?;
+        let literal = bytes.join([hex"28b52ffd20",fields,data],b"");
+        let both = bytes.join([literal,skip,stream],b"");
+        let expected = bytes.concat(data,b"abc");
+        test.equal(compression.zstd_frame_size(both)?,some(width));
+        test.equal(compression.unzstd(both,width+3)?,expected);
+        test.expect(is_err(compression.unzstd(both,width+2)),"short final frame budget");
+        let member = compression.gzip(data,draw(n,2)%10)?;
+        let archive = bytes.concat(member,a);
+        test.equal(compression.gunzip(archive,width+3)?,expected);
+        test.expect(is_err(compression.gunzip(archive,width+2)),"short final member budget");
+        ok(())
+    })
+}
+
+// Every parser must reject an invalid header, a damaged body or a budget it cannot honor.
+fn test_compression_refusals() -> result<unit> {
+    for level in [10, MAX_INT] {
+        test.expect(is_err(compression.gzip(b"", level)), "gzip level");
+    }
+    for level in [0, 4, MAX_INT] {
+        test.expect(is_err(compression.zstd(b"", level)), "Zstandard level");
+    }
+    for limit in [67108865, MAX_INT] {
+        test.expect(is_err(compression.gunzip(compression.gzip(b"", 0)?, limit)), "gzip cap");
+        test.expect(is_err(compression.unsnappy(hex"00", limit)), "Snappy cap");
+        test.expect(is_err(compression.unzstd(compression.zstd(b"", 1)?, limit)), "Zstandard cap");
+    }
+    for wrong in [b"", hex"80", hex"8080808010", hex"ffffffff80"] {
+        test.expect(is_err(compression.snappy_size(wrong)), "Snappy prefix");
+        test.expect(is_err(compression.unsnappy(wrong, 16)), "Snappy header");
+    }
+    for wrong in [hex"03020000", hex"0100", hex"0000", hex"ffffffff0f"] {
+        test.expect(is_err(compression.unsnappy(wrong, 67108864)), "Snappy payload");
+    }
+    for wrong in [b"", hex"28b52ffd28", hex"28b52ffd20", hex"502a4d18000000"] {
+        test.expect(is_err(compression.zstd_frame_size(wrong)), "Zstandard prefix");
+        test.expect(is_err(compression.unzstd(wrong, 16)), "Zstandard header");
+    }
+    for wrong in [hex"28b52ffd240001000099e9d850", hex"28b52ffd210100010000",
+                  hex"28b52ffd2002070000", hex"502a4d18ffffffff"] {
+        test.expect(is_err(compression.unzstd(wrong, 16)), "Zstandard payload");
+    }
+    trials(|n| {
+        let input = sample_bytes(n,draw(n,0)%31);
+        let level = 10 + draw(n,1)%65536;
+        let cap = 67108865 + n%(MAX_INT-67108864);
+        test.expect(is_err(compression.gzip(input,level)),"gzip level range");
+        test.expect(is_err(compression.zstd(input,level)),"Zstandard level range");
+        let member = compression.gzip(input,level%10)?;
+        test.expect(is_err(compression.gunzip(member,cap)),"gzip output cap");
+        // Five continuation bytes can never form the required 32-bit length.
+        let wrong = bytes.concat(hex"8080808080",input);
+        test.expect(is_err(compression.snappy_size(wrong)),"overlong Snappy length");
+        test.expect(is_err(compression.unsnappy(wrong,bytes.len(input))),"overlong Snappy block");
+        let reserved = bytes.concat(hex"28b52ffd28",input);
+        test.expect(is_err(compression.zstd_frame_size(reserved)),"reserved descriptor");
+        test.expect(is_err(compression.unzstd(reserved,bytes.len(input))),"reserved frame");
         ok(())
     })
 }

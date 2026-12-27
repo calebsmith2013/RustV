@@ -419,6 +419,14 @@ call	color.sample	FP-WB	-
 call	color.saturate	FP-WB	-
 call	color.simulate	FP-WB	-
 call	color.text_color	FP-WB	-
+call	compression.gunzip	FP-WB	-
+call	compression.gzip	FP-WB	-
+call	compression.snappy	FP-WB	-
+call	compression.snappy_size	FP-WB	-
+call	compression.unsnappy	FP-WB	-
+call	compression.unzstd	FP-WB	-
+call	compression.zstd	FP-WB	-
+call	compression.zstd_frame_size	FP-WB	-
 call	crypto.hkdf_sha256	FP-WB	-
 call	crypto.hmac_sha256	FP-WB	-
 call	crypto.open	FP---	-
@@ -3935,6 +3943,7 @@ std	bytes	FPSWB	-
 std	cli	FP--B	-
 std	collections	FPSWB	-
 std	color	FP-WB	-
+std	compression	FP-WB	-
 std	crypto	FP-WB	-
 std	csv	FP-WB	-
 std	datagrid	FPSWB	-

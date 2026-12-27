@@ -328,12 +328,17 @@ build/parquet_writer.rs: stdlib/parquet/writer.rv
 build/parquet_storage_adapter.rs: stdlib/parquet/storage.rv
 NATIVE_ADAPTERS += build/rustv_parquet.rs build/parquet_browser.rs build/parquet_writer.rs build/parquet_storage_adapter.rs
 build/color_host.rs: stdlib/modules/color/adapter.rv
+build/compression_host.rs: stdlib/modules/compression/adapter.rv
+build/gzip_memory.rs: stdlib/modules/compression/gzip_memory.rv
+build/compression_api.rs: core/compression/compression.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-module $<)
 build/raster_host.rs: stdlib/modules/raster/adapter.rv
 build/raster_filters.rs: stdlib/modules/raster/filters.rv
 build/qr_host.rs: stdlib/modules/qr/adapter.rv
 IMAGE_ADAPTERS := build/color_host.rs build/qr_host.rs build/raster_host.rs build/raster_filters.rs
 NATIVE_ADAPTERS += $(SDL_ADAPTERS) $(IMAGE_ADAPTERS) build/rustv_audio.rs build/rustv_audio_device.rs $(PCM_DRIVERS)
 NATIVE_ADAPTERS += $(PACKAGE_ADAPTERS) $(PACKAGE_TESTS)
+NATIVE_ADAPTERS += build/compression_host.rs build/gzip_memory.rs
 $(NATIVE_ADAPTERS): build/rustv-import $(GENERATOR_RULES)
 	$(call emit_source,build/rustv-import --project lower $(filter %.rv,$^),,,stdout)
 
@@ -540,7 +545,7 @@ SDK_SUPPORT := build/git_tree.rs build/git_history.rs build/lfs_checkout.rs buil
     build/file_identity.rs build/tree_walk.rs build/directory_batch.rs build/http_policy.rs
 SDK_SUPPORT += build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs \
     build/zstandard.rs build/block_io.rs build/snappy.rs build/digests.rs build/native_core.rs
-SDK_SUPPORT += $(NATIVE_ADAPTERS) build/stats_types.rs
+SDK_SUPPORT += build/compression_api.rs $(NATIVE_ADAPTERS) build/stats_types.rs
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/local_listener.rs build/websocket.rs build/tls_io.rs \
     build/blocking_jobs.rs build/ready_tasks.rs build/timer_queue.rs build/clock_session.rs build/child_jobs.rs build/url_scope.rs build/task_state.rs build/host_counters.rs build/volume_roots.rs build/windows_counters.rs build/clock_state.rs build/mount_table.rs build/unix_open.rs build/pressure_scope.rs build/sqlite_policy.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs \
     $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs

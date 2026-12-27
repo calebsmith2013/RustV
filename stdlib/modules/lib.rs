@@ -18,6 +18,11 @@ include!(concat!(env!("RUSTV_CORE_DIR"), "/shared_modules.rs"));
 pub mod color {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/color_host.rs"));
 }
+#[forbid(unsafe_code)]
+#[allow(non_upper_case_globals, non_snake_case, unused_parens)]
+pub mod compression {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/compression_host.rs"));
+}
 pub mod crypto;
 #[allow(unused, nonstandard_style)]
 pub mod db {

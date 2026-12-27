@@ -171,6 +171,8 @@ for inputs in inputs_by_suite.values():
     assert inputs <= report["file_ids"].keys(), inputs - report["file_ids"].keys()
 for suite_name, required in {
     "stdlib.math_f32": {"core/math/angles.rv", "core/math/elementary.rv"},
+    "stdlib.compression": {"core/compression/compression.rv", "stdlib/modules/compression/adapter.rv",
+                           "stdlib/modules/compression/gzip_memory.rv"},
     "compiler.operations": {"compiler/operations.rv"},
     "stdlib.net_tls": {"tests/contracts/tls_peer.rv"},
     "stdlib.codec_streams": {"tests/contracts/codec_fixture.rv", "core/io/io_send.rv",
@@ -396,7 +398,9 @@ assert {"test_avr_math_results", "test_avr_clock_reads", "test_avr_poll_flags",
 assert len(contracts.select(report["suites"], ["stdlib.bytes"])[0]["calls"]) == 35
 for stem, targets in {
     "color_input": {"color.parse", "color.packed_rgba", "color.components"},
-    "compression": {"hash.adler32_append", "hash.crc32_append"},
+    "compression": {"hash.adler32_append", "hash.crc32_append", "compression.gzip", "compression.gunzip",
+                    "compression.snappy", "compression.unsnappy", "compression.snappy_size",
+                    "compression.zstd", "compression.unzstd", "compression.zstd_frame_size"},
     "filesystem": {"fs.create_text", "fs.read_range_stamped", "fs.read_text_bounded"},
     "math_f32": {"math.exp", "math.exp_m1", "math.ln", "math.ln_1p", "math.log2", "math.log10",
                  "math.asin", "math.acos", "math.atan2", "math.sin", "math.cos", "math.tan", "math.pow"},

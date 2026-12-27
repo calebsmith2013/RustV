@@ -97,6 +97,11 @@ mod crypto;
 mod color {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/color_host.rs"));
 }
+#[forbid(unsafe_code)]
+#[allow(non_upper_case_globals, non_snake_case, unused_parens)]
+mod compression {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/compression_host.rs"));
+}
 #[allow(unused_imports)]
 #[path = "../../stdlib/modules/csv/csv_format.rs"]
 mod csv_format;

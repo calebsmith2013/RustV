@@ -44,6 +44,7 @@ Find a module by task. Each guide contains examples and a reference for its publ
 | [`binary`](binary.md) | Read and write binary records | [core/binary](../../core/binary/README.md) |
 | [`buffer`](buffer.md) | Assemble and patch byte buffers | [core/buffer](../../core/buffer/README.md) |
 | [`bytes`](bytes.md) | Inspect and slice binary data | [core/bytes](../../core/bytes/README.md) |
+| [`compression`](compression.md) | Compress and expand byte buffers | [core/compression](../../core/compression/README.md) |
 | [`crypto`](crypto.md) | Authenticate data and verify signatures | [core/crypto](../../core/crypto/README.md) |
 | [`csv`](csv.md) | Read, write and index CSV records | [core/csv](../../core/csv/README.md) |
 | [`decimal`](decimal.md) | Calculate exact amounts | [core/decimal](../../core/decimal/README.md) |

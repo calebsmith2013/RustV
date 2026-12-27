@@ -230,6 +230,11 @@ function sdkBindings(vm, def) {
     bind("crypto.verify_hmac_sha256", "bytes bytes bytes");
     fallible("crypto.hkdf_sha256", "bytes bytes bytes int", fromHex);
     const hasher = handle("hash.Blake3");
+    fallible("compression.gzip compression.zstd", "bytes int", byteReply);
+    fallible("compression.gunzip compression.unsnappy compression.unzstd", "bytes int", byteReply);
+    fallible("compression.snappy", "bytes", byteReply);
+    fallible("compression.snappy_size", "bytes", BigInt);
+    fallible("compression.zstd_frame_size", "bytes", optional(BigInt));
     bind("hash.crc32 hash.adler32", "bytes", BigInt);
     bind("hash.crc32_append hash.adler32_append", "int bytes", BigInt);
     bind("hash.blake3", "", hasher);

@@ -208,6 +208,7 @@ def extend(pack, compiler, identity, packages, driver, work):
                 subprocess.run([driver, "emit-sync", *sources, "-o", generated], check=True)
             env["RUSTV_CORE_DIR"] = str(work)
         if name == "gzip":
+            lower(driver, ROOT / "stdlib/modules/compression/gzip_memory.rv", work / "gzip_memory.rs")
             codec = work / "compression.rs"
             if not codec.exists():
                 subprocess.run([driver, "emit-sync", "--slices", *sdk_packages.COMPRESSION_SOURCES,

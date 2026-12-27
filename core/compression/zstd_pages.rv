@@ -76,14 +76,25 @@ export fn zstd_pack_page(native.View input, native.Buffer output, native.Buffer 
 // unchecked content length or expose bytes outside the page capacity.
 export fn zstd_unpack_page(native.View input, native.Buffer output, native.Buffer work,
                            native.Buffer block) -> int {
+    let count = zstd_unpack_bounded(input, output, work, block);
+    if count > native.capacity(output) + 1 { 0 } else { count }
+}
+
+// Zero signals malformed input. Otherwise return one plus the decoded
+// length, or one plus the first complete block end that would not fit.
+// An overflow is a retry hint only. Later bytes still need validation.
+export fn zstd_unpack_bounded(native.View input, native.Buffer output, native.Buffer work,
+                              native.Buffer block) -> int {
     let size = native.length(input);
     let mut step = zstd_begin(work);
     let mut pos = 0;
     let mut frame = 0;
     let mut written = 0;
     loop {
-        if step.error != 0 || step.written > native.capacity(output) - written ||
-           step.skip > size - pos { return 0; }
+        if step.error != 0 || step.skip > size - pos { return 0; }
+        if step.written > native.capacity(output) - written {
+            return written + step.written + 1;
+        }
         native.copy(output, written, native.view(block), 0, step.written);
         written += step.written;
         pos += step.skip;

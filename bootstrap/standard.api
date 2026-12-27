@@ -404,6 +404,14 @@ color	sample	result<color.Value>	color.Gradient	f64
 color	saturate	color.Value	color.Value	f64
 color	simulate	result<color.Value>	color.Value	text
 color	text_color	color.Value	color.Value
+compression	gunzip	result<bytes>	bytes	int
+compression	gzip	result<bytes>	bytes	int
+compression	snappy	result<bytes>	bytes
+compression	snappy_size	result<int>	bytes
+compression	unsnappy	result<bytes>	bytes	int
+compression	unzstd	result<bytes>	bytes	int
+compression	zstd	result<bytes>	bytes	int
+compression	zstd_frame_size	result<option<int>>	bytes
 core	args	list<path>
 core	array_get	<T,N>	option<T>	array<T, N>	int
 core	array_len	<T,N>	int	array<T, N>

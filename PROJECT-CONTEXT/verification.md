@@ -1565,7 +1565,7 @@ Run `python3 tools/contracts.py stdlib.compression --stage 2 --cases 512 --seed 
 `gzip_long_codes` builds complete canonical literal trees from lengths
 1 through 15. Keep the separate fixed and stored blocks in the same
 stream to test the decoder's output cursor. Compare the refusal strings
-in `stdlib/compression.rs` so a missing footer cannot mask acceptance
+in `stdlib/modules/compression/gzip_memory.rv` so a missing footer cannot mask acceptance
 of an invalid tree. Replay input zero for the maximum header fields.
 
 Run `python3 tools/contracts.py stdlib.library_archive stdlib.compression stdlib.zip_layout stdlib.digest_bytes stdlib.websocket --stage 2 --sdk-coverage --cases 128 --seed 404143 --timeout 1200`.

@@ -1,0 +1,117 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Own workspaces on the worker, never in the caller's async state.
+// The web worker executes the identical byte kernels without threads.
+include!(concat!(env!("RUSTV_CORE_DIR"), "/compression_api.rs"));
+
+mod host {
+    use rustv_std::worker;
+    use std::sync::Arc;
+
+    mod gzip {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/gzip_memory.rs"));
+    }
+    mod snappy {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/snappy.rs"));
+    }
+    mod zstd {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/zstandard.rs"));
+    }
+    use gzip::buffer;
+    use snappy::rustv as raw;
+    use zstd::rustv as frame;
+
+    // Reserve the literal fallback as well as space for the length prefix.
+    fn write_raw(&[u8] data) -> result<list<u8>, text> {
+        let mut output = buffer(raw::rv_snappy_bound(len(data) as int))?;
+        let mut work = buffer(raw::rv_snappy_space())?;
+        let count = raw::rv_snappy_pack(data, &mut output, &mut work);
+        if count == 0 { return err("Snappy encoding failed".into()); }
+        output.truncate(count as usize);
+        ok(output)
+    }
+
+    // Size inspection has no side effects and does not visit payload bytes.
+    pub(super) async fn rv_raw_size(Arc<[u8]> data) -> result<int, text> {
+        let header = raw::rv_snappy_size(&data);
+        if !header.p_valid { return err("invalid Snappy length prefix".into()); }
+        ok(header.p_size)
+    }
+
+    // No Snappy tag produces more than 64 bytes. Reject impossible lengths
+    // before reserving memory even if the caller supplied a large limit.
+    fn read_raw(&[u8] data, int limit) -> result<list<u8>, text> {
+        let header = raw::rv_snappy_size(data);
+        if !header.p_valid || header.p_size > (len(data) as int - header.p_prefix) * 64 {
+            return err("invalid Snappy block length".into());
+        }
+        if header.p_size > limit { return err("Snappy output exceeds the byte limit".into()); }
+        let mut output = buffer(header.p_size)?;
+        if raw::rv_snappy_unpack(data, &mut output) != header.p_size + 1 {
+            return err("invalid Snappy block".into());
+        }
+        ok(output)
+    }
+
+    // Write a single frame with the original length and no dictionary.
+    fn write_frame(&[u8] data, int level) -> result<list<u8>, text> {
+        let mut output = buffer(frame::rv_zstd_page_bound(len(data) as int))?;
+        let mut work = buffer(frame::rv_zstd_encode_space())?;
+        if !frame::rv_zstd_encode_init(&mut work) {
+            return err("invalid Zstandard workspace".into());
+        }
+        let count = frame::rv_zstd_pack_page(data, &mut output, &mut work, level);
+        if count == 0 { return err("Zstandard encoding failed".into()); }
+        output.truncate(count as usize);
+        ok(output)
+    }
+
+    // A missing size and an explicit zero are distinct frame headers.
+    pub(super) async fn rv_frame_size(Arc<[u8]> data) -> result<option<int>, text> {
+        let header = frame::rv_zstd_content_size(&data);
+        if !header.p_valid { return err("invalid Zstandard frame header".into()); }
+        ok(header.p_known.then_some(header.p_size))
+    }
+
+    // Grow from decoded blocks only. A declared length cannot request an
+    // allocation. Retry from the first frame so each history is independent.
+    fn read_frames(&[u8] data, int limit) -> result<list<u8>, text> {
+        let mut work = buffer(frame::rv_zstd_decode_space())?;
+        let mut block = buffer(frame::rv_zstd_block_size())?;
+        let mut capacity = limit.min(65536);
+        loop {
+            let mut output = buffer(capacity)?;
+            let count = frame::rv_zstd_unpack_bounded(data, &mut output, &mut work, &mut block);
+            if count == 0 { return err("invalid Zstandard stream".into()); }
+            let needed = count - 1;
+            if needed > limit { return err("Zstandard output exceeds the byte limit".into()); }
+            if needed <= capacity {
+                output.truncate(needed as usize);
+                return ok(output);
+            }
+            capacity = limit.min(needed.max(2 * capacity));
+        }
+    }
+
+    // Share the validated API's codec constants and freeze the finished bytes.
+    pub(super) async fn rv_pack(Arc<[u8]> data, int codec, int level) -> result<Arc<[u8]>, text> {
+        await_rust(worker(move || {
+            match codec {
+                super::c__GZIP => gzip::encode(&data, level),
+                super::c__SNAPPY => write_raw(&data),
+                _ => write_frame(&data, level),
+            }.map(Arc::from)
+        }))
+    }
+
+    // Reject failures without exposing a decoded prefix to the caller.
+    pub(super) async fn rv_unpack(Arc<[u8]> data, int codec, int limit) -> result<Arc<[u8]>, text> {
+        await_rust(worker(move || {
+            match codec {
+                super::c__GZIP => gzip::decode(&data, limit),
+                super::c__SNAPPY => read_raw(&data, limit),
+                _ => read_frames(&data, limit),
+            }.map(Arc::from)
+        }))
+    }
+}

@@ -149,7 +149,7 @@ fn checked_operation<'a>(
     let kind = match module {
         "collections" => "collection",
         "seq" => "sequence",
-        "algorithms" | "binary" | "error" | "graph" | "grid" | "history" | "iter" | "matrix" | "initrd" | "physics" | "autodiff" | "safetensors" | "multipart" | "sse" | "sensors" | "packed" | "datagrid" | "decimal" | "tokenizer" | "transformer" | "http_stream" | "dsp" | "plot" | "strokes" | "vision" | "atlas" | "fat" | "disk" | "buffer" | "elf" | "pe" | "uefi" | "arduino" | "firmware" | "source" | "modbus" | "mqtt" | "wire" | "devices" | "html" | "webapp" | "ui" | "layout" | "forms" | "navigation" | "neural" | "tensor" | "music" | "numeric" |
+        "algorithms" | "binary" | "error" | "graph" | "grid" | "history" | "iter" | "matrix" | "initrd" | "physics" | "autodiff" | "safetensors" | "multipart" | "sse" | "sensors" | "packed" | "datagrid" | "compression" | "decimal" | "tokenizer" | "transformer" | "http_stream" | "dsp" | "plot" | "strokes" | "vision" | "atlas" | "fat" | "disk" | "buffer" | "elf" | "pe" | "uefi" | "arduino" | "firmware" | "source" | "modbus" | "mqtt" | "wire" | "devices" | "html" | "webapp" | "ui" | "layout" | "forms" | "navigation" | "neural" | "tensor" | "music" | "numeric" |
         "option" | "parallel" | "ranges" | "result" | "stats" | "task" | "test" | "unicode" => module,
         "fs" | "io" => "file",
         _ => return Ok(None),

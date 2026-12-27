@@ -44,6 +44,7 @@ check-parquet-host: build/test-parquet-writer
 .PHONY: check-standard check-interop
 check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs check-audio-device check-parquet-host
 	python3 tests/stages/seeded.py
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/compression.rv
 	@set -eu; for stage in 0 1; do \
 		build/rustv$$stage build tests/programs/runtime/report_values.rv -o build/test-report-values; \
 		build/test-report-values; \
@@ -51,6 +52,8 @@ check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs check-aud
 		build/test-url-scope; \
 		build/rustv$$stage build tests/programs/formats/parquet_browser.rv -o build/test-parquet-browser; \
 		build/test-parquet-browser; \
+		build/rustv$$stage build tests/programs/formats/compression_buffers.rv -o build/test-compression-buffers; \
+		build/test-compression-buffers; \
 		build/rustv$$stage build tests/programs/math/geo.rv -o build/test-geo; \
 		build/test-geo; \
 		build/rustv$$stage build tests/programs/media/pcm.rv -o build/test-pcm; \

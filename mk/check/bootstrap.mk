@@ -509,6 +509,8 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/hash.rs build/hash-stage2.rs
 	build/rustv2 emit-sync --slices $(COMPRESSION_SOURCES) -o build/compression-stage2.rs
 	cmp build/compression.rs build/compression-stage2.rs
+	build/rustv2 emit-module core/compression/compression.rv -o build/compression_api-stage2.rs
+	cmp build/compression_api.rs build/compression_api-stage2.rs
 	python3 tests/library/compression.py
 	build/rustv2 emit-sync --slices $(ZSTD_SOURCES) -o build/zstandard-stage2.rs
 	cmp build/zstandard.rs build/zstandard-stage2.rs

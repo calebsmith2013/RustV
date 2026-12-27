@@ -55,6 +55,7 @@ fn test_source_comments() -> result<unit> {
     test.expect(library_source("stdlib/zstd/bulk.rv"), "Zstandard pages");
     test.expect(library_source("stdlib/snap/raw.rv"), "Snappy blocks");
     test.expect(library_source("stdlib/modules/sdl/stream.rv"), "native SDL adapters");
+    test.expect(library_source("stdlib/modules/compression/adapter.rv"), "compression adapters");
     test.expect(library_source("stdlib/windows/winhttp.rv"), "native Windows client");
     test.expect(library_source("stdlib/platform_http/lib.rv"), "platform HTTP policy");
     test.expect(library_source("stdlib/android/jni.rv"), "Android transport");

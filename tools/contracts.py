@@ -42,7 +42,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.arduino_math": ("arduino",),
     "stdlib.atlas_inputs": ("atlas",),
     "stdlib.color_input": ("color",),
-    "stdlib.compression": ("hash",),
+    "stdlib.compression": ("hash", "compression"),
     "stdlib.csv_records": ("csv",),
     "stdlib.filesystem": ("fs",),
     "stdlib.fs_bounds": ("fs",),
@@ -552,6 +552,8 @@ def suite_sources(root, name, calls, owners):
     paths.add("tests/contracts/support.rv")
     if name == "stdlib.net_tls":
         paths.add("tests/contracts/tls_peer.rv")
+    if name == "stdlib.compression":
+        paths.update(("stdlib/modules/compression/adapter.rv", "stdlib/modules/compression/gzip_memory.rv"))
     if name in contract_adapters.SOURCES:
         paths.update(contract_adapters.files(name))
     for stem in COMPANIONS.get(name, ()):

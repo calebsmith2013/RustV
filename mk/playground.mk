@@ -30,6 +30,8 @@ WEB_SDK_SOURCES += stdlib/modules/error.rs stdlib/modules/error_host.rs build/er
 WEB_SDK_SOURCES += stdlib/modules/text_values.rs
 WEB_SDK_SOURCES += stdlib/modules/math_values.rs build/math.rs
 WEB_SDK_SOURCES += build/tracing.rs
+WEB_SDK_SOURCES += build/compression_api.rs build/compression_host.rs build/gzip_memory.rs \
+    build/compression.rs build/snappy.rs build/zstandard.rs
 WEB_SDK_SOURCES += stdlib/modules/json/json_source.rs stdlib/modules/json/json_model.rs build/playground_json.rs
 WEB_SDK_SOURCES += stdlib/modules/regex/regex_text.rs build/regex.rs build/regex_template.rs
 WEB_SDK_SOURCES += stdlib/modules/random/seeded.rs build/random.rs build/seeded.rs

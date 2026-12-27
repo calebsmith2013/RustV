@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std compression;
+
+// Exercise all buffer calls through the same native and browser programs.
+fn main() -> result<unit> {
+    for data in [b"", hex"0001ff0042", b"hello hello hello hello"] {
+        let size = bytes.len(data);
+        let gz = compression.gzip(data, 6)?;
+        let raw = compression.snappy(data)?;
+        let frame = compression.zstd(data, 2)?;
+        if compression.gunzip(gz, size)? != data ||
+           compression.unsnappy(raw, size)? != data ||
+           compression.unzstd(frame, size)? != data {
+            return err("changed bytes");
+        }
+        if compression.snappy_size(raw)? != size ||
+           compression.zstd_frame_size(frame)? != some(size) {
+            return err("incorrect size");
+        }
+    }
+    // A JavaScript number would round the eight-byte size to the next power of two.
+    let huge = hex"28b52ffde0ffffffffffffffff";
+    let unknown = hex"28b52ffd0038010000";
+    if compression.zstd_frame_size(huge)? != some(18446744073709551615) ||
+       is_some(compression.zstd_frame_size(unknown)?) ||
+       compression.unzstd(unknown, 0)? != b"" {
+        return err("frame size precision");
+    }
+    if !is_err(compression.unzstd(huge, 128)) ||
+       !is_err(compression.unsnappy(hex"03020000", 3)) ||
+       !is_err(compression.gunzip(compression.gzip(b"x", 9)?, 0)) {
+        return err("invalid payload or output budget");
+    }
+    ok(())
+}

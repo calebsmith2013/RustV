@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Single-buffer compression for files, web responses and data blocks.
+// All codecs charge the complete expanded stream against one caller limit.
+use std bytes;
+
+const _MAX_PLAIN = 67108864;
+const _MAX_CODED = 83886080;
+const _GZIP = 0;
+const _SNAPPY = 1;
+const _ZSTD = 2;
+
+// Run a complete encoding operation on the runtime's blocking worker.
+host fn pack(bytes data, int codec, int level) -> result<bytes>;
+// Decode all input within the accepted byte budget.
+host fn unpack(bytes data, int codec, int limit) -> result<bytes>;
+// Inspect a raw Snappy prefix without allocating a destination.
+host fn raw_size(bytes data) -> result<int>;
+// Read the first Zstandard frame header, including an optional size.
+host fn frame_size(bytes data) -> result<option<int>>;
+
+// Reject large requests before allocating any encoding workspace.
+fn _pack(bytes data, int codec, int level) -> result<bytes> {
+    if bytes.len(data) > _MAX_PLAIN { return err("compression input exceeds 64 MiB"); }
+    pack(data, codec, level)
+}
+
+// The encoded input has its own cap to allow for headers and literal data.
+fn _unpack(bytes data, int codec, int limit) -> result<bytes> {
+    if limit > _MAX_PLAIN { return err("decompression limit exceeds 64 MiB"); }
+    if bytes.len(data) > _MAX_CODED { return err("compressed input exceeds 80 MiB"); }
+    unpack(data, codec, limit)
+}
+
+// Encode a reproducible gzip member at a level from zero through nine.
+fn gzip(bytes data, int level) -> result<bytes> {
+    if level > 9 { return err("gzip compression level must be in 0..=9"); }
+    _pack(data, _GZIP, level)
+}
+
+// Decode and check every gzip member, sharing the byte limit across them.
+fn gunzip(bytes data, int limit) -> result<bytes> {
+    _unpack(data, _GZIP, limit)
+}
+
+// Encode one raw Snappy block with its uncompressed length prefix.
+fn snappy(bytes data) -> result<bytes> {
+    _pack(data, _SNAPPY, 0)
+}
+
+// Decode exactly one raw Snappy block within the caller's byte limit.
+fn unsnappy(bytes data, int limit) -> result<bytes> {
+    _unpack(data, _SNAPPY, limit)
+}
+
+// Return the unsigned length prefix only. The payload may still be invalid.
+fn snappy_size(bytes data) -> result<int> {
+    raw_size(data)
+}
+
+// Encode one Zstandard frame. Levels two and three use lazy matching.
+fn zstd(bytes data, int level) -> result<bytes> {
+    if level < 1 || level > 3 { return err("zstd compression level must be in 1..=3"); }
+    _pack(data, _ZSTD, level)
+}
+
+// Decode consecutive dictionary-free frames within a shared byte limit.
+fn unzstd(bytes data, int limit) -> result<bytes> {
+    _unpack(data, _ZSTD, limit)
+}
+
+// Inspect the first header only. A streaming frame may omit the size.
+fn zstd_frame_size(bytes data) -> result<option<int>> {
+    frame_size(data)
+}

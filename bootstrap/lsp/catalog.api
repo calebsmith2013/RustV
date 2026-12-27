@@ -419,6 +419,14 @@ args	color.sample	gradient	position
 args	color.saturate	value	amount
 args	color.simulate	value	kind
 args	color.text_color	background
+args	compression.gunzip	data	limit
+args	compression.gzip	data	level
+args	compression.snappy	data
+args	compression.snappy_size	data
+args	compression.unsnappy	data	limit
+args	compression.unzstd	data	limit
+args	compression.zstd	data	level
+args	compression.zstd_frame_size	data
 args	crypto.hkdf_sha256	secret	salt	context	count
 args	crypto.hmac_sha256	key	data
 args	crypto.open	key	nonce	data	associated

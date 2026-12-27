@@ -101,6 +101,9 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("library_archive", sdk_packages.LIBRARY_ARCHIVE_SOURCES, "emit-sync")
     translate("compression", sdk_packages.COMPRESSION_SOURCES, "emit-sync", "--slices")
     prepare_importer()
+    translate("compression_api", [core_source("compression")], "emit-module")
+    translate("compression_host", [ROOT / "stdlib/modules/compression/adapter.rv"], "project", "lower")
+    translate("gzip_memory", [ROOT / "stdlib/modules/compression/gzip_memory.rv"], "project", "lower")
     for package in sdk_packages.NATIVE_PACKAGES:
         translate("pkg_" + package, [ROOT / "stdlib/packages" / package / "lib.rv"], "project", "lower")
     for tests in sorted((ROOT / "tests/programs/packages").glob("*_tests.rv")):

@@ -125,6 +125,7 @@ const STANDARD_MODULES: &[(&str, StandardLibrary)] = &[
     ("cli", StandardLibrary::Modules),
     ("collections", StandardLibrary::Modules),
     ("color", StandardLibrary::Modules),
+    ("compression", StandardLibrary::Modules),
     ("crypto", StandardLibrary::Modules),
     ("csv", StandardLibrary::Modules),
     ("datagrid", StandardLibrary::Modules),

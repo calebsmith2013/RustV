@@ -302,6 +302,14 @@ export fn test_kernel_zstd_pages(int n, native.View data, native.Buffer arena,
        (size > 0 && zstd_unpack_page(compressed,native.region(page,0,size-1),reader,block) != 0) {
         return violation(report,b"page input, workspace or output limit");
     }
+    if size > 0 {
+        let short = native.region(page,0,size-1);
+        native.put_u8(page,size-1,0xa5);
+        if zstd_unpack_bounded(compressed,short,reader,block) != size+1 ||
+           native.u8(native.view(page),size-1) != 0xa5 {
+            return violation(report,b"short buffer growth hint or overwrite");
+        }
+    }
     if zstd_unpack_page(compressed,page,reader,block) != size+1 ||
        !native.equal(native.view(page),bytes) || !guard(native.region(arena,160000+size,16),0) {
         return violation(report,b"decoded page extent or content");

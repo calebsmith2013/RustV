@@ -30,7 +30,7 @@ def deflate(data, level=6, strategy=zlib.Z_DEFAULT_STRATEGY, split=False):
     return start + codec.compress(data) + codec.flush()
 
 
-with tempfile.TemporaryDirectory(prefix="gzip codec ") as directory:
+with tempfile.TemporaryDirectory(prefix="gzip codec ", dir=ROOT / "build") as directory:
     work = Path(directory)
     exe = work / ("check.exe" if os.name == "nt" else "check")
     plain = bytes(range(256)) * 281 + b"alphabet" * 8192 + random.Random(20).randbytes(2700)
@@ -47,8 +47,13 @@ with tempfile.TemporaryDirectory(prefix="gzip codec ") as directory:
     (work / "tiny").write_bytes(member(b"abc", deflate(b"abc"), optional=True))
     (work / "cross").write_bytes(gzip.compress(b"aaa") + member(b"aaa", bytes([3, 2, 0])))
     env = dict(os.environ, RUSTV_CORE_DIR=str(ROOT / "build"))
+    source = work / "compression_tests.rs"
+    importer = ROOT / "build" / ("rustv-import.exe" if os.name == "nt" else "rustv-import")
+    with source.open("wb") as output:
+        subprocess.run([importer, "--project", "lower", ROOT / "tests/programs/formats/compression.rv"],
+                       stdout=output, check=True, cwd=ROOT, timeout=60)
     subprocess.run(["rustc", "--edition=2021", "--test", "-O", "-C", "overflow-checks=yes",
-                    ROOT / "tests/programs/formats/compression.rs", "-o", exe], env=env, check=True, timeout=180)
+                    source, "-o", exe], env=env, check=True, timeout=180)
     subprocess.run([exe], cwd=work, check=True, timeout=30)
     for level in range(10):
         data = (work / f"level-{level}").read_bytes()

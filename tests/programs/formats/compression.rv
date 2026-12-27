@@ -1,16 +1,19 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Exercise the SDK buffers with the independent streams from compression.py.
 #![forbid(unsafe_code)]
 
-#[path = "../../../stdlib/compression.rs"]
-mod compression;
+mod compression {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/gzip_memory.rs"));
+}
 use compression::{decode, encode, rustv};
 use std::fs;
 
+// Check each writer level and streams produced by a separate encoder.
 #[test]
 fn gzip_interchange() {
     let input = fs::read("plain").unwrap();
-    let n = input.len() as u64;
+    let n = len(input) as int;
     for level in 0..=9 {
         let coded = encode(&input, level).unwrap();
         assert_eq!(coded, encode(&input, level).unwrap());
@@ -37,18 +40,19 @@ fn gzip_interchange() {
     }
 }
 
+// Reject truncation, altered trailers and a reference across member boundaries.
 #[test]
 fn check_every_member() {
     let member = fs::read("tiny").unwrap();
     assert_eq!(decode(&member, u64::MAX).unwrap(), b"abc");
-    for n in 0..member.len() {
+    for n in 0..len(member) {
         assert_eq!(
             decode(&member[..n], 3).unwrap_err(),
             "unexpected end of file",
             "prefix {n}"
         );
     }
-    for i in [0, 1, 2, 3, 10, 16, member.len() - 8, member.len() - 4] {
+    for i in [0, 1, 2, 3, 10, 16, len(member) - 8, len(member) - 4] {
         let mut broken = member.clone();
         broken[i] ^= 128;
         let pair = [member.as_slice(), &broken].concat();
@@ -60,7 +64,7 @@ fn check_every_member() {
     assert_eq!(decode(&cross, 6).unwrap_err(), "corrupt deflate stream");
     assert_eq!(decode(b"x", 0).unwrap_err(), "unexpected end of file");
     assert_eq!(decode(&[0; 10], 3).unwrap_err(), "invalid gzip header");
-    for i in [4, member.len() - 8, member.len() - 4] {
+    for i in [4, len(member) - 8, len(member) - 4] {
         let mut broken = member.clone();
         broken[i] ^= 1;
         assert_eq!(
@@ -70,6 +74,7 @@ fn check_every_member() {
     }
 }
 
+// Check the exact byte caps for both optional header strings.
 #[test]
 fn optional_header_bounds() {
     let coded = encode(b"abc", 0).unwrap();
@@ -77,13 +82,13 @@ fn optional_header_bounds() {
         let mut data = coded[..10].to_vec();
         data[3] = flags;
         if flags == 24 {
-            data.extend(vec![b'f'; 65535]);
-            data.push(0);
+            data.extend(list![b'f'; 65535]);
+            push(data, 0);
         }
-        data.extend(vec![b'a'; 65535]);
+        data.extend(list![b'a'; 65535]);
         assert_eq!(decode(&data, 3).unwrap_err(), "unexpected end of file");
-        let end = data.len();
-        data.push(0);
+        let end = len(data);
+        push(data, 0);
         data.extend_from_slice(&coded[10..]);
         assert_eq!(decode(&data, 3).unwrap(), b"abc");
         data.insert(end, b'x');
@@ -91,9 +96,10 @@ fn optional_header_bounds() {
     }
 }
 
+// Reject malformed blocks and short workspaces without writing past a buffer.
 #[test]
 fn invalid_blocks_and_short_buffers() {
-    let mut table = vec![0xa5; rustv::rv_inflate_workspace() as usize];
+    let mut table = list![0xa5; rustv::rv_inflate_workspace() as usize];
     let mut out = [0; 16];
     for bytes in [
         &[7][..],              // reserved block type

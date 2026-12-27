@@ -1,5 +1,7 @@
 # Shared compression and archive code
 
+[`std compression`](../../docs/api/compression.md) exposes bounded in-memory gzip, Snappy and Zstandard calls. [The public module](compression.rv) checks requested limits and levels before handing buffers to [the worker](../../stdlib/modules/compression/README.md).
+
 [Checksums](checksum.rv), [DEFLATE output](deflate.rv) and [inflate](inflate.rv)
 support [gzip](../../docs/api/gzip.md) and [ZIP](../../docs/api/zip_writer.md).
 [ZIP layout](zip_layout.rv) validates stored offsets and lengths before

@@ -5,6 +5,8 @@ Archive, packet, encryption and delimited-record fixtures.
 - [`archive_writer.rv`](archive_writer.rv)
 - [`binary_packets.rv`](binary_packets.rv)
 - [`byte_comparison.rv`](byte_comparison.rv) checks equal buffers and full HMAC tags on the native and web targets.
+- [`compression.rv`](compression.rv) exchanges gzip members with [zlib](../../library/compression.py) and checks block bounds.
+- [`compression_buffers.rv`](compression_buffers.rv) checks gzip, raw Snappy and Zstandard with native and browser runtimes.
 - [`crypto.rv`](crypto.rv)
 - [`csv_records.rv`](csv_records.rv)
 - [`snappy.rv`](snappy.rv) checks raw block limits and overlapping copies.
