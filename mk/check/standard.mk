@@ -19,6 +19,16 @@ build/test-audio-device: build/audio_device_test.rs build/device-test/librustv_a
 check-audio-device: build/test-audio-device tests/programs/media/alsa.conf
 	cd tests/programs/media && ALSA_CONFIG_PATH=./alsa.conf ../../../build/test-audio-device
 
+# Exercise embedding without adding a Rust executor to the installed SDK.
+.PHONY: check-task-host
+check-task-host: build/vendor.toml $(CORE_MODULES) $(SDK_SUPPORT)
+	RUSTV_CORE_DIR="$(abspath build)" cargo test --locked --offline --config build/vendor.toml \
+	    --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p rustv_std --features shared-runtime --lib
+	RUSTV_CORE_DIR="$(abspath build)" RUSTV_GLOB_RS="$(abspath build/glob.rs)" \
+	    RUSTV_TIME_RS="$(abspath build/time.rs)" cargo test --locked --offline --config build/vendor.toml \
+	    --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p rustv_modules \
+	    --no-default-features --features host-runtime --test task_pool_host
+
 .PHONY: check-local-http-package
 check-local-http-package: build/vendor.toml $(CORE_MODULES) $(SDK_SUPPORT)
 	RUSTV_CORE_DIR="$(abspath build)" RUSTV_GLOB_RS="$(abspath build/glob.rs)" \
@@ -193,9 +203,7 @@ check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs check-aud
 	build/test-snapshot-file
 	python3 tests/stages/runtime_sites.py
 	python3 tests/stages/parallel.py
-	rustc --edition=2021 --test tests/programs/concurrency/task_pool.rs $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib \
-	    --extern tokio=build/$$(grep '^stdlib-deps/libtokio-' build/sdk-deps.list) -o build/test-task-pool
-	build/test-task-pool
+	$(MAKE) check-task-host
 	python3 tests/library/sqlite_snapshot.py build/rustv0 build/rustv1
 	python3 tests/library/sqlite_store.py build/rustv0 build/rustv1
 	python3 tests/library/local_http.py build/rustv0 build/rustv1

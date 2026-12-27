@@ -1191,6 +1191,11 @@ use the same workers for `std net`, `std http`, `use sdk` packages and
 Lantern callbacks. These imports require the full SDK. Tests and
 applications embedded in a host keep their existing runtime and clock.
 
+The native SDK uses RustV's scheduler by default. For a Cargo application
+that embeds RustV in a Tokio runtime, enable `shared-runtime` on
+`rustv_std` or `host-runtime` on `rustv_modules`. A portable SDK built
+with [`--data-libs`](portable-sdk.md) includes this integration.
+
 Run `make bench-startup` to time short commands in fresh processes. The
 four cases read an empty argument list, print a line, print 200 lines or
 wait for a 5 ms timer and print a message. Each launch checks the complete

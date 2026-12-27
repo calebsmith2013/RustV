@@ -16,7 +16,7 @@ for entry in FILES:
     assert (SDK / entry).is_file(), entry
     assert not Path(entry).name.startswith(("libserde", "serde")), entry
 assert not list((SDK / "stdlib-deps").glob("*serde*"))
-assert not any("tokio_macros-" in entry for entry in FILES)
+assert not any(entry.startswith("stdlib-deps/") and "tokio" in entry for entry in FILES)
 assert any("libgitbox_storage.rlib" in entry for entry in FILES)
 assert any("librusqlite-" in entry for entry in FILES)
 driver = SDK / ("rustv.exe" if os.name == "nt" else "rustv")

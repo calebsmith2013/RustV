@@ -150,7 +150,7 @@ GUIDES = {name: info["guide"] for name, info in WORKSPACE.items() if "guide" in 
 
 # Both native SDK builders must select the same Cargo features and exact
 # artifacts. Different builds of one dependency can coexist in a target.
-DIRECT_FEATURES = ("--no-default-features", "--features", "rustv_std/shared-runtime,rustv_modules/full")
+DIRECT_FEATURES = ("--no-default-features", "--features", "rustv_std/standalone-runtime,rustv_modules/full")
 SERDE_CRATES = frozenset(("serde", "serde_core", "serde_derive", "serde_json"))
 
 

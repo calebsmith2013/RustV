@@ -553,9 +553,11 @@ with `--sdk-crate`. The profile can be combined with `--prebuilt-runtime`.
 | rusqlite | Bundled SQLite, statement caching, progress hooks, backup and checked unsigned parameters |
 | tokio | Async file operations and Rust macros |
 
-Base kits handle task cancellation, socket waits and HTTP requests without
-Tokio procedural macros. Rust hosts using `#[tokio::main]` or `tokio::select!`
-should select `--data-libs` or enable Tokio’s `macros` feature in Cargo.
+RustV schedules tasks, socket waits and HTTP requests in the base kit.
+The optional HTTP client uses the kit's scheduler. To embed RustV in a
+Tokio application or use `#[tokio::main]` or `tokio::select!`, select
+`--data-libs` when building the kit. Cargo hosts can enable `host-runtime`
+on `rustv_modules` and select Tokio’s `macros` feature directly.
 
 Use [`std tracing`](api/tracing.md) to emit structured events and time
 nested spans. The data example sends the stored identifier back to RustV

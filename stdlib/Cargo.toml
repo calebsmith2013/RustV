@@ -29,7 +29,7 @@ opt-level = 2
 incremental = false
 
 [features]
-default = ["shared-runtime"]
+default = ["standalone-runtime"]
 shared-runtime = ["dep:tokio"]
 # Use the same child, timer and worker queues in programs with no host.
 # If Cargo unifies both features the full runtime remains available.

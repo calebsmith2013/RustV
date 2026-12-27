@@ -7,6 +7,12 @@ license = "GPL-3.0-only"
 [lib]
 path = "lib.rs"
 
+# Integration with a caller-owned executor is a separate test target.
+[[test]]
+name = "task_pool_host"
+path = "../../tests/programs/concurrency/task_pool.rs"
+required-features = ["host-runtime"]
+
 [lints.rust]
 # Only the command SDK sets this flag, directly on its rustc invocation.
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(rustv_command_sdk)'] }
@@ -18,9 +24,10 @@ graphics = []
 portable-http = ["dep:rustls-platform-verifier"]
 # Only Rust hosts need a Serde implementation of each generated record.
 serde-records = ["dep:serde", "dep:serde_json", "rustv_std/serde-records"]
+host-runtime = ["dep:tokio", "tokio/sync", "rustv_std/shared-runtime"]
 portable-data = [
     "serde-records",
-    "dep:tokio", "tokio/fs", "tokio/macros", "tokio/io-util", "dep:rusqlite",
+    "host-runtime", "tokio/fs", "tokio/macros", "tokio/io-util", "dep:rusqlite",
 ]
 full = [
     # Expose RawValue to existing native Rust hosts. Storage no longer uses it.

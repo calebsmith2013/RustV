@@ -25,10 +25,11 @@ def libraries(kit, host, stage):
     added = stage / "deps"
     added.mkdir()
     base = kit / "stdlib-deps"
-    # Even unrelated features can change Tokio's dependencies on one platform.
-    # A second Tokio would look for its own thread-local runtime at first use.
-    selected = library_options(sdk_packages.RELEASE, target=host, data_libs=True, http=True)
-    runtime = dependency(kit, "tokio").name
+    # An ordinary kit must not acquire an executor through the optional
+    # client. Data kits must reuse their exact thread-local host runtime.
+    data = "data-libs" in (kit / "sdk.version").read_text(encoding="utf-8").splitlines()
+    selected = library_options(sdk_packages.RELEASE, target=host, data_libs=data, http=True)
+    runtime = dependency(kit, "tokio").name if data else None
     extra = {}
     required = {"rustls", "rustls_platform_verifier"}
     for event in cargo_events("stdlib/Cargo.toml", directory, env, "-p", "rustv_modules",
@@ -48,6 +49,8 @@ def libraries(kit, host, stage):
             continue
         for file in map(Path, event["filenames"]):
             if file.suffix == ".rlib" and file.is_relative_to(directory / host):
+                if name == "tokio" and not data:
+                    raise ValueError("unexpected Tokio dependency in the native HTTP client")
                 if name == "tokio" and file.name != runtime:
                     raise ValueError(f"HTTP client requires {file.name} but the kit has {runtime}")
                 if name in required:
@@ -66,7 +69,6 @@ def assemble(kit, host, stage, work):
     extra = libraries(kit, host, stage)
     externs = dict(extra, rustv_std=kit / "librustv_std.rlib",
                    rustv_modules=kit / "librustv_modules.rlib")
-    externs["tokio"] = dependency(kit, "tokio")
     args = [arg for name, library in sorted(externs.items()) for arg in ("--extern", f"{name}={library}")]
     subprocess.run(["rustc", "--edition=2021", "--crate-type=rlib", "--crate-name=rustv_http",
                     "--target", host, "-Copt-level=2", "-L", kit, "-L", kit / "stdlib-deps",

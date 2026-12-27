@@ -101,10 +101,11 @@ def check_profile(driver, packs, work, env):
                     "tokio_tungstenite", "tungstenite", "data_encoding", "rand_chacha", "ppv_lite86"]
         if "data-libs" in lines:
             assert list((pack / "stdlib-deps").glob("libserde_json-*.rlib")), pack
+            assert len(list((pack / "stdlib-deps").glob("libtokio-*.rlib"))) == 1, pack
             assert list((pack / "stdlib-deps").glob("*tokio_macros-*")), pack
             assert list((pack / "stdlib-deps").glob("libbytes-*.rlib")), pack
         else:
-            excluded.extend(["bytes", "serde", "serde_core", "serde_derive", "serde_json", "zmij"])
+            excluded.extend(["bytes", "tokio", "serde", "serde_core", "serde_derive", "serde_json", "zmij"])
             assert not list((pack / "stdlib-deps").glob("*serde_derive-*")), pack
             assert not list((pack / "stdlib-deps").glob("*tokio_macros-*")), pack
         if "headless" in lines:

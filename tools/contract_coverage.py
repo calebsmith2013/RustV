@@ -614,7 +614,8 @@ def compile_sdk(sdk, stage):
                "--config", "paths=" + json.dumps([str(patched)]), "--config", "profile.dev.opt-level=0",
                "--manifest-path", ROOT / "stdlib/Cargo.toml", "--target-dir", target,
                "--message-format=json-render-diagnostics", "--features",
-               "rustv_temp/contract-probes,clock_metrics/rustv_std,host_metrics/rustv_std",
+               "rustv_temp/contract-probes,clock_metrics/rustv_std,host_metrics/rustv_std,"
+               "rustv_std/shared-runtime",
                *[arg for name in crates + packages for arg in ("-p", name)]]
     # Follow Cargo's artifact records. Some toolchains use per-crate output
     # directories and keeping old artifacts on the search path is unreliable.

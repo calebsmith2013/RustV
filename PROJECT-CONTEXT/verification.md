@@ -3688,6 +3688,12 @@ runtime remains on disk. Without it, use the exact measured dependencies.
 Run `python3 tools/contracts.py stdlib.timer_dispatch stdlib.blocking_dispatch stdlib.serial_dispatch --stage 2 --cases 64`
 on each profile. Both paths check early deadlines, FIFO dispatch and
 worker isolation.
+
+`make check-task-host` runs the embedding unit tests and
+`tests/programs/concurrency/task_pool.rs` through Cargo with the host
+features enabled. Do not infer this choice from an old library in
+`build/stdlib-deps`. `tools/contract_coverage.py` also selects
+`rustv_std/shared-runtime` so the measured SDK exercises both paths.
 Use `python3 tests/library/tls_client.py` for the fragmented TLS exchange
 and its independent 15 second deadline.
 

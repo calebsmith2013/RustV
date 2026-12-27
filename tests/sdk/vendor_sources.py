@@ -176,7 +176,7 @@ with tempfile.TemporaryDirectory() as td:
             elif depth <= start:
                 break
             graph.append((depth - start, package))
-        assert graph, "missing Tokio runtime"
+        assert bool(graph) == data_libs, (target, data_libs, http, tests, graph)
         return graph
 
     for target in HOSTS:
@@ -186,11 +186,13 @@ with tempfile.TemporaryDirectory() as td:
             assert kit == http, (target, kit, http)
             tested = runtime_graph(target, data_libs, tests=True)
             assert kit == tested, (target, kit, tested)
+            if not data_libs:
+                continue
             features = kit[0][1].split()[-1].split(",")
             assert "net" not in features, kit
             assert "test-util" not in features, kit
-            assert ("io-util" in features) == data_libs, kit
-            assert any(name.startswith("bytes v") for _, name in kit) == data_libs, kit
+            assert "io-util" in features, kit
+            assert any(name.startswith("bytes v") for _, name in kit), kit
 
     # The mirror covers all targets, including BSD.
     # Every binding in crates.txt must also resolve on each native target.
