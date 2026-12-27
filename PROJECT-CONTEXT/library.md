@@ -168,8 +168,8 @@ coverage tools resolve sources by name. Run
 `python3 tools/contracts.py stdlib.decimal stdlib.text_decimal --stage 2`,
 `python3 tests/stages/decimal_text.py` and `make check-examples`. The
 [contracts](../tests/contracts/stdlib/decimal.rv) check signed boundaries,
-scaled integer identities, ties and the quota of each recipient. Every
-reviewed case also uses `trials`. Fixed examples alone cannot demonstrate
+scaled integer identities, ties and which recipients get the extra units.
+Every reviewed case also uses `trials`. Fixed examples alone cannot show
 that generated inputs reached an operation. Run `make build/contracts/test-lab`
 and `build/contracts/test-lab --verify-catalog` before editing the review list.
 

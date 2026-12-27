@@ -2425,6 +2425,16 @@ the argument list before skipping a reference to a bound parameter.
 `python3 tools/contracts.py language.diagnostics --stage 2 --seed 20572935`
 checks `E0109` at the original token, including rewritten clauses.
 
+For [exact decimal arithmetic](../tests/contracts/stdlib/decimal.rv), run
+`python3 tools/contracts.py stdlib.decimal --stage 2 --seed 1542137 --from-draw 0 --cases 1024 --sdk-coverage --timeout 1200`.
+Count strictly larger remainders and earlier ties to predict extra units
+independently of the library's sort. The trial run reached all 178 lines
+in `core/decimal/decimal.rv` and 107 of 112 outcomes. The five remaining
+propagations are internal to `from_units` and `allocate`. The former parses
+a signed integer it just printed. The latter parses unsigned weights,
+returns shares bounded by the original coefficient and parses an extra
+unit count smaller than the list length. Keep those outcomes visible.
+
 [Decimal contracts](../tests/contracts/stdlib/text_decimal.rv) expand
 binary values and both rounding boundaries as base 10^8 groups. Keep
 the reference independent of the SDK's floating point conversion and

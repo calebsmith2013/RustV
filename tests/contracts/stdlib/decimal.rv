@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std decimal as d;
 use std test;
+use std text;
 
 // Keep the scale supplied by the database, while folding zero's sign.
 fn test_decimal_text() -> result<unit> {
@@ -132,7 +133,7 @@ fn test_decimal_rounding() -> result<unit> {
     test.equal(d.format(d.remainder(d.parse("-7.30")?,d.parse("-2")?)?),"-1.30");
     test.expect(is_err(d.rescale(half,0,d.Rounding::Exact)),"inexact change");
     test.expect(is_err(d.divide(two,d.parse("3")?,38,d.Rounding::Exact)),"nonterminating quotient");
-    // Use integer parity as an independent reference for exact tie ties.
+    // Use integer parity as an independent reference for exact ties.
     trials(|n| {
         let whole = parse_i64(int_text(n%1000000))?;
         let sign = if draw(n,0)%2==0 { 1i64 } else { -1i64 };
@@ -249,6 +250,9 @@ fn test_decimal_split() -> result<unit> {
         let reversed = d.allocate(d.negate(value),weights)?;
         test.equal(list_len(shares),count);
         test.equal(d.sum(shares)?,value);
+        test.expect(is_err(d.allocate(value,[])),"empty recipients");
+        let mut extra = amount;
+        for weight in weights { extra -= amount*weight/total; }
         for i,share in shares {
             test.equal(d.scale(share),d.scale(value));
             test.equal(d.negate(share),reversed[i]);
@@ -257,6 +261,96 @@ fn test_decimal_split() -> result<unit> {
             let part = d.units(share,d.scale(value),d.Rounding::Exact)?;
             test.expect(part == parse_i64(int_text(floor))? || part == parse_i64(int_text(ceil))?,
                 "recipient quota");
+            // Count higher remainders without sorting. Earlier recipients
+            // take precedence only when the two fractional parts tie.
+            let rest = amount*weights[i]%total;
+            let mut rank = 0;
+            for j,weight in weights {
+                let other = amount*weight%total;
+                if other>rest || (other==rest && j<i) { rank += 1; }
+            }
+            let expected = if rank<extra { floor+1 } else { floor };
+            test.equal(part,parse_i64(int_text(expected))?);
+        }
+        ok(())
+    })
+}
+
+// Keep all 38 coefficient digits while moving the point. The sign and
+// leading zeros count toward the input byte limit, not the coefficient.
+fn test_decimal_scale_edges() -> result<unit> {
+    trials(|n| {
+        let places = n%39;
+        let whole = if places==38 { "0" } else { text.repeat("9",38-places) };
+        let digits = if places==0 { whole } else { whole+"."+text.repeat("9",places) };
+        let padding = text.repeat("0",255-text.byte_len(digits));
+        let value = d.parse("+"+padding+digits)?;
+        let opposite = d.parse("-"+padding+digits)?;
+        test.equal(d.format(value),digits);
+        test.equal(d.format(opposite),"-"+digits);
+        test.equal(d.scale(value),places);
+        test.equal(d.compare(value,opposite),1i64);
+        test.equal(d.compare(opposite,value),-1i64);
+        test.equal(d.compare(opposite,d.from_units(-1i64,places)?),-1i64);
+        test.expect(is_err(d.parse("-0"+padding+digits)),"257 decimal bytes");
+        test.expect(is_err(d.parse(if n%2==0 { "-" } else { "+" })),"missing digits");
+        test.expect(is_err(d.parse(digits+".")),"second or trailing point");
+        let invalid = ["+","-"," ","_","e","\0","\n","１","٠"][draw(n,0)%9];
+        test.expect(is_err(d.parse("1"+invalid+"2")),"non-digit inside decimal");
+        let unit = d.from_units(1i64,places)?;
+        let exact = d.Rounding::Exact;
+        test.expect(is_err(d.add(value,unit)),"one unit past 38 digits");
+        test.expect(is_err(d.subtract(opposite,unit)),"one unit below negative bound");
+        test.expect(is_err(d.rescale(value,places+1,exact)),"cannot append another zero");
+        test.equal(d.sum([value,unit,opposite])?,unit);
+        test.expect(is_err(d.divide(value,d.from_units(0i64,places)?,places,exact)),"zero divisor");
+        let huge = MAX_INT-draw(n,1)%100;
+        test.expect(is_err(d.from_units(0i64,huge)),"oversized unit scale");
+        test.expect(is_err(d.divide(unit,value,huge,exact)),"oversized quotient scale");
+        ok(())
+    })
+}
+
+fn test_decimal_discarded_digits() -> result<unit> {
+    let modes = [d.Rounding::TowardZero,d.Rounding::AwayFromZero,d.Rounding::Floor,
+        d.Rounding::Ceiling,d.Rounding::HalfEven,d.Rounding::HalfUp,d.Rounding::HalfDown];
+    trials(|n| {
+        // All three operations discard the same single decimal digit.
+        // Decide the result using only the quotient, parity and sign.
+        let places = draw(n,0)%38;
+        let whole = draw(n,1)%10000;
+        let digit = n%10;
+        let magnitude = parse_i64(int_text(10*whole+digit))?;
+        let one = d.from_units(1i64,0)?;
+        let ten = d.from_units(10i64,0)?;
+        let tenth = d.from_units(1i64,1)?;
+        for negative in [false,true] {
+            let signed = if negative { -magnitude } else { magnitude };
+            let a = d.from_units(signed,places)?;
+            let b = d.from_units(signed,places+1)?;
+            let increments = [false,digit!=0,negative && digit!=0,!negative && digit!=0,
+                digit>5 || (digit==5 && whole%2==1),digit>=5,digit>5];
+            for i,mode in modes {
+                let units = signed/10i64 + (if !increments[i] { 0i64 }
+                    else if negative { -1i64 } else { 1i64 });
+                let expected = d.from_units(units,places)?;
+                test.equal(d.rescale(b,places,mode)?,expected);
+                // Align the numerator for a/10 and the divisor for b/1.
+                test.equal(d.divide(a,ten,places,mode)?,expected);
+                test.equal(d.divide(b,one,places,mode)?,expected);
+                test.equal(d.multiply_to(a,tenth,places,mode)?,expected);
+            }
+            let base = d.from_units(1i64,places)?;
+            test.equal(d.remainder(b,base)?,d.from_units(signed%10i64,places+1)?);
+            let exact = d.Rounding::Exact;
+            let wanted = d.from_units(signed/10i64,places)?;
+            if digit==0 { test.equal(d.units(b,places,exact)?,signed/10i64); }
+            else { test.expect(is_err(d.units(b,places,exact)),"fractional minor unit"); }
+            for result in [d.rescale(b,places,exact),d.divide(a,ten,places,exact),
+                           d.multiply_to(a,tenth,places,exact)] {
+                if digit==0 { test.equal(result,ok(wanted)); }
+                else { test.expect(is_err(result),"discarded a nonzero digit"); }
+            }
         }
         ok(())
     })

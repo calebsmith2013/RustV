@@ -1720,3 +1720,5 @@ Integrity	kernel.frames	test_kernel_frame_planes	kernel.sdl_convert_frame kernel
 Limits	kernel.frames	test_kernel_frame_hdr	kernel.sdl_convert_frame kernel.sdl_frame_workspace kernel.sdl_pixel_bytes	Keep all ten P010 bits with neutral chroma and ignore the six padding bits in each word
 Integrity	kernel.render	test_kernel_stamp_windows	kernel.stamp_plan	Count clipped pixels and check half-pixel rounding, source offsets, tint and all seven blend modes
 Limits	kernel.render	test_kernel_stamp_limits	kernel.stamp_plan	Check full and empty frames, nonfinite positions and cleared geometry for all six stamp failures
+Limits	stdlib.decimal	test_decimal_scale_edges	decimal.parse decimal.format decimal.scale decimal.compare decimal.add decimal.subtract decimal.rescale decimal.sum decimal.from_units decimal.divide	Move the decimal point through a 38-digit coefficient and reject the 257th byte and overflowing scales
+Integrity	stdlib.decimal	test_decimal_discarded_digits	decimal.rescale decimal.divide decimal.multiply_to decimal.remainder decimal.units	Compare rounding to integer quotients and signed remainders for all modes and discarded digits

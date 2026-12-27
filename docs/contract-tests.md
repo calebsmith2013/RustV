@@ -4850,6 +4850,22 @@ defaults and 9 leaves the call error free. An error on a skipped
 expression must have no effect. Inputs 0 through 2,609 reproduce the
 entire sweep.
 
+## Check exact decimal arithmetic
+
+```sh
+python3 tools/contracts.py stdlib.decimal --stage 2 --from-input 0 --cases 390
+python3 tools/contracts.py stdlib.decimal --stage 2 --seed 1542137 --from-draw 0 --cases 1024 --sdk-coverage --timeout 1200
+```
+
+The first command visits every scale from 0 through 38 and every discarded
+digit from 0 through 9. The [tests](../tests/contracts/stdlib/decimal.rv)
+compare division, rescaling and multiplication against integer quotients
+and remainders for both signs. They check the last accepted byte of a
+decimal, the first excess byte and what happens when a carry needs a
+39th digit. For a payment split, they check exactly who gets each extra
+unit, including ties. The second command repeats the checks on seeded
+inputs and measures the library code they exercise.
+
 ## Check decimal input and output
 
 ```sh
