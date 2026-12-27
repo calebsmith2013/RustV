@@ -2176,6 +2176,13 @@ or separator must disable borrowing even at the end of the list.
 list and separator mutations in the expression under test so the compiler
 has to preserve the old values while evaluating the next argument.
 
+`test_list_edit_trace` and `test_ordered_edits` in
+`tests/contracts/language/storage.rv` use independent fixed-size models.
+Keep three draws per step so a replay retains the same edits after a
+change to one operation. Check snapshots before reusing expected values.
+`map_get_before` must distinguish no predecessor from a predecessor whose
+value is `none()`. Run `python3 tools/contracts.py language.storage --from-input 0 --cases 256 --stage 2`.
+
 Run `python3 tools/contracts.py compiler.control compiler.deferred_reads compiler.types compiler.reads --stage 2 --cases 512 --seed 1210137 --sdk-coverage --timeout 1200`.
 For repeated pattern rows, `test_compiler_nested_pattern_budget` in
 `tests/contracts/compiler/control.rv` needs one visit per row for each

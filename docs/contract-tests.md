@@ -5227,6 +5227,16 @@ replace list elements while building the pieces and replace the list
 itself while evaluating the separator. Each callback must run once,
 in order, even for an empty list.
 
+Run `python3 tools/contracts.py language.storage --stage 2 --cases 1024 --seed 1677137`
+to check two sequences of 40 edits per input. `test_list_edit_trace`
+compares the live list and its previous snapshot with an eight-slot
+array. Invalid replacements at the new length, one beyond it and
+`MAX_INT` must return `none()` and leave every element intact.
+`test_ordered_edits` uses one bit per key to track map and set
+membership. It checks every predecessor after each change, including
+keys that store `none()`. Replay a failing input to repeat the entire
+sequence from its initial state.
+
 The [import tests](../tests/contracts/compiler/dispatch.rv) count every
 lookup in a graph with repeated roots, shared dependencies and a cycle.
 Each name must be requested once, in traversal order. With no roots
