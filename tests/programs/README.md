@@ -8,4 +8,4 @@ the corresponding driver for the complete command.
 - Language behavior covers [control flow](language/README.md), [types](types/README.md), [collections](collections/README.md) and [concurrency](concurrency/README.md).
 - Applications use [text](text/README.md), [math](math/README.md), [formats](formats/README.md), [storage](storage/README.md), [networking](network/README.md) and [media](media/README.md).
 - Targets include [Arduino](arduino/README.md), [kernels](kernel/README.md), [Lantern](lantern/README.md), [Gitbox](gitbox/README.md) and [interop](interop/README.md).
-- The remaining groups cover [SDK packages](packages/README.md) and [runtime behavior](runtime/README.md).
+- The remaining groups cover [SDK packages](packages/README.md), [temporary handles](temporary/README.md) and [runtime behavior](runtime/README.md).

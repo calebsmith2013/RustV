@@ -13,8 +13,8 @@ destination. A collision does not trigger the hard-link fallback.
 The [staging rules](../../core/fs/temporary_unix.rv) choose platform operations.
 
 Run `make temporary-sources` to build the host and both test targets.
-The [package tests](tests.rv) exercise cleanup, collisions and competing
-publishers. The [integration test](tests/README.md) checks calls to the
+The [package tests](../../tests/programs/temporary/handles.rv) exercise cleanup, collisions and competing
+publishers. The [integration test](../../tests/programs/temporary/README.md) checks calls to the
 [system input provider](../modules/random/entropy.rv) from another package.
 
 See the [filesystem API](../../docs/api/fs.md) for RustV callers.

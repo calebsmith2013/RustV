@@ -273,6 +273,13 @@ for module, source in contract_coverage.docs_api.sdk_packages.TEMPORARY_HOST.ite
     assert outputs[module + ".rs"] == [source.relative_to(contracts.ROOT).as_posix()]
 assert outputs["rustv_temp_tests.rs"] == []
 assert outputs["rustv_temp_test_entropy.rs"] == []
+# Compile test helpers separately. Production discovery deliberately
+# includes even unregistered RustV files anywhere in the standard library.
+temporary = {path.name for path in contracts.source_files(contracts.ROOT)
+             if path.is_relative_to(contracts.ROOT / "stdlib/temporary")}
+assert temporary == {"anonymous.rv", "identity.rv", "lib.rv", "named.rv", "unix.rv"}, temporary
+for name in ("handles", "entropy"):
+    assert (contracts.ROOT / f"tests/programs/temporary/{name}.rv").is_file()
 assert outputs["test_host.rs"] == ["stdlib/modules/test/adapter.rv"]
 for part in ("adapter", "api", "events", "input", "model", "output",
              "record_binding", "record_collections", "record_field", "record_pages", "record_values",

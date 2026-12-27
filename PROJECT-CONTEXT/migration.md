@@ -646,7 +646,7 @@ fail. Stop before creation in that case. `verify` and `discard` check
 the open handle against the current entry. The internal `rustv_temp`
 crate in `stdlib/temporary` supplies operating system entropy, exclusive
 creation and guard lifetimes for `temp_space` and `fs.temporary_in`.
-The [entropy integration test](../stdlib/temporary/tests/README.md) needs
+The [entropy integration test](../tests/programs/temporary/README.md) needs
 the output of `make temporary-sources` and an absolute `RUSTV_CORE_DIR`.
 The command lowers the native handles and cross-package tests, then
 Cargo can run the `entropy` target in `build/rustv_temp_test_entropy.rs`.

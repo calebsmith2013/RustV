@@ -1121,7 +1121,7 @@ Windows denies other opens and arranges deletion on last close. A failed
 identity check must leave the name alone and return no writable handle.
 The package tests force a named fallback and test a cloned handle.
 
-`stdlib/temporary/tests.rv` covers collisions, error propagation and
+`tests/programs/temporary/handles.rv` covers collisions, error propagation and
 identity. Check raw Unix parent bytes in the exclusive-create callback.
 If fixture setup reports `EILSEQ`, use a Unicode parent for the disk
 round trip. This lets macOS volumes enforce their filename rules.
@@ -1814,7 +1814,7 @@ adapter requests delete-on-close for anonymous files and write-through
 without replacement for `MoveFileExW`. `stdlib/modules/random/entropy.rv`
 calls the Windows system provider directly. The modules and staging helper
 share this adapter through `rustv_temp::entropy::fill`. Keep the slice
-test in `stdlib/temporary/tests/entropy.rv` so Cargo checks visibility
+test in `tests/programs/temporary/entropy.rv` so Cargo checks visibility
 from outside the helper crate with `cargo test -p rustv_temp --test entropy`. Linux and Android keep
 the kernel random source with blocking initialization and exact reads.
 `stdlib/temporary/unix.rv` passes native path bytes to exclusive rename.

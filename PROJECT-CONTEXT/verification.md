@@ -3325,7 +3325,10 @@ reports simulated observations and sentinel removal errors. The
 [identity suite](../tests/contracts/stdlib/identity.rv) changes an
 observation during the exclusive install callback to test revalidation
 before the link fallback. The real OS checks stay in
-`stdlib/temporary/tests.rv`. Never credit a fixture line as a source hit.
+`tests/programs/temporary/handles.rv`. Keep both handle and entropy
+fixtures in `tests/programs/temporary/`. The source inventory deliberately
+scans every RustV file in `stdlib/` for uncovered production bodies.
+Never credit a fixture line as a source hit.
 
 Build `make build/vendor.toml temporary-sources` and run
 `RUSTV_CORE_DIR="$PWD/build" cargo test --offline --locked --manifest-path stdlib/Cargo.toml --config build/vendor.toml --target-dir build/cargo -p rustv_temp`.

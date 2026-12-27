@@ -403,9 +403,10 @@ TEMP_HOST := build/rustv_temp.rs $(addprefix build/rustv_temp_,$(addsuffix .rs,a
 TEMP_TESTS := build/rustv_temp_tests.rs build/rustv_temp_test_entropy.rs
 build/rustv_temp.rs: stdlib/temporary/lib.rv
 build/rustv_temp_anonymous.rs build/rustv_temp_identity.rs build/rustv_temp_named.rs \
-    build/rustv_temp_unix.rs build/rustv_temp_tests.rs: build/rustv_temp_%.rs: stdlib/temporary/%.rv
+    build/rustv_temp_unix.rs: build/rustv_temp_%.rs: stdlib/temporary/%.rv
 build/rustv_temp_entropy.rs build/rustv_temp_getentropy.rs: build/rustv_temp_%.rs: stdlib/modules/random/%.rv
-build/rustv_temp_test_entropy.rs: stdlib/temporary/tests/entropy.rv
+build/rustv_temp_tests.rs: tests/programs/temporary/handles.rv
+build/rustv_temp_test_entropy.rs: tests/programs/temporary/entropy.rv
 NATIVE_ADAPTERS += $(TEMP_HOST) $(TEMP_TESTS)
 .PHONY: temporary-sources
 temporary-sources: build/file_identity.rs $(TEMP_HOST) $(TEMP_TESTS)

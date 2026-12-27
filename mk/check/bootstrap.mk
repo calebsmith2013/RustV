@@ -522,7 +522,9 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/file_identity.rs build/file_identity-stage2.rs
 	@set -e; for pair in lib:rustv_temp anonymous:rustv_temp_anonymous identity:rustv_temp_identity \
 	    named:rustv_temp_named unix:rustv_temp_unix ../modules/random/entropy:rustv_temp_entropy \
-	    ../modules/random/getentropy:rustv_temp_getentropy tests:rustv_temp_tests tests/entropy:rustv_temp_test_entropy; do \
+	    ../modules/random/getentropy:rustv_temp_getentropy \
+	    ../../tests/programs/temporary/handles:rustv_temp_tests \
+	    ../../tests/programs/temporary/entropy:rustv_temp_test_entropy; do \
 	    build/rustv2 project lower "stdlib/temporary/$${pair%:*}.rv" >"build/$${pair#*:}-stage2.rs"; \
 	    cmp "build/$${pair#*:}.rs" "build/$${pair#*:}-stage2.rs"; \
 	done
