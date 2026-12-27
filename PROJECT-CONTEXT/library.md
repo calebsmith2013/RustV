@@ -948,8 +948,15 @@ sizes, field offsets and selectors on Intel and ARM with `make check-standard`
 The macOS sysctl must include a terminator. Windows x86-64 can use all
 48 bytes. `_host_cpuid` checks the maximum extended leaf before reading
 the three little-endian blocks. Keep the register intrinsic in the adapter.
-The Windows adapter gives the record walker a byte callback over the aligned
-allocation, keeping a second copy out of the sampling path.
+The Windows adapter binds kernel32 directly. `_host_windows_cpu` skips
+`GetSystemTimes` above one group (64 processors) and combines each pair of
+32-bit words before checking the sum. `_host_windows_buffer` budgets up to
+16 MiB of aligned storage and requires room for the fixed header and one
+group mask. The adapter checks the byte capacity before calling Windows
+and gives the record walker a byte callback over the initialized allocation.
+Verify field offsets with `x86_64-w64-mingw32-gcc -std=c11 -fsyntax-only tests/programs/packages/host_windows.c`
+or `cl /std:c11 /Zs tests/programs/packages/host_windows.c`. The package has
+no Cargo dependencies.
 On Linux, `core/system/metric_text.rv` budgets one extra byte and counts the
 first LF when reading one line. Open files with the package's existing
 platform checks. Only `stdlib/metric_text.rs` can discard a suffix from

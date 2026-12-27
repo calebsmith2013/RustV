@@ -314,3 +314,26 @@ fn _host_linux_cpus(option<text> raw, mut fn(int) -> option<int> sysconf) -> opt
     let count = sysconf(84)?;
     if count == 0 { none() } else { some(count) }
 }
+
+// GetSystemTimes is only machine-wide up to one processor group. Keep
+// FILETIME as two unsigned 32-bit halves until the sample succeeds.
+fn _host_windows_cpu(option<int> online, fn() -> option<(int,int,int,int,int,int)> sample)
+    -> option<(int,int)> {
+    let count = online?;
+    if count == 0 || count > 64 { return none(); }
+    let (il,ih,kl,kh,ul,uh) = sample()?;
+    let idle = il + ih*4294967296;
+    let kernel = kl + kh*4294967296;
+    let user = ul + uh*4294967296;
+    let total = _host_windows_ticks(kernel,user,idle)?;
+    some((total,idle))
+}
+
+// Size a whole number of aligned words. The fixed part of a processor
+// record holds the header and one group mask with a pointer-sized bitset.
+fn _host_windows_buffer(int size, int width) -> option<(int,int)> {
+    if width != 4 && width != 8 { return none(); }
+    let minimum = 40+width;
+    if size < minimum || size > 16*1024*1024 { return none(); }
+    some(((size+7)/8,minimum))
+}

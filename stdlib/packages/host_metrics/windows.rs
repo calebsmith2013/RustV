@@ -1,46 +1,65 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::{Memory, Ticks};
-use windows_sys::Win32::{
-    Foundation::FILETIME,
-    System::{
-        SystemInformation::{GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX},
-        Threading::{GetActiveProcessorCount, GetSystemTimes, ALL_PROCESSOR_GROUPS},
-    },
-};
+use super::{rustv, Memory, Ticks};
+use std::{ffi::c_void, mem::size_of, ptr};
+
+// Verify the fields used below with tests/programs/packages/host_windows.c.
+const ALL_PROCESSOR_GROUPS: u16 = 0xffff;
+const PROCESSOR_CORE: i32 = 0;
+
+#[repr(C, align(8))]
+#[derive(Default)]
+struct MemoryStatus {
+    length: u32,
+    load: u32,
+    total: u64,
+    available: u64,
+    remaining: [u64; 5],
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct FileTime {
+    low: u32,
+    high: u32,
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GlobalMemoryStatusEx(values: *mut MemoryStatus) -> i32;
+    fn GetActiveProcessorCount(group: u16) -> u32;
+    fn GetSystemTimes(idle: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
+    fn GetTickCount64() -> u64;
+    fn GetLogicalProcessorInformationEx(relation: i32, data: *mut c_void, size: *mut u32) -> i32;
+}
 
 pub fn memory() -> Option<Memory> {
-    let mut values = MEMORYSTATUSEX {
-        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+    let mut values = MemoryStatus {
+        length: size_of::<MemoryStatus>() as u32,
         ..Default::default()
     };
     // SAFETY: the record has the required length and is writable for the call.
     if unsafe { GlobalMemoryStatusEx(&mut values) } == 0 {
         return None;
     }
-    // The page-file fields describe commit limits, not a physical swap size.
-    Memory::checked(values.ullTotalPhys, values.ullAvailPhys, None, None)
-}
-
-fn ticks(value: FILETIME) -> u64 {
-    u64::from(value.dwHighDateTime) << 32 | u64::from(value.dwLowDateTime)
+    // The page-file fields describe commit limits. Leave physical swap absent.
+    Memory::checked(values.total, values.available, None, None)
 }
 
 pub fn cpu() -> Option<Ticks> {
-    // GetSystemTimes is group-local on machines with more than 64 processors.
-    if logical_processors()? > 64 {
-        return None;
-    }
-    let (mut idle, mut kernel, mut user) = (
-        FILETIME::default(),
-        FILETIME::default(),
-        FILETIME::default(),
-    );
-    // SAFETY: the three distinct initialized records are writable for the call.
-    if unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) } == 0 {
-        return None;
-    }
-    let idle = ticks(idle);
-    let total = super::rustv::rv__host_windows_ticks(ticks(kernel), ticks(user), idle)?;
+    let (total, idle) = rustv::rv__host_windows_cpu(logical_processors(), || {
+        let mut idle = FileTime::default();
+        let mut kernel = FileTime::default();
+        let mut user = FileTime::default();
+        // SAFETY: three distinct writable FILETIME records live through the call.
+        if unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) } == 0 {
+            return None;
+        }
+        Some((
+            idle.low.into(), idle.high.into(),
+            kernel.low.into(), kernel.high.into(),
+            user.low.into(), user.high.into(),
+        ))
+    })?;
     Some(Ticks {
         p_total: total,
         p_idle: idle,
@@ -55,7 +74,7 @@ pub fn uptime() -> Option<u64> {
 }
 
 pub fn logical_processors() -> Option<u64> {
-    // SAFETY: ALL_PROCESSOR_GROUPS is the documented whole-machine selector.
+    // SAFETY: ALL_PROCESSOR_GROUPS requests the whole-machine count.
     let n = unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) };
     (n != 0).then_some(u64::from(n))
 }
@@ -65,43 +84,29 @@ pub(super) fn processor_details(_: Option<u64>) -> (Option<String>, Option<u64>)
 }
 
 fn physical_cores() -> Option<u64> {
-    use std::{
-        mem::{align_of, offset_of, size_of},
-        ptr,
-    };
-    use windows_sys::Win32::System::SystemInformation::{
-        GetLogicalProcessorInformationEx, RelationProcessorCore, PROCESSOR_RELATIONSHIP,
-        SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX as Record,
-    };
-
     let mut size = 0;
     // SAFETY: a null buffer and zero capacity request the required byte size.
-    unsafe { GetLogicalProcessorInformationEx(RelationProcessorCore, ptr::null_mut(), &mut size) };
-    if size == 0 || size > 16 * 1024 * 1024 {
+    unsafe { GetLogicalProcessorInformationEx(PROCESSOR_CORE, ptr::null_mut(), &mut size) };
+    let (words, minimum) =
+        rustv::rv__host_windows_buffer(size.into(), size_of::<usize>() as u64)?;
+    const { assert!(std::mem::align_of::<u64>() >= 8) }
+    let words = usize::try_from(words).ok()?;
+    if words < (size as usize).div_ceil(size_of::<u64>()) {
         return None;
     }
-    let capacity = size as usize;
-    // Initialize every byte including any padding in the union. Walk by
-    // the reported Size field as individual records can vary in length.
-    const { assert!(align_of::<Record>() <= align_of::<u64>()) }
-    let mut records = vec![0u64; capacity.div_ceil(size_of::<u64>())];
-    // SAFETY: storage is aligned and has at least the requested byte size.
-    // If the topology changes between calls, a short buffer is not a sample.
+    let mut records = vec![0u64; words];
+    let capacity = size;
+    // SAFETY: the initialized buffer holds at least size writable bytes.
+    // Reject a topology change that outgrows the original capacity.
     if unsafe {
-        GetLogicalProcessorInformationEx(
-            RelationProcessorCore,
-            records.as_mut_ptr().cast(),
-            &mut size,
-        )
-    } == 0
-        || size as usize > capacity
-    {
+        GetLogicalProcessorInformationEx(PROCESSOR_CORE, records.as_mut_ptr().cast(), &mut size)
+    } == 0 || size > capacity {
         return None;
     }
-    // SAFETY: the initialized buffer still owns at least size bytes.
-    let data = unsafe { std::slice::from_raw_parts(records.as_ptr().cast::<u8>(), size as usize) };
-    let minimum = offset_of!(Record, Anonymous) + size_of::<PROCESSOR_RELATIONSHIP>();
-    super::count_core_records(data, RelationProcessorCore, minimum)
+    rustv::rv__host_core_records(size.into(), PROCESSOR_CORE as u64, minimum, |i| {
+        let i = i as usize;
+        records[i / 8].to_ne_bytes()[i % 8].into()
+    })
 }
 
 #[cfg(target_arch = "x86_64")]

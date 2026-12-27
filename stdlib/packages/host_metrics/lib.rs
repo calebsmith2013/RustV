@@ -154,7 +154,7 @@ mod platform {
 
 // GetLogicalProcessorInformationEx returns variable-size records. Every
 // requested core relationship contributes exactly one physical core.
-#[cfg(any(windows, test))]
+#[cfg(test)]
 fn count_core_records(data: &[u8], relation: i32, minimum: usize) -> Option<u64> {
     rustv::rv__host_core_records(
         data.len() as u64,
@@ -223,10 +223,15 @@ mod tests {
     fn local_readings_have_consistent_units() {
         let m = memory().expect("physical memory");
         assert!(m.p_available <= m.p_total && m.p_total > 0);
-        let t = cpu().expect("CPU counters");
-        assert!(t.p_idle <= t.p_total);
+        let n = logical_processors().expect("logical processors");
+        assert!(n > 0);
+        if cfg!(windows) && n > 64 {
+            assert!(cpu().is_none());
+        } else {
+            let t = cpu().expect("CPU counters");
+            assert!(t.p_idle <= t.p_total);
+        }
         assert!(uptime().is_some());
-        assert!(logical_processors().is_some_and(|n| n > 0));
         assert!(parallelism().is_some_and(|n| n > 0));
         let info = topology();
         let online = info.p_logical_processors.expect("online processors");

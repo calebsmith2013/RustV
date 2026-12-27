@@ -320,3 +320,34 @@ fn test_host_linux_open_and_online() -> result<unit> {
         ok(())
     })
 }
+
+fn test_host_windows_group_and_capacity() -> result<unit> {
+    trials(|n| {
+        let high = (n >> 32)%2147483648;
+        let low = n%4294967296;
+        let ticks = n%9223372036854775808;
+        let actual = _host_windows_cpu(some(1+n%64),|| some((low,high,low,high,low,high)));
+        test.equal(actual,some((ticks+ticks,ticks)));
+        for invalid in [some(0),some(65+n%1024),none()] {
+            let missing = _host_windows_cpu(invalid,|| {
+                test.expect(false,"cannot sum multiple processor groups");
+                none()
+            });
+            test.equal(missing,none());
+        }
+        test.equal(_host_windows_cpu(some(1),|| none()),none());
+        test.equal(_host_windows_cpu(some(64),|| some((0,0,0,2147483648,0,2147483648))),none());
+        test.equal(_host_windows_cpu(some(64),|| some((0,1,0,0,0,0))),none());
+        let size = 48+n%4096;
+        test.equal(_host_windows_buffer(size,4),some(((size+7)/8,44)));
+        test.equal(_host_windows_buffer(size,8),some(((size+7)/8,48)));
+        test.equal(_host_windows_buffer(44,4),some((6,44)));
+        test.equal(_host_windows_buffer(43,4),none());
+        test.equal(_host_windows_buffer(47,8),none());
+        test.equal(_host_windows_buffer(size,16),none());
+        test.equal(_host_windows_buffer(16777216,8),some((2097152,48)));
+        test.equal(_host_windows_buffer(16777217,8),none());
+        test.equal(_host_windows_buffer(HOST_MAX_INT,8),none());
+        ok(())
+    })
+}
