@@ -1068,6 +1068,11 @@ in size while varying the mix of ASCII and two-byte characters. In
 but only the attached path contributes to the input gradient. Powers of
 two make the expected scales exact even just below probability one.
 
+`test_depthwise_filters` in `tests/contracts/stdlib/image_models.rv`
+creates two input names and a result name with 254 shared bytes. Retain
+the last byte through forward and backward passes. Run `python3 tools/contracts.py stdlib.image_models --stage 2 --from-input 0 --cases 85`
+to vary the number of three-byte characters from zero to 84.
+
 For gradients and model files, run
 `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors --seed 49204 --cases 1024`.
 The clipping reference uses a 3-4-5 triangle. Compute rounding inputs from

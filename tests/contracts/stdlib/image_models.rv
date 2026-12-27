@@ -2,6 +2,7 @@
 use std tensor as t;
 use std autodiff as ad;
 use std math;
+use std text;
 
 // Build small integer images and seeds so channel and batch swaps are observable.
 fn image_samples(list<int> shape, int seed) -> result<t.Tensor> {
@@ -21,8 +22,19 @@ fn image_pair(t.Tensor a, t.Tensor b) -> result<f64> {
 
 // A multiplier selects adjacent outputs of exactly one input channel.
 fn test_depthwise_filters() -> result<unit> {
-    let graph = ad.graph(["x","w"])?;
     trials(|n| {
+        // Distinguish input and output nodes at byte 255 even when the
+        // shared prefix starts with multibyte characters.
+        let count = n%85;
+        let prefix = text.repeat("雪",count)+text.repeat("a",254-3*count);
+        let image = prefix+"x";
+        let filter = prefix+"w";
+        let result_name = prefix+"y";
+        let graph = ad.graph([image,filter])?;
+        if is_ok(ad.graph([image,image])) || is_ok(ad.graph([image,filter+"!"])) ||
+            is_ok(ad.depthwise2d(graph,result_name+"!",image,filter,1,0)) {
+            return err("accepted duplicate or oversized image graph name");
+        }
         let channels = 1+n%3;
         let multiplier = 1+draw(n,0)%4;
         let stride = 1+draw(n,1)%2;
@@ -33,13 +45,13 @@ fn test_depthwise_filters() -> result<unit> {
         let bank = t.reshape(w,[2,3,1,channels*multiplier])?;
         let p = t.Conv2d(stride,stride,1,1,pad,pad,pad,pad,channels);
         let grouped = t.conv2d_with(x,bank,p)?;
-        let plan = ad.depthwise2d(graph,"y","x","w",stride,pad)?;
-        let trace = ad.run(plan,map["x"=>x,"w"=>w],"y")?;
+        let plan = ad.depthwise2d(graph,result_name,image,filter,stride,pad)?;
+        let trace = ad.run(plan,map[image=>x,filter=>w],result_name)?;
         if y != grouped || ad.output(trace) != y { return err("depthwise forward"); }
         let probe = image_samples(t.shape(y),draw(n,4))?;
         let slopes = ad.backward(trace,probe)?;
-        let dw = ad.gradient(slopes,"w")?;
-        let dx = ad.gradient(slopes,"x")?;
+        let dw = ad.gradient(slopes,filter)?;
+        let dx = ad.gradient(slopes,image)?;
         // Unit impulses isolate a filter derivative and an image derivative.
         let tap = draw(n,5)%t.size(w);
         let sample = draw(n,6)%t.size(x);

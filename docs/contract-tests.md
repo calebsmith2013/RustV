@@ -1474,6 +1474,13 @@ The [autodiff tests](../tests/contracts/stdlib/autodiff.rv) compare
 derivatives with finite differences and exact dot-product gradients.
 They check clipping and restore Adam checkpoints from lossless files.
 
+Run `python3 tools/contracts.py stdlib.image_models --stage 2 --from-input 0 --cases 85`
+to check [depthwise filters](../tests/contracts/stdlib/image_models.rv)
+with 255-byte graph names. Each input varies how many characters fit in
+the shared prefix. The test compares forward values with a grouped
+convolution and checks individual image and filter derivatives. It also
+rejects duplicate inputs and names one byte over the limit.
+
 Run `python3 tools/contracts.py stdlib.neural --cases 1024 --seed 827098`
 for the [dense network tests](../tests/contracts/stdlib/neural.rv).
 For a single hidden unit they calculate the input and parameter
