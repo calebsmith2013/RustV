@@ -10,7 +10,7 @@ use std::{
     sync::Arc,
     task::{ready, Context, Poll},
 };
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use crate::net::socket_io::{AsyncRead, AsyncWrite};
 
 type Wait = Pin<Box<dyn Future<Output = io::Result<()>> + Send>>;
 
@@ -108,14 +108,10 @@ impl TcpStream {
 impl AsyncRead for TcpStream {
     // Only advance a borrowed buffer by the number of bytes actually read.
     fn poll_read(self: Pin<&mut Self>, &mut Context<'_> cx,
-                 &mut ReadBuf<'_> target) -> Poll<io::Result<()>> {
-        if target.remaining() == 0 { return Poll::Ready(ok(())); }
+                 &mut [u8] target) -> Poll<io::Result<usize>> {
+        if target.is_empty() { return Poll::Ready(ok(0)); }
         let this = self.get_mut();
-        let count = ready!(this.input.poll(cx, &this.socket, false, |mut socket| {
-            socket.read(target.initialize_unfilled())
-        }))?;
-        target.advance(count);
-        Poll::Ready(ok(()))
+        this.input.poll(cx, &this.socket, false, |mut socket| socket.read(target))
     }
 }
 

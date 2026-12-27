@@ -10,7 +10,7 @@ use std::{
     sync::{Arc, Mutex},
     task::{Context, Poll, Waker},
 };
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use crate::net::socket_io::{AsyncRead, AsyncWrite};
 
 #[derive(Default)]
 struct Direction {
@@ -57,20 +57,20 @@ impl Drop for Peer {
 impl AsyncRead for Peer {
     // An empty, open channel is still waiting for data.
     fn poll_read(self: Pin<&mut Self>, &mut Context<'_> cx,
-                 &mut ReadBuf<'_> dst) -> Poll<io::Result<()>> {
+                 &mut [u8] dst) -> Poll<io::Result<usize>> {
         let mut stream = self.input.lock().unwrap();
-        let count = dst.remaining().min(stream.bytes.len());
-        if count == 0 && dst.remaining() > 0 && !stream.closed {
+        let count = dst.len().min(stream.bytes.len());
+        if count == 0 && !dst.is_empty() && !stream.closed {
             let previous = stream.reader.replace(cx.waker().clone());
             drop(stream);
             drop(previous);
             return Poll::Pending;
         }
-        for _ in 0..count { dst.put_slice(&[stream.bytes.pop_front().unwrap()]); }
+        for byte in &mut dst[..count] { *byte = stream.bytes.pop_front().unwrap(); }
         let wake = if count > 0 { stream.writer.take() } else { none() };
         drop(stream);
         if let some(waiter) = wake { waiter.wake(); }
-        Poll::Ready(ok(()))
+        Poll::Ready(ok(count))
     }
 }
 
@@ -126,9 +126,7 @@ impl AsyncWrite for Peer {
 pub(crate) trait TestRead: AsyncRead + Unpin {
     // Retain the destination across a suspended read.
     async fn read(&mut self, &mut [u8] bytes) -> io::Result<usize> {
-        let mut dst = ReadBuf::new(bytes);
-        await_rust(poll_fn(|cx| Pin::new(&mut *self).poll_read(cx, &mut dst)))?;
-        ok(dst.filled().len())
+        await_rust(poll_fn(|cx| Pin::new(&mut *self).poll_read(cx, bytes)))
     }
 
     // Accept a sequence of short reads until the whole frame arrives.

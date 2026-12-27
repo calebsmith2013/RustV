@@ -95,7 +95,7 @@ struct FlightInput<'a,T> {
     usize offset,
 }
 
-impl<T: tokio::io::AsyncRead + Unpin> rustv_std::RvAction<(int,), result<int,text>>
+impl<T: socket_io::AsyncRead + Unpin> rustv_std::RvAction<(int,), result<int,text>>
     for FlightInput<'_,T>
 {
     // Lend exactly the requested part of the input buffer to the socket.
@@ -111,7 +111,7 @@ impl<T: tokio::io::AsyncRead + Unpin> rustv_std::RvAction<(int,), result<int,tex
 }
 
 // Keep the entire read under the negotiation's original timeout.
-pub(super) async fn read_flight<T: tokio::io::AsyncRead + Unpin>(
+pub(super) async fn read_flight<T: socket_io::AsyncRead + Unpin>(
     &mut T stream, int size,
 ) -> result<Arc<[u8]>,text> {
     let mut input = FlightInput { stream, data: list![0;size as usize], offset: 0 };
@@ -129,7 +129,7 @@ struct Negotiation<T> {
 
 type Flight = (Arc<[u8]>, bool);
 
-impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> rustv_std::RvAction<(Operation,), result<Flight, text>>
+impl<T: socket_io::AsyncRead + socket_io::AsyncWrite + Unpin + Send> rustv_std::RvAction<(Operation,), result<Flight, text>>
     for Negotiation<T>
 {
     // Run one TLS handshake operation while the retiring slot owns the socket.

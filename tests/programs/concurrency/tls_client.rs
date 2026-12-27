@@ -9,6 +9,9 @@ mod client {
 mod wire {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/socket_io.rs"));
 }
+mod net {
+    pub(crate) use super::wire as socket_io;
+}
 mod poll_pair;
 
 use rustls::{pki_types::ServerName, ClientConfig, RootCertStore};
@@ -19,7 +22,8 @@ use std::{
     task::{Context, Poll},
     time::Duration,
 };
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::io::{AsyncRead as _, AsyncWrite as _, ReadBuf};
+use wire::{AsyncRead, AsyncWrite};
 
 struct Fragmented {
     stream: tokio::net::TcpStream,
@@ -44,15 +48,13 @@ impl AsyncRead for Fragmented {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-        target: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
+        target: &mut [u8],
+    ) -> Poll<io::Result<usize>> {
         std::task::ready!(pause(&mut self.reads, cx))?;
-        let mut bytes = [0; 211];
-        let size = bytes.len().min(target.remaining());
-        let mut fragment = ReadBuf::new(&mut bytes[..size]);
+        let size = 211.min(target.len());
+        let mut fragment = ReadBuf::new(&mut target[..size]);
         std::task::ready!(Pin::new(&mut self.stream).poll_read(cx, &mut fragment))?;
-        target.put_slice(fragment.filled());
-        Poll::Ready(Ok(()))
+        Poll::Ready(Ok(fragment.filled().len()))
     }
 }
 

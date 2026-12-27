@@ -2,7 +2,7 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Dropping the serving task also cancels its in-flight connections.
 use crate::{http_listener as wire, net::ServerTls, task_set::Jobs};
-use tokio::io::{AsyncRead, AsyncWrite};
+use crate::net::socket_io::{AsyncRead, AsyncWrite};
 use std::{future::Future, sync::Arc, time::Duration};
 use std::net::TcpListener;
 use crate::net::tcp_stream::TcpStream;

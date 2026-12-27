@@ -8,7 +8,7 @@ use std::{
     task::{Context, Poll, Wake, Waker},
     time::Duration,
 };
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use crate::net::socket_io::{AsyncRead, AsyncWrite};
 
 const LIMIT: Duration = Duration::from_secs(10);
 
@@ -41,16 +41,15 @@ fn cancelled_read_replaces_the_buffer_and_waker_while_writes_continue() {
     assert!(Pin::new(&mut stream)
         .poll_read(
             &mut Context::from_waker(&old),
-            &mut ReadBuf::new(&mut first)
+            &mut first
         )
         .is_pending());
     drop(old);
     let (wake, ready) = channel();
     let mut cx = Context::from_waker(&wake);
     let mut bytes = [0; 1];
-    let mut dst = ReadBuf::new(&mut bytes);
     assert!(Pin::new(&mut stream)
-        .poll_read(&mut cx, &mut dst)
+        .poll_read(&mut cx, &mut bytes)
         .is_pending());
     assert_eq!(
         stale.recv_timeout(LIMIT),
@@ -89,12 +88,12 @@ fn cancelled_read_replaces_the_buffer_and_waker_while_writes_continue() {
     peer.shutdown(Shutdown::Write).unwrap();
     loop {
         ready.recv_timeout(LIMIT).unwrap();
-        if let Poll::Ready(value) = Pin::new(&mut stream).poll_read(&mut cx, &mut dst) {
-            value.unwrap();
+        if let Poll::Ready(value) = Pin::new(&mut stream).poll_read(&mut cx, &mut bytes) {
+            assert_eq!(value.unwrap(), 1);
             break;
         }
     }
-    assert_eq!(dst.filled(), b"y");
+    assert_eq!(&bytes, b"y");
     assert_eq!(first, [0xa5; 4]);
 }
 
@@ -119,16 +118,15 @@ fn a_full_send_buffer_does_not_block_the_read_half() {
     let (read, ready) = channel();
     let mut cx = Context::from_waker(&read);
     let mut bytes = [0; 1];
-    let mut dst = ReadBuf::new(&mut bytes);
     peer.write_all(b"r").unwrap();
     loop {
-        if let Poll::Ready(value) = Pin::new(&mut stream).poll_read(&mut cx, &mut dst) {
-            value.unwrap();
+        if let Poll::Ready(value) = Pin::new(&mut stream).poll_read(&mut cx, &mut bytes) {
+            assert_eq!(value.unwrap(), 1);
             break;
         }
         ready.recv_timeout(LIMIT).unwrap();
     }
-    assert_eq!(dst.filled(), b"r");
+    assert_eq!(&bytes, b"r");
     let (write, ready) = channel();
     let mut cx = Context::from_waker(&write);
     let reader = std::thread::spawn(move || {

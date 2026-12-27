@@ -8,7 +8,7 @@ use std::io;
 use std::time::{SystemTime, UNIX_EPOCH};
 use crate::net::{write_parts, WriteEnd};
 pub use crate::net::socket_io::receive as read_block;
-use tokio::io::{AsyncRead, AsyncWrite};
+use crate::net::socket_io::{AsyncRead, AsyncWrite};
 
 // The optional client is compiled separately against this SDK.
 // Keep the transport's write modes private to rustv_modules.

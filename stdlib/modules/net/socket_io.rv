@@ -3,15 +3,81 @@ use rust native;
 // Lend a buffer to the operating system for one operation. The RustV
 // protocol decides how many bytes to request and whether to read again.
 use std::{future::poll_fn, io, pin::Pin};
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+
+// The destination is initialized by the caller. A ready read commits only
+// the returned prefix. Pending transfers never retain a borrowed slice.
+pub trait AsyncRead {
+    // Zero bytes indicates EOF for a nonempty request.
+    fn poll_read(self: Pin<&mut Self>, &mut Context<'_> cx,
+                 &mut [u8] target) -> Poll<io::Result<usize>>;
+}
+
+pub trait AsyncWrite {
+    // Report the prefix accepted by the transport, including short writes.
+    fn poll_write(self: Pin<&mut Self>, &mut Context<'_> cx,
+                  &[u8] bytes) -> Poll<io::Result<usize>>;
+
+    // Return true only when a single call can use more than one slice.
+    fn is_write_vectored(&self) -> bool { false }
+
+    // An ordinary writer starts with the first nonempty part.
+    fn poll_write_vectored(self: Pin<&mut Self>, &mut Context<'_> cx,
+                           &[IoSlice<'_>] parts) -> Poll<io::Result<usize>> {
+        for part in parts {
+            if !part.is_empty() { return self.poll_write(cx, part); }
+        }
+        self.poll_write(cx, &[])
+    }
+
+    // Wait until buffered output has reached the transport.
+    fn poll_flush(self: Pin<&mut Self>, &mut Context<'_> cx) -> Poll<io::Result<()>>;
+
+    // Finish sending without closing the read direction.
+    fn poll_shutdown(self: Pin<&mut Self>, &mut Context<'_> cx) -> Poll<io::Result<()>>;
+}
+
+// Both borrowed transports and owned trait objects keep the concrete
+// stream's scatter/gather capability. Neither wrapper adds a buffer.
+macro_rules! forward_io {
+    ($wrapper:ty) => {
+        impl<T: AsyncRead + Unpin + ?Sized> AsyncRead for $wrapper {
+            fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>,
+                         target: &mut [u8]) -> Poll<io::Result<usize>> {
+                Pin::new(&mut **self.get_mut()).poll_read(cx, target)
+            }
+        }
+
+        impl<T: AsyncWrite + Unpin + ?Sized> AsyncWrite for $wrapper {
+            fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>,
+                          bytes: &[u8]) -> Poll<io::Result<usize>> {
+                Pin::new(&mut **self.get_mut()).poll_write(cx, bytes)
+            }
+
+            fn is_write_vectored(&self) -> bool { (**self).is_write_vectored() }
+
+            fn poll_write_vectored(self: Pin<&mut Self>, cx: &mut Context<'_>,
+                                   parts: &[IoSlice<'_>]) -> Poll<io::Result<usize>> {
+                Pin::new(&mut **self.get_mut()).poll_write_vectored(cx, parts)
+            }
+
+            fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+                Pin::new(&mut **self.get_mut()).poll_flush(cx)
+            }
+
+            fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+                Pin::new(&mut **self.get_mut()).poll_shutdown(cx)
+            }
+        }
+    };
+}
+forward_io!(Box<T>);
+forward_io!(&mut T);
 
 // A cancelled read must leave the caller's byte count unchanged.
 pub async fn receive<T: AsyncRead + Unpin + ?Sized>(
     &mut T stream, &mut [u8] bytes,
 ) -> io::Result<usize> {
-    let mut output = ReadBuf::new(bytes);
-    await_rust(poll_fn(|cx| Pin::new(&mut *stream).poll_read(cx, &mut output)))?;
-    ok(len(output.filled()))
+    await_rust(poll_fn(|cx| Pin::new(&mut *stream).poll_read(cx, bytes)))
 }
 
 // Let the protocol handle a partial write before polling the next suffix.
@@ -82,7 +148,7 @@ pub(crate) fn split<T>(T stream) -> (ReadHalf<T>, WriteHalf<T>) {
 impl<T: AsyncRead + Unpin> AsyncRead for ReadHalf<T> {
     // Register the reader's own task before releasing the stream.
     fn poll_read(self: Pin<&mut Self>, &mut Context<'_> cx,
-                 &mut ReadBuf<'_> target) -> Poll<io::Result<()>> {
+                 &mut [u8] target) -> Poll<io::Result<usize>> {
         Pin::new(&mut *self.stream.lock().unwrap()).poll_read(cx, target)
     }
 }
@@ -128,7 +194,7 @@ pub(super) fn join<R,W>(R reader, W writer) -> Joined<R,W> {
 impl<R: AsyncRead + Unpin, W: Unpin> AsyncRead for Joined<R,W> {
     // Only the read side receives a destination.
     fn poll_read(mut self: Pin<&mut Self>, &mut Context<'_> cx,
-                 &mut ReadBuf<'_> target) -> Poll<io::Result<()>> {
+                 &mut [u8] target) -> Poll<io::Result<usize>> {
         Pin::new(&mut self.reader).poll_read(cx, target)
     }
 }

@@ -6,14 +6,23 @@ use std::{
     task::{Context, Poll},
 };
 use crate::socket_pair::duplex;
-use tokio::io::{AsyncRead, ReadBuf};
+use crate::net::socket_io::AsyncRead;
+
+// Expose a read-only memory source for boundary and tail checks.
+impl AsyncRead for &[u8] {
+    fn poll_read(
+        self: Pin<&mut Self>, _: &mut Context<'_>, buffer: &mut [u8],
+    ) -> Poll<io::Result<usize>> {
+        Poll::Ready(io::Read::read(self.get_mut(), buffer))
+    }
+}
 
 struct Broken;
 
 impl AsyncRead for Broken {
     fn poll_read(
-        self: Pin<&mut Self>, _: &mut Context<'_>, _: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
+        self: Pin<&mut Self>, _: &mut Context<'_>, _: &mut [u8],
+    ) -> Poll<io::Result<usize>> {
         Poll::Ready(Err(io::Error::from_raw_os_error(123)))
     }
 }
@@ -86,7 +95,7 @@ fn pending_receive_does_not_hold_the_writer() {
 #[test]
 fn joined_stream_uses_independent_input_and_output() {
     use std::io::IoSlice;
-    use tokio::io::AsyncWrite;
+    use crate::net::socket_io::AsyncWrite;
     run_socket_test(async {
         let (mut sender, input) = duplex(3);
         let (output, mut receiver) = duplex(4);

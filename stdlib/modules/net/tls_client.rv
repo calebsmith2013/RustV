@@ -10,7 +10,7 @@ use std::{
     sync::Arc,
     task::{Context, Poll},
 };
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use crate::net::socket_io::{AsyncRead, AsyncWrite};
 
 #[allow(unused, nonstandard_style)]
 #[forbid(unsafe_code)]
@@ -58,9 +58,7 @@ fn nonblocking<T>(Poll<io::Result<T>> result) -> io::Result<T> {
 impl<T: AsyncRead + Unpin> Read for Socket<'_, '_, T> {
     // Poll one transport read into the caller's initialized byte slice.
     fn read(&mut self, &mut [u8] bytes) -> io::Result<usize> {
-        let mut target = ReadBuf::new(bytes);
-        nonblocking(Pin::new(&mut *self.0).poll_read(self.1, &mut target))?;
-        ok(len(target.filled()))
+        nonblocking(Pin::new(&mut *self.0).poll_read(self.1, bytes))
     }
 }
 
@@ -139,7 +137,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin> Stream<T> {
         &mut Context<'_> cx,
         Request request,
         &[u8] input,
-        mut option<&mut ReadBuf<'_>> output,
+        mut option<&mut [u8]> output,
     ) -> Poll<io::Result<usize>> {
         let mut socket = Socket(&mut self.transport, &mut *cx);
         let session = &mut self.session;
@@ -179,14 +177,13 @@ impl<T: AsyncRead + AsyncWrite + Unpin> Stream<T> {
                 }
                 Step::v_Take => {
                     let target = output.as_deref_mut().expect("read destination");
-                    let size = target.remaining().min(16 * 1024);
-                    match session.reader().read(target.initialize_unfilled_to(size)) {
+                    let size = target.len().min(16 * 1024);
+                    match session.reader().read(&mut target[..size]) {
                         err(issue) if issue.kind() == io::ErrorKind::WouldBlock => {
                             return ok(Event::v_More);
                         }
                         result => {
                             count = result?;
-                            target.advance(count);
                         }
                     }
                 }
@@ -240,13 +237,12 @@ impl<T: AsyncRead + AsyncWrite + Unpin> AsyncRead for Stream<T> {
     fn poll_read(
         mut self: Pin<&mut Self>,
         &mut Context<'_> cx,
-        &mut ReadBuf<'_> target,
-    ) -> Poll<io::Result<()>> {
-        if target.remaining() == 0 {
-            return Poll::Ready(ok(()));
+        &mut [u8] target,
+    ) -> Poll<io::Result<usize>> {
+        if target.is_empty() {
+            return Poll::Ready(ok(0));
         }
         self.drive(cx, Request::v_Read, &[], some(target))
-            .map_ok(|_| ())
     }
 }
 

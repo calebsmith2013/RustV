@@ -4,7 +4,7 @@ use super::protocol::{rv__tcp_output, rv__TcpWrite as Step, rv__WriteIssue as Is
 pub(crate) use super::protocol::rv__TcpEnd as End;
 use std::io;
 use super::socket_io;
-use tokio::io::AsyncWrite;
+use crate::net::socket_io::AsyncWrite;
 
 struct Writer<'a, W: ?Sized> {
     stream: &'a mut W,

@@ -4,7 +4,7 @@ use rust native;
 // error independently. No scheduler timing or network is involved.
 use rustv_std::prelude::*;
 use std::{io::{self, IoSlice}, pin::Pin, sync::Arc, task::{Context, Poll, Waker}};
-use tokio::io::AsyncWrite;
+use wire::AsyncWrite;
 
 mod wire;
 mod host {

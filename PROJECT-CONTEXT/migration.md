@@ -515,8 +515,11 @@ before handing it to the stream adapter.
 for TCP, HTTP, WebSockets and the local HTTP package. A wait retains
 the socket and a wake handle, never the supplied byte slices. Test
 `stdlib/modules/tests/unit/tcp_stream.rs`, `tests/library/net.py` and
-`tests/library/local_http.py`. The outbound connector and I/O traits
-still use Tokio. Other
+`tests/library/local_http.py`. `socket_io.rv` defines the poll interfaces. Readers
+receive initialized slices and report the number of bytes read. The separate
+HTTP component imports these same traits through the installed modules.
+Run `python3 tools/contracts.py stdlib.socket_io` and the socket and
+HTTP component unit tests. TCP connection setup still uses Tokio. Other
 targets without a polling adapter retry nonblocking operations on a timer.
 Exercise `stdlib/modules/tests/unit/socket_ready.rs` and
 `python3 tools/contracts.py stdlib.net stdlib.net_lifetime`. Readiness can race another

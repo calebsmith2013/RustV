@@ -16,7 +16,7 @@ use std::{
 };
 use crate::task_clock::timeout;
 use crate::net::tcp_stream::TcpStream;
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use crate::net::socket_io::{AsyncRead, AsyncWrite};
 
 trait Socket: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<S: AsyncRead + AsyncWrite + Send + Unpin> Socket for S {}
@@ -133,8 +133,7 @@ impl Pool {
                 candidate = self.take(peer);
                 let socket = candidate.as_mut()?;
                 let mut byte = [0];
-                let mut probe = ReadBuf::new(&mut byte);
-                Some(std::pin::Pin::new(socket).poll_read(cx, &mut probe).is_pending())
+                Some(std::pin::Pin::new(socket).poll_read(cx, &mut byte).is_pending())
             });
             Poll::Ready(if quiet { candidate } else { None })
         }).await
@@ -353,7 +352,7 @@ mod tests {
                     ("GET", "x", false, false),
                     ("GET", "", true, false),
                 ] {
-                    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                    let listener = Arc::new(crate::net::bind_listener("127.0.0.1:0".parse().unwrap()).unwrap());
                     let port = listener.local_addr().unwrap().port();
                     let peer = Peer { host: "127.0.0.1".into(), tls: false, port };
                     let head = format!(
@@ -381,7 +380,7 @@ mod tests {
                     }
                     drop(remote);
                     if replay {
-                        let (mut server, _) = listener.accept().await.unwrap();
+                        let mut server = crate::net::incoming(&listener).await.unwrap();
                         server.read_exact(&mut sent).await.unwrap();
                         assert_eq!(sent, request.as_bytes());
                         server.write_all(b"HTTP/1.1 204 No Content\r\n\r\n").await.unwrap();

@@ -17,7 +17,9 @@ use tcp_stream::TcpStream;
 #[path = "tests/unit/tcp_stream.rs"]
 mod tcp_stream_tests;
 
-pub(crate) mod socket_io {
+#[doc(hidden)]
+#[forbid(unsafe_code)]
+pub mod socket_io {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/socket_io.rs"));
 }
 
@@ -143,7 +145,7 @@ pub async fn rv_listener_close(listener: Listener) {
 // Hold incomplete messages on the connection. A timeout can cancel a future
 // during any read, so only drain after receiving the complete message.
 struct Input {
-    half: Box<dyn tokio::io::AsyncRead + Unpin + Send>,
+    half: Box<dyn socket_io::AsyncRead + Unpin + Send>,
     pending: std::collections::VecDeque<u8>,
 }
 
@@ -181,7 +183,7 @@ impl Input {
 
 struct Duplex {
     input: Mutex<Input>,
-    output: Mutex<Box<dyn tokio::io::AsyncWrite + Unpin + Send>>,
+    output: Mutex<Box<dyn socket_io::AsyncWrite + Unpin + Send>>,
     secure: bool,
 }
 

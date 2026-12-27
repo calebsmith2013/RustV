@@ -8,7 +8,7 @@ use super::protocol::{
 use std::sync::Arc;
 use crate::task_gate::Mutex;
 use super::TcpStream;
-use tokio::io::{AsyncRead, AsyncWrite};
+use crate::net::socket_io::{AsyncRead, AsyncWrite};
 use socket_io::{ReadHalf, WriteHalf};
 use rustls::pki_types::ServerName;
 
