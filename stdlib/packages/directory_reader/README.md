@@ -14,5 +14,7 @@ Check [Cargo.toml](Cargo.toml) for the package boundary and [lib.rs](lib.rs) for
 Check the package examples from the repository root with `python3 tests/sdk/docs_api.py --check` after building the native SDK.
 
 The [RustV batch reader](../../../core/fs/directory_batch.rv) counts failed
-observations and bounds the file-size probe. Test it with
+observations and bounds the file-size probe. It shares [Unix open flags](../../../core/fs/unix_open.rv)
+with the host counters. On Unix, sampling an unsupported target returns an
+error before opening a file. Test it with
 `python3 tools/contracts.py stdlib.directory_batch --stage 2`.

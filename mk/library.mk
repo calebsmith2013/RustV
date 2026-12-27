@@ -97,9 +97,10 @@ TOML_SOURCES := $(TOML_TREE_SOURCES) core/runtime/record_adapter.rv core/toml/to
 build/toml.rs: $(TOML_SOURCES)
 FILE_TIME_SOURCES := $(UTC_SOURCES) core/fs/entry_times.rv
 PREFIX_SOURCE := core/io/io_prefix.rv
-METRIC_SOURCES := core/system/metric_text.rv $(PREFIX_SOURCE)
+UNIX_OPEN_SOURCE := core/fs/unix_open.rv
+METRIC_SOURCES := core/system/metric_text.rv $(PREFIX_SOURCE) $(UNIX_OPEN_SOURCE)
 IO_READ_SOURCES := core/io/io_read.rv $(PREFIX_SOURCE)
-DIRECTORY_SOURCES := core/fs/directory_batch.rv core/fs/entry_times.rv $(PREFIX_SOURCE)
+DIRECTORY_SOURCES := core/fs/directory_batch.rv core/fs/entry_times.rv $(PREFIX_SOURCE) $(UNIX_OPEN_SOURCE)
 build/file_time.rs: $(FILE_TIME_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(FILE_TIME_SOURCES))
 

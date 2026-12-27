@@ -160,9 +160,11 @@ fn sample_file(path: &Path, maximum: u64) -> Result<Sample, String> {
     options.read(true);
     #[cfg(unix)]
     {
-        use rustix::fs::OFlags;
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
+        use std::{env::consts::{ARCH, OS}, os::unix::fs::OpenOptionsExt};
+        let flags = rustv::rv__unix_sample_flags(OS.into(), ARCH.into())
+            .and_then(|bits| u32::try_from(bits).ok())
+            .ok_or("unsupported platform for no-follow file reads")?;
+        options.custom_flags(flags as i32);
     }
     #[cfg(windows)]
     {
@@ -363,11 +365,26 @@ mod tests {
         let path = dir.0.join(std::ffi::OsStr::from_bytes(b"raw-\xff"));
         if let Err(error) = fs::write(&path, b"hello") {
             // Some filesystems require valid Unicode names.
+            let illegal_sequence = match std::env::consts::OS {
+                "macos" | "ios" | "watchos" | "visionos" | "tvos" => 92,
+                "freebsd" | "dragonfly" => 86,
+                "netbsd" => 85,
+                "solaris" | "illumos" | "nto" => 88,
+                "aix" => 116,
+                "hurd" => 1_073_741_930,
+                "haiku" => -2_147_454_938,
+                "emscripten" => 25,
+                "rtems" | "vita" => 138,
+                "linux" => match std::env::consts::ARCH {
+                    "mips" | "mips64" | "mips32r6" | "mips64r6" => 88,
+                    "sparc" | "sparc64" => 122,
+                    _ => 84,
+                },
+                _ => 84,
+            };
             assert!(
-                matches!(
-                    rustix::io::Errno::from_io_error(&error),
-                    Some(rustix::io::Errno::ILSEQ | rustix::io::Errno::INVAL)
-                ),
+                error.kind() == std::io::ErrorKind::InvalidInput ||
+                    error.raw_os_error() == Some(illegal_sequence),
                 "{error}"
             );
             return;

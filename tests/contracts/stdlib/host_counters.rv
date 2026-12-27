@@ -286,18 +286,18 @@ fn test_host_mach_replies() -> result<unit> {
 fn test_host_linux_open_and_online() -> result<unit> {
     trials(|n| {
         for arch in ["aarch64","arm","powerpc64","powerpc","m68k"] {
-            test.equal(_host_linux_open(arch),some(0x8800));
+            test.equal(_unix_sample_flags("linux",arch),some(0x8800));
         }
         for arch in ["mips","mips64","mips32r6","mips64r6"] {
-            test.equal(_host_linux_open(arch),some(0x20080));
+            test.equal(_unix_sample_flags("linux",arch),some(0x20080));
         }
         for arch in ["sparc","sparc64"] {
-            test.equal(_host_linux_open(arch),some(0x24000));
+            test.equal(_unix_sample_flags("linux",arch),some(0x24000));
         }
         for arch in ["x86_64","x86","riscv32","riscv64","loongarch64","s390x","csky","hexagon"] {
-            test.equal(_host_linux_open(arch),some(0x20800));
+            test.equal(_unix_sample_flags("linux",arch),some(0x20800));
         }
-        test.equal(_host_linux_open("unknown"+int_text(n)),none());
+        test.equal(_unix_sample_flags("linux","unknown"+int_text(n)),none());
         let count = n%1024+1;
         let mut calls = 0;
         let online = _host_linux_cpus(some("0-"+int_text(count-1)+","+int_text(count+1)),|_| {

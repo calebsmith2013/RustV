@@ -12,7 +12,7 @@ fn bounded_read(name: &str, first_line: bool, maximum: u64) -> Option<String> {
         fs::OpenOptions,
         os::unix::fs::OpenOptionsExt,
     };
-    let flags = rustv::rv__host_linux_open(std::env::consts::ARCH.into())?;
+    let flags = rustv::rv__unix_sample_flags("linux".into(), std::env::consts::ARCH.into())?;
     let f = OpenOptions::new()
         .read(true)
         .custom_flags(i32::try_from(flags).ok()?)

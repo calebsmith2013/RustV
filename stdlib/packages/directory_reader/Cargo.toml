@@ -16,6 +16,3 @@ path = "lib.rs"
 
 [dependencies]
 rustv_std = { path = "../.." }
-
-[target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["fs"] }

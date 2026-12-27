@@ -291,20 +291,6 @@ fn _host_mach_uptime(int now, int size, fn(int) -> int read) -> option<int> {
     _host_elapsed(now,boot)
 }
 
-// Select O_NOFOLLOW and O_NONBLOCK together. Unknown architectures must
-// skip these file reads until the platform flags have been verified.
-fn _host_linux_open(text arch) -> option<int> {
-    if arch == "arm" || arch == "aarch64" || arch == "m68k" ||
-       arch == "powerpc" || arch == "powerpc64" { return some(0x8000 | 0x800); }
-    if arch == "mips" || arch == "mips64" || arch == "mips32r6" ||
-       arch == "mips64r6" { return some(0x20000 | 0x80); }
-    if arch == "sparc" || arch == "sparc64" { return some(0x20000 | 0x4000); }
-    if arch == "x86" || arch == "x86_64" || arch == "riscv32" ||
-       arch == "riscv64" || arch == "loongarch64" || arch == "s390x" ||
-       arch == "csky" || arch == "hexagon" { return some(0x20000 | 0x800); }
-    none()
-}
-
 // A sysfs list can have holes. Consult _SC_NPROCESSORS_ONLN only when
 // the kernel omits that file or supplies an unusable list.
 fn _host_linux_cpus(option<text> raw, mut fn(int) -> option<int> sysconf) -> option<int> {

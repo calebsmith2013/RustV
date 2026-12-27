@@ -846,7 +846,10 @@ only at EOF. It must keep native handles, link flags and the byte buffer.
 Only the missing-path error maps to an absent optional cursor. RustV checks
 the initial kind before opening a file. Keep the no-follow flags and second
 metadata check on the opened file to handle a replacement between lookups.
-Run `python3 tools/contracts.py stdlib.directory_batch` and
+`core/fs/unix_open.rv` selects no-follow and nonblocking flags together.
+Return an error for an unknown Unix ABI before opening the name. Unix
+extensions now require only `rustv_std` from the kit for `directory_reader`.
+Run `python3 tools/contracts.py stdlib.directory_batch stdlib.host_counters` and
 `make build/directory_batch.rs build/mount_table.rs build/vendor.toml`,
 then `RUSTV_CORE_DIR="$PWD/build" cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p directory_reader` and
 `python3 tests/sdk/extend_portable_sdk.py SDK --package directory_reader`
@@ -926,7 +929,7 @@ unit tests and `tests/programs/packages/host_metrics.rv` for the data contract.
 
 [`core/system/host_counters.rv`](../core/system/host_counters.rv) interprets
 the bounded Linux text and checks memory and topology across platforms.
-On Linux, `_host_linux_open` selects both `O_NOFOLLOW` and `O_NONBLOCK`
+On Linux, `_unix_sample_flags` from `core/fs/unix_open.rv` selects both `O_NOFOLLOW` and `O_NONBLOCK`
 for the target architecture. Unknown flags disable kernel file reads.
 `_host_linux_cpus` sums ordered, disjoint online CPU ranges before asking
 the system for `_SC_NPROCESSORS_ONLN`. Keep this independent of process

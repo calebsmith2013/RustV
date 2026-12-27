@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep these flags in a record for the 0.0.2 offline extension driver.
+copy struct _UnixOpen(int nofollow, int nonblock);
+
+// O_NOFOLLOW and O_NONBLOCK must come from the same target ABI. Unknown
+// targets cannot safely open a name that may have changed since lookup.
+fn _unix_open(text system, text arch) -> option<_UnixOpen> {
+    if system == "linux" || system == "android" || system == "l4re" {
+        if arch == "arm" || arch == "aarch64" || arch == "m68k" ||
+           arch == "powerpc" || arch == "powerpc64" { return some(_UnixOpen(0x8000,0x800)); }
+        if arch == "mips" || arch == "mips64" || arch == "mips32r6" ||
+           arch == "mips64r6" { return some(_UnixOpen(0x20000,0x80)); }
+        if arch == "sparc" || arch == "sparc64" { return some(_UnixOpen(0x20000,0x4000)); }
+        if arch == "x86" || arch == "x86_64" || arch == "riscv32" ||
+           arch == "riscv64" || arch == "loongarch64" || arch == "s390x" ||
+           arch == "csky" || arch == "hexagon" { return some(_UnixOpen(0x20000,0x800)); }
+        return none();
+    }
+    if system == "macos" || system == "ios" || system == "watchos" ||
+       system == "tvos" || system == "visionos" || system == "freebsd" ||
+       system == "netbsd" || system == "openbsd" || system == "dragonfly" {
+        return some(_UnixOpen(0x100,4));
+    }
+    if system == "solaris" || system == "illumos" { return some(_UnixOpen(0x20000,0x80)); }
+    if system == "aix" { return some(_UnixOpen(0x1000000,4)); }
+    if system == "haiku" { return some(_UnixOpen(0x80000,0x80)); }
+    if system == "hurd" { return some(_UnixOpen(0x100000,8)); }
+    if system == "nto" { return some(_UnixOpen(0x1000,0x80)); }
+    if system == "redox" { return some(_UnixOpen(0x80000000,0x40000)); }
+    if system == "fuchsia" { return some(_UnixOpen(0x80,0x10)); }
+    if system == "emscripten" { return some(_UnixOpen(0x20000,0x800)); }
+    if system == "rtems" || system == "vita" { return some(_UnixOpen(0x100000,0x4000)); }
+    none()
+}
+
+// Never follow a substituted final link or wait on a substituted FIFO.
+fn _unix_sample_flags(text system, text arch) -> option<int> {
+    let flags = _unix_open(system,arch)?;
+    some(flags.nofollow | flags.nonblock)
+}

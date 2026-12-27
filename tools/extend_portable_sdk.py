@@ -29,9 +29,7 @@ def package(name):
     fs_gate = None
     if targets := manifest.get("target"):
         allowed = {"dependencies": {"rustix": {"version": "1", "features": ["fs"]}}}
-        if targets == {"cfg(unix)": allowed}:
-            fs_gate = "unix"
-        elif targets == {'cfg(target_os = "linux")': allowed}:
+        if targets == {'cfg(target_os = "linux")': allowed}:
             fs_gate = 'target_os="linux"'
         else:
             raise ValueError(f"{name} needs a normal SDK build")

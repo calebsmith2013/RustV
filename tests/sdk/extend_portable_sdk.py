@@ -14,7 +14,7 @@ from portable_sdk import ROOT, SUFFIX, check_directory_reader, check_file_metada
 
 
 DEPENDENCIES = {"gzip": "rustv_std", "clock_metrics": None, "pressure_metrics": "rustix",
-                "directory_reader": "rustix", "file_metadata": "rustv_std",
+                "directory_reader": "rustv_std", "file_metadata": "rustv_std",
                 "sqlite_store": "rusqlite"}
 
 
@@ -156,8 +156,7 @@ def exercise(source, work, bindings, sdk_root=None):
         target("x86_64-pc-windows-msvc")
         run(binding, reject, "exactly one precompiled rustv_std", sdk=damaged)
         target("aarch64-apple-darwin")
-        first = "rustix" if binding == "directory_reader" else "rustv_std"
-        run(binding, reject, f"exactly one precompiled {first}", sdk=damaged)
+        run(binding, reject, "exactly one precompiled rustv_std", sdk=damaged)
         target("x86_64-unknown-linux-gnu")
     run(binding, reject, f"exactly one precompiled {dependency}", sdk=damaged)
     deps = damaged / "stdlib-deps"

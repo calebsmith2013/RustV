@@ -124,3 +124,40 @@ fn test_directory_opening() -> result<unit> {
         ok(())
     })
 }
+
+fn test_unix_file_open_flags() -> result<unit> {
+    trials(|n| {
+        let unknown = "unknown-"+int_text(n);
+        for system in ["linux","android","l4re"] {
+            for arch in ["arm","aarch64","m68k","powerpc","powerpc64"] {
+                test.equal(_unix_open(system,arch),some(_UnixOpen(0x8000,0x800)));
+            }
+            for arch in ["mips","mips64","mips32r6","mips64r6"] {
+                test.equal(_unix_open(system,arch),some(_UnixOpen(0x20000,0x80)));
+            }
+            for arch in ["sparc","sparc64"] {
+                test.equal(_unix_open(system,arch),some(_UnixOpen(0x20000,0x4000)));
+            }
+            for arch in ["x86_64","x86","riscv32","riscv64","loongarch64","s390x","csky","hexagon"] {
+                test.equal(_unix_open(system,arch),some(_UnixOpen(0x20000,0x800)));
+            }
+            test.equal(_unix_sample_flags(system,unknown),none());
+        }
+        for system in ["macos","ios","watchos","tvos","visionos","freebsd","netbsd","openbsd","dragonfly"] {
+            test.equal(_unix_open(system,unknown),some(_UnixOpen(0x100,4)));
+            test.equal(_unix_sample_flags(system,unknown),some(0x104));
+        }
+        for (system,link,block) in [
+            ("solaris",0x20000,0x80),("illumos",0x20000,0x80),
+            ("aix",0x1000000,4),("haiku",0x80000,0x80),("hurd",0x100000,8),
+            ("nto",0x1000,0x80),("redox",0x80000000,0x40000),
+            ("fuchsia",0x80,0x10),("emscripten",0x20000,0x800),
+            ("vita",0x100000,0x4000),("rtems",0x100000,0x4000)
+        ] {
+            test.equal(_unix_open(system,unknown),some(_UnixOpen(link,block)));
+            test.equal(_unix_sample_flags(system,unknown),some(link+block));
+        }
+        test.equal(_unix_sample_flags(unknown,"x86_64"),none());
+        ok(())
+    })
+}

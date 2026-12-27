@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Verify the constants selected by _host_linux_open and the sysconf fallback.
+// Verify the constants selected by _unix_sample_flags and the sysconf fallback.
 #define _GNU_SOURCE 1
 #include <fcntl.h>
 #include <unistd.h>
