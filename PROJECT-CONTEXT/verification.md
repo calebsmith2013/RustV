@@ -549,6 +549,12 @@ for the replay reader and writer. Use `--replay 0` for 2 MiB and the
 128-name boundary, `--replay 1` for 36,000 entries and `--replay 4294967296`
 for the header width. Keep the raw capture tests independent of the
 parser so an early rejection by the reader cannot hide a writer error.
+`test_replay_field_types` substitutes one wrong value in both formats.
+`python3 tools/contracts.py stdlib.state_files --stage 2 --from-input 0 --cases 94 --sdk-coverage --timeout 1200`
+visits each field twice. `_input_record` rejects unknown keys and excess
+positions before dispatch, so those inputs cannot reach the four fallback
+arms in `replay_schema.rv`. `test_replay_sparse_edges`
+checks sparse pen motion, pad edges and focus changes in wire order.
 Run `python3 tools/contracts.py stdlib.state_files stdlib.toml --stage 2 --cases 256 --seed 1284137 --sdk-coverage --timeout 2400`
 and inspect direct source coverage for `core/runtime/replay_ticks.rv`.
 Build the name tables inside `test_replay_tick_edges` for each generated

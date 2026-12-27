@@ -2681,8 +2681,12 @@ The [replay tests](../tests/contracts/stdlib/state_files.rv) compare the
 25 positional fields with a named frame built independently. They check
 the exact text emitted by the writer, including focus and click flags.
 A counter verifies that the reader stops before decoding the first item
-past a list limit. Malformed records must identify the field, line and
-UTF-8 byte column.
+past a list limit. `test_replay_field_types` checks each of the 25 frame,
+14 contact, four controller and four header fields by name and by position.
+Use `--from-input 0 --cases 47` to replace every field once. Malformed
+records must identify the field, line and UTF-8 byte column. The writer
+must omit zero motion and inactive flags, preserve focus changes and
+write a canceled pen contact with its release flag.
 
 Each trial rotates a 128-key table and swaps the controller buttons
 independently. It checks key positions 0, 63, 64 and 127 and verifies

@@ -1468,3 +1468,151 @@ fn test_storage_restore_bounds() -> result<unit> {
         ok(())
     })
 }
+
+// Build a valid named record and its positional equivalent. Replace
+// exactly one slot, then compare the type, full path and UTF-8 byte
+// position with the prefix constructed for that particular form.
+fn replay_bad_slot(int slot, text begin, text end, text path,
+                    list<text> names, list<text> values, list<text> types) -> result<unit> {
+    test.equal((list_len(names),list_len(values)),(list_len(types),list_len(types)));
+    let kind = types[slot];
+    let (bad,detail) = if kind=="bool" { ("0","expected bool, found integer") }
+        else if kind=="kind" { ("\"mouse\"","expected `touch` or `pen`, found unknown variant `mouse`") }
+        else { ("true","expected "+kind+", found bool") };
+    for named in [true,false] {
+        let mut prefix = begin + (if named { "{" } else { "[" });
+        let mut suffix = "";
+        for i,key in names {
+            let lead = if named { "\""+key+"\":" } else { "" };
+            if i<slot { text_append(prefix,lead+values[i]+","); }
+            else if i==slot { text_append(prefix,lead); }
+            else { text_append(suffix,","+lead+values[i]); }
+        }
+        text_append(suffix,(if named { "}" } else { "]" })+end);
+        let (_,ticks) = check_tape(prefix+values[slot]+suffix)?;
+        test.equal(ticks,1);
+        let field = if named { "."+names[slot] } else { "["+int_text(slot)+"]" };
+        let at = int_text(text.byte_len(prefix+bad));
+        let expected = "invalid Lantern replay. "+path+field+": "+detail+" at line 1 column "+at;
+        let actual = replay_refusal(prefix+bad+suffix)?;
+        test.expect(actual==expected,actual+" instead of "+expected);
+    }
+    ok(())
+}
+
+fn test_replay_field_types() -> result<unit> {
+    trials(|n| {
+        let i = n%47;
+        let tape = "{\"version\":1,\"frames\":[";
+        let row = "$.frames[0]";
+        if i<25 {
+            return replay_bad_slot(i,tape,"]}",row,
+                ["ticks","dt","keys","repeated","pressed","released","text","x","y","dx","dy","wheel",
+                 "left","right","leftPressed","rightPressed","leftReleased","rightReleased","clicked",
+                 "clickedAt","focused","focusLost","focusGained","contacts","pad"],
+                ["1","0.25","[]","[]","[]","[]","\"雪\"","0","1","2","3","4","false","false","false",
+                 "false","false","false","true","[1,2]","true","false","false","[]","{}"],
+                ["int","f32","list","list","list","list","text","f32","f32","f32","f32","f32",
+                 "bool","bool","bool","bool","bool","bool","bool","an array of length 2","bool",
+                 "bool","bool","list","struct Pad"]);
+        }
+        if i<39 {
+            return replay_bad_slot(i-25,tape+"{\"contacts\":[","]}]}",row+".contacts[0]",
+                ["id","kind","x","y","dx","dy","pressure","tiltX","tiltY","eraser","barrel",
+                 "pressed","released","canceled"],
+                ["1","\"pen\"","0","1","2","3","0.5","4","5","false","false","true","false","false"],
+                ["u32","kind","f32","f32","f32","f32","f32","f32","f32","bool","bool","bool","bool","bool"]);
+        }
+        if i<43 {
+            return replay_bad_slot(i-39,tape+"{\"pad\":","}]}",row+".pad",
+                ["axes","buttons","pressed","released"],["[0]","[]","[]","[]"],["list";4]);
+        }
+        replay_bad_slot(i-43,"","","$",["version","width","height","frames"],
+            ["1","32","16","[{}]"],["u32","int","int","a list of Lantern inputs"])
+    })
+}
+
+// Both forms of a unit variant describe the same contact. A bad
+// delimiter, escape or literal must report its own byte at that path.
+fn test_replay_contact_kind() -> result<unit> {
+    trials(|n| {
+        let id = int_text(1+n%0xffffffff);
+        let prefix = "{\"version\":1,\"frames\":[{\"contacts\":[{\"id\":"+id+",\"kind\":";
+        let end = "}]}]}";
+        let pen = n%2==1;
+        let label = if pen { "\"pen\"" } else { "\"touch\"" };
+        let frame = "{\"contacts\":[{\"id\":"+id+",\"kind\":"+label+",\"x\":0.0,\"y\":0.0}]}";
+        for token in [label,"{ "+label+" : null }"] {
+            let (tape,count) = check_tape(prefix+token+end)?;
+            test.equal(count,1);
+            let row = tape.frames[0];
+            test.equal(row.contacts[0].pen,pen);
+            test.equal(_frame_json(row),frame);
+        }
+        let (token,offset,detail) = [
+            ("17",1,"expected value"),
+            ("{0:null}",2,"key must be a string"),
+            ("\"\\q\"",3,"invalid escape"),
+            ("{\"pen\" null}",8,"expected `:`"),
+            ("{\"pen\":nulx}",11,"expected ident"),
+            ("{\"pen\":false}",12,"expected unit, found bool"),
+            ("{\"pen\":null,\"touch\":null}",11,"expected value")
+        ][n%7];
+        let at = int_text(text.byte_len(prefix)+offset);
+        let expected = "invalid Lantern replay. $.frames[0].contacts[0].kind: "+detail+" at line 1 column "+at;
+        let actual = replay_refusal(prefix+token+end)?;
+        test.expect(actual==expected,actual+" instead of "+expected);
+        ok(())
+    })
+}
+
+// Pen motion, focus changes and pad edges all share a sample. Recognize
+// incoming fields in any order and emit only the active ones in wire order.
+fn test_replay_sparse_edges() -> result<unit> {
+    trials(|n| {
+        let id = int_text(1+n%0xffffffff);
+        let focus = if n%2==0 { "\"focused\":true,\"focusGained\":true" }
+                            else { "\"focused\":false,\"focusLost\":true" };
+        let edge = if (n/2)%3==0 { "\"pressed\":true" }
+                   else if (n/2)%3==1 { "\"released\":true" }
+                   else { "\"released\":true,\"canceled\":true" };
+        let pressed = if (n/6)%2==0 { "\"South\"" } else { "\"North\"" };
+        let released = if (n/6)%2==0 { "\"North\"" } else { "\"South\"" };
+        let pad = "\"pad\":{\"released\":["+released+"],\"pressed\":["+pressed+"]}";
+        let contact = "{\"kind\":\"pen\","+edge+",\"dy\":-0.5,\"barrel\":true,\"id\":"+id+
+            ",\"dx\":0.25,\"pressure\":0,\"tiltY\":-90,\"eraser\":false}";
+        let source = "{"+pad+",\"contacts\":["+contact+"],\"left\":false,"+focus+"}";
+        let expected = "{"+focus+",\"contacts\":[{\"id\":"+id+",\"kind\":\"pen\",\"x\":0.0,\"y\":0.0,"+
+            "\"dx\":0.25,\"dy\":-0.5,\"tiltY\":-90.0,\"barrel\":true,"+edge+"}],"+
+            "\"pad\":{\"pressed\":["+pressed+"],\"released\":["+released+"]}}";
+        let row = _input_live(encoding.bytes(source),["A"],["North","South"])?;
+        let encoded = _frame_record(row,["A"],["North","South"])?;
+        test.equal(encoded,expected);
+        let (tape,ticks) = check_tape("{\"version\":1,\"frames\":["+encoded+"]}")?;
+        test.equal(ticks,1);
+        test.equal(_frame_json(tape.frames[0]),expected);
+        let bad = if n%2==0 { "\"pressed\":[\"East\"]" } else { "\"released\":[\"North\",\"North\"]" };
+        let reason = if n%2==0 { "unknown key or button \"East\"" }
+                              else { "duplicate key or button \"North\"" };
+        test.equal(replay_refusal(replay_frame("\"pad\":{"+bad+"}"))?,"replay entry 1. "+reason);
+        ok(())
+    })
+}
+
+// A partial literal must stop at the incorrect byte, even after a Unicode
+// scalar. A leading zero is invalid before the integer's width matters.
+fn test_replay_token_end() -> result<unit> {
+    trials(|n| {
+        let (key,bad,detail) = [
+            ("left","falsx","expected ident"),
+            ("focused","nulx","expected ident"),
+            ("ticks","07","invalid number")
+        ][n%3];
+        let prefix = "{\"version\":1,\"frames\":[{\"text\":\"é🌊\",\""+key+"\":";
+        let at = int_text(text.byte_len(prefix+bad));
+        let message = "invalid Lantern replay. $.frames[0]."+key+": "+detail+" at line 1 column "+at;
+        let actual = replay_refusal(prefix+bad+"}]}")?;
+        test.expect(actual==message,actual+" instead of "+message);
+        ok(())
+    })
+}
