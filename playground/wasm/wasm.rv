@@ -30,8 +30,9 @@ mod url {
 mod regex_text {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/regex_text.rs"));
 }
-#[path = "../../stdlib/modules/math_values.rs"]
-mod math;
+mod math {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_math_values.rs"));
+}
 #[path = "../visual/replay_keys.rs"]
 mod replay_keys;
 
@@ -102,10 +103,12 @@ mod byte_ops {
 use byte_ops as bytes;
 
 #[allow(unused_imports)]
-#[path = "../../stdlib/modules/encoding.rs"]
-mod encoding;
-#[path = "../../stdlib/modules/hash/auth.rs"]
-mod crypto;
+mod encoding {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_encoding.rs"));
+}
+mod crypto {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_auth.rs"));
+}
 #[forbid(unsafe_code)]
 mod color {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/color_host.rs"));
@@ -141,8 +144,9 @@ mod text_ops {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/text_values.rs"));
 }
 use text_ops as text;
-#[path = "../../stdlib/modules/hash.rs"]
-mod hash;
+mod hash {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_hash.rs"));
+}
 #[forbid(unsafe_code)]
 mod qr {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/qr_host.rs"));
@@ -164,5 +168,6 @@ mod json {
 }
 #[path = "toml.rs"]
 mod settings;
-#[path = "../../stdlib/modules/uuid.rs"]
-mod identifiers;
+mod identifiers {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_uuid.rs"));
+}

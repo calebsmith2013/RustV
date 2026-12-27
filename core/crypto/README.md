@@ -14,7 +14,7 @@ Authenticate data and verify signatures. Import with `use std crypto;`.
 
 [`auth.rv`](auth.rv)
 
-The [SDK adapter](../../stdlib/modules/crypto.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/hash/crypto.rv) links the implementation to the native runtime.
 
 ## Tests
 

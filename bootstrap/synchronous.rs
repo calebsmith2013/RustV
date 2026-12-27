@@ -321,7 +321,7 @@ embedded_modules! {
     "algorithms" => "",
     "editing",
     "encoding" => "",
-    "error" => include_str!("../stdlib/modules/error_host.rs"),
+    "error" => include_str!("values/error_host.rs"),
     "geo",
     "graph",
     "grid",
@@ -778,7 +778,7 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
     }
     if imports.contains("math") {
         code.push_str("pub mod math {\n");
-        code.push_str(&synchronous_values(include_str!("../stdlib/modules/math.rs")));
+        code.push_str(&synchronous_values(include_str!("values/bounds_host.rs")));
         code.push_str(&math_algorithms(text)?);
         code.push_str("\nuse std::convert::TryFrom as _;\n");
         code.push_str("\n}\n");

@@ -193,6 +193,8 @@ for suite_name, required in {
         "tests/contracts/temporary_platform.rv", "core/fs/file_identity.rv",
         "core/fs/temporary_unix.rv", "core/fs/unix_open.rv",
         *contracts.contract_adapters.SOURCES[contracts.contract_adapters.TEMPORARY].values()},
+    "stdlib.web_auth": {"stdlib/modules/hash/auth.rv", "stdlib/modules/hash/hash.rv",
+                        "tests/contracts/web_auth_fixture.rv", "core/crypto/auth.rv"},
     "stdlib.web_adapters": {"stdlib/modules/color/adapter.rv", "stdlib/modules/raster/adapter.rv",
                             "stdlib/modules/sdl/stream.rv", "tests/contracts/web_stream.rv",
                             "tests/contracts/web_media.rv", "tests/contracts/web_fixture.rv"},
@@ -360,6 +362,8 @@ def browser_only(code):
 
 assert browser_only(stream) == {"wasm.reserve", "wasm.release", "wasm.Memory.drop"}
 assert browser_only(color) == {"wasm.rv_entropy"}
+assert browser_only((ROOT / "stdlib/modules/hash/auth.rv").read_text()) == {"wasm.worker"}
+assert browser_only((ROOT / "stdlib/modules/hash/hash.rv").read_text()) == {"wasm.rv__secure_compare"}
 assert browser_only(raster) == {"wasm.decode_bytes"}
 instrumented = contract_coverage.instrument_native(color, color_names)
 assert instrumented.index('RustV measured color/rv_entropy"') < instrumented.index('#[cfg(target_family = "wasm")]')
@@ -638,6 +642,7 @@ for stem, targets in {
     "codec_streams": {"bytes.concat"},
     "metric_adapters": {"math.count_ones"},
     "web_adapters": {"bytes.join", "bytes.from_octets"},
+    "web_auth": {"crypto.hmac_sha256", "crypto.verify_hmac_sha256", "crypto.hkdf_sha256"},
     "time_zones": {"time.zone_offset", "time.format_zoned"},
     "url_inputs": {"url.host", "url.ip", "url.parse", "url.resolve",
                    "url.network", "url.contains_ip", "url.contains_network"},
@@ -1734,7 +1739,7 @@ fn test_fixed() -> bool { "trials(" != "" }
     # Check content, including the local bindings and compiled SDL code.
     for relative in ("core/bytes/bytes.rv", "core/unicode/unicode_forms.bin", "core/url/url_idna.bin", "core/url/url_mappings.bin",
                      "core/lantern/lantern_grid.rv", "stdlib/sdl/src/unicode.rv",
-                     "stdlib/modules/command/bindings.list",
+                     "stdlib/modules/bindings.list",
                      "tests/contracts/kernel_host.rs", suite["source"]):
         file = first / relative
         original = file.read_bytes()
@@ -1889,9 +1894,9 @@ impl<T: Writer> Writer for Buffer<T> {
         "stdlib.blocking_dispatch", "stdlib.serial_dispatch", "stdlib.timer_dispatch",
         "stdlib.replay_dispatch", "stdlib.channel_errors",
         "stdlib.pcm_output", "stdlib.socket_io", "stdlib.socket_retry", "stdlib.socket_ready",
-        "stdlib.pipe_jobs", "stdlib.temporary_handles", "stdlib.web_adapters", "stdlib.bytes"])
+        "stdlib.pipe_jobs", "stdlib.temporary_handles", "stdlib.web_adapters", "stdlib.web_auth", "stdlib.bytes"])
     batches = list(contracts.batches(chosen, "stdlib"))
-    assert all(len(group) == 1 for group in batches) and len(batches) == 13
+    assert all(len(group) == 1 for group in batches) and len(batches) == len(chosen)
     jobs, = [s for s in chosen if s["name"] == "stdlib.blocking_dispatch"]
     assert jobs["properties"] == ["test_blocking_queue_order"]
     timers, = [s for s in chosen if s["name"] == "stdlib.timer_dispatch"]
@@ -1904,6 +1909,8 @@ impl<T: Writer> Writer for Buffer<T> {
     assert errors["properties"] == ["test_channel_error_ownership"]
     web, = [s for s in chosen if s["name"] == "stdlib.web_adapters"]
     assert web["properties"] == ["test_web_adapters"]
+    tags, = [s for s in chosen if s["name"] == "stdlib.web_auth"]
+    assert tags["properties"] == ["test_web_message_tags"]
     wire, = [s for s in chosen if s["name"] == "stdlib.socket_io"]
     assert wire["properties"] == ["test_socket_vector_prefix"]
     replay = Namespace(**{**vars(native), "replay": 0})

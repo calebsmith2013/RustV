@@ -17,7 +17,7 @@ Generate, parse and inspect UUIDs. Import with `use std uuid;`.
 
 [`uuid.rv`](uuid.rv)
 
-The [SDK adapter](../../stdlib/modules/uuid.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/identifiers/uuid.rv) links the implementation to the native runtime.
 
 ## Tests
 

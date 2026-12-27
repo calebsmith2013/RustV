@@ -4,7 +4,7 @@
 formatting to the [document parser](../../../core/toml/README.md).
 The parser and Playground use the [JSON node constructors](../json/nodes.rv)
 to preserve integers, arrays and objects without a text round trip.
-The [typed binding](../toml_binding.rs) handles record conversions in
+The [typed binding](toml_binding.rv) handles record conversions in
 the direct SDK.
 
 Read the [TOML guide](../../../docs/api/toml.md) or run

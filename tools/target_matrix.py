@@ -92,7 +92,7 @@ def generate(api, worker):
     client.update(name for name, *_ in rustv_exports(ROOT / "core/http/http_client.rv"))
     seeded = {name for source in ("random", "seeded")
               for name, *_ in rustv_exports(core_source(source))}
-    auth = exports("stdlib/modules/hash/auth.rs")
+    auth = exports("stdlib/modules/hash/auth.rv")
     encodings = {name for source in ("encoding", "encoding_sync")
                  for name, *_ in rustv_exports(core_source(source))}
     csv = exports("stdlib/modules/csv/format.rv") | exports("stdlib/modules/csv/csv_typed.rv")

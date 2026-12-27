@@ -16,7 +16,7 @@ Explain failures with error chains. Import with `use std error;`.
 
 [`error.rv`](error.rv)
 
-The [SDK adapter](../../stdlib/modules/error.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/error/error.rv) links the implementation to the native runtime.
 
 ## Tests
 

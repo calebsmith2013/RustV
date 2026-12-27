@@ -11,7 +11,7 @@
 
 ## Host operations for command applications
 
-- [Command and file adapters](../stdlib/modules/command/) share `command/bindings.list` between the two SDKs and the portable builder. A filename maps to one `host_<stem>` regardless of directory. Keep the import graph in `command/files.rv` and platform guards in sync with the manifest. `mk/playground.mk` selects only the browser adapters.
+- [Shared adapters](../stdlib/modules/bindings.list) include file I/O, clocks, logging, errors, tasks, digest streams, identifiers and record conversion. The manifest drives both SDKs and the portable builder. A filename maps to one `host_<stem>` regardless of directory. Keep the import graph in `command/files.rv` and platform guards in sync with the manifest. `mk/playground.mk` selects only the browser adapters.
 - `tools/docs_api.py` follows native adapter paths and nested record exports. `python3 tests/compiler/stdlib_sources.py` checks attribution including `fs.Change`.
 
 ## Command definitions
@@ -85,7 +85,7 @@ native and WebAssembly SDKs. Run `python3 tests/stages/data.py` and
 
 ## Identifier and QR dependencies
 
-Public `std ids` functions live in `core/ids/ids.rv` with helpers in `core/ids/`. The [adapter](../stdlib/modules/ids.rs) supplies process and thread state and the OS machine name. RustV code still calls clock, task and random services. Preserve the `result<text>` signature for `ids.cuid1` and the permissive shape checks for saved data. See [the migration notes](migration.md) and run `python3 tests/stages/cuid.py` and `build/rustv1 run tests/programs/text/identifiers.rv` after changes.
+Public `std ids` functions live in `core/ids/ids.rv` with helpers in `core/ids/`. The [adapter](../stdlib/modules/identifiers/ids.rv) supplies process and thread state and the OS machine name. RustV code still calls clock, task and random services. Preserve the `result<text>` signature for `ids.cuid1` and the permissive shape checks for saved data. See [the migration notes](migration.md) and run `python3 tests/stages/cuid.py` and `build/rustv1 run tests/programs/text/identifiers.rv` after changes.
 
 `core/qr/qr_data.rv` segments numbers, alphanumeric text, Shift JIS pairs
 and arbitrary bytes. Recompute merge costs at the version 10 and 27
@@ -261,7 +261,7 @@ and `node tests/browser/generic_bounds.cjs` for stored functions and callback se
 
 The detailed APIs in `stdlib/modules/{lib,net}.rs` and `stdlib/modules/io/{io_stream,io_writer}.rs` attach the operation to an immutable root that owns the original `std::io::Error`. Keep the legacy conversions at the boundary via `Error::plain`. An OS number can be absent and is never the portable key. `python3 tests/stages/detailed_errors.py` checks system failures, timeouts and EOF. For a reserved loopback port check the underlying refusal code. Some hosts silently drop these packets. Accept RustV's deadline only after the full wait and an independent native connection timeout to that same port. Its lint fixture exercises the expression slots collected by `bootstrap/parser.rs` and resolved after solving in `bootstrap/inference.rs` only for `rustv lint`. Do not infer discarded results from function names.
 
-`core/error/error.rv` builds, walks and formats immutable layers. `stdlib/modules/error_host.rs` unlinks unique layers on drop. Only `stdlib/modules/error_io.rs` in the native SDK retains the original OS error. Use a zero-sized `NativeCause` for synchronous and WebAssembly programs. The native and WebAssembly adapters in `stdlib/modules/error.rs` reuse the synchronous formatter for `Display` and expose the async ABI. `emit-sync --use-runtime crate::error` imports the shared prelude through that module so its `use std error` resolves to the same handle. Build `core/runtime/error_context.rv` as an async module for native callbacks and include its source alongside `core/error/error.rv` in `bootstrap/synchronous.rs`. Attach metadata by copying the outer layer only. Traverse, format and drop long chains iteratively. The compiler supplies the hidden location for `error.here` and `error.trace`, so `tools/docs_api.py` publishes their source signatures before scanning the RustV bodies. Keep success values in the host's `map_err` adapter so a successful trace needs no source allocation or `Clone` bound. RustV stores a located context in one layer. Use `python3 tests/stages/structured_errors.py` for aliases, nested sites, Unicode, shared causes, 20,000 contexts and the exact reference output.
+`core/error/error.rv` builds, walks and formats immutable layers. `stdlib/modules/error/error_host.rv` unlinks unique layers on drop. Only `stdlib/modules/error/error_io.rv` in the native SDK retains the original OS error. Use a zero-sized `NativeCause` for synchronous and WebAssembly programs. The native and WebAssembly adapters in `stdlib/modules/error/error.rv` reuse the synchronous formatter for `Display` and expose the async ABI. `emit-sync --use-runtime crate::error` imports the shared prelude through that module so its `use std error` resolves to the same handle. Build `core/runtime/error_context.rv` as an async module for native callbacks and include its source alongside `core/error/error.rv` in `bootstrap/synchronous.rs`. Attach metadata by copying the outer layer only. Traverse, format and drop long chains iteratively. The compiler supplies the hidden location for `error.here` and `error.trace`, so `tools/docs_api.py` publishes their source signatures before scanning the RustV bodies. Keep success values in the host's `map_err` adapter so a successful trace needs no source allocation or `Clone` bound. RustV stores a located context in one layer. Use `python3 tests/stages/structured_errors.py` for aliases, nested sites, Unicode, shared causes, 20,000 contexts and the exact reference output.
 
 Native API topics can follow the RustV block with a `text` fence. Confirm that output with `tests/stages/library_reference.py` in a focused test. Both HTML manuals label it as program output. Verify nested generic calls and links with `node tests/browser/docs_api.cjs` and the script-free output with `python3 tests/sdk/docs_read.py`.
 
@@ -821,7 +821,7 @@ including opposite signs of zero. The native bridge raises a panic only
 on invalid bounds. In the playground reject those bounds before crossing
 the WebAssembly boundary so a program receives a source diagnostic.
 
-`stdlib/modules/math_values.rs` combines these algorithms with host
+`stdlib/modules/math/math_values.rv` combines these algorithms with host
 primitives from `math.rs`. Standalone, C and borrowed-slice outputs
 compile the scalar source using `math_algorithms` in
 `bootstrap/synchronous.rs`. Keep that source independent of strings,
@@ -1423,9 +1423,9 @@ digest of 327,691 bytes for input `0`. Run
 
 ## Cryptography
 
-`core/crypto/auth.rv` implements [HMAC](https://www.rfc-editor.org/rfc/rfc2104) and [HKDF](https://www.rfc-editor.org/rfc/rfc5869) over `core/hash/sha256.rv`. `stdlib/modules/hash/auth.rs` passes the constant-time tag comparison to RustV on every target and dispatches native work to a worker. Keep the callback internal to the adapter. Run `python3 tools/contracts.py stdlib.crypto` for RFC 4231 and RFC 5869 vectors.
+`core/crypto/auth.rv` implements [HMAC](https://www.rfc-editor.org/rfc/rfc2104) and [HKDF](https://www.rfc-editor.org/rfc/rfc5869) over `core/hash/sha256.rv`. `stdlib/modules/hash/auth.rv` passes the constant-time tag comparison to RustV on every target and dispatches native work to a worker. Keep the callback internal to the adapter. Run `python3 tools/contracts.py stdlib.crypto` for RFC 4231 and RFC 5869 vectors.
 
-`stdlib/modules/crypto.rs` calls the AWS-LC provider already used by native TLS for entropy, AES-GCM and Ed25519. `crypto.seal` asks the provider to generate the nonce. The ciphertext with its appended tag works with `crypto.open` and the existing `encoding.open_aes256_gcm` spelling. `python3 tests/library/crypto.py` runs fixed independent test inputs on each compiler stage and optionally checks fresh output with the Python `cryptography` package. Keep secrets out of examples, logs and fixtures.
+`stdlib/modules/hash/crypto.rv` calls the AWS-LC provider already used by native TLS for entropy, AES-GCM and Ed25519. `crypto.seal` asks the provider to generate the nonce. The ciphertext with its appended tag works with `crypto.open` and the existing `encoding.open_aes256_gcm` spelling. `python3 tests/library/crypto.py` runs fixed independent test inputs on each compiler stage and optionally checks fresh output with the Python `cryptography` package. Keep secrets out of examples, logs and fixtures.
 
 ## Regular expressions
 
@@ -1933,7 +1933,7 @@ moves the index into each mutation while the mutex is held. Cloning a
 shared index for a write would copy every key. `_cache_access` converts
 one-based links to payload offsets. Only a new link needs more storage.
 Call the owning mutation directly. Passing an index clone through a match
-can cause a full link copy. Check `stdlib/modules/tests/unit/task_cache.rs`.
+can cause a full link copy. Check `tests/programs/runtime/tasks/task_cache.rv`.
 Check `python3 tools/contracts.py stdlib.task_policy` for free-slot reuse,
 eviction and disabled caches. Register public adapters in `NATIVE_INTERFACES`
 in `tools/docs_api.py` before loading their internal RustV state functions.
@@ -1963,7 +1963,7 @@ the state and schedule files. Supply limits and callbacks directly to
 check revision exhaustion, saturated delays, cache link ownership and
 secondary errors while draining without sleeping or creating giant pools.
 
-`stdlib/modules/task/task_signal.rv` owns one atomic flag per token. Register under the listener lock after checking the flag and detach the list only after setting it. Wakers can re-enter the token, so release replaced wakers and signal detached ones outside the lock. `tests/programs/concurrency/task_pool.rs` checks long lineages and `stdlib/modules/tests/unit/task_signal.rs` covers concurrent registration, publication and abandonment.
+`stdlib/modules/task/task_signal.rv` owns one atomic flag per token. Register under the listener lock after checking the flag and detach the list only after setting it. Wakers can re-enter the token, so release replaced wakers and signal detached ones outside the lock. `tests/programs/concurrency/task_pool.rs` checks long lineages and `tests/programs/runtime/tasks/task_signal.rv` covers concurrent registration, publication and abandonment.
 
 `stdlib/modules/task/task_channels.rv` stores the earliest absolute deadline in each cancellation token. Poll the clock before messages, including at the exact boundary, and rotate the first receiver per left inbox for `select_pair`. Awaiting `task.next_until` can be cancelled without consuming the group result. Check cancellation again in `io_writer.rs` immediately before persisting the temporary file. An OS replacement already in progress must report its actual result.
 
@@ -1971,9 +1971,9 @@ secondary errors while draining without sleeping or creating giant pools.
 
 In standalone tests, `stdlib/modules/task/task_replay.rv` queues the main future and child jobs on one thread. Use a weak reference to the original queue when a file worker wakes a child. A thread-local lookup at notification time can send it to the real executor. `task_timers.rv` keeps a private set of registrations, drains ties in order and advances to the next deadline only from idle. Explicit steps can pass several deadlines. Release the registration lock and the thread-local borrow before calling any waker. Exercise cross-task advances, cancellation and simultaneous timers with `build/standalone-sdk/rustv test --virtual-time tests/programs/concurrency/paused_clock.rv`.
 
-`core/runtime/task_queue.rv` assigns a fresh number before spawning, orders completion notifications and drops duplicates. Never reuse a number, even after a job leaves the set. Old wakers can outlive the handle. The poll budget is the number of live jobs on entry. Exhausting this budget requests another pass, whereas a lack of candidates parks the consumer under the inbox lock. `stdlib/modules/task/task_set.rv` retains a join handle until the result is collected. A finish guard signals even when an unpolled job is aborted. If the executor has yet to publish the result, poll the handle with its own waker to register a second notification. Drop the consumer's registration before releasing its exclusive lock. HTTP servers use the same set to reap connections and join outstanding requests during shutdown. Check the notification model with `python3 tools/contracts.py stdlib.task_policy --stage 2` and real jobs in `stdlib/modules/tests/unit/task_set.rs`.
+`core/runtime/task_queue.rv` assigns a fresh number before spawning, orders completion notifications and drops duplicates. Never reuse a number, even after a job leaves the set. Old wakers can outlive the handle. The poll budget is the number of live jobs on entry. Exhausting this budget requests another pass, whereas a lack of candidates parks the consumer under the inbox lock. `stdlib/modules/task/task_set.rv` retains a join handle until the result is collected. A finish guard signals even when an unpolled job is aborted. If the executor has yet to publish the result, poll the handle with its own waker to register a second notification. Drop the consumer's registration before releasing its exclusive lock. HTTP servers use the same set to reap connections and join outstanding requests during shutdown. Check the notification model with `python3 tools/contracts.py stdlib.task_policy --stage 2` and real jobs in `tests/programs/runtime/tasks/task_set.rv`.
 
-`stdlib/modules/task/task_worker.rv` wraps the worker future. Each poll or cancellation destructor installs an identity for this stack frame and restores the previous identity on exit. Only compare the address of the queue owned by the wrapper. Retaining it in an `Arc` prevents reuse while the stamp is installed. `stdlib/modules/tests/unit/task_worker.rs` exercises migration between threads, nested unwinding, and dropping an unpolled worker.
+`stdlib/modules/task/task_worker.rv` wraps the worker future. Each poll or cancellation destructor installs an identity for this stack frame and restores the previous identity on exit. Only compare the address of the queue owned by the wrapper. Retaining it in an `Arc` prevents reuse while the stamp is installed. `tests/programs/runtime/tasks/task_worker.rv` exercises migration between threads, nested unwinding, and dropping an unpolled worker.
 
 `core/runtime/task_queue.rv` keeps a worker queue and a free list in one
 array of links. Positions identify opaque futures. Hand over the unique
@@ -1981,7 +1981,7 @@ index before every mutation, then put it back before unlocking. On
 cancellation the callback moves matching jobs out and the scheduler
 relinks the survivors in order. Verify the list model with
 `python3 tools/contracts.py stdlib.task_policy` and allocation reuse with
-`stdlib/modules/tests/unit/task_queue.rs`.
+`tests/programs/runtime/tasks/task_queue.rv`.
 
 `core/task/task.rv` seals each scope once in `_scope_join` and waits until
 its child count reaches zero. Test a completed scope and repeated wakes
@@ -2004,9 +2004,9 @@ Keep `extern crate self as rustv_modules` in `stdlib/modules/lib.rs`. Cargo pass
 
 Private Rust module tests live in [stdlib/modules/tests/unit/](../stdlib/modules/tests/unit/) and executor checks live in [stdlib/tests/unit/](../stdlib/tests/unit/). Run `make check-layout` when adding a new test directory. Keep them below the integration-test directory so Cargo does not compile them again as standalone crates. `cargo test --manifest-path stdlib/Cargo.toml -p rustv_modules --tests` in the configured SDK build environment also discovers the public `portable` test.
 
-`stdlib/modules/task/task_clock.rv` shares deadline polling across channels, file watches, local streams, sockets, WebSocket messages and HTTP. A relative wait records the absolute deadline during construction. An HTTP stream reuses its deadline across slot acquisition, connection and reads. Preserve the ready-job tie break and the single timer poll after a job drains the cooperative budget. `stdlib/modules/tests/unit/task_clock.rs` uses a paused clock and non-Send payloads.
+`stdlib/modules/task/task_clock.rv` shares deadline polling across channels, file watches, local streams, sockets, WebSocket messages and HTTP. A relative wait records the absolute deadline during construction. An HTTP stream reuses its deadline across slot acquisition, connection and reads. Preserve the ready-job tie break and the single timer poll after a job drains the cooperative budget. `tests/programs/runtime/tasks/task_clock.rv` uses a paused clock and non-Send payloads.
 
-`core/runtime/task_queue.rv` decides slot admission, returns and cancellation for `stdlib/modules/task/task_gate.rv`. Removing a parked ticket reserves its slot before waking the owner. Ticket numbers must stay unique even if all waiters have been woken and none have resumed. After closure every outstanding claim fails. A lock uses a single slot and a boxed value so it can suspend without a system mutex or unsafe access. Run `python3 tools/contracts.py stdlib.task_policy --stage 2` and the `task_gate_tests` in `stdlib/modules/tests/unit/task_gate.rs` for cancellation, reentrancy and shutdown.
+`core/runtime/task_queue.rv` decides slot admission, returns and cancellation for `stdlib/modules/task/task_gate.rv`. Removing a parked ticket reserves its slot before waking the owner. Ticket numbers must stay unique even if all waiters have been woken and none have resumed. After closure every outstanding claim fails. A lock uses a single slot and a boxed value so it can suspend without a system mutex or unsafe access. Run `python3 tools/contracts.py stdlib.task_policy --stage 2` and the `task_gate_tests` in `tests/programs/runtime/tasks/task_gate.rv` for cancellation, reentrancy and shutdown.
 
 `stdlib/modules/task/task_error.rv` supplies the native `task::error` types. Format the reason without a `Debug` bound on the payload. `tests/contracts/channel_fixture.rv` links the same definitions with a non-copyable message and checks identity. Run `python3 tools/contracts.py stdlib.channel_errors --stage 2`. The test clock still needs Tokio's `test-util` feature, which enables `sync` indirectly.
 

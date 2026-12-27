@@ -12,7 +12,7 @@ Write task diagnostics. Import with `use std log;`.
 
 [`log.rv`](log.rv)
 
-The [SDK adapter](../../stdlib/modules/log.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/log/log.rv) links the implementation to the native runtime.
 
 ## Tests
 

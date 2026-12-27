@@ -5,7 +5,7 @@ COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/diagnostics.rs bootstrap/sou
     bootstrap/assets.rs bootstrap/launch.rs bootstrap/snapshot_file.rs bootstrap/game_host.rs bootstrap/work.rs bootstrap/web.rs bootstrap/web_entry.rs \
     docs/tutorials/glow.rv bootstrap/synchronous.rs bootstrap/abi.rs bootstrap/abi_runtime.rs bootstrap/abi_bytes.rs \
     bootstrap/abi_arrays.rs bootstrap/abi_memory.rs bootstrap/abi_slices.rs bootstrap/scalar.rs bootstrap/pure.rs \
-    bootstrap/exit_status.rs bootstrap/lantern/engine.rs bootstrap/lantern/canvas.rs core/lantern/lantern_math.rv stdlib/modules/math.rs \
+    bootstrap/exit_status.rs bootstrap/lantern/engine.rs bootstrap/lantern/canvas.rs core/lantern/lantern_math.rv \
     bootstrap/parser.rs bootstrap/reads.rs bootstrap/signatures.rs bootstrap/tables.rs bootstrap/mutations.rs \
     bootstrap/runtime.rs bootstrap/value_types.rs bootstrap/collections.rs bootstrap/maps.rs bootstrap/map_serde.rs \
     bootstrap/slices.rs bootstrap/sorting.rs bootstrap/seed_executor.rs VERSION
@@ -120,12 +120,12 @@ BYTE_SOURCES := core/bytes/bytes.rv core/bytes/byte_search.rv core/bytes/byte_ru
     core/bytes/utf8_decode.rv core/bytes/utf8_text.rv core/bytes/utf8_convert.rv
 COMPILER_SOURCES += $(BYTE_SOURCES)
 # The seed compiler emits synchronous modules before the native importer exists.
-VALUE_SEEDS := byte_storage byte_segments byte_pairs text_storage text_segments \
+VALUE_SEEDS := bounds_host error_host host_sha256_stream byte_storage byte_segments byte_pairs text_storage text_segments \
     iter_types seq_types stats_types text_types
 COMPILER_SOURCES += $(addprefix bootstrap/values/,$(addsuffix .rs,$(VALUE_SEEDS)))
 COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs bootstrap/constant_bridge.rs bootstrap/lengths.rs \
     bootstrap/record_rules.rs
-COMPILER_SOURCES += bootstrap/operations.rs stdlib/modules/error_host.rs core/runtime/error_context.rv core/error/error.rv \
+COMPILER_SOURCES += bootstrap/operations.rs core/runtime/error_context.rv core/error/error.rv \
     core/option/option.rv core/result/result.rv
 COMPILER_SOURCES += tools/form_studio/layout.form $(wildcard tools/form_studio/*.rv tools/form_studio/designer/*.rv)
 COMPILER_SOURCES += bootstrap/starters.rs bootstrap/exercises.rs $(wildcard examples/lantern/*.rv \
@@ -174,7 +174,7 @@ VENDOR_INPUTS := tools/vendor_sdk.py web/Cargo.lock web/console/Cargo.lock stdli
     $(wildcard stdlib/vendor/receipts.sha256 stdlib/vendor/*.crate)
 IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.toml tools/rust-import/Cargo.lock \
     bootstrap/json.rs
-IMPORT_INPUTS += stdlib/zip.rs stdlib/modules/hash/sha256_stream.rs build/library_archive.rs build/compression.rs
+IMPORT_INPUTS += stdlib/zip.rs bootstrap/values/host_sha256_stream.rs build/library_archive.rs build/compression.rs
 
 # Modules built by the shared emit-module rule in mk/library.mk.
 CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer cli collections crypto \

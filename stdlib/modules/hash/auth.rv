@@ -1,0 +1,34 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Share the RustV implementation with native workers and web programs.
+use crate::encoding::digests::rustv;
+use std::sync::Arc;
+
+#[cfg(not(target_family = "wasm"))]
+use rustv_std::worker;
+
+// Run the authentication operation directly on the single-threaded target.
+#[cfg(target_family = "wasm")]
+async fn worker<T>(impl FnOnce() -> T run) -> T {
+    run()
+}
+
+// Return the HMAC-SHA-256 tag for the supplied data and key.
+pub async fn rv_hmac_sha256(Arc<[u8]> key, Arc<[u8]> data) -> Arc<[u8]> {
+    await_rust(worker(move || rustv::rv_hmac_sha256(key, data)))
+}
+
+// Check the supplied tag against the message and key through the shared verifier.
+pub async fn rv_verify_hmac_sha256(Arc<[u8]> key, Arc<[u8]> data, Arc<[u8]> tag) -> bool {
+    await_rust(worker(move || rustv::rv_verify_hmac_sha256(key, data, tag, crate::hash::rv__secure_compare)))
+}
+
+// Derive the requested output with the shared HKDF-SHA-256 routine.
+pub async fn rv_hkdf_sha256(
+    Arc<[u8]> secret,
+    Arc<[u8]> salt,
+    Arc<[u8]> context,
+    int count,
+) -> result<Arc<[u8]>, text> {
+    await_rust(worker(move || rustv::rv_hkdf_sha256(secret, salt, context, count)))
+}

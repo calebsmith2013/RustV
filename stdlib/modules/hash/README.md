@@ -3,10 +3,12 @@
 Stream hashing and file input connect
 [the RustV hash sources](../../../core/hash/README.md) to the native SDK.
 
-- [Native comparison](hash_compare.rv) calls the SDK's AWS-LC provider. Both `hash.equal` and [HMAC verification](auth.rs) use this entry on native targets. The web build uses `constant_time_eq`.
-- [`digest_stream.rs`](digest_stream.rs)
-- [`sha256_stream.rs`](sha256_stream.rs)
-- [`hash_files.rs`](hash_files.rs)
+- [Native comparison](hash_compare.rv) calls the SDK's AWS-LC provider. Both `hash.equal` and [HMAC verification](auth.rv) use this entry on native targets. The web build uses `constant_time_eq`.
+- [hash.rv](hash.rv) exposes checksums and immutable BLAKE3 state.
+- [crypto.rv](crypto.rv) passes random, encryption and signature operations to the native provider.
+- [auth.rv](auth.rv) connects both native and browser builds to the same RustV HMAC and HKDF functions.
+- [digest_stream.rv](digest_stream.rv) and [sha256_stream.rv](sha256_stream.rv) accept incremental writes. The importer also needs a [checked bootstrap copy](../../../bootstrap/values/).
+- [hash_files.rv](hash_files.rv) runs file hashing on a worker pool and commits completed chunks in file order.
 
 See [the hash API](../../../docs/api/hash.md) for caller-visible
 behavior and [the adapter index](../README.md) for shared build inputs.

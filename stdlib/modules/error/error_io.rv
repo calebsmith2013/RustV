@@ -1,0 +1,60 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Native file and socket adapters retain the original OS failure.
+type NativeCause = option<Arc<std::io::Error>>;
+
+impl Error {
+    // Preserve an I/O failure with its original message and operation name.
+    pub(crate) fn native(&str operation, std::io::Error cause) -> Self {
+        Self::system(operation, cause.to_string(), cause)
+    }
+
+    // Record the native error, portable error kind and caller-supplied diagnostic.
+    pub(crate) fn system(&str operation, text message, std::io::Error cause) -> Self {
+        use std::io::ErrorKind::*;
+        let kind = match cause.kind() {
+            NotFound => "not_found",
+            PermissionDenied => "permission_denied",
+            ConnectionRefused => "connection_refused",
+            ConnectionReset => "connection_reset",
+            ConnectionAborted => "connection_aborted",
+            NotConnected => "not_connected",
+            AddrInUse => "address_in_use",
+            AddrNotAvailable => "address_unavailable",
+            BrokenPipe => "broken_pipe",
+            AlreadyExists => "already_exists",
+            WouldBlock => "would_block",
+            InvalidInput => "invalid_input",
+            InvalidData => "invalid_data",
+            TimedOut => "timed_out",
+            WriteZero => "write_zero",
+            Interrupted => "interrupted",
+            Unsupported => "unsupported",
+            UnexpectedEof => "unexpected_eof",
+            OutOfMemory => "out_of_memory",
+            IsADirectory => "is_directory",
+            NotADirectory => "not_directory",
+            ReadOnlyFilesystem => "read_only",
+            StorageFull => "storage_full",
+            _ => "other",
+        };
+        let os = cause.raw_os_error().map(i64::from);
+        let detail = rv__Detail(message, none(), some(kind.into()), os, none(), none());
+        let root = Error(Arc::new(Layer {
+            detail,
+            system: some(Arc::new(cause)),
+        }));
+        rv_context(root, operation.to_owned())
+    }
+
+    // Create an operation error with a portable kind and no operating system cause.
+    pub(crate) fn failure(&str operation, &str kind, impl Into<text> message) -> Self {
+        let detail = rv__Detail(message.into(), none(), some(kind.into()), none(), none(), none());
+        rv_context(rv_store(detail, none()), operation.to_owned())
+    }
+
+    // Extract the root message without additional context.
+    pub(crate) fn plain(self) -> text {
+        rv_message(rv_root(self))
+    }
+}

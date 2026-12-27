@@ -1,0 +1,46 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Text and binary encodings shared with standalone web games.
+use rustv_std::RvList;
+#[cfg(not(target_family = "wasm"))]
+use rustv_std::prelude::TaskFuture;
+use std::sync::Arc;
+mod values {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_encoding_values.rs"));
+}
+pub use values::*;
+
+/// Open an AES-GCM message whose 16-byte authentication tag follows its ciphertext.
+#[cfg(not(target_family = "wasm"))]
+pub fn rv_open_aes256_gcm(
+    Arc<[u8]> key,
+    Arc<[u8]> nonce,
+    Arc<[u8]> sealed,
+    Arc<[u8]> associated,
+) -> TaskFuture<result<Arc<[u8]>, text>> {
+    Box::pin(super::crypto::rv_open_aes256_gcm(key, nonce, sealed, associated))
+}
+
+use digests::rustv as hashes;
+
+// Return the shared digest engine's SHA-1 encoding for one buffer.
+pub async fn rv_sha1(Arc<[u8]> bytes) -> text {
+    hashes::rv_sha1(bytes)
+}
+// Feed the ordered buffers to the SHA-1 encoder without joining them first.
+pub async fn rv_sha1_parts(RvList<Arc<[u8]>> parts) -> text {
+    hashes::rv_sha1_parts(hashes::RvList::from_shared(parts.into_shared()))
+}
+// Map the input text to a feature bucket with the shared SHA-1 helper.
+pub async fn rv_sha1_bucket(text value, int dimensions) -> int {
+    hashes::rv_sha1_bucket(value, dimensions)
+}
+
+// Encode the SHA-256 digest of a single byte buffer.
+pub async fn rv_sha256(Arc<[u8]> bytes) -> text {
+    hashes::rv_sha256(bytes)
+}
+// Encode one SHA-256 digest of the buffers in order.
+pub async fn rv_sha256_parts(RvList<Arc<[u8]>> parts) -> text {
+    hashes::rv_sha256_parts(hashes::RvList::from_shared(parts.into_shared()))
+}

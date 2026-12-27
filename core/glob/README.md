@@ -13,7 +13,7 @@ Match and discover paths. Import with `use std glob;`.
 
 [`glob.rv`](glob.rv)
 
-The [SDK adapter](../../stdlib/modules/glob.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/fs/glob.rv) links the implementation to the native runtime.
 
 ## Tests
 

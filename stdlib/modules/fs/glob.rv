@@ -1,0 +1,120 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The worker owns filesystem access. RustV parses patterns, orders the
+// search and moves the shared cursor by one result at a time.
+use rustv_std::{prelude::TaskFuture, worker};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+mod host {
+    use super::rustv::{rv_Entry, RvList};
+    use std::fs;
+    use std::path::{Component, Path, PathBuf, Prefix};
+
+    // Represent a string as a list of Unicode scalar values for the matcher.
+    pub(super) fn scalars(&str text) -> RvList<int> {
+        RvList::from_vec(text.chars().map(u64::from).collect())
+    }
+
+    // Ask the platform about drive, UNC and verbatim prefixes. RustV
+    // retains every separator and explicit dot after that prefix.
+    pub(super) fn prefix(&str pattern) -> (int, bool, bool) {
+        let path = Path::new(pattern);
+        let mut size = 0;
+        if let some(Component::Prefix(prefix)) = path.components().next() {
+            if prefix.kind().is_verbatim() && !matches!(prefix.kind(), Prefix::VerbatimDisk(_)) {
+                return (0, false, false);
+            }
+            size = len(prefix.as_os_str()) as int;
+        }
+        (size, path.has_root(), true)
+    }
+
+    // Join a leaf to a directory and omit a leading current-directory component when requested.
+    pub(super) fn rv_joined(PathBuf folder, text leaf, bool keep_dot) -> PathBuf {
+        if !keep_dot && folder == Path::new(".") {
+            PathBuf::from(leaf)
+        } else {
+            folder.join(leaf)
+        }
+    }
+
+    // Report entry existence and directory status, retaining dangling links as entries.
+    pub(super) fn rv_status(PathBuf name) -> (bool, bool) {
+        match fs::metadata(&name) {
+            ok(info) => (true, info.is_dir()),
+            err(_) => (is_ok(fs::symlink_metadata(name)), false),
+        }
+    }
+
+    // Return the filename's scalar values when it is representable as UTF-8.
+    pub(super) fn rv_basename(PathBuf name) -> option<RvList<int>> {
+        name.file_name()?.to_str().map(scalars)
+    }
+
+    // Read entries for one directory and add the directory name to enumeration errors.
+    pub(super) fn rv_children(PathBuf folder) -> result<RvList<rv_Entry>, text> {
+        let error = |e| {
+            format!(
+                "attempting to read `{}` resulted in an error: {e}",
+                folder.display()
+            )
+        };
+        let here = folder == Path::new(".");
+        let mut entries = Vec::new();
+        for entry in fs::read_dir(&folder).map_err(error)? {
+            let entry = entry.map_err(error)?;
+            let name = if here {
+                PathBuf::from(entry.file_name())
+            } else {
+                entry.path()
+            };
+            let directory = match entry.file_type() {
+                ok(kind) if !kind.is_symlink() => kind.is_dir(),
+                _ => name.is_dir(),
+            };
+            push(entries, rv_Entry(name, directory));
+        }
+        ok(RvList::from_vec(entries))
+    }
+}
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/glob_walk.rs"));
+
+// Expand a command argument using the host path prefix rules.
+#[cfg(windows)]
+pub(crate) fn command_matches(text pattern) -> rustv::RvList<PathBuf> {
+    let (prefix, rooted, supported) = host::prefix(&pattern);
+    rustv::rv__arguments(pattern, prefix, rooted, supported)
+}
+
+#[derive(Clone)]
+pub struct Paths(Arc<Mutex<option<rustv::rv_Walk>>>);
+
+// Parse the pattern and create a shared traversal cursor.
+pub fn rv_open(text pattern) -> TaskFuture<result<Paths, text>> {
+    Box::pin(worker(move || {
+        let (prefix, rooted, supported) = host::prefix(&pattern);
+        let walk = rustv::rv_open(pattern, cfg!(windows), prefix, rooted, supported)?;
+        ok(Paths(Arc::new(Mutex::new(some(walk)))))
+    }))
+}
+
+// Advance the locked cursor on a worker and return the next matching path.
+pub fn rv_next(Paths paths) -> TaskFuture<result<option<PathBuf>, text>> {
+    Box::pin(worker(move || {
+        let mut cursor = paths.0.lock().map_err(|_| "glob iterator unavailable")?;
+        // Move the work stack through RustV without copying queued paths.
+        let (next, outcome) = rustv::rv_next(cursor.take());
+        *cursor = next;
+        outcome
+    }))
+}
+
+#[allow(unused, non_snake_case)]
+mod collect {
+    use super::{rv_next, rv_open};
+    use rustv_std::*;
+    include!(env!("RUSTV_GLOB_RS"));
+}
+pub use collect::{rv_matches_segments, rv_paths};

@@ -1,0 +1,51 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The synchronous RustV digest accepts borrowed byte reads from io::copy.
+use super::hashes;
+use std::io;
+
+pub struct Sha1(hashes::rv__Sha1);
+
+impl Default for Sha1 {
+    // Initialize an empty SHA-1 digest state.
+    fn default() -> Self {
+        Self(hashes::rv__sha1_start())
+    }
+}
+
+impl Sha1 {
+    // Start a fresh SHA-1 stream.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    // Feed the byte slice to the shared RustV SHA-1 implementation.
+    pub fn update(&mut self, impl AsRef<[u8]> data) {
+        let chunk = data.as_ref();
+        self.0 = hashes::rv__sha1_feed(self.0.clone(), len(chunk) as int, |i| {
+            chunk[i as usize].into()
+        });
+    }
+
+    // Complete the stream and return the hexadecimal SHA-1 digest.
+    pub fn finish(self) -> text {
+        hashes::rv__sha1_hex(self.0)
+    }
+
+    // Return the hexadecimal digest and its byte-swapped 64-bit prefix.
+    pub(crate) fn stamp(self) -> (text, int) {
+        hashes::rv__sha1_stamp(self.0)
+    }
+}
+
+impl io::Write for Sha1 {
+    // Consume the entire input buffer and report its byte length.
+    fn write(&mut self, &[u8] buf) -> io::Result<usize> {
+        self.update(buf);
+        ok(len(buf))
+    }
+    // Succeed immediately because the stream has no deferred writes.
+    fn flush(&mut self) -> io::Result<()> {
+        ok(())
+    }
+}

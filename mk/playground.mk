@@ -19,16 +19,17 @@ build/browser_saves.rs: web/runtime/saves.rv build/rustv-import $(GENERATOR_RULE
 	$(call emit_source,build/rustv-import --project lower $<,,,stdout)
 
 WEB_SDK_SOURCES := build/storage_host.rs build/browser_saves.rs build/visual/polygons.rs build/visual/replay_keys.rs build/visual/clips.rs build/sound.rs \
-    $(PLAYGROUND_BINDINGS) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,hash/auth.rs hash.rs uuid.rs) \
+    $(PLAYGROUND_BINDINGS) playground/Cargo.toml playground/Cargo.lock build/host_auth.rs build/host_hash.rs build/host_uuid.rs \
     build/host_cli.rs build/host_windows_arguments.rs build/host_csv_typed.rs \
     bootstrap/texture.rs $(SDL_ADAPTERS) $(IMAGE_ADAPTERS)
 WEB_SDK_SOURCES += $(VALUE_BINDINGS) build/cli.rs build/docopt.rs build/grid.rs build/seq.rs
-WEB_SDK_SOURCES += build/encoding.rs stdlib/modules/encoding.rs build/url.rs build/url_host.rs build/url_scope.rs build/uuid.rs
+WEB_SDK_SOURCES += build/encoding.rs build/host_encoding.rs build/host_encoding_values.rs build/url.rs build/url_host.rs build/url_scope.rs build/uuid.rs
 WEB_SDK_SOURCES += build/visual/light_pass.rs build/light_pass.rs build/csv.rs build/unicode_text.rs build/playground_toml.rs \
     build/color.rs build/qr.rs build/raster.rs
 WEB_SDK_SOURCES += build/docopt_host.rs build/stats_population.rs build/series_host.rs build/stats_types.rs build/stats_series.rs
-WEB_SDK_SOURCES += stdlib/modules/error.rs stdlib/modules/error_host.rs build/error_context.rs build/error.rs
-WEB_SDK_SOURCES += stdlib/modules/math_values.rs build/math.rs
+WEB_SDK_SOURCES += build/host_digest_stream.rs build/host_sha256_stream.rs
+WEB_SDK_SOURCES += build/host_error.rs build/error_host.rs build/error_context.rs build/error.rs
+WEB_SDK_SOURCES += build/host_math_values.rs build/bounds_host.rs build/math.rs
 WEB_SDK_SOURCES += build/tracing.rs
 WEB_SDK_SOURCES += build/compression_api.rs build/compression_host.rs build/gzip_memory.rs \
     build/compression.rs build/snappy.rs build/zstandard.rs

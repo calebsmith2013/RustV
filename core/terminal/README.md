@@ -13,7 +13,7 @@ Adapt output to the terminal. Import with `use std terminal;`.
 
 [`terminal.rv`](terminal.rv)
 
-The [SDK adapter](../../stdlib/modules/terminal.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/terminal/terminal.rv) links the implementation to the native runtime.
 
 ## Tests
 

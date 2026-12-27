@@ -38,7 +38,7 @@ Calculate with integers and floats. Import with `use std math;`.
 
 The [coefficient notice](LICENSE.math.txt) accompanies the single-precision approximations.
 
-The [SDK adapter](../../stdlib/modules/math.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/math/bounds.rv) links the implementation to the native runtime.
 
 ## Tests
 

@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std crypto;
+
+host fn web_tag(bytes key, bytes data) -> bytes;
+host fn web_verify(bytes key, bytes data, bytes tag) -> bool;
+host fn web_derive(bytes key, bytes salt, bytes context, int count) -> result<bytes>;
+
+// The two targets must accept the same messages and return the same application keys.
+fn test_web_message_tags() -> result<unit> {
+    trials(|n| {
+        let key = sample_bytes(n, n % 98);
+        let data = sample_bytes(draw(n, 1), n % 257);
+        let tag = crypto.hmac_sha256(key, data);
+        let other = web_tag(key, data);
+        if other != tag || !crypto.verify_hmac_sha256(key, data, other) || !web_verify(key, data, tag) {
+            return err("browser and SDK disagree on message tag");
+        }
+        if web_verify(key, bytes.concat(data, b"x"), tag) || web_verify(key, data, tag[..31]) ||
+           web_verify(key, data, bytes.concat(tag, b"x")) {
+            return err("accepted a modified message or wrong tag length");
+        }
+        let count = 1 + n % 65;
+        if web_derive(key, data, b"web-fixture", count)? != crypto.hkdf_sha256(key, data, b"web-fixture", count)? {
+            return err("browser and SDK disagree on derived bytes");
+        }
+        ok(())
+    })
+}

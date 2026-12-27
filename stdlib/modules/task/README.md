@@ -3,6 +3,7 @@
 Channel state, shared caches, jobs and worker pools connect
 [the RustV task sources](../../../core/task/README.md) to the native SDK.
 
+- [`tasks.rv`](tasks.rv) shares the task modules and [private tests](../../../tests/programs/runtime/tasks/) between the standalone and full builds.
 - [`task_blocking.rv`](task_blocking.rv) dispatches blocking operations and wakes their callers.
 - [`task_budget.rv`](task_budget.rv) applies the current poll allowance and routes deadlines to its clock.
 - [`task_children.rv`](task_children.rv) schedules standalone work, delivers results and cancels unjoined jobs.

@@ -1,0 +1,13 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Supply the current RustV task identity to the RustV logger.
+use rustv_std::prelude::*;
+
+mod host {
+    // Return the active trace task identifier when one is available.
+    pub(super) async fn rv_task_id() -> option<int> {
+        rustv_std::trace::task_id()
+    }
+}
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/log.rs"));

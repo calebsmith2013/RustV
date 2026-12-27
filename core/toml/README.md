@@ -15,7 +15,7 @@ Read and edit TOML configuration. Import with `use std toml;`.
 
 [`toml.rv`](toml.rv) [`toml_codec.rv`](toml_codec.rv) [`toml_document.rv`](toml_document.rv) [`toml_edit.rv`](toml_edit.rv) [`toml_input.rv`](toml_input.rv) [View all sources](.)
 
-The [SDK adapter](../../stdlib/modules/toml.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/toml/toml.rv) links the implementation to the native runtime.
 
 ## Tests
 

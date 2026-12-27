@@ -516,12 +516,12 @@ driver can diagnose an unavailable dependency before linking. Keep the stage
 zero equivalent in `bootstrap/compiler.rs` in sync. Check the generated
 prelude with `tests/stages/runtime_selection.py` and the kit boundary with
 `tests/sdk/standalone.py`. Test harnesses and embedded applications use
-their host's prelude. Both kits include `stdlib/modules/tasks.rs` and record
+their host's prelude. Both kits include `stdlib/modules/task/tasks.rv` and record
 channel selections.
 
 The serial set includes adapters for environment values, time, identifiers,
 color, globbing, XML, syntax trees and logging. Verify labels in two
-suspended child tasks with `make check-standalone-sdk`. `stdlib/modules/time.rs` reads
+suspended child tasks with `make check-standalone-sdk`. `stdlib/modules/time/time.rv` reads
 elapsed time through the driver clock to preserve controlled clocks in
 tests on both kits. Check `tests/programs/concurrency/local_services.rv` on
 its own and together with a source that spawns a child. Both cases are

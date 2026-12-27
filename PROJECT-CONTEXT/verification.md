@@ -173,7 +173,7 @@ test also compares 2,048 pixels and checks an existing recording.
 
 The WebAssembly frontend includes generated encoding, URL and UUID
 modules through `playground/wasm/wasm.rv`, `stdlib/modules/url/adapter.rv` and
-`stdlib/modules/uuid.rs`. Keep both URL outputs and the other generated modules in `WEB_SDK_SOURCES`.
+`stdlib/modules/identifiers/uuid.rv`. Keep both URL outputs and the other generated modules in `WEB_SDK_SOURCES`.
 Run `make docs` in a fresh checkout after setting up the documentation
 toolchain. An earlier native build can hide a missing prerequisite.
 
@@ -315,7 +315,7 @@ Run `make bench-native` for the [native kernels](../docs/toolchain.md#native-exe
 ## Native coverage
 
 - For file adapters run `python3 tests/compiler/generated_sources.py`, `python3 tests/contract_runner.py` and `make check-standard`. The last command exercises the generated event queue and polling watcher with the SDK. For Windows, also run the named pipe tests on a Windows host or in Wine.
-- Freeze `stdlib/modules/command/bindings.list` with the sources when capturing contract runs. Production coverage excludes inline test modules and test functions. The independent HTTP fixtures request `include_tests=True` when reading and instrumenting their private support tests. Conditional implementations with matching names have separate source keys, so check each platform's report before drawing conclusions about overall coverage.
+- Freeze `stdlib/modules/bindings.list` with the sources when capturing contract runs. Production coverage excludes inline test modules and test functions. The independent HTTP fixtures request `include_tests=True` when reading and instrumenting their private support tests. Conditional implementations with matching names have separate source keys, so check each platform's report before drawing conclusions about overall coverage.
 
 In `tools/contract_coverage.py`, qualify native trait defaults and
 methods emitted by a forwarding macro with their enclosing name.
@@ -2784,7 +2784,7 @@ checks isolation even when the parent defines the same names. The
 the fallback.
 
 Run `python3 tools/contracts.py stdlib.error --cases 4096` for changes to
-`core/error/error.rv`, `core/runtime/error_context.rv` and `stdlib/modules/error_host.rs`. The generated chains
+`core/error/error.rv`, `core/runtime/error_context.rv` and `stdlib/modules/error/error_host.rv`. The generated chains
 use the last assigned code at each layer and search from the outermost
 layer. Check the preserved OS number against the original failure in a
 temporary directory. Keep the 20,001-layer walk in
@@ -3228,12 +3228,17 @@ The independent source inventory also scans those items. In
 `tools/contract_coverage.py`, `include_browser=True` gives them
 `wasm.` names so a native hit cannot satisfy a fallback. Only sources
 built by `tools/contract_adapters.py` receive these test probes.
+`stdlib.web_auth` exercises both the browser worker and the comparison
+callback using the same verified provider and feature as the browser build.
+It compares the SDK and browser outputs and checks tag rejection. This
+host-side check measures functional behavior only. The frontend build
+and browser examples cover actual WebAssembly execution.
 `stdlib.web_adapters` lowers the real RustV adapters, selects the
 browser conditions on the host and emits fresh, unmeasured cores.
 This keeps copied code out of SDK line totals and lets tests reach
 the last stream owner's release, the borrowed raster decoder and the
 unavailable color entropy path. This check does not run a WebAssembly
-engine. Run `python3 tools/contracts.py stdlib.web_adapters stdlib.socket_io --stage 2 --from-draw 0 --cases 512 --seed 1518137 --sdk-coverage --timeout 1200`.
+engine. Run `python3 tools/contracts.py stdlib.web_adapters stdlib.web_auth stdlib.socket_io --stage 2 --from-draw 0 --cases 512 --seed 1518137 --sdk-coverage --timeout 1200`.
 
 For native SDK adapters, `contract_coverage.NATIVE_ADAPTER` is the
 `stdlib/modules/` prefix. These RustV sources have entry probes only.

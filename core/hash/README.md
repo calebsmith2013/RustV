@@ -15,7 +15,7 @@ Compute BLAKE3 hashes and file checksums. Import with `use std hash;`.
 
 [`hash.rv`](hash.rv) [`blake3.rv`](blake3.rv) [`blake3_compress.rv`](blake3_compress.rv) [`blake3_files.rv`](blake3_files.rv) [`digest_blocks.rv`](digest_blocks.rv) [View all sources](.)
 
-The [SDK adapter](../../stdlib/modules/hash.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/hash/hash.rv) links the implementation to the native runtime.
 
 ## Tests
 

@@ -47,10 +47,12 @@ pub mod csv {
     pub use super::csv_format::*;
     pub use super::csv_typed::*;
 }
-#[path = "../../stdlib/modules/encoding.rs"]
-pub mod encoding;
-#[path = "../../stdlib/modules/hash/auth.rs"]
-pub mod crypto;
+pub mod encoding {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_encoding.rs"));
+}
+pub mod crypto {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_auth.rs"));
+}
 #[cfg(not(feature = "console-only"))]
 #[forbid(unsafe_code)]
 pub mod color {
@@ -67,10 +69,12 @@ pub mod url {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/url_host.rs"));
 }
 include!(concat!(env!("RUSTV_CORE_DIR"), "/json_adapter.rs"));
-#[path = "../../stdlib/modules/math_values.rs"]
-pub mod math;
-#[path = "../../stdlib/modules/hash.rs"]
-pub mod hash;
+pub mod math {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_math_values.rs"));
+}
+pub mod hash {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_hash.rs"));
+}
 #[forbid(unsafe_code)]
 pub mod random {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/seeded_host.rs"));
@@ -100,8 +104,10 @@ pub mod seq {
 pub mod stats {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/stats_host.rs"));
 }
-#[path = "../../stdlib/modules/error.rs"]
-pub mod error;
+#[allow(non_camel_case_types)]
+pub mod error {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_error.rs"));
+}
 #[forbid(unsafe_code)]
 pub mod text {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/text_values.rs"));

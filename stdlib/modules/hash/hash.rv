@@ -1,0 +1,112 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Immutable snapshots share the RustV engine with the playground.
+use std::sync::Arc;
+
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+mod engine {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/hash.rs"));
+}
+
+#[allow(non_snake_case)]
+mod host {
+    use super::engine::native::{Buffer, View};
+    use std::sync::Arc;
+
+    // Lend the byte slice to a synchronous callback for the duration of the read.
+    pub(super) fn rv__borrow<T>(Arc<[u8]> data, impl Fn(View) -> T read) -> T {
+        read(View::Read(&data))
+    }
+
+    // Consume the text and share its UTF-8 bytes with the digest engine.
+    pub(super) fn rv__utf8(text value) -> Arc<[u8]> {
+        value.into_bytes().into()
+    }
+
+    // Allocate a result buffer of the requested size and pass it to the filling callback.
+    pub(super) fn rv__bytes(int size, impl Fn(Buffer) fill) -> Arc<[u8]> {
+        let mut out = list![0; size as usize];
+        fill(Buffer::new(&mut out));
+        out.into()
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/hash_compare.rs"));
+
+    // Delegate byte equality to the native comparison helper.
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn rv__secure_compare(Arc<[u8]> first, Arc<[u8]> second) -> bool {
+        constant_time_eq::constant_time_eq(&first, &second)
+    }
+}
+
+pub(crate) use host::rv__secure_compare;
+
+// Compute the Adler-32 checksum of a buffer.
+pub async fn rv_adler32(Arc<[u8]> data) -> int {
+    engine::rv_adler32(data)
+}
+
+// Continue an Adler-32 checksum with the next buffer.
+pub async fn rv_adler32_append(int previous, Arc<[u8]> data) -> int {
+    engine::rv_adler32_append(previous, data)
+}
+
+// Compute the CRC-32 checksum of a buffer.
+pub async fn rv_crc32(Arc<[u8]> data) -> int {
+    engine::rv_crc32(data)
+}
+
+// Continue a CRC-32 checksum with the next buffer.
+pub async fn rv_crc32_append(int previous, Arc<[u8]> data) -> int {
+    engine::rv_crc32_append(previous, data)
+}
+
+#[derive(Clone)]
+pub struct Blake3(Arc<engine::rv_Blake3>);
+
+// Create the initial unkeyed BLAKE3 state.
+pub async fn rv_blake3() -> Blake3 {
+    Blake3(Arc::new(engine::rv_blake3()))
+}
+
+// Validate the key and create a keyed BLAKE3 state.
+pub async fn rv_keyed(Arc<[u8]> key) -> result<Blake3, text> {
+    engine::rv_keyed(key).map(|value| Blake3(Arc::new(value)))
+}
+
+// Create a BLAKE3 key derivation state for the given context.
+pub async fn rv_derive_key(text context) -> Blake3 {
+    Blake3(Arc::new(engine::rv_derive_key(context)))
+}
+
+// Return an updated digest state while preserving any shared snapshots.
+pub async fn rv_update(Blake3 state, Arc<[u8]> bytes) -> Blake3 {
+    Blake3(Arc::new(engine::rv_update(
+        Arc::unwrap_or_clone(state.0),
+        bytes,
+    )))
+}
+
+// Finish the state and return the default digest bytes.
+pub async fn rv_digest(Blake3 state) -> Arc<[u8]> {
+    engine::rv_digest(Arc::unwrap_or_clone(state.0))
+}
+
+// Read a checked byte range from the extendable output.
+pub async fn rv_output(Blake3 state, int offset, int length) -> result<Arc<[u8]>, text> {
+    engine::rv_output(Arc::unwrap_or_clone(state.0), offset, length)
+}
+
+// Compare the two buffers using the shared engine's equality operation.
+pub async fn rv_equal(Arc<[u8]> first, Arc<[u8]> second) -> bool {
+    engine::rv_equal(first, second)
+}
+
+#[cfg(not(target_family = "wasm"))]
+mod files {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_hash_files.rs"));
+}
+#[cfg(not(target_family = "wasm"))]
+pub use files::{rv_mapped, rv_pool, rv_read, Pool};

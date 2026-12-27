@@ -25,6 +25,8 @@ TEMPORARY_FIXTURES = {
 PIPES = "stdlib.pipe_jobs"
 PCM = "stdlib.pcm_output"
 WEB = "stdlib.web_adapters"
+WEB_AUTH = "stdlib.web_auth"
+BROWSER = frozenset((WEB, WEB_AUTH))
 HOST = {
     BLOCKING: "tests/contracts/blocking_fixture.rv",
     TIMERS: "tests/contracts/timer_fixture.rv",
@@ -41,6 +43,7 @@ HOST = {
     CODECS: "tests/contracts/codec_fixture.rv",
     METRICS: "tests/contracts/metric_fixture.rv",
     WEB: "tests/contracts/web_fixture.rv",
+    WEB_AUTH: "tests/contracts/web_auth_fixture.rv",
 }
 STREAM = "tests/contracts/web_stream.rv"
 MEDIA = "tests/contracts/web_media.rv"
@@ -95,6 +98,10 @@ SOURCES = {
     METRICS: contract_coverage.METRIC_ADAPTERS,
     TEMPORARY: {stem + ".rs": path.relative_to(contract_coverage.ROOT).as_posix()
                 for stem, path in contract_coverage.docs_api.sdk_packages.TEMPORARY_HOST.items()},
+    WEB_AUTH: {
+        "host_auth.rs": "stdlib/modules/hash/auth.rv",
+        "host_hash.rs": "stdlib/modules/hash/hash.rv",
+    },
     WEB: {
         "color_host.rs": "stdlib/modules/color/adapter.rv",
         "raster_host.rs": "stdlib/modules/raster/adapter.rv",
@@ -246,10 +253,23 @@ def build(work, root, driver, suite, timeout, env, measured):
         # Re-emit plain cores so this separately linked test never claims
         # SDK lines. Only select the browser conditions in the adapters.
         output = work / "build"
-        contract_coverage.emit_modules(work, [output / f for f in ("color.rs", "raster.rs", "sdl_api.rs")])
+        cores = ("color.rs", "raster.rs", "sdl_api.rs")
+        contract_coverage.emit_modules(work, [output / f for f in cores])
         child["RUSTV_CORE_DIR"] = str(output)
         (work / "web_media.rs").write_text(lower(MEDIA), encoding="utf-8")
         flags = ["--cfg", "rustv_test_browser"]
+    if name == WEB_AUTH:
+        output = work / "build"
+        contract_coverage.emit_modules(work, [output / f for f in ("hash.rs", "digests.rs")])
+        child["RUSTV_CORE_DIR"] = str(output)
+        # Use the browser build's pinned provider and feature selection.
+        # This runs the browser adapter on the host, without a wasm sysroot.
+        from build_web_frontend import worker_provider
+        provider = worker_provider()
+        equality = output / "libconstant_time_eq.rlib"
+        run("rustc", "--crate-name=constant_time_eq", "--crate-type=rlib", "--edition=2021",
+            "--cfg", 'feature="std"', provider / "src/lib.rs", "-o", equality)
+        flags = ["--cfg", "rustv_test_browser", "--extern", f"constant_time_eq={equality}"]
     if name == PCM:
         # Compile the playback algorithm without duplicating SDK line probes.
         run(driver, "emit-sync", *(root / path for path in PCM_CORE), "-o", "audio.rs")
@@ -265,7 +285,7 @@ def build(work, root, driver, suite, timeout, env, measured):
     for file, source in SOURCES[name].items():
         code = lower(source)
         if measured:
-            browser = name == WEB
+            browser = name in BROWSER
             symbols = contract_coverage.definitions(root / source, include_browser=browser)
             keys = {key: source + "/" + key for key in symbols}
             code = contract_coverage.instrument_native(code, keys, include_browser=browser)
@@ -280,7 +300,7 @@ def build(work, root, driver, suite, timeout, env, measured):
             # Keep the queue, retry logic and their probes intact.
             code = code.replace("#[cfg(unix)]", "#[cfg(any())]")
             code = code.replace("#[cfg(windows)]", "#[cfg(all())]")
-        if name == WEB:
+        if name in BROWSER:
             code = code.replace('target_family = "wasm"', "rustv_test_browser")
             code = code.replace('target_arch = "wasm32"', "rustv_test_browser")
         if file == "sdl_host_stream.rs":

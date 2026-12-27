@@ -317,22 +317,25 @@ build/pipe_jobs.rs: stdlib/modules/platform/pipe_jobs.rv
 build/net_host.rs build/socket_io.rs build/tcp_stream.rs build/tls_client.rs: build/%.rs: stdlib/modules/net/%.rv
 # Nested host adapters retain the same output names on all SDK targets.
 # The file list is also read by tools/sdk_packages.py for portable kits.
-FILE_LIST := stdlib/modules/command/bindings.list
-FILE_INPUTS := $(addprefix stdlib/modules/,$(file <$(FILE_LIST)))
-FILE_HOSTS := $(addprefix host_,$(basename $(notdir $(FILE_INPUTS))))
-FILE_BINDINGS := $(addprefix build/,$(addsuffix .rs,$(FILE_HOSTS)))
-$(foreach src,$(FILE_INPUTS),$(eval build/host_$(notdir $(basename $(src))).rs: $(src) $(FILE_LIST)))
-FILE_TESTS := $(patsubst tests/programs/runtime/adapters/%.rv,build/host_%.rs,\
-    $(sort $(wildcard tests/programs/runtime/adapters/*.rv)))
-$(FILE_TESTS): build/host_%.rs: tests/programs/runtime/adapters/%.rv
-NATIVE_ADAPTERS += $(FILE_BINDINGS) $(FILE_TESTS)
+MODULE_LIST := stdlib/modules/bindings.list
+MODULE_INPUTS := $(addprefix stdlib/modules/,$(file <$(MODULE_LIST)))
+MODULE_HOSTS := $(addprefix host_,$(basename $(notdir $(MODULE_INPUTS))))
+MODULE_BINDINGS := $(addprefix build/,$(addsuffix .rs,$(MODULE_HOSTS)))
+$(foreach src,$(MODULE_INPUTS),$(eval build/host_$(notdir $(basename $(src))).rs: $(src) $(MODULE_LIST)))
+MODULE_FIXTURES := $(sort $(wildcard tests/programs/runtime/adapters/*.rv tests/programs/runtime/tasks/*.rv))
+MODULE_TESTS := $(addprefix build/host_,$(addsuffix .rs,$(basename $(notdir $(MODULE_FIXTURES)))))
+$(foreach src,$(MODULE_FIXTURES),$(eval build/host_$(notdir $(basename $(src))).rs: $(src)))
+NATIVE_ADAPTERS += $(MODULE_BINDINGS) $(MODULE_TESTS)
 
 # Native, standalone and browser programs share the value adapters.
-VALUE_HOSTS := byte_host byte_pairs byte_search_host byte_storage byte_segments text_values text_storage \
+VALUE_HOSTS := bounds_host error_host host_sha256_stream byte_host byte_pairs byte_search_host byte_storage byte_segments text_values text_storage \
     text_segments iter_host seq_host streams_host iter_types seq_types streams_types text_types stats_types \
     random_adapter seeded_host random_stream_host regex_text regex_replace
 VALUE_BINDINGS := $(addprefix build/,$(addsuffix .rs,$(VALUE_HOSTS)))
 NATIVE_ADAPTERS += $(VALUE_BINDINGS)
+build/host_sha256_stream.rs: stdlib/modules/hash/sha256_stream.rv
+build/bounds_host.rs: stdlib/modules/math/bounds.rv
+build/error_host.rs: stdlib/modules/error/error_host.rv
 build/byte_host.rs: stdlib/modules/bytes/adapter.rv
 build/byte_pairs.rs: stdlib/modules/bytes/byte_pairs.rv
 build/byte_search_host.rs: stdlib/modules/bytes/byte_search.rv

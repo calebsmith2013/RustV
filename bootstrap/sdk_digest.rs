@@ -10,8 +10,9 @@ use digests::rustv as hashes;
 #[cfg(rv_scanner)]
 // The bundled Linux driver only records the raw bytes.
 #[cfg_attr(bundled_driver, allow(dead_code))]
-#[path = "../stdlib/modules/hash/sha256_stream.rs"]
-mod stream;
+mod stream {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_sha256_stream.rs"));
+}
 
 #[cfg(not(rv_scanner))]
 mod stream {

@@ -15,7 +15,7 @@ Measure intervals and format timestamps. Import with `use std time;`.
 
 [`time.rv`](time.rv) [`calendar.rv`](calendar.rv) [`clock_read.rv`](clock_read.rv) [`utc.rv`](utc.rv) [`zone_lookup.rv`](zone_lookup.rv)
 
-The [SDK adapter](../../stdlib/modules/time.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/time/time.rv) links the implementation to the native runtime.
 
 ## Tests
 

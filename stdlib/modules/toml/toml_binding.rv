@@ -1,0 +1,40 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Each generated module owns an instance of core/runtime/record_values.rv.
+// Move the ordered fields between them without a JSON text round trip.
+use super::rv__Record as Record;
+use crate::json::record::{from_toml, Item, Pack, Unpack};
+
+// Convert a packed field into the matching TOML record representation.
+fn record(Item item) -> Record {
+    match item {
+        Item::v_Absent => Record::v_Absent,
+        Item::v_Unit => Record::v_Unit,
+        Item::v_Flag(v) => Record::v_Flag(v),
+        Item::v_Unsigned(v) => Record::v_Unsigned(v),
+        Item::v_Signed(v) => Record::v_Signed(v),
+        Item::v_Single(v) => Record::v_Single(v),
+        Item::v_Real(v) => Record::v_Real(v),
+        Item::v_String(v) => Record::v_String(v),
+        Item::v_Array(items) => Record::v_Array(super::RvList::new(
+            items.into_vec().into_iter().map(record).collect(),
+        )),
+        Item::v_Table(fields) => Record::v_Table(super::RvList::new(
+            fields
+                .into_vec()
+                .into_iter()
+                .map(|(k, v)| (k, record(v)))
+                .collect(),
+        )),
+    }
+}
+
+// Pack a typed value and convert its fields to TOML records.
+pub(super) async fn rv_serialized<T: Pack>(T value) -> result<Record, text> {
+    value.pack().map(record)
+}
+
+// Decode a dynamic TOML value into the compiler-generated record type.
+pub(super) async fn rv_deserialized<T: Unpack>(Record value) -> result<T, text> {
+    from_toml(await_rust(super::rv__dynamic_value(value, true)))
+}

@@ -1,0 +1,161 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Bounded file and thread adapters. Workers return subtrees in separate
+// mailboxes so concurrent callers can each commit in file order.
+use super::super::io::Reader;
+use super::{engine, engine::native::View, Blake3};
+use rustv_std::{prelude::TaskFuture, worker};
+use std::collections::VecDeque;
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::PathBuf;
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
+
+// Feed pages from a reader into the digest state and propagate I/O failures.
+fn read_more(engine::rv_Blake3 state, mut impl Read input) -> io::Result<Blake3> {
+    let page = std::cell::RefCell::new(list![0; engine::rv__b3_batch() as usize]);
+    let result = engine::rv_read(
+        state,
+        || match input.read(&mut page.borrow_mut()) {
+            ok(n) => ok(some(n as int)),
+            err(e) if e.kind() == io::ErrorKind::Interrupted => ok(none()),
+            err(e) => err(e.to_string()),
+        },
+        |state, count| engine::rv__b3_feed(state, View::Read(&page.borrow()[..count as usize])),
+    )
+    .map_err(io::Error::other)?;
+    ok(Blake3(Arc::new(result)))
+}
+
+// Continue a digest from the current position of an open RustV reader.
+pub fn rv_read(Blake3 state, Reader stream) -> TaskFuture<result<Blake3, text>> {
+    Box::pin(worker(move || {
+        stream.with_reader(|input| read_more(Arc::unwrap_or_clone(state.0), input))
+    }))
+}
+
+type Done = (engine::rv__B3Branch, list<u8>);
+
+struct Work {
+    engine::rv__B3Job job,
+    list<u8> page,
+    mpsc::Sender<Done> reply,
+}
+
+struct Workers {
+    option<mpsc::SyncSender<Work>> send,
+    list<thread::JoinHandle<()>> handles,
+}
+
+impl Drop for Workers {
+    // Stop the pool and join its workers, including after a partial startup.
+    fn drop(&mut self) {
+        // Also runs on partial startup. Close the queue before joining.
+        self.send.take();
+        for handle in self.handles.drain(..) {
+            let _ = handle.join();
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Pool(Arc<Workers>);
+
+// Validate the pool size and start the file hashing workers.
+fn start(int threads) -> result<Pool, text> {
+    let n = engine::rv_pool(threads, usize::BITS.into(), || {
+        thread::available_parallelism().ok().map(|n| n.get() as int)
+    })? as usize;
+    let (send, receive) = mpsc::sync_channel::<Work>(n);
+    let receive = Arc::new(Mutex::new(receive));
+    let mut pool = Workers {
+        send: some(send),
+        handles: Vec::new(),
+    };
+    for _ in 0..n {
+        let inbox = Arc::clone(&receive);
+        let handle = thread::Builder::new()
+            .name("rustv-hash".into())
+            .spawn(move || loop {
+                let next = inbox.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                let ok(work) = next else { break };
+                let branch = engine::rv__b3_worker(work.job, View::Read(&work.page));
+                let _ = work.reply.send((branch, work.page));
+            })
+            .map_err(|e| e.to_string())?;
+        push(pool.handles, handle);
+    }
+    ok(Pool(Arc::new(pool)))
+}
+
+// Return a shared pool for parallel file hashing.
+pub fn rv_pool(int threads) -> TaskFuture<result<Pool, text>> {
+    Box::pin(worker(move || start(threads)))
+}
+
+// Construct the I/O error for a worker that no longer accepts or returns work.
+fn stopped() -> io::Error {
+    io::Error::other("hash worker stopped")
+}
+
+// Dispatch file chunks to the pool and commit completed subtrees in file order.
+fn parallel(engine::rv_Blake3 state, mut File file, &Workers pool) -> io::Result<Blake3> {
+    use engine::rv__FileStep as Step;
+
+    let size = len(file.metadata()?);
+    let prefix = engine::rv__b3_prefix(state.clone());
+    let batch = engine::rv__b3_batch();
+    let mut pending = VecDeque::<mpsc::Receiver<Done>>::new();
+    let mut recycled = none();
+    let mut transfer = |state: engine::rv_Blake3, step| -> io::Result<engine::rv_Blake3> {
+        match step {
+            Step::v_Feed(count) => {
+                let mut part = list![0; count as usize];
+                crate::io::fill_input(&mut file, &mut part, false)?;
+                ok(engine::rv__b3_feed(state, View::Read(&part)))
+            }
+            Step::v_Begin => ok(engine::rv__b3_begin(state)),
+            Step::v_Submit(index) => {
+                let mut page = recycled.take().unwrap_or_else(|| list![0; batch as usize]);
+                crate::io::fill_input(&mut file, &mut page, false)?;
+                let job = engine::rv__b3_job(state.clone(), index);
+                let (reply, result) = mpsc::channel();
+                pool.send
+                    .as_ref()
+                    .ok_or_else(stopped)?
+                    .send(Work { job, page, reply })
+                    .map_err(|_| stopped())?;
+                pending.push_back(result);
+                ok(state)
+            }
+            Step::v_Join(reuse) => {
+                let oldest = pending.pop_front().ok_or_else(stopped)?;
+                let (branch, page) = oldest.recv().map_err(|_| stopped())?;
+                if reuse {
+                    recycled = some(page);
+                }
+                ok(engine::rv__b3_join(state, branch))
+            }
+        }
+    };
+    let state = engine::rv_mapped(
+        state,
+        size,
+        prefix,
+        batch,
+        len(pool.handles) as int,
+        |state, step| transfer(state, step).map_err(|e| e.to_string()),
+    )
+    .map_err(io::Error::other)?;
+    read_more(state, file)
+}
+
+// Open a file on a worker and hash it through the supplied pool.
+pub fn rv_mapped(Blake3 state, PathBuf path, Pool pool) -> TaskFuture<result<Blake3, text>> {
+    Box::pin(worker(move || {
+        File::open(path)
+            .and_then(|file| parallel(Arc::unwrap_or_clone(state.0), file, &pool.0))
+            .map_err(|e| e.to_string())
+    }))
+}

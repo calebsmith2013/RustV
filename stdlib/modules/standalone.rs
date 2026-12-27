@@ -13,22 +13,41 @@ pub mod color {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/color_host.rs"));
 }
 #[allow(dead_code)]
-pub mod error;
-pub mod glob;
-pub mod ids;
-pub mod log;
-#[path = "math_values.rs"]
-pub mod math;
+#[allow(non_camel_case_types)]
+pub mod error {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_error.rs"));
+}
+pub mod glob {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_glob.rs"));
+}
+pub mod ids {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_ids.rs"));
+}
+#[allow(unused_parens, unused_braces, non_snake_case)]
+pub mod log {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_log.rs"));
+}
+pub mod math {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_math_values.rs"));
+}
 #[allow(unused, nonstandard_style)]
 #[forbid(unsafe_code)]
 pub mod stats {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/stats_host.rs"));
 }
-include!("tasks.rs");
-pub mod terminal;
-pub mod toml;
-pub mod time;
-pub mod uuid;
+include!(concat!(env!("RUSTV_CORE_DIR"), "/host_tasks.rs"));
+pub mod terminal {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_terminal.rs"));
+}
+pub mod toml {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_toml.rs"));
+}
+pub mod time {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_time.rs"));
+}
+pub mod uuid {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_uuid.rs"));
+}
 #[allow(unused, nonstandard_style)]
 #[forbid(unsafe_code)]
 pub mod xml {
@@ -58,8 +77,9 @@ include!(concat!(env!("RUSTV_CORE_DIR"), "/json_adapter.rs"));
 // The compiler still requires the full SDK for an application importing
 // std encoding, which also exposes authenticated decryption.
 #[doc(hidden)]
-#[path = "encoding_values.rs"]
-pub mod encoding;
+pub mod encoding {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_encoding_values.rs"));
+}
 #[allow(unused_imports)]
 #[forbid(unsafe_code)]
 pub mod unicode {

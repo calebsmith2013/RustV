@@ -17,7 +17,9 @@ include!(concat!(env!("RUSTV_CORE_DIR"), "/shared_modules.rs"));
 pub mod color {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/color_host.rs"));
 }
-pub mod crypto;
+pub mod crypto {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_crypto.rs"));
+}
 include!(concat!(env!("RUSTV_CORE_DIR"), "/command_modules.rs"));
 #[cfg(feature = "full")]
 #[allow(unused, nonstandard_style)]
@@ -41,9 +43,15 @@ pub mod postgres {
     use rustv_std::prelude::*;
     include!(concat!(env!("RUSTV_CORE_DIR"), "/postgres.rs"));
 }
-pub mod glob;
-pub mod hash;
-pub mod ids;
+pub mod glob {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_glob.rs"));
+}
+pub mod hash {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_hash.rs"));
+}
+pub mod ids {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_ids.rs"));
+}
 pub mod net;
 mod tls_client {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/tls_client.rs"));
@@ -53,11 +61,18 @@ mod tls_client {
 pub mod stats {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/stats_host.rs"));
 }
-pub mod terminal;
-pub mod toml;
-pub mod uuid;
-#[path = "math_values.rs"]
-pub mod math;
+pub mod terminal {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_terminal.rs"));
+}
+pub mod toml {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_toml.rs"));
+}
+pub mod uuid {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_uuid.rs"));
+}
+pub mod math {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_math_values.rs"));
+}
 #[cfg(test)]
 #[forbid(unsafe_code)]
 mod socket_pair {
@@ -86,12 +101,22 @@ pub mod http;
 pub mod xml {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/xml_host.rs"));
 }
-pub mod encoding;
-pub mod log;
-pub mod time;
-include!("tasks.rs");
+pub mod encoding {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_encoding.rs"));
+}
+#[allow(unused_parens, unused_braces, non_snake_case)]
+pub mod log {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_log.rs"));
+}
+pub mod time {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_time.rs"));
+}
+include!(concat!(env!("RUSTV_CORE_DIR"), "/host_tasks.rs"));
 
-pub mod error;
+#[allow(non_camel_case_types)]
+pub mod error {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_error.rs"));
+}
 #[allow(unused, nonstandard_style)]
 #[forbid(unsafe_code)]
 pub mod unicode {

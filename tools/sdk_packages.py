@@ -36,30 +36,34 @@ def lantern_sources(root=ROOT):
 
 FILE_TIME_SOURCES = [core_source(name) for name in ("calendar", "utc", "entry_times")]
 IDENTITY_SOURCES = [core_source(name) for name in ("file_identity", "temporary_unix", "unix_open")]
-def file_hosts():
+def module_hosts():
     """Return the exact source map shared with the native and command SDKs."""
     base = ROOT / "stdlib/modules"
-    sources = (base / "command/bindings.list").read_text(encoding="utf-8").splitlines()
+    sources = (base / "bindings.list").read_text(encoding="utf-8").splitlines()
     hosts = {}
     for relative in sources:
-        if not re.fullmatch(r"(?:[a-z_]+/)+[a-z_]+\.rv", relative):
-            raise ValueError(f"invalid command adapter path {relative!r}")
+        if not re.fullmatch(r"(?:[a-z_][a-z0-9_]*/)+[a-z_][a-z0-9_]*\.rv", relative):
+            raise ValueError(f"invalid module adapter path {relative!r}")
         path = base / relative
         name = "host_" + path.stem
         if name in hosts:
-            raise ValueError(f"duplicate command adapter {name}")
+            raise ValueError(f"duplicate module adapter {name}")
         hosts[name] = path
     return hosts
 
 
-FILE_HOST = file_hosts()
+MODULE_HOST = module_hosts()
 
 # The synchronous seed contains only the adapters needed before the importer exists.
 VALUE_SEEDS = frozenset(("byte_storage", "byte_segments", "byte_pairs", "text_storage", "text_segments",
-                         "iter_types", "seq_types", "stats_types", "text_types"))
+                         "iter_types", "seq_types", "stats_types", "text_types", "bounds_host", "error_host",
+                         "host_sha256_stream"))
 VALUE_HOST = {
     name: ROOT / "stdlib/modules" / (path + ".rv")
     for name, path in (
+        ("host_sha256_stream", "hash/sha256_stream"),
+        ("bounds_host", "math/bounds"),
+        ("error_host", "error/error_host"),
         ("byte_host", "bytes/adapter"),
         ("byte_pairs", "bytes/byte_pairs"),
         ("byte_search_host", "bytes/byte_search"),

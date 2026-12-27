@@ -16,7 +16,7 @@ Work with sortable and short identifiers. Import with `use std ids;`.
 
 [`ids.rv`](ids.rv) [`cuid.rv`](cuid.rv) [`cuid_state.rv`](cuid_state.rv) [`object_id.rv`](object_id.rv) [`uuid_clock.rv`](uuid_clock.rv) [View all sources](.)
 
-The [SDK adapter](../../stdlib/modules/ids.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/identifiers/ids.rv) links the implementation to the native runtime.
 
 ## Tests
 

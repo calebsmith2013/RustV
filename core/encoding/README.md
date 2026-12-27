@@ -17,7 +17,7 @@ Convert text, bytes and digests. Import with `use std encoding;`.
 
 [`encoding.rv`](encoding.rv)
 
-The [SDK adapter](../../stdlib/modules/encoding.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/encoding/encoding.rv) links the implementation to the native runtime.
 
 ## Tests
 

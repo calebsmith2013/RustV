@@ -9,9 +9,15 @@ type bridges and bindings to generated code.
 implementation unchanged in both the native SDK and compiled web programs.
 Each `shared_module!(name);` loads the generated body for `name`. Register
 these modules here in alphabetical order. Put platform-specific wrappers
-beside this file and declare them in the host that needs them.
+in the matching subdirectory and declare them in the host that needs them.
 
-[tasks.rs](tasks.rs) shares task groups, channels, deadlines and worker
+[bindings.list](bindings.list) identifies the native RustV adapters shared
+by the SDK builders. Each path is relative to this directory. A unique
+filename such as `task/tasks.rv` produces `build/host_tasks.rs`. The
+[bootstrap fragments](../../bootstrap/values/) have a separate list
+so their generated code can be checked against the original sources.
+
+[tasks.rv](task/tasks.rv) shares task groups, channels, deadlines and worker
 pools with both runtimes. The [test adapter](test/README.md) records
 selection events for controlled-clock tests in both SDKs.
 
@@ -22,8 +28,8 @@ Both also include the [syntax worker](syntax/README.md). The portable
 library without the full feature leaves that worker out.
 
 [standalone.rs](standalone.rs) connects the same generated bodies to the
-standalone runtime. [files.rv](command/files.rv) shares process, filesystem and local stream adapters between the two builds. It uses [encoding_values.rs](encoding_values.rs) for
-scalar operations needed inside protocols and shared digests for UUIDs. The full [encoding.rs](encoding.rs)
+standalone runtime. [files.rv](command/files.rv) shares process, filesystem and local stream adapters between the two builds. It uses [encoding_values.rv](encoding/encoding_values.rv) for
+scalar operations needed inside protocols and shared digests for UUIDs. The full [encoding.rv](encoding/encoding.rv)
 also provides the authenticated decryption and digest APIs.
 
 The [command bindings](command_modules.rv) connect the hosted SDK and

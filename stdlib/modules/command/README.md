@@ -12,7 +12,7 @@ when an operation needs a host handle or an operating system call.
 | [system.rv](system.rv) | Run clipboard and desktop notification helpers on workers |
 | [files.rv](files.rv) | Connect file, directory, stream and local transport implementations to the SDK |
 
-The [binding list](bindings.list) also covers [typed CSV](../csv/),
+The [binding list](../bindings.list) also covers [typed CSV](../csv/),
 [filesystem operations](../fs/), [input and output](../io/),
 [local connections](../net/) and [platform calls](../platform/).
 Each line is relative to `stdlib/modules/`. Keep the list sorted and give

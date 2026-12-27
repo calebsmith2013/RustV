@@ -117,7 +117,7 @@ HOST_INCLUDE = r'include!\(concat!\(env!\("RUSTV_CORE_DIR"\), "/(\w+)\.rs"\)\);'
 def host_source(source):
     """Expand direct native includes while retaining nested module boundaries."""
     def replace(match):
-        path = sdk_packages.FILE_HOST.get(match[1])
+        path = sdk_packages.MODULE_HOST.get(match[1])
         return path.read_text() if path else match[0]
     return re.sub("^" + HOST_INCLUDE, replace, source, flags=re.M)
 
@@ -126,8 +126,8 @@ def module_paths(source):
     paths = {name: filename for filename, name in re.findall(
         r'#\[path\s*=\s*"((?:\w+/)*\w+\.rs)"\]\s*(?:pub )?mod (\w+);', source)}
     for name, host in re.findall(r"\bmod (\w+) \{\s*" + HOST_INCLUDE + r"\s*\}", source):
-        if host in sdk_packages.FILE_HOST:
-            paths[name] = sdk_packages.FILE_HOST[host]
+        if host in sdk_packages.MODULE_HOST:
+            paths[name] = sdk_packages.MODULE_HOST[host]
     return paths
 
 
@@ -622,17 +622,18 @@ NATIVE_INTERFACES = {
 def collect(*, records=None, rustv_functions=None):
     """Collect signatures, optionally recording fields and std functions defined in RustV."""
     index = {}
-    lib = with_includes((STDLIB / "lib.rs").read_text(), STDLIB)
+    lib = host_source(with_includes((STDLIB / "lib.rs").read_text(), STDLIB))
     # Command adapters are shared by the standalone and full native libraries.
-    commands = (STDLIB / "command_modules.rv").read_text() + "\n" + sdk_packages.FILE_HOST["host_files"].read_text()
+    commands = (STDLIB / "command_modules.rv").read_text() + "\n" + sdk_packages.MODULE_HOST["host_files"].read_text()
     parent_paths = module_paths(lib + "\n" + commands)
     module = re.compile(r"^pub mod (\w+) \{(.*?)^\}", re.MULTILINE | re.DOTALL)
     native_modules = dict(module.findall(commands))
-    for name, body in native_modules.items():
-        host = re.fullmatch(HOST_INCLUDE, body.strip())
-        if host and host[1] in sdk_packages.FILE_HOST:
-            native_modules[name] = sdk_packages.FILE_HOST[host[1]].read_text()
     inline = {**dict(module.findall(lib)), **native_modules}
+    for name, body in inline.items():
+        host = re.fullmatch(HOST_INCLUDE, body.strip())
+        if host and host[1] in sdk_packages.MODULE_HOST:
+            inline[name] = sdk_packages.MODULE_HOST[host[1]].read_text()
+            native_modules[name] = inline[name]
 
     def add(group, entries, platform="standard"):
         for name, args, types, result in entries:

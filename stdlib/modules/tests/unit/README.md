@@ -10,10 +10,10 @@ These tests use private state in their owning modules. Keep the public
 | [Windows local pipes](../../../../tests/programs/runtime/adapters/local_pipe.rv) | Interrupted accepts and reads, UTF-8 boundaries, short writes and disconnects |
 | [TCP transfers](tcp_stream.rs) | Independent pending operations and write shutdown |
 | [Socket I/O](socket_io.rs) | Vectored operations and transfer progress |
-| [Buffers](task_buffer.rs) and [cache](task_cache.rs) | Task storage, replacement and value lifetimes |
-| [Channels](task_channels.rs) | Stream producer cancellation on close and final receiver drop |
-| [Clock](task_clock.rs), [gate](task_gate.rs) and [signal](task_signal.rs) | Timers, slot handoff and cancellation |
-| [Queue](task_queue.rs), [set](task_set.rs), [group](task_jobs.rs) and [worker](task_worker.rs) | Job completion, worker identity and shutdown |
+| [Buffers](../../../../tests/programs/runtime/tasks/task_buffer.rv) and [cache](../../../../tests/programs/runtime/tasks/task_cache.rv) | Task storage, replacement and value lifetimes |
+| [Channels](../../../../tests/programs/runtime/tasks/task_channels.rv) | Stream producer cancellation on close and final receiver drop |
+| [Clock](../../../../tests/programs/runtime/tasks/task_clock.rv), [gate](../../../../tests/programs/runtime/tasks/task_gate.rv) and [signal](../../../../tests/programs/runtime/tasks/task_signal.rv) | Timers, slot handoff and cancellation |
+| [Queue](../../../../tests/programs/runtime/tasks/task_queue.rv), [set](../../../../tests/programs/runtime/tasks/task_set.rv), [group](../../../../tests/programs/runtime/tasks/task_jobs.rv) and [worker](../../../../tests/programs/runtime/tasks/task_worker.rv) | Job completion, worker identity and shutdown |
 
 See the [task adapters](../../task/) and [runtime tests](../../../tests/)
 for the implementation and blocking executor. Run `make compiler` first,

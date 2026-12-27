@@ -351,7 +351,7 @@ fn manifest_path(text name) -> bool {
     for c in text.codepoints(name) {
         if c < 32 || c == 92 || c == 127 { return false; }
     }
-    if name == "tests/contracts/kernel_host.rs" || name == "stdlib/modules/command/bindings.list" { return true; }
+    if name == "tests/contracts/kernel_host.rs" || name == "stdlib/modules/bindings.list" { return true; }
     if parts[0] == "core" && text.ends_with(name,".bin") { return true; }
     text.ends_with(name,".rv") && (parts[0] == "core" || parts[0] == "compiler" ||
         parts[0] == "stdlib" || text.starts_with(name,"tests/contracts/"))

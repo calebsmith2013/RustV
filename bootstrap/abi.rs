@@ -17,7 +17,7 @@ const VIEW: &str = "rustv_modules::native::View";
 const BUFFER: &str = "rustv_modules::native::Buffer";
 
 // C and borrowed-slice interfaces cannot depend on a string allocator.
-const SCALAR_MATH: &str = include_str!("../stdlib/modules/math.rs");
+const SCALAR_MATH: &str = include_str!("values/bounds_host.rs");
 
 // Both native interfaces use core alone. Include the RustV square root
 // for calls and function references, even without an explicit math import.

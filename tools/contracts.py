@@ -61,6 +61,7 @@ EXTRA_MODULE_SUITES = {
     contract_adapters.TEMPORARY: ("bytes",),
     contract_adapters.PIPES: ("bytes",),
     contract_adapters.WEB: ("bytes",),
+    contract_adapters.WEB_AUTH: ("crypto",),
     "stdlib.https": ("http", "net"),
     "stdlib.http_cache": ("http",),
     "stdlib.http_content": ("http", "http_stream"),
@@ -378,7 +379,7 @@ def snapshot_files(root):
     # in the source fingerprint as well as the isolated build directory.
     yield from (root / "core").rglob("*.bin")
     yield from (root / "tests/contracts").rglob("*.rv")
-    yield root / "stdlib/modules/command/bindings.list"
+    yield root / "stdlib/modules/bindings.list"
     yield root / "tests/contracts/kernel_host.rs"
 
 
@@ -1236,7 +1237,7 @@ def run_adapter_batch(suites, args, root, driver, env, measurement):
         work = Path(tmp)
         env["TMPDIR"] = tmp
         try:
-            if suite["name"] in (contract_adapters.WEB, contract_adapters.CODECS, contract_adapters.METRICS):
+            if suite["name"] in (*contract_adapters.BROWSER, contract_adapters.CODECS, contract_adapters.METRICS):
                 snapshot(work, root)
             app = contract_adapters.build(work, root, driver, suite, args.timeout, env,
                                           measurement is not None)
@@ -1471,7 +1472,7 @@ def source_coverage(root, suites, measurement):
     prefix.update(dict.fromkeys(docs_api.lantern_sources(root), "lantern."))
     prefix.update(dict.fromkeys((root / "compiler").glob("*.rv"), "compiler."))
     direct = {core_source(stem, root) for group in TARGET_SOURCES.values() for stem in group}
-    web = set(contract_adapters.SOURCES[contract_adapters.WEB].values())
+    web = {source for suite in contract_adapters.BROWSER for source in contract_adapters.SOURCES[suite].values()}
     pcm = set(contract_adapters.SOURCES[contract_adapters.PCM].values())
     direct_native = {*pcm, *contract_coverage.CODEC_ADAPTERS.values(), *contract_coverage.METRIC_ADAPTERS.values()}
     for path in source_files(root):

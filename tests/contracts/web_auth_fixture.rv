@@ -1,0 +1,53 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Select the browser branches in a separate host process. The same
+// generated cores and native adapters back the browser and the SDK.
+use rustv_std::prelude::*;
+
+// Use the same shared digest and browser adapter sources as the web SDK.
+mod encoding {
+    pub(crate) mod digests {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/digests.rs"));
+    }
+}
+mod hash {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_hash.rs"));
+}
+mod crypto {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_auth.rs"));
+}
+
+mod host {
+    use std::sync::Arc;
+
+    // Compute a tag through the browser's inline worker.
+    pub async fn rv_web_tag(Arc<[u8]> key, Arc<[u8]> data) -> Arc<[u8]> {
+        await_rust(super::crypto::rv_hmac_sha256(key, data))
+    }
+
+    // Check a complete, shortened or changed message tag with the browser provider.
+    pub async fn rv_web_verify(Arc<[u8]> key, Arc<[u8]> data, Arc<[u8]> tag) -> bool {
+        await_rust(super::crypto::rv_verify_hmac_sha256(key, data, tag))
+    }
+
+    // Compare browser and SDK output at lengths on both sides of the digest boundary.
+    pub async fn rv_web_derive(Arc<[u8]> key, Arc<[u8]> salt, Arc<[u8]> context, int count)
+        -> result<Arc<[u8]>, text> {
+        await_rust(super::crypto::rv_hkdf_sha256(key, salt, context, count))
+    }
+}
+
+include!("contract.rs");
+
+// Run this adapter independently so each generated input is attributed to its own test.
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(problem) = await_rust(rv_test_web_message_tags()) {
+            eprintln!("{problem}");
+            eprintln!("FAILED  test_web_message_tags");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_web_message_tags");
+        std::process::ExitCode::SUCCESS
+    }))
+}

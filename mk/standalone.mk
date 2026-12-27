@@ -14,7 +14,7 @@ STANDALONE_GENERATED := shared_modules $(STANDALONE_SHARED) bytes error error_co
     task_channels task_set task_jobs task_pool csv csv_format_host stats stats_series stats_columns stats_table \
     stats_host stats_population series_host table_host \
     color color_host env glob glob_walk ids object_id cuid parallel syntax_tree syntax_machine time uuid_native digests xml log xml_host
-STANDALONE_GENERATED += $(VALUE_HOSTS) $(FILE_HOSTS)
+STANDALONE_GENERATED += $(VALUE_HOSTS) $(MODULE_HOSTS)
 STANDALONE_GENERATED += command_modules db env_host syntax_host test test_checks test_host url_host
 # File and record adapters use the same codecs as the full target.
 STANDALONE_GENERATED += io io_read io_write io_frame io_input_blocks io_output_blocks read_prefix fs_write \

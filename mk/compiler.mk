@@ -103,7 +103,7 @@ build/unix_open.rs: core/fs/unix_open.rv build/rustv0 $(GENERATOR_RULES)
 
 build/rustv-linux-driver: export RUSTV_CORE_DIR := $(abspath build)
 build/rustv-linux-driver: $(COMPILER_SOURCES) bootstrap/build_reuse.rs bootstrap/sdk_digest.rs \
-    stdlib/modules/hash/sha256_stream.rs $(STAGE1) build/sdk_image.rs build/digests.rs build/unix_open.rs build/driver-sys/librustv_sys.rlib
+    build/host_sha256_stream.rs $(STAGE1) build/sdk_image.rs build/digests.rs build/unix_open.rs build/driver-sys/librustv_sys.rlib
 	$(call compile_stage,, -C opt-level=2 -C target-feature=+crt-static --cfg bundled_driver --extern rustv_sys=build/driver-sys/librustv_sys.rlib)
 
 build/rustv-linker: bootstrap/linux_linker.rs build/toolchain.id
