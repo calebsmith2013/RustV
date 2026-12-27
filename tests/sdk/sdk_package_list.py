@@ -30,8 +30,15 @@ class PackageList(unittest.TestCase):
         paths = ("Cargo.toml", "modules/Cargo.toml", "packages/local_http/Cargo.toml")
         for path in paths:
             config = tomllib.loads((ROOT / "stdlib" / path).read_text())
-            self.assertNotIn("macros", config["dependencies"]["tokio"]["features"], path)
+            if path == "packages/local_http/Cargo.toml":
+                for table in ("dependencies", "dev-dependencies", "build-dependencies"):
+                    self.assertNotIn("tokio", config.get(table, {}), (path, table))
+            else:
+                requested = config["dependencies"]["tokio"]["features"]
+                self.assertNotIn("macros", requested, path)
+                self.assertNotIn("net", requested, path)
             for name, features in config.get("features", {}).items():
+                self.assertNotIn("tokio/net", features, (path, name))
                 if path == "modules/Cargo.toml" and name == "portable-data":
                     self.assertIn("tokio/macros", features)
                 else:
