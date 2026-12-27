@@ -14,6 +14,37 @@ build/rustv-arduino uno examples/arduino/blink.rv build/blink.hex
 
 In an installed SDK, use the included [command source](../examples/arduino/compile.rv) with `rustv run examples/arduino/compile.rv -- uno examples/arduino/blink.rv blink.hex`. A `.hex` destination receives Intel HEX. A `.bin` destination receives raw flash bytes starting at address zero. The compiler reports the required memory and publishes the output only after successful compilation. No AVR C compiler or assembler is needed.
 
+## Review wiring before a build
+
+Run `--pins` immediately after the board name. Omit the output file.
+
+```sh
+build/rustv-arduino uno --pins examples/arduino/light_probe.rv
+build/rustv-arduino uno --pins --settings examples/arduino/preferences.rv
+build/rustv-arduino mega2560 --pins --lib core/arduino/avr_settings.rv examples/arduino/preferences.rv
+```
+
+The first command reports UART0 on D0 and D1, the mode input on D2, the
+light sensor on D14/A0 and PWM on D5. It lists the remaining PWM pins.
+Each location gives the source number, line and column. Number sources
+from one in command order, counting `--settings` as one library.
+
+For a timed sketch, declaring `millis` or `micros` reserves Timer1 before
+`setup`. On the [Uno](https://docs.arduino.cc/resources/pinouts/A000066-full-pinout.pdf),
+[classic Nano](https://docs.arduino.cc/resources/pinouts/A000005-full-pinout.pdf)
+and Duemilanove 168 that rules out PWM on D9 and D10. On the
+[Mega 2560](https://docs.arduino.cc/resources/pinouts/A000067-full-pinout.pdf)
+it rules out PWM on D11 and D12. The compiler points to the clock declaration
+and the PWM call and suggests a free channel when one is available. Check
+the board connections before moving a wire.
+
+A pin review also flags possible sharing, such as sampling A4 while I²C
+owns SDA on an Uno. It exits with a failure status so automated builds can
+require a review. Normal firmware builds still allow intentional reuse.
+Use [`arduino.plan_pins`](api/arduino.md#plan-a-wiring-layout) for a structured
+report. The planner cannot detect external wiring or establish electrical
+compatibility.
+
 ## Keep settings across restarts
 
 The [preferences example](../examples/arduino/preferences.rv) uses a saved

@@ -208,7 +208,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
                             "parquet_values", "parquet_rows", "parquet_project",
                             "parquet_storage"))
         if name == "arduino":
-            sources.extend([ROOT / "core/arduino/arduino_records.rv", ROOT / "core/arduino/arduino_blocks.rv", ROOT / "core/arduino/arduino_control.rv", ROOT / "core/arduino/arduino_avr.rv"])
+            sources.extend([ROOT / "core/arduino/arduino_records.rv", ROOT / "core/arduino/arduino_blocks.rv", ROOT / "core/arduino/arduino_control.rv", ROOT / "core/arduino/arduino_avr.rv", ROOT / "core/arduino/arduino_pins.rv"])
         if name == "source":
             sources.extend(ROOT / "compiler" / part for part in ("scanner.rv", "integers.rv", "escapes.rv", "names.rv"))
         if name == "math":

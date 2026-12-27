@@ -37,6 +37,7 @@ fn test_board_peripheral_errors() -> result<unit> {
         let id = if n % 2 == 0 { 7 - (n>>1) % 8 } else { 120 + (n>>1) % 136 };
         let clock_pin = (if board == a.Board::Mega2560 { 11 } else { 9 }) + draw(n,2) % 2;
         let rate = 400001 + n % 1000;
+        let other = if board == a.Board::Mega2560 { 2 } else { 3 };
         let last = info.eeprom - 1;
         let byte = n & 255;
         let good = prefix + "i2c_start(8,true); i2c_start(119,false); spi_begin(125000,3);" +
@@ -51,7 +52,7 @@ fn test_board_peripheral_errors() -> result<unit> {
             (f"i2c_begin({rate});","unsupported I2C frequency"),
             (f"i2c_start({id},true);","expected a 7-bit I2C device address in 8..=119"),
             ("analog_write(0,1u16);","D0 has no PWM output"),
-            (f"analog_write({clock_pin},2u16);",f"PWM on D{clock_pin} conflicts with the Timer1 clock"),
+            (f"analog_write({clock_pin},2u16);",f"PWM on D{clock_pin} conflicts with the Timer1 clock declared by millis at source 1, 1:123. Try PWM on D{other}"),
             ("eeprom_read(" + int_text(info.eeprom) + ");","byte address outside EEPROM"),
             ("eeprom_update(" + int_text(info.eeprom) + ",0u16);","byte address outside EEPROM")
         ] {
@@ -501,4 +502,103 @@ fn test_board_settings_source() -> result<unit> {
         }
         ok(())
     })
+}
+
+// Compare every free channel with an independent board pin list. A read
+// alone excludes its pad and a clock declaration alone excludes Timer1.
+fn test_board_pin_plan() -> result<unit> {
+    trials(|n| {
+        let board = board_for(n);
+        let mega = board == a.Board::Mega2560;
+        let pwm = if mega { [2,3,4,5,6,7,8,9,10,11,12,13,44,45,46] } else { [3,5,6,9,10,11] };
+        let used = pwm[draw(n,1)%list_len(pwm)];
+        let clock = draw(n,2)%2 == 1;
+        let pin1 = if mega { 11 } else { 9 };
+        let mut expected = list<int>();
+        for pin in pwm {
+            if used == pin || (clock && (pin == pin1 || pin == pin1+1)) { continue; }
+            push(expected,pin);
+        }
+        let header = if clock { "host fn micros() -> u16;\n" } else { "" };
+        let lib = header + f"const PAD = {used};\n" +
+            "host fn digital_read(int pin) -> bool;\nfn sense() -> bool { return digital_read(PAD); }";
+        let body = "fn setup() {} fn cycle() { if sense() { digital_read(PAD); } }";
+        let plan = a.plan_pins(board,[lib,body])?;
+        test.equal(plan.target,board);
+        test.equal(plan.free_pwm,expected);
+        test.equal(plan.conflicts,list<text>());
+        let at = if clock { 1 } else { 0 };
+        test.equal(list_len(plan.uses),at+1);
+        let site = plan.uses[at];
+        test.equal((site.pad,site.role,site.operation),(f"D{used}","GPIO read","digital_read"));
+        test.equal((site.source,site.line,site.column),(1,3+at,29));
+        if clock {
+            let timer = plan.uses[0];
+            test.equal((timer.pad,timer.timer,timer.operation),("","Timer1","micros"));
+        }
+        ok(())
+    })
+}
+
+// Reject collisions across compilation units. Include later references
+// and reserved peripheral pins when proposing an alternate PWM channel.
+fn test_board_clock_plan() -> result<unit> {
+    let lib = "host fn millis() -> u16;\nhost fn analog_write(int pin, u16 value);\n" +
+        "host fn pin_output(int pin); host fn spi_begin(int hz, int mode);";
+    for board in [a.Board::Uno,a.Board::Nano,a.Board::Duemilanove168,a.Board::Mega2560] {
+        let mega = board == a.Board::Mega2560;
+        let number = if mega { 12 } else { 9 };
+        let other = if mega { 4 } else { 5 };
+        let pins = if mega { [2,3,4,5,6,7,8,9,10,13,44,45,46] } else { [3,5,6] };
+        let start = "fn setup() {\n  " + f"analog_write({number},1u16);" + "\n  spi_begin(125000,0);";
+        let first = if mega { "pin_output(2); pin_output(3);" } else { "pin_output(3);" };
+        let problem = f"source 2, 2:3: PWM on D{number} conflicts with the Timer1 clock declared by millis at source 1, 1:9";
+        let end = "} fn cycle() {}";
+        let task = [lib,start+first+end];
+        let expected = problem+f". Try PWM on D{other}";
+        test.equal(a.compile_sources(board,task),err(expected));
+        test.equal(a.plan_pins(board,task),err(expected));
+        let mut full = start;
+        for pin in pins { text_append(full,f"pin_output({pin});"); }
+        test.equal(a.plan_pins(board,[lib,full+end]),err(problem+". No unused PWM pin remains"));
+        let valid = "fn setup() { " + f"analog_write({other},1u16);" + first + end;
+        let plan = a.plan_pins(board,[lib,valid])?;
+        test.equal(plan.uses[1].timer,"Timer0");
+        test.equal(plan.conflicts,list<text>());
+    }
+    ok(())
+}
+
+// Check physical aliases, implicit bus ownership, repeated accesses,
+// allowed SPI chip select writes and the two analog-only Nano channels.
+fn test_board_bus_plan() -> result<unit> {
+    let lib = "host fn i2c_begin(int hz); host fn spi_begin(int hz, int mode);\n" +
+        "host fn analog_read(int channel) -> u16; host fn analog_write(int pin, u16 duty);\n" +
+        "host fn pin_output(int pin); host fn digital_write(int pin, bool high);\n" +
+        "host fn serial_text(text line); host fn serial_begin(int baud);";
+    let task = "fn setup() {\n  i2c_begin(100000); spi_begin(125000,0); serial_begin(9600);\n" +
+        "  analog_read(4); analog_read(4); pin_output(10); digital_write(10,true);\n" +
+        "  pin_output(1); analog_write(11,95u16);\n" +
+        "  serial_text(\"pin_output(3);\"); // analog_write(5,1u16);\n} fn cycle() {}";
+    let uno = a.plan_pins(a.Board::Uno,[lib,task])?;
+    test.equal(uno.free_pwm,[3,5,6,9]);
+    test.equal(list_len(uno.uses),13);
+    test.equal(list_len(uno.conflicts),3);
+    test.equal(uno.conflicts[0],"D18/A4 shared by I2C SDA (i2c_begin at source 2, 2:3) and ADC (analog_read at source 2, 3:3)");
+    test.expect(text.starts_with(uno.conflicts[1],"D1 shared by UART0 TX"),"missing UART collision");
+    test.expect(text.starts_with(uno.conflicts[2],"D11 shared by SPI MOSI"),"missing SPI collision");
+    test.expect(text.ends_with(uno.conflicts[2],". Try PWM on D3"),"unused PWM alternative");
+    let mega = a.plan_pins(a.Board::Mega2560,[lib,task])?;
+    test.equal(list_len(mega.conflicts),1);
+    let mut pads = list<text>();
+    for site in mega.uses { push(pads,site.pad); }
+    test.equal(pads,["D20","D21","D53","D51","D50","D52","D0","D1","D58/A4","D10","D10","D1","D11"]);
+    let sample = "fn setup() { analog_read(6); analog_read(7); } fn cycle() {}";
+    let nano = a.plan_pins(a.Board::Nano,[lib,sample])?;
+    test.equal((nano.uses[0].pad,nano.uses[1].pad),("A6","A7"));
+    test.expect(is_err(a.plan_pins(a.Board::Uno,[lib,sample])),"invalid channel was accepted");
+    test.expect(is_err(a.plan_pins(a.Board::Uno,[lib,"fn setup() {} fn cycle() { pin_output(true); }"])),
+        "pin report bypassed type checking");
+    test.expect(is_err(a.plan_pins(a.Board::Uno,list<text>())),"empty source list");
+    ok(())
 }

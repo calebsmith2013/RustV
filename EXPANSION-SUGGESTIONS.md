@@ -113,7 +113,6 @@ Use the [board guide](docs/boards.md), [register station](examples/arduino/regis
 | Proposed addition | First acceptance test |
 | --- | --- |
 | Physical board qualification | Capture UART frames and GPIO timing from each supported AVR profile. Record chip, clock, baud, sample period and measured error. Compare the captured bytes with the emulator trace. |
-| Compile-time pin and peripheral planning | Diagnose a timer shared by a clock and an incompatible PWM output. Show both uses and offer an available pin for that board. |
 | Buffered interrupt-driven serial and input capture | Receive a burst while sampling an input edge. Preserve frame order and expose dropped-byte and overrun counts to the application. |
 | Sleep, wake and watchdog recovery | Put a logger to sleep between readings. Wake it from a timer and a pin, simulate a stalled sensor and report the reset cause on restart. |
 | Physical EEPROM recovery | Cycle power on a board during [settings writes](docs/boards.md#keep-settings-across-restarts). Compare recovery with the byte interruption tests, including brown-out detection and worn cells. |

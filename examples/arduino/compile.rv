@@ -9,6 +9,7 @@ use std fs;
 use std io;
 use std text;
 
+// Match the command spelling to a supported board profile.
 fn target(text board) -> result<arduino.Board> {
     match board {
         "uno" { ok(arduino.Board::Uno) }
@@ -19,27 +20,49 @@ fn target(text board) -> result<arduino.Board> {
     }
 }
 
+// Show the source number in the same order as --settings, --lib and
+// the final sketch. This path never stages a firmware file.
+fn show_pins(arduino.Wiring plan) -> result<unit> {
+    let board = arduino.profile(plan.target);
+    print(f"{board.chip} wiring");
+    for site in plan.uses {
+        let pad = if site.pad == "" { "internal" } else { site.pad };
+        let timer = if site.timer == "" { "" } else { " " + site.timer };
+        print(f"{pad}  {site.role}{timer}  {site.operation}  source {site.source}, {site.line}:{site.column}");
+    }
+    let mut pins = list<text>();
+    for n in plan.free_pwm { push(pins,f"D{n}"); }
+    let free = if list_len(pins) == 0 { "none" } else { text_join(pins,", ") };
+    print(f"Unused PWM pins  {free}");
+    if list_len(plan.conflicts) > 0 {
+        return err("Review shared pins\n" + text_join(plan.conflicts,"\n"));
+    }
+    ok(())
+}
+
+// Read ordered libraries and either review the pins or publish one image.
 fn main() -> result<unit> {
     let files = args();
     let count = list_len(files);
-    let usage = "usage: rustv-arduino BOARD [--settings] [--lib FILE.rv ...] PROGRAM.rv OUTPUT.hex|OUTPUT.bin";
+    let usage = "usage: rustv-arduino BOARD [--settings] [--lib FILE.rv ...] PROGRAM.rv OUTPUT.hex|OUTPUT.bin\n" +
+        "       rustv-arduino BOARD --pins [--settings] [--lib FILE.rv ...] PROGRAM.rv";
     if count < 3 { return err(usage); }
     let board = target(path_text(files[0])?)?;
-    let output = files[count-1];
-    let ext = option_ok_or(fs.extension(output), "use .hex or .bin")?;
+    let pins = files[1] == path("--pins");
+    let sketch = if pins { count-1 } else { count-2 };
     let mut sources = list<text>();
     let mut left = 131072;
     let mut settings = false;
-    let mut i = 1;
-    while i < count-1 {
+    let mut i = if pins { 2 } else { 1 };
+    while i <= sketch {
         if list_len(sources) >= 32 { return err("expected at most 32 board sources"); }
-        let code = if i < count-2 && files[i] == path("--settings") {
+        let code = if i < sketch && files[i] == path("--settings") {
             if settings { return err("duplicate --settings"); }
             settings = true;
             arduino.settings_source()
         } else {
-            if i < count-2 {
-                if files[i] != path("--lib") || i+1 >= count-2 { return err(usage); }
+            if i < sketch {
+                if files[i] != path("--lib") || i+1 >= sketch { return err(usage); }
                 i += 1;
             }
             if fs.extension(files[i]) != some(path("rv")) { return err("expected a .rv source file"); }
@@ -51,6 +74,9 @@ fn main() -> result<unit> {
         push(sources,code);
         i += 1;
     }
+    if pins { return show_pins(arduino.plan_pins(board,sources)?); }
+    let output = files[count-1];
+    let ext = option_ok_or(fs.extension(output), "use .hex or .bin")?;
     let program = arduino.compile_sources(board, sources)?;
     let data = if ext == path("hex") {
         let image = firmware.image([firmware.Region(0, program.flash)], none())?;

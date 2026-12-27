@@ -4,9 +4,11 @@
 archive	Writer	-	none
 arduino	Board	-
 arduino	Pin	-	eq
+arduino	PinUse	-	eq
 arduino	Profile	-	eq
 arduino	Program	-	eq
 arduino	Serial	-	eq
+arduino	Wiring	-	eq
 atlas	Cut	-	eq
 atlas	Frame	-	eq
 atlas	Options	-	eq

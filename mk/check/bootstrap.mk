@@ -188,7 +188,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/pe.rs build/pe-stage2.rs
 	build/rustv2 emit-module --sdk-module uefi core/uefi/uefi.rv core/uefi/uefi_serial.rv core/uefi/uefi_ata.rv core/uefi/uefi_virtio.rv core/uefi/uefi_io.rv core/uefi/uefi_timer.rv core/uefi/uefi_events.rv core/uefi/uefi_fault.rv core/uefi/uefi_link.rv -o build/uefi-stage2.rs
 	cmp build/uefi.rs build/uefi-stage2.rs
-	build/rustv2 emit-module --sdk-module arduino core/arduino/arduino.rv core/arduino/arduino_records.rv core/arduino/arduino_blocks.rv core/arduino/arduino_control.rv core/arduino/arduino_avr.rv -o build/arduino-stage2.rs
+	build/rustv2 emit-module --sdk-module arduino core/arduino/arduino.rv core/arduino/arduino_records.rv core/arduino/arduino_blocks.rv core/arduino/arduino_control.rv core/arduino/arduino_avr.rv core/arduino/arduino_pins.rv -o build/arduino-stage2.rs
 	cmp build/arduino.rs build/arduino-stage2.rs
 	build/rustv2 emit-module --sdk-module firmware core/firmware/firmware.rv -o build/firmware-stage2.rs
 	cmp build/firmware.rs build/firmware-stage2.rs

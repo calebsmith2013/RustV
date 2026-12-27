@@ -27,6 +27,7 @@ args	archive.link	writer	name	target
 args	arduino.compile	target	source
 args	arduino.compile_sources	target	sources
 args	arduino.pin	target	number
+args	arduino.plan_pins	target	sources
 args	arduino.profile	target
 args	arduino.serial	target	baud
 args	arduino.settings_source

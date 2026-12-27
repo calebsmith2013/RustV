@@ -25,6 +25,7 @@ build/rustv-arduino: examples/arduino/compile.rv build/rustv1 build/sdk.version 
 # Optional Linux integration test with GNU timeout and qemu-system-avr.
 .PHONY: check-arduino
 check-arduino: compiler-arduino
+	build/rustv1 run tests/programs/arduino/arduino_pins.rv -- build/rustv-arduino
 	build/rustv1 check --fast --lib examples/arduino/blink.rv
 	build/rustv1 check --fast --lib examples/arduino/register_reader.rv
 	build/rustv1 check --fast --lib examples/arduino/climate.rv

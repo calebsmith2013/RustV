@@ -27,6 +27,7 @@ call	archive.link	F----	-
 call	arduino.compile	FPSWB	-
 call	arduino.compile_sources	FPSWB	-
 call	arduino.pin	FPSWB	-
+call	arduino.plan_pins	FPSWB	-
 call	arduino.profile	FPSWB	-
 call	arduino.serial	FPSWB	-
 call	arduino.settings_source	FPSWB	-

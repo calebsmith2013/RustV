@@ -49,6 +49,59 @@ Look up a digital pin to get its input register's data-space address, bit number
 
 Choose a UART divisor for the requested baud rate. The routine considers normal and double speed and prefers normal on ties. The requested rate must be between 1 and 2,000,000 baud. The routine rejects an error above three percent before rounding the returned `actual` rate to the nearest whole baud. On the supported 16 MHz boards, 238 baud is the lowest accepted request. It selects divider 4095 at normal speed and reports 244 baud. Check that the receiving device tolerates the difference.
 
+## Plan a wiring layout
+
+An Uno project needs both a clock and a dimmable output. Choose D5, then
+ask which PWM pins could drive another LED.
+
+```rustv playground
+use std arduino as a;
+
+fn main() -> result<unit> {
+    let sketch = "host fn millis() -> u16; host fn analog_write(int p, u16 value);" +
+        "fn setup() {} fn cycle() { analog_write(5,100u16); }";
+    let plan = a.plan_pins(a.Board::Uno,[sketch])?;
+    for use_site in plan.uses {
+        print(f"{use_site.operation} uses {use_site.timer}");
+    }
+    for pin in plan.free_pwm { print(f"free D{pin}"); }
+    ok(())
+}
+```
+
+```text
+millis uses Timer1
+analog_write uses Timer0
+free D3
+free D6
+free D11
+```
+
+### `arduino.plan_pins`
+
+Pass a board and the same ordered list of sources as `arduino.compile_sources`.
+The result contains [wiring and source locations](../api-types.md#arduinowiring).
+The planner runs the full board compiler. A compilation failure returns an error.
+This includes using Timer1 for PWM when `millis` or `micros` reserves it.
+The error identifies both locations and suggests an unused PWM pin when possible.
+
+On success inspect `uses` in source order. Each entry is the first use of a
+role on a pad or the declaration of a clock function. Calls reserve both
+UART0 lines, all four SPI lines or both I²C lines for the selected bus. A
+declaration alone reserves a timer only for the clock. An uncalled helper
+and both sides of a branch count. Comments and string literals never count.
+The list `free_pwm` excludes occupied pads, including digital reads, and
+every timer channel reserved for the clock.
+
+Check `conflicts` for roles that may interfere. Digital reads can observe
+other roles. Setting the direction to output before writing GPIO, enabling
+PWM or driving SPI SS is allowed. A digital write can set an input pull-up
+or drive SPI SS. Other pairs of distinct roles on one pad are reported.
+This conservative check cannot tell whether two uses overlap in time.
+Review deliberate mode changes and any hardware connected outside the
+program. The [`--pins` command](../boards.md#review-wiring-before-a-build)
+exits unsuccessfully for any reported conflict.
+
 ## Generate program bytes
 
 A host declaration describes a board operation. Compile the two entry functions together. Here `setup` configures D13 as an output and `cycle` drives it high. The second program finds the largest of four samples. Its SRAM total includes both the local array and the copy passed to `peak`.

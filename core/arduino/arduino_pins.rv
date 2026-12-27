@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Board wiring belongs to the source, even when the generated code for
+// one operation has several branches. Keep the first site of each role.
+
+use std text;
+
+// Return the timer selected by the AVR emitter for a PWM output.
+fn _pin_timer(Board target, int number) -> text {
+    let some(t) = _timer(target == Board::Mega2560, number) else { return ""; };
+    match t.control {
+        0x44 { "Timer0" }
+        0x80 { "Timer1" }
+        0xb0 { "Timer2" }
+        0x90 { "Timer3" }
+        0xa0 { "Timer4" }
+        0x120 { "Timer5" }
+        _ { "" }
+    }
+}
+
+// Give each physical pad one name across the ADC and digital interfaces.
+// The classic Nano has two extra ADC channels with no digital pin.
+fn _pad_name(Board board, int number) -> text {
+    let base = if board == Board::Mega2560 { 54 } else { 14 };
+    if number < base { return f"D{number}"; }
+    let channel = number-base;
+    if number >= profile(board).digital { return f"A{channel}"; }
+    f"D{number}/A{channel}"
+}
+
+// Preserve declaration locations for timers and call locations for pins.
+fn _pin_site(_Code src, int at, text pad, text role, text timer) -> PinUse {
+    let token = src.tokens[at];
+    let part = if list_len(src.units) == 0 { 1 } else { src.units[at] };
+    PinUse(pad,role,timer,src.names[at],part,token.line,token.column)
+}
+
+// Collect syntactic host calls in the parsed module, including early
+// helpers and both sides of branches. Never match a string, a comment,
+// a user function with the same spelling or a qualified module call.
+fn _pin_sites(_Module tree) -> list<PinUse> {
+    let src = tree.code;
+    let board = tree.board;
+    let mega = board == Board::Mega2560;
+    let mut sites = list<PinUse>();
+    let mut seen = set<text>();
+    for i, name in src.names {
+        if i < 2 || !map_contains(tree.hosts,name) || _word(src,i+1) != "(" { continue; }
+        if src.names[i-1] == "fn" {
+            if name == "millis" || name == "micros" {
+                push(sites,_pin_site(src,i,"","clock","Timer1"));
+            }
+            continue;
+        }
+        if src.names[i-1] == "." { continue; }
+        if text.starts_with(name,"serial_") {
+            if set_contains(seen,"UART0") { continue; }
+            set_insert(seen,"UART0");
+            push(sites,_pin_site(src,i,"D0","UART0 RX",""));
+            push(sites,_pin_site(src,i,"D1","UART0 TX",""));
+            continue;
+        }
+        if text.starts_with(name,"spi_") {
+            if set_contains(seen,"SPI") { continue; }
+            set_insert(seen,"SPI");
+            push(sites,_pin_site(src,i,if mega { "D53" } else { "D10" },"SPI SS",""));
+            push(sites,_pin_site(src,i,if mega { "D51" } else { "D11" },"SPI MOSI",""));
+            push(sites,_pin_site(src,i,if mega { "D50" } else { "D12" },"SPI MISO",""));
+            push(sites,_pin_site(src,i,if mega { "D52" } else { "D13" },"SPI SCK",""));
+            continue;
+        }
+        if text.starts_with(name,"i2c_") {
+            if set_contains(seen,"I2C") { continue; }
+            set_insert(seen,"I2C");
+            push(sites,_pin_site(src,i,if mega { "D20" } else { "D18/A4" },"I2C SDA",""));
+            push(sites,_pin_site(src,i,if mega { "D21" } else { "D19/A5" },"I2C SCL",""));
+            continue;
+        }
+        let role = match name {
+            "digital_read" { "GPIO read" }
+            "digital_write" { "GPIO write" }
+            "pin_input" { "GPIO input" }
+            "pin_output" { "GPIO output" }
+            "analog_read" { "ADC" }
+            "analog_write" { "PWM" }
+            _ { continue; }
+        };
+        // The normal program pass validates the argument. A clock error
+        // can request a suggestion before later calls have been checked.
+        if i+2 >= list_len(src.names) { continue; }
+        let ok(fixed) = _int_literal(src,tree.constants,i+2) else { continue; };
+        let mut number = fixed;
+        if role == "ADC" {
+            if fixed >= profile(board).analog { continue; }
+            number += if mega { 54 } else { 14 };
+        } else if fixed >= profile(board).digital { continue; }
+        let pad = _pad_name(board,number);
+        let key = pad+role;
+        if set_contains(seen,key) { continue; }
+        set_insert(seen,key);
+        let timer = if role == "PWM" { _pin_timer(board,number) } else { "" };
+        push(sites,_pin_site(src,i,pad,role,timer));
+    }
+    sites
+}
+
+// Treat reads as observations, allow ordinary output setup before PWM,
+// and let a sketch drive the controller's active-low device select.
+fn _share_pad(text a, text b) -> bool {
+    if a == b || a == "GPIO read" || b == "GPIO read" { return true; }
+    if a == "GPIO output" || b == "GPIO output" {
+        let other = if a == "GPIO output" { b } else { a };
+        return other == "GPIO write" || other == "PWM" || other == "SPI SS";
+    }
+    if a == "GPIO write" || b == "GPIO write" {
+        let other = if a == "GPIO write" { b } else { a };
+        return other == "GPIO input" || other == "SPI SS";
+    }
+    false
+}
+
+// Keep even read-only pads out of rewiring suggestions. Timer1 belongs
+// to the clock from reset, whether or not the sketch reads the time.
+fn _free_pwm(Board board, list<PinUse> sites, bool clock) -> list<int> {
+    let mut taken = set<text>();
+    for site in sites { set_insert(taken,site.pad); }
+    let mut free = list<int>();
+    for number in 0..profile(board).digital {
+        let timer = _pin_timer(board,number);
+        if timer == "" || (clock && timer == "Timer1") { continue; }
+        if !set_contains(taken,_pad_name(board,number)) { push(free,number); }
+    }
+    free
+}
+
+// Identify the declaration or call across ordered board source files.
+fn _pin_where(PinUse site) -> text {
+    f"{site.operation} at source {site.source}, {site.line}:{site.column}"
+}
+
+// Offer an unclaimed channel instead of a fixed, possibly occupied pin.
+fn _alternative(list<int> free) -> text {
+    if list_len(free) == 0 { return ". No unused PWM pin remains"; }
+    let number = free[0];
+    f". Try PWM on D{number}"
+}
+
+// Explain the existing fatal Timer1 check without changing code emission.
+fn _clock_issue(_Module tree, int fixed) -> text {
+    let sites = _pin_sites(tree);
+    let mut owners = list<text>();
+    for site in sites {
+        if site.role == "clock" { push(owners,_pin_where(site)); }
+    }
+    let where = text_join(owners," and ");
+    f"PWM on D{fixed} conflicts with the Timer1 clock declared by {where}" +
+        _alternative(_free_pwm(tree.board,sites,true))
+}
+
+// Validate the same program the board compiler would emit. Report
+// possible sharing separately so intentional time multiplexing remains
+// an explicit design decision and ordinary compilation stays compatible.
+fn plan_pins(Board target, list<text> sources) -> result<Wiring> {
+    let tree = _parse(target,sources)?;
+    _assemble(tree)?;
+    let sites = _pin_sites(tree);
+    let free = _free_pwm(target,sites,_clocked(tree));
+    let mut conflicts = list<text>();
+    let mut by_pad = map<text,list<int>>();
+    for i, site in sites {
+        if site.pad == "" { continue; }
+        let mut previous = option_unwrap_or(map_get(by_pad,site.pad),list<int>());
+        for index in previous {
+            let other = sites[index];
+            if _share_pad(other.role,site.role) { continue; }
+            let left = _pin_where(other);
+            let right = _pin_where(site);
+            let hint = if other.role == "PWM" || site.role == "PWM" { _alternative(free) } else { "" };
+            push(conflicts,f"{site.pad} shared by {other.role} ({left}) and {site.role} ({right}){hint}");
+        }
+        push(previous,i);
+        put(by_pad,site.pad,previous);
+    }
+    ok(Wiring(target,sites,conflicts,free))
+}

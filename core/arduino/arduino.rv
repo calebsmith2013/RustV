@@ -11,6 +11,8 @@ eq struct Profile(text chip, int clock_hz, int flash, int ram, int eeprom, int d
 copy struct Pin(int input, int bit, bool pwm);
 copy struct Serial(int divider, bool double_speed, int actual);
 eq struct Program(Board target, bytes flash, int static_ram, int stack);
+eq struct PinUse(text pad, text role, text timer, text operation, int source, int line, int column);
+eq struct Wiring(Board target, list<PinUse> uses, list<text> conflicts, list<int> free_pwm);
 
 // Select a classic 16 MHz AVR model. The Arduino AVR definitions give the space available to
 // applications below the bootloader.
@@ -364,7 +366,7 @@ fn _host(_Context ctx, int at, text name, int fixed, int mode, text string,
                     return err(_error(src, at, f"D{fixed} has no PWM output"));
                 };
                 if timer.control == 0x80 && _clocked(ctx.tree) {
-                    return err(_error(src, at, f"PWM on D{fixed} conflicts with the Timer1 clock"));
+                    return err(_error(src, at, _clock_issue(ctx.tree,fixed)));
                 }
                 w = _pwm(w, pad.input, pad.bit, timer);
             } else {
@@ -704,7 +706,12 @@ fn settings_source() -> text {
 // Compile up to 32 ordered sources as one board program. Each file owns
 // balanced declarations. Host names, aliases and constants are shared.
 fn compile_sources(Board target, list<text> sources) -> result<Program> {
-    let tree = _parse(target, sources)?;
+    _assemble(_parse(target,sources)?)
+}
+
+// Run the same checks and instruction selection for firmware and pin reports.
+fn _assemble(_Module tree) -> result<Program> {
+    let target = tree.board;
     let info = profile(target);
     let base = _base(target);
     let sp = base + info.ram - 1;

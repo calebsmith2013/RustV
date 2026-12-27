@@ -231,7 +231,7 @@ READ_ONLY = {"autodiff": ("Carry",),
              "crypto": ("Sealed",),
              "http_stream": ("ResponseHead", "Received", "Response", "RequestBlock", "Upload"),
              "bytes": ("SplitPair", "AsciiRun", "AsciiRuns"), "cli": ("Diagnostic",), "csv": ("Dialect",),
-             "color": ("Components", "Named", "Iteration", "Palette"), "navigation": ("Route",), "safetensors": ("Entry",), "tokenizer": ("Token",), "physics": ("Body", "Contact", "Event", "Hit"), "forms": ("Field",), "layout": ("Scroll", "Row",), "ui": ("Control", "Event", "Line", "Placement", "Viewport", "Target", "Scrollbar", "Layer", "MenuRow", "Menu",), "webapp": ("Match", "ByteRange",), "devices": ("Poll", "Press", "Rotation", "Summary",), "wire": ("Batch",), "mqtt": ("Packet", "Batch", "Step",), "source": ("Token", "Section",), "firmware": ("Uf2",), "arduino": ("Profile", "Pin", "Serial", "Program",), "elf": ("Member", "Header", "Section", "Segment", "Plan",), "pe": ("Region", "Header",), "uefi": ("Summary",), "disk": ("Legacy", "Header",), "fat": ("Geometry", "Entry", "Report",), "neural": ("Gradient",), "seq": ("Partition",),
+             "color": ("Components", "Named", "Iteration", "Palette"), "navigation": ("Route",), "safetensors": ("Entry",), "tokenizer": ("Token",), "physics": ("Body", "Contact", "Event", "Hit"), "forms": ("Field",), "layout": ("Scroll", "Row",), "ui": ("Control", "Event", "Line", "Placement", "Viewport", "Target", "Scrollbar", "Layer", "MenuRow", "Menu",), "webapp": ("Match", "ByteRange",), "devices": ("Poll", "Press", "Rotation", "Summary",), "wire": ("Batch",), "mqtt": ("Packet", "Batch", "Step",), "source": ("Token", "Section",), "firmware": ("Uf2",), "arduino": ("Profile", "Pin", "Serial", "Program", "PinUse", "Wiring"), "elf": ("Member", "Header", "Section", "Segment", "Plan",), "pe": ("Region", "Header",), "uefi": ("Summary",), "disk": ("Legacy", "Header",), "fat": ("Geometry", "Entry", "Report",), "neural": ("Gradient",), "seq": ("Partition",),
              "modbus": ("Query", "Reply", "Change", "Frame", "Batch", "SerialStep"),
              "datagrid": ("Window", "Region", "Draft", "Conflict"), "error": ("Location",), "stats": ("Summary", "Frequency", "Column"),
              "parquet": ("Column", "FileInfo", "Page", "RowGroup"),
@@ -331,6 +331,7 @@ def rustv_sources():
     yield "http_stream", ROOT / "core/http/http_content.rv"
     yield "http_stream", ROOT / "core/http/http_response.rv"
     yield "http_stream", ROOT / "core/http/http_tus.rv"
+    yield "arduino", ROOT / "core/arduino/arduino_pins.rv"
     yield "sensors", ROOT / "core/arduino/sensors_trace.rv"
     yield "autodiff", ROOT / "core/tensor/autodiff_ops.rv"
     yield "autodiff", ROOT / "core/tensor/autodiff_recurrent.rv"

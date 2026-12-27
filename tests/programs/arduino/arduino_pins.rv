@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise the installed argument parser and the no-output review path.
+use std fs;
+use std process;
+
+// Accept the same ordered library list as a firmware build. Retain a
+// sentinel image to detect unintended publication after any diagnostic.
+fn main() -> result<unit> {
+    let args = args();
+    if list_len(args) != 1 { return err("pass a board compiler"); }
+    let driver = fs.canonical(args[0])?;
+    let temp = fs.temporary()?;
+    let lib = fs.join(temp.path,"Board helpers.rv");
+    let main = fs.join(temp.path,"Timer test.rv");
+    let image = fs.join(temp.path,"Output.hex");
+    let declarations = "host fn micros() -> u16;\nhost fn analog_write(int p, u16 duty);\n" +
+        "host fn spi_begin(int hz, int mode);";
+    let sketch = "fn setup() { spi_begin(125000,0); }\nfn cycle() { analog_write(9,10u16); }";
+    if !fs.create_text(lib,declarations)? || !fs.create_text(main,sketch)? ||
+        !fs.create_text(image,"unchanged")? { return err("fixture collision"); }
+    let library = fs.display(lib);
+    let program = fs.display(main);
+    let target = fs.display(image);
+    let mega = process.capture_command(driver,["mega2560","--pins","--lib",library,program])?;
+    if !mega.success || !text_contains(mega.stdout,"D9  PWM Timer2  analog_write  source 2, 2:14") ||
+        !text_contains(mega.stdout,"D52  SPI SCK") || !text_contains(mega.stdout,"internal  clock Timer1") {
+        return err("incomplete Mega report " + mega.stdout + mega.stderr);
+    }
+    for argv in [["uno","--pins","--lib",library,program],["uno","--lib",library,program,target]] {
+        let uno = process.capture_command(driver,argv)?;
+        if uno.success || !text_contains(uno.stderr,"source 2, 2:14: PWM on D9") ||
+            !text_contains(uno.stderr,"micros at source 1, 1:9. Try PWM on D3") {
+            return err("missing timer diagnostic " + uno.stderr);
+        }
+    }
+    let shared = "fn setup() { spi_begin(125000,0); }\nfn cycle() { analog_write(11,10u16); }";
+    let _ = fs.update_text(main,4096,|_| ok(shared))?;
+    let review = process.capture_command(driver,["nano","--pins","--lib",library,program])?;
+    if review.success || !text_contains(review.stderr,"D11 shared by SPI MOSI") ||
+        !text_contains(review.stdout,"Unused PWM pins  D3, D5, D6") {
+        return err("expected SPI review " + review.stdout + review.stderr);
+    }
+    let saved = process.capture_command(driver,["uno","--pins","--settings","examples/arduino/preferences.rv"])?;
+    if !saved.success || !text_contains(saved.stdout,"D14/A0  ADC") {
+        return err("incomplete settings report " + saved.stderr);
+    }
+    for bad in [["nano","--pins"],["nano","--pins","--lib",library],
+        ["nano","--pins","--lib",library,program,target],["nano","--pins",program,target],
+        ["nano","--pins","--settings","--settings",program]] {
+        if process.capture_command(driver,bad)?.success { return err("accepted invalid pin arguments"); }
+    }
+    if fs.read_text_bounded(image,128)? != "unchanged" || list_len(fs.entries(temp.path)?) != 3 {
+        return err("review or failed compilation wrote an output");
+    }
+    print("Board reports, conflict diagnostics and output preservation passed");
+    ok(())
+}

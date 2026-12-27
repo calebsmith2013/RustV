@@ -80,6 +80,21 @@ The AVR compiler accepts separate aliases for `math` and `modbus`. The only boar
 
 `make check-arduino` links the [choices fixture](../tests/fixtures/arduino_choices.rv) against [desktop serial functions](../tests/programs/arduino/arduino_uart.rv) and compares all bytes on three AVR machines. Keep the selector and guard markers so extra evaluations change the trace. `stdlib.arduino_math` independently executes generated pattern tests and rejects scope, coverage and stack errors.
 
+## Wiring reports
+
+[`arduino.plan_pins`](../core/arduino/arduino_pins.rv) calls the same `_parse`
+and `_assemble` passes as the firmware path. Clock declarations reserve
+Timer1 even without a call. `_clock_issue` can run before the compiler
+checks later expressions, so collection must tolerate malformed arguments.
+Use `_timer` for PWM and keep the bus assignments in sync with
+[the AVR emitter](../core/arduino/arduino_avr.rv). Use first sites per
+pad and role to bound diagnostic growth across repeated calls.
+[Review mode](../docs/boards.md#review-wiring-before-a-build) treats possible
+sharing as an error. Ordinary builds still allow intentional changes of
+pin mode. Run `python3 tools/contracts.py stdlib.arduino_compile --stage 2`
+and `make check-arduino` for board-specific aliases, timers, source
+locations and command output preservation.
+
 ## AVR clocks and arithmetic
 
 A `millis` or `micros` declaration selects the interrupt reset path in

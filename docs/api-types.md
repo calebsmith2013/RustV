@@ -916,6 +916,10 @@ Read `text chip`, `int clock_hz`, `int flash`, `int ram`, `int eeprom`, `int dig
 
 Read `int input` for the PIN register's data-space address, `int bit` for its bit number and `bool pwm` for timer support.
 
+### `arduino.PinUse`
+
+Read `text pad` for the physical name such as `D14/A0` or `A6`. The clock leaves this field empty. Read `text role` for the function of the pin, `text timer` for the timer name or empty text and `text operation` for the host function. The integers `int source`, `int line` and `int column` identify the first site starting at one.
+
 ### `arduino.Serial`
 
 Read `int divider` for the UART baud register, `bool double_speed` for the U2X bit and `int actual` for the rounded baud rate.
@@ -923,6 +927,10 @@ Read `int divider` for the UART baud register, `bool double_speed` for the U2X b
 ### `arduino.Program`
 
 Read `arduino.Board target`, `bytes flash`, `int static_ram` and `int stack`. The stack estimate includes return addresses and saved expression values.
+
+### `arduino.Wiring`
+
+Read `arduino.Board target`, `list<arduino.PinUse> uses` in source order, `list<text> conflicts` for possible sharing and `list<int> free_pwm` for available digital PWM pin numbers in ascending order. Construct a report with [`arduino.plan_pins`](api/arduino.md#plan-a-wiring-layout).
 
 ### `buffer.Patch`
 

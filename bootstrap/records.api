@@ -5,9 +5,11 @@ record	Mount	int id	int parent	path root	path target	path source	text kind	int m
 record	Space	int unit	int blocks	int free	int available	int files	int files_free	int files_available
 record	archive.Writer
 record	arduino.Pin	int input	int bit	bool pwm
+record	arduino.PinUse	text pad	text role	text timer	text operation	int source	int line	int column
 record	arduino.Profile	text chip	int clock_hz	int flash	int ram	int eeprom	int digital	int analog
 record	arduino.Program	arduino.Board target	bytes flash	int static_ram	int stack
 record	arduino.Serial	int divider	bool double_speed	int actual
+record	arduino.Wiring	arduino.Board target	list<arduino.PinUse> uses	list<text> conflicts	list<int> free_pwm
 record	atlas.Cut	atlas.Region source	atlas.Sprite sprite
 record	atlas.Frame	text name	atlas.Region region	int left	int top	int width	int height
 record	atlas.Options	int width	int height	int padding	int extrude	int cutoff	bool power_of_two

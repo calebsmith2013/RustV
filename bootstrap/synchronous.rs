@@ -532,6 +532,7 @@ fn compile_imports(
                 inputs.push((Path::new("core/arduino/arduino_blocks.rv"), include_str!("../core/arduino/arduino_blocks.rv")));
                 inputs.push((Path::new("core/arduino/arduino_control.rv"), include_str!("../core/arduino/arduino_control.rv")));
                 inputs.push((Path::new("core/arduino/arduino_avr.rv"), include_str!("../core/arduino/arduino_avr.rv")));
+                inputs.push((Path::new("core/arduino/arduino_pins.rv"), include_str!("../core/arduino/arduino_pins.rv")));
             }
             if name == "source" {
                 inputs.push((Path::new("compiler/scanner.rv"), include_str!("../compiler/scanner.rv")));

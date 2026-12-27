@@ -27,6 +27,7 @@ archive	link	result<unit>	archive.Writer	text	text
 arduino	compile	result<arduino.Program>	arduino.Board	text
 arduino	compile_sources	result<arduino.Program>	arduino.Board	list<text>
 arduino	pin	result<arduino.Pin>	arduino.Board	int
+arduino	plan_pins	result<arduino.Wiring>	arduino.Board	list<text>
 arduino	profile	arduino.Profile	arduino.Board
 arduino	serial	result<arduino.Serial>	arduino.Board	int
 arduino	settings_source	text

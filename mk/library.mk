@@ -53,7 +53,7 @@ build/music.rs: core/music/notes.rv
 build/json.rs: core/runtime/record_values.rv core/runtime/record_adapter.rv core/json/json_encode.rv
 build/source.rs: compiler/scanner.rv compiler/integers.rv compiler/escapes.rv compiler/names.rv
 build/arduino.rs: core/arduino/arduino_records.rv core/arduino/arduino_blocks.rv core/arduino/arduino_control.rv \
-    core/arduino/arduino_avr.rv
+    core/arduino/arduino_avr.rv core/arduino/arduino_pins.rv
 build/net.rs: core/net/net_socket.rv core/net/net_lifetime.rv core/net/websocket_io.rv core/net/net_tds.rv
 build/http.rs: core/http/http_store.rv core/http/http_serve.rv
 build/http_client.rs: core/http/http_cursor.rv

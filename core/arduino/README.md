@@ -7,12 +7,13 @@ Compile RustV for Arduino boards. Import with `use std arduino;`.
 | Task | Start with |
 | --- | --- |
 | Choose a board and pin | `arduino.profile`, `arduino.pin`, `arduino.serial` |
+| [Review wiring](../../docs/boards.md#review-wiring-before-a-build) and locate conflicts | `arduino.plan_pins` |
 | Generate program bytes | `arduino.compile` |
 | Link helpers and [persistent settings](../../docs/boards.md#keep-settings-across-restarts) | `arduino.compile_sources`, `arduino.settings_source` |
 
 ## Source files
 
-[`arduino.rv`](arduino.rv) [`arduino_avr.rv`](arduino_avr.rv) [`arduino_blocks.rv`](arduino_blocks.rv) [`arduino_control.rv`](arduino_control.rv) [`arduino_records.rv`](arduino_records.rv) [`avr_settings.rv`](avr_settings.rv) [View all sources](.)
+[`arduino.rv`](arduino.rv) [`arduino_avr.rv`](arduino_avr.rv) [`arduino_blocks.rv`](arduino_blocks.rv) [`arduino_control.rv`](arduino_control.rv) [`arduino_pins.rv`](arduino_pins.rv) [`arduino_records.rv`](arduino_records.rv) [`avr_settings.rv`](avr_settings.rv) [View all sources](.)
 
 The [SDK adapter](../../stdlib/modules/arduino.rs) links the implementation to the native runtime.
 
