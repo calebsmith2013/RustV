@@ -356,7 +356,8 @@ fn manifest_path(text name) -> bool {
        name == "stdlib/modules/command/bindings.list" { return true; }
     if parts[0] == "core" && text.ends_with(name,".bin") { return true; }
     text.ends_with(name,".rv") && (parts[0] == "core" || parts[0] == "compiler" ||
-        parts[0] == "stdlib" || text.starts_with(name,"tests/contracts/"))
+        parts[0] == "stdlib" || text.starts_with(name,"native/system/") ||
+        text.starts_with(name,"tests/contracts/"))
 }
 
 // Source review uses file names. A test records the exact name of each

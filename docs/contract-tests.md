@@ -4871,6 +4871,9 @@ Trial coverage records the union of hits across inputs. Use a single
 `trial_executed` distinguish whole test cases only.
 
 Some native adapters record function entry without finer locations.
+Test Lab matches a public package name such as `directory_reader.open` to an
+entry when the report records a hit and lists the call and its package
+source. A package listed only as an input gets no credit.
 The note under the bars gives their count. They contribute to
 **RustV functions reached** and stay out of the line, outcome and
 complete-function totals.

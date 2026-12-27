@@ -3335,9 +3335,12 @@ the last stream owner's release, the borrowed raster decoder and the
 unavailable color entropy path. This check does not run a WebAssembly
 engine. Run `python3 tools/contracts.py stdlib.web_adapters stdlib.web_auth stdlib.socket_io --stage 2 --from-draw 0 --cases 512 --seed 1518137 --sdk-coverage --timeout 1200`.
 
-For native SDK adapters, `contract_coverage.NATIVE_ADAPTER` is the
-`stdlib/modules/` prefix. These RustV sources have entry probes only.
-`entry_only_sources` combines their distinct hits with `sources.missing`
+Keep `native_entry` in `tools/test_lab/source_totals.rv` aligned with the
+production paths in `contract_coverage.NATIVE_ADAPTER`, including
+`native/system/`. These sources have entry probes only. Count public
+package aliases only for recorded hits with a listed call and a matching
+`stdlib/packages/<module>/lib.rv` input. Prefer explicit source mappings.
+`entry_only_sources` combines distinct hits with `sources.missing`
 before checking the size of the inventory. A shortfall of unknown origin
 must still suppress the bars. `python3 tests/test_lab.py --browser` checks
 the separate denominator for the functions with location data.

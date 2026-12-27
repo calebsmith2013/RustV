@@ -53,27 +53,73 @@ fn trial_outcome_gaps(list<FunctionCoverage> copies) -> option<int> {
     some(map_len(missed))
 }
 
-// Native adapters currently record entry only. Both the source name
-// and the hit key use the adapter path (contract_coverage.NATIVE_ADAPTER).
-// In older reports these names can appear in the missing list or in a
-// test's hits. Never infer this count by subtracting from src.total.
-fn entry_only_sources(Sources src, list<Suite> suites) -> set<text> {
-    let mut names = set<text>();
-    for name in src.missing {
-        if text.starts_with(name,"stdlib/modules/") { set_insert(names,name); }
+// Native adapter probes count calls, not individual lines. Match the
+// production paths in tools/contract_coverage.py NATIVE_ADAPTER. The
+// SDL kernels have their own line route and must not be counted here.
+fn native_entry(text name) -> bool {
+    if !text.starts_with(name,"stdlib/") && !text.starts_with(name,"native/system/") { return false; }
+    let pair = text_split(name,".rv/");
+    if list_len(pair)!=2 || pair[1]=="" || text_contains(pair[1],"/") { return false; }
+    let source = pair[0]+".rv";
+    if !manifest_path(source) { return false; }
+    for prefix in ["native/system/","stdlib/modules/","stdlib/audio/","stdlib/audio_device/",
+                   "stdlib/packages/","stdlib/parquet/","stdlib/snap/","stdlib/zstd/",
+                   "stdlib/sqlite_driver/","stdlib/runtime/","stdlib/prelude/"] {
+        if text.starts_with(source,prefix) { return true; }
     }
+    list_contains(["stdlib/lib.rv","stdlib/sdk.rv","stdlib/http_component.rv",
+                   "stdlib/temporary/lib.rv","stdlib/temporary/anonymous.rv",
+                   "stdlib/temporary/identity.rv","stdlib/temporary/named.rv",
+                   "stdlib/temporary/unix.rv"],source)
+}
+
+// A sampled package export can have just its public name in hits. Require
+// the matching package source and a listed call before counting the alias.
+// Explicit target translations take precedence for missing and shared bodies.
+fn package_entries(list<Suite> suites) -> set<text> {
+    let mut names = set<text>();
     for suite in suites {
-        if let some(results) = suite.results {
-            for check, row in results {
-                if let some(hits) = row.hits {
-                    for name in hits {
-                        if text.starts_with(name,"stdlib/modules/") { set_insert(names,name); }
-                    }
-                }
+        let some(files) = suite.input_files else { continue; };
+        let mut packages = set<text>();
+        for file in files {
+            if !text.starts_with(file,"stdlib/packages/") { continue; }
+            let parts = text_split(file,"/");
+            if list_len(parts)==4 && parts[3]=="lib.rv" && manifest_path(file) {
+                set_insert(packages,parts[2]);
+            }
+        }
+        if set_len(packages)==0 { continue; }
+        for name in suite.calls {
+            let parts = text_split(name,".");
+            if list_len(parts)==2 && parts[1]!="" && set_contains(packages,parts[0]) {
+                set_insert(names,name);
             }
         }
     }
     names
+}
+
+// Count each recorded entry once, regardless of the number of hits.
+fn entry_only_sources(Sources src, list<Suite> suites, map<text,text> owners) -> set<text> {
+    let packages = package_entries(suites);
+    let mut entries = set[for name in src.missing if native_entry(name) { name }];
+    let mut hits = set<text>();
+    for suite in suites {
+        if let some(results) = suite.results {
+            for check, row in results {
+                if let some(names) = row.hits {
+                    for name in names { set_insert(hits,name); }
+                }
+            }
+        }
+    }
+    for name in set_values(hits) {
+        let body = option_unwrap_or(map_get(owners,name),name);
+        if native_entry(body) || (body==name && set_contains(packages,name)) {
+            set_insert(entries,body);
+        }
+    }
+    entries
 }
 
 // Only combine validated reports with a complete source inventory. A
@@ -100,7 +146,7 @@ fn source_totals(Sources src, list<Coverage> routes, list<Suite> suites) -> opti
     let count = map_len(groups);
     if count == 0 || count > src.total { return none(); }
     if count != src.total {
-        let entries = entry_only_sources(src,suites);
+        let entries = entry_only_sources(src,suites,owners);
         if set_len(entries) != src.total - count { return none(); }
         for name in entries {
             if is_some(map_get(groups,name)) { return none(); }

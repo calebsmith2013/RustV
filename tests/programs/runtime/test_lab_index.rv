@@ -1010,5 +1010,52 @@ fn test_lab_source_totals() -> result<unit> {
     test.expect(total.functions == 1 && total.hit == 3 && total.taken == 3,
                 "a native entry counts once and contributes no lines or outcomes");
     test.expect(is_none(source_totals(native,[a,b],[])), "unknown source cannot be assumed native");
+    let symbol = "clock_metrics.sample";
+    let call = Check(true,none(),"",some([symbol]),some(1),some([symbol]),some([some("0")]));
+    let mut checked = map<text,Check>();
+    put(checked,"test_clock",call);
+    let file = "stdlib/packages/clock_metrics/lib.rv";
+    let mut package = Suite("stdlib.sdk_metrics","tests/contracts/stdlib/sdk_metrics.rv",
+                           ["test_clock"],[symbol],some(true),none(),some(checked),none(),none(),some([file]));
+    let some(actual) = source_totals(native,[a,b],[package,package]) else { return err("package export"); };
+    test.equal(actual.functions,1);
+    test.equal(actual.lines,4);
+    test.equal(actual.taken,3);
+    let mut aliases = targets;
+    put(aliases,file+"/rv_sample",[symbol]);
+    let outside = Sources(2,2,[],[],[body],some([file+"/rv_sample"]),some(1),some(aliases));
+    let some(mapped) = source_totals(outside,[a,b],[package]) else { return err("package alias"); };
+    test.equal(mapped.functions,1);
+    for bad in ["stdlib/packages/clock/lib.rv","stdlib/packages/clock_metrics/test.rv",
+                "stdlib/packages/clock_metrics/nested/lib.rv"] {
+        package.input_files = some([bad]);
+        test.expect(is_none(source_totals(native,[a,b],[package])),"accepted unrelated package");
+    }
+    package.input_files = some([file]);
+    package.calls = [];
+    test.expect(is_none(source_totals(native,[a,b],[package])),"undeclared package export");
+    package.calls = [symbol];
+    package.results = none();
+    test.expect(is_none(source_totals(native,[a,b],[package])),"unobserved package export");
+    for key in ["native/system/open.rv/open","stdlib/audio/mix.rv/run",
+                "stdlib/audio_device/core.rv/take","stdlib/packages/store/windows.rv/close",
+                "stdlib/parquet/read.rv/count","stdlib/snap/lib.rv/size","stdlib/zstd/lib.rv/end",
+                "stdlib/sqlite_driver/lib.rv/query","stdlib/runtime/start.rv/enter",
+                "stdlib/prelude/set.rv/Set.new","stdlib/lib.rv/init","stdlib/sdk.rv/main",
+                "stdlib/http_component.rv/install","stdlib/temporary/unix.rv/create"] {
+        let missing = Sources(3,2,[key],[],[body],some([]),some(2),some(targets));
+        let some(combined) = source_totals(missing,[a,b],[suite,suite])
+            else { return err("lost source routes for "+key); };
+        test.equal(combined.functions,1);
+        test.equal(combined.lines,4);
+        test.equal(combined.taken,3);
+    }
+    for key in ["stdlib/sdl/src/window.rv/open","stdlib/unknown/file.rv/run",
+                "stdlib/modules/net.rv/","stdlib/modules/../file.rv/run",
+                "stdlib/temporary/test.rv/f","native/system2/open.rv/open",
+                "native/system/not_rustv.rs/open","native/system/open.rv/a/b"] {
+        let extra = Sources(2,1,[key],[],[body],some([]),some(1),some(targets));
+        test.expect(is_none(source_totals(extra,[a,b],[])),"unexpected native entry "+key);
+    }
     ok(())
 }
