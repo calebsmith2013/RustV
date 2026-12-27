@@ -105,6 +105,8 @@ mod children {
 }
 
 pub use children::{join_tasks, ChildTask};
+#[doc(hidden)]
+pub use children::{launch_job, Job, JobAbort, JobError};
 
 pub async fn rv_sleep(ms: u64) {
     let _wait = trace::waiting("sleep", || None);

@@ -1,6 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
 
+// A worker releases its captures before publishing cancellation.
+// Every competing operation must leave the worker in charge of cleanup.
+fn release_child(_RunState state, bool done) -> _RunState {
+    test.equal(state,_RunState::Releasing);
+    let unchanged = (state,_RunEffect::None);
+    test.equal(_job_notified(state),unchanged);
+    test.equal(_job_started(state),unchanged);
+    test.equal(_job_polled(state,done),unchanged);
+    test.equal(_job_cancelled(state),unchanged);
+    let (closed,effect) = _job_released(state);
+    test.equal(effect,_RunEffect::Publish);
+    closed
+}
+
 // Compare the scheduler with independent flags for presence in the
 // queue, ownership of the poll and a notification during that poll.
 fn ready_events(int n, bool short_trace) {
@@ -63,6 +77,10 @@ fn ready_events(int n, bool short_trace) {
         }
         state = action.0;
         test.equal(action.1,expected);
+        if expected == _RunEffect::Release {
+            state = release_child(state,n%2==0);
+        }
+        test.equal(_job_released(state),(state,_RunEffect::None));
         test.equal(state==_RunState::Done,ended);
         test.equal(state==_RunState::Waiting,!ended && !queued && !running);
         test.equal(state==_RunState::Ready,queued);
@@ -80,10 +98,12 @@ fn ready_events(int n, bool short_trace) {
     let (closing,release) = _job_cancelled(state);
     let expected = if ended || running { _RunEffect::None } else { _RunEffect::Release };
     test.equal(release,expected);
-    let (closed,finish) = _job_polled(closing,n%2==0);
+    let (owned,finish) = _job_polled(closing,n%2==0);
     test.equal(finish,if running { _RunEffect::Release } else { _RunEffect::None });
+    let closed = if ended { owned } else { release_child(owned,n%2==0) };
     test.equal(closed,_RunState::Done);
     let inert = (_RunState::Done,_RunEffect::None);
+    test.equal(_job_released(closed),inert);
     test.equal(_job_cancelled(closed),inert);
     test.equal(_job_notified(closed),inert);
     test.equal(_job_started(closed),inert);

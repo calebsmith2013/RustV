@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Each live child has one future. A ready job has exactly one queue
 // reservation. A running job owns the future outside the scheduler lock.
-eq enum _RunState { Waiting, Ready, Running, Notified, Cancelling, Done }
+eq enum _RunState { Waiting, Ready, Running, Notified, Cancelling, Releasing, Done }
 eq enum _RunEffect { None, Submit, Poll, Release, Publish }
 
 // A notification during a poll must be delivered after the poll returns.
@@ -24,7 +24,7 @@ fn _job_started(_RunState state) -> (_RunState,_RunEffect) {
 // A suspended job returns to the tail only if a wake arrived while it ran.
 // A cancelled poll must release its captures before it can publish a result.
 fn _job_polled(_RunState state, bool finished) -> (_RunState,_RunEffect) {
-    if state == _RunState::Cancelling { return (_RunState::Done,_RunEffect::Release); }
+    if state == _RunState::Cancelling { return (_RunState::Releasing,_RunEffect::Release); }
     if state != _RunState::Running && state != _RunState::Notified {
         return (state,_RunEffect::None);
     }
@@ -37,8 +37,15 @@ fn _job_polled(_RunState state, bool finished) -> (_RunState,_RunEffect) {
 // parent can release the suspended job immediately, even before first poll.
 fn _job_cancelled(_RunState state) -> (_RunState,_RunEffect) {
     match state {
-        _RunState::Waiting | _RunState::Ready { (_RunState::Done,_RunEffect::Release) }
+        _RunState::Waiting | _RunState::Ready { (_RunState::Releasing,_RunEffect::Release) }
         _RunState::Running | _RunState::Notified { (_RunState::Cancelling,_RunEffect::None) }
         _ { (state,_RunEffect::None) }
     }
+}
+
+// Releasing owns all user values. Their destructors may signal this job
+// or try to join it. Only publish the cancellation after they have run.
+fn _job_released(_RunState state) -> (_RunState,_RunEffect) {
+    if state == _RunState::Releasing { return (_RunState::Done,_RunEffect::Publish); }
+    (state,_RunEffect::None)
 }

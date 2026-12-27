@@ -10,7 +10,7 @@ use std::{
     sync::{Arc, Mutex, Weak},
     task::{Context, Poll, Wake, Waker},
 };
-use tokio::task::{JoinError, JoinHandle};
+use rustv_std::{launch_job, Job, JobAbort, JobError};
 
 struct Inbox {
     order: Option<state::rv__Completions>,
@@ -56,7 +56,7 @@ impl Drop for Waiting {
 
 pub struct Jobs<T> {
     inbox: Arc<Mutex<Inbox>>,
-    handles: BTreeMap<u64, (JoinHandle<T>, Waker)>,
+    handles: BTreeMap<u64, (Job<T>, Waker)>,
 }
 
 impl<T> Jobs<T> {
@@ -92,10 +92,10 @@ impl<T> Jobs<T> {
         let id = number.expect("task group exhausted its job identifiers");
         let event = Waker::from(Arc::new(Event { id, inbox: Arc::downgrade(&self.inbox) }));
         let finish = Finish(event.clone());
-        let handle = tokio::spawn(async move {
+        let handle = launch_job(Box::pin(async move {
             let _finish = finish;
             work.await
-        });
+        }));
         self.handles.insert(id, (handle, event));
     }
 
@@ -114,7 +114,7 @@ impl<T> Jobs<T> {
 
     // The finish guard can run just before the executor publishes the
     // result. Polling with the job's waker rearms that exact registration.
-    fn collect(&mut self, Option<&Waker> consumer) -> Poll<Option<Result<T, JoinError>>> {
+    fn collect(&mut self, Option<&Waker> consumer) -> Poll<Option<Result<T, JobError>>> {
         use state::rv__JobPoll as Step;
         let mut waiting = consumer.cloned();
         let mut result = None;
@@ -142,22 +142,28 @@ impl<T> Jobs<T> {
     }
 
     // A cancelled wait leaves all uncollected work in the group.
-    pub fn poll_join_next(&mut self, &mut Context<'_> cx) -> Poll<Option<Result<T, JoinError>>> {
+    pub fn poll_join_next(&mut self, &mut Context<'_> cx) -> Poll<Option<Result<T, JobError>>> {
         self.collect(Some(cx.waker()))
     }
 
     // Suspend only if the set is nonempty and no job can be collected.
-    pub async fn join_next(&mut self) -> Option<Result<T, JoinError>> {
+    pub async fn join_next(&mut self) -> Option<Result<T, JobError>> {
         let _waiting = self.listening();
         await_rust(poll_fn(|cx| self.poll_join_next(cx)))
     }
 
     // Do not register a consumer for a nonblocking reap.
-    pub fn try_join_next(&mut self) -> Option<Result<T, JoinError>> {
+    pub fn try_join_next(&mut self) -> Option<Result<T, JobError>> {
         match self.collect(None) {
             Poll::Ready(value) => value,
             Poll::Pending => None,
         }
+    }
+
+    // Capture only the members of this generation. Their cleanup can
+    // access the same group or submit new work once the lock is free.
+    pub fn abort_handles(&self) -> Vec<JobAbort<T>> {
+        self.handles.values().map(|(handle, _)| handle.abort_handle()).collect()
     }
 
     // Preserve completed results even when cancelling the rest.

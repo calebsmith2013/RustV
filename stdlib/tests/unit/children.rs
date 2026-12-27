@@ -173,10 +173,10 @@ fn native_drop_during_a_poll_disarms_a_waiting_child_and_all_late_wakes() {
 
 #[test]
 fn abandoned_dispatch_releases_captures_without_polling_and_reports_failure() {
-    let child = super::Child::new(Box::pin(async { panic!("abandoned job ran") }));
+    let child = super::Child::<()>::new(Box::pin(async { panic!("abandoned job ran") }));
     drop(super::Reservation(Some(child.clone())));
-    let issue = super::drive(child.join()).unwrap_err();
-    assert_eq!(issue, "child worker stopped");
+    let issue = super::drive(std::future::poll_fn(|cx| child.poll_join(cx))).unwrap_err();
+    assert_eq!(issue.to_string(), "child worker stopped");
     assert!(child.slot.lock().unwrap().work.is_none());
     child.waker.wake_by_ref();
     child.cancel();
@@ -186,7 +186,7 @@ fn abandoned_dispatch_releases_captures_without_polling_and_reports_failure() {
 fn native_cancellation_before_dispatch_cannot_revive_a_job() {
     let marker = Arc::new(());
     let owned = marker.clone();
-    let child = super::Child::new(Box::pin(async move {
+    let child = super::Child::<()>::new(Box::pin(async move {
         drop(owned);
         panic!("cancelled job ran");
     }));
@@ -226,4 +226,97 @@ fn native_parent_drains_siblings_and_restores_the_calling_thread_after_panics() 
     super::drive(async {
         join_tasks(vec![schedule(Box::pin(async {}))]).await;
     });
+}
+
+#[test]
+fn jobs_return_non_sync_values_and_preserve_a_ready_result_across_abort() {
+    use std::cell::Cell;
+    super::drive(async {
+        let mut jobs = Vec::new();
+        for i in 0..100 {
+            jobs.push(super::launch_job(Box::pin(async move {
+                crate::rv_sleep(i % 3).await;
+                Cell::new(i)
+            })));
+        }
+        for (i, job) in jobs.into_iter().enumerate() {
+            assert_eq!(job.await.unwrap().get(), i as u64);
+        }
+
+        // Run one job manually to control the interval before its join.
+        let child = super::Child::new(Box::pin(async { Cell::new(23u64) }));
+        child.slot.lock().unwrap().phase = super::State::v_Ready;
+        child.run();
+        let task = super::Job(super::Handle::Native(child));
+        task.abort_handle().abort();
+        task.abort();
+        assert_eq!(task.await.unwrap().get(), 23);
+
+        let failed = super::launch_job::<u32>(Box::pin(async { panic!("job failed") }));
+        let issue = failed.await.unwrap_err();
+        assert!(issue.is_panic());
+        assert_eq!(issue.to_string(), "job failed");
+    });
+}
+
+#[test]
+fn abort_joins_a_running_job_only_after_its_payload_is_released() {
+    use std::{
+        future::Future,
+        sync::mpsc,
+        task::{Context, Waker},
+        time::Duration,
+    };
+
+    struct Payload(mpsc::Sender<()>, mpsc::Receiver<()>);
+    impl Drop for Payload {
+        fn drop(&mut self) {
+            self.0.send(()).unwrap();
+            self.1.recv_timeout(Duration::from_secs(15)).unwrap();
+        }
+    }
+
+    let (entered, started) = mpsc::channel();
+    let (resume, gate) = mpsc::channel();
+    let (dropping, cleaning) = mpsc::channel();
+    let (finish, release) = mpsc::channel();
+    let limit = Duration::from_secs(15);
+    super::drive(async {
+        let mut job = Box::pin(super::launch_job(Box::pin(async move {
+            entered.send(()).unwrap();
+            gate.recv_timeout(limit).unwrap();
+            Payload(dropping, release)
+        })));
+        started.recv_timeout(limit).unwrap();
+        let abort = job.abort_handle();
+        abort.abort();
+        resume.send(()).unwrap();
+        cleaning.recv_timeout(limit).unwrap();
+        let mut ctx = Context::from_waker(Waker::noop());
+        assert!(job.as_mut().poll(&mut ctx).is_pending());
+        job.abort();
+        assert!(job.as_mut().poll(&mut ctx).is_pending());
+        finish.send(()).unwrap();
+        assert!(matches!(job.await, Err(super::JobError::Cancelled)));
+    });
+}
+
+#[test]
+fn cancelling_a_suspended_job_reports_a_panicking_destructor_once() {
+    struct Broken;
+    impl Drop for Broken {
+        fn drop(&mut self) { panic!("broken cleanup"); }
+    }
+
+    let value = Broken;
+    let child = super::Child::new(Box::pin(async move {
+        std::future::pending::<()>().await;
+        drop(value);
+    }));
+    child.slot.lock().unwrap().phase = super::State::v_Ready;
+    child.run();
+    let task = super::Job(super::Handle::Native(child));
+    task.abort();
+    task.abort();
+    assert!(super::drive(task).unwrap_err().is_panic());
 }

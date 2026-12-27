@@ -10,7 +10,8 @@ use super::blocking::Pool;
 use super::ready_policy::{self as policy, rv__RunEffect as Effect, rv__RunState as State};
 use std::{
     cell::Cell,
-    future::{poll_fn, Future},
+    future::Future,
+    pin::Pin,
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{Arc, Mutex, OnceLock, Weak},
     task::{Context, Poll, Wake, Waker},
@@ -42,23 +43,23 @@ pub(super) fn drive<F: Future>(F main) -> F::Output {
     super::serial_driver::wait_main(main)
 }
 
-struct Slot {
+struct Slot<T> {
     phase: State,
-    work: Option<TaskFuture<()>>,
-    output: Option<Result<(), String>>,
+    work: Option<TaskFuture<T>>,
+    output: Option<Result<T, JobError>>,
     parent: Option<Waker>,
 }
 
-struct Child {
-    slot: Mutex<Slot>,
+struct Child<T> {
+    slot: Mutex<Slot<T>>,
     waker: Waker,
 }
 
 // The executor may hold the waker longer than the future. A late signal
 // must not keep either the task or its captured values alive.
-struct Signal(Weak<Child>);
+struct Signal<T>(Weak<Child<T>>);
 
-impl Wake for Signal {
+impl<T: Send + 'static> Wake for Signal<T> {
     // A wake during a poll is recorded before the future returns.
     fn wake(self: Arc<Self>) { self.wake_by_ref(); }
 
@@ -70,17 +71,17 @@ impl Wake for Signal {
 
 // Dispatch can fail before a worker enters its closure. Report this to
 // the joining parent instead of leaving it parked forever.
-struct Reservation(Option<Arc<Child>>);
+struct Reservation<T>(Option<Arc<Child<T>>>);
 
-impl Drop for Reservation {
+impl<T> Drop for Reservation<T> {
     // Release captures outside the lock and notify a suspended parent.
     fn drop(&mut self) {
         if let Some(task) = self.0.take() {
             let mut slot = task.slot.lock().unwrap();
-            if slot.phase == State::v_Done { return; }
+            if matches!(slot.phase, State::v_Done | State::v_Releasing) { return; }
             let abandoned = slot.work.take();
             slot.phase = State::v_Done;
-            slot.output = Some(Err("child worker stopped".into()));
+            slot.output = Some(Err(JobError::Stopped));
             let wake = slot.parent.take();
             drop(slot);
             drop(abandoned);
@@ -89,9 +90,9 @@ impl Drop for Reservation {
     }
 }
 
-impl Child {
+impl<T: Send + 'static> Child<T> {
     // A future never owns its signal's strong reference back to itself.
-    fn new(TaskFuture<()> work) -> Arc<Self> {
+    fn new(TaskFuture<T> work) -> Arc<Self> {
         Arc::new_cyclic(|child| Child {
             slot: Mutex::new(Slot {
                 phase: State::v_Waiting, work: Some(work), output: None, parent: None,
@@ -134,14 +135,18 @@ impl Child {
         let _enter = Enter::new();
         let mut context = Context::from_waker(&self.waker);
         let poll = catch_unwind(AssertUnwindSafe(move || {
-            if work.as_mut().poll(&mut context).is_pending() { Some(work) } else { None }
+            match work.as_mut().poll(&mut context) {
+                Poll::Ready(value) => Ok(value),
+                Poll::Pending => Err(work),
+            }
         }));
-        let (mut pending, result) = match poll {
-            Ok(work) => (work, Ok(())),
+        let (mut pending, mut result) = match poll {
+            Ok(Ok(value)) => (None, Some(Ok(value))),
+            Ok(Err(work)) => (Some(work), None),
             Err(panic) => {
                 let message = panic.downcast_ref::<String>().map(String::as_str)
                     .or_else(|| panic.downcast_ref::<&str>().copied()).unwrap_or("child panicked");
-                (None, Err(message.to_owned()))
+                (None, Some(Err(JobError::Panic(message.to_owned()))))
             }
         };
         let mut slot = self.slot.lock().unwrap();
@@ -149,7 +154,7 @@ impl Child {
         slot.phase = phase;
         let wake = match action {
             Effect::v_Publish => {
-                slot.output = Some(result);
+                slot.output = result.take();
                 slot.parent.take()
             }
             Effect::v_Release => None,
@@ -159,48 +164,128 @@ impl Child {
             }
         };
         drop(slot);
-        drop(pending);
+        if action == Effect::v_Release {
+            self.release((pending, result));
+            return;
+        }
         if let Some(wake) = wake { wake.wake(); }
         if action == Effect::v_Submit { self.clone().submit(); }
     }
 
-    // No user future, captured value or external waker is dropped while
-    // holding the slot. A running child will observe cancellation on return.
+}
+
+impl<T> Child<T> {
+    // Destructors run without the slot lock. Even a panicking destructor
+    // cannot strand a parent waiting for this cancellation to appear.
+    fn release<U>(&self, U values) {
+        let result = catch_unwind(AssertUnwindSafe(move || drop(values)));
+        let error = if result.is_err() {
+            JobError::Panic("task panicked during cancellation".into())
+        } else { JobError::Cancelled };
+        let mut slot = self.slot.lock().unwrap();
+        let (phase, action) = policy::rv__job_released(slot.phase.clone());
+        slot.phase = phase;
+        if action != Effect::v_Publish { return; }
+        slot.output = Some(Err(error));
+        let parent = slot.parent.take();
+        drop(slot);
+        if let Some(waiter) = parent { waiter.wake(); }
+    }
+
+    // A running worker finishes the release at the end of its current
+    // poll. Cancelling a completed job keeps the result for its consumer.
     fn cancel(&self) {
         let mut slot = self.slot.lock().unwrap();
         let (phase, action) = policy::rv__job_cancelled(slot.phase.clone());
         slot.phase = phase;
-        let work = if action == Effect::v_Release { slot.work.take() } else { None };
-        let parent = slot.parent.take();
+        if action != Effect::v_Release { return; }
+        let work = slot.work.take();
         drop(slot);
-        drop((work, parent));
+        self.release(work);
     }
 
-    // The parent may move between workers before the child's next wake.
-    async fn join(&self) -> Result<(), String> {
-        await_rust(poll_fn(|cx| {
-            let wake = cx.waker().clone();
-            let mut slot = self.slot.lock().unwrap();
-            if let Some(result) = slot.output.take() { return Poll::Ready(result); }
-            let old = slot.parent.replace(wake);
-            drop(slot);
-            drop(old);
-            Poll::Pending
-        }))
+    // Register the latest parent after a worker migration. Wakers and
+    // result payloads can run arbitrary cleanup when dropped.
+    fn poll_join(&self, &mut Context<'_> cx) -> Poll<Result<T, JobError>> {
+        let wake = cx.waker().clone();
+        let mut slot = self.slot.lock().unwrap();
+        if let Some(result) = slot.output.take() { return Poll::Ready(result); }
+        let old = slot.parent.replace(wake);
+        drop(slot);
+        drop(old);
+        Poll::Pending
     }
 }
 
-enum Handle {
-    Native(Arc<Child>),
+// Keep job outcomes independent of the executor. Task groups ignore a
+// cancellation, report a panic and never silently lose a failed dispatch.
+#[derive(Debug)]
+pub enum JobError {
+    Cancelled,
+    Panic(String),
+    Stopped,
+}
+
+impl JobError {
+    // An explicit abort is distinct from a dispatch failure.
+    pub fn is_cancelled(&self) -> bool { matches!(self, Self::Cancelled) }
+
+    // A trapped panic carries the same message seen by the parent.
+    pub fn is_panic(&self) -> bool { matches!(self, Self::Panic(_)) }
+}
+
+impl std::fmt::Display for JobError {
+    // Preserve existing child diagnostics for ordinary spawn expressions.
+    fn fmt(&self, &mut std::fmt::Formatter<'_> out) -> std::fmt::Result {
+        match self {
+            Self::Cancelled => out.write_str("task cancelled"),
+            Self::Panic(text) => out.write_str(text),
+            Self::Stopped => out.write_str("child worker stopped"),
+        }
+    }
+}
+
+enum Handle<T> {
+    Native(Arc<Child<T>>),
     #[cfg(feature = "shared-runtime")]
-    Hosted(JoinHandle<()>),
+    Hosted(JoinHandle<T>),
 }
 
-pub struct ChildTask(Handle);
+pub struct Job<T>(Handle<T>);
+pub type ChildTask = Job<()>;
 
-impl Drop for ChildTask {
-    // A dropped parent cannot leave a live child detached.
-    fn drop(&mut self) {
+enum Cancel<T> {
+    Native(Arc<Child<T>>),
+    #[cfg(feature = "shared-runtime")]
+    Hosted(tokio::task::AbortHandle),
+}
+
+pub struct JobAbort<T>(Cancel<T>);
+
+impl<T> JobAbort<T> {
+    // Ask the executor to retire a previously registered group member.
+    pub fn abort(self) {
+        match self.0 {
+            Cancel::Native(task) => task.cancel(),
+            #[cfg(feature = "shared-runtime")]
+            Cancel::Hosted(handle) => handle.abort(),
+        }
+    }
+}
+
+impl<T> Job<T> {
+    // Take a snapshot under the group lock and perform cancellation only
+    // after releasing it. The join right stays with the group.
+    pub fn abort_handle(&self) -> JobAbort<T> {
+        JobAbort(match &self.0 {
+            Handle::Native(task) => Cancel::Native(task.clone()),
+            #[cfg(feature = "shared-runtime")]
+            Handle::Hosted(task) => Cancel::Hosted(task.abort_handle()),
+        })
+    }
+
+    // A completed result belongs to its consumer even after an abort.
+    pub fn abort(&self) {
         match &self.0 {
             Handle::Native(task) => task.cancel(),
             #[cfg(feature = "shared-runtime")]
@@ -209,17 +294,42 @@ impl Drop for ChildTask {
     }
 }
 
-// Attach the spawn site before handing the future to the executor.
-pub fn schedule(TaskFuture<()> child) -> ChildTask {
-    let work = crate::trace::child(child);
-    #[cfg(feature = "shared-runtime")]
-    if !active() {
-        return ChildTask(Handle::Hosted(tokio::spawn(work)));
+impl<T> Future for Job<T> {
+    type Output = Result<T, JobError>;
+
+    // A consumer can be a parent or a task group's completion queue.
+    fn poll(self: Pin<&mut Self>, &mut Context<'_> cx) -> Poll<Self::Output> {
+        match &mut self.get_mut().0 {
+            Handle::Native(task) => task.poll_join(cx),
+            #[cfg(feature = "shared-runtime")]
+            Handle::Hosted(task) => Pin::new(task).poll(cx).map(|value| value.map_err(|err| {
+                if err.is_cancelled() { JobError::Cancelled } else { JobError::Panic(err.to_string()) }
+            })),
+        }
     }
-    let task = Child::new(Box::pin(work));
-    let guard = ChildTask(Handle::Native(task.clone()));
+}
+
+impl<T> Drop for Job<T> {
+    // A dropped parent cannot leave a live child detached.
+    fn drop(&mut self) { self.abort(); }
+}
+
+// The job already carries the appropriate caller's trace. A host retains
+// its own task-local state and virtual clock.
+pub fn launch_job<T: Send + 'static>(TaskFuture<T> work) -> Job<T> {
+    #[cfg(feature = "shared-runtime")]
+    if !active() && !super::serial_driver::active() {
+        return Job(Handle::Hosted(tokio::spawn(work)));
+    }
+    let task = Child::new(work);
+    let guard = Job(Handle::Native(task.clone()));
     task.notify();
     guard
+}
+
+// Attach the spawn site before handing the future to the executor.
+pub fn schedule(TaskFuture<()> child) -> ChildTask {
+    launch_job(Box::pin(crate::trace::child(child)))
 }
 
 struct Children(std::vec::IntoIter<ChildTask>);
@@ -228,13 +338,9 @@ impl crate::RvAction<(), Result<(), String>> for Children {
     // The current task and the unvisited tail are both owned by this
     // future. Cancelling a suspended join drops all of their guards.
     async fn rv_invoke(&mut self, (): ()) -> Result<(), String> {
-        let mut task = self.0.next().expect("remaining child");
+        let task = self.0.next().expect("remaining child");
         let _wait = crate::trace::waiting("join children", || None);
-        match &mut task.0 {
-            Handle::Native(child) => await_rust(child.join()),
-            #[cfg(feature = "shared-runtime")]
-            Handle::Hosted(child) => await_rust(child).map_err(|err| err.to_string()),
-        }
+        await_rust(task).map_err(|err| err.to_string())
     }
 }
 

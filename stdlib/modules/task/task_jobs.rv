@@ -117,10 +117,11 @@ pub async fn rv_cancel_group<T: 'static>(Group<T> group) {
     // A consumer can be waiting for one of the tasks being stopped.
     let mut tasks = group.tasks.lock().unwrap();
     let (jobs, abort) = state::rv_cancel_group(tasks.jobs.clone());
-    if abort {
-        tasks.set.abort_all();
-        tasks.jobs = jobs;
-    }
+    if !abort { return; }
+    tasks.jobs = jobs;
+    let handles = tasks.set.abort_handles();
+    drop(tasks);
+    for handle in handles { handle.abort(); }
 }
 
 // A named action keeps the group and results in a single owner. The

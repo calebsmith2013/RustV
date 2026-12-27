@@ -9,7 +9,7 @@ These tests use private state in their owning modules. Keep the public
 | [Socket I/O](socket_io.rs) | Vectored operations and transfer progress |
 | [Buffers](task_buffer.rs) and [cache](task_cache.rs) | Task storage, replacement and value lifetimes |
 | [Clock](task_clock.rs), [gate](task_gate.rs) and [signal](task_signal.rs) | Timers, slot handoff and cancellation |
-| [Queue](task_queue.rs), [set](task_set.rs) and [worker](task_worker.rs) | Job completion, worker identity and shutdown |
+| [Queue](task_queue.rs), [set](task_set.rs), [group](task_jobs.rs) and [worker](task_worker.rs) | Job completion, worker identity and shutdown |
 
 See the [task adapters](../../task/) and [runtime tests](../../../tests/)
 for the implementation and blocking executor. Run `make compiler` first,

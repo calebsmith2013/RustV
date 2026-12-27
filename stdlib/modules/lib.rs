@@ -204,6 +204,10 @@ pub mod task_set {
 mod task_set_tests;
 mod task_jobs {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/task_jobs.rs"));
+    #[cfg(test)]
+    mod tests {
+        include!("tests/unit/task_jobs.rs");
+    }
 }
 mod task_pool {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/task_pool.rs"));
