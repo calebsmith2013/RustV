@@ -2218,7 +2218,7 @@ impl Parser {
             } else {
                 self.discard()?;
                 let pos = self.words.pos - 1;
-                let index = format!("index_{}", self.words.pos);
+                let index = self.words.pos as u64;
                 if self.at_range() {
                     return Err("cannot assign to a slice".into());
                 }
@@ -2229,11 +2229,11 @@ impl Parser {
                     return Err("cannot assign to a slice".into());
                 }
                 self.expect("]")?;
-                indices.push_str(&format!("let {index}: u64 = {expr}; "));
-                if assignment && !self.at(".") && !self.at("[") {
-                    return Ok(Place { indices, place, element: Some(index), ty });
-                }
-                place = format!("(*({place}).element_mut({index}))");
+                let last = assignment && !self.at(".") && !self.at("[");
+                let (setup, path, element) = syntax::rv_assignment_index(place, index, expr, last);
+                indices.push_str(&setup);
+                place = path;
+                if element.is_some() { return Ok(Place { indices, place, element, ty }); }
             }
         }
         Ok(Place { indices, place, element: None, ty })
@@ -3713,48 +3713,10 @@ impl Parser {
                 let right = self.expression_type(scope, start);
                 let instruction = Instruction::binary((first, ty), &op, position, (start, right))?;
                 let checked = self.declarations.typing.graph.check_operation(instruction);
-                let value = if let Some(guard) = scope.counter_guard.take() {
-                    format!("if {guard} {{ {value} }} else {{ 0 }}")
-                } else { value };
-                // Bind the right side once, after the indices and before
-                // borrowing the destination. An assignment method fixes
-                // the rhs type even for a payload inferred through `?`.
-                let method = match checked.instruction.op {
-                    Op::v_Add => Some("RvAdd::rv_add_assign"),
-                    Op::v_Subtract => Some("RvNumber::rv_sub_assign"),
-                    Op::v_Multiply => Some("RvNumber::rv_mul_assign"),
-                    Op::v_Divide => Some("RvNumber::rv_div_assign"),
-                    Op::v_Remainder => Some("RvNumber::rv_rem_assign"),
-                    Op::v_BitAnd => Some("RvInteger::rv_and_assign"),
-                    Op::v_BitOr => Some("RvInteger::rv_or_assign"),
-                    Op::v_BitXor => Some("RvInteger::rv_xor_assign"),
-                    Op::v_ShiftLeft => Some("RvInteger::rv_shl_assign"),
-                    Op::v_ShiftRight => Some("RvInteger::rv_shr_assign"),
-                    Op::v_Store => None,
-                    _ => return Err(format!("unsupported assignment operator `{op}`")),
-                };
-                let value = if element.is_some() || method.is_some() || !indices.is_empty() {
-                    self.located(position, value)
-                } else { value };
-                if let Some(index) = element {
-                    let update = match method {
-                        Some(method) => format!("{method}(item, rhs)"),
-                        None => "*item = rhs".into(),
-                    };
-                    code.push_str(&format!(
-                        "{{{indices}let rhs = {value}; RvWriteIndex::update(&mut {place},{index},|item| {update});}}\n"
-                    ));
-                } else if let Some(method) = method {
-                    code.push_str(&format!(
-                        "{{{indices}let rhs = {value}; {method}(&mut {place}, rhs);}}\n"
-                    ));
-                } else if indices.is_empty() {
-                    code.push_str(&format!("{place} = {value};\n"));
-                } else {
-                    code.push_str(&format!(
-                        "{{{indices}let rhs = {value}; {place} = rhs;}}\n"
-                    ));
-                }
+                code.push_str(&syntax::rv_assignment_code(
+                    checked.instruction.op, op, indices, place, element, value,
+                    scope.counter_guard.take().map(String::from), |rhs| self.located(position, rhs),
+                )?);
             }
             v_Spawn => {
                 if let Err(message) = self.check_feature("spawn") {

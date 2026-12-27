@@ -30,3 +30,7 @@ synchronous and asynchronous output.
 emits text and collection slices and copies projected fields when required.
 [Subscript checks](../tests/contracts/compiler/subscripts.rv) cover incomplete
 input, offset effects, local lists and inclusive bounds.
+
+[Assignments](assignments.rv) evaluates indices and right-hand sides before
+borrowing destinations. [Assignment checks](../tests/contracts/compiler/assignments.rv)
+cover nested targets, checked operations, guards and source locations.

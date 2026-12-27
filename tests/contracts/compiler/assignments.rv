@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_nested_assignment() -> result<unit> {
+    trials(|n| {
+        let pos = int_text(n);
+        let name = "index_"+pos;
+        let (setup,inner,slot) = assignment_index("grid",n,"row()",false);
+        let first = "let "+name+": u64 = row(); ";
+        let path = "(*(grid).element_mut("+name+"))";
+        test.equal((setup,inner,slot),(first,path,none::<text>()));
+        let (second,target,index) = assignment_index(inner,n^1,"column()",true);
+        let final_index = "index_"+int_text(n^1);
+        test.equal(target,path);
+        test.equal(index,some(final_index));
+        test.equal(second,"let "+final_index+": u64 = column(); ");
+        let mut count = 0;
+        let code = assignment_code(Opcode::Store,"=",setup+second,target,index,"next()",none(),|rhs| {
+            count += 1;
+            "at("+rhs+")"
+        })?;
+        test.equal(count,1);
+        test.equal(code,text_join(["{",first,second,"let rhs = at(next()); RvWriteIndex::update(&mut ",
+                                   path,",",final_index,",|item| *item = rhs);}\n"],""));
+        test.equal(assignment_code(Opcode::Store,"=",first,path+".p_x",none(),"item()",none(),
+                                   |rhs| { rhs })?,"{"+first+"let rhs = item(); "+path+".p_x = rhs;}\n");
+        ok(())
+    })
+}
+
+fn test_compiler_assignment_methods() -> result<unit> {
+    trials(|n| {
+        let rhs = "value_"+int_text(n);
+        for (op,token,method) in [
+            (Opcode::Add,"+=","RvAdd::rv_add_assign"),
+            (Opcode::Subtract,"-=","RvNumber::rv_sub_assign"),
+            (Opcode::Multiply,"*=","RvNumber::rv_mul_assign"),
+            (Opcode::Divide,"/=","RvNumber::rv_div_assign"),
+            (Opcode::Remainder,"%=","RvNumber::rv_rem_assign"),
+            (Opcode::BitAnd,"&=","RvInteger::rv_and_assign"),
+            (Opcode::BitOr,"|=","RvInteger::rv_or_assign"),
+            (Opcode::BitXor,"^=","RvInteger::rv_xor_assign"),
+            (Opcode::ShiftLeft,"<<=","RvInteger::rv_shl_assign"),
+            (Opcode::ShiftRight,">>=","RvInteger::rv_shr_assign")
+        ] {
+            test.equal(assignment_method(op,token),ok(some(method)));
+            let value = assignment_code(op,token,"","x",none(),rhs,none(),|v| { "at("+v+")" })?;
+            test.equal(value,"{let rhs = at("+rhs+"); "+method+"(&mut x, rhs);}\n");
+            let cell = assignment_code(op,token,"","list",some("i"),rhs,some("ready"),|v| { v })?;
+            test.equal(cell,text_join(["{let rhs = if ready { ",rhs," } else { 0 }; ",
+                         "RvWriteIndex::update(&mut list,i,|item| ",method,"(item, rhs));}\n"],""));
+        }
+        let mut calls = 0;
+        test.equal(assignment_code(Opcode::Store,"=","","x",none(),rhs,none(),|v| { calls += 1; v })?,
+                   "x = "+rhs+";\n");
+        let issue = assignment_code(Opcode::And,"&&=","","x",none(),rhs,none(),|v| { calls += 1; v });
+        test.equal(issue,err("unsupported assignment operator `&&=`"));
+        test.equal(calls,0);
+        ok(())
+    })
+}

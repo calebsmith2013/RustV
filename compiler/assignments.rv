@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Evaluate each index exactly once in source order. Delay the borrow of
+// a final indexed target until after the right side has been evaluated.
+fn assignment_index(text place, int pos, text value, bool last) -> (text,text,option<text>) {
+    let name = "index_"+int_text(pos);
+    let setup = text_join(["let ",name,": u64 = ",value,"; "],"");
+    if last { return (setup,place,some(name)); }
+    (setup,text_join(["(*(",place,").element_mut(",name,"))"],""),none())
+}
+
+// The type checker has already classified the instruction. Use that
+// opcode for lowering, keeping the spelling for an invalid operator.
+fn assignment_method(Opcode op, text spelling) -> result<option<text>> {
+    match op {
+        Opcode::Store { ok(none()) }
+        Opcode::Add { ok(some("RvAdd::rv_add_assign")) }
+        Opcode::Subtract { ok(some("RvNumber::rv_sub_assign")) }
+        Opcode::Multiply { ok(some("RvNumber::rv_mul_assign")) }
+        Opcode::Divide { ok(some("RvNumber::rv_div_assign")) }
+        Opcode::Remainder { ok(some("RvNumber::rv_rem_assign")) }
+        Opcode::BitAnd { ok(some("RvInteger::rv_and_assign")) }
+        Opcode::BitOr { ok(some("RvInteger::rv_or_assign")) }
+        Opcode::BitXor { ok(some("RvInteger::rv_xor_assign")) }
+        Opcode::ShiftLeft { ok(some("RvInteger::rv_shl_assign")) }
+        Opcode::ShiftRight { ok(some("RvInteger::rv_shr_assign")) }
+        _ { err(text_join(["unsupported assignment operator `",spelling,"`"],"")) }
+    }
+}
+
+// Plain stores need no temporary. A compound or indexed assignment
+// records its source location once, before taking a mutable reference.
+fn assignment_code(Opcode op, text spelling, text setup, text place, option<text> element,
+                   mut text value, option<text> guard, mut fn(text) -> text locate) -> result<text> {
+    let method = assignment_method(op,spelling)?;
+    if let some(check) = guard {
+        value = text_join(["if ",check," { ",value," } else { 0 }"],"");
+    }
+    if setup == "" && element == none() && method == none() {
+        return ok(text_join([place," = ",value,";\n"],""));
+    }
+    let result_value = locate(value);
+    let update = match element {
+        some(index) {
+            let action = match method {
+                some(name) { name+"(item, rhs)" }
+                none() { "*item = rhs" }
+            };
+            text_join(["RvWriteIndex::update(&mut ",place,",",index,",|item| ",action,")"],"")
+        }
+        none() {
+            match method {
+                some(name) { text_join([name,"(&mut ",place,", rhs)"],"") }
+                none() { place+" = rhs" }
+            }
+        }
+    };
+    ok(text_join(["{",setup,"let rhs = ",result_value,"; ",update,";}\n"],""))
+}

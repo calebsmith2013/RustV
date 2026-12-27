@@ -1086,3 +1086,54 @@ pub(super) fn rv_subscript_slice(
         None => format!("RvSlice::slice({value},{start},{end},{inclusive})"),
     }
 }
+
+// Preserve index and right-hand-side evaluation order in the Rust seed.
+pub(super) fn rv_assignment_index(
+    place: String, pos: u64, value: String, last: bool,
+) -> (String, String, Option<String>) {
+    let name = format!("index_{pos}");
+    let setup = format!("let {name}: u64 = {value}; ");
+    if last {
+        (setup, place, Some(name))
+    } else {
+        (setup, format!("(*({place}).element_mut({name}))"), None)
+    }
+}
+
+pub(super) fn rv_assignment_code(
+    op: super::Op, spelling: String, setup: String, place: String, element: Option<String>,
+    mut value: String, guard: Option<String>, mut locate: impl FnMut(String) -> String,
+) -> Result<String, String> {
+    use super::Op::*;
+    let method = match op {
+        v_Store => None,
+        v_Add => Some("RvAdd::rv_add_assign"),
+        v_Subtract => Some("RvNumber::rv_sub_assign"),
+        v_Multiply => Some("RvNumber::rv_mul_assign"),
+        v_Divide => Some("RvNumber::rv_div_assign"),
+        v_Remainder => Some("RvNumber::rv_rem_assign"),
+        v_BitAnd => Some("RvInteger::rv_and_assign"),
+        v_BitOr => Some("RvInteger::rv_or_assign"),
+        v_BitXor => Some("RvInteger::rv_xor_assign"),
+        v_ShiftLeft => Some("RvInteger::rv_shl_assign"),
+        v_ShiftRight => Some("RvInteger::rv_shr_assign"),
+        _ => return Err(format!("unsupported assignment operator `{spelling}`")),
+    };
+    if let Some(check) = guard { value = format!("if {check} {{ {value} }} else {{ 0 }}"); }
+    if element.is_none() && method.is_none() && setup.is_empty() {
+        return Ok(format!("{place} = {value};\n"));
+    }
+    let value = locate(value);
+    let update = if let Some(index) = element {
+        let action = match method {
+            Some(name) => format!("{name}(item, rhs)"),
+            None => "*item = rhs".into(),
+        };
+        format!("RvWriteIndex::update(&mut {place},{index},|item| {action})")
+    } else if let Some(name) = method {
+        format!("{name}(&mut {place}, rhs)")
+    } else {
+        format!("{place} = rhs")
+    };
+    Ok(format!("{{{setup}let rhs = {value}; {update};}}\n"))
+}
