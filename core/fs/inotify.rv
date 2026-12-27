@@ -171,3 +171,23 @@ fn listen(host.Source source, mut map<int, Target> nodes) -> result<unit> {
     }
     ok(())
 }
+
+// Roots may include an explicit file or a link. Descendants must still
+// be directories, and a link substituted during traversal must be skipped.
+fn _inotify_mask(bool root) -> int {
+    let edits = MODIFY | ATTRIB | MOVED_FROM | MOVED_TO |
+                CREATE | DELETE | DELETE_SELF | MOVE_SELF;
+    if root { return edits; }
+    edits | 0x1000000 | 0x2000000
+}
+
+// Keep missing roots and descriptor, permission and resource failures
+// visible. Only a disappearing child, replaced directory or symlink can
+// be skipped halfway through a recursive registration.
+fn _inotify_skip(bool root, text arch, int code) -> bool {
+    if root { return false; }
+    if code==2 || code==20 { return true; }
+    if arch=="mips" || arch=="mips64" || arch=="mips32r6" || arch=="mips64r6" { return code==90; }
+    if arch=="sparc" || arch=="sparc64" { return code==62; }
+    code==40
+}

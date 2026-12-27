@@ -1758,7 +1758,12 @@ the first half. `_inotify_batch` reads the four native-endian words and
 checks the complete name span, including its NUL, before delivery. Only
 the borrowed path slice crosses to the OS. `_inotify_receive` polls again
 after interruptions and gives shutdown priority over a ready descriptor.
-`watch_linux.rs` uses the existing rustix bindings, polls
+`core/fs/unix_open.rv` chooses the inotify creation flags.
+`core/fs/inotify.rv` selects a mask for explicit roots or descendants
+and classifies missing children. Check masks and field offsets with
+`cc -std=c11 -fsyntax-only tests/programs/runtime/inotify_layout.c`.
+`stdlib/modules/fs/inotify.rs` owns the three Linux calls. The shared
+`unix_poll.rs` preserves both readiness results. `watch_linux.rs` polls
 a shutdown socket with the inotify descriptor and installs a replacement
 only after all its roots register. Mark a lost watch stale so the next
 request with the same roots registers again. Run `make check-standard` for the live move, native

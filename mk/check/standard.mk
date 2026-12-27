@@ -166,6 +166,7 @@ ifneq ($(or $(findstring -linux-gnu,$(RUST_HOST)),$(findstring -linux-musl,$(RUS
 	$(CC) -std=c11 -fsyntax-only tests/programs/packages/host_linux.c
 	$(CC) -std=c11 -fsyntax-only tests/programs/runtime/space_layout.c
 	$(CC) -std=c11 -fsyntax-only tests/programs/packages/pressure_linux.c
+	$(CC) -std=c11 -fsyntax-only tests/programs/runtime/inotify_layout.c
 endif
 ifneq ($(or $(findstring -linux-,$(RUST_HOST)),$(findstring -apple-darwin,$(RUST_HOST))),)
 	$(CC) -std=c11 -fsyntax-only tests/programs/packages/temporary_unix.c

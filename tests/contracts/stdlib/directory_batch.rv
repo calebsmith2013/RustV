@@ -189,3 +189,15 @@ fn test_unix_single_child() -> result<unit> {
         ok(())
     })
 }
+
+fn test_linux_event_flags() -> result<unit> {
+    trials(|n| {
+        for arch in ["x86","x86_64","arm","aarch64","powerpc","s390x","riscv64"] {
+            test.equal(_linux_event_flags(arch),some(0x80800));
+        }
+        test.equal(_linux_event_flags("mips"),some(0x80080));
+        test.equal(_linux_event_flags("sparc64"),some(0x404000));
+        test.equal(_linux_event_flags("unknown-"+int_text(n)),none());
+        ok(())
+    })
+}

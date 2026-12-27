@@ -70,3 +70,10 @@ fn _linux_folder_flags(text arch) -> option<int> {
     let bits = _linux_open(arch)?;
     some(bits.directory | bits.nofollow | bits.cloexec)
 }
+
+// The inotify descriptor must never block a read after a cancellation
+// and must close across exec, including on targets with different flags.
+fn _linux_event_flags(text arch) -> option<int> {
+    let bits = _linux_open(arch)?;
+    some(bits.nonblock | bits.cloexec)
+}

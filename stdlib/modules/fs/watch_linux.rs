@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Linux descriptor ownership and blocking I/O for core/fs/inotify.rv.
 use super::{Change, Events};
-use rustix::fs::inotify::{self, CreateFlags};
+#[path = "inotify.rs"]
+mod inotify;
 use std::{
     collections::BTreeMap,
     net::Shutdown,
-    os::{fd::OwnedFd, unix::net::UnixStream},
+    fs::File,
+    os::unix::net::UnixStream,
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -16,8 +18,8 @@ use std::{
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/inotify.rs"));
 
-fn open() -> Result<OwnedFd, String> {
-    inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).map_err(|e| e.to_string())
+fn open() -> Result<File, String> {
+    inotify::open().map_err(|e| e.to_string())
 }
 
 struct Listener {
@@ -35,7 +37,7 @@ impl Listener {
 }
 
 pub(super) struct State {
-    initial: Option<OwnedFd>,
+    initial: Option<File>,
     paths: BTreeMap<PathBuf, bool>,
     reader: Option<Listener>,
     events: Arc<Events>,
@@ -118,17 +120,12 @@ impl Drop for State {
 mod host {
     use super::rustv::{rv_Event, RvList};
     use super::*;
-    use rustix::{
-        event::{poll, PollFd, PollFlags},
-        fs::inotify::WatchFlags as Watch,
-        io::Errno,
-    };
-    use std::{ffi::OsStr, fs, io, mem::MaybeUninit, os::unix::ffi::OsStrExt};
+    use std::{ffi::OsStr, fs, io::{self, Read}, os::unix::ffi::OsStrExt};
 
     pub(crate) type Source = Arc<Input>;
 
     pub(crate) struct Input {
-        pub(super) fd: OwnedFd,
+        pub(super) fd: File,
         pub(super) wake: UnixStream,
         pub(super) events: Arc<Events>,
         pub(super) stale: AtomicBool,
@@ -143,26 +140,21 @@ mod host {
         if source.stopping.load(Ordering::Acquire) {
             return Err("watch closed".into());
         }
-        let mut mask = Watch::ATTRIB
-            | Watch::MODIFY
-            | Watch::CREATE
-            | Watch::DELETE
-            | Watch::DELETE_SELF
-            | Watch::MOVE_SELF
-            | Watch::MOVED_FROM
-            | Watch::MOVED_TO;
-        if !root {
-            mask |= Watch::DONT_FOLLOW | Watch::ONLYDIR;
-        }
-        match inotify::add_watch(&source.fd, &name, mask) {
-            Ok(id) => Ok(Some((id as u64, !root || name.is_dir()))),
-            Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) if !root => Ok(None),
-            Err(e) => Err(format!("{}: {e}", name.display())),
+        let mask = rustv::rv__inotify_mask(root) as u32;
+        match inotify::attach(&source.fd, &name, mask) {
+            Ok(id) => Ok(Some((id, !root || name.is_dir()))),
+            Err(error) => {
+                let code = error.raw_os_error().unwrap_or_default();
+                if rustv::rv__inotify_skip(root, std::env::consts::ARCH.into(), code as u64) {
+                    return Ok(None);
+                }
+                Err(format!("{}: {error}", name.display()))
+            }
         }
     }
 
     pub(super) fn rv_detach(source: Source, id: u64) {
-        let _ = inotify::remove_watch(&source.fd, id as i32);
+        inotify::detach(&source.fd, id);
     }
 
     pub(super) fn rv_folders(name: PathBuf) -> Result<RvList<PathBuf>, String> {
@@ -223,24 +215,22 @@ mod host {
     pub(super) fn rv_receive(source: Source) -> Result<Option<RvList<rv_Event>>, String> {
         rustv::rv__inotify_receive(
             || {
-                let mut fds = [
-                    PollFd::new(&source.wake, PollFlags::IN),
-                    PollFd::new(&source.fd, PollFlags::IN),
-                ];
-                match poll(&mut fds, None) {
-                    Err(Errno::INTR) => Ok(None),
+                match crate::unix_poll::watch(&source.wake, &source.fd) {
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(None),
                     Err(e) => Err(e.to_string()),
-                    Ok(_) => Ok(Some((
-                        !fds[0].revents().is_empty() || source.stopping.load(Ordering::Acquire),
-                        fds[1].revents().contains(PollFlags::IN),
+                    Ok((stop, ready)) => Ok(Some((
+                        stop || source.stopping.load(Ordering::Acquire),
+                        ready,
                     ))),
                 }
             },
             || {
-                let mut bytes = [MaybeUninit::uninit(); 32 * 1024];
-                let data = match rustix::io::read(&source.fd, &mut bytes[..]) {
-                    Ok((filled, _)) => filled,
-                    Err(Errno::INTR | Errno::AGAIN) => return Ok(None),
+                let mut bytes = [0u8; 32 * 1024];
+                let data = match (&source.fd).read(&mut bytes) {
+                    Ok(n) => &bytes[..n],
+                    Err(e) if matches!(e.kind(), io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock) => {
+                        return Ok(None);
+                    }
                     Err(e) => return Err(e.to_string()),
                 };
                 rustv::rv__inotify_batch(

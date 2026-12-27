@@ -194,3 +194,18 @@ fn test_inotify_poll_order() -> result<unit> {
         ok(())
     })
 }
+
+fn test_inotify_registration() -> result<unit> {
+    trials(|n| {
+        test.equal(_inotify_mask(true),0xfc6);
+        test.equal(_inotify_mask(false),0x3000fc6);
+        for (arch,link) in [("x86_64",40),("aarch64",40),("sparc",62),("sparc64",62),
+                    ("mips",90),("mips64",90),("mips32r6",90),("mips64r6",90)] {
+            for code in [n%256,0,1,2,13,20,23,24,28,40,62,90] {
+                test.expect(!_inotify_skip(true,arch,code),"an explicit root cannot disappear");
+                test.equal(_inotify_skip(false,arch,code),code==2 || code==20 || code==link);
+            }
+        }
+        ok(())
+    })
+}

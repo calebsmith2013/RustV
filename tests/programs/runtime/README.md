@@ -14,3 +14,6 @@ Fixtures for command parsing, terminal streams, structured errors and the Test L
 
 [Unix process ABI](unix_process.c) checks user and group identifiers, host
 name queries, and the descriptor layout used by the worker timeout.
+
+[Linux inotify](inotify_layout.c) checks watch masks, descriptor flags,
+lookup errors and field offsets against the target headers.

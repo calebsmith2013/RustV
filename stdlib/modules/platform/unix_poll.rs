@@ -60,6 +60,15 @@ pub(super) fn wait_readable(file: &impl AsFd, millis: u64) -> io::Result<bool> {
     wait(&mut [input(file)], timeout)
 }
 
+// Watch the stop socket even when the input descriptor stays busy.
+// Report both observations so RustV can give cancellation priority.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(super) fn watch(stop: &impl AsFd, source: &impl AsFd) -> io::Result<(bool, bool)> {
+    let mut slots = [input(stop), input(source)];
+    wait(&mut slots, -1)?;
+    Ok((slots[0].received != 0, slots[1].received & POLLIN != 0))
+}
+
 #[cfg(all(test, feature = "full"))]
 mod tests {
     use super::*;
@@ -67,6 +76,19 @@ mod tests {
         io::{Read, Write},
         os::unix::net::UnixStream,
     };
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn cancellation_stays_visible_during_input() {
+        let (stop, sender) = UnixStream::pair().unwrap();
+        let (reader, mut writer) = UnixStream::pair().unwrap();
+        writer.write_all(b"event").unwrap();
+        assert_eq!(watch(&stop, &reader).unwrap(), (false, true));
+        drop(sender);
+        assert_eq!(watch(&stop, &reader).unwrap(), (true, true));
+        drop(writer);
+        assert_eq!(watch(&stop, &reader).unwrap(), (true, true));
+    }
 
     #[test]
     fn readiness_does_not_consume_data_and_reports_hangup() {

@@ -310,7 +310,7 @@ pub mod env;
 #[cfg(unix)]
 #[path = "platform/unix_process.rs"]
 mod unix_process;
-#[cfg(all(unix, feature = "full"))]
+#[cfg(all(unix, any(feature = "full", target_os = "linux", target_os = "android")))]
 #[path = "platform/unix_poll.rs"]
 mod unix_poll;
 #[cfg(unix)]

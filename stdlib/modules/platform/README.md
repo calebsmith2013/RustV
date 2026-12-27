@@ -11,3 +11,6 @@ handling. Consult [desktop](../../../docs/api/desktop.md),
 [Unix process calls](unix_process.rs) supply the effective IDs, session,
 host name and inherited display handle. [Unix polling](unix_poll.rs) waits for readiness. The pre-exec closures must use only
 async-signal-safe operations.
+
+On Linux and Android the same polling adapter watches both the
+cancellation socket and the inotify descriptor, even during event floods.

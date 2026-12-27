@@ -54,3 +54,11 @@ pub fn open_child_folder(parent: &File, name: &std::ffi::OsStr) -> io::Result<Fi
     }
     rustv_sys::open_at(parent, name, folder_flags()?)
 }
+
+/// Open a watch descriptor with close-on-exec and nonblocking reads.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub fn event_flags() -> io::Result<i32> {
+    policy::rv__linux_event_flags(consts::ARCH.into())
+        .map(|bits| bits as i32)
+        .ok_or_else(|| io::ErrorKind::Unsupported.into())
+}
