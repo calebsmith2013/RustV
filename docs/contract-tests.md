@@ -2927,6 +2927,13 @@ The display uses a private test program. The clipboard test runs without
 a desktop session. Other platforms can run individual suites but skip
 the Linux display and clipboard cases.
 
+In `stdlib.desktop`, replay 0, 1 and 2 to put the newline one byte
+before, at and one byte beyond the one-MiB limit. Each line ends
+with a four-byte character followed by the newline. The [display
+tests](../tests/contracts/stdlib/desktop.rv) check the exact keyboard
+and pointer arguments. A failed capture or invalid PNG signature must
+request the failure reason once and skip the save callback.
+
 ```sh
 python3 tools/contracts.py stdlib.history stdlib.editing stdlib.parallel stdlib.archive \
     stdlib.xml stdlib.system stdlib.glob stdlib.document stdlib.lfs stdlib.docopt \

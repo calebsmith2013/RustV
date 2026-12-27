@@ -3690,6 +3690,13 @@ installs a private loader for the runner. Keep the device paths as
 arguments to that loader. Assert the final event, EOF, the previous
 capture after a failed signature check and the new bytes on success.
 
+Run `python3 tools/contracts.py stdlib.desktop --stage 2 --from-input 0 --cases 272 --sdk-coverage --timeout 1200`.
+The direct tests in `tests/contracts/stdlib/desktop.rv` exercise fresh,
+resumed and offscreen modes in trials. Check the full argument vector
+when either device is absent. In `test_desktop_protocol`, keep the
+one-MiB event budget independent of the helper under test and count
+the calls to the reason and save callbacks separately.
+
 Keep `stdlib.system` desktop requests on the rejected side of validation. The runner clears both Linux display variables before the no-session clipboard test. The test checks them again when run independently.
 `stdlib.desktop_input` links the checks from `core/system/system.rv` directly to
 in-memory stand-ins through `COMPANIONS` and `FRAGMENTS` in

@@ -6,12 +6,6 @@ use std test;
 use std text;
 
 fn test_desktop_bindings() -> result<unit> {
-    let fresh = virtual();
-    let old = resume_virtual();
-    let image = _offscreen();
-    test.equal((fresh.mode, fresh.platform, fresh.recover), ("virtual", "xcb", false));
-    test.equal((old.mode, old.platform, old.recover), ("virtual", "xcb", true));
-    test.equal((image.mode, image.platform, image.recover), ("snapshot", "offscreen", false));
     test.equal(is_err(open("", "", "")), true);
     for bad in ["", "0/../fb1", "-1", "+1", "0 ", "８", "1\0", "2\n", "x", "0 --bind"] {
         test.equal(is_err(open("/dev/fb" + bad, "", "")), true);
@@ -21,6 +15,8 @@ fn test_desktop_bindings() -> result<unit> {
     test.equal(is_err(open("fb0", "", "")), true);
     test.equal(is_err(open("/dev/fb1", "event1", "")), true);
     trials(|n| {
+        let err(missing) = open("", "", "") else { return err("missing display accepted"); };
+        test.equal(missing,"a framebuffer is required");
         let fb = "/dev/fb" + int_text(n);
         let key = "/dev/input/event" + int_text(n);
         let pointer = "/dev/input/event" + int_text(n % 7);
@@ -31,8 +27,38 @@ fn test_desktop_bindings() -> result<unit> {
         test.equal(full.devices, ["--dev-bind", fb, fb, "--dir", "/dev/input",
                     "--dev-bind", key, key, "--setenv", "QT_QPA_EVDEV_KEYBOARD_PARAMETERS", key,
                     "--dev-bind", pointer, pointer, "--setenv", "QT_QPA_EVDEV_MOUSE_PARAMETERS", pointer]);
-        let one = open(fb, "", pointer)?;
-        test.equal(list_len(one.devices), 11);
+        let mouse = open(fb, "", pointer)?;
+        test.equal(mouse.devices, [..full.devices[..5],..full.devices[11..]]);
+        let keys = open(fb, key, "")?;
+        test.equal(keys.devices, full.devices[..11]);
+        test.expect(!basic.recover && !full.recover && !keys.recover && !mouse.recover, "new display");
+
+        // Selecting a different mode must drop every device binding.
+        // Only the explicit resume may reclaim an inactive session.
+        let display = match n%3 {
+            0 { virtual() }
+            1 { resume_virtual() }
+            _ { _offscreen() }
+        };
+        let offscreen = n%3 == 2;
+        test.equal(display.mode, if offscreen { "snapshot" } else { "virtual" });
+        test.equal(display.platform, if offscreen { "offscreen" } else { "xcb" });
+        test.equal(display.recover, n%3 == 1);
+        test.equal(list_len(display.devices),0);
+
+        let invalid = [" ","９","/","z","\0","\t","-","\n"][draw(n,1)%8];
+        let digits = int_text(n);
+        let pos = draw(n,2)%(text.byte_len(digits)+1);
+        let some(left) = text.get_range(digits,0,some(pos),false) else { return err("left split"); };
+        let some(right) = text.get_range(digits,pos,none(),false) else { return err("right split"); };
+        let suffix = left+invalid+right;
+        let bad = "/dev/input/event"+suffix;
+        for (screen,keyboard,mouse_name,prefix) in [("/dev/fb"+suffix,key,pointer,"/dev/fb"),
+                (fb,bad,pointer,"/dev/input/event"), (fb,key,bad,"/dev/input/event"),
+                (key,"","","/dev/fb"), (fb,fb,pointer,"/dev/input/event")] {
+            let err(issue) = open(screen,keyboard,mouse_name) else { return err("accepted "+suffix); };
+            test.equal(issue,"expected a numbered "+prefix+" device");
+        }
         ok(())
     })
 }
@@ -52,6 +78,15 @@ fn test_desktop_protocol() -> result<unit> {
     trials(|n| {
         let item = sample_text(n);
         test.equal(next(item + "\n")?, some(item + "\n"));
+        if n <= 2 {
+            // One byte short, exact and one over, counting the four
+            // UTF-8 bytes of the last scalar and the newline.
+            let line = text.repeat("x",1048570+n)+"🌙\n";
+            if n == 2 { test.equal(next(line),err("incomplete desktop event")); }
+            else { test.equal(next(line)?,some(line)); }
+        }
+        test.equal(next(""),ok(none::<text>()));
+        test.equal(next(item+"x"),err("incomplete desktop event"));
         let mut line = "";
         update("set", item, "ok", |k, a, b| k + "|" + a + "|" + b, |value| {
             line += value;
@@ -59,9 +94,24 @@ fn test_desktop_protocol() -> result<unit> {
         })?;
         test.equal(line, "set|" + item + "|ok\n");
         test.equal(update("", "", "", |k,a,b| item, |s| err(s)), err(item + "\n"));
-        let mut corrupt = png;
-        corrupt[n % 8] = 0;
-        test.equal(snapshot(true, corrupt, || item, || err("save")), err("SDK display capture failed: " + item));
+        let mut signature = png;
+        let kind = n%5;
+        if kind==0 { signature[draw(n,0)%8] = 0; }
+        if kind==1 { signature = signature[..draw(n,1)%8]; }
+        if kind==2 { push(signature,draw(n,2)%256); }
+        let success = kind!=3;
+        let publish = kind==4;
+        let mut reasons = 0;
+        let mut saves = 0;
+        let saved = if n%2==0 { ok(()) } else { err("save") };
+        let status = snapshot(success,signature,|| { reasons += 1; item },|| { saves += 1; saved });
+        if publish {
+            test.equal(status,saved);
+            test.equal((reasons,saves),(0,1));
+        } else {
+            test.equal(status,err("SDK display capture failed: " + item));
+            test.equal((reasons,saves),(1,0));
+        }
         ok(())
     })
 }
