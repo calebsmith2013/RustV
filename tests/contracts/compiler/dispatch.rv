@@ -261,3 +261,55 @@ fn test_compiler_loop_sources() -> result<unit> {
         ok(())
     })
 }
+
+// Keep emitted target lists, editor descriptions and catalog rows consistent.
+fn test_compiler_target_labels() -> result<unit> {
+    trials(|n| {
+        let targets = ["full","portable","sync","web","playground"];
+        let mut modes = "";
+        let mut accepted = list<text>();
+        for column in 0..5 {
+            let present = ((n>>column)&1)!=0;
+            text_append(modes,if present { "X" } else { "-" });
+            if present { push(accepted,targets[column]); }
+        }
+        test.equal(capability_targets(modes),accepted);
+        let summary = "Targets include " + text_join(accepted,", ");
+        test.equal(capability_description(modes,"-"),summary);
+        test.equal(capability_description(modes,"graphics"),summary+"\nRequires graphics support");
+        let name = "value"+int_text(n);
+        let row = capability_row(false,0,"call",name,modes,"-","",|s| "unused");
+        test.equal(row,"call "+name+"  "+text_join(accepted,", "));
+        let ok_row = capability_row(true,0,"std",name,"F----","-","",|s| "\""+s+"\"");
+        test.equal(ok_row,"{\"kind\":\"std\",\"name\":\""+name+"\",\"targets\":[\"full\"],\"requires\":null,\"installed\":true}");
+        let missing = capability_row(true,1,"sdk",name,"FP---","package","package",|s| "\""+s+"\"");
+        test.equal(missing,"{\"kind\":\"sdk\",\"name\":\""+name+"\",\"targets\":[\"full\",\"portable\"],\"requires\":\"package\",\"installed\":false}");
+        ok(())
+    })
+}
+
+// Web target errors should suggest a module list only for imports or Cargo.
+fn test_compiler_target_hints() -> result<unit> {
+    trials(|n| {
+        let names = ["the full SDK","the portable SDK","a synchronous host","compiled WebAssembly","the playground"];
+        let column = n%5;
+        for (reason,word) in [("portable","portable or full"),("full","full SDK"),("http","add http"),
+                              ("graphics","headless"),("lantern","add lantern"),("package","doctor"),("host","emit-sync")] {
+            for kind in ["call","std","sdk"] {
+                let key = if kind=="call" { "work" } else { kind+" work" };
+                let some(message) = target_problem(column,false,kind,"work",reason) else { return err("missing hint"); };
+                test.expect(text_contains(message,key+" is unavailable in "+names[column]+"\n  = "),"target label");
+                test.expect(text_contains(message,word),"component hint");
+                test.equal(text_contains(message,"--modules --web"),column==3 && kind!="call");
+                let line = capability_row(false,column,kind,"work","-----","-",reason,|v| v);
+                test.equal(line,kind+" work  \n  "+message);
+            }
+        }
+        let some(cargo) = target_problem(column,false,"feature","cargo","full") else { return err("missing cargo hint"); };
+        test.equal(text_contains(cargo,"--modules --web"),column==3);
+        test.equal(target_problem(column,false,"call","sdk_path",""),none::<text>());
+        let some(bundle) = target_problem(column,true,"call","sdk_path","") else { return err("missing bundle hint"); };
+        test.expect(text_contains(bundle,"fs.application_dir()"),"bundle path");
+        ok(())
+    })
+}

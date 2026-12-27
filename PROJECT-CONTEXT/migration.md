@@ -28,7 +28,7 @@ For the compiler run `make build/rustv2 && python3 tools/bootstrap_report.py`. T
 
 `compiler/callbacks.rv` checks named, inline and frozen callback inputs. Report the argument count before the mutation requirement on named parameters. The same file emits borrowed, relayed and native callbacks. Scan for a single use only when forwarding a read-only async parameter. The parser records a shared owner when the callback cannot move. Preserve the independent seeds in `bootstrap/parser.rs` and `bootstrap/function_values.rs`. Run `python3 tools/contracts.py compiler.callbacks`.
 
-The compiler checks target support in `compiler/targets.rv` with a Rust seed in `bootstrap/capabilities.rs`. The host reads installed pack metadata and builds diagnostic text. `python3 tests/stages/capabilities.py` compares all three stages without an SDK.
+The compiler checks target support in `compiler/targets.rv` with a Rust seed in `bootstrap/capabilities.rs`. RustV chooses the target list, diagnostic hints, editor descriptions and capability rows. The host reads installed pack metadata, quotes JSON strings and orders catalog entries. `python3 tests/stages/capabilities.py` compares the complete text and JSON output of all three stages without an SDK. Run `python3 tools/contracts.py compiler.dispatch` for target masks, bundle diagnostics and component hints.
 
 ## Native SDK packages
 

@@ -7,6 +7,7 @@ use std::ffi::OsString;
 use std::sync::OnceLock;
 
 const TARGETS: [&str; 5] = ["full", "portable", "sync", "web", "playground"];
+#[cfg(not(rv_scanner))]
 const LABELS: [&str; 5] = [
     "the full SDK",
     "the portable SDK",
@@ -177,6 +178,7 @@ impl Target {
     }
 
     pub(super) fn check(self, kind: &str, name: &str) -> Option<String> {
+        #[cfg(not(rv_scanner))]
         if self.bundle && kind == "call" && name == "sdk_path" {
             return Some("sdk_path() requires an installed SDK. Use fs.application_dir() for bundled assets.".into());
         }
@@ -188,30 +190,39 @@ impl Target {
             None => return None,
         };
         let reason = self.issue(rule, name);
-        if reason.is_empty() {
-            return None;
+        #[cfg(rv_scanner)]
+        {
+            super::scanner::rv_target_problem(
+                self.column as u64, self.bundle, kind.into(), name.into(), reason,
+            )
         }
-        let target = LABELS[self.column];
-        let label = if matches!(kind, "std" | "sdk") {
-            format!("{kind} {name}")
-        } else {
-            name.to_owned()
-        };
-        let hint = match reason.as_str() {
-            "portable" => "Build a native application with `rustv build` in a portable or full SDK.",
-            "full" => "Use `rustv build` with the full SDK.",
-            "http" => "Run `rustv sdk add http` in a matching portable kit or use the full SDK.",
-            "graphics" => "Use a graphics-enabled SDK. This is a headless SDK.",
-            "lantern" => "Install the Lantern SDK with `rustv sdk add lantern` in a matching portable kit, or use the HTML playground.",
-            "package" => "Choose an SDK that includes this package. Check `rustv doctor`.",
-            _ => "Use `rustv emit-sync` with a matching host.",
-        };
-        let modules = if self.column == 3 && (matches!(kind, "std" | "sdk") || name == "cargo") {
-            " List web standard modules with `rustv --modules --web`."
-        } else {
-            ""
-        };
-        Some(format!("{label} is unavailable in {target}\n  = {hint}{modules}"))
+        #[cfg(not(rv_scanner))]
+        {
+            if reason.is_empty() {
+                return None;
+            }
+            let target = LABELS[self.column];
+            let label = if matches!(kind, "std" | "sdk") {
+                format!("{kind} {name}")
+            } else {
+                name.to_owned()
+            };
+            let hint = match reason.as_str() {
+                "portable" => "Build a native application with `rustv build` in a portable or full SDK.",
+                "full" => "Use `rustv build` with the full SDK.",
+                "http" => "Run `rustv sdk add http` in a matching portable kit or use the full SDK.",
+                "graphics" => "Use a graphics-enabled SDK. This is a headless SDK.",
+                "lantern" => "Install the Lantern SDK with `rustv sdk add lantern` in a matching portable kit, or use the HTML playground.",
+                "package" => "Choose an SDK that includes this package. Check `rustv doctor`.",
+                _ => "Use `rustv emit-sync` with a matching host.",
+            };
+            let modules = if self.column == 3 && (matches!(kind, "std" | "sdk") || name == "cargo") {
+                " List web standard modules with `rustv --modules --web`."
+            } else {
+                ""
+            };
+            Some(format!("{label} is unavailable in {target}\n  = {hint}{modules}"))
+        }
     }
 }
 
@@ -233,6 +244,7 @@ fn has_package(name: &str) -> bool {
     false
 }
 
+#[cfg(not(rv_scanner))]
 fn supports(rule: Rule) -> impl Iterator<Item = &'static str> {
     TARGETS
         .into_iter()
@@ -242,11 +254,18 @@ fn supports(rule: Rule) -> impl Iterator<Item = &'static str> {
 
 pub(super) fn describe(name: &str) -> Option<String> {
     let rule = *inventory().get("call")?.get(name)?;
-    let mut text = format!("Targets include {}", supports(rule).collect::<Vec<_>>().join(", "));
-    if rule.requirement != "-" {
-        text.push_str(&format!("\nRequires {} support", rule.requirement));
+    #[cfg(rv_scanner)]
+    {
+        Some(super::scanner::rv_capability_description(rule.modes.into(), rule.requirement.into()))
     }
-    Some(text)
+    #[cfg(not(rv_scanner))]
+    {
+        let mut text = format!("Targets include {}", supports(rule).collect::<Vec<_>>().join(", "));
+        if rule.requirement != "-" {
+            text.push_str(&format!("\nRequires {} support", rule.requirement));
+        }
+        Some(text)
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -265,29 +284,38 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
             if query.is_some_and(|q| q != name) {
                 continue;
             }
-            let ok = selected.issue(rule, name).is_empty();
-            if json {
-                let modes = supports(rule).map(quote).collect::<Vec<_>>().join(",");
-                let condition = if rule.requirement == "-" {
-                    "null".into()
+            #[cfg(rv_scanner)]
+            rows.push(super::scanner::rv_capability_row(
+                json, selected.column as u64, kind.to_string(), name.into(),
+                rule.modes.into(), rule.requirement.into(), selected.issue(rule, name),
+                |value| quote(&value),
+            ));
+            #[cfg(not(rv_scanner))]
+            {
+                let ok = selected.issue(rule, name).is_empty();
+                if json {
+                    let modes = supports(rule).map(quote).collect::<Vec<_>>().join(",");
+                    let condition = if rule.requirement == "-" {
+                        "null".into()
+                    } else {
+                        quote(rule.requirement)
+                    };
+                    rows.push(format!(
+                        r#"{{"kind":{},"name":{},"targets":[{}],"requires":{},"installed":{}}}"#,
+                        quote(kind),
+                        quote(name),
+                        modes,
+                        condition,
+                        ok
+                    ));
                 } else {
-                    quote(rule.requirement)
-                };
-                rows.push(format!(
-                    r#"{{"kind":{},"name":{},"targets":[{}],"requires":{},"installed":{}}}"#,
-                    quote(kind),
-                    quote(name),
-                    modes,
-                    condition,
-                    ok
-                ));
-            } else {
-                let available = supports(rule).collect::<Vec<_>>().join(", ");
-                let note = selected
-                    .check(kind, name)
-                    .map(|s| format!("\n  {s}"))
-                    .unwrap_or_default();
-                rows.push(format!("{kind} {name}  {available}{note}"));
+                    let available = supports(rule).collect::<Vec<_>>().join(", ");
+                    let note = selected
+                        .check(kind, name)
+                        .map(|s| format!("\n  {s}"))
+                        .unwrap_or_default();
+                    rows.push(format!("{kind} {name}  {available}{note}"));
+                }
             }
         }
     }

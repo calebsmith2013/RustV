@@ -75,9 +75,11 @@ with TemporaryDirectory(prefix="RustV targets ") as tmp:
         shutil.copy2(driver, compiler)
         early_reader()
         assert query("--help").stdout == query("-h").stdout
-        result = json.loads(query("capabilities", "--json").stdout)
-        assert previous in (None, result)
-        previous = result
+        plain = query("capabilities").stdout
+        structured = query("capabilities", "--json").stdout
+        assert previous in (None, (plain, structured)), "stage changed capability output"
+        previous = plain, structured
+        result = json.loads(structured)
         entries = {(x["kind"], x["name"]): x for x in result["entries"]}
         assert len(entries) == len(result["entries"])
         assert entries["feature", "fixed-arrays"]["targets"] == ["full", "portable", "sync", "web", "playground"]

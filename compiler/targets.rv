@@ -66,3 +66,72 @@ fn host_libraries(text source) -> result<list<(text,text)>> {
     if set_len(required) != 0 { return err("incomplete native host library manifest"); }
     ok(files)
 }
+
+// Preserve the column order of the capability table in queries and editor help.
+fn capability_targets(text modes) -> list<text> {
+    let names = ["full","portable","sync","web","playground"];
+    let mut selected = list<text>();
+    for column in 0..5 {
+        if column < utf8.byte_len(modes) && text_byte_at(modes,column) != 45 {
+            push(selected,names[column]);
+        }
+    }
+    selected
+}
+
+// Report an optional component separately from the list of build targets.
+fn capability_description(text modes, text requirement) -> text {
+    let mut message = "Targets include " + text_join(capability_targets(modes),", ");
+    if requirement != "-" { text_append(message,"\nRequires " + requirement + " support"); }
+    message
+}
+
+// Give bundled applications a path hint before checking ordinary target support.
+fn target_problem(int column, bool bundle, text kind, text name, text reason) -> option<text> {
+    if bundle && kind=="call" && name=="sdk_path" {
+        return some("sdk_path() requires an installed SDK. Use fs.application_dir() for bundled assets.");
+    }
+    if reason=="" { return none(); }
+    let target = match column {
+        0 { "the full SDK" }
+        1 { "the portable SDK" }
+        2 { "a synchronous host" }
+        3 { "compiled WebAssembly" }
+        4 { "the playground" }
+        _ { "this target" }
+    };
+    let module = kind=="std" || kind=="sdk";
+    let label = if module { kind + " " + name } else { name };
+    let hint = match reason {
+        "portable" { "Build a native application with `rustv build` in a portable or full SDK." }
+        "full" { "Use `rustv build` with the full SDK." }
+        "http" { "Run `rustv sdk add http` in a matching portable kit or use the full SDK." }
+        "graphics" { "Use a graphics-enabled SDK. This is a headless SDK." }
+        "lantern" { "Install the Lantern SDK with `rustv sdk add lantern` in a matching portable kit, or use the HTML playground." }
+        "package" { "Choose an SDK that includes this package. Check `rustv doctor`." }
+        _ { "Use `rustv emit-sync` with a matching host." }
+    };
+    let modules = if column == 3 && (module || name == "cargo") {
+        " List web standard modules with `rustv --modules --web`."
+    } else { "" };
+    some(text_join([label," is unavailable in ",target,"\n  = ",hint,modules],""))
+}
+
+// Text and JSON share the same availability decision. Ask the driver only
+// to quote the strings using the same JSON escapes as the rest of the CLI.
+fn capability_row(bool json, int column, text kind, text name, text modes, text requirement,
+                  text reason, fn(text) -> text quote) -> text {
+    let targets = capability_targets(modes);
+    if !json {
+        let row = text_join([kind," ",name,"  ",text_join(targets,", ")],"");
+        if let some(note) = target_problem(column,false,kind,name,reason) {
+            return row + "\n  " + note;
+        }
+        return row;
+    }
+    let names = [for item in targets { quote(item) }];
+    let required = if requirement=="-" { "null" } else { quote(requirement) };
+    let installed = if reason=="" { "true" } else { "false" };
+    text_join(["{\"kind\":",quote(kind),",\"name\":",quote(name),",\"targets\":[",
+               text_join(names,","),"],\"requires\":",required,",\"installed\":",installed,"}"],"")
+}
