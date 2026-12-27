@@ -386,7 +386,11 @@ assert {"json.decode", "json.parse", "json.from_value", "json.read_zstd"} <= set
 assert all(call.startswith("json.") for call in numbers["calls"])
 records, = contracts.select(report["suites"], ["stdlib.structured_text"])
 assert {"json.next", "json.decode_bytes", "csv.decode_rows", "csv.encode_rows"} <= set(records["calls"])
-assert {name.split(".")[0] for name in records["calls"]} == {"csv", "json"}
+assert {name.split(".")[0] for name in records["calls"]} == {"csv", "json", "toml"}
+assert "test_mutated_toml_records" in records["properties"]
+assert {"toml.document", "toml.parse", "toml.set_text", "toml.get_json", "toml.render"} <= {
+    site["name"] for site in records["references"]["test_mutated_toml_records"]
+}
 files, = contracts.select(report["suites"], ["stdlib.fs_bounds"])
 assert {"fs.checked_join", "fs.find_stamped", "fs.replace_text_exact"} <= set(files["calls"])
 assert all(call.startswith("fs.") for call in files["calls"])

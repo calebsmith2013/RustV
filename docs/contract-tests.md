@@ -1137,6 +1137,15 @@ Missing indices and invalid values must leave the original text intact.
 built from individual characters. It rejects malformed suffixes and a
 129th step, then restores one entry without changing a neighboring key.
 
+Use `python3 tools/contracts.py stdlib.structured_text --stage 2 --seed 1577137 --cases 512`
+to mutate a TOML document with multibyte text and both LF and CRLF endings.
+For this input family the editable and dynamic readers must agree on
+acceptance. An error must identify a line in the input and a column no
+further than one scalar past that line. For valid documents the test adds
+a literal key containing dots, reopens the result and checks the new
+value. Removing that key from each reader's output must recover all the
+other values. The original document must still render byte for byte.
+
 Use `python3 tools/contracts.py stdlib.toml --stage 2 --from-input 0 --cases 1440 --timeout 2400`
 to cover every UTC offset from `-23:59` through `+23:59`. The JSON view
 normalizes `-00:00` to `+00:00` while the original text stays intact.

@@ -4,6 +4,7 @@ use std csv;
 use std encoding;
 use std json;
 use std text;
+use std toml;
 
 // A stream accepts several values. The single-value reader should
 // agree only when the first record has no trailing record or error.
@@ -211,5 +212,78 @@ fn test_json_typed_keys() -> result<unit> {
             return err("escaped numeric key");
         }
         ok(())
+    })
+}
+
+// The editable reader numbers lines and Unicode scalar columns from
+// one, including a possible end-of-input position after a final LF.
+fn toml_edit_error(text source, text reason) -> result<unit> {
+    let parts = text_split(reason,"\n");
+    if list_len(parts)!=2 || parts[1]=="" { return err("missing TOML diagnostic detail"); }
+    let head = "TOML parse error at line ";
+    if !text.starts_with(parts[0],head) { return err("missing TOML position"); }
+    let fields = text_split(text.drop_chars(parts[0],text.byte_len(head)),", column ");
+    if list_len(fields)!=2 { return err("invalid TOML position"); }
+    let line = parse_int(fields[0])?;
+    let column = parse_int(fields[1])?;
+    let rows = text_split(source,"\n");
+    if line==0 || line>list_len(rows) { return err("TOML line beyond input"); }
+    if column==0 || column>list_len(text.codepoints(rows[line-1]))+1 {
+        return err("TOML column beyond line");
+    }
+    ok(())
+}
+
+// Keep numeric tokens small. The signed editable reader and the
+// unsigned-capable dynamic reader should agree on these documents.
+fn check_toml_edit(bytes raw, text label, bool seed) -> result<unit> {
+    let source = bytes.utf8_lossy(raw);
+    if text.byte_len(source)>3*bytes.len(raw) { return err("lossy decoding expanded too far"); }
+    if let ok(valid) = encoding.text(raw) {
+        if source!=valid { return err("valid UTF-8 changed"); }
+    }
+    let doc = match toml.document(source) {
+        err(reason) {
+            if seed { return err(reason); }
+            let err(dynamic) = toml.parse(source) else { return err("different TOML acceptance"); };
+            if dynamic!=reason { return err("different TOML diagnostics"); }
+            return toml_edit_error(source,reason);
+        }
+        ok(doc) { doc }
+    };
+    let original = toml.parse(source)?;
+    let root = toml.query(".")?;
+    let before = option_ok_or(toml.get_json(doc,root)?,"missing TOML root")?;
+    // A top-level key longer than any insertion stays distinct from
+    // the fixture's names. Keep its dot literal in TOML and in JSON.
+    let name = "checked.key.雪.🌱";
+    let key = toml.key(root,name)?;
+    let update = toml.set_text(doc,key,label)?;
+    let rendered = toml.render(update);
+    let reopened = toml.document(rendered)?;
+    if toml.get_text(reopened,key)!=some(label) { return err("TOML edit did not survive"); }
+    // The two readers represent dates differently. For each reader,
+    // removing just the new key must restore all original values.
+    let path = json.pointer_text([name]);
+    let after = option_ok_or(toml.get_json(reopened,root)?,"lost TOML root")?;
+    if json.remove_at(json.parse(after)?,path)? != json.parse(before)? ||
+       json.remove_at(toml.parse(rendered)?,path)? != original {
+        return err("TOML edit changed a neighboring value");
+    }
+    if toml.render(doc)!=source || toml.get_json(doc,root)? !=some(before) {
+        return err("TOML edit changed the original snapshot");
+    }
+    ok(())
+}
+
+fn test_mutated_toml_records() -> result<unit> {
+    trials(|n| {
+        let eol = if n%2==0 { "\n" } else { "\r\n" };
+        let body = text_join(["# 雪","title = 'café'","[row]","key = "+int_text(n%100),
+            "items = [1, -2, 3]","pair = { ok = true, name = '🌱' }",""],eol);
+        let raw = encoding.bytes(body);
+        let label = sample_text(draw(n,11));
+        check_toml_edit(raw,label,true)?;
+        fuzz_bytes(raw,n,|edited| check_toml_edit(edited,label,false))
     })
 }

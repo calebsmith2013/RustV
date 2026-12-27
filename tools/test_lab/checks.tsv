@@ -1750,3 +1750,4 @@ Concurrency	stdlib.task	test_pair_closed_buffers	task.select_pair task.close tas
 Limits	kernel.frames	test_kernel_rgb_repack	kernel.sdl_convert_pixels	Check exact input and output lengths, RGB565 packing and bit replication
 Integrity	kernel.frames	test_kernel_pixel_identity	kernel.sdl_convert_pixels	Preserve NaN payloads, signed zero, infinities and spare bits on identical formats
 Integrity	kernel.frames	test_kernel_pixel_transfer_alpha	kernel.sdl_convert_pixels	Carry alpha unchanged through sRGB and HDR10 conversions of black pixels
+Limits	stdlib.structured_text	test_mutated_toml_records	toml.document toml.get_json toml.get_text toml.key toml.parse toml.query toml.render toml.set_text	Bound Unicode error positions and preserve neighboring values across edits to byte-mutated documents

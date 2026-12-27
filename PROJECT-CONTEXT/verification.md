@@ -421,6 +421,17 @@ with a native driver, with `--web` and a web driver, and with `--playground`
 after rebuilding the respective runtimes. The JSON fixture checks both
 precision and the original spelling of integer and boolean keys.
 
+Run `python3 tools/contracts.py stdlib.structured_text language.mutations --stage 2 --seed 1577137 --cases 512`.
+The case `test_mutated_toml_records` checks a valid seed before calling
+`fuzz_bytes`. Keep the fixture's numeric tokens small enough for both
+TOML readers. Compare values before and after each edit within each
+reader because their date representations differ. Include an empty row
+after a final LF when bounding the one-based position of a parse error.
+In `tools/contracts.py` keep TOML alongside CSV and JSON in the extra
+modules for this suite. The runner follows local helpers but only lists
+calls from those modules. `python3 tests/contract_runner.py` checks the
+TOML case references used by Test Lab.
+
 Run `python3 tools/contracts.py stdlib.filesystem --stage 2 --seed 916357 --cases 128 --sdk-coverage --timeout 1200`.
 Keep the directory transitions, scoped reads, copies and staged versions
 inside `trials` in `tests/contracts/stdlib/filesystem.rv`. The callback
