@@ -485,8 +485,32 @@ fn test_jpeg_precision_edges() -> result<unit> {
     })
 }
 
-// One interleaved sample per plane. A fixed four-bit Huffman code names
-// each difference width from 0 to 9. The first prediction is half scale.
+// A fixed four-bit Huffman code names each difference width from
+// zero to nine. A negative difference uses the complementary bits.
+fn jpeg_difference(int value, int guess) -> list<int> {
+    let diff = if value < guess { guess-value } else { value-guess };
+    let mut width = 0;
+    while (1<<width) <= diff { width += 1; }
+    let magnitude = if value < guess { (1<<width)-1-diff } else { diff };
+    let field = (width<<width) | magnitude;
+    [for bit in 0..(width+4) { (field>>(width+3-bit))&1 }]
+}
+
+// Pad a complete interval with ones. A payload byte of 255 is
+// followed by a zero so the reader cannot confuse it with a marker.
+fn jpeg_interval(mut list<int> bits) -> list<int> {
+    let mut octets = list<int>();
+    while list_len(bits)%8 != 0 { push(bits,1); }
+    for pos in 0..(list_len(bits)/8) {
+        let mut octet = 0;
+        for bit in bits[8*pos..8*pos+8] { octet = 2*octet+bit; }
+        push(octets,octet);
+        if octet == 255 { push(octets,0); }
+    }
+    octets
+}
+
+// One interleaved sample per plane, predicted from half scale.
 fn jpeg_planes(list<int> channels, int depth, int transform) -> result<bytes> {
     let count = list_len(channels);
     let mut frame = [0xff,0xc3,0,8+3*count,depth,0,1,0,1,count];
@@ -495,22 +519,10 @@ fn jpeg_planes(list<int> channels, int depth, int transform) -> result<bytes> {
     for i,value in channels {
         list_extend(frame,[i+1,0x11,0]);
         list_extend(scan,[i+1,0]);
-        let mid = 1<<(depth-1);
-        let diff = if value < mid { mid-value } else { value-mid };
-        let mut width = 0;
-        while (1<<width) <= diff { width += 1; }
-        let magnitude = if value < mid { (1<<width)-1-diff } else { diff };
-        let field = (width<<width) | magnitude;
-        for bit in 0..(width+4) { push(bits,(field>>(width+3-bit))&1); }
+        list_extend(bits,jpeg_difference(value,1<<(depth-1)));
     }
     list_extend(scan,[1,0,0]);
-    while list_len(bits)%8 != 0 { push(bits,1); }
-    for pos in 0..(list_len(bits)/8) {
-        let mut octet = 0;
-        for bit in bits[8*pos..8*pos+8] { octet = 2*octet+bit; }
-        push(scan,octet);
-        if octet == 255 { push(scan,0); }
-    }
+    list_extend(scan,jpeg_interval(bits));
     let tag = if transform == 255 { b"" } else {
         let mut header = hex"ffee000e41646f626500640000000000";
         header[15] = transform;
@@ -563,6 +575,111 @@ fn test_jpeg_predictive_colors() -> result<unit> {
         };
         let err(reason) = raster.decode(changed) else { return err("invalid predictive scan"); };
         test.equal(reason,expected_error);
+        ok(())
+    })
+}
+
+// Each restart interval holds a two by two square. Supply the first
+// three values in reading order. Predict the fourth from the seven
+// tabulated results, shifted by 512 to keep subtraction unsigned.
+fn test_jpeg_predictor_grid() -> result<unit> {
+    trials(|n| {
+        let mode = n%7;
+        let shift = (n/14)%9;
+        let depth = 8+shift;
+        let top = (1<<depth)-1;
+        let mut frame = hex"ffd8ffc3000b080004000201011100";
+        frame[6] = depth;
+        let table = hex"ffc4001d000000000a00000000000000000000000000010203040506070809";
+        let mut scan = [255,218,0,8,1,1,0,1+mode,0,shift];
+        let mut expected = list<int>();
+        let mut marker = 0;
+        for i in 0..2 {
+            // The first square has two odd negative slopes. Their
+            // halves round down. The second has an odd positive sum.
+            // Some predictions fall outside 0..255 before correction.
+            let (corner,above,left,guess) = if (n/7+i)%2==0 {
+                (199,32,104,[512+104,512+32,512+199,512-63,512+20,512-16,512+68])
+            } else {
+                (16,220,241,[512+241,512+220,512+16,512+445,512+343,512+332,512+230])
+            };
+            let offset = draw(n,2*i)%14;
+            let last = draw(n,2*i+1)%256;
+            let values = [corner+offset,above+offset,left+offset,last];
+            let prior = [512+128,512+values[0],512+values[0],guess[mode]+offset];
+            let mut bits = list<int>();
+            for k,value in values {
+                list_extend(bits,jpeg_difference(512+value,prior[k]));
+                let byte = (510*(value<<shift)+top)/(2*top);
+                list_extend(expected,[byte,byte,byte,255]);
+            }
+            list_extend(scan,jpeg_interval(bits));
+            if i==0 {
+                marker = list_len(scan)+1;
+                list_extend(scan,[255,208]);
+            }
+        }
+        let front = bytes.join([frame,table,hex"ffdd00040004"],b"");
+        let start = bytes.len(front);
+        let mut file = bytes.join([front,option_ok_or(bytes.from_octets(scan),"scan")?,hex"ffd9"],b"");
+        let raw = option_ok_or(bytes.from_octets(expected),"samples")?;
+        let image = raster.decode(file)?;
+        test.equal((image_width(image),image_height(image)),(2,4));
+        test.equal(image_bytes(image),raw);
+        test.equal(image_bytes(raster.decode_as(file,"jpeg")?),raw);
+
+        let problem = "invalid lossless JPEG predictor or point transform";
+        let (where_at,replacement,reason) = [
+            (start+7,0,problem), (start+7,8,problem), (start+8,1,problem),
+            (start+9,depth,problem), (start+marker,209,"invalid JPEG restart marker"),
+            (start-1,3,"lossless JPEG restart interval must cover complete rows")
+        ][n%6];
+        file[where_at] = replacement;
+        let err(message) = raster.decode(file) else { return err("accepted a damaged predictive scan"); };
+        test.equal(message,reason);
+        ok(())
+    })
+}
+
+// One sample per restart interval. With a one-bit code an extra
+// byte stays in the bit buffer. With a 16-bit code it stays in the
+// source, where the next marker must begin.
+fn test_jpeg_predictive_padding() -> result<unit> {
+    trials(|n| {
+        let depth = 2+n%15;
+        let shift = draw(n,1)%depth;
+        let mut frame = hex"ffd8ffc3000b080002000101011100";
+        frame[6] = depth;
+        let mut scan = hex"ffdd00040001ffda0008010100010000";
+        scan[13] = 1+n%7;
+        scan[15] = shift;
+        let mid = 1<<(depth-1);
+        let top = mid*2-1;
+        let byte = (510*mid+top)/(2*top);
+        let rgba = byte*0x01010100+255;
+        for short in [true,false] {
+            let mut table = hex"ffc40014000000000000000000000000000000000000";
+            table[if short { 5 } else { 20 }] = 1;
+            let value = if short { hex"7f" } else { hex"0000" };
+            let prefix = bytes.join([frame,table,scan,value],b"");
+            let tail = bytes.join([hex"ffd0",value,hex"ffd9"],b"");
+            let file = bytes.concat(prefix,tail);
+            let image = raster.decode_as(file,"jpeg")?;
+            test.equal((image_width(image),image_height(image)),(1,2));
+            for y in 0..2 { test.equal(image_pixel(image,0,y),rgba); }
+            let extra = bytes.join([prefix,hex"00",tail],b"");
+            let err(early) = raster.decode(extra) else { return err("extra entropy before restart"); };
+            test.equal(early,if short { "unexpected JPEG restart boundary" } else { "missing JPEG marker" });
+            if short {
+                let long = bytes.join([prefix,hex"ffd07f00ffd9"],b"");
+                let err(late) = raster.decode(long) else { return err("extra entropy at end"); };
+                test.equal(late,"long JPEG scan");
+            }
+            table[21] = 17+draw(n,2)%239;
+            let wide = bytes.join([frame,table,scan,value,tail],b"");
+            let err(width) = raster.decode(wide) else { return err("invalid prediction category"); };
+            test.equal(width,"invalid JPEG DC length");
+        }
         ok(())
     })
 }

@@ -768,6 +768,12 @@ row and column without adding a coded unit. The BigTIFF
 fixture uses two tiles per plane and a table of 64-bit offsets. A
 nonzero high word must never alias an in-range low word.
 Run `python3 tools/contracts.py stdlib.raster_jpeg --stage 2 --from-input 0 --cases 256`.
+`test_jpeg_predictor_grid` compares all seven predictors against two
+tabulated two-by-two squares. Add the same offset to each neighbor and
+its prediction. A bias of 512 keeps negative predictions representable
+without clipping. In `test_jpeg_predictive_padding` the extra byte after
+a one-bit code fits in the decoder's lookahead. After a 16-bit code
+it remains in the input. Check both error paths at the restart.
 In `test_jpeg_predictive_colors`, build one sample per plane. The
 four-bit codes in `jpeg_planes` give the width of the signed difference.
 The nine-bit fixture uses a forward transform with nonnegative sums.

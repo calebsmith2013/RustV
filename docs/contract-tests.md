@@ -3627,6 +3627,12 @@ suite](../tests/contracts/kernel/photo.rv) generates complete grayscale
 streams and checks the point transform, the sign of each difference and
 the special 16-bit category against the source samples.
 
+Run `python3 tools/contracts.py stdlib.raster_jpeg --stage 2 --from-input 0 --cases 126`
+to cross the seven predictors with point shifts from zero to eight and
+both orders of two restart intervals. Predictions can be negative or
+exceed 255 before adding the difference. The tests check every output
+byte and reject an extra byte before a restart or the end of a scan.
+
 To check predictive colors, run
 `python3 tools/contracts.py stdlib.raster_jpeg --stage 2 --from-input 0 --cases 256`.
 The tests build complete one-pixel images. Reversible color must preserve
