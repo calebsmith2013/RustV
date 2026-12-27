@@ -66,6 +66,8 @@ def declarations(directory):
 
 
 WORKSPACE = dict(declarations(ROOT / "stdlib/packages"))
+NATIVE_PACKAGES = tuple(name for name in WORKSPACE
+                        if (ROOT / "stdlib/packages" / name / "lib.rv").is_file())
 PORTABLE = {name for name, info in WORKSPACE.items() if info.get("portable")}
 RELEASE = {name for name, info in WORKSPACE.items() if info.get("release")}
 GUIDES = {name: info["guide"] for name, info in WORKSPACE.items() if "guide" in info}

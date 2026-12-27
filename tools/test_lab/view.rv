@@ -104,6 +104,7 @@ fn metrics(Report catalog, Report shown, Directory index) -> text {
             f"{lib.observed} of {lib.helpers} additional bodies hit");
     } else {
         let mut hint = f"{shown.stdlib} std";
+        if let some(packages) = shown.sdk_exports { hint += f" · {packages} SDK package calls"; }
         if let some(kernels) = shown.kernels { hint += f" · {kernels} kernel"; }
         if let some(lantern) = shown.lantern_exports { hint += f" · {lantern} Lantern"; }
         out += metric("Direct calls","branch","blue",index.tested,index.referenced,

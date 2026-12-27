@@ -618,8 +618,14 @@ def collect(*, records=None, rustv_functions=None):
             rustv_functions.update(f"{group}.{name}" for name, *_ in entries if name[0].islower())
 
     for group in SDK_PACKAGES:
-        source = ROOT / "stdlib/packages" / group / "lib.rs"
-        add_rust(group, source.read_text(), "sdk", prefix="")
+        folder = ROOT / "stdlib/packages" / group
+        if group in sdk_packages.NATIVE_PACKAGES:
+            source = (folder / "lib.rv").read_text()
+            add(group, rust_exports(source, prefix="", top_level=True, native=True), "sdk")
+            if records is not None:
+                records.update(rust_records(group, source, None, native=True))
+        else:
+            add_rust(group, (folder / "lib.rs").read_text(), "sdk", prefix="")
     sources = {}
     for module, path in rustv_sources():
         sources.setdefault(module, []).append(path)

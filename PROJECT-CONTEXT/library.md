@@ -1123,12 +1123,12 @@ The package tests force a named fallback and test a cloned handle.
 identity. Check raw Unix parent bytes in the exclusive-create callback.
 If fixture setup reports `EILSEQ`, use a Unicode parent for the disk
 round trip. This lets macOS volumes enforce their filename rules.
-`stdlib/packages/temp_space/lib.rs` checks final drops, Unix
+`tests/programs/packages/temp_space_tests.rv` checks final drops, Unix
 permissions, replacement entries and links back to moved originals.
 Replacement writers such as
 `fs.replace_text` and `io.stage`/`io.commit` install a new file, so a `File`
 handle skips cleanup. Use a path inside a retained `Directory`.
-Run `make build/mount_table.rs build/file_identity.rs build/vendor.toml` and
+Run `make build/mount_table.rs build/file_identity.rs build/vendor.toml build/pkg_temp_space.rs build/pkg_temp_space_tests.rs` and
 `RUSTV_CORE_DIR="$PWD/build" cargo test --locked --offline
 --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir
 build/cargo -p rustv_temp -p temp_space`, then check the

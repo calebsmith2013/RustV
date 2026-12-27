@@ -1,0 +1,25 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Gzip byte buffers on the SDK's blocking pool.
+
+mod compression {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../compression.rs"));
+}
+use compression::{decode, encode};
+use rustv_std::{prelude::TaskFuture, worker};
+use std::sync::Arc;
+
+// Encode a complete gzip member on a blocking worker.
+pub fn compress(Arc<[u8]> data, int level) -> TaskFuture<result<Arc<[u8]>, text>> {
+    Box::pin(worker(move || encode(&data, level).map(Arc::from)))
+}
+
+// Verify every gzip member under a common uncompressed byte budget.
+pub fn decompress(Arc<[u8]> data, int limit) -> TaskFuture<result<Arc<[u8]>, text>> {
+    Box::pin(worker(move || decode(&data, limit).map(Arc::from)))
+}
+
+#[cfg(test)]
+mod tests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/pkg_gzip_tests.rs"));
+}

@@ -10,6 +10,11 @@ documentation.
 - [Gzip](gzip/README.md), [ZIP](zip_writer/README.md) and [local HTTP](local_http/README.md).
 - [Host](host_metrics/README.md), [clock](clock_metrics/README.md), [pressure](pressure_metrics/README.md), [volume](volume_metrics/README.md) and [Windows metrics](windows_metrics/README.md).
 
+For Gzip, ZIP, temporary storage and directory trees, edit `lib.rv` in
+the package directory. The build uses [one bootstrap file](../../bootstrap/native_package.rs)
+to load each generated entry point. Follow the [Test Lab guide](../../docs/contract-tests.md#measure-bundled-sdk-packages)
+to check public functions and their runtime coverage.
+
 See [package test programs](../../tests/programs/packages/README.md)
 and the [API index](../../docs/api/README.md) for runnable examples and
 the distinction between SDK packages and standard imports.

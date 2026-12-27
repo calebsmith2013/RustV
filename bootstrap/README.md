@@ -10,6 +10,7 @@ from the repository root to build all three.
 | Native library entry points | [Cargo include](native_library.rs) loads the generated file named after each package from `RUSTV_CORE_DIR`. The package manifest sets its lint policy. |
 | Built-in functions | [Core API](../docs/api/core.md), [compiler registry](compiler.rs), [generated signatures](standard.api) |
 | Module availability | [Synchronous imports](synchronous.rs), [target table](capabilities.api) |
+| Native RustV SDK packages | [Shared bootstrap entry point](native_package.rs) and [package sources](../stdlib/packages/README.md) |
 | Project groups and local imports | [Workspace support](workspace/README.md) |
 | Editor support | [Language server](lsp/README.md) |
 | Embedded engine callbacks | [Generated bootstrap copies](lantern/README.md), [RustV sources](../native/synchronous/README.md) |

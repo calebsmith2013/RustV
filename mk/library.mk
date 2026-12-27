@@ -248,6 +248,14 @@ build/task_timers.rs: stdlib/modules/task/task_timers.rv
 build/task_children.rs: stdlib/modules/task/task_children.rv
 build/task_serial.rs: stdlib/modules/task/task_serial.rv
 build/task_error.rs: stdlib/modules/task/task_error.rv
+# Package entry points are separate from similarly named core kernels.
+RUSTV_PACKAGES := $(notdir $(patsubst %/lib.rv,%,$(sort $(wildcard stdlib/packages/*/lib.rv))))
+PACKAGE_ADAPTERS := $(addprefix build/pkg_,$(addsuffix .rs,$(RUSTV_PACKAGES)))
+PACKAGE_TESTS := $(addprefix build/pkg_,$(addsuffix _tests.rs,$(RUSTV_PACKAGES)))
+$(PACKAGE_ADAPTERS): build/pkg_%.rs: stdlib/packages/%/lib.rv
+$(PACKAGE_TESTS): build/pkg_%_tests.rs: tests/programs/packages/%_tests.rv
+SDK_INPUTS += bootstrap/native_package.rs
+
 # Native Cargo roots have the package name. Sibling platform drivers
 # resolve beside that root in each build's own generated directory.
 build/rustv_audio.rs: stdlib/audio/lib.rv
@@ -269,6 +277,7 @@ build/raster_filters.rs: stdlib/modules/raster/filters.rv
 build/qr_host.rs: stdlib/modules/qr/adapter.rv
 IMAGE_ADAPTERS := build/color_host.rs build/qr_host.rs build/raster_host.rs build/raster_filters.rs
 NATIVE_ADAPTERS += $(SDL_ADAPTERS) $(IMAGE_ADAPTERS) build/rustv_audio.rs build/rustv_audio_device.rs $(PCM_DRIVERS)
+NATIVE_ADAPTERS += $(PACKAGE_ADAPTERS) $(PACKAGE_TESTS)
 $(NATIVE_ADAPTERS): build/rustv-import $(GENERATOR_RULES)
 	$(call emit_source,build/rustv-import --project lower $(filter %.rv,$^),,,stdout)
 

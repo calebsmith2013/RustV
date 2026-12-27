@@ -1,0 +1,63 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Read and write in-memory ZIP files on the SDK worker pool.
+
+use rustv_std::{prelude::TaskFuture, worker, RvList};
+use std::sync::Arc;
+
+mod host {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../zip.rs"));
+}
+include!(concat!(env!("RUSTV_CORE_DIR"), "/zip_writer.rs"));
+
+#[derive(Clone)]
+pub struct Entry(rustv::rv_ZipFile);
+
+/// Describe a member. No filesystem access is involved.
+pub fn entry(text name, Arc<[u8]> data) -> Entry {
+    Entry(rustv::rv_entry(name, data))
+}
+
+// Check the directory budget before copying members into the ZIP writer.
+fn encode(RvList<Entry> entries, int limit) -> result<Arc<[u8]>, text> {
+    // Check the minimum directory cost before materializing a shared list.
+    rustv::rv_check_directory(len(entries) as int, limit)?;
+    let files = entries
+        .into_vec()
+        .into_iter()
+        .map(|entry| entry.0)
+        .collect();
+    rustv::rv_create(rustv::RvList::new(files), limit)
+}
+
+/// Bound the total name and payload bytes, and separately the returned archive.
+pub fn create(RvList<Entry> entries, int limit) -> TaskFuture<result<Arc<[u8]>, text>> {
+    Box::pin(worker(move || encode(entries, limit)))
+}
+
+type Members = RvList<(text, Arc<[u8]>)>;
+
+// Convert accepted UTF-8 names and verified contents to the SDK result type.
+fn decode(Arc<[u8]> data, int files, int limit) -> result<Members, text> {
+    let entries = rustv::rv_read(data, files, limit)?;
+    let mut members = Vec::with_capacity(len(entries));
+    for entry in entries.into_vec() {
+        let name = std::str::from_utf8(&entry.p_name).map_err(|e| e.to_string())?;
+        push(members, (name.to_owned(), entry.p_data));
+    }
+    ok(RvList::new(members))
+}
+
+/// Read checked (name, contents) pairs in directory order, without disk access.
+pub fn read(
+    Arc<[u8]> data,
+    int files,
+    int limit,
+) -> TaskFuture<result<RvList<(text, Arc<[u8]>)>, text>> {
+    Box::pin(worker(move || decode(data, files, limit)))
+}
+
+#[cfg(test)]
+mod tests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/pkg_zip_writer_tests.rs"));
+}

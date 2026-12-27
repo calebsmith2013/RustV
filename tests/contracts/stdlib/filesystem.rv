@@ -7,20 +7,27 @@ use std test;
 use sdk directory_tree;
 use sdk temp_space;
 
-fn temp_names() -> result<(path, path)> {
+// Return detached names only after the last cleanup handles leave scope.
+fn temp_names(int n) -> result<(path, path)> {
     let folder = await_rust(temp_space.directory())?;
     let first = temp_space.directory_path(folder);
     let file = await_rust(temp_space.file())?;
     let second = temp_space.file_path(file);
     test.expect(first != second && fs.is_directory(first)? && fs.entry_exists(second)?, "temporary handles");
-    fs.create_text(fs.join(first, "inside"), "temp")?;
+    let child = fs.join(first, "inside-" + int_text(n));
+    test.expect(fs.create_text(child, int_text(n))?, "create child");
+    test.equal(fs.read_text_bounded(child, 20)?, int_text(n));
+    test.equal(temp_space.directory_path(folder), first);
+    test.equal(temp_space.file_path(file), second);
     ok((first, second))
 }
 
 fn test_temporary_identity() -> result<unit> {
-    let (folder, file) = temp_names()?;
-    test.expect(!fs.entry_exists(folder)? && !fs.entry_exists(file)?, "stale temporary entries");
-    ok(())
+    trials(|n| {
+        let (folder, file) = temp_names(n)?;
+        test.expect(!fs.entry_exists(folder)? && !fs.entry_exists(file)?, "stale temporary entries");
+        ok(())
+    })
 }
 
 fn test_directory_tree_limits() -> result<unit> {

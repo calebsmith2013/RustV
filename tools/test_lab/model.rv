@@ -43,7 +43,7 @@ json sparse struct Report(list<Suite> suites, int stdlib, int compiler, list<tex
                           int stage, text seed, int trials, option<text> replay,
                           option<Coverage> coverage, option<f64> seconds,
                           option<text> version, option<text> started, option<Library> library,
-                          option<int> kernels, option<Library> kernel,
+                          option<int> kernels, option<Library> kernel, option<int> sdk_exports,
                           option<int> lantern_exports, option<Entries> lantern, option<Sources> sources,
                           option<FullCheck> full_check, option<int> timeout, option<TrialCalls> trial_calls,
                           option<text> source_id, option<text> from_draw, option<text> from_input,
@@ -217,8 +217,15 @@ fn valid_suite_name(text name) -> bool {
     true
 }
 
+// Library probes cover public standard modules and the SDK packages built with this runner.
+// Older reports predate separate package counts.
+fn library_count(Report report) -> int {
+    report.stdlib + option_unwrap_or(report.sdk_exports,0)
+}
+
+// Count all inventoried functions once, including separately compiled targets.
 fn entry_count(Report report) -> int {
-    report.stdlib + report.compiler + option_unwrap_or(report.kernels,0) + option_unwrap_or(report.lantern_exports,0)
+    library_count(report) + report.compiler + option_unwrap_or(report.kernels,0) + option_unwrap_or(report.lantern_exports,0)
 }
 
 copy enum CoverageArea { Compiler, Library, Kernel }
@@ -490,7 +497,8 @@ fn read_report(path file) -> result<Report> {
             if !manifest_path(name) || !valid_digest(id) { return err("Invalid source file record."); }
         }
     }
-    if report.stdlib > 1000000000 || report.compiler > 1000000000 ||
+    if report.stdlib > 1000000000 || option_unwrap_or(report.sdk_exports,0) > 1000000000 ||
+       report.compiler > 1000000000 ||
        option_unwrap_or(report.kernels,0) > 1000000000 || option_unwrap_or(report.lantern_exports,0) > 1000000000 ||
        list_len(report.missing) > entry_count(report) { return err("Invalid source inventory."); }
     if report.stage > 2 || report.trials == 0 || report.trials > 100000 || !decimal(report.seed) {
@@ -533,7 +541,7 @@ fn read_report(path file) -> result<Report> {
         }
     }
     if let some(lib) = report.library {
-        if !valid_entries(lib,report.stdlib) { return err("Invalid library coverage."); }
+        if !valid_entries(lib,library_count(report)) { return err("Invalid library coverage."); }
     }
     if let some(kernel) = report.kernel {
         if !valid_entries(kernel,option_unwrap_or(report.kernels,0)) { return err("Invalid kernel coverage."); }

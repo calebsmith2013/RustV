@@ -14,7 +14,7 @@ fn check_area(text name) -> text {
 fn area_total(Report report, text area) -> int {
     match area {
         "compiler" { report.compiler }
-        "stdlib" { report.stdlib }
+        "stdlib" { library_count(report) }
         "kernel" { option_unwrap_or(report.kernels, 0) }
         "lantern" { option_unwrap_or(report.lantern_exports, 0) }
         _ { 0 }

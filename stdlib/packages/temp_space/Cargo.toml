@@ -9,7 +9,10 @@ portable = true
 guide = "Files and commands"
 
 [lib]
-path = "lib.rs"
+path = "../../../bootstrap/native_package.rs"
+
+[lints.rust]
+unsafe_code = "forbid"
 
 [dependencies]
 rustv_std = { path = "../.." }

@@ -83,7 +83,7 @@ def trial_environment(args):
 # Native SDK adapters keep their spelling when lowered. Both the RustV
 # source and the lowered module must name the same methods, even when two
 # implementations provide rv_invoke. Bodies use ordinary block syntax.
-NATIVE_ADAPTER = ("stdlib/modules/", "stdlib/audio/", "stdlib/audio_device/")
+NATIVE_ADAPTER = ("stdlib/modules/", "stdlib/audio/", "stdlib/audio_device/", "stdlib/packages/")
 NATIVE_ITEM = re.compile(
     r"^impl(?=[\s<])([^{;]*)\{|^(\})|"
     r"^[ \t]*(?:pub(?:\([^)]+\))?[ \t]+)?(?:(?:async|unsafe|const|extern)[ \t]+)*"
@@ -331,6 +331,24 @@ def standard_functions(root=ROOT, *, owners=None):
     return functions
 
 
+def package_sources(root=ROOT):
+    """Only advertise packages compiled and instrumented by the contract SDK."""
+    for name in docs_api.sdk_packages.NATIVE_PACKAGES:
+        yield name, root / "stdlib/packages" / name / "lib.rv"
+
+
+def package_functions(root=ROOT, *, owners=None):
+    """Keep package imports independent of the standard module count."""
+    functions = {}
+    for name, path in package_sources(root):
+        source = path.read_text(encoding="utf-8")
+        entries = docs_api.rust_exports(source, prefix="", top_level=True, native=True)
+        calls = functions[name] = {f"{name}.{item}" for item, *_ in entries}
+        if owners is not None:
+            owners.update(dict.fromkeys(calls, path.relative_to(root).as_posix()))
+    return functions
+
+
 def lantern_functions(root=ROOT, *, owners=None):
     """The headless core module is separate from the optional window bindings."""
     names = {}
@@ -350,7 +368,7 @@ class Measurement:
         self.sdk = sdk
         self.root = root
         self.origins = {}
-        self.public = set().union(*standard_functions(root).values())
+        self.public = set().union(*standard_functions(root).values(), *package_functions(root).values())
         self.lantern = lantern_functions(root)
         self.helpers = set()
         self.hits = set()
@@ -390,6 +408,8 @@ class Measurement:
     def generate(self):
         public_sources = {path.relative_to(ROOT).as_posix(): module
                           for module, path in docs_api.rustv_sources()}
+        public_sources.update((path.relative_to(self.root).as_posix(), name)
+                              for name, path in package_sources(self.root))
         entries = set()
 
         def symbols(sources):
@@ -519,7 +539,7 @@ def compile_sdk(sdk, stage):
     env.pop("LIBGIT2_NO_VENDOR", None)
     env.setdefault("CARGO_BUILD_JOBS", "4")
     crates = ["rustv_std", "rustv_modules", "rustv_audio", "rustv_parquet"]
-    packages = ["gzip", "zip_writer", "temp_space", "directory_tree"]
+    packages = list(docs_api.sdk_packages.NATIVE_PACKAGES)
     command = ["cargo", "build", "--offline", "--locked", "--config", BUILD / "vendor.toml",
                "--config", "paths=" + json.dumps([str(patched)]), "--config", "profile.dev.opt-level=0",
                "--manifest-path", ROOT / "stdlib/Cargo.toml", "--target-dir", target,

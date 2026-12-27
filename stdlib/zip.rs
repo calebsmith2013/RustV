@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Adapt owned ZIP members to the borrowed RustV compression kernels.
+// Adapt owned ZIP members to the borrowed RustV compression kernels.
 use std::sync::Arc;
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/compression.rs"));

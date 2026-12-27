@@ -566,6 +566,7 @@ def suite_sources(root, name, calls, owners):
 def catalog(root=ROOT):
     owners = {}
     public = contract_coverage.standard_functions(root, owners=owners)
+    packages = contract_coverage.package_functions(root, owners=owners)
     compiler = compiler_functions(root)
     owners.update(("compiler." + name, path.relative_to(root).as_posix())
                   for name, (path, _, _) in compiler.items())
@@ -603,6 +604,12 @@ def catalog(root=ROOT):
                 if module in targets:
                     pattern = rf"\b{alias or module}\.(\w+)\s*(?:::<|\()"
                     patterns.append((pattern, {fn.split(".", 1)[1]: fn for fn in public.get(module, ())}))
+            # A suite can use a package alongside a standard namespace.
+            # Look up each spelling only in the family actually imported.
+            for package, alias in re.findall(r"\buse sdk (\w+)(?: as (\w+))?;", source):
+                if package in packages:
+                    pattern = rf"\b{alias or package}\.(\w+)\s*(?:::<|\()"
+                    patterns.append((pattern, {fn.split(".", 1)[1]: fn for fn in packages[package]}))
         calls, references = case_references(source, cases, patterns)
         covered.update(calls)
         suites.append(dict(name=name, source=path.relative_to(root).as_posix(),
@@ -610,11 +617,12 @@ def catalog(root=ROOT):
                            input_files=suite_sources(root, name, calls, owners),
                            properties=cases if area == "kernel" else list(property_cases(source))))
     std = set().union(*public.values())
-    return dict(suites=suites, stdlib=len(std), compiler=len(frontend), kernels=len(exports),
+    sdk = set().union(*packages.values())
+    return dict(suites=suites, stdlib=len(std), sdk_exports=len(sdk), compiler=len(frontend), kernels=len(exports),
                 lantern_exports=len(lantern), winhttp=contract_winhttp.catalog(root),
                 android_http=contract_winhttp.catalog(root, android=True), **source_manifest(root),
                 boundary_inputs=list(trial_sequence(0, 0, None)),
-                missing=sorted((std | set(frontend.values()) | set(exports.values()) | set(lantern.values())) - covered))
+                missing=sorted((std | sdk | set(frontend.values()) | set(exports.values()) | set(lantern.values())) - covered))
 
 
 class CoverageTrace(list):
@@ -1796,7 +1804,8 @@ def run(args, parser, root):
         report["from_input"] = str(args.from_input)
     success = bool(suites) and not (args.strict and report["missing"])
     if not args.json and not args.progress_json:
-        print(f'{report["stdlib"]} std, {report["kernels"]} kernel, {report["lantern_exports"]} Lantern '
+        print(f'{report["stdlib"]} std, {report["sdk_exports"]} SDK package, '
+              f'{report["kernels"]} kernel, {report["lantern_exports"]} Lantern '
               f'and {report["compiler"]} compiler functions, '
               f'{len(report["missing"])} without direct calls in the full inventory', flush=True)
         if args.strict and report["missing"]:

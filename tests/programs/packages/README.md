@@ -12,4 +12,16 @@ Programs that import SDK packages to inspect directories, files and system metri
 - [`volume_metrics.rv`](volume_metrics.rv) and the [macOS mount layout check](mount_layout.c)
 - [`gzip.rv`](gzip.rv)
 
+## Native package checks
+
+These RustV modules run inside their packages so they can inspect private state.
+
+- [Directory traversal](directory_tree_tests.rv) checks batches and cursor state.
+- [Gzip](gzip_tests.rv) checks member handling and decode limits.
+- [Temporary storage](temp_space_tests.rv) checks cleanup and replacement paths.
+- [ZIP](zip_writer_tests.rv) checks archive layout and member validation.
+
+Run `make check-standard` from the repository root. See also the
+[public function trials](../../../docs/contract-tests.md#measure-bundled-sdk-packages).
+
 [Program index](../README.md) · [Test drivers](../../README.md)

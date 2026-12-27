@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Allocate buffers for the RustV compression kernels. Only the requested
-//! output length crosses the boundary. An untrusted trailer cannot allocate.
+// Allocate buffers for the RustV compression kernels. Only the requested
+// output length crosses the boundary. An untrusted trailer cannot allocate.
 include!(concat!(env!("RUSTV_CORE_DIR"), "/compression.rs"));
 
 fn buffer(bytes: u64) -> Result<Vec<u8>, String> {

@@ -30,6 +30,23 @@ For the compiler run `make build/rustv2 && python3 tools/bootstrap_report.py`. T
 
 The compiler checks target support in `compiler/targets.rv` with a Rust seed in `bootstrap/capabilities.rs`. The host reads installed pack metadata and builds diagnostic text. `python3 tests/stages/capabilities.py` compares all three stages without an SDK.
 
+## Native SDK packages
+
+`tools/sdk_packages.py` discovers packages with `lib.rv` in the workspace.
+`mk/library.mk` and `tools/build_portable_sdk.py` lower those files to
+`pkg_NAME.rs` for `bootstrap/native_package.rs`. The prefix prevents a
+collision with core kernels. Native tests live in
+`tests/programs/packages/NAME_tests.rv`. Keep package names separate
+from standard module names in probe reports. `tools/contracts.py` resolves
+`use sdk` imports independently and emits `sdk_exports`. Test Lab reads
+older reports as zero package entries. The first four packages are
+`gzip`, `zip_writer`, `temp_space` and `directory_tree`. These changes
+move the entry points and tests. Track platform helpers and dependencies
+separately. Run `python3 tests/contract_runner.py` and the
+[package checks](../docs/contract-tests.md#measure-bundled-sdk-packages).
+Add a new package to the measured SDK only after its tests and review
+entries are ready.
+
 ## Standard library ports
 
 - `core/runtime/service_policy.rv` quotes Windows timer arguments as UTF-16, including unpaired surrogates. Keep trailing backslashes and embedded quotes round-trippable through `core/cli/windows_arguments.rv`. Run `python3 tools/contracts.py stdlib.windows_arguments`. `stdlib/modules/platform/service_shell.rs` uses the Windows SDK layout of [IShellLinkW](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nn-shobjidl_core-ishelllinkw) and [IPersistFile](https://learn.microsoft.com/en-us/windows/win32/api/objidl/nn-objidl-ipersistfile). Release both interfaces before [balancing COM initialization](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-coinitializeex). Use the SDK GUIDs from `uuid` and the apartment routines from `ole32`. `_shortcut_check` rejects non-files and entries above 64 KiB before invoking the Shell. On Windows run `python tests/library/service_shell.py` without a vendor mirror. It reads and writes a temporary file without installing a shortcut.

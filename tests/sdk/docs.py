@@ -167,8 +167,10 @@ for pin in ("stdlib/lantern.lock", "stdlib/sdl.lock"):
     assert f"#source/{pin}" in manual["pages"]["lantern"]["html"]
     assert manual["sources"][pin] == (ROOT / pin).read_text()
 contracts = manual["pages"]["contract-tests"]["html"]
-for path in ("tests/contracts/support.rv", "tools/stdlib_progress.py", "tests/compiler/compiler_fuzz.py"):
+for path in ("tests/contracts/support.rv", "tools/stdlib_progress.py", "tests/compiler/compiler_fuzz.py",
+             "tools/test_lab/checks.tsv"):
     assert f"#source/{path}" in contracts and path in manual["sources"], path
+    assert manual["sources"][path] == (ROOT / path).read_text(), path
 assert api["cli.parse"]["returns"] == "result<cli.Matches, cli.Diagnostic>"
 assert api["hash.read"]["types"] == ["hash.Blake3", "io.Reader"]
 assert api["hash.update"]["browser"] and not api["hash.read"]["browser"]

@@ -638,6 +638,36 @@ Keep the three HTML files together if you move the directory.
 The command applies the same checks as `--verify-full` before saving
 the pages. It leaves existing directories and the last saved run intact.
 
+## Measure bundled SDK packages
+
+Test Lab lists the native RustV exports of four `use sdk` packages. In
+**Browse**, search for `gzip.decompress` to jump to its tests. In the
+library coverage view, open `stdlib/packages/gzip/lib.rv` to see which
+functions ran. Use the same steps for the other packages.
+
+| Package | What the reviewed trials check |
+| --- | --- |
+| [gzip](api/gzip.md) | Member checksums, truncated streams and the total decoded byte limit |
+| [zip_writer](api/zip_writer.md) | ZIP directory offsets, ambiguous names and extraction limits |
+| [temp_space](api/temp_space.md) | Path identity and cleanup after the last handle goes away |
+| [directory_tree](api/directory_tree.md) | Rejected batch sizes leave a traversal ready to resume |
+
+Build Test Lab and measure these packages together.
+
+```sh
+make compiler build/rustv2 build/contracts/test-lab
+python3 tools/contracts.py stdlib.filesystem stdlib.compression \
+    --stage 2 --cases 128 --sdk-coverage --timeout 3600 \
+    --report build/contracts/packages.json
+build/contracts/test-lab --verify-checks stdlib.gzip stdlib.zip_writer \
+    stdlib.temp_space stdlib.directory_tree build/contracts/packages.json
+```
+
+The JSON field `sdk_exports` counts public package functions separately
+from `stdlib`. Older reports omit it. An explicit call in a test counts
+toward discovery. The review step also requires execution during the named
+trial. A passing trial establishes the stated behavior for the tested inputs.
+
 ## Compare test results
 
 Choose the run to inspect under **Recent runs**. Test Lab compares it
@@ -5376,7 +5406,7 @@ records. To replay a declaration, use its seed with `--cases 1`.
 
 ## Read the evidence
 
-- `--list --json` reports cases, source files, explicit function calls and missing names. Each suite’s `properties` list identifies test cases that request input trials. Discovery uses the same module registry and export rules as the [migration inventory](../tools/stdlib_progress.py). It counts public `std` functions with RustV bodies, including those using host operations. Constructors, prelude built-ins, private helpers, engine bindings and SDK packages are outside that count.
+- `--list --json` reports cases, source files, explicit function calls and missing names. Each suite’s `properties` list identifies test cases that request input trials. Discovery uses the same module registry and export rules as the [migration inventory](../tools/stdlib_progress.py). It counts public `std` functions with RustV bodies, including those using host operations. Constructors, prelude built-ins, private helpers, engine bindings and SDK packages are outside that count. See [bundled package coverage](#measure-bundled-sdk-packages) for the separate SDK inventory.
 - Compiler suites link the current `compiler/*.rv` sources into the test program. The runner reads native LCOV data and reports executed compiler lines, branch outcomes and functions with no line hit. A direct call in a test file is a source reference. It does not measure the paths inside an installed library.
 - `--strict` checks the full inventory and fails on missing direct calls, compiler functions with no line hit or kernel exports with no entry hit. Adding `--measure-stdlib` also requires an execution hit on each tracked public RustV standard library and core Lantern function. Use `--list --strict` for a source-only check. With `--json`, seeds and replay inputs are decimal strings to preserve all 64 bits.
 - The source inventory includes RustV's Lantern bindings and the SDL slices in `stdlib/sdl/src`. Initializing the separate `stdlib/lantern` and `stdlib/rustv-sdl` repositories leaves the inventory and run fingerprint unchanged.

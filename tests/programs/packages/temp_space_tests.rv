@@ -1,0 +1,124 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::*;
+use std::fs;
+
+#[test]
+fn directory_is_removed_after_its_last_handle_drops() {
+    let directory = create_directory().unwrap();
+    let path = directory_path(directory.clone());
+    let copy = directory.clone();
+    drop(directory);
+    assert!(path.is_dir());
+    drop(copy);
+    assert!(!path.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn directory_is_private() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = create_directory().unwrap();
+    let mode = directory_path(directory.clone())
+        .metadata()
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o077, 0);
+}
+
+#[test]
+fn file_is_removed_after_its_last_handle_drops() {
+    let file = create_file().unwrap();
+    let path = file_path(file.clone());
+    let copy = file.clone();
+    drop(file);
+    assert!(path.is_file());
+    drop(copy);
+    assert!(!path.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn file_is_private() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let file = create_file().unwrap();
+    let mode = file.0.path().metadata().unwrap().permissions().mode();
+    assert_eq!(mode & 0o077, 0);
+}
+
+#[test]
+fn independently_created_paths_are_distinct() {
+    let first_directory = create_directory().unwrap();
+    let second_directory = create_directory().unwrap();
+    let first_file = create_file().unwrap();
+    let second_file = create_file().unwrap();
+    assert_ne!(
+        directory_path(first_directory),
+        directory_path(second_directory)
+    );
+    assert_ne!(file_path(first_file), file_path(second_file));
+}
+
+#[test]
+fn replacement_directory_survives_the_last_handle() {
+    let holding = create_directory().unwrap();
+    let directory = create_directory().unwrap();
+    let path = directory_path(directory.clone());
+    let moved = holding.0.path().join("moved");
+    fs::rename(&path, &moved).unwrap();
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("replacement"), b"keep").unwrap();
+    let copy = directory.clone();
+    drop(directory);
+    assert!(path.is_dir());
+    drop(copy);
+    assert_eq!(fs::read(path.join("replacement")).unwrap(), b"keep");
+    assert!(moved.is_dir());
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn replacement_file_survives_the_last_handle() {
+    let holding = create_directory().unwrap();
+    let file = create_file().unwrap();
+    let path = file_path(file.clone());
+    let moved = holding.0.path().join("moved");
+    fs::rename(&path, &moved).unwrap();
+    fs::write(&path, b"keep").unwrap();
+    let copy = file.clone();
+    drop(file);
+    assert!(path.is_file());
+    drop(copy);
+    assert_eq!(fs::read(&path).unwrap(), b"keep");
+    assert!(moved.is_file());
+    fs::remove_file(path).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinks_to_original_entries_survive_cleanup() {
+    use std::os::unix::fs::symlink;
+
+    let holding = create_directory().unwrap();
+    let directory = create_directory().unwrap();
+    let file = create_file().unwrap();
+    let directory_path = directory_path(directory.clone());
+    let file_path = file_path(file.clone());
+    let moved_directory = holding.0.path().join("directory");
+    let moved_file = holding.0.path().join("file");
+    fs::rename(&directory_path, &moved_directory).unwrap();
+    fs::rename(&file_path, &moved_file).unwrap();
+    symlink(&moved_directory, &directory_path).unwrap();
+    symlink(&moved_file, &file_path).unwrap();
+    drop(directory);
+    drop(file);
+    assert!(fs::symlink_metadata(&directory_path).unwrap().is_symlink());
+    assert!(fs::symlink_metadata(&file_path).unwrap().is_symlink());
+    assert!(moved_directory.is_dir());
+    assert!(moved_file.is_file());
+    fs::remove_file(directory_path).unwrap();
+    fs::remove_file(file_path).unwrap();
+}

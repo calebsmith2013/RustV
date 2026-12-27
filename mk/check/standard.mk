@@ -206,7 +206,7 @@ ifneq ($(findstring -apple-darwin,$(RUST_HOST)),)
 	$(CC) -std=c11 -fsyntax-only tests/programs/packages/host_layout.c
 	$(CC) -std=c11 -fsyntax-only tests/programs/runtime/space_layout.c
 endif
-	RUSTV_CORE_DIR="$(abspath build)" cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p clock_metrics -p directory_reader -p directory_tree -p file_metadata -p host_metrics -p volume_metrics -p pressure_metrics -p windows_metrics -p rustv_temp -p temp_space
+	RUSTV_CORE_DIR="$(abspath build)" cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p clock_metrics -p directory_reader -p directory_tree -p file_metadata -p host_metrics -p volume_metrics -p pressure_metrics -p windows_metrics -p rustv_temp -p temp_space -p gzip -p zip_writer
 	@set -e; for stage in 0 1 2; do \
 		build/rustv$$stage build --sdk-only tests/programs/packages/clock_metrics.rv -o build/test-clock-metrics; \
 		build/test-clock-metrics; \

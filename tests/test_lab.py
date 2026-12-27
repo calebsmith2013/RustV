@@ -591,7 +591,8 @@ def export(work):
     suite["properties"] = [suite["cases"][0], *suite["cases"][2:]]
     fixture["seconds"] = 0.01
     assert "bytes.concat" in suite["calls"]
-    fixture["library"] = dict(public=fixture["stdlib"], executed=fixture["stdlib"] - 2,
+    public = fixture["stdlib"] + fixture["sdk_exports"]
+    fixture["library"] = dict(public=public, executed=public - 2,
                               helpers=2, observed=1, missing=["bytes.concat", "example.size"],
                               source_only=["core/example.rv/source_only"],
                               untouched=["core/example.rv/<b>hidden</b>"])
@@ -635,11 +636,12 @@ def export(work):
         failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
         assert failed.returncode and b"Invalid source identifier" in failed.stderr
         assert page.read_text(encoding="utf-8") == html
-    for change in (dict(compiler=(1 << 64) - 1), dict(compiler=0, stdlib=0, kernels=0,
-                                                       lantern_exports=0, missing=["extra"])):
+    for change in (dict(compiler=(1 << 64) - 1), dict(sdk_exports=(1 << 64) - 1),
+                   dict(compiler=0, stdlib=0, sdk_exports=0, kernels=0,
+                        lantern_exports=0, missing=["extra"])):
         source.write_text(json.dumps({**fixture, **change}), encoding="utf-8")
         failed = subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, timeout=45)
-        assert failed.returncode and b"Invalid source inventory" in failed.stderr
+        assert failed.returncode and b"Invalid source inventory" in failed.stderr, (change, failed)
         assert page.read_text(encoding="utf-8") == html
     assert "<script>bad()" not in html and "&lt;script&gt;bad()&lt;/script&gt;" in html
     assert "core/example.rv/&lt;b&gt;hidden&lt;/b&gt;" in html
@@ -936,7 +938,7 @@ def export(work):
     # Keep the two inventories and their trial evidence independent.
     entry = dict(sample, name="bytes.len", source="core/bytes.rv")
     sdk = dict(coverage, functions=[entry])
-    detailed = dict(focused, stdlib=1, lantern_exports=0, sdk_coverage=sdk,
+    detailed = dict(focused, stdlib=1, sdk_exports=0, lantern_exports=0, sdk_coverage=sdk,
                     library=dict(public=1, executed=1, helpers=0, observed=0, missing=[], untouched=[]),
                     lantern=dict(public=0, executed=0, missing=[]))
     source.write_text(json.dumps(detailed), encoding="utf-8")
@@ -1021,6 +1023,7 @@ def export(work):
     fixture.pop("source_id")
     fixture.pop("file_ids")
     fixture["version"] = "old-version"
+    fixture.pop("sdk_exports")
     fixture["stdlib"] = 42
     source.write_text(json.dumps(fixture), encoding="utf-8")
     subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)

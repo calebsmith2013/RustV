@@ -214,6 +214,7 @@
 
 ### Changed
 
+- [Test Lab](docs/contract-tests.md#measure-bundled-sdk-packages) tracks the 11 public functions of `use sdk gzip`, `zip_writer`, `directory_tree` and `temp_space` separately from standard imports. All four package entry points and their native tests now build from RustV. Existing imports and calls are unchanged. The offline manual includes Test Lab’s review checklist so the contract guide opens it without a checkout.
 - Switching between `make compiler` and `make direct-sdk` reuses matching dependency builds. Each SDK keeps its own libraries and record format.
 - The [Playground WebAssembly bindings](playground/wasm/README.md) now build from RustV. Once the importer is available, the RustV builder links the browser compiler without invoking Cargo. The browser loads the same compiler entry points, numeric operations, media tools and SDK request protocol.
 - [Compiled browser programs](docs/cli.md#export-a-console-program) share a RustV worker runtime for text and games. A download with a missing or unusable filename now uses `rustv-output.bin`. An oversized file clears the pending offer.

@@ -196,7 +196,11 @@ class Manual:
             return path.relative_to(DOCS).as_posix()
         if path.is_dir():
             path = self.local(path / ("README.md" if (path / "README.md").exists() else "Cargo.toml"))
-        if path.suffix not in {".md", ".toml", ".lock", ".rs", ".rv", ".rvp", ".py", ".patch", ".sh", ".js", ".json", ".c", ".cmake"}:
+        # The public review list is the only tabular source in the manual.
+        checklist = ROOT / "tools" / "test_lab" / "checks.tsv"
+        if path != checklist and path.suffix not in {
+                ".md", ".toml", ".lock", ".rs", ".rv", ".rvp", ".py", ".patch",
+                ".sh", ".js", ".json", ".c", ".cmake"}:
             raise ValueError(f"unexpected source file {path}")
         key = path.relative_to(ROOT).as_posix()
         self.sources[key] = path.read_text()

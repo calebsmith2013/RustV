@@ -663,6 +663,11 @@ python3 tools/extend_portable_sdk.py --sdk build/host --package file_metadata --
 build/files-kit/rustv1 build --sdk-only tests/programs/packages/file_metadata.rv -o build/file-sample
 ```
 
+For [gzip](api/gzip.md), the extension tool lowers the RustV package
+with the kit's `rustv-import`. When extending a kit without that executable,
+first run `make build/rustv-import` in the checkout. The extension uses
+the checkout importer for the package and the kit's driver for the codec.
+
 The extension tool copies the trusted SDK, compiles only the new binding
 as an rlib for each installed target and records each digest in
 `sdk.version`. It uses the kit's embedded compiler if present, otherwise

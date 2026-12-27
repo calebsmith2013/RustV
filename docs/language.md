@@ -904,7 +904,7 @@ fn main() {
 The example prints `2`. Calling `start.next()` again produces a counter
 at `1`. A generic value captured by a stored function needs the `send`
 bound. A closure can follow an early-return `if` directly.
-[HTTP handlers](api/http.md#httpserve) can capture data this way to share
+[HTTP handlers](api/http.md#serve-a-local-route) can capture data this way to share
 a prepared response across requests.
 
 ## Callback parameters

@@ -1,5 +1,12 @@
 # Editor tools
 
+## Include the review checklist
+
+The contract guide links to `tools/test_lab/checks.tsv`. `Manual.destination`
+in `tools/build_docs.py` permits only that exact TSV file after resolving the
+repository path. `make docs` and `python3 tests/sdk/docs.py` check that the
+offline link opens the list from the same checkout.
+
 ## Stage a documentation preview
 
 Keep the most recent release at the site root and stage a development

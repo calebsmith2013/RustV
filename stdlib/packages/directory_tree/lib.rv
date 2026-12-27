@@ -1,0 +1,81 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Traverse directory trees in bounded batches without following symbolic links.
+
+mod tree_walk {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tree_walk.rs"));
+}
+use rustv_std::{prelude::TaskFuture, RvList};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+use tree_walk::rustv as tree;
+
+#[derive(Clone)]
+pub struct Reader(Arc<Mutex<option<tree::rv_Walk>>>);
+
+#[derive(Clone)]
+pub struct Entry {
+    pub PathBuf p_path,
+    pub int p_depth,
+    pub text p_kind,
+}
+
+#[derive(Clone)]
+pub struct Batch {
+    pub RvList<Entry> p_entries,
+    pub int p_skipped,
+    pub bool p_finished,
+}
+
+// Open one cursor whose state is shared by all reader handles.
+fn open_reader(PathBuf root) -> result<Reader, text> {
+    let entries = tree::rv_start(tree_walk::root_name(root))?;
+    ok(Reader(Arc::new(Mutex::new(some(entries)))))
+}
+
+/// Start a recursive cursor. The root must be a directory, not a final symbolic link.
+pub fn open(PathBuf root) -> TaskFuture<result<Reader, text>> {
+    Box::pin(rustv_std::worker(move || open_reader(root)))
+}
+
+/// Return up to 4096 entries in native traversal order. Symbolic links are reported, not followed.
+pub fn next(Reader reader, int limit) -> TaskFuture<result<Batch, text>> {
+    Box::pin(rustv_std::worker(move || read_batch(reader, limit)))
+}
+
+// Hold the cursor lock until the traversal returns an updated or unchanged state.
+fn read_batch(Reader reader, int limit) -> result<Batch, text> {
+    let mut cursor = reader
+        .0
+        .lock()
+        .map_err(|_| "directory tree reader unavailable")?;
+    // Move the whole cursor while holding the lock. A rejected limit
+    // returns the original cursor, including any buffered siblings.
+    let walk = ok_or(cursor.take(), "directory tree reader unavailable")?;
+    let (next, result) = tree::rv_batch(walk, limit);
+    *cursor = some(next);
+    drop(cursor);
+    let batch = result?;
+    let entries = batch
+        .p_entries
+        .into_vec()
+        .into_iter()
+        .map(|item| Entry {
+            p_path: item.p_name,
+            p_depth: item.p_depth,
+            p_kind: item.p_kind,
+        })
+        .collect();
+    ok(Batch {
+        p_entries: RvList::new(entries),
+        p_skipped: batch.p_skipped,
+        p_finished: batch.p_finished,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/pkg_directory_tree_tests.rs"));
+}

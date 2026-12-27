@@ -33,13 +33,21 @@ def package(name):
             fs_gate = 'target_os="linux"'
         else:
             raise ValueError(f"{name} needs a normal SDK build")
+    binding = entry = "lib.rs"
+    allowed_keys = {"package", "lib", "dependencies", "target"}
+    if name in sdk_packages.NATIVE_PACKAGES:
+        binding = "lib.rv"
+        entry = "../../../bootstrap/native_package.rs"
+        allowed_keys.add("lints")
+        if manifest.get("lints") != {"rust": {"unsafe_code": "forbid"}}:
+            raise ValueError(f"{name} needs a normal SDK build")
     if (info["name"] != name or metadata.get("portable") is not True
             or metadata.get("precompiled-deps") is not True
-            or set(manifest) - {"package", "lib", "dependencies", "target"}
-            or manifest.get("lib") != {"path": "lib.rs"}
+            or set(manifest) - allowed_keys
+            or manifest.get("lib") != {"path": entry}
             or "build" in info or (path / "build.rs").exists()):
         raise ValueError(f"{name} needs a normal SDK build")
-    return (path / "lib.rs", info["edition"], sorted(manifest.get("dependencies", {})),
+    return (path / binding, info["edition"], sorted(manifest.get("dependencies", {})),
             metadata.get("compatible-sdk-versions", []), fs_gate)
 
 
@@ -93,6 +101,19 @@ def legacy_temporary(pack, flags, driver, work, manifest):
 
 
 
+def lower(driver, source, output):
+    """Lower an SDK adapter once, including for kits older than the project command."""
+    if output.exists():
+        return
+    importer = driver.with_name("rustv-import" + SUFFIX)
+    if not importer.is_file():
+        importer = ROOT / "build" / ("rustv-import" + SUFFIX)
+    if not importer.is_file():
+        raise ValueError("Build the project importer with make build/rustv-import to add RustV packages")
+    with output.open("wb") as out:
+        subprocess.run([importer, "--project", "lower", source], stdout=out, check=True)
+
+
 def extend(pack, compiler, identity, packages, driver, work):
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     manifest = pack / "sdk.version"
@@ -139,6 +160,12 @@ def extend(pack, compiler, identity, packages, driver, work):
                           else library(pack, "rustv_sys"))
                 args.extend(["--extern", f"rustv_sys={system}"])
         env = os.environ.copy()
+        if source.suffix == ".rv":
+            adapter = work / f"pkg_{name}.rs"
+            lower(driver, source, adapter)
+            env.update(CARGO_MANIFEST_DIR=str(source.parent), RUSTV_CORE_DIR=str(work))
+            source = adapter
+            args.extend(["-F", "unsafe-code"])
         # Translate once with the installed driver, including 0.0.2, and
         # share the source across targets. Keep the formatter out of readers.
         kernel = {

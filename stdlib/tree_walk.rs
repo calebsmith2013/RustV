@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Host directory streams for the shared RustV tree cursor.
+// Host directory streams for the shared RustV tree cursor.
 mod host {
     use super::rustv::rv_Node;
     use std::{

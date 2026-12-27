@@ -1,0 +1,52 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Collision-resistant temporary paths with cleanup tied to the last live handle.
+
+use rustv_std::prelude::TaskFuture;
+use rustv_temp::Entry;
+use std::{path::PathBuf, sync::Arc};
+
+#[derive(Clone)]
+pub struct Directory(Arc<Entry>);
+
+#[derive(Clone)]
+pub struct File(Arc<Entry>);
+
+// Create a private temporary tree that follows the last live directory handle.
+fn create_directory() -> result<Directory, text> {
+    Entry::directory(&std::env::temp_dir(), "rustv-")
+        .map(|entry| Directory(Arc::new(entry)))
+        .map_err(|e| e.to_string())
+}
+
+// Create a new file and retain the cleanup identity of its directory entry.
+fn create_file() -> result<File, text> {
+    Entry::file(&std::env::temp_dir())
+        .map(|entry| File(Arc::new(entry)))
+        .map_err(|e| e.to_string())
+}
+
+/// Create a unique directory on the SDK worker pool. Keep its handle alive while using its path.
+pub fn directory() -> TaskFuture<result<Directory, text>> {
+    Box::pin(rustv_std::worker(create_directory))
+}
+
+/// Copy the path without transferring cleanup ownership from the directory handle.
+pub fn directory_path(Directory directory) -> PathBuf {
+    directory.0.path().to_path_buf()
+}
+
+/// Create a unique empty file on the SDK worker pool. Keep its handle alive while using its path.
+pub fn file() -> TaskFuture<result<File, text>> {
+    Box::pin(rustv_std::worker(create_file))
+}
+
+/// Copy the path without transferring cleanup ownership from the file handle.
+pub fn file_path(File file) -> PathBuf {
+    file.0.path().to_path_buf()
+}
+
+#[cfg(test)]
+mod tests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/pkg_temp_space_tests.rs"));
+}

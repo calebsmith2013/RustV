@@ -575,6 +575,10 @@ Integrity	stdlib.fs_bounds	test_fs_watcher_delivery	fs.watcher fs.watch_change f
 Limits	stdlib.fs_stream	test_fs_chunk_queue	fs.chunks	Recover the original bytes in exact chunks and close after the last partial block
 Limits	stdlib.fs_stream	test_fs_line_queue	fs.lines	Count UTF-8 bytes before CRLF and close the queue immediately after an oversized line
 Limits	stdlib.fs_stream	test_fs_stream_limits	fs.chunks fs.lines	Reject invalid capacities and block sizes and end the line stream after the first encoding error
+Integrity	stdlib.filesystem	test_temporary_identity	temp_space.directory temp_space.directory_path temp_space.file temp_space.file_path	Check live paths, write generated children and verify cleanup after dropping the last handles
+Limits	stdlib.filesystem	test_directory_tree_limits	directory_tree.open directory_tree.next	Resume a bounded traversal after invalid batch limits and compare every entry
+Integrity	stdlib.compression	test_gzip_members	gzip.compress gzip.decompress	Check binary round trips and reject truncated input, changed checksums and excessive output
+Limits	stdlib.compression	test_zip_layout_and_names	zip_writer.entry zip_writer.create zip_writer.read	Check directory offsets, member contents, exact file and byte limits and ambiguous names
 Limits	stdlib.filesystem	test_directory_copy_boundaries	fs.copy_tree fs.scoped_file_info fs.entry_exists	Enforce byte and entry budgets and leave no partial destination after a failed tree copy
 Integrity	stdlib.filesystem	test_directory_handle_transitions	fs.temporary fs.temporary_in fs.build_dir fs.discard_dir fs.keep_dir fs.publish_dir fs.entries	Publish once across aliases and clean up a failed directory build without a visible destination
 Limits	stdlib.filesystem	test_scoped_copy_limits	fs.walk_regular fs.read_scoped_regular fs.copy_file	Bound traversal depth and file length, reject parent paths and preserve an existing destination

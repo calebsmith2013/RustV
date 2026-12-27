@@ -101,6 +101,10 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("library_archive", sdk_packages.LIBRARY_ARCHIVE_SOURCES, "emit-sync")
     translate("compression", sdk_packages.COMPRESSION_SOURCES, "emit-sync", "--slices")
     prepare_importer()
+    for package in sdk_packages.NATIVE_PACKAGES:
+        translate("pkg_" + package, [ROOT / "stdlib/packages" / package / "lib.rv"], "project", "lower")
+        tests = ROOT / "tests/programs/packages" / (package + "_tests.rv")
+        translate("pkg_" + package + "_tests", [tests], "project", "lower")
     for name in ("engine", "canvas"):
         translate("host_" + name, [ROOT / "native/synchronous" / (name + ".rv")], "project", "lower")
         embedded = ROOT / "bootstrap/lantern" / (name + ".rs")

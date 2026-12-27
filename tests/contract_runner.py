@@ -196,6 +196,18 @@ for suite_name, required in {
 assert set().union(*contract_coverage.standard_functions().values()) == {
     name for group in stdlib_progress.functions().values() for name in group["rustv"]}
 assert report["stdlib"] and report["compiler"] and report["kernels"] and report["lantern_exports"]
+# SDK packages retain their own imports and do not inflate the public std count.
+sdk_calls = contract_coverage.package_functions()
+public_sdk = set().union(*sdk_calls.values())
+assert report["sdk_exports"] == len(public_sdk) and not public_sdk.intersection(report["missing"])
+assert report["stdlib"] == sum(map(len, contract_coverage.standard_functions().values()))
+for suite_name, groups in {"stdlib.compression": ("gzip", "zip_writer"),
+                           "stdlib.filesystem": ("temp_space", "directory_tree")}.items():
+    package_suite, = contracts.select(report["suites"], [suite_name])
+    for package in groups:
+        assert sdk_calls[package] <= set(package_suite["calls"])
+        assert f"stdlib/packages/{package}/lib.rv" in package_suite["input_files"]
+    assert set(package_suite["calls"]) & public_sdk == set().union(*(sdk_calls[p] for p in groups))
 assert not [name for name in report["missing"]
             if name.startswith(("compiler.", "kernel.", "lantern."))], report["missing"]
 # Multiple SDL suites exercise one public module. A missing registration
@@ -386,8 +398,9 @@ for stem, targets in {
 }.items():
     extra, = contracts.select(report["suites"], ["stdlib." + stem])
     assert targets <= set(extra["calls"]), (stem, targets - set(extra["calls"]))
+    # Explicit SDK imports have their own declarations and coverage above.
     assert all(call.partition(".")[0] in contracts.EXTRA_MODULE_SUITES[extra["name"]]
-               for call in extra["calls"]), stem
+               for call in set(extra["calls"]) - public_sdk), stem
 limits, = contracts.select(report["suites"], ["stdlib.json_limits"])
 assert {"json.parse", "json.pointer", "json.replace_at", "json.remove_at"} <= set(limits["calls"])
 assert all(call.startswith("json.") for call in limits["calls"])
