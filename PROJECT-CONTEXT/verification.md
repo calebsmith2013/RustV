@@ -1565,6 +1565,14 @@ matched the UInt64 column, data offset, compressed size and value for
 90 files at nine offsets from 4 to 8,192, with both absent and empty
 file paths and five values through `MAX_INT`.
 
+`test_parquet_footer_fields` changes only the footer of a one-row file.
+Input `23` uses two individually valid 25-byte chunks that exceed the
+available space together. `test_parquet_schema_fields` uses a zero-row
+file to check a width of 2,147,483,647 without allocating a cell. Encoding
+2,147,483,648 as a compact i32 fails in Thrift. Encoding it as an i64
+reaches the column width check. Run
+`python3 tools/contracts.py stdlib.parquet_pages --stage 2 --from-input 0 --cases 72 --sdk-coverage --timeout 1200`.
+
 Run `python3 tools/contracts.py stdlib.parquet_pages --stage 2 --sdk-coverage --cases 96 --seed 1377137 --timeout 2400`.
 For the split and dictionary cases, compare three-row V1 and V2 files
 with `pyarrow.parquet.ParquetFile(path).read().column("v").to_pylist()`.

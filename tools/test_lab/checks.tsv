@@ -1808,3 +1808,5 @@ Input	stdlib.raster_tiff	test_tiff_directory_fields	raster.decode raster.decode_
 Limits	stdlib.raster_tiff	test_tiff_layout_values	raster.decode raster.decode_as	Reject unsupported planes, orientations, bit widths, codecs and mixed channel formats through either TIFF entry point
 Limits	stdlib.raster_tiff	test_tiff_directory_limits	raster.decode raster.decode_as	Reject short directories, repeated tags, empty strips, invalid BigTIFF headers and incorrect channel counts
 Limits	stdlib.raster_tiff	test_tiff_tile_budgets	raster.decode raster.decode_as	Validate tile counts and padding before following block offsets at the exact image budget and one tile over
+Limits	stdlib.parquet_pages	test_parquet_footer_fields	parquet.inspect parquet.read_page	Check both file versions, metadata properties, row totals and the sum of stored sizes before projecting pages
+Input	stdlib.parquet_pages	test_parquet_schema_fields	parquet.inspect parquet.read_page	Reject invalid physical nodes, field types, repetitions, child counts and widths above the signed column limit

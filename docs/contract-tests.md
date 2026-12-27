@@ -1869,6 +1869,13 @@ that both operations report the expected error for each of 24 cases,
 including a wrong column path, a negative length and a data page
 starting just outside the declared chunk.
 
+The footer trials check both file versions with UTF-8, absent and binary
+property values. Replay `23` in `test_parquet_footer_fields` for two
+columns that each fit the available space but exceed it together. In
+`test_parquet_schema_fields`, inputs `11` and `15` encode the same width
+of 2,147,483,648 in different integer types. Both inspection and projected
+reads must identify where the width was rejected.
+
 The page checks also compare a single projected row with the same row
 from the complete page. They cover split byte streams, plain and delta
 lengths, UTF-8 dictionaries and signed decimal values. A Boolean page

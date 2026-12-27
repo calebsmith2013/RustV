@@ -882,11 +882,15 @@ fn test_parquet_page_sequence() -> result<unit> {
 // before the page moves its offset through compact integer boundaries.
 // The column list and the row group size are separate footer fields.
 fn pq_chunk_file(bytes padding, int n, bytes columns) -> result<bytes> {
-    let page = hex"1500151015102c15021500150615060000";
     let footer = buf.join([
         hex"1502192c48017415020015042500180176251c00", // root and required v
         hex"1602191c19",columns,hex"163216020000"     // one row in one group
     ],b"");
+    pq_footer_file(padding,n,footer)
+}
+
+fn pq_footer_file(bytes padding, int n, bytes footer) -> result<bytes> {
+    let page = hex"1500151015102c15021500150615060000";
     ok(buf.join([b"PAR1",padding,page,e.u64_le(n),footer,
         e.uint_le(buf.len(footer),4)?,b"PAR1"],b""))
 }
@@ -956,5 +960,123 @@ fn test_parquet_column_locations() -> result<unit> {
         let err(message) = p.read_page(file,0,1,["v"]) else { return err("read inconsistent column"); };
         test.expect(t.ends_with(message,reason),message);
         ok(())
+    })
+}
+
+// Keep the page, magic and length valid. Both entry points must
+// diagnose the same footer before trying to decode a projection.
+fn pq_footer_error(path file, int n, bytes footer, text reason) -> result<unit> {
+    let packet = pq_footer_file(b"",n,footer)?;
+    io.with_writer(file,|out| io.write(out,packet))?;
+    let err(detail) = p.inspect(file) else { return err("accepted invalid Parquet footer"); };
+    test.expect(t.ends_with(detail,reason),detail+" expected "+reason);
+    let err(message) = p.read_page(file,0,1,["v"]) else { return err("read invalid Parquet footer"); };
+    test.expect(t.ends_with(message,reason),message+" expected "+reason);
+    ok(())
+}
+
+fn test_parquet_footer_fields() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"fields.parquet");
+    trials(|n| {
+        let version = if n%2==0 { hex"1502" } else { hex"1504" };
+        let schema = hex"192c48017415020015042500180176251c00";
+        let one = buf.concat(version,schema);
+        let rows = buf.concat(one,hex"1602");
+        let group = buf.concat(rows,hex"191c");
+        let chunk = pq_chunk(hex"2600",hex"04",hex"180176",hex"32",4,b"",b"");
+        let columns = buf.join([group,hex"19",chunk],b"");
+        let header = buf.concat(columns,hex"1632160200");
+
+        // An ordinary text property, an absent value and an opaque
+        // value must not change the schema or the projected integer.
+        let value = e.bytes("雪"+int_text(draw(n,0)));
+        let good = buf.join([header,hex"193c18016118",packed.pack_varint(buf.len(value)),value,
+            hex"00180162001801631801ff0000"],b"");
+        test.equal(parquet_cell(file,pq_footer_file(b"",n,good)?)?,int_text(n));
+        let info = p.inspect(file)?;
+        test.equal((info.rows,list_len(info.groups),list_len(info.columns)),(1,1,1));
+        test.equal((info.columns[0].name,info.columns[0].data_type),("v","UInt64"));
+        test.equal((info.groups[0].compressed_bytes,info.groups[0].uncompressed_bytes),(25,25));
+
+        let invalid = "invalid Parquet field type";
+        let arrow = buf.join([header,hex"191c180c",b"ARROW:schema",hex"18"],b"");
+        let (bad,why) = match n%24 {
+            0 { (hex"15","truncated Parquet varint") }
+            1 { (buf.concat(header,hex"0000"),"trailing Parquet metadata") }
+            2 { (hex"00","missing Parquet field 1") }
+            3 { (hex"150600","unsupported Parquet file version") }
+            4 { (buf.concat(one,hex"00"),"missing Parquet field 3") }
+            5 { (buf.concat(header,hex"150000"),"invalid Parquet properties") }
+            6 { (buf.concat(header,hex"191c0000"),"missing Parquet field 1") }
+            7 { (buf.concat(arrow,hex"01ff0000"),"invalid utf-8 sequence of 1 bytes from index 0") }
+            8 { (buf.join([arrow,hex"08",b"AQAAAA==",hex"0000"],b""),"truncated Arrow schema") }
+            9 { (hex"1502260200","missing Parquet field 2") }
+            10 { (buf.concat(rows,hex"00"),"missing Parquet field 4") }
+            11 { (buf.concat(group,hex"0000"),"missing Parquet field 3") }
+            12 { (buf.concat(group,hex"36040000"),"too many Parquet rows") }
+            13 { (buf.concat(group,hex"36020000"),"missing Parquet field 2") }
+            14 { (buf.concat(group,hex"263216020000"),"missing Parquet field 1") }
+            15 { (buf.concat(group,hex"190c163216020000"),"incomplete Parquet row group") }
+            16 { (buf.concat(rows,hex"190c00"),"missing Parquet rows") }
+            17 { (buf.concat(one,hex"160100"),"negative Parquet size") }
+            18 { (buf.concat(columns,hex"160116020000"),"negative Parquet size") }
+            19 { (buf.concat(columns,hex"163216010000"),"negative Parquet size") }
+            20 { (buf.concat(one,hex"150200"),invalid) }
+            21 { (buf.concat(rows,hex"150200"),invalid) }
+            22 { (buf.concat(group,hex"1502163216020000"),invalid) }
+            _ {
+                // Both chunks fit separately in the data section. The
+                // sum of their declared sizes exceeds the 29-byte end.
+                let second = pq_chunk(hex"2600",hex"04",hex"180177",hex"32",4,b"",b"");
+                let two = hex"193c48017415040015042500180176251c0015042500180177251c00";
+                (buf.join([version,two,hex"1602191c192c",chunk[1..],second[1..],
+                    hex"166416020000"],b""),"oversized Parquet row group")
+            }
+        };
+        pq_footer_error(file,n,bad,why)
+    })
+}
+
+fn test_parquet_schema_fields() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"leaf.parquet");
+    trials(|n| {
+        let invalid = "invalid Parquet schema element v";
+        let number = "invalid Parquet integer";
+        // Metadata alone can describe the maximum positive i32 width.
+        // A zero-row file has no values to read or allocate at that width.
+        let width = if n%2==0 { 2147483647 } else { 1+draw(n,1)%2147483647 };
+        let good = buf.join([hex"1502192c480174150200150e15",packed.pack_varint(2*width),
+            hex"1500180176001600190c00"],b"");
+        let packet = pq_footer_file(b"",n,good)?;
+        io.with_writer(file,|out| io.write(out,packet))?;
+        let info = p.inspect(file)?;
+        test.equal((info.rows,list_len(info.groups),list_len(info.columns)),(0,0,1));
+        test.equal(info.columns[0].data_type,"FixedSizeBinary("+int_text(width)+")");
+        let (leaf,why) = match n%18 {
+            0 { (hex"1504250000","missing Parquet field 4") }
+            1 { (hex"150438017600","missing Parquet field 3") }
+            2 { (hex"1504250618017600","invalid Parquet repetition") }
+            3 { (hex"1800250018017600",number) }
+            4 { (hex"15041800150018017600",number) }
+            5 { (hex"15042500180176180000",number) }
+            6 { (hex"1512250018017600",invalid) } // physical type above group
+            7 { (hex"350018017600",invalid) } // empty group
+            8 { (hex"15042500180176150200",invalid) } // scalar with children
+            9 { (hex"3500180176150200",invalid) } // no node left for the child
+            10 { (hex"150e250018017600",invalid) } // missing fixed byte width
+            // 2^31 does not fit a compact i32. As an i64 it reaches
+            // the separate column-width limit in the schema reader.
+            11 { (hex"150e158080808010150018017600","invalid Thrift integer width") }
+            12 { (hex"15042500180176280000",number) }
+            13 { (hex"150425001801766c0000","expected one Parquet logical type") }
+            14 { (hex"15042500150100","invalid Parquet field type") }
+            15 { (hex"150e168080808010150018017600",invalid) }
+            16 { (hex"150e1501150018017600",invalid) } // negative width
+            _ { (hex"150425001801ff00","invalid utf-8 sequence of 1 bytes from index 0") }
+        };
+        let footer = buf.join([hex"1502192c480174150200",leaf,hex"1600190c00"],b"");
+        pq_footer_error(file,n,footer,why)
     })
 }
