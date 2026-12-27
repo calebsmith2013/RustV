@@ -158,3 +158,34 @@ fn _pressure_group(int pid, mut fn(text,int) -> option<text> process,
     }
     none()
 }
+
+// Select a read-only file or descriptor-only directory. All opens are
+// relative to the current descriptor and reject a replaced final link.
+fn _pressure_flags(text name, text arch, bool directory) -> option<int> {
+    if name=="" || name=="." || name==".." || text_contains(name,"/") ||
+       text.has_control(name) { return none(); }
+    let flags = _linux_open(arch)?;
+    let fixed = flags.nofollow | flags.cloexec;
+    if directory { return some(fixed | flags.path | flags.directory); }
+    some(fixed | flags.nonblock)
+}
+
+// Validate the whole path before advancing the descriptor. Stop at the
+// first failed directory without trying a different path to that entry.
+fn _pressure_walk(text path, text arch, mut fn(text,int) -> bool step) -> bool {
+    if !_pressure_valid(path) { return false; }
+    for part in text_split(path,"/") {
+        if part=="" { continue; }
+        if let some(flags) = _pressure_flags(part,arch,true) {
+            if !step(part,flags) { return false; }
+        } else { return false; }
+    }
+    true
+}
+
+// Verify both ends against Linux UAPI linux/magic.h. A cgroup v1 mount
+// or a regular directory on another volume cannot supply a v2 sample.
+fn _pressure_filesystem(bool group, int kind) -> bool {
+    if group { return kind==0x63677270; }
+    kind==0x9fa0
+}

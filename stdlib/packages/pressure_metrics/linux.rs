@@ -1,47 +1,48 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Native input for the process and system views. File descriptors keep
 //! later reads relative to the selected directory throughout a sample.
-use super::scope::{self, Directory};
+use super::scope::{self, rustv, Directory};
 use super::{Group, Pressure};
-use rustix::fs::{fstatfs, openat, FsWord, Mode, OFlags, PROC_SUPER_MAGIC};
-use std::fs::File;
-
-// CGROUP2_SUPER_MAGIC from Linux UAPI include/uapi/linux/magic.h.
-const CGROUP2_SUPER_MAGIC: FsWord = 0x6367_7270;
+use std::{env::consts::ARCH, fs::File};
 
 struct Source {
     dir: File,
-    kind: FsWord,
+    group: bool,
 }
 
-fn filesystem(file: &File) -> Option<FsWord> {
-    Some(fstatfs(file).ok()?.f_type)
+fn check_filesystem(file: &File, group: bool) -> Option<()> {
+    let kind = rustv_sys::filesystem_type(file).ok()?;
+    rustv::rv__pressure_filesystem(group, kind).then_some(())
 }
 
-fn child(parent: &File, part: &str, mode: OFlags) -> Option<File> {
-    if matches!(part, "" | "." | "..") || part.contains('/') {
-        return None;
-    }
-    let flags = mode | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    Some(openat(parent, part, flags, Mode::empty()).ok()?.into())
+fn child(parent: &File, part: &str, flags: u64) -> Option<File> {
+    rustv_sys::open_at(parent, part.as_ref(), flags.try_into().ok()?).ok()
 }
 
 impl Source {
-    fn at(path: &str, kind: FsWord) -> Option<Self> {
+    fn at(path: &str, group: bool) -> Option<Self> {
         let mut dir = File::open("/").ok()?;
-        if path != "/" {
-            for part in path.strip_prefix('/')?.split('/') {
-                dir = child(&dir, part, OFlags::PATH | OFlags::DIRECTORY)?;
-            }
+        let reached = rustv::rv__pressure_walk(path.into(), ARCH.into(), |name, flags| {
+            let Some(next) = child(&dir, &name, flags) else {
+                return false;
+            };
+            dir = next;
+            true
+        });
+        if !reached {
+            return None;
         }
-        (filesystem(&dir)? == kind).then_some(Self { dir, kind })
+        check_filesystem(&dir, group)?;
+        Some(Self { dir, group })
     }
 }
 
 impl Directory for Source {
     fn text(&self, name: &str, limit: usize) -> Option<String> {
-        let file = child(&self.dir, name, OFlags::RDONLY | OFlags::NONBLOCK)?;
-        if filesystem(&file)? != self.kind || !file.metadata().ok()?.is_file() {
+        let flags = rustv::rv__pressure_flags(name.into(), ARCH.into(), false)?;
+        let file = child(&self.dir, name, flags)?;
+        check_filesystem(&file, self.group)?;
+        if !file.metadata().ok()?.is_file() {
             return None;
         }
         scope::metric_text::read(file, limit as u64, false)
@@ -50,14 +51,12 @@ impl Directory for Source {
 
 pub(super) fn current_group() -> Option<Group> {
     let pid = std::process::id();
-    let process = Source::at(&format!("/proc/{pid}"), PROC_SUPER_MAGIC)?;
-    scope::read_group(&process, pid, |path| Source::at(path, CGROUP2_SUPER_MAGIC))
+    let process = Source::at(&format!("/proc/{pid}"), false)?;
+    scope::read_group(&process, pid, |path| Source::at(path, true))
 }
 
 pub(super) fn system(cpu: bool, memory: bool, io: bool) -> Pressure {
-    scope::read_system(cpu, memory, io, || {
-        Source::at("/proc/pressure", PROC_SUPER_MAGIC)
-    })
+    scope::read_system(cpu, memory, io, || Source::at("/proc/pressure", false))
 }
 
 #[cfg(test)]
@@ -67,25 +66,37 @@ mod tests {
 
     #[test]
     fn directory_lookups_reject_links_and_multiple_components() {
-        let Ok(dir) = File::open("/proc") else { return };
-        let mode = OFlags::PATH | OFlags::DIRECTORY;
+        let Some(dir) = Source::at("/proc", false) else {
+            return;
+        };
         for name in ["", ".", "..", "self", "self/", "1/..", "1\0more"] {
-            assert!(child(&dir, name, mode).is_none(), "{name:?}");
+            assert!(dir.text(name, FILE_LIMIT).is_none(), "{name:?}");
         }
-        if let Some(real) = child(&dir, &std::process::id().to_string(), mode) {
-            assert_eq!(filesystem(&real), Some(PROC_SUPER_MAGIC));
+        for path in [
+            "/proc/self",
+            "/proc/self/status",
+            "/proc/../proc",
+            "/proc//1",
+        ] {
+            assert!(Source::at(path, false).is_none(), "{path}");
         }
+        let path = format!("/proc/{}", std::process::id());
+        let process = Source::at(&path, false).expect("current pid directory");
+        assert!(process.text("status", FILE_LIMIT).is_some());
+        assert!(process.text("fd", FILE_LIMIT).is_none());
+        assert!(Source::at(&path, true).is_none());
+        assert!(child(&dir.dir, "invalid\0name", 0).is_none());
     }
 
     #[test]
     fn procfs_reads_respect_bounds_and_absent_names() {
-        let Some(dir) = Source::at("/proc", PROC_SUPER_MAGIC) else {
+        let Some(dir) = Source::at("/proc", false) else {
             return;
         };
         assert_eq!(dir.text("uptime", 0), None);
         assert_eq!(dir.text("self/status", FILE_LIMIT), None);
         assert_eq!(dir.text(".", FILE_LIMIT), None);
-        assert!(Source::at("/proc", CGROUP2_SUPER_MAGIC).is_none());
+        assert!(Source::at("/proc", true).is_none());
         let _ = current_group();
     }
 }

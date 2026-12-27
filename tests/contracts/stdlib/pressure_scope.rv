@@ -238,3 +238,51 @@ fn test_pressure_sources() -> result<unit> {
         ok(())
     })
 }
+
+fn test_pressure_descriptor_access() -> result<unit> {
+    trials(|n| {
+        let pid = int_text(n);
+        for (arch,nofollow,nonblock,folder,handle,close) in [
+            ("aarch64",0x8000,0x800,0x4000,0x200000,0x80000),
+            ("powerpc",0x8000,0x800,0x4000,0x200000,0x80000),
+            ("mips",0x20000,0x80,0x10000,0x200000,0x80000),
+            ("sparc64",0x20000,0x4000,0x10000,0x1000000,0x400000),
+            ("sparc",0x20000,0x4000,0x10000,0x1000000,0x400000),
+            ("x86_64",0x20000,0x800,0x10000,0x200000,0x80000)
+        ] {
+            let flags = nofollow+handle+close+folder;
+            test.equal(_linux_open(arch),some(_LinuxOpen(nofollow,nonblock,folder,handle,close)));
+            test.equal(_pressure_flags("stat",arch,false),some(nofollow+nonblock+close));
+            test.equal(_pressure_flags(pid,arch,true),some(flags));
+            let mut visits = list<(text,int)>();
+            let ok_path = _pressure_walk("/proc/"+pid,arch,|part,bits| {
+                push(visits,(part,bits));
+                true
+            });
+            test.expect(ok_path,"two directories");
+            test.equal(visits,[("proc",flags),(pid,flags)]);
+        }
+        let mut attempts = 0;
+        for path in ["/","//","/proc/../"+pid,"/"+pid+"/","no/"+pid,"/x\ty"] {
+            let walked = _pressure_walk(path,"x86",|_,_| { attempts += 1; true });
+            test.equal(walked,path=="/");
+        }
+        let unknown = _pressure_walk("/proc","other"+pid,|_,_| { attempts += 1; true });
+        test.equal(unknown,false);
+        test.equal(attempts,0);
+        let stopped = _pressure_walk("/proc/"+pid+"/task","arm",|part,_| {
+            attempts += 1;
+            part!=pid
+        });
+        test.equal(stopped,false);
+        test.equal(attempts,2);
+        for name in ["",".","..","a/b","a\0b","/","/proc","x\n"] {
+            test.equal(_pressure_flags(name,"x86_64",false),none());
+        }
+        for kind in [0,0x9fa0,0x27e0eb,0x63677270,0xef53,n] {
+            test.equal(_pressure_filesystem(true,kind),kind==0x63677270);
+            test.equal(_pressure_filesystem(false,kind),kind==0x9fa0);
+        }
+        ok(())
+    })
+}

@@ -38,3 +38,16 @@ fn _unix_sample_flags(text system, text arch) -> option<int> {
     let flags = _unix_open(system,arch)?;
     some(flags.nofollow | flags.nonblock)
 }
+
+copy struct _LinuxOpen(int nofollow, int nonblock, int directory, int path, int cloexec);
+
+// Resolve Linux descriptor-only opens and close-on-exec in the same
+// architecture family as the no-follow flag. SPARC has distinct bits.
+fn _linux_open(text arch) -> option<_LinuxOpen> {
+    let file = _unix_open("linux",arch)?;
+    let directory = if file.nofollow==0x8000 { 0x4000 } else { 0x10000 };
+    if arch=="sparc" || arch=="sparc64" {
+        return some(_LinuxOpen(file.nofollow,file.nonblock,directory,0x1000000,0x400000));
+    }
+    some(_LinuxOpen(file.nofollow,file.nonblock,directory,0x200000,0x80000))
+}

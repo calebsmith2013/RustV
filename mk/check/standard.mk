@@ -164,6 +164,7 @@ check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs
 ifneq ($(or $(findstring -linux-gnu,$(RUST_HOST)),$(findstring -linux-musl,$(RUST_HOST))),)
 	$(CC) -std=c11 -fsyntax-only tests/programs/packages/clock_layout.c
 	$(CC) -std=c11 -fsyntax-only tests/programs/packages/host_linux.c
+	$(CC) -std=c11 -fsyntax-only tests/programs/packages/pressure_linux.c
 endif
 ifneq ($(findstring -windows-gnu,$(RUST_HOST)),)
 	$(CC) -std=c11 -fsyntax-only tests/programs/packages/host_windows.c

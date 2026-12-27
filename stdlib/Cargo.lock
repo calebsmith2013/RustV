@@ -585,8 +585,8 @@ dependencies = [
 name = "pressure_metrics"
 version = "0.1.0"
 dependencies = [
- "rustix",
  "rustv_std",
+ "rustv_sys",
 ]
 
 [[package]]

@@ -13,7 +13,7 @@ import tempfile
 from portable_sdk import ROOT, SUFFIX, check_directory_reader, check_file_metadata, check_target
 
 
-DEPENDENCIES = {"gzip": "rustv_std", "clock_metrics": None, "pressure_metrics": "rustix",
+DEPENDENCIES = {"gzip": "rustv_std", "clock_metrics": None, "pressure_metrics": "rustv_std",
                 "directory_reader": "rustv_std", "file_metadata": "rustv_std",
                 "sqlite_store": "rusqlite"}
 
@@ -76,6 +76,11 @@ def exercise(source, work, bindings, sdk_root=None):
         host = next(s.split()[1] for s in lines if s.startswith("host: "))
         expected = file.read_text(encoding="utf-8").splitlines()
         for name in bindings:
+            if (name == "pressure_metrics" and "-linux-" in target and
+                    (file.parent / "VERSION").read_text(encoding="utf-8").strip() == "0.0.2"):
+                helper = "stdlib-deps/librustv_linux-002.rlib"
+                assert not (file.parent / helper).exists()
+                expected.append(f"{digest(manifest.parent / helper)}  {helper}")
             if (name == "sqlite_store" and
                     (file.parent / "VERSION").read_text(encoding="utf-8").strip() == "0.0.2"):
                 helper = "stdlib-deps/librustv_temp-002.rlib"

@@ -28,8 +28,8 @@ def package(name):
     # that use it. Never try to evaluate arbitrary Cargo feature tables.
     fs_gate = None
     if targets := manifest.get("target"):
-        allowed = {"dependencies": {"rustix": {"version": "1", "features": ["fs"]}}}
-        if targets == {'cfg(target_os = "linux")': allowed}:
+        allowed = {"dependencies": {"rustv_sys": {"path": "../../../native"}}}
+        if name == 'pressure_metrics' and targets == {'cfg(target_os = "linux")': allowed}:
             fs_gate = 'target_os="linux"'
         else:
             raise ValueError(f"{name} needs a normal SDK build")
@@ -55,6 +55,21 @@ def library(pack, name):
         if len(candidates) == 1 and candidates[0].is_file():
             return candidates[0]
     raise ValueError(f"need exactly one precompiled {name} library in {pack}")
+
+
+def legacy_pressure(pack, flags, manifest):
+    """Leave the installed 0.0.2 system library intact. Add just the missing calls."""
+    deps = pack / "stdlib-deps"
+    output = deps / "librustv_linux-002.rlib"
+    if any(deps.glob("librustv_linux-*.rlib")):
+        raise ValueError(f"unexpected Linux helper in 0.0.2 kit {pack}")
+    args = list(flags)
+    args[args.index("--crate-name") + 1] = "rustv_linux"
+    subprocess.run([*args, ROOT / "native/linux.rs", "-o", output], check=True)
+    with output.open("rb") as file:
+        digest = hashlib.file_digest(file, "sha256").hexdigest()
+    manifest.append(f"{digest}  {output.relative_to(pack).as_posix()}")
+    return output
 
 
 def legacy_temporary(pack, flags, driver, target, work, manifest):
@@ -114,17 +129,19 @@ def extend(pack, compiler, identity, packages, driver, work):
                 raise ValueError(f"missing target standard library in {libs}")
             args.extend(["--sysroot", root])
         flags = args.copy()
+        for dep in dependencies:
+            if dep == "rustv_temp" and name == "sqlite_store" and installed == "0.0.2":
+                legacy_temporary(pack, flags, driver, target, work, lines)
+            args.extend(["--extern", f"{dep}={library(pack, dep)}"])
         if fs_gate is not None:
             if target_cfg is None:
                 target_cfg = subprocess.check_output(
                     [compiler, "--print", "cfg", "--target", target], text=True
                 ).splitlines()
             if fs_gate in target_cfg:
-                args.extend(["--extern", f"rustix={library(pack, 'rustix')}"])
-        for dep in dependencies:
-            if dep == "rustv_temp" and name == "sqlite_store" and installed == "0.0.2":
-                legacy_temporary(pack, flags, driver, target, work, lines)
-            args.extend(["--extern", f"{dep}={library(pack, dep)}"])
+                system = (legacy_pressure(pack, flags, lines) if installed == "0.0.2"
+                          else library(pack, "rustv_sys"))
+                args.extend(["--extern", f"rustv_sys={system}"])
         env = os.environ.copy()
         # Translate once with the installed driver, including 0.0.2, and
         # share the source across targets. Keep the formatter out of readers.

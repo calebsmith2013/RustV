@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std::{io, path::Path};
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::{filesystem_type, open_at};
+
 #[cfg(unix)]
 use std::{ffi::CString, os::unix::ffi::OsStrExt};
 

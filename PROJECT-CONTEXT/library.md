@@ -1012,10 +1012,14 @@ RustV selects the system files and checks both sides of a group sample
 for membership changes. The [worker](../stdlib/packages/pressure_metrics/scope.rs)
 holds the selected directory until the check finishes. A migration after
 the first PID check discards the sample without trying a broader mount. Run `python3 tools/contracts.py stdlib.pressure_scope`
-and `make build/pressure_scope.rs build/mount_table.rs` before testing the host package. The native reader only
-uses `rustix` to open fixed files relative to the selected directory and verify
-the filesystem at both ends. `pressure_metrics` forbids unsafe code. Linux
-exports the cgroup v2 filesystem identifier in `linux/magic.h`. The receipt
+and `make build/pressure_scope.rs build/mount_table.rs` before testing the host package. `pressure_metrics` forbids unsafe code. `core/fs/unix_open.rv` supplies the
+Linux flags. RustV validates the full path before walking from the root,
+selects each descriptor mode and requires the expected procfs or cgroup2
+identifier on both the selected directory and the open file. `native/linux.rs`
+calls `openat` and `fstatfs` in `rustv_sys`. Run
+`cc -std=c11 -fsyntax-only tests/programs/packages/pressure_linux.c` before
+adding an ABI. On a Linux 0.0.2 kit, the extension builds that module alone
+and records it alongside the original system library without replacing it. The receipt
 reader in `ports/gitbox/storage/filter_receipt.rs` also selects nonblocking
 opens, since metadata can change after inspection. Run the
 `receipt_files` test in the `gitbox_storage` crate on Linux.

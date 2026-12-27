@@ -18,4 +18,4 @@ path = "lib.rs"
 rustv_std = { path = "../.." }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", features = ["fs"] }
+rustv_sys = { path = "../../../native" }
