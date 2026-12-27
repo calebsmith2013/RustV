@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std test;
+
+// Exercise both normal and forced staging, including an empty write on
+// either side of the split. The fixture keeps platform calls isolated.
+host fn temporary_bytes(bytes first, bytes second, text leaf, int request, int mode) -> result<bytes>;
+
+fn test_temporary_bytes() -> result<unit> {
+    trials(|n| {
+        let limits = [0,1,2,15,16,17,255,256,257,511,512,513,1025];
+        let first = sample_bytes(draw(n,0),limits[n%list_len(limits)]);
+        let second = sample_bytes(draw(n,1),draw(n,2)%513);
+        let name = ["","a","文.txt","🙂","a\0b","\0","🦀\0","\0end"];
+        let leaf = name[(n/list_len(limits))%list_len(name)];
+        let request = limits[(n/8)%list_len(limits)];
+        let stored = temporary_bytes(first,second,leaf,request,n%32)?;
+        test.equal(stored,bytes.concat(first,second));
+        ok(())
+    })
+}

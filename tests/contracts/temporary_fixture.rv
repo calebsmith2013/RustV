@@ -1,0 +1,28 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+use std::sync::Arc;
+
+mod host {
+    use super::*;
+
+    pub async fn rv_temporary_bytes(Arc<[u8]> first, Arc<[u8]> second, text leaf,
+                                   int request, int mode) -> result<Arc<[u8]>, text> {
+        rustv_temporary_devices::exercise(&first,&second,&leaf,request as usize,mode)
+            .map(Into::into).map_err(|error| error.to_string())
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_temporary_bytes()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_temporary_bytes");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_temporary_bytes");
+        std::process::ExitCode::SUCCESS
+    }))
+}

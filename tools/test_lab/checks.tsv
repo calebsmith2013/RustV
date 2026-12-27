@@ -1841,3 +1841,4 @@ Concurrency	stdlib.net	test_net_last_reference	net.tcp_listen net.tcp_accept net
 Concurrency	stdlib.socket_ready	test_socket_ready	bytes.concat	Retry readiness initialization and compare two buffers received over TCP after a vectored write and repeated shutdown.
 Input	stdlib.env_default	test_temp_default	env.get env.path env.temp_dir	Check the native temporary directory with no TMPDIR override and preserve generated child names.
 Concurrency	stdlib.pipe_jobs	test_pipe_jobs	bytes.concat	Retain a pending read across waiter changes, wake only the last task and bound each submitted pipe write at 8192 bytes.
+Integrity	stdlib.temporary_handles	test_temporary_bytes	bytes.concat	Compare anonymous and staged file contents against the exact concatenation of two generated buffers.

@@ -58,6 +58,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.env_default": ("env",),
     contract_adapters.SOCKET: ("bytes",),
     contract_adapters.READY: ("bytes",),
+    contract_adapters.TEMPORARY: ("bytes",),
     contract_adapters.PIPES: ("bytes",),
     contract_adapters.WEB: ("bytes",),
     "stdlib.https": ("http", "net"),

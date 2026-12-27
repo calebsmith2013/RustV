@@ -17,6 +17,11 @@ METRICS = "stdlib.metric_adapters"
 SOCKET = "stdlib.socket_io"
 RETRY = "stdlib.socket_retry"
 READY = "stdlib.socket_ready"
+TEMPORARY = "stdlib.temporary_handles"
+TEMPORARY_FIXTURES = {
+    "temporary_devices.rs": "tests/contracts/temporary_devices.rv",
+    "temporary_platform.rs": "tests/contracts/temporary_platform.rv",
+}
 PIPES = "stdlib.pipe_jobs"
 PCM = "stdlib.pcm_output"
 WEB = "stdlib.web_adapters"
@@ -31,6 +36,7 @@ HOST = {
     SOCKET: "tests/contracts/socket_fixture.rv",
     RETRY: "tests/contracts/socket_retry_fixture.rv",
     READY: "tests/contracts/socket_ready_fixture.rv",
+    TEMPORARY: "tests/contracts/temporary_fixture.rv",
     PIPES: "tests/contracts/pipe_fixture.rv",
     CODECS: "tests/contracts/codec_fixture.rv",
     METRICS: "tests/contracts/metric_fixture.rv",
@@ -87,6 +93,8 @@ SOURCES = {
             "tcp_wait.rs": "stdlib/modules/net/tcp_stream.rv"},
     CODECS: contract_coverage.CODEC_ADAPTERS,
     METRICS: contract_coverage.METRIC_ADAPTERS,
+    TEMPORARY: {stem + ".rs": path.relative_to(contract_coverage.ROOT).as_posix()
+                for stem, path in contract_coverage.docs_api.sdk_packages.TEMPORARY_HOST.items()},
     WEB: {
         "color_host.rs": "stdlib/modules/color/adapter.rv",
         "raster_host.rs": "stdlib/modules/raster/adapter.rv",
@@ -98,6 +106,9 @@ SOURCES = {
 
 
 def files(name):
+    if name == TEMPORARY:
+        return {HOST[name], *SOURCES[name].values(), *TEMPORARY_FIXTURES.values(),
+                "core/fs/file_identity.rv", "core/fs/temporary_unix.rv", "core/fs/unix_open.rv"}
     if name == REPLAY:
         return {HOST[name], *SOURCES[name].values(), "core/runtime/ready_tasks.rv", "core/runtime/timer_queue.rv"}
     if name == TIMERS:
@@ -119,13 +130,16 @@ def files(name):
 
 def socket_fallback(code, function):
     """Build the real non-polling path without compiling a second network stack."""
-    # Keep the guarded function and its measurement probe. The rest
-    # of the transport still uses the installed SDK.
+    return native_body(code, function, "#[cfg(not(any(unix, windows)))]")
+
+
+def native_body(code, function, guard=None):
+    """Copy exactly one complete function, including any probes."""
     [(start, body)] = [(i, j) for key, i, j in contract_coverage.native_functions(code)
                        if key == function]
     masked = contract_coverage.NON_CODE.sub(lambda m: " " * len(m[0]), code)
-    if not masked[:start].rstrip().endswith("#[cfg(not(any(unix, windows)))]"):
-        raise ValueError("expected the portable socket fallback")
+    if guard and not masked[:start].rstrip().endswith(guard):
+        raise ValueError(f"expected {guard} before {function}")
     depth = 1
     for i in range(body, len(code)):
         if masked[i] == "{":
@@ -134,7 +148,29 @@ def socket_fallback(code, function):
             depth -= 1
             if not depth:
                 return code[start:i + 1] + "\n"
-    raise ValueError("unclosed portable socket fallback")
+    raise ValueError(f"unclosed function {function}")
+
+
+def temporary_variants(output, file, code):
+    """Exercise off-target functions, keeping probes on the originals."""
+    # Only declarations of external platform calls are disabled. The
+    # fixture supplies their signatures, extension methods and results.
+    variants = {
+        "rustv_temp_anonymous.rs": {"named_only.rs": ("named_only",)},
+        "rustv_temp_named.rs": {"wide.rs": ("wide",)},
+        "rustv_temp_identity.rs": {"windows_handle.rs": (
+            "open_entry_windows", "information_windows", "observe_portable",
+            "open_entry_unsupported", "information_unsupported")},
+        "rustv_temp_entropy.rs": {"windows_fill.rs": ("fill_windows",), "device_fill.rs": ("fill_device",)},
+        "rustv_temp_getentropy.rs": {"blocks.rs": ("fill",)},
+    }
+    for target, names in variants.get(file, {}).items():
+        selected = "".join(native_body(code, key) for key in names)
+        if target in ("windows_handle.rs", "windows_fill.rs", "blocks.rs"):
+            selected, count = re.subn(r'(?m)^( *)(unsafe extern )', r'\1#[cfg(any())]\n\1\2', selected)
+            if count != 1:
+                raise ValueError(f"unexpected platform bindings in {file}")
+        (output / target).write_text(selected, encoding="utf-8")
 
 
 def tokio(sdk):
@@ -176,6 +212,14 @@ def build(work, root, driver, suite, timeout, env, measured):
     if name in (TIMERS, REPLAY):
         run(driver, "emit-sync", "--inline", root / "core/runtime/timer_queue.rv",
             "-o", "timer_policy.rs")
+    if name == TEMPORARY:
+        output = work / "build"
+        output.mkdir()
+        run(driver, "emit-sync", root / "core/fs/file_identity.rv", root / "core/fs/temporary_unix.rv",
+            root / "core/fs/unix_open.rv", "-o", output / "file_identity.rs")
+        child["RUSTV_CORE_DIR"] = str(output)
+        for file, source in TEMPORARY_FIXTURES.items():
+            (output / file).write_text(lower(source), encoding="utf-8")
     if name == PARQUET:
         flags = ["--extern", f"rustv_parquet={sdk}/librustv_parquet.rlib"]
     if name == BLOCKING:
@@ -223,6 +267,8 @@ def build(work, root, driver, suite, timeout, env, measured):
             symbols = contract_coverage.definitions(root / source, include_browser=browser)
             keys = {key: source + "/" + key for key in symbols}
             code = contract_coverage.instrument_native(code, keys, include_browser=browser)
+        if name == TEMPORARY:
+            temporary_variants(output, file, code)
         if name == RETRY:
             code = socket_fallback(code, "on_socket")
         elif name == READY and file == "tcp_wait.rs":
@@ -238,6 +284,13 @@ def build(work, root, driver, suite, timeout, env, measured):
         if file == "sdl_host_stream.rs":
             code += "\n" + lower(STREAM)
         (output / file).write_text(code, encoding="utf-8")
+    if name == TEMPORARY:
+        device = work / "librustv_temporary_devices.rlib"
+        run("rustc", "--edition=2021", "--crate-name=rustv_temporary_devices", "--crate-type=rlib",
+            "-Dunsafe-op-in-unsafe-fn", "-C", "overflow-checks=yes",
+            "--extern", f"rustv_std={sdk}/librustv_std.rlib", "-L", sdk, "-L", sdk / "stdlib-deps",
+            output / "temporary_devices.rs", "-o", device)
+        flags.extend(["--extern", f"rustv_temporary_devices={device}"])
     if name == METRICS:
         device = work / "librustv_metric_devices.rlib"
         run("rustc", "--edition=2021", "--crate-name=rustv_metric_devices", "--crate-type=rlib",

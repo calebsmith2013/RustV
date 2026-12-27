@@ -1,0 +1,205 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Compile the selected stage's off-target adapters against scripted
+// interfaces. The stubs record calls and never dereference a raw pointer.
+use std::{cell::Cell, io, path::Path};
+use crate::id as rustv;
+
+mod names {
+    use super::*;
+    use crate::id;
+    use std::ffi::OsStr;
+
+    trait Wide {
+        fn encode_wide(&self) -> std::str::EncodeUtf16<'_>;
+    }
+    impl Wide for OsStr {
+        fn encode_wide(&self) -> std::str::EncodeUtf16<'_> {
+            self.to_str().unwrap().encode_utf16()
+        }
+    }
+    include!("wide.rs");
+
+    pub fn check(&str word) {
+        let result = wide(Path::new(word));
+        if word.contains('\0') {
+            assert_eq!(result.unwrap_err().kind(),io::ErrorKind::InvalidInput);
+        } else {
+            let expected: Vec<_> = word.encode_utf16().chain([0]).collect();
+            assert_eq!(result.unwrap(),expected);
+        }
+    }
+}
+
+mod handles {
+    use crate::id::rv_Info;
+    use ::std::{cell::Cell, ffi::c_void, path::PathBuf, sync::Arc};
+    // The Windows extension methods are implemented on the fake
+    // options and metadata types below. Imports stay in the source.
+    mod std {
+        pub use ::std::ffi;
+        pub mod os {
+            pub mod windows {
+                pub mod fs { pub trait OpenOptionsExt {} pub trait MetadataExt {} }
+                pub mod io { pub trait AsRawHandle {} }
+            }
+        }
+    }
+    mod io {
+        pub struct Error;
+        impl Error {
+            pub fn last_os_error() -> ::std::io::Error {
+                ::std::io::Error::from_raw_os_error(super::ERROR.get())
+            }
+        }
+    }
+
+    thread_local! {
+        static ERROR: Cell<i32> = const { Cell::new(0) };
+        static LEGACY: Cell<bool> = const { Cell::new(false) };
+    }
+    type Handle = Arc<File>;
+    pub(super) struct File;
+    struct Options { option<u32> access, option<u32> flags }
+    impl File {
+        fn options() -> Options { Options { access: none(), flags: none() } }
+        fn metadata(&self) -> ::std::io::Result<Meta> { ok(Meta) }
+        fn as_raw_handle(&self) -> *mut c_void { ::std::ptr::from_ref(self).cast_mut().cast() }
+    }
+    impl Options {
+        fn access_mode(mut self, u32 mode) -> Self { self.access = some(mode); self }
+        fn custom_flags(mut self, u32 flags) -> Self { self.flags = some(flags); self }
+        fn open(self, PathBuf name) -> ::std::io::Result<File> {
+            assert_eq!(self.access,Some(0));
+            assert_eq!(self.flags,Some(0x0220_0000));
+            if name.as_os_str().is_empty() { return err(::std::io::ErrorKind::NotFound.into()); }
+            ok(File)
+        }
+    }
+    struct Meta;
+    impl Meta {
+        fn is_dir(&self) -> bool { false }
+        fn is_file(&self) -> bool { true }
+        fn file_attributes(&self) -> u32 { 0x400 }
+    }
+    // Both ID buffers begin zeroed. Check the selector, capacities
+    // and call order without reading from a real handle.
+    fn GetFileInformationByHandleEx(*mut c_void handle, i32 class, *mut c_void data, u32 size) -> i32 {
+        assert!(!handle.is_null() && !data.is_null());
+        assert_eq!((class,size),(18,24));
+        i32::from(ERROR.get() == 0)
+    }
+    fn GetFileInformationByHandle<T>(*mut c_void handle, *mut T data) -> i32 {
+        assert!(!handle.is_null() && !data.is_null());
+        assert_eq!(size_of::<T>(),52);
+        assert!(!LEGACY.replace(true));
+        i32::from(ERROR.get() != 87)
+    }
+    use self::{open_entry_windows as rv_open_entry, information_windows as rv_information};
+    include!("windows_handle.rs");
+
+    pub fn check(int mode) {
+        let code = [0,1,50,87,5,32,2,0][mode as usize%8];
+        ERROR.set(code);
+        LEGACY.set(false);
+        assert!(open_entry_unsupported("entry".into()).is_err());
+        assert!(information_unsupported(Arc::new(File)).is_err());
+        assert!(observe_portable(PathBuf::new()).is_err());
+        let result = observe_portable("entry".into());
+        assert_eq!(LEGACY.get(),matches!(code,1|50|87));
+        if matches!(code,0|1|50) {
+            let item = result.unwrap();
+            assert!(item.p_link && item.p_regular && !item.p_directory);
+            assert_eq!(item.p_wide,code == 0);
+            assert_eq!((item.p_volume,item.p_low,item.p_high),(0,0,0));
+        } else {
+            assert!(result.is_err());
+        }
+    }
+}
+
+mod requests {
+    use super::{Cell, io};
+    use ::std::ffi::c_void;
+    thread_local! {
+        static SIZE: Cell<usize> = const { Cell::new(0) };
+        static FAIL: Cell<bool> = const { Cell::new(false) };
+        static CALLS: Cell<usize> = const { Cell::new(0) };
+    }
+    // These test-only calls check argument sizes and error propagation.
+    // No system provider is selected and no output is used as randomness.
+    fn BCryptGenRandom(*mut c_void provider, *mut u8 data, u32 count, u32 flags) -> i32 {
+        assert!(provider.is_null() && !data.is_null());
+        assert_eq!((count as usize,flags),(SIZE.get(),2));
+        CALLS.set(CALLS.get()+1);
+        if FAIL.get() { -1 } else { 0 }
+    }
+    include!("windows_fill.rs");
+
+    mod chunks {
+        use super::{io, CALLS, FAIL, SIZE};
+        fn getentropy(*mut std::ffi::c_void data, usize count) -> i32 {
+            assert!(!data.is_null());
+            let left = SIZE.get();
+            assert!(left > 0);
+            assert_eq!(count,left.min(256));
+            SIZE.set(left-count);
+            CALLS.set(CALLS.get()+1);
+            i32::from(FAIL.get() && CALLS.get() == 2)
+        }
+        include!("blocks.rs");
+    }
+
+    // A short reader keeps returning at most seven bytes before EOF.
+    mod std {
+        pub use ::std::{ffi, io, ptr};
+        pub mod fs {
+            use ::std::io::{self,Read};
+            pub struct File;
+            impl File {
+                pub fn open(&str name) -> io::Result<Self> {
+                    assert_eq!(name,"/dev/urandom");
+                    ok(Self)
+                }
+            }
+            impl Read for File {
+                fn read(&mut self, &mut [u8] bytes) -> io::Result<usize> {
+                    if super::super::FAIL.get() { return ok(0); }
+                    let count = len(bytes).min(7);
+                    bytes[..count].fill(0x36);
+                    ok(count)
+                }
+            }
+        }
+    }
+    include!("device_fill.rs");
+
+    pub fn check(usize size, bool fail) {
+        let mut data = vec![0x9au8;size+2];
+        SIZE.set(size);
+        FAIL.set(fail);
+        CALLS.set(0);
+        let bytes = &mut data[1..1+size];
+        assert_eq!(fill_windows(bytes).is_err(),fail);
+        assert_eq!(CALLS.get(),1);
+        CALLS.set(0);
+        let failed = fail && size>256;
+        assert_eq!(chunks::fill(bytes).is_err(),failed);
+        assert_eq!(CALLS.get(),if failed { 2 } else { size.div_ceil(256) });
+        let answer = fill_device(bytes);
+        if fail && size>0 {
+            assert_eq!(answer.unwrap_err().kind(),io::ErrorKind::UnexpectedEof);
+        } else {
+            answer.unwrap();
+            assert!(bytes.iter().all(|b| *b==0x36));
+        }
+        assert_eq!((data[0],data[size+1]),(0x9a,0x9a));
+    }
+}
+
+pub fn check(&str leaf, usize size, int mode) -> io::Result<()> {
+    names::check(leaf);
+    handles::check(mode);
+    requests::check(size,mode&16!=0);
+    ok(())
+}

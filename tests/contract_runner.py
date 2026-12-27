@@ -188,6 +188,11 @@ for suite_name, required in {
     "stdlib.socket_ready": {"stdlib/modules/platform/socket_ready.rv", "stdlib/modules/net/tcp_stream.rv",
                             "tests/contracts/socket_ready_fixture.rv"},
     "stdlib.pipe_jobs": {"stdlib/modules/platform/pipe_jobs.rv", "tests/contracts/pipe_fixture.rv"},
+    "stdlib.temporary_handles": {
+        "tests/contracts/temporary_fixture.rv", "tests/contracts/temporary_devices.rv",
+        "tests/contracts/temporary_platform.rv", "core/fs/file_identity.rv",
+        "core/fs/temporary_unix.rv", "core/fs/unix_open.rv",
+        *contracts.contract_adapters.SOURCES[contracts.contract_adapters.TEMPORARY].values()},
     "stdlib.web_adapters": {"stdlib/modules/color/adapter.rv", "stdlib/modules/raster/adapter.rv",
                             "stdlib/modules/sdl/stream.rv", "tests/contracts/web_stream.rv",
                             "tests/contracts/web_media.rv", "tests/contracts/web_fixture.rv"},
@@ -413,6 +418,25 @@ for invalid in (portable_wait, gate + portable_wait[:-2], gate + portable_wait *
     else:
         raise AssertionError("ambiguous socket fallback")
 
+# Allow exactly one platform declaration. Keep the original body, including
+# any measurement probes, when the fixture supplies the off-target call.
+variants = contracts.contract_adapters.temporary_variants
+with tempfile.TemporaryDirectory() as folder:
+    binding = '    unsafe extern "C" { fn platform(); }\n'
+    for count in (0, 1, 2):
+        code = "fn fill() {\n" + binding * count + "    probe();\n}\n"
+        try:
+            variants(Path(folder), "rustv_temp_getentropy.rs", code)
+        except ValueError:
+            assert count != 1
+        else:
+            assert count == 1
+            actual = (Path(folder) / "blocks.rs").read_text(encoding="utf-8")
+            assert actual == code.replace(binding, "    #[cfg(any())]\n" + binding)
+    plain = "fn wide() { probe(); }\n"
+    variants(Path(folder), "rustv_temp_named.rs", plain)
+    assert (Path(folder) / "wide.rs").read_text(encoding="utf-8") == plain
+
 for file in ("socket_io", "tcp_stream"):
     source = (ROOT / f"stdlib/modules/net/{file}.rv").read_text()
     methods = {key for key, _, _ in contract_coverage.native_functions(source)}
@@ -543,6 +567,7 @@ for stem, targets in {
     "socket_io": {"bytes.concat"},
     "socket_ready": {"bytes.concat"},
     "pipe_jobs": {"bytes.concat"},
+    "temporary_handles": {"bytes.concat"},
     "env_default": {"env.get", "env.path", "env.temp_dir"},
     "codec_streams": {"bytes.concat"},
     "metric_adapters": {"math.count_ones"},
@@ -1797,9 +1822,9 @@ impl<T: Writer> Writer for Buffer<T> {
         "stdlib.blocking_dispatch", "stdlib.serial_dispatch", "stdlib.timer_dispatch",
         "stdlib.replay_dispatch", "stdlib.channel_errors",
         "stdlib.pcm_output", "stdlib.socket_io", "stdlib.socket_retry", "stdlib.socket_ready",
-        "stdlib.pipe_jobs", "stdlib.web_adapters", "stdlib.bytes"])
+        "stdlib.pipe_jobs", "stdlib.temporary_handles", "stdlib.web_adapters", "stdlib.bytes"])
     batches = list(contracts.batches(chosen, "stdlib"))
-    assert all(len(group) == 1 for group in batches) and len(batches) == 12
+    assert all(len(group) == 1 for group in batches) and len(batches) == 13
     jobs, = [s for s in chosen if s["name"] == "stdlib.blocking_dispatch"]
     assert jobs["properties"] == ["test_blocking_queue_order"]
     timers, = [s for s in chosen if s["name"] == "stdlib.timer_dispatch"]
@@ -1845,6 +1870,11 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([pipes], replay, None, frozen)
     assert pipes["passed"], pipes["error"]
     assert pipes["results"]["test_pipe_jobs"]["inputs"] == 1
+    temporary, = [s for s in chosen if s["name"] == "stdlib.temporary_handles"]
+    assert temporary["properties"] == ["test_temporary_bytes"]
+    contracts.run_batch([temporary], replay, None, frozen)
+    assert temporary["passed"], temporary["error"]
+    assert temporary["results"]["test_temporary_bytes"]["inputs"] == 1
     contracts.run_batch([serial], replay, None, frozen)
     assert serial["passed"], serial["error"]
     assert serial["results"]["test_serial_driver"]["inputs"] == 1

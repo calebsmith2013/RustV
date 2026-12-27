@@ -478,6 +478,18 @@ modules for this suite. The runner follows local helpers but only lists
 calls from those modules. `python3 tests/contract_runner.py` checks the
 TOML case references used by Test Lab.
 
+Run `python3 tools/contracts.py stdlib.temporary_handles stdlib.filesystem stdlib.identity --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1200`.
+The [temporary handle test](../tests/contracts/stdlib/temporary_handles.rv)
+compares a normal anonymous file with one forced through the staged
+fallback. Keep the real directory and file operations in
+`tests/contracts/temporary_devices.rv`. The
+[platform fixture](../tests/contracts/temporary_platform.rv) simulates
+off-target metadata and buffer requests. `temporary_variants` in
+`tools/contract_adapters.py` extracts complete translated bodies with
+probes and disables exactly one foreign declaration block where needed.
+Verify those direct hits separately from the installed SDK's hits.
+The request checks cover length, chunking and error propagation only.
+
 Run `python3 tools/contracts.py stdlib.filesystem --stage 2 --seed 916357 --cases 128 --sdk-coverage --timeout 1200`.
 Keep the directory transitions, scoped reads, copies and staged versions
 inside `trials` in `tests/contracts/stdlib/filesystem.rv`. The callback

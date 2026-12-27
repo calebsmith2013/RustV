@@ -1,0 +1,45 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Use the selected stage's guard, file, identity and cleanup operations.
+// Keep this native fixture in its own crate and the test runner safe.
+include!("rustv_temp.rs");
+include!("named_only.rs");
+mod platform { include!("temporary_platform.rs"); }
+
+fn round_trip(mut File file, &[u8] first, &[u8] second) -> io::Result<Vec<u8>> {
+    use std::io::{Read, Seek, Write};
+
+    assert_eq!(file.metadata()?.len(),0);
+    file.write_all(first)?;
+    assert_eq!(file.stream_position()?,first.len() as u64);
+    file.write_all(second)?;
+    let end = len(first) + len(second);
+    assert_eq!(file.metadata()?.len(),end as u64);
+    file.rewind()?;
+    // Include one extra byte in the read budget so an overrun is visible.
+    let mut data = Vec::new();
+    file.take(end as u64 + 1).read_to_end(&mut data)?;
+    assert_eq!(data.len(),end);
+    ok(data)
+}
+
+pub fn exercise(&[u8] first, &[u8] second, &str leaf, usize request, int mode) -> io::Result<Vec<u8>> {
+    platform::check(leaf,request,mode)?;
+    let direct = round_trip(anonymous()?,first,second)?;
+    let scratch = Entry::scratch()?;
+    let name = scratch.path().to_owned();
+    // Force the named fallback on a filesystem that may support unnamed
+    // storage. The guard retains the original handle through removal.
+    let staged = id::rv_anonymous(
+        name.clone(), cfg!(windows),
+        |parent| named_only(&parent).map_err(|e| e.to_string()),
+        |parent| anonymous::staged(&parent).map_err(|e| e.to_string()),
+    ).map_err(io::Error::other)?;
+    let file = Arc::try_unwrap(staged).expect("temporary handle still shared");
+    let data = round_trip(file,first,second)?;
+    assert_eq!(data,direct);
+    assert!(std::fs::read_dir(&name)?.next().is_none());
+    scratch.close()?;
+    assert!(!name.try_exists()?);
+    ok(data)
+}
