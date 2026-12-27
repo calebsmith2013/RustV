@@ -197,6 +197,15 @@ pub fn start<T: WebExit>(impl Future<Output = T> + 'static main, bool console) -
     advance()
 }
 
+/// Load a peer snapshot at a frame boundary. Keep this data out of
+/// the recorded input stream, even when the same keys are replayed.
+#[cfg(not(feature = "console-only"))]
+pub fn refresh_saves() -> bool {
+    STATE.with_borrow(|b| {
+        b.running && std::str::from_utf8(&b.bytes).is_ok_and(crate::storage::refresh)
+    })
+}
+
 /// Read one input update and resume a suspended game.
 #[cfg(not(feature = "console-only"))]
 pub fn step() -> usize {

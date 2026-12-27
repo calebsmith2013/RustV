@@ -14,6 +14,12 @@ pub extern "C" fn reserve(size: usize) -> *mut u8 {
 pub extern "C" fn start() -> usize {
     runner::start(application::rv_main(), cfg!(rustv_console))
 }
+/// Accept a page snapshot between game updates, independently of recorded input.
+#[cfg(not(rustv_text_web))]
+#[no_mangle]
+pub extern "C" fn refresh_saves() -> bool {
+    runner::refresh_saves()
+}
 /// Accept one frame of input and return the updated reply length.
 #[cfg(not(rustv_text_web))]
 #[no_mangle]

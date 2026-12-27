@@ -23,7 +23,7 @@ fn library_source(text file) -> bool {
          text.starts_with(file, "stdlib/modules/compression/") ||
          text.starts_with(file, "stdlib/modules/qr/") ||
          text.starts_with(file, "stdlib/modules/raster/") ||
-         text.starts_with(file, "stdlib/modules/sdl/") ||
+         text.starts_with(file, "stdlib/modules/sdl/") || text.starts_with(file, "stdlib/modules/storage/") ||
          text.starts_with(file, "stdlib/windows/") || text.starts_with(file, "playground/wasm/") ||
          text.starts_with(file, "stdlib/android/") ||
          text.starts_with(file, "stdlib/platform_http/") ||

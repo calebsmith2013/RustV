@@ -47,6 +47,7 @@ fn test_source_comments() -> result<unit> {
         library_source("stdlib/modules/stats/table.rv") && library_source("stdlib/modules/unicode/adapter.rv") &&
         library_source("stdlib/modules/wav/adapter.rv") && library_source("stdlib/modules/xml/adapter.rv"),
         "data and file module documentation");
+    test.expect(library_source("stdlib/modules/storage/adapter.rv"), "live storage and file services");
     test.expect(library_source("stdlib/audio/lib.rv") && library_source("stdlib/audio_device/alsa.rv"),
         "native audio worker and drivers");
     test.expect(library_source("stdlib/packages/temp_space/lib.rv"), "SDK package declarations");

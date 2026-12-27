@@ -13,7 +13,7 @@ function open(name, options = {}, allowError = false) {
     const game = compiledGame(bytes);
     const first = game({args: [], ...options});
     if (!allowError) assert.ok(!first.error, first.error);
-    return {first, step: (devices = {}) => game({type: "step", devices})};
+    return {first, step: (devices = {}, saves) => game({type: "step", devices, saves})};
 }
 require("./game_storage.cjs")(options => open("saves", options));
 function save(name, number, result, tape) {

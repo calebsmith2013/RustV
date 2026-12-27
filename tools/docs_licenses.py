@@ -15,6 +15,24 @@ def dependency_notices(package_dir, provider):
         manifest = provider / "Cargo.toml"
         entry = tomllib.loads(manifest.read_text())["package"]
         return [dict(entry, manifest_path=manifest)]
+    if package_dir == "playground":
+        # Direct browser builds need no Cargo metadata or full SDK registry.
+        # Preserve the complete locked notice set, including build dependencies.
+        import vendor_sdk
+        from build_web_frontend import worker_provider
+        registry = worker_provider().parent
+        entries = []
+        for pin in vendor_sdk.packages(ROOT / package_dir):
+            stem = f"{pin['name']}-{pin['version']}"
+            archive = vendor_sdk.VENDOR / (stem + ".crate")
+            vendor_sdk.verified(archive, pin["checksum"])
+            vendor_sdk.unpack_verified(archive, registry / stem, pin["checksum"])
+            manifest = registry / stem / "Cargo.toml"
+            entry = tomllib.loads(manifest.read_text())["package"]
+            if (entry["name"], entry["version"]) != (pin["name"], pin["version"]):
+                raise ValueError(f"unexpected source of {stem}")
+            entries.append(dict(entry, manifest_path=manifest))
+        return entries
     metadata = json.loads(subprocess.check_output([
         "cargo", "metadata", "--manifest-path", ROOT / package_dir / "Cargo.toml",
         "--offline", "--locked", "--format-version", "1", "--filter-platform",

@@ -9,11 +9,12 @@ const {chromium, firefox} = require("playwright");
 const root = process.argv[2];
 
 async function check(browser, file) {
-    const page = await browser.newPage({viewport: {width: 480, height: 640}});
+    const context = await browser.newContext({viewport: {width: 480, height: 640}});
+    const page = await context.newPage();
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
     const html = fs.readFileSync(path.join(root, file));
-    await page.route("**/*", route => {
+    await context.route("**/*", route => {
         const url = new URL(route.request().url());
         if (url.hostname !== "rustv.test") return route.abort();
         return route.fulfill({contentType: "text/html", body: html});
@@ -80,18 +81,39 @@ async function check(browser, file) {
         await page.click("#picture");
         await page.keyboard.press("Backspace");
         await page.waitForFunction(key => localStorage.getItem(key) === null, key);
+        // Exercise the actual export. A second worker updates the same
+        // score. The first worker must read it before the next key press.
+        await open("saved 1");
+        const peer = await context.newPage();
+        peer.on("pageerror", e => errors.push(e.message));
+        await page.evaluate(key => {
+            window.addEventListener("storage", event => {
+                if (event.key === key) window.receivedScore = event.newValue;
+            });
+        }, key);
+        await peer.goto(url);
+        await peer.waitForFunction(() => document.querySelector("#output").textContent === "saved 2");
+        await page.bringToFront();
+        await page.waitForFunction(score => window.receivedScore === score, snapshot(2));
+        await page.click("#picture");
+        await page.keyboard.press("Space");
+        await output("saved 1\nsaved 3");
+        assert.equal(await get(), snapshot(3));
+        assert.equal(await page.locator("#save-warning").isVisible(), false);
+        await peer.close();
         assert.deepEqual(errors, []);
     } catch (error) {
         console.error(file, errors, await page.locator("#output").textContent(),
             await page.locator("#status").textContent());
         throw error;
     } finally {
-        await page.close();
+        await context.close();
     }
 }
 
 (async () => {
     for (const engine of [chromium, firefox]) {
+        await require("./storage_tabs.cjs")(engine);
         const browser = await engine.launch({headless: true});
         try {
             for (const file of ["saves.html", "saves-playground.html"]) {

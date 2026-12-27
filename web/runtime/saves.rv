@@ -1,0 +1,46 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Both web players run these operations inside their RustV worker.
+// A game advances only after the page delivers its next input update.
+
+// Bound the wire form before JSON decoding. A byte in a save can occupy
+// six bytes when escaped. The storage module also limits decoded values.
+fn snapshot_data(&str raw) -> option<Tables> {
+    if len(raw) > MAX_DATA * 6 + 16 * 1024 { return none(); }
+    rules::rv__restore(raw.to_owned(), none()).ok()
+}
+
+// Start with temporary storage when a snapshot is absent or malformed.
+// A failed restore must not write an empty replacement to the page.
+pub(crate) fn restore(option<&str> snapshot) -> bool {
+    let saves = snapshot.and_then(snapshot_data);
+    let ok(mut session) = SESSION.lock() else { return false; };
+    let restored = is_none(snapshot) || is_some(saves);
+    *session = Session {
+        persistent: is_some(saves),
+        saves: saves.unwrap_or_else(Tables::new),
+        changed: false,
+    };
+    restored
+}
+
+// Replace a clean live snapshot between frames. An invalid peer update
+// leaves the last accepted values intact. Temporary sessions, including
+// recordings and replays, never adopt browser data.
+pub(crate) fn refresh(&str raw) -> bool {
+    let ok(mut state) = SESSION.lock() else { return false; };
+    if !state.persistent || state.changed { return false; }
+    let some(next) = snapshot_data(raw) else { return false; };
+    state.saves = next;
+    true
+}
+
+// Hand off a changed live snapshot exactly once after a successful frame.
+pub(crate) fn take_changes() -> option<Tables> {
+    let mut state = SESSION.lock().ok()?;
+    if state.persistent && std::mem::take(&mut state.changed) {
+        some(state.saves.clone())
+    } else {
+        none()
+    }
+}

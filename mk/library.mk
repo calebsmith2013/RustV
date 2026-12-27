@@ -298,6 +298,7 @@ build/rustv_audio.rs: stdlib/audio/lib.rv
 build/rustv_audio_device.rs: stdlib/audio_device/lib.rv
 PCM_DRIVERS := build/pcm_alsa.rs build/pcm_audio_queue.rs build/pcm_wave_out.rs build/pcm_unavailable.rs
 $(PCM_DRIVERS): build/pcm_%.rs: stdlib/audio_device/%.rv
+build/storage_host.rs: stdlib/modules/storage/adapter.rv
 build/shared_modules.rs: stdlib/modules/shared_modules.rv
 NATIVE_ADAPTERS := $(CODEC_ADAPTERS) build/shared_modules.rs build/hash_compare.rs build/task_buffer.rs build/task_blocking.rs build/task_timers.rs build/task_budget.rs build/task_children.rs build/task_serial.rs build/task_clock.rs build/task_worker.rs build/task_gate.rs build/task_cache.rs build/task_pool.rs build/task_jobs.rs build/task_channels.rs build/task_error.rs build/task_set.rs build/task_signal.rs build/unix_ready.rs build/pipe_jobs.rs build/net_host.rs build/socket_io.rs build/tls_client.rs \
     build/http_listener.rs build/http_server.rs
@@ -338,6 +339,7 @@ build/raster_host.rs: stdlib/modules/raster/adapter.rv
 build/raster_filters.rs: stdlib/modules/raster/filters.rv
 build/qr_host.rs: stdlib/modules/qr/adapter.rv
 IMAGE_ADAPTERS := build/color_host.rs build/qr_host.rs build/raster_host.rs build/raster_filters.rs
+NATIVE_ADAPTERS += build/storage_host.rs
 NATIVE_ADAPTERS += $(SDL_ADAPTERS) $(IMAGE_ADAPTERS) build/rustv_audio.rs build/rustv_audio_device.rs $(PCM_DRIVERS)
 NATIVE_ADAPTERS += $(PACKAGE_ADAPTERS) $(PACKAGE_TESTS)
 NATIVE_ADAPTERS += build/compression_host.rs build/gzip_memory.rs

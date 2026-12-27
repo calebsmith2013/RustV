@@ -15,10 +15,13 @@ $(PLAYGROUND_BINDINGS): build/playground/%.rs: playground/wasm/%.rv build/rustv-
 	@mkdir -p $(@D)
 	$(call emit_source,build/rustv-import --project lower $<,,,stdout)
 
-WEB_SDK_SOURCES := build/visual/polygons.rs build/visual/replay_keys.rs build/visual/clips.rs build/sound.rs \
+build/browser_saves.rs: web/runtime/saves.rv build/rustv-import $(GENERATOR_RULES) mk/playground.mk
+	$(call emit_source,build/rustv-import --project lower $<,,,stdout)
+
+WEB_SDK_SOURCES := build/storage_host.rs build/browser_saves.rs build/visual/polygons.rs build/visual/replay_keys.rs build/visual/clips.rs build/sound.rs \
     $(PLAYGROUND_BINDINGS) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,hash/auth.rs cli.rs \
     csv/csv_format.rs hash.rs json/record_nodes.rs \
-    storage.rs toml_host.rs uuid.rs) \
+    toml_host.rs uuid.rs) \
     bootstrap/texture.rs $(SDL_ADAPTERS) $(IMAGE_ADAPTERS)
 WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs bytes/byte_storage.rs bytes/byte_segments.rs url.rs seq.rs \
     types/seq_types.rs) build/cli.rs build/docopt.rs build/grid.rs build/seq.rs

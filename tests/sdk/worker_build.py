@@ -10,6 +10,7 @@ from unittest import TestCase, mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import build_web_frontend as wasm
+import docs_licenses as licenses
 
 checks = TestCase()
 with TemporaryDirectory(dir=wasm.BUILD) as work:
@@ -17,6 +18,13 @@ with TemporaryDirectory(dir=wasm.BUILD) as work:
     with mock.patch.object(wasm, "BUILD", root):
         source = wasm.worker_provider()
         checks.assertEqual(source, wasm.worker_provider())
+        with mock.patch.object(licenses.subprocess, "check_output", side_effect=AssertionError("Cargo invoked")):
+            notices = licenses.dependency_notices("playground", None)
+        locked = tomllib.loads((ROOT / "playground/Cargo.lock").read_text())["package"]
+        checks.assertEqual({(p["name"], p["version"]) for p in notices},
+                           {(p["name"], p["version"]) for p in locked if "checksum" in p})
+        for item in notices:
+            checks.assertTrue(item["manifest_path"].is_relative_to(root / "registry"))
         # Changes in the local unpacked copy must not bypass the locked digest.
         entry = source / "src/lib.rs"
         original = entry.read_bytes()

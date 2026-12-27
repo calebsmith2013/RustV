@@ -33,46 +33,147 @@ function sourceDownload(source, assets) {
 
 function programSaves() {
     const saveKey = "rustv.saves.v1." + location.pathname;
-    const warning = $("#save-warning");
-    let lastSave;
-    function readSaves(options) {
-        warning.hidden = true;
-        lastSave = undefined;
-        if (options.record || options.replay != null) return;
+    const drafts = $("#save-drafts"), warning = $("#save-warning");
+    const maximum = 128 * 1024 * 6 + 16 * 1024;
+    // Recovery slots belong to this page, separately from the live game.
+    // Use fixed indices so stale tabs cannot grow local storage indefinitely.
+    const backups = Array.from({length: 4}, (_, i) => "rustv.draft.v1." + i + "." + location.pathname);
+    let lastSave, pending, dirty, localCopy, detached, revision = 0;
+    const snapshot = raw => raw === null ? "{}" : raw.length <= maximum ? raw : "";
+    function action(label, name, run) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = label;
+        button.setAttribute("aria-label", label + " " + name);
+        button.onclick = run;
+        return button;
+    }
+    function presentDrafts() {
+        drafts.replaceChildren();
+        function row(name, data, key) {
+            const line = document.createElement("div"), label = document.createElement("span");
+            label.textContent = name;
+            line.append(label, action("Download", name, () =>
+                download("rustv-draft.json", data, "application/json")));
+            if (key) line.append(action("Discard", name, async () => {
+                if (!window.confirm("Discard this draft? Your current save will stay in place.")) return;
+                try {
+                    await exclusive(() => {
+                        if (localStorage.getItem(key) === data) localStorage.removeItem(key);
+                    });
+                    presentDrafts();
+                } catch { warn("The browser could not discard the draft."); }
+            }));
+            drafts.append(line);
+        }
+        if (localCopy) row("Current session", localCopy);
         try {
-            lastSave = localStorage.getItem(saveKey);
-            // Let the SDK check the schema and budget. Reject oversized
-            // entries before sending them to the game worker.
-            return lastSave === null ? "{}" : lastSave.length <= 128 * 1024 * 6 + 16 * 1024 ? lastSave : "";
-        } catch {
-            // Private browsing and sandboxed iframes may deny storage.
+            for (const [i, key] of backups.entries()) {
+                const saved = localStorage.getItem(key);
+                if (saved && saved.length <= maximum && saved !== localCopy) row("Draft " + (i + 1), saved, key);
+            }
+        } catch { /* Blocked storage can still offer the in-memory copy. */ }
+        drafts.hidden = !drafts.childElementCount;
+        if (!drafts.hidden) {
+            const title = document.createElement("p");
+            title.textContent = "Unpublished saves";
+            drafts.prepend(title);
         }
     }
-    function warnSaves(reason) {
-        lastSave = undefined;
-        warning.textContent = reason + " Progress stays in this session.";
+    function warn(reason) {
+        warning.textContent = reason;
         warning.hidden = false;
     }
-    function writeSaves(result) {
-        if (result.invalidSaves) return warnSaves("Saved data could not be read.");
-        if (!result.saves || lastSave === undefined) return;
+    function cancel() {
+        revision++;
+        pending?.abort();
+        pending = undefined;
+    }
+    function readSaves(options) {
+        cancel();
+        warning.hidden = drafts.hidden = true;
+        lastSave = localCopy = undefined;
+        dirty = detached = false;
+        if (options.record || options.replay != null) return;
+        presentDrafts();
         try {
-            if (localStorage.getItem(saveKey) !== lastSave) {
-                return warnSaves("Another window changed this save.");
-            }
-            const next = JSON.stringify(result.saves);
-            if (next === "{}") {
-                localStorage.removeItem(saveKey);
-                lastSave = null;
-            } else {
-                localStorage.setItem(saveKey, next);
-                lastSave = next;
-            }
+            lastSave = localStorage.getItem(saveKey);
+            return snapshot(lastSave);
+        } catch { /* Storage can be unavailable on sandboxed pages. */ }
+    }
+    function invalidate() { dirty = true; }
+    window.addEventListener("storage", event => {
+        if (event.key === saveKey || event.key === null) invalidate();
+    });
+    window.addEventListener("pageshow", invalidate);
+    document.addEventListener("visibilitychange", invalidate);
+    function changes() {
+        if (lastSave === undefined || !dirty) return;
+        dirty = false;
+        try {
+            // Events are hints. Reading the latest value also covers changes
+            // while the browser suspended the tab or combined notifications.
+            const raw = localStorage.getItem(saveKey);
+            if (raw === lastSave) return;
+            lastSave = raw;
+            return snapshot(raw);
         } catch {
-            warnSaves("The browser could not store the save.");
+            detach("The browser could not read the save.");
         }
     }
-    return {readSaves, writeSaves};
+    function detach(reason, data) {
+        lastSave = undefined;
+        detached = true;
+        localCopy = data;
+        warn(reason + " Progress stays in this session.");
+        presentDrafts();
+    }
+    function exclusive(operation, signal) {
+        // No lock is held across worker execution, rendering or a user prompt.
+        return navigator.locks ? navigator.locks.request(saveKey, {signal}, operation) : operation();
+    }
+    async function writeSaves(result) {
+        const data = result.saves && JSON.stringify(result.saves);
+        if (result.invalidSaves) return detach("Saved data could not be read.", data);
+        if (!data) return;
+        if (detached) {
+            localCopy = data;
+            return presentDrafts();
+        }
+        if (lastSave === undefined) return;
+        const run = revision, controller = pending = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 3000);
+        try {
+            await exclusive(() => {
+                if (run !== revision || controller.signal.aborted) return;
+                if (localStorage.getItem(saveKey) !== lastSave) {
+                    // Keep both versions. Do not republish a stale session
+                    // automatically or evict an earlier unresolved conflict.
+                    const slot = backups.find(key => localStorage.getItem(key) === null);
+                    if (slot && data.length <= maximum) {
+                        try {
+                            localStorage.setItem(slot, data);
+                            return detach("Another window changed this save. A separate draft was kept.");
+                        } catch { /* A full quota still allows a download. */ }
+                    }
+                    return detach("Another window changed this save.", data);
+                }
+                if (data === "{}") {
+                    localStorage.removeItem(saveKey);
+                    lastSave = null;
+                } else {
+                    localStorage.setItem(saveKey, data);
+                    lastSave = data;
+                }
+            }, controller.signal);
+        } catch {
+            if (run === revision) detach("The browser could not store the save.", data);
+        } finally {
+            clearTimeout(timeout);
+            if (pending === controller) pending = undefined;
+        }
+    }
+    return {readSaves, writeSaves, changes, cancel};
 }
 
 function playLantern() {
@@ -130,13 +231,14 @@ function playLantern() {
     sourceDownload(source, assets);
     const lesson = {id: "lantern", exampleReplay: tape};
     let worker, game, timer;
-    const {readSaves, writeSaves} = programSaves();
+    const {readSaves, writeSaves, changes, cancel} = programSaves();
     const recordings = replays(lesson, play, held => game?.setVisible(!held));
     function message(text, type = "") {
         $("#status").className = type;
         $("#status").textContent = text.split("  ·  ")[0];
     }
     function close() {
+        cancel();
         clearTimeout(timer);
         worker?.terminate();
         game?.close();
@@ -184,7 +286,7 @@ function playLantern() {
         message("Drawing complete");
         frameDownload(name, message, () => frame);
     }
-    function receive(result) {
+    async function receive(result, session) {
         clearTimeout(timer);
         if (result.error) return fail(result.error);
         if (!result.frame) return fail("The program ended before drawing a frame.");
@@ -194,7 +296,10 @@ function playLantern() {
             again.hidden = false;
             return;
         }
-        if (!result.status) writeSaves(result);
+        if (!result.status && (result.saves || result.invalidSaves)) {
+            await writeSaves(result);
+            if (worker !== session) return;
+        }
         if (result.status) offerOutput($("#save-file"));
         else if (result.file) offerOutput($("#save-file"), result.file);
         const {frame} = result;
@@ -223,7 +328,7 @@ function playLantern() {
             document.title = title + " · RustV";
             $("#title").textContent = title;
             $("#open-replays").hidden = false;
-            game = liveGame(result.game, hint, devices => send({type: "step", devices}), () => play(), message);
+            game = liveGame(result.game, hint, devices => send({type: "step", devices, saves: changes()}), () => play(), message);
             canvas.focus({preventScroll: true});
         }
         game.show(result);
@@ -238,7 +343,9 @@ function playLantern() {
         try {
             worker = playerWorker();
             const session = worker;
-            worker.onmessage = event => { if (worker === session) receive(event.data); };
+            worker.onmessage = event => { if (worker === session) receive(event.data, session).catch(error => {
+                if (worker === session) fail(error.message);
+            }); };
             worker.onerror = worker.onmessageerror = () => {
                 if (worker === session) fail("The browser could not start the game worker.");
             };
@@ -246,13 +353,13 @@ function playLantern() {
         } catch (error) { fail(error.message); }
     }
     again.onclick = () => play();
-    window.addEventListener("pagehide", close, {once: true});
+    window.addEventListener("pagehide", event => { if (!event.persisted) close(); });
     play();
 }
 
 function runConsole() {
     const {source, assets, binary} = playerProject();
-    const {readSaves, writeSaves} = programSaves();
+    const {readSaves, writeSaves, cancel} = programSaves();
     const inputs = $("#arguments"), stdin = $("#stdin");
     const run = $("#run-program"), stop = $("#stop-program"), status = $("#status");
     document.title = "Console · RustV";
@@ -297,6 +404,7 @@ function runConsole() {
     $("#add-argument").onclick = () => { argument("").focus(); numberArguments(); };
     let worker, timer;
     function finish(message, error = false) {
+        cancel();
         clearTimeout(timer);
         worker?.terminate();
         worker = undefined;
@@ -320,14 +428,15 @@ function runConsole() {
         try {
             const session = worker = playerWorker();
             timer = setTimeout(() => finish("Stopped after 10 seconds.", true), 10000);
-            session.onmessage = ({data}) => {
+            session.onmessage = async ({data}) => {
                 if (worker !== session) return;
                 $("#stdout").textContent = data.stdout || "";
                 $("#stderr").textContent = (data.stderr || "") + (data.error || "");
                 $("#program-errors").hidden = !$("#stderr").textContent;
                 if (data.error) return finish("Program failed", true);
                 if (!data.status) {
-                    writeSaves(data);
+                    await writeSaves(data);
+                    if (worker !== session) return;
                     offerOutput($("#save-file"), data.file);
                 }
                 finish("Exit code " + data.status, !!data.status);

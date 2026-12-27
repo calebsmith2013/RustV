@@ -15,7 +15,7 @@ Save progress and preferences. Import with `use std storage;`.
 
 [`storage.rv`](storage.rv)
 
-The [SDK adapter](../../stdlib/modules/storage.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/storage/README.md) links the implementation to the native runtime.
 
 ## Tests
 

@@ -32,6 +32,10 @@ module.exports = function checkMessages(bytes, game) {
     if (game) {
         const first = send("start", '{"record":true}');
         assert.ok(first.game && first.recorded);
+        const encoded = Buffer.from('{"demo":{"visits":"90"}}');
+        const slot = wasm.reserve(encoded.length);
+        new Uint8Array(wasm.memory.buffer, slot, encoded.length).set(encoded);
+        assert.equal(wasm.refresh_saves(), 0, "recordings decline external saves");
         const bad = send("step", '{"pad":{"axes":[0,"bad"]}}');
         assert.match(bad.error, /\$\.pad\.axes\[1\]/);
         assert.ok(send("step", '{"text":"a","text":"b"}').error);

@@ -23,12 +23,20 @@ function compiledGame(binary) {
             if (Number.isFinite(event.dt)) event.dt = Math.max(0, Math.min(60, event.dt));
             else delete event.dt;
         }
-        const data = encode.encode(JSON.stringify(event));
-        const slot = wasm.reserve(data.length);
-        if (!slot) throw new Error("The program input is too large.");
-        // Reserving a slot and running a callback can each grow linear
-        // memory. Acquire a new view after each operation.
-        new Uint8Array(wasm.memory.buffer, slot, data.length).set(data);
+        function submit(value) {
+            const data = encode.encode(value);
+            const slot = wasm.reserve(data.length);
+            if (!slot) throw new Error("The program input is too large.");
+            // Reserving a slot and running a callback can each grow linear memory.
+            new Uint8Array(wasm.memory.buffer, slot, data.length).set(data);
+        }
+        let rejected = false;
+        // Do not put snapshots in devices. That object can be recorded.
+        if (!first && typeof input.saves === "string") {
+            submit(input.saves);
+            rejected = !wasm.refresh_saves?.();
+        }
+        submit(JSON.stringify(event));
         const length = first ? wasm.start() : wasm.step();
         const header = wasm.message();
         const result = JSON.parse(decode.decode(new Uint8Array(wasm.memory.buffer, header, length)));
@@ -58,7 +66,7 @@ function compiledGame(binary) {
         }
         if (game) game.mixed = true;
         return {frame, game, effects, stdout, stderr, status, recorded: result.recorded,
-            ...(result.saves && {saves: result.saves}), ...(result.invalid_saves && {invalidSaves: true}),
+            ...(result.saves && {saves: result.saves}), ...((rejected || result.invalid_saves) && {invalidSaves: true}),
             ...(result.still && {still: true}), ...(file && {file})};
     };
 }

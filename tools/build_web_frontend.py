@@ -70,7 +70,7 @@ def worker_sources(compiler):
         raise RuntimeError("web binding directory must not be a symlink")
     folder.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=folder) as directory:
-        for name in ("game", "lib", "engine_audio"):
+        for name in ("game", "lib", "engine_audio", "saves"):
             source = ROOT / "web/runtime" / (name + ".rv")
             pending = Path(directory) / (name + ".rs")
             with pending.open("xb") as output:

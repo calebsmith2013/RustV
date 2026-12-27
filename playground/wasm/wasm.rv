@@ -115,8 +115,11 @@ mod docopt {
 mod stats {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/stats_population.rs"));
 }
-#[path = "../../stdlib/modules/storage.rs"]
-mod storage;
+#[forbid(unsafe_code)]
+mod storage {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/storage_host.rs"));
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/browser_saves.rs"));
+}
 #[allow(unused_imports)]
 #[path = "../../stdlib/modules/text_values.rs"]
 mod text_ops;

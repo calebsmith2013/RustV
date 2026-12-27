@@ -12,6 +12,12 @@ shared, testable protocol in ordinary RustV. The native RustV runner holds
 the program and frame buffers between polls. The [JavaScript host](../worker.js)
 copies each result out before it requests another input region.
 
+[Browser saves](saves.rv) restores a launch snapshot, accepts a checked
+replacement between frames and returns changed values to the page. The
+[Playground bridge](../../playground/wasm/bridge.rv) uses the same code.
+The page owns local storage and Web Locks. A failed refresh leaves the
+previous worker state intact. See [the player protocol](../../docs/lantern-web.md#save-across-tabs).
+
 The compiler embeds a copy of the [exports](entry.rv) so it can build without
 a preinstalled RustV compiler. Regenerate that one projection with
 `build/rustv-import --project lower web/runtime/entry.rv > bootstrap/web_entry.rs`.

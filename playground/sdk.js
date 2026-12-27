@@ -169,6 +169,7 @@ function sdkBindings(vm, def) {
     // each program with fresh memory, including between two runs.
     if (typeof vm.saves === "string") {
         vm.invalidSaves = !request("restore-saves", [vm.saves], null).Ok;
+        vm.refreshSaves = raw => request("refresh-saves", [raw], null).Ok;
         vm.takeSaves = () => request("take-saves", [], null).Ok;
     }
     const changed = convert => value => {

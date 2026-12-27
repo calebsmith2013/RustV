@@ -197,6 +197,7 @@ function createRunner() {
             if (input.type === "step") {
                 if (!game) throw new Error("This game has stopped. Run the source to start again.");
                 vm = game.vm;
+                if (typeof input.saves === "string" && !vm.refreshSaves?.(input.saves)) vm.invalidSaves = true;
                 if (input.trace) vm.trace = new ExecutionTrace();
                 const result = takeTrace(vm, takeOutput(vm, game.step(input.devices)));
                 if (!result.game) game = null;

@@ -56,6 +56,12 @@ header {margin:0 0 19px}
 #status {color:var(--muted); font-size:13px; overflow-wrap:anywhere}
 #status.warn,#replay-error,#save-warning {color:var(--red)}
 #save-warning {margin:.4rem 0; font-size:.93rem}
+#save-drafts {margin:.8rem 0; padding:12px 16px; border:1px solid var(--line); border-radius:12px; background:var(--raised)}
+#save-drafts p {margin:0 0 .4rem; font-weight:650}
+#save-drafts div {display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; font-size:14px}
+#save-drafts div + div {border-top:1px solid var(--line)}
+#save-drafts span {margin-right:auto; overflow-wrap:anywhere}
+#save-drafts button {font-size:14px; color:var(--brand)}
 #output {border-left:3px solid var(--line); color:var(--muted); font:13px/1.45 ui-monospace,monospace; margin-top:14px; padding-left:12px; max-height:15em; overflow:auto; overflow-wrap:anywhere; white-space:pre-wrap}
 #output.error {color:var(--red); border-color:var(--red); max-height:30vh}
 #console-actions {display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:14px}

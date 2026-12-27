@@ -96,7 +96,10 @@ pub mod seq;
 pub mod stats {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/stats_host.rs"));
 }
-pub mod storage;
+#[forbid(unsafe_code)]
+pub mod storage {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/storage_host.rs"));
+}
 pub mod streams;
 pub mod system;
 pub mod terminal;

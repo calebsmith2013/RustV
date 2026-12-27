@@ -81,7 +81,7 @@ Keep the larger of the submitted `int` and the saved score. A new board starts w
 Check which storage mode the program started with. A persistent session can still encounter a full disk, browser quota or permission error. Handle the results of the individual calls.
 
 - Native programs save under `rustv-saves` in the user's data directory. RustV uses `XDG_DATA_HOME` or `~/.local/share` on Linux, `~/Library/Application Support` on macOS and `LOCALAPPDATA` on Windows. Set `RUSTV_STORAGE_DIR` to an absolute path to choose a different parent.
-- A standalone [Lantern web game](../lantern-web.md) can store progress in the current browser for that page's origin and path. Successful frame updates publish changed values. Keep the same path to find existing saves. If a second window changes the data or the browser refuses a write, the player displays a warning. Moving the HTML elsewhere does not transfer any saved progress.
+- A standalone [Lantern web game](../lantern-web.md) can store progress in the current browser for that page's origin and path. Successful frame updates publish changed values. Keep the same path to find existing saves. The player checks [updates from another tab](../lantern-web.md#save-across-tabs) between frames. A conflicting write displays a warning and offers a draft. Moving the HTML elsewhere does not transfer any saved progress.
 - Playground runs, native frame captures, recordings and replays start with empty temporary storage. Their changes stay in memory. A browser that blocks access to local storage also uses temporary saves.
 
 ## Upgrade a save
@@ -165,5 +165,13 @@ an attempted downgrade, quota and I/O failures return an error.
 Comparison uses the saved version and the original JSON fragment,
 including internal whitespace and numeric spelling. A save that changed
 and then returned to identical values matches again. Add a revision to
-the payload if every intermediate change matters. A browser player
-compares its own in-memory snapshot. Separate tabs do not share a lock.
+the payload if every intermediate change matters.
+
+In a browser, `replace_versioned` compares the current worker snapshot.
+The next frame can see newer values from another tab. Final publication
+happens separately in the page after the frame succeeds. With Web Locks,
+players on the same origin and path serialize the final comparison and
+write. A successful return from `replace_versioned` cannot guarantee that
+the page will have space or that another tab will not publish first.
+[Handle competing edits](datagrid.md#compare-concurrent-edits) in the app and
+[recover a draft](../lantern-web.md#save-across-tabs) if publication fails.

@@ -826,6 +826,7 @@ async fn dispatch(&str op, &Value v) -> Reply {
     match op {
         _ if op.starts_with("bytes.") => await_rust(buffers::dispatch(op, v)),
         "restore-saves" => reply(crate::storage::restore(some(string(a)?))),
+        "refresh-saves" => reply(crate::storage::refresh(string(a)?)),
         "take-saves" => reply(crate::storage::take_changes()),
         "storage.persistent" => reply(await_rust(crate::storage::rv_persistent())),
         "storage.load" => reply(await_rust(crate::storage::rv_load(text(a)?, text(b)?))?),

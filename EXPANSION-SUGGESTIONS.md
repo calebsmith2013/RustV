@@ -4,11 +4,11 @@ These are open ideas from the 0.1.0 development cycle. The [development notes](P
 
 ## Where to start
 
-**Coordinating browser tabs** would extend the [concurrent editing example](docs/api/datagrid.md#compare-concurrent-edits) to web applications. [Signal Desk](examples/lantern/signal_desk.rv) can already compare values across desktop windows. Browser tabs still have independent snapshots.
+**Recovering unfinished edits** would extend the [concurrent editing example](docs/api/datagrid.md#compare-concurrent-edits) to form drafts. [Exported games](docs/lantern-web.md#save-across-tabs) already pick up other tabs’ updates and offer conflicting saves for download. [Signal Desk](examples/lantern/signal_desk.rv) can compare saved values with local edits.
 
 | Next project | First result someone can use | Build on |
 | --- | --- | --- |
-| [Coordinate browser tabs](#interfaces-and-forms) | Keep two tabs from silently overwriting one another’s saves | Signal Desk and versioned saves |
+| [Recover unfinished edits](#interfaces-and-forms) | Restore an unsaved form after a tab closes | Signal Desk and versioned saves |
 | [Resume a browser upload](#http-and-web-applications) | Close a tab midway and finish the transfer after the receiver restarts | Waypoint and Carry |
 | [Design a game route](#lantern-and-game-tools) | Draw a path and immediately play it | Petal Post and the shared canvas |
 | [Restore an animation](#tensors-and-machine-learning) | Compare frames, correct one and export the sheet | Loupe Studio and sprite atlases |
@@ -24,7 +24,7 @@ Start with the [UI model](docs/api/ui.md), [form validation](docs/api/forms.md),
 
 | Proposed addition | First acceptance test |
 | --- | --- |
-| Coordinate browser tabs | Edit one save in two tabs, reconnect a suspended tab and resolve competing changes. Preserve drafts when a tab closes during confirmation or storage is unavailable. |
+| Recover unfinished edits | Reopen a form closed during conflict review. Restore unsubmitted inputs and undo history, and recheck saved values before applying any decision. Import a downloaded draft if browser storage is unavailable. |
 | Platform input method events | Feed a native composition into `ui.preedit` and position the candidate window over a scrolled selection. Check cancellation on focus loss. |
 | Multiline editing with shaped text and bidirectional selection | Mix Arabic, Latin, emoji and combining marks. Select a wrapped range by pointer and keyboard and copy the same logical text. |
 | Platform accessibility bridges | Send `ui.access_changes` to a native bridge and complete a booking by keyboard and screen reader, including a modal dialog. |

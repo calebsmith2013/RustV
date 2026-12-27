@@ -120,6 +120,28 @@ save alone. The player displays a warning and keeps the session running.
 If the browser blocks access from the start, `storage.persistent()` returns
 `false`. An HTML download or a replay never includes saved values.
 
+## Save across tabs
+
+Open the same exported game at the same address in two tabs. When the
+first tab saves a high score, the second can read that score on its next
+update after the browser sends a storage event. Returning to a suspended
+tab checks for newer data too. In a form, keep unfinished edits separate
+from the saved values. Load the latest record before asking the user to
+[resolve changed cells](api/datagrid.md#compare-concurrent-edits).
+
+Browsers with Web Locks serialize the final check and write for each page.
+The lock covers publication only. It never waits for drawing or input.
+Other browsers compare the previous data just before writing, so two
+simultaneous saves can still race there.
+
+If another tab publishes first, the player keeps that save. Look under
+**Unpublished saves** for the other version. Choose **Download** to keep
+the JSON or **Discard** to remove that draft after confirmation. A page
+can keep four unpublished versions in local storage. Once those slots are
+full, or if the browser refuses a write, download **Current session** before
+closing the tab. Further changes in that session stay local. Drafts contain
+the program's saved slots. Unsaved text in an input control stays in the app.
+
 ## Export from the terminal
 
 With the portable SDK and the offline manual, you can make a
@@ -270,6 +292,13 @@ successful response includes a `saves` object, serialize it as JSON for
 the next visit. Omitted input selects temporary storage. An invalid snapshot
 sets `invalid_saves` and the program runs with empty temporary storage.
 Recording and replay ignore the snapshot.
+
+For a running game you can refresh the snapshot between frames. Reserve
+the UTF-8 length of a complete JSON snapshot and copy its bytes. Call
+`refresh_saves()` before reserving the next input entry. A return of `1`
+accepts the replacement without publishing it again. A return of `0`
+retains the worker's previous state. Keep the snapshot out of the input
+recording and read any pending downloads before reusing the input buffer.
 
 ## Build the Web SDK from source
 

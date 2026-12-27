@@ -201,7 +201,7 @@ require("./game_storage.cjs")(options => {
     const source = fs.readFileSync(path.join(__dirname, "../programs/storage/storage_game.rv"), "utf8");
     const first = session({binary, source, args: [], stdin: "", ...options});
     assert.ok(first.game, first.error);
-    return {first, step: devices => session({type: "step", devices})};
+    return {first, step: (devices, saves) => session({type: "step", devices, saves})};
 });
 require("./pearlight.cjs")(options => {
     const session = createRunner();
