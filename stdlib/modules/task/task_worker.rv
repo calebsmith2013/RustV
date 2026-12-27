@@ -1,0 +1,70 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// A worker can resume on another thread. Publish its pool identity for
+// only one poll or destructor, restoring any outer worker on every exit.
+use super::task_cache::state;
+use std::{
+    cell::Cell, future::Future, pin::Pin, sync::Arc, task::{Context, Poll},
+};
+
+// Keep the owner alive in Worker. Compare addresses only, never
+// dereference a stored pointer or transfer thread-local state.
+type Stamp = (*const (), u64);
+std::thread_local! {
+    static CURRENT: Cell<Option<Stamp>> = const { Cell::new(None) };
+}
+
+struct Restore(Option<Stamp>);
+
+impl Drop for Restore {
+    // A nested poll can return normally, suspend or unwind.
+    fn drop(&mut self) {
+        CURRENT.with(|cell| cell.set(self.0));
+    }
+}
+
+// The scheduler validates the index and rejects a different pool.
+pub(super) fn current<T>(&T pool, state::rv__Workers workers) -> Option<u64> {
+    let (owner, index) = CURRENT.with(Cell::get)?;
+    let same = std::ptr::eq(owner, std::ptr::from_ref(pool).cast());
+    state::rv_worker_index(workers, same, index)
+}
+
+pub(super) struct Worker<T, F> {
+    pool: Arc<T>,
+    index: u64,
+    job: Option<Pin<Box<F>>>,
+}
+
+// Only the pinned job needs a stable address. No worker identity is
+// visible to the submitting task or to unrelated tasks on its thread.
+pub(super) fn scope<T, F: Future>(Arc<T> pool, u64 index, F job) -> Worker<T, F> {
+    Worker { pool, index, job: Some(Box::pin(job)) }
+}
+
+impl<T, F> Worker<T, F> {
+    // Install this worker for the duration of a synchronous callback.
+    fn enter(&self) -> Restore {
+        let stamp = (Arc::as_ptr(&self.pool).cast(), self.index);
+        Restore(CURRENT.with(|cell| cell.replace(Some(stamp))))
+    }
+}
+
+impl<T, F: Future> Future for Worker<T, F> {
+    type Output = F::Output;
+
+    // The restore guard stays on the stack across this poll only.
+    fn poll(self: Pin<&mut Self>, &mut Context<'_> cx) -> Poll<Self::Output> {
+        let worker = self.get_mut();
+        let _guard = worker.enter();
+        worker.job.as_mut().unwrap().as_mut().poll(cx)
+    }
+}
+
+impl<T, F> Drop for Worker<T, F> {
+    // A cancelled job's cleanup may call back into its own pool.
+    fn drop(&mut self) {
+        let _guard = self.enter();
+        drop(self.job.take());
+    }
+}

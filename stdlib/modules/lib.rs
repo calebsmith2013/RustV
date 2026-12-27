@@ -164,6 +164,13 @@ pub mod task_gate {
 #[path = "tests/unit/task_gate.rs"]
 mod task_gate_tests;
 #[doc(hidden)]
+pub mod task_worker {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/task_worker.rs"));
+}
+#[cfg(test)]
+#[path = "tests/unit/task_worker.rs"]
+mod task_worker_tests;
+#[doc(hidden)]
 pub mod task_clock {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/task_clock.rs"));
 }

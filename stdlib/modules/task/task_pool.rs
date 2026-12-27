@@ -12,6 +12,7 @@ use std::{
     task::Poll,
 };
 use super::task_set::Jobs;
+use super::task_worker;
 use crate::task_gate::{Mutex as AsyncMutex, MutexGuard, Permit, Semaphore};
 
 struct Job {
@@ -33,18 +34,9 @@ struct Queue {
     slots: Arc<Semaphore>,
 }
 
-tokio::task_local! {
-    static WORKER: (Arc<Queue>, u64);
-}
-
 impl Queue {
     fn current(&self) -> Option<u64> {
-        WORKER
-            .try_with(|(queue, index)| {
-                state::rv_worker_index(self.workers.clone(), std::ptr::eq(self, &**queue), *index)
-            })
-            .ok()
-            .flatten()
+        task_worker::current(self, self.workers.clone())
     }
 
     async fn serve(&self) {
@@ -102,7 +94,7 @@ pub async fn rv_pool(workers: u64) -> Result<Pool, String> {
             slots: Arc::new(Semaphore::new(state::rv_pool_size(plan.clone()) as usize)),
             workers: plan,
         })).clone();
-        tasks.spawn(WORKER.scope((worker.clone(), index), async move { worker.serve().await }));
+        tasks.spawn(task_worker::scope(worker.clone(), index, async move { worker.serve().await }));
     })?;
     Ok(Pool(Arc::new(Workers {
         queue: queue.expect("at least one worker"),

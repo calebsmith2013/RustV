@@ -12,6 +12,7 @@ Channel state, shared caches, jobs and worker pools connect
 - [`task_channels.rs`](task_channels.rs)
 - [`task_cache.rs`](task_cache.rs)
 - [`task_jobs.rs`](task_jobs.rs)
+- [`task_worker.rv`](task_worker.rv) restores the enclosing worker on return, suspension or panic.
 - [`task_pool.rs`](task_pool.rs)
 
 See [the task API](../../../docs/api/task.md) for caller-visible
