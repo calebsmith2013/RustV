@@ -202,3 +202,53 @@ fn test_native_host_libraries() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_call_locations() -> result<unit> {
+    trials(|n| {
+        let arg = "evaluate("+int_text(n)+"),tail()";
+        let args = "::<T>("+arg+")";
+        let relay = n%2==1;
+        let omitted = n%4>=2;
+        let hooks = if relay { "__relay_" } else { "" };
+        let defaults = if omitted { "__defaults_" } else { "" };
+        let call = hooks+defaults+"rv_go"+args;
+        let asserted = "__rustv_assert(__RUSTV_TEST_SITES["+int_text(n)+"], "+call+")";
+        let address = "&__RUSTV_SITES["+int_text(n%23)+"]";
+        let located = "rustv_std::trace::located("+address+", "+asserted+")";
+        for entry in [Invocation::Plain,Invocation::Direct,Invocation::Indirect] {
+            let emitted = invocation_expression(entry,"rv_go","::<T>",arg,relay,omitted,"",some(n),some(n%23));
+            let bare = invocation_expression(entry,"rv_go","::<T>",arg,relay,omitted,"",none(),none());
+            if entry==Invocation::Plain {
+                test.equal(emitted,asserted);
+                test.equal(bare,call);
+            } else if entry==Invocation::Direct {
+                test.equal(emitted,located+".await");
+                test.equal(bare,call+".await");
+            } else {
+                test.equal(emitted,"Box::pin("+located+").await");
+                test.equal(bare,"Box::pin("+call+").await");
+            }
+        }
+        let scalar = "__scalar_rv_go"+args;
+        test.equal(invocation_expression(Invocation::Scalar,"rv_go","::<T>",arg,false,false,"",none(),none()),scalar);
+        test.equal(invocation_expression(Invocation::Scalar,"rv_go","::<T>",arg,false,false,"",none(),some(n%23)),
+                   "{ rustv_std::trace::at("+address+"); "+scalar+" }");
+        let single = "value("+int_text(n)+")";
+        test.equal(invocation_expression(Invocation::Widen,"rv_to_i64","",single,false,false,"i64",none(),none()),
+                   "::core::option::Option::Some(<i64>::from("+single+"))");
+        ok(())
+    })
+}
+
+fn test_compiler_loop_sources() -> result<unit> {
+    for (module,name) in [("text","lines"),("text","codepoints"),("bytes","first_lines"),("bytes","line_range")] {
+        let base = "rustv_modules::"+module+"::rv_";
+        test.equal(loop_target(base+name),base+"iter_"+name);
+        test.equal(loop_target("rv_"+name),"rv_"+name);
+    }
+    trials(|n| {
+        let local = "rustv_modules::text::rv_lines"+int_text(n);
+        test.equal(loop_target(local),local);
+        ok(())
+    })
+}

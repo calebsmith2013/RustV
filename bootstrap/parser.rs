@@ -2409,7 +2409,7 @@ impl Parser {
 
     // Only test executables need assertion locations. Resolve aliases before
     // checking the target, but record the token that appeared in the file.
-    fn test_call(&mut self, pos: usize, target: &str, call: String) -> String {
+    fn assertion_site(&mut self, pos: usize, target: &str) -> Option<u64> {
         if let Some(sites) = &mut self.assertion_sites {
             #[cfg(rv_scanner)]
             let assertion = syntax::rv_assertion_target(target.to_owned());
@@ -2419,13 +2419,18 @@ impl Parser {
             if assertion {
                 let index = sites.len();
                 sites.push(pos);
-                #[cfg(rv_scanner)]
-                return syntax::rv_assertion_expression(index as u64, call);
-                #[cfg(not(rv_scanner))]
-                return format!("__rustv_assert(__RUSTV_TEST_SITES[{index}], {call})");
+                return Some(index as u64);
             }
         }
-        call
+        None
+    }
+
+    fn test_call(&mut self, pos: usize, target: &str, call: String) -> String {
+        let Some(index) = self.assertion_site(pos, target) else { return call };
+        #[cfg(rv_scanner)]
+        { syntax::rv_assertion_expression(index, call) }
+        #[cfg(not(rv_scanner))]
+        { format!("__rustv_assert(__RUSTV_TEST_SITES[{index}], {call})") }
     }
 
     #[cfg(rv_scanner)]
@@ -2737,56 +2742,25 @@ impl Parser {
                 });
             }
         }
-        // Only the complete loop source can use a view. A subscript,
-        // nested call or stored result still needs the ordinary list.
-        let target = if complete_source {
-            match target.as_str() {
-                "rustv_modules::text::rv_lines" => "rustv_modules::text::rv_iter_lines",
-                "rustv_modules::text::rv_codepoints" => "rustv_modules::text::rv_iter_codepoints",
-                "rustv_modules::bytes::rv_first_lines" => "rustv_modules::bytes::rv_iter_first_lines",
-                "rustv_modules::bytes::rv_line_range" => "rustv_modules::bytes::rv_iter_line_range",
-                _ => &target,
-            }
-        } else {
-            &target
-        };
-        let relay = scope.callback_refs && self.declarations.callback_body(target);
-        let prefix = match (relay, omitted) {
-            (true, true) => "__relay___defaults_",
-            (true, false) => "__relay_",
-            (false, true) => "__defaults_",
-            _ => "",
-        };
+        let target = if complete_source { syntax::rv_loop_target(target) } else { target };
+        let relay = scope.callback_refs && self.declarations.callback_body(&target);
         // The async entry remains available for spawn and stored values.
         let plain = self.synchronous || target.starts_with("::");
-        let plan = call.plan(&self.declarations.typing.graph, builtin.then_some(target),
-            direct == Some(true) && self.declarations.scalar_call(target),
-            plain, !plain && direct.or(call.library_direct).unwrap_or_else(|| operations::prelude_value(target)));
-        let call = match plan.invoke {
-            Invocation::v_Widen => {
-                let ty = plan.conversion.unwrap().host();
-                format!("::core::option::Option::Some(<{ty}>::from({args}))")
-            }
-            Invocation::v_Scalar => {
-                let value = format!("__scalar_{target}{types}({args})");
-                if let Some(i) = self.runtime_site(pos) {
-                    #[cfg(rv_scanner)]
-                    { syntax::rv_trace_expression(syntax::rv_TraceStep::v_Scalar, i as u64, value) }
-                    #[cfg(not(rv_scanner))]
-                    { format!("{{ rustv_std::trace::at(&__RUSTV_SITES[{i}]); {value} }}") }
-                } else { value }
-            },
-            entry => {
-                let ordinary = self.test_call(pos, target, format!("{prefix}{target}{types}({args})"));
-                let ordinary = if plain { ordinary } else { self.located(pos, ordinary) };
-                match entry {
-                    Invocation::v_Plain => ordinary,
-                    Invocation::v_Direct => format!("{ordinary}.await"),
-                    Invocation::v_Indirect => format!("Box::pin({ordinary}).await"),
-                    _ => unreachable!(),
-                }
-            }
+        let plan = call.plan(&self.declarations.typing.graph, builtin.then_some(target.as_str()),
+            direct == Some(true) && self.declarations.scalar_call(&target),
+            plain, !plain && direct.or(call.library_direct).unwrap_or_else(|| operations::prelude_value(&target)));
+        // Register only sites the selected entry will use. A widening is
+        // an expression, and a scalar entry has no assertion wrapper.
+        let (widening, assertion, site) = match plan.invoke {
+            Invocation::v_Widen => (plan.conversion.unwrap().host(), None, None),
+            Invocation::v_Scalar => ("", None, self.runtime_site(pos)),
+            Invocation::v_Plain => ("", self.assertion_site(pos, &target), None),
+            _ => ("", self.assertion_site(pos, &target), self.runtime_site(pos)),
         };
+        let call = syntax::rv_invocation_expression(
+            plan.invoke, target, types.to_owned(), args, relay, omitted, widening.to_owned(),
+            assertion, site.map(|i| i as u64),
+        );
         Ok(named_arguments::with_setup(setup, call))
     }
 

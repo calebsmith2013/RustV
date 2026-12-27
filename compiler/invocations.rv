@@ -27,3 +27,42 @@ fn plan_call(CallInteger input, CallInteger output, bool scalar, bool synchronou
     if direct { return Invocation::Direct; }
     Invocation::Indirect
 }
+
+// Only a complete loop source can borrow a view. An expression that
+// indexes, passes or stores the result still needs the original list.
+fn loop_target(text target) -> text {
+    match target {
+        "rustv_modules::text::rv_lines" { "rustv_modules::text::rv_iter_lines" }
+        "rustv_modules::text::rv_codepoints" { "rustv_modules::text::rv_iter_codepoints" }
+        "rustv_modules::bytes::rv_first_lines" { "rustv_modules::bytes::rv_iter_first_lines" }
+        "rustv_modules::bytes::rv_line_range" { "rustv_modules::bytes::rv_iter_line_range" }
+        _ { target }
+    }
+}
+
+// The call graph selects the entry point before code generation. Keep
+// the assertion guard inside the location so both observe the same call.
+fn invocation_expression(Invocation entry, text target, text types, text arguments,
+                         bool relay, bool omitted, text widening,
+                         option<int> assertion, option<int> site) -> text {
+    if entry==Invocation::Widen {
+        return text_join(["::core::option::Option::Some(<",widening,">::from(",arguments,"))"],"");
+    }
+    if entry==Invocation::Scalar {
+        let value = text_join(["__scalar_",target,types,"(",arguments,")"],"");
+        if let some(index) = site { return trace_expression(TraceStep::Scalar,index,value); }
+        return value;
+    }
+    let prefix = match (relay,omitted) {
+        (true,true) { "__relay___defaults_" }
+        (true,false) { "__relay_" }
+        (false,true) { "__defaults_" }
+        _ { "" }
+    };
+    let mut call = text_join([prefix,target,types,"(",arguments,")"],"");
+    if let some(index) = assertion { call = assertion_expression(index,call); }
+    if entry==Invocation::Plain { return call; }
+    if let some(index) = site { call = trace_expression(TraceStep::Call,index,call); }
+    if entry==Invocation::Direct { return call+".await"; }
+    text_join(["Box::pin(",call,").await"],"")
+}

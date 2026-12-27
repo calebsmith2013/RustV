@@ -1234,3 +1234,45 @@ pub(super) fn rv_mutation_expression(
     };
     Ok(if setup.is_empty() { code } else { format!("{{{setup}{code}}}") })
 }
+
+// Stage zero has no generated call planner. Mirror compiler/invocations.rv
+// while using the independently checked entry from the Rust seed.
+pub(super) fn rv_loop_target(target: String) -> String {
+    match target.as_str() {
+        "rustv_modules::text::rv_lines" => "rustv_modules::text::rv_iter_lines".into(),
+        "rustv_modules::text::rv_codepoints" => "rustv_modules::text::rv_iter_codepoints".into(),
+        "rustv_modules::bytes::rv_first_lines" => "rustv_modules::bytes::rv_iter_first_lines".into(),
+        "rustv_modules::bytes::rv_line_range" => "rustv_modules::bytes::rv_iter_line_range".into(),
+        _ => target,
+    }
+}
+
+pub(super) fn rv_invocation_expression(
+    entry: super::Invocation, target: String, types: String, arguments: String,
+    relay: bool, omitted: bool, widening: String, assertion: Option<u64>, site: Option<u64>,
+) -> String {
+    use super::Invocation::*;
+    match entry {
+        v_Widen => format!("::core::option::Option::Some(<{widening}>::from({arguments}))"),
+        v_Scalar => {
+            let value = format!("__scalar_{target}{types}({arguments})");
+            if let Some(i) = site {
+                format!("{{ rustv_std::trace::at(&__RUSTV_SITES[{i}]); {value} }}")
+            } else { value }
+        }
+        _ => {
+            let relay = if relay { "__relay_" } else { "" };
+            let defaults = if omitted { "__defaults_" } else { "" };
+            let mut call = format!("{relay}{defaults}{target}{types}({arguments})");
+            if let Some(i) = assertion {
+                call = format!("__rustv_assert(__RUSTV_TEST_SITES[{i}], {call})");
+            }
+            if matches!(entry, v_Plain) { return call; }
+            if let Some(i) = site {
+                call = format!("rustv_std::trace::located(&__RUSTV_SITES[{i}], {call})");
+            }
+            if matches!(entry, v_Direct) { format!("{call}.await") }
+            else { format!("Box::pin({call}).await") }
+        }
+    }
+}

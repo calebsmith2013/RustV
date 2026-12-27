@@ -26,6 +26,10 @@ and preserves argument order for sorting by stored or inline callbacks.
 [Compiler checks](../tests/contracts/compiler/call_values.rv) exercise both
 synchronous and asynchronous output.
 
+[Invocations](invocations.rv) plans and emits calls, numeric widenings and
+loop views. [Dispatch checks](../tests/contracts/compiler/dispatch.rv)
+cover callback forwarding, default arguments and nested call locations.
+
 [Subscripts](subscripts.rv) chooses between owned and borrowed list reads,
 emits text and collection slices and copies projected fields when required.
 [Subscript checks](../tests/contracts/compiler/subscripts.rv) cover incomplete
