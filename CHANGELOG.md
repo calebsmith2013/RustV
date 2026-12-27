@@ -406,6 +406,7 @@
 
 ### Fixed
 
+- [Single-precision sine and cosine](docs/api/math.md#convert-a-direction-between-angles-and-components) retain small components near multiples of π/2. Rebuild the engine and the application together when comparing game replays made with earlier development builds.
 - The [WebSocket client guide](docs/api/net.md#exchange-websocket-messages) links to the verified TCP example in Markdown and in both HTML manuals.
 - Clean [portable](docs/portable-sdk.md) and native Gitbox SDK builds generate the archive and compression sources before compiling the Rust source importer.
 - [Contract coverage](docs/contract-tests.md) now records calls and source locations immediately after a prompt with no newline. Blank lines between measurements can no longer displace failure messages. Test Lab keeps missed branch labels when a test shares its filename with the implementation. The runner checks all three Arduino pin plans. The task inspector test fills its channel without registering a wait, so a setup send cannot be mistaken for a blocked worker. Measured SDK builds keep the standalone Zstandard package free of SDK dependencies while recording shared stream helpers in the SDK.

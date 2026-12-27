@@ -732,8 +732,15 @@ In `_turn32`, both callers exclude infinities, NaNs and magnitudes below
 2^-12 before rebiasing the exponent. Translating by 2^52 rounds the
 positive count of quarter turns to a whole number. For every half-unit
 in the short reducer, `test_f32_angle_boundaries` verifies that adjacent
-binary32 inputs have products strictly on opposite sides. Keep the wide
-reducer from 120 radians on. In `narrow` the normal range discards 29
+binary32 inputs have products strictly on opposite sides. Split the
+binary64 quarter turn at 33 significant bits before multiplying by the
+count. With counts through 76 both products are exact. Using one rounded
+product can change the small component of a rotation by one f32 step.
+Use the same binary64 π/2 as the original game for replay compatibility.
+The f64 path needs the extra tail for mathematical π/2. The
+`test_f32_quarter_turns` case checks four adjacent inputs and both signs
+at each multiple, including the replay bits for 37, 41 and 74. Keep the
+wide reducer from 120 radians on. In `narrow` the normal range discards 29
 bits. Adding one less than half a unit and the retained low bit rounds
 ties to even including carries to infinity. Subnormal outputs still need
 the variable shift. `test_f32_rounding_carries` covers both signs at

@@ -314,6 +314,31 @@ fn test_f32_angle_boundaries() -> result<unit> {
     ok(())
 }
 
+// Sample both sides of every zero that falls in the short reduction
+// interval. A small absolute error in x - n*pi/2 can dominate the result.
+fn test_f32_quarter_turns() -> result<unit> {
+    for turn in 1..77 {
+        let pivot = m.real(turn) * (m.pi64() * 0.5f64);
+        let nearest = m.narrow(pivot);
+        let below = if m.widen(nearest) < pivot { m.bits(nearest) } else { m.bits(nearest) - 1 };
+        for word in [below - 1, below, below + 1, below + 2] {
+            let x = m.from_bits(word);
+            for angle in [x, -x] {
+                let (s, c) = m.sin_cos(angle);
+                test.equal(m.bits(s), m.bits(m.sin(angle)));
+                test.equal(m.bits(c), m.bits(m.cos(angle)));
+                test.expect(f32_ulp(s, m.sin64(m.widen(angle)), 0.57f64), "sine near a quarter turn");
+                test.expect(f32_ulp(c, m.cos64(m.widen(angle)), 0.57f64), "cosine near a quarter turn");
+            }
+        }
+    }
+    // Original Linux game replay values at 37, 41 and 74 quarter turns.
+    test.equal(m.bits(m.cos(m.from_bits(0x42687a55))), 0xb552257c);
+    test.equal(m.bits(m.cos(m.from_bits(0x4280ce28))), 0x34fdd672);
+    test.equal(m.bits(m.sin(m.from_bits(0x42e87a55))), 0xb5d2257c);
+    ok(())
+}
+
 // Probe the retained low bit and a carry to the next exponent, including
 // overflow to infinity. Construct the midpoints independently of widen.
 fn test_f32_rounding_carries() -> result<unit> {

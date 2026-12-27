@@ -326,8 +326,8 @@ fn _wave32(f64 x, bool cosine) -> f64 {
     low + (cube * square) * high
 }
 
-// For small rotations, one subtraction leaves enough precision for f32.
-// Large rotations reuse the full reducer to avoid losing the quadrant.
+// Reduce small rotations with a split constant. Large rotations reuse
+// the full reducer to avoid losing the quadrant.
 fn _turn32(int size) -> (int, f64) {
     // The callers already handled tiny values, infinities and NaNs.
     // Every remaining magnitude is a positive normal single.
@@ -345,7 +345,13 @@ fn _turn32(int size) -> (int, f64) {
     let shifted = turns + unit;
     let count = shifted - unit;
     let quadrant = raw.bits64(shifted) & 3;
-    (quadrant, magnitude - count * (raw.pi64() * 0.5f64))
+    // A rounded product can lose a bit of the final f32 near a zero.
+    // Split the binary64 quarter turn into two exact products for counts
+    // through 76. The high part has 33 significant bits and the low part
+    // has at most 20. Keep the same constant as a fused multiply-subtract.
+    let high = 1.5707963267341256f64;
+    let low = raw.pi64() * 0.5f64 - high;
+    (quadrant, (magnitude - count * high) - count * low)
 }
 
 // Choose a single polynomial for callers that need only one component.

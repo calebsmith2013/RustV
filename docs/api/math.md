@@ -644,6 +644,8 @@ fn main() {
 330.0000305175781
 ```
 
+For an axis-aligned sprite, remember that `math.pi()` is rounded. A rotation by `math.pi() / 2.0` can leave a small horizontal component. Use `math.sin_cos` to share one reduction between the axes. For exact grid turns, rotate `(x, y)` to `(-y, x)` without converting the turn to radians.
+
 ### `math.radians`
 
 Convert degrees to radians using single precision. A half-turn of 180 degrees is approximately π.
