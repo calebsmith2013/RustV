@@ -25,7 +25,7 @@ fn command_module(text name) -> bool {
         "color" | "db" | "env" | "glob" | "ids" | "log" |
         "syntax" | "time" | "unicode" | "url" | "uuid" | "xml" |
         "archive" | "audio" | "cli" | "compression" | "csv" | "docopt" | "dotenv" |
-        "json" | "parquet" | "process" | "qr" | "raster" | "regex" | "sdl" | "storage" |
+        "json" | "parquet" | "process" | "qr" | "raster" | "regex" | "sdl" | "service" | "storage" |
         "streams" | "system" | "terminal" | "test" | "toml" | "wav" { true }
         _ { false }
     }

@@ -84,10 +84,21 @@ def check(kit, work):
 
     # Check the adapters through a relocated four-library kit. The command
     # has no access to the full SDK or its transport dependencies.
-    assert {"db", "env", "parallel", "syntax", "unicode", "url"} <= set(modules)
+    assert {"db", "env", "parallel", "service", "syntax", "unicode", "url"} <= set(modules)
     shutil.copyfile(ROOT / "tests/programs/runtime/command_data.rv", source)
     run(compiler, "build", source, "-o", app)
     assert run(app).stdout == "Café / greet\n"
+
+    # Link the timer controls against the four base libraries. Read only a
+    # temporary user directory and leave the login and scheduler state alone.
+    home = work / "timer home"
+    home.mkdir(mode=0o700)
+    timer = dict(isolated, HOME=str(home), RUSTV_TIMER_TEST=str(home), XDG_DATA_HOME=str(home),
+                 XDG_CONFIG_HOME=str(home / "config"), LOCALAPPDATA=str(home), APPDATA=str(home))
+    shutil.copyfile(ROOT / "tests/programs/storage/service_schedule.rv", source)
+    run(compiler, "build", source, "-o", app)
+    assert run(app, "status", env=timer).stdout.strip() == "not installed"
+    assert not (home / "rustv/services/timer-test/schedule.json").exists()
 
     # Both examples must link without the full runtime, including the
     # direct record macros and the platform's local message transport.

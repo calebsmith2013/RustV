@@ -23,6 +23,7 @@
 
 ## Host operations for command applications
 
+- `std service` uses the same per-user state, JSON and process adapters in both SDKs. Keep `wait_readable` in `platform/unix_poll.rv` so a command can wait for startup without the display adapter. `make check-standalone-sdk` checks status in a relocated base kit. Exercise startup, rollback and removal with `python3 tests/library/service_schedule.py build/standalone-sdk/rustv`.
 - [Shared adapters](../stdlib/modules/bindings.list) include file I/O, clocks, logging, errors, tasks, digest streams, identifiers and record conversion. The manifest drives both SDKs and the portable builder. A filename maps to one `host_<stem>` regardless of directory. Keep the import graph in `command/files.rv` and platform guards in sync with the manifest. `mk/playground.mk` selects only the browser adapters.
 - `tools/docs_api.py` follows native adapter paths and nested record exports. `python3 tests/compiler/stdlib_sources.py` checks attribution including `fs.Change`.
 

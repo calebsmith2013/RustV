@@ -835,7 +835,10 @@ settings, then uses `std regex`, `std streams` and `std archive` to archive
 the result. Clipboard and notification calls in `std system` need a supported
 desktop session.
 Use `std fs`, `std io` and `std process` for files, local connections and
-child processes. The kit also provides `std terminal`, `std wav`, `std toml`, `std compression`, `std csv`, `std storage`
+child processes. On Unix and Windows, use [`std service`](api/service.md)
+to manage per-user timers. The [timer example](../tests/programs/storage/service_schedule.rv)
+uses the same executable for its controls, supervisor and scheduled job.
+The kit also provides `std terminal`, `std wav`, `std toml`, `std compression`, `std csv`, `std storage`
 and `std json`, including typed CSV, JSON lines and Zstandard snapshots.
 `make check-standalone-sdk` runs a [combined example](../tests/programs/storage/standalone_files.rv)
 with a temporary storage directory.

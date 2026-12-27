@@ -497,7 +497,7 @@ impl Libraries {
                      "db" | "unicode" | "url" |
                      "compression" | "csv" | "storage" | "process" | "io" | "fs" | "json" |
                      "terminal" | "toml" | "wav" | "audio" | "parquet" | "qr" | "raster" | "sdl" | "test" |
-                     "archive" | "cli" | "docopt" | "dotenv" | "regex" | "streams" | "system") ||
+                     "archive" | "cli" | "docopt" | "dotenv" | "regex" | "service" | "streams" | "system") ||
                 (name != "encoding" && synchronous::supports(name))
         })
     }

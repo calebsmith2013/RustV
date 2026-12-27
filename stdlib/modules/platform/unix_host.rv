@@ -1,6 +1,6 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-// Only hosted applications load the display and service adapters. Both
+// Only hosted applications load the display adapter. Both
 // kits use the same process and polling calls for ordinary file commands.
 mod unix_process {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/unix_process.rs"));
@@ -36,14 +36,6 @@ mod unix_process {
 
 mod unix_poll {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/unix_poll.rs"));
-
-    // Bound a service worker wait by its remaining budget. Hangup also
-    // wakes the reader so it can report EOF without another timeout.
-    #[cfg(feature = "full")]
-    pub(super) fn wait_readable(&impl AsFd file, u64 millis) -> io::Result<bool> {
-        let timeout = c_int::try_from(millis).map_err(|_| io::ErrorKind::InvalidInput)?;
-        wait(&mut [input(file)], timeout)
-    }
 
     #[cfg(all(test, feature = "full"))]
     mod tests {

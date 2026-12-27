@@ -19,6 +19,17 @@ pub mod service {
     ) -> TaskFuture<result<(), text>> {
         unavailable()
     }
+    // Report that the target cannot install a login entry for a timer.
+    pub fn rv_install_on_login(
+        text _,
+        text _,
+        RvList<PathBuf> _,
+        int _,
+        int _,
+        RvList<PathBuf> _,
+    ) -> TaskFuture<result<(), text>> {
+        unavailable()
+    }
     // Report that this target cannot start a managed service.
     pub fn rv_start(text _, text _) -> TaskFuture<result<(), text>> {
         unavailable()
@@ -36,6 +47,7 @@ pub mod service {
         unavailable()
     }
 }
+#[cfg(not(rustv_command_sdk))]
 pub mod vault {
     use super::*;
     // Report that the platform vault cannot store an entry here.

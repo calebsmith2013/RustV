@@ -65,6 +65,17 @@ mod unix_poll {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/unix_poll.rs"));
 }
 
+#[cfg(any(unix, windows))]
+pub mod service {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_service.rs"));
+}
+#[cfg(not(any(unix, windows)))]
+mod admin_unavailable {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_admin_unavailable.rs"));
+}
+#[cfg(not(any(unix, windows)))]
+pub use admin_unavailable::service;
+
 // Use the direct record traits for typed I/O and compile the streaming
 // codec from the same RustV source used by the full SDK.
 #[allow(dead_code)]

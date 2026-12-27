@@ -80,7 +80,7 @@ fn test_compiler_native_imports() -> result<unit> {
     }
     let commands = ["url","unicode","env","db","syntax",
         "archive","audio","cli","compression","csv","docopt","dotenv",
-        "json","parquet","process","qr","raster","regex","sdl","storage",
+        "json","parquet","process","qr","raster","regex","sdl","service","storage",
         "streams","system","terminal","test","toml","wav"];
     for name in commands {
         test.expect(command_module(name),"complete command module");
@@ -157,7 +157,7 @@ fn test_compiler_import_order() -> result<unit> {
     trials(|n| {
         let locals = ["time","env","glob","color","uuid","ids","syntax","xml","log","db",
                       "unicode","url","compression","csv","storage","process","json","terminal","toml","wav",
-                      "archive","cli","docopt","dotenv","regex","streams","system",
+                      "archive","cli","docopt","dotenv","regex","service","streams","system",
                       "audio","parquet","qr","raster","sdl","test"];
         let workers = ["task","stats","parallel","io","fs"];
         let services = ["desktop","document","lfs","net"];

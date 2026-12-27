@@ -7,7 +7,7 @@ STANDALONE_FLAGS := --edition=2021 --crate-type=rlib -Cdebuginfo=0 -Copt-level=1
 STANDALONE_SHARED := $(patsubst shared_module!(%);,%,$(filter shared_module!%,$(file <stdlib/modules/shared_modules.rv)))
 STANDALONE_MODULES := $(sort $(STANDALONE_SHARED) bytes color compression csv db env error glob ids io iter json log math parallel \
     random seq stats storage syntax task terminal test text time toml unicode url uuid xml \
-    archive audio cli docopt dotenv fs parquet process qr raster regex sdl streams system wav)
+    archive audio cli docopt dotenv fs parquet process qr raster regex sdl service streams system wav)
 STANDALONE_GENERATED := shared_modules $(STANDALONE_SHARED) bytes error error_context iter math \
     seeded random random_native random_stream seq unicode unicode_host unicode_text encoding url url_scope native_core \
     task task_state task_cache task_buffer task_error task_gate task_worker task_clock task_signal \
@@ -24,7 +24,7 @@ STANDALONE_GENERATED += io io_read io_write io_frame io_input_blocks io_output_b
     compression compression_api compression_host gzip_memory snappy zstandard zstd zstd_stream zstd_bulk zstd_blocks block_io
 STANDALONE_GENERATED += archive archive_host cli windows_arguments docopt docopt_host dotenv process regex regex_template \
     tree_walk fs file_time directory_batch fs_paths fs_read fs_lexical fs_stream watch_snapshot watch_queue watch_windows inotify fsevents \
-    qr qr_host raster raster_host raster_filters streams system wav wav_host sdl_api \
+    qr qr_host raster raster_host raster_filters service streams system wav wav_host sdl_api \
     $(patsubst build/%.rs,%,$(SDL_ADAPTERS))
 STANDALONE_RUNTIME := blocking_jobs child_jobs ready_tasks timer_queue task_blocking task_children \
     task_budget task_serial task_timers task_session task_replay clock_session mount_table unix_open

@@ -103,3 +103,11 @@ pub(super) fn watch(&impl AsFd stop, &impl AsFd source) -> io::Result<(bool, boo
     wait(&mut slots, -1)?;
     ok((slots[0].received != 0, slots[1].received & POLLIN != 0))
 }
+
+// Bound a service worker wait by its remaining budget. Hangup also
+// wakes the reader so it can report EOF without another timeout.
+#[cfg(feature = "full")]
+pub(super) fn wait_readable(&impl AsFd file, u64 millis) -> io::Result<bool> {
+    let timeout = c_int::try_from(millis).map_err(|_| io::ErrorKind::InvalidInput)?;
+    wait(&mut [input(file)], timeout)
+}
