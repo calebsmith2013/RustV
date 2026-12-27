@@ -1,81 +1,148 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-// The runtime provides physical threads and the poll budget. Queue order,
-// handoff and completion live here, shared by every blocking SDK operation.
+// The shared SDK owns its worker threads. Foreign runtimes keep their own
+// blocking drivers. Both paths deliver results through the same guard.
 use super::blocking_policy::{self as policy, rv__Delivery as Next, rv__Dispatch as Start};
 use std::{
     collections::VecDeque,
     future::poll_fn,
     panic::{catch_unwind, AssertUnwindSafe},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Condvar, Mutex, OnceLock},
+    time::Duration,
     task::{Poll, Waker},
 };
 
 type Job = Box<dyn FnOnce() + Send>;
 struct Queue {
-    busy: u64,
+    workers: u64,
+    parked: u64,
+    closed: bool,
     waiting: VecDeque<Job>,
+}
+
+// A parked thread holds the queue, never the pool. Dropping the last
+// owner closes admission and wakes every thread to drain or retire.
+struct Threads {
+    queue: Mutex<Queue>,
+    changed: Condvar,
 }
 pub(super) struct Pool {
     limit: u64,
-    queue: Mutex<Queue>,
+    runtime: Option<tokio::runtime::Handle>,
+    threads: Arc<Threads>,
 }
 
-struct Driver(Option<Arc<Pool>>);
+struct Driver(Option<Arc<Threads>>);
+
+// Only the SDK owns workers on the process-wide executor. Other runtimes
+// keep control of thread limits, shutdown and paused-time bookkeeping.
+fn owner() -> Option<tokio::runtime::Handle> {
+    let handle = super::EXECUTOR.get()?.handle();
+    let current = tokio::runtime::Handle::try_current().ok()?;
+    if handle.id() == current.id() { Some(current) } else { None }
+}
 
 impl Pool {
-    // Count a thread reservation before leaving the lock to launch it.
+    // Threads are created on demand and keep the original runtime context.
     pub(super) fn new(u64 limit) -> Arc<Self> {
-        Arc::new(Self { limit, queue: Mutex::new(Queue { busy: 0, waiting: VecDeque::new() }) })
+        let threads = Arc::new(Threads {
+            queue: Mutex::new(Queue {
+                workers: 0, parked: 0, closed: false, waiting: VecDeque::new(),
+            }),
+            changed: Condvar::new(),
+        });
+        Arc::new(Self { limit, runtime: owner(), threads })
     }
 
-    // Each additional job beyond the bound waits in arrival order. In
-    // the usual case there is no queued job and no queue allocation.
+    // A reservation counts toward the limit even before its thread starts.
+    // Take the oldest waiting job if a wake has yet to acquire the lock.
     fn submit(self: &Arc<Self>, Job job) {
-        let mut queue = self.queue.lock().unwrap();
-        match policy::rv__dispatch_job(queue.busy, self.limit) {
+        let mut queue = self.threads.queue.lock().unwrap();
+        let action = policy::rv__dispatch_job(
+            queue.workers, self.limit, queue.parked, queue.waiting.len() as u64,
+        );
+        match action {
             Start::v_Queue => queue.waiting.push_back(job),
+            Start::v_Wake => {
+                queue.waiting.push_back(job);
+                self.threads.changed.notify_one();
+            }
             Start::v_Launch(count) => {
-                queue.busy = count;
+                queue.workers = count;
+                let first = if let Some(first) = queue.waiting.pop_front() {
+                    queue.waiting.push_back(job);
+                    first
+                } else { job };
                 drop(queue);
-                let driver = Driver(Some(self.clone()));
-                drop(tokio::task::spawn_blocking(move || driver.run(job)));
+                let driver = Driver(Some(self.threads.clone()));
+                if let Some(handle) = self.runtime.clone() {
+                    // A failed OS launch drops both guards. The reservation
+                    // is returned and every affected caller gets woken.
+                    drop(std::thread::Builder::new().name("rustv-blocking".into()).spawn(move || {
+                        let _scope = handle.enter();
+                        driver.run(first, true);
+                    }).expect("create RustV blocking worker"));
+                } else {
+                    drop(tokio::task::spawn_blocking(move || driver.run(first, false)));
+                }
             }
         }
     }
 }
 
+impl Drop for Pool {
+    // Active workers also observe closure once their current job finishes.
+    fn drop(&mut self) {
+        self.threads.queue.lock().unwrap().closed = true;
+        self.threads.changed.notify_all();
+    }
+}
+
 impl Driver {
-    // Retirement and the empty check are atomic with respect to submit.
-    // The last interrupted worker hands off every undeliverable response
-    // by dropping the pending jobs after releasing the lock.
-    fn next(&mut self, bool interrupted) -> Option<Job> {
-        let pool = self.0.as_ref()?;
-        let mut queue = pool.queue.lock().unwrap();
-        match policy::rv__next_blocking_job(queue.busy, !queue.waiting.is_empty(), interrupted) {
-            Next::v_Take => queue.waiting.pop_front(),
-            Next::v_Retire(count, cancel) => {
-                queue.busy = count;
-                let pending = cancel.then(|| std::mem::take(&mut queue.waiting));
-                drop(queue);
-                self.0 = None;
-                drop(pending);
-                None
+    // The idle count, deadline and last reservation all change under the
+    // same lock as submission. Release abandoned jobs outside that lock.
+    fn next(&mut self, bool interrupted, bool reusable) -> Option<Job> {
+        let threads = self.0.as_ref()?;
+        let mut queue = threads.queue.lock().unwrap();
+        let mut expired = false;
+        loop {
+            match policy::rv__next_blocking_job(
+                queue.workers, !queue.waiting.is_empty(), interrupted, reusable && !queue.closed, expired,
+            ) {
+                Next::v_Take => return queue.waiting.pop_front(),
+                Next::v_Park(ms) => {
+                    queue.parked += 1;
+                    let (state, timeout) = threads.changed.wait_timeout_while(
+                        queue, Duration::from_millis(ms),
+                        |state| state.waiting.is_empty() && !state.closed,
+                    ).unwrap();
+                    queue = state;
+                    queue.parked -= 1;
+                    expired = timeout.timed_out();
+                }
+                Next::v_Retire(count, cancel) => {
+                    queue.workers = count;
+                    let pending = cancel.then(|| std::mem::take(&mut queue.waiting));
+                    drop(queue);
+                    self.0 = None;
+                    drop(pending);
+                    return None;
+                }
             }
         }
     }
 
     // Run the first reservation and then take from the head of the queue.
-    fn run(mut self, Job first) {
+    fn run(mut self, Job first, bool reusable) {
         first();
-        while let Some(job) = self.next(false) { job(); }
+        while let Some(job) = self.next(false, reusable) { job(); }
     }
 }
 
 impl Drop for Driver {
-    // The host can discard a reserved launch without calling its body.
+    // A launch can be discarded before entering the worker body.
     fn drop(&mut self) {
-        self.next(true);
+        self.next(true, false);
     }
 }
 
@@ -145,7 +212,6 @@ pub(super) async fn execute<T: Send + 'static>(Option<Arc<Pool>> pool, impl FnOn
 // embedder controls its own blocking limit, shutdown and virtual clock.
 pub(super) fn shared() -> Option<Arc<Pool>> {
     static POOL: OnceLock<Arc<Pool>> = OnceLock::new();
-    let runtime = super::EXECUTOR.get()?;
-    if runtime.handle().id() != tokio::runtime::Handle::current().id() { return None; }
+    owner()?;
     Some(POOL.get_or_init(|| Pool::new(policy::rv__blocking_limit())).clone())
 }

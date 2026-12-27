@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // A busy thread keeps its slot while the queue contains work. No
 // operation ever waits for the executor while holding the queue lock.
-eq enum _Dispatch { Launch(int), Queue }
-eq enum _Delivery { Take, Retire(int, bool) }
+eq enum _Dispatch { Launch(int), Wake, Queue }
+eq enum _Delivery { Take, Park(int), Retire(int, bool) }
 
 // Reserve the same bounded number of blocking threads on all platforms.
 fn _blocking_limit() -> int { 32 }
@@ -14,18 +14,24 @@ fn _execution_threads(option<int> available) -> int {
     if count == 0 { 1 } else { if count > 8 { 8 } else { count } }
 }
 
-// Never pass the outstanding thread limit, including threads whose
-// start has been requested but which have not yet received CPU time.
-fn _dispatch_job(int busy, int limit) -> _Dispatch {
-    if busy >= limit { _Dispatch::Queue } else { _Dispatch::Launch(busy + 1) }
+// Compare queued work before inserting the new job. Each parked worker
+// can cover at most one pending request, including workers already woken
+// but still waiting to reacquire the lock.
+fn _dispatch_job(int workers, int limit, int parked, int pending) -> _Dispatch {
+    if pending < parked { return _Dispatch::Wake; }
+    if workers >= limit { _Dispatch::Queue } else { _Dispatch::Launch(workers+1) }
 }
 
-// An interrupted worker cannot take more jobs. If it was the last one,
-// return the pending requests to their owners instead of stranding them.
-fn _next_blocking_job(int busy, bool pending, bool interrupted) -> _Delivery {
-    if pending && !interrupted { return _Delivery::Take; }
-    let remaining = if busy > 0 { busy - 1 } else { 0 };
-    _Delivery::Retire(remaining, pending && remaining == 0)
+// A job arriving at the timeout wins the race. Drain accepted work even
+// during shutdown. Only a healthy shared worker may park between jobs.
+fn _next_blocking_job(int workers, bool pending, bool interrupted, bool reusable,
+                      bool expired) -> _Delivery {
+    if !interrupted {
+        if pending { return _Delivery::Take; }
+        if reusable && !expired { return _Delivery::Park(10000); }
+    }
+    let remaining = if workers > 0 { workers-1 } else { 0 };
+    _Delivery::Retire(remaining,pending && remaining==0)
 }
 
 // A standalone application has exactly one future. Poll it immediately,

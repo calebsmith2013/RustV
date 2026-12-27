@@ -1042,17 +1042,28 @@ fn test_blocking_threads_and_handoffs() -> result<unit> {
         test.equal(_execution_threads(some(count)),if count < 8 { count } else { 8 });
         let limit = 1 + draw(n,0)%32;
         for active in [0,1,limit-1,limit,limit+1,n,MAX_INT] {
-            let action = _dispatch_job(active,limit);
-            if active < limit {
-                test.equal(action,_Dispatch::Launch(active+1));
-            } else {
-                test.equal(action,_Dispatch::Queue);
+            let parked = if active > 0 { 1+draw(n,2)%active } else { 0 };
+            for pending in [0,parked,active,MAX_INT] {
+                let decision = _dispatch_job(active,limit,parked,pending);
+                if pending < parked {
+                    test.equal(decision,_Dispatch::Wake);
+                } else if active < limit {
+                    test.equal(decision,_Dispatch::Launch(active+1));
+                } else {
+                    test.equal(decision,_Dispatch::Queue);
+                }
             }
             let left = if active == 0 { 0 } else { active-1 };
-            test.equal(_next_blocking_job(active,true,false),_Delivery::Take);
-            test.equal(_next_blocking_job(active,true,true),_Delivery::Retire(left,active<=1));
-            for broken in [true,false] {
-                test.equal(_next_blocking_job(active,false,broken),_Delivery::Retire(left,false));
+            for expired in [true,false] {
+                for reusable in [true,false] {
+                    test.equal(_next_blocking_job(active,true,false,reusable,expired),_Delivery::Take);
+                    test.equal(_next_blocking_job(active,true,true,reusable,expired),_Delivery::Retire(left,active<=1));
+                    for broken in [true,false] {
+                        let step = _next_blocking_job(active,false,broken,reusable,expired);
+                        if reusable && !broken && !expired { test.equal(step,_Delivery::Park(10000)); }
+                        else { test.equal(step,_Delivery::Retire(left,false)); }
+                    }
+                }
             }
         }
         ok(())

@@ -42,8 +42,8 @@ fn a_saturated_thread_takes_queued_jobs_in_order_even_after_detach() {
         drop(reply);
     }
     {
-        let state = pool.queue.lock().unwrap();
-        assert_eq!((state.busy, state.waiting.len()), (1, 128));
+        let state = pool.threads.queue.lock().unwrap();
+        assert_eq!((state.workers, state.waiting.len()), (1, 128));
     }
     release.send(()).unwrap();
     for id in 1..=128 {
@@ -51,7 +51,7 @@ fn a_saturated_thread_takes_queued_jobs_in_order_even_after_detach() {
     }
     drop(_enter);
     drop(rt);
-    assert_eq!(pool.queue.lock().unwrap().busy, 0);
+    assert_eq!(pool.threads.queue.lock().unwrap().workers, 0);
 }
 
 struct CheckWake {
@@ -106,24 +106,24 @@ fn losing_the_last_reservation_releases_every_pending_job_outside_the_lock() {
     struct CheckDrop(Arc<Pool>, mpsc::Sender<()>);
     impl Drop for CheckDrop {
         fn drop(&mut self) {
-            assert!(self.0.queue.try_lock().is_ok());
+            assert!(self.0.threads.queue.try_lock().is_ok());
             self.1.send(()).unwrap();
         }
     }
     let pool = Pool::new(2);
-    pool.queue.lock().unwrap().busy = 2;
+    pool.threads.queue.lock().unwrap().workers = 2;
     let (sent, recv) = mpsc::channel();
     let held = CheckDrop(pool.clone(), sent);
     pool.submit(Box::new(move || drop(held)));
     let mut queued = Box::pin(execute(Some(pool.clone()), || 3));
     assert!(poll(queued.as_mut(), Waker::noop()).is_pending());
-    drop(Driver(Some(pool.clone())));
-    assert_eq!(pool.queue.lock().unwrap().waiting.len(), 2);
-    drop(Driver(Some(pool.clone())));
+    drop(Driver(Some(pool.threads.clone())));
+    assert_eq!(pool.threads.queue.lock().unwrap().waiting.len(), 2);
+    drop(Driver(Some(pool.threads.clone())));
     recv.recv_timeout(LIMIT).unwrap();
     assert!(catch_unwind(AssertUnwindSafe(|| poll(queued.as_mut(), Waker::noop()))).is_err());
-    let state = pool.queue.lock().unwrap();
-    assert_eq!((state.busy, state.waiting.len()), (0, 0));
+    let state = pool.threads.queue.lock().unwrap();
+    assert_eq!((state.workers, state.waiting.len()), (0, 0));
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn a_stopped_host_discards_a_launch_without_leaking_its_reservation() {
         let mut job = Box::pin(execute(choice, || 1));
         assert!(catch_unwind(AssertUnwindSafe(|| poll(job.as_mut(), Waker::noop()))).is_err());
     }
-    assert_eq!(pool.queue.lock().unwrap().busy, 0);
+    assert_eq!(pool.threads.queue.lock().unwrap().workers, 0);
 }
 
 #[test]
@@ -188,5 +188,96 @@ fn concurrent_submissions_cannot_race_the_last_retirement() {
     seen.sort_unstable();
     assert_eq!(seen, (0..2000).collect::<Vec<_>>());
     drop(rt);
-    assert_eq!(pool.queue.lock().unwrap().busy, 0);
+    assert_eq!(pool.threads.queue.lock().unwrap().workers, 0);
+}
+
+// Observe the state while holding the submission lock. Do not assume that
+// a returned result means its worker has already parked or retired.
+fn wait_for_workers(threads: &Threads, workers: u64, parked: u64) {
+    let start = std::time::Instant::now();
+    loop {
+        let state = threads.queue.lock().unwrap();
+        if (state.workers, state.parked) == (workers, parked) {
+            assert!(state.waiting.is_empty());
+            return;
+        }
+        assert!(
+            start.elapsed() < LIMIT,
+            "workers={}, parked={}, waiting={}",
+            state.workers,
+            state.parked,
+            state.waiting.len()
+        );
+        drop(state);
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn shared_workers_park_reuse_their_context_and_close_without_leaking() {
+    crate::block_on(async {
+        let pool = Pool::new(1);
+        assert!(pool.runtime.is_some());
+        let threads = pool.threads.clone();
+        let parent = tokio::runtime::Handle::current().id();
+        let mut previous = None;
+        for _ in 0..64 {
+            let (id, owner) = execute(Some(pool.clone()), || {
+                assert_eq!(std::thread::current().name(), Some("rustv-blocking"));
+                (
+                    std::thread::current().id(),
+                    tokio::runtime::Handle::current().id(),
+                )
+            })
+            .await;
+            assert_eq!(owner, parent);
+            if let Some(before) = previous {
+                assert_eq!(before, id);
+            }
+            previous = Some(id);
+            wait_for_workers(&threads, 1, 1);
+        }
+        drop(pool);
+        wait_for_workers(&threads, 0, 0);
+    });
+}
+
+#[test]
+fn the_last_owner_drains_accepted_jobs_and_wakes_every_thread() {
+    crate::block_on(async {
+        let pool = Pool::new(3);
+        let threads = pool.threads.clone();
+        let (started, first) = mpsc::channel();
+        let mut release = Vec::new();
+        for _ in 0..3 {
+            let tx = started.clone();
+            let (go, wait) = mpsc::channel();
+            pool.submit(Box::new(move || {
+                tx.send(std::thread::current().id()).unwrap();
+                wait.recv_timeout(LIMIT).unwrap();
+            }));
+            release.push(go);
+        }
+        let mut ids = std::collections::HashSet::new();
+        for _ in 0..3 {
+            assert!(ids.insert(first.recv_timeout(LIMIT).unwrap()));
+        }
+        let (sent, recv) = mpsc::channel();
+        for i in 0..256 {
+            let done = sent.clone();
+            pool.submit(Box::new(move || done.send(i).unwrap()));
+        }
+        drop(sent);
+        drop(pool);
+        for go in release {
+            go.send(()).unwrap();
+        }
+        let mut seen = Vec::new();
+        for _ in 0..256 {
+            seen.push(recv.recv_timeout(LIMIT).unwrap());
+        }
+        seen.sort_unstable();
+        assert_eq!(seen, (0..256).collect::<Vec<_>>());
+        wait_for_workers(&threads, 0, 0);
+    });
 }

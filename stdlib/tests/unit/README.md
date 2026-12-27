@@ -9,7 +9,8 @@ checks a panicking child with a later sibling. The [join policy](../../../core/r
 runs through the [native guards](../../modules/task/task_children.rv).
 
 [blocking.rs](blocking.rs) exercises submission order, wake registration,
-worker panics, cancelled launches and concurrent retirement. Follow the
+worker panics, cancelled launches, reuse of idle threads and draining the
+last owner's queue. Follow the
 [executor](../../executor.rs) into the [RustV worker](../../modules/task/task_blocking.rv)
 and its [queue policy](../../../core/runtime/blocking_jobs.rv).
 
