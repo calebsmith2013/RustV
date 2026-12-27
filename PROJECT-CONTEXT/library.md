@@ -1022,8 +1022,8 @@ the first PID check discards the sample without trying a broader mount. Run `pyt
 and `make build/pressure_scope.rs build/mount_table.rs` before testing the host package. `pressure_metrics` forbids unsafe code. `core/fs/unix_open.rv` supplies the
 Linux flags. RustV validates the full path before walking from the root,
 selects each descriptor mode and requires the expected procfs or cgroup2
-identifier on both the selected directory and the open file. `native/linux.rs`
-calls `openat` and `fstatfs` in `rustv_sys`. Run
+identifier on both the selected directory and the open file. `native/open.rs`
+and `native/linux.rs` call `openat` and `fstatfs` in `rustv_sys`. Run
 `cc -std=c11 -fsyntax-only tests/programs/packages/pressure_linux.c` before
 adding an ABI. On a Linux 0.0.2 kit, the extension builds that module alone
 and records it alongside the original system library without replacing it. The receipt

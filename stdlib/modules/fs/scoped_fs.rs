@@ -3,38 +3,22 @@ use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::{
     fs::{self, File},
     io,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     sync::Arc,
     time::UNIX_EPOCH,
 };
 
 pub(super) fn confined_file(root: &Path, path: &Path) -> io::Result<File> {
-    if path.as_os_str().is_empty() || !path.components().all(|c| matches!(c, Component::Normal(_)))
-    {
-        return Err(io::Error::other("expected a repository-relative path"));
-    }
     #[cfg(unix)]
     {
-        use rustix::fs::{open, openat, Mode, OFlags};
-        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
-        let mut current = open(root, flags | OFlags::DIRECTORY, Mode::empty())?;
-        let mut components = path.components().peekable();
-        while let Some(component) = components.next() {
-            let mode = if components.peek().is_some() {
-                flags | OFlags::DIRECTORY
-            } else {
-                flags
-            };
-            current = openat(&current, component.as_os_str(), mode, Mode::empty())?;
-        }
-        let file = File::from(current);
-        if !file.metadata()?.is_file() {
-            return Err(io::Error::other("expected a regular file"));
-        }
-        Ok(file)
+        rustv_std::unix::open_under(root, path)
     }
     #[cfg(not(unix))]
     {
+        use std::path::Component;
+        if path.as_os_str().is_empty() || !path.components().all(|c| matches!(c, Component::Normal(_))) {
+            return Err(io::Error::other("expected a repository-relative path"));
+        }
         let root = root.canonicalize()?;
         let expected = root.join(path);
         if expected.canonicalize()? != expected || !fs::symlink_metadata(&expected)?.is_file() {

@@ -77,7 +77,7 @@ build/rustv1: $(COMPILER_SOURCES) $(STAGE1) build/sdk_image.rs
 	$(call compile_stage,)
 
 # The bundled compiler needs the system adapter before the SDK exists.
-build/driver-sys/librustv_sys.rlib: native/sys.rs native/attributes.rs native/linux.rs native/space.rs build/toolchain.id
+build/driver-sys/librustv_sys.rlib: native/sys.rs native/attributes.rs native/linux.rs native/open.rs native/space.rs build/toolchain.id
 	@mkdir -p "$(@D)"
 	$(call compile_staged,rustc --edition=2021 -C target-feature=+crt-static --crate-name rustv_sys --crate-type=rlib $<)
 

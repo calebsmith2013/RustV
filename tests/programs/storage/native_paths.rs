@@ -185,3 +185,35 @@ fn inherited_environment() {
     }
     assert!(child.status().unwrap().success());
 }
+
+#[cfg(unix)]
+#[test]
+fn scoped_reads_check_all_components_before_returning_a_file() {
+    use rustv_std::unix::open_under;
+    use std::{io::Read, os::unix::fs::symlink};
+
+    let temp = rustv_std::block_on(fs::rv_temporary()).unwrap();
+    let root = temp.p_path.join("scope");
+    let subdir = root.join("sub");
+    std::fs::create_dir_all(&subdir).unwrap();
+    std::fs::write(subdir.join("data"), b"kept").unwrap();
+    symlink("sub", root.join("alias")).unwrap();
+    symlink("data", subdir.join("link")).unwrap();
+    symlink(&root, temp.p_path.join("other")).unwrap();
+    for path in ["", "sub", "sub/../sub/data", "/sub/data", "alias/data", "sub/link", "gone/data"] {
+        assert!(open_under(&root, Path::new(path)).is_err(), "{path}");
+    }
+    assert!(open_under(&temp.p_path.join("other"), Path::new("sub/data")).is_err());
+    #[cfg(target_os = "linux")]
+    {
+        assert!(std::process::Command::new("mkfifo").arg(subdir.join("pipe")).status().unwrap().success());
+        assert!(open_under(&root, Path::new("sub/pipe")).is_err());
+    }
+    let mut file = open_under(&root, Path::new("sub/data")).unwrap();
+    std::fs::rename(&subdir, root.join("saved")).unwrap();
+    std::fs::create_dir(&subdir).unwrap();
+    std::fs::write(subdir.join("data"), b"replacement").unwrap();
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).unwrap();
+    assert_eq!(bytes, b"kept");
+}

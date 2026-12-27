@@ -25,3 +25,6 @@ three byte counts from `disk_free_space`.
 
 [Linux attributes](attributes.rs) reads and writes a build receipt on
 an open file. The bundled driver uses the adapter without linking the SDK.
+
+[Relative opens](open.rs) preserve native names. Linux includes the
+same file from [linux.rs](linux.rs) in the 0.0.2 offline pressure extension.

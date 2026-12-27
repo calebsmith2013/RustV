@@ -201,3 +201,49 @@ fn test_linux_event_flags() -> result<unit> {
         ok(())
     })
 }
+
+fn test_scoped_directory_flags() -> result<unit> {
+    trials(|n| {
+        let other = "future-"+int_text(n);
+        test.equal(_scoped_flags(other,"x86_64"),none());
+        test.equal(_at_flags("linux",other),none());
+        for (system,folder,close) in [
+            ("linux",0x10000,0x80000),("android",0x10000,0x80000),("l4re",0x10000,0x80000),
+            ("macos",0x100000,0x1000000),("ios",0x100000,0x1000000),
+            ("watchos",0x100000,0x1000000),("tvos",0x100000,0x1000000),
+            ("visionos",0x100000,0x1000000),("freebsd",0x20000,0x100000),
+            ("netbsd",0x200000,0x400000),("openbsd",0x20000,0x10000),
+            ("dragonfly",0x8000000,0x20000),("hurd",0x200000,0x400000),
+            ("solaris",0x1000000,0x800000),("illumos",0x1000000,0x800000),
+            ("aix",0x80000,0x800000),("haiku",0x200000,0x40),
+            ("nto",0x100000,0x2000),("redox",0x10000000,0x1000000),
+            ("fuchsia",0x80000,0x100),("emscripten",0x10000,0x80000),
+            ("rtems",0x200000,0x40000),("vita",0x200000,0x80000)] {
+            test.equal(_at_flags(system,"x86_64"),some(_AtFlags(folder,close)));
+            let some(bits) = _unix_sample_flags(system,"x86_64") else {return err(system);};
+            test.equal(_scoped_flags(system,"x86_64"),some(_ScopedOpen(bits+close+folder,bits+close)));
+        }
+        test.equal(_scoped_flags("linux","aarch64"),some(_ScopedOpen(0x8c800,0x88800)));
+        test.equal(_scoped_flags("linux","mips"),some(_ScopedOpen(0xb0080,0xa0080)));
+        ok(())
+    })
+}
+
+fn test_scoped_directory_walk() -> result<unit> {
+    trials(|n| {
+        let flags = _ScopedOpen(19,3);
+        let count = 1+n%19;
+        let stop = (n/19)%(count+1);
+        let mut index = 0;
+        let complete = _scoped_walk(flags,count,|bits| {
+            test.expect(index<=stop && index<count,"stop after a failed component");
+            index += 1;
+            test.equal(bits,if index==count { 3 } else { 19 });
+            index<=stop
+        });
+        test.equal(complete,stop==count);
+        test.equal(index,if stop<count { stop+1 } else { count });
+        test.expect(!_scoped_walk(flags,0,|bits| true),"empty path is never a file");
+        ok(())
+    })
+}

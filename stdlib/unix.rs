@@ -62,3 +62,28 @@ pub fn event_flags() -> io::Result<i32> {
         .map(|bits| bits as i32)
         .ok_or_else(|| io::ErrorKind::Unsupported.into())
 }
+
+/// Traverse relative to open handles. Reject parent, root and prefix
+/// components before opening the first name, retaining native Unix bytes.
+pub fn open_under(root: &Path, relative: &Path) -> io::Result<File> {
+    use std::path::Component;
+    let mut names = relative.components();
+    if relative.as_os_str().is_empty() || !names.clone().all(|part| matches!(part, Component::Normal(_))) {
+        return Err(io::Error::other("expected a repository-relative path"));
+    }
+    let flags = policy::rv__scoped_flags(consts::OS.into(), consts::ARCH.into())
+        .ok_or(io::ErrorKind::Unsupported)?;
+    let root = File::options().read(true).custom_flags(flags.p_folder as i32).open(root)?;
+    let mut current = Ok(root);
+    let count = names.clone().count();
+    let complete = policy::rv__scoped_walk(flags, count as u64, |bits| {
+        let (Ok(parent), Some(name)) = (&current, names.next()) else { return false; };
+        current = rustv_sys::open_at(parent, name.as_os_str(), bits as u32);
+        current.is_ok()
+    });
+    let file = current?;
+    if !complete || !file.metadata()?.is_file() {
+        return Err(io::Error::other("expected a regular file"));
+    }
+    Ok(file)
+}

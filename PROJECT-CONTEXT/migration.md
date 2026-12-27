@@ -537,6 +537,11 @@ to the live handle and resolve both sides of `rustv_temp::publish_new`
 from that parent through `/proc/self/fd`. A failed recovery must leave
 the quarantine intact. Check `stdlib.directory_batch` and the Linux
 `prune_handles` and `receipt_files` tests in `gitbox_storage`.
+Scoped Unix reads in `stdlib/modules/fs/scoped_fs.rs` share `open_at`
+with the pressure reader. `open_under` first validates every native
+component, then `_scoped_walk` requires intermediate directories and
+stops on the first failed open. Check `tests/programs/storage/native_paths.rs`
+and `python3 tools/contracts.py stdlib.filesystem stdlib.directory_batch`.
 Test with `make build/gitbox` and `python3 tests/gitbox/gitbox_prune.py build/gitbox`.
 `publish` in `core/fs/file_identity.rv` selects replacement or exclusive
 rename for staged outputs. Use a hard link only when the exclusive

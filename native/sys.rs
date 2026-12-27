@@ -8,6 +8,10 @@ pub mod attributes;
 mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::{filesystem_type, open_at};
+#[cfg(all(unix, not(target_os = "linux")))]
+mod open;
+#[cfg(all(unix, not(target_os = "linux")))]
+pub use open::open_at;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod space;

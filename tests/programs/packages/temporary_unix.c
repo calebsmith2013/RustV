@@ -8,6 +8,8 @@
 
 _Static_assert(EINVAL == 22, "invalid argument");
 #if defined(__APPLE__)
+_Static_assert(O_DIRECTORY == 0x100000 && O_CLOEXEC == 0x1000000, "scoped handles");
+_Static_assert(O_NONBLOCK == 4 && O_NOFOLLOW == 0x100, "nonblocking sample");
 _Static_assert(RENAME_EXCL == 4, "exclusive rename");
 _Static_assert(ENOSYS == 78 && EOPNOTSUPP == 102 && ENOTSUP == 45, "rename fallback");
 _Static_assert(EILSEQ == 92, "invalid path encoding");

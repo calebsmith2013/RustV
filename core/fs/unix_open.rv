@@ -77,3 +77,48 @@ fn _linux_event_flags(text arch) -> option<int> {
     let bits = _linux_open(arch)?;
     some(bits.nonblock | bits.cloexec)
 }
+
+copy struct _AtFlags(int directory, int cloexec);
+copy struct _ScopedOpen(int folder, int file);
+
+// Unlike File::open, openat receives every requested bit directly. Keep
+// the directory requirement and close-on-exec matched to the target.
+fn _at_flags(text system, text arch) -> option<_AtFlags> {
+    if system=="linux" || system=="android" || system=="l4re" {
+        let bits = _linux_open(arch)?;
+        return some(_AtFlags(bits.directory,bits.cloexec));
+    }
+    if system=="macos" || system=="ios" || system=="watchos" ||
+       system=="tvos" || system=="visionos" { return some(_AtFlags(0x100000,0x1000000)); }
+    if system=="freebsd" { return some(_AtFlags(0x20000,0x100000)); }
+    if system=="dragonfly" { return some(_AtFlags(0x8000000,0x20000)); }
+    if system=="openbsd" { return some(_AtFlags(0x20000,0x10000)); }
+    if system=="netbsd" || system=="hurd" { return some(_AtFlags(0x200000,0x400000)); }
+    if system=="solaris" || system=="illumos" { return some(_AtFlags(0x1000000,0x800000)); }
+    if system=="aix" { return some(_AtFlags(0x80000,0x800000)); }
+    if system=="haiku" { return some(_AtFlags(0x200000,0x40)); }
+    if system=="nto" { return some(_AtFlags(0x100000,0x2000)); }
+    if system=="redox" { return some(_AtFlags(0x10000000,0x1000000)); }
+    if system=="fuchsia" { return some(_AtFlags(0x80000,0x100)); }
+    if system=="emscripten" { return some(_AtFlags(0x10000,0x80000)); }
+    if system=="rtems" { return some(_AtFlags(0x200000,0x40000)); }
+    if system=="vita" { return some(_AtFlags(0x200000,0x80000)); }
+    none()
+}
+
+// A swapped symlink or FIFO must never redirect or block a scoped read.
+fn _scoped_flags(text system, text arch) -> option<_ScopedOpen> {
+    let at = _at_flags(system,arch)?;
+    let common = _unix_sample_flags(system,arch)? | at.cloexec;
+    some(_ScopedOpen(common | at.directory,common))
+}
+
+// Each successful step replaces the current directory handle. Stop on
+// the first failed open, and require a directory until the final name.
+fn _scoped_walk(_ScopedOpen flags, int count, mut fn(int) -> bool open) -> bool {
+    if count==0 { return false; }
+    for i in 1..count {
+        if !open(flags.folder) { return false; }
+    }
+    open(flags.file)
+}
