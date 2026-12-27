@@ -46,16 +46,10 @@ impl<W: Write> Write for Bounded<W> {
 }
 
 fn open(path: &Path) -> io::Result<File> {
-    let mut options = File::options();
-    options.read(true);
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(
-            (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32,
-        );
-    }
-    options.open(path)
+    { rustv_std::unix::open_sample(path) }
+    #[cfg(not(unix))]
+    { File::open(path) }
 }
 
 // Keep the Zstandard codec out of generated record code. Each caller

@@ -69,19 +69,20 @@ fn remove(_: &Checkout, _: Option<&ExportedCheckout>) -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 fn remove(checkout: &Checkout, exported: Option<&ExportedCheckout>) -> Result<(), String> {
-    use rustix::fs::{self as at, Mode, OFlags, RenameFlags};
+    use rustv_std::unix;
     use std::os::fd::AsRawFd;
-    let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::RDONLY | OFlags::CLOEXEC;
-    let mut parent = at::open(&checkout.root, flags, Mode::empty()).map_err(|e| e.to_string())?;
+    let mut parent = unix::open_folder(&checkout.root).map_err(|e| e.to_string())?;
     let mut names = checkout.p_name.split('/').peekable();
     while let Some(name) = names.next() {
-        if name.is_empty() || name == "." || name == ".." {
+        if !unix::child_name(name.as_ref()) {
             return Err("invalid checkout path".into());
         }
         if names.peek().is_some() {
-            parent = at::openat(&parent, name, flags, Mode::empty()).map_err(|e| e.to_string())?;
+            parent = unix::open_child_folder(&parent, name.as_ref()).map_err(|e| e.to_string())?;
             continue;
         }
+        // Both paths used by publish_new resolve from this open parent.
+        // Keep it alive through revalidation, possible rollback and sync.
         let stable_parent = PathBuf::from(format!("/proc/self/fd/{}", parent.as_raw_fd()));
         let candidate = stable_parent.join(name);
         let matches = |path: &Path| -> Result<bool, String> {
@@ -105,12 +106,12 @@ fn remove(checkout: &Checkout, exported: Option<&ExportedCheckout>) -> Result<()
         // Disable automatic cleanup before moving anything into quarantine.
         let quarantine = quarantine.keep();
         let staged = quarantine.join("checkout");
-        if let Err(e) = at::renameat_with(&parent, name, at::CWD, &staged, RenameFlags::NOREPLACE) {
+        if let Err(e) = rustv_temp::publish_new(&candidate, &staged) {
             let _ = fs::remove_dir(&quarantine);
             return Err(e.to_string());
         }
         if !matches(&staged).unwrap_or(false) {
-            if at::renameat_with(at::CWD, &staged, &parent, name, RenameFlags::NOREPLACE).is_err() {
+            if rustv_temp::publish_new(&staged, &candidate).is_err() {
                 return Err(format!(
                     "checkout changed; recovery directory {} beside {name}",
                     quarantine.file_name().unwrap().to_string_lossy()
@@ -122,7 +123,7 @@ fn remove(checkout: &Checkout, exported: Option<&ExportedCheckout>) -> Result<()
         fs::remove_dir_all(&staged)
             .and_then(|()| fs::remove_dir(quarantine))
             .map_err(|e| e.to_string())?;
-        return at::fsync(&parent).map_err(|e| e.to_string());
+        return parent.sync_all().map_err(|e| e.to_string());
     }
     Err("missing checkout path".into())
 }
@@ -275,4 +276,47 @@ pub fn remove_exported(
         };
         remove(&checkout, Some(&exported))
     }))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod prune_handles {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn refuse_parent_aliases_and_marker_swaps_before_pruning() {
+        let guard = rustv_temp::Entry::scratch().unwrap();
+        let root = guard.path();
+        let repo = root.join("team/tree");
+        fs::create_dir_all(&repo).unwrap();
+        fs::write(repo.join(".git"), "worktree").unwrap();
+        let mut checkout = Checkout {
+            p_name: "team/tree".into(),
+            root: root.to_owned(),
+            identity: [
+                id(&fs::metadata(&repo).unwrap()),
+                id(&fs::metadata(repo.join(".git")).unwrap()),
+            ],
+        };
+        for name in ["./team/tree", "team//tree", "team/../team/tree", "/team/tree", "team/tree/"] {
+            checkout.p_name = name.into();
+            assert!(remove(&checkout, None).is_err());
+            assert!(repo.is_dir());
+        }
+        checkout.p_name = "team/tree".into();
+        fs::rename(root.join("team"), root.join("saved")).unwrap();
+        symlink("saved", root.join("team")).unwrap();
+        assert!(remove(&checkout, None).is_err());
+        assert!(repo.is_dir());
+        fs::remove_file(root.join("team")).unwrap();
+        fs::rename(root.join("saved"), root.join("team")).unwrap();
+        fs::rename(repo.join(".git"), root.join("marker")).unwrap();
+        fs::write(repo.join(".git"), "replacement").unwrap();
+        assert!(remove(&checkout, None).is_err());
+        assert_eq!(fs::read(repo.join(".git")).unwrap(), b"replacement");
+        fs::rename(root.join("marker"), repo.join(".git")).unwrap();
+        remove(&checkout, None).unwrap();
+        assert!(!repo.exists());
+        assert_eq!(root.join("team").read_dir().unwrap().count(), 0);
+    }
 }

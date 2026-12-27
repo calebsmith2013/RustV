@@ -217,7 +217,7 @@ The generated Lantern check library uses a temporary directory so parallel or fa
 At `edb1c6f` on x86-64 Linux both the source build and the bundled Linux SDK reproduced the fixture byte for byte across directories. The optimized application built from the checkout measured 1,051,432 bytes, compared with 5,175,528 bytes in development mode. Run `python3 tests/stages/incremental.py` for the separate edit test. Each compiler stage and the bundled driver reused 71, 70 and 53 object files after an asset change, a function edit and an addition to the source list, respectively.
 
 The Linux compiler builds `native/sys.rs` directly for descriptor attributes
-and generates `driver_open.rs` from `core/fs/unix_open.rv`. Its executable
+and shares `unix_open.rs` from `core/fs/unix_open.rv` with `rustv_std`. Its executable
 reuse tests can run without compiling the SDK libraries. Run `make build/rustv-linux-driver`
 and `python3 tools/contracts.py compiler.build_reuse`. The driver hashes
 native environment bytes unmodified and lets `compiler/build_reuse.rv`

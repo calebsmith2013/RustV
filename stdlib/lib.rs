@@ -15,6 +15,9 @@ include!("../bootstrap/glb.rs");
 mod callbacks;
 pub use callbacks::{RvAction, RvDirect, RvFunction};
 
+#[cfg(unix)]
+pub mod unix;
+
 pub mod prelude;
 pub mod test_clock;
 pub mod trace;

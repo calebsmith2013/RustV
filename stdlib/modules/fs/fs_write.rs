@@ -198,7 +198,7 @@ pub fn rv_lock(path: PathBuf) -> TaskFuture<Result<Lock, String>> {
                 {
                     use std::os::unix::fs::OpenOptionsExt;
                     options
-                        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+                        .custom_flags(rustv_std::unix::nofollow().map_err(|e| e.to_string())?)
                         .mode(_mode as u32);
                 }
                 let file = options.open(&path).map_err(|e| e.to_string())?;
@@ -215,12 +215,7 @@ pub fn rv_lock_dir(path: PathBuf) -> TaskFuture<Result<Lock, String>> {
         rustv::rv_lock_dir(
             || {
                 #[cfg(target_os = "linux")]
-                let directory = {
-                    use rustix::fs::{open, Mode, OFlags};
-                    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-                    let fd = open(&path, flags, Mode::empty()).map_err(|e| e.to_string())?;
-                    fs::File::from(fd)
-                };
+                let directory = rustv_std::unix::open_folder(&path).map_err(|e| e.to_string())?;
                 #[cfg(not(target_os = "linux"))]
                 let directory = fs::File::open(&path).map_err(|e| e.to_string())?;
                 let folder = directory.metadata().map_err(|e| e.to_string())?.is_dir();

@@ -1036,8 +1036,8 @@ Run `RUSTV_CORE_DIR="$PWD/build" cargo test --locked --offline --config build/ve
 after preparing the vendor mirror. The group and mount fixtures run on
 any host. Build `tests/programs/packages/pressure_metrics.rv` with both portable drivers
 and run it on the matching host for the SDK contract.
-The direct `rustix` and `rustv_std` dependencies on Linux allow offline extension
-of compatible current and 0.0.2 kits. Run
+The Linux reader uses `rustv_sys` and `rustv_std` in current and 0.0.2 kits.
+Run
 `python3 tests/sdk/extend_portable_sdk.py SDK --package pressure_metrics`
 with a kit that lacks the binding. Add `--package clock_metrics` to the
 same command to check both bindings in one upgrade, including manifest

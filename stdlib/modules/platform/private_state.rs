@@ -37,7 +37,7 @@ pub fn lockfile(path: PathBuf) -> io::Result<File> {
         .create(true)
         .truncate(false)
         .mode(0o600)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .custom_flags(rustv_std::unix::nofollow()?)
         .open(path)
 }
 pub fn publish(path: &Path, data: &[u8]) -> io::Result<()> {
@@ -50,10 +50,7 @@ pub fn publish(path: &Path, data: &[u8]) -> io::Result<()> {
 }
 
 pub fn read_regular(path: &Path, max: usize) -> io::Result<Vec<u8>> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
-        .open(path)?;
+    let file = rustv_std::unix::open_sample(path)?;
     let m = file.metadata()?;
     if !m.is_file() || m.uid() != rustix::process::geteuid().as_raw() || m.mode() & 0o077 != 0 {
         return Err(io::Error::other("invalid private data file"));

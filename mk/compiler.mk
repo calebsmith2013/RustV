@@ -81,12 +81,12 @@ build/driver-sys/librustv_sys.rlib: native/sys.rs native/attributes.rs native/li
 	@mkdir -p "$(@D)"
 	$(call compile_staged,rustc --edition=2021 -C target-feature=+crt-static --crate-name rustv_sys --crate-type=rlib $<)
 
-build/driver_open.rs: core/fs/unix_open.rv build/rustv0 $(GENERATOR_RULES)
+build/unix_open.rs: core/fs/unix_open.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $<)
 
 build/rustv-linux-driver: export RUSTV_CORE_DIR := $(abspath build)
 build/rustv-linux-driver: $(COMPILER_SOURCES) bootstrap/build_reuse.rs bootstrap/sdk_digest.rs \
-    stdlib/modules/hash/sha256_stream.rs $(STAGE1) build/sdk_image.rs build/digests.rs build/driver_open.rs build/driver-sys/librustv_sys.rlib
+    stdlib/modules/hash/sha256_stream.rs $(STAGE1) build/sdk_image.rs build/digests.rs build/unix_open.rs build/driver-sys/librustv_sys.rlib
 	$(call compile_stage,, -C opt-level=2 -C target-feature=+crt-static --cfg bundled_driver --extern rustv_sys=build/driver-sys/librustv_sys.rlib)
 
 build/rustv-linker: bootstrap/linux_linker.rs build/toolchain.id

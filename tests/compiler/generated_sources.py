@@ -140,7 +140,7 @@ def source_inputs():
                 output.touch()
 
         package_native_sdk.generate_native(work, record, "core", prepare_importer)
-        assert generated == {"scanner", "sdk_image", "mount_table"}, generated
+        assert generated == {"scanner", "sdk_image", "mount_table", "unix_open"}, generated
         generated.clear()
         package_native_sdk.generate_native(work, record, "gitbox", prepare_importer)
         required = native | {Path(output).stem for output in support.split()}

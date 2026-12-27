@@ -868,16 +868,10 @@ fn unique_partial_path(path: &Path) -> Result<PathBuf, String> {
 }
 
 fn open_receipt(path: &Path) -> std::io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.read(true);
     #[cfg(unix)]
-    {
-        use rustix::fs::OFlags;
-        use std::os::unix::fs::OpenOptionsExt;
-        // A named pipe can replace the regular file after inspection.
-        options.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
-    }
-    options.open(path)
+    { rustv_std::unix::open_sample(path) }
+    #[cfg(not(unix))]
+    { File::open(path) }
 }
 
 fn read_regular_file(path: &Path) -> Result<Vec<u8>, String> {
@@ -999,7 +993,7 @@ impl Drop for PartialFile {
 #[cfg(all(test, target_os = "linux"))]
 mod receipt_files {
     use super::*;
-    use rustix::fs::{CWD, Mode, OFlags, fcntl_getfl, mkfifoat};
+    use std::os::fd::AsRawFd;
     use std::os::unix::fs::symlink;
 
     #[test]
@@ -1010,18 +1004,21 @@ mod receipt_files {
         let data = vec![b'x'; MAX_RECEIPT_BYTES as usize];
         fs::write(&path, &data).unwrap();
         assert_eq!(read_regular_file(&path).unwrap(), data);
-        assert!(
-            fcntl_getfl(open_receipt(&path).unwrap())
-                .unwrap()
-                .contains(OFlags::NONBLOCK)
-        );
+        let reader = open_receipt(&path).unwrap();
+        let info = fs::read_to_string(format!("/proc/self/fdinfo/{}", reader.as_raw_fd())).unwrap();
+        let bits = info.lines().find_map(|line| line.strip_prefix("flags:")).unwrap();
+        let actual = u32::from_str_radix(bits.trim(), 8).unwrap();
+        let nonblock = rustv_std::unix::sample_flags().unwrap() & !rustv_std::unix::nofollow().unwrap();
+        assert_ne!(actual & nonblock as u32, 0);
+        drop(reader);
         fs::write(&path, vec![0; data.len() + 1]).unwrap();
         assert!(read_regular_file(&path).unwrap_err().contains("exceeds"));
         symlink(&path, &link).unwrap();
         assert!(open_receipt(&link).is_err());
         assert!(read_regular_file(&link).is_err());
         fs::remove_file(&path).unwrap();
-        mkfifoat(CWD, &path, Mode::RUSR | Mode::WUSR).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg("-m").arg("600").arg(&path)
+            .status().unwrap().success());
         assert!(!open_receipt(&path).unwrap().metadata().unwrap().is_file());
         assert!(read_regular_file(&path).is_err());
     }

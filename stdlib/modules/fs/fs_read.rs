@@ -38,15 +38,10 @@ pub(super) fn regular_reader(path: &Path) -> Result<File, String> {
         .is_file();
     let mut result = None;
     rustv::rv__regular(regular, || {
-        let mut options = File::options();
-        options.read(true);
         #[cfg(target_os = "linux")]
-        {
-            use rustix::fs::OFlags;
-            use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
-        }
-        let file = options.open(path).map_err(|e| e.to_string())?;
+        let file = rustv_std::unix::open_sample(path).map_err(|e| e.to_string())?;
+        #[cfg(not(target_os = "linux"))]
+        let file = File::open(path).map_err(|e| e.to_string())?;
         let is_file = file.metadata().map_err(|e| e.to_string())?.is_file();
         result = Some(file);
         Ok(is_file)

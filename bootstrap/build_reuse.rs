@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 #[allow(unused, nonstandard_style)]
 mod flags {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/driver_open.rs"));
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/unix_open.rs"));
 }
 
 const ATTRIBUTE: &std::ffi::CStr = c"user.rustv.build.v1";

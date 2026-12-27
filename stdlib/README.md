@@ -29,3 +29,6 @@ how to measure the remaining native code and dependencies.
 | [Cargo.toml](Cargo.toml), [vendor/](vendor/) | Workspace membership and inputs for offline builds |
 
 Build from the repository root with `make compiler`. Generated RustV translations and SDK artifacts go in `build/`. See [repository layout](../PROJECT-CONTEXT/structure.md) for path conventions and [verification](../PROJECT-CONTEXT/verification.md) for target-specific checks.
+
+[Unix handle operations](unix.rs) apply [RustV open rules](../core/fs/unix_open.rv)
+to file samples, lock files and directory lookups.

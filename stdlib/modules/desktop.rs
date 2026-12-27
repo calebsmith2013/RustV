@@ -33,7 +33,7 @@ impl SocketDirectory {
     }
     #[cfg(target_os = "linux")]
     fn open(path: PathBuf, recover: bool) -> io::Result<Self> {
-        use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt};
+        use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt};
         use std::os::unix::net::UnixStream;
         let mut builder = fs::DirBuilder::new();
         builder.mode(0o700);
@@ -42,12 +42,7 @@ impl SocketDirectory {
             Err(e) if recover && e.kind() == io::ErrorKind::AlreadyExists => true,
             Err(e) => return Err(e),
         };
-        let lock = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(
-                (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::DIRECTORY).bits() as i32,
-            )
-            .open(&path)?;
+        let lock = rustv_std::unix::open_folder(&path)?;
         let meta = lock.metadata()?;
         if meta.uid() != rustix::process::geteuid().as_raw() || meta.mode() & 0o077 != 0 {
             return Err(io::Error::other("display requires an owner-only directory"));

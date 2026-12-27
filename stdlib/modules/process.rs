@@ -271,7 +271,7 @@ fn launch_detached(arguments: &RvList<PathBuf>, log: &std::path::Path) -> Result
         .create(true)
         .append(true)
         .mode(0o600)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .custom_flags(rustv_std::unix::nofollow().map_err(error)?)
         .open(log)
         .map_err(error)?;
     if !output.metadata().map_err(error)?.is_file() {

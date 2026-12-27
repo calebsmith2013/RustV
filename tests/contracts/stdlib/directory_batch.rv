@@ -161,3 +161,31 @@ fn test_unix_file_open_flags() -> result<unit> {
         ok(())
     })
 }
+
+fn test_unix_single_child() -> result<unit> {
+    trials(|n| {
+        let raw = [n%256,(n/256)%256,255,92,46,46];
+        for size in 0..7 {
+            let mut valid = size>0;
+            for i in 0..size {
+                if raw[i]==0 || raw[i]==47 { valid=false; }
+            }
+            if size==1 && raw[0]==46 { valid=false; }
+            if size==2 && raw[0]==46 && raw[1]==46 { valid=false; }
+            test.equal(_unix_child(size,|i| raw[i]),valid);
+        }
+        for size in 0..4 {
+            test.equal(_unix_child(size,|i| 46),size==3);
+        }
+        let stop = n%11;
+        test.expect(!_unix_child(12,|i| {
+            test.expect(i<=stop,"stop at invalid component byte");
+            if i==stop { 47 } else { 255 }
+        }),"slash in native name");
+        test.equal(_linux_folder_flags("x86_64"),some(0xb0000));
+        test.equal(_linux_folder_flags("aarch64"),some(0x8c000));
+        test.equal(_linux_folder_flags("sparc64"),some(0x430000));
+        test.equal(_linux_folder_flags("unknown-"+int_text(n)),none());
+        ok(())
+    })
+}

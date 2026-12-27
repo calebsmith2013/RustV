@@ -530,6 +530,13 @@ The same guard covers the Git clone, LFS, document and service scratch
 directories. Keep the `.gitbox-clone-` prefix and `.partial` suffix so
 discovery skips incomplete clones. The prune path keeps its quarantine
 before moving an existing checkout. Never enable recursive cleanup there.
+`stdlib/unix.rs` uses `core/fs/unix_open.rv` to reject parent traversal,
+configure nonblocking reads and pin directories. The standard runtime
+and Linux driver share the same inline output. Keep `open_at` relative
+to the live handle and resolve both sides of `rustv_temp::publish_new`
+from that parent through `/proc/self/fd`. A failed recovery must leave
+the quarantine intact. Check `stdlib.directory_batch` and the Linux
+`prune_handles` and `receipt_files` tests in `gitbox_storage`.
 Test with `make build/gitbox` and `python3 tests/gitbox/gitbox_prune.py build/gitbox`.
 `publish` in `core/fs/file_identity.rv` selects replacement or exclusive
 rename for staged outputs. Use a hard link only when the exclusive

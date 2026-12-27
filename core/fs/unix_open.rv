@@ -51,3 +51,22 @@ fn _linux_open(text arch) -> option<_LinuxOpen> {
     }
     some(_LinuxOpen(file.nofollow,file.nonblock,directory,0x200000,0x80000))
 }
+
+// A lookup relative to an open parent accepts exactly one native child
+// name. Preserve arbitrary Unix bytes and reject traversal or truncation.
+fn _unix_child(int size, mut fn(int) -> int byte) -> bool {
+    if size==0 { return false; }
+    if byte(0)==46 && (size==1 || (size==2 && byte(1)==46)) { return false; }
+    for i in 0..size {
+        let code = byte(i);
+        if code==0 || code==47 { return false; }
+    }
+    true
+}
+
+// Pin a directory without traversing a final symlink. Include close-on-exec
+// in openat itself so a concurrent launch cannot inherit the descriptor.
+fn _linux_folder_flags(text arch) -> option<int> {
+    let bits = _linux_open(arch)?;
+    some(bits.directory | bits.nofollow | bits.cloexec)
+}

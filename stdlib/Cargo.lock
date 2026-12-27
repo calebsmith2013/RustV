@@ -217,7 +217,6 @@ name = "gitbox_storage"
 version = "0.1.0"
 dependencies = [
  "git2",
- "rustix",
  "rustv_modules",
  "rustv_parquet",
  "rustv_std",

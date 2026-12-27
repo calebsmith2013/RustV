@@ -13,8 +13,5 @@ rustv_parquet = { path = "../../parquet" }
 rustv_modules = { path = "../../modules", default-features = false, features = ["full"] }
 rustv_std = { path = "../.." }
 
-[target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["fs"] }
-
 [target.'cfg(target_os = "linux")'.dependencies]
 rustv_temp = { path = "../../temporary" }

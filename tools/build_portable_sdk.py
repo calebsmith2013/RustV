@@ -92,6 +92,7 @@ def generate_frontend(translate):
     translate("scanner", sorted((ROOT / "compiler").glob("*.rv")), "emit-sync", "--inline")
     translate("sdk_image", [], "--emit-embedded-sdk")
     translate("mount_table", [core_source("mount_table")], "emit-sync")
+    translate("unix_open", [core_source("unix_open")], "emit-sync", "--inline")
 
 
 def generate_library(generated, translate, *, prepare_importer, headless=False):
