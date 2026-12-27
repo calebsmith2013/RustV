@@ -2502,6 +2502,14 @@ tests trace every write as a record passes through the same helper
 twice. Replay `0` to check that the interpreter rejects a stack one byte
 too short and catches missing or extra calls.
 
+Run `python3 tools/contracts.py stdlib.arduino_compile --stage 2 --cases 128 --seed 1472137`
+to check wiring suggestions on all four boards. The trials compare
+compiler and planner diagnostics when PWM competes with either or
+both clock declarations. They compile the suggested fix and check
+its flash and RAM budgets. Bus trials verify which I²C pins also
+serve as analog inputs and when an SPI select pin can be driven
+without a conflict.
+
 Replay `0` for a 128 KiB sketch ending in a UTF-8 comment, `1` for
 32,768 tokens and `2` for 128 functions. Each test also adds one
 more byte, token or declaration. The serial tests set the receive and

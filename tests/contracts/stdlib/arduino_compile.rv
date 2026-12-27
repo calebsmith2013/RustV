@@ -566,7 +566,52 @@ fn test_board_clock_plan() -> result<unit> {
         test.equal(plan.uses[1].timer,"Timer0");
         test.equal(plan.conflicts,list<text>());
     }
-    ok(())
+    // Declare either or both clocks in a different unit. The remaining
+    // PWM list comes from the pinout with Timer1's two pins removed.
+    trials(|n| {
+        let target = board_for(n);
+        let large = target == a.Board::Mega2560;
+        let blocked = (if large { 11 } else { 9 })+draw(n,0)%2;
+        let usable = if large { [2,3,4,5,6,7,8,9,10,13,44,45,46] } else { [3,5,6,11] };
+        let used = draw(n,1)%(list_len(usable)+1);
+        let duty = draw(n,2)%256;
+        let pad = draw(n,3)%12;
+        let column = pad+1;
+        let clock = if n%3 == 0 { "micros" } else { "millis" };
+        let mut declarations = f"host fn {clock}() -> u16;"+"\n";
+        let mut owners = f"{clock} at source 1, 1:9";
+        if n%3 == 2 {
+            text_append(declarations,"host fn micros() -> u16;\n");
+            text_append(owners," and micros at source 1, 2:9");
+        }
+        text_append(declarations,"host fn analog_write(int pin, u16 duty); host fn pin_output(int pin);");
+        let prefix = "fn setup() {\n"+text.repeat(" ",pad);
+        let mut suffix = "\n";
+        for i in 0..used {
+            let pin = usable[i];
+            text_append(suffix,f"pin_output({pin});");
+        }
+        text_append(suffix,"} fn cycle() {}");
+        let problem = f"source 2, 2:{column}: PWM on D{blocked} conflicts with the Timer1 clock declared by {owners}";
+        let rejected = [declarations,prefix+f"analog_write({blocked},{duty}u16);"+suffix];
+        let hint = if used == list_len(usable) { ". No unused PWM pin remains" }
+                   else { ". Try PWM on D"+int_text(usable[used]) };
+        test.equal(a.plan_pins(target,rejected),err(problem+hint));
+        test.equal(a.compile_sources(target,rejected),err(problem+hint));
+        if used < list_len(usable) {
+            let available = usable[used];
+            let fixed = [declarations,prefix+f"analog_write({available},{duty}u16);"+suffix];
+            let wires = a.plan_pins(target,fixed)?;
+            test.equal(wires.conflicts,list<text>());
+            test.equal(wires.free_pwm,usable[used+1..]);
+            let image = a.compile_sources(target,fixed)?;
+            let info = a.profile(target);
+            test.equal(image.target,target);
+            test.expect(buf.len(image.flash)>0 && buf.len(image.flash)<=info.flash &&
+                        image.static_ram+image.stack<=info.ram,"suggested PWM must fit the board");
+        }
+        ok(())
+    })
 }
 
 // Check physical aliases, implicit bus ownership, repeated accesses,
@@ -600,5 +645,43 @@ fn test_board_bus_plan() -> result<unit> {
     test.expect(is_err(a.plan_pins(a.Board::Uno,[lib,"fn setup() {} fn cycle() { pin_output(true); }"])),
         "pin report bypassed type checking");
     test.expect(is_err(a.plan_pins(a.Board::Uno,list<text>())),"empty source list");
-    ok(())
+    // SDA and SCL share ADC pads on the smaller boards. On the Mega
+    // the ADC call uses a separate pad. Selecting an SPI device is legal.
+    trials(|n| {
+        let target = board_for(n);
+        let large = target == a.Board::Mega2560;
+        let lane = draw(n,0)%2;
+        let channel = 4+lane;
+        let number = (if large { 20 } else { 18 })+lane;
+        let pad = if large { f"D{number}" } else { f"D{number}/A{channel}" };
+        let adc = if large { "D"+int_text(54+channel)+f"/A{channel}" } else { pad };
+        let select = if large { 53 } else { 10 };
+        let name = if lane == 0 { "I2C SDA" } else { "I2C SCL" };
+        let col = 1+draw(n,1)%16;
+        let gap = text.repeat(" ",col-1);
+        let source = "fn setup() {\n"+gap+"i2c_begin(100000);\n"+
+            gap+f"analog_read({channel}); analog_read({channel});"+"\n"+
+            gap+f"pin_output({number});"+"\n"+
+            gap+"spi_begin(125000,0);\n"+
+            gap+f"pin_output({select}); digital_write({select},true);"+"\n} fn cycle() {}";
+        let wires = a.plan_pins(target,[lib,source])?;
+        test.equal(list_len(wires.uses),10);
+        test.equal((wires.uses[lane].pad,wires.uses[lane].role),(pad,name));
+        test.equal((wires.uses[2].pad,wires.uses[2].role),(adc,"ADC"));
+        test.equal((wires.uses[2].source,wires.uses[2].line,wires.uses[2].column),(2,3,col));
+        test.equal((wires.uses[4].pad,wires.uses[4].role),(f"D{select}","SPI SS"));
+        let left = f"{name} (i2c_begin at source 2, 2:{col})";
+        let read = f"ADC (analog_read at source 2, 3:{col})";
+        let write = f"GPIO output (pin_output at source 2, 4:{col})";
+        let mut clashes = list<text>();
+        if !large { push(clashes,f"{pad} shared by {left} and {read}"); }
+        push(clashes,f"{pad} shared by {left} and {write}");
+        if !large { push(clashes,f"{pad} shared by {read} and {write}"); }
+        test.equal(wires.conflicts,clashes);
+        let maximum = if large { 16 } else if target == a.Board::Nano { 8 } else { 6 };
+        let invalid = maximum+draw(n,2)%8;
+        let bad = "fn setup() { "+f"analog_read({invalid});"+" } fn cycle() {}";
+        test.expect(is_err(a.plan_pins(target,[lib,bad])),"ADC channel outside the board");
+        ok(())
+    })
 }

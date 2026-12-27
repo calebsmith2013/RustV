@@ -743,6 +743,11 @@ ranges can report a different column than the value that revealed the
 problem. In `arduino_math.rv`, the record fixture permits only calls
 to the first helper after the 11-word startup code. Count the live
 return addresses in the stack budget and check each byte of SRAM.
+The clock trials in `test_board_clock_plan` reserve an increasing prefix
+of PWM pins in statements after the conflict. Recompile with the suggested
+pin and check the exact remaining list. In `test_board_bus_plan`, SDA and
+SCL alias A4 and A5 on the smaller profiles. Keep separate Mega results.
+Run `python3 tools/contracts.py stdlib.arduino_compile --stage 2 --cases 128 --seed 1472137 --sdk-coverage --timeout 1200`.
 Use `make check-arduino` for separate QEMU comparisons.
 
 Run `python3 tools/contracts.py stdlib.arduino_settings --from-input 0 --cases 25 --sdk-coverage --timeout 600`
