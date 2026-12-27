@@ -636,7 +636,12 @@ def verify_file_edits(work, original):
         combined = export_report(mixed)
         assert "compiler.more" in combined and combined.count("data-first-input=") == 3
         assert export_report(saved) == html
+        for label in ("stdlib/modules/bindings.list", "stdlib/modules/command/bindings.list"):
+            moved = export_report(dict(saved, file_ids={**before, label: a}))
+            assert label in moved and "6 files changed" in moved
+        assert export_report(saved) == html
         for bad in ({}, {unit: "g"*64}, {unit: "a"*63}, {"core/../a.rv": a},
+                    {"stdlib/modules/other/bindings.list": a}, {"stdlib/modules/command/extra.list": a},
                     {"/core/a.rv": a}, {"core/a\\b.rv": a}, {"core/a\nb.rv": a}):
             assert export_report(dict(saved, file_ids=bad), False) == html
         # An edited test and a new declaration can both be matched without prior measurements.

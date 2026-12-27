@@ -384,7 +384,10 @@ to run just those suites with the recorded settings.
 When both snapshots include file fingerprints, expand **files changed**
 to see each edited, added or removed file. Even a partial run records
 `file_ids` for the full source snapshot. This catches changes inside
-function bodies that leave the lists of tests and calls unchanged.
+function bodies that leave the lists of tests and calls unchanged. If a run
+predates the move of `stdlib/modules/command/bindings.list` to
+`stdlib/modules/bindings.list`, Test Lab can still open it. The file
+comparison shows the old path as removed and the new path as added.
 
 Expand a path to see suggested suites. Test Lab uses the current test
 files, declarations of directly named functions, shared fixtures and

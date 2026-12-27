@@ -1527,6 +1527,11 @@ same snapshot. Only `started` should differ for a change in indexing cost.
 `source_id` in `tools/contracts.py` identifies the
 snapshot by sorted relative paths and file contents. Include the Unicode
 and URL tables and the kernel test adapter. Exclude compiled outputs.
+In `tools/test_lab/model.rv`, `manifest_path` accepts both
+`stdlib/modules/bindings.list` and its historical label
+`stdlib/modules/command/bindings.list`. Keep that exception exact.
+`verify_file_edits` in `tests/test_lab.py` checks both labels, rejects
+other list files and verifies that failed imports preserve the page.
 Keep `file_ids` optional in `tools/test_lab/model.rv`. `source_manifest`
 hashes file contents once and preserves the original combined digest.
 `input_files` records declarations and directly linked fixtures.
