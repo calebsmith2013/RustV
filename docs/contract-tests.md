@@ -3961,6 +3961,18 @@ page interfaces around the 128 KiB block boundary. Modified data can
 still be a valid stream. In that case the tests check reported lengths,
 input consumption and guard bytes around the buffers.
 
+Run `python3 tools/contracts.py kernel.zstd_literals --stage 2 --from-input 0 --cases 256`
+for small [Huffman tables](../tests/contracts/kernel/zstd_literals.rv)
+with independently computed entries. Every truncated table must fail.
+Replays 6 and 7 move the end marker across a byte boundary. For four
+streams, inputs 0 through 6 request six through twelve output bytes.
+The last stream can have no payload and still needs its end marker.
+An incorrect stream length must leave the bytes beyond the requested
+output untouched.
+Replay 15 for a 128 KiB raw section and a run of the same length.
+The decoder must consume the exact section, leave the following byte
+alone and reject a budget one byte too small.
+
 Use **Kernel coverage by function** in Test Lab to inspect these codecs.
 The SDK uses standalone codec libraries. The kernel suites compile
 the same RustV sources with measurement enabled.

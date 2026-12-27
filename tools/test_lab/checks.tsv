@@ -1798,3 +1798,7 @@ Limits	stdlib.text_decimal	test_text_decimal_precision	text.byte_len text.fixed 
 Limits	stdlib.arduino_math	test_avr_compound_assignments	arduino.compile	Trace SRAM writes for all five compound operators and distinguish wrapping u16 results from index and zero-divisor halts
 Limits	stdlib.arduino_math	test_avr_indexed_update	arduino.compile	Verify each byte written after a nested array read and check both load and store bounds before doubling an index
 Limits	stdlib.arduino_math	test_avr_array_slots	arduino.compile	Check literal and calculated word addresses and report the exact source position of invalid element assignments
+Limits	kernel.zstd_literals	test_kernel_zstd_literal_tables	kernel.zstd_begin kernel.zstd_decode_space	Check the exact decoder workspace, packed weights, implied last symbol and table bounds
+Integrity	kernel.zstd_literals	test_kernel_zstd_literal_bits	kernel.zstd_decode_space	Compare backward bit order with a one-bit reference and check the requested output length
+Limits	kernel.zstd_literals	test_kernel_zstd_literal_streams	kernel.zstd_decode_space	Check four literal streams with uneven lengths, missing markers and guards around the output
+Limits	kernel.zstd_literals	test_kernel_zstd_literal_lengths	kernel.zstd_block_size kernel.zstd_decode_space	Compare stored and repeated literals at size field transitions through the largest block

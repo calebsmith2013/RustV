@@ -1656,6 +1656,16 @@ test compares both file lists and checks that each export has a direct
 test call. Use distinct private names in this combined build, which
 also links `core/random/random_draw.rv`. For independent decoder checks see
 `tests/contracts/kernel/zstandard.rv` and `tests/library/zstandard.py`.
+
+Run `python3 tools/contracts.py kernel.zstd_literals --stage 2 --from-input 0 --cases 256 --sdk-coverage --timeout 1200`.
+Keep the `test_kernel_zstd_` prefix for the larger arena supplied by
+`tests/contracts/kernel_host.rs`. Check the declared decoder size before
+using internal tables. The single-bit reference in
+`tests/contracts/kernel/zstd_literals.rv` constructs the end marker
+separately from the payload. Check raw copies and runs on both sides
+of 32 and 4,096 bytes. The three treeless forms must select the same
+decoded table when the length fields change width. Recheck word order with
+`python3 tests/sdk/kernel_byte_order.py kernel.zstd_literals --stage 2 --cases 256`.
 In `test_kernel_zstd_sequence_tables`, normalized counts of 16 and 16
 give a table of 32 slots. States 0 and 16 select opposite symbols.
 The expected bytes come from the final 1, 4 or 8 literals of the block.
