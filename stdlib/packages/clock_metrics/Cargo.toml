@@ -13,6 +13,3 @@ compatible-sdk-versions = ["0.0.2"]
 
 [lib]
 path = "lib.rs"
-
-[dependencies]
-libc = "0.2"

@@ -5,3 +5,12 @@ fn _clock_synchronized(int state, int status) -> option<bool> {
     if state > 5 { return none(); }
     some(state != 5 && (status & 64) == 0)
 }
+
+// The Linux clock query starts with a mode selector aligned to one
+// adjustment word, then four adjustments and a 32-bit status. The
+// timeval and the other trailing fields are never interpreted.
+fn _clock_status_word(int width) -> option<int> {
+    if width==4 { return some(5); }
+    if width==8 { return some(10); }
+    none()
+}

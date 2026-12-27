@@ -16,12 +16,31 @@ pub struct Discipline {
 pub fn linux_discipline() -> Option<Discipline> {
     #[cfg(all(target_os = "linux", any(target_env = "gnu", target_env = "musl")))]
     {
-        // SAFETY: timex is a C record of integer fields. Initializing the
-        // entire structure to zero selects a read-only query (modes = 0).
-        // The call only borrows the writable buffer for its duration.
-        let mut query: libc::timex = unsafe { std::mem::zeroed() };
-        let state = unsafe { libc::adjtimex(&mut query) };
-        interpret(state, query.status)
+        use std::mem::{size_of, MaybeUninit};
+        use std::os::raw::c_long;
+
+        // Keep the whole record writable and aligned for either Linux ABI.
+        // Only read the status word, never any padding copied by the kernel.
+        #[repr(C, align(8))]
+        struct Query([MaybeUninit<i32>; 64]);
+        extern "C" {
+            fn adjtimex(query: *mut Query) -> i32;
+        }
+
+        // The native GNU time64 ABIs use 64-bit adjustments even on x32.
+        // musl uses C long for adjustments independently of time_t.
+        let width = if cfg!(all(target_env = "gnu", any(
+            target_arch = "x86_64", target_arch = "aarch64", target_arch = "riscv32"
+        ))) { 8 } else { size_of::<c_long>() };
+        let word = rustv::rv__clock_status_word(width as u64)? as usize;
+        let mut query = Query([MaybeUninit::new(0); 64]);
+        // SAFETY: all mode bits are clear. The read-only query borrows
+        // this 256-byte buffer for one call. See clock_layout.c for size,
+        // alignment, field offsets and status constants on target headers.
+        let state = unsafe { adjtimex(&mut query) };
+        if state < 0 { return None; }
+        // SAFETY: the status is an initialized int on a successful query.
+        interpret(state, unsafe { query.0[word].assume_init() })
     }
     #[cfg(not(all(target_os = "linux", any(target_env = "gnu", target_env = "musl"))))]
     {
@@ -34,14 +53,6 @@ pub fn linux_discipline() -> Option<Discipline> {
     all(target_os = "linux", any(target_env = "gnu", target_env = "musl"))
 ))]
 fn interpret(state: i32, status: i32) -> Option<Discipline> {
-    // Check the kernel ABI at compile time and run the same fixtures on
-    // non-Linux development machines.
-    #[cfg(all(target_os = "linux", any(target_env = "gnu", target_env = "musl")))]
-    const _: () = {
-        assert!(libc::TIME_OK == 0 && libc::TIME_INS == 1 && libc::TIME_DEL == 2);
-        assert!(libc::TIME_OOP == 3 && libc::TIME_WAIT == 4 && libc::TIME_ERROR == 5);
-        assert!(libc::STA_UNSYNC == 0x0040);
-    };
     let state = u64::from(state as u32);
     let status = u64::from(status as u32);
     Some(Discipline {

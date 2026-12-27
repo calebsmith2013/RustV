@@ -13,7 +13,7 @@ import tempfile
 from portable_sdk import ROOT, SUFFIX, check_directory_reader, check_file_metadata, check_target
 
 
-DEPENDENCIES = {"gzip": "rustv_std", "clock_metrics": "libc", "pressure_metrics": "rustix",
+DEPENDENCIES = {"gzip": "rustv_std", "clock_metrics": None, "pressure_metrics": "rustix",
                 "directory_reader": "rustix", "file_metadata": "rustv_std",
                 "sqlite_store": "rusqlite"}
 
@@ -141,6 +141,17 @@ def exercise(source, work, bindings, sdk_root=None):
     (damaged / "VERSION").write_text("0.0.0-unsupported\n", encoding="utf-8")
     run(binding, reject, "does not support SDK version", sdk=damaged)
     (damaged / "VERSION").write_text("0.0.2\n", encoding="utf-8")
+    if dependency is None:
+        # The clock probe uses the system ABI directly. Build the library
+        # without any precompiled dependencies, even in a legacy kit.
+        host = next(line[6:] for line in identity.splitlines() if line.startswith("host: "))
+        target(host)
+        standalone = work / "standalone"
+        run(binding, standalone, sdk=damaged)
+        assert (standalone / "packages/libclock_metrics.rlib").is_file()
+        assert not reject.exists() and not list(work.glob(".extended-*"))
+        print(f"extended {len(original)} target packs and built the clock reader without precompiled libraries")
+        return
     if binding in ("directory_reader", "pressure_metrics"):
         target("x86_64-pc-windows-msvc")
         run(binding, reject, "exactly one precompiled rustv_std", sdk=damaged)

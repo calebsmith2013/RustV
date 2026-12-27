@@ -18,3 +18,17 @@ fn test_clock_matrix() -> result<unit> {
         ok(())
     })
 }
+
+fn test_clock_status_offsets() -> result<unit> {
+    trials(|n| {
+        for width in [0,1,2,3,4,5,7,8,9,16,n] {
+            if width==4 || width==8 {
+                let some(index) = _clock_status_word(width) else { return err("missing status"); };
+                test.equal(index*4,width+4*width);
+            } else {
+                test.equal(_clock_status_word(width),none());
+            }
+        }
+        ok(())
+    })
+}

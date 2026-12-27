@@ -898,20 +898,21 @@ read-only and preserve `TIME_ERROR` as an observed state. A failed or
 unsupported query returns no value. [The guide](../docs/api/clock_metrics.md)
 explains the limits of this evidence.
 
-[`core/system/clock_state.rv`](../core/system/clock_state.rv) checks the state
-and flags. The host validates the Linux constants at compile time and
-preserves the 32-bit fields, including negative return codes, as unsigned
-bit patterns. Run `python3 tools/contracts.py stdlib.clock_state` on any host.
+[`core/system/clock_state.rv`](../core/system/clock_state.rv) selects the 32-bit
+status slot from the width of a Linux adjustment and validates the state
+and flags. The buffer is zeroed and only the status is read on success.
+Check the target headers with `cc -std=c11 -fsyntax-only tests/programs/packages/clock_layout.c`
+on Linux, also run by `make check-standard`. To check other targets, use
+`zig cc -target x86_64-linux-musl -std=c11 -c tests/programs/packages/clock_layout.c -o build/clock-layout.o` or select the relevant GNU or musl target. Run `python3 tools/contracts.py stdlib.clock_state` on any host.
 
 With the vendor mirror ready, run `make build/clock_state.rs` then
 `RUSTV_CORE_DIR="$PWD/build" cargo test --locked --offline --config build/vendor.toml --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p clock_metrics`.
 The status matrix runs on every host. Both portable drivers should
 compile `tests/programs/packages/clock_metrics.rv`. A Linux run exercises the kernel.
-The binding uses a single direct dependency on all platforms so the
-[extension tool](../tools/extend_portable_sdk.py) can reuse an existing
-libc. Run `python3 tests/sdk/extend_portable_sdk.py SDK --package clock_metrics`
-on a portable kit without the binding to check the hashes, both drivers,
-version checks and missing or ambiguous dependencies.
+The binding declares the system query directly. Run
+`python3 tests/sdk/extend_portable_sdk.py SDK --package clock_metrics`
+on a portable kit without the binding to check hashes, both drivers,
+version gates and a second build with no precompiled Rust dependencies.
 
 ## Processor topology
 

@@ -3,8 +3,8 @@
 Use `use sdk clock_metrics;` to inspect the Linux kernel's clock
 discipline. Prepare a [portable SDK](../portable-sdk.md) with
 `--package clock_metrics` or the release packages.
-To add the binding to a current or 0.0.2 kit with one precompiled
-`libc` per target, [extend a copy](../portable-sdk.md#extend-an-installed-sdk-offline).
+To add the binding to a current or 0.0.2 kit, [extend a copy](../portable-sdk.md#extend-an-installed-sdk-offline).
+The reader calls the system clock interface directly and needs no precompiled Rust crates.
 
 ## Distinguish a clock fault from a missing reading
 

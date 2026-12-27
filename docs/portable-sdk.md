@@ -523,9 +523,9 @@ Current kits already include the helper. Use a normal SDK build if your
 kit lacks the reader's compiled dependencies.
 
 To add [Linux clock status](api/clock_metrics.md) and [resource pressure](api/pressure_metrics.md)
-to a 0.0.2 or custom kit with a single precompiled libc and the matching
-`rustv_std` in each pack, select either binding or both. Choose only
-packages the kit lacks. Extending the kit keeps its linker requirements.
+to a 0.0.2 or custom kit, select either binding or both. The clock reader
+needs no precompiled Rust dependencies. The pressure reader needs `rustv_std`
+in each pack and `rustix` on Linux. Choose only packages the kit lacks. Extending the kit keeps its linker requirements.
 On 0.0.2, keep the host C linker on PATH when building the programs.
 
 ```sh
@@ -535,8 +535,8 @@ build/metrics-kit/rustv1 build --sdk-only tests/programs/packages/pressure_metri
 ```
 
 For [bounded directory visits](api/directory_reader.md), select
-`--package directory_reader`. It uses the precompiled `libc` and
-`rustv_std` in each compatible kit, including version 0.0.2.
+`--package directory_reader`. It uses `rustv_std` in each compatible kit
+and `rustix` on Unix, including version 0.0.2.
 
 To add [file observations](api/file_metadata.md), select
 `--package file_metadata`. The extension uses the host kit's compiler
