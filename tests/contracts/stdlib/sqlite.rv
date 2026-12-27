@@ -319,3 +319,61 @@ fn test_sqlite_command() -> result<unit> {
         ok(())
     })
 }
+
+fn test_sqlite_transaction() -> result<unit> {
+    trials(|n| {
+        let mode = [_SqlMode::Snapshot,_SqlMode::Schema,_SqlMode::Write][n%3];
+        let creating = mode == _SqlMode::Schema;
+        let reading = mode == _SqlMode::Snapshot;
+        let app = 2147483648+n%2147483648;
+        let version = n%4294967296;
+        let mut expected = [if reading { "BEGIN" } else { "BEGIN IMMEDIATE" },
+                            "application_id","user_version"];
+        if creating {
+            push(expected,"application_id="+int_text(app));
+            push(expected,"user_version="+int_text(version));
+        }
+        push(expected,"body");
+        push(expected,"COMMIT");
+        let actual = if creating { 0 } else { app };
+        let found = if creating { 0 } else { version };
+        for failure in 0..list_len(expected)+1 {
+            let mut seen: list<text> = [];
+            let outcome = _sql_transaction(mode,app,version,|operation| {
+                let (label,value) = match operation {
+                    _SqlOperation::Control(statement) { (statement,0) }
+                    _SqlOperation::Header(name) {
+                        (name,if name=="application_id" { actual } else { found })
+                    }
+                    _SqlOperation::Set(name,number) { (name+"="+int_text(number),0) }
+                    _SqlOperation::Body { ("body",0) }
+                };
+                push(seen,label);
+                if list_len(seen)==failure { return err("step failed"); }
+                ok(value)
+            });
+            if failure==0 {
+                let header = outcome?;
+                test.equal(header.application_id,actual);
+                test.equal(header.user_version,found);
+                test.equal(seen,expected);
+            } else {
+                let message = match outcome { err(why) { why } ok(_) { "unexpected success" } };
+                test.equal(message,"step failed");
+                test.equal(list_len(seen),failure);
+                for index in 0..failure { test.equal(seen[index],expected[index]); }
+            }
+        }
+        // A mismatched file cannot reach the schema, changes or commit.
+        if !reading {
+            let mut calls = 0;
+            let mismatch = _sql_transaction(mode,app,version,|operation| {
+                calls += 1;
+                ok(1)
+            });
+            test.expect(is_err(mismatch),"wrong database");
+            test.equal(calls,3);
+        }
+        ok(())
+    })
+}

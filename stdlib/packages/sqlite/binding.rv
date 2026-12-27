@@ -106,3 +106,32 @@ pub(super) fn authorize(
     }
     Authorization::Allow
 }
+
+// Return the body result only after the driver confirms commit. Taking
+// ownership makes close the rollback path even when COMMIT itself fails.
+pub(super) fn transaction<T>(
+    mut Connection db, Mode mode, u32 app, u32 version,
+    impl FnOnce(&mut Connection) -> result<T, Box<dyn std::error::Error>> run,
+) -> result<(int, int, T), text> {
+    use rustv::rv__SqlOperation as Op;
+    let mut body = some(run);
+    let mut output = none();
+    let header = rustv::rv__sql_transaction(mode, app.into(), version.into(), |op| {
+        match op {
+            Op::v_Control(sql) => db.execute_batch(&sql).map_err(|e| e.to_string())?,
+            Op::v_Header(name) => {
+                return db.pragma_query_value(none(), &name, |row| row.get::<_, i32>(0))
+                    .map(|n| n as u32 as int).map_err(|e| e.to_string());
+            }
+            Op::v_Set(name, value) => {
+                db.pragma_update(none(), &name, value as i32).map_err(|e| e.to_string())?;
+            }
+            Op::v_Body => {
+                let apply = ok_or(body.take(), "repeated SQLite transaction body")?;
+                output = some(apply(&mut db).map_err(|e| e.to_string())?);
+            }
+        }
+        ok(0)
+    })?;
+    ok((header.p_application_id, header.p_user_version, ok_or(output, "missing SQLite transaction body")?))
+}

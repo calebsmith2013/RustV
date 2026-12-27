@@ -762,8 +762,12 @@ time so a later invalid binding cannot mask an earlier SQLite error. Keep
 signed insert IDs and the cumulative total (including cascades) separate
 from the direct counts. Only commit after receiving the full receipt.
 `stdlib/packages/sqlite/binding.rv` maps callbacks and borrowed scalar views into that policy.
-Keep string allocation after the byte check. The packages own the database
-connection, prepared statements, lock and rollback. Run
+Keep string allocation after the byte check. `_sql_transaction` controls
+the lock, header reads, creation writes, body and commit in that order.
+`binding::transaction` owns the connection until commit succeeds. A failed
+step drops the connection to roll back the transaction. Use `_SqlHeader` for the result because 0.0.2 cannot parse a tuple
+inside `result`. Preserve both unsigned header fields when writing signed
+SQL integers. `tests/contracts/stdlib/sqlite.rv` injects failures at each step. Run
 `python3 tools/contracts.py stdlib.sqlite --stage 2` to exercise the limits.
 The offline extension translates the same file with the installed compiler.
 

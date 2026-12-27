@@ -68,32 +68,23 @@ fn connect(&Path path) -> StoreResult<Connection> {
     ok(db)
 }
 
-// This function owns the connection. Closing it rolls back an unfinished
-// transaction, including on a failed commit. Only the wrapper may end it.
+// A new database must set both header fields before running its schema.
 fn commit(
-    mut Connection db,
-    u32 app,
-    u32 version,
-    option<RvList<text>> schema,
-    RvList<Change> changes,
+    Connection db, u32 app, u32 version, option<RvList<text>> schema, RvList<Change> changes,
 ) -> StoreResult<Receipt> {
-    db.execute_batch("BEGIN IMMEDIATE")?;
-    let header = |name| {
-        db.pragma_query_value(none(), name, |row| row.get::<_, i32>(0))
-            .map(|n| n as u32)
-    };
-    let actual = (header("application_id")?, header("user_version")?);
-    policy::rv__sql_header(
-        is_some(schema),
-        app.into(),
-        version.into(),
-        actual.0.into(),
-        actual.1.into(),
-    )?;
+    let mode = if is_some(schema) { Mode::v_Schema } else { Mode::v_Write };
+    let (_, _, receipt) = binding::transaction(db, mode, app, version, move |db| {
+        write(db, schema, changes)
+    })?;
+    ok(receipt)
+}
+
+// Install the per-phase authorizer while the transaction owns the lock.
+fn write(
+    &mut Connection db, option<RvList<text>> schema, RvList<Change> changes,
+) -> StoreResult<Receipt> {
     let mut remaining = policy::rv__sql_limit();
     if let some(schema) = schema {
-        db.pragma_update(none(), "application_id", app as i32)?;
-        db.pragma_update(none(), "user_version", version as i32)?;
         let created = Arc::new(AtomicBool::new(false));
         let check = Arc::clone(&created);
         db.authorizer(some(move |ctx: AuthContext<'_>| {
@@ -105,7 +96,7 @@ fn commit(
             |i| len(schema[i as usize]) as int,
             |i| {
                 created.store(false, Ordering::Relaxed);
-                let mut ddl = binding::statement(&db, &schema[i as usize], false)?;
+                let mut ddl = binding::statement(db, &schema[i as usize], false)?;
                 if !created.load(Ordering::Relaxed) {
                     return err("expected CREATE TABLE or CREATE INDEX".into());
                 }
@@ -137,7 +128,7 @@ fn commit(
                     ok(left)
                 },
             )?;
-            let mut stmt = binding::statement(&db, &item.p_sql, false)?;
+            let mut stmt = binding::statement(db, &item.p_sql, false)?;
             let count = stmt
                 .execute(params_from_iter(values))
                 .map_err(|e| e.to_string())?;
@@ -150,7 +141,6 @@ fn commit(
         },
     )?;
     db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
-    db.execute_batch("COMMIT")?;
     ok(Receipt {
         p_changes: RvList::new(receipt.p_counts.into_vec()),
         p_last_insert_ids: RvList::new(

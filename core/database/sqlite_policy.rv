@@ -79,6 +79,29 @@ fn _sql_request(int app, bool creating, int schema, int changes) -> result<unit>
     ok(())
 }
 
+struct _SqlHeader(int application_id, int user_version);
+enum _SqlOperation { Control(text), Header(text), Set(text,int), Body }
+
+// Acquire the lock before checking either header. A failed step stops the
+// transaction. Its owner closes the connection to roll back any open work.
+fn _sql_transaction(_SqlMode mode, int app, int version,
+                    mut fn(_SqlOperation) -> result<int> step) -> result<_SqlHeader> {
+    let reading = mode == _SqlMode::Snapshot;
+    let creating = mode == _SqlMode::Schema;
+    let start = if reading { "BEGIN" } else { "BEGIN IMMEDIATE" };
+    step(_SqlOperation::Control(start))?;
+    let actual = step(_SqlOperation::Header("application_id"))?;
+    let found = step(_SqlOperation::Header("user_version"))?;
+    if !reading { _sql_header(creating,app,version,actual,found)?; }
+    if creating {
+        step(_SqlOperation::Set("application_id",app))?;
+        step(_SqlOperation::Set("user_version",version))?;
+    }
+    step(_SqlOperation::Body)?;
+    step(_SqlOperation::Control("COMMIT"))?;
+    ok(_SqlHeader(actual,found))
+}
+
 // Compare the two file header fields while the immediate lock is held.
 fn _sql_header(bool creating, int app, int version, int actual, int found) -> result<unit> {
     if creating {

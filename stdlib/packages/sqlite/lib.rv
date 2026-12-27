@@ -65,15 +65,22 @@ fn read(
     db.authorizer(some(|ctx: AuthContext<'_>| {
         binding::authorize(ctx, Mode::v_Snapshot, none())
     }))?;
-    let transaction = db.transaction()?;
-    let header = |field| {
-        transaction
-            .pragma_query_value(none(), field, |row| row.get::<_, i32>(0))
-            .map(|n| n as u32 as int)
-    };
-    let application_id = header("application_id")?;
-    let user_version = header("user_version")?;
-    let mut statement = binding::statement(&transaction, &sql, true)?;
+    let (application_id, user_version, rows) =
+        binding::transaction(db, Mode::v_Snapshot, 0, 0, move |db| {
+            query(db, sql, parameters, max_rows, max_bytes)
+        })?;
+    ok(Snapshot {
+        p_application_id: application_id,
+        p_user_version: user_version,
+        p_rows: rows,
+    })
+}
+
+// Borrow a snapshot cursor only while the transaction body is active.
+fn query(
+    &Connection db, text sql, RvList<Value> parameters, int max_rows, int max_bytes,
+) -> ReadResult<RvList<Value>> {
+    let mut statement = binding::statement(db, &sql, true)?;
     let names = statement.column_names().map(str::to_owned).collect();
     let names = policy::rv__sql_columns(policy::RvList::new(names))?.into_vec();
     let bindings = parameters
@@ -103,14 +110,7 @@ fn read(
         push(rows, value);
         ok(Step::v_Row(size))
     })?;
-    drop(cursor);
-    drop(statement);
-    transaction.commit()?;
-    ok(Snapshot {
-        p_application_id: application_id,
-        p_user_version: user_version,
-        p_rows: RvList::new(rows),
-    })
+    ok(RvList::new(rows))
 }
 
 /// Read the file header and one parameterized result set from the same snapshot.
