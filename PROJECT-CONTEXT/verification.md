@@ -938,6 +938,13 @@ Keep the two-row case in `tests/programs/formats/csv_bytes.rv` for browser cover
 Replay 0 also writes past the staging buffer before a width error.
 Every alias must close without publishing the incomplete file.
 
+Run `python3 tools/contracts.py stdlib.csv_records stdlib.text_decimal --stage 2 --cases 256 --seed 1636137 --sdk-coverage --timeout 1200`.
+In `test_csv_buffered_index_output`, derive the second offset from the
+prefix plus 15 bytes, independently of the encoder. Compare both offsets
+and the row count as three big-endian words. In `test_text_decimal_precision`,
+pass `text.byte_len` as a callback too. A direct call can lower to an
+intrinsic and leave the SDK function untested.
+
 Run `python3 tools/contracts.py stdlib.mqtt stdlib.mqtt_session --stage 2 --seed 231772 --cases 512 --sdk-coverage`.
 The packet tests build independent length prefixes and use 16 filters
 to reach a one-MiB body. The limit on 4,096 completed packets applies

@@ -264,6 +264,14 @@ fn place_decimal_point(text digits, int places) -> text {
     whole[..point]+"."+whole[point..]
 }
 
+// The direct byte count may be lowered to an intrinsic. Also exercise
+// the library function passed as a callback on the same formatted value.
+fn decimal_width(text value, int expected, int limit, fn(text) -> int measure) {
+    test.equal(t.byte_len(value),expected);
+    test.equal(measure(value),expected);
+    test.expect(expected<=limit,"formatted decimal length");
+}
+
 fn test_text_decimal_precision() -> result<unit> {
     trials(|n| {
         // Include signed zeros, powers of two, halfway cases and the
@@ -272,7 +280,10 @@ fn test_text_decimal_precision() -> result<unit> {
                      0x4023000000000000,0x3fc0000000000000,0x3fd8000000000000,
                      0x41cdcd64ffc00000,0x41cdcd64ffbfffff,0x41cdcd64ffc00001,
                      0x420bf08eb0000000,0x420bf08eb0000001,0x420bf08eafffffff];
-        let magnitude = if n%3 == 0 { edges[draw(n,0)%list_len(edges)] }
+        // Negative maximum and negative least subnormal attain the
+        // 331-byte fixed and 28-byte scientific limits at 20 places.
+        let magnitude = if n==1 { 0x7fefffffffffffff } else if n==7 { 1 }
+            else if n%3 == 0 { edges[draw(n,0)%list_len(edges)] }
             else { draw(n,1)%0x7ff0000000000000 };
         let sign = if n & 1 == 1 { "-" } else { "" };
         let bits = magnitude | ((n & 1) << 63);
@@ -288,7 +299,10 @@ fn test_text_decimal_precision() -> result<unit> {
                 else { rounded_characters(digits,scale-places) };
             let fixed = t.fixed(value,places)?;
             test.equal(fixed,sign+place_decimal_point(rounded,places));
-            test.expect(t.byte_len(fixed) <= 331,"fixed output length");
+            let width = t.byte_len(rounded);
+            let fixed_size = if places==0 { width } else if width<=places { places+2 } else { width+1 };
+            decimal_width(fixed,(n&1)+fixed_size,331,t.byte_len);
+            if n==1 && places==20 { test.equal(t.byte_len(fixed),331); }
             let count = 1+places;
             let head = if length <= count { digits+t.repeat("0",count-length) }
                 else { rounded_characters(digits,length-count) };
@@ -298,7 +312,9 @@ fn test_text_decimal_precision() -> result<unit> {
             let label = if exponent < 2000 { "-"+int_text(2000-exponent) } else { int_text(exponent-2000) };
             let scientific = t.scientific(value,places)?;
             test.equal(scientific,sign+place_decimal_point(head[..count],places)+"e"+label);
-            test.expect(t.byte_len(scientific) <= 28,"scientific output length");
+            let fraction = if places==0 { 0 } else { 1+places };
+            decimal_width(scientific,(n&1)+2+fraction+t.byte_len(label),28,t.byte_len);
+            if n==7 && places==20 { test.equal(t.byte_len(scientific),28); }
             if places == 20 { decimal_check(scientific,52,bits)?; }
         }
         let invalid = if n%2 == 0 { 21 } else { MAX_INT };

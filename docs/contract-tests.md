@@ -3604,6 +3604,12 @@ The next row must remain intact. Failed writes through a second handle
 must close the writer for both handles and leave the previous file
 unchanged, even after the writer has flushed a large row to staging.
 
+In `test_csv_buffered_index_output`, a field contains a multibyte
+character, a zero byte, an invalid UTF-8 byte, a comma, a quote and a
+newline. The test varies the prefix near 8 and 16 KiB. It checks the
+exact bytes after quoting, the start of the second row and the record
+count. Reading the index must succeed with 24 bytes and fail with 23.
+
 Run `python3 tools/contracts.py stdlib.csv_cursor stdlib.csv_records --stage 2 --cases 256 --seed 1395137`.
 In the [cursor tests](../tests/contracts/stdlib/csv_cursor.rv), a failed
 refill must discard an unfinished field and report the error once. An
@@ -5152,6 +5158,10 @@ check the nearest candidates against the two exact rounding boundaries.
 For fixed and scientific output they round the full digit string to the
 requested precision, checking ties, carries and output length. A request
 for more than 20 decimal places or a nonfinite input must return an error.
+Replay inputs 1 and 7 to reach the longest fixed and scientific outputs
+at 20 places. The negative maximum magnitude needs 331 bytes in fixed
+format. The negative least subnormal needs 28 in scientific format.
+The tests count bytes both directly and through a callback.
 
 ## Check ranges and formatted text
 
