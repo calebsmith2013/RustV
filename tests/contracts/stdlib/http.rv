@@ -175,12 +175,32 @@ fn test_http_conditional_assets() -> result<unit> {
 
 // The request type belongs to the server. Exercise the real handler on a
 // private loopback listener, varying one request for each replay input.
+// A bound socket can accept a connection before the serving task
+// starts. Wait for a complete reply before recording generated inputs.
+fn http_ready(task.Group<result<unit>> jobs, http.Client client, http.Listener server,
+              text path, text body) -> result<unit> {
+    let response = match http.request("GET","http://"+server.address+path) {
+        ok(call) { http.send(client,call,8) }
+        err(issue) { err(issue) }
+    };
+    let failure = match response {
+        ok(reply) {
+            if reply.status==200 && reply.body==body { return ok(()); }
+            "unexpected HTTP fixture response"
+        }
+        err(issue) { issue }
+    };
+    task.cancel_group(jobs);
+    err(failure)
+}
+
 fn test_http_generated_boundaries() -> result<unit> {
     let server = http.listen("127.0.0.1:0", 2048)?;
     let jobs: task.Group<result<unit>> = task.group();
-    task.submit(jobs, server, http_contract_serve);
     let client = http.client(2, 5000)?;
     let root = "http://" + server.address;
+    task.submit(jobs, server, http_contract_serve);
+    http_ready(jobs,client,server,"/file","abcdefgh")?;
     let checks = trials(|n| {
         let value = sample_text(n);
         let encoded = json.value(value)?;
@@ -275,10 +295,11 @@ fn asset_limits(http.Request request) -> result<http.Reply> {
 fn test_http_asset_preconditions() -> result<unit> {
     let server = http.listen("127.0.0.1:0",0)?;
     let jobs: task.Group<result<unit>> = task.group();
-    task.submit(jobs,server,|site| http.serve(site,0,asset_limits));
     let client = http.client(1,10000)?;
     let root = "http://"+server.address;
     let data = hex"ffe99baa00127f80";
+    task.submit(jobs,server,|site| http.serve(site,0,asset_limits));
+    http_ready(jobs,client,server,"/empty","")?;
     let checks = trials(|n| {
         let first = draw(n,0)%8;
         let last = first+draw(n,1)%(8-first);
@@ -333,9 +354,10 @@ fn test_http_form_limits() -> result<unit> {
     // limit from the application form budget.
     let server = http.listen("127.0.0.1:0",1048577)?;
     let jobs: task.Group<result<unit>> = task.group();
-    task.submit(jobs,server,|site| http.serve(site,0,asset_limits));
     let client = http.client(1,15000)?;
     let post = http.request("POST","http://"+server.address+"/form")?;
+    task.submit(jobs,server,|site| http.serve(site,0,asset_limits));
+    http_ready(jobs,client,server,"/empty","")?;
     let checks = trials(|n| {
         if n==2 {
             // The listener can reject an oversized declared length before
@@ -393,11 +415,12 @@ fn http_files_serve(http.Listener listener) -> result<unit> {
 fn test_http_generated_uploads_and_events() -> result<unit> {
     let server = http.listen("127.0.0.1:0", 4096)?;
     let jobs: task.Group<result<unit>> = task.group();
-    task.submit(jobs, server, http_files_serve);
     let client = http.client(1, 10000)?;
     let root = "http://" + server.address;
     let send = http.request("POST", root + "/upload")?;
     let get = http.request("GET", root + "/events")?;
+    task.submit(jobs, server, http_files_serve);
+    http_ready(jobs,client,server,"/plain","plain")?;
     let checks = trials(|n| {
         let label = int_text(n);
         let payload = sample_bytes(n, n % 251);
@@ -465,12 +488,13 @@ fn test_http_event_cleanup() -> result<unit> {
 fn test_http_event_read_bounds() -> result<unit> {
     let server = http.listen("127.0.0.1:0",128)?;
     let jobs: task.Group<result<unit>> = task.group();
-    task.submit(jobs,server,http_files_serve);
     let client = http.client(1,10000)?;
     let root = "http://"+server.address;
     let events = http.request("GET",root+"/events")?;
     let end = http.request("GET",root+"/end")?;
     let plain = http.request("GET",root+"/plain")?;
+    task.submit(jobs,server,http_files_serve);
+    http_ready(jobs,client,server,"/plain","plain")?;
     let checks = trials(|n| {
         let tiny = sse.decoder(1,"")?;
         let width = [1,2,4194304,1+draw(n,0)%128][n%4];
@@ -879,10 +903,11 @@ fn echo_http_bytes(http.Request request) -> result<http.Reply> {
 fn test_http_json_bytes_and_limits() -> result<unit> {
     let server = http.listen("127.0.0.1:0",2048)?;
     let jobs: task.Group<result<unit>> = task.group();
-    task.submit(jobs,server,|site| http.serve(site,0,echo_http_bytes));
     // A failed or exhausted stream must release the only client slot.
     let client = http.client(1,5000)?;
     let base = http.request("POST","http://"+server.address+"/echo")?;
+    task.submit(jobs,server,|site| http.serve(site,0,echo_http_bytes));
+    http_ready(jobs,client,server,"/echo","")?;
     let checks = trials(|n| {
         let label = sample_text(n) + "雪\0\"\\";
         let readings = [for i in 0..n%8 { draw(n,i) }];

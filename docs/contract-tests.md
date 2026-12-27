@@ -1954,6 +1954,10 @@ response, including cases where a conditional request takes precedence
 over a range. They also check that a client with one connection slot can
 open a new event stream after a decoder error.
 
+Before measuring requests on a shared server, the test client makes
+one small GET and checks its status and body. A startup failure fails
+the test. The setup request does not count as a generated input.
+
 Use `--replay 0` for a form body of exactly one MiB, `--replay 1` for
 one byte over the form limit and `--replay 2` for one byte over the
 listener limit. The last case sends only the headers and expects HTTP

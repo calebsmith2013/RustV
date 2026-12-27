@@ -3571,6 +3571,14 @@ headers. The server can close before a large write finishes. In
 `test_http_unfinished_requests` check the rejection count as well as
 HTTP 408 for idle sockets and 400 after a partial write and EOF.
 
+Run `python3 tools/contracts.py stdlib.http --stage 2 --cases 192 --seed 1608137 --sdk-coverage --timeout 1200`
+on each stage. Keep `http_ready` before `trials` on long-lived loopback
+servers in `tests/contracts/stdlib/http.rv`. Binding the listener does
+not guarantee that the worker has entered `http.serve`. An initial GET
+checks that the worker can reply, so its startup calls stay out of
+`trial_hits` without a timing assumption. Cancel the task group if the
+readiness check fails.
+
 Run `python3 tools/contracts.py stdlib.http_fetch --stage 2 --cases 256 --seed 468654`
 after changes to `core/http/http_client.rv`. Use one loopback listener for
 the generated trials. Keep retry delays at zero on the error path and
