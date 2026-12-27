@@ -266,3 +266,57 @@ fn test_identity_windows_width() -> result<unit> {
         ok(())
     })
 }
+
+fn test_linux_temporary_calls() -> result<unit> {
+    trials(|n| {
+        let unknown = "future-"+int_text(n);
+        let narrow = n%2==0;
+        test.equal(_linux_calls(unknown,narrow),none());
+        test.equal(_linux_calls("x86_64",true),some(_LinuxCalls(1073742140,1073742142)));
+        test.equal(_linux_calls("x86_64",false),some(_LinuxCalls(316,318)));
+        for arch in ["mips64","mips64r6"] {
+            test.equal(_linux_calls(arch,true),some(_LinuxCalls(6315,6317)));
+            test.equal(_linux_calls(arch,false),some(_LinuxCalls(5311,5313)));
+        }
+        for (arch,rename_id,fill) in [("x86",353,355),("arm",382,384),("m68k",351,352),
+                ("mips",4351,4353),("mips32r6",4351,4353),("powerpc",357,359),
+                ("powerpc64",357,359),("s390x",347,349),("sparc",345,347),("sparc64",345,347),
+                ("aarch64",276,278),("riscv32",276,278),("riscv64",276,278),
+                ("loongarch64",276,278),("csky",276,278),("hexagon",276,278)] {
+            test.equal(_linux_calls(arch,narrow),some(_LinuxCalls(rename_id,fill)));
+        }
+        ok(())
+    })
+}
+
+fn test_identity_unix_open() -> result<unit> {
+    trials(|n| {
+        let unknown = "unknown-"+int_text(n);
+        test.equal(_identity_flags("linux",unknown),none());
+        test.equal(_identity_flags(unknown,"x86_64"),none());
+        test.equal(_identity_flags("macos",unknown),some(0x104));
+        test.equal(_linux_temp(unknown),none());
+        for (arch,identity,flags,unsupported,missing) in [
+                ("x86_64",0x2a0000,0x490080,95,38),("aarch64",0x288000,0x484080,95,38),
+                ("mips",0x2a0000,0x490400,122,89),("mips64",0x2a0000,0x490400,122,89),
+                ("mips32r6",0x2a0000,0x490400,122,89),("mips64r6",0x2a0000,0x490400,122,89),
+                ("sparc",0x1420000,0x2410800,45,90),("sparc64",0x1420000,0x2410800,45,90)] {
+            test.equal(_identity_flags("linux",arch),some(identity));
+            let policy = _LinuxTemp(flags,unsupported,missing);
+            test.equal(_linux_temp(arch),some(policy));
+            for code in [n%256,0,1,2,13,17,21,22,24,28,38,45,89,90,95,122] {
+                test.equal(_unnamed_fallback(policy,code),
+                    code==2 || code==21 || code==22 || code==unsupported);
+                test.equal(_rename_fallback("linux",arch,code),
+                    code==22 || code==unsupported || code==missing);
+            }
+        }
+        for code in [n%256,0,1,2,13,17,21,22,24,28,45,78,102] {
+            test.equal(_rename_fallback("linux",unknown,code),false);
+            test.equal(_rename_fallback(unknown,"arm",code),false);
+            test.equal(_rename_fallback("macos","aarch64",code),
+                code==22 || code==45 || code==78 || code==102);
+        }
+        ok(())
+    })
+}

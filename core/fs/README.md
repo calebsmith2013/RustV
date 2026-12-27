@@ -38,6 +38,10 @@ through [entry_times.rv](entry_times.rv).
 
 [`fs.rv`](fs.rv) [`file_identity.rv`](file_identity.rv) [`fs_lexical.rv`](fs_lexical.rv) [`fs_paths.rv`](fs_paths.rv) [`fs_read.rv`](fs_read.rv) [View all sources](.)
 
+[Unix staging](temporary_unix.rv) selects flags for identity checks,
+anonymous files and exclusive publication. [Shared open flags](unix_open.rv)
+also serve directory and system samples.
+
 ## Tests
 
 [`stdlib.fs`](../../tests/contracts/stdlib/fs.rv) · [`stdlib.fs_bounds`](../../tests/contracts/stdlib/fs_bounds.rv) · [`stdlib.filesystem`](../../tests/contracts/stdlib/filesystem.rv)

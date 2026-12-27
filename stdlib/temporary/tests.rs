@@ -166,8 +166,7 @@ fn parent_need_not_be_utf8() {
         Ok(()) => raw,
         Err(e) => {
             // Some macOS volumes only accept well-formed UTF-8.
-            use rustix::io::Errno;
-            assert_eq!(Errno::from_io_error(&e), Some(Errno::ILSEQ));
+            assert!(cfg!(target_os = "macos") && e.raw_os_error() == Some(92), "{e}");
             let unicode = root.path().join("雪");
             fs::create_dir(&unicode).unwrap();
             unicode
@@ -419,7 +418,7 @@ fn anonymous_fallback_never_unlinks_a_replacement() {
 }
 
 #[test]
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn publishing_does_not_truncate_names_at_nul() {
     let parent = scratch();
     let path = |name: &str| parent.path().join(name);
@@ -434,4 +433,28 @@ fn publishing_does_not_truncate_names_at_nul() {
         assert_eq!(fs::read(&source).unwrap(), b"original");
         assert!(!destination.exists());
     }
+}
+
+#[test]
+fn native_entropy_respects_slice_boundaries() {
+    for n in [0, 1, 16, 255, 256, 257, 65537] {
+        let mut bytes = vec![0x5a; n + 2];
+        entropy::fill(&mut bytes[1..=n]).unwrap();
+        assert_eq!(bytes[0], 0x5a);
+        assert_eq!(bytes[n + 1], 0x5a);
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn capture_never_follows_the_last_link() {
+    use std::os::unix::fs::symlink;
+    let parent = scratch();
+    let file = Entry::file(parent.path()).unwrap();
+    let link = parent.path().join("alias");
+    symlink(file.path(), &link).unwrap();
+    let opened = id::rv_open_entry(link.clone()).unwrap();
+    assert!(opened.metadata().unwrap().is_symlink());
+    assert!(id::rv_capture(link, false).is_err());
+    file.verify().unwrap();
 }

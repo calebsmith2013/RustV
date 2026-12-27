@@ -106,12 +106,9 @@ impl Write for NamedFile {
 fn unsupported(error: &io::Error) -> bool {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        use rustix::io::Errno;
-        if matches!(
-            Errno::from_io_error(error),
-            Some(Errno::NOSYS | Errno::INVAL | Errno::OPNOTSUPP)
-        ) {
-            return true;
+        use std::env::consts;
+        if let Some(code) = error.raw_os_error() {
+            return id::rv__rename_fallback(consts::OS.into(), consts::ARCH.into(), code as u64);
         }
     }
     error.kind() == io::ErrorKind::Unsupported
@@ -121,9 +118,7 @@ fn unsupported(error: &io::Error) -> bool {
 pub fn publish_new(source: &Path, destination: &Path) -> io::Result<()> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        use rustix::fs::{renameat_with, RenameFlags, CWD};
-        renameat_with(CWD, source, CWD, destination, RenameFlags::NOREPLACE)?;
-        Ok(())
+        super::unix::publish(source, destination)
     }
     #[cfg(windows)]
     {

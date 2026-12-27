@@ -432,7 +432,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/time.rs build/time-stage2.rs
 	build/rustv2 emit-sync $(FILE_TIME_SOURCES) -o build/file_time-stage2.rs
 	cmp build/file_time.rs build/file_time-stage2.rs
-	build/rustv2 emit-sync core/fs/file_identity.rv -o build/file_identity-stage2.rs
+	build/rustv2 emit-sync $(IDENTITY_SOURCES) -o build/file_identity-stage2.rs
 	cmp build/file_identity.rs build/file_identity-stage2.rs
 	build/rustv2 emit-sync core/fs/tree_walk.rv -o build/tree_walk-stage2.rs
 	cmp build/tree_walk.rs build/tree_walk-stage2.rs

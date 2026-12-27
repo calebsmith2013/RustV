@@ -110,7 +110,8 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("directory_batch", sdk_packages.DIRECTORY_SOURCES, "emit-sync")
     for name in ("host_counters", "pressure_scope"):
         translate(name, [core_source(name), *sdk_packages.METRIC_SOURCES], "emit-sync")
-    for name in ("file_identity", "tree_walk", "volume_roots", "windows_counters", "clock_state"):
+    translate("file_identity", sdk_packages.IDENTITY_SOURCES, "emit-sync")
+    for name in ("tree_walk", "volume_roots", "windows_counters", "clock_state"):
         translate(name, [core_source(name)], "emit-sync")
     for name in CORE_MODULES:
         sources = [core_source(name)]

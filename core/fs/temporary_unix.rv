@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Both system calls are available on kernels older than their libc
+// wrappers. Use the process ABI, including x32 and MIPS n32.
+copy struct _LinuxCalls(int rename, int random);
+
+// Reject unknown targets before passing any syscall number to the host.
+fn _linux_calls(text arch, bool narrow) -> option<_LinuxCalls> {
+    if arch=="x86_64" {
+        if narrow { return some(_LinuxCalls(0x4000013c,0x4000013e)); }
+        return some(_LinuxCalls(316,318));
+    }
+    if arch=="x86" { return some(_LinuxCalls(353,355)); }
+    if arch=="arm" { return some(_LinuxCalls(382,384)); }
+    if arch=="m68k" { return some(_LinuxCalls(351,352)); }
+    if arch=="mips" || arch=="mips32r6" { return some(_LinuxCalls(4351,4353)); }
+    if arch=="mips64" || arch=="mips64r6" {
+        if narrow { return some(_LinuxCalls(6315,6317)); }
+        return some(_LinuxCalls(5311,5313));
+    }
+    if arch=="powerpc" || arch=="powerpc64" { return some(_LinuxCalls(357,359)); }
+    if arch=="s390x" { return some(_LinuxCalls(347,349)); }
+    if arch=="sparc" || arch=="sparc64" { return some(_LinuxCalls(345,347)); }
+    if arch=="aarch64" || arch=="loongarch64" || arch=="riscv32" ||
+       arch=="riscv64" || arch=="csky" || arch=="hexagon" { return some(_LinuxCalls(276,278)); }
+    none()
+}
+
+// A Linux path handle works even after mode 000 is restored. Elsewhere
+// request a nonblocking read so a substituted FIFO cannot block cleanup.
+fn _identity_flags(text system, text arch) -> option<int> {
+    if system!="linux" { return _unix_sample_flags(system,arch); }
+    let flags = _linux_open(arch)?;
+    some(flags.path | flags.nofollow | flags.cloexec)
+}
+
+copy struct _LinuxTemp(int flags, int unsupported, int missing);
+
+// O_TMPFILE includes O_DIRECTORY. O_EXCL prevents linking this private
+// inode into the filesystem. Both of the fallback errno values vary by ABI.
+fn _linux_temp(text arch) -> option<_LinuxTemp> {
+    let flags = _linux_open(arch)?;
+    let common = flags.directory | flags.cloexec;
+    if arch=="sparc" || arch=="sparc64" {
+        return some(_LinuxTemp(common | 0x2000000 | 0x800,45,90));
+    }
+    if arch=="mips" || arch=="mips64" || arch=="mips32r6" || arch=="mips64r6" {
+        return some(_LinuxTemp(common | 0x400000 | 0x400,122,89));
+    }
+    some(_LinuxTemp(common | 0x400000 | 0x80,95,38))
+}
+
+// Old kernels report a rejected O_TMPFILE as EISDIR, ENOENT or EINVAL.
+// Propagate other failures, including access, descriptor and space limits.
+fn _unnamed_fallback(_LinuxTemp policy, int code) -> bool {
+    code==policy.unsupported || code==21 || code==2 || code==22
+}
+
+// An unavailable exclusive rename can use a checked hard link. A conflict,
+// a missing source or an unrelated error must end the publication attempt.
+fn _rename_fallback(text system, text arch, int code) -> bool {
+    if system=="macos" { return code==78 || code==22 || code==102 || code==45; }
+    if system!="linux" { return false; }
+    let some(policy) = _linux_temp(arch) else { return false; };
+    code==22 || code==policy.unsupported || code==policy.missing
+}

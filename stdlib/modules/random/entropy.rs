@@ -5,17 +5,7 @@ use std::io;
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) fn fill(buffer: &mut [u8]) -> io::Result<()> {
-    use rustix::rand::{getrandom, GetRandomFlags};
-    use std::io::Read;
-
-    struct Kernel;
-    impl Read for Kernel {
-        fn read(&mut self, dst: &mut [u8]) -> io::Result<usize> {
-            Ok(getrandom(dst, GetRandomFlags::empty())?)
-        }
-    }
-    // Large requests can be interrupted after a partial read.
-    Kernel.read_exact(buffer)
+    crate::unix::random(buffer)
 }
 
 #[cfg(target_os = "macos")]

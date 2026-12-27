@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Native handles for the RustV temporary entry policy.
-// The 0.0.2 Linux SDK shipped rustix without its rand feature.
-#[cfg_attr(rustv_linux_002, path = "../modules/random/getentropy.rs")]
-#[cfg_attr(not(rustv_linux_002), path = "../modules/random/entropy.rs")]
-mod entropy;
+// Share one native entropy provider with the standard modules.
+#[path = "../modules/random/entropy.rs"]
+pub mod entropy;
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+mod unix;
 #[path = "../file_identity.rs"]
 mod file_identity;
 

@@ -3,7 +3,9 @@
 //! and compares identities before publication, traversal or cleanup.
 mod host {
     use super::rustv::rv_Info;
-    use std::{fs::File, io, path::PathBuf, sync::Arc};
+    use std::{fs::File, path::PathBuf, sync::Arc};
+    #[cfg(windows)]
+    use std::io;
 
     pub(crate) type Handle = Arc<File>;
 
@@ -22,19 +24,15 @@ mod host {
 
     #[cfg(unix)]
     pub(super) fn rv_open_entry(name: PathBuf) -> Result<Handle, String> {
-        use rustix::fs::{open, Mode, OFlags};
-        // Never follow a final link or block on a substituted FIFO.
-        #[cfg(target_os = "linux")]
-        let access = OFlags::PATH;
-        #[cfg(not(target_os = "linux"))]
-        let access = OFlags::RDONLY | OFlags::NONBLOCK;
-        open(
-            name,
-            access | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map(|fd| Arc::new(File::from(fd)))
-        .map_err(|e| io::Error::from(e).to_string())
+        use std::{env::consts, os::unix::fs::OpenOptionsExt};
+        let flags = super::rustv::rv__identity_flags(consts::OS.into(), consts::ARCH.into())
+            .ok_or("file identity unavailable")?;
+        File::options()
+            .read(true)
+            .custom_flags(flags as i32)
+            .open(name)
+            .map(Arc::new)
+            .map_err(|e| e.to_string())
     }
 
     #[cfg(unix)]

@@ -128,8 +128,7 @@ pub mod xml;
 pub mod wav;
 pub mod encoding;
 pub mod log;
-#[path = "random/entropy.rs"]
-mod entropy;
+use rustv_temp::entropy;
 #[path = "random/random_stream.rs"]
 mod random_stream;
 #[path = "random/seeded.rs"]

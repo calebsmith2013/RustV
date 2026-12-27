@@ -1717,7 +1717,11 @@ The staging helper checks the nine mode bits and scans native Windows code
 units for embedded NULs in RustV. Keep unpaired surrogates intact. The
 adapter requests delete-on-close for anonymous files and write-through
 without replacement for `MoveFileExW`. `stdlib/modules/random/entropy.rs`
-calls the Windows system provider directly. Check the constants with
+calls the Windows system provider directly. The modules and staging helper
+share this adapter through `rustv_temp::entropy`. Linux and Android keep
+the kernel random source with blocking initialization and exact reads.
+`stdlib/temporary/unix.rs` passes native path bytes to exclusive rename.
+The helper has no external crate dependency. Check the Windows constants with
 `x86_64-w64-mingw32-gcc -std=c11 -fsyntax-only tests/programs/packages/temporary_layout.c`.
 Run `python3 tools/contracts.py stdlib.identity`.
 Run the `rustv_temp` tests for racing writers, substituted files and

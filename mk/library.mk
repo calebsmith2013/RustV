@@ -107,7 +107,11 @@ build/file_time.rs: $(FILE_TIME_SOURCES) build/rustv0 $(GENERATOR_RULES)
 build/directory_batch.rs: $(DIRECTORY_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(DIRECTORY_SOURCES))
 
-build/file_identity.rs build/tree_walk.rs: build/%.rs: core/fs/%.rv build/rustv0 $(GENERATOR_RULES)
+IDENTITY_SOURCES := core/fs/file_identity.rv core/fs/temporary_unix.rv $(UNIX_OPEN_SOURCE)
+build/file_identity.rs: $(IDENTITY_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync $(IDENTITY_SOURCES))
+
+build/tree_walk.rs: core/fs/tree_walk.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $<)
 
 CLI_HELPERS := $(sort $(wildcard core/cli/cli_*.rv))

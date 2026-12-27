@@ -160,7 +160,7 @@ COMPANIONS = {
     "stdlib.http_retry": ("calendar", "http_date", "http_retry"),
     "stdlib.directory_batch": ("directory_batch", "entry_times", "unix_open"),
     "stdlib.tree_walk": ("tree_walk",),
-    "stdlib.identity": ("file_identity",),
+    "stdlib.identity": ("file_identity", "temporary_unix", "unix_open"),
     "stdlib.ids_sequence": ("ids", "object_id"),
     "stdlib.inotify": ("inotify",),
     "stdlib.io_policy": ("io_read", "io_prefix"),

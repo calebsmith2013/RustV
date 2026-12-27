@@ -72,11 +72,11 @@ def legacy_pressure(pack, flags, manifest):
     return output
 
 
-def legacy_temporary(pack, flags, driver, target, work, manifest):
+def legacy_temporary(pack, flags, driver, work, manifest):
     """Build the RustV staging helper missing from a 0.0.2 SQLite kit."""
     generated = work / "file_identity.rs"
     if not generated.exists():
-        subprocess.run([driver, "emit-sync", ROOT / "core/fs/file_identity.rv", "-o", generated],
+        subprocess.run([driver, "emit-sync", *sdk_packages.IDENTITY_SOURCES, "-o", generated],
                        check=True)
     env = dict(os.environ, RUSTV_CORE_DIR=str(work))
     args = list(flags)
@@ -86,10 +86,6 @@ def legacy_temporary(pack, flags, driver, target, work, manifest):
     output = deps / "librustv_temp-002.rlib"
     if output.exists() or any(deps.glob("librustv_temp-*.rlib")):
         raise ValueError(f"unexpected staging library in 0.0.2 kit {pack}")
-    if "-windows-" not in target:
-        args.extend(["--extern", f"rustix={library(pack, 'rustix')}"])
-        if "-linux-" in target:
-            args.extend(["--cfg", "rustv_linux_002"])
     subprocess.run([*args, "-o", output], env=env, check=True)
     with output.open("rb") as file:
         digest = hashlib.file_digest(file, "sha256").hexdigest()
@@ -131,7 +127,7 @@ def extend(pack, compiler, identity, packages, driver, work):
         flags = args.copy()
         for dep in dependencies:
             if dep == "rustv_temp" and name == "sqlite_store" and installed == "0.0.2":
-                legacy_temporary(pack, flags, driver, target, work, lines)
+                legacy_temporary(pack, flags, driver, work, lines)
             args.extend(["--extern", f"{dep}={library(pack, dep)}"])
         if fs_gate is not None:
             if target_cfg is None:

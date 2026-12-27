@@ -19,17 +19,24 @@ pub(super) fn anonymous_in(parent: &Path) -> io::Result<File> {
 
 #[cfg(target_os = "linux")]
 fn unnamed(parent: &Path) -> io::Result<Option<Arc<File>>> {
-    use rustix::{
-        fs::{open, Mode, OFlags},
-        io::Errno,
-    };
-    let flags = OFlags::TMPFILE | OFlags::RDWR | OFlags::CLOEXEC | OFlags::EXCL;
-    match open(parent, flags, Mode::RUSR | Mode::WUSR) {
-        Ok(fd) => Ok(Some(Arc::new(File::from(fd)))),
-        // Older kernels and filesystems report an unavailable O_TMPFILE
-        // in several ways. Do not mask access, quota or descriptor errors.
-        Err(Errno::OPNOTSUPP | Errno::ISDIR | Errno::NOENT | Errno::INVAL) => Ok(None),
-        Err(e) => Err(e.into()),
+    use std::{env::consts::ARCH, os::unix::fs::OpenOptionsExt};
+    let policy = id::rv__linux_temp(ARCH.to_owned()).ok_or(io::ErrorKind::Unsupported)?;
+    match File::options()
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(policy.p_flags as i32)
+        .open(parent)
+    {
+        Ok(file) => Ok(Some(Arc::new(file))),
+        Err(error) => {
+            let code = error.raw_os_error().unwrap_or_default();
+            if id::rv__unnamed_fallback(policy, code as u64) {
+                Ok(None)
+            } else {
+                Err(error)
+            }
+        }
     }
 }
 

@@ -534,7 +534,13 @@ rename operation is unavailable. A collision or an unrelated failure
 ends publication. Leave the source guard active after linking.
 SQLite creation uses the same guard. Keep the host calls qualified and
 the random pair in a record so the [offline extension](architecture.md#sqlite-packages)
-can use the 0.0.2 compiler.
+can use the 0.0.2 compiler. Translate `file_identity.rv`, `temporary_unix.rv`
+and `unix_open.rv` together in both the portable kit and the offline
+extension. Linux uses a path handle even on unreadable files. The RustV
+ABI table selects `renameat2` and `getrandom` for the process, including
+the narrow pointer ABIs. Keep the syscall choice and all fallback errors
+covered by `python3 tools/contracts.py stdlib.identity`. Check the host
+headers with `cc -std=c11 -fsyntax-only tests/programs/packages/temporary_unix.c`.
 
 `anonymous` chooses an unnamed file or a guarded fallback for Linux
 desktop sessions, document extraction and Git LFS. The standard library
