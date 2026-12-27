@@ -115,6 +115,7 @@ fn test_page_navigation() -> result<unit> {
         let a = f.edit(f.edit(empty,"name","Alex")?,"alias",mark)?;
         let b = f.advance_page(plan,a,0,false)?;
         test.expect(!b.complete && b.page == 1 && b.invalid == none(),"only visible fields");
+        test.equal(f.page_for(plan,"copy")?,b.page);
         let later = f.edit(b.data,"copy","other")?;
         let back = f.advance_page(plan,later,1,true)?;
         test.expect(!back.complete && back.page == 0 && back.invalid == none(),"unconditional back");
@@ -122,6 +123,8 @@ fn test_page_navigation() -> result<unit> {
         let failed = f.advance_page(plan,later,1,false)?;
         test.equal(failed.invalid,some("alias"));
         test.equal(failed.page,0);
+        test.equal(f.page_for(plan,"alias")?,failed.page);
+        test.expect(is_err(f.page_for(plan,mark)),"draft value is not a field name");
         test.equal(f.message(failed.data,"alias"),some("Check both badges"));
         let next = f.advance_page(plan,failed.data,0,false)?;
         test.equal(next.page,1);
@@ -156,6 +159,18 @@ fn test_page_html() -> result<unit> {
             ("@keep.copy",""),("@keep.gift",toggle)])?;
         test.equal(first.page,1);
         test.equal(f.value(first.data,"note")?,"Hi\nthere");
+        let key = if n%2 == 0 { "name" } else { "copy" };
+        let disabled = f.enable(first.data,key,false)?;
+        test.expect(is_err(h.form_page(plan,disabled,1,"badge","/")),"disabled draft or control");
+        for (index,field) in [(0,f.required(f.input("name",mark,"",32))),
+                              (1,f.memo("note",mark,"",128)),(4,f.toggle("gift",mark,true))] {
+            let mut changed = f.fields(first.data);
+            changed[index] = field;
+            let other = f.create(changed)?;
+            test.expect(is_err(h.form_page(plan,other,1,"badge","/")),"changed definition with same keys");
+        }
+        test.equal(h.form_page(single,first.data,0,"badge","/")?,
+            h.form(first.data,"badge","/","Join & print")?);
         let html = h.render(h.form_page(plan,first.data,1,"badge","/")?);
         test.expect(text_contains(html,"Step 2 of 2") && text_contains(html,">Join &amp; print<"),"final action");
         test.expect(text_contains(html,"name=\"@keep.name\" value=\"&lt;A &amp; B&gt; "),"escape drafts");
@@ -217,14 +232,18 @@ fn test_page_input() -> result<unit> {
 // The first invalid field lies below the fold after the second step.
 fn test_page_desktop() -> result<unit> {
     let plan = paged_design()?;
-    let first = u.form_view(plan,layout.Rect(5,7,240,168))?;
-    test.equal(u.form_position(u.view_panel(first)),(0,2));
-    test.equal(u.view_hit(first,13,146),some("@next"));
-    let click = u.pointer(13,146,true,false,true);
-    let blocked = u.view_step(first,click)?;
-    test.equal(u.focused(u.view_panel(blocked)),some("name"));
-    test.equal(u.action(u.view_panel(blocked)),none());
     trials(|n| {
+        let x = draw(n,0)%128;
+        let y = draw(n,1)%128;
+        let first = u.form_view(plan,layout.Rect(x+5,y+7,240,168))?;
+        test.equal(u.form_position(u.view_panel(first)),(0,2));
+        test.equal(u.view_hit(first,x+13,y+146),some("@next"));
+        let click = u.pointer(x+13,y+146,true,false,true);
+        let blocked = u.view_step(first,click)?;
+        test.equal(u.focused(u.view_panel(blocked)),some("name"));
+        test.equal(u.action(u.view_panel(blocked)),none());
+        test.equal(u.view_hit(first,x+4,y+146),none());
+        test.equal(u.view_hit(first,x+245,y+146),none());
         let badge = int_text(n);
         let enter = u.key(u.Key::Enter);
         let start = u.view_step(blocked,u.typing("Jo"))?;
@@ -234,8 +253,8 @@ fn test_page_desktop() -> result<unit> {
         test.equal(u.form_position(panel),(1,2));
         test.equal(u.action(panel),none());
         test.equal(u.focused(panel),some("copy"));
-        test.equal(u.view_hit(next,13,146),some("@back"));
-        test.equal(u.view_hit(next,80,146),some("@submit"));
+        test.equal(u.view_hit(next,x+13,y+146),some("@back"));
+        test.equal(u.view_hit(next,x+80,y+146),some("@submit"));
         let edit = u.view_step(next,u.typing("wrong"))?;
         let back = u.view_step(edit,click)?;
         test.equal(u.form_position(u.view_panel(back)),(0,2));
@@ -246,14 +265,14 @@ fn test_page_desktop() -> result<unit> {
         test.equal(u.focused(issue),some("alias"));
         test.equal(u.action(issue),none());
         test.equal(f.message(u.model(issue),"alias"),some("Check both badges"));
-        test.equal(u.view_hit(rejected,20,110),some("alias"));
+        test.equal(u.view_hit(rejected,x+20,y+110),some("alias"));
         let retry = u.view_step(rejected,enter)?;
         let replace = u.view_step(retry,u.key(u.Key::All))?;
         let fixed = u.view_step(replace,u.typing(badge))?;
-        let done = u.view_panel(u.view_step(fixed,u.pointer(80,146,true,false,true))?);
+        let done = u.view_panel(u.view_step(fixed,u.pointer(x+80,y+146,true,false,true))?);
         test.equal(u.action(done),some("@submit"));
         test.equal(f.value(u.model(done),"alias")?,badge);
-        let clear = u.view_panel(u.view_step(fixed,u.pointer(188,146,true,false,true))?);
+        let clear = u.view_panel(u.view_step(fixed,u.pointer(x+188,y+146,true,false,true))?);
         test.equal(u.action(clear),some("@reset"));
         test.equal(u.form_position(clear),(0,2));
         test.equal(f.value(u.model(clear),"name")?,"");

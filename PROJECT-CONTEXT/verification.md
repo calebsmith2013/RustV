@@ -3119,6 +3119,13 @@ malformed dates and invalid controls. In `core/forms/forms.rv`, a field can
 only enter the private visited set after a successful lookup. A missing
 name in `forms.message` returns before the second lookup.
 
+Keep the calls to `forms.page_for` and `ui.form_view` in the generated
+trials of `tests/contracts/stdlib/forms_pages.rv`. Navigation checks
+the field's page against the returned step. Desktop trials shift both
+the panel and pointer, including two outside hits. An indirect call
+or one in setup cannot supply evidence for the named review.
+Run `python3 tools/contracts.py stdlib.forms_pages --stage 2 --from-draw 0 --cases 512 --seed 1520137 --sdk-coverage`.
+
 The `stdlib.postgres_bytes` companion in `tools/contracts.py` links
 `_pg_xor` and its byte import from `core/database/postgres/postgres_auth.rv`.
 The normal driver supplies two complete outputs. Check both length guards

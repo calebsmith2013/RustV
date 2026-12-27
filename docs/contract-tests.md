@@ -1637,6 +1637,13 @@ toggle or choice must produce a field issue, block submission through
 submitted pairs. Changing only how line breaks are encoded in a memo
 must preserve any application error.
 
+Run `python3 tools/contracts.py stdlib.forms_pages --stage 2 --cases 512 --seed 1520137`
+to follow a two-page form through validation, Back, correction and
+submission. Each input moves the desktop panel and checks the hit
+areas. A failed cross-field rule must return to the page containing
+the invalid field. HTML rendering rejects a changed field definition
+even when all field names still match.
+
 ## Check pending edits and typed requests
 
 ```sh
