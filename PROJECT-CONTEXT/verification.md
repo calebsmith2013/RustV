@@ -2991,6 +2991,14 @@ P010 keeps the high ten bits of each word. The measurements reached
 39 of 42 lines of `sdl_convert_frame`. The three remaining returns
 handle failures inside the per-strip calls after frame validation.
 
+Run `python3 tests/sdk/kernel_byte_order.py kernel.frames --stage 2 --cases 234 --seed 1576137`
+with the PowerPC64 tools. The RGB565 check in `tests/contracts/kernel/frames.rv`
+reads each packed word in native order, then checks each expanded byte
+in RGBA order. Keep the identity copy and HDR alpha cases separate.
+The format initialization failure in `sdl_convert_pixels` follows the
+format lookup and both fixed 32-byte descriptor allocations. Unknown
+names return earlier. These trials leave that internal failure unclaimed.
+
 Run `python3 tools/contracts.py kernel.video kernel.packed --stage 2 --cases 512 --seed 1468137 --from-draw 0 --sdk-coverage --timeout 1200`.
 In `test_kernel_video_crops`, mark samples by visiting each pixel so
 the reference handles shared chroma independently of the row spans

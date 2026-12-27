@@ -1747,3 +1747,6 @@ Limits	stdlib.raster_gif	test_gif_screen_and_extensions	raster.decode_as	Place a
 Limits	stdlib.raster_dds	test_dds_row_pitch	raster.decode raster.decode_as	Compare padded rows under legacy and DX10 channel layouts and reject incomplete pixels, invalid masks and short strides
 Limits	stdlib.parquet_pages	test_parquet_column_locations	parquet.inspect parquet.read_page	Match column paths and offsets to the schema and data section before inspecting or reading a column
 Concurrency	stdlib.task	test_pair_closed_buffers	task.select_pair task.close task.cancel	Drain unequal closed queues in turn, preserving messages and rotation across cancellations and zero timeouts
+Limits	kernel.frames	test_kernel_rgb_repack	kernel.sdl_convert_pixels	Check exact input and output lengths, RGB565 packing and bit replication
+Integrity	kernel.frames	test_kernel_pixel_identity	kernel.sdl_convert_pixels	Preserve NaN payloads, signed zero, infinities and spare bits on identical formats
+Integrity	kernel.frames	test_kernel_pixel_transfer_alpha	kernel.sdl_convert_pixels	Carry alpha unchanged through sRGB and HDR10 conversions of black pixels

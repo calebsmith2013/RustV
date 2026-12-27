@@ -384,3 +384,112 @@ export fn test_kernel_frame_hdr(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+// Compare channel bytes with a packed word. The memory order of rgba32
+// is fixed, while the 16-bit RGB565 word uses the host byte order.
+export fn test_kernel_rgb_repack(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let w = 1+n%11;
+    let h = 1+_draw(n,0)%4;
+    let count = w*h;
+    let size = 4*count;
+    let half = 2*count;
+    let simd = n&1!=0;
+    let scratch = native.region(work,size+4,1088);
+    for i in 0..size { native.put_u8(work,i,_draw(n,i+1)&255); }
+    let original = native.slice(native.view(work),0,size);
+    let words = native.region(out,0,half);
+    let back = native.region(out,half,size);
+    // Both source and target spans must be exact even with whole rows.
+    for i in 0..2 {
+        let input = native.slice(native.view(work),0,size-1+2*i);
+        let target = native.region(out,0,half-1+2*i);
+        if sdl_convert_pixels(input,words,w,h,b"rgba32",b"srgb",b"rgb565",b"srgb",scratch,simd) ||
+           sdl_convert_pixels(original,target,w,h,b"rgba32",b"srgb",b"rgb565",b"srgb",scratch,simd) {
+            return violation(report,b"inexact RGB pixel span");
+        }
+    }
+    if sdl_convert_pixels(original,words,w,h,b"rgba32",b"srgb!",b"rgb565",b"srgb",scratch,simd) ||
+       sdl_convert_pixels(original,words,w,h,b"rgba32",b"srgb",b"rgb56",b"srgb",scratch,simd) ||
+       !guard(out,0) {
+        return violation(report,b"invalid RGB format or transfer changed the output");
+    }
+    if !sdl_convert_pixels(original,words,w,h,b"rgba32",b"srgb",b"rgb565",b"srgb",scratch,simd) ||
+       !guard(out,half) ||
+       !sdl_convert_pixels(native.view(words),back,w,h,b"rgb565",b"srgb",b"rgba32",b"srgb",scratch,simd) ||
+       !guard(out,half+size) || !guard(work,size+1092) {
+        return violation(report,b"RGB565 projection or destination bounds");
+    }
+    let restored = native.view(back);
+    for i in 0..count {
+        let at = i*4;
+        let r = _draw(n,at+1)%256/8;
+        let g = _draw(n,at+2)%256/4;
+        let b = _draw(n,at+3)%256/8;
+        if native.u16(native.view(words),2*i)!=(r*64+g)*32+b ||
+           native.u8(restored,at)!=r*8+r/4 || native.u8(restored,at+1)!=g*4+g/16 ||
+           native.u8(restored,at+2)!=b*8+b/4 || native.u8(restored,at+3)!=255 {
+            return violation(report,b"RGB565 field order, replicated bits or opaque alpha");
+        }
+    }
+    for i in 0..size {
+        if native.u8(original,i)!=_draw(n,i+1)%256 {
+            return violation(report,b"RGB conversion changed source bytes");
+        }
+    }
+    return 0;
+}
+
+// Identity conversion preserves every bit, including a NaN payload,
+// signed zero and a nonzero byte in an unused component.
+export fn test_kernel_pixel_identity(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    native.put_u32(work,0,0x7fc00000|(n&0x3fffff));
+    native.put_u32(work,4,0x80000000);
+    native.put_u32(work,8,0x7f800000);
+    native.put_u32(work,12,0xff800000);
+    native.put_u32(work,16,0x81000000|(n&0x7fffffff));
+    let floats = native.slice(native.view(work),0,16);
+    let opaque = native.slice(native.view(work),16,4);
+    let scratch = native.region(work,20,64);
+    let wide = native.region(out,0,16);
+    let packed = native.region(out,16,4);
+    let simd = n&1!=0;
+    if !sdl_convert_pixels(floats,wide,1,1,b"rgba128_float",b"linear",b"rgba128_float",b"linear",scratch,simd) ||
+       !native.equal(floats,native.view(wide)) || !guard(out,16) ||
+       !sdl_convert_pixels(opaque,packed,1,1,b"xrgb8888",b"srgb",b"xrgb8888",b"srgb",scratch,simd) ||
+       !native.equal(opaque,native.view(packed)) || !guard(out,20) || !guard(work,84) {
+        return violation(report,b"identity conversion lost bits or wrote beyond the pixel");
+    }
+    return 0;
+}
+
+// Black stays black across the sRGB and HDR10 transfer curves. The
+// alpha byte moves with the pixel format and never enters the curve.
+export fn test_kernel_pixel_transfer_alpha(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let scratch = native.region(work,12,1088);
+    for i in 0..12 { native.put_u8(work,i,0); }
+    native.put_u8(work,7,n&255);
+    native.put_u8(work,11,255);
+    let src = native.slice(native.view(work),0,12);
+    let hdr = native.region(out,0,12);
+    let rgb = native.region(out,12,12);
+    let simd = n&1!=0;
+    if !sdl_convert_pixels(src,hdr,3,1,b"rgba32",b"srgb",b"argb32",b"hdr10",scratch,simd) ||
+       !guard(out,12) ||
+       !sdl_convert_pixels(native.view(hdr),rgb,3,1,b"argb32",b"hdr10",b"rgba32",b"srgb",scratch,simd) ||
+       !guard(out,24) || !guard(work,1100) {
+        return violation(report,b"HDR10 transfer size or destination bounds");
+    }
+    for i in 0..12 {
+        let alpha = if i/4==0 { 0 } else if i/4==1 { n&255 } else { 255 };
+        let first = if i%4==0 { alpha } else { 0 };
+        let last = if i%4==3 { alpha } else { 0 };
+        if native.u8(native.view(hdr),i)!=first || native.u8(native.view(rgb),i)!=last ||
+           native.u8(src,i)!=last {
+            return violation(report,b"black level or alpha changed across transfer functions");
+        }
+    }
+    return 0;
+}

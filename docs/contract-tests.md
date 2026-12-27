@@ -3833,6 +3833,15 @@ samples. Grayscale must survive a change between full-range BT.601 and
 BT.709. The HDR check changes the six padding bits in each P010 word
 and verifies the three ten-bit output channels.
 
+Run `python3 tools/contracts.py kernel.frames --stage 2 --cases 512 --seed 1576137`
+to check the RGB converters. The tests reject one byte too few or too many
+on either side and check that unknown formats and transfer functions leave
+the destination untouched. For RGB565 they calculate each packed word and
+expand the high bits back into the low bits of each channel. Identical
+formats must preserve NaN payloads, infinities, signed zero and the spare
+byte of XRGB. For black pixels, alpha must survive the trip from sRGB to
+HDR10 and back even when the format moves it to another byte.
+
 Run `python3 tools/contracts.py kernel.render --stage 2 --seed 1539137 --cases 1024`.
 The [sprite trials](../tests/contracts/kernel/render.rv) check all seven
 blend modes with the exact visible pixel budget and one pixel less.
