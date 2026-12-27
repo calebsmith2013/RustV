@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // These flags describe the entire build, including unused functions and
-// every source file. A single spawn anywhere requires the shared scheduler.
+// every source file. One spawn anywhere selects child scheduling.
 struct ProgramMode(bool complete, bool has_main, bool children, bool tests, bool module_only,
                    bool cargo, bool external, bool packages, bool imports, bool lantern,
                    bool synchronous, bool web, bool playground, bool abi,
                    bool host_declarations, bool host_functions);
 
-fn single_future(ProgramMode program) -> bool {
-    program.complete && program.has_main && !program.children && !program.tests &&
+fn standalone_program(ProgramMode program) -> bool {
+    program.complete && program.has_main && !program.tests &&
         !program.module_only && !program.cargo && !program.external &&
         !program.packages && !program.imports && !program.lantern &&
         !program.synchronous && !program.web && !program.playground &&
@@ -19,14 +19,15 @@ fn single_future(ProgramMode program) -> bool {
 // since a later module may require the SDK location helper.
 fn native_headers(ProgramMode program, list<(text,bool)> modules, bool shared, bool visual)
         -> (text,text) {
-    let mut serial = single_future(program);
+    let mut standalone = standalone_program(program);
     let mut location = false;
     for (name,embedded) in modules {
-        if !embedded || name=="url" || name=="unicode" || name=="encoding" { serial = false; }
+        if !embedded || name=="url" || name=="unicode" || name=="encoding" || name=="stats" { standalone = false; }
         if name=="desktop" || name=="document" || name=="lfs" || name=="process" { location = true; }
     }
     let mut header = "#![forbid(unsafe_code)]\n";
-    if serial { text_append(header,"use rustv_std::prelude::serial::*;\n"); }
+    if standalone && program.children { text_append(header,"use rustv_std::prelude::parallel::*;\n"); }
+    else if standalone { text_append(header,"use rustv_std::prelude::serial::*;\n"); }
     else { text_append(header,"use rustv_std::prelude::*;\n"); }
     if shared {
         text_append(header,"use rustv_sdk::{core as rustv_std, modules as rustv_modules, parquet as rustv_parquet, audio as rustv_audio, lantern as rustv_lantern};\n");

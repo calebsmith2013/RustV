@@ -13,3 +13,7 @@ compile each file. Keep source basenames unique across the
 [Timer registrations](timer_queue.rv) use an ordered map of absolute
 deadlines and unique registration numbers. [Queue checks](../../tests/contracts/stdlib/timer_queue.rv)
 compare insertion, cancellation and delivery against a sorted list.
+
+[Runnable children](ready_tasks.rv) records whether a child is parked,
+queued or being polled. The [state tests](../../tests/contracts/stdlib/ready_tasks.rv)
+compare each transition with an independent model of queue membership.

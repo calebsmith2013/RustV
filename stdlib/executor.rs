@@ -43,12 +43,16 @@ mod serial_driver {
 
 static EXECUTOR: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
+fn thread_count() -> u64 {
+    let available = thread::available_parallelism().ok().map(|n| n.get() as u64);
+    blocking_policy::rv__execution_threads(available)
+}
+
 pub fn block_on<F: Future>(future: F) -> F::Output {
     EXECUTOR
         .get_or_init(|| {
-            let available = thread::available_parallelism().ok().map(|n| n.get() as u64);
             tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(blocking_policy::rv__execution_threads(available) as usize)
+                .worker_threads(thread_count() as usize)
                 .max_blocking_threads(blocking_policy::rv__blocking_limit() as usize)
                 .enable_all()
                 .build()
@@ -61,6 +65,13 @@ pub async fn worker<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static
     if serial_driver::active() {
         return work();
     }
+    if children::active() {
+        static IO: OnceLock<Arc<blocking::Pool>> = OnceLock::new();
+        let pool = IO.get_or_init(|| {
+            blocking::Pool::standalone(blocking_policy::rv__blocking_limit(), "rustv-io")
+        });
+        return blocking::execute(Some(pool.clone()), work).await;
+    }
     blocking::execute(blocking::shared(), work).await
 }
 
@@ -68,6 +79,11 @@ pub async fn worker<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static
 mod child_policy {
     use crate::prelude::*;
     include!(concat!(env!("RUSTV_CORE_DIR"), "/child_jobs.rs"));
+}
+
+#[allow(unused, nonstandard_style)]
+mod ready_policy {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/ready_tasks.rs"));
 }
 
 mod children {
@@ -86,6 +102,8 @@ pub async fn rv_sleep(ms: u64) {
     let duration = Duration::from_millis(ms);
     if serial_driver::active() {
         thread::sleep(duration);
+    } else if children::active() {
+        timers::standalone(duration).await;
     } else {
         sleep_for(duration).await;
     }

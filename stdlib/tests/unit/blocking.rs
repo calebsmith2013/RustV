@@ -75,7 +75,7 @@ fn only_the_last_registered_waker_runs_and_the_result_moves_once() {
         })
     };
     let (first, last) = (make(), make());
-    let mut result = Box::pin(receive(reply.clone()));
+    let mut result = Box::pin(receive(reply.clone(), false));
     for task in [&first, &last] {
         assert!(poll(result.as_mut(), &Waker::from(task.clone())).is_pending());
     }

@@ -4,7 +4,7 @@ Channel state, shared caches, jobs and worker pools connect
 [the RustV task sources](../../../core/task/README.md) to the native SDK.
 
 - [`task_blocking.rv`](task_blocking.rv) dispatches blocking operations and wakes their callers.
-- [`task_children.rv`](task_children.rv) holds child guards until their parent joins them.
+- [`task_children.rv`](task_children.rv) dispatches standalone children and guards every child until its parent joins it.
 - [`task_serial.rv`](task_serial.rv) drives a single application and remembers early wakes.
 - [`task_timers.rv`](task_timers.rv) wakes tasks from the shared deadline queue or the embedding host clock.
 - [`task_clock.rv`](task_clock.rv) polls jobs against cancellation and deadlines.

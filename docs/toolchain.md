@@ -1074,9 +1074,14 @@ files are RustV, it uses no `spawn` and it imports only
 It can still suspend. RustV waits for a wakeup on the calling thread.
 In this mode `sleep` pauses that thread, file operations run there and
 `print` and `stderr` write directly. The entry point starts no scheduler.
-The compiler makes the choice for the whole program. A child task in
-another file, a `std task` import, Lantern or a host integration keeps
-the shared scheduler.
+The compiler chooses the runtime for the whole program. Adding `spawn`
+anywhere in those sources starts workers on demand for child tasks.
+The main function stays on the calling thread. Other workers handle
+blocking operations while RustV schedules timers and runnable children.
+Imports of `std task`, `std stats`, `std url`, `std unicode` or `std encoding`
+keep the shared runtime, as do Lantern programs and applications embedded
+in a host. Large table summaries can schedule parallel work even without
+an explicit `spawn`.
 
 Run `make bench-startup` to time short commands in fresh processes. The
 four cases read an empty argument list, print a line, print 200 lines or

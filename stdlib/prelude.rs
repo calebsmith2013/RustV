@@ -61,3 +61,14 @@ pub mod serial {
         eprintln!("{text}");
     }
 }
+
+// Standalone parents use a separate wake loop from their child workers.
+pub mod parallel {
+    pub use super::*;
+
+    pub fn run_app(
+        main: std::pin::Pin<Box<dyn Future<Output = std::process::ExitCode>>>,
+    ) -> std::process::ExitCode {
+        crate::children::drive(main)
+    }
+}

@@ -12,12 +12,13 @@ fn test_compiler_program_mode() -> result<unit> {
     trials(|n| {
         let choice = n%17;
         let mode = program_options(choice);
-        test.equal(single_future(mode),choice==0);
+        test.equal(standalone_program(mode),choice==0 || choice==3);
         let shared = draw(n,1)%2==1;
         let visual = choice==10 && draw(n,2)%2==1;
         let (header,helper) = native_headers(mode,[("math",true),("graph",true)],shared,visual);
         let mut expected = "#![forbid(unsafe_code)]\nuse rustv_std::prelude::";
         if choice==0 { text_append(expected,"serial::"); }
+        if choice==3 { text_append(expected,"parallel::"); }
         text_append(expected,"*;\n");
         if shared {
             text_append(expected,"use rustv_sdk::{core as rustv_std, modules as rustv_modules, parquet as rustv_parquet, audio as rustv_audio, lantern as rustv_lantern};\n");
@@ -31,11 +32,18 @@ fn test_compiler_program_mode() -> result<unit> {
 }
 
 fn test_compiler_native_imports() -> result<unit> {
-    for partial in ["url","unicode","encoding"] {
+    for partial in ["url","unicode","encoding","stats"] {
         let (header,_) = native_headers(program_options(0),[(partial,true)],false,false);
         test.expect(!text_contains(header,"serial::"),"incomplete embedded module");
     }
     trials(|n| {
+        let excluded = ["url","unicode","encoding","stats"][n%4];
+        for child in [0,3] {
+            for extra in [[(excluded,true)],[("task",false)],[("math",true),("net",false)]] {
+                let (plain,_) = native_headers(program_options(child),extra,false,false);
+                test.equal(plain,"#![forbid(unsafe_code)]\nuse rustv_std::prelude::*;\n");
+            }
+        }
         let sdk = ["desktop","document","lfs","process"][n%4];
         let mut names = [("text",true),("task",false)];
         if n%3==0 { push(names,(sdk,false)); }

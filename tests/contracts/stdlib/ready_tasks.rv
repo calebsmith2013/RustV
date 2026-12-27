@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// Compare the scheduler with independent flags for presence in the
+// queue, ownership of the poll and a notification during that poll.
+fn test_ready_children() -> result<unit> {
+    trials(|n| {
+        let mut state = _RunState::Waiting;
+        let mut queued = false;
+        let mut running = false;
+        let mut again = false;
+        let mut cancelled = false;
+        let mut ended = false;
+        for i in 0..100 {
+            let event = draw(n,i)%16;
+            let mut expected = _RunEffect::None;
+            let mut action = (_RunState::Done,_RunEffect::None);
+            if event < 6 {
+                action = _job_notified(state);
+                if !ended && !cancelled {
+                    if running { again = true; }
+                    else if !queued {
+                        queued = true;
+                        expected = _RunEffect::Submit;
+                    }
+                }
+            } else if event < 10 {
+                action = _job_started(state);
+                if queued {
+                    queued = false;
+                    running = true;
+                    expected = _RunEffect::Poll;
+                }
+            } else if event < 15 {
+                let done = event == 14;
+                action = _job_polled(state,done);
+                if running {
+                    running = false;
+                    if cancelled || done {
+                        ended = true;
+                        expected = if cancelled { _RunEffect::Release } else { _RunEffect::Publish };
+                    } else if again {
+                        queued = true;
+                        expected = _RunEffect::Submit;
+                    }
+                    again = false;
+                }
+            } else {
+                action = _job_cancelled(state);
+                cancelled = true;
+                if !ended && !running {
+                    queued = false;
+                    ended = true;
+                    expected = _RunEffect::Release;
+                }
+            }
+            state = action.0;
+            test.equal(action.1,expected);
+            test.equal(state==_RunState::Done,ended);
+            test.equal(state==_RunState::Ready,queued);
+            test.equal(state==_RunState::Cancelling,cancelled && running);
+            test.equal(state==_RunState::Notified,!cancelled && running && again);
+            if ended && i%4==0 {
+                ended = false;
+                cancelled = false;
+                state = _RunState::Waiting;
+            }
+        }
+        ok(())
+    })
+}

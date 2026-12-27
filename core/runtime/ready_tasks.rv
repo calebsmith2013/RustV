@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Each live child has one future. A ready job has exactly one queue
+// reservation. A running job owns the future outside the scheduler lock.
+eq enum _RunState { Waiting, Ready, Running, Notified, Cancelling, Done }
+eq enum _RunEffect { None, Submit, Poll, Release, Publish }
+
+// A notification during a poll must be delivered after the poll returns.
+// More notifications before that next poll describe the same work.
+fn _job_notified(_RunState state) -> (_RunState,_RunEffect) {
+    match state {
+        _RunState::Waiting { (_RunState::Ready,_RunEffect::Submit) }
+        _RunState::Running { (_RunState::Notified,_RunEffect::None) }
+        _ { (state,_RunEffect::None) }
+    }
+}
+
+// Queued work can survive the parent dropping its handle. Never poll a
+// second time while another worker owns the future.
+fn _job_started(_RunState state) -> (_RunState,_RunEffect) {
+    if state == _RunState::Ready { return (_RunState::Running,_RunEffect::Poll); }
+    (state,_RunEffect::None)
+}
+
+// A suspended job returns to the tail only if a wake arrived while it ran.
+// A cancelled poll must release its captures before it can publish a result.
+fn _job_polled(_RunState state, bool finished) -> (_RunState,_RunEffect) {
+    if state == _RunState::Cancelling { return (_RunState::Done,_RunEffect::Release); }
+    if state != _RunState::Running && state != _RunState::Notified {
+        return (state,_RunEffect::None);
+    }
+    if finished { return (_RunState::Done,_RunEffect::Publish); }
+    if state == _RunState::Notified { return (_RunState::Ready,_RunEffect::Submit); }
+    (_RunState::Waiting,_RunEffect::None)
+}
+
+// Only the polling worker can release a running future. Otherwise the
+// parent can release the suspended job immediately, even before first poll.
+fn _job_cancelled(_RunState state) -> (_RunState,_RunEffect) {
+    match state {
+        _RunState::Waiting | _RunState::Ready { (_RunState::Done,_RunEffect::Release) }
+        _RunState::Running | _RunState::Notified { (_RunState::Cancelling,_RunEffect::None) }
+        _ { (state,_RunEffect::None) }
+    }
+}

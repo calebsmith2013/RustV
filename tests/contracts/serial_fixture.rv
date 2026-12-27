@@ -5,6 +5,42 @@ use rustv_std::prelude::*;
 mod host {
     use super::*;
 
+    // Exercise the selected scheduler through the same public entry the
+    // compiler imports. A parent must join nested children before returning.
+    pub async fn rv_parallel_turns(int turns) -> result<int, text> {
+        std::thread::spawn(move || {
+            use std::{process::ExitCode, sync::{Arc, atomic::{AtomicU64, Ordering}}, task::Poll};
+            let completed = Arc::new(AtomicU64::new(0));
+            let count = completed.clone();
+            let status = rustv_std::prelude::parallel::run_app(Box::pin(async move {
+                if tokio::runtime::Handle::try_current().is_ok() { return ExitCode::FAILURE; }
+                let child = schedule(Box::pin(async move {
+                    assert!(tokio::runtime::Handle::try_current().is_err());
+                    let inner = schedule(Box::pin(async move {
+                        let offload = await_rust(rustv_std::worker(|| {
+                            tokio::runtime::Handle::try_current().is_err()
+                        }));
+                        assert!(offload);
+                        await_rust(rustv_std::rv_sleep(1));
+                        await_rust(std::future::poll_fn(|cx| {
+                            let value = count.fetch_add(1, Ordering::SeqCst);
+                            if value == turns { return Poll::Ready(()); }
+                            cx.waker().wake_by_ref();
+                            cx.waker().clone().wake();
+                            Poll::Pending
+                        }));
+                    }));
+                    await_rust(rustv_std::rv_sleep(0));
+                    await_rust(rustv_std::join_tasks(vec![inner]));
+                }));
+                await_rust(rustv_std::join_tasks(vec![child]));
+                ExitCode::SUCCESS
+            }));
+            if status != ExitCode::SUCCESS { return err("parallel application entered a host".into()); }
+            ok(completed.load(Ordering::SeqCst))
+        }).join().map_err(|_| String::from("parallel driver panicked"))?
+    }
+
     // Drive a real standalone program on a fresh thread. Its timer and
     // worker both have to succeed without an enclosing runtime.
     pub async fn rv_serial_turns(int turns) -> result<int, text> {

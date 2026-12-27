@@ -17,6 +17,11 @@ mod host {
     // relying on how the host schedules two threads.
     pub async fn rv_blocking_burst(RvList<u64> values, u64 salt) -> result<RvList<u64>, text> {
         if blocking::shared().is_none() { return err("wrong executor".into()); }
+        let private = blocking::Pool::standalone(1, "isolated");
+        let detached = await_rust(blocking::execute(Some(private), || {
+            tokio::runtime::Handle::try_current().is_err()
+        }));
+        if !detached { return err("standalone worker inherited a host".into()); }
         let pool = blocking::Pool::new(1);
         let (release,wait) = mpsc::channel();
         let mut first = Box::pin(blocking::execute(Some(pool.clone()), move || {

@@ -473,15 +473,22 @@ imports for `rv_sdk_path` even when the scheduler choice is known. Run
 `python3 tools/contracts.py compiler.entrypoints` and
 `python3 tests/stages/runtime_selection.py` on all three stages.
 
-The standalone path
-imports `stdlib/prelude.rs`'s `serial` module by glob to preserve shadowing.
+Import either `serial` or `parallel` from `stdlib/prelude.rs` by glob
+to preserve shadowing. The parent in both modes stays on the caller.
+Keep `std stats` on the shared scheduler. Its native `stats.describe`
+can run `task.map_limit` for two or more columns at 1,024 rows even
+without a task import. `tests/stages/runtime_selection.py` checks this
+boundary with a table populated from literal bytes.
 The RustV loop in `core/runtime/blocking_jobs.rv` polls one future. The
 adapter in `stdlib/modules/task/task_serial.rv` keeps a private pending bit
 and condition variable. A wake before the wait is retained, duplicate wakes
 coalesce, and a spurious return cannot poll the application. A thread-local
-guard restores the calling thread on unwind. The single future sleeps and
-does blocking work inline, including calls through stored functions. Run
-`python3 tests/stages/runtime_selection.py` and `python3 tools/contracts.py stdlib.serial_dispatch stdlib.task_policy`.
+guard restores the calling thread on unwind. With no children the single
+future sleeps and does blocking work inline, including calls through
+stored functions. A program with `spawn` dispatches child polls on
+separate workers and uses the SDK clock and a second queue for blocking
+calls. Check `python3 tools/contracts.py stdlib.serial_dispatch
+stdlib.ready_tasks stdlib.task_policy`.
 Keep hosts, packages, tests,
 external dependencies, Lantern and modules outside the synchronous set on
 the shared scheduler. Check any new synchronous module for work that must

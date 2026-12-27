@@ -161,6 +161,23 @@ pub async fn sleep_until(tokio::time::Instant at) {
     }
 }
 
+// A native poll gives a zero delay exactly one turn at the queue tail.
+pub(super) async fn standalone(Duration duration) {
+    if duration.is_zero() {
+        let mut yielded = false;
+        await_rust(std::future::poll_fn(|cx| {
+            if yielded { return Poll::Ready(()); }
+            yielded = true;
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        }));
+    } else if let Some(at) = Instant::now().checked_add(duration) {
+        await_rust(shared(at));
+    } else {
+        await_rust(std::future::pending::<()>());
+    }
+}
+
 #[doc(hidden)]
 // A zero-duration sleep must still give other tasks a chance to run.
 pub async fn sleep_for(Duration duration) {
@@ -168,9 +185,7 @@ pub async fn sleep_for(Duration duration) {
         await_rust(tokio::time::sleep(duration));
     } else if duration.is_zero() {
         await_rust(tokio::task::yield_now());
-    } else if let Some(at) = Instant::now().checked_add(duration) {
-        await_rust(shared(at));
     } else {
-        await_rust(std::future::pending::<()>());
+        await_rust(standalone(duration));
     }
 }

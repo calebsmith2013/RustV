@@ -24,10 +24,25 @@ fn main() -> result<int> {
 CHILD = """fn child() { sleep(3); print("child"); }
 fn launch() { spawn child(); }
 """
+TABLE = """use std stats;
+fn measure() -> result<unit> {
+    let t = stats.table([0, 1], false, false, false)?;
+    let mut rows = list<list<bytes>>();
+    for i in 0..1024 { push(rows, [b"1", b"2"]); }
+    stats.accumulate(t, rows)?;
+    let columns = stats.describe(t, 2)?;
+    if list_len(columns)!=2 || columns[0].count!=1024 || columns[1].sum!=some("2048") {
+        return err("column summaries");
+    }
+    print("ok");
+    ok(())
+}
+fn main() -> result<unit> { measure() }
+"""
 PARENT = 'fn main() { launch(); print("joined"); }\n'
 
 
-def selection(driver, root, *sources, serial):
+def selection(driver, root, *sources, serial=False, parallel=False):
     # Source-built drivers send a complete translation to rustc. Inspect that
     # choice without depending on OS thread names or a timing threshold.
     if os.name != "posix" or driver.parent != ROOT / "build" or (driver.parent / "backend").exists():
@@ -42,7 +57,7 @@ def selection(driver, root, *sources, serial):
     env.pop("RUSTV_INCREMENTAL_DIR", None)
     subprocess.run([driver, "check", *sources], check=True, cwd=root, env=env, timeout=30)
     code = target.read_text(encoding="utf-8")
-    expected = "use rustv_std::prelude::" + ("serial::" if serial else "") + "*;"
+    expected = "use rustv_std::prelude::" + ("serial::" if serial else "parallel::" if parallel else "") + "*;"
     assert expected in code, (driver, sources, code[:200])
 
 
@@ -70,18 +85,27 @@ with TemporaryDirectory(prefix="RustV entry ") as tmp:
         # the files so the main function cannot reset whole-program state.
         main.write_text('fn main() { print("only main"); }', encoding="utf-8")
         other.write_text(CHILD, encoding="utf-8")
-        selection(driver, root, main, other, serial=False)
-        selection(driver, root, other, main, serial=False)
+        selection(driver, root, main, other, parallel=True)
+        selection(driver, root, other, main, parallel=True)
         for module in ("url", "unicode", "encoding"):
             main.write_text(f"use std {module}; fn main() {{}}", encoding="utf-8")
             selection(driver, root, main, serial=False)
 
         main.write_text(PARENT, encoding="utf-8")
         other.write_text(CHILD, encoding="utf-8")
-        selection(driver, root, other, main, serial=False)
+        selection(driver, root, other, main, parallel=True)
         subprocess.run([driver, "build", main, other, "-o", app], check=True, timeout=120)
         assert run(app) == (0, b"child\njoined\n", b"")
-        selection(driver, root, ROOT / "tests/programs/concurrency/callback_tasks.rv", serial=False)
+        selection(driver, root, ROOT / "tests/programs/concurrency/callback_tasks.rv", parallel=True)
+        # The table implementation can start parallel jobs at 1,024 rows
+        # even when the program has no explicit task import or spawn.
+        main.write_text(TABLE, encoding="utf-8")
+        selection(driver, root, main)
+        selection(driver, root, main, other)
+        subprocess.run([driver, "build", main, "-o", app], check=True, timeout=120)
+        assert run(app) == (0, b"ok\n", b"")
+        main.write_text("use std task; "+PARENT, encoding="utf-8")
+        selection(driver, root, main, other, serial=False)
         main.write_text("use std task; fn main() { let jobs: task.Group<int> = task.group(); }", encoding="utf-8")
         selection(driver, root, main, serial=False)
         main.write_text("use std io; fn main() { io.stdin_terminal(); }", encoding="utf-8")
@@ -89,4 +113,4 @@ with TemporaryDirectory(prefix="RustV entry ") as tmp:
         main.write_text('fn main() { print("spawn is just text"); }', encoding="utf-8")
         selection(driver, root, main, serial=True)
 
-print("Serial entry, console writes, timer, blocking I/O, exit status and scheduled work passed")
+print("Serial, parallel and hosted entry, console writes, timers, blocking I/O and exit status passed")

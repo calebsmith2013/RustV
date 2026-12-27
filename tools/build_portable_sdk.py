@@ -253,6 +253,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("task_children", [ROOT / "stdlib/modules/task/task_children.rv"], "project", "lower")
     translate("task_serial", [ROOT / "stdlib/modules/task/task_serial.rv"], "project", "lower")
     translate("task_timers", [ROOT / "stdlib/modules/task/task_timers.rv"], "project", "lower")
+    translate("ready_tasks", [core_source("ready_tasks")], "emit-sync", "--inline")
     translate("timer_queue", [core_source("timer_queue")], "emit-sync", "--inline")
     translate("blocking_jobs", [core_source("blocking_jobs")], "emit-sync", "--inline")
     translate("clock_session", [core_source("clock_session")], "emit-sync", "--inline")

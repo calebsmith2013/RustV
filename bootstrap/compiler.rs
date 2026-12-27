@@ -448,7 +448,10 @@ impl Libraries {
     #[cfg(not(rv_scanner))]
     fn native_headers(&self, module_only: bool, shared: bool, visual: bool) -> (String, String) {
         let mut code = String::from("#![forbid(unsafe_code)]\n");
-        code.push_str(if !module_only && self.serial_entry() {
+        let standalone = !module_only && self.standalone_entry();
+        code.push_str(if standalone && self.has_spawn {
+            "use rustv_std::prelude::parallel::*;\n"
+        } else if standalone {
             "use rustv_std::prelude::serial::*;\n"
         } else {
             "use rustv_std::prelude::*;\n"
@@ -469,11 +472,11 @@ impl Libraries {
     }
 
     #[cfg(not(rv_scanner))]
-    // A standalone program can drive its one future on the calling thread.
+    // A standalone program can drive its own main and child futures.
     // Imported code must not depend on a background scheduler. Use the same
     // conservative module set we can already embed in synchronous hosts.
-    fn serial_entry(&self) -> bool {
-        self.complete_types && self.has_main && !self.has_spawn
+    fn standalone_entry(&self) -> bool {
+        self.complete_types && self.has_main
             && !self.test_harness && !self.for_cargo && !self.external
             && !self.lantern && !self.synchronous && !self.compiled_web
             && self.playground.is_none() && self.abi.is_none()
@@ -482,7 +485,7 @@ impl Libraries {
             // A normal program may need the rest of a partially embedded
             // module. Keep the native executor available for those imports.
             && self.standard.iter().all(|name| {
-                !matches!(name.as_str(), "url" | "unicode" | "encoding") && synchronous::supports(name)
+                !matches!(name.as_str(), "url" | "unicode" | "encoding" | "stats") && synchronous::supports(name)
             })
     }
 

@@ -391,7 +391,7 @@ and `core/bytes/encoding_sync.rv` supplies the UTF-8 adapters without SDK calls.
 Keep the parser's exclusions and `tools/target_matrix.py` aligned. Embedded
 code excludes digest and decryption APIs. Include `encoding` in the partial
 import lists in `compiler/entrypoints.rv` and the Rust seed
-`Libraries::serial_entry` because native callers can still use the rest
+`Libraries::standalone_entry` because native callers can still use the rest
 of the module.
 
 `core/devices/devices.rv` takes explicit clock and input samples. Poll a wrapping

@@ -5,7 +5,8 @@ wake signals and repeated notifications in the [single-future driver](../../modu
 
 [children.rs](children.rs) drops a suspended join and checks that the
 active child and the unvisited tail release their captures. It also
-checks a panicking child with a later sibling. The [join policy](../../../core/runtime/child_jobs.rv)
+checks a panicking child with a later sibling, cancellation during a poll,
+late wakeups and nested joins with no enclosing host runtime. The [join policy](../../../core/runtime/child_jobs.rv)
 runs through the [native guards](../../modules/task/task_children.rv).
 
 [blocking.rs](blocking.rs) exercises submission order, wake registration,

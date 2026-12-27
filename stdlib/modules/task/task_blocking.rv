@@ -29,6 +29,7 @@ struct Threads {
 pub(super) struct Pool {
     limit: u64,
     runtime: Option<tokio::runtime::Handle>,
+    standalone: Option<&'static str>,
     threads: Arc<Threads>,
 }
 
@@ -45,18 +46,28 @@ pub(super) fn owner() -> Option<tokio::runtime::Handle> {
 impl Pool {
     // Threads are created on demand and keep the original runtime context.
     pub(super) fn new(u64 limit) -> Arc<Self> {
+        Self::build(limit, owner(), None)
+    }
+
+    // Native children use separate queues for polling and blocking work.
+    pub(super) fn standalone(u64 limit, &'static str name) -> Arc<Self> {
+        Self::build(limit, None, Some(name))
+    }
+
+    // A foreign host retains responsibility for launching blocking jobs.
+    fn build(u64 limit, Option<tokio::runtime::Handle> runtime, Option<&'static str> standalone) -> Arc<Self> {
         let threads = Arc::new(Threads {
             queue: Mutex::new(Queue {
                 workers: 0, parked: 0, closed: false, waiting: VecDeque::new(),
             }),
             changed: Condvar::new(),
         });
-        Arc::new(Self { limit, runtime: owner(), threads })
+        Arc::new(Self { limit, runtime, standalone, threads })
     }
 
     // A reservation counts toward the limit even before its thread starts.
     // Take the oldest waiting job if a wake has yet to acquire the lock.
-    fn submit(self: &Arc<Self>, Job job) {
+    pub(super) fn submit(self: &Arc<Self>, Job job) {
         let mut queue = self.threads.queue.lock().unwrap();
         let action = policy::rv__dispatch_job(
             queue.workers, self.limit, queue.parked, queue.waiting.len() as u64,
@@ -75,11 +86,13 @@ impl Pool {
                 } else { job };
                 drop(queue);
                 let driver = Driver(Some(self.threads.clone()));
-                if let Some(handle) = self.runtime.clone() {
+                if self.runtime.is_some() || self.standalone.is_some() {
+                    let handle = self.runtime.clone();
+                    let name = self.standalone.unwrap_or("rustv-blocking");
                     // A failed OS launch drops both guards. The reservation
                     // is returned and every affected caller gets woken.
-                    drop(std::thread::Builder::new().name("rustv-blocking".into()).spawn(move || {
-                        let _scope = handle.enter();
+                    drop(std::thread::Builder::new().name(name.into()).spawn(move || {
+                        let _scope = handle.as_ref().map(|h| h.enter());
                         driver.run(first, true);
                     }).expect("create RustV blocking worker"));
                 } else {
@@ -167,9 +180,11 @@ impl<T> Drop for Return<T> {
 
 // Register the latest caller and deliver once. Waker clones, drops and
 // panics must never run under the lock, even with a custom executor.
-async fn receive<T>(Arc<Mutex<Reply<T>>> reply) -> T {
+async fn receive<T>(Arc<Mutex<Reply<T>>> reply, bool standalone) -> T {
     let output = await_rust(poll_fn(|cx| {
-        let budget = std::task::ready!(tokio::task::coop::poll_proceed(cx));
+        let budget = if standalone { None } else {
+            Some(std::task::ready!(tokio::task::coop::poll_proceed(cx)))
+        };
         let task = cx.waker().clone();
         let mut state = reply.lock().unwrap();
         match &mut *state {
@@ -180,7 +195,7 @@ async fn receive<T>(Arc<Mutex<Reply<T>>> reply) -> T {
                 Poll::Pending
             }
             Reply::Complete(value) => {
-                budget.made_progress();
+                if let Some(budget) = budget { budget.made_progress(); }
                 Poll::Ready(value.take())
             }
         }
@@ -201,11 +216,12 @@ pub(super) async fn execute<T: Send + 'static>(Option<Arc<Pool>> pool, impl FnOn
         delivery.output = Some(catch_unwind(AssertUnwindSafe(work)));
         drop(delivery);
     };
+    let standalone = pool.as_ref().is_some_and(|p| p.standalone.is_some());
     match pool {
         Some(pool) => pool.submit(Box::new(job)),
         None => drop(tokio::task::spawn_blocking(job)),
     }
-    await_rust(receive(reply))
+    await_rust(receive(reply, standalone))
 }
 
 // Never dispatch foreign-runtime work through a different runtime. An

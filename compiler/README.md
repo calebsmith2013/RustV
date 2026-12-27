@@ -19,7 +19,7 @@ and tool overrides for the bundled Linux compiler.
 
 [Native entry points](entrypoints.rv) selects the scheduler, imported
 interfaces, SDK location helper and application wrapper. [Program checks](../tests/contracts/compiler/entrypoints.rv)
-exercise partial modules and host, engine and standalone modes.
+exercise partial modules, serial and parallel applications, hosts and engine builds.
 
 [Source locations](source_sites.rv) maps token offsets to lines and columns
 for errors, runtime frames and test failures. A callback captures its
