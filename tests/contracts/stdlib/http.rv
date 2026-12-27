@@ -1387,12 +1387,22 @@ fn test_http_bounded_serving() -> result<unit> {
         let client = http.client(capacity, 10000)?;
         let listener = http.listen("127.0.0.1:0", size)?;
         let jobs: task.Group<result<unit>> = task.group();
-        task.submit(jobs, listener, |site| http.serve(site, 3, bounded_http_reply));
+        // The server and each request own their captures. Reassigning
+        // the original binding must leave the accepted requests unchanged.
+        let label = "page-" + int_text(draw(n, 9));
+        let mut current = label;
+        task.submit(jobs, listener, |site| http.serve(site, 3, |request| {
+            let response = bounded_http_reply(request)?;
+            http.with_header(response, "X-Page", current)
+        }));
+        current = "updated";
         let url = "http://" + listener.address;
         let post = http.request("POST", url + "/echo")?;
         let body = sample_bytes(n, size);
         let stream = http.open(client, http.bytes_body(post, body), size)?;
         test.equal(stream.status, 200);
+        test.equal(current, "updated");
+        test.equal(http.stream_header(stream, "X-Page"), some(label));
         test.equal(http.read_bytes(stream)?, body);
         http.close(stream);
         test.equal(http.read_bytes(stream), err("HTTP response closed"));

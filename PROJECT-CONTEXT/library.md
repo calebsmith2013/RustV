@@ -1554,6 +1554,15 @@ Run `build/rustv1 test examples/web/listening_room.rv` for host and origin
 checks, failed replacement, byte ranges, HEAD and validators. Verify
 seeking and saving in both browsers using the [recording guide](../docs/web-forms.md#compare-a-recording-in-listening-room).
 
+`http.serve` accepts named, stored and inline handlers. In
+`bootstrap/parser.rs` route inline handlers through `ClosureMode::Job`
+so each dispatch can own an immutable capture in its future. The listener
+uses the existing connection limit and deadline. Keep borrowed callbacks
+out of this path. Exercise `test_http_handler_ownership` in
+`tests/contracts/language/diagnostics.rv` and `test_http_bounded_serving`
+in `tests/contracts/stdlib/http.rv` using `python3 tools/contracts.py
+language.diagnostics stdlib.http --stage 2`.
+
 `core/http/http.rv` runs inside the existing full SDK server. Keep the include in
 `stdlib/modules/http/http_server.rv` so the standalone HTTP client and portable
 kit have no server dependency. The transport owns connection framing,

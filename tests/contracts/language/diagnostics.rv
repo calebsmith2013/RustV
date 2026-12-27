@@ -64,6 +64,37 @@ fn match_fragment(int n, int index, int kind) -> MatchSource {
     }
 }
 
+// A request handler can run after the calling frame has returned.
+// Check both passing and capturing a borrowed callback, as well as
+// mutations and a wrong result type, before invoking the native backend.
+fn test_http_handler_ownership() -> result<unit> {
+    let driver = option_ok_or(env.get("RUSTV_CONTRACT_DRIVER"), "use tools/contracts.py language.diagnostics")?;
+    let folder = fs.temporary()?;
+    let file = fs.join(folder.path, "handlers.rv");
+    let callback = "fn(http.Request) -> result<http.Reply>";
+    let head = "use std http;\nfn serve(http.Listener site, " + callback +
+        " borrowed) -> result<unit> { let mut x = 0; let page = \"home\"; ";
+    let body = "|r| http.plain(200, page + r.path)";
+    for (setup, handler, issue) in [
+        ("",body,""),
+        ("let answer: " + callback + " = " + body + "; ","answer",""),
+        ("","borrowed","http.serve needs an owned function or a named function"),
+        ("","|r| borrowed(r)","stored function cannot capture borrowed callback borrowed"),
+        ("","|r| { x += 1; http.plain(200, r.path) }","cannot modify immutable binding x"),
+        ("","|r,s| http.plain(200, r.path)","inline callback must take 1 argument, got 2"),
+        ("","|r| ok(12)","expected `http.Reply`, found `int`")
+    ] {
+        let source = head + setup + "http.serve(site, 0, " + handler + ") }";
+        let checked = contract_check(driver,file,source)?;
+        test.equal(checked.ok,issue == "");
+        if issue != "" {
+            let first = option_ok_or(list_first(checked.diagnostics),"missing handler diagnostic")?;
+            test.equal(first.message,issue);
+        }
+    }
+    ok(())
+}
+
 fn test_language_match_diagnostics() -> result<unit> {
     let driver = option_ok_or(env.get("RUSTV_CONTRACT_DRIVER"), "use tools/contracts.py language.diagnostics")?;
     let folder = fs.temporary()?;

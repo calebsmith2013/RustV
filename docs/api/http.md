@@ -314,9 +314,32 @@ once the server accepts the headers and size. HTTP/1.0 requests can omit
 
 ### `http.serve`
 
-Pass a listener, a connection count and a named function taking one `http.Request` and returning `result<http.Reply>`. Each connection serves one request. With a positive count, the server waits for all accepted connections to finish before returning. A count of zero keeps the listener running. At most 32 connections run concurrently. Each has a 30-second deadline covering input, handler and output.
+Pass a listener, a connection count and a handler taking one `http.Request` and returning `result<http.Reply>`. You can pass a named function, an inline handler or a stored function value. Each connection serves one request. With a positive count, the server waits for all accepted connections to finish before returning. A count of zero keeps the listener running. At most 32 connections run concurrently. Each has a 30-second deadline covering input, handler and output.
 
 The request exposes `method`, the escaped `path`, the raw `query` without its question mark and `body` as bytes. Use `url.decode_segment` after splitting paths into [individual segments](url.md#build-a-url-from-a-path-segment). A handler returning `err(message)` sends an empty 500 response without exposing the message to the client.
+
+Prepare data once before listening. Each invocation of an inline handler
+sees the values captured when you passed it to `serve`. Captured bindings
+are read-only and must be safe to send to a worker. A borrowed callback
+parameter can expire while a request is active. Use a named function or
+an owned function value in that case.
+
+```rustv
+use std http;
+
+fn main() -> result<unit> {
+    let site = http.listen("127.0.0.1:0", 0)?;
+    let greeting = "Welcome to the workshop";
+    print("http://" + site.address + "/");
+    http.serve(site, 2, |request| {
+        if request.path != "/" { return http.plain(404, "Missing page"); }
+        http.plain(200, greeting)
+    })
+}
+```
+
+Run the program and visit the printed address twice with `curl`.
+The server waits for both handlers to finish before returning.
 
 ### `http.request_header`
 

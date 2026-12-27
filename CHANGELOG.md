@@ -9,6 +9,7 @@
 
 ### Added
 
+- [`http.serve`](docs/api/http.md#httpserve) now accepts inline handlers that capture application data. The compiler checks handler ownership and rejects writes to captured bindings before building the program.
 - [Read UTF-8 JSON without a heap](docs/api/native.md#read-json-without-a-heap) in a kernel or embedded library. Measure the caller-owned index before filling it, skip nested values, reject ambiguous object lookups and decode strings into bounded buffers.
 
 - [`bit_cast::<T>(value)`](docs/api/core.md#read-the-same-bits-as-another-numeric-type) preserves the bit pattern between equal-width integers and floats, including signed zero and NaN payloads. The playground keeps these payloads across direct bit casts. [`std math`](docs/api/math.md) uses the same operation for integer and floating-point words. `math.from_bits` still reads only the low 32 bits. Tests check that casts evaluate their operand once, reject malformed type names and preserve signed and floating-point words.

@@ -2050,6 +2050,10 @@ impl Parser {
         if job {
             self.declarations.typing.graph.bound(pos, signature.output, "send", signature.definition);
         }
+        // A server owns its request callback across concurrent dispatches.
+        // Reuse the task capture rules and keep the listener out of the task API.
+        let server = target == "rustv_modules::http::rv_serve";
+        let owned_callback = job || server;
         let retry = matches!(task, Some("retry" | "retry_until"));
         let callback_args: &[(usize, usize)] = match &standard {
             Some(operation) => operation.callbacks,
@@ -2089,10 +2093,13 @@ impl Parser {
                 _ => self.declarations.typing.input(&signature, start, position),
             };
             if let Some(arity) = arity {
-                if job
+                if owned_callback
                     && matches!(self.words.as_slice().first().and_then(|name| scope.bindings.get(name)), Some(Binding::Callback { .. } | Binding::FrozenCallback))
                 {
                     self.discard()?;
+                    if server {
+                        return Err("http.serve needs an owned function or a named function".into());
+                    }
                     return Err("spawned tasks need an owned function or a named function".into());
                 }
                 let inline = standard.is_some() || lantern.is_some() || declared.is_some();
@@ -2106,7 +2113,7 @@ impl Parser {
                     self.action_argument(scope, arity, stored)?
                 } else if stored {
                     self.forward_value(scope, arity)?
-                } else if job && (self.at("|") || self.at("||")) {
+                } else if owned_callback && (self.at("|") || self.at("||")) {
                     self.closure(scope, ClosureMode::Job(arity))?
                 } else {
                     // User and library callbacks accept AsyncFn. A task
@@ -2166,8 +2173,8 @@ impl Parser {
                 }
             }
         }
-        if target == "rustv_modules::http::rv_serve" && args.len() != 3 {
-            return Err("http.serve expects a listener, a connection limit and a named request handler".into());
+        if server && args.len() != 3 {
+            return Err("http.serve expects a listener, a connection limit and a request handler".into());
         }
         let count = call.count;
         let arguments = order.finish(self, pos + 2, target, args, call)?;

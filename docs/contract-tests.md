@@ -1848,10 +1848,13 @@ match. A malformed byte range requests the whole representation.
 
 Run `python3 tools/contracts.py stdlib.http stdlib.http_cursor stdlib.http_request stdlib.http_serve --stage 2 --cases 128 --seed 948181 --sdk-coverage --timeout 1200`
 to test a three-connection server. The first request fills the byte
-limit exactly and must return its original bytes. The next exceeds the
+limit exactly and must return its original bytes and the captured label,
+even after reassignment outside the handler. The next exceeds the
 limit by one byte and must get an empty 413 response. The final handler
 returns a private error. The client must receive an empty 500 response
 and the server must finish without cancellation.
+The `language.diagnostics` suite also checks inline and stored handlers,
+borrowed callbacks, invalid capture writes, arity and result types.
 The direct tests vary how many bytes a reader returns at once and
 check which error survives when a worker fails during shutdown.
 Run `python3 tools/contracts.py stdlib.http_cursor stdlib.http_serve --stage 2 --seed 948181 --cases 512 --sdk-coverage`.
