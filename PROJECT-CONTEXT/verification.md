@@ -1973,6 +1973,11 @@ last AC correction at the same byte offset must now work. Reserve the
 first 6,144 bytes of `out` for the encoded JPEG and use the rest for
 scratch space. The kernel host gives `work` only 4,096 bytes. Run
 `python3 tools/contracts.py kernel.photo_color --stage 2 --from-input 0 --cases 240 --timeout 1200`.
+In `test_kernel_photo_ac_refinement`, multiply each signed amplitude by
+its first horizontal or vertical cosine term. The table uses a quantizer
+of 12 and a scale of 1,000. Every expected sample is more than 0.02 from
+a rounding tie. At bit 13, a first coefficient of −4 reaches −32,768.
+A further AC correction would increase its magnitude and must fail.
 The band fixture uses two to sixteen blocks.
 Run `python3 tools/contracts.py kernel.photo_scans --stage 2 --from-input 0 --cases 240` to cross those widths
 with 8- and 16-bit tables, both refinement methods and all four edits.

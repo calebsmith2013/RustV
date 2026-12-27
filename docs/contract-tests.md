@@ -3560,7 +3560,10 @@ python3 tests/sdk/kernel_byte_order.py kernel.png kernel.png_deflate kernel.phot
   `test_kernel_photo_ink` with inputs 3, 4 and 5 to compare normal CMYK,
   inverted CMYK and neutral YCCK with full intensity. Inputs 0, 1 and 2
   must produce black with opaque alpha. The tests check 9- to 16-bit Huffman
-  codes and progressive scans that skip whole bands of coefficients.
+  codes and progressive scans that skip whole bands of coefficients. They
+  verify each pixel as a scan refines a horizontal wave and adds a vertical
+  one. Separate cases reach −32,768 and 32,767, reject a correction beyond
+  the signed range and check all three scan parameters in a sequential image.
   Repeated components, out-of-range samples, zero quantizers and
   short scans must fail.
 - [WebP tests](../tests/contracts/kernel/photo_transform.rv) check cropped

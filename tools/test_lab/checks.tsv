@@ -1823,3 +1823,7 @@ Integrity	stdlib.raster_ico	test_icon_directory_order	raster.decode raster.decod
 Input	stdlib.raster_ico	test_icon_core_palette	raster.decode raster.decode_as	Compare packed 1, 4 and 8 bit icon pixels against a three-byte palette and reject truncated colors or masks
 Integrity	stdlib.raster_ico	test_icon_bitfields	raster.decode raster.decode_as	Compare RGB565 colors for five header lengths, ignore row padding and reject a missing color mask
 Limits	stdlib.raster_ico	test_icon_bitmap_fields	raster.decode raster.decode_as	Reject invalid icon dimensions, bit depths, compression and palettes at both decoding entry points
+Limits	kernel.photo_scans	test_kernel_photo_dc_limits	kernel.native.photo_decode kernel.native.photo_layout	Check constant JPEG blocks through both signed DC limits, pixel saturation and invalid scan selectors or corrections
+Integrity	kernel.photo_scans	test_kernel_photo_ac_refinement	kernel.native.photo_layout kernel.native.photo_decode	Compare two progressive coefficients with a cosine reference and reject missing sign bits, incomplete corrections or excessive runs
+Limits	kernel.photo_scans	test_kernel_photo_ac_limits	kernel.native.photo_layout kernel.native.photo_decode	Check the saturated direction of the first two AC frequencies and reject a correction below the signed minimum
+Input	kernel.photo_scans	test_kernel_photo_sequential_fields	kernel.native.photo_decode	Compare neutral sequential JPEG pixels and reject changes to each of the three spectral parameters

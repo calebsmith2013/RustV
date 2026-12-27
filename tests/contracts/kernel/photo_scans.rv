@@ -380,3 +380,246 @@ export fn test_kernel_photo_bands(int n, native.View data, native.Buffer out,
     }
     0
 }
+
+// One gray block with a constant quantizer and a one-bit DC code.
+// The ordinary AC table also has one code. The two-code table adds
+// a second, longer code for end-of-band after a width-one symbol.
+fn photo_gray_frame(native.Buffer work, int w, int h, int marker, int q, bool two_ac) {
+    native.copy(work,0,hex"ffd8ffc2000b080001000101011100ffdb004300",0,20);
+    native.put_u8(work,3,marker);
+    native.put_u8(work,8,h);
+    native.put_u8(work,10,w);
+    native.fill_u8(work,20,64,q);
+    if two_ac {
+        let codes = hex"ffc4002700010000000000000000000000000000000010010100000000000000000000000000000100";
+        native.copy(work,84,codes,0,41);
+    } else {
+        let codes = hex"ffc40026000100000000000000000000000000000000100100000000000000000000000000000000";
+        native.copy(work,84,codes,0,40);
+    }
+}
+
+// The first DC difference is -4 or +3. All refinement bits are zero
+// for a negative value and one for a positive value. With 13 passes the
+// final coefficient is exactly -32768 or +32767. The quantizer is one.
+export fn test_kernel_photo_dc_limits(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let negative = n%2==0;
+    let level = 4+(n/2)%10;
+    let w = 1+_draw(n,0)%8;
+    let h = 1+_draw(n,1)%8;
+    photo_gray_frame(work,w,h,0xc2,1,false);
+    native.put_u8(work,105,if negative { 3 } else { 2 });
+    let scan = hex"ffda0008010100000000";
+    native.copy(work,124,scan,0,10);
+    native.put_u8(work,133,level);
+    native.put_u8(work,134,if negative { 0x3f } else { 0x7f });
+    let mut end = 135;
+    for i in 0..level {
+        let high = level-i;
+        native.copy(work,end,scan,0,10);
+        native.put_u8(work,end+9,(high<<4)+(high-1));
+        end = photo_end(work,end+10,if negative { 0 } else { 1 },1);
+    }
+    let file = native.slice(native.view(work),0,end+2);
+    let size = w*h*4;
+    let need = 9728+128;
+    let dst = native.region(work,512,size);
+    let pool = native.region(out,0,need);
+    let some(info) = native.photo_layout(file) else { return violation(report,b"DC frame"); };
+    if !info.progressive || info.pixels!=size || info.scratch!=need ||
+        native.photo_decode(file,dst,pool)!=some(0) {
+        return violation(report,b"DC coefficient at limit");
+    }
+    // The constant block divides the DC value by eight and rounds.
+    let delta = 1<<(level-1);
+    let gray = if negative { if delta>=128 { 0 } else { 128-delta } }
+               else { if delta>=128 { 255 } else { 128+delta } };
+    for i in 0..w*h {
+        if fixture_le32(native.view(dst),4*i)!=0xff000000+0x010101*gray {
+            return violation(report,b"DC rounding or saturation");
+        }
+    }
+    match (n/20)%10 {
+        0 {
+            native.put_u8(work,105,3);
+            native.put_u8(work,133,13);
+            // -5 or +4 at Al=13 exceeds signed coefficient storage.
+            native.put_u8(work,134,if negative { 0x2f } else { 0x4f });
+            native.put_u8(work,136,0xd9); // End after DC, with no later scan to reject.
+        }
+        1 { native.put_u8(work,105,12); } // DC magnitude wider than 11 bits
+        2 { native.put_u8(work,130,0x40); } // invalid DC selector
+        3 { native.put_u8(work,130,0x10); } // missing DC table
+        4 { native.put_u8(work,19,1); } // missing quantizer
+        5 { native.put_u8(work,131,1); native.put_u8(work,132,1); } // AC before DC
+        6 { native.put_u8(work,133,14); }
+        7 { native.put_u8(work,144,0x31); } // skipped refinement bit
+        8 { native.put_u8(work,145,255); native.put_u8(work,146,0xd9); } // missing correction
+        _ { native.put_u8(work,145,255); native.put_u8(work,146,0x01); }
+    }
+    if native.photo_decode(file,dst,pool)!=none() ||
+       !guard(native.region(work,end+2,510-end),0) || !guard(work,512+size) || !guard(out,need) {
+        return violation(report,b"invalid DC data or guards");
+    }
+    0
+}
+
+// The first AC pass places +2 or -2 at horizontal frequency one.
+// The next pass can change its magnitude to three and introduce a
+// vertical coefficient of either sign. Compare all 64 samples with
+// the two terms of the inverse cosine transform.
+export fn test_kernel_photo_ac_refinement(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let positive = n%2==1;
+    let correction = (n/2)%2;
+    let added = (n/4)%3;
+    photo_gray_frame(work,8,8,0xc2,12,true);
+    native.copy(work,125,hex"ffda00080101000000007f",0,11);
+    native.copy(work,136,hex"ffda0008010100010201",0,10);
+    native.put_u8(work,146,if positive { 0x6f } else { 0x2f });
+    let refine = hex"ffda0008010100010210";
+    native.copy(work,147,refine,0,10);
+    let prefix = if added==0 { 2 } else { added-1 };
+    native.put_u8(work,157,(prefix<<6)+(correction<<5)+31);
+    native.copy(work,158,hex"ffd9",0,2);
+    let file = native.slice(native.view(work),0,160);
+    let need = 9728+128;
+    let dst = native.region(work,256,256);
+    let pool = native.region(out,0,need);
+    let some(info) = native.photo_layout(file) else { return violation(report,b"AC frame"); };
+    if !info.progressive || info.pixels!=256 || info.scratch!=need ||
+       native.photo_decode(file,dst,pool)!=some(0) {
+        return violation(report,b"AC sign or correction");
+    }
+    // Round 1000 * 12 * cos((2*x+1)*pi/16) / (4*sqrt(2)).
+    // With these amplitudes no sample is within 0.02 of a half-integer.
+    let wave = array[2081i64,1764i64,1179i64,414i64,-414i64,-1179i64,-1764i64,-2081i64];
+    let magnitude = bit_cast::<i64>(2+correction);
+    let horizontal = if positive { magnitude } else { 0i64-magnitude };
+    let vertical = if added==0 { 0i64 } else if added==1 { -1i64 } else { 1i64 };
+    for y in 0..8 {
+        for x in 0..8 {
+            let expected = (128500i64+horizontal*wave[x]+vertical*wave[y])/1000i64;
+            let pixel = 0xff000000+0x010101*bit_cast::<int>(expected);
+            if fixture_le32(native.view(dst),4*(y*8+x))!=pixel {
+                return violation(report,b"AC coefficient or pixel order");
+            }
+        }
+    }
+
+    // Replace only the refinement table. A single long code can use
+    // all remaining bits before the end marker, or leave one sign bit.
+    let mode = (n/12)%8;
+    let symbols = array[0,0x10,1,2,0xf0,0x11,1,1];
+    let symbol = symbols[mode];
+    native.copy(work,147,hex"ffc4001410",0,5);
+    native.fill_u8(work,152,16,0);
+    native.put_u8(work,if mode==6 { 158 } else { 159 },1);
+    native.put_u8(work,168,symbol);
+    native.copy(work,169,refine,0,10);
+    native.put_u8(work,179,if mode==7 { 128 } else { 0 });
+    let mut end = 180;
+    if mode==4 || mode==5 {
+        native.put_u8(work,end,0x3f); // Run extends beyond coefficient two.
+        end += 1;
+    }
+    native.copy(work,end,hex"ffd9",0,2);
+    if native.photo_decode(native.slice(native.view(work),0,end+2),dst,pool)!=none() ||
+       !guard(native.region(work,end+2,254-end),0) || !guard(work,512) || !guard(out,need) {
+        return violation(report,b"invalid AC refinement or guards");
+    }
+    0
+}
+
+// One AC coefficient at -4 * 2^13 is representable. The next bit
+// may leave it unchanged, but increasing its magnitude must fail.
+// At +3 * 2^13 either correction fits. Both magnitudes saturate every
+// sample, with the sign reversing halfway across the chosen axis.
+export fn test_kernel_photo_ac_limits(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let band = 1+n%2;
+    let w = 5+_draw(n,0)%4;
+    let h = 5+_draw(n,1)%4;
+    photo_gray_frame(work,w,h,0xc2,1,false);
+    native.copy(work,124,hex"ffda00080101000000007f",0,11);
+    native.copy(work,135,hex"ffda000801010001010d",0,10);
+    native.put_u8(work,142,band);
+    native.put_u8(work,143,band);
+    // Restore the end-of-band symbol for the refinement scan.
+    native.copy(work,146,hex"ffc40014100100000000000000000000000000000000",0,22);
+    native.copy(work,168,hex"ffda00080101000101dc3fffd9",0,13);
+    native.put_u8(work,175,band);
+    native.put_u8(work,176,band);
+    let file = native.slice(native.view(work),0,181);
+    let size = 4*w*h;
+    let need = 9728+128;
+    let dst = native.region(work,256,size);
+    let pool = native.region(out,0,need);
+    let some(info) = native.photo_layout(file) else { return violation(report,b"AC limit frame"); };
+    if !info.progressive || info.pixels!=size || info.scratch!=need {
+        return violation(report,b"AC limit workspace");
+    }
+    for attempt in 0..4 {
+        let negative = attempt<2;
+        let correct = attempt%2==1;
+        native.put_u8(work,123,if negative { 3 } else { 2 });
+        native.put_u8(work,145,if negative { 0x3f } else { 0x7f });
+        native.put_u8(work,178,if correct { 0x7f } else { 0x3f });
+        native.fill_u8(dst,0,size,0xa5);
+        let status = native.photo_decode(file,dst,pool);
+        if negative && correct {
+            if status!=none() { return violation(report,b"AC correction below signed minimum"); }
+            continue;
+        }
+        if status!=some(0) { return violation(report,b"valid AC limit"); }
+        for y in 0..h {
+            for x in 0..w {
+                let coord = if band==1 { x } else { y };
+                let pixel = if (coord<4)==negative { 0xff000000 } else { 0xffffffff };
+                if fixture_le32(native.view(dst),4*(y*w+x))!=pixel {
+                    return violation(report,b"saturated AC axis");
+                }
+            }
+        }
+    }
+    if !guard(native.region(work,181,75),0) || !guard(work,256+size) || !guard(out,need) {
+        return violation(report,b"AC limit guards");
+    }
+    0
+}
+
+// A sequential scan must include the whole block in one pass. Change
+// each of its three spectral parameters independently of the codec.
+export fn test_kernel_photo_sequential_fields(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let w = 1+n%8;
+    let h = 1+(n/8)%8;
+    photo_gray_frame(work,w,h,0xc0,1,false);
+    native.copy(work,124,hex"ffda0008010100003f003fffd9",0,13);
+    let file = native.slice(native.view(work),0,137);
+    let need = 9728+64;
+    let size = w*h*4;
+    let dst = native.region(work,160,size);
+    let pool = native.region(out,0,need);
+    if native.photo_decode(file,dst,pool)!=some(0) {
+        return violation(report,b"valid sequential header");
+    }
+    for i in 0..w*h {
+        if fixture_le32(native.view(dst),4*i)!=0xff808080 {
+            return violation(report,b"sequential gray");
+        }
+    }
+    for i in 0..3 {
+        let value = if i==1 { 63 } else { 0 };
+        native.put_u8(work,131+i,value^(1+_draw(n,i)%255));
+        if native.photo_decode(file,dst,pool)!=none() {
+            return violation(report,b"accepted partial sequential scan");
+        }
+        native.put_u8(work,131+i,value);
+    }
+    if !guard(native.region(work,137,23),0) || !guard(work,160+size) || !guard(out,need) {
+        return violation(report,b"sequential guards");
+    }
+    0
+}
