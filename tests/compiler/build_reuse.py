@@ -53,6 +53,21 @@ with tempfile.TemporaryDirectory(prefix="rustv-reuse-") as temp:
     build(reversed(sources))
     assert identity() == initial, "unchanged sources relinked"
 
+    # Missing, truncated and oversized attributes require a rebuild.
+    # Subsequent builds can reuse the recovered 64-byte receipt.
+    for value in (None, b"x" * 63, b"x" * 65):
+        if value is None:
+            os.removexattr(out, "user.rustv.build.v1")
+        else:
+            os.setxattr(out, "user.rustv.build.v1", value)
+        damaged = identity()
+        build()
+        initial = identity()
+        assert initial != damaged and out.read_bytes() == original
+        assert len(os.getxattr(out, "user.rustv.build.v1")) == 64
+        build()
+        assert identity() == initial
+
     build(compiler=[*driver, "-O"])
     optimized = identity()
     assert optimized != initial and marker() == "one"

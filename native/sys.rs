@@ -3,6 +3,8 @@
 use std::{io, path::Path};
 
 #[cfg(target_os = "linux")]
+pub mod attributes;
+#[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::{filesystem_type, open_at};

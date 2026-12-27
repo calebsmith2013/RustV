@@ -22,3 +22,6 @@ tools reading the internal adapter directly should use `rustv_std::rv_space`
 for the normalized seven fields. The Unix adapter now returns the block
 size, fragment size and six counters. The Windows adapter returns the
 three byte counts from `disk_free_space`.
+
+[Linux attributes](attributes.rs) reads and writes a build receipt on
+an open file. The bundled driver uses the adapter without linking the SDK.

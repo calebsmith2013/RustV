@@ -1,7 +1,7 @@
 // Freshness for executables built with the bundled Linux backend. The receipt
 // lives on the executable inode and is published with it in one rename.
 use crate::sdk_digest::Sha256;
-use rustix::fs::{fgetxattr, fsetxattr, OFlags, XattrFlags};
+use rustv_sys::attributes;
 use std::env;
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, ErrorKind};
@@ -9,7 +9,12 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-const ATTRIBUTE: &str = "user.rustv.build.v1";
+#[allow(unused, nonstandard_style)]
+mod flags {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/driver_open.rs"));
+}
+
+const ATTRIBUTE: &std::ffi::CStr = c"user.rustv.build.v1";
 type Hash = [u8; 32];
 
 fn field(hash: &mut Sha256, data: &[u8]) {
@@ -96,8 +101,8 @@ pub struct BuildKey {
 // Output aliases and special files retain the underlying linker's semantics.
 pub fn replaceable_output(path: &Path) -> bool {
     match path.symlink_metadata() {
-        Ok(meta) => meta.is_file() && meta.nlink() == 1,
-        Err(err) => err.kind() == ErrorKind::NotFound,
+        Ok(meta) => super::scanner::rv_reusable_output(Some((meta.is_file(), meta.nlink())), false),
+        Err(err) => super::scanner::rv_reusable_output(None, err.kind() == ErrorKind::NotFound),
     }
 }
 
@@ -146,19 +151,9 @@ impl BuildKey {
             // User-selected backends, instrumentation and loader overrides can
             // have additional file inputs or observable compiler side effects.
             let name = k.as_bytes();
-            if [
-                b"LD_".as_slice(),
-                b"LLD_",
-                b"RUSTC_",
-                b"LLVM_",
-                b"LIBRARY_PATH",
-                b"COMPILER_PATH",
-                b"GCC_EXEC_PREFIX",
-                b"GLIBC_TUNABLES",
-            ]
-            .iter()
-            .any(|prefix| name.starts_with(prefix))
-            {
+            // The prefixes are ASCII. Match them even before a non-UTF-8
+            // suffix, but keep hashing the original name and value.
+            if super::scanner::rv_reuse_override(k.to_string_lossy().into_owned()) {
                 return None;
             }
             field(&mut hash, name);
@@ -196,37 +191,33 @@ impl BuildKey {
     }
 
     pub fn matches(&self, path: &Path) -> bool {
-        let Ok(mut file) = OpenOptions::new()
-            .read(true)
-            .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
-            .open(path)
-        else {
+        let Some(bits) = flags::rv__unix_sample_flags("linux".into(), env::consts::ARCH.into()) else {
+            return false;
+        };
+        let Ok(mut file) = OpenOptions::new().read(true).custom_flags(bits as i32).open(path) else {
             return false;
         };
         let mut saved = [0; 64];
-        if fgetxattr(&file, ATTRIBUTE, &mut saved[..]) != Ok(saved.len()) || saved[..32] != self.key
-        {
-            return false;
-        }
+        let length = attributes::read(&file, ATTRIBUTE, &mut saved).unwrap_or(0);
         let Ok(start) = file.metadata() else {
             return false;
         };
-        if !start.is_file() || self.receipt(&mut file).ok() != Some(saved) {
-            return false;
-        }
-        path.symlink_metadata().is_ok_and(|end| {
-            start.dev() == end.dev()
-                && start.ino() == end.ino()
-                && start.ctime() == end.ctime()
-                && start.ctime_nsec() == end.ctime_nsec()
-        })
+        let identity = |m: &Metadata| (m.dev(), m.ino(), m.ctime() as u64, m.ctime_nsec() as u64);
+        super::scanner::rv_reuse_executable(
+            length as u64,
+            saved[..32] == self.key,
+            start.is_file(),
+            identity(&start),
+            || self.receipt(&mut file).ok() == Some(saved),
+            || path.symlink_metadata().ok().map(|end| identity(&end)),
+        )
     }
 
     pub fn record(&self, staged: &Path) -> io::Result<()> {
         if sdk_inputs(&self.sdk)? == self.sdk_hash {
             let mut file = File::open(staged)?;
             let value = self.receipt(&mut file)?;
-            fsetxattr(&file, ATTRIBUTE, &value, XattrFlags::empty())?;
+            attributes::write(&file, ATTRIBUTE, &value)?;
         }
         Ok(())
     }

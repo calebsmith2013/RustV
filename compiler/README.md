@@ -13,3 +13,6 @@ find a [compiler contract](../tests/contracts/compiler/README.md) and run
 it through [Test Lab](../tools/test_lab/README.md). Use
 `make check-bootstrap` to check agreement between stages. See the
 [architecture notes](../PROJECT-CONTEXT/architecture.md) for dependencies.
+
+[Build reuse](build_reuse.rv) checks executable identity, build records
+and tool overrides for the bundled Linux compiler.

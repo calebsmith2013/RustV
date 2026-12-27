@@ -157,6 +157,7 @@
 
 - Install the [portable HTTP client](docs/portable-sdk.md#add-the-http-client) with `rustv sdk add http` or `--from DIRECTORY`. Native kits can use the 24 `std http` client calls, including HTTPS, bounded streams and deadlines. Server calls require the full SDK.
 
+- The bundled Linux compiler uses RustV to decide when to reuse an executable. Missing or incomplete build records trigger a rebuild. Its driver can build without compiling the SDK libraries or linking `rustix`.
 - Measure clean, unchanged and edited source SDK builds with [`tools/bench_sdk.py`](PROJECT-CONTEXT/verification.md#time-the-sdk-build-itself). The tool checks which edits change the compiler and reports elapsed and CPU seconds for each build.
 
 - The [`directory_tree` SDK package](docs/api/directory_tree.md) walks directories in bounded batches with a shared cursor. It reports depth, entry kind and skipped items, and leaves symbolic links unexpanded. The package and `fs.copy_tree` share a RustV walker that limits open directory streams to ten.

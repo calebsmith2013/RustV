@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_reusable_output() -> result<unit> {
+    trials(|n| {
+        for missing in [false,true] {
+            test.equal(reusable_output(none(),missing),missing);
+            for regular in [true,false] {
+                for links in [0,1,n%100+2] {
+                    test.equal(reusable_output(some((regular,links)),missing),regular && links==1);
+                }
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_reuse_environment() -> result<unit> {
+    trials(|n| {
+        let suffix = int_text(n);
+        for label in ["LD_","LLD_","RUSTC_","LLVM_","LIBRARY_PATH",
+                      "COMPILER_PATH","GCC_EXEC_PREFIX","GLIBC_TUNABLES"] {
+            test.equal(reuse_override(label),true);
+            test.equal(reuse_override(label+suffix),true);
+            test.equal(reuse_override(suffix+label),false);
+        }
+        for label in ["LD","ld_","LLVM","RUSTC","PATH","LIBRARY","GLIBC","環境"] {
+            test.equal(reuse_override(label+suffix),false);
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_reuse_receipt() -> result<unit> {
+    trials(|n| {
+        let dev = draw(n,0);
+        let inode = draw(n,1);
+        let sec = draw(n,2);
+        let ns = draw(n,3);
+        let start = (dev,inode,sec,ns);
+        for length in [0,63,64,65] {
+            for key in [true,false] {
+                for regular in [true,false] {
+                    for equal in [true,false] {
+                        let mut reads = 0;
+                        let mut visits = 0;
+                        let fresh = reuse_executable(length,key,regular,start,
+                            || { reads += 1; equal },|| { visits += 1; some(start) });
+                        let read = length==64 && key && regular;
+                        test.equal(fresh,read && equal);
+                        test.equal(reads,if read { 1 } else { 0 });
+                        test.equal(visits,if read && equal { 1 } else { 0 });
+                    }
+                }
+            }
+        }
+        for end in [(dev^1,inode,sec,ns),(dev,inode^1,sec,ns),
+                    (dev,inode,sec^1,ns),(dev,inode,sec,ns^1)] {
+            test.equal(reuse_executable(64,true,true,start,|| true,|| some(end)),false);
+        }
+        test.equal(reuse_executable(64,true,true,start,|| true,|| none()),false);
+        ok(())
+    })
+}

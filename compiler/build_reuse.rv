@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Missing outputs may be created. Never replace a symlink, special
+// file or a regular file with another link to its inode.
+fn reusable_output(option<(bool,int)> entry, bool missing) -> bool {
+    if let some((regular,links)) = entry { return regular && links==1; }
+    missing
+}
+
+// These variables can select tools, add inputs or enable compiler side
+// effects outside a build receipt. Keep the original bytes for hashing.
+fn reuse_override(text name) -> bool {
+    for prefix in ["LD_","LLD_","RUSTC_","LLVM_","LIBRARY_PATH",
+                   "COMPILER_PATH","GCC_EXEC_PREFIX","GLIBC_TUNABLES"] {
+        if utf8.starts_with(name,prefix) { return true; }
+    }
+    false
+}
+
+// Delay the content check until the complete receipt and key match.
+// Recheck the name after reading the open handle. Device, inode and both
+// parts of the change time must match the initial observation.
+fn reuse_executable(int length, bool key, bool regular, (int,int,int,int) start,
+                    mut fn() -> bool contents, mut fn() -> option<(int,int,int,int)> finish) -> bool {
+    if length!=64 || !key || !regular || !contents() { return false; }
+    if let some(end) = finish() { return end==start; }
+    false
+}

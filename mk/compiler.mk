@@ -76,11 +76,18 @@ build/sdk_image-stage2.rs: build/rustv1
 build/rustv1: $(COMPILER_SOURCES) $(STAGE1) build/sdk_image.rs
 	$(call compile_stage,)
 
-DRIVER_LIBS = $(foreach name,rustix,--extern $(name)=build/$(filter stdlib-deps/lib$(name)-%.rlib,$(file <build/sdk-deps.list)))
+# The bundled compiler needs the system adapter before the SDK exists.
+build/driver-sys/librustv_sys.rlib: native/sys.rs native/attributes.rs native/linux.rs native/space.rs build/toolchain.id
+	@mkdir -p "$(@D)"
+	$(call compile_staged,rustc --edition=2021 -C target-feature=+crt-static --crate-name rustv_sys --crate-type=rlib $<)
+
+build/driver_open.rs: core/fs/unix_open.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $<)
+
 build/rustv-linux-driver: export RUSTV_CORE_DIR := $(abspath build)
 build/rustv-linux-driver: $(COMPILER_SOURCES) bootstrap/build_reuse.rs bootstrap/sdk_digest.rs \
-    stdlib/modules/hash/sha256_stream.rs $(STAGE1) build/sdk_image.rs build/digests.rs build/sdk-deps.list
-	$(call compile_stage,, -C opt-level=2 -C target-feature=+crt-static --cfg bundled_driver -L dependency=build/stdlib-deps $(DRIVER_LIBS))
+    stdlib/modules/hash/sha256_stream.rs $(STAGE1) build/sdk_image.rs build/digests.rs build/driver_open.rs build/driver-sys/librustv_sys.rlib
+	$(call compile_stage,, -C opt-level=2 -C target-feature=+crt-static --cfg bundled_driver --extern rustv_sys=build/driver-sys/librustv_sys.rlib)
 
 build/rustv-linker: bootstrap/linux_linker.rs build/toolchain.id
 	$(call compile_staged,rustc --edition=2021 -C target-feature=+crt-static $<)
