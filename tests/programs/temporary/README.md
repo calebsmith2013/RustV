@@ -9,7 +9,10 @@ color and random adapters. It passes slices of different lengths, including
 an empty slice, and checks the byte on each side. This tests the exported
 interface and slice bounds. It cannot measure the quality of randomness.
 
-From the repository root, generate the file policy, native handles and test targets and run both targets.
+The [Cargo test entry](../../../bootstrap/native_test.rs) loads the generated
+entropy test from `RUSTV_CORE_DIR`. For a portable build, use the absolute
+path to `build/portable-generated/<target>`. For a local build, generate the
+file policy, native handles and both tests from the repository root.
 
 ```sh
 make build/vendor.toml temporary-sources

@@ -650,7 +650,11 @@ creation and guard lifetimes for `temp_space` and `fs.temporary_in`.
 The [entropy integration test](../tests/programs/temporary/README.md) needs
 the output of `make temporary-sources` and an absolute `RUSTV_CORE_DIR`.
 The command lowers the native handles and cross-package tests, then
-Cargo can run the `entropy` target in `build/rustv_temp_test_entropy.rs`.
+Cargo discovers `bootstrap/native_test.rs` from the manifest. The
+entry includes `rustv_temp_test_entropy.rs` from `RUSTV_CORE_DIR` so
+`cargo test -p rustv_temp` also works in the portable SDK job where
+the sources are in `build/portable-generated/<target>`. Keep this a
+separate crate to check the exported provider.
 Keep the production targets in `mk/library.mk` and
 `tools/sdk_packages.py:TEMPORARY_HOST` together. A 0.0.2 kit needs
 these same handles when installing SQLite storage for the first time.

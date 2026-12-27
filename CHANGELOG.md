@@ -442,6 +442,7 @@
 
 ### Fixed
 
+- Portable SDK builds now load the temporary-file entropy test from the selected target’s generated sources, even on a clean checkout.
 - Test Lab no longer reports the [temporary file tests](tests/programs/temporary/README.md) as unassigned library functions. The package tests and the external entropy test still run from the same build targets.
 - The [runtime](stdlib/tests/) and [module test guides](stdlib/modules/tests/unit/) document where to run private checks. Cargo runs the SDK module unit tests in their owning modules without trying to build them a second time as standalone programs. The portable integration test remains discoverable on macOS and Windows. SDK documentation tests resolve generated HTTP record imports within the library.
 - [SDK coverage](docs/contract-tests.md) reports color debug and display formatting separately when both implement `fmt` on the same type. [Browser adapter tests](docs/contract-tests.md#check-browser-adapters-and-packed-pixels) exercise the browser-only color, raster and SDL functions in a separate host build. They check packed pixels, clipped copies, stream storage and stereo output limits.

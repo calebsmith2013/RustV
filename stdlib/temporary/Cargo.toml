@@ -10,7 +10,7 @@ path = "../../bootstrap/native_library.rs"
 
 [[test]]
 name = "entropy"
-path = "../../build/rustv_temp_test_entropy.rs"
+path = "../../bootstrap/native_test.rs"
 
 [features]
 contract-probes = ["dep:rustv_std"]
