@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+host fn direct_record(bool stamp, text source, text expected, int width, int capacity) -> result<unit>;
+host fn direct_rejected(text source, int width) -> bool;
+host fn direct_model(int n) -> result<text>;
+
+// Vary the read size and the write boundary independently. A short
+// destination can end between the bytes of a single Unicode character.
+fn test_json_direct_records() -> result<unit> {
+    trials(|n| {
+        let width = 1+n%17;
+        let decimal = int_text(n);
+        let note = if n%2==0 { "\"雪\\n\\\"x\"" } else { "null" };
+        let row = "{\"id\":"+decimal+",\"note\":"+note+"}";
+        let source = if n%2==0 { "{\"note\":"+note+",\"id\":"+decimal+"}" }
+                     else { "{\"id\":"+decimal+"}" };
+        let size = text.byte_len(row);
+        for capacity in [0,draw(n,1)%size,size-1,size,size+1] {
+            direct_record(true,source,row,width,capacity)?;
+        }
+        for invalid in ["{}","{\"id\":-1}","{\"id\":18446744073709551616}",
+                        "{\"id\":0,\"id\":1}","{\"id\":true}","{\"id\":1,\"extra\":0}",
+                        row+" 1","{\"id\":"+decimal+",\"note\":"+note] {
+            test.expect(direct_rejected(invalid,width),"accepted invalid record");
+        }
+        let tag = if n%2==0 { "{\"Ok\":"+decimal+"}" } else { "{\"Err\":\"end\"}" };
+        let values = "[[0,"+decimal+"],[0,255],[1,2],true,[255,0],{\"k\":1},"+tag+
+                     ",\"dir/雪\",[false,null],null,1.5]";
+        let length = text.byte_len(values);
+        direct_record(false,values,values,width,length)?;
+        direct_record(false,values,values,width,n%length)?;
+        test.equal(direct_model(n)?,"null Array [Number("+decimal+")] {\"x\":"+decimal+"}");
+        ok(())
+    })
+}

@@ -194,6 +194,12 @@ for suite_name, required in {
     "stdlib.socket_retry": {"stdlib/modules/net/net_host.rv", "tests/contracts/socket_retry_fixture.rv"},
     "stdlib.socket_ready": {"stdlib/modules/platform/socket_ready.rv", "stdlib/modules/net/tcp_stream.rv",
                             "tests/contracts/socket_ready_fixture.rv"},
+    "stdlib.json_direct": {
+        "tests/contracts/record_fixture.rv", "core/json/json_encode.rv", "core/json/json_binding.rv",
+        "core/json/json_groups.rv", "core/json/json_scan.rv", "core/runtime/record_adapter.rv",
+        "stdlib/modules/json/record_binding.rv", "stdlib/modules/json/record_collections.rv",
+        "stdlib/modules/json/record_pages.rv", "stdlib/modules/json/api.rv", "stdlib/modules/json/value.rv",
+    },
     "stdlib.csv_columns": {"stdlib/modules/csv/csv_typed.rv", "tests/contracts/csv_columns_fixture.rv"},
     "stdlib.bsd_watch": {"tests/contracts/bsd_fixture.rv", "tests/contracts/bsd_device.rv",
                          "tests/contracts/bsd_queue.rv", "stdlib/modules/fs/watch_bsd.rv",
@@ -2008,7 +2014,7 @@ impl<T: Writer> Writer for Buffer<T> {
     # even without SDK probes. Give it its own build and replay process.
     chosen = contracts.select(report["suites"], [
         "stdlib.blocking_dispatch", "stdlib.serial_dispatch", "stdlib.timer_dispatch",
-        "stdlib.runtime_dispatch", "stdlib.system_handles",
+        "stdlib.runtime_dispatch", "stdlib.system_handles", "stdlib.json_direct",
         "stdlib.replay_dispatch", "stdlib.channel_errors",
         "stdlib.pcm_output", "stdlib.socket_io", "stdlib.socket_retry", "stdlib.socket_ready",
         "stdlib.csv_columns", "stdlib.pipe_jobs", "stdlib.pipe_queue", "stdlib.local_frames",
@@ -2111,6 +2117,11 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([runtime], replay, None, frozen)
     assert runtime["passed"], runtime["error"]
     assert runtime["results"]["test_runtime_dispatch"]["inputs"] == 1
+    binding, = [s for s in chosen if s["name"] == "stdlib.json_direct"]
+    assert binding["properties"] == ["test_json_direct_records"]
+    contracts.run_batch([binding], replay, None, frozen)
+    assert binding["passed"], binding["error"]
+    assert binding["results"]["test_json_direct_records"]["inputs"] == 1
     contracts.run_batch([paused], replay, None, frozen)
     assert paused["passed"], paused["error"]
     assert paused["results"]["test_paused_driver"]["inputs"] == 1

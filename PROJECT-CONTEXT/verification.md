@@ -655,6 +655,15 @@ and `_key_index` outside measured inputs even when every test passes.
 writer and checks absolute byte positions across refills. Snapshot
 errors can omit the field path included in a text decoder error.
 
+Run `python3 tools/contracts.py stdlib.json_direct --stage 2 --cases 256 --sdk-coverage --timeout 1200`.
+The full SDK selects Serde. To measure the direct binding on the same
+machine, `tools/contract_adapters.py` builds the record section of
+`stdlib/modules/json/api.rv` without `serde-records`. Keep the production
+layout, collection and page implementations in the measured set.
+`tests/contracts/record_fixture.rv` supplies a two-field layout and a
+bounded slice. Check the exact prefix and both guards even on short writes.
+The adapter measures the linked bodies separately from SDK calls.
+
 In `stdlib.json_roundtrip` exercise both entries of a generated
 integer and exponent pair and reject the next array index. Check that
 `json.decode_at` reports the exact path on a narrowing overflow.

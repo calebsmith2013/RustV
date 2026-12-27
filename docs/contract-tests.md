@@ -1892,6 +1892,18 @@ also split the edited bytes into chunks and check the offset, the
 remaining bytes and the result of reading a complete document. Other
 edits change a result tag, a CSV field, a quote or a record terminator.
 
+The [direct record tests](../tests/contracts/stdlib/json_direct.rv)
+run the RustV binding even when the installed SDK uses Serde. They read
+one record from text, a value tree and pages of 1 to 17 bytes. They check
+missing, duplicate and unknown fields, unsigned integer overflow and
+trailing input. Each write must preserve the exact prefix that fits,
+even if it ends inside a UTF-8 character. Bytes on either side of the
+destination and any unused space must remain unchanged.
+
+```sh
+python3 tools/contracts.py stdlib.json_direct --stage 2 --cases 256 --sdk-coverage --timeout 1200
+```
+
 The [number tests](../tests/contracts/stdlib/json_roundtrip.rv) check
 the bits of halfway values, subnormals and negative zero, and reject
 overflow. A direct `f32` read rounds the input digits once. A real

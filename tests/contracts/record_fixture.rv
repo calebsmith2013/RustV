@@ -1,0 +1,142 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Link the direct record codec even when the installed SDK uses Serde.
+use rustv_std::prelude::*;
+use rustv_modules::{io, math, text};
+
+mod csv_format {
+    pub mod codec {
+        include!("csv.rs");
+    }
+}
+mod json_scan {
+    include!("json_source_host.rs");
+    include!("json_scan.rs");
+}
+#[path = "json_direct.rs"]
+mod json;
+
+mod host {
+    use super::json::{self, record};
+    use record::{Decoded, Pack, Reader, Row, Unpack, Visit};
+    use rustv_std::{RvArray, RvBox, RvList, RvMap, RvSet};
+    use std::{io::BufReader, path::PathBuf, sync::{Arc, OnceLock}};
+
+    // Match the two-slot layout emitted for a record with one optional field.
+    #[derive(Clone)]
+    struct Stamp {
+        int id,
+        option<text> note,
+    }
+
+    impl Visit for Stamp {
+        fn visit(&self, &mut dyn Row row) -> result<(), text> {
+            row.field("id", &self.id)?;
+            row.field("note", &self.note)
+        }
+    }
+
+    impl Unpack for Stamp {
+        fn unpack(Reader input) -> Decoded<Self> {
+            static LAYOUT: OnceLock<record::Layout> = OnceLock::new();
+            let layout = LAYOUT.get_or_init(|| record::layout(
+                "Stamp", &["id", "note"], &[("id", 0), ("note", 1)], true,
+            ));
+            let mut id = none();
+            let mut note = none();
+            let fields = input.fields(layout, |slot, child| match slot {
+                0 => child.slot(&mut id),
+                1 => child.slot(&mut note),
+                _ => unreachable!(),
+            })?;
+            let value = Self { id: fields.required(0, id)?, note: fields.required(1, note)? };
+            ok((value, fields.position()))
+        }
+    }
+
+    // Decode every representation to a typed value. Compare the independent
+    // spelling supplied by the property with both output paths.
+    async fn check<T: Clone + json::Record>(
+        &str source, &str expected, usize width, usize capacity,
+    ) -> result<(), text> {
+        let mut input = BufReader::with_capacity(width, source.as_bytes());
+        let paged = record::read_pages::<T>(&mut input)?;
+        let flat = await_rust(json::rv_decode::<T>(source.to_owned()))?;
+        let tree = await_rust(json::rv_parse(source.to_owned()))?;
+        let bound = await_rust(json::rv_from_value::<T>(tree))?;
+        let restored = await_rust(json::rv_deserialized::<T>(paged.pack()?))?;
+        for value in [paged.clone(), flat, bound, restored] {
+            let actual = await_rust(json::rv_encode_record(value))?;
+            if actual != expected {
+                return err(format!("expected {expected}, got {actual}"));
+            }
+        }
+        // Preserve both sentinels on short, exact and overlong destinations.
+        let limit = capacity.min(expected.len() + 1);
+        let mut bytes = vec![0xfe; limit + 2];
+        let mut target = &mut bytes[1..limit+1];
+        let written = record::write_message(&mut target, &paged);
+        let used = limit - target.len();
+        if written.is_ok() != (limit >= expected.len()) ||
+            used != limit.min(expected.len()) ||
+            bytes[0] != 0xfe || bytes[1..1+used] != expected.as_bytes()[..used] ||
+            bytes[1+used..].iter().any(|&b| b != 0xfe) {
+            return err(format!("unexpected record write at {used}/{limit}"));
+        }
+        ok(())
+    }
+
+    type RowValues = (
+        RvList<int>, RvArray<u8, 2>, RvSet<int>, RvBox<bool>, Arc<[u8]>,
+        RvMap<text, int>, result<int, text>, PathBuf, json::Value, (), f64,
+    );
+
+    pub async fn rv_direct_record(bool stamp, text source, text expected, int width, int capacity)
+        -> result<(), text> {
+        let width = width as usize;
+        let capacity = capacity as usize;
+        if stamp {
+            await_rust(check::<Stamp>(&source, &expected, width, capacity))
+        } else {
+            await_rust(check::<RowValues>(&source, &expected, width, capacity))
+        }
+    }
+
+    // Malformed records must fail with both a contiguous and a paged source.
+    pub async fn rv_direct_rejected(text source, int width) -> bool {
+        let mut input = BufReader::with_capacity(width as usize, source.as_bytes());
+        let page = record::read_pages::<Stamp>(&mut input);
+        let flat = await_rust(json::rv_decode::<Stamp>(source));
+        page.is_err() && flat.is_err()
+    }
+
+    pub async fn rv_direct_model(int n) -> result<text, text> {
+        let null = json::Value::default();
+        let list = await_rust(json::rv_parse(format!("[{n}]")))?;
+        let tree = json::parse_row(format!("{{\"x\":{n}}}"))?;
+        if null.as_array().is_some() || null.as_object().is_some() ||
+            list.as_array().map(|v| v.len()) != some(1) ||
+            tree.as_object().and_then(|v| v.get("x")).and_then(|v| v.as_u64()) != some(n) {
+            return err("unexpected JSON view".into());
+        }
+        let value = json::Value::try_from(1.5).map_err(|_| "missing finite value")?;
+        let number = record::from_toml::<f64>(value)?;
+        if number != 1.5 || json::Value::try_from(f64::INFINITY).is_ok() {
+            return err("JSON number conversion".into());
+        }
+        ok(format!("{null} {list:?} {tree}"))
+    }
+}
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(problem) = await_rust(rv_test_json_direct_records()) {
+            eprintln!("{problem}");
+            eprintln!("FAILED  test_json_direct_records");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_json_direct_records");
+        std::process::ExitCode::SUCCESS
+    }))
+}

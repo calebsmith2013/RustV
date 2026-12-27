@@ -14,6 +14,20 @@ SYSTEM = "stdlib.system_handles"
 RUNTIME = "stdlib.runtime_dispatch"
 CHANNEL = "stdlib.channel_errors"
 PARQUET = "stdlib.parquet_records"
+JSON_DIRECT = "stdlib.json_direct"
+JSON_SCAN = ("bytes/utf8_decode", "json/json_string", "json/json_path", "json/json_scan",
+             "json/json_raw", "json/json_pages", "json/json_stream", "json/json_value",
+             "text/decimal_parse", "json/json_numbers", "json/json_parse", "json/json_typed",
+             "json/json_access", "json/json_compact", "json/json_binding", "json/json_groups")
+JSON_DECIMAL = ("text/decimal_parse", "text/decimal_shortest", "csv/csv_float")
+JSON_ENCODER = ("json/json", "runtime/record_values", "runtime/record_adapter", "json/json_encode")
+JSON_SUPPORT = {
+    "json_source_host.rs": "stdlib/modules/json/source.rv",
+    "json_pages_host.rs": "stdlib/modules/json/pages.rv",
+    "record_nodes_host.rs": "stdlib/modules/json/nodes.rv",
+    "json_typed.rs": "stdlib/modules/json/typed.rv",
+}
+JSON_API = "stdlib/modules/json/api.rv"
 CODECS = "stdlib.codec_streams"
 METRICS = "stdlib.metric_adapters"
 SOCKET = "stdlib.socket_io"
@@ -72,6 +86,7 @@ HOST = {
     BSD: "tests/contracts/bsd_fixture.rv",
     LOCAL: "tests/contracts/local_fixture.rv",
     COLUMNS: "tests/contracts/csv_columns_fixture.rv",
+    JSON_DIRECT: "tests/contracts/record_fixture.rv",
     CODECS: "tests/contracts/codec_fixture.rv",
     METRICS: "tests/contracts/metric_fixture.rv",
     WEB: "tests/contracts/web_fixture.rv",
@@ -137,6 +152,8 @@ SOURCES = {
     RETRY: {"fallback.rs": "stdlib/modules/net/net_host.rv"},
     READY: {"socket_ready.rs": "stdlib/modules/platform/socket_ready.rv",
             "tcp_wait.rs": "stdlib/modules/net/tcp_stream.rv"},
+    JSON_DIRECT: {f"json_{stem}.rs": f"stdlib/modules/json/{stem}.rv" for stem in
+                  ("record_binding", "record_collections", "record_pages", "value", "model")},
     CODECS: contract_coverage.CODEC_ADAPTERS,
     METRICS: contract_coverage.METRIC_ADAPTERS,
     TEMPORARY: {stem + ".rs": path.relative_to(contract_coverage.ROOT).as_posix()
@@ -183,6 +200,9 @@ def files(name):
         kernels = {f"core/system/{stem}.rv" for stem in METRIC_KERNELS}
         return {HOST[name], *SOURCES[name].values(), *METRIC_SUPPORT.values(), *METRIC_FIXTURES.values(),
                 *kernels, "core/system/metric_text.rv", "core/io/io_prefix.rv", "core/fs/unix_open.rv"}
+    if name == JSON_DIRECT:
+        kernels = {f"core/{stem}.rv" for stem in (*JSON_SCAN, *JSON_DECIMAL, *JSON_ENCODER)}
+        return {HOST[name], JSON_API, *SOURCES[name].values(), *JSON_SUPPORT.values(), *kernels}
     if name == CODECS:
         kernels = {f"core/compression/{stem}.rv" for group in contract_coverage.CODEC_MODULES.values()
                    for stem in group}
@@ -327,6 +347,32 @@ def build(work, root, driver, suite, timeout, env, measured):
         child["RUSTV_CORE_DIR"] = str(output)
         for file, source in TEMPORARY_FIXTURES.items():
             (output / file).write_text(lower(source), encoding="utf-8")
+    if name == JSON_DIRECT:
+        # Build the production direct binding with no serde-records flag.
+        # Its scalar writer needs full, independently of the installed SDK.
+        flags += ["--cfg", 'feature="full"']
+        child["RUSTV_CORE_DIR"] = str(work)
+
+        def kernels(parts):
+            return (root / f"core/{stem}.rv" for stem in parts)
+
+        run(driver, "emit-sync", "--inline", *kernels(JSON_DECIMAL), "-o", "csv.rs")
+        run(driver, "emit-module", *kernels(JSON_ENCODER), "-o", "json.rs")
+        run(driver, "emit-sync", *kernels(JSON_SCAN), "-o", "json_scan.rs")
+        for file, source in JSON_SUPPORT.items():
+            code = lower(source)
+            if file == "json_source_host.rs":
+                # The scanner subset excludes the storage session policies.
+                code = code.replace("pub(super) use crate::storage::{rv_assigned, rv_disk_host, "
+                                    "rv_locked, rv_session_backed};", "")
+            (work / file).write_text(code, encoding="utf-8")
+        api = lower(JSON_API)
+        start = api.index("use crate::json_scan::rustv as syntax;")
+        end = api.index('#[path = "json_replay.rs"]', start)
+        record = api[start:api.rindex("#[doc(hidden)]", start, end)]
+        (work / "json_direct.rs").write_text(
+            record + 'include!("json_value.rs");\ninclude!("json_typed.rs");\n'
+            'pub(crate) use values::rv_deserialized;\n', encoding="utf-8")
     if name == PARQUET:
         flags = ["--extern", f"rustv_parquet={sdk}/librustv_parquet.rlib"]
     if name == BLOCKING:
