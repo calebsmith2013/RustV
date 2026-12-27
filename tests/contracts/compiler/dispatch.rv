@@ -313,3 +313,67 @@ fn test_compiler_target_hints() -> result<unit> {
         ok(())
     })
 }
+
+// Check the target component grammar before interpreting any file paths.
+fn test_compiler_pack_names() -> result<unit> {
+    trials(|n| {
+        let suffix = int_text(n);
+        for prefix in ["x86_64-","A.b-","3","arm-v7."] {
+            test.expect(valid_target(prefix+suffix),"valid target");
+        }
+        for prefix in [".","_","-"," ","a/","b\\","a:","雪","a\n"] {
+            test.expect(!valid_target(prefix+suffix),"invalid target");
+        }
+        test.expect(!valid_target(""),"empty target");
+        ok(())
+    })
+}
+
+// Match missing and duplicate field diagnostics, including an empty first occurrence.
+fn test_compiler_pack_fields() -> result<unit> {
+    trials(|n| {
+        let key = "field-"+int_text(n)+": ";
+        let line = key+"雪";
+        test.equal(sdk_field(["ignored "+line,line],key),ok("雪"));
+        test.equal(sdk_field([line,key],key),err("duplicate SDK field "+key));
+        test.equal(sdk_field([key,line],key),err("missing SDK field "+key));
+        test.equal(sdk_field(["no such field"],key),err("missing SDK field "+key));
+        ok(())
+    })
+}
+
+// VERSION and detached libraries are relevant only after identity checks pass.
+fn test_compiler_pack_version() -> result<unit> {
+    trials(|n| {
+        let portable = (n&1)!=0;
+        let matching = (n&2)!=0;
+        let host = (n&4)!=0;
+        let commit = (n&8)!=0;
+        let current = (n&16)!=0;
+        let detached = (n&32)!=0;
+        let headless = (n&64)!=0;
+        let readable = (n&128)!=0;
+        let mut manifest = "target: a-b\r\nhost: build\r\ncommit-hash: rev\r\n";
+        if portable { text_append(manifest,"portable\r\n"); }
+        if detached { text_append(manifest,"target-std\r\n"); }
+        if headless { text_append(manifest,"headless"); }
+        let target = if matching { "a-b" } else { "c-d" };
+        let mut reads = 0;
+        let pack = sdk_pack(manifest,"kit dir",target,if host { "build" } else { "other" },
+                            if commit { "rev" } else { "next" },"v1\n",|| {
+            reads += 1;
+            if !readable { return err("version unavailable"); }
+            ok(if current { " v1\r\n" } else { "v2" })
+        });
+        let ready = portable && matching && host && commit;
+        test.equal(reads,if ready { 1 } else { 0 });
+        if !portable || !matching {
+            test.equal(pack,err("kit dir: expected portable target "+target+", found a-b"));
+        } else if ready && !readable {
+            test.equal(pack,err("version unavailable"));
+        } else if !ready || !current {
+            test.equal(pack,err("a-b: incompatible host or compiler version in kit dir"));
+        } else { test.equal(pack,ok((headless,detached))); }
+        ok(())
+    })
+}

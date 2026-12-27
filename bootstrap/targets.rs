@@ -145,6 +145,12 @@ pub(super) fn target_sysroot(pack: &Path, manifest: &str) -> Option<PathBuf> {
     manifest.lines().any(|line| line == "target-std").then(|| pack.join("target-std"))
 }
 
+#[cfg(rv_scanner)]
+fn valid_triple(s: &str) -> bool {
+    super::scanner::rv_valid_target(s.into())
+}
+
+#[cfg(not(rv_scanner))]
 fn valid_triple(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_alphanumeric())
         && s.bytes()
@@ -567,6 +573,15 @@ fn read(path: &Path) -> Result<String> {
     fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+#[cfg(rv_scanner)]
+fn field(manifest: &str, key: &str) -> Result<String> {
+    super::scanner::rv_sdk_field(
+        super::scanner::RvList::new(manifest.lines().map(str::to_owned).collect()),
+        key.into(),
+    )
+}
+
+#[cfg(not(rv_scanner))]
 fn field<'a>(manifest: &'a str, key: &str) -> Result<&'a str> {
     let mut values = manifest.lines().filter_map(|line| line.strip_prefix(key));
     let value = values
@@ -702,26 +717,35 @@ struct Pack {
 impl Pack {
     fn open(lib: PathBuf, target: String) -> Result<Self> {
         let manifest = read(&lib.join("sdk.version"))?;
-        let actual = field(&manifest, "target: ")?;
-        if actual != target || !manifest.lines().any(|line| line == "portable") {
-            return Err(format!(
-                "{}: expected portable target {target}, found {actual}",
-                lib.display()
-            ));
+        #[cfg(rv_scanner)]
+        let (headless, detached) = super::scanner::rv_sdk_pack(
+            manifest, lib.display().to_string(), target.clone(),
+            env!("RUSTV_PORTABLE_HOST").into(), env!("RUSTV_RUSTC_COMMIT").into(),
+            include_str!("../VERSION").into(), || read(&lib.join("VERSION")),
+        )?;
+        #[cfg(not(rv_scanner))]
+        let (headless, detached) = {
+            let actual = field(&manifest, "target: ")?;
+            if actual != target || !manifest.lines().any(|line| line == "portable") {
+                return Err(format!(
+                    "{}: expected portable target {target}, found {actual}",
+                    lib.display()
+                ));
+            }
+            if field(&manifest, "host: ")? != env!("RUSTV_PORTABLE_HOST")
+                || field(&manifest, "commit-hash: ")? != env!("RUSTV_RUSTC_COMMIT")
+                || read(&lib.join("VERSION"))?.trim() != include_str!("../VERSION").trim()
+            {
+                return Err(format!(
+                    "{target}: incompatible host or compiler version in {}",
+                    lib.display()
+                ));
+            }
+            (manifest.lines().any(|line| line == "headless"), target_sysroot(&lib, &manifest).is_some())
+        };
+        if detached {
+            target_export::libraries(&lib.join("target-std"), &target)?;
         }
-        if field(&manifest, "host: ")? != env!("RUSTV_PORTABLE_HOST")
-            || field(&manifest, "commit-hash: ")? != env!("RUSTV_RUSTC_COMMIT")
-            || read(&lib.join("VERSION"))?.trim() != include_str!("../VERSION").trim()
-        {
-            return Err(format!(
-                "{target}: incompatible host or compiler version in {}",
-                lib.display()
-            ));
-        }
-        if let Some(root) = target_sysroot(&lib, &manifest) {
-            target_export::libraries(&root, &target)?;
-        }
-        let headless = manifest.lines().any(|line| line == "headless");
         let pack = Self { lib, target, headless };
         pack.require("librustv_std.rlib")?;
         pack.require("librustv_modules.rlib")?;

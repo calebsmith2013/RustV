@@ -283,8 +283,12 @@ under `target-std/lib/rustlib/<target>/lib` and adds the `target-std`
 manifest line. Keep the full target directory, including self-contained
 runtime objects. The compiler, LLD and input importer stay in the host kit.
 
-`bootstrap/targets.rs` validates the original host, compiler and SDK
-identities before selecting the target-specific sysroot. Use that same
+`compiler/targets.rv` checks target spellings and validates the target,
+host, compiler and SDK identities before selecting a sysroot. The seed
+in `bootstrap/targets.rs` checks the same manifest independently. Keep
+the VERSION read lazy so earlier field errors take precedence. Compare
+`python3 tools/contracts.py compiler.dispatch --from-input 0 --cases 256`
+and the invalid pack cases in `tests/sdk/multi_target.py`. Use that same
 path for library stamps in `bootstrap/portable_reuse.rs`. Continue to
 resolve the linker and compiler from the host toolchain. Existing packs
 without the marker keep the host sysroot.

@@ -93,6 +93,15 @@ def exercise(sdk, stage, work):
         fail="output aliases source")
     saved = work / "invalid" / first
     saved.mkdir(parents=True)
+    for field in ("target: ", "host: ", "commit-hash: "):
+        other_lines = [line for line in lines if not line.startswith(field)]
+        for case, message in [
+            (lines + [field + "extra"], "duplicate SDK field"),
+            (other_lines, "missing SDK field"),
+            ([field] + lines, "missing SDK field"),
+        ]:
+            (saved / "sdk.version").write_bytes(("\r\n".join(case) + "\r\n").encode("utf-8"))
+            run(driver, work, "targets", "--sdk-root", saved.parent, fail=message + " " + field.rstrip())
     for prefix in ("host: ", "commit-hash: "):
         invalid = [prefix + "other" if line.startswith(prefix) else line for line in lines]
         (saved / "sdk.version").write_text("\n".join(invalid), encoding="utf-8")

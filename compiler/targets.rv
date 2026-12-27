@@ -135,3 +135,47 @@ fn capability_row(bool json, int column, text kind, text name, text modes, text 
     text_join(["{\"kind\":",quote(kind),",\"name\":",quote(name),",\"targets\":[",
                text_join(names,","),"],\"requires\":",required,",\"installed\":",installed,"}"],"")
 }
+
+// A target is a single ASCII identifier with an alphanumeric first byte.
+fn valid_target(text name) -> bool {
+    let length = utf8.byte_len(name);
+    if length == 0 { return false; }
+    for i in 0..length {
+        let c = text_byte_at(name,i);
+        if (c>=48 && c<=57) || (c>=65 && c<=90) || (c>=97 && c<=122) { continue; }
+        if i==0 || (c!=45 && c!=95 && c!=46) { return false; }
+    }
+    true
+}
+
+// Preserve the driver's diagnostic order. A missing first value wins
+// over a later duplicate, even if the second field has a value.
+fn sdk_field(list<text> lines, text key) -> result<text> {
+    let mut answer = none::<text>();
+    for line in lines {
+        if let some(value) = utf8.strip_prefix(line,key) {
+            if is_some(answer) { return err("duplicate SDK field " + key); }
+            if value=="" { return err("missing SDK field " + key); }
+            answer = some(value);
+        }
+    }
+    let some(value) = answer else { return err("missing SDK field " + key); };
+    ok(value)
+}
+
+// Check the target and compiler before reading VERSION or opening any
+// target libraries. Return the graphics and detached standard library flags.
+fn sdk_pack(text manifest, text path, text target, text host, text commit, text expected,
+            mut fn() -> result<text> version) -> result<(bool,bool)> {
+    let entries = utf8.lines(manifest);
+    let actual = sdk_field(entries,"target: ")?;
+    if actual!=target || !list_contains(entries,"portable") {
+        return err(path+": expected portable target "+target+", found "+actual);
+    }
+    if sdk_field(entries,"host: ")?!=host ||
+       sdk_field(entries,"commit-hash: ")?!=commit ||
+       utf8.trim(version()?)!=utf8.trim(expected) {
+        return err(target+": incompatible host or compiler version in "+path);
+    }
+    ok((list_contains(entries,"headless"),list_contains(entries,"target-std")))
+}
