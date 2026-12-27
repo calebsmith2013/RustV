@@ -43,6 +43,13 @@ pub(super) fn drive<F: Future>(F main) -> F::Output {
     super::serial_driver::wait_main(main)
 }
 
+// Route all child, worker and timer requests to the test's own queue
+// even in an SDK that supports a host executor.
+pub(super) fn replay<F: Future>(F main) -> F::Output {
+    let _enter = Enter::new();
+    crate::test_clock::local::drive(main)
+}
+
 struct Slot<T> {
     phase: State,
     work: Option<TaskFuture<T>>,
@@ -53,7 +60,6 @@ struct Slot<T> {
 struct Child<T> {
     slot: Mutex<Slot<T>>,
     waker: Waker,
-    #[cfg(not(feature = "shared-runtime"))]
     owner: Option<Weak<crate::test_clock::local::Queue>>,
 }
 
@@ -100,7 +106,6 @@ impl<T: Send + 'static> Child<T> {
                 phase: State::v_Waiting, work: Some(work), output: None, parent: None,
             }),
             waker: Waker::from(Arc::new(Signal(child.clone()))),
-            #[cfg(not(feature = "shared-runtime"))]
             owner: crate::test_clock::local::owner(),
         })
     }
@@ -109,7 +114,6 @@ impl<T: Send + 'static> Child<T> {
     // their own queue, so a blocked stream cannot starve a ready child.
     fn submit(self: Arc<Self>) {
         static READY: OnceLock<Arc<Pool>> = OnceLock::new();
-        #[cfg(not(feature = "shared-runtime"))]
         let owner = self.owner.clone();
         let mut job = Reservation(Some(self));
         let work = Box::new(move || {
@@ -119,7 +123,6 @@ impl<T: Send + 'static> Child<T> {
         });
         // A notification can arrive on a file worker. Use the original
         // test queue even when the notifying thread has no virtual clock.
-        #[cfg(not(feature = "shared-runtime"))]
         if let Some(owner) = owner {
             if let Some(queue) = owner.upgrade() { queue.submit(work); }
             return;

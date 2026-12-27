@@ -42,7 +42,6 @@ fn hosted() -> bool {
 pub fn workers() -> u64 {
     #[cfg(feature = "shared-runtime")]
     if hosted() { return tokio::runtime::Handle::current().metrics().num_workers() as u64; }
-    #[cfg(not(feature = "shared-runtime"))]
     if crate::test_clock::local::owner().is_some() { return 1; }
     super::thread_count()
 }
@@ -89,7 +88,7 @@ pub async fn unconstrained<F: Future>(F job) -> F::Output {
 // Use a host's virtual clock only when it can advance this future.
 pub fn now() -> Instant {
     #[cfg(feature = "shared-runtime")]
-    if !hosted() { return Instant::from_std(std::time::Instant::now()); }
+    if !hosted() { return Instant::from_std(super::timers::now()); }
     #[cfg(feature = "shared-runtime")]
     { Instant::now() }
     #[cfg(not(feature = "shared-runtime"))]

@@ -87,6 +87,7 @@ pub async fn worker<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static
     if !children::active() {
         return blocking::execute(blocking::shared(), work).await;
     }
+    let _waiting = test_clock::local::hold();
     static IO: OnceLock<Arc<blocking::Pool>> = OnceLock::new();
     let pool = IO.get_or_init(|| {
         blocking::Pool::standalone(blocking_policy::rv__blocking_limit(), "rustv-io")

@@ -26,10 +26,7 @@ fn test_virtual_timer_intervals() -> result<unit> {
         let start = time.monotonic_ms();
         time.sleep(delay);
         let elapsed = time.monotonic_ms()-start;
-        test.expect(elapsed >= delay,"early virtual wake");
-        // The paused scheduler rounds up at timer ticks. Allow for all
-        // four intervals, including a possibly rounded final millisecond.
-        test.expect(elapsed-delay <= 8,"timer rounding accumulated");
+        test.equal(elapsed,delay);
         ok(())
     })
 }
@@ -56,9 +53,31 @@ fn test_virtual_timer_jumps() -> result<unit> {
         test.equal(task.next(jobs)?,some(ok(())));
         let elapsed = time.monotonic_ms()-start;
         let expected = if jump > delay { jump } else { delay };
-        test.expect(elapsed >= expected,"wake before the final deadline");
-        test.expect(elapsed-expected <= 3,"late wake counted twice");
-        if jump > delay { test.equal(elapsed,jump); }
+        test.equal(elapsed,expected);
+        ok(())
+    })
+}
+
+// Queue both children before allowing the clock to move. Equal deadlines
+// must be delivered in registration order with no extra clock tick.
+fn test_virtual_timer_order() -> result<unit> {
+    trials(|n| {
+        test.event(f"order-{n}")?;
+        let delay = 1+draw(n,2)%5000;
+        let start = time.monotonic_ms();
+        let events: task.Channel<int> = task.channel_of(2)?;
+        let jobs: task.Group<result<unit>> = task.group();
+        for i in 0..2 {
+            task.submit(jobs,i,|id| {
+                time.sleep(delay);
+                task.send(events.sender,id)
+            });
+        }
+        test.equal(task.receive(events.receiver),some(0));
+        test.equal(task.receive(events.receiver),some(1));
+        test.equal(task.next(jobs)?,some(ok(())));
+        test.equal(task.next(jobs)?,some(ok(())));
+        test.equal(time.monotonic_ms()-start,delay);
         ok(())
     })
 }

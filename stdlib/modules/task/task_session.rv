@@ -12,12 +12,8 @@ use std::{
     process::ExitCode,
     time::Duration,
 };
-#[cfg(feature = "shared-runtime")]
-use tokio::time::Instant;
-#[cfg(not(feature = "shared-runtime"))]
 use std::time::Instant;
 
-#[cfg(not(feature = "shared-runtime"))]
 pub(crate) mod local {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/task_replay.rs"));
 }
@@ -45,13 +41,7 @@ impl Drop for Restore {
     fn drop(&mut self) { CLOCK.set(self.0.take()); }
 }
 
-// Read the scheduler that will service the test's next sleep.
-fn now() -> Instant {
-    #[cfg(feature = "shared-runtime")]
-    { Instant::now() }
-    #[cfg(not(feature = "shared-runtime"))]
-    { super::timers::now() }
-}
+use super::timers::now;
 
 #[doc(hidden)]
 // Only recorded, replayed or explicit virtual requests need a trace row.
@@ -91,13 +81,8 @@ pub async fn advance_with(
         duration = Duration::from_millis(milliseconds);
         now().checked_add(duration).is_some()
     })?;
-    #[cfg(feature = "shared-runtime")]
-    await_rust(tokio::time::advance(duration));
-    #[cfg(not(feature = "shared-runtime"))]
-    {
-        super::timers::advance(duration);
-        await_rust(super::timers::standalone(Duration::ZERO));
-    }
+    super::timers::advance(duration);
+    await_rust(super::timers::standalone(Duration::ZERO));
     ok(())
 }
 
@@ -131,16 +116,7 @@ async fn execute(Pin<Box<dyn Future<Output = ExitCode>>> main) -> ExitCode {
     }
 }
 
-// A hosted test may also require the network driver. The standalone kit
-// can drive local work and advance idle deadlines on its calling thread.
+// Every test owns one queue and one paused clock, including in a full SDK.
 pub fn run(Pin<Box<dyn Future<Output = ExitCode>>> main) -> ExitCode {
-    #[cfg(feature = "shared-runtime")]
-    {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all().start_paused(true).build()
-            .expect("create virtual test runtime")
-            .block_on(execute(main))
-    }
-    #[cfg(not(feature = "shared-runtime"))]
-    { local::drive(execute(main)) }
+    super::children::replay(execute(main))
 }

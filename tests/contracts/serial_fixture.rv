@@ -67,6 +67,41 @@ mod host {
         assert_eq!(Arc::strong_count(&releases), 1);
     }
 
+    // Pin a worker result to a paused clock. Even a foreign wake must
+    // return to the test owner, and a cancelled delay must leave no trace.
+    fn verify_virtual(int turns) {
+        use rustv_std::{budget, launch_job, test_clock, worker};
+        use std::{process::ExitCode, thread, time::Duration};
+        let owner = thread::current().id();
+        let status = test_clock::run(Box::pin(async move {
+            assert_eq!(budget::workers(), 1);
+            let start = budget::now();
+            let duration = Duration::from_millis(turns + 1);
+            let pending = schedule(Box::pin(async move {
+                await_rust(rustv_std::rv_sleep(1000));
+                panic!("cancelled timer ran");
+            }));
+            await_rust(rustv_std::rv_sleep(0));
+            let child = launch_job(Box::pin(async move {
+                let id = await_rust(worker(|| thread::current().id()));
+                assert_ne!(id, owner);
+                assert_eq!(thread::current().id(), owner);
+                assert_eq!(budget::now(), start);
+                pending.abort();
+                let cancelled = await_rust(pending).unwrap_err();
+                assert!(cancelled.is_cancelled());
+                await_rust(budget::sleep_until(start + duration));
+                thread::current().id()
+            }));
+            let observed = await_rust(child).unwrap();
+            assert_eq!(observed, owner);
+            assert_eq!(budget::now().duration_since(start), duration);
+            ExitCode::SUCCESS
+        }));
+        assert_eq!(status, ExitCode::SUCCESS);
+        assert!(test_clock::checkpoint(|_,_,_,_| unreachable!()).unwrap().is_none());
+    }
+
     // Exercise the selected scheduler through the same public entry the
     // compiler imports. A parent must join nested children before returning.
     pub async fn rv_parallel_turns(int turns) -> result<int, text> {
@@ -74,6 +109,7 @@ mod host {
             use std::{process::ExitCode, sync::{Arc, atomic::{AtomicU64, Ordering}}, task::Poll};
             let completed = Arc::new(AtomicU64::new(0));
             let count = completed.clone();
+            verify_virtual(turns);
             let status = rustv_std::prelude::parallel::run_app(Box::pin(async move {
                 if tokio::runtime::Handle::try_current().is_ok() { return ExitCode::FAILURE; }
                 await_rust(check_abort(turns));

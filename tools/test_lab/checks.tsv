@@ -1672,6 +1672,7 @@ Limits	stdlib.raster_vp8	test_vp8_canvas_bounds	raster.decode	Compare every canv
 Limits	stdlib.raster_vp8	test_vp8_partitions	raster.decode raster.decode_as	Check striped rows in two, four and eight partitions and reject a short table, header, mode, token or residual partition
 Limits	stdlib.clock_virtual	test_virtual_timer_intervals	time.sleep time.monotonic_ms test.event	Register a trial label and wait across the signed 32-bit timer boundary through the last millisecond
 Concurrency	stdlib.clock_virtual	test_virtual_timer_jumps	time.sleep time.monotonic_ms test.advance	Advance a paused clock before, at and after a deadline and charge each full interval only once
+Concurrency	stdlib.clock_virtual	test_virtual_timer_order	time.sleep time.monotonic_ms test.event	Deliver tied deadlines in registration order at the exact virtual instant.
 Integrity	stdlib.unicode	test_unicode_hangul_forms	unicode.normalize unicode.is_normalized unicode.equivalent	Compose and decompose Hangul with optional trailing consonants and block a join across an intervening mark
 Integrity	stdlib.unicode	test_unicode_mark_order	unicode.normalize unicode.is_normalized unicode.equivalent	Preserve equal combining classes, distinguish compatibility mappings and reject unknown forms
 Limits	stdlib.unicode	test_unicode_pair_errors	unicode.from_utf16 unicode.utf16 unicode.utf16_len unicode.utf16_index unicode.utf16_offset	Report the first broken surrogate in code units and reject every interior byte and split pair

@@ -59,6 +59,9 @@ fn test_failed() -> result<unit> {
     err("intentional failure")
 }
 ''')
+        ordinary = work / "ordinary.rv"
+        ordinary.write_text("use std test; fn test_no_clock() -> result<unit> { test.advance(0) }")
+        run(ordinary, fail="use rustv test --virtual-time")
         failure = work / "failure.trace"
         run(changed, "--record-time", failure, fail="intentional failure")
         run(changed, "--replay-time", failure, fail="intentional failure")

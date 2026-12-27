@@ -149,3 +149,20 @@ fn test_turn_budget() -> result<unit> {
         ok(())
     })
 }
+
+// A ready task always wins, including after a racing worker notification.
+fn test_replay_turn() -> result<unit> {
+    for n in 0..8 {
+        let ready = n&1!=0;
+        let working = n&2!=0;
+        let checked = n&4!=0;
+        let turn = _replay_turn(ready,working,checked);
+        let correct = match turn {
+            _ReplayTurn::Run { ready }
+            _ReplayTurn::Advance { n==0 }
+            _ReplayTurn::Park { !ready && n!=0 }
+        };
+        test.expect(correct,"invalid replay turn");
+    }
+    ok(())
+}

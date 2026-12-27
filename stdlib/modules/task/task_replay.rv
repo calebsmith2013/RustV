@@ -18,6 +18,7 @@ enum Turn { Root, Child(Job) }
 struct State {
     ready: VecDeque<Turn>,
     root_pending: bool,
+    working: usize,
 }
 
 #[derive(Default)]
@@ -39,6 +40,26 @@ impl Drop for Restore {
 
 // A pending job must not keep its queue alive after the case exits.
 pub(crate) fn owner() -> Option<Weak<Queue>> { CURRENT.with_borrow(Clone::clone) }
+
+pub(crate) struct Operation(Weak<Queue>);
+
+// A worker may still wake a child at this instant. Keep the virtual clock
+// parked until this wait completes or the caller cancels it.
+pub(crate) fn hold() -> Option<Operation> {
+    let current = owner()?;
+    current.upgrade()?.state.lock().unwrap().working += 1;
+    Some(Operation(current))
+}
+
+impl Drop for Operation {
+    // Release the reservation on completion, panic and cancellation.
+    fn drop(&mut self) {
+        if let Some(queue) = self.0.upgrade() {
+            queue.state.lock().unwrap().working -= 1;
+            queue.changed.notify_one();
+        }
+    }
+}
 
 struct Root(Weak<Queue>);
 
@@ -69,17 +90,25 @@ impl Queue {
     // Advance only from idle. Timer callbacks can enqueue children, so
     // release the queue lock first. Recheck under the lock before parking.
     fn next(&self) -> Turn {
+        use crate::ready_policy::{rv__replay_turn, rv__ReplayTurn as Action};
         let mut state = self.state.lock().unwrap();
+        let mut checked = false;
         loop {
-            if let Some(turn) = state.ready.pop_front() {
-                if matches!(turn, Turn::Root) { state.root_pending = false; }
-                return turn;
-            }
-            drop(state);
-            let advanced = crate::timers::next_deadline();
-            state = self.state.lock().unwrap();
-            if !advanced && state.ready.is_empty() {
-                state = self.changed.wait(state).unwrap();
+            match rv__replay_turn(!state.ready.is_empty(), state.working != 0, checked) {
+                Action::v_Run => {
+                    let turn = state.ready.pop_front().unwrap();
+                    if matches!(turn, Turn::Root) { state.root_pending = false; }
+                    return turn;
+                }
+                Action::v_Advance => {
+                    drop(state);
+                    checked = !crate::timers::next_deadline();
+                    state = self.state.lock().unwrap();
+                }
+                Action::v_Park => {
+                    state = self.changed.wait(state).unwrap();
+                    checked = false;
+                }
             }
         }
     }
@@ -87,7 +116,7 @@ impl Queue {
 
 // Keep the session on this thread. A non-Send main can await ordinary
 // RustV tasks, including those woken by the file worker pool.
-pub(super) fn drive<F: Future>(F main) -> F::Output {
+pub(crate) fn drive<F: Future>(F main) -> F::Output {
     let queue = Arc::new(Queue::default());
     let owner = Arc::downgrade(&queue);
     let _restore = Restore(CURRENT.replace(Some(owner.clone())));

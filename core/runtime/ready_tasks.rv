@@ -61,3 +61,15 @@ fn _turn_admit(option<int> left) -> (option<int>,bool) {
     if count == 0 { return (left,false); }
     (some(count-1),true)
 }
+
+// On a paused clock, every notification goes to a single ordered queue.
+enum _ReplayTurn { Run, Advance, Park }
+
+// Exhaust all runnable work before examining the timers. A pending worker
+// can still return at the current instant. After an empty timer check, wait
+// for a notification instead of repeatedly checking the same empty queue.
+fn _replay_turn(bool ready, bool working, bool checked) -> _ReplayTurn {
+    if ready { return _ReplayTurn::Run; }
+    if working || checked { return _ReplayTurn::Park; }
+    _ReplayTurn::Advance
+}

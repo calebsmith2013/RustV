@@ -11,9 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-// Standalone virtual tests reuse the ordinary registration, refresh and
+// Virtual tests reuse the ordinary registration, refresh and
 // cancellation rules. Their private queue has no background clock thread.
-#[cfg(not(feature = "shared-runtime"))]
 mod paused {
     use super::*;
     use std::cell::{Cell, RefCell};
@@ -90,13 +89,7 @@ mod paused {
     pub(crate) fn next_deadline() -> bool { fire(None) }
 }
 
-#[cfg(not(feature = "shared-runtime"))]
 pub(super) use paused::{advance, next_deadline, pause_clock, paused_now as now};
-
-#[cfg(feature = "shared-runtime")]
-// The shared alarm thread always keeps wall-clock deadlines. A hosted
-// paused runtime owns a separate timer facility.
-fn now() -> Instant { Instant::now() }
 
 type Schedule = policy::rv__Timers<Instant, Arc<Waker>>;
 
@@ -233,7 +226,6 @@ impl Future for Alarm {
 
 // Avoid even initializing a shared queue on a foreign or paused clock.
 pub(super) fn shared(Instant at) -> Alarm {
-    #[cfg(not(feature = "shared-runtime"))]
     if let Some(clock) = paused::active() { return Alarm { at, clock, slot: None }; }
     static CLOCK: OnceLock<Arc<Clock>> = OnceLock::new();
     Alarm { at, clock: CLOCK.get_or_init(Clock::new).clone(), slot: None }
