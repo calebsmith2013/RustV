@@ -86,6 +86,10 @@ pub(super) fn discover(
     Ok(words)
 }
 
+#[cfg(rv_scanner)]
+pub(super) use super::source_sites::with_assertion_sites as with_sites;
+
+#[cfg(not(rv_scanner))]
 pub(super) fn with_sites(
     mut items: String,
     input: &Path,

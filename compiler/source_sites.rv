@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Calls are registered in evaluation order. Sort offsets, scan the source
+// once and write each result back into the slot assigned by the parser.
+// Count Unicode scalars, including combining characters, in one-based columns.
+fn source_positions(int count, fn(int) -> int offset, fn(int) -> int read)
+        -> list<(int,int)> {
+    let mut order = list<(int,int)>();
+    let mut positions = list<(int,int)>();
+    for i in 0..count {
+        push(order,(offset(i),i));
+        push(positions,(0,0));
+    }
+    list_sort_unstable(order);
+    let mut cursor = 0;
+    let mut line = 1;
+    let mut column = 1;
+    for (stop,index) in order {
+        while cursor<stop {
+            let ch = read(cursor);
+            if ch==10 {
+                line += 1;
+                column = 1;
+            } else if (ch & 0xc0)!=0x80 {
+                column += 1;
+            }
+            cursor += 1;
+        }
+        positions[index] = (line,column);
+    }
+    positions
+}
+
+eq enum SiteTable { Errors, Frames, Assertions }
+
+// Only the test harness needs an empty table. The caller supplies a basename
+// for distributed code and the display path for test failures.
+fn source_table(mut text items, SiteTable table, text file, list<(int,int)> sites,
+                fn(int) -> text label, fn(text) -> text quote) -> text {
+    if table!=SiteTable::Assertions && list_len(sites)==0 { return items; }
+    let header = match table {
+        SiteTable::Errors { "\nconst __RUSTV_ERROR_SITES: &[(&str,u64,u64)] = &[\n" }
+        SiteTable::Frames { "\nconst __RUSTV_SITES: &[rustv_std::trace::Site] = &[\n" }
+        SiteTable::Assertions { "\nconst __RUSTV_TEST_SITES: &[&str] = &[\n" }
+    };
+    text_append(items,header);
+    let path = if table==SiteTable::Assertions { file } else { quote(file) };
+    for i in 0..list_len(sites) {
+        let line = int_text(sites[i].0);
+        let column = int_text(sites[i].1);
+        let row = match table {
+            SiteTable::Errors { text_join(["(",path,",",line,",",column,"),\n"],"") }
+            SiteTable::Frames {
+                text_join(["rustv_std::trace::Site {file:",path,",line:",line,",column:",column,
+                           ",function:",quote(label(i)),"},\n"],"")
+            }
+            SiteTable::Assertions { quote(text_join([path,":",line,":",column],"")) + ",\n" }
+        };
+        text_append(items,row);
+    }
+    text_append(items,"];\n");
+    items
+}
+
+// Only resolved test assertions receive an assertion location.
+fn assertion_target(text target) -> bool {
+    match target {
+        "rustv_modules::test::rv_expect" | "rustv_modules::test::rv_equal" |
+        "rustv_modules::test::rv_not_equal" | "rustv_modules::test::rv_close" |
+        "rustv_modules::test::rv_close64" { true }
+        _ { false }
+    }
+}
+
+// Keep the call inside the assertion guard, including its await.
+fn assertion_expression(int index, text call) -> text {
+    text_join(["__rustv_assert(__RUSTV_TEST_SITES[",int_text(index),"], ",call,")"],"")
+}
+
+enum TraceStep { Call, Scalar, Frame(text,bool) }
+
+// One poll owns a non-suspending frame. Conservatively keep a future
+// wrapper even when the only .await is inside a string literal.
+fn trace_expression(TraceStep step, int index, text body) -> text {
+    let site = "&__RUSTV_SITES[" + int_text(index) + "]";
+    match step {
+        TraceStep::Call {
+            text_join(["rustv_std::trace::located(",site,", ",body,")"],"")
+        }
+        TraceStep::Scalar {
+            text_join(["{ rustv_std::trace::at(",site,"); ",body," }"],"")
+        }
+        TraceStep::Frame(ty,scalar) {
+            if scalar || !text_contains(body,".await") {
+                return text_join(["{ let _frame = rustv_std::trace::Frame::enter(",site,"); ",body," }"],"");
+            }
+            text_join(["{ rustv_std::trace::frame(",site,
+                       ", std::pin::pin!(async move { let __result: ",ty," = ",body,
+                       "; __result })).await }"],"")
+        }
+    }
+}

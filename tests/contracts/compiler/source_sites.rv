@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_source_positions() -> result<unit> {
+    trials(|n| {
+        let source = "é🧭\r\n.雪a";
+        let bytes = [0,2,6,7,8,9,12,13];
+        let expected = [(1,1),(1,2),(1,3),(1,4),(2,1),(2,2),(2,3),(2,4)];
+        let mut slots = [7,6,0,2,3,5,4,1,4,5];
+        for i in 0..n%23 { push(slots,(n%8+i*3)%8); }
+        let actual = source_positions(list_len(slots),|i| bytes[slots[i]],|i| text_byte_at(source,i));
+        test.equal(actual,[for i in slots { expected[i] }]);
+        test.equal(source_positions(0,|i| i,|i| i),list<(int,int)>());
+        test.equal(source_positions(2,|i| 0,|i| 10),[(1,1),(1,1)]);
+        ok(())
+    })
+}
+
+fn test_compiler_source_tables() -> result<unit> {
+    trials(|n| {
+        let name = "item" + int_text(n);
+        let file = name + ".rv";
+        let labels = ["inner","outer"];
+        let label = |i| labels[i];
+        let quote = |value| "<" + value + ">";
+        for table in [SiteTable::Frames,SiteTable::Errors] {
+            test.equal(source_table("x",table,file,[],label,quote),"x");
+        }
+        let prefix = "x\nconst __RUSTV_TEST_SITES: &[&str] = &[\n";
+        test.equal(source_table("x",SiteTable::Assertions,file,[],label,quote),prefix+"];\n");
+        let points = [(5,8),(1,12)];
+        test.equal(source_table("x",SiteTable::Assertions,file,points,label,quote),
+                   prefix+"<"+file+":5:8>,\n<"+file+":1:12>,\n];\n");
+        test.equal(source_table("x",SiteTable::Errors,file,points,label,quote),
+                   "x\nconst __RUSTV_ERROR_SITES: &[(&str,u64,u64)] = &[\n(<"+file+
+                   ">,5,8),\n(<"+file+">,1,12),\n];\n");
+        test.equal(source_table("x",SiteTable::Frames,file,points,label,quote),
+                   "x\nconst __RUSTV_SITES: &[rustv_std::trace::Site] = &[\n"+
+                   "rustv_std::trace::Site {file:<"+file+">,line:5,column:8,function:<inner>},\n"+
+                   "rustv_std::trace::Site {file:<"+file+">,line:1,column:12,function:<outer>},\n];\n");
+        ok(())
+    })
+}
+
+fn test_compiler_assertion_sites() -> result<unit> {
+    trials(|n| {
+        for name in ["expect","equal","not_equal","close","close64"] {
+            let key = "rustv_modules::test::rv_" + name;
+            test.expect(assertion_target(key),"missing assertion");
+            test.expect(!assertion_target(key+"_"+int_text(n)),"partial match");
+            test.expect(!assertion_target("rv_"+name),"unresolved name");
+        }
+        test.equal(assertion_expression(n,"check().await"),
+                   "__rustv_assert(__RUSTV_TEST_SITES["+int_text(n)+"], check().await)");
+        ok(())
+    })
+}
+
+fn test_compiler_trace_expressions() -> result<unit> {
+    trials(|n| {
+        let key = "&__RUSTV_SITES["+int_text(n)+"]";
+        test.equal(trace_expression(TraceStep::Call,n,"f()"),
+                   "rustv_std::trace::located("+key+", f())");
+        test.equal(trace_expression(TraceStep::Scalar,n,"g()"),
+                   "{ rustv_std::trace::at("+key+"); g() }");
+        let prefix = "{ let _frame = rustv_std::trace::Frame::enter("+key+"); ";
+        test.equal(trace_expression(TraceStep::Frame("u64",false),n,"g()"),prefix+"g() }");
+        test.equal(trace_expression(TraceStep::Frame("u64",true),n,"f().await"),prefix+"f().await }");
+        for body in ["f().await","\".await\""] {
+            test.equal(trace_expression(TraceStep::Frame("T",false),n,body),
+                       "{ rustv_std::trace::frame("+key+
+                       ", std::pin::pin!(async move { let __result: T = "+body+"; __result })).await }");
+        }
+        ok(())
+    })
+}

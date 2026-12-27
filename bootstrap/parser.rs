@@ -2426,11 +2426,20 @@ impl Parser {
 
     fn located(&mut self, pos: usize, value: String) -> String {
         let Some(i) = self.runtime_site(pos) else { return value };
-        format!("rustv_std::trace::located(&__RUSTV_SITES[{i}], {value})")
+        #[cfg(rv_scanner)]
+        { syntax::rv_trace_expression(syntax::rv_TraceStep::v_Call, i as u64, value) }
+        #[cfg(not(rv_scanner))]
+        { format!("rustv_std::trace::located(&__RUSTV_SITES[{i}], {value})") }
     }
 
     fn framed(&mut self, pos: usize, ty: &str, body: String, scalar: bool) -> String {
         let Some(i) = self.runtime_site(pos) else { return body };
+        #[cfg(rv_scanner)]
+        {
+            let frame = syntax::rv_TraceStep::v_Frame(ty.to_owned(), scalar);
+            syntax::rv_trace_expression(frame, i as u64, body)
+        }
+        #[cfg(not(rv_scanner))]
         // No suspension in the lowered Rust block means one poll owns
         // the whole frame. A spurious match in a string is conservative.
         if scalar || !body.contains(".await") {
@@ -2444,11 +2453,17 @@ impl Parser {
     // checking the target, but record the token that appeared in the file.
     fn test_call(&mut self, pos: usize, target: &str, call: String) -> String {
         if let Some(sites) = &mut self.assertion_sites {
-            if matches!(target.strip_prefix("rustv_modules::test::rv_"),
-                Some("expect" | "equal" | "not_equal" | "close" | "close64"))
-            {
+            #[cfg(rv_scanner)]
+            let assertion = syntax::rv_assertion_target(target.to_owned());
+            #[cfg(not(rv_scanner))]
+            let assertion = matches!(target.strip_prefix("rustv_modules::test::rv_"),
+                Some("expect" | "equal" | "not_equal" | "close" | "close64"));
+            if assertion {
                 let index = sites.len();
                 sites.push(pos);
+                #[cfg(rv_scanner)]
+                return syntax::rv_assertion_expression(index as u64, call);
+                #[cfg(not(rv_scanner))]
                 return format!("__rustv_assert(__RUSTV_TEST_SITES[{index}], {call})");
             }
         }
@@ -2797,7 +2812,10 @@ impl Parser {
             Invocation::v_Scalar => {
                 let value = format!("__scalar_{target}{types}({args})");
                 if let Some(i) = self.runtime_site(pos) {
-                    format!("{{ rustv_std::trace::at(&__RUSTV_SITES[{i}]); {value} }}")
+                    #[cfg(rv_scanner)]
+                    { syntax::rv_trace_expression(syntax::rv_TraceStep::v_Scalar, i as u64, value) }
+                    #[cfg(not(rv_scanner))]
+                    { format!("{{ rustv_std::trace::at(&__RUSTV_SITES[{i}]); {value} }}") }
                 } else { value }
             },
             entry => {

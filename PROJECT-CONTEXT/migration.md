@@ -717,6 +717,14 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+- `compiler/source_sites.rv` resolves runtime, assertion and explicit error sites
+  in one byte scan per table. Write scalar columns back in parser registration
+  order. `bootstrap/source_sites.rs` lends source and token buffers and supplies
+  a basename except for the test harness. `bootstrap/parser.rs` retains the
+  stage-zero emitters and registers a site only when locations are enabled.
+  Compare `python3 tests/stages/runtime_sites.py` and
+  `python3 tools/contracts.py compiler.source_sites --stage 2`.
+
 - `compiler/operators.rv` decodes the same fixed-size lookahead for expressions, constant evaluation, statements, formatting and the playground. `bootstrap/ir.rs` passes at most three bytes per token without allocating strings. Reject longer tokens as a whole and preserve the `&& let` boundary. Stage zero retains independent decoding. Check `python3 tools/contracts.py compiler.operators --stage 2` and `python3 tests/stages/bit_updates.py`.
 
 - `compiler/constants.rv` collects constant declarations and resolves forward references on an explicit stack. `compiler/constant_values.rv` stores integers as low bits and tests signed magnitudes before arithmetic. A skipped Boolean branch still checks names and types. The Rust bridge restores the original token vectors before reporting failures or compressing declarations. Keep the independent stage-zero evaluator in `bootstrap/constants.rs`. Compare with `python3 tests/compiler/constants.py` and `python3 tools/contracts.py compiler.constants --stage 2`.

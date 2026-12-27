@@ -423,6 +423,10 @@ Limits	compiler.closures	test_closure_capture_lifetimes	compiler.closure_capture
 Limits	compiler.callbacks	test_callback_input_diagnostics	compiler.callback_issue	Check the precise arity and write permission diagnostic while skipping unrelated name lookups
 Integrity	compiler.callbacks	test_callback_emission_ranges	compiler._callback_names compiler.callback_issue compiler.callback_loan compiler.callback_pass compiler.native_callback compiler.sync_callback	Check argument order, borrowed callback signatures and no use scan for direct mutable loans even with the maximum count
 Limits	compiler.declarations	test_embedded_text_dependencies	compiler.needs_text	Request only the needed embedded text symbols and reject a repeated or unnecessary lookup
+Limits	compiler.source_sites	test_compiler_source_positions	compiler.source_positions	Keep Unicode scalar columns in evaluation order for nested calls and repeated token offsets.
+Integrity	compiler.source_sites	test_compiler_source_tables	compiler.source_table	Preserve file quoting and empty table behavior for frames, explicit errors and assertions.
+Integrity	compiler.source_sites	test_compiler_assertion_sites	compiler.assertion_target compiler.assertion_expression	Attach a location only to calls of the resolved assertion functions.
+Integrity	compiler.source_sites	test_compiler_trace_expressions	compiler.trace_expression	Keep suspending frames live across polls and enter a scalar frame without a future.
 Limits	compiler.diagnostic_spans	test_compiler_token_bounds	compiler.diagnostic_end compiler.diagnostic_fallback	Keep the end of a diagnostic within the source and respect the next token boundary
 Limits	compiler.diagnostic_spans	test_compiler_cached_positions	compiler.diagnostic_position	Match line and column results across checkpoint boundaries and long input lines
 Integrity	compiler.diagnostic_spans	test_compiler_diagnostic_json	compiler.diagnostic_entry compiler.diagnostic_location compiler.diagnostic_note	Check the exact JSON for a located diagnostic including Unicode paths, byte ranges and notes

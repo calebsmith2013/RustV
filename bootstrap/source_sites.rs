@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Source locations for explicit error frames and assertion failures.
+#[cfg(not(rv_scanner))]
 use std::fmt::Write;
 use std::path::Path;
 
 // Nested calls finish in evaluation order. Scan the file once in source
 // order and restore the index assigned to each site during parsing.
+#[cfg(not(rv_scanner))]
 pub(super) fn positions(source: &str, starts: &[usize], sites: Vec<usize>) -> Vec<(usize, usize)> {
     let mut locations = vec![(0, 0); sites.len()];
     let mut offsets: Vec<_> = sites
@@ -29,6 +31,7 @@ pub(super) fn positions(source: &str, starts: &[usize], sites: Vec<usize>) -> Ve
     locations
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn with_error_sites(
     mut items: String,
     input: &Path,
@@ -49,6 +52,7 @@ pub(super) fn with_error_sites(
     items
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn with_runtime_sites(
     mut items: String,
     input: &Path,
@@ -67,4 +71,70 @@ pub(super) fn with_runtime_sites(
     }
     items.push_str("];\n");
     items
+}
+
+#[cfg(rv_scanner)]
+use super::scanner::{self, rv_SiteTable as Table};
+
+// The compiler retains the token and source buffers. RustV visits the
+// original bytes and assigns positions in registration order.
+#[cfg(rv_scanner)]
+fn positions(
+    source: &str,
+    starts: &[usize],
+    count: usize,
+    token: impl Fn(usize) -> usize,
+) -> scanner::RvList<(u64, u64)> {
+    scanner::rv_source_positions(
+        count as u64,
+        |i| starts[token(i as usize)] as u64,
+        |i| source.as_bytes()[i as usize] as u64,
+    )
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn with_error_sites(
+    items: String,
+    input: &Path,
+    source: &str,
+    starts: &[usize],
+    sites: Vec<usize>,
+) -> String {
+    let positions = positions(source, starts, sites.len(), |i| sites[i]);
+    let file = input.file_name().unwrap_or_default().to_string_lossy();
+    scanner::rv_source_table(
+        items, Table::v_Errors, file.into_owned(), positions,
+        |_| unreachable!(), |value| format!("{value:?}"),
+    )
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn with_runtime_sites(
+    items: String,
+    input: &Path,
+    source: &str,
+    starts: &[usize],
+    sites: Vec<(usize, String)>,
+) -> String {
+    let positions = positions(source, starts, sites.len(), |i| sites[i].0);
+    let file = input.file_name().unwrap_or_default().to_string_lossy();
+    scanner::rv_source_table(
+        items, Table::v_Frames, file.into_owned(), positions,
+        |i| sites[i as usize].1.clone(), |value| format!("{value:?}"),
+    )
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn with_assertion_sites(
+    items: String,
+    input: &Path,
+    source: &str,
+    starts: &[usize],
+    sites: Vec<usize>,
+) -> String {
+    let positions = positions(source, starts, sites.len(), |i| sites[i]);
+    scanner::rv_source_table(
+        items, Table::v_Assertions, input.display().to_string(), positions,
+        |_| unreachable!(), |value| format!("{value:?}"),
+    )
 }
