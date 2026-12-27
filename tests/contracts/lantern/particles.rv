@@ -117,3 +117,103 @@ fn test_lantern_emission() -> result<unit> {
         ok(())
     })
 }
+
+// Check the exact edges before changing just one setting at a time.
+fn test_lantern_burst_limits() -> result<unit> {
+    trials(|n| {
+        let sign = if n%2 == 0 { 1.0 } else { -1.0 };
+        let edge = art.Vec2(16384.0,sign * 16384.0);
+        let count = if n%32 == 0 { 256 } else { n%13 };
+        let burst = art.Burst(edge,n & 0xffffff,n,count,1.0,0.0,0.0,0.0,2.0*math.pi(),64.0);
+        let t = math.from_int(n%256)/256.0;
+        let points = art.sparks(burst,t)?;
+        if list_len(points) != count || list_len(art.sparks(burst,1.0)?) != 0 ||
+           list_len(art.sparks(burst,-1.0)?) != 0 {
+            return err("burst count or lifetime at a boundary");
+        }
+        for p in points {
+            if p.position != edge || p.tail != edge || !(p.radius > 0.0 && p.radius <= 64.0) {
+                return err("stationary spark moved off the edge");
+            }
+        }
+        let invalid = math.from_bits(0x7f800000 + n%0x800000);
+        if is_ok(art.sparks(burst,invalid)) { return err("nonfinite age"); }
+        let mut bad = burst;
+        bad.count = 257 + n%512;
+        if is_ok(art.sparks(bad,t)) { return err("excessive burst count"); }
+        bad = burst;
+        bad.duration = if n%2 == 0 { 0.0 } else { invalid };
+        if is_ok(art.sparks(bad,t)) { return err("invalid burst duration"); }
+        bad = burst;
+        bad.origin = art.Vec2(math.from_bits(0x46800001),0.0);
+        if is_ok(art.sparks(bad,t)) { return err("burst one float past the edge"); }
+        bad = burst;
+        bad.radius = math.from_bits(0x42800001);
+        if is_ok(art.sparks(bad,t)) { return err("burst one float above the radius limit"); }
+        bad = burst;
+        bad.spread = 7.0 + t;
+        if is_ok(art.sparks(bad,t)) { return err("burst spread past a full turn"); }
+        bad = burst;
+        bad.speed = invalid;
+        if is_ok(art.sparks(bad,t)) { return err("nonfinite launch speed"); }
+        bad.count = 1;
+        bad.spread = 0.0;
+        bad.speed = math.from_int(1 + n%128);
+        if is_ok(art.sparks(bad,0.5)) { return err("spark traveled beyond the right edge"); }
+        ok(())
+    })
+}
+
+fn test_lantern_emitter_limits() -> result<unit> {
+    trials(|n| {
+        let zero = art.Vec2(0.0,0.0);
+        let sign = if n%2 == 0 { 1.0 } else { -1.0 };
+        let edge = art.Vec2(-16384.0,sign * 16384.0);
+        let color = n & 0xffffff;
+        let effect = art.Emitter(edge,zero,zero,zero,0.0,1.0,64.0,color,color,1,n);
+        // These adjacent f32 values straddle the unsigned cycle limit.
+        let end = art.particles(effect,math.from_bits(0x5f7fffff))?;
+        if list_len(end) != 1 || end[0].phase != 0.0 || end[0].position != edge ||
+           end[0].tail != edge || end[0].radius != 64.0 || end[0].color != color ||
+           is_ok(art.particles(effect,math.from_bits(0x5f800000))) {
+            return err("emitter cycle limit");
+        }
+        let mut pair = effect;
+        pair.count = 0;
+        if list_len(art.particles(pair,math.from_int(n%1024))?) != 0 ||
+           list_len(art.particles(effect,-math.from_int(1 + n%1024))?) != 0 {
+            return err("empty or inactive emitter produced particles");
+        }
+        pair.count = 2;
+        // The staggered second slot rounds to 1.0 without a phase cap.
+        let ends = art.particles(pair,math.from_bits(0x3effffff))?;
+        if list_len(ends) != 2 || ends[1].phase != math.from_bits(0x3f7fffff) ||
+           !(ends[1].radius > 0.0) || ends[1].color != color {
+            return err("emitter last phase or radius");
+        }
+        let t = math.from_int(n%256)/256.0;
+        let mut bad = effect;
+        bad.count = 257 + n%512;
+        if is_ok(art.particles(bad,t)) { return err("emitter count above 256"); }
+        bad = effect;
+        bad.color = 0x1000000 + color;
+        if is_ok(art.particles(bad,t)) { return err("emitter color past RGB"); }
+        bad = effect;
+        bad.area = art.Vec2(0.0,-1.0-t);
+        if is_ok(art.particles(bad,t)) { return err("negative emitter area"); }
+        bad = effect;
+        bad.duration = math.from_bits(0x7f800000 + n%0x800000);
+        if is_ok(art.particles(bad,t)) { return err("nonfinite emitter duration"); }
+        bad = effect;
+        bad.radius = math.from_bits(0x42800001);
+        if is_ok(art.particles(bad,t)) { return err("emitter radius above 64"); }
+        // At half a second the head returns exactly to the edge. Only
+        // the earlier point on this parabola lies outside the canvas.
+        let speed = sign * math.from_int(1 + n%128);
+        bad = effect;
+        bad.velocity = art.Vec2(0.0,speed);
+        bad.gravity = -4.0 * speed;
+        if is_ok(art.particles(bad,0.5)) { return err("emitter trail escaped the edge"); }
+        ok(())
+    })
+}

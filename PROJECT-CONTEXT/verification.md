@@ -2753,6 +2753,12 @@ an earlier test SDK unable to load its modules when Cargo rewrote a
 dependency. The runner regression replaces and removes artifacts after
 copying. The tests themselves can still run concurrently.
 
+Run `python3 tools/contracts.py lantern.particles --stage 2 --from-draw 0 --cases 512 --seed 1499137 --sdk-coverage`.
+In `test_lantern_emitter_limits`, use adjacent f32 values around 2^64
+cycles and check that a rounded phase stays below one. Velocity v and
+gravity -4v bring the head back to the edge after 0.5 seconds. The tail
+alone exceeds the ±16384 limit in `core/lantern/lantern_sparks.rv`.
+
 The `lantern` suites use the same source list as `docs_api.lantern_sources`.
 The measured build instruments `build/lantern.rs` and links a private
 `librustv_lantern.rlib` against the measured libraries. Count it separately

@@ -1684,3 +1684,5 @@ Limits	stdlib.raster_svg_filters	test_svg_filter_local_units	raster.decode_svg	C
 Integrity	stdlib.qr	test_qr_version_fields	qr.encode qr.size qr.version qr.dark qr.image qr.read_bytes	Verify both version fields, byte capacities and decoded payloads for versions 7 through 10 and alignment patterns in version 32
 Limits	stdlib.regex_budget	test_regex_ascii_fold_ranges	regex.compile regex.compile_bytes regex.matches_bytes regex.replace_bytes	Compare folded byte ranges and their complements with ASCII pairs, exact retained bytes and text pattern limits.
 Integrity	stdlib.regex_budget	test_regex_unicode_fold_offsets	regex.compile regex.find_all	Check Kelvin sign and long s case partners, match text and UTF-8 offsets with Unicode folding enabled and disabled.
+Limits	lantern.particles	test_lantern_burst_limits	lantern.sparks	Sample stationary bursts at both edges and reject excess counts, nonfinite motion, invalid timing and off-screen travel.
+Limits	lantern.particles	test_lantern_emitter_limits	lantern.particles	Bound particle cycles, phase rounding and color, including a trajectory where only the tail leaves the canvas.

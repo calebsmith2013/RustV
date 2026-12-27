@@ -3864,6 +3864,12 @@ The same rebuild updates older compilers that lack this check.
 
 ## Check Lantern without a display
 
+Run `python3 tools/contracts.py lantern.particles --stage 2 --from-draw 0 --cases 512 --seed 1499137`
+to check spark counts and radii, particle colors and clock limits. The
+[particle tests](../tests/contracts/lantern/particles.rv) check both the
+head and tail against the canvas bounds, including a particle that
+returns to the edge while its tail is still outside.
+
 For [scrollable forms](api/ui.md#scroll-a-form), run
 `python3 tools/contracts.py stdlib.ui stdlib.ui_view --stage 2 --seed 318629 --cases 1024`.
 The [pane tests](../tests/contracts/stdlib/ui_view.rv) check how much
