@@ -20,3 +20,6 @@ lookup errors and field offsets against the target headers.
 
 [BSD kqueue](kqueue_layout.c) checks the event buffer, flags, timeout
 and count types used by the vnode watcher against native headers.
+
+[Unix terminals](tty_layout.c) checks the echo flag, window request,
+termios storage and call signatures against Linux and macOS headers.

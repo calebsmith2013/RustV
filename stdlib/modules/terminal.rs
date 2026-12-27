@@ -9,15 +9,8 @@ mod generated {
     mod host {
         #[cfg(unix)]
         pub(super) async fn rv_dimensions(stream: u64) -> Option<(u64, u64)> {
-            use rustix::termios::tcgetwinsize;
-            use std::io::{self, IsTerminal};
-            fn read(handle: impl std::os::fd::AsFd + IsTerminal) -> Option<(u64, u64)> {
-                if !handle.is_terminal() {
-                    return None;
-                }
-                let size = tcgetwinsize(handle).ok()?;
-                Some((size.ws_col.into(), size.ws_row.into()))
-            }
+            use crate::io::terminal::dimensions as read;
+            use std::io;
             match stream {
                 0 => read(io::stdin()),
                 1 => read(io::stdout()),

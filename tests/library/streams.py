@@ -7,6 +7,38 @@ import stat
 import subprocess
 import tempfile
 
+
+def private_prompt(app, master, slave, echo, invalid):
+    """Wait for a flushed prompt, check the live flags, then complete the read."""
+    import select
+    import termios
+    state = termios.tcgetattr(slave)
+    state[0] &= ~(termios.ISTRIP | termios.PARMRK)
+    if echo:
+        state[3] |= termios.ECHO
+    else:
+        state[3] &= ~termios.ECHO
+    termios.tcsetattr(slave, termios.TCSANOW, state)
+    original = termios.tcgetattr(slave)
+    with subprocess.Popen([app, "invalid" if invalid else "valid", "tty-prompt"],
+                          stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+        try:
+            assert select.select([child.stdout], [], [], 20)[0], "prompt timed out"
+            assert child.stdout.readline() == b"quiet\n"
+            hidden = termios.tcgetattr(slave)
+            assert not hidden[3] & termios.ECHO
+            hidden[3] |= original[3] & termios.ECHO
+            assert hidden == original, "unrelated input modes changed"
+            os.write(master, b"\xff\n" if invalid else b"sample\n")
+            out, err = child.communicate(timeout=20)
+            assert child.returncode == 0 and not out and not err, (out, err)
+            assert termios.tcgetattr(slave) == original, "input modes not restored"
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+
+
 ROOT = Path(__file__).resolve().parents[2]
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
@@ -28,6 +60,9 @@ with tempfile.TemporaryDirectory() as tmp:
             # terminal or writes a prompt during a descriptor check.
             master, slave = os.openpty()
             try:
+                for echo in (True, False):
+                    for invalid in (False, True):
+                        private_prompt(app, master, slave, echo, invalid)
                 for mask in range(8):
                     streams = [slave if mask & bit else subprocess.DEVNULL for bit in (1, 2, 4)]
                     expected = ["tty" if fd == slave else "null" for fd in streams]

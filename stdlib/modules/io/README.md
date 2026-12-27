@@ -10,3 +10,7 @@ Handle ownership, local I/O and read and write operations connect
 
 See [the io API](../../../docs/api/io.md) for caller-visible
 behavior and [the adapter index](../README.md) for shared build inputs.
+
+[Unix terminal calls](unix_terminal.rs) use the window and echo policy
+in [io_read.rv](../../../core/io/io_read.rv). Keep the original mode
+record intact until the private prompt returns or unwinds.

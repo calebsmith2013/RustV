@@ -545,3 +545,69 @@ fn test_console_window_and_echo() -> result<unit> {
         ok(())
     })
 }
+
+fn test_unix_console_settings() -> result<unit> {
+    trials(|n| {
+        for (os,arch,now,query) in [
+            ("linux","x86_64",0,0x5413), ("android","aarch64",0,0x5413),
+            ("linux","powerpc",0,0x40087468), ("linux","powerpc64",0,0x40087468),
+            ("linux","sparc",0,0x40087468), ("linux","sparc64",0,0x40087468),
+            ("solaris","sparc64",0x540e,0x5468), ("illumos","x86_64",0x540e,0x5468),
+            ("haiku","x86",1,0x800c), ("nto","aarch64",1,0x40087468),
+            ("hurd","x86",0,0x50200768), ("cygwin","x86_64",2,0x5401),
+            ("macos","aarch64",0,0x40087468), ("freebsd","x86_64",0,0x40087468),
+            ("redox","x86_64",0,0x5413), ("l4re","x86_64",0,0x5413),
+            ("emscripten","wasm32",0,0x5413)] {
+            let tty = _tty_settings(os,arch,false);
+            test.equal(tty.now,now);
+            test.equal(tty.window,query);
+            test.equal(tty.echo,if os=="cygwin" { 4 } else { 8 });
+            for flags in [n,0,4,8,12,0xffffffffffffffff] {
+                let muted = _tty_quiet(flags,tty.echo);
+                test.equal(muted & tty.echo,0);
+                test.equal(muted | tty.echo,flags | tty.echo);
+                test.equal(_tty_quiet(muted,tty.echo),muted);
+            }
+        }
+        for arch in ["mips","mips64","mips32r6","mips64r6"] {
+            test.equal(_tty_settings("linux",arch,false).now,0x540e);
+            test.equal(_tty_settings("linux",arch,true).now,0);
+            test.equal(_tty_settings("linux",arch,true).window,0x40087468);
+        }
+        ok(())
+    })
+}
+
+fn test_unix_prompt_exit() -> result<unit> {
+    trials(|n| {
+        for tty in [false,true] {
+            for fail in [0,1,2,3] {
+                let mut changes = list<bool>();
+                let mut reads = 0;
+                let value: result<int> = _tty_prompt(tty,|quiet| {
+                    push(changes,quiet);
+                    if quiet && fail==1 { return err("hide"); }
+                    if !quiet && fail==3 { return err("restore"); }
+                    ok(())
+                },|| {
+                    reads += 1;
+                    if fail==2 || fail==3 { return err("input"); }
+                    ok(n)
+                });
+                if tty && fail==1 {
+                    test.equal(reads,0);
+                    test.equal(changes,[true]);
+                    test.equal(value,err("hide"));
+                } else {
+                    test.equal(reads,1);
+                    if tty { test.equal(changes,[true,false]); }
+                    else { test.equal(list_len(changes),0); }
+                    if tty && fail==3 { test.equal(value,err("restore")); }
+                    else if fail>=2 { test.equal(value,err("input")); }
+                    else { test.equal(value,ok(n)); }
+                }
+            }
+        }
+        ok(())
+    })
+}

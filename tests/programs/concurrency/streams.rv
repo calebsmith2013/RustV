@@ -59,6 +59,15 @@ fn main() -> result<unit> {
     }
     if list_len(args()) == 0 { return redirected(); }
     if list_len(args()) == 1 { return relay(args()[0]); }
+    if list_len(args()) == 2 && path_text(args()[1])? == "tty-prompt" {
+        let input = io.secret_line("quiet");
+        if path_text(args()[0])? == "invalid" {
+            test.expect(is_err(input),"invalid UTF-8 accepted");
+        } else {
+            test.equal(input,ok(some("sample")));
+        }
+        return ok(());
+    }
     if list_len(args()) == 2 && path_text(args()[1])? == "records" { return records(args()[0]); }
     if list_len(args()) == 2 { return bind_status(args()[0]); }
     let opt = cli.summary(cli.alias(cli.flag("fixed", "F", "longer"), "literal", "s"), "shorter");

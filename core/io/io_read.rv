@@ -298,3 +298,46 @@ fn _console_window(i16 left, i16 top, i16 right, i16 bottom) -> option<(int,int)
 // Temporarily clear ENABLE_ECHO_INPUT alone. The host restores the exact
 // original mode on every exit from a secret input prompt.
 fn _console_hidden(u32 mode) -> u32 { mode & 0xfffffffbu32 }
+
+// Unix tty constants come from the target headers. Use libc's termios
+// record on each system, including musl's own MIPS action numbering.
+struct _Tty(int echo, int now, int window);
+
+// Select ECHO, TCSANOW and TIOCGWINSZ before entering the native adapter.
+fn _tty_settings(text os, text arch, bool musl) -> _Tty {
+    if os=="solaris" || os=="illumos" { return _Tty(8,0x540e,0x5468); }
+    if os=="haiku" { return _Tty(8,1,0x800c); }
+    if os=="nto" { return _Tty(8,1,0x40087468); }
+    if os=="cygwin" { return _Tty(4,2,0x5401); }
+    if os=="hurd" { return _Tty(8,0,0x50200768); }
+    if os=="linux" {
+        if arch=="mips" || arch=="mips64" || arch=="mips32r6" || arch=="mips64r6" {
+            let now = if musl { 0 } else { 0x540e };
+            return _Tty(8,now,0x40087468);
+        }
+        if arch=="powerpc" || arch=="powerpc64" || arch=="sparc" || arch=="sparc64" {
+            return _Tty(8,0,0x40087468);
+        }
+        return _Tty(8,0,0x5413);
+    }
+    if os=="android" || os=="redox" || os=="emscripten" || os=="l4re" {
+        return _Tty(8,0,0x5413);
+    }
+    _Tty(8,0,0x40087468)
+}
+
+// Preserve every other flag, including the upper bits of a Darwin tcflag_t.
+fn _tty_quiet(int flags, int echo) -> int {
+    flags-(flags & echo)
+}
+
+// Pipes never change terminal state. On a terminal, restore the original
+// flags even after a prompt or input error and propagate restoration errors.
+fn _tty_prompt<T>(bool terminal, mut fn(bool) -> result<unit> change,
+                  mut fn() -> result<T> read) -> result<T> {
+    if !terminal { return read(); }
+    change(true)?;
+    let outcome = read();
+    change(false)?;
+    outcome
+}

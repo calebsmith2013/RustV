@@ -2,6 +2,9 @@
 use rustv_std::{prelude::TaskFuture, worker};
 use std::io;
 
+#[cfg(unix)]
+#[path = "io/unix_terminal.rs"]
+pub(crate) mod terminal;
 #[path = "io/io_handle.rs"]
 mod handle;
 #[path = "io/io_read.rs"]
@@ -21,7 +24,7 @@ pub use writer::*;
 pub use stream::rv_with_reader;
 pub use writer::rv_with_writer;
 
-fn prompted(prompt: String, secret: bool) -> Result<Option<String>, String> {
+fn prompted(input: &mut dyn io::BufRead, prompt: &str, secret: bool) -> Result<Option<String>, String> {
     let mut line = String::new();
     let ask = |newline, budget| {
         {
@@ -30,10 +33,10 @@ fn prompted(prompt: String, secret: bool) -> Result<Option<String>, String> {
                 write_span(&mut out, prompt.as_bytes())?;
                 write_message(&mut out, "\n")?;
             } else {
-                write_message(&mut out, &prompt)?;
+                write_message(&mut out, prompt)?;
             }
         }
-        line = stream::line_bytes(&mut io::stdin().lock(), budget).map_err(|e| e.to_string())?;
+        line = stream::line_bytes(input, budget).map_err(|e| e.to_string())?;
         Ok(line.len() as u64)
     };
     let present = if secret {
@@ -49,31 +52,12 @@ fn prompted(prompt: String, secret: bool) -> Result<Option<String>, String> {
 }
 
 pub fn rv_prompt_line(prompt: String) -> TaskFuture<Result<Option<String>, String>> {
-    Box::pin(worker(move || prompted(prompt, false)))
+    Box::pin(worker(move || prompted(&mut io::stdin().lock(), &prompt, false)))
 }
 
 #[cfg(unix)]
 pub fn rv_secret_line(prompt: String) -> TaskFuture<Result<Option<String>, String>> {
-    use rustix::termios::{self, LocalModes, OptionalActions};
-    use std::io::IsTerminal;
-    Box::pin(worker(move || {
-        let stdin = io::stdin();
-        let original = if stdin.is_terminal() {
-            let settings = termios::tcgetattr(&stdin).map_err(|e| e.to_string())?;
-            let mut hidden = settings.clone();
-            hidden.local_modes.remove(LocalModes::ECHO);
-            termios::tcsetattr(&stdin, OptionalActions::Now, &hidden).map_err(|e| e.to_string())?;
-            Some(settings)
-        } else {
-            None
-        };
-        let result = prompted(prompt, true);
-        if let Some(settings) = original {
-            termios::tcsetattr(&stdin, OptionalActions::Now, &settings)
-                .map_err(|e| e.to_string())?;
-        }
-        result
-    }))
+    Box::pin(worker(move || terminal::secret(prompt)))
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -118,7 +102,7 @@ pub fn rv_secret_line(prompt: String) -> TaskFuture<Result<Option<String>, Strin
         } else {
             None
         };
-        prompted(prompt, true)
+        prompted(&mut io::stdin().lock(), &prompt, true)
     }))
 }
 

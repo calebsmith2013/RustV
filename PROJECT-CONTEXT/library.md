@@ -971,6 +971,13 @@ On Linux, `core/system/metric_text.rv` budgets one extra byte and counts the
 first LF when reading one line. Open files with the package's existing
 platform checks. Only `stdlib/metric_text.rs` can discard a suffix from
 these single-use files. A shared cursor needs the buffered stream path.
+Unix prompt and size rules live in `core/io/io_read.rv`. Hold the
+stdin lock while `stdlib/modules/io/unix_terminal.rs` saves and restores
+the termios record so overlapping reads cannot exchange echo states.
+`python3 tests/library/streams.py` checks pseudo-terminal flags while
+the prompt is visible and after valid and invalid UTF-8. Verify sizes
+with `cc -std=c11 -fsyntax-only tests/programs/runtime/tty_layout.c`.
+
 Windows terminal and prompt adapters share `_console_window` and
 `_console_hidden` in `core/io/io_read.rv`. Widen both signed coordinates
 before measuring an inclusive window. Restore the exact original mode
