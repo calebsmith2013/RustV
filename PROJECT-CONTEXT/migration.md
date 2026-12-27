@@ -43,7 +43,10 @@ older reports as zero package entries. The package table in [the contract guide]
 lists the reviewed operations. The main, portable and offline builds
 also lower shared timestamp, prefix and SQLite bindings from
 `tools/sdk_packages.py`'s `PACKAGE_SUPPORT`. Keep the same output names
-in `mk/library.mk`. Include the prefix reader for pressure metrics even
+in `mk/library.mk`. The SQLite packages share the `rustv_sqlite` adapter
+and the bundled engine via `libsqlite3-sys`. Only `--data-libs` selects
+`rusqlite` and its two iterator libraries for Rust hosts.
+Include the prefix reader for pressure metrics even
 when building without directory support. For the clock and host readers
 the optional `rustv_std` dependency is enabled only for SDK probes. Shared
 platform adapters are exercised once in `stdlib.metric_adapters` against

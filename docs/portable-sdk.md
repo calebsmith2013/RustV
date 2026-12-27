@@ -575,8 +575,11 @@ Use [`std uuid`](api/uuid.md) for identifiers. A Rust host can exchange
 `uuid.hyphenated` text or `uuid.bytes` with RustV. Hosts using the Rust
 `uuid` crate directly must now declare it in their own Cargo manifest.
 
-This option prepares Rust dependencies. Use `--package sqlite` as well
-for RustV's [SQLite package](sqlite.md). Keep the libraries together as
+Use `--package sqlite` for RustV's [SQLite reader](sqlite.md) and
+`--package sqlite_store` for [transactions](api/sqlite_store.md).
+Both packages use the bundled SQLite engine directly through a shared
+RustV adapter. Add `--data-libs` if a Rust host also needs `rusqlite`.
+Keep the libraries together as
 a unit. Swapping one rlib between kits can break type identity or cause
 the linker to select different features. The test round-trips a typed
 record through an in-memory database. It executes native code only.

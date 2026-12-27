@@ -15,7 +15,7 @@ from portable_sdk import ROOT, SUFFIX, check_directory_reader, check_file_metada
 
 DEPENDENCIES = {"gzip": "rustv_std", "clock_metrics": None, "pressure_metrics": "rustv_std",
                 "directory_reader": "rustv_std", "file_metadata": "rustv_std",
-                "sqlite_store": "rusqlite"}
+                "sqlite_store": "libsqlite3_sys"}
 
 
 def digest(path):
@@ -83,9 +83,10 @@ def exercise(source, work, bindings, sdk_root=None):
                 expected.append(f"{digest(manifest.parent / helper)}  {helper}")
             if (name == "sqlite_store" and
                     (file.parent / "VERSION").read_text(encoding="utf-8").strip() == "0.0.2"):
-                helper = "stdlib-deps/librustv_temp-002.rlib"
-                assert not (file.parent / helper).exists()
-                expected.append(f"{digest(manifest.parent / helper)}  {helper}")
+                for library in ("rustv_sqlite", "rustv_temp"):
+                    helper = f"stdlib-deps/lib{library}-002.rlib"
+                    assert not (file.parent / helper).exists()
+                    expected.append(f"{digest(manifest.parent / helper)}  {helper}")
             rlib = f"packages/lib{name}.rlib"
             expected.append(f"{digest(manifest.parent / rlib)}  {rlib}")
             assert not (file.parent / rlib).exists()

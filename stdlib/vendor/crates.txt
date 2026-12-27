@@ -1,4 +1,4 @@
 aws-lc-rs
-rusqlite
+libsqlite3-sys
 serde
 serde_json

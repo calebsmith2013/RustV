@@ -18,7 +18,9 @@ for entry in FILES:
 assert not list((SDK / "stdlib-deps").glob("*serde*"))
 assert not any(entry.startswith("stdlib-deps/") and "tokio" in entry for entry in FILES)
 assert any("libgitbox_storage.rlib" in entry for entry in FILES)
-assert any("librusqlite-" in entry for entry in FILES)
+assert any(Path(entry).name == "librustv_sqlite.rlib" for entry in FILES)
+assert any("liblibsqlite3_sys-" in entry for entry in FILES)
+assert not any("librusqlite-" in entry for entry in FILES)
 driver = SDK / ("rustv.exe" if os.name == "nt" else "rustv")
 
 with tempfile.TemporaryDirectory(dir=SDK) as temporary:

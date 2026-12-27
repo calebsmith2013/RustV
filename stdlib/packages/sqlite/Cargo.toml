@@ -16,6 +16,6 @@ path = "../../../bootstrap/native_package.rs"
 unsafe_code = "forbid"
 
 [dependencies]
-rusqlite = { version = "0.41.1", default-features = false, features = ["bundled", "hooks"] }
+rustv_sqlite = { path = "../../sqlite_driver" }
 rustv_modules = { path = "../../modules", default-features = false }
 rustv_std = { path = "../.." }

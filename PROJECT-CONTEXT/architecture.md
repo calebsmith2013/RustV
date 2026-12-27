@@ -746,6 +746,23 @@ the writer lock and returns a receipt only after commit. The application
 supplies trusted SQL and a private directory. Keep untrusted input in
 parameters. See the [guide](../docs/api/sqlite_store.md) for the limits.
 
+The two packages use `stdlib/sqlite_driver/lib.rv` for SQLite's C interface.
+Only that library owns database and statement handles. Each cursor lends
+the current row until its next step. Copy bound text with `SQLITE_TRANSIENT`
+and pass its byte length so an embedded NUL remains data. Check the data
+count before reading a column. Keep text borrowed until its budget check
+and never request a different representation of the same cell. Finalize
+statements before closing. The connection retains both callbacks until
+they are replaced or unregistered. The package crates forbid unsafe code.
+
+`_sql_open` selects the waits, startup statements and writer budget.
+`_sql_action` classifies the SQLite authorizer codes before `_sql_allows`
+checks the current phase. Keep the codes aligned with the bundled header
+when updating `libsqlite3-sys`. Unknown codes are denied.
+Run `python3 tools/contracts.py stdlib.sqlite stdlib.sdk_records --stage 2`
+for the policy and file-backed operations. The 10,000-row count crosses
+the progress callback interval and the next invalid command must roll it back.
+
 `core/database/sqlite_policy.rv` checks scalar bindings, permissions in each
 transaction phase, the two header fields and byte and row budgets.
 It checks the first statement before requesting a second, rejects duplicate
@@ -786,13 +803,16 @@ files and checks rollback, row counts, concurrency and file preservation.
 New databases use the same RustV identity check and exclusive publication
 as other staged files. An existing recovery sidecar still blocks creation.
 
-Current kits reuse the precompiled `rustv_temp` library. For a 0.0.2 kit,
+Current kits with the reader reuse `rustv_sqlite` and `rustv_temp`. For a
+0.0.2 kit, the extension first builds the driver against the existing
+`libsqlite3_sys` library to keep just one copy of the database engine.
+For temporary files,
 `tools/extend_portable_sdk.py` translates the three `IDENTITY_SOURCES`
 listed in `tools/sdk_packages.py` once with the installed compiler, builds
 the helper for each target and records its digest. Linux gets random bytes
 and publishes new files via the kernel calls selected by `temporary_unix.rv`.
 Windows uses the system random provider and exclusive rename directly,
-so the helper no longer searches for a matching `windows_sys` library. A custom kit can lack `rusqlite` or its features. Run
+so the helper no longer searches for a matching `windows_sys` library. A custom kit must supply the matching engine library. Run
 `python3 tests/sdk/extend_portable_sdk.py build/host --package sqlite_store`
 against a kit with the SQLite reader and without the writer. Both drivers
 of the extended 0.0.2 Linux x86-64 kit passed the store and snapshot suites.

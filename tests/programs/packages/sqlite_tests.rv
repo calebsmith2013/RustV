@@ -11,14 +11,14 @@ fn cell_kinds_and_encoding() {
     assert!(checked_1);
     let checked_2 = is_err(cell(ValueRef::Text(&[255])));
     assert!(checked_2);
-    let checked_3 = is_err(cell(ValueRef::Blob(&[1,2])));
+    let checked_3 = is_err(cell(ValueRef::Blob));
     assert!(checked_3);
 }
 
 // Accept one result set and reject a second statement even if both are read-only.
 #[test]
 fn read_shape() {
-    let db = Connection::open_in_memory().unwrap();
+    let db = binding::open(std::path::Path::new(":memory:"), true).unwrap();
     let checked_4 = is_ok(binding::statement(&db,"SELECT ?1 AS amount;",true));
     assert!(checked_4);
     let checked_5 = is_err(binding::statement(&db,"SELECT 1; SELECT 2",true));
@@ -27,4 +27,54 @@ fn read_shape() {
     assert!(checked_6);
     let checked_7 = is_err(binding::statement(&db,"CREATE TABLE marks(id)",true));
     assert!(checked_7);
+}
+
+// Keep bound text alive without borrowing parameters, reject a wrong
+// parameter count and ensure repeated EOF cannot restart the statement.
+#[test]
+fn cursor_boundaries() {
+    use rustv_sqlite::Parameter;
+    let db = binding::open(std::path::Path::new(":memory:"), true).unwrap();
+    let sql = " ; -- leading comment\n SELECT ?1,?2,?1; /* trailing comment */";
+    let wrong = binding::statement(&db, sql, true).unwrap().query(&[]);
+    assert!(wrong.is_err());
+    let stmt = binding::statement(&db, sql, true).unwrap();
+    let mut cursor = stmt.query(&[
+        Parameter::Text("a\0λ".to_owned()), Parameter::Text("".to_owned()),
+    ]).unwrap();
+    let row = cursor.next().unwrap().unwrap();
+    for index in [0,2] {
+        let ValueRef::Text(bytes) = row.get_ref(index).unwrap() else { panic!("expected text"); };
+        assert_eq!(bytes, "a\0λ".as_bytes());
+    }
+    let ValueRef::Text(empty) = row.get_ref(1).unwrap() else { panic!("expected empty text"); };
+    assert!(empty.is_empty());
+    let bad_index = row.get_ref(3);
+    assert!(bad_index.is_err());
+    let first = cursor.next().unwrap();
+    assert!(first.is_none());
+    let second = cursor.next().unwrap();
+    assert!(second.is_none());
+    let nul = binding::statement(&db, "SELECT 1;\0 SELECT 2", true);
+    assert!(nul.is_err());
+}
+
+// Replacing a callback must remove its effect. A zero budget interrupts
+// an active query, and clearing the authorizer permits trusted control SQL.
+#[test]
+fn callback_lifetimes() {
+    let mut db = binding::open(std::path::Path::new(":memory:"), true).unwrap();
+    db.authorize(|_| false).unwrap();
+    let denied = db.integer("SELECT 1");
+    assert!(denied.is_err());
+    db.authorize(|_| true).unwrap();
+    assert_eq!(db.integer("SELECT 41").unwrap(), 41);
+    db.authorize(|_| false).unwrap();
+    db.clear().unwrap();
+    assert_eq!(db.integer("SELECT 42").unwrap(), 42);
+    db.limit(1, 0);
+    let expired = db.integer("SELECT 43");
+    assert!(expired.is_err());
+    db.limit(1, 5000);
+    assert_eq!(db.integer("SELECT 44").unwrap(), 44);
 }

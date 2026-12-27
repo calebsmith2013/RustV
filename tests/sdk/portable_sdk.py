@@ -99,13 +99,17 @@ def check_profile(driver, packs, work, env):
                     "blake3", "rayon_core", "memmap2", "crossbeam_deque", "crossbeam_epoch",
                     "arrow_cast", "arrow_json", "arrow_ord", "lexical_core", "httpdate",
                     "tokio_tungstenite", "tungstenite", "data_encoding", "rand_chacha", "ppv_lite86"]
+        if (pack / "packages/libsqlite.rlib").is_file():
+            for name in ("rustv_sqlite", "libsqlite3_sys"):
+                assert len(list((pack / "stdlib-deps").glob(f"lib{name}-*.rlib"))) == 1, pack
         if "data-libs" in lines:
+            assert len(list((pack / "stdlib-deps").glob("librusqlite-*.rlib"))) == 1, pack
             assert list((pack / "stdlib-deps").glob("libserde_json-*.rlib")), pack
             assert len(list((pack / "stdlib-deps").glob("libtokio-*.rlib"))) == 1, pack
             assert list((pack / "stdlib-deps").glob("*tokio_macros-*")), pack
             assert list((pack / "stdlib-deps").glob("libbytes-*.rlib")), pack
         else:
-            excluded.extend(["bytes", "tokio", "serde", "serde_core", "serde_derive", "serde_json", "zmij"])
+            excluded.extend(["bytes", "tokio", "rusqlite", "serde", "serde_core", "serde_derive", "serde_json", "zmij"])
             assert not list((pack / "stdlib-deps").glob("*serde_derive-*")), pack
             assert not list((pack / "stdlib-deps").glob("*tokio_macros-*")), pack
         if "headless" in lines:

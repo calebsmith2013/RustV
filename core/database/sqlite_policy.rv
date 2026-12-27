@@ -49,6 +49,39 @@ fn _sql_parameter(_SqlValue value, int remaining, bool writing) -> result<_SqlBi
     ok(_SqlBinding(arg,left))
 }
 
+struct _SqlOpen(int wait_ms, int interval, int budget_ms, list<text> setup);
+
+// Apply connection pragmas before starting the write budget or reading headers.
+fn _sql_open(bool writing) -> _SqlOpen {
+    if writing {
+        return _SqlOpen(1000,10000,5000,["PRAGMA foreign_keys=ON","PRAGMA synchronous=FULL"]);
+    }
+    _SqlOpen(2000,0,0,["PRAGMA query_only=ON"])
+}
+
+// Classify SQLite authorizer action codes. Missing arguments and unknown
+// actions must not grant additional permissions to either package.
+fn _sql_action(int code, option<text> first, option<text> second) -> _SqlAction {
+    if code == 20 || code == 21 || code == 33 { return _SqlAction::Read; }
+    if code == 31 {
+        let some(name) = second else { return _SqlAction::Other; };
+        return _SqlAction::Function(utf8.ascii_lower(name) == "load_extension");
+    }
+    if code == 22 { return _SqlAction::Transaction; }
+    if code == 19 && !is_some(second) {
+        let some(name) = first else { return _SqlAction::Other; };
+        if name == "application_id" || name == "user_version" { return _SqlAction::Header; }
+    }
+    if code == 1 || code == 2 { return _SqlAction::Create; }
+    if code == 27 { return _SqlAction::Reindex; }
+    if code == 18 || code == 23 {
+        let some(name) = first else { return _SqlAction::Other; };
+        return _SqlAction::Edit(name == "sqlite_master");
+    }
+    if code == 9 { return _SqlAction::Delete; }
+    _SqlAction::Other
+}
+
 // Distinguish the reader, the creation phase and ordinary writes.
 // The host reports indirect access and foreign database names separately.
 fn _sql_allows(_SqlMode mode, _SqlAction action, bool indirect, bool foreign) -> bool {

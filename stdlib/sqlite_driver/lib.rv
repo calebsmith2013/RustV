@@ -1,0 +1,374 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// SQLite owns the file format, locking and SQL execution. This adapter
+// confines its C handles to one thread and borrows a row for one step.
+use libsqlite3_sys as ffi;
+use std::{
+    ffi::{c_char, c_int, c_void, CStr, CString},
+    path::Path,
+    ptr,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+pub enum Parameter {
+    Null, Integer(i64), Real(f64), Text(text),
+}
+
+pub enum Cell<'a> {
+    Null, Integer(i64), Real(f64), Text(&'a [u8]), Blob,
+}
+
+pub struct Access<'a> {
+    pub int code,
+    pub option<&'a str> first,
+    pub option<&'a str> second,
+    pub option<&'a str> database,
+    pub bool indirect,
+}
+
+struct Filter {
+    Box<dyn Fn(Access<'_>) -> bool> check,
+}
+
+struct Limit {
+    Instant start,
+    Duration span,
+}
+
+pub struct Connection {
+    *mut ffi::sqlite3 handle,
+    option<Rc<Filter>> filter,
+    option<Rc<Limit>> limit,
+}
+
+pub struct Statement<'a> {
+    &'a Connection db,
+    *mut ffi::sqlite3_stmt handle,
+}
+
+pub struct Rows<'a> {
+    Statement<'a> query,
+    bool done,
+}
+
+// Convert an optional SQLite authorizer argument for the callback only.
+// The caller supplies a null pointer or a live, zero-terminated string.
+unsafe fn argument<'a>(*const c_char raw) -> result<option<&'a str>, ()> {
+    if raw.is_null() { return ok(none()); }
+    // SAFETY: SQLite retains these arguments until the callback returns.
+    unsafe { CStr::from_ptr(raw) }.to_str().map(Some).map_err(|_| ())
+}
+
+// Never unwind across SQLite. Invalid callback text and a failed policy
+// check both refuse the operation before a statement can execute.
+unsafe extern "C" fn authorize(
+    *mut c_void data, c_int code, *const c_char first, *const c_char second,
+    *const c_char database, *const c_char source,
+) -> c_int {
+    let permission = std::panic::catch_unwind(|| {
+        // SAFETY: The registration holds this immutable filter alive until
+        // SQLite has replaced it. No borrowed argument leaves the callback.
+        unsafe {
+            let filter = &*data.cast::<Filter>();
+            let access = Access {
+                code: code as int,
+                first: argument(first)?,
+                second: argument(second)?,
+                database: argument(database)?,
+                indirect: !source.is_null(),
+            };
+            Ok::<bool, ()>((filter.check)(access))
+        }
+    });
+    if matches!(permission, Ok(Ok(true))) { ffi::SQLITE_OK } else { ffi::SQLITE_DENY }
+}
+
+// Return nonzero to interrupt the statement after the transaction budget.
+unsafe extern "C" fn expired(*mut c_void data) -> c_int {
+    // SAFETY: The connection retains this allocation across all steps.
+    let limit = unsafe { &*data.cast::<Limit>() };
+    (limit.start.elapsed() >= limit.span) as c_int
+}
+
+impl Connection {
+    // Open an existing path without enabling URI options or implicit creation.
+    pub fn open(&Path path, bool writing, c_int wait_ms) -> result<Self, text> {
+        #[cfg(unix)]
+        let bytes = std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str());
+        #[cfg(not(unix))]
+        let bytes = ok_or(path.to_str(), "expected a Unicode filename")?.as_bytes();
+        let filename = CString::new(bytes).map_err(|e| e.to_string())?;
+        let flags = ffi::SQLITE_OPEN_NOFOLLOW | ffi::SQLITE_OPEN_NOMUTEX | if writing {
+            ffi::SQLITE_OPEN_READWRITE | ffi::SQLITE_OPEN_PRIVATECACHE
+        } else {
+            ffi::SQLITE_OPEN_READONLY
+        };
+        let mut handle = ptr::null_mut();
+        // SAFETY: The file name stays live for open and the output pointer
+        // is writable. A failed open may still allocate a connection.
+        let status = unsafe {
+            ffi::sqlite3_open_v2(filename.as_ptr(), &mut handle, flags, ptr::null())
+        };
+        if handle.is_null() {
+            return err("SQLite could not allocate a connection".into());
+        }
+        let db = Self { handle, filter: none(), limit: none() };
+        db.check(status)?;
+        // SAFETY: Both settings take an int and an optional int output.
+        // Call only after a successful open and close on every error.
+        unsafe {
+            db.check(ffi::sqlite3_busy_timeout(handle, wait_ms))?;
+            db.check(ffi::sqlite3_db_config(
+                handle, ffi::SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0 as c_int, ptr::null_mut::<c_int>(),
+            ))?;
+            if writing {
+                db.check(ffi::sqlite3_db_config(
+                    handle, ffi::SQLITE_DBCONFIG_DEFENSIVE, 1 as c_int, ptr::null_mut::<c_int>(),
+                ))?;
+            }
+        }
+        ok(db)
+    }
+
+    // Copy this connection's error before any other SQLite operation.
+    fn message(&self) -> text {
+        // SAFETY: A Connection owns a non-null handle until Drop. It
+        // owns the message and we copy it before calling SQLite again.
+        let message = unsafe { ffi::sqlite3_errmsg(self.handle) };
+        if message.is_null() { return "SQLite operation failed".into(); }
+        unsafe { CStr::from_ptr(message) }.to_string_lossy().into_owned()
+    }
+
+    // Check a SQLite call that returns SQLITE_OK on success.
+    fn check(&self, c_int status) -> result<(), text> {
+        if status == ffi::SQLITE_OK { ok(()) } else { err(self.message()) }
+    }
+
+    // Install one immutable policy and retain the old one until replacement succeeds.
+    pub fn authorize(&mut self, impl Fn(Access<'_>) -> bool + 'static check) -> result<(), text> {
+        let filter = Rc::new(Filter { check: Box::new(check) });
+        let data = Rc::as_ptr(&filter) as *mut c_void;
+        // SAFETY: SQLite only borrows the registered filter on this thread.
+        self.check(unsafe { ffi::sqlite3_set_authorizer(self.handle, some(authorize), data) })?;
+        self.filter = some(filter);
+        ok(())
+    }
+
+    // Remove the statement policy before the enclosing transaction commits.
+    pub fn clear(&mut self) -> result<(), text> {
+        // SAFETY: A null callback removes the previous registration.
+        self.check(unsafe { ffi::sqlite3_set_authorizer(self.handle, none(), ptr::null_mut()) })?;
+        self.filter = none();
+        ok(())
+    }
+
+    // Keep the same deadline across multiple statements on this connection.
+    pub fn limit(&mut self, c_int interval, u64 millis) {
+        let limit = Rc::new(Limit { start: Instant::now(), span: Duration::from_millis(millis) });
+        let data = Rc::as_ptr(&limit) as *mut c_void;
+        // SAFETY: The previous callback remains valid until it is replaced.
+        unsafe { ffi::sqlite3_progress_handler(self.handle, interval, some(expired), data) };
+        self.limit = some(limit);
+    }
+
+    // Skip empty statements and comments, returning the unprepared suffix.
+    // The caller checks the first result shape before touching the suffix.
+    pub fn prepare<'s>(&self, mut &'s str sql) -> result<(option<Statement<'_>>, &'s str), text> {
+        if sql.as_bytes().contains(&0) {
+            return err("unexpected NUL in SQL".into());
+        }
+        while !sql.is_empty() {
+            let size = c_int::try_from(len(sql)).map_err(|_| "SQL statement too long")?;
+            let mut handle = ptr::null_mut();
+            let mut tail = ptr::null();
+            // SAFETY: Pass exactly the slice length. SQLite saves a copy
+            // with prepare_v2 and does not retain this input or either output pointer.
+            self.check(unsafe {
+                ffi::sqlite3_prepare_v2(self.handle, sql.as_ptr().cast(), size, &mut handle, &mut tail)
+            })?;
+            let statement = if handle.is_null() {
+                none()
+            } else {
+                some(Statement { db: self, handle })
+            };
+            let used = (tail as usize).checked_sub(sql.as_ptr() as usize);
+            sql = used.filter(|n| *n > 0)
+                .and_then(|n| sql.get(n..))
+                .ok_or("invalid SQLite statement boundary")?;
+            if is_some(statement) { return ok((statement, sql)); }
+        }
+        ok((none(), sql))
+    }
+
+    // Prepare a single internal command with no parameters or trailing SQL.
+    fn command(&self, &str sql) -> result<Statement<'_>, text> {
+        let (stmt, rest) = self.prepare(sql)?;
+        if !rest.is_empty() { return err("unexpected trailing SQL".into()); }
+        ok_or(stmt, "missing SQLite statement".to_owned())
+    }
+
+    // Run one setup pragma or transaction control statement.
+    pub fn execute(&self, &str sql) -> result<(), text> {
+        self.command(sql)?.execute(&[])?;
+        ok(())
+    }
+
+    // Read one integer header field.
+    pub fn integer(&self, &str sql) -> result<i64, text> {
+        let mut cursor = self.command(sql)?.query(&[])?;
+        let row = ok_or(cursor.next()?, "missing SQLite file header")?;
+        match row.get_ref(0)? {
+            Cell::Integer(n) => ok(n),
+            _ => err("expected an integer SQLite header".into()),
+        }
+    }
+
+    // Include changes caused by foreign keys in the transaction counter.
+    pub fn total_changes(&self) -> int {
+        // SAFETY: Only a live connection can be borrowed.
+        unsafe { ffi::sqlite3_total_changes64(self.handle) as int }
+    }
+
+    // Keep the signed row ID intact for the package's receipt.
+    pub fn last_insert_rowid(&self) -> i64 {
+        // SAFETY: Only a live connection can be borrowed.
+        unsafe { ffi::sqlite3_last_insert_rowid(self.handle) }
+    }
+}
+
+impl Drop for Connection {
+    // Invalidate callbacks before releasing their owners. All prepared
+    // statements borrow this connection, so normal drops finalize them first.
+    fn drop(&mut self) {
+        // SAFETY: This is the unique owner of this handle.
+        unsafe {
+            ffi::sqlite3_progress_handler(self.handle, 0, none(), ptr::null_mut());
+            ffi::sqlite3_set_authorizer(self.handle, none(), ptr::null_mut());
+            ffi::sqlite3_close(self.handle);
+        }
+    }
+}
+
+impl Drop for Statement<'_> {
+    // Each successful prepare produces exactly one owned statement.
+    fn drop(&mut self) {
+        // SAFETY: The connection outlives the statement and any borrowed row.
+        unsafe { ffi::sqlite3_finalize(self.handle) };
+    }
+}
+
+impl<'db> Statement<'db> {
+    // Ask SQLite for its own statement classification before the first step.
+    pub fn readonly(&self) -> bool {
+        // SAFETY: Only a live statement can be borrowed.
+        unsafe { ffi::sqlite3_stmt_readonly(self.handle) != 0 }
+    }
+
+    // Return the number of result columns before stepping the statement.
+    pub fn column_count(&self) -> usize {
+        // SAFETY: Only a live statement can be borrowed.
+        unsafe { ffi::sqlite3_column_count(self.handle) as usize }
+    }
+
+    // Copy column names before the first step can cause a reprepare.
+    pub fn column_names(&self) -> result<list<text>, text> {
+        let count = self.column_count();
+        let mut names = Vec::with_capacity(count);
+        for index in 0..count {
+            // SAFETY: Each index is in range. Copy each name before the
+            // next API call can change the statement's storage.
+            let raw = unsafe { ffi::sqlite3_column_name(self.handle, index as c_int) };
+            if raw.is_null() { return err(self.db.message()); }
+            let name = unsafe { CStr::from_ptr(raw) }.to_str().map_err(|e| e.to_string())?;
+            push(names, name.to_owned());
+        }
+        ok(names)
+    }
+
+    // Bind all slots exactly once. TRANSIENT makes SQLite copy every
+    // text parameter before returning, including empty or embedded-NUL text.
+    fn bind(&mut self, &[Parameter] values) -> result<(), text> {
+        // SAFETY: The statement is fresh, unstepped and exclusively borrowed.
+        let count = unsafe { ffi::sqlite3_bind_parameter_count(self.handle) };
+        let actual = len(values);
+        if actual != count as usize {
+            return err(format!("Wrong number of parameters passed to query. Got {actual}, needed {count}"));
+        }
+        for (index, value) in values.iter().enumerate() {
+            let slot = index as c_int + 1;
+            // SAFETY: SQLite uses one-based slots. The parameter count
+            // bounds every slot and each text slice outlives the copy.
+            self.db.check(unsafe {
+                match value {
+                    Parameter::Null => ffi::sqlite3_bind_null(self.handle, slot),
+                    Parameter::Integer(n) => ffi::sqlite3_bind_int64(self.handle, slot, *n),
+                    Parameter::Real(n) => ffi::sqlite3_bind_double(self.handle, slot, *n),
+                    Parameter::Text(s) => {
+                        let size = c_int::try_from(len(s)).map_err(|_| "SQLite text too long")?;
+                        ffi::sqlite3_bind_text(self.handle, slot, s.as_ptr().cast(), size, ffi::SQLITE_TRANSIENT())
+                    }
+                }
+            })?;
+        }
+        ok(())
+    }
+
+    // Step a command once and report only its direct changes.
+    pub fn execute(mut self, &[Parameter] values) -> result<int, text> {
+        self.bind(values)?;
+        // SAFETY: The statement is bound and its connection remains live.
+        match unsafe { ffi::sqlite3_step(self.handle) } {
+            ffi::SQLITE_DONE => ok(unsafe { ffi::sqlite3_changes64(self.db.handle) as int }),
+            ffi::SQLITE_ROW => err("unexpected SQLite result row".into()),
+            _ => err(self.db.message()),
+        }
+    }
+
+    // Transfer the bound statement to a cursor that will finalize it on drop.
+    pub fn query(mut self, &[Parameter] values) -> result<Rows<'db>, text> {
+        self.bind(values)?;
+        ok(Rows { query: self, done: false })
+    }
+
+    // Read only the stored type. No alternate representation of the same
+    // column is requested while the cursor lends out UTF-8 bytes.
+    pub fn get_ref(&self, usize index) -> result<Cell<'_>, text> {
+        // SAFETY: data_count is zero outside a current row. No step or
+        // finalize can occur until the returned reference is released.
+        if index >= unsafe { ffi::sqlite3_data_count(self.handle) as usize } {
+            return err("missing SQLite column".into());
+        }
+        let column = index as c_int;
+        // SAFETY: The current row contains this column. Ask for its UTF-8
+        // pointer before its byte count and check for allocation failure.
+        unsafe {
+            match ffi::sqlite3_column_type(self.handle, column) {
+                ffi::SQLITE_NULL => ok(Cell::Null),
+                ffi::SQLITE_INTEGER => ok(Cell::Integer(ffi::sqlite3_column_int64(self.handle, column))),
+                ffi::SQLITE_FLOAT => ok(Cell::Real(ffi::sqlite3_column_double(self.handle, column))),
+                ffi::SQLITE_BLOB => ok(Cell::Blob),
+                ffi::SQLITE_TEXT => {
+                    let ptr = ffi::sqlite3_column_text(self.handle, column);
+                    if ptr.is_null() { return err(self.db.message()); }
+                    let size = ffi::sqlite3_column_bytes(self.handle, column);
+                    let size = usize::try_from(size).map_err(|_| "invalid SQLite text length")?;
+                    ok(Cell::Text(std::slice::from_raw_parts(ptr, size)))
+                }
+                _ => err("unexpected SQLite value type".into()),
+            }
+        }
+    }
+}
+
+impl<'db> Rows<'db> {
+    // Keep EOF and failure terminal. Stepping after DONE may restart a query.
+    pub fn next(&mut self) -> result<option<&Statement<'db>>, text> {
+        if self.done { return ok(none()); }
+        // SAFETY: The cursor uniquely owns its statement for this step.
+        let status = unsafe { ffi::sqlite3_step(self.query.handle) };
+        if status == ffi::SQLITE_ROW { return ok(some(&self.query)); }
+        self.done = true;
+        if status == ffi::SQLITE_DONE { ok(none()) } else { err(self.query.db.message()) }
+    }
+}

@@ -144,6 +144,7 @@ PACKAGE_SUPPORT = {
     "entry_stamp": "stdlib/packages/file_metadata/stamp.rv",
     "read_prefix": "stdlib/modules/io/read_prefix.rv",
     "sqlite_binding": "stdlib/packages/sqlite/binding.rv",
+    "rustv_sqlite": "stdlib/sqlite_driver/lib.rv",
 }
 PORTABLE = {name for name, info in WORKSPACE.items() if info.get("portable")}
 RELEASE = {name for name, info in WORKSPACE.items() if info.get("release")}

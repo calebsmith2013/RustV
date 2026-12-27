@@ -23,7 +23,7 @@ fn budget_is_transactional() {
 // Apply the schema and inserts in one transaction and report the actual number of changed rows.
 #[test]
 fn initial_changes_are_counted() {
-    let db = Connection::open_in_memory().unwrap();
+    let db = binding::open(std::path::Path::new(":memory:"), true).unwrap();
     let schema = RvList::new(vec!["CREATE TABLE notes(id INTEGER PRIMARY KEY, value TEXT)".to_owned()]);
     let input = RvList::new(vec![Value::from("hello".to_owned())]);
     let insert = change("INSERT INTO notes(value) VALUES(?1)".to_owned(),input,1);

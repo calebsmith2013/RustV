@@ -105,7 +105,7 @@ def trial_environment(args):
 # source and the lowered module must name the same methods, even when two
 # implementations provide rv_invoke. Bodies use ordinary block syntax.
 NATIVE_ADAPTER = ("stdlib/modules/", "stdlib/audio/", "stdlib/audio_device/", "stdlib/packages/",
-                  "stdlib/parquet/", "stdlib/snap/", "stdlib/zstd/",
+                  "stdlib/parquet/", "stdlib/snap/", "stdlib/zstd/", "stdlib/sqlite_driver/",
                   # The test targets live beside their library. Count only
                   # production inputs used by the portable SDK.
                   *(p.relative_to(ROOT).as_posix() for p in docs_api.sdk_packages.TEMPORARY_HOST.values()))
@@ -620,7 +620,8 @@ def compile_sdk(sdk, stage):
                "--config", "paths=" + json.dumps([str(patched)]), "--config", "profile.dev.opt-level=0",
                "--manifest-path", ROOT / "stdlib/Cargo.toml", "--target-dir", target,
                "--message-format=json-render-diagnostics", "--features",
-               "rustv_temp/contract-probes,clock_metrics/rustv_std,host_metrics/rustv_std,"
+               "rustv_temp/contract-probes,rustv_sqlite/contract-probes,"
+               "clock_metrics/rustv_std,host_metrics/rustv_std,"
                "rustv_std/shared-runtime",
                *[arg for name in crates + packages for arg in ("-p", name)]]
     # Follow Cargo's artifact records. Some toolchains use per-crate output

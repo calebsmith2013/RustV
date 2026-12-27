@@ -162,6 +162,9 @@ with tempfile.TemporaryDirectory() as td:
             "--no-dedupe", "--prefix", "depth", "--edges", "normal,build,dev" if tests else "normal,build",
             "--format", "{p} {f}",
         ], env={**os.environ, "CARGO_HOME": str(build / "empty-home")}, text=True)
+        libraries = {row.lstrip("0123456789").split(" ", 1)[0] for row in rows.splitlines()}
+        assert {"rustv_sqlite", "libsqlite3-sys"} <= libraries, (target, libraries)
+        assert ("rusqlite" in libraries) == data_libs, (target, data_libs, http, tests)
         start = None
         graph = []
         for row in rows.splitlines():

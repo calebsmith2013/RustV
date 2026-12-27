@@ -95,22 +95,25 @@ def legacy_temporary(pack, flags, driver, work, manifest):
     if not generated.exists():
         subprocess.run([driver, "emit-sync", *sdk_packages.IDENTITY_SOURCES, "-o", generated],
                        check=True)
-    env = dict(os.environ, RUSTV_CORE_DIR=str(work))
-    args = list(flags)
-    args[args.index("--crate-name") + 1] = "rustv_temp"
     for name, source in sdk_packages.TEMPORARY_HOST.items():
         lower(driver, source, work / (name + ".rs"))
-    env["CARGO_PKG_NAME"] = "rustv_temp"
-    args.append(ROOT / "bootstrap/native_library.rs")
+    legacy_library(pack, flags, work, manifest, "rustv_temp")
+
+
+def legacy_library(pack, flags, work, manifest, name, extra=()):
+    """Compile a missing native RustV helper for the pack's target and record its digest."""
+    env = dict(os.environ, RUSTV_CORE_DIR=str(work), CARGO_PKG_NAME=name)
+    args = list(flags)
+    args[args.index("--crate-name") + 1] = name
     deps = pack / "stdlib-deps"
-    output = deps / "librustv_temp-002.rlib"
-    if output.exists() or any(deps.glob("librustv_temp-*.rlib")):
-        raise ValueError(f"unexpected staging library in 0.0.2 kit {pack}")
-    subprocess.run([*args, "-o", output], env=env, check=True)
+    output = deps / f"lib{name}-002.rlib"
+    if output.exists() or any(deps.glob(f"lib{name}-*.rlib")):
+        raise ValueError(f"unexpected {name} library in 0.0.2 kit {pack}")
+    subprocess.run([*args, *extra, ROOT / "bootstrap/native_library.rs", "-o", output],
+                   env=env, check=True)
     with output.open("rb") as file:
         digest = hashlib.file_digest(file, "sha256").hexdigest()
     manifest.append(f"{digest}  {output.relative_to(pack).as_posix()}")
-
 
 
 def lower(driver, source, output):
@@ -158,9 +161,17 @@ def extend(pack, compiler, identity, packages, driver, work):
                 raise ValueError(f"missing target standard library in {libs}")
             args.extend(["--sysroot", root])
         flags = args.copy()
+        if name == "sqlite_store" and installed == "0.0.2":
+            # Check all supplied libraries before building either helper. Keep
+            # the SQLite engine already linked by the original snapshot package.
+            engine = library(pack, "libsqlite3_sys")
+            library(pack, "rustv_modules")
+            library(pack, "rustv_std")
+            lower(driver, ROOT / sdk_packages.PACKAGE_SUPPORT["rustv_sqlite"], work / "rustv_sqlite.rs")
+            legacy_library(pack, flags, work, lines, "rustv_sqlite",
+                           ["--extern", f"libsqlite3_sys={engine}"])
+            legacy_temporary(pack, flags, driver, work, lines)
         for dep in dependencies:
-            if dep == "rustv_temp" and name == "sqlite_store" and installed == "0.0.2":
-                legacy_temporary(pack, flags, driver, work, lines)
             args.extend(["--extern", f"{dep}={library(pack, dep)}"])
         if fs_gate is not None:
             if target_cfg is None:

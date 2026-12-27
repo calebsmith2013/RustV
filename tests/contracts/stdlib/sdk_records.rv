@@ -72,7 +72,16 @@ fn test_package_transactions() -> result<unit> {
         test.equal(started.total_changes,1);
         test.equal(started.changes,[1]);
         test.expect(is_err(await_rust(sqlite_store.create(file,app,version,schema,[insert]))),"replaced database");
-        let update = sqlite_store.change("UPDATE items SET label=?1 WHERE id=1",[json.value("new")?],1);
+        // Counting a 10,000-row product crosses the writer's progress
+        // interval without a recursive view or a second changed row.
+        let digits = "(VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9))";
+        let product = digits+","+digits+","+digits+","+digits;
+        let update = sqlite_store.change(
+            "UPDATE items SET label=?1 WHERE id=1 AND (SELECT count(*) FROM "+product+")=10000",
+            [json.value("new")?],1);
+        let invalid = sqlite_store.change("UPDATE items SET missing=1",[],1);
+        test.expect(is_err(await_rust(sqlite_store.apply(file,app,version,[update,invalid]))),
+                    "invalid statement must undo earlier changes");
         let absent = sqlite_store.change("DELETE FROM items WHERE id=?1",[json.value(2)?],1);
         test.expect(is_err(await_rust(sqlite_store.apply(file,app,version,[update,absent]))),"incorrect affected rows");
         test.expect(is_err(await_rust(sqlite_store.apply(file,app,version+1,[update]))),"wrong header");

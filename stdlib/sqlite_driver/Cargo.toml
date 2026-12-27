@@ -1,0 +1,19 @@
+[package]
+name = "rustv_sqlite"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+path = "../../bootstrap/native_library.rs"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[features]
+contract-probes = ["dep:rustv_std"]
+
+[dependencies]
+libsqlite3-sys = { version = "=0.39.1", features = ["bundled"] }
+rustv_std = { path = "..", optional = true, features = ["contract-probes"] }

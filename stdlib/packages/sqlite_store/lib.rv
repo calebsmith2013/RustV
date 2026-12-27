@@ -3,11 +3,7 @@ use rust native;
 // Bounded transactions for application-owned SQLite databases.
 // SQL comes from the application. Bind data separately.
 
-use rusqlite::{
-    config::DbConfig,
-    hooks::{AuthContext, Authorization},
-    params_from_iter, Connection, OpenFlags,
-};
+use rustv_sqlite::Connection;
 use rustv_modules::json::Value;
 use rustv_std::{prelude::TaskFuture, worker, RvList};
 
@@ -24,7 +20,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    time::{Duration, Instant},
 };
 
 type StoreResult<T> = result<T, Box<dyn Error>>;
@@ -50,21 +45,7 @@ fn connect(&Path path) -> StoreResult<Connection> {
     if !fs::symlink_metadata(path)?.is_file() {
         return err("expected a regular SQLite file".into());
     }
-    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
-        | OpenFlags::SQLITE_OPEN_NO_MUTEX
-        | OpenFlags::SQLITE_OPEN_NOFOLLOW
-        | OpenFlags::SQLITE_OPEN_PRIVATE_CACHE;
-    let mut db = Connection::open_with_flags(path, flags)?;
-    db.busy_timeout(Duration::from_secs(1))?;
-    db.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
-    db.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
-    db.pragma_update(none(), "foreign_keys", true)?;
-    db.pragma_update(none(), "synchronous", "FULL")?;
-    let start = Instant::now();
-    db.progress_handler(
-        10_000,
-        some(move || start.elapsed() >= Duration::from_secs(5)),
-    )?;
+    let db = binding::open(path, true)?;
     ok(db)
 }
 
@@ -87,27 +68,27 @@ fn write(
     if let some(schema) = schema {
         let created = Arc::new(AtomicBool::new(false));
         let check = Arc::clone(&created);
-        db.authorizer(some(move |ctx: AuthContext<'_>| {
+        db.authorize(move |ctx| {
             binding::authorize(ctx, Mode::v_Schema, some(&check))
-        }))?;
+        })?;
         let schema = schema.as_slice();
         remaining = policy::rv__sql_schema(
             len(schema) as int,
             |i| len(schema[i as usize]) as int,
             |i| {
                 created.store(false, Ordering::Relaxed);
-                let mut ddl = binding::statement(db, &schema[i as usize], false)?;
+                let ddl = binding::statement(db, &schema[i as usize], false)?;
                 if !created.load(Ordering::Relaxed) {
                     return err("expected CREATE TABLE or CREATE INDEX".into());
                 }
-                ddl.execute([]).map_err(|e| e.to_string())?;
+                ddl.execute(&[])?;
                 ok(())
             },
         )?;
     }
-    db.authorizer(some(|ctx: AuthContext<'_>| {
+    db.authorize(|ctx| {
         binding::authorize(ctx, Mode::v_Write, none())
-    }))?;
+    })?;
     let start = db.total_changes();
     let changes = changes.as_slice();
     let receipt = policy::rv__sql_write(
@@ -128,19 +109,17 @@ fn write(
                     ok(left)
                 },
             )?;
-            let mut stmt = binding::statement(db, &item.p_sql, false)?;
-            let count = stmt
-                .execute(params_from_iter(values))
-                .map_err(|e| e.to_string())?;
+            let stmt = binding::statement(db, &item.p_sql, false)?;
+            let count = stmt.execute(&values)?;
             ok(policy::rv__SqlUpdate {
                 p_remaining: left,
-                p_affected: count as int,
+                p_affected: count,
                 p_total: db.total_changes() - start,
                 p_id: db.last_insert_rowid(),
             })
         },
     )?;
-    db.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
+    db.clear()?;
     ok(Receipt {
         p_changes: RvList::new(receipt.p_counts.into_vec()),
         p_last_insert_ids: RvList::new(

@@ -2,12 +2,7 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Translate SDK values and SQLite callback arguments. The generated
 // module owns the common acceptance rules for both packages.
-use rusqlite::{
-    fallible_iterator::FallibleIterator,
-    hooks::{AuthAction, AuthContext, Authorization},
-    types::Value as SqlValue,
-    Batch, Connection, Statement,
-};
+use rustv_sqlite::{Access, Connection, Parameter as SqlValue, Statement};
 use rustv_modules::json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -16,23 +11,28 @@ include!(concat!(env!("RUSTV_CORE_DIR"), "/sqlite_policy.rs"));
 pub(super) use rustv::rv__SqlMode as Mode;
 use rustv::{rv__SqlAction as Action, rv__SqlArgument as Argument, rv__SqlValue as Input};
 
-// Prepare the requested operation and reject trailing statements or an unexpected result shape.
+// Apply the connection profile before registering application callbacks.
+pub(super) fn open(&std::path::Path path, bool writing) -> result<Connection, text> {
+    let plan = rustv::rv__sql_open(writing);
+    let mut db = Connection::open(path, writing, plan.p_wait_ms as i32)?;
+    for sql in plan.p_setup.as_slice() {
+        db.execute(sql)?;
+    }
+    if plan.p_interval != 0 {
+        db.limit(plan.p_interval as i32, plan.p_budget_ms);
+    }
+    ok(db)
+}
+
+// Check the first statement before asking SQLite to prepare any trailing SQL.
 pub(super) fn statement<'a>(
-    &'a Connection db,
-    &str sql,
-    bool reading,
+    &'a Connection db, &str sql, bool reading,
 ) -> result<Statement<'a>, text> {
-    let mut batch = Batch::new(db, sql);
-    let item = ok_or(batch.next().map_err(|e| e.to_string())?, if reading {
-        "expected one query"
-    } else {
-        "empty SQL statement"
-    })?;
+    let (first, rest) = db.prepare(sql)?;
+    let item = ok_or(first, if reading { "expected one query" } else { "empty SQL statement" })?;
     rustv::rv__sql_statement(reading, item.readonly(), item.column_count() as int, || {
-        batch
-            .next()
-            .map(|next| is_some(next))
-            .map_err(|e| e.to_string())
+        let (next, _) = db.prepare(rest)?;
+        ok(is_some(next))
     })?;
     ok(item)
 }
@@ -73,38 +73,18 @@ pub(super) fn parameter(Value value, option<&mut int> budget) -> result<SqlValue
 
 // Translate a database callback into the shared policy for snapshots, schema setup or changes.
 pub(super) fn authorize(
-    AuthContext<'_> ctx,
-    Mode mode,
-    option<&AtomicBool> created,
-) -> Authorization {
-    let action = match ctx.action {
-        AuthAction::Read { .. } | AuthAction::Select | AuthAction::Recursive => Action::v_Read,
-        AuthAction::Function { function_name } => {
-            Action::v_Function(function_name.eq_ignore_ascii_case("load_extension"))
-        }
-        AuthAction::Transaction { .. } => Action::v_Transaction,
-        AuthAction::Pragma {
-            pragma_name: "application_id" | "user_version",
-            pragma_value: none(),
-        } => Action::v_Header,
-        AuthAction::CreateTable { .. } | AuthAction::CreateIndex { .. } => Action::v_Create,
-        AuthAction::Reindex { .. } => Action::v_Reindex,
-        AuthAction::Insert { table_name } | AuthAction::Update { table_name, .. } => {
-            Action::v_Edit(table_name == "sqlite_master")
-        }
-        AuthAction::Delete { .. } => Action::v_Delete,
-        _ => Action::v_Other,
-    };
+    Access<'_> ctx, Mode mode, option<&AtomicBool> created,
+) -> bool {
+    let action = rustv::rv__sql_action(ctx.code, ctx.first.map(str::to_owned), ctx.second.map(str::to_owned));
     let creation = matches!(action, Action::v_Create);
-    let indirect = is_some(ctx.accessor);
-    let foreign = ctx.database_name.is_some_and(|name| name != "main");
-    if !rustv::rv__sql_allows(mode, action, indirect, foreign) {
-        return Authorization::Deny;
+    let foreign = ctx.database.is_some_and(|name| name != "main");
+    if !rustv::rv__sql_allows(mode, action, ctx.indirect, foreign) {
+        return false;
     }
     if let (true, some(mark)) = (creation, created) {
         mark.store(true, Ordering::Relaxed);
     }
-    Authorization::Allow
+    true
 }
 
 // Return the body result only after the driver confirms commit. Taking
@@ -118,13 +98,12 @@ pub(super) fn transaction<T>(
     let mut output = none();
     let header = rustv::rv__sql_transaction(mode, app.into(), version.into(), |op| {
         match op {
-            Op::v_Control(sql) => db.execute_batch(&sql).map_err(|e| e.to_string())?,
+            Op::v_Control(sql) => db.execute(&sql)?,
             Op::v_Header(name) => {
-                return db.pragma_query_value(none(), &name, |row| row.get::<_, i32>(0))
-                    .map(|n| n as u32 as int).map_err(|e| e.to_string());
+                return ok(db.integer(&format!("PRAGMA {name}"))? as u32 as int);
             }
             Op::v_Set(name, value) => {
-                db.pragma_update(none(), &name, value as i32).map_err(|e| e.to_string())?;
+                db.execute(&format!("PRAGMA {name}={}", value as i32))?;
             }
             Op::v_Body => {
                 let apply = ok_or(body.take(), "repeated SQLite transaction body")?;
