@@ -19,7 +19,7 @@ The [socket readiness queue](socket_ready.rv) watches pending operations
 through [Unix poll](unix_poll.rs) or [Windows WSAPoll](windows_poll.rs).
 A control stream interrupts the wait when registrations change. Rebuild
 with `make build/socket_ready.rs`. The [unit tests](../tests/unit/socket_ready.rs)
-exercise cancellation, hangups and UDP on both systems.
+exercise cancellation, hangups, TCP listeners and UDP on both systems.
 
 [Local connections](unix_dial.rs) open Unix streams without blocking a task. Check the address layout and flags with `cc -fsyntax-only tests/programs/runtime/unix_process.c`.
 

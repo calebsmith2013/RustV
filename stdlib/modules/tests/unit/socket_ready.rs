@@ -124,3 +124,32 @@ fn abandoning_a_datagram_read_preserves_the_next_packet() {
         assert_eq!(&packet[..read.0], bytes);
     }
 }
+
+#[test]
+fn two_waiters_share_a_listener_without_accepting_after_cancellation() {
+    use super::socket_ready::perform;
+    use std::{net::{TcpListener, TcpStream}, task::Poll};
+    let listener = Arc::new(TcpListener::bind("127.0.0.1:0").unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let address = listener.local_addr().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let wake = Waker::from(Arc::new(Notify(tx)));
+    let mut cx = Context::from_waker(&wake);
+    let next = || Box::pin(perform(&listener, false, TcpListener::accept));
+    let mut first = next();
+    let mut second = next();
+    assert!(first.as_mut().poll(&mut cx).is_pending());
+    assert!(second.as_mut().poll(&mut cx).is_pending());
+    let client = TcpStream::connect(address).unwrap();
+    rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    drop(first);
+    let (stream, peer) = loop {
+        if let Poll::Ready(result) = second.as_mut().poll(&mut cx) {
+            break result.unwrap();
+        }
+        rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    };
+    assert_eq!(peer, client.local_addr().unwrap());
+    assert_eq!(stream.local_addr().unwrap(), address);
+    assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+}

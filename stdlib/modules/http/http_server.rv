@@ -4,7 +4,8 @@ use rust native;
 use crate::{http_listener as wire, net::ServerTls, task_set::Jobs};
 use tokio::io::{AsyncRead, AsyncWrite};
 use std::{future::Future, sync::Arc, time::Duration};
-use tokio::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
+use tokio::net::TcpStream;
 
 #[allow(
     dead_code,
@@ -49,9 +50,7 @@ pub async fn rv_listen(text address, int max_bytes) -> Result<Listener, text> {
         address, max_bytes, usize::MAX as int, crate::net::bind_address,
     ).await?;
     let limit = limit as usize;
-    let socket = TcpListener::bind(address)
-        .await
-        .map_err(|e| e.to_string())?;
+    let socket = crate::net::bind_listener(address).map_err(|e| e.to_string())?;
     let address = socket.local_addr().map_err(|e| e.to_string())?;
     ok(Listener {
         p_address: address.to_string(),
@@ -140,7 +139,8 @@ where
             ServeStep::v_Reap => while self.active.try_join_next().is_some() {},
             ServeStep::v_Join => { self.active.join_next().await; }
             ServeStep::v_Accept(ms) => {
-                let (stream, _) = self.listener.socket.accept().await.map_err(|e| e.to_string())?;
+                let stream = await_rust(crate::net::incoming(&self.listener.socket))
+                    .map_err(|e| e.to_string())?;
                 let handler = self.handler.clone();
                 let limit = self.listener.limit;
                 let identity = self.listener.identity.clone();

@@ -290,7 +290,7 @@ pub async fn rv_ws_accept(
     listener
         .inner
         .wait(milliseconds, |inner| async move {
-            let (tcp, _) = inner.accept().await.map_err(error)?;
+            let tcp = super::incoming(&inner).await.map_err(error)?;
             let socket = WebSocket::new(Box::new(tcp), true, Vec::new()).await;
             super::protocol::rv_ws_accept(socket).await
         })

@@ -44,9 +44,24 @@ pub(super) async fn rv_lookup(
     ok(some(RvList::from_vec(result.map_err(error)?)))
 }
 
+// Bind only the validated socket address. No name resolution is needed.
+pub(crate) fn bind_listener(SocketAddr endpoint) -> std::io::Result<TcpListener> {
+    let listener = TcpListener::bind(endpoint)?;
+    listener.set_nonblocking(true)?;
+    ok(listener)
+}
+
+// Accept on the calling task. A removed waiter can never steal the next
+// client, even if a poll snapshot still holds the listener open.
+pub(crate) async fn incoming(&Arc<TcpListener> socket) -> std::io::Result<TcpStream> {
+    let (stream, _) = await_rust(on_socket(socket, false, TcpListener::accept))?;
+    stream.set_nonblocking(true)?;
+    TcpStream::from_std(stream)
+}
+
 // Bind a TCP listener and report the actual port, including an ephemeral one.
 pub(super) async fn rv_listen(Endpoint bind) -> result<Listener, text> {
-    let socket = await_rust(TcpListener::bind(address(bind)?)).map_err(error)?;
+    let socket = bind_listener(address(bind)?).map_err(error)?;
     let local = socket.local_addr().map_err(error)?;
     ok(Listener {
         p_address: local.to_string(),
@@ -327,13 +342,13 @@ pub(super) async fn rv_transmit(
 }
 
 #[cfg(any(unix, windows))]
-use crate::socket_ready::perform as datagram;
+use crate::socket_ready::perform as on_socket;
 
 #[cfg(not(any(unix, windows)))]
 // Other socket targets have no poll adapter. Keep each attempt
 // nonblocking and sleep between retries under the same deadline.
-async fn datagram<U, F>(&Arc<UdpSocket> socket, bool _output, mut F operation) -> std::io::Result<U>
-where F: FnMut(&UdpSocket) -> std::io::Result<U> {
+async fn on_socket<T, U, F>(&Arc<T> socket, bool _output, mut F operation) -> std::io::Result<U>
+where F: FnMut(&T) -> std::io::Result<U> {
     use std::io::ErrorKind;
     loop {
         match operation(socket) {
@@ -369,7 +384,7 @@ pub(super) async fn rv_send_datagram(
         .inner
         .wait(ms, |udp| async move {
             let destination = address(peer?)?;
-            let count = await_rust(datagram(&udp, true, |s| s.send_to(&data, destination))).map_err(error)?;
+            let count = await_rust(on_socket(&udp, true, |s| s.send_to(&data, destination))).map_err(error)?;
             ok(count as int)
         })
         .await
@@ -385,7 +400,7 @@ pub(super) async fn rv_read_datagram(
         .inner
         .wait(ms, |udp| async move {
             let mut buffer = list![0; size as usize];
-            let (count, peer) = await_rust(datagram(&udp, false, |s| s.recv_from(&mut buffer))).map_err(error)?;
+            let (count, peer) = await_rust(on_socket(&udp, false, |s| s.recv_from(&mut buffer))).map_err(error)?;
             ok((peer.to_string(), Arc::from(&buffer[..count])))
         })
         .await

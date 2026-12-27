@@ -506,7 +506,11 @@ On Unix, try the nonblocking listener before registering with
 `stdlib/modules/platform/socket_ready.rv`. A single thread polls a snapshot
 of owned descriptors through `unix_poll.rs`. UDP uses the same queue on
 Unix and `windows_poll.rs` on Windows. A connected loopback control pair
-interrupts `WSAPoll`. The watcher never reads application packets. Other
+interrupts `WSAPoll`. The watcher never reads application packets or
+accepts clients. The TCP, WebSocket and HTTP accept paths call `incoming`
+in `stdlib/modules/net/net_host.rv`. It registers only when a nonblocking
+accept returns `WouldBlock`. Set the accepted socket nonblocking explicitly
+before handing it to the stream adapter. Other
 targets without a polling adapter retry nonblocking operations on a timer.
 Exercise `stdlib/modules/tests/unit/socket_ready.rs` and
 `python3 tools/contracts.py stdlib.net stdlib.net_lifetime`. Readiness can race another

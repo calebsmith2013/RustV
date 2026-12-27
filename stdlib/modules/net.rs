@@ -3,10 +3,10 @@
 //! explicit close, and never hold a standard mutex across a suspension.
 use crate::error::Error;
 use rustv_std::RvList;
-use std::{future::Future, net::{SocketAddr, UdpSocket}, sync::Arc, time::Duration};
+use std::{future::Future, net::{SocketAddr, TcpListener, UdpSocket}, sync::Arc, time::Duration};
 use crate::task_gate::Mutex;
 use crate::task_clock::timeout;
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
 
 pub(crate) mod socket_io {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/socket_io.rs"));
@@ -40,6 +40,9 @@ mod protocol {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/net.rs"));
 }
 pub use host::ServerTls;
+pub(crate) use host::incoming;
+#[cfg(feature = "full")]
+pub(crate) use host::bind_listener;
 pub use protocol::{
     rv_replace_tls, rv_server_tls, rv_tcp_server_tls,
     rv_resolve, rv_tcp_connect, rv_tcp_connect_detailed, rv_tcp_finish, rv_tcp_listen, rv_tcp_read,
@@ -206,7 +209,7 @@ async fn accept(
     ms: u64,
 ) -> Result<Option<Connection>, String> {
     let incoming = async move {
-        let (stream, _) = socket.accept().await.map_err(error)?;
+        let stream = incoming(&socket).await.map_err(error)?;
         connection(stream).await.map_err(error)
     };
     interruptible(&stop, ms, incoming, || "socket closed".to_string()).await
