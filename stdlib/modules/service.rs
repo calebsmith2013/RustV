@@ -181,7 +181,7 @@ mod host {
 
     pub(super) fn rv_ready() -> Result<(), String> {
         #[cfg(unix)]
-        rustix::process::setsid().map_err(|e| e.to_string())?;
+        crate::unix_process::new_session().map_err(|e| e.to_string())?;
         crate::io::write_message(&mut io::stdout().lock(), &rustv::rv__worker_ready())
     }
 
@@ -243,14 +243,12 @@ fn worker_byte(pipe: &mut std::process::ChildStdout) -> Result<WorkerByte, Strin
 
 #[cfg(unix)]
 fn worker_input(mut pipe: std::process::ChildStdout) -> impl FnMut(u64) -> Result<WorkerByte, String> {
-    use rustix::event::{poll, PollFd, PollFlags, Timespec};
     move |nanos| {
-        let wait: Timespec = Duration::from_nanos(nanos).try_into().map_err(|_| "invalid wait")?;
-        match poll(&mut [PollFd::new(&pipe, PollFlags::IN)], Some(&wait)) {
-            Ok(0) => Ok(WorkerByte::v_Timeout),
-            Err(rustix::io::Errno::INTR) => Ok(WorkerByte::v_Interrupted),
-            Err(e) => Err(problem(e.into())),
-            Ok(_) => worker_byte(&mut pipe),
+        match crate::unix_poll::wait_readable(&pipe, rustv::rv__worker_poll(nanos)) {
+            Ok(false) => Ok(WorkerByte::v_Timeout),
+            Ok(true) => worker_byte(&mut pipe),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(WorkerByte::v_Interrupted),
+            Err(e) => Err(problem(e)),
         }
     }
 }
@@ -333,7 +331,12 @@ fn login_file(path: &Path, name: &str) -> io::Result<Option<Vec<u8>>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         other => other?,
     };
-    if !meta.is_file() || meta.uid() != rustix::process::geteuid().as_raw() || meta.len() > 65536 {
+    if !rustv::rv__login_entry(
+        meta.is_file(),
+        meta.uid().into(),
+        crate::unix_process::user().into(),
+        meta.len(),
+    ) {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             "invalid existing login entry",
@@ -387,7 +390,7 @@ fn prepare_login(path: &Path) -> io::Result<()> {
         .mode(0o700)
         .create(parent)?;
     let meta = fs::symlink_metadata(parent)?;
-    if !meta.is_dir() || meta.uid() != rustix::process::geteuid().as_raw() {
+    if !meta.is_dir() || meta.uid() != crate::unix_process::user() {
         return Err(io::Error::other(
             "login directory must belong to the current user",
         ));

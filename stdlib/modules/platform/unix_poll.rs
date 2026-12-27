@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Borrow Unix descriptors across a readiness wait.
+use std::{
+    ffi::c_int,
+    io,
+    os::fd::{AsFd, BorrowedFd},
+};
+
+const POLLIN: i16 = 1;
+
+#[repr(C)]
+struct Slot<'a> {
+    fd: BorrowedFd<'a>,
+    events: i16,
+    received: i16,
+}
+
+fn input(file: &impl AsFd) -> Slot<'_> {
+    Slot {
+        fd: file.as_fd(),
+        events: POLLIN,
+        received: 0,
+    }
+}
+
+// Linux poll uses an unsigned long count. Darwin and the BSDs use u32.
+// Names and widths are checked in tests/programs/runtime/unix_process.c.
+fn wait(slots: &mut [Slot<'_>], timeout: c_int) -> io::Result<bool> {
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "solaris",
+        target_os = "illumos",
+        target_os = "aix"
+    ))]
+    type Count = std::ffi::c_ulong;
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "solaris",
+        target_os = "illumos",
+        target_os = "aix"
+    )))]
+    type Count = u32;
+    unsafe extern "C" {
+        fn poll(fds: *mut Slot<'_>, count: Count, timeout: c_int) -> c_int;
+    }
+    let count = Count::try_from(slots.len()).map_err(|_| io::ErrorKind::InvalidInput)?;
+    // SAFETY: every descriptor is borrowed for the call. The mutable
+    // slice gives poll exactly count records to update.
+    let result = unsafe { poll(slots.as_mut_ptr(), count, timeout) };
+    if result < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(result > 0)
+}
+
+#[cfg(feature = "full")]
+pub(super) fn wait_readable(file: &impl AsFd, millis: u64) -> io::Result<bool> {
+    let timeout = c_int::try_from(millis).map_err(|_| io::ErrorKind::InvalidInput)?;
+    // A hangup also wakes the reader so it can report EOF.
+    wait(&mut [input(file)], timeout)
+}
+
+#[cfg(all(test, feature = "full"))]
+mod tests {
+    use super::*;
+    use std::{
+        io::{Read, Write},
+        os::unix::net::UnixStream,
+    };
+
+    #[test]
+    fn readiness_does_not_consume_data_and_reports_hangup() {
+        let (mut reader, mut writer) = UnixStream::pair().unwrap();
+        assert!(!wait_readable(&reader, 0).unwrap());
+        assert!(wait_readable(&reader, u64::MAX).is_err());
+        writer.write_all(b"r").unwrap();
+        assert!(wait_readable(&reader, 10).unwrap());
+        assert!(wait_readable(&reader, 0).unwrap());
+        let mut byte = [0];
+        reader.read_exact(&mut byte).unwrap();
+        assert_eq!(byte, *b"r");
+        assert!(!wait_readable(&reader, 0).unwrap());
+        drop(writer);
+        assert!(wait_readable(&reader, 10).unwrap());
+        assert_eq!(reader.read(&mut byte).unwrap(), 0);
+    }
+}

@@ -83,12 +83,7 @@ mod cuid {
 
         #[cfg(unix)]
         pub(super) async fn rv_machine_name() -> Option<String> {
-            Some(
-                rustix::system::uname()
-                    .nodename()
-                    .to_string_lossy()
-                    .into_owned(),
-            )
+            crate::unix_process::hostname()
         }
 
         #[cfg(windows)]

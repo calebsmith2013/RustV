@@ -165,3 +165,16 @@ fn _shortcut_check(bool regular, int size, text name, fn() -> option<text> descr
     }
     ok(())
 }
+
+// poll takes milliseconds. Round a positive fraction up, without
+// overflowing or allowing a negative native timeout to wait forever.
+fn _worker_poll(int nanos) -> int {
+    if nanos>=10000000000 { return 10000; }
+    (nanos+999999)/1000000
+}
+
+// Reject a changed type, foreign owner or oversized startup file before
+// looking for the installation marker.
+fn _login_entry(bool regular, int owner, int user, int size) -> bool {
+    regular && owner==user && size<=65536
+}

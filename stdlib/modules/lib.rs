@@ -308,6 +308,12 @@ pub mod fs {
 pub mod env;
 
 #[cfg(unix)]
+#[path = "platform/unix_process.rs"]
+mod unix_process;
+#[cfg(all(unix, feature = "full"))]
+#[path = "platform/unix_poll.rs"]
+mod unix_poll;
+#[cfg(unix)]
 #[path = "platform/private_state.rs"]
 mod private_state;
 #[cfg(windows)]

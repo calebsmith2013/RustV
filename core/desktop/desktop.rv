@@ -69,3 +69,9 @@ fn snapshot(bool success, list<int> signature, mut fn() -> text reason,
     }
     save()
 }
+
+// The sandbox needs only one account entry. Use the effective user and
+// group, and keep the account's home and disabled shell inside the sandbox.
+fn _desktop_account(int user, int group) -> text {
+    f"desktop:x:{user}:{group}:SDK Desktop:/work:/bin/false\n"
+}

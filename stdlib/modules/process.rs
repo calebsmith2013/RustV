@@ -288,7 +288,7 @@ fn launch_detached(arguments: &RvList<PathBuf>, log: &std::path::Path) -> Result
     let mut child = command(plan, streams)?;
     // setsid is async-signal-safe and performs no allocations.
     unsafe {
-        child.pre_exec(|| rustix::process::setsid().map(|_| ()).map_err(Into::into));
+        child.pre_exec(crate::unix_process::new_session);
     }
     let mut launched = child.spawn().map_err(error)?;
     let pid = u64::from(launched.id());

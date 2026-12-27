@@ -18,10 +18,18 @@ pub fn data_home() -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::other("an absolute HOME or XDG_DATA_HOME is required"))
 }
 
+pub(crate) fn owner_only(metadata: &fs::Metadata) -> bool {
+    crate::fs_write::rustv::rv__private_unix(
+        metadata.uid().into(),
+        crate::unix_process::user().into(),
+        metadata.mode().into(),
+    )
+}
+
 pub fn directory(path: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(path)?;
     let m = fs::symlink_metadata(path)?;
-    if !m.is_dir() || m.uid() != rustix::process::geteuid().as_raw() || m.mode() & 0o077 != 0 {
+    if !m.is_dir() || !owner_only(&m) {
         return Err(io::Error::other(format!(
             "private state requires an owner-only directory: {}",
             path.display()
@@ -52,7 +60,7 @@ pub fn publish(path: &Path, data: &[u8]) -> io::Result<()> {
 pub fn read_regular(path: &Path, max: usize) -> io::Result<Vec<u8>> {
     let file = rustv_std::unix::open_sample(path)?;
     let m = file.metadata()?;
-    if !m.is_file() || m.uid() != rustix::process::geteuid().as_raw() || m.mode() & 0o077 != 0 {
+    if !m.is_file() || !owner_only(&m) {
         return Err(io::Error::other("invalid private data file"));
     }
     let mut bytes = Vec::new();

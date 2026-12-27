@@ -177,3 +177,24 @@ fn test_timer_startup_message() -> result<unit> {
         ok(())
     })
 }
+
+fn test_service_unix_parameters() -> result<unit> {
+    trials(|n| {
+        for nanos in [0,1,999999,1000000,1000001,9999999999,10000000000,n] {
+            let wait = _worker_poll(nanos);
+            if nanos>=10000000000 {
+                test.equal(wait,10000);
+            } else {
+                test.expect(wait*1000000>=nanos,"do not shorten the deadline");
+                test.expect(wait*1000000-nanos<1000000,"round up by less than a millisecond");
+            }
+        }
+        let uid = n%4294967296;
+        for length in [0,1,65535,65536,65537,n] {
+            test.equal(_login_entry(true,uid,uid,length),length<=65536);
+            test.expect(!_login_entry(false,uid,uid,length),"expected regular file");
+            test.expect(!_login_entry(true,uid,uid+1,length),"expected current owner");
+        }
+        ok(())
+    })
+}

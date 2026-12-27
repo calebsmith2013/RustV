@@ -858,3 +858,20 @@ fn test_private_windows_files() -> result<unit> {
         ok(())
     })
 }
+
+fn test_private_unix_mode() -> result<unit> {
+    trials(|n| {
+        let user = n%4294967296;
+        let mode = n%65536;
+        test.equal(_private_unix(user,user,mode),mode%64==0);
+        test.expect(!_private_unix(user,user+1,0),"owner check applies even to mode zero");
+        for owner_bits in 0..8 {
+            let base = 32768+owner_bits*64;
+            test.expect(_private_unix(user,user,base),"owner-only mode");
+            for bit in [1,2,4,8,16,32] {
+                test.expect(!_private_unix(user,user,base+bit),"group or other access");
+            }
+        }
+        ok(())
+    })
+}

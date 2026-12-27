@@ -129,3 +129,13 @@ fn test_display_trials() -> result<unit> {
         ok(())
     })
 }
+
+fn test_desktop_account() -> result<unit> {
+    trials(|n| {
+        let uid = n%4294967296;
+        let gid = n>>32;
+        let line = "desktop:x:"+int_text(uid)+":"+int_text(gid)+":SDK Desktop:/work:/bin/false\n";
+        test.equal(_desktop_account(uid,gid),line);
+        ok(())
+    })
+}

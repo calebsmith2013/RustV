@@ -34,9 +34,11 @@ The read limit includes one probe byte, saturating at the largest integer. Rejec
 and reaped before returning. `python3 tools/contracts.py stdlib.process`
 checks the boundary with real children and direct callback tests.
 
-`stdlib/modules/process.rs` uses the system runtime and the existing
-Unix rustix dependency. Keep it enabled for native portable builds,
-including headless packs. The compiler checks `bootstrap/targets.rs`
+`stdlib/modules/platform/unix_process.rs` supplies the Unix calls for
+`stdlib/modules/process.rs`, detached workers and desktop children.
+Keep `setsid` and `fcntl` allocation-free after fork. The desktop child
+alone clears close-on-exec for its anonymous account file. Test the ABI
+with `cc -std=c11 -fsyntax-only tests/programs/runtime/unix_process.c`. The compiler checks `bootstrap/targets.rs`
 and the generated `bootstrap/capabilities.api` for support. An application
 can run itself or locate another executable on the host. A portable SDK
 does not supply a shell. Test command capture, exit codes, bounded reads

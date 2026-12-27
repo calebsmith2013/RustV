@@ -244,10 +244,7 @@ pub(crate) fn selected_ssh_identity() -> Result<Option<PathBuf>, String> {
     let path = std::fs::canonicalize(file).map_err(|e| format!("cannot open selected SSH identity: {e}"))?;
     let metadata = path.metadata().map_err(|e| e.to_string())?;
     #[cfg(unix)]
-    let private = {
-        use std::os::unix::fs::MetadataExt;
-        metadata.uid() == rustix::process::geteuid().as_raw() && metadata.mode() & 0o077 == 0
-    };
+    let private = crate::private_state::owner_only(&metadata);
     #[cfg(windows)]
     let private = super::windows_private::owner_only(&path).map_err(|e| e.to_string())?;
     #[cfg(not(any(unix, windows)))]

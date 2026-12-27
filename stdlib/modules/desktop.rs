@@ -33,7 +33,7 @@ impl SocketDirectory {
     }
     #[cfg(target_os = "linux")]
     fn open(path: PathBuf, recover: bool) -> io::Result<Self> {
-        use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt};
+        use std::os::unix::fs::{DirBuilderExt, FileTypeExt};
         use std::os::unix::net::UnixStream;
         let mut builder = fs::DirBuilder::new();
         builder.mode(0o700);
@@ -44,7 +44,7 @@ impl SocketDirectory {
         };
         let lock = rustv_std::unix::open_folder(&path)?;
         let meta = lock.metadata()?;
-        if meta.uid() != rustix::process::geteuid().as_raw() || meta.mode() & 0o077 != 0 {
+        if !crate::private_state::owner_only(&meta) {
             return Err(io::Error::other("display requires an owner-only directory"));
         }
         lock.try_lock().map_err(io::Error::other)?;
@@ -89,10 +89,10 @@ pub type Session = Arc<Window>;
 fn session_identity(cmd: &mut Command) -> io::Result<()> {
     use std::io::{Seek, SeekFrom};
     use std::os::{fd::AsRawFd, unix::process::CommandExt};
-    let uid = rustix::process::geteuid().as_raw();
-    let gid = rustix::process::getegid().as_raw();
+    let uid = crate::unix_process::user();
+    let gid = crate::unix_process::group();
     let mut passwd = rustv_temp::anonymous()?;
-    let account = format!("desktop:x:{uid}:{gid}:SDK Desktop:/work:/bin/false\n");
+    let account = rustv::rv__desktop_account(uid.into(), gid.into());
     crate::io::write_buffer(&mut passwd, account.as_bytes())?;
     passwd.seek(SeekFrom::Start(0))?;
     cmd.arg("--ro-bind-data")
@@ -101,9 +101,7 @@ fn session_identity(cmd: &mut Command) -> io::Result<()> {
     // The inherited FD is consumed by bwrap. Other concurrent children retain
     // their usual close-on-exec behavior. fcntl is async-signal-safe.
     unsafe {
-        cmd.pre_exec(move || {
-            rustix::io::fcntl_setfd(&passwd, rustix::io::FdFlags::empty()).map_err(Into::into)
-        });
+        cmd.pre_exec(move || crate::unix_process::inherit(&passwd));
     }
     Ok(())
 }

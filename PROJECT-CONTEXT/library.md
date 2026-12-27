@@ -1713,6 +1713,12 @@ the file for reading would break publication after restoring mode `000`.
 On Windows open reparse points directly and compare the entire file ID.
 RustV keeps both halves of the wide identifier. Only errors 1, 50 and 87
 permit the legacy query. Keep the width marker when comparing identifiers.
+The Unix owner check in `core/fs/fs_write.rv` is shared by private state,
+the desktop socket directory and selected identity files. It requires
+the effective user and rejects every group and other permission bit.
+`core/runtime/service_policy.rv` checks startup ownership and length, and
+rounds the remaining monotonic budget up to poll milliseconds. Interrupted
+waits still use the original deadline. Run `python3 tools/contracts.py stdlib.fs_policy stdlib.service stdlib.desktop`.
 The staging helper checks the nine mode bits and scans native Windows code
 units for embedded NULs in RustV. Keep unpaired surrogates intact. The
 adapter requests delete-on-close for anonymous files and write-through

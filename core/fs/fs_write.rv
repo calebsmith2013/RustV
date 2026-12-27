@@ -294,3 +294,9 @@ fn _private_windows_home(fn(text) -> option<path> lookup, fn(path) -> bool absol
     }
     none()
 }
+
+// Select an owner-only entry by the effective user and all six group
+// and other permission bits. The caller checks the required file kind.
+fn _private_unix(int owner, int user, int mode) -> bool {
+    owner==user && (mode & 63)==0
+}
