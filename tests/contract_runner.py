@@ -188,6 +188,9 @@ for suite_name, required in {
     "stdlib.socket_ready": {"stdlib/modules/platform/socket_ready.rv", "stdlib/modules/net/tcp_stream.rv",
                             "tests/contracts/socket_ready_fixture.rv"},
     "stdlib.csv_columns": {"stdlib/modules/csv/csv_typed.rv", "tests/contracts/csv_columns_fixture.rv"},
+    "stdlib.bsd_watch": {"tests/contracts/bsd_fixture.rv", "tests/contracts/bsd_device.rv",
+                         "tests/contracts/bsd_queue.rv", "stdlib/modules/fs/watch_bsd.rv",
+                         "stdlib/modules/fs/kqueue.rv", "core/fs/watch_snapshot.rv"},
     "stdlib.private_files": {"tests/contracts/private_fixture.rv", "tests/contracts/private_device.rv",
                              "stdlib/modules/platform/private_state_windows.rv",
                              "stdlib/modules/io/read_prefix.rv", "stdlib/modules/io/output_blocks.rv",
@@ -701,6 +704,7 @@ for stem, targets in {
     "socket_io": {"bytes.concat"},
     "socket_ready": {"bytes.concat"},
     "csv_columns": {"csv.columns"},
+    "bsd_watch": {"fs.join"},
     "private_files": {"fs.exists", "fs.join", "fs.temporary"},
     "unix_host": {"math.leading_zeros"},
     "pipe_queue": {"bytes.get_range"},
@@ -1964,7 +1968,7 @@ impl<T: Writer> Writer for Buffer<T> {
         "stdlib.replay_dispatch", "stdlib.channel_errors",
         "stdlib.pcm_output", "stdlib.socket_io", "stdlib.socket_retry", "stdlib.socket_ready",
         "stdlib.csv_columns", "stdlib.pipe_jobs", "stdlib.pipe_queue", "stdlib.local_frames",
-        "stdlib.unix_host", "stdlib.private_files",
+        "stdlib.unix_host", "stdlib.private_files", "stdlib.bsd_watch",
         "stdlib.temporary_handles", "stdlib.web_adapters", "stdlib.web_auth", "stdlib.bytes"])
     batches = list(contracts.batches(chosen, "stdlib"))
     assert all(len(group) == 1 for group in batches) and len(batches) == len(chosen)
@@ -2015,6 +2019,11 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([columns], replay, None, frozen)
     assert columns["passed"], columns["error"]
     assert columns["results"]["test_csv_column_metadata"]["inputs"] == 1
+    bsd, = [s for s in chosen if s["name"] == "stdlib.bsd_watch"]
+    assert bsd["properties"] == ["test_bsd_watch"]
+    contracts.run_batch([bsd], replay, None, frozen)
+    assert bsd["passed"], bsd["error"]
+    assert bsd["results"]["test_bsd_watch"]["inputs"] == 1
     private, = [s for s in chosen if s["name"] == "stdlib.private_files"]
     assert private["properties"] == ["test_private_files"]
     contracts.run_batch([private], replay, None, frozen)

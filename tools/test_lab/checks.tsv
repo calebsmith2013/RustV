@@ -1858,3 +1858,4 @@ Limits	stdlib.local_frames	test_local_frames	bytes.concat encoding.bytes	Check s
 Limits	stdlib.pipe_queue	test_pipe_queue	bytes.get_range	Keep both buffers and match transfer counts to their own tickets when pipe requests finish out of order, fail or are cancelled.
 Limits	stdlib.unix_host	test_unix_host	math.leading_zeros	Reject wait times above the signed 32-bit maximum before polling and verify session and descriptor errors with simulated Unix calls.
 Limits	stdlib.private_files	test_private_files	fs.temporary fs.join fs.exists	Check Windows private file types and ownership, the one-byte overrun check, and the bytes kept after a failed write, sync or rename.
+Limits	stdlib.bsd_watch	test_bsd_watch	fs.join	Check both vnode filters, the 512-file cap, path hints, timeout slices and fallback after failed registration or a queue error.

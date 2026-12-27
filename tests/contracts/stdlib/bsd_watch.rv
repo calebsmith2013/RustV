@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std test;
+
+host fn vnode_watch(path target, int count, int mode)
+    -> result<(option<path>,option<path>)>;
+
+fn test_bsd_watch() -> result<unit> {
+    trials(|n| {
+        let sizes = [0,1,2,17,511,512,513];
+        let types = [4,8,10,1,0,12,6];
+        let count = sizes[n%list_len(sizes)];
+        let kind = types[(n/list_len(sizes))%list_len(types)];
+        let target = fs.join(path("watches"),"Δ "+int_text(n));
+        let hint = vnode_watch(target,count,kind*4096+draw(n,1)%4096)?;
+        let expected = if count>0 && count<=512 && (kind==4 || kind==8) {
+            some(target)
+        } else { none() };
+        test.equal(hint,(expected,expected));
+        ok(())
+    })
+}

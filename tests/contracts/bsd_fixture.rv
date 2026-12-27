@@ -1,0 +1,26 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+use std::path::PathBuf;
+
+mod host {
+    use super::*;
+    pub async fn rv_vnode_watch(PathBuf target, int count, int mode)
+        -> result<(option<PathBuf>,option<PathBuf>),text> {
+        ok(rustv_bsd_device::exercise(target,count as usize,mode))
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_bsd_watch()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_bsd_watch");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_bsd_watch");
+        std::process::ExitCode::SUCCESS
+    }))
+}

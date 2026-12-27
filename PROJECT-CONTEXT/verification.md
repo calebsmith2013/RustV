@@ -1915,6 +1915,13 @@ in trials. The runner sets `RUSTV_CONTRACT_PROBES=1` for native coverage
 against this SDK so `bootstrap/test_hits.rs` can use the same phase flag.
 Keep the flag and replay state in sync. `examples_only` includes hits in
 setup and final assertions that no input trial reached.
+Run `python3 tools/contracts.py stdlib.bsd_watch --stage 2 --from-input 0 --cases 49 --sdk-coverage`.
+The [BSD fixture](../tests/contracts/bsd_device.rv) runs `kqueue.rv`
+and `watch_bsd.rv` with the NetBSD and narrower event fields. Use a
+scripted clock to check the final timeout slice and 200 ms fallback.
+A partial registration must release the queue before the registered
+files. Cancellation must skip both waiting and parking.
+
 Use `python3 tools/contracts.py stdlib.fs stdlib.inotify stdlib.watch_windows stdlib.fsevents stdlib.watch_snapshot --measure-stdlib`
 to check watcher roots and notification fixtures. For the shared queue, run
 `python3 tools/contracts.py stdlib.watch_queue --stage 2 --cases 1024 --seed 1107139`.

@@ -26,7 +26,11 @@ PIPES = "stdlib.pipe_jobs"
 PIPE_QUEUE = "stdlib.pipe_queue"
 UNIX_HOST = "stdlib.unix_host"
 PRIVATE = "stdlib.private_files"
-DEVICES = {PIPE_QUEUE: "pipe_device", UNIX_HOST: "unix_device", PRIVATE: "private_device"}
+BSD = "stdlib.bsd_watch"
+BSD_QUEUE = "tests/contracts/bsd_queue.rv"
+DEVICES = {
+    PIPE_QUEUE: "pipe_device", UNIX_HOST: "unix_device", PRIVATE: "private_device", BSD: "bsd_device",
+}
 PRIVATE_IO = ("core/io/io_prefix.rv", "core/io/io_send.rv")
 PRIVATE_SUPPORT = {
     "read_prefix.rs": "stdlib/modules/io/read_prefix.rv",
@@ -60,6 +64,7 @@ HOST = {
     PIPE_QUEUE: "tests/contracts/pipe_queue_fixture.rv",
     UNIX_HOST: "tests/contracts/unix_fixture.rv",
     PRIVATE: "tests/contracts/private_fixture.rv",
+    BSD: "tests/contracts/bsd_fixture.rv",
     LOCAL: "tests/contracts/local_fixture.rv",
     COLUMNS: "tests/contracts/csv_columns_fixture.rv",
     CODECS: "tests/contracts/codec_fixture.rv",
@@ -115,6 +120,8 @@ SOURCES = {
     PIPES: {"pipe_jobs.rs": "stdlib/modules/platform/pipe_jobs.rv"},
     PIPE_QUEUE: {"windows_pipe.rs": "stdlib/modules/platform/windows_pipe.rv"},
     PRIVATE: {"private_state.rs": "stdlib/modules/platform/private_state_windows.rv"},
+    BSD: {"host_kqueue.rs": "stdlib/modules/fs/kqueue.rv",
+          "watch_bsd.rs": "stdlib/modules/fs/watch_bsd.rv"},
     UNIX_HOST: {stem + ".rs": "stdlib/modules/platform/" + stem + ".rv"
                 for stem in ("unix_process", "unix_host")},
     LOCAL: {f"host_{stem}.rs": f"stdlib/modules/net/{stem}.rv" for stem in
@@ -144,6 +151,8 @@ SOURCES = {
 def files(name):
     if name in DEVICES:
         paths = {HOST[name], *SOURCES[name].values(), f"tests/contracts/{DEVICES[name]}.rv"}
+        if name == BSD:
+            paths.update(("core/fs/watch_snapshot.rv", BSD_QUEUE))
         if name == PRIVATE:
             paths.update(("core/fs/fs_write.rv", *PRIVATE_IO, *PRIVATE_SUPPORT.values()))
         return paths
@@ -208,7 +217,7 @@ def runtime_column(code):
 
 def disable_bindings(code, file):
     """Keep the implementation and substitute exactly one platform interface."""
-    code, count = re.subn(r'(?m)^( *)(unsafe extern )', r'\1#[cfg(any())]\n\1\2', code)
+    code, count = re.subn(r'(?m)^( *)((?:unsafe )?extern )', r'\1#[cfg(any())]\n\1\2', code)
     if count != 1:
         raise ValueError(f"unexpected platform bindings in {file}")
     return code
@@ -275,6 +284,11 @@ def build(work, root, driver, suite, timeout, env, measured):
     if name in (TIMERS, REPLAY):
         run(driver, "emit-sync", "--inline", root / "core/runtime/timer_queue.rv",
             "-o", "timer_policy.rs")
+    if name == BSD:
+        child["RUSTV_CORE_DIR"] = str(work)
+        policy = (root / "core/fs/watch_snapshot.rv").read_text(encoding="utf-8")
+        (work / "vnode.rv").write_text(policy[policy.index("struct _VnodePlan("):], encoding="utf-8")
+        run(driver, "emit-sync", "vnode.rv", "-o", "vnode.rs")
     if name == PRIVATE:
         # Use the real attribute policy and bounded stream collectors.
         policy = (root / "core/fs/fs_write.rv").read_text(encoding="utf-8")
@@ -365,6 +379,17 @@ def build(work, root, driver, suite, timeout, env, measured):
                        contract_coverage.definitions(root / source, include_browser=browser))
             keys = {key: source + "/" + key for key in symbols}
             code = contract_coverage.instrument_native(code, keys, include_browser=browser)
+        if name == BSD:
+            if file == "host_kqueue.rs":
+                code = disable_bindings(code, file) + "\n" + lower(BSD_QUEUE)
+            # Compile both record and filter variants independent of the host.
+            check = 'target_os = "netbsd"'
+            if check not in code:
+                raise ValueError(f"missing NetBSD selector in {file}")
+            alias = file.replace(".rs", "_netbsd.rs")
+            variant = code.replace(check, "all()").replace("host_kqueue.rs", "host_kqueue_netbsd.rs")
+            (output / alias).write_text(variant, encoding="utf-8")
+            code = code.replace(check, "any()")
         if name in (PIPE_QUEUE, PRIVATE) or file == "unix_process.rs":
             code = disable_bindings(code, file)
         if file == "unix_host.rs":

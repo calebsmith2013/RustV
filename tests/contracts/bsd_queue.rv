@@ -1,0 +1,86 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Script kevent without accessing any raw pointers. The caller passes
+// references when records are present and an empty slot otherwise.
+use crate::{state,Fault};
+mod std {
+    pub use ::std::{ffi,io};
+    pub mod os { pub mod fd { pub use crate::platform::os::fd::*; } }
+    pub mod ptr {
+        pub struct Empty;
+        pub fn null() -> Empty { Empty }
+        pub fn null_mut() -> Empty { Empty }
+    }
+}
+
+fn kqueue() -> c_int {
+    state(|s| {
+        if s.fault==Fault::Queue { return -1; }
+        assert!(!s.open);
+        s.open=true;
+        7
+    })
+}
+fn fcntl(c_int fd, c_int op, c_int flags) -> c_int {
+    assert_eq!((fd,op,flags),(7,2,1));
+    if state(|s| s.fault==Fault::Flags) { -1 } else { 0 }
+}
+trait Delay { fn millis(self) -> option<u64>; }
+impl Delay for ptr::Empty { fn millis(self) -> option<u64> { none() } }
+impl Delay for &Timeout {
+    fn millis(self) -> option<u64> {
+        assert_eq!(self.nanos%1_000_000,0);
+        assert!((0..1_000_000_000).contains(&self.nanos));
+        some((self.seconds as u64)*1000+(self.nanos as u64)/1_000_000)
+    }
+}
+
+trait Slot { fn transfer(self, bool writing, option<u64> millis) -> c_int; }
+impl Slot for ptr::Empty {
+    fn transfer(self, bool _writing, option<u64> _millis) -> c_int {
+        panic!("missing event record")
+    }
+}
+impl Slot for &Event {
+    fn transfer(self, bool writing, option<u64> millis) -> c_int {
+        assert!(writing && millis.is_none());
+        state(|s| {
+            assert_eq!(self.ident,100+s.registered);
+            assert_eq!(self.filter as u64,s.filter);
+            assert_eq!((self.flags as u64,self.notes),(0x21,0x7f));
+            assert_eq!(self.tail,[[0;32];2]);
+            if s.fault==Fault::Register { return -1; }
+            s.registered+=1;
+            0
+        })
+    }
+}
+impl Slot for &mut Event {
+    fn transfer(self, bool writing, option<u64> millis) -> c_int {
+        assert!(!writing);
+        state(|s| {
+            let delay = millis.unwrap();
+            assert_eq!(delay,(2000-s.elapsed).min(100));
+            s.waits+=1;
+            if s.fault==Fault::Read { return -1; }
+            if s.fault==Fault::Timeout {
+                s.elapsed+=delay;
+                return 0;
+            }
+            self.ident = if s.fault==Fault::Unknown { 1 } else { s.wanted };
+            self.flags = if s.fault==Fault::Bad { 0x4000 } else { 0 };
+            self.filter = if s.fault==Fault::Other { 1 } else { s.filter as _ };
+            1
+        })
+    }
+}
+
+fn kevent(c_int fd, impl Slot changes, Count n, impl Slot events, Count count, impl Delay delay) -> c_int {
+    assert_eq!(fd,7);
+    assert!(state(|s| s.open));
+    match (n,count) {
+        (1,0) => changes.transfer(true,delay.millis()),
+        (0,1) => events.transfer(false,delay.millis()),
+        _ => panic!("expected one event"),
+    }
+}

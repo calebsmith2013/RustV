@@ -4860,6 +4860,13 @@ or `3` in `test_watch_queue_sequences` to start with 255 through 258
 events. Later bursts mix both readers with repeated overflows. A full
 queue must request a rescan without building the discarded event.
 
+Run `python3 tools/contracts.py stdlib.bsd_watch --stage 2 --from-input 0 --cases 49`
+for the [BSD watcher checks](../tests/contracts/stdlib/bsd_watch.rv).
+The same inputs exercise two simulated kernel interfaces on any host.
+They cover seven file kinds in snapshots of up to 513 entries. Only
+eligible files and directories in a snapshot of at most 512 entries
+should produce a path hint. Failed registration falls back to polling.
+
 Run `make check-watch-events` to exercise the [native watcher tests](../tests/programs/storage/watch_events.rs).
 They cancel a waiting reader before or after a notification arrives.
 The next reader must wake and receive the notification exactly once.

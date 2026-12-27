@@ -1,0 +1,166 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Run the same RustV registration and wakeup code for two BSD layouts.
+// No kernel descriptors or wall-clock waits are required.
+#![allow(unused_imports,unused_unsafe)]
+use std::{
+    cell::RefCell,collections::BTreeMap,path::PathBuf,
+    sync::atomic::{AtomicBool,Ordering},time::Duration,
+};
+include!("vnode.rs");
+
+struct Info { int p_mode }
+struct Snapshot(map<PathBuf,Info>);
+impl Snapshot {
+    fn as_map(&self) -> &map<PathBuf,Info> { &self.0 }
+}
+
+#[derive(Clone,Copy,Default,Eq,PartialEq)]
+enum Fault { #[default] Clear, Queue, Flags, File, Register, Read, Bad, Other, Unknown, Timeout }
+
+#[derive(Default)]
+struct Plan {
+    PathBuf target,
+    usize wanted,
+    Fault fault,
+    int filter,
+    bool open,
+    usize files,
+    usize registered,
+    usize parks,
+    usize waits,
+    int elapsed,
+}
+thread_local! {
+    static PLAN: RefCell<Plan> = RefCell::new(Plan::default());
+}
+fn state<T>(impl FnOnce(&mut Plan) -> T run) -> T {
+    PLAN.with(|p| run(&mut p.borrow_mut()))
+}
+
+mod thread {
+    pub fn park_timeout(std::time::Duration delay) {
+        assert_eq!(delay.as_millis(),200);
+        crate::state(|s| s.parks+=1);
+    }
+}
+
+mod platform {
+    pub use ::std::io;
+    pub mod time {
+        pub struct Instant;
+        impl Instant {
+            pub fn now() -> Self { Instant }
+            pub fn elapsed(&self) -> ::std::time::Duration {
+                ::std::time::Duration::from_millis(crate::state(|s| s.elapsed))
+            }
+        }
+    }
+    pub mod os {
+        pub mod unix { pub mod fs { pub trait OpenOptionsExt {} } }
+        pub mod fd {
+            pub trait AsFd {}
+            pub trait AsRawFd {}
+            pub trait FromRawFd {}
+            pub struct OwnedFd(i32);
+            impl OwnedFd {
+                pub fn from_raw_fd(i32 fd) -> Self { Self(fd) }
+                pub fn as_raw_fd(&self) -> i32 { self.0 }
+            }
+            impl Drop for OwnedFd {
+                fn drop(&mut self) {
+                    crate::state(|s| { assert!(s.open); s.open=false; });
+                }
+            }
+            pub struct BorrowedFd<'a>(pub &'a i32);
+            impl BorrowedFd<'_> {
+                pub fn as_raw_fd(&self) -> i32 { *self.0 }
+            }
+        }
+    }
+    pub mod fs {
+        use crate::{state,Fault};
+        use super::os::fd::BorrowedFd;
+        pub struct File(i32);
+        pub struct Options(bool,i32);
+        impl File {
+            pub fn options() -> Options { Options(false,0) }
+            pub fn as_raw_fd(&self) -> i32 { self.0 }
+            pub fn as_fd(&self) -> BorrowedFd<'_> { BorrowedFd(&self.0) }
+        }
+        impl Drop for File {
+            fn drop(&mut self) {
+                state(|s| {
+                    // A failed registration may drop its unregistered
+                    // file first. All registered files outlive the queue.
+                    if (self.0 as usize) < 100+s.registered { assert!(!s.open); }
+                    s.files-=1;
+                });
+            }
+        }
+        impl Options {
+            pub fn read(&mut self, bool yes) -> &mut Self { self.0=yes; self }
+            pub fn custom_flags(&mut self, i32 value) -> &mut Self { self.1=value; self }
+            pub fn open(&self, &std::path::Path path) -> std::io::Result<File> {
+                assert_eq!((self.0,self.1),(true,0x8104));
+                state(|s| {
+                    if s.fault==Fault::File { return err(std::io::ErrorKind::NotFound.into()); }
+                    let id = 100+s.files;
+                    s.files+=1;
+                    if path==s.target { s.wanted=id; }
+                    ok(File(id as i32))
+                })
+            }
+        }
+    }
+}
+
+mod normal { use crate::platform as std; include!("watch_bsd.rs"); }
+mod netbsd { use crate::platform as std; include!("watch_bsd_netbsd.rs"); }
+
+fn check<W>(&PathBuf target, &Snapshot snapshot, int filter,
+            fn(&Snapshot) -> W arm, fn(&mut W,&AtomicBool) -> option<PathBuf> wait) -> option<PathBuf> {
+    let stop = AtomicBool::new(false);
+    let one = Snapshot(BTreeMap::from([(target.clone(),Info { p_mode:0x8000 })]));
+    for fault in [Fault::Queue,Fault::Flags,Fault::File,Fault::Register,Fault::Read,
+                  Fault::Bad,Fault::Other,Fault::Unknown,Fault::Timeout] {
+        state(|s| *s=Plan { target:target.clone(), fault, filter, ..Plan::default() });
+        let mut wake = arm(&one);
+        if fault==Fault::Timeout { state(|s| s.elapsed=1901); }
+        assert!(wait(&mut wake,&stop).is_none());
+        if matches!(fault,Fault::Other | Fault::Unknown | Fault::Timeout) {
+            assert_eq!(state(|s| (s.open,s.waits,s.parks)),(true,1,0));
+            if fault==Fault::Timeout { assert_eq!(state(|s| s.elapsed),2000); }
+        } else {
+            assert_eq!(state(|s| (s.open,s.files,s.parks)),(false,0,1));
+            state(|s| s.fault=Fault::Clear);
+            assert!(wait(&mut wake,&stop).is_none());
+            assert_eq!(state(|s| s.parks),2);
+        }
+        drop(wake);
+        assert_eq!(state(|s| (s.open,s.files)),(false,0));
+    }
+
+    state(|s| *s=Plan { target:target.clone(), filter, ..Plan::default() });
+    let mut wake = arm(snapshot);
+    if state(|s| s.open) {
+        assert_eq!(state(|s| s.registered),snapshot.0.len());
+        assert!(wait(&mut wake,&AtomicBool::new(true)).is_none());
+        assert_eq!(state(|s| (s.waits,s.parks)),(0,0));
+    }
+    let hint = wait(&mut wake,&stop);
+    drop(wake);
+    assert_eq!(state(|s| (s.open,s.files)),(false,0));
+    hint
+}
+
+pub fn exercise(PathBuf target, usize count, int mode) -> (option<PathBuf>,option<PathBuf>) {
+    let mut entries = BTreeMap::new();
+    for index in 1..count {
+        entries.insert(PathBuf::from(index.to_string()),Info { p_mode:0x4000 });
+    }
+    if count>0 { entries.insert(target.clone(),Info { p_mode:mode }); }
+    let snapshot = Snapshot(entries);
+    (check(&target,&snapshot,0xfffc,normal::Wake::arm,normal::Wake::wait),
+     check(&target,&snapshot,3,netbsd::Wake::arm,netbsd::Wake::wait))
+}
