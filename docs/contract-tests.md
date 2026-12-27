@@ -2917,8 +2917,20 @@ writes must return the original error even on the final partial buffer.
 A simulated clock tests the 30-second limit for stalled writes and
 drains without real delays.
 
+The [output trials](../tests/contracts/stdlib/pcm_output.rv) encode a WAV
+file with two through eight channels, run the actual decoder and playback
+worker and compare every submitted byte with the file's sample data.
+A [capture device](../tests/contracts/pcm_device.rv) rejects the default
+output, stalls once, accepts up to 127 frames at a time and delays the
+final drain. Separate fixtures exercise [ALSA recovery](../tests/contracts/pcm_alsa.rv)
+and [Windows and Apple buffer ownership](../tests/contracts/pcm_drivers.rv).
+The device and worker copies record source entries separately from the
+SDK. These checks require no physical speakers. Replaying a trial tests
+the simulated interfaces. Run `make check-audio-device` to also link the
+host driver and exercise the ALSA null device on Linux.
+
 ```sh
-python3 tools/contracts.py stdlib.audio stdlib.playback stdlib.wav --stage 2 --cases 512 --seed 293129 --sdk-coverage --timeout 1200
+python3 tools/contracts.py stdlib.audio stdlib.playback stdlib.pcm_output stdlib.wav --stage 2 --cases 512 --seed 293129 --sdk-coverage --timeout 1200
 ```
 
 ## Check WAV headers

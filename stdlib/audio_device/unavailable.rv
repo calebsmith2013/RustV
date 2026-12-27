@@ -1,0 +1,22 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Unsupported hosts expose the same device API without opening hardware.
+/// Report no fallback devices on targets without a playback backend.
+pub fn alternatives() -> list<text> {
+    Vec::new()
+}
+pub struct Stream;
+impl Stream {
+    /// Reject every format when the target lacks a PCM device.
+    pub fn open(&str _, usize _, u32 _) -> result<option<Self>, text> {
+        err("no audio output device".into())
+    }
+    /// Reject writes on unsupported targets.
+    pub fn submit(&mut self, usize _, &[i16] _) -> result<usize, text> {
+        err("no audio output device".into())
+    }
+    /// Return immediately because no device queue exists.
+    pub fn drain(&mut self) -> result<bool, text> {
+        ok(true)
+    }
+}

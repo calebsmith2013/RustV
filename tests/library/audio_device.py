@@ -1,28 +1,43 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Check the native PCM bindings without sending sound to a device."""
+"""Run the native RustV device tests with the selected SDK on any build host."""
 from pathlib import Path
 import os
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "build"
+SUFFIX = ".exe" if os.name == "nt" else ""
 
 
-def check():
+def check(sdk):
+    importer = sdk / ("rustv-import" + SUFFIX)
     BUILD.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="audio-device-", dir=BUILD) as folder:
-        library = Path(folder) / "librustv_audio_device.rlib"
-        binary = Path(folder) / ("test.exe" if os.name == "nt" else "test")
-        subprocess.run(["rustc", "--edition=2021", "--crate-type=lib", "--crate-name=rustv_audio_device",
-                        ROOT / "stdlib/audio_device/lib.rs", "-o", library], check=True, cwd=ROOT)
-        subprocess.run(["rustc", "--edition=2021", "--test", ROOT / "tests/programs/media/audio_device.rs",
-                        "--extern", f"rustv_audio_device={library}", "-o", binary], check=True, cwd=ROOT)
-        config = Path(folder) / "alsa.conf"
-        config.write_text("pcm.rustv_test_sink { type null }\n")
-        subprocess.run([binary], check=True, timeout=30, cwd=ROOT,
-                       env=dict(os.environ, ALSA_CONFIG_PATH=str(config)))
+    with tempfile.TemporaryDirectory(prefix="audio device ", dir=BUILD) as folder:
+        work = Path(folder)
+
+        def lower(source, output):
+            with (work / output).open("wb") as stream:
+                subprocess.run([importer, "--project", "lower", ROOT / source],
+                               stdout=stream, cwd=ROOT, check=True)
+
+        # Exercise the same RustV fixture as make check-audio-device.
+        lower("stdlib/audio_device/lib.rv", "rustv_audio_device.rs")
+        for driver in ("alsa", "audio_queue", "wave_out", "unavailable"):
+            lower(f"stdlib/audio_device/{driver}.rv", f"pcm_{driver}.rs")
+        lower("tests/contracts/pcm_drivers.rv", "pcm_drivers.rs")
+        library = work / "librustv_audio_device.rlib"
+        binary = work / ("test" + SUFFIX)
+        subprocess.run(["rustc", "--edition=2021", "-Dunsafe_op_in_unsafe_fn", "--crate-type=lib",
+                        "--crate-name=rustv_audio_device", ROOT / "bootstrap/native_library.rs",
+                        "-o", library], check=True, cwd=work,
+                       env=dict(os.environ, RUSTV_CORE_DIR=folder, CARGO_PKG_NAME="rustv_audio_device"))
+        subprocess.run(["rustc", "--edition=2021", "--test", "pcm_drivers.rs",
+                        "--extern", f"rustv_audio_device={library}", "-o", binary], check=True, cwd=work)
+        subprocess.run([binary], check=True, timeout=30, cwd=ROOT / "tests/programs/media",
+                       env=dict(os.environ, ALSA_CONFIG_PATH="./alsa.conf"))
 
 
 if __name__ == "__main__":
-    check()
+    check(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else BUILD)

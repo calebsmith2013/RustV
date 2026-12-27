@@ -1,0 +1,96 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Simulated hardware for the native PCM trial. Compile the device wrapper
+//! and platform drivers independently. The wrapper calls the scripted
+//! stream, while each real driver calls its own controlled ABI fixture.
+
+extern crate self as rustv_audio_device;
+mod pcm_alsa;
+mod pcm_callbacks;
+mod pcm_disabled;
+mod pcm_drivers;
+#[path = "mock/device.rs"]
+mod device;
+pub use device::{alternatives, Output};
+
+pub(crate) const SLOTS: usize = 4;
+pub(crate) const CAPACITY: usize = 4104;
+use std::sync::Mutex;
+
+#[derive(Default)]
+struct Capture {
+    usize width,
+    u32 rate,
+    usize slot,
+    usize polls,
+    usize drains,
+    list<u8> bytes,
+}
+
+static RECORD: Mutex<option<Capture>> = Mutex::new(None);
+
+// Check the three hardware boundaries before starting the worker.
+// Check that the unsupported device path cannot silently claim success.
+pub fn begin(int width, int rate, i16 sample) {
+    pcm_drivers::exercise();
+    pcm_callbacks::exercise(sample);
+    assert!(pcm_disabled::alternatives().is_empty());
+    assert!(pcm_disabled::Stream::open("",2,48000).is_err());
+    let mut disabled = pcm_disabled::Stream;
+    assert!(disabled.submit(0,&[0,0]).is_err());
+    assert!(disabled.drain().unwrap());
+    let record = Capture { width: width as usize, rate: rate as u32, ..Default::default() };
+    assert!(RECORD.lock().unwrap().replace(record).is_none());
+}
+
+// Finish exactly once, after the last asynchronous buffer acknowledgement.
+pub fn finish() -> list<u8> {
+    let record = RECORD.lock().unwrap().take().unwrap();
+    assert_eq!(record.drains,2);
+    assert!(record.polls >= 2 && !record.bytes.is_empty());
+    record.bytes
+}
+
+pub mod scripted {
+    use super::*;
+
+    // A failed default device should select the named one.
+    pub fn alternatives() -> list<text> { vec!["capture".into()] }
+
+    pub struct Stream;
+
+    impl Stream {
+        // Preserve the requested format exactly.
+        pub fn open(&str name, usize width, u32 rate) -> result<option<Self>, text> {
+            if is_empty(name) { return err("default device closed".into()); }
+            let lock = RECORD.lock().unwrap();
+            let capture = lock.as_ref().unwrap();
+            assert_eq!((name,width,rate),("capture",capture.width,capture.rate));
+            ok(some(Self))
+        }
+
+        // Yield once and then take at most 127 complete frames per call.
+        pub fn submit(&mut self, usize slot, &[i16] data) -> result<usize, text> {
+            let mut lock = RECORD.lock().unwrap();
+            let capture = lock.as_mut().unwrap();
+            assert_eq!(capture.drains,0);
+            assert_eq!(slot,capture.slot);
+            capture.polls += 1;
+            if capture.polls == 1 { return ok(0); }
+            let n = len(data).min(127 * capture.width);
+            for item in &data[..n] {
+                capture.bytes.extend_from_slice(&item.to_le_bytes());
+            }
+            capture.slot = (slot + 1) % SLOTS;
+            ok(n)
+        }
+
+        // Only the second drain poll reports completion.
+        pub fn drain(&mut self) -> result<bool, text> {
+            let mut lock = RECORD.lock().unwrap();
+            let capture = lock.as_mut().unwrap();
+            capture.drains += 1;
+            ok(capture.drains == 2)
+        }
+    }
+}

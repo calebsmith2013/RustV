@@ -92,6 +92,7 @@ Limits	stdlib.tensor	test_tensor_expansion_limits	tensor.attention tensor.embedd
 Limits	stdlib.transformer	test_transformer_parameter_budget	transformer.plan transformer.shapes	Sum all nine matrix sizes at the parameter limit and reject one extra position before allocating weights
 Input	stdlib.safetensors	test_safetensors_reject_invalid	safetensors.parse safetensors.build	Reject invalid tensor descriptions or archive metadata
 Limits	stdlib.safetensors	test_safetensors_directory_limits	safetensors.parse safetensors.read	Check directory limits and bounded tensor reads
+Integrity	stdlib.pcm_output	test_pcm_output	wav.encode_pcm16	Compare staged WAV sample bytes to the decoded frames after short writes and a delayed drain
 Input	stdlib.audio	test_audio_truncated_inputs	audio.play_wav	Reject incomplete WAV input before playback
 Input	stdlib.sdl	test_sdl_wave_and_stream	sdl.save_wav	Reject a partial sample frame
 Limits	stdlib.sdl	test_sdl_pixel_rows	sdl.pack_rows	Reject pixel data with a short row pitch

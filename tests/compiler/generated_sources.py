@@ -145,6 +145,8 @@ def source_inputs():
         package_native_sdk.generate_native(work, record, "gitbox", prepare_importer)
         required = native | {Path(output).stem for output in support.split()}
         required |= callbacks
+        required |= {"rustv_audio", "rustv_audio_device", "pcm_alsa", "pcm_audio_queue",
+                     "pcm_wave_out", "pcm_unavailable"}
         assert required <= generated, required - generated
         assert "rustv-import" in generated
         generated.clear()

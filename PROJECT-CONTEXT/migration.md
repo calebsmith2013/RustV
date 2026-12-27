@@ -293,8 +293,15 @@ keeps OS calls outside the safe playback crate. The interfaces are
 [WinMM](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-waveoutunprepareheader)
 and [Audio Queue Services](https://developer.apple.com/library/archive/documentation/MusicAudio/Conceptual/AudioQueueProgrammingGuide/AQPlayback/PlayingAudio.html).
 
-Run `python3 tests/library/audio_device.py` to link the platform driver and
-simulate the other asynchronous APIs. `python3 tests/stages/audio.py` compares
+The native worker in `stdlib/audio/lib.rv` and the drivers in
+`stdlib/audio_device/*.rv` use the SDK importer. Both Cargo entries use
+`bootstrap/native_library.rs` to include their generated crate roots.
+Keep unsafe code forbidden on the worker and confined to device calls.
+Run `make check-audio-device` to link the platform driver and simulate
+other asynchronous APIs. `python3 tests/library/audio_device.py build/kit`
+uses the packaged importer on hosts without Make. Test Lab's
+`stdlib.pcm_output` counts entries into the simulated drivers separately
+from the SDK. `python3 tests/stages/audio.py` compares
 the RustV loop against an independent resampler and simulates partial
 writes, timeouts, fallback and delayed completion. Linux also checks
 the PCM bytes captured by the ALSA file plugin and uses a null device

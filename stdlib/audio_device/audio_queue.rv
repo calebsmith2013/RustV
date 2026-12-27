@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Audio Queue Services owns the buffers. The completion callback only
 //! hands one buffer back to the worker. It never allocates or blocks.
@@ -16,63 +17,72 @@ type Callback = unsafe extern "C" fn(*mut c_void, Queue, *mut Buffer);
 // AudioStreamBasicDescription, interleaved native signed 16-bit PCM.
 #[repr(C)]
 struct Description {
-    rate: f64,
-    format: u32,
-    flags: u32,
-    packet_bytes: u32,
-    packet_frames: u32,
-    frame_bytes: u32,
-    channels: u32,
-    bits: u32,
-    reserved: u32,
+    f64 rate,
+    u32 format,
+    u32 flags,
+    u32 packet_bytes,
+    u32 packet_frames,
+    u32 frame_bytes,
+    u32 channels,
+    u32 bits,
+    u32 reserved,
 }
 
 // Only the public prefix of AudioQueueBuffer is accessed. The queue
 // itself allocates the complete object and its associated data.
 #[repr(C)]
 struct Buffer {
-    capacity: u32,
-    data: *mut u8,
-    length: u32,
-    ready: *const AtomicBool,
+    u32 capacity,
+    *mut u8 data,
+    u32 length,
+    *const AtomicBool ready,
 }
 
 #[cfg_attr(
-    target_vendor = "apple",
+    all(target_vendor = "apple", not(rustv_pcm_fixture)),
     link(name = "AudioToolbox", kind = "framework")
 )]
 unsafe extern "C" {
+    // Create an output queue that returns completed buffers through its callback.
     fn AudioQueueNewOutput(
-        format: *const Description,
-        callback: Callback,
-        context: *mut c_void,
-        run_loop: *const c_void,
-        mode: *const c_void,
-        flags: u32,
-        output: *mut Queue,
+        *const Description format,
+        Callback callback,
+        *mut c_void context,
+        *const c_void run_loop,
+        *const c_void mode,
+        u32 flags,
+        *mut Queue output,
     ) -> i32;
-    fn AudioQueueAllocateBuffer(queue: Queue, capacity: u32, buffer: *mut *mut Buffer) -> i32;
+    // Allocate one buffer owned by the specified queue.
+    fn AudioQueueAllocateBuffer(Queue queue, u32 capacity, *mut *mut Buffer buffer) -> i32;
+    // Transfer the filled buffer to the output queue for playback.
     fn AudioQueueEnqueueBuffer(
-        queue: Queue,
-        buffer: *mut Buffer,
-        count: u32,
-        packets: *const c_void,
+        Queue queue,
+        *mut Buffer buffer,
+        u32 count,
+        *const c_void packets,
     ) -> i32;
-    fn AudioQueueStart(queue: Queue, time: *const c_void) -> i32;
-    fn AudioQueueStop(queue: Queue, immediate: u8) -> i32;
-    fn AudioQueueGetProperty(queue: Queue, id: u32, value: *mut u32, size: *mut u32) -> i32;
-    fn AudioQueueDispose(queue: Queue, immediate: u8) -> i32;
+    // Start the queue at the requested time, or immediately for a null timestamp.
+    fn AudioQueueStart(Queue queue, *const c_void time) -> i32;
+    // Request an immediate stop or let the last enqueued buffers play.
+    fn AudioQueueStop(Queue queue, u8 immediate) -> i32;
+    // Copy a queue property into the supplied buffer and update its byte count.
+    fn AudioQueueGetProperty(Queue queue, u32 id, *mut u32 value, *mut u32 size) -> i32;
+    // Dispose of the queue and all of its buffers.
+    fn AudioQueueDispose(Queue queue, u8 immediate) -> i32;
 }
 
-fn checked(status: i32) -> Result<(), String> {
+/// Translate a platform status code into a playback result.
+fn checked(i32 status) -> result<(), text> {
     if status == 0 {
-        Ok(())
+        ok(())
     } else {
-        Err(format!("Audio Queue error {status}"))
+        err(format!("Audio Queue error {status}"))
     }
 }
 
-unsafe extern "C" fn returned(_: *mut c_void, _: Queue, buffer: *mut Buffer) {
+/// Signal that Audio Queue has finished reading this buffer.
+unsafe extern "C" fn returned(*mut c_void _, Queue _, *mut Buffer buffer) {
     // The pointer was installed before enqueue. The flags remain alive
     // until synchronous disposal prevents further callbacks.
     unsafe {
@@ -80,20 +90,22 @@ unsafe extern "C" fn returned(_: *mut c_void, _: Queue, buffer: *mut Buffer) {
     }
 }
 
-pub fn alternatives() -> Vec<String> {
+/// Let Audio Queue select the current system output.
+pub fn alternatives() -> list<text> {
     Vec::new()
 }
 
 pub struct Stream {
-    queue: Queue,
-    buffers: [*mut Buffer; SLOTS],
-    ready: Arc<[AtomicBool; SLOTS]>,
-    started: bool,
-    stopping: bool,
+    Queue queue,
+    [*mut Buffer; SLOTS] buffers,
+    Arc<[AtomicBool; SLOTS]> ready,
+    bool started,
+    bool stopping,
 }
 
 impl Stream {
-    pub fn open(_: &str, channels: usize, rate: u32) -> Result<Option<Self>, String> {
+    /// Allocate four PCM buffers and associate each callback with its own ready flag.
+    pub fn open(&str _, usize channels, u32 rate) -> result<option<Self>, text> {
         let stride = channels as u32 * 2;
         let format = Description {
             rate: rate.into(),
@@ -121,9 +133,10 @@ impl Stream {
             )
         };
         if status == i32::from_be_bytes(*b"fmt?") {
-            return Ok(None);
+            return ok(none());
         }
         checked(status)?;
+        if queue.is_null() { return err("missing Audio Queue handle".into()); }
         let mut stream = Self {
             queue,
             buffers: [ptr::null_mut(); SLOTS],
@@ -139,15 +152,20 @@ impl Stream {
                     (CAPACITY * 2) as u32,
                     &mut stream.buffers[i],
                 ))?;
-                (*stream.buffers[i]).ready = &stream.ready[i];
+                let buffer = stream.buffers[i];
+                if buffer.is_null() || (*buffer).data.is_null() {
+                    return err("missing Audio Queue storage".into());
+                }
+                (*buffer).ready = &stream.ready[i];
             }
         }
-        Ok(Some(stream))
+        ok(some(stream))
     }
 
-    pub fn submit(&mut self, slot: usize, data: &[i16]) -> Result<usize, String> {
+    /// Claim one idle slot and start the queue on the first successful write.
+    pub fn submit(&mut self, usize slot, &[i16] data) -> result<usize, text> {
         if !self.ready[slot].swap(false, Ordering::Acquire) {
-            return Ok(0);
+            return ok(0);
         }
         let buffer = self.buffers[slot];
         let length = std::mem::size_of_val(data);
@@ -155,28 +173,35 @@ impl Stream {
         // before enqueue, then leave the data alone until returned().
         unsafe {
             if length > (*buffer).capacity as usize {
-                return Err("audio block too large".into());
+                self.ready[slot].store(true, Ordering::Release);
+                return err("audio block too large".into());
             }
             ptr::copy_nonoverlapping(data.as_ptr().cast(), (*buffer).data, length);
             (*buffer).length = length as u32;
-            checked(AudioQueueEnqueueBuffer(self.queue, buffer, 0, ptr::null()))?;
+            let status = AudioQueueEnqueueBuffer(self.queue, buffer, 0, ptr::null());
+            if status != 0 {
+                // A rejected buffer stays ours. No callback will release its slot.
+                self.ready[slot].store(true, Ordering::Release);
+                checked(status)?;
+            }
             if !self.started {
                 checked(AudioQueueStart(self.queue, ptr::null()))?;
                 self.started = true;
             }
         }
-        Ok(data.len())
+        ok(len(data))
     }
 
-    pub fn drain(&mut self) -> Result<bool, String> {
+    /// Wait for both buffer acknowledgements and the final hardware stop.
+    pub fn drain(&mut self) -> result<bool, text> {
         if !self.started {
-            return Ok(true);
+            return ok(true);
         }
         // A buffer can be returned before it is audible. Request a
         // non-immediate stop and wait for the device to finish as well.
         if !self.stopping {
             if self.ready.iter().any(|flag| !flag.load(Ordering::Acquire)) {
-                return Ok(false);
+                return ok(false);
             }
             unsafe {
                 checked(AudioQueueStop(self.queue, 0))?;
@@ -194,11 +219,15 @@ impl Stream {
                 &mut size,
             ))?;
         }
-        Ok(running == 0)
+        if size != size_of::<u32>() as u32 {
+            return err("incomplete Audio Queue status".into());
+        }
+        ok(running == 0)
     }
 }
 
 impl Drop for Stream {
+    /// Dispose synchronously and retain callback state if the platform cannot confirm disposal.
     fn drop(&mut self) {
         // Synchronous disposal ends callbacks and releases all buffers.
         if unsafe { AudioQueueDispose(self.queue, 1) } != 0 {

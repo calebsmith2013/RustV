@@ -1,0 +1,4 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Supply the exact platform interface at the device wrapper's import path.
+pub use crate::scripted::{Stream, alternatives};

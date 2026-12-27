@@ -1,0 +1,95 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use std::path::PathBuf;
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/audio.rs"));
+
+mod host {
+    use super::rustv::RvList;
+    use rustv_modules::wav::Playback;
+    use std::{cell::RefCell, path::PathBuf, rc::Rc};
+
+    pub(crate) type Reader = Rc<RefCell<Playback>>;
+    pub(crate) type Device = Rc<Output>;
+
+    /// Open the WAV reader and return its channel count, rate and frame count.
+    pub(super) fn rv_input(PathBuf path) -> result<(Reader, int, int, int), text> {
+        let source = Playback::open(path)?;
+        let spec = source.info();
+        ok((
+            Rc::new(RefCell::new(source)),
+            spec.p_channels,
+            spec.p_rate,
+            spec.p_frames,
+        ))
+    }
+
+    /// Read the next interleaved PCM16 block. An empty block marks end of input.
+    pub(super) fn rv_block(Reader source) -> result<RvList<i16>, text> {
+        source.borrow_mut().block().map(RvList::new)
+    }
+
+    // A playback worker owns one device. RustV controls the slots,
+    // frame boundaries and timeout for every platform.
+    pub struct Output {
+        RefCell<rustv_audio_device::Output> stream,
+        std::time::Instant start,
+    }
+
+    /// List fallback devices after the default output could not be used.
+    pub(super) fn rv_alternatives() -> RvList<text> {
+        RvList::new(rustv_audio_device::alternatives())
+    }
+
+    /// Try one device format. An unsupported format lets playback try the next one.
+    pub(super) fn rv_connect(
+        text name,
+        int channels,
+        int rate,
+    ) -> result<option<(Device, int, int)>, text> {
+        ok(
+            rustv_audio_device::Output::open(&name, channels, rate)?.map(|stream| {
+                let device = Output {
+                    stream: RefCell::new(stream),
+                    start: std::time::Instant::now(),
+                };
+                (Rc::new(device), channels, rate)
+            }),
+        )
+    }
+
+    /// Submit the unwritten suffix without truncating the offset on narrow hosts.
+    pub(super) fn rv_submit(
+        Device device,
+        int slot,
+        RvList<i16> data,
+        int offset,
+    ) -> result<int, text> {
+        let start = usize::try_from(offset).map_err(|_| "invalid audio offset")?;
+        let pending = data
+            .as_slice()
+            .get(start..)
+            .ok_or("invalid audio offset")?;
+        device.stream.borrow_mut().submit(slot, pending)
+    }
+
+    /// Poll for final playback completion without submitting more samples.
+    pub(super) fn rv_drain(Device device) -> result<bool, text> {
+        device.stream.borrow_mut().drain()
+    }
+
+    /// Measure milliseconds on the monotonic clock of this device.
+    pub(super) fn rv_elapsed(Device device) -> int {
+        device.start.elapsed().as_millis() as int
+    }
+
+    /// Yield the worker briefly before retrying a busy device.
+    pub(super) fn rv_pause(Device _) {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+/// Run decoding, resampling and output on a dedicated blocking worker.
+pub fn rv_play_wav(PathBuf path) -> rustv_std::prelude::TaskFuture<result<(), text>> {
+    Box::pin(rustv_std::worker(move || rustv::rv_play_wav(path)))
+}

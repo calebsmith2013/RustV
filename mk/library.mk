@@ -247,6 +247,12 @@ build/task_blocking.rs: stdlib/modules/task/task_blocking.rv
 build/task_children.rs: stdlib/modules/task/task_children.rv
 build/task_serial.rs: stdlib/modules/task/task_serial.rv
 build/task_error.rs: stdlib/modules/task/task_error.rv
+# Native Cargo roots have the package name. Sibling platform drivers
+# resolve beside that root in each build's own generated directory.
+build/rustv_audio.rs: stdlib/audio/lib.rv
+build/rustv_audio_device.rs: stdlib/audio_device/lib.rv
+PCM_DRIVERS := build/pcm_alsa.rs build/pcm_audio_queue.rs build/pcm_wave_out.rs build/pcm_unavailable.rs
+$(PCM_DRIVERS): build/pcm_%.rs: stdlib/audio_device/%.rv
 build/shared_modules.rs: stdlib/modules/shared_modules.rv
 NATIVE_ADAPTERS := build/shared_modules.rs build/hash_compare.rs build/task_buffer.rs build/task_blocking.rs build/task_children.rs build/task_serial.rs build/task_clock.rs build/task_worker.rs build/task_gate.rs build/task_cache.rs build/task_pool.rs build/task_jobs.rs build/task_channels.rs build/task_error.rs build/task_set.rs build/task_signal.rs build/net_host.rs build/socket_io.rs build/tls_client.rs \
     build/http_listener.rs build/http_server.rs
@@ -261,7 +267,7 @@ build/raster_host.rs: stdlib/modules/raster/adapter.rv
 build/raster_filters.rs: stdlib/modules/raster/filters.rv
 build/qr_host.rs: stdlib/modules/qr/adapter.rv
 IMAGE_ADAPTERS := build/color_host.rs build/qr_host.rs build/raster_host.rs build/raster_filters.rs
-NATIVE_ADAPTERS += $(SDL_ADAPTERS) $(IMAGE_ADAPTERS)
+NATIVE_ADAPTERS += $(SDL_ADAPTERS) $(IMAGE_ADAPTERS) build/rustv_audio.rs build/rustv_audio_device.rs $(PCM_DRIVERS)
 $(NATIVE_ADAPTERS): build/rustv-import $(GENERATOR_RULES)
 	$(call emit_source,build/rustv-import --project lower $(filter %.rv,$^),,,stdout)
 
@@ -441,7 +447,7 @@ build/sdl_api.rs: $(SDL_API) $(SDL_SUPPORT) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(SDL_API),python3 tools/rustv_sdl.py)
 
 # Package inventory, generated helpers and native libraries.
-SDK_INPUTS += tools/sdk_packages.py
+SDK_INPUTS += tools/sdk_packages.py bootstrap/native_library.rs
 SDK_PACKAGES := $(patsubst stdlib/packages/%/Cargo.toml,build/packages/lib%.rlib,$(wildcard \
     stdlib/packages/*/Cargo.toml)) build/packages/gitbox_storage.sha256
 HOST_MANIFEST := build/packages/host-libraries.txt

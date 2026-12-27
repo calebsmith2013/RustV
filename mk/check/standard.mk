@@ -1,6 +1,24 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Standard library and SDK conformance.
 
+# Test the actual native device backends. These checks
+# never submit audio to a physical device. Keep the ALSA config relative
+# because ALSA treats whitespace in an absolute path as a separator.
+.PHONY: check-audio-device
+build/audio_device_test.rs: tests/contracts/pcm_drivers.rv build/rustv-import $(GENERATOR_RULES)
+	$(call emit_source,build/rustv-import --project lower $<,,,stdout)
+
+build/device-test/librustv_audio_device.rlib: bootstrap/native_library.rs build/rustv_audio_device.rs $(PCM_DRIVERS) build/toolchain.id
+	@mkdir -p "$(@D)"
+	$(call compile_staged,RUSTV_CORE_DIR="$(abspath build)" CARGO_PKG_NAME=rustv_audio_device rustc --edition=2021 \
+	    -Dunsafe_op_in_unsafe_fn --crate-type=lib --crate-name=rustv_audio_device $<)
+
+build/test-audio-device: build/audio_device_test.rs build/device-test/librustv_audio_device.rlib
+	$(call compile_staged,rustc --edition=2021 --test $< --extern rustv_audio_device=$(word 2,$^))
+
+check-audio-device: build/test-audio-device tests/programs/media/alsa.conf
+	cd tests/programs/media && ALSA_CONFIG_PATH=./alsa.conf ../../../build/test-audio-device
+
 .PHONY: check-local-http-package
 check-local-http-package: build/vendor.toml $(CORE_MODULES) $(SDK_SUPPORT)
 	RUSTV_CORE_DIR="$(abspath build)" RUSTV_GLOB_RS="$(abspath build/glob.rs)" \
@@ -8,7 +26,7 @@ check-local-http-package: build/vendor.toml $(CORE_MODULES) $(SDK_SUPPORT)
 	    --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p local_http
 
 .PHONY: check-standard check-interop
-check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs
+check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs check-audio-device
 	python3 tests/stages/seeded.py
 	@set -eu; for stage in 0 1; do \
 		build/rustv$$stage build tests/programs/runtime/report_values.rv -o build/test-report-values; \
@@ -72,7 +90,6 @@ check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs
 	python3 tests/compiler/generated_sources.py
 	python3 tests/sdk/vendor_sources.py
 	python3 tests/library/standard.py
-	python3 tests/library/audio_device.py
 	python3 tests/stages/audio.py
 	python3 tests/stages/queue_values.py
 	python3 tests/stages/queue_storage.py

@@ -51,6 +51,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.fs_stream": ("fs",),
     "stdlib.net_tls": ("net",),
     contract_adapters.CHANNEL: ("bytes",),
+    contract_adapters.PCM: ("wav",),
     contract_adapters.SOCKET: ("bytes",),
     contract_adapters.WEB: ("bytes",),
     "stdlib.https": ("http", "net"),
@@ -1435,6 +1436,7 @@ def source_coverage(root, suites, measurement):
     prefix.update(dict.fromkeys((root / "compiler").glob("*.rv"), "compiler."))
     direct = {core_source(stem, root) for group in TARGET_SOURCES.values() for stem in group}
     web = set(contract_adapters.SOURCES[contract_adapters.WEB].values())
+    pcm = set(contract_adapters.SOURCES[contract_adapters.PCM].values())
     for path in source_files(root):
         file = path.relative_to(root).as_posix()
         # Only the independently measured platform files run outside
@@ -1450,7 +1452,7 @@ def source_coverage(root, suites, measurement):
                 key = prefix[path] + name
                 if origins.setdefault(key, body) != body:
                     raise ValueError(f"Ambiguous source for {key}")
-            elif path in direct or (file in web and name.startswith("wasm.")):
+            elif path in direct or file in pcm or (file in web and name.startswith("wasm.")):
                 origins[body] = body
     registered = {}
     for key, body in origins.items():

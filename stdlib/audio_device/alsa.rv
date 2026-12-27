@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Nonblocking interleaved playback on the ALSA PCM interface.
 use std::{
@@ -6,41 +7,55 @@ use std::{
     ptr,
 };
 
-#[link(name = "asound")]
+#[cfg_attr(not(rustv_pcm_fixture), link(name = "asound"))]
 unsafe extern "C" {
+    // Request the null-terminated list of ALSA device hints for one interface.
     fn snd_device_name_hint(
-        card: c_int,
-        interface: *const c_char,
-        hints: *mut *mut *mut c_void,
+        c_int card,
+        *const c_char interface,
+        *mut *mut *mut c_void hints,
     ) -> c_int;
-    fn snd_device_name_get_hint(hint: *const c_void, id: *const c_char) -> *mut c_char;
-    fn snd_device_name_free_hint(hints: *mut *mut c_void) -> c_int;
-    fn free(p: *mut c_void);
-    fn snd_strerror(code: c_int) -> *const c_char;
+    // Copy one hint field into a caller-owned string, or return null when absent.
+    fn snd_device_name_get_hint(*const c_void hint, *const c_char id) -> *mut c_char;
+    // Release the full hint list after copying its output device names.
+    fn snd_device_name_free_hint(*mut *mut c_void hints) -> c_int;
+    // Release one string returned by snd_device_name_get_hint.
+    fn free(*mut c_void p);
+    // Borrow the library message corresponding to an ALSA status code.
+    fn snd_strerror(c_int code) -> *const c_char;
+    // Open a PCM endpoint for playback and return its handle.
     fn snd_pcm_open(
-        pcm: *mut *mut c_void,
-        name: *const c_char,
-        stream: c_int,
-        mode: c_int,
+        *mut *mut c_void pcm,
+        *const c_char name,
+        c_int stream,
+        c_int mode,
     ) -> c_int;
+    // Negotiate the sample format, channel layout, rate and latency.
     fn snd_pcm_set_params(
-        pcm: *mut c_void,
-        format: c_int,
-        access: c_int,
-        channels: c_uint,
-        rate: c_uint,
-        resample: c_int,
-        latency_us: c_uint,
+        *mut c_void pcm,
+        c_int format,
+        c_int access,
+        c_uint channels,
+        c_uint rate,
+        c_int resample,
+        c_uint latency_us,
     ) -> c_int;
-    fn snd_pcm_writei(pcm: *mut c_void, data: *const c_void, frames: c_ulong) -> c_long;
-    fn snd_pcm_state(pcm: *mut c_void) -> c_int;
-    fn snd_pcm_prepare(pcm: *mut c_void) -> c_int;
-    fn snd_pcm_resume(pcm: *mut c_void) -> c_int;
-    fn snd_pcm_drain(pcm: *mut c_void) -> c_int;
-    fn snd_pcm_close(pcm: *mut c_void) -> c_int;
+    // Submit interleaved frames and return a frame count or a negative error code.
+    fn snd_pcm_writei(*mut c_void pcm, *const c_void data, c_ulong frames) -> c_long;
+    // Distinguish an underrun from suspension after a failed write.
+    fn snd_pcm_state(*mut c_void pcm) -> c_int;
+    // Prepare a stopped PCM device to resume after an underrun.
+    fn snd_pcm_prepare(*mut c_void pcm) -> c_int;
+    // Ask a suspended PCM stream to resume without discarding queued frames.
+    fn snd_pcm_resume(*mut c_void pcm) -> c_int;
+    // Wait for queued frames, reporting pending work on a nonblocking stream.
+    fn snd_pcm_drain(*mut c_void pcm) -> c_int;
+    // Close the open PCM handle and release its resources.
+    fn snd_pcm_close(*mut c_void pcm) -> c_int;
 }
 
-fn message(code: c_int) -> String {
+/// Copy the borrowed ALSA message or report its numeric error.
+fn message(c_int code) -> text {
     // ALSA returns a borrowed, NUL-terminated error string.
     let text = unsafe { snd_strerror(code) };
     if text.is_null() {
@@ -51,7 +66,8 @@ fn message(code: c_int) -> String {
         .into_owned()
 }
 
-pub fn alternatives() -> Vec<String> {
+/// Collect distinct output-capable PCM names, excluding the default and null sinks.
+pub fn alternatives() -> list<text> {
     let mut list = ptr::null_mut();
     let mut names = Vec::new();
     // A successful query supplies a null-terminated array. Each hint
@@ -65,16 +81,16 @@ pub fn alternatives() -> Vec<String> {
             let field = |key: &CStr| {
                 let value = snd_device_name_get_hint(*current, key.as_ptr());
                 if value.is_null() {
-                    return None;
+                    return none();
                 }
                 let text = CStr::from_ptr(value).to_str().ok().map(str::to_owned);
                 free(value.cast());
                 text
             };
-            if field(c"IOID").as_deref() != Some("Input") {
-                if let Some(name) = field(c"NAME") {
+            if field(c"IOID").as_deref() != some("Input") {
+                if let some(name) = field(c"NAME") {
                     if !matches!(name.as_str(), "" | "default" | "null") && !names.contains(&name) {
-                        names.push(name);
+                        push(names, name);
                     }
                 }
             }
@@ -86,45 +102,53 @@ pub fn alternatives() -> Vec<String> {
 }
 
 pub struct Stream {
-    pcm: *mut c_void,
-    channels: usize,
+    *mut c_void pcm,
+    usize channels,
 }
 
-fn pending(code: c_int) -> bool {
+/// Recognize a transient failure that permits another nonblocking poll.
+fn pending(c_int code) -> bool {
+    let some(errno) = code.checked_neg() else { return false; };
     matches!(
-        std::io::Error::from_raw_os_error(-code).kind(),
+        std::io::Error::from_raw_os_error(errno).kind(),
         ErrorKind::WouldBlock | ErrorKind::Interrupted
     )
 }
 
 impl Stream {
-    pub fn open(name: &str, channels: usize, rate: u32) -> Result<Option<Self>, String> {
-        let name = CString::new(if name.is_empty() { "default" } else { name })
+    /// Request a nonblocking PCM device with native-endian 16-bit samples.
+    pub fn open(&str name, usize channels, u32 rate) -> result<option<Self>, text> {
+        let name = CString::new(if is_empty(name) { "default" } else { name })
             .map_err(|_| "invalid PCM name")?;
         let mut pcm = ptr::null_mut();
         // SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK. The handle is
         // exclusively owned by this worker and closed on every exit.
         let code = unsafe { snd_pcm_open(&mut pcm, name.as_ptr(), 0, 1) };
         if code < 0 {
-            return Err(message(code));
+            return err(message(code));
         }
+        if pcm.is_null() { return err("missing PCM handle".into()); }
         let stream = Self { pcm, channels };
         // SND_PCM_FORMAT_S16 in native order, SND_PCM_ACCESS_RW_INTERLEAVED.
         let format = if cfg!(target_endian = "little") { 2 } else { 3 };
         let code = unsafe { snd_pcm_set_params(pcm, format, 3, channels as u32, rate, 1, 80_000) };
-        Ok((code >= 0).then_some(stream))
+        ok((code >= 0).then_some(stream))
     }
 
-    pub fn submit(&mut self, _: usize, data: &[i16]) -> Result<usize, String> {
-        let frames = data.len() / self.channels;
+    /// Write complete frames and report progress in samples. Recover at most once per poll.
+    pub fn submit(&mut self, usize _, &[i16] data) -> result<usize, text> {
+        let frames = len(data) / self.channels;
         // writei copies the accepted frames before returning and retains
         // no pointer to the slice. Retry a recovered underrun at this offset.
         let n = unsafe { snd_pcm_writei(self.pcm, data.as_ptr().cast(), frames as c_ulong) };
         if n >= 0 {
-            return Ok(n as usize * self.channels);
+            // Compare in frames before converting back to interleaved sample
+            // counts. Even a bad driver response cannot wrap the product.
+            if n as usize > frames { return err("invalid PCM frame count".into()); }
+            return ok(n as usize * self.channels);
         }
         if pending(n as c_int) {
-            return Ok(0);
+            return ok(0);
         }
         // snd_pcm_recover can wait indefinitely while the machine is
         // suspended. Try one resume per poll and preserve the RustV
@@ -146,25 +170,27 @@ impl Stream {
             }
         };
         if code < 0 && !pending(code) {
-            return Err(message(code));
+            return err(message(code));
         }
-        Ok(0)
+        ok(0)
     }
 
-    pub fn drain(&mut self) -> Result<bool, String> {
+    /// Poll until queued audio has completed or the device reports a fatal error.
+    pub fn drain(&mut self) -> result<bool, text> {
         // The handle remains open until all queued frames have played.
         let code = unsafe { snd_pcm_drain(self.pcm) };
         if code >= 0 {
-            Ok(true)
+            ok(true)
         } else if pending(code) {
-            Ok(false)
+            ok(false)
         } else {
-            Err(message(code))
+            err(message(code))
         }
     }
 }
 
 impl Drop for Stream {
+    /// Release the PCM handle, including on unsupported-format returns.
     fn drop(&mut self) {
         // This is the unique handle from snd_pcm_open.
         unsafe {

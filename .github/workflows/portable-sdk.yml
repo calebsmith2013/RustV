@@ -150,7 +150,6 @@ jobs:
         if: env.SELECTED == 'true'
         run: |
           python tests/sdk/runtime_inputs.py
-          python tests/library/audio_device.py
           python tests/sdk/sdk_package_list.py
           python tests/sdk/installer_download.py
           python tests/sdk/lantern_lock.py stdlib/lantern
@@ -158,6 +157,9 @@ jobs:
       - name: Build from the locked source mirror
         if: env.SELECTED == 'true'
         run: python tools/build_portable_sdk.py --embed-tools --embed-cargo --release-packages --data-libs --output build/kit
+      - name: Check native audio drivers with the new SDK
+        if: env.SELECTED == 'true'
+        run: python tests/library/audio_device.py build/kit
       - name: Check temporary Windows Shell links
         if: env.SELECTED == 'true' && runner.os == 'Windows'
         run: python tests/library/service_shell.py

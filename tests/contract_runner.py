@@ -180,6 +180,12 @@ for suite_name, required in {
                             "tests/contracts/web_media.rv", "tests/contracts/web_fixture.rv"},
     "stdlib.io_frame": {"core/io/io_frame.rv", "core/io/io.rv"},
     "stdlib.playback": {"tests/contracts/playback_host.rv"},
+    "stdlib.pcm_output": {"stdlib/audio/lib.rv", "core/audio/audio.rv", "core/audio/audio_device.rv",
+                          "stdlib/audio_device/lib.rv", "stdlib/audio_device/unavailable.rv",
+                          "stdlib/audio_device/alsa.rv", "stdlib/audio_device/audio_queue.rv",
+                          "stdlib/audio_device/wave_out.rv", "tests/contracts/pcm_fixture.rv",
+                          "tests/contracts/pcm_device.rv", "tests/contracts/pcm_drivers.rv",
+                          "tests/contracts/pcm_stream.rv", "tests/contracts/pcm_alsa.rv"},
     "stdlib.tree_walk": {"core/fs/tree_walk.rv", "tests/contracts/tree_host.rv"},
     "stdlib.arduino_settings": {"core/arduino/avr_settings.rv"},
     "lantern.clock": {"core/lantern/lantern_clock.rv"},
@@ -368,6 +374,7 @@ for stem, targets in {
     "math_f32": {"math.exp", "math.exp_m1", "math.ln", "math.ln_1p", "math.log2", "math.log10",
                  "math.asin", "math.acos", "math.atan2", "math.sin", "math.cos", "math.tan", "math.pow"},
     "channel_errors": {"bytes.concat"},
+    "pcm_output": {"wav.encode_pcm16"},
     "socket_io": {"bytes.concat"},
     "web_adapters": {"bytes.join", "bytes.from_octets"},
     "time_zones": {"time.zone_offset", "time.format_zoned"},
@@ -1582,9 +1589,11 @@ impl<T: Writer> Writer for Buffer<T> {
     assert adapters["timeout"] == native.timeout
     # The private writer links to the same support.rv as other suites,
     # even without SDK probes. Give it its own build and replay process.
-    chosen = contracts.select(report["suites"], ["stdlib.blocking_dispatch", "stdlib.serial_dispatch", "stdlib.channel_errors", "stdlib.socket_io", "stdlib.web_adapters", "stdlib.bytes"])
+    chosen = contracts.select(report["suites"], [
+        "stdlib.blocking_dispatch", "stdlib.serial_dispatch", "stdlib.channel_errors",
+        "stdlib.pcm_output", "stdlib.socket_io", "stdlib.web_adapters", "stdlib.bytes"])
     batches = list(contracts.batches(chosen, "stdlib"))
-    assert all(len(group) == 1 for group in batches) and len(batches) == 6
+    assert all(len(group) == 1 for group in batches) and len(batches) == 7
     jobs, = [s for s in chosen if s["name"] == "stdlib.blocking_dispatch"]
     assert jobs["properties"] == ["test_blocking_queue_order"]
     serial, = [s for s in chosen if s["name"] == "stdlib.serial_dispatch"]
@@ -1602,6 +1611,11 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([serial], replay, None, frozen)
     assert serial["passed"], serial["error"]
     assert serial["results"]["test_serial_driver"]["inputs"] == 1
+    pcm, = [s for s in chosen if s["name"] == "stdlib.pcm_output"]
+    assert pcm["properties"] == ["test_pcm_output"]
+    contracts.run_batch([pcm], replay, None, frozen)
+    assert pcm["passed"], pcm["error"]
+    assert pcm["results"]["test_pcm_output"]["inputs"] == 1
     assert adapters["library"]["executed"] == 0
     assert adapters["library"]["source_only"] == [
         "core/bytes/encoding_sync.rv/bytes", "core/bytes/encoding_sync.rv/text",

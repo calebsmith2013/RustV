@@ -5,7 +5,10 @@ edition = "2021"
 license = "GPL-3.0-only"
 
 [lib]
-path = "lib.rs"
+path = "../../bootstrap/native_library.rs"
+
+[lints.rust]
+unsafe_code = "forbid"
 
 [dependencies]
 rustv_audio_device = { path = "../audio_device" }

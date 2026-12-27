@@ -5,6 +5,13 @@ to search by function. Each suite uses the runner's seed and replay
 conventions. See [the contract guide](../../docs/contract-tests.md)
 for examples, property trials and interpretation of incomplete coverage.
 
+The [PCM output suite](stdlib/pcm_output.rv) uses a
+[playback worker](pcm_fixture.rv), [capture device](pcm_device.rv) and
+[stream selection](pcm_stream.rv). The [driver checks](pcm_drivers.rv)
+simulate Windows and Apple completion callbacks. The [ALSA fixture](pcm_alsa.rv)
+supplies partial writes, errors and recovery. Only the separate device
+test library can call these native interfaces.
+
 The [local TLS peer](tls_peer.rv) runs only with `stdlib.net_tls`. It uses
 the SDK's TLS library, a disposable certificate from the OpenSSL command
 and a loopback listener. It exits when the test runner closes its input.

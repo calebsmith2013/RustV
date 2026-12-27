@@ -5,4 +5,8 @@ edition = "2021"
 license = "GPL-3.0-only"
 
 [lib]
-path = "lib.rs"
+path = "../../bootstrap/native_library.rs"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(rustv_pcm_fixture)"] }

@@ -1,0 +1,85 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Deterministic PCM API for the test binary. No platform driver is loaded.
+//! The fake handle is only compared. No call dereferences that handle.
+
+use std::cell::Cell;
+use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
+use std::ptr;
+
+thread_local! {
+    static STATE: Cell<c_int> = const { Cell::new(0) };
+    static WRITTEN: Cell<usize> = const { Cell::new(0) };
+    static CLOSED: Cell<bool> = const { Cell::new(false) };
+}
+
+// No named devices are available from the simulated system.
+#[no_mangle]
+extern "C" fn snd_device_name_hint(c_int _, *const c_char _, *mut *mut *mut c_void _) -> c_int { -1 }
+#[no_mangle]
+extern "C" fn snd_device_name_get_hint(*const c_void _, *const c_char _) -> *mut c_char { ptr::null_mut() }
+#[no_mangle]
+extern "C" fn snd_device_name_free_hint(*mut *mut c_void _) -> c_int { 0 }
+#[no_mangle]
+extern "C" fn snd_strerror(c_int _) -> *const c_char { c"PCM unavailable".as_ptr() }
+
+// Return a unique token through the caller's live handle slot.
+#[no_mangle]
+unsafe extern "C" fn snd_pcm_open(*mut *mut c_void out, *const c_char _, c_int stream, c_int mode) -> c_int {
+    assert_eq!((stream,mode),(0,1));
+    unsafe { *out = ptr::dangling_mut(); }
+    CLOSED.set(false);
+    0
+}
+
+#[no_mangle]
+extern "C" fn snd_pcm_set_params(*mut c_void _, c_int _, c_int access, c_uint width,
+        c_uint rate, c_int _, c_uint _) -> c_int {
+    assert_eq!((access,width,rate),(3,2,48000));
+    0
+}
+
+// Exercise a recoverable underrun, a suspended device, a short write,
+// an impossible count and a persistent error. None may advance the
+// caller's position unless whole frames have been accepted.
+#[no_mangle]
+extern "C" fn snd_pcm_writei(*mut c_void _, *const c_void _, c_ulong frames) -> c_long {
+    assert_eq!(frames,2);
+    let step = WRITTEN.get();
+    WRITTEN.set(step + 1);
+    match step {
+        0 => { STATE.set(4); -5 }
+        1 => { STATE.set(7); -5 }
+        2 => 1,
+        3 => 3,
+        _ => { STATE.set(0); -5 }
+    }
+}
+
+#[no_mangle]
+extern "C" fn snd_pcm_state(*mut c_void _) -> c_int { STATE.get() }
+#[no_mangle]
+extern "C" fn snd_pcm_prepare(*mut c_void _) -> c_int { assert_eq!(STATE.replace(0),4); 0 }
+#[no_mangle]
+extern "C" fn snd_pcm_resume(*mut c_void _) -> c_int { assert_eq!(STATE.replace(0),7); 0 }
+#[no_mangle]
+extern "C" fn snd_pcm_drain(*mut c_void _) -> c_int { 0 }
+#[no_mangle]
+extern "C" fn snd_pcm_close(*mut c_void _) -> c_int { assert!(!CLOSED.replace(true)); 0 }
+
+// Check progress in interleaved samples, including the two recovery polls.
+pub(crate) fn exercise(i16 sample) {
+    use crate::pcm_alsa as alsa;
+    WRITTEN.set(0);
+    assert!(alsa::alternatives().is_empty());
+    let mut output = alsa::Stream::open("",2,48000).unwrap().unwrap();
+    let data = [sample,0,1,-1];
+    assert_eq!(output.submit(0,&data).unwrap(),0);
+    assert_eq!(output.submit(0,&data).unwrap(),0);
+    assert_eq!(output.submit(0,&data).unwrap(),2);
+    assert!(output.submit(0,&data).is_err());
+    assert_eq!(output.submit(0,&data).unwrap_err(),"PCM unavailable");
+    assert!(output.drain().unwrap());
+    drop(output);
+    assert!(CLOSED.get());
+}

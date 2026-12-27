@@ -111,7 +111,7 @@ def test(work):
         return
     config = work / "alsa.conf"
     config.write_text("pcm.!default { type null }\n")
-    env = dict(os.environ, ALSA_CONFIG_PATH=str(config))
+    env = dict(os.environ, ALSA_CONFIG_PATH="./alsa.conf")
     source = work / "audio.rv"
     source.write_text(CLIENT)
     for stage in STAGES:

@@ -44,7 +44,10 @@ CODEC_MODULES = {
 
 # Zstandard also includes the read and write loops without the SDK.
 # Measure these in io_read.rs and io_write.rs, not as slice kernels.
-STANDALONE_OUTPUTS = {*CODEC_MODULES, "block_io.rs"}
+# OS-specific PCM drivers link separately from the safe playback host.
+# Rebuild them from the same snapshot even on hosts that cannot run them.
+PCM_OUTPUTS = {"rustv_audio_device.rs", "pcm_alsa.rs", "pcm_audio_queue.rs", "pcm_wave_out.rs", "pcm_unavailable.rs"}
+STANDALONE_OUTPUTS = {*CODEC_MODULES, "block_io.rs", *PCM_OUTPUTS}
 
 
 def worker_environment(parent, *, timed=False):
@@ -80,10 +83,10 @@ def trial_environment(args):
 # Native SDK adapters keep their spelling when lowered. Both the RustV
 # source and the lowered module must name the same methods, even when two
 # implementations provide rv_invoke. Bodies use ordinary block syntax.
-NATIVE_ADAPTER = "stdlib/modules/"
+NATIVE_ADAPTER = ("stdlib/modules/", "stdlib/audio/", "stdlib/audio_device/")
 NATIVE_ITEM = re.compile(
     r"^impl(?=[\s<])([^{;]*)\{|^(\})|"
-    r"^[ \t]*(?:pub(?:\([^)]+\))?[ \t]+)?(?:(?:async|unsafe|const)[ \t]+)*"
+    r"^[ \t]*(?:pub(?:\([^)]+\))?[ \t]+)?(?:(?:async|unsafe|const|extern)[ \t]+)*"
     r"fn[ \t]+(\w+)\b(?:[^{;\[]|\[[^\]]*\])*\{", re.M)
 
 
@@ -207,7 +210,7 @@ def inputs(root=ROOT):
         raise ValueError("No generated SDK modules in Makefile")
     for target in sorted(targets):
         sources = [name for name in rules[target].split()
-                   if name.startswith(("core/", NATIVE_ADAPTER)) and name.endswith(".rv")]
+                   if name.startswith(("core/", *NATIVE_ADAPTER)) and name.endswith(".rv")]
         # The pinned SDL kernels have their own test build.
         if target == "build/sdl_api.rs":
             sources = [name for name in sources if name.startswith("core/sdl/")]

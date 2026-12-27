@@ -207,6 +207,10 @@ def generate_native(work, translate, profile, prepare_importer):
         return
     build_portable_sdk.generate_library(work, translate, prepare_importer=prepare_importer)
     translate("audio", [core_source("audio"), core_source("audio_device")], "emit-sync")
+    for package in ("audio", "audio_device"):
+        translate("rustv_" + package, [ROOT / "stdlib" / package / "lib.rv"], "project", "lower")
+    for driver in ("alsa", "audio_queue", "wave_out", "unavailable"):
+        translate("pcm_" + driver, [ROOT / "stdlib/audio_device" / (driver + ".rv")], "project", "lower")
     for name, extra in (
         ("http", ("http_store", "http_serve")),
         ("mssql", ("tds_rpc", "tds_rows", "db_client", "tds_session", "tds_login", "tds_values")),

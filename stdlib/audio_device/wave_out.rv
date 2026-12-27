@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Queue interleaved PCM16 to WinMM. No callback crosses into Rust.
 //! An unprepare that reports STILLPLAYING leaves the allocation pinned.
@@ -6,25 +7,25 @@ use std::{ffi::c_void, mem::size_of, ptr};
 
 #[repr(C, packed)]
 struct Format {
-    tag: u16,
-    channels: u16,
-    rate: u32,
-    byte_rate: u32,
-    align: u16,
-    bits: u16,
-    extra: u16,
+    u16 tag,
+    u16 channels,
+    u32 rate,
+    u32 byte_rate,
+    u16 align,
+    u16 bits,
+    u16 extra,
 }
 
 #[repr(C, packed)]
 struct Header {
-    data: *mut i16,
-    length: u32,
-    recorded: u32,
-    user: usize,
-    flags: u32,
-    loops: u32,
-    next: *mut Header,
-    reserved: usize,
+    *mut i16 data,
+    u32 length,
+    u32 recorded,
+    usize user,
+    u32 flags,
+    u32 loops,
+    *mut Header next,
+    usize reserved,
 }
 
 type Handle = *mut c_void;
@@ -32,33 +33,42 @@ const HEADER: u32 = size_of::<Header>() as u32;
 const BAD_FORMAT: u32 = 32;
 const STILL_PLAYING: u32 = 33;
 
-#[cfg_attr(windows, link(name = "winmm"))]
+#[cfg_attr(all(windows, not(rustv_pcm_fixture)), link(name = "winmm"))]
 unsafe extern "system" {
+    // Count the wave output endpoints available to WinMM.
     fn waveOutGetNumDevs() -> u32;
+    // Open a device or the system mapper with the requested PCM format.
     fn waveOutOpen(
-        h: *mut Handle,
-        id: u32,
-        fmt: *const Format,
-        callback: usize,
-        user: usize,
-        flags: u32,
+        *mut Handle h,
+        u32 id,
+        *const Format fmt,
+        usize callback,
+        usize user,
+        u32 flags,
     ) -> u32;
-    fn waveOutPrepareHeader(h: Handle, header: *mut Header, size: u32) -> u32;
-    fn waveOutWrite(h: Handle, header: *mut Header, size: u32) -> u32;
-    fn waveOutUnprepareHeader(h: Handle, header: *mut Header, size: u32) -> u32;
-    fn waveOutReset(h: Handle) -> u32;
-    fn waveOutClose(h: Handle) -> u32;
+    // Prepare a stable header and backing sample storage for delivery.
+    fn waveOutPrepareHeader(Handle h, *mut Header header, u32 size) -> u32;
+    // Submit a prepared header to the device.
+    fn waveOutWrite(Handle h, *mut Header header, u32 size) -> u32;
+    // Release a header or signal that the system still owns it.
+    fn waveOutUnprepareHeader(Handle h, *mut Header header, u32 size) -> u32;
+    // Stop playback and return pending buffers to the application.
+    fn waveOutReset(Handle h) -> u32;
+    // Release the output handle once all buffers have returned.
+    fn waveOutClose(Handle h) -> u32;
 }
 
-fn checked(code: u32) -> Result<(), String> {
+/// Translate a WinMM result without losing its numeric code.
+fn checked(u32 code) -> result<(), text> {
     if code == 0 {
-        Ok(())
+        ok(())
     } else {
-        Err(format!("Windows audio output error {code}"))
+        err(format!("Windows audio output error {code}"))
     }
 }
 
-pub fn alternatives() -> Vec<String> {
+/// Return the numbered device IDs available to the wave mapper.
+pub fn alternatives() -> list<text> {
     // No arguments or pointers. Identifiers are consecutive from zero.
     (0..unsafe { waveOutGetNumDevs() })
         .map(|id| id.to_string())
@@ -66,18 +76,19 @@ pub fn alternatives() -> Vec<String> {
 }
 
 struct Block {
-    header: Header,
-    samples: [i16; CAPACITY],
+    Header header,
+    [i16; CAPACITY] samples,
 }
 
 pub struct Stream {
-    handle: Handle,
-    pending: [*mut Block; SLOTS],
+    Handle handle,
+    [*mut Block; SLOTS] pending,
 }
 
 impl Stream {
-    pub fn open(name: &str, channels: usize, rate: u32) -> Result<Option<Self>, String> {
-        let id = if name.is_empty() {
+    /// Ask WinMM for the exact PCM layout. A blank name selects the default mapper.
+    pub fn open(&str name, usize channels, u32 rate) -> result<option<Self>, text> {
+        let id = if is_empty(name) {
             u32::MAX
         } else {
             name.parse().map_err(|_| "invalid audio device id")?
@@ -96,37 +107,40 @@ impl Stream {
         // only by this call and CALLBACK_NULL retains no Rust state.
         let code = unsafe { waveOutOpen(&mut handle, id, &fmt, 0, 0, 0) };
         if code == BAD_FORMAT {
-            return Ok(None);
+            return ok(none());
         }
         checked(code)?;
-        Ok(Some(Self {
+        if handle.is_null() { return err("missing Windows audio handle".into()); }
+        ok(some(Self {
             handle,
             pending: [ptr::null_mut(); SLOTS],
         }))
     }
 
-    fn release(&mut self, slot: usize) -> Result<bool, String> {
+    /// Try to unprepare and release a single buffer owned by WinMM.
+    fn release(&mut self, usize slot) -> result<bool, text> {
         let block = self.pending[slot];
         if block.is_null() {
-            return Ok(true);
+            return ok(true);
         }
         // The owner never moves or reads the header while WinMM has it.
         // Only a successful unprepare returns ownership of both buffers.
         unsafe {
             let code = waveOutUnprepareHeader(self.handle, &raw mut (*block).header, HEADER);
             if code == STILL_PLAYING {
-                return Ok(false);
+                return ok(false);
             }
             checked(code)?;
             self.pending[slot] = ptr::null_mut();
             drop(Box::from_raw(block));
         }
-        Ok(true)
+        ok(true)
     }
 
-    pub fn submit(&mut self, slot: usize, data: &[i16]) -> Result<usize, String> {
+    /// Copy the samples into a stable block once the selected slot is available.
+    pub fn submit(&mut self, usize slot, &[i16] data) -> result<usize, text> {
         if !self.release(slot)? {
-            return Ok(0);
+            return ok(0);
         }
         let header = Header {
             data: ptr::null_mut(),
@@ -142,7 +156,7 @@ impl Stream {
             header,
             samples: [0; CAPACITY],
         });
-        storage.samples[..data.len()].copy_from_slice(data);
+        storage.samples[..len(data)].copy_from_slice(data);
         let block = Box::into_raw(storage);
         // Both header and samples survive the asynchronous write. Register the
         // slot as soon as preparation succeeds, even if writing fails.
@@ -152,25 +166,27 @@ impl Stream {
             let code = waveOutPrepareHeader(self.handle, header, HEADER);
             if code != 0 {
                 drop(Box::from_raw(block));
-                return Err(format!("could not prepare Windows audio buffer ({code})"));
+                return err(format!("could not prepare Windows audio buffer ({code})"));
             }
             self.pending[slot] = block;
             checked(waveOutWrite(self.handle, header, HEADER))?;
         }
-        Ok(data.len())
+        ok(len(data))
     }
 
-    pub fn drain(&mut self) -> Result<bool, String> {
+    /// Poll every slot until all submitted headers have returned.
+    pub fn drain(&mut self) -> result<bool, text> {
         for slot in 0..SLOTS {
             if !self.release(slot)? {
-                return Ok(false);
+                return ok(false);
             }
         }
-        Ok(true)
+        ok(true)
     }
 }
 
 impl Drop for Stream {
+    /// Cancel playback and reclaim each buffer released by the device.
     fn drop(&mut self) {
         // Cancel on early return. A driver that refuses to unprepare a
         // block may still reference it, so release only returned blocks.

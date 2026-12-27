@@ -1,10 +1,23 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Link the current host's PCM driver without opening a sound device.
 //! Simulate the asynchronous interfaces on their other build hosts.
 const SLOTS: usize = 4;
 const CAPACITY: usize = 4104;
 
-#[test]
+// Run the same ownership and disposal assertions for generated trials.
+// This build uses local ABI fixtures on every host.
+#[cfg(rustv_pcm_fixture)]
+pub(crate) fn exercise() {
+    reject_bad_formats_before_opening();
+    win_tests::busy_buffer_stays_owned_until_released();
+    win_tests::failed_windows_write_returns_its_prepared_buffer();
+    mac_tests::incomplete_queues_return_all_previously_allocated_buffers();
+    mac_tests::failed_enqueue_and_incomplete_stop_status_can_be_retried();
+    mac_tests::callback_and_hardware_drain_are_separate();
+}
+
+#[cfg_attr(test, test)]
 fn reject_bad_formats_before_opening() {
     use rustv_audio_device::Output;
     for (channels, rate) in [(0, 48000), (9, 48000), (1, 0), (2, u64::MAX)] {
@@ -12,11 +25,11 @@ fn reject_bad_formats_before_opening() {
     }
 }
 
-#[cfg(not(windows))]
-#[path = "../../../stdlib/audio_device/wave_out.rs"]
+#[cfg(any(rustv_pcm_fixture, not(windows)))]
+#[path = "pcm_wave_out.rs"]
 mod win;
 
-#[cfg(not(windows))]
+#[cfg(any(rustv_pcm_fixture, not(windows)))]
 mod win_tests {
     use super::win;
     use std::{cell::Cell, ffi::c_void, ptr};
@@ -25,19 +38,20 @@ mod win_tests {
 
     #[repr(C, packed)]
     struct Header {
-        samples: *const i16,
-        bytes: u32,
-        recorded: u32,
-        user: usize,
-        flags: u32,
-        loops: u32,
-        next: Handle,
-        reserved: usize,
+        *const i16 samples,
+        u32 bytes,
+        u32 recorded,
+        usize user,
+        u32 flags,
+        u32 loops,
+        Handle next,
+        usize reserved,
     }
 
     thread_local! {
         static IN_USE: Cell<*mut Header> = const { Cell::new(ptr::null_mut()) };
         static BUSY: Cell<bool> = const { Cell::new(false) };
+        static FAIL_WRITE: Cell<bool> = const { Cell::new(false) };
     }
 
     #[no_mangle]
@@ -47,12 +61,12 @@ mod win_tests {
 
     #[no_mangle]
     unsafe extern "system" fn waveOutOpen(
-        handle: *mut Handle,
-        id: u32,
-        format: *const u8,
-        callback: usize,
-        context: usize,
-        flags: u32,
+        *mut Handle handle,
+        u32 id,
+        *const u8 format,
+        usize callback,
+        usize context,
+        u32 flags,
     ) -> u32 {
         assert_eq!(id, u32::MAX);
         assert_eq!((callback, context, flags), (0, 0, 0));
@@ -68,9 +82,9 @@ mod win_tests {
 
     #[no_mangle]
     unsafe extern "system" fn waveOutPrepareHeader(
-        _: Handle,
-        header: *mut Header,
-        size: u32,
+        Handle _,
+        *mut Header header,
+        u32 size,
     ) -> u32 {
         assert_eq!(size as usize, size_of::<Header>());
         assert!(IN_USE.replace(header).is_null());
@@ -80,17 +94,18 @@ mod win_tests {
     }
 
     #[no_mangle]
-    extern "system" fn waveOutWrite(_: Handle, header: *mut Header, _: u32) -> u32 {
+    extern "system" fn waveOutWrite(Handle _, *mut Header header, u32 _) -> u32 {
         assert_eq!(IN_USE.get(), header);
+        if FAIL_WRITE.replace(false) { return 5; }
         BUSY.set(true);
         0
     }
 
     #[no_mangle]
     unsafe extern "system" fn waveOutUnprepareHeader(
-        _: Handle,
-        header: *mut Header,
-        _: u32,
+        Handle _,
+        *mut Header header,
+        u32 _,
     ) -> u32 {
         assert_eq!(IN_USE.get(), header);
         if BUSY.replace(false) {
@@ -107,18 +122,31 @@ mod win_tests {
     }
 
     #[no_mangle]
-    extern "system" fn waveOutReset(_: Handle) -> u32 {
+    extern "system" fn waveOutReset(Handle _) -> u32 {
         BUSY.set(false);
         0
     }
     #[no_mangle]
-    extern "system" fn waveOutClose(_: Handle) -> u32 {
+    extern "system" fn waveOutClose(Handle _) -> u32 {
         assert!(IN_USE.get().is_null());
         0
     }
 
-    #[test]
-    fn busy_buffer_stays_owned_until_released() {
+    // A prepared header must remain owned on a failed submission. Dropping
+    // the stream must unprepare it before closing the device.
+    #[cfg_attr(test, test)]
+    pub(super) fn failed_windows_write_returns_its_prepared_buffer() {
+        assert!(win::Stream::open("invalid", 2, 48000).is_err());
+        let mut output = win::Stream::open("", 2, 48000).unwrap().unwrap();
+        FAIL_WRITE.set(true);
+        assert!(output.submit(0, &[-5, 2, 3, 4]).is_err());
+        assert!(!IN_USE.get().is_null());
+        drop(output);
+        assert!(IN_USE.get().is_null());
+    }
+
+    #[cfg_attr(test, test)]
+    pub(super) fn busy_buffer_stays_owned_until_released() {
         assert_eq!(win::alternatives(), ["0", "1"]);
         assert!(win::Stream::open("", 1, 48000).unwrap().is_none());
         let mut output = win::Stream::open("", 2, 48000).unwrap().unwrap();
@@ -132,11 +160,11 @@ mod win_tests {
     }
 }
 
-#[cfg(not(target_vendor = "apple"))]
-#[path = "../../../stdlib/audio_device/audio_queue.rs"]
+#[cfg(any(rustv_pcm_fixture, not(target_vendor = "apple")))]
+#[path = "pcm_audio_queue.rs"]
 mod mac;
 
-#[cfg(not(target_vendor = "apple"))]
+#[cfg(any(rustv_pcm_fixture, not(target_vendor = "apple")))]
 mod mac_tests {
     use super::{mac, CAPACITY, SLOTS};
     use std::{cell::Cell, ffi::c_void, ptr};
@@ -144,42 +172,45 @@ mod mac_tests {
     // The C buffer prefix includes a user pointer after the data size.
     #[repr(C)]
     struct Header {
-        capacity: u32,
-        data: *mut u8,
-        length: u32,
-        user: *mut c_void,
+        u32 capacity,
+        *mut u8 data,
+        u32 length,
+        *mut c_void user,
     }
 
     type Queue = *mut c_void;
     type Callback = unsafe extern "C" fn(*mut c_void, Queue, *mut Header);
     struct State {
-        buffers: Vec<(*mut Header, Vec<u8>)>,
-        callback: Callback,
-        running: bool,
-        stop_requested: bool,
+        list<(*mut Header, list<u8>)> buffers,
+        Callback callback,
+        bool running,
+        bool stop_requested,
     }
 
     thread_local! {
         static DEVICE: Cell<*mut State> = const { Cell::new(ptr::null_mut()) };
         static LAST: Cell<*mut Header> = const { Cell::new(ptr::null_mut()) };
+        static REJECT: Cell<bool> = const { Cell::new(false) };
+        static SHORT: Cell<bool> = const { Cell::new(false) };
+        static ALLOCATIONS: Cell<usize> = const { Cell::new(SLOTS) };
     }
 
     #[no_mangle]
     unsafe extern "C" fn AudioQueueNewOutput(
-        spec: *const f64,
-        callback: Callback,
-        _: Queue,
-        _: Queue,
-        _: Queue,
-        _: u32,
-        output: *mut Queue,
+        *const f64 spec,
+        Callback callback,
+        Queue _,
+        Queue _,
+        Queue _,
+        u32 _,
+        *mut Queue output,
     ) -> i32 {
         assert_eq!(*spec, 44100.0);
         let fields = std::slice::from_raw_parts(spec.add(1).cast::<u32>(), 8);
         assert_eq!(fields[0], u32::from_be_bytes(*b"lpcm"));
         assert_eq!(fields[2..], [4, 1, 4, 2, 16, 0]);
         let state = Box::into_raw(Box::new(State {
-            buffers: vec![],
+            buffers: list![],
             callback,
             running: false,
             stop_requested: false,
@@ -191,38 +222,43 @@ mod mac_tests {
 
     #[no_mangle]
     unsafe extern "C" fn AudioQueueAllocateBuffer(
-        q: Queue,
-        capacity: u32,
-        out: *mut *mut Header,
+        Queue q,
+        u32 capacity,
+        *mut *mut Header out,
     ) -> i32 {
         let state = &mut *q.cast::<State>();
         assert_eq!(capacity as usize, CAPACITY * 2);
-        let mut data = vec![0; capacity as usize];
+        if len(state.buffers) == ALLOCATIONS.get() {
+            *out = ptr::null_mut();
+            return 0;
+        }
+        let mut data = list![0; capacity as usize];
         *out = Box::into_raw(Box::new(Header {
             capacity,
             data: data.as_mut_ptr(),
             length: 0,
             user: ptr::null_mut(),
         }));
-        state.buffers.push((*out, data));
+        push(state.buffers, (*out, data));
         0
     }
 
     #[no_mangle]
     unsafe extern "C" fn AudioQueueEnqueueBuffer(
-        _: Queue,
-        header: *mut Header,
-        _: u32,
-        _: Queue,
+        Queue _,
+        *mut Header header,
+        u32 _,
+        Queue _,
     ) -> i32 {
         assert!(!(*header).user.is_null());
         assert_eq!((*header).length, 4);
+        if REJECT.replace(false) { return -1; }
         assert!(LAST.replace(header).is_null());
         0
     }
 
     #[no_mangle]
-    unsafe extern "C" fn AudioQueueStart(q: Queue, _: Queue) -> i32 {
+    unsafe extern "C" fn AudioQueueStart(Queue q, Queue _) -> i32 {
         let state = &mut *q.cast::<State>();
         assert!(!state.running);
         state.running = true;
@@ -230,7 +266,7 @@ mod mac_tests {
     }
 
     #[no_mangle]
-    unsafe extern "C" fn AudioQueueStop(q: Queue, now: u8) -> i32 {
+    unsafe extern "C" fn AudioQueueStop(Queue q, u8 now) -> i32 {
         let state = &mut *q.cast::<State>();
         assert!(!state.stop_requested && state.running && now == 0);
         state.stop_requested = true;
@@ -239,25 +275,30 @@ mod mac_tests {
 
     #[no_mangle]
     unsafe extern "C" fn AudioQueueGetProperty(
-        q: Queue,
-        id: u32,
-        value: *mut u32,
-        length: *mut u32,
+        Queue q,
+        u32 id,
+        *mut u32 value,
+        *mut u32 length,
     ) -> i32 {
         let state = &mut *q.cast::<State>();
         assert_eq!(id, u32::from_be_bytes(*b"aqrn"));
         assert_eq!(*length, 4);
         assert!(state.stop_requested);
+        if SHORT.replace(false) {
+            *length = 2;
+            *value = 0;
+            return 0;
+        }
         *value = u32::from(state.running);
         state.running = false;
         0
     }
 
     #[no_mangle]
-    unsafe extern "C" fn AudioQueueDispose(q: Queue, now: u8) -> i32 {
+    unsafe extern "C" fn AudioQueueDispose(Queue q, u8 now) -> i32 {
         let state = Box::from_raw(q.cast::<State>());
         assert_eq!(now, 1);
-        assert_eq!(state.buffers.len(), SLOTS);
+        assert_eq!(state.buffers.len(), ALLOCATIONS.get());
         for (buffer, _) in state.buffers {
             drop(Box::from_raw(buffer));
         }
@@ -275,8 +316,39 @@ mod mac_tests {
         }
     }
 
-    #[test]
-    fn callback_and_hardware_drain_are_separate() {
+    // A partially constructed queue still owns every allocation it made.
+    // Simulate each point at which the platform can return no storage.
+    #[cfg_attr(test, test)]
+    pub(super) fn incomplete_queues_return_all_previously_allocated_buffers() {
+        for count in 0..SLOTS {
+            ALLOCATIONS.set(count);
+            assert!(mac::Stream::open("", 2, 44100).is_err());
+            assert!(DEVICE.get().is_null());
+        }
+        ALLOCATIONS.set(SLOTS);
+    }
+
+    // Neither a local capacity error nor a failed enqueue can trigger a callback.
+    // A short property reply must never count as a hardware acknowledgement.
+    #[cfg_attr(test, test)]
+    pub(super) fn failed_enqueue_and_incomplete_stop_status_can_be_retried() {
+        let mut output = mac::Stream::open("", 2, 44100).unwrap().unwrap();
+        assert!(output.submit(0, &[0; CAPACITY + 2]).is_err());
+        REJECT.set(true);
+        assert!(output.submit(0, &[-32768, 32767]).is_err());
+        assert!(LAST.get().is_null());
+        assert_eq!(output.submit(0, &[-32768, 0]).unwrap(), 2);
+        acknowledge();
+        SHORT.set(true);
+        assert!(output.drain().is_err());
+        assert!(!output.drain().unwrap());
+        assert!(output.drain().unwrap());
+        drop(output);
+        assert!(DEVICE.get().is_null());
+    }
+
+    #[cfg_attr(test, test)]
+    pub(super) fn callback_and_hardware_drain_are_separate() {
         assert!(mac::alternatives().is_empty());
         let mut output = mac::Stream::open("", 2, 44100).unwrap().unwrap();
         assert_eq!(output.submit(1, &[-32768, 32767]).unwrap(), 2);
@@ -292,7 +364,32 @@ mod mac_tests {
     }
 }
 
-#[cfg(target_os = "linux")]
+// Exercise both rate limits with every supported channel count. Invalid
+// buffer sizes and large slot IDs must fail before the next valid write.
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn null_pcm_covers_every_frame_width_at_both_rate_limits() {
+    use rustv_audio_device::Output;
+    assert!(Output::open("bad\0name", 2, 8000).is_err());
+    for width in 1..=8usize {
+        for rate in [8000, 192000] {
+            let mut pcm = Output::open("rustv_test_sink", width as int, rate).unwrap().unwrap();
+            let data = [0i16; CAPACITY + 8];
+            let size = CAPACITY - CAPACITY % width;
+            assert!(pcm.submit(u64::MAX, &data[..width]).is_err());
+            assert!(pcm.submit(0, &data[..size + width]).is_err());
+            if width > 1 { assert!(pcm.submit(1, &data[..size - 1]).is_err()); }
+            for slot in 0..SLOTS {
+                let written = pcm.submit(slot as int, &data[..size]).unwrap();
+                assert_eq!(written, size as u64);
+            }
+            assert!(pcm.drain().unwrap());
+            assert!(pcm.submit(0, &data[..width]).is_err());
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
 #[test]
 fn null_pcm_requires_complete_frames_and_a_final_drain() {
     use rustv_audio_device::Output;

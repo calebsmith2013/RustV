@@ -7,6 +7,7 @@ from the repository root to build all three.
 
 | Change | Start here |
 | --- | --- |
+| Native library entry points | [Cargo include](native_library.rs) loads the generated file named after each package from `RUSTV_CORE_DIR`. The package manifest sets its lint policy. |
 | Built-in functions | [Core API](../docs/api/core.md), [compiler registry](compiler.rs), [generated signatures](standard.api) |
 | Module availability | [Synchronous imports](synchronous.rs), [target table](capabilities.api) |
 | Project groups and local imports | [Workspace support](workspace/README.md) |

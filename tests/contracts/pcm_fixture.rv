@@ -1,0 +1,30 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Launch the real RustV playback worker against the instrumented
+//! simulation. Only the separate test library accesses the mock ABI.
+use rustv_std::prelude::*;
+mod playback;
+mod host {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    // Stop only after the worker has returned and all slots are drained.
+    pub async fn rv_playback_bytes(PathBuf file, int width, int rate, int sample) -> result<Arc<[u8]>, text> {
+        rustv_audio_device::begin(width, rate, sample as i16);
+        await_rust(super::playback::rv_play_wav(file))?;
+        ok(Arc::from(rustv_audio_device::finish()))
+    }
+}
+include!("contract.rs");
+
+// Use the same trial tracing and error markers as the other native adapters.
+fn main() -> std::process::ExitCode {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    if let err(problem) = runtime.block_on(rv_test_pcm_output()) {
+        eprintln!("{problem}");
+        eprintln!("FAILED  test_pcm_output");
+        return std::process::ExitCode::FAILURE;
+    }
+    eprintln!("ok  test_pcm_output");
+    std::process::ExitCode::SUCCESS
+}

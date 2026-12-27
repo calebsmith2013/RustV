@@ -10,17 +10,34 @@ BLOCKING = "stdlib.blocking_dispatch"
 SERIAL = "stdlib.serial_dispatch"
 CHANNEL = "stdlib.channel_errors"
 SOCKET = "stdlib.socket_io"
+PCM = "stdlib.pcm_output"
 WEB = "stdlib.web_adapters"
 HOST = {
     BLOCKING: "tests/contracts/blocking_fixture.rv",
     SERIAL: "tests/contracts/serial_fixture.rv",
     CHANNEL: "tests/contracts/channel_fixture.rv",
+    PCM: "tests/contracts/pcm_fixture.rv",
     SOCKET: "tests/contracts/socket_fixture.rv",
     WEB: "tests/contracts/web_fixture.rv",
 }
 STREAM = "tests/contracts/web_stream.rv"
 MEDIA = "tests/contracts/web_media.rv"
+PCM_FIXTURES = {
+    "device_test.rs": "tests/contracts/pcm_device.rv",
+    "pcm_drivers.rs": "tests/contracts/pcm_drivers.rv",
+    "pcm_callbacks.rs": "tests/contracts/pcm_alsa.rv",
+}
+PCM_STREAM = "tests/contracts/pcm_stream.rv"
+PCM_CORE = ("core/audio/audio.rv", "core/audio/audio_device.rv")
 SOURCES = {
+    PCM: {
+        "playback.rs": "stdlib/audio/lib.rv",
+        "mock/device.rs": "stdlib/audio_device/lib.rv",
+        "pcm_disabled.rs": "stdlib/audio_device/unavailable.rv",
+        "pcm_alsa.rs": "stdlib/audio_device/alsa.rv",
+        "pcm_audio_queue.rs": "stdlib/audio_device/audio_queue.rv",
+        "pcm_wave_out.rs": "stdlib/audio_device/wave_out.rv",
+    },
     BLOCKING: {"blocking.rs": "stdlib/modules/task/task_blocking.rv"},
     # Run the SDK entry point itself. There is no separately lowered copy.
     SERIAL: {},
@@ -37,6 +54,8 @@ SOURCES = {
 
 
 def files(name):
+    if name == PCM:
+        return {HOST[name], *SOURCES[name].values(), *PCM_CORE, *PCM_FIXTURES.values(), PCM_STREAM}
     if name == BLOCKING:
         return {HOST[name], *SOURCES[name].values(), "core/runtime/blocking_jobs.rv"}
     return {HOST[name], *SOURCES[name].values()} | ({STREAM, MEDIA} if name == WEB else set())
@@ -81,6 +100,18 @@ def build(work, root, driver, suite, timeout, env, measured):
         child["RUSTV_CORE_DIR"] = str(output)
         (work / "web_media.rs").write_text(lower(MEDIA), encoding="utf-8")
         flags = ["--cfg", "rustv_test_browser"]
+    if name == PCM:
+        # Compile the playback algorithm without duplicating SDK line probes.
+        run(driver, "emit-sync", *(root / path for path in PCM_CORE), "-o", "audio.rs")
+        child["RUSTV_CORE_DIR"] = str(work)
+        # The wrapper imports the scripted device on every host. Compile
+        # the real OS adapters separately against the in-process ABI fixtures.
+        (work / "mock").mkdir()
+        stream = lower(PCM_STREAM)
+        for file in ("pcm_alsa.rs", "pcm_audio_queue.rs", "pcm_wave_out.rs", "pcm_unavailable.rs"):
+            (work / "mock" / file).write_text(stream, encoding="utf-8")
+        for file, source in PCM_FIXTURES.items():
+            (work / file).write_text(lower(source), encoding="utf-8")
     for file, source in SOURCES[name].items():
         code = lower(source)
         if measured:
@@ -94,6 +125,15 @@ def build(work, root, driver, suite, timeout, env, measured):
         if file == "sdl_host_stream.rs":
             code += "\n" + lower(STREAM)
         (output / file).write_text(code, encoding="utf-8")
+    if name == PCM:
+        # Only the ABI test binary may call unsafe platform functions.
+        # Preserve the SDK's prohibition on unsafe playback host code.
+        device = work / "librustv_audio_device.rlib"
+        run("rustc", "--edition=2021", "--crate-name=rustv_audio_device", "--crate-type=rlib",
+            "--cfg", "rustv_pcm_fixture", "-C", "overflow-checks=yes", "--extern",
+            f"rustv_std={sdk}/librustv_std.rlib", "-L", sdk, "-L", sdk / "stdlib-deps",
+            "device_test.rs", "-o", device)
+        flags.extend(["--extern", f"rustv_audio_device={device}"])
     app = work / ("adapters.exe" if os.name == "nt" else "adapters")
     run("rustc", *flags, "--edition=2021", "-Funsafe-code", "-Aunused", "-Anonstandard_style",
         "-C", "overflow-checks=yes", "--extern", f"tokio={tokio(sdk)}",

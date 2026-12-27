@@ -1,0 +1,82 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The playback worker owns this PCM16 device and polls it for progress.
+// Format selection and sample conversion live in core/audio.
+
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "dragonfly"
+))]
+#[path = "pcm_alsa.rs"]
+mod platform;
+#[cfg(target_vendor = "apple")]
+#[path = "pcm_audio_queue.rs"]
+mod platform;
+#[cfg(windows)]
+#[path = "pcm_wave_out.rs"]
+mod platform;
+
+#[cfg(not(any(
+    windows,
+    target_vendor = "apple",
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "dragonfly"
+)))]
+#[path = "pcm_unavailable.rs"]
+mod platform;
+
+pub use platform::alternatives;
+
+const SLOTS: usize = 4;
+const CAPACITY: usize = 4096 + 8;
+
+/// A single interleaved PCM stream. Draining permanently closes it to writes.
+pub struct Output {
+    platform::Stream device,
+    usize channels,
+    bool finishing,
+}
+
+impl Output {
+    /// Validate channels and rate before touching the selected operating system.
+    pub fn open(&str name, int channels, int rate) -> result<option<Self>, text> {
+        if !(1..=8).contains(&channels) || !(8000..=192000).contains(&rate) {
+            return err("invalid audio device configuration".into());
+        }
+        let channels = channels as usize;
+        ok(
+            platform::Stream::open(name, channels, rate as u32)?.map(|device| Self {
+                device,
+                channels,
+                finishing: false,
+            }),
+        )
+    }
+
+    /// Return the number of samples accepted. A busy slot accepts zero.
+    pub fn submit(&mut self, int slot, &[i16] samples) -> result<int, text> {
+        if self.finishing
+            || slot >= SLOTS as int
+            || is_empty(samples)
+            || len(samples) > CAPACITY
+            || len(samples) % self.channels != 0
+        {
+            return err("invalid audio device buffer".into());
+        }
+        let written = self.device.submit(slot as usize, samples)?;
+        if written > len(samples) || written % self.channels != 0 {
+            return err("invalid audio device progress".into());
+        }
+        ok(written as int)
+    }
+
+    /// Start or poll the final drain. A false result permits another poll.
+    pub fn drain(&mut self) -> result<bool, text> {
+        self.finishing = true;
+        self.device.drain()
+    }
+}

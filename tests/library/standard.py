@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory() as directory, ThreadingHTTPServer(
                 capture_output=True,
                 text=True,
                 timeout=20,
-                env={**os.environ, "ALSA_CONFIG_PATH": str(alsa)},
+                env={**os.environ, "ALSA_CONFIG_PATH": "./alsa.conf"},
             )
             assert run.returncode == 0 and run.stdout == "ok\n", run
             assert re.search(r"^DEBUG \[task=\d+\] worker ready$", run.stderr, re.M), run
