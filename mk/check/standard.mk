@@ -41,8 +41,14 @@ build/test-parquet-writer: build/parquet_writer_tests.rs build/librustv_parquet.
 check-parquet-host: build/test-parquet-writer
 	$<
 
+.PHONY: check-watch-events
+check-watch-events: compiler
+	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 --test tests/programs/storage/watch_events.rs $(STD_FLAGS) \
+	    --extern rustv_modules=build/librustv_modules.rlib -o build/test-watch-events
+	build/test-watch-events
+
 .PHONY: check-standard check-interop
-check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs check-audio-device check-parquet-host
+check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs check-audio-device check-parquet-host check-watch-events
 	python3 tests/stages/seeded.py
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/compression.rv
 	@set -eu; for stage in 0 1; do \
@@ -99,10 +105,6 @@ check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs check-aud
 	build/test-mesh
 	rustc --edition=2021 --test tests/programs/media/stamp.rs $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib -o build/test-stamp
 	build/test-stamp
-	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 --test tests/programs/storage/watch_events.rs $(STD_FLAGS) \
-	    --extern rustv_modules=build/librustv_modules.rlib \
-	    --extern tokio=build/$$(grep '^stdlib-deps/libtokio-' build/sdk-deps.list) -o build/test-watch-events
-	build/test-watch-events
 	rustc --edition=2021 --test tests/programs/storage/native_paths.rs $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib -o build/test-native-paths
 	build/test-native-paths
 	python3 tests/sdk/lantern_package.py

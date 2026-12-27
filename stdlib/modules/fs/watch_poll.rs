@@ -230,7 +230,7 @@ mod tests {
     use std::{fs, path::Path};
 
     async fn next(events: &Events, name: &Path) -> Change {
-        tokio::time::timeout(Duration::from_secs(5), async {
+        crate::task_clock::timeout(Duration::from_secs(5), async {
             loop {
                 let item = events.take(false).await;
                 assert_ne!(item.p_kind, "rescan", "{}", item.p_message);

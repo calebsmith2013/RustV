@@ -4738,6 +4738,12 @@ compare individual and coalesced reads with a FIFO. Replay `0`, `1`, `2`
 or `3` in `test_watch_queue_sequences` to start with 255 through 258
 events. Later bursts mix both readers with repeated overflows. A full
 queue must request a rescan without building the discarded event.
+
+Run `make check-watch-events` to exercise the [native watcher tests](../tests/programs/storage/watch_events.rs).
+They cancel a waiting reader before or after a notification arrives.
+The next reader must wake and receive the notification exactly once.
+Both readers try individual and coalesced reads.
+
 The [notification checks](../tests/contracts/stdlib/inotify.rv)
 simulate events arriving in separate batches, including a rescan
 between a move and its destination. The [Windows records](../tests/contracts/stdlib/watch_windows.rv)

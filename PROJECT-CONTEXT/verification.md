@@ -1875,6 +1875,14 @@ uses one FIFO to check the two lists in `core/fs/watch_queue.rv`.
 Check the pending count after every operation, including the wake flag
 when a reader needs to signal another waiter.
 
+Run `make check-watch-events` for the native queue, snapshot and
+platform checks. The standalone crate in `tests/programs/storage/watch_events.rs`
+includes the generated task cache and gate because the semaphore's
+`enter` and `release` methods are private to their parent module. Keep
+`stdlib/modules/fs/watch_poll.rs` on the same `task_clock::timeout`
+as the watcher. The cancellation test counts wakeups before polling
+the successor. A manual poll alone can hide a lost notification.
+
 Run `python3 tools/contracts.py stdlib.fs_lexical --stage 2 --cases 4096 --seed 1107139`.
 `test_fs_component_prefixes` records the byte offsets before appending
 components. Compare native spelling with `fs.os_equal` so a normalized
