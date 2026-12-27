@@ -1,0 +1,71 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+use std::sync::Arc;
+mod errors;
+
+mod host {
+    use super::{errors::*, *};
+
+    // No Clone or Debug implementation. Keep the allocation identity
+    // as a separate invariant from the content check in the caller.
+    struct Message(Arc<[u8]>);
+
+    fn verify(&dyn std::error::Error issue, &str reason, &str variant) -> result<(), text> {
+        if issue.to_string() != reason || format!("{issue:?}") != variant {
+            return err("unexpected channel diagnostic".into());
+        }
+        ok(())
+    }
+
+    pub async fn rv_channel_failure(Arc<[u8]> payload, int reason) -> result<Arc<[u8]>, text> {
+        let item = Message(payload.clone());
+        let recovered = match reason {
+            0 => {
+                let failure = SendError(item);
+                verify(&failure,"channel closed","SendError(..)")?;
+                let converted = TrySendError::from(failure);
+                verify(&converted,"channel closed","Closed(..)")?;
+                converted.into_inner()
+            }
+            1 => {
+                let full = TrySendError::Full(item);
+                verify(&full,"no available capacity","Full(..)")?;
+                full.into_inner()
+            }
+            2 => {
+                let expired = SendTimeoutError::Timeout(item);
+                verify(&expired,"timed out waiting on send operation","Timeout(..)")?;
+                expired.into_inner()
+            }
+            3 => {
+                let closed = SendTimeoutError::Closed(item);
+                verify(&closed,"channel closed","Closed(..)")?;
+                closed.into_inner()
+            }
+            4 => {
+                verify(&TryRecvError::Empty,"receiving on an empty channel","Empty")?;
+                item
+            }
+            _ => {
+                verify(&TryRecvError::Disconnected,"receiving on a closed channel","Disconnected")?;
+                item
+            }
+        };
+        if !Arc::ptr_eq(&recovered.0,&payload) { return err("message copied".into()); }
+        ok(recovered.0)
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    if let err(issue) = runtime.block_on(rv_test_channel_error_ownership()) {
+        eprintln!("{issue}");
+        eprintln!("FAILED  test_channel_error_ownership");
+        return std::process::ExitCode::FAILURE;
+    }
+    eprintln!("ok  test_channel_error_ownership");
+    std::process::ExitCode::SUCCESS
+}

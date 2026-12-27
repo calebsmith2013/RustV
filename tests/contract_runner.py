@@ -150,6 +150,7 @@ for suite_name, required in {
     "stdlib.math_f32": {"core/math/angles.rv", "core/math/elementary.rv"},
     "compiler.operations": {"compiler/operations.rv"},
     "stdlib.net_tls": {"tests/contracts/tls_peer.rv"},
+    "stdlib.channel_errors": {"stdlib/modules/task/task_error.rv", "tests/contracts/channel_fixture.rv"},
     "stdlib.socket_io": {"stdlib/modules/net/socket_io.rv", "tests/contracts/socket_fixture.rv"},
     "stdlib.web_adapters": {"stdlib/modules/color/adapter.rv", "stdlib/modules/raster/adapter.rv",
                             "stdlib/modules/sdl/stream.rv", "tests/contracts/web_stream.rv",
@@ -200,6 +201,7 @@ assert outputs["task_signal.rs"] == ["stdlib/modules/task/task_signal.rv"]
 assert outputs["task_set.rs"] == ["stdlib/modules/task/task_set.rv"]
 assert outputs["task_buffer.rs"] == ["stdlib/modules/task/task_buffer.rv"]
 assert outputs["task_gate.rs"] == ["stdlib/modules/task/task_gate.rv"]
+assert outputs["task_error.rs"] == ["stdlib/modules/task/task_error.rv"]
 assert outputs["net_host.rs"] == ["stdlib/modules/net/net_host.rv"]
 assert outputs["socket_io.rs"] == ["stdlib/modules/net/socket_io.rv"]
 assert outputs["tls_client.rs"] == ["stdlib/modules/net/tls_client.rv"]
@@ -330,6 +332,7 @@ for stem, targets in {
     "filesystem": {"fs.create_text", "fs.read_range_stamped", "fs.read_text_bounded"},
     "math_f32": {"math.exp", "math.exp_m1", "math.ln", "math.ln_1p", "math.log2", "math.log10",
                  "math.asin", "math.acos", "math.atan2", "math.sin", "math.cos", "math.tan", "math.pow"},
+    "channel_errors": {"bytes.concat"},
     "socket_io": {"bytes.concat"},
     "web_adapters": {"bytes.join", "bytes.from_octets"},
     "time_zones": {"time.zone_offset", "time.format_zoned"},
@@ -1534,9 +1537,11 @@ impl<T: Writer> Writer for Buffer<T> {
     assert adapters["timeout"] == native.timeout
     # The private writer links to the same support.rv as other suites,
     # even without SDK probes. Give it its own build and replay process.
-    chosen = contracts.select(report["suites"], ["stdlib.socket_io", "stdlib.web_adapters", "stdlib.bytes"])
+    chosen = contracts.select(report["suites"], ["stdlib.channel_errors", "stdlib.socket_io", "stdlib.web_adapters", "stdlib.bytes"])
     batches = list(contracts.batches(chosen, "stdlib"))
-    assert all(len(group) == 1 for group in batches) and len(batches) == 3
+    assert all(len(group) == 1 for group in batches) and len(batches) == 4
+    errors, = [s for s in chosen if s["name"] == "stdlib.channel_errors"]
+    assert errors["properties"] == ["test_channel_error_ownership"]
     web, = [s for s in chosen if s["name"] == "stdlib.web_adapters"]
     assert web["properties"] == ["test_web_adapters"]
     wire, = [s for s in chosen if s["name"] == "stdlib.socket_io"]

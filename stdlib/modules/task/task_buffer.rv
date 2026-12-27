@@ -10,7 +10,7 @@ use std::{
     task::{Poll, Waker},
     time::Duration,
 };
-use tokio::sync::mpsc::error::{SendError, SendTimeoutError, TryRecvError, TrySendError};
+use self::error::{SendError, SendTimeoutError, TryRecvError, TrySendError};
 
 type Tickets = BTreeMap<u128, Option<Waker>>;
 

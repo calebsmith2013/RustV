@@ -2428,6 +2428,12 @@ python3 tools/contracts.py stdlib.task stdlib.task_policy --stage 2 --cases 512 
 python3 tools/contracts.py stdlib.task_policy --replay 18446744073709551615
 ```
 
+The [channel error tests](../tests/contracts/stdlib/channel_errors.rv)
+pass a value without `Clone` or `Debug` through failed deliveries. They
+check that the sender recovers the original allocation and diagnostics
+report the reason without examining the message. Run
+`python3 tools/contracts.py stdlib.channel_errors --stage 2`.
+
 The [task tests](../tests/contracts/stdlib/task.rv) fill bounded queues,
 close them and drain both through `select`. Either ready queue can win.
 Values must arrive once, in order within each queue. Trials also compare

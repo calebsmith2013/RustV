@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+
+// Round-trip an opaque payload through each unsuccessful delivery.
+host fn channel_failure(bytes payload, int reason) -> result<bytes>;
+
+fn test_channel_error_ownership() -> result<unit> {
+    trials(|n| {
+        let data = bytes.concat(sample_bytes(n,n%83),sample_bytes(draw(n,0),draw(n,1)%23));
+        for reason in 0..6 {
+            if channel_failure(data,reason)? != data { return err("changed undelivered value"); }
+        }
+        ok(())
+    })
+}

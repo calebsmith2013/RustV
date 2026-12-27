@@ -148,6 +148,9 @@ pub mod time;
 mod task_cache;
 #[doc(hidden)]
 pub mod task_buffer {
+    pub mod error {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/task_error.rs"));
+    }
     include!(concat!(env!("RUSTV_CORE_DIR"), "/task_buffer.rs"));
 }
 #[cfg(test)]
@@ -180,6 +183,7 @@ mod task_jobs;
 #[path = "task/task_pool.rs"]
 mod task_pool;
 pub mod task {
+    pub use super::task_buffer::error;
     pub use super::task_cache::*;
     pub use super::task_channels::*;
     pub use super::task_jobs::*;

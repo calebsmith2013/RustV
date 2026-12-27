@@ -15,7 +15,7 @@ path = "lib.rs"
 
 [dependencies]
 serde = { version = "1", optional = true, features = ["rc"] }
-tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "net", "test-util"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "test-util"] }
 [target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies]
 rustv_sys = { path = "../native" }
 

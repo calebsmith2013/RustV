@@ -136,12 +136,12 @@ fn timeout_preserves_the_pending_payload() {
         let (tx, mut rx) = channel(1);
         tx.try_send(1).unwrap();
         let error = tx.send_timeout(2, Duration::from_millis(1)).await.unwrap_err();
-        assert!(matches!(error, tokio::sync::mpsc::error::SendTimeoutError::Timeout(2)));
+        assert!(matches!(error, super::task::error::SendTimeoutError::Timeout(2)));
         assert_eq!(rx.try_recv(), Ok(1));
         tx.send_timeout(3, Duration::from_secs(3)).await.unwrap();
         drop(rx);
         let error = tx.send_timeout(4, Duration::from_secs(3)).await.unwrap_err();
-        assert!(matches!(error, tokio::sync::mpsc::error::SendTimeoutError::Closed(4)));
+        assert!(matches!(error, super::task::error::SendTimeoutError::Closed(4)));
     });
 }
 

@@ -50,6 +50,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.watch_queue": ("fs",),
     "stdlib.fs_stream": ("fs",),
     "stdlib.net_tls": ("net",),
+    contract_adapters.CHANNEL: ("bytes",),
     contract_adapters.SOCKET: ("bytes",),
     contract_adapters.WEB: ("bytes",),
     "stdlib.https": ("http", "net"),

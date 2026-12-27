@@ -1,0 +1,116 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// A failed delivery returns ownership to the sender. Formatting the
+// error never inspects a payload or requires it to implement Debug.
+use std::{error::Error, fmt};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct SendError<T>(pub T);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TrySendError<T> {
+    Full(T),
+    Closed(T),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SendTimeoutError<T> {
+    Timeout(T),
+    Closed(T),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TryRecvError {
+    Empty,
+    Disconnected,
+}
+
+impl<T> TrySendError<T> {
+    // Both failed attempts leave the original message available.
+    pub fn into_inner(self) -> T {
+        match self { Self::Full(item) | Self::Closed(item) => item }
+    }
+}
+
+impl<T> SendTimeoutError<T> {
+    // Expiry also leaves the original message available.
+    pub fn into_inner(self) -> T {
+        match self { Self::Timeout(item) | Self::Closed(item) => item }
+    }
+}
+
+impl<T> From<SendError<T>> for TrySendError<T> {
+    // A waiting send can fail only on closure.
+    fn from(SendError<T> failed) -> Self {
+        Self::Closed(failed.0)
+    }
+}
+
+impl<T> fmt::Debug for SendError<T> {
+    // Suppress the undelivered value even for printable messages.
+    fn fmt(&self, &mut fmt::Formatter<'_> out) -> fmt::Result {
+        out.write_str("SendError(..)")
+    }
+}
+
+impl<T> fmt::Debug for TrySendError<T> {
+    // Show only the reason for a failed nonblocking send.
+    fn fmt(&self, &mut fmt::Formatter<'_> out) -> fmt::Result {
+        out.write_str(match self {
+            Self::Closed(_) => "Closed(..)",
+            Self::Full(_) => "Full(..)",
+        })
+    }
+}
+
+impl<T> fmt::Debug for SendTimeoutError<T> {
+    // Show only the reason for a failed deadline.
+    fn fmt(&self, &mut fmt::Formatter<'_> out) -> fmt::Result {
+        out.write_str(match self {
+            Self::Closed(_) => "Closed(..)",
+            Self::Timeout(_) => "Timeout(..)",
+        })
+    }
+}
+
+impl<T> fmt::Display for SendError<T> {
+    // Keep native callers' diagnostics independent of payload type.
+    fn fmt(&self, &mut fmt::Formatter<'_> out) -> fmt::Result {
+        out.write_str("channel closed")
+    }
+}
+
+impl<T> fmt::Display for TrySendError<T> {
+    // A full channel can accept a later retry.
+    fn fmt(&self, &mut fmt::Formatter<'_> out) -> fmt::Result {
+        out.write_str(match self {
+            Self::Closed(_) => "channel closed",
+            Self::Full(_) => "no available capacity",
+        })
+    }
+}
+
+impl<T> fmt::Display for SendTimeoutError<T> {
+    // Distinguish a receiver shutdown from an expired wait.
+    fn fmt(&self, &mut fmt::Formatter<'_> out) -> fmt::Result {
+        out.write_str(match self {
+            Self::Closed(_) => "channel closed",
+            Self::Timeout(_) => "timed out waiting on send operation",
+        })
+    }
+}
+
+impl fmt::Display for TryRecvError {
+    // An empty queue may still have live producers.
+    fn fmt(&self, &mut fmt::Formatter<'_> out) -> fmt::Result {
+        out.write_str(match self {
+            Self::Disconnected => "receiving on a closed channel",
+            Self::Empty => "receiving on an empty channel",
+        })
+    }
+}
+
+impl<T> Error for SendError<T> {}
+impl<T> Error for TrySendError<T> {}
+impl<T> Error for SendTimeoutError<T> {}
+impl Error for TryRecvError {}

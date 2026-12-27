@@ -32,7 +32,7 @@ aws-lc-rs = { version = "=1.20.0", default-features = false, features = ["aws-lc
 rusqlite = { version = "0.41.1", default-features = false, features = ["backup", "bundled", "cache", "fallible_uint", "hooks"], optional = true }
 rustv_std = { path = ".." }
 rustv_temp = { path = "../temporary" }
-tokio = { version = "1", features = ["sync", "net", "time"] }
+tokio = { version = "1", features = ["net", "time"] }
 rustls = { version = "=0.23.49", default-features = false, features = ["std", "prefer-post-quantum", "tls12"] }
 serde = { version = "1", optional = true, features = ["derive"] }
 # Only native Rust hosts exchange serde_json::Value. The SDK codec is RustV.
@@ -46,4 +46,4 @@ git2 = { version = "0.21", default-features = false, features = ["vendored-libgi
 
 [dev-dependencies]
 # Use an in-memory peer for deterministic suspension and cancellation.
-tokio = { version = "1", features = ["io-util"] }
+tokio = { version = "1", features = ["io-util", "sync"] }

@@ -14,7 +14,7 @@ use std::{
 use super::task_buffer;
 use super::task_signal::Flag;
 use crate::task_gate::{Mutex, Semaphore};
-use tokio::sync::mpsc::error;
+use super::task_buffer::error;
 use tokio::time::Instant;
 
 #[derive(Clone)]
