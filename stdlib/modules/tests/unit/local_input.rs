@@ -1,24 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::LocalInput;
 use std::{future::{poll_fn, Future}, task::Poll, time::Duration};
-#[cfg(windows)]
-use tokio::io::{duplex, AsyncWriteExt};
 
-#[cfg(unix)]
 fn duplex(_: usize) -> (super::Socket, std::os::unix::net::UnixStream) {
     let (reader, writer) = std::os::unix::net::UnixStream::pair().unwrap();
     reader.set_nonblocking(true).unwrap();
     (super::Socket(std::sync::Arc::new(reader)), writer)
 }
 
-#[cfg(unix)]
 async fn send(peer: &mut std::os::unix::net::UnixStream, bytes: &[u8]) {
     std::io::Write::write_all(peer, bytes).unwrap();
-}
-
-#[cfg(windows)]
-async fn send(peer: &mut tokio::io::DuplexStream, bytes: &[u8]) {
-    peer.write_all(bytes).await.unwrap();
 }
 
 #[test]
@@ -47,6 +38,15 @@ fn local_retry_retains_partial_utf8_and_following_lines() {
     });
 }
 
+impl super::LocalBytes for &[u8] {
+    async fn append(&mut self, data: &mut Vec<u8>, maximum: usize) -> std::io::Result<usize> {
+        let (part, rest) = self.split_at(self.len().min(maximum));
+        data.extend_from_slice(part);
+        *self = rest;
+        Ok(part.len())
+    }
+}
+
 #[test]
 fn local_retry_handles_long_frames_and_consumes_invalid_text_once() {
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
@@ -62,7 +62,6 @@ fn local_retry_handles_long_frames_and_consumes_invalid_text_once() {
     });
 }
 
-#[cfg(unix)]
 #[test]
 fn standalone_local_streams_keep_partial_input_and_serialize_whole_lines() {
     use super::{connection, rv_local_read_line, rv_local_write_line, Wait};

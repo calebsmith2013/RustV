@@ -28,3 +28,15 @@ _Static_assert(CREATE_NEW == 1 && OPEN_ALWAYS == 4, "creation flags changed");
 _Static_assert((FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE) == 7, "sharing changed");
 _Static_assert(sizeof(DATA_BLOB) == 2 * sizeof(void *) && offsetof(DATA_BLOB, pbData) == sizeof(void *), "blob layout changed");
 _Static_assert(CRYPTPROTECT_UI_FORBIDDEN == 1, "provider flag changed");
+
+// Local byte streams notify a shared completion port on success or error.
+_Static_assert(sizeof(OVERLAPPED) == 3 * sizeof(void *) + 8, "pipe control layout");
+_Static_assert(offsetof(OVERLAPPED, Offset) == 2 * sizeof(void *), "pipe offsets");
+_Static_assert(offsetof(OVERLAPPED, hEvent) == 2 * sizeof(void *) + 8, "pipe event");
+_Static_assert(PIPE_ACCESS_DUPLEX == 3 && PIPE_REJECT_REMOTE_CLIENTS == 8, "local byte stream");
+_Static_assert(PIPE_UNLIMITED_INSTANCES == 255 && OPEN_EXISTING == 3, "pipe instances");
+_Static_assert(FILE_FLAG_FIRST_PIPE_INSTANCE == 0x80000 && FILE_FLAG_OVERLAPPED == 0x40000000, "pipe open flags");
+_Static_assert((SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION) == 0x110000, "identification only");
+_Static_assert(ERROR_PIPE_CONNECTED == 535 && ERROR_PIPE_BUSY == 231, "connection status");
+_Static_assert(ERROR_IO_PENDING == 997 && ERROR_OPERATION_ABORTED == 995, "asynchronous requests");
+_Static_assert(ERROR_BROKEN_PIPE == 109 && ERROR_NO_DATA == 232 && ERROR_PIPE_NOT_CONNECTED == 233, "end of pipe");

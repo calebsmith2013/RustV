@@ -79,14 +79,13 @@ mod frames {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/io_frame.rs"));
 }
 
-#[cfg(windows)]
 pub async fn rv_local_write_line(stream: LocalStream, line: String) -> Result<(), String> {
     bounded(stream.interval(), async {
         let packet = frames::rustv::rv_local_write_line(line);
-        let mut writer = stream.writer.lock().await;
-        crate::net::write_parts(&mut *writer, &[], packet.as_bytes(), crate::net::WriteEnd::v_Flush).await
-    })
-    .await
+        let writer = stream.writer.lock().await;
+        let write = Packet { stream: &writer, data: packet.as_bytes() };
+        pipelines::rv__local_output(packet.len() as u64, write).await
+    }).await
 }
 
 struct LocalInput<R> {
@@ -97,13 +96,6 @@ struct LocalInput<R> {
 
 trait LocalBytes {
     async fn append(&mut self, data: &mut Vec<u8>, maximum: usize) -> io::Result<usize>;
-}
-
-#[cfg(any(windows, test))]
-impl<R: tokio::io::AsyncRead + Unpin> LocalBytes for R {
-    async fn append(&mut self, data: &mut Vec<u8>, maximum: usize) -> io::Result<usize> {
-        crate::net::socket_io::extend(self, data, maximum, maximum).await
-    }
 }
 
 impl<R: LocalBytes> LocalInput<R> {
@@ -154,7 +146,10 @@ pub async fn rv_local_read_line(
     .await
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
+#[path = "../tests/unit/local_pipe.rs"]
+mod local_pipe_tests;
+#[cfg(all(test, unix))]
 #[path = "../tests/unit/local_input.rs"]
 mod local_input_tests;
 

@@ -1,52 +1,136 @@
+// SPDX-License-Identifier: GPL-3.0-only
 //! Per-user duplex named pipes, addressed by the caller's logical socket path.
-use crate::encoding::Sha256;
-use std::{io, os::windows::{ffi::OsStrExt, io::AsRawHandle}, path::{Path,PathBuf}, pin::Pin,
-    sync::{Arc,RwLock}, time::Duration};
-use crate::task_gate::Mutex;
-use tokio::{io::{AsyncRead, AsyncWrite},
-    net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions}};
+use crate::{
+    encoding::Sha256,
+    pipe_jobs::{Operation, Pipe},
+    task_gate::Mutex,
+};
+use std::{
+    io,
+    os::windows::ffi::OsStrExt,
+    path::{Path, PathBuf},
+    sync::{Arc, RwLock},
+    time::Duration,
+};
 
 pub type LocalStream = Arc<LocalConnection>;
 pub struct LocalConnection {
-    reader: Mutex<LocalInput<Pin<Box<dyn AsyncRead + Send>>>>,
-    writer: Mutex<Pin<Box<dyn AsyncWrite + Send>>>,
+    reader: Mutex<LocalInput<Input>>,
+    writer: Mutex<Arc<Pipe>>,
     interval: RwLock<Wait>,
 }
-fn connection<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>(pipe:T, interval:Wait) -> LocalStream {
-    let (read,write)=crate::net::socket_io::split(pipe);
-    Arc::new(LocalConnection { reader:Mutex::new(LocalInput::new(Box::pin(read))),writer:Mutex::new(Box::pin(write)),interval:RwLock::new(interval) })
+
+fn connection(pipe: Arc<Pipe>, interval: Wait) -> LocalStream {
+    let input = Input {
+        pipe: pipe.clone(),
+        read: None,
+    };
+    Arc::new(LocalConnection {
+        reader: Mutex::new(LocalInput::new(input)),
+        writer: Mutex::new(pipe),
+        interval: RwLock::new(interval),
+    })
 }
+
 include!("local_frames.rs");
-fn pipe_name(path:&Path)->io::Result<String> {
-    let mut key=Sha256::new();
+
+struct Input {
+    pipe: Arc<Pipe>,
+    read: Option<Operation>,
+}
+
+impl Input {
+    async fn page(&mut self, maximum: usize) -> io::Result<(Vec<u8>, usize)> {
+        // Keep the read with the connection. A timeout may race with
+        // completion, including one that has already consumed bytes.
+        if self.read.is_none() {
+            self.read = Some(self.pipe.read(maximum)?);
+        }
+        let result = self.read.as_mut().unwrap().wait().await;
+        self.read = None;
+        result
+    }
+}
+
+impl LocalBytes for Input {
+    async fn append(&mut self, data: &mut Vec<u8>, maximum: usize) -> io::Result<usize> {
+        match self.page(maximum).await {
+            Ok((page, n)) => {
+                data.extend_from_slice(&page[..n]);
+                Ok(n)
+            }
+            Err(e)
+                if e.kind() == io::ErrorKind::BrokenPipe
+                    || matches!(e.raw_os_error(), Some(109 | 232 | 233 | 995)) =>
+            {
+                Ok(0)
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
+struct Packet<'a> {
+    stream: &'a Pipe,
+    data: &'a [u8],
+}
+
+impl rustv_std::RvAction<(u64,), Result<u64, String>> for Packet<'_> {
+    async fn rv_invoke(&mut self, (offset,): (u64,)) -> Result<u64, String> {
+        self.stream
+            .write(&self.data[offset as usize..])
+            .await
+            .map(|n| n as u64)
+            .map_err(|error| error.to_string())
+    }
+}
+
+fn pipe_name(path: &Path) -> io::Result<String> {
+    let mut key = Sha256::new();
     key.update(super::windows_private::user_sid()?.as_bytes());
     for unit in std::path::absolute(path)?.as_os_str().encode_wide() {
         key.update(unit.to_le_bytes());
     }
-    Ok(format!(r"\\.\pipe\RustV-{}",key.finish()))
+    Ok(format!(r"\\.\pipe\RustV-{}", key.finish()))
 }
 
-fn create(name:&str, first:bool)->io::Result<NamedPipeServer> {
-    super::windows_private::with_attributes(|attributes| {
-        // Tokio creates the kernel pipe synchronously, before the descriptor goes out of scope.
-        unsafe { ServerOptions::new().first_pipe_instance(first).reject_remote_clients(true)
-            .create_with_security_attributes_raw(name, std::ptr::from_mut(attributes).cast()) }
-    })
+enum Accept {
+    Waiting(Operation),
+    Ready,
+    Failed,
 }
-pub type LocalListener=Arc<BoundLocalPipe>;
-pub struct BoundLocalPipe { name:String, server:Mutex<NamedPipeServer> }
 
-pub async fn rv_local_bind(path:PathBuf)->Result<Option<LocalListener>,String> {
-    let name=pipe_name(&path).map_err(|e|e.to_string())?;
-    match create(&name,true) {
-        Ok(server)=>Ok(Some(Arc::new(BoundLocalPipe {name,server:Mutex::new(server)}))),
-        Err(e) if e.kind()==io::ErrorKind::PermissionDenied => {
+struct Server {
+    pipe: Arc<Pipe>,
+    state: Accept,
+}
+
+fn create(name: &str, first: bool) -> io::Result<Server> {
+    let pipe = Pipe::server(name, first)?;
+    let state = Accept::Waiting(pipe.connect()?);
+    Ok(Server { pipe, state })
+}
+
+pub type LocalListener = Arc<BoundLocalPipe>;
+pub struct BoundLocalPipe {
+    name: String,
+    server: Mutex<Server>,
+}
+
+pub async fn rv_local_bind(path: PathBuf) -> Result<Option<LocalListener>, String> {
+    let name = pipe_name(&path).map_err(|e| e.to_string())?;
+    match create(&name, true) {
+        Ok(server) => Ok(Some(Arc::new(BoundLocalPipe {
+            name,
+            server: Mutex::new(server),
+        }))),
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
             // A namespace collision is reusable only if the kernel object belongs to this user.
             let active = rv_local_connect(path, 500).await?.is_some();
             frames::rustv::rv_local_bind(Some(true), || Ok(active), || Err(e.to_string()))?;
             Ok(None)
         }
-        Err(e)=>Err(e.to_string()),
+        Err(e) => Err(e.to_string()),
     }
 }
 pub async fn rv_local_accept(
@@ -58,9 +142,23 @@ pub async fn rv_local_accept(
         // deadline includes the time spent waiting for exclusive access.
         let interval = pipelines::rv_local_timeout(0).await;
         let mut next = listener.server.lock().await;
-        next.connect().await?;
+        // Keep a connected client if allocating the next server fails.
+        // A failed connect can only be replaced, never handed to a caller.
+        if matches!(next.state, Accept::Failed) {
+            *next = create(&listener.name, false)?;
+        }
+        if let Accept::Waiting(connect) = &mut next.state {
+            if let Err(error) = connect.wait().await {
+                next.state = Accept::Failed;
+                return Err(error);
+            }
+            next.state = Accept::Ready;
+        }
         let replacement = create(&listener.name, false)?;
-        Ok(connection(std::mem::replace(&mut *next, replacement), interval))
+        Ok(connection(
+            std::mem::replace(&mut *next, replacement).pipe,
+            interval,
+        ))
     })
     .await
 }
@@ -78,13 +176,8 @@ struct Dial {
 
 impl Dial {
     async fn open(&self) -> Result<Peer<LocalStream>, String> {
-        match ClientOptions::new().open(&self.name) {
-            Ok(pipe) => {
-                if !super::windows_private::owned_pipe(pipe.as_raw_handle()).map_err(|e| e.to_string())? {
-                    return Err("local pipe belongs to another user".into());
-                }
-                Ok(Peer::v_Ready(connection(pipe, self.interval.clone())))
-            }
+        match Pipe::client(&self.name) {
+            Ok(pipe) => Ok(Peer::v_Ready(connection(pipe, self.interval.clone()))),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Peer::v_Missing),
             Err(e) if e.raw_os_error() == Some(231) => Ok(Peer::v_Busy),
             Err(e) => Err(e.to_string()),
@@ -92,25 +185,23 @@ impl Dial {
     }
 }
 
-pub async fn rv_local_forward_stdin(stream:LocalStream)->Result<(),String> {
-    let runtime=tokio::runtime::Handle::current();
-    std::thread::Builder::new().name("rustv-local-stdin".into()).spawn(move || {
-        // Keep the writer locked until the complete block has been sent.
-        // Release it before reading stdin again or shutting the pipe down.
-        let mut guard = None;
-        pump_stdin(|bytes| {
-            let pipe = guard.get_or_insert_with(|| runtime.block_on(stream.writer.lock()));
-            let n = runtime.block_on(crate::net::socket_io::send(&mut **pipe, bytes))?;
-            if n == bytes.len() {
-                guard = None;
-            }
-            Ok(n)
-        });
-        drop(guard);
-        // Named pipes have no socket-style half-close. Cancel the pending read on stdin EOF.
-        let _ = runtime.block_on(async {
-            crate::net::socket_io::shutdown(&mut *stream.writer.lock().await).await
-        });
-    }).map_err(|e|e.to_string())?;
+pub async fn rv_local_forward_stdin(stream: LocalStream) -> Result<(), String> {
+    use rustv_std::block_on;
+    std::thread::Builder::new()
+        .name("rustv-local-stdin".into())
+        .spawn(move || {
+            let mut guard = None;
+            pump_stdin(|bytes| {
+                let pipe = guard.get_or_insert_with(|| block_on(stream.writer.lock()));
+                let n = block_on(pipe.write(bytes))?;
+                if n == bytes.len() {
+                    guard = None;
+                }
+                Ok(n)
+            });
+            drop(guard);
+            block_on(stream.writer.lock()).close();
+        })
+        .map_err(|e| e.to_string())?;
     Ok(())
 }

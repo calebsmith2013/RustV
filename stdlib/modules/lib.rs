@@ -320,3 +320,10 @@ pub use admin_unavailable::{service,vault};
 #[cfg(windows)]
 #[path = "platform/windows_private.rs"]
 mod windows_private;
+#[cfg(windows)]
+#[path = "platform/windows_pipe.rs"]
+mod windows_pipe;
+#[cfg(windows)]
+mod pipe_jobs {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/pipe_jobs.rs"));
+}

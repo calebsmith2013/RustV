@@ -86,15 +86,6 @@ impl rustv_std::RvAction<(u64,), Result<u64, String>> for Packet<'_> {
     }
 }
 
-pub async fn rv_local_write_line(stream: LocalStream, line: String) -> Result<(), String> {
-    bounded(stream.interval(), async {
-        let packet = frames::rustv::rv_local_write_line(line);
-        let writer = stream.writer.lock().await;
-        let write = Packet { stream: &writer, data: packet.as_bytes() };
-        pipelines::rv__local_output(packet.len() as u64, write).await
-    }).await
-}
-
 pub async fn rv_local_forward_stdin(stream: LocalStream) -> Result<(), String> {
     use std::io::Write;
     let socket = stream.writer.lock().await.clone();

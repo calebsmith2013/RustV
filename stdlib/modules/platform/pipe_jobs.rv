@@ -1,0 +1,168 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// One completion port services every local pipe. Only the completion
+// thread waits in Windows. Tasks may stop waiting without joining it.
+use super::windows_pipe::{self as system, Kind, Queue};
+use std::{
+    future::Future, io, os::windows::io::OwnedHandle, pin::Pin,
+    sync::{Arc, Mutex, OnceLock}, task::{Context, Poll, Waker},
+};
+
+type Transfer = io::Result<(Vec<u8>, usize)>;
+
+#[derive(Default)]
+struct Slot {
+    wake: Option<Waker>,
+    result: Option<Transfer>,
+}
+
+type Service = Queue<Mutex<Slot>>;
+
+// Publish once and call arbitrary executor code outside both locks.
+fn watch(&'static Service service) {
+    loop {
+        if let Some((ticket, result)) = service.receive() {
+            let wake = {
+                let mut slot = ticket.lock().unwrap();
+                slot.result = Some(result);
+                slot.wake.take()
+            };
+            if let Some(waker) = wake { waker.wake(); }
+        } else {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+}
+
+// Retry a failed start on the next open. Never attach a pipe before a
+// thread exists to drain its completions, even on a concurrent first use.
+fn shared() -> io::Result<&'static Service> {
+    static DRIVER: OnceLock<Service> = OnceLock::new();
+    static RUNNING: Mutex<bool> = Mutex::new(false);
+    let mut started = RUNNING.lock().unwrap();
+    if DRIVER.get().is_none() {
+        let _ = DRIVER.set(Queue::new()?);
+    }
+    let service = DRIVER.get().unwrap();
+    if !*started {
+        std::thread::Builder::new().name("rustv-pipes".into()).spawn(move || watch(service))?;
+        *started = true;
+    }
+    ok(service)
+}
+
+pub(super) struct Operation {
+    service: &'static Service,
+    id: Option<usize>,
+    ticket: Arc<Mutex<Slot>>,
+}
+
+impl Future for Operation {
+    type Output = Transfer;
+
+    // Each poll may belong to a different task after an interrupted
+    // read or accept. Retain only its most recent wakeup.
+    fn poll(self: Pin<&mut Self>, &mut Context<'_> cx) -> Poll<Transfer> {
+        let current = self.get_mut();
+        let wake = cx.waker().clone();
+        let mut slot = current.ticket.lock().unwrap();
+        if let Some(result) = slot.result.take() {
+            current.id = None;
+            return Poll::Ready(result);
+        }
+        let old = slot.wake.replace(wake);
+        drop(slot);
+        drop(old);
+        Poll::Pending
+    }
+}
+
+struct Subscription(Arc<Mutex<Slot>>);
+
+impl Drop for Subscription {
+    // A connection may retain an operation across timeouts. It must not
+    // retain the cancelled task's waker until another client arrives.
+    fn drop(&mut self) {
+        let old = self.0.lock().unwrap().wake.take();
+        drop(old);
+    }
+}
+
+impl Operation {
+    // Keep an unfinished accept or read, releasing only this waiter.
+    pub(super) async fn wait(&mut self) -> Transfer {
+        let _subscription = Subscription(self.ticket.clone());
+        await_rust(self)
+    }
+}
+
+impl Drop for Operation {
+    // Request cancellation without taking back the kernel's buffers.
+    fn drop(&mut self) {
+        if let Some(id) = self.id {
+            self.service.cancel(id, &self.ticket);
+        }
+    }
+}
+
+pub(super) struct Pipe {
+    service: &'static Service,
+    file: Mutex<Option<Arc<OwnedHandle>>>,
+}
+
+impl Pipe {
+    // A new pipe is associated with this port before its first request.
+    fn attach(OwnedHandle file) -> io::Result<Arc<Self>> {
+        let service = shared()?;
+        service.attach(&file)?;
+        ok(Arc::new(Self { service, file: Mutex::new(Some(Arc::new(file))) }))
+    }
+
+    // Keep the first instance exclusive and all instances local.
+    pub(super) fn server(&str name, bool first) -> io::Result<Arc<Self>> {
+        Self::attach(system::server(name, first)?)
+    }
+
+    // The adapter checks ownership before we send any data.
+    pub(super) fn client(&str name) -> io::Result<Arc<Self>> {
+        Self::attach(system::client(name)?)
+    }
+
+    // Serialize submission with shutdown. An already attached client
+    // completes a connect directly, with no packet to wait for.
+    fn submit(&self, Kind kind, Vec<u8> data) -> io::Result<Operation> {
+        let file = self.file.lock().unwrap();
+        let handle = file.as_ref().ok_or(io::ErrorKind::BrokenPipe)?;
+        let ticket = Arc::new(Mutex::new(Slot::default()));
+        let id = self.service.submit(handle.clone(), kind, data, ticket.clone())?;
+        if id.is_none() {
+            ticket.lock().unwrap().result = Some(ok((Vec::new(), 0)));
+        }
+        ok(Operation { service: self.service, id, ticket })
+    }
+
+    // Permit the listener to keep a pending connection between polls.
+    pub(super) fn connect(&self) -> io::Result<Operation> {
+        self.submit(Kind::Connect, Vec::new())
+    }
+
+    // A single page is enough for the shared RustV line reader.
+    pub(super) fn read(&self, usize size) -> io::Result<Operation> {
+        self.submit(Kind::Read, vec![0; size])
+    }
+
+    // Bound the copy owned by Windows during an interrupted write.
+    pub(super) async fn write(&self, &[u8] data) -> io::Result<usize> {
+        let part = data[..data.len().min(8192)].to_vec();
+        let (_, sent) = await_rust(self.submit(Kind::Write, part)?)?;
+        ok(sent)
+    }
+
+    // Windows pipes have no half-close. On stdin EOF also release the
+    // reader, which may already be suspended in another task.
+    pub(super) fn close(&self) {
+        if let Some(handle) = self.file.lock().unwrap().take() {
+            system::close(&handle);
+        }
+    }
+}

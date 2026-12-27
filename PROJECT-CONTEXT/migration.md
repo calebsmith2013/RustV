@@ -500,6 +500,17 @@ loop in `core/io/io.rv` advances only by the number of bytes written.
 Keep a single deadline and writer guard around the entire line. The
 isolated stdin relay can wait synchronously for output, even after the
 caller has returned.
+
+On Windows, `stdlib/modules/platform/pipe_jobs.rv` keeps the pending
+accept on the listener and the pending read on the input. Interrupting a
+wait removes its waker. Dropping an operation requests cancellation.
+`windows_pipe.rs` keeps the handle, buffer and `OVERLAPPED` block until
+the completion packet arrives, including on synchronous success. Only a
+failed submission or `ERROR_PIPE_CONNECTED` bypasses the queue. Keep the
+per-user descriptor and owner check in `windows_private.rs`. Verify the
+ABI with `tests/programs/runtime/private_layout.c` and exercise the
+completion and disconnect races in `stdlib/modules/tests/unit/local_pipe.rs`.
+
 Run `python3 tests/stages/io_scopes.py` and `python3 tests/library/streams.py`.
 `local_frames.rs` lends the pinned operation to each policy through
 `RvAction`. Pass a concrete `Dial` to the RustV connect loop. Two nested `AsyncFn` borrows prevented `task.submit` from establishing `Send`. Exercise a submitted connection with `python3 tools/contracts.py stdlib.io` and `build/rustv2 check ports/gitbox/*.rv`. Check cancellation with `python3 tests/stages/io_scopes.py`.
