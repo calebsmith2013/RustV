@@ -245,6 +245,27 @@ fn test_lab_module_verification() -> result<unit> {
     catalog.suites = [first, second];
     let rules = "Limits\tstdlib.writer\ta\twriter.a\tCheck size\n" +
                 "Limits\tstdlib.other\tb\twriter.b\tCheck remaining bytes\n";
+    let selection = ["stdlib.writer"];
+    test.equal(suites_for(selection,catalog,rules)?,["stdlib.other","stdlib.writer"]);
+    test.equal(suites_for([],catalog,rules),err("Choose at least one area."));
+    test.equal(suites_for(["stdlib.writer","stdlib.writer"],catalog,rules),err("Duplicate area."));
+    test.equal(suites_for(["stdlib.missing"],catalog,rules),err("Unknown standard library module."));
+    test.equal(suites_for(["stdlib"],catalog,rules),err("No reviewed trial for writer_extra.c"));
+    test.expect(is_err(suites_for(selection,catalog,rules+rules)),"duplicate checklist");
+    let unplanned = "Limits\tstdlib.new\tc\twriter.a\tUnknown case\n";
+    test.equal(suites_for(selection,catalog,rules+unplanned),err("stdlib.new/c  unknown suite"));
+    let unrelated = "Limits\tstdlib.other\tb\twriter.a\tMissing call site\n";
+    test.equal(suites_for(selection,catalog,unrelated),err("stdlib.other/b  missing direct reference"));
+    let mut fixed = second;
+    fixed.properties = some([]);
+    let mut stale = catalog;
+    stale.suites = [first,fixed];
+    test.equal(suites_for(selection,stale,rules),err("stdlib.other/b  no input property"));
+    stale.suites = [first,second,second];
+    test.equal(suites_for(selection,stale,rules),err("Duplicate suite name."));
+    stale.suites = [first,second];
+    stale.stdlib = 4;
+    test.equal(suites_for(selection,stale,rules),err("Inconsistent stdlib inventory."));
     let mut shown = catalog;
     shown.seconds = some(1.0f64);
     let mut runs = list<Suite>();

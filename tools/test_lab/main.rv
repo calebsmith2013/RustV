@@ -108,6 +108,12 @@ fn main() -> result<unit> {
         print(verify_compiler(catalog,read_report(argv[1])?,manifest)?);
         return ok(());
     }
+    if count >= 1 && argv[0] == path("--suites-for") {
+        let scopes = [for i in 1..count { path_text(argv[i])? }];
+        let suites = suites_for(scopes, catalog, manifest)?;
+        for name in suites { print(name); }
+        return ok(());
+    }
     if count == 1 && argv[0] == path("--verify-catalog") {
         print(verify_catalog(catalog, manifest)?);
         return ok(());
@@ -173,7 +179,7 @@ fn main() -> result<unit> {
     if count > 0 && argv[0] == path("--open") {
         history = open_history(argv[1..])?;
     } else if count > 0 {
-        return err("Usage: test-lab [--open REPORT.json... | --export-catalog | --export REPORT.json [--baseline PRIOR.json] | --export-stages [--focused] DIRECTORY REPORT.json REPORT.json REPORT.json | --verify-coverage AREA FUNCTION... REPORT.json | --verify-suites SUITE... REPORT.json | --verify-checks AREA... REPORT.json | --verify-catalog | --verify-compiler REPORT.json | --verify-full REPORT.json [REPORT.json REPORT.json] | --verify-release REPORT.json [REPORT.json REPORT.json] | --verify-stage-calls [--focused] REPORT.json REPORT.json REPORT.json | --review-progress AREA [REPORT.json]]");
+        return err("Usage: test-lab [--open REPORT.json... | --export-catalog | --export REPORT.json [--baseline PRIOR.json] | --export-stages [--focused] DIRECTORY REPORT.json REPORT.json REPORT.json | --verify-coverage AREA FUNCTION... REPORT.json | --verify-suites SUITE... REPORT.json | --suites-for AREA... | --verify-checks AREA... REPORT.json | --verify-catalog | --verify-compiler REPORT.json | --verify-full REPORT.json [REPORT.json REPORT.json] | --verify-release REPORT.json [REPORT.json REPORT.json] | --verify-stage-calls [--focused] REPORT.json REPORT.json REPORT.json | --review-progress AREA [REPORT.json]]");
     } else if let ok(last) = read_report(path("build/contracts/last.json")) {
         push(history,last);
     }

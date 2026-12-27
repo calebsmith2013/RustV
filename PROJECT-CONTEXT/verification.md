@@ -3024,6 +3024,13 @@ Run `build/rustv1 test tools/test_lab/model.rv tools/test_lab/directory.rv tools
 then `python3 tests/test_lab.py --browser` after rebuilding Test Lab.
 See [the audio example](../docs/contract-tests.md#verify-selected-suites).
 
+Use `build/contracts/test-lab --suites-for stdlib.fs stdlib.time` to check
+the suite list for a focused run. Keep `scoped_targets` common to planning
+and verification. Include every matching rule, even for names reviewed
+in several suites. Reject stale, unlinked or fixed-only reviews before
+printing any names. Verify a synthetic catalog in `verify_review_command`
+in `tests/test_lab.py`.
+
 For `--verify-checks AREA... REPORT.json`, index suites and parse the
 manifest once. In `verify_scope` keep evidence and totals local to each
 area. Run `python3 tests/test_lab.py` to check failures in both orders,

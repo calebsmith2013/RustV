@@ -284,6 +284,23 @@ def verify_review_command(work, original):
     try:
         catalog["boundary_inputs"] = []
         frozen.write_text(json.dumps(catalog), encoding="utf-8")
+        # Derive the expected suites separately from the case rows above.
+        # Include every cross-module review once, with no report or HTML output.
+        for scopes, expected, error in (
+            (["stdlib.math"], sorted(s["name"] for s in suites
+                                     if any(name.startswith("math.") for name in s["calls"])), ""),
+            (["compiler", "stdlib.math"], sorted(cases), ""),
+            (["stdlib.math", "compiler"], sorted(cases), ""),
+            (["stdlib.math", "stdlib.math"], [], "Duplicate area."),
+            (["stdlib.math", "stdlib.math_missing"], [], "Unknown standard library module."),
+            (["stdlib.math_other"], [], "No reviewed trial for math_other.limit"),
+            ([], [], "Choose at least one area."),
+        ):
+            result = subprocess.run([LAB, "--suites-for", *scopes], cwd=work, capture_output=True,
+                                    text=True, timeout=45)
+            assert (result.returncode == 0) == (not error), result
+            assert result.stdout.splitlines() == expected and error in result.stderr, result
+            assert (page.read_bytes() if page.exists() else None) == before
         # This catalog has no kernel inventory. Preflight must name the
         # gap before reading a report, without replacing the saved page.
         result = subprocess.run([LAB, "--verify-catalog"], cwd=work, capture_output=True,

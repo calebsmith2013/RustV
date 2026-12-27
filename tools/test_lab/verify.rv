@@ -208,6 +208,48 @@ fn review_progress(text scope, Report catalog, option<Report> source, text manif
     ok(line + f", {verified} verified in this report")
 }
 
+// Build a focused run from the reviewed cases for the requested areas.
+// Suite names alone cannot identify every review of a library module.
+fn suites_for(list<text> scopes, Report catalog, text manifest) -> result<list<text>> {
+    if list_len(scopes) == 0 { return err("Choose at least one area."); }
+    if set_len(set_from(scopes)) != list_len(scopes) { return err("Duplicate area."); }
+    let rules = checked_rules(manifest)?;
+    let planned = map[for item in catalog.suites { (item.name, item) }];
+    if map_len(planned) != list_len(catalog.suites) { return err("Duplicate suite name."); }
+    let mut included = set<text>();
+    for scope in scopes {
+        let (area, prefix, required) = check_inventory(scope, catalog, catalog)?;
+        let mut covered = set<text>();
+        for rule in rules {
+            let names = scoped_targets(rule, area, prefix);
+            if list_len(names) == 0 { continue; }
+            let label = rule.suite + "/" + rule.check;
+            let some(suite) = map_get(planned, rule.suite) else { return err(label + "  unknown suite"); };
+            if !linked_rule(rule, suite) { return err(label + "  missing direct reference"); }
+            if input_plan(rule.check, suite.properties) != "generated" {
+                return err(label + "  no input property");
+            }
+            for name in names {
+                if !set_contains(required, name) { return err(label + "  unknown function " + name); }
+                set_insert(covered, name);
+            }
+            set_insert(included, rule.suite);
+        }
+        let mut gaps = set_values(set_difference(required, covered));
+        if list_len(gaps) > 0 {
+            list_sort(gaps);
+            return err("No reviewed trial for " + text_join(gaps, ", "));
+        }
+    }
+    let mut names = set_values(included);
+    list_sort(names);
+    ok(names)
+}
+
+fn scoped_targets(Rule rule, text area, text prefix) -> list<text> {
+    [for name in rule.names if check_area(name) == area && text.starts_with(name, prefix) { name }]
+}
+
 // Read and index one report for the whole request. A failure in one
 // area must not suppress results or supply trial hits for another.
 fn verify_checks(list<text> scopes, Report catalog, Report report, text manifest) -> result<text> {
@@ -247,8 +289,7 @@ fn verify_scope(text scope, text area, text prefix, set<text> required, list<Rul
     let mut checks = 0;
     let mut problems = list<text>();
     for rule in rules {
-        let targets = [for name in rule.names if check_area(name) == area &&
-                       text.starts_with(name, prefix) { name }];
+        let targets = scoped_targets(rule, area, prefix);
         if list_len(targets) == 0 { continue; }
         checks += 1;
         let label = rule.suite + "/" + rule.check;

@@ -442,8 +442,21 @@ build/contracts/test-lab --verify-checks compiler build/contracts/compiler-run.j
 ```
 
 Choose `compiler`, `stdlib`, `kernel` or `lantern` to verify a whole area.
-Use `stdlib.MODULE` to check one standard library module. For example,
-the checks for `math` span five suites. Two adapter suites check bit
+Use `stdlib.MODULE` to check one standard library module. To find the
+suites that contain its reviewed checks, ask Test Lab before running tests.
+
+```sh
+build/contracts/test-lab --suites-for stdlib.fs stdlib.time
+```
+
+The command prints one suite name per line, sorted and without duplicates.
+Pass those names to `tools/contracts.py`. You can combine modules and whole
+areas. A missing test, a missing direct reference or a review without an
+input trial stops the command before it prints a partial list. The list
+covers reviewed checks. A full run also exercises internal helpers and the
+core language.
+
+For example, the checks for `math` span five suites. Two adapter suites check bit
 counts when testing metric field counts and time limits.
 
 ```sh
@@ -2499,7 +2512,7 @@ to repeat that pair of cases. A direct `rustv test` invocation needs
 ## Check time zone boundaries
 
 ```sh
-python3 tools/contracts.py stdlib.time stdlib.time_zones stdlib.clock_read --stage 2 --seed 1228137 --cases 512 --sdk-coverage --timeout 1200 --report build/contracts/time.json
+python3 tools/contracts.py stdlib.time stdlib.time_zones stdlib.clock_read stdlib.clock_virtual --stage 2 --seed 1228137 --cases 512 --sdk-coverage --timeout 1200 --report build/contracts/time.json
 build/contracts/test-lab --verify-checks stdlib.time build/contracts/time.json
 ```
 
@@ -2681,7 +2694,7 @@ suites run without a network connection.
 ## Check file limits and replacement
 
 ```sh
-python3 tools/contracts.py stdlib.fs stdlib.fs_bounds stdlib.fs_stream stdlib.fs_lexical stdlib.filesystem --stage 2 --seed 1221137 --cases 128 --sdk-coverage --timeout 1200 --report build/contracts/files.json
+python3 tools/contracts.py stdlib.fs stdlib.fs_bounds stdlib.fs_stream stdlib.fs_lexical stdlib.filesystem stdlib.private_files stdlib.bsd_watch --stage 2 --seed 1221137 --cases 128 --sdk-coverage --timeout 1200 --report build/contracts/files.json
 build/contracts/test-lab --verify-checks stdlib.fs build/contracts/files.json
 python3 tools/contracts.py stdlib.fs_policy --stage 2 --seed 72342 --cases 1024 --sdk-coverage
 ```
