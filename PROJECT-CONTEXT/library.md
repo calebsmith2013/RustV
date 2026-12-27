@@ -1871,7 +1871,12 @@ for both paths and `python3 tests/stages/library_catalog.py` for all references.
 `core/runtime/task_state.rv` keeps one-based links for the least and most
 recently used cache entries and a chain of vacant slots. The host
 moves the index into each mutation while the mutex is held. Cloning a
-shared index for a write would copy every key. `stdlib/modules/task/task_cache.rs`
+shared index for a write would copy every key. `_cache_access` converts
+one-based links to payload offsets. Only a new link needs more storage.
+Call the owning mutation directly. Passing an index clone through a match
+can cause a full link copy. Check `stdlib/modules/tests/unit/task_cache.rs`.
+Check `python3 tools/contracts.py stdlib.task_policy` for free-slot reuse,
+eviction and disabled caches. `stdlib/modules/task/task_cache.rv`
 drops displaced native values after releasing their guards, which lets
 a destructor safely access its owner. `tests/programs/concurrency/task_pool.rs` covers reentry
 and `tests/contracts/stdlib/task.rv` compares operations to a list model.

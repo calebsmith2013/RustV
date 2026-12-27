@@ -148,8 +148,13 @@ mod random_stream;
 mod seeded;
 pub mod random;
 pub mod time;
-#[path = "task/task_cache.rs"]
-mod task_cache;
+mod task_cache {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/task_cache.rs"));
+    #[cfg(test)]
+    mod tests {
+        include!("tests/unit/task_cache.rs");
+    }
+}
 #[doc(hidden)]
 pub mod task_buffer {
     pub mod error {

@@ -84,6 +84,14 @@ fn cache_remove(mut _Cache index, text key) -> (_Cache, int) {
     (index, id)
 }
 
+// Cache links are one-based and use zero for a miss. Payload slots are
+// zero-based. Evicting or recycling an entry never grows the storage.
+fn _cache_access(int id, int slots, mut fn() -> unit grow) -> option<int> {
+    if id == 0 { return none(); }
+    if id > slots { grow(); }
+    some(id-1)
+}
+
 // List cache keys from least to most recently used.
 fn cache_keys(_Cache index) -> list<text> {
     let mut result_keys = list<text>();

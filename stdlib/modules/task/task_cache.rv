@@ -1,0 +1,183 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The index and opaque payloads move together under a short lock.
+// A displaced value can run arbitrary code when dropped, including
+// another operation on the same cache, so unlock first.
+use rustv_std::RvList;
+use std::sync::{Arc, Mutex};
+
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+pub(crate) mod state {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/task_state.rs"));
+}
+
+struct Entries<T> {
+    index: Option<state::rv__Cache>,
+    values: Vec<Option<T>>,
+}
+
+impl<T> Entries<T> {
+    // Transfer the index for a single mutation so its map and list
+    // remain uniquely owned and the host never handles link sentinels.
+    fn access(&mut self, String key, fn(state::rv__Cache, String) -> (state::rv__Cache, u64) op) -> Option<usize> {
+        let index = self.index.take().unwrap();
+        let (next, id) = op(index, key);
+        self.index = Some(next);
+        self.payload(id)
+    }
+
+    // Grow only for a newly allocated link. A recycled slot already exists.
+    fn payload(&mut self, u64 id) -> Option<usize> {
+        let count = self.values.len() as u64;
+        state::rv__cache_access(id, count, || self.values.push(None)).map(|id| id as usize)
+    }
+}
+
+pub struct Cache<T>(Arc<Mutex<Entries<T>>>);
+impl<T> Clone for Cache<T> {
+    // Share a cache without requiring its held values to implement Clone.
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+// Reserve no payload storage until the first successful insertion.
+pub async fn rv_cache<T>(u64 capacity) -> Cache<T> {
+    Cache(Arc::new(Mutex::new(Entries {
+        index: Some(state::rv_cache(capacity)),
+        values: Vec::new(),
+    })))
+}
+
+// Promote a hit before returning a copy to the caller.
+pub async fn rv_cache_get<T: Clone>(Cache<T> cache, String key) -> Option<T> {
+    let mut entries = cache.0.lock().unwrap();
+    let slot = entries.access(key, state::rv_cache_get)?;
+    entries.values[slot].clone()
+}
+
+// Read the same value without changing eviction order.
+pub async fn rv_cache_peek<T: Clone>(Cache<T> cache, String key) -> Option<T> {
+    let mut entries = cache.0.lock().unwrap();
+    let id = state::rv_cache_peek(entries.index.as_ref().unwrap().clone(), key);
+    let slot = entries.payload(id)?;
+    entries.values[slot].clone()
+}
+
+// Replace a value only if capacity admits it.
+pub async fn rv_cache_put<T>(Cache<T> cache, String key, T value) {
+    let mut entries = cache.0.lock().unwrap();
+    let Some(slot) = entries.access(key, state::rv_cache_put) else {
+        drop(entries);
+        return;
+    };
+    let previous = entries.values[slot].replace(value);
+    drop(entries);
+    drop(previous);
+}
+
+// Return a snapshot of keys in least to most recently used order.
+pub async fn rv_cache_keys<T>(Cache<T> cache) -> RvList<String> {
+    let entries = cache.0.lock().unwrap();
+    let keys = state::rv_cache_keys(entries.index.as_ref().unwrap().clone());
+    RvList::new(keys.into_vec())
+}
+
+// Release every payload outside the lock, keeping the configured capacity.
+pub async fn rv_cache_clear<T>(Cache<T> cache) {
+    let mut entries = cache.0.lock().unwrap();
+    entries.index = Some(state::rv_cache_clear(entries.index.take().unwrap()));
+    let values = std::mem::take(&mut entries.values);
+    drop(entries);
+    drop(values);
+}
+
+// A removed slot can be reused immediately by a reentrant destructor.
+pub async fn rv_cache_remove<T>(Cache<T> cache, String key) {
+    let mut entries = cache.0.lock().unwrap();
+    let previous = entries.access(key, state::rv_cache_remove).and_then(|id| entries.values[id].take());
+    drop(entries);
+    drop(previous);
+}
+
+#[derive(Clone)]
+pub struct Signals(Arc<Mutex<Option<state::rv__Marks>>>);
+
+impl Default for Signals {
+    // Each set begins without pending marks.
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(Some(state::rv_signals()))))
+    }
+}
+
+// Create an independently shared signal set.
+pub async fn rv_signals() -> Signals {
+    Signals::default()
+}
+
+// Coalesce repeated notifications for a key.
+pub async fn rv_mark(Signals signals, String key) {
+    let mut marks = signals.0.lock().unwrap();
+    *marks = Some(state::rv_mark(marks.take().unwrap(), key));
+}
+
+// Observe a pending notification without consuming it.
+pub async fn rv_marked(Signals signals, String key) -> bool {
+    let marks = signals.0.lock().unwrap();
+    state::rv_marked(marks.as_ref().unwrap().clone(), key)
+}
+
+// One caller can consume a mark before the next notification.
+pub async fn rv_take_mark(Signals signals, String key) -> bool {
+    let mut marks = signals.0.lock().unwrap();
+    let (next, found) = state::rv_take_mark(marks.take().unwrap(), key);
+    *marks = Some(next);
+    found
+}
+
+pub struct Slot<T>(Arc<Mutex<(u64, Option<T>)>>);
+impl<T> Clone for Slot<T> {
+    // Cloning the handle preserves the current revision.
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+#[derive(Clone)]
+pub struct ReadSlot<T> {
+    pub p_revision: u64,
+    pub p_value: Option<T>,
+}
+
+impl<T> Default for Slot<T> {
+    // A new slot has no published value.
+    fn default() -> Self {
+        Slot(Arc::new(Mutex::new((state::rv_slot(), None))))
+    }
+}
+
+// Construct a fresh slot for the requested type.
+pub async fn rv_slot<T>() -> Slot<T> {
+    Slot::default()
+}
+
+// Read the revision and its payload in one operation.
+pub async fn rv_slot_read<T: Clone>(Slot<T> slot) -> ReadSlot<T> {
+    let current = slot.0.lock().unwrap();
+    let value = state::rv_slot_read(current.0, || current.1.clone());
+    ReadSlot { p_revision: value.p_revision, p_value: value.p_value }
+}
+
+// Move the payload only when the revision matches and can advance.
+pub async fn rv_slot_publish<T>(Slot<T> slot, u64 expected, T value) -> bool {
+    let mut current = slot.0.lock().unwrap();
+    let Some(revision) = state::rv_slot_publish(current.0, expected) else {
+        return false;
+    };
+    current.0 = revision;
+    let previous = current.1.replace(value);
+    drop(current);
+    drop(previous);
+    true
+}

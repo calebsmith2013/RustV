@@ -149,6 +149,52 @@ fn test_cache_slot_ownership() -> result<unit> {
     })
 }
 
+fn test_cache_payload_slots() -> result<unit> {
+    trials(|n| {
+        let capacity = if n == MAX_INT { n } else { n%6 };
+        let mut index = cache(capacity);
+        let mut slots = list<text>();
+        let mut grows = 0;
+        for i in 0..48 {
+            let key = ["a","b","c","雪","\0","e\u{301}","é"][draw(n,2*i)%7];
+            let op = draw(n,2*i+1)%5;
+            let old = cache_peek(index,key);
+            let original = cache_keys(index);
+            let (next,id) = match op {
+                0 { cache_remove(index,key) }
+                1 { cache_get(index,key) }
+                2 { (index,cache_peek(index,key)) }
+                _ { cache_put(index,key) }
+            };
+            let slot = _cache_access(id,list_len(slots),|| { grows += 1; });
+            test.equal(grows,list_len(next.entries));
+            if grows > list_len(slots) {
+                test.expect(op > 2,"grew on read or removal");
+                test.equal(grows,list_len(slots)+1);
+                push(slots,"");
+            }
+            if op == 2 { test.equal(original,cache_keys(next)); }
+            if let some(id) = slot {
+                test.expect(id < grows,"payload slot out of bounds");
+                if op > 2 { slots[id] = key; }
+                else {
+                    test.equal(old,id+1);
+                    test.equal(slots[id],key);
+                    if op == 0 { slots[id] = ""; }
+                }
+            } else {
+                test.equal(old,0);
+                if op > 2 { test.equal(capacity,0); }
+            }
+            for active in cache_keys(next) {
+                test.equal(slots[cache_peek(next,active)-1],active);
+            }
+            index = next;
+        }
+        ok(())
+    })
+}
+
 // The native scheduler can finish several jobs between two receives.
 // Inject a second failure during cleanup and track every attempted append.
 fn test_collector_drains_after_failure() -> result<unit> {

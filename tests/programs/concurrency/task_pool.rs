@@ -321,7 +321,15 @@ fn cache_payload_cleanup_can_reenter() {
         )
         .await;
         rv_cache_clear(cache).await;
-        assert_eq!(ready.load(Ordering::Relaxed), 4);
+        let disabled = rv_cache(0).await;
+        rv_cache_put(
+            disabled.clone(),
+            "off".into(),
+            Probe(disabled.clone(), ready.clone()),
+        )
+        .await;
+        assert!(rv_cache_keys(disabled).await.as_slice().is_empty());
+        assert_eq!(ready.load(Ordering::Relaxed), 5);
     });
 }
 
