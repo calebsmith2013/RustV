@@ -3504,6 +3504,29 @@ Use **Kernel coverage by function** in Test Lab to inspect these codecs.
 The SDK uses standalone codec libraries. The kernel suites compile
 the same RustV sources with measurement enabled.
 
+## Check browser adapters and packed pixels
+
+```sh
+python3 tools/contracts.py stdlib.web_adapters --stage 2 --from-draw 0 \
+    --cases 512 --seed 1518137 --sdk-coverage --timeout 1200
+```
+
+This host test selects the browser branches in a private build of the
+RustV adapters. It runs without a browser, window or audio device.
+Test Lab lists the browser-only functions with a `wasm.` prefix.
+The test checks these behaviors for each input.
+
+- Decode a borrowed one-pixel QOI image and reject an incomplete pixel.
+  Check both color formatting traits and the missing entropy result.
+- Hold the 24 MiB stream budget across clones, then recover exactly the
+  charge when the final owner closes. A reservation fills the unused
+  part of the budget so each trial needs only a small allocation.
+- Compare indexed pixels, clipped copies and textured tiles across RGBA
+  bytes and packed ARGB words. Reject short buffers and check both
+  dimensions of a rotated image before allocating its output.
+- Expand a signed mono WAVE sample to two identical floating-point
+  channels. Check the eight-byte destination and a one-byte shortfall.
+
 ## Check SDL input and output limits
 
 All eight suites use memory buffers. No display or audio device is required.

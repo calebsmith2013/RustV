@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+
+host fn web_media(int rgb, bytes wave) -> result<unit>;
+host fn web_debug(int rgb) -> result<text>;
+host fn web_stream(bytes input) -> result<bytes>;
+host fn web_pixel(bytes data) -> result<bytes>;
+
+fn test_web_adapters() -> result<unit> {
+    trials(|n| {
+        let rgb = draw(n,0);
+        let r = (rgb >> 16) & 255;
+        let g = (rgb >> 8) & 255;
+        let b = rgb & 255;
+        if web_debug(rgb)? != f"Color::from_rgb({r},{g},{b})" {
+            return err("wrong displayed RGB bytes");
+        }
+        // One signed mono sample, little-endian PCM at 8 kHz.
+        let wave = bytes.join([hex"524946462600000057415645666d74201000000001000100401f0000803e0000",
+                               hex"020010006461746102000000",sample_bytes(n,2)],b"");
+        web_media(rgb,wave)?;
+        let data = sample_bytes(n,1+n%1024);
+        if web_stream(data)? != data { return err("shared stream contents changed"); }
+        // A one-pixel QOI file with an explicit RGB op and end marker.
+        let pixel = option_ok_or(bytes.from_octets([r,g,b]),"invalid pixel")?;
+        let encoded = bytes.join([hex"716f696600000001000000010300fe",pixel,
+                                  hex"0000000000000001"],b"");
+        if web_pixel(encoded)? != pixel { return err("borrowed pixel changed"); }
+        if is_ok(web_pixel(encoded[..n%18])) { return err("accepted a short QOI pixel"); }
+        ok(())
+    })
+}

@@ -1,0 +1,74 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Select the browser branches in a separate host process. The same
+// generated cores and native adapters back the browser and the SDK.
+use rustv_std::prelude::*;
+
+mod color {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/color_host.rs"));
+
+    pub fn describe(int rgb) -> result<text, text> {
+        if !matches!(host::rv_entropy(), Err(e) if e == "random colors require the native SDK") {
+            return err("unexpected browser entropy result".into());
+        }
+        let red = Value(rustv::rv_from_rgb(0xff0000));
+        if format!("{red}") != "hsl(0, 1, 0.5)" {
+            return err("unexpected HSL display".into());
+        }
+        let value = Value(rustv::rv_from_rgb(rgb));
+        ok(format!("{value:?}"))
+    }
+}
+
+mod sdl {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/sdl_host_adapter.rs"));
+    include!("web_media.rs");
+
+    pub fn charged(&[u8] data) -> result<Arc<[u8]>, text> {
+        stream::budget_trial(data)
+    }
+}
+
+mod raster {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/raster_host.rs"));
+
+    pub fn pixel(&[u8] data) -> result<Arc<[u8]>, text> {
+        if size(512,512)? != (512,512) || size(513,1).is_ok() || size(1,513).is_ok() {
+            return err("unexpected web image limit".into());
+        }
+        let image = decode_bytes(data)?;
+        if image.dimensions() != (1,1) { return err("unexpected image dimensions".into()); }
+        ok(image.rgb_bytes())
+    }
+}
+
+mod host {
+    use std::sync::Arc;
+
+    pub async fn rv_web_media(int rgb, Arc<[u8]> wave) -> result<(), text> {
+        super::sdl::web_tiles(rgb)?;
+        super::sdl::web_wave(&wave)
+    }
+    pub async fn rv_web_debug(int rgb) -> result<text, text> {
+        super::color::describe(rgb)
+    }
+    pub async fn rv_web_stream(Arc<[u8]> input) -> result<Arc<[u8]>, text> {
+        super::sdl::charged(&input)
+    }
+    pub async fn rv_web_pixel(Arc<[u8]> data) -> result<Arc<[u8]>, text> {
+        super::raster::pixel(&data)
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    if let err(problem) = runtime.block_on(rv_test_web_adapters()) {
+        eprintln!("{problem}");
+        eprintln!("FAILED  test_web_adapters");
+        return std::process::ExitCode::FAILURE;
+    }
+    eprintln!("ok  test_web_adapters");
+    std::process::ExitCode::SUCCESS
+}

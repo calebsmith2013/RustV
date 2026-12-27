@@ -21,7 +21,7 @@ import time
 import contract_coverage
 import contract_sites
 import contract_kernels
-import contract_sockets
+import contract_adapters
 import docs_api
 from sdk_packages import CORE_PATHS, core_source
 
@@ -48,7 +48,8 @@ EXTRA_MODULE_SUITES = {
     "stdlib.watch_queue": ("fs",),
     "stdlib.fs_stream": ("fs",),
     "stdlib.net_tls": ("net",),
-    contract_sockets.SUITE: ("bytes",),
+    contract_adapters.SOCKET: ("bytes",),
+    contract_adapters.WEB: ("bytes",),
     "stdlib.https": ("http", "net"),
     "stdlib.http_content": ("http", "http_stream"),
     "stdlib.http_fetch": ("http",),
@@ -538,8 +539,8 @@ def suite_sources(root, name, calls, owners):
     paths.add("tests/contracts/support.rv")
     if name == "stdlib.net_tls":
         paths.add("tests/contracts/tls_peer.rv")
-    if name == contract_sockets.SUITE:
-        paths.update((contract_sockets.WIRE, contract_sockets.HOST))
+    if name in contract_adapters.SOURCES:
+        paths.update(contract_adapters.files(name))
     for stem in COMPANIONS.get(name, ()):
         paths.add(core_source(stem, root).relative_to(root).as_posix())
         if stem in HOST_MODULES:
@@ -1190,7 +1191,7 @@ def local_tls(suites, parent, root, env):
                 peer.kill()
 
 
-def run_socket_batch(suites, args, root, driver, env, measurement):
+def run_adapter_batch(suites, args, root, driver, env, measurement):
     suite, = suites
     case, = suite["cases"]
     env["RUSTV_TEST_CASE"] = case
@@ -1198,11 +1199,13 @@ def run_socket_batch(suites, args, root, driver, env, measurement):
         work = Path(tmp)
         env["TMPDIR"] = tmp
         try:
-            app = contract_sockets.build(work, root, driver, suite["source"], args.timeout, env,
-                                         measurement is not None)
+            if suite["name"] == contract_adapters.WEB:
+                snapshot(work, root)
+            app = contract_adapters.build(work, root, driver, suite, args.timeout, env,
+                                          measurement is not None)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             detail = (getattr(error, "stderr", None) or b"").decode("utf-8", "replace")
-            record_results(suites, 1, {}, f"Socket fixture build failed: {error}\n{detail}")
+            record_results(suites, 1, {}, f"Adapter fixture build failed: {error}\n{detail}")
             return
         # A call through the separately linked adapter proves source
         # coverage. Do not credit it to the SDK's own copy.
@@ -1212,7 +1215,9 @@ def run_socket_batch(suites, args, root, driver, env, measurement):
         interrupted = {}
         code, (results, details) = invoke([app], work, env, args.timeout, local, interrupted=interrupted)
         if local is not None:
-            direct = {key for key in local.hits if key.startswith(contract_sockets.WIRE + "/")}
+            sources = contract_adapters.SOURCES[suite["name"]].values()
+            prefixes = tuple(path + "/" for path in sources)
+            direct = {key for key in local.hits if key.startswith(prefixes)}
             measurement.source_hits.update(direct)
             measurement.hits.update(local.hits - direct)
         record_results(suites, code, results, details, interrupted=interrupted)
@@ -1237,8 +1242,8 @@ def run_batch(suites, args, measurement=None, root=ROOT):
         # Use the selected compiler and SDK for every generated program.
         env["RUSTV_CONTRACT_DRIVER"] = str(driver.resolve())
     env.pop("RUSTV_CONTRACT_PROBES", None)
-    if suites[0]["name"] == contract_sockets.SUITE:
-        return run_socket_batch(suites, args, root, driver, env, measurement)
+    if suites[0]["name"] in contract_adapters.SOURCES:
+        return run_adapter_batch(suites, args, root, driver, env, measurement)
     if any(suite["name"] == "stdlib.io" for suite in suites):
         # invoke supplies the null device and a private output log.
         env["RUSTV_CONTRACT_STDIO"] = "redirected"
@@ -1400,7 +1405,7 @@ def batches(group, area):
         modules = COMPANIONS.get(name, ())
         if name in owners:
             shared[owners[name]].append(suite)
-        elif name == contract_sockets.SUITE:
+        elif name in contract_adapters.SOURCES:
             yield [suite]
         # Environment trials inherit non-Unicode values. Virtual timers
         # pause the scheduler. The inspector must own a fresh file.
@@ -1422,9 +1427,10 @@ def source_coverage(root, suites, measurement):
     prefix.update(dict.fromkeys(docs_api.lantern_sources(root), "lantern."))
     prefix.update(dict.fromkeys((root / "compiler").glob("*.rv"), "compiler."))
     direct = {core_source(stem, root) for group in TARGET_SOURCES.values() for stem in group}
+    web = set(contract_adapters.SOURCES[contract_adapters.WEB].values())
     for path in source_files(root):
         file = path.relative_to(root).as_posix()
-        for name in contract_coverage.definitions(path):
+        for name in contract_coverage.definitions(path, include_browser=True):
             body = f"{file}/{name}"
             if body in declared:
                 raise ValueError(f"Duplicate RustV body {body}")
@@ -1433,7 +1439,7 @@ def source_coverage(root, suites, measurement):
                 key = prefix[path] + name
                 if origins.setdefault(key, body) != body:
                     raise ValueError(f"Ambiguous source for {key}")
-            elif path in direct:
+            elif path in direct or (file in web and name.startswith("wasm.")):
                 origins[body] = body
     registered = {}
     for key, body in origins.items():

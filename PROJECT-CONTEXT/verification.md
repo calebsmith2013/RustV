@@ -2686,6 +2686,17 @@ formatters, including rejection of a duplicate trait method.
 Keep browser-only `#[cfg(target_family = "wasm")]` directly above
 the function, module or implementation to omit it from native counts.
 
+The independent source inventory also scans those items. In
+`tools/contract_coverage.py`, `include_browser=True` gives them
+`wasm.` names so a native hit cannot satisfy a fallback. Only sources
+built by `tools/contract_adapters.py` receive these test probes.
+`stdlib.web_adapters` lowers the real RustV adapters, selects the
+browser conditions on the host and emits fresh, unmeasured cores.
+This keeps copied code out of SDK line totals and lets tests reach
+the last stream owner's release, the borrowed raster decoder and the
+unavailable color entropy path. This check does not run a WebAssembly
+engine. Run `python3 tools/contracts.py stdlib.web_adapters stdlib.socket_io --stage 2 --from-draw 0 --cases 512 --seed 1518137 --sdk-coverage --timeout 1200`.
+
 For native SDK adapters, `contract_coverage.NATIVE_ADAPTER` is the
 `stdlib/modules/` prefix. These RustV sources have entry probes only.
 `entry_only_sources` combines their distinct hits with `sources.missing`
@@ -3019,7 +3030,7 @@ from inside the accept callback and check the revision after closing
 through multiple aliases.
 
 Run `python3 tools/contracts.py stdlib.socket_io --stage 2 --from-draw 0 --cases 1024 --seed 1501137 --sdk-coverage`.
-`tools/contract_sockets.py` links `tests/contracts/support.rv` and the
+`tools/contract_adapters.py` links `tests/contracts/support.rv` and the
 portable property to a native RustV sink and the selected stage's
 translation of `stdlib/modules/net/socket_io.rv`. This tests private
 vectored methods even on transports that only write contiguous buffers.

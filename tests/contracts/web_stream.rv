@@ -1,0 +1,30 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Compiled inside the stream module so every case can fill the remaining
+// worker budget without allocating 24 MiB or creating other streams.
+pub(super) fn budget_trial(&[u8] data) -> result<Arc<[u8]>, text> {
+    let total = 24 * 1024 * 1024;
+    let n = len(data);
+    if n == 0 || n > LIMIT || LIMIT != 8 * 1024 * 1024 {
+        return err("unexpected web stream limit or input".into());
+    }
+    if budget::reserve(total + 1).is_ok() {
+        return err("worker accepted a reservation beyond 24 MiB".into());
+    }
+    budget::reserve(total - n)?;
+    let file = Stream::open(data, "read", n)?;
+    let owner = file.clone();
+    drop(file);
+    if budget::reserve(1).is_ok() {
+        return err("stream released its charge before the last owner".into());
+    }
+    let copy = owner.contents();
+    drop(owner);
+    // Reusing the exact space rules out both leaked and excess credit.
+    budget::reserve(n)?;
+    if budget::reserve(1).is_ok() {
+        return err("stream returned excess credit".into());
+    }
+    budget::release(total);
+    ok(copy)
+}

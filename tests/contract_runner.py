@@ -34,6 +34,9 @@ for suite_name, required in {
     "compiler.operations": {"compiler/operations.rv"},
     "stdlib.net_tls": {"tests/contracts/tls_peer.rv"},
     "stdlib.socket_io": {"stdlib/modules/net/socket_io.rv", "tests/contracts/socket_fixture.rv"},
+    "stdlib.web_adapters": {"stdlib/modules/color/adapter.rv", "stdlib/modules/raster/adapter.rv",
+                            "stdlib/modules/sdl/stream.rv", "tests/contracts/web_stream.rv",
+                            "tests/contracts/web_media.rv", "tests/contracts/web_fixture.rv"},
     "stdlib.io_frame": {"core/io/io_frame.rv", "core/io/io.rv"},
     "stdlib.playback": {"tests/contracts/playback_host.rv"},
     "stdlib.tree_walk": {"core/fs/tree_walk.rv", "tests/contracts/tree_host.rv"},
@@ -95,6 +98,16 @@ stream = (contracts.ROOT / "stdlib/modules/sdl/stream.rv").read_text(encoding="u
 stream_names = {name for name, _, _ in contract_coverage.native_functions(stream)}
 assert "Memory.allocate" in stream_names
 assert not {"reserve", "release", "Memory.drop"} & stream_names
+def browser_only(code):
+    native = {name for name, _, _ in contract_coverage.native_functions(code)}
+    all_names = {name for name, _, _ in contract_coverage.native_functions(code, include_browser=True)}
+    assert native <= all_names
+    return all_names - native
+
+
+assert browser_only(stream) == {"wasm.reserve", "wasm.release", "wasm.Memory.drop"}
+assert browser_only(color) == {"wasm.rv_entropy"}
+assert browser_only(raster) == {"wasm.decode_bytes"}
 instrumented = contract_coverage.instrument_native(color, color_names)
 assert instrumented.index('RustV measured color/rv_entropy"') < instrumented.index('#[cfg(target_family = "wasm")]')
 for key in color_names.values():
@@ -129,6 +142,33 @@ lowered = native.split("\n", 1)[1].replace("u8 n", "n: u8").replace("&mut [u8; 4
 assert [name for name, _, _ in contract_coverage.native_functions(native)] == list(native_names)
 probed = contract_coverage.instrument_native(lowered, native_names)
 assert all(probed.count(contract_coverage.MARK + key + '"') == 1 for key in native_names.values())
+
+# Distinguish the two formatting traits and the browser fallback even
+# when the declaration order differs. Never assign a probe by position.
+traits = """impl std::fmt::Debug for Value {
+    fn fmt(&self) { debug() }
+}
+impl std::fmt::Display for Value {
+    fn fmt(&self) { display() }
+}
+#[cfg(not(target_family = "wasm"))]
+fn source() { native() }
+#[cfg(target_family = "wasm")]
+fn source() { browser() }
+"""
+named = {"Value.std.fmt.Debug.fmt": "debug", "Value.std.fmt.Display.fmt": "display",
+         "source": "native", "wasm.source": "browser"}
+assert [item[0] for item in contract_coverage.native_functions(traits, include_browser=True)] == list(named)
+flipped = traits.replace("::Debug", "::Later").replace("::Display", "::Debug").replace("::Later", "::Display")
+marked = contract_coverage.instrument_native(flipped, named, include_browser=True)
+assert marked.index(contract_coverage.MARK + "display") < marked.index(contract_coverage.MARK + "debug")
+for duplicate in (traits.replace("Display", "Debug"), traits.replace('#[cfg(target_family = "wasm")]', "")):
+    try:
+        list(contract_coverage.native_functions(duplicate, include_browser=True))
+    except ValueError as error:
+        assert "Duplicate native adapter body" in str(error)
+    else:
+        raise AssertionError("merged duplicate adapter definitions")
 for bad in (lowered.replace("Count", "Source"), lowered.replace("process", "other")):
     try:
         contract_coverage.instrument_native(bad, native_names)
@@ -173,6 +213,7 @@ for stem, targets in {
     "math_f32": {"math.exp", "math.exp_m1", "math.ln", "math.ln_1p", "math.log2", "math.log10",
                  "math.asin", "math.acos", "math.atan2", "math.sin", "math.cos", "math.tan", "math.pow"},
     "socket_io": {"bytes.concat"},
+    "web_adapters": {"bytes.join", "bytes.from_octets"},
     "time_zones": {"time.zone_offset", "time.format_zoned"},
     "url_inputs": {"url.host", "url.ip", "url.parse", "url.resolve",
                    "url.network", "url.contains_ip", "url.contains_network"},
@@ -1367,9 +1408,11 @@ impl<T: Writer> Writer for Buffer<T> {
     assert adapters["timeout"] == native.timeout
     # The private writer links to the same support.rv as other suites,
     # even without SDK probes. Give it its own build and replay process.
-    chosen = contracts.select(report["suites"], ["stdlib.socket_io", "stdlib.bytes"])
+    chosen = contracts.select(report["suites"], ["stdlib.socket_io", "stdlib.web_adapters", "stdlib.bytes"])
     batches = list(contracts.batches(chosen, "stdlib"))
-    assert all(len(group) == 1 for group in batches) and len(batches) == 2
+    assert all(len(group) == 1 for group in batches) and len(batches) == 3
+    web, = [s for s in chosen if s["name"] == "stdlib.web_adapters"]
+    assert web["properties"] == ["test_web_adapters"]
     wire, = [s for s in chosen if s["name"] == "stdlib.socket_io"]
     assert wire["properties"] == ["test_socket_vector_prefix"]
     replay = Namespace(**{**vars(native), "replay": 0})

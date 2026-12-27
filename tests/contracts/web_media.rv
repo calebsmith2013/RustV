@@ -1,0 +1,87 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Linked inside the SDL host so the same generated geometry can be
+// handed to both the packed ARGB and borrowed RGBA entry points.
+pub fn web_tiles(int rgb) -> result<(), text> {
+    let argb = 0xff000000 | ((rgb as u32) & 0xffffff);
+    let rgba = argb.rotate_left(8);
+    let pixel = rgba.to_be_bytes();
+    let spec = IndexSpec { p_bits: 8, p_order: "msb".into() };
+    if format!("{spec:?}") != "IndexSpec { p_bits: 8, p_order: \"msb\" }" {
+        return err("unexpected index format display".into());
+    }
+    if index::rgba(&[0],1,1,&spec,&pixel)? != pixel ||
+       index::argb(&[0],1,1,&spec,RvList::new(list![rgba as u64]))? != [argb] ||
+       index::rgba(&[],1,1,&spec,&pixel).is_ok() ||
+       index::rgba(&[1],1,1,&spec,&pixel).is_ok() {
+        return err("indexed pixel or palette bound changed".into());
+    }
+
+    // Clip a two-pixel destination against the left edge. Only one
+    // pixel survives, so a three-byte plane must fail in either role.
+    let crop = policy::rv_rect(0.0,0.0,1,1);
+    let target = policy::rv_rect(-1.0,0.0,2,1);
+    let plan = stamp::Region::new((1,1),(2,1),crop,target,0xffffffff,"none")?
+        .ok_or("missing clipped stamp")?;
+    let mut out = [0;4];
+    if plan.rects() != [[0,0,1,1],[0,0,1,1]] ||
+       plan.paint(&pixel[..3],&mut out).is_ok() ||
+       plan.paint(&pixel,&mut out[..3]).is_ok() || out != [0;4] {
+        return err("stamp clipping or rejected destination changed".into());
+    }
+    plan.paint(&pixel,&mut out)?;
+    let stamp = stamp::argb((&[argb],1,1),(&[0,1],2,1),crop,target,0xffffffff,"none")?
+        .ok_or("missing ARGB stamp")?;
+    if out != pixel || (stamp.x,stamp.y,stamp.width,stamp.height) != (0,0,1,1) ||
+       stamp.pixels != [argb] || stamp::argb((&[],1,1),(&[0,1],2,1),crop,target,0xffffffff,"none").is_ok() {
+        return err("stamp channel order or source extent changed".into());
+    }
+
+    let side = 1 + (rgb as usize & 3);
+    let edge = side as f32;
+    let vertices = list![policy::rv_vertex(0.0,0.0,0.0,0.0,0xffffffff),
+                         policy::rv_vertex(edge,0.0,1.0,0.0,0xffffffff),
+                         policy::rv_vertex(edge,edge,1.0,1.0,0xffffffff),
+                         policy::rv_vertex(0.0,edge,0.0,1.0,0xffffffff)];
+    let order = list![0,1,2,2,3,0];
+    let (v,i) = policy::rv__mesh_data(policy::RvList::new(vertices.clone()),policy::RvList::new(order.clone()))?;
+    let count = side * side;
+    let mut bytes = list![0;count*4];
+    let source = (&pixel[..],1,1);
+    if mesh::rgba(&v,&i,source,(&mut bytes,side,side))? == 0 || bytes != pixel.repeat(count) ||
+       mesh::rgba(&v[..len(v)-1],&i,source,(&mut bytes,side,side)).is_ok() {
+        return err("borrowed tile changed or an incomplete vertex was accepted".into());
+    }
+    let vertices = RvList::new(vertices);
+    let order = RvList::new(order);
+    let tile = mesh::argb(vertices.clone(),order.clone(),(&[argb],1,1),(&list![0;count],side,side))?
+        .ok_or("missing ARGB mesh")?;
+    if (tile.x,tile.y,tile.width,tile.height) != (0,0,side,side) ||
+       tile.pixels != list![argb;count] ||
+       mesh::argb(vertices,order,(&[argb],1,1),(&list![0;count-1],side,side)).is_ok() {
+        return err("packed tile or target extent changed".into());
+    }
+    let row = pixel.repeat(2);
+    if rotate_pixels(&row,2,1,90.0,"nearest")? != (1,2,row.clone()) ||
+       rotate_pixels(&row[..7],2,1,0.0,"nearest").is_ok() ||
+       rotate_checked(&row,2,1,90.0,"nearest",|_,h| h <= 1).is_ok() {
+        return err("rotation changed channels or missed an input or output limit".into());
+    }
+    ok(())
+}
+
+pub fn web_wave(&[u8] file) -> result<(), text> {
+    if len(file) != 46 { return err("expected a one-sample PCM file".into()); }
+    let cap = 8 * 1024 * 1024;
+    wave::check_size(cap)?;
+    if wave::check_size(cap+1).is_ok() || wave::stereo(file,7).is_ok() ||
+       wave::stereo(&file[..12],8).is_ok() {
+        return err("accepted oversized audio, a short frame or a short header".into());
+    }
+    let (rate,output) = wave::stereo(file,8)?;
+    let sample = i16::from_le_bytes([file[44],file[45]]) as f32 / 32768.0;
+    if rate != 8000 || output != sample.to_le_bytes().repeat(2) {
+        return err("wrong stereo rate or mono expansion".into());
+    }
+    ok(())
+}

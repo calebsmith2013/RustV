@@ -112,12 +112,14 @@ def mask_browser_items(code, masked):
     return masked
 
 
-def native_functions(code):
+def native_functions(code, *, include_browser=False):
     """Yield qualified method names and original byte-independent character spans."""
     # Keep offsets, including blank lines and multibyte characters, while
     # shielding braces and illustrative snippets in strings and comments.
     masked = NON_CODE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), code)
-    masked = mask_browser_items(code, masked)
+    native = mask_browser_items(code, masked)
+    if not include_browser:
+        masked = native
     owner = trait = ""
     spans = []
     counts = Counter()
@@ -135,8 +137,13 @@ def native_functions(code):
         elif end:
             owner = trait = ""
         else:
-            counts[owner, name] += 1
-            spans.append((owner, trait, name, item.start(), item.end()))
+            # The separate fixture compiles the browser side of cfg.
+            # Its fallback must never stand in for the native body.
+            scope = owner
+            if include_browser and not native[item.start():item.end()].strip():
+                scope = f"wasm.{owner}" if owner else "wasm"
+            counts[scope, name] += 1
+            spans.append((scope, trait, name, item.start(), item.end()))
 
     # Keep existing report keys for unambiguous methods. Use the trait path
     # when one receiver implements e.g. both Debug::fmt and Display::fmt.
@@ -151,12 +158,12 @@ def native_functions(code):
         yield symbol, start, end
 
 
-def declaration_lines(path):
+def declaration_lines(path, *, include_browser=False):
     """Keep methods distinct and preserve line numbers through quoted text."""
     owner = ""
     raw = path.read_text(encoding="utf-8")
     if raw.startswith("use rust native;"):
-        for name, start, _ in native_functions(raw):
+        for name, start, _ in native_functions(raw, include_browser=include_browser):
             yield name, raw.count("\n", 0, start) + 1
         return
     code = NON_CODE.sub(lambda m: '""' + "\n" * m[0].count("\n"), raw)
@@ -171,9 +178,9 @@ def declaration_lines(path):
             owner = trait or impl
 
 
-def definitions(path):
+def definitions(path, *, include_browser=False):
     """List source bodies, including distinct read, write and flush methods."""
-    for name, _ in declaration_lines(path):
+    for name, _ in declaration_lines(path, include_browser=include_browser):
         yield name
 
 
@@ -242,9 +249,9 @@ def entry_probe(key):
         f' ::rustv_std::prelude::contract_probes::body(&SEEN, "{MARK}{key}"); }}\n')
 
 
-def instrument_native(generated, names):
+def instrument_native(generated, names, *, include_browser=False):
     """Fail closed if native lowering adds, removes or changes any body."""
-    spans = list(native_functions(generated))
+    spans = list(native_functions(generated, include_browser=include_browser))
     if {name for name, _, _ in spans} != names.keys():
         raise ValueError("Native adapter declarations and lowered methods differ")
     parts = []
