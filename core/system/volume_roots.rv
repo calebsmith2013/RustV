@@ -43,16 +43,19 @@ fn _volume_candidates(list<_VolumeRoot> rows, bool macos) -> result<(list<_Volum
     ok((volumes,filtered))
 }
 
-// Query only assigned letters in ascending order. WinBase.h gives drive
-// types 3 and 6 to fixed and RAM-backed drives respectively.
-fn _volume_drives(int mask, fn(int) -> int kind) -> (list<int>,bool) {
-    let mut roots = list<int>();
+// Query only assigned letters in ascending order. Use the same absolute
+// drive root for the Windows call and the returned path. Types 3 and 6
+// identify fixed and RAM-backed drives respectively.
+fn _volume_drives(int mask, fn(text) -> int kind) -> (list<path>,bool) {
+    let mut roots = list<path>();
     let mut filtered = false;
     for bit in 0..26 {
         if (mask & (1 << bit)) == 0 { continue; }
-        let letter = 65+bit;
-        match kind(letter) {
-            3 | 6 { push(roots,letter); }
+        let mut letter = "";
+        text_push_codepoint(letter,65+bit);
+        let root = letter+":\\";
+        match kind(root) {
+            3 | 6 { push(roots,path(root)); }
             _ { filtered = true; }
         }
     }

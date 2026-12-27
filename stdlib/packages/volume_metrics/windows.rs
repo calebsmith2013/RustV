@@ -3,7 +3,11 @@ use super::{Listing, Volume};
 
 #[cfg(windows)]
 pub(super) fn list() -> Result<Listing, String> {
-    use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetLogicalDrives() -> u32;
+        fn GetDriveTypeW(root: *const u16) -> u32;
+    }
 
     // SAFETY: GetLogicalDrives has no pointer arguments.
     let mask = unsafe { GetLogicalDrives() };
@@ -17,12 +21,17 @@ pub(super) fn list() -> Result<Listing, String> {
 }
 
 fn select(mask: u32, kind: impl Fn(&[u16; 4]) -> u32) -> Listing {
-    let (roots, filtered) = super::rustv::rv__volume_drives(mask.into(), |letter| {
-        let root = [letter as u16, b':' as u16, b'\\' as u16, 0];
-        kind(&root).into()
+    let (roots, filtered) = super::rustv::rv__volume_drives(mask.into(), |root| {
+        // The RustV walker supplies an ASCII drive letter, colon and
+        // backslash. Keep the trailing NUL in the host buffer.
+        let mut wide = [0u16; 4];
+        for (slot, unit) in wide[..3].iter_mut().zip(root.encode_utf16()) {
+            *slot = unit;
+        }
+        kind(&wide).into()
     });
-    let volumes = roots.into_vec().into_iter().map(|letter| Volume {
-        p_root: format!("{}:\\", char::from(letter as u8)).into(),
+    let volumes = roots.into_vec().into_iter().map(|root| Volume {
+        p_root: root,
         p_filesystem: None,
     });
     Listing::new(volumes.collect(), filtered)

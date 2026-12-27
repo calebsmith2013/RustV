@@ -1135,7 +1135,7 @@ the full table. See [the public contract](../docs/api/volume_metrics.md).
 [`core/system/volume_roots.rv`](../core/system/volume_roots.rv) tracks native
 paths, including non-Unicode names. A duplicate omits every Linux layer
 at that path and rejects the whole macOS mount list. Pass the assigned
-Windows drive mask to the RustV walker before querying drive types.
+Windows drive mask to the RustV walker before querying drive types. RustV builds each root once and retains it as a path for fixed and RAM-backed volumes. The host passes the UTF-16 root with its trailing NUL to the system directly. The package only depends on `rustv_std`.
 Run `python3 tools/contracts.py stdlib.volume_roots` on any host and
 `make build/volume_roots.rs build/mount_table.rs` before the package tests.
 

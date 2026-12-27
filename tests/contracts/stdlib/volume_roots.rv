@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
+use std text;
 
 fn test_volume_layers() -> result<unit> {
     trials(|n| {
@@ -48,24 +49,30 @@ fn test_volume_kinds() -> result<unit> {
 fn test_volume_letters() -> result<unit> {
     trials(|n| {
         let mask = n%67108864;
-        let (kept,filtered) = _volume_drives(mask,|letter| {
+        let (kept,filtered) = _volume_drives(mask,|root| {
+            let first = option_unwrap_or(text.char_at(root,0),"");
+            let letter = option_unwrap_or(text.codepoint(first),0);
+            test.equal(root,first+":\\");
             test.expect(letter>=65 && letter<=90,"letter range");
             test.expect((mask & (1 << (letter-65))) != 0,"only assigned letters");
             letter%8
         });
-        let mut expected = list<int>();
+        let mut expected = list<path>();
         let mut partial = false;
         let mut bits = mask;
         for letter in 65..91 {
             if bits%2 == 1 {
-                if letter%8==3 || letter%8==6 { push(expected,letter); }
-                else { partial = true; }
+                if letter%8==3 || letter%8==6 {
+                    let prefix = option_unwrap_or(text.from_codepoint(letter),"");
+                    push(expected,path(prefix+":\\"));
+                } else { partial = true; }
             }
             bits /= 2;
         }
         test.equal(kept,expected);
         test.equal(filtered,partial);
-        test.equal(_volume_drives(1 << 32,|_| 6),(list<int>(),false));
+        test.equal(_volume_drives(1 << 32,|_| 6),(list<path>(),false));
+        test.equal(_volume_drives(33554433,|_| 3),([path("A:\\"),path("Z:\\")],false));
         ok(())
     })
 }
