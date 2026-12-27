@@ -5549,6 +5549,10 @@ compare short, full and oversize target lists in plain text and JSON.
 Only the first five columns can add target names. The same sweep checks
 U+0000 through U+00FF at the start and end of target identifiers and counts
 version file reads for SDK manifests with missing or duplicate fields.
+The [crate tests](../tests/contracts/compiler/dispatch.rv) try the same
+characters in crate names and version suffixes. The generated directories
+contain up to nine variants of the same version. Once the name is ambiguous,
+each exact file suffix must still select just its own archive.
 
 The [import trials](../tests/contracts/compiler/entrypoints.rv) combine
 33 local adapters, five modules that can start parallel work and four

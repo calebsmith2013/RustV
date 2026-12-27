@@ -526,3 +526,54 @@ fn test_compiler_crate_variants() -> result<unit> {
         ok(())
     })
 }
+
+// Sweep each byte-sized scalar in the first and last name positions, in a
+// version suffix and in a file suffix. Check range endpoints without slicing.
+fn test_compiler_crate_limits() -> result<unit> {
+    trials(|n| {
+        let mut c = "";
+        text_push_codepoint(c,n%256);
+        let alpha = text_contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",c);
+        let digit = text_contains("0123456789",c);
+        let hex = digit || text_contains("abcdefABCDEF",c);
+        let suffix = digit || alpha || c=="-";
+        test.equal(_crate_name(c+"x"),alpha);
+        test.equal(_crate_name("x"+c),alpha || digit || c=="_");
+        test.equal(_crate_hex("!"+c+"!",1,2),hex);
+        test.expect(!_crate_hex("f",0,2) && !_crate_hex("f",1,0),"invalid hex range");
+        test.expect(!_crate_hex("f",MAX_INT,MAX_INT),"empty range");
+        test.equal(_crate_version("1.0.0+"+c),suffix);
+        test.equal(_crate_version("1.0."+c),digit);
+        test.equal(sdk_selector("x#"+c),bool_then_some(hex,"x"));
+        test.equal(sdk_selector("x@1.0.0-"+c),bool_then_some(suffix,"x"));
+        let count = n%10;
+        let mut rows = list<text>();
+        let mut files = list<text>();
+        for i in 0..count {
+            let file = "libunit-"+int_text(i)+".rlib";
+            push(rows,file+"\t2.0.0");
+            push(files,file);
+        }
+        let versions = sdk_versions("index",text_join(rows,"\n"))?;
+        test.equal(map_len(versions),count);
+        let mut seen = list<text>();
+        let entries = sdk_catalog(versions,files,|file| { push(seen,file); true });
+        test.equal(seen,files);
+        if count==0 {
+            test.equal(map_len(entries),0);
+        } else {
+            test.equal(map_len(entries),count+2);
+            let selected = if count==1 { some(files[0]) } else { none() };
+            test.equal(map_get(entries,"unit"),some(selected));
+            test.equal(map_get(entries,"unit@2.0.0"),some(selected));
+            for i,file in files {
+                test.equal(map_get(entries,"unit#"+int_text(i)),some(some(file)));
+            }
+            test.equal(map_get(entries,"unit#"+int_text(count)),none());
+            push(rows,rows[0]);
+            let problem = "index:"+int_text(count+1)+": invalid SDK crate version record";
+            test.equal(sdk_versions("index",text_join(rows,"\n")),err(problem));
+        }
+        ok(())
+    })
+}

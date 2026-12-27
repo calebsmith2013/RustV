@@ -2394,6 +2394,10 @@ bytes. Only five positions may produce names. Unknown columns must use
 the fallback diagnostic and plain text must skip JSON quoting. Use the same sweep
 for `valid_target` to cover U+0000 through U+00FF in target names.
 Reject missing or duplicate identity fields before opening the version file.
+The same input window exercises crate selectors in `compiler/targets.rv`.
+In `test_compiler_crate_limits`, n distinct files at one version must yield
+n suffix keys and two shared labels for n > 0. Both shared labels become
+ambiguous at the second file. An empty directory must yield no keys.
 
 Run `python3 tools/contracts.py compiler.entrypoints --stage 2 --from-input 0 --cases 5280 --measure-stdlib --timeout 1200`.
 In `test_compiler_import_order`, vary the embedded flags independently
