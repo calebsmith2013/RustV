@@ -1,5 +1,6 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! URL adapters for native and WebAssembly callers.
+// URL adapters for native and WebAssembly callers.
 #[allow(
     dead_code,
     unused_imports,
@@ -24,7 +25,8 @@ pub use literal::{
 };
 
 mod host {
-    pub(super) fn rv_nfc(value: String) -> String {
+    // Normalize domain labels with the same NFC tables used for ordinary text.
+    pub(super) fn rv_nfc(text value) -> text {
         crate::unicode::shared::rv_normalize(value, "nfc".into()).expect("NFC is supported")
     }
 }
@@ -33,22 +35,27 @@ include!(concat!(env!("RUSTV_CORE_DIR"), "/url_scope.rs"));
 
 pub type Value = rustv::rv_Value;
 
-pub async fn rv_parse(text: String) -> Result<Value, String> {
+// Parse an absolute URL with the common URL state machine.
+pub async fn rv_parse(text text) -> result<Value, text> {
     rustv::rv_parse(text)
 }
 
-pub async fn rv_resolve(base: Value, path: String) -> Result<Value, String> {
+// Resolve one reference against the supplied parsed base URL.
+pub async fn rv_resolve(Value base, text path) -> result<Value, text> {
     rustv::rv_resolve(base, path)
 }
 
-pub async fn rv_host(value: Value) -> Option<String> {
+// Return the serialized host when this scheme has one.
+pub async fn rv_host(Value value) -> option<text> {
     rustv::rv_host(value)
 }
 
-pub async fn rv_text(value: Value) -> String {
+// Serialize the normalized URL and its optional query and fragment.
+pub async fn rv_text(Value value) -> text {
     rustv::rv_text(value)
 }
 
-pub async fn rv_scoped(base: String, current: String, target: String) -> Result<String, String> {
+// Resolve a continuation only when it remains within the requested scope.
+pub async fn rv_scoped(text base, text current, text target) -> result<text, text> {
     rustv::rv_scoped(base, current, target)
 }

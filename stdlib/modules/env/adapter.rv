@@ -1,5 +1,6 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Read native environment values without a lossy text conversion.
+// Read native environment values without a lossy text conversion.
 #[allow(unused, nonstandard_style)]
 mod variables {
     use crate as rustv_modules;
@@ -8,6 +9,7 @@ mod variables {
     mod host {
         use super::rv__System as System;
 
+        // Map the operating system name to the portable enum, preserving other targets.
         pub(super) async fn rv_system() -> System {
             if cfg!(target_os = "linux") {
                 System::v_Linux
@@ -20,14 +22,17 @@ mod variables {
             }
         }
 
+        // Return the native temporary path without a lossy conversion to text.
         pub(super) async fn rv_native_temp() -> std::path::PathBuf {
             std::env::temp_dir()
         }
 
-        pub(super) async fn rv_variable(name: String) -> Option<std::path::PathBuf> {
+        // Preserve the native OS string of a variable selected by the RustV name validator.
+        pub(super) async fn rv_variable(text name) -> option<std::path::PathBuf> {
             std::env::var_os(name).map(Into::into)
         }
 
+        // Read the process identifier before widening it to a RustV integer.
         pub(super) async fn rv_identifier() -> u32 {
             std::process::id()
         }

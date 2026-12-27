@@ -73,9 +73,11 @@ with TemporaryDirectory(prefix="RustV entry ") as tmp:
         other.write_text(CHILD, encoding="utf-8")
         selection(driver, root, main, other, parallel=True)
         selection(driver, root, other, main, parallel=True)
-        for module in ("url", "unicode", "encoding"):
+        for module in ("db", "env", "syntax", "url", "unicode", "parallel", "encoding"):
             main.write_text(f"use std {module}; fn main() {{}}", encoding="utf-8")
-            selection(driver, root, main, serial=False)
+            selection(driver, root, main, serial=module not in ("parallel", "encoding"),
+                      parallel=module == "parallel")
+            selection(driver, root, main, other, parallel=module != "encoding")
 
         services = ROOT / "tests/programs/concurrency/local_services.rv"
         selection(driver, root, services, serial=True)
@@ -94,6 +96,8 @@ with TemporaryDirectory(prefix="RustV entry ") as tmp:
         assert run(app) == (0, b"", b"DEBUG [task=main] root\n")
         main.write_text("use std parallel; fn main() {}", encoding="utf-8")
         selection(driver, root, main, parallel=True)
+        selection(driver, root, ROOT / "tests/programs/runtime/command_data.rv", serial=True)
+        selection(driver, root, ROOT / "tests/programs/concurrency/command_pool.rv", parallel=True)
         main.write_text(PARENT, encoding="utf-8")
         other.write_text(CHILD, encoding="utf-8")
         selection(driver, root, other, main, parallel=True)

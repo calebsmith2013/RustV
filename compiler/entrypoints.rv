@@ -23,14 +23,13 @@ fn native_headers(ProgramMode program, list<(text,bool)> modules, bool shared, b
     let mut parallel = program.children;
     let mut location = false;
     for (name,embedded) in modules {
-        // Task and statistics operations can launch work without a spawn
+        // Pools and table summaries can launch work without a spawn
         // expression. Poll the parent on the same clock as its children.
         let local = name=="time" || name=="env" || name=="glob" || name=="color" ||
-            name=="uuid" || name=="ids" || name=="syntax" || name=="xml" || name=="log";
+            name=="uuid" || name=="ids" || name=="syntax" || name=="xml" || name=="log" ||
+            name=="db" || name=="unicode" || name=="url";
         if name=="task" || name=="stats" || name=="parallel" { parallel = true; }
-        else if !local && (!embedded || name=="url" || name=="unicode" || name=="encoding") {
-            standalone = false;
-        }
+        else if name=="encoding" || !local && !embedded { standalone = false; }
         if name=="desktop" || name=="document" || name=="lfs" || name=="process" { location = true; }
     }
     let mut header = "#![forbid(unsafe_code)]\n";

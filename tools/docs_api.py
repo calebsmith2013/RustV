@@ -571,6 +571,7 @@ NATIVE_INTERFACES = {
     "qr": ("adapter.rv",),
     "raster": ("adapter.rv", "filters.rv"),
     "sdl": ("adapter.rv",),
+    "url": ("adapter.rv",),
     "task": ("task_cache.rv", "task_pool.rv", "task_jobs.rv", "task_channels.rv"),
 }
 
@@ -579,6 +580,8 @@ def collect(*, records=None, rustv_functions=None):
     """Collect signatures, optionally recording fields and std functions defined in RustV."""
     index = {}
     lib = with_includes((STDLIB / "lib.rs").read_text(), STDLIB)
+    # Command adapters are shared by the standalone and full native libraries.
+    lib += "\n" + (STDLIB / "command_modules.rv").read_text()
     parent_paths = module_paths(lib)
     inline = dict(re.findall(r"^pub mod (\w+) \{(.*?)^\}", lib, re.MULTILINE | re.DOTALL))
 

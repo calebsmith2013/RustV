@@ -15,7 +15,6 @@ pub mod bytes;
 pub mod color {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/color_host.rs"));
 }
-pub mod env;
 #[allow(dead_code)]
 pub mod error;
 pub mod glob;
@@ -24,7 +23,6 @@ pub mod iter;
 pub mod log;
 #[path = "math_values.rs"]
 pub mod math;
-pub mod parallel;
 use rustv_temp::entropy;
 #[path = "random/random_stream.rs"]
 mod random_stream;
@@ -37,7 +35,6 @@ pub mod seq;
 pub mod stats {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/stats_host.rs"));
 }
-pub mod syntax;
 const RECORD_SELECTION: Option<fn(&'static str)> = None;
 include!("tasks.rs");
 #[path = "text_values.rs"]
@@ -61,14 +58,19 @@ mod unix_process;
 #[path = "csv/csv_format.rs"]
 mod csv_format;
 
-// Internal helpers for RustV protocols and text. These modules expose
-// more operations in the full SDK, including authenticated decryption.
+// In commands, encoding remains internal. The hosted module also
+// provides authenticated decryption and digest operations.
 #[allow(dead_code, unused_imports)]
 #[path = "encoding_values.rs"]
 mod encoding;
-#[allow(dead_code, unused_imports)]
-mod unicode {
+#[allow(unused_imports)]
+#[forbid(unsafe_code)]
+pub mod unicode {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/unicode_host.rs"));
 }
-#[allow(dead_code, unused_imports)]
-mod url;
+include!(concat!(env!("RUSTV_CORE_DIR"), "/command_modules.rs"));
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+pub mod syntax {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/syntax_host.rs"));
+}

@@ -56,8 +56,11 @@ pub mod color {
 pub mod compression {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/compression_host.rs"));
 }
-#[path = "../../stdlib/modules/url.rs"]
-pub mod url;
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+pub mod url {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/url_host.rs"));
+}
 #[path = "../../stdlib/modules/json.rs"]
 pub mod json;
 #[path = "../../stdlib/modules/json/json_scan.rs"]

@@ -33,7 +33,7 @@ fn test_compiler_program_mode() -> result<unit> {
 }
 
 fn test_compiler_native_imports() -> result<unit> {
-    for name in ["time","env","color","glob","syntax","xml","uuid","ids","log"] {
+    for name in ["time","color","glob","xml","uuid","ids","log"] {
         for embedded in [true,false] {
             let (code,_,allowed) = native_headers(program_options(0),[(name,embedded)],false,false);
             test.expect(allowed && text_contains(code,"serial::"),"standalone adapter");
@@ -53,15 +53,30 @@ fn test_compiler_native_imports() -> result<unit> {
             }
         }
     }
-    for partial in ["url","unicode","encoding"] {
+    for name in ["url","unicode","env","db","syntax"] {
+        for flag in [true,false] {
+            let import = (name,flag);
+            let (single,_,yes) = native_headers(program_options(0),[import],false,false);
+            test.expect(yes && text_contains(single,"serial::"),"local command with a host adapter");
+            let (jobs,_,workers) = native_headers(program_options(3),[import],false,false);
+            test.expect(workers && text_contains(jobs,"parallel::"),"child job in command");
+            let blocked = ("encoding",true);
+            for combo in [[blocked,import],[import,blocked]] {
+                let (mixed,_,selected) = native_headers(program_options(0),combo,false,false);
+                test.expect(!selected && !text_contains(mixed,"serial::"),"partial SDK overrides command selection");
+            }
+        }
+    }
+    for partial in ["encoding"] {
         let (header,_,standalone) = native_headers(program_options(0),[(partial,true)],false,false);
         test.equal(standalone,false);
         test.expect(!text_contains(header,"serial::"),"incomplete embedded module");
     }
     trials(|n| {
-        let excluded = ["url","unicode","encoding"][n%3];
+        let local = ["url","unicode","env","db","syntax","time","color","glob","xml","uuid","ids","log"][n%12];
+        let excluded = "encoding";
         for child in [0,3] {
-            for extra in [[(excluded,true)],[("io",false)],[("math",true),("net",false)]] {
+            for extra in [[(excluded,true),(local,false)],[("io",false)],[(local,false),("net",false)]] {
                 let (plain,_,selected) = native_headers(program_options(child),extra,false,false);
                 test.equal(selected,false);
                 test.equal(plain,"#![forbid(unsafe_code)]\nuse rustv_std::prelude::*;\n");

@@ -1,0 +1,35 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Commands and hosted programs use the same query builder, OS-dependent
+// values, bounded iterators and URL parser. No service libraries here.
+#[forbid(unsafe_code)]
+#[allow(unused, nonstandard_style)]
+pub mod db {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/db.rs"));
+    pub type Config = rv_Config;
+    pub type Dialect = rv_Dialect;
+    pub type Remote = rv_Remote;
+    pub type Statement = rv_Statement;
+    pub type Table = rv_Table;
+}
+
+#[forbid(unsafe_code)]
+pub mod env {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/env_host.rs"));
+}
+
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+pub mod parallel {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/parallel.rs"));
+}
+
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+pub mod url {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/url_host.rs"));
+}

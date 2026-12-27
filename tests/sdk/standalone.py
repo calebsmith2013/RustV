@@ -74,7 +74,14 @@ def check(kit, work):
     run(compiler, "build", source, "-o", app)
     assert run(app).stdout.splitlines() == [f"joined {n}" for n in (3, 0, 1, 2)] + ["done"]
 
-    for name, expected in (("task_jobs", "tasks"), ("task_scope", "scoped"),
+    # Check the adapters through a relocated four-library kit. The command
+    # has no access to the full SDK or its transport dependencies.
+    assert {"db", "env", "parallel", "syntax", "unicode", "url"} <= set(modules)
+    shutil.copyfile(ROOT / "tests/programs/runtime/command_data.rv", source)
+    run(compiler, "build", source, "-o", app)
+    assert run(app).stdout == "Café / greet\n"
+
+    for name, expected in (("command_pool", "file 2. 1"), ("task_jobs", "tasks"), ("task_scope", "scoped"),
                            ("task_pools", "pool scopes"), ("task_stats", "ok"),
                            ("parallel", "parallel iterators"), ("local_services", "utilities"),
                            ("standalone_syntax", "syntax")):
@@ -108,7 +115,7 @@ fn main() {
     assert len(jobs) == 2, jobs
     assert all(events == [("INFO", "start"), ("WARN", "end")] for events in jobs.values()), jobs
 
-    for module in ("test", "net", "encoding", "url", "unicode", "io"):
+    for module in ("test", "net", "encoding", "mysql", "postgres", "io"):
         for body in ("", "spawn sleep(1);"):
             source.write_text(f"use std {module}; fn main() {{ {body} }}", encoding="utf-8")
             issue = run(compiler, "check", source, status=1)

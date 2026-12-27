@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A source indexer needs neither a database connection nor an event loop.
+// Keep the query text independent of the user-supplied function name.
+use std db;
+use std env;
+use std syntax;
+use std unicode;
+use std url;
+
+fn main() -> result<unit> {
+    if env.os() == "" || env.process_id() == 0 { return err("missing process information"); }
+    let project = url.parse("https://BÜCHER.example/source/main.rs")?;
+    if url.host(project) != some("xn--bcher-kva.example") { return err("host normalization"); }
+    let path = url.resolve(project,"../index")?;
+    if url.text(path) != "https://xn--bcher-kva.example/index" { return err("index path"); }
+    let title = unicode.normalize("Cafe\u{301}","NFC")?;
+    if title != "Café" { return err("title normalization"); }
+    let tree = syntax.parse("rust","fn greet() { hello(); }")?;
+    let functions = syntax.nodes(tree,["function_item"],8);
+    if list_len(functions) != 1 { return err("expected one declaration"); }
+    let node = option_ok_or(syntax.field(functions[0],"name"),"missing function name")?;
+    let symbol = syntax.text(node,64);
+    let query = db.select_by(db.Dialect::Postgres,"symbols",["file"],"name",symbol)?;
+    if query.sql != "SELECT \"file\" FROM \"symbols\" WHERE \"name\" = $1" ||
+       query.values != [some("greet")] { return err("wrong query"); }
+    print(title+" / "+symbol);
+    ok(())
+}

@@ -16,7 +16,7 @@ Run iterator work on a pool. Import with `use std parallel;`.
 
 [`parallel.rv`](parallel.rv)
 
-The [SDK adapter](../../stdlib/modules/parallel.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/command_modules.rv) links the implementation to the native runtime.
 
 ## Tests
 

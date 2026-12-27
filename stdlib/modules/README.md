@@ -15,6 +15,12 @@ beside this file and declare them in the host that needs them.
 pools with both runtimes. The full SDK also records selection events
 for controlled-clock tests.
 
+[command_modules.rv](command_modules.rv) connects the full and standalone
+kits to [environment values](env/README.md), the [URL adapter](url/README.md),
+[bound SQL](../../core/database/README.md) and [parallel iterators](../../core/parallel/README.md).
+Both also include the [syntax worker](syntax/README.md). The portable
+library without the full feature leaves that worker out.
+
 [standalone.rs](standalone.rs) connects the same generated bodies to the
 standalone runtime. It uses [encoding_values.rs](encoding_values.rs) for
 scalar operations needed inside protocols and shared digests for UUIDs. The full [encoding.rs](encoding.rs)

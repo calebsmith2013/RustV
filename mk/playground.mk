@@ -23,9 +23,9 @@ WEB_SDK_SOURCES := build/storage_host.rs build/browser_saves.rs build/visual/pol
     csv/csv_format.rs hash.rs json/record_nodes.rs \
     toml_host.rs uuid.rs) \
     bootstrap/texture.rs $(SDL_ADAPTERS) $(IMAGE_ADAPTERS)
-WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs bytes/byte_storage.rs bytes/byte_segments.rs url.rs seq.rs \
+WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs bytes/byte_storage.rs bytes/byte_segments.rs seq.rs \
     types/seq_types.rs) build/cli.rs build/docopt.rs build/grid.rs build/seq.rs
-WEB_SDK_SOURCES += build/encoding.rs stdlib/modules/encoding.rs build/url.rs build/url_scope.rs build/uuid.rs
+WEB_SDK_SOURCES += build/encoding.rs stdlib/modules/encoding.rs build/url.rs build/url_host.rs build/url_scope.rs build/uuid.rs
 WEB_SDK_SOURCES += build/visual/light_pass.rs build/light_pass.rs build/csv.rs build/unicode_text.rs build/playground_toml.rs \
     build/color.rs build/qr.rs build/raster.rs
 WEB_SDK_SOURCES += build/docopt_host.rs build/stats_population.rs build/series_host.rs build/stats_types.rs build/stats_series.rs

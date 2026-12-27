@@ -24,17 +24,7 @@ pub mod compression {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/compression_host.rs"));
 }
 pub mod crypto;
-#[allow(unused, nonstandard_style)]
-pub mod db {
-    use crate as rustv_modules;
-    use rustv_std::prelude::*;
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/db.rs"));
-    pub type Config = rv_Config;
-    pub type Dialect = rv_Dialect;
-    pub type Remote = rv_Remote;
-    pub type Statement = rv_Statement;
-    pub type Table = rv_Table;
-}
+include!(concat!(env!("RUSTV_CORE_DIR"), "/command_modules.rs"));
 #[cfg(feature = "full")]
 #[allow(unused, nonstandard_style)]
 pub mod mssql {
@@ -117,9 +107,12 @@ pub mod math;
 pub mod http_listener {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/http_listener.rs"));
 }
-pub mod parallel;
 #[cfg(feature = "full")]
-pub mod syntax;
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+pub mod syntax {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/syntax_host.rs"));
+}
 #[path = "regex/regex_text.rs"]
 mod regex_text;
 #[path = "regex/replace.rs"]
@@ -137,7 +130,6 @@ use rustv_zstd as zstandard;
 pub mod json;
 #[path = "json/json_scan.rs"]
 mod json_scan;
-pub mod url;
 #[cfg(feature = "full")]
 pub mod http;
 #[path = "csv/csv_format.rs"]
@@ -285,7 +277,6 @@ pub mod fs {
         pub p_children: RvList<String>,
     }
 }
-pub mod env;
 
 #[cfg(unix)]
 #[path = "platform/unix_process.rs"]

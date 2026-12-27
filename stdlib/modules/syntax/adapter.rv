@@ -1,13 +1,6 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Source ownership and worker dispatch for std syntax.
-#![allow(
-    dead_code,
-    unused_parens,
-    unused_braces,
-    non_camel_case_types,
-    non_snake_case,
-    non_upper_case_globals
-)]
+// Source ownership and worker dispatch for std syntax.
 use crate as rustv_modules;
 use rustv_std::prelude::*;
 
@@ -25,18 +18,20 @@ mod host {
     use crate::text::View;
     use rustv_std::{prelude::TaskFuture, worker, RvList};
 
-    type Events = (RvList<Span>, RvList<u64>, RvList<String>, RvList<String>);
+    type Events = (RvList<Span>, RvList<int>, RvList<text>, RvList<text>);
 
-    pub(super) fn rv_scan(language: String, source: View) -> TaskFuture<Result<Events, String>> {
+    // Run the grammar on the worker selected by the host.
+    // Keep the UTF-8 view alive while extracting byte offsets, node kinds and field names.
+    pub(super) fn rv_scan(text language, View source) -> TaskFuture<result<Events, text>> {
         Box::pin(worker(move || {
             let source = source.as_str();
             let (hits, kinds, fields) =
-                super::engine::rv__named(language, source.as_bytes().into(), source.len() as u64)?;
-            let count = hits.as_slice().len();
+                super::engine::rv__named(language, source.as_bytes().into(), len(source) as int)?;
+            let count = len(hits.as_slice());
             let mut spans = Vec::with_capacity(count);
             let mut depths = Vec::with_capacity(count);
             for hit in hits.as_slice() {
-                spans.push(Span {
+                push(spans, Span {
                     p_kind: hit.p_kind,
                     p_field: hit.p_field,
                     p_start: hit.p_start.p_at,
@@ -44,9 +39,9 @@ mod host {
                     p_first_row: hit.p_start.p_row,
                     p_last_row: hit.p_end.p_row,
                 });
-                depths.push(hit.p_depth);
+                push(depths, hit.p_depth);
             }
-            Ok((
+            ok((
                 RvList::new(spans),
                 RvList::new(depths),
                 RvList::new(kinds.into_vec()),

@@ -4,6 +4,7 @@ Programs for channel behavior, cancellation, deadlines and controlled clocks.
 
 - [`local_services.rv`](local_services.rv) runs native utilities without the shared executor.
 - [`standalone_syntax.rv`](standalone_syntax.rv) checks the standalone parser separately from portable utilities.
+- [`command_pool.rv`](command_pool.rv) normalizes Unicode text on two workers and stops partway through a batch.
 - [`task_channels.rv`](task_channels.rv)
 - [`task_clock.rv`](task_clock.rv)
 - [`task_deadlines.rv`](task_deadlines.rv)

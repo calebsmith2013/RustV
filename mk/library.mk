@@ -330,6 +330,11 @@ build/parquet_browser.rs: stdlib/parquet/browser.rv
 build/parquet_writer.rs: stdlib/parquet/writer.rv
 build/parquet_storage_adapter.rs: stdlib/parquet/storage.rv
 NATIVE_ADAPTERS += build/rustv_parquet.rs build/parquet_browser.rs build/parquet_writer.rs build/parquet_storage_adapter.rs
+build/command_modules.rs: stdlib/modules/command_modules.rv
+build/env_host.rs: stdlib/modules/env/adapter.rv
+build/syntax_host.rs: stdlib/modules/syntax/adapter.rv
+build/url_host.rs: stdlib/modules/url/adapter.rv
+NATIVE_ADAPTERS += build/command_modules.rs build/env_host.rs build/syntax_host.rs build/url_host.rs
 build/color_host.rs: stdlib/modules/color/adapter.rv
 build/compression_host.rs: stdlib/modules/compression/adapter.rv
 build/gzip_memory.rs: stdlib/modules/compression/gzip_memory.rv

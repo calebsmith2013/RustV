@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Request less than one full sequence of batches. The owning command
+// must close the workers even when the consumer stops early.
+use std parallel;
+use std task;
+use std iter;
+use std unicode;
+
+fn main() -> result<unit> {
+    let pool = task.pool(2)?;
+    let names = iter.from_list(["ﬁle","⒉","①","last"]);
+    let words = parallel.try_map(pool,names,|name| unicode.normalize(name,"NFKC"));
+    let first = iter.try_collect(iter.take(words,3));
+    task.close_pool(pool)?;
+    let items = first?;
+    if items != ["file","2.","1"] { return err("partial final batch"); }
+    print(text_join(items," "));
+    ok(())
+}

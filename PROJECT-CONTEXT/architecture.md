@@ -493,6 +493,17 @@ part of `tests/stages/runtime_selection.py`. Keep the parser probe
 `standalone_syntax.rv` separate. The portable installer runs the same
 utilities but excludes `std syntax` in `bootstrap/targets.rs`. Both probes
 execute in `tests/sdk/standalone.py`.
+
+`stdlib/modules/command_modules.rv` shares the `env`, `db`, `parallel` and
+`url` bindings. The native kit also exposes `unicode` and `syntax`.
+Keep their selection explicit in `compiler/entrypoints.rv` and the
+independent bootstrap predicate. For example, a native command can
+resolve an internationalized URL even though the synchronous export has
+only segment and address operations. `encoding` remains internal to the
+command kit because its hosted functions need extra libraries.
+`tests/programs/runtime/command_data.rv` exercises real calls after the
+four local libraries move. `tests/programs/concurrency/command_pool.rv`
+checks early termination on a worker pool.
 The RustV loop in `core/runtime/blocking_jobs.rv` polls one future. The
 adapter in `stdlib/modules/task/task_serial.rv` keeps a private pending bit
 and condition variable. A wake before the wait is retained, duplicate wakes

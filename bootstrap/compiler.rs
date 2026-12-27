@@ -490,8 +490,9 @@ impl Libraries {
             // module. Keep the native executor available for those imports.
             && self.standard.iter().all(|name| {
                 matches!(name.as_str(), "task" | "stats" | "parallel" | "time" | "env" |
-                         "color" | "glob" | "syntax" | "xml" | "uuid" | "ids" | "log") ||
-                    (!matches!(name.as_str(), "url" | "unicode" | "encoding") && synchronous::supports(name))
+                         "color" | "glob" | "syntax" | "xml" | "uuid" | "ids" | "log" |
+                         "db" | "unicode" | "url") ||
+                    (name != "encoding" && synchronous::supports(name))
             })
     }
 

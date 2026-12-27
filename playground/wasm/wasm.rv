@@ -19,8 +19,11 @@ mod polygons;
 #[path = "../../stdlib/modules/random/seeded.rs"]
 mod seeded;
 use seeded as random;
-#[path = "../../stdlib/modules/url.rs"]
-mod url;
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+mod url {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/url_host.rs"));
+}
 #[path = "../../stdlib/modules/regex/regex_text.rs"]
 mod regex_text;
 #[path = "../../stdlib/modules/math_values.rs"]

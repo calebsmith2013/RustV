@@ -271,6 +271,9 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("child_jobs", [core_source("child_jobs")], "emit-module")
     translate("task_error", [ROOT / "stdlib/modules/task/task_error.rv"], "project", "lower")
     translate("storage_host", [ROOT / "stdlib/modules/storage/adapter.rv"], "project", "lower")
+    translate("command_modules", [ROOT / "stdlib/modules/command_modules.rv"], "project", "lower")
+    for name in ("env", "syntax", "url"):
+        translate(name + "_host", [ROOT / "stdlib/modules" / name / "adapter.rv"], "project", "lower")
     translate("shared_modules", [ROOT / "stdlib/modules/shared_modules.rv"], "project", "lower")
     for name, adapter in (
             ("docopt_host", "docopt/adapter.rv"),

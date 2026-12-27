@@ -2,6 +2,7 @@
 
 Fixtures for command parsing, terminal streams, structured errors and the Test Lab index. The contract recipe supplies the dashboard sources for the index test.
 
+- [`command_data.rv`](command_data.rv) indexes source files and prepares a parameterized query in the standalone SDK.
 - [`cli_parser.rv`](cli_parser.rv)
 - [Unix filesystem counter layout](space_layout.c)
 - [Windows private file layout](private_layout.c)

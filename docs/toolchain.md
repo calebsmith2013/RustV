@@ -816,6 +816,14 @@ covers imports available to commands, including `std task`, `std stats`,
 `std parallel`, `std log`, `std time`, `std env`, `std glob`, `std ids` and `std uuid`.
 Run `build/standalone-sdk/rustv run tests/programs/concurrency/local_services.rv`
 to check clocks, identifiers, colors, file patterns, XML and syntax trees.
+
+Try the [source indexer](../tests/programs/runtime/command_data.rv)
+with `build/standalone-sdk/rustv run tests/programs/runtime/command_data.rv`.
+It reads process information, normalizes a name and URL, finds a function
+with `std syntax` and prepares a bound PostgreSQL query with `std db`.
+Live database connections require the full SDK.
+Use [a worker pool](../tests/programs/concurrency/command_pool.rv) with
+`std parallel` to process inputs in batches.
 Tasks launched with `spawn` can call these modules too. See
 [how the compiler chooses a runtime](#startup-for-short-commands).
 
@@ -1095,8 +1103,10 @@ memory in KiB (largest individual process on Linux and macOS, otherwise
 ### Startup for short commands
 
 A standalone native program can run on the calling thread if all its source
-files are RustV, it uses no `spawn` and it imports only
-[modules available to synchronous hosts](cli.md#list-available-imports).
+files are RustV, it uses no `spawn` and it stays within the serial modules
+of the [standalone kit](#build-a-standalone-command-sdk). These include
+`std db`, `std env`, `std syntax`, `std unicode` and `std url`. The
+[synchronous export](cli.md#list-available-imports) has its own import list.
 It can still suspend. RustV waits for a wakeup on the calling thread.
 In this mode `sleep` pauses that thread, file operations run there and
 `print` and `stderr` write directly. The entry point starts no scheduler.
@@ -1109,7 +1119,7 @@ without `spawn`. Groups, channels and table summaries can start work
 while the main function waits. For example, run
 `build/standalone-sdk/rustv run tests/programs/concurrency/task_stats.rv`
 to summarize two columns in parallel.
-Imports of `std url`, `std unicode`, `std encoding` or a shared service
+Imports of `std encoding` or a shared service
 such as `std io` keep the shared runtime, as do Lantern programs and
 applications embedded in a host.
 

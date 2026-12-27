@@ -13,7 +13,7 @@ Inspect source code with syntax trees. Import with `use std syntax;`.
 
 [`syntax_arena.rv`](syntax_arena.rv) [`syntax_cpp.rv`](syntax_cpp.rv) [`syntax_engine.rv`](syntax_engine.rv) [`syntax_external.rv`](syntax_external.rv) [`syntax_languages.rv`](syntax_languages.rv) [View all sources](.)
 
-The [SDK adapter](../../stdlib/modules/syntax.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/syntax/adapter.rv) links the implementation to the native runtime.
 
 ## Tests
 
