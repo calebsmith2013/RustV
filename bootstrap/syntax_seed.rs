@@ -1276,3 +1276,27 @@ pub(super) fn rv_invocation_expression(
         }
     }
 }
+
+pub(super) fn rv_error_target(target: String) -> bool {
+    matches!(target.as_str(), "rustv_modules::error::rv_here" | "rustv_modules::error::rv_trace")
+}
+
+pub(super) fn rv_error_call(index: u64, arguments: String) -> String {
+    let site = format!("__RUSTV_ERROR_SITES[{index}]");
+    if arguments.is_empty() {
+        format!("rustv_modules::error::here({site})")
+    } else {
+        format!("rustv_modules::error::trace({arguments},{site})")
+    }
+}
+
+pub(super) fn rv_error_value(index: u64, arguments: String, synchronous: bool) -> String {
+    let call = rv_error_call(index, arguments);
+    if synchronous { call } else { format!("std::future::ready({call})") }
+}
+
+pub(super) fn rv_error_reference(index: u64, arity: u64, synchronous: bool) -> String {
+    let args = (0..arity).map(|i| format!("arg{i}")).collect::<Vec<_>>().join(",");
+    let call = rv_error_value(index, args.clone(), synchronous);
+    format!("|{args}| {call}")
+}

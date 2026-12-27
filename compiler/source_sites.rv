@@ -99,3 +99,35 @@ fn trace_expression(TraceStep step, int index, text body) -> text {
         }
     }
 }
+
+// Local functions with these names keep the ordinary call path.
+fn error_target(text target) -> bool {
+    match target {
+        "rustv_modules::error::rv_here" | "rustv_modules::error::rv_trace" { true }
+        _ { false }
+    }
+}
+
+// Only the parser assigns a slot. Never deduplicate nested calls or
+// register another slot each time a callback is invoked.
+fn error_call(int index, text arguments) -> text {
+    let site = "__RUSTV_ERROR_SITES[" + int_text(index) + "]";
+    if arguments == "" { return "rustv_modules::error::here(" + site + ")"; }
+    text_join(["rustv_modules::error::trace(",arguments,",",site,")"],"")
+}
+
+// A stored or forwarded error helper returns a ready future in async code.
+fn error_value(int index, text arguments, bool synchronous) -> text {
+    let call = error_call(index,arguments);
+    if synchronous { call } else { "std::future::ready(" + call + ")" }
+}
+
+fn error_reference(int index, int arity, bool synchronous) -> text {
+    let mut arguments = "";
+    for i in 0..arity {
+        if i != 0 { text_append(arguments,","); }
+        text_append(arguments,"arg" + int_text(i));
+    }
+    let body = error_value(index,arguments,synchronous);
+    text_join(["|",arguments,"| ",body],"")
+}

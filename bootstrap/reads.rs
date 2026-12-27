@@ -217,6 +217,20 @@ impl Reads<'_> {
         args: &[String],
     ) -> Option<String> {
         let by_index = match (target, args.len()) {
+            ("rv_list_len", 1) => {
+                let place = self.scope.simple_place(words)?;
+                let method = if self.scope.local_list(&words[0]) { "Vec::len" } else { "RvList::len" };
+                return Some(format!("({method}(&{place}) as u64)"));
+            }
+            ("rv_is_some" | "rv_is_none" | "rv_is_ok" | "rv_is_err", 1) => {
+                let place = self.scope.simple_place(words)?;
+                let kind = if matches!(target, "rv_is_some" | "rv_is_none") {
+                    "::core::option::Option"
+                } else {
+                    "::core::result::Result"
+                };
+                return Some(format!("{kind}::{}(&{place})", &target[3..]));
+            }
             // Integer conversions cannot suspend. Keep the typed runtime
             // entry points and borrow simple text for a direct parse.
             ("rv_int_text" | "rv_i64_text", 1) => {

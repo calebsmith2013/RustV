@@ -1884,10 +1884,9 @@ impl Parser {
             };
             self.declarations.typing.function_reference(&callback, pos, self.words.pos, &slots);
             self.declarations.callback(pos, &callback, arity);
-            if Self::uses_site(&callback) {
-                let args = (0..arity).map(|i| format!("arg{i}")).collect::<Vec<_>>();
-                let call = self.site_value(pos, &args);
-                return Ok(format!("|{}| {call}", args.join(",")));
+            if syntax::rv_error_target(callback.clone()) {
+                let index = self.error_site(pos);
+                return Ok(syntax::rv_error_reference(index, arity as u64, self.synchronous));
             }
             return Ok(self.direct_reference(callback, &suffix, arity));
         }
@@ -2608,23 +2607,10 @@ impl Parser {
         self.resolved_call(pos, target, "", &[], scope, loop_source)
     }
 
-    fn uses_site(target: &str) -> bool {
-        matches!(target, "rustv_modules::error::rv_here" | "rustv_modules::error::rv_trace")
-    }
-
-    fn site_value(&mut self, pos: usize, args: &[String]) -> String {
-        let call = self.source_site(pos, args);
-        if self.synchronous { call } else { format!("std::future::ready({call})") }
-    }
-
-    fn source_site(&mut self, pos: usize, args: &[String]) -> String {
-        let site = format!("__RUSTV_ERROR_SITES[{}]", self.error_sites.len());
+    fn error_site(&mut self, pos: usize) -> u64 {
+        let index = self.error_sites.len();
         self.error_sites.push(pos);
-        if args.is_empty() {
-            format!("rustv_modules::error::here({site})")
-        } else {
-            format!("rustv_modules::error::trace({},{site})", args.join(","))
-        }
+        index as u64
     }
 
     #[cfg(rv_scanner)]
@@ -2655,8 +2641,8 @@ impl Parser {
         }
         let start = self.words.pos + 1;
         let Arguments { setup, values: args, omitted, call } = self.call_arguments(&target, scope, pos, slots)?;
-        if Self::uses_site(&target) {
-            let call = self.source_site(pos, &args);
+        if syntax::rv_error_target(target.clone()) {
+            let call = syntax::rv_error_call(self.error_site(pos), args.join(","));
             return Ok(named_arguments::with_setup(setup, call));
         }
         // A record can share a helper's name. Its constructor must take
@@ -2726,29 +2712,6 @@ impl Parser {
             return Ok(named_arguments::with_setup(setup, retry));
         }
         let args = args.join(",");
-        // Inspect fields directly. Cloning a record's text or collection to
-        // test its discriminant would make polling a large result expensive.
-        let inspect = match target.as_str() {
-            "rv_list_len" => Some("RvList::len"),
-            "rv_is_some" => Some("::core::option::Option::is_some"),
-            "rv_is_none" => Some("::core::option::Option::is_none"),
-            "rv_is_ok" => Some("::core::result::Result::is_ok"),
-            "rv_is_err" => Some("::core::result::Result::is_err"),
-            _ => None,
-        };
-        if let Some(inspect) = inspect.filter(|_| builtin) {
-            if let Some(place) = scope.simple_place(&self.words.all[start..self.words.pos - 1]) {
-                if let Some(trace) = &mut self.trace {
-                    trace.borrow_arguments(start, "");
-                }
-                return Ok(if target == "rv_list_len" {
-                    let method = if scope.local_list(&self.words.all[start]) { "Vec::len" } else { inspect };
-                    format!("({method}(&{place}) as u64)")
-                } else {
-                    format!("{inspect}(&{place})")
-                });
-            }
-        }
         let target = if complete_source { syntax::rv_loop_target(target) } else { target };
         let relay = scope.callback_refs && self.declarations.callback_body(&target);
         // The async entry remains available for spawn and stored values.

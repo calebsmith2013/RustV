@@ -381,6 +381,14 @@ nested records, argument ordering and recursive shadowing. `tests/compiler/synch
 The SDK exposes `core/json/json_value.rv` through `stdlib/modules/json/json_model.rs`.
 Cloning a JSON value shares the list and map allocations. `read_json` in
 `compiler/reads.rv` inspects a binding, field or simple list entry directly.
+For `list_len` and option or result tests, use only a single resolved
+binding or field path. A local vector and an SDK list need different
+length calls. Keep subscripts and computed arguments on the usual path.
+Mirror these rules in `bootstrap/reads.rs`. For `error.here` and
+`error.trace`, register the position of the call or callback reference
+before `compiler/source_sites.rv` emits its body. A callback retains
+that slot on every invocation. Check `python3 tools/contracts.py
+compiler.borrowed compiler.source_sites language.source_sites` at all stages.
 For `json.get` and `json.pointer`, borrow only a literal key or a second
 simple field path and clone the selected value. A computed key can
 change the input, so preserve the normal call in that case. Keep numeric,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // After a call passes checking, lower a complete set of read-only operands
 // together. Returning none preserves normal evaluation and snapshots.
-enum ReadOp { Pass, Numeric, Parse, Join, Text, Bytes, Reference, Index, Key }
+enum ReadOp { Pass, Numeric, Parse, Join, Text, Bytes, Reference, Inspect, Index, Key }
 
 fn read_operation(text target, int count) -> ReadOp {
     if count == 1 {
@@ -11,6 +11,7 @@ fn read_operation(text target, int count) -> ReadOp {
             "rustv_modules::text::rv_byte_len" | "rustv_modules::text::rv_char_count" |
             "rustv_modules::text::rv_ascii_digits" | "rustv_modules::text::rv_ascii_hex" { ReadOp::Text }
             "rustv_modules::bytes::rv_len" { ReadOp::Bytes }
+            "rv_list_len" | "rv_is_some" | "rv_is_none" | "rv_is_ok" | "rv_is_err" { ReadOp::Inspect }
             "rustv_modules::text::rv_view_len" |
             "rv_list_first" | "rv_list_last" | "rv_map_len" | "rv_set_len" { ReadOp::Reference }
             _ { ReadOp::Pass }
@@ -171,6 +172,24 @@ fn read_pair(bool index, text target, list<ReadToken> tokens, text argument) -> 
     some(text_join([reader, "(", first, ",", second, ")"], ""))
 }
 
+// Test a discriminant or take a length without copying the payload. Never
+// evaluate a subscript, callback or expression a second time.
+fn read_inspection(text target, list<ReadToken> tokens) -> option<text> {
+    let place = read_place(tokens, 0, list_len(tokens))?;
+    if target == "rv_list_len" {
+        let method = if tokens[0].local { "Vec::len" } else { "RvList::len" };
+        return some(text_join(["(",method,"(&",place,") as u64)"],""));
+    }
+    let method = match target {
+        "rv_is_some" { "::core::option::Option::is_some" }
+        "rv_is_none" { "::core::option::Option::is_none" }
+        "rv_is_ok" { "::core::result::Result::is_ok" }
+        "rv_is_err" { "::core::result::Result::is_err" }
+        _ { return none(); }
+    };
+    some(text_join([method,"(&",place,")"],""))
+}
+
 fn read_value(ReadOp op, text target, list<ReadToken> tokens, text argument) -> option<text> {
     let end = list_len(tokens);
     match op {
@@ -191,6 +210,7 @@ fn read_value(ReadOp op, text target, list<ReadToken> tokens, text argument) -> 
             none()
         }
         ReadOp::Bytes { read_buffer(true, target, tokens) }
+        ReadOp::Inspect { read_inspection(target, tokens) }
         ReadOp::Reference {
             let first = read_reference(tokens, 0, end)?;
             if target == "rustv_modules::text::rv_view_len" {

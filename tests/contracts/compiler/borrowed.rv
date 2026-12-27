@@ -252,3 +252,35 @@ fn test_compiler_comparison_order() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_inspection_calls() -> result<unit> {
+    trials(|n| {
+        let name = "r"+int_text(n);
+        let member = "field"+int_text(draw(n,0));
+        let place = "p_"+name+".p_"+member+".1";
+        let words = [name,".",member,".","1"];
+        let field = read_fixture(words,name,member,false);
+        let argument = "cannot_repeat()";
+        for local in [true,false] {
+            let vector = read_fixture([name],name,member,local);
+            let len = if local { "Vec::len" } else { "RvList::len" };
+            test.equal(lowered_read("rv_list_len",1,vector,argument),some("("+len+"(&p_"+name+") as u64)"));
+        }
+        test.equal(lowered_read("rv_list_len",1,field,argument),some("(RvList::len(&"+place+") as u64)"));
+        for (test_name,kind) in [("is_some","option::Option"),("is_none","option::Option"),
+                                 ("is_ok","result::Result"),("is_err","result::Result")] {
+            let code = "::core::"+kind+"::"+test_name+"(&"+place+")";
+            let target = "rv_"+test_name;
+            test.equal(lowered_read(target,1,field,argument),some(code));
+            test.equal(lowered_read(target,1,read_fixture([..words,","],name,member,false),argument),some(code));
+        }
+        for target in ["rv_list_len","rv_is_some","rv_is_none","rv_is_ok","rv_is_err"] {
+            for arity in [0,2,3] { test.equal(lowered_read(target,arity,field,argument),none()); }
+            for bad in [list<text>(),["global"],[name,"."],[name,"(",")"],[name,"[","0","]"]] {
+                test.equal(lowered_read(target,1,read_fixture(bad,name,member,false),argument),none());
+            }
+            test.equal(read_inspection(target+name,field),none());
+        }
+        ok(())
+    })
+}

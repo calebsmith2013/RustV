@@ -115,3 +115,31 @@ fn test_compiler_trace_expressions() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_error_sites() -> result<unit> {
+    trials(|n| {
+        let index = draw(n,0);
+        let site = "__RUSTV_ERROR_SITES["+int_text(index)+"]";
+        let module = "rustv_modules::error::";
+        for name in ["rv_here","rv_trace"] {
+            test.expect(error_target(module+name),"resolved error function");
+            for other in [name,"other::"+name,module+name+int_text(n),module+"rv_raise"] {
+                test.expect(!error_target(other),"unrelated function");
+            }
+        }
+        let here = module+"here("+site+")";
+        let trace = module+"trace(arg0,"+site+")";
+        test.equal(error_call(index,""),here);
+        test.equal(error_value(index,"arg0",false),"std::future::ready("+trace+")");
+        test.equal(error_value(index,"arg0",true),trace);
+        test.equal(error_call(index,"report(a,b)"),module+"trace(report(a,b),"+site+")");
+        test.equal(error_reference(index,0,true),"|| "+here);
+        test.equal(error_reference(index,0,false),"|| std::future::ready("+here+")");
+        test.equal(error_reference(index,1,true),"|arg0| "+trace);
+        test.equal(error_reference(index,1,false),"|arg0| std::future::ready("+trace+")");
+        // Pending arity diagnostics still need the whole argument list.
+        test.equal(error_reference(index,3,true),
+                   "|arg0,arg1,arg2| "+module+"trace(arg0,arg1,arg2,"+site+")");
+        ok(())
+    })
+}

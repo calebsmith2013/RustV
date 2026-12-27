@@ -22,7 +22,8 @@ interfaces, SDK location helper and application wrapper. [Program checks](../tes
 exercise partial modules and host, engine and standalone modes.
 
 [Source locations](source_sites.rv) maps token offsets to lines and columns
-for errors, runtime frames and test failures. [The contracts](../tests/contracts/compiler/source_sites.rv)
+for errors, runtime frames and test failures. A callback captures its
+reference site. [The contracts](../tests/contracts/compiler/source_sites.rv)
 check ordering, path quoting and synchronous and asynchronous frames.
 
 [Call values](call_values.rv) emits typed option, result and record constructors
@@ -33,6 +34,10 @@ synchronous and asynchronous output.
 [Invocations](invocations.rv) plans and emits calls, numeric widenings and
 loop views. [Dispatch checks](../tests/contracts/compiler/dispatch.rv)
 cover callback forwarding, default arguments and nested call locations.
+
+[Read-only calls](reads.rv) takes list lengths and tests option and result
+fields in place. [Borrow checks](../tests/contracts/compiler/borrowed.rv)
+cover local vectors, shared lists and arguments with side effects.
 
 [Subscripts](subscripts.rv) chooses between owned and borrowed list reads,
 emits text and collection slices and copies projected fields when required.

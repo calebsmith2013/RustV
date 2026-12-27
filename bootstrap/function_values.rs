@@ -7,7 +7,6 @@ use std::collections::BTreeMap;
 #[cfg(not(rv_scanner))]
 use std::fmt::Write;
 
-#[cfg(rv_scanner)]
 use super::syntax;
 
 #[cfg(rv_scanner)]
@@ -312,8 +311,8 @@ impl Parser {
         }
         let callbacks = self.declarations.reference_slots(&target);
         let (params, args, mut inputs) = reference_arguments(arity, &callbacks, self.synchronous, true);
-        let call = if Self::uses_site(&target) {
-            self.site_value(first, &args)
+        let call = if syntax::rv_error_target(target.clone()) {
+            syntax::rv_error_value(self.error_site(first), args.join(","), self.synchronous)
         } else {
             format!("{target}{suffix}({})", args.join(","))
         };

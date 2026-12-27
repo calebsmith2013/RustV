@@ -169,6 +169,7 @@ Input	stdlib.postgres	test_postgres_generated_rows	postgres.columns postgres.dat
 Integrity	stdlib.mysql	test_mysql_result_markers	mysql.execute	Close the stream before another command after malformed metadata or row terminators
 Integrity	compiler.transfers	test_compiler_final_read	compiler.final_read	Reject stale or out-of-range last-use claims and retain values read again
 Integrity	compiler.borrowed	test_compiler_comparison_order	compiler.read_comparison	Check both operand orders and reject unverified indices for borrowed comparisons
+Integrity	compiler.borrowed	test_compiler_inspection_calls	compiler.read_inspection compiler.read_operation compiler.read_value	Inspect local and shared lists and test option or result fields without re-evaluating computed inputs
 Input	compiler.borrowed	test_compiler_buffer_arguments	compiler.read_operation compiler.read_value	Decline borrowed reads for malformed argument lists and computed sources
 Integrity	stdlib.mssql	test_mssql_numeric_fields	mssql.reply	Check fixed and nullable widths, signed values, invalid bits and nonfinite numbers
 Input	stdlib.mssql	test_mssql_variable_fields	mssql.reply	Distinguish empty and null cells, reject invalid UTF-16 and respect declared byte widths
@@ -439,6 +440,7 @@ Integrity	compiler.callbacks	test_callback_emission_ranges	compiler._callback_na
 Limits	compiler.declarations	test_embedded_text_dependencies	compiler.needs_text	Request only the needed embedded text symbols and reject a repeated or unnecessary lookup
 Limits	compiler.source_sites	test_compiler_source_positions	compiler.source_positions	Keep Unicode scalar columns in evaluation order for nested calls and repeated token offsets.
 Integrity	compiler.source_sites	test_compiler_source_tables	compiler.source_table	Preserve file quoting and empty table behavior for frames, explicit errors and assertions.
+Integrity	compiler.source_sites	test_compiler_error_sites	compiler.error_target compiler.error_call compiler.error_value compiler.error_reference	Keep the original error site for direct calls and callbacks through both synchronous and async entries
 Integrity	compiler.source_sites	test_compiler_assertion_sites	compiler.assertion_target compiler.assertion_expression	Attach a location only to calls of the resolved assertion functions.
 Integrity	compiler.source_sites	test_compiler_trace_expressions	compiler.trace_expression	Keep suspending frames live across polls and enter a scalar frame without a future.
 Limits	compiler.diagnostic_spans	test_compiler_token_bounds	compiler.diagnostic_end compiler.diagnostic_fallback	Keep the end of a diagnostic within the source and respect the next token boundary
