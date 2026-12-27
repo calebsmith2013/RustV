@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import vendor_sdk
 import build_portable_sdk
+from package_portable_release import HOSTS
 import sdk_packages
 import syntax_tables
 
@@ -150,12 +151,12 @@ with tempfile.TemporaryDirectory() as td:
                     build / "registry" / f"{package['name']}-{package['version']}")
     # Compare the host macros as well as target dependencies. Different
     # feature flags on syn can produce two incompatible Tokio runtimes.
-    def runtime_graph(data_libs, *extra):
-        base = build_portable_sdk.library_options(sdk_packages.RELEASE, data_libs=data_libs)
+    def runtime_graph(target, data_libs, *, http=False):
+        base = build_portable_sdk.library_options(sdk_packages.RELEASE, target=target, data_libs=data_libs, http=http)
         rows = subprocess.check_output([
             "cargo", "tree", "--locked", "--offline", "--config", build / "vendor.toml",
-            "--manifest-path", ROOT / "stdlib/Cargo.toml", "--target", "x86_64-unknown-linux-gnu",
-            "-p", "rustv_modules", *base, "--no-default-features", *extra,
+            "--manifest-path", ROOT / "stdlib/Cargo.toml", "--target", target,
+            "-p", "rustv_modules", *base, "--no-default-features",
             "--no-dedupe", "--prefix", "depth", "--edges", "normal,build", "--format", "{p} {f}",
         ], env={**os.environ, "CARGO_HOME": str(build / "empty-home")}, text=True)
         start = None
@@ -175,12 +176,13 @@ with tempfile.TemporaryDirectory() as td:
         assert graph, "missing Tokio runtime"
         return graph
 
-    for data_libs in (False, True):
-        kit = runtime_graph(data_libs)
-        http = runtime_graph(data_libs, "--features", "rustv_modules/portable-http")
-        assert kit == http, (kit, http)
-        assert ("io-util" in kit[0][1].split()[-1].split(",")) == data_libs, kit
-        assert any(name.startswith("bytes v") for _, name in kit) == data_libs, kit
+    for target in HOSTS:
+        for data_libs in (False, True):
+            kit = runtime_graph(target, data_libs)
+            http = runtime_graph(target, data_libs, http=True)
+            assert kit == http, (target, kit, http)
+            assert ("io-util" in kit[0][1].split()[-1].split(",")) == data_libs, kit
+            assert any(name.startswith("bytes v") for _, name in kit) == data_libs, kit
 
     # The mirror covers all targets, including BSD.
     # Every binding in crates.txt must also resolve on each native target.

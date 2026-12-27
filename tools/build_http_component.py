@@ -27,12 +27,12 @@ def libraries(kit, host, stage):
     base = kit / "stdlib-deps"
     # Even unrelated features can change Tokio's dependencies on one platform.
     # A second Tokio would look for its own thread-local runtime at first use.
-    selected = library_options(sdk_packages.RELEASE, data_libs=True)
+    selected = library_options(sdk_packages.RELEASE, target=host, data_libs=True, http=True)
     runtime = dependency(kit, "tokio").name
     extra = {}
     required = {"rustls", "rustls_platform_verifier"}
     for event in cargo_events("stdlib/Cargo.toml", directory, env, "-p", "rustv_modules",
-                              *selected, "--no-default-features", "--features", "rustv_modules/portable-http",
+                              *selected, "--no-default-features",
                               "--target", host):
         if event["reason"] == "build-script-executed" and "-windows-" in host:
             for search in event["linked_paths"]:

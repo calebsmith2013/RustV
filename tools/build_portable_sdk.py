@@ -371,13 +371,18 @@ def portable_packages():
     yield from sorted(sdk_packages.PORTABLE)
 
 
-def library_options(packages, *, data_libs=False, headless=False):
+def library_options(packages, *, target, data_libs=False, headless=False, http=False):
     """Select the same base Cargo features for the kit and any runtime extensions."""
     selected = [arg for name in sorted(packages) for arg in ("-p", name)]
     if not headless:
         selected.extend(["--features", "rustv_modules/graphics"])
     if data_libs:
         selected.extend(["--features", "rustv_modules/portable-data"])
+    # Windows certificate verification enables a windows-sys feature
+    # shared with Tokio. Resolve it with the kit or Cargo gives the
+    # optional client a different runtime and thread-local scheduler.
+    if http or ("-windows-" in target and not headless):
+        selected.extend(["--features", "rustv_modules/portable-http"])
     return selected
 
 
@@ -388,7 +393,7 @@ def install_libraries(sdk, target, env, packages, *, data_libs=False, headless=F
     versions = {}
     if packages:
         (sdk / "packages").mkdir()
-    selected = library_options(packages, data_libs=data_libs, headless=headless)
+    selected = library_options(packages, target=target, data_libs=data_libs, headless=headless)
     # Cargo reports host build dependencies alongside the target's libraries.
     # Only proc macros run on the host when compiling applications.
     for event in cargo_events("stdlib/Cargo.toml", directory, env, "-p", "rustv_modules",
@@ -405,6 +410,9 @@ def install_libraries(sdk, target, env, packages, *, data_libs=False, headless=F
         if event["reason"] != "compiler-artifact":
             continue
         name = event["target"]["name"]
+        if name == "rustls_platform_verifier":
+            # Only the HTTP archive supplies the native verifier itself.
+            continue
         for file in map(Path, event["filenames"]):
             if file.suffix == ".rlib" and file.is_relative_to(directory / target):
                 if name in LIBRARIES:

@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
 import build_http_component
+import build_portable_sdk
 import check_staged_sdk
 from docs_api import SDK_PACKAGES
 from docs_guides import GROUPS
@@ -47,6 +48,39 @@ class PackageList(unittest.TestCase):
         self.assertFalse({"reqwest", "hyper"} & {p["name"] for p in locked})
         self.assertEqual([p["version"] for p in locked if p["name"] == "rustls-platform-verifier"],
                          [transport["version"].removeprefix("=")])
+
+    def test_windows_http_shares_runtime_but_installs_verifier_separately(self):
+        for arch in ("x86_64", "aarch64"):
+            with self.subTest(arch=arch), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                kit = root / "kit"
+                kit.mkdir()
+                stage = root / "http"
+                stage.mkdir()
+                host = arch + "-pc-windows-msvc"
+                generated = root / "portable-generated" / host
+                generated.mkdir(parents=True)
+                (generated / "scanner.rs").touch()
+                artifacts = root / "portable-target" / host / "debug/deps"
+                artifacts.mkdir(parents=True)
+                events = []
+                for name in ("rustv_std", "rustv_modules", "tokio", "rustls", "rustls_platform_verifier"):
+                    file = artifacts / f"lib{name}-one.rlib"
+                    file.touch()
+                    events.append(dict(reason="compiler-artifact", target=dict(name=name),
+                                       filenames=[file], manifest_path=ROOT / "stdlib/Cargo.toml"))
+                with patch.object(build_portable_sdk, "BUILD", root), \
+                     patch.object(build_portable_sdk, "cargo_events", return_value=events) as build:
+                    build_portable_sdk.install_libraries(kit, host, {}, (), data_libs=True)
+                base = kit / "stdlib-deps"
+                self.assertIn("rustv_modules/portable-http", build.call_args.args)
+                self.assertTrue((base / "libtokio-one.rlib").is_file())
+                self.assertFalse((base / "librustls_platform_verifier-one.rlib").exists())
+                with patch.object(build_http_component, "BUILD", root), \
+                     patch.object(build_http_component, "cargo_events", return_value=events):
+                    build_http_component.libraries(kit, host, stage)
+                self.assertEqual([file.name for file in (stage / "deps").iterdir()],
+                                 ["librustls_platform_verifier-one.rlib"])
 
     def test_http_keeps_base_features_and_rejects_a_second_runtime(self):
         with tempfile.TemporaryDirectory() as directory:

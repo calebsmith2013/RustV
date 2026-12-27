@@ -205,6 +205,13 @@ for [request checks, encoding, Link parsing and retry policy](migration.md#reque
 in `http_policy.rs` and the request and response operations in `http_client.rs`.
 These use the kit's public URL, JSON and HTTP stream modules. The full
 and optional clients share Tokio, Rustls and the platform verifier.
+On Windows, resolving the verifier enables `Win32_Security_Cryptography`
+on the same `windows-sys` used by Tokio. Resolve `portable-http` when
+building the non-headless Windows kit too, but install the verifier only
+with the client. Keep the check for a different Tokio artifact. Run
+`python3 tests/sdk/vendor_sources.py` to compare the runtime graphs
+on all six hosts and `python3 tests/sdk/sdk_package_list.py` to check
+the base and component archives.
 Test the two builds with `python3 tests/stages/http_client.py` and
 `python3 tests/sdk/http_component.py build/kit build/dist`, including the local
 HTTPS fixture on Linux. `tools/build_http_component.py`
