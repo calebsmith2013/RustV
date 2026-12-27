@@ -188,6 +188,7 @@ with tempfile.TemporaryDirectory() as td:
             assert kit == tested, (target, kit, tested)
             features = kit[0][1].split()[-1].split(",")
             assert "net" not in features, kit
+            assert "test-util" not in features, kit
             assert ("io-util" in features) == data_libs, kit
             assert any(name.startswith("bytes v") for _, name in kit) == data_libs, kit
 

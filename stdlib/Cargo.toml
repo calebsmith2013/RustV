@@ -15,9 +15,13 @@ path = "lib.rs"
 
 [dependencies]
 serde = { version = "1", optional = true, features = ["rc"] }
-tokio = { version = "1", optional = true, features = ["rt-multi-thread", "time", "test-util"] }
+tokio = { version = "1", optional = true, features = ["rt-multi-thread", "time"] }
 [target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies]
 rustv_sys = { path = "../native" }
+
+[dev-dependencies]
+# Paused foreign executors are only used to test embedding a RustV library.
+tokio = { version = "1", features = ["test-util"] }
 
 [profile.dev]
 debug = 0

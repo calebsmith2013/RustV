@@ -430,22 +430,17 @@ mod tests {
 
     #[test]
     fn idle_sockets_expire_at_ninety_seconds_on_the_runtime_clock() {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .start_paused(true)
-            .build()
-            .unwrap()
-            .block_on(async {
-                let pool = Pool::new(Some(2));
-                let peer = Peer { host: "local".into(), tls: false, port: 80 };
-                for _ in 0..2 {
-                    pool.put(peer.clone(), Box::new(duplex(8).0));
-                }
-                tokio::time::advance(Duration::from_millis(89_999)).await;
-                assert!(pool.take(&peer).is_some());
-                tokio::time::advance(Duration::from_millis(1)).await;
-                assert!(pool.take(&peer).is_none());
-            });
+        crate::task_clock_tests::run(async {
+            let pool = Pool::new(Some(2));
+            let peer = Peer { host: "local".into(), tls: false, port: 80 };
+            for _ in 0..2 {
+                pool.put(peer.clone(), Box::new(duplex(8).0));
+            }
+            rustv_std::budget::pause(Duration::from_millis(89_999)).await;
+            assert!(pool.take(&peer).is_some());
+            rustv_std::budget::pause(Duration::from_millis(1)).await;
+            assert!(pool.take(&peer).is_none());
+        });
     }
 
     #[test]

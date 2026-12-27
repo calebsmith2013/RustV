@@ -7,37 +7,39 @@ use std::{
     task::Poll,
     time::Duration,
 };
-use tokio::time::{advance, Instant};
+use rustv_std::budget::{attempt, now, pause as advance};
+use std::process::ExitCode;
 
-fn run(test: impl Future<Output = ()>) {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .start_paused(true)
-        .build()
-        .unwrap()
-        .block_on(test)
+// Use the same thread and virtual timers as a RustV test, including for
+// inputs that cannot cross threads. Keep foreign runtime tests in rustv_std.
+pub(crate) fn run(test: impl Future<Output = ()> + 'static) {
+    let status = rustv_std::test_clock::run(Box::pin(async move {
+        test.await;
+        ExitCode::SUCCESS
+    }));
+    assert_eq!(status, ExitCode::SUCCESS);
 }
 
 #[test]
 fn delays_before_the_first_poll_count_toward_the_deadline() {
     run(async {
         let limit = Duration::from_secs(3);
-        let at = Instant::now() + limit;
+        let at = now() + limit;
         let delayed = timeout(limit, pending::<()>());
         advance(Duration::from_secs(2)).await;
         assert!(delayed.await.is_err());
-        assert_eq!(Instant::now(), at);
+        assert_eq!(now(), at);
         advance(Duration::from_secs(1)).await;
-        let before = Instant::now();
+        let before = now();
         assert!(timeout_at(at, pending::<()>()).await.is_err());
-        assert_eq!(before, Instant::now());
+        assert_eq!(before, now());
     })
 }
 
 #[test]
 fn a_ready_value_can_beat_an_expired_timer_but_not_a_stop_signal() {
     run(async {
-        let expired = Instant::now();
+        let expired = now();
         advance(Duration::from_secs(1)).await;
         struct Owned(Rc<Cell<usize>>);
         let state = Rc::new(Cell::new(0));
@@ -60,15 +62,13 @@ fn a_ready_value_can_beat_an_expired_timer_but_not_a_stop_signal() {
 #[test]
 fn a_busy_job_cannot_starve_the_expired_timer() {
     run(async {
-        let at = Instant::now();
+        let at = now();
         advance(Duration::from_secs(1)).await;
         let polls = Cell::new(0);
         let busy = poll_fn(|cx| {
             polls.set(polls.get() + 1);
             assert!(polls.get() < 3, "job used the timer budget");
-            while let Poll::Ready(permit) = tokio::task::coop::poll_proceed(cx) {
-                permit.made_progress();
-            }
+            while attempt(cx, |_| Poll::Ready(())).is_ready() {}
             Poll::<()>::Pending
         });
         assert!(timeout_at(at, busy).await.is_err());
