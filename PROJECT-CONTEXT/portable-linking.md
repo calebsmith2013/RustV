@@ -2,6 +2,13 @@
 
 Use `source_emitter` to set `RUSTV_CORE_DIR` before building the importer. `generate_library` emits `library_archive.rs` and `compression.rs` with the seed, then builds `rustv-import` before any `project lower` call. Both the portable and Gitbox builders use this order. The native core profile needs no importer. Run `python3 tests/compiler/generated_sources.py`.
 
+Both the RustV option parser in `compiler/portable_options.rv` and the
+seed forward standalone host flags, including `--test`, to the build
+command. `tests/sdk/multi_target.py` exercises ordinary and native entry
+points and test executables on each pack. When `CARGO_BUILD_BUILD_DIR`
+moves intermediates outside `--target-dir`, collect target libraries from
+both target subdirectories. Keep host build dependencies separate.
+
 A portable kit has native drivers and one or more packs with target
 libraries and host proc macros. Matching compiler versions alone do not
 make independent kits from different hosts interchangeable. Keep Cargo

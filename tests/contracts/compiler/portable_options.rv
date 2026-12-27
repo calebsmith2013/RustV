@@ -67,10 +67,10 @@ fn test_portable_build_paths() -> result<unit> {
         test.expect(host.tests && host.strict,"host flags");
         test.equal(host.paths.host,some(2));
         test.equal(host.rest,[0,7,8,9]);
-        for game in ["--lantern-host","--sdl-host"] {
-            let direct = sample_options(["build","-O",game,"--test","--jobs","bad"],false,false)?;
+        for mode in ["--native-host","--lantern-host","--sdl-host"] {
+            let direct = sample_options(["build","-O",mode,"--test","--jobs","bad"],false,false)?;
             test.equal(direct.rest,[0,1,2,3,4,5]);
-            test.expect(!direct.tests && is_none(direct.jobs),"game arguments forwarded");
+            test.expect(!direct.tests && is_none(direct.jobs),"host arguments forwarded");
         }
         ok(())
     })

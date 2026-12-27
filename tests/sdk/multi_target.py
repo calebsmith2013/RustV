@@ -106,11 +106,34 @@ def exercise(sdk, stage, work):
         invalid = [prefix + "other" if line.startswith(prefix) else line for line in lines]
         (saved / "sdk.version").write_text("\n".join(invalid), encoding="utf-8")
         run(driver, work, "targets", "--sdk-root", saved.parent, fail="incompatible host")
-    for kind, reason in [("rust url", "requires Cargo"), ("sdk missing", "package missing")]:
+    for kind, reason in [("rust url", "cargo is unavailable in the portable SDK"), ("sdk missing", "package missing")]:
         source.write_text(f"use {kind};\nfn main() {{}}\n", encoding="utf-8")
         run(driver, work, *build, fail=reason)
     assert not (work / ".rustv").exists()
     assert snapshot(out) == after
+
+    # Native entry points and test harnesses also use the selected SDK for
+    # each target. Leave --test with the entry point when parsing options.
+    entry = work / "native.rv"
+    entry.write_text(
+        'use rust native;\n'
+        'fn count() -> int { 42 }\n'
+        'fn main() { println!("{}",count()); }\n'
+        '#[test]\nfn check_count() { assert_eq!(count(),42); }\n',
+        encoding="utf-8")
+    for mode, flags in (("sample", []), ("checks", ["--test"])):
+        dest = work / ("native " + mode)
+        run(driver, work, "build", "--all-targets", "--out-dir", dest,
+            "--native-host", entry, *flags, "-o", mode)
+        for target in targets:
+            binary = dest / target / (mode + (".exe" if "-windows-" in target else ""))
+            check_target(binary, target)
+            if target == host:
+                result = subprocess.check_output([binary], text=True, timeout=20)
+                if flags:
+                    assert "1 passed" in result
+                else:
+                    assert result == "42\n"
     print(f"{stage} checked {len(targets)} targets, edits, errors and staging")
 
 

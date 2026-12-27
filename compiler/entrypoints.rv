@@ -112,6 +112,20 @@ fn shared_sdk(bool linux, bool portable, bool external, bool parquet,
     linux && !portable && !external && parquet && installed()
 }
 
+// A standalone host names one native file or directory. Only the Lantern
+// form also accepts a host followed by portable modules. Some(true) needs
+// the engine, Some(false) links the standard SDK, and None defers to the
+// ordinary build parser. Count includes build, mode, source and -o output.
+fn standalone_host(text mode, int count, bool tests, bool output) -> result<option<bool>> {
+    if mode != "--native-host" && mode != "--sdl-host" && mode != "--lantern-host" {
+        return ok(none());
+    }
+    let expected = if tests { 6 } else { 5 };
+    if count == expected && output { return ok(some(mode != "--native-host")); }
+    if mode == "--lantern-host" { return ok(none()); }
+    err("expected "+mode+" FILE.rv|DIRECTORY [--test] -o OUTPUT")
+}
+
 // Preserve the SDK's extern order. The HTTP component replaces the portable
 // modules archive under the same import name and supplies a dependency path.
 fn native_archives(bool modules, bool audio, bool parquet, bool lantern,

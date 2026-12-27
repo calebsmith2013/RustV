@@ -9,6 +9,7 @@
 
 ### Added
 
+- [Build a native RustV tool](docs/native-projects.md#build-a-native-rustv-program) with `rustv build --native-host FILE.rv -o TOOL`. A directory can mix native modules with synchronous RustV siblings. Add `--test` before `-o` to compile tests. This path needs only the compiler, importer and standard SDK.
 - [Serve precompressed pages](docs/api/http.md#serve-precompressed-content) with `http.prepare_asset` and `http.cached_reply`. Each encoding has a strong validator, byte ranges and conditional requests. [`webapp.negotiate_encoding`](docs/api/webapp.md#choose-a-content-coding) selects an offer on all five targets.
 - [Train an image transform](docs/api/autodiff.md#learn-an-image-transform) with per-channel convolution, affine grids and bilinear sampling in `std tensor` and `std autodiff`. Gradients reach image pixels, sample coordinates, filters and transform coefficients. [Align a chart](examples/ai/align_chart.rv) shows all three operations together.
 - [`http.serve`](docs/api/http.md#share-data-with-an-inline-handler) now accepts inline handlers that capture application data. The compiler checks handler ownership and rejects writes to captured bindings before building the program.
@@ -450,6 +451,8 @@
 - The editor and `watch check --fast` reuse unrelated functions across record, trait and method edits. The editor waits 2 ms for an isolated change and still groups bursts of typing. The [benchmark tools](docs/toolchain.md#replay-editor-changes) report maximum edit latency and compare 100-file native builds.
 
 ### Fixed
+
+- Portable SDK builds collect target libraries from a separate `CARGO_BUILD_BUILD_DIR` as well as the final output directory.
 
 - Portable SDK builds now load the temporary-file entropy test from the selected target’s generated sources, even on a clean checkout.
 - Test Lab no longer reports the [temporary file tests](tests/programs/temporary/README.md) as unassigned library functions. The package tests and the external entropy test still run from the same build targets.

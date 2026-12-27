@@ -481,6 +481,15 @@ build/rustv0 build/rustv1 build/rustv2` to compare fixed and live samples.
 
 ### Native entry point
 
+`standalone_host` in `compiler/entrypoints.rv` distinguishes
+`build --native-host` from native game builds and paired Lantern modules.
+`bootstrap/game_host.rs` lowers a single file or a complete directory
+through the installed importer. Keep host output checks, backend staging
+and test harness flags. A plain host imports `rustv_std` and
+`rustv_modules`. The game entry still needs the installed engine and SDL
+binding. Run `build/rustv1 run tests/programs/interop/native_host.rv -- build/rustv0 build/rustv1 build/rustv2`
+for source collisions, a portable sibling and the native test harness.
+
 `compiler/entrypoints.rv` selects the application prelude, SDK path helper
 and executable wrapper. `Libraries::native_headers` in `bootstrap/compiler.rs`
 supplies the complete import set and the whole-program `has_spawn` flag.

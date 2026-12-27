@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Native RustV entry points for the SDL and Lantern libraries in a game SDK.
+//! Native RustV entry points for standalone tools, SDL and Lantern applications.
 use super::{check_output, driver_path, launch::Work, link, Libraries, LinkPlan, Result};
 use std::{env, fs, path::{Path, PathBuf}, process::Command};
 
@@ -74,13 +74,13 @@ pub(super) fn lower(source: &Path, root: &str, output: &Path) -> Result<Host> {
 }
 
 pub(super) fn standalone(
-    source: &Path, output: &Path, optimize: bool, tests: bool,
+    source: &Path, output: &Path, optimize: bool, tests: bool, engine: bool,
     #[cfg(portable_sdk)] options: &super::targets::Options,
 ) -> Result<()> {
     let driver = driver_path()?;
     let sdk = driver.parent().ok_or("missing compiler directory")?;
     let host = lower(source, "main.rv", output)?;
-    let libraries = Libraries { sdk_only: true, synchronous: true, lantern: true, ..Default::default() };
+    let libraries = Libraries { sdk_only: true, synchronous: true, lantern: engine, ..Default::default() };
     // Use the ordinary SDK backend, platform linker, output staging and
     // target checks. A native main needs no generated portable entry point.
     let plan = LinkPlan {

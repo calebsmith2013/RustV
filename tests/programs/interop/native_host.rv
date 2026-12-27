@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run from the checkout with one or more compiler paths. Keep every
+// generated host and output in a private temporary directory.
+use std fs;
+use std process;
+use std test;
+
+// Build one regular file, then a directory whose entry calls a portable
+// sibling. None of these commands should need an engine or Cargo project.
+fn verify_host(path compiler) -> result<unit> {
+    let folder = fs.temporary()?;
+    let root = fs.join(folder.path,"Counting tools");
+    fs.create_dirs(root)?;
+    let entry = fs.join(root,"main.rv");
+    let sibling = fs.join(root,"limits.rv");
+    let binary = fs.join(folder.path,"Count entries.exe");
+    let header = "use rust native;\n";
+    let main = header+"fn main() { println!(\"{}\", 40 + 2); }\n";
+    test.expect(fs.create_text(entry,main)?,"single source");
+    let out = fs.display(binary);
+    let command = ["build","--native-host",fs.display(entry),"-o",out];
+    let plain = process.capture_command(compiler,command)?;
+    test.expect(plain.success,"native file "+plain.stderr);
+    test.equal(process.read_text(binary,[],32)?,"42\n");
+
+    let limit = "fn limit(int value) -> int { if value > 5 { 5 } else { value } }\n";
+    test.expect(fs.create_text(sibling,limit)?,"portable helper");
+    let app = header+"mod limits;\n"+
+        "fn count() -> int {\n"+
+        "    let n = rustv_std::block_on(rustv_modules::json::rv_decode::<u64>(\"8\".into())).unwrap();\n"+
+        "    limits::rustv::rv_limit(n)\n}\n"+
+        "fn main() { println!(\"{}\", count()); }\n"+
+        "#[test] fn limited() { assert_eq!(count(), 5); }\n";
+    let _ = fs.update_text(entry,4096,|_| ok(app))?;
+    let project = fs.display(root);
+    let tool = process.capture_command(compiler,["build","-O","--native-host",project,"-o",out])?;
+    test.expect(tool.success,"native directory "+tool.stderr);
+    test.equal(process.read_text(binary,[],32)?,"5\n");
+    let suite = process.capture_command(compiler,["build","--native-host",project,"--test","-o",out])?;
+    test.expect(suite.success,"native tests "+suite.stderr);
+    test.expect(text_contains(process.read_text(binary,[],8192)?,"1 passed"),"test harness");
+
+    // Output alias checks must precede translation for all directory files.
+    for path in [entry,sibling] {
+        let collision = process.capture_command(compiler,["build","--native-host",project,"-o",fs.display(path)])?;
+        test.expect(!collision.success,"input protected");
+    }
+    test.equal(fs.read_text_bounded(entry,4096)?,app);
+    test.equal(fs.read_text_bounded(sibling,4096)?,limit);
+    let invalid = process.capture_command(compiler,["build","--native-host",fs.display(sibling),"-o",out])?;
+    test.expect(!invalid.success && text_contains(invalid.stderr,"use rust native;"),"explicit native profile");
+    let incomplete = process.capture_command(compiler,["build","--native-host","-o",out])?;
+    test.expect(!incomplete.success && text_contains(incomplete.stderr,"[--test]"),"usage hint");
+    test.expect(text_contains(process.read_text(binary,[],8192)?,"1 passed"),"previous output preserved");
+    ok(())
+}
+
+// Report each stage separately so a failing bootstrap is easy to identify.
+fn main() -> result<unit> {
+    let compilers = args();
+    if list_len(compilers)==0 { return err("expected compiler paths"); }
+    for compiler in compilers {
+        verify_host(fs.canonical(compiler)?)?;
+        print("Native host builds passed for "+fs.display(compiler));
+    }
+    ok(())
+}

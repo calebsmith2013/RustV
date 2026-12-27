@@ -502,6 +502,11 @@ def library_options(packages, *, target, data_libs=False, headless=False, http=F
 
 def install_libraries(sdk, target, env, packages, *, data_libs=False, headless=False):
     directory = BUILD / "portable-target"
+    # Cargo puts final libraries in --target-dir, but may put their
+    # dependencies in a separate target-specific build directory.
+    roots = [directory / target]
+    if env.get("CARGO_BUILD_BUILD_DIR"):
+        roots.append((ROOT / env["CARGO_BUILD_BUILD_DIR"]).resolve() / target)
     deps = sdk / "stdlib-deps"
     deps.mkdir()
     versions = {}
@@ -528,7 +533,7 @@ def install_libraries(sdk, target, env, packages, *, data_libs=False, headless=F
             # Only the HTTP archive supplies the native verifier itself.
             continue
         for file in map(Path, event["filenames"]):
-            if file.suffix == ".rlib" and file.is_relative_to(directory / target):
+            if file.suffix == ".rlib" and any(file.is_relative_to(root) for root in roots):
                 if name in LIBRARIES:
                     dest = sdk / f"lib{name}.rlib"
                 elif name in packages:

@@ -640,6 +640,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	python3 tests/sdk/sdk_commands.py
 	python3 tests/sdk/runtime_inputs.py
 	python3 tests/stages/runtime_selection.py
+	build/rustv1 run tests/programs/interop/native_host.rv -- build/rustv0 build/rustv1 build/rustv2
 	python3 tests/sdk/sdk_package_list.py
 	python3 tests/sdk/installer_download.py
 	python3 tests/sdk/release_archives.py

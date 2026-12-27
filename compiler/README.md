@@ -17,8 +17,9 @@ it through [Test Lab](../tools/test_lab/README.md). Use
 [Build reuse](build_reuse.rv) checks executable identity, build records
 and tool overrides for the bundled Linux compiler.
 
-[Native entry points](entrypoints.rv) selects the scheduler, imported
-interfaces, SDK location helper and application wrapper. [Program checks](../tests/contracts/compiler/entrypoints.rv)
+[Native entry points](entrypoints.rv) select the scheduler, imported
+interfaces, SDK location helper and application wrapper. The [native host option](../docs/native-projects.md#build-a-native-rustv-program)
+links a native entry point to the standard SDK. [Program checks](../tests/contracts/compiler/entrypoints.rv)
 exercise partial modules, serial and parallel applications, hosts and engine builds.
 
 [Source locations](source_sites.rv) maps token offsets to lines and columns

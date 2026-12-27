@@ -156,7 +156,8 @@ fn sdk_options(list<(text,bool)> words, bool inherited, bool force, SdkHelp help
             let (value,exact) = _sdk_value(words,at,flag,usage)?;
             plan.jobs = some(sdk_jobs(value)?);
         } else {
-            if flag != "--lantern-host" && flag != "--sdl-host" && utf8.starts_with(flag,"--") {
+            if flag != "--native-host" && flag != "--lantern-host" &&
+                flag != "--sdl-host" && utf8.starts_with(flag,"--") {
                 return err("unexpected " + flag + "\n" + help.build);
             }
             programs_only = false;

@@ -1,4 +1,52 @@
-# Porting a Cargo project
+# Native RustV programs and Cargo projects
+
+## Build a native RustV program
+
+Use `build --native-host` for a tool that needs native platform types,
+system bindings or explicit control of its entry point. The SDK links
+`rustv_std` and `rustv_modules` and uses the importer beside the compiler.
+A Cargo manifest and the game SDK are optional.
+
+Save this file as `count.rv`. The first line selects the native profile.
+The program uses the SDK's JSON decoder and the RustV runtime.
+
+```text
+use rust native;
+
+fn count() -> result<int, text> {
+    rustv_std::block_on(rustv_modules::json::rv_decode::<u64>("42".into()))
+}
+
+fn main() -> result<(), text> {
+    println!("{}", count()?);
+    ok(())
+}
+
+#[test]
+fn reads_number() {
+    assert_eq!(count().unwrap(), 42);
+}
+```
+
+```sh
+rustv build --native-host count.rv -o count
+./count
+rustv build --native-host count.rv --test -o count-tests
+./count-tests
+```
+
+The program prints `42`. For a directory build, pass the directory name
+and put the entry point in `main.rv`. Use `mod limits;` to load a sibling
+`limits.rv`. An ordinary synchronous function `fn limit(int n) -> int` in
+that file is available as `limits::rustv::rv_limit(n)`. Keep outputs
+outside the source tree and rebuild the complete directory after editing
+a sibling. Native code can use unsafe platform operations. Review the
+lifetime, bounds and ownership rules of each foreign call.
+
+Use the [Lantern and SDL host builds](lantern.md#build-with-the-rustv-engine-modules)
+when the entry point needs the engine or SDL bindings.
+
+## Porting a Cargo project
 
 Use `rustv1 project` to migrate a Cargo tree incrementally. Each module can
 use ordinary synchronous RustV or the explicit native profile. This workflow

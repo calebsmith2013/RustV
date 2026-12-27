@@ -400,3 +400,26 @@ fn test_compiler_backend_limits() -> result<unit> {
         ok(())
     })
 }
+
+// Accept a main file or directory for each standalone build, keep the
+// paired Lantern host form and reject incomplete native entry commands.
+fn test_compiler_standalone_host() -> result<unit> {
+    trials(|n| {
+        let tests = n&1!=0;
+        let output = n&2!=0;
+        let required = if tests { 6 } else { 5 };
+        for count in [0,1,4,5,6,7,8,MAX_INT,n] {
+            let complete = output && count==required;
+            for mode in ["--native-host","--sdl-host","--lantern-host","--sdk-only","--native",""] {
+                let result = standalone_host(mode,count,tests,output);
+                if mode=="--native-host" || mode=="--sdl-host" {
+                    if complete { test.equal(result,ok(some(mode=="--sdl-host"))); }
+                    else { test.equal(result,err("expected "+mode+" FILE.rv|DIRECTORY [--test] -o OUTPUT")); }
+                } else if mode=="--lantern-host" && complete {
+                    test.equal(result,ok(some(true)));
+                } else { test.equal(result,ok(none::<bool>())); }
+            }
+        }
+        ok(())
+    })
+}

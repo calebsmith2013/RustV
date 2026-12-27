@@ -312,8 +312,8 @@ impl Options {
                         return Err(format!("duplicate program selection {name:?}"));
                     }
                 }
-                Some("--lantern-host" | "--sdl-host") => {
-                    // The game host owns its optional --test and module list.
+                Some("--native-host" | "--lantern-host" | "--sdl-host") => {
+                    // The host owns its optional --test and module list.
                     rest.push(flag);
                     rest.extend(args);
                     break;

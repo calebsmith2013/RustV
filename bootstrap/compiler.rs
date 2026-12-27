@@ -1242,6 +1242,7 @@ Watch and share
   {}
 
 Development SDK
+  rustv build [-O] --native-host FILE.rv|DIRECTORY [--test] -o OUTPUT
   rustv doctor [--quick]
   rustv lsp [--stdio] [--for MODE]
   rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]
@@ -1477,24 +1478,33 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
     }
     #[cfg(not(target_arch = "wasm32"))]
     if args.first().is_some_and(|a| a == "build")
-        && args.get(1).is_some_and(|a| a == "--lantern-host" || a == "--sdl-host")
+        && args.get(1).is_some_and(|a| a == "--native-host" || a == "--lantern-host" || a == "--sdl-host")
     {
+        let mode = args[1].to_str().unwrap_or_default();
+        let tests = args.get(3).is_some_and(|a| a == "--test");
+        let output = args[args.len() - 2] == "-o";
+        #[cfg(rv_scanner)]
+        let engine = scanner::rv_standalone_host(mode.into(), args.len() as u64, tests, output)?;
+        #[cfg(not(rv_scanner))]
+        let engine = if args.len() == 5 + usize::from(tests) && output {
+            Some(mode != "--native-host")
+        } else if mode == "--lantern-host" {
+            None
+        } else {
+            return Err(format!("expected {mode} FILE.rv|DIRECTORY [--test] -o OUTPUT"));
+        };
         #[cfg(portable_sdk)]
-        if !options.local_engine() {
+        if mode != "--native-host" && !options.local_engine() {
             return Err("native game hosts require the installed host target".into());
         }
         if buffers.is_some() {
-            return Err("native game hosts require an explicit build".into());
+            return Err("native hosts require an explicit build".into());
         }
-        let tests = args.get(3).is_some_and(|a| a == "--test");
-        if args.len() == 5 + usize::from(tests) && args[args.len() - 2] == "-o" {
+        if let Some(engine) = engine {
             return game_host::standalone(
-                Path::new(&args[2]), Path::new(args.last().unwrap()), optimize, tests,
+                Path::new(&args[2]), Path::new(args.last().unwrap()), optimize, tests, engine,
                 #[cfg(portable_sdk)] &options,
             );
-        }
-        if args[1] == "--sdl-host" {
-            return Err("expected --sdl-host FILE.rv|DIRECTORY [--test] -o OUTPUT".into());
         }
     }
     let host = if args.first().is_some_and(|arg| arg == "build")
@@ -1578,7 +1588,7 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
         || !(native || application || args[0] == "emit-sync" || args[0] == "emit-module")
     {
         return Err(
-            "usage: rustv1 build [--sdk-only] [-O|--optimize] [--lantern-host HOST.rv|DIRECTORY|HOST.rs [--test]] SOURCE.rv|SOURCE.rs [SOURCE ...] -o OUTPUT | build --sdl-host|--lantern-host FILE.rv|DIRECTORY [--test] -o OUTPUT | check [--lib] PROJECT | run [-O] SOURCE... [-- ARG...] | preview [--frame N] SOURCE... -o IMAGE.png | new --lantern DIRECTORY | emit-module SOURCE.rv [SOURCE ...] -o OUTPUT | emit-sync [--inline|--slices|--export-runtime|--use-root-runtime|--use-runtime PATH]|emit-header|build-lib SOURCE.rv [SOURCE ...] -o OUTPUT"
+            "usage: rustv1 build [--sdk-only] [-O|--optimize] [--lantern-host HOST.rv|DIRECTORY|HOST.rs [--test]] SOURCE.rv|SOURCE.rs [SOURCE ...] -o OUTPUT | build --native-host|--sdl-host|--lantern-host FILE.rv|DIRECTORY [--test] -o OUTPUT | check [--lib] PROJECT | run [-O] SOURCE... [-- ARG...] | preview [--frame N] SOURCE... -o IMAGE.png | new --lantern DIRECTORY | emit-module SOURCE.rv [SOURCE ...] -o OUTPUT | emit-sync [--inline|--slices|--export-runtime|--use-root-runtime|--use-runtime PATH]|emit-header|build-lib SOURCE.rv [SOURCE ...] -o OUTPUT"
                 .into(),
         );
     }
@@ -2015,7 +2025,7 @@ fn link(
     if native {
         backend.args(["--crate-type=staticlib", "-Cpanic=abort", "-Ccodegen-units=1",
                       "-Clto=fat", "-Crelocation-model=pic"]);
-    } else if host {
+    } else if host && (game_entry.is_none() || libraries.lantern) {
         synchronous::link(&mut backend, lib, host_tests)?;
     } else if shared {
         let mut library = std::ffi::OsString::from("rustv_sdk=");
@@ -2032,9 +2042,17 @@ fn link(
             }
         }
     } else {
+        // Native entry points import SDK symbols directly and do not have
+        // a portable import list. Link the two libraries common to all kits.
+        if host {
+            backend.args(["--cfg", "rustv_host"]);
+            if host_tests {
+                backend.arg("--test");
+            }
+        }
         #[cfg(rv_scanner)]
         for (name, file, deps) in scanner::rv_native_archives(
-            libraries.uses_standard_library(StandardLibrary::Modules),
+            host || libraries.uses_standard_library(StandardLibrary::Modules),
             libraries.uses_standard_library(StandardLibrary::Audio),
             libraries.uses_standard_library(StandardLibrary::Parquet),
             libraries.lantern, cfg!(portable_sdk), libraries.standard.contains("http"),
@@ -2062,7 +2080,7 @@ fn link(
             if name == "rustv_audio" && !libraries.uses_standard_library(StandardLibrary::Audio) {
                 continue;
             }
-            if name == "rustv_modules"
+            if name == "rustv_modules" && !host
                 && !libraries.uses_standard_library(StandardLibrary::Modules)
             {
                 continue;
