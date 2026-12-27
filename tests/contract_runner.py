@@ -510,6 +510,26 @@ assert [name for name, _, _ in contract_coverage.native_functions(native)] == li
 probed = contract_coverage.instrument_native(lowered, native_names)
 assert all(probed.count(contract_coverage.MARK + key + '"') == 1 for key in native_names.values())
 
+# A one-line blanket implementation has no methods. Do not use its
+# receiver to qualify the free function that happens to follow it.
+compact = """trait Wire {}
+impl<T: Send> Wire for T {}
+type Socket = Box<dyn Wire>;
+async fn read_more() { }
+impl Reader {
+    fn read_more(&self) { if true {
+        let close = b'}';
+        let _quoted = r#" } " } "#;
+    } } }
+fn other() { }
+macro_rules! empty { () => {{}}; }
+fn last() { }
+"""
+compact_names = {key: key for key in ("read_more", "Reader.read_more", "other", "last")}
+assert [key for key, _, _ in contract_coverage.native_functions(compact)] == list(compact_names)
+marked = contract_coverage.instrument_native(compact, compact_names)
+assert all(marked.count(contract_coverage.MARK + key + '"') == 1 for key in compact_names)
+
 # Trait defaults and forwarding macros may implement the same operation.
 # A declaration without a body must not be counted as an implementation.
 delegation = """pub(crate) trait Port<T>: Send {

@@ -351,7 +351,9 @@ Run `make bench-native` for the [native kernels](../docs/toolchain.md#native-exe
 
 In `tools/contract_coverage.py`, qualify native trait defaults and
 methods emitted by a forwarding macro with their enclosing name.
-Declaration-only methods have no executable body. Use one call name for
+Match the enclosing braces in masked code. In particular, the empty
+blanket implementation in `stdlib/modules/net/net_websocket.rv` must
+leave `read_more` unqualified. Declaration-only methods have no executable body. Use one call name for
 platform waits and distinct source names for independent implementations. Run
 `python3 tests/contract_runner.py` to check mapping and instrumentation.
 

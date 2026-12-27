@@ -118,7 +118,6 @@ NATIVE_ADAPTER = ("native/system/", "stdlib/modules/", "stdlib/audio/", "stdlib/
 NATIVE_ITEM = re.compile(
     r"^impl(?=[\s<])([^{;]*)\{|"
     r"^(?:(?:pub(?:\([^)]+\))?[ \t]+)?trait[ \t]+|macro_rules![ \t]*)(\w+)[^{;]*\{|"
-    r"^(\})|"
     r"^[ \t]*(?:pub(?:\([^)]+\))?[ \t]+)?(?:(?:async|unsafe|const|extern)[ \t]+)*"
     r"fn[ \t]+(\w+)\b(?:[^{;\[]|\[[^\]]*\])*\{", re.M)
 
@@ -134,23 +133,37 @@ TEST_ITEM = re.compile(
 CONDITIONAL = re.compile(r'^[ \t]*#\[cfg\(([^\]\n]+)\)\]\s*\Z', re.M)
 
 
+# Native source also has character and byte literals, lifetimes and raw
+# strings. Keep the ordinary RustV scanner independent of those spellings.
+NATIVE_NON_CODE = re.compile(
+    r'//[^\n]*|/\*[\s\S]*?\*/|'
+    r'\b(?:b|c)?r(?P<hash>#*)"[\s\S]*?"(?P=hash)|'
+    r"'(?:\\.|[^'\\\n])'|" r'"(?:\\.|[^"\\])*"'
+)
+NATIVE_BRACE = re.compile(r"[{}]")
+
+
+def native_block_end(masked, start):
+    """Match the opening brace at start - 1 in already masked source."""
+    depth = 1
+    for brace in NATIVE_BRACE.finditer(masked, start):
+        depth += 1 if brace[0] == "{" else -1
+        if depth == 0:
+            return brace.end()
+    raise ValueError("Unclosed native adapter block")
+
+
 def mask_native_items(code, masked, pattern):
     """Preserve the spans of production code without test or browser bodies."""
     for item in pattern.finditer(code):
         if not masked[item.start():item.end()].strip().startswith("#["):
             continue
-        depth = 0
-        for i in range(item.end(), len(masked)):
-            if masked[i] == "{":
-                depth += 1
-            elif masked[i] == "}":
-                depth -= 1
-                if depth == 0:
-                    part = re.sub(r"[^\n]", " ", masked[item.start():i + 1])
-                    masked = masked[:item.start()] + part + masked[i + 1:]
-                    break
-        else:
-            raise ValueError("Unclosed conditional native adapter item")
+        start = masked.find("{", item.end())
+        if start < 0:
+            raise ValueError("Missing conditional native adapter body")
+        end = native_block_end(masked, start + 1)
+        part = re.sub(r"[^\n]", " ", masked[item.start():end])
+        masked = masked[:item.start()] + part + masked[end:]
     return masked
 
 
@@ -170,7 +183,7 @@ def native_functions(code, *, include_browser=False, include_tests=False):
     """Yield qualified method names and original byte-independent character spans."""
     # Keep offsets, including blank lines and multibyte characters, while
     # shielding braces and illustrative snippets in strings and comments.
-    masked = NON_CODE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), code)
+    masked = NATIVE_NON_CODE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), code)
     # Platform reports also measure private layout and framing tests as
     # support code. Keep those probes out of the production SDK inventory.
     if not include_tests:
@@ -181,8 +194,13 @@ def native_functions(code, *, include_browser=False, include_tests=False):
     owner = trait = ""
     spans = []
     counts = Counter()
+    owner_end = 0
     for item in NATIVE_ITEM.finditer(masked):
-        header, definition, end, name = item.groups("")
+        header, definition, name = item.groups("")
+        if definition or header:
+            owner_end = native_block_end(masked, item.end())
+        elif item.start() >= owner_end:
+            owner = trait = ""
         if definition:
             owner, trait = definition, ""
         elif header:
@@ -198,8 +216,6 @@ def native_functions(code, *, include_browser=False, include_tests=False):
             # the input type. Never identify a method by declaration order.
             if interface and interface[2] and trait.split(".")[-1] in {"From", "TryFrom"}:
                 trait += "." + native_identity(interface[2])
-        elif end:
-            owner = trait = ""
         else:
             # The separate fixture compiles the browser side of cfg.
             # Its fallback must never stand in for the native body.
@@ -352,7 +368,7 @@ def instrument_native(generated, names, probe=entry_probe, *, include_browser=Fa
         # A const constructor can run while rustc builds a static schema.
         # Keep it in the inventory. A runtime probe here would break
         # constant evaluation, and compiling a schema is not a trial hit.
-        header = NON_CODE.sub(" ", generated[start:end])
+        header = NATIVE_NON_CODE.sub(" ", generated[start:end])
         if re.search(r"\bconst\b", header.split("fn", 1)[0]):
             continue
         parts.extend((generated[pos:end], probe(names[name])))
