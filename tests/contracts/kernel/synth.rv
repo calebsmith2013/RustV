@@ -8,6 +8,27 @@ export fn test_kernel_instrument(int n, native.View data, native.Buffer out,
         pitch(b"A9") != 0.0 || pitch(b"") != 0.0 || pitch(b"c#-1") != 0.0 {
         return violation(report, b"pitch spelling, octave or range");
     }
+    // Use byte values and absolute key numbers so spelling and octave
+    // limits are independent of floating-point frequency calculations.
+    let letter = 65 + n % 7;
+    let base = native.u8(hex"15170c0e101113",n % 7);
+    for octave in 0..9 {
+        let key = base + octave * 12;
+        if note_number(letter,256,48+octave) != key ||
+            note_number(letter+32,256,48+octave) != key ||
+            note_number(letter,35,48+octave) != key+1 ||
+            note_number(letter+32,98,48+octave) != key-1 {
+            return violation(report, b"key number, accidental or letter case");
+        }
+    }
+    let byte = n % 256;
+    let other = if byte == 35 || byte == 98 { 0 } else { byte };
+    if note_number(letter,256,47) != 0 || note_number(letter,256,57) != 0 ||
+        note_number(letter,other,48) != 0 || note_number(64,256,48) != 0 ||
+        note_number(104,256,56) != 0 || note_number(256+letter,256,48) != 0 ||
+        note_number(letter,257,48) != 0 || note_number(letter,256,304) != 0 {
+        return violation(report, b"invalid key bytes or high bits");
+    }
     let note = pitch(data);
     if !math.finite(note) || note < 0.0 || note >= 9000.0 { return violation(report, b"unbounded pitch"); }
     let count = 8 + n % 241;

@@ -3278,6 +3278,13 @@ samples and 255ths for modulation. A half-to-float round trip cannot
 test finite overflow, so `kernel.color` also starts with magnitudes of
 at least 65,536 and checks both signs of infinity.
 
+Run `python3 tools/contracts.py kernel.blit kernel.synth --stage 2 --from-input 0 --cases 256 --sdk-coverage --timeout 1200`.
+The low five bits of `test_kernel_transfer_policy` inputs enable SDL
+routes independently. The next three bits supply RLE hints. Keep the
+expected integer fallback separate from generated and indexed paths.
+The direct `note_number` checks in `tests/contracts/kernel/synth.rv`
+use an octave-zero table independent of frequency rounding.
+
 Run `python3 tools/contracts.py kernel.checksum kernel.blocks --stage 2 --sdk-coverage --cases 256`.
 The hash module calls `native.adler32` and `native.crc32` directly.
 Keep the four `core/compression/checksum.rv` exports in `contract_kernels.sources`

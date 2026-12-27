@@ -4246,6 +4246,14 @@ check the sRGB table at 255, 256 and 257 pixels, a palette cache at
 2,047 and 2,048 bytes, HDR transfer and malformed format records.
 Rejected formats must leave output and cache bytes untouched.
 
+Run `python3 tools/contracts.py kernel.blit kernel.synth --stage 2 --from-input 0 --cases 256`
+to check all 32 SDL feature combinations with eight sets of RLE hints.
+The trials distinguish an unsupported pixel format, a missing palette
+and a usable fallback. The same run checks pitch spelling against
+integer key numbers for all seven letters in octaves 0 through 8.
+The parser must reject letters outside A through G, invalid accidentals
+and inputs with high bits set.
+
 ```sh
 python3 tools/contracts.py kernel.video kernel.alpha kernel.bmp --stage 2 --seed 471179 --cases 1024
 ```

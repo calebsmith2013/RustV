@@ -15,6 +15,48 @@ export fn test_kernel_transfer_policy(int n, native.View data, native.Buffer out
         sdl_blit_route(bad, n, n) != 0 {
         return violation(report, b"transfer route or invalid target");
     }
+    // The feature bits are independent. A reduced build must select
+    // the next applicable route, including the no-kernel result.
+    let enabled = n % 32;
+    let hints = (n / 32 % 8) << 12;
+    let mask = SdlTransfer(argb, abgr, false, true, false, false, true, enabled);
+    let external = SdlTransfer(0, argb, false, true, false, false, false, 0);
+    if sdl_blit_route(external, 0, 255) != 8 {
+        return violation(report, b"missing integer source format");
+    }
+    let general = if enabled & 16 != 0 { 7 } else { 3 };
+    let packed_path = if enabled & 8 != 0 { 6 } else { general };
+    let blend_path = if enabled & 4 != 0 { 5 } else { general };
+    if sdl_blit_route(mask, hints, 255) != packed_path ||
+        sdl_blit_route(mask, hints | 16, 255) != blend_path ||
+        sdl_blit_route(mask, hints | 1024, 255) != (if enabled & 8 != 0 { 6 } else { 3 }) ||
+        sdl_blit_route(mask, hints | 18, 255) != general {
+        return violation(report, b"disabled, generated or keyed transfer");
+    }
+    let bit = SdlTransfer(0x11100100, argb, false, true, true, false, false, enabled);
+    let byte = SdlTransfer(0x13000801, argb, false, true, true, false, false, enabled);
+    let absent = SdlTransfer(0x13000801, argb, false, true, false, false, false, 0);
+    let empty = SdlTransfer(argb, 0x13000801, false, true, false, false, false, 0);
+    if sdl_blit_route(bit, hints, 255) != (if enabled & 1 != 0 { 4 } else { 8 }) ||
+        sdl_blit_route(byte, hints, 255) != (if enabled & 2 != 0 { 4 } else { 3 }) ||
+        sdl_blit_route(bit, hints, 256) != 8 || sdl_blit_route(byte, hints, 256) != 3 ||
+        sdl_blit_route(absent, 0, 255) != 8 || sdl_blit_route(empty, 0, 255) != 8 {
+        return violation(report, b"palette availability and indexed alpha bound");
+    }
+    // Unsupported depths precede identity. A color-space conversion
+    // or a wide pixel takes priority over the fast paths.
+    let narrow = SdlTransfer(argb, 0x12200400, true, false, true, true, false, 31);
+    let convert = SdlTransfer(argb, argb, true, false, false, false, true, 31);
+    let wide_in = SdlTransfer(0x1a404008, argb, false, true, false, false, true, 31);
+    let wide_out = SdlTransfer(argb, 0x1a404008, false, true, false, false, true, 31);
+    let ten_in = SdlTransfer(0x16372004, argb, false, true, false, false, true, 31);
+    let ten_out = SdlTransfer(argb, 0x16372004, false, true, false, false, true, 31);
+    if sdl_blit_route(narrow, 0, 255) != 0 || sdl_blit_route(convert, 0, 255) != 1 ||
+        sdl_blit_route(wide_in, 0, 255) != 1 || sdl_blit_route(wide_out, 0, 255) != 1 ||
+        sdl_blit_route(ten_in, 0, 255) != 3 || sdl_blit_route(ten_out, 16, 255) != 3 ||
+        sdl_blit_route(same, 0x1000, 255) != 2 || sdl_blit_route(same, 16, 255) != 5 {
+        return violation(report, b"transfer precedence");
+    }
     let x = n % 15;
     let rect = SdlRect(math.i64_from_bits(x), 2i64, 2i64, 2i64);
     let packed = sdl_blit_origin(rect, 16, 4, -64i64, 32, 4);
@@ -23,6 +65,8 @@ export fn test_kernel_transfer_policy(int n, native.View data, native.Buffer out
         !bits.valid || bits.offset != math.i64_from_bits(8 + x / 4) || bits.leading != x % 4 ||
         sdl_blit_origin(rect, 16, 4, -2147483648i64, 32, 4).valid ||
         sdl_blit_origin(rect, 16, 3, 64i64, 32, 4).valid ||
+        sdl_blit_origin(rect, 16, 4, 4i64, 3, 0).valid ||
+        sdl_blit_origin(rect, 16, 4, 4i64, 2, 2).valid ||
         sdl_blit_origin(rect, 16, 4, 64i64, 33, 4).valid {
         return violation(report, b"negative pitch, clipped range or sub-byte origin");
     }
