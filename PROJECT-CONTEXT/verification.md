@@ -2678,6 +2678,14 @@ limit and the first byte over with `verify_review_command` in
 `tests/test_lab.py`. Replay must select the suite beside
 the input, even when the inspector was opened from another suite.
 
+When two native RustV traits provide a method on the same type,
+`tools/contract_coverage.py` adds the trait path to the probe name
+in both source and generated output. Keep unique names stable.
+`python3 tests/contract_runner.py` checks the color adapter's two
+formatters, including rejection of a duplicate trait method.
+Keep browser-only `#[cfg(target_family = "wasm")]` directly above
+the function, module or implementation to omit it from native counts.
+
 For native SDK adapters, `contract_coverage.NATIVE_ADAPTER` is the
 `stdlib/modules/` prefix. These RustV sources have entry probes only.
 `entry_only_sources` combines their distinct hits with `sources.missing`

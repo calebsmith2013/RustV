@@ -410,6 +410,7 @@
 
 ### Fixed
 
+- [SDK coverage](docs/contract-tests.md) reports color debug and display formatting separately when both implement `fmt` on the same type. Native counts exclude browser-only color, raster and SDL functions.
 - [Single-precision sine and cosine](docs/api/math.md#convert-a-direction-between-angles-and-components) retain small components near multiples of π/2. Rebuild the engine and the application together when comparing game replays made with earlier development builds.
 - The [WebSocket client guide](docs/api/net.md#exchange-websocket-messages) links to the verified TCP example in Markdown and in both HTML manuals.
 - Clean [portable](docs/portable-sdk.md) and native Gitbox SDK builds generate the archive and compression sources before compiling the Rust source importer.

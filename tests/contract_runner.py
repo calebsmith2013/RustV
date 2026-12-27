@@ -82,6 +82,30 @@ assert outputs["task_buffer.rs"] == ["stdlib/modules/task/task_buffer.rv"]
 assert outputs["net_host.rs"] == ["stdlib/modules/net/net_host.rv"]
 assert outputs["socket_io.rs"] == ["stdlib/modules/net/socket_io.rv"]
 assert outputs["tls_client.rs"] == ["stdlib/modules/net/tls_client.rv"]
+# One receiver can implement two traits with the same method name.
+color = (contracts.ROOT / "stdlib/modules/color/adapter.rv").read_text(encoding="utf-8")
+color_names = {name: "color/" + name for name, _, _ in contract_coverage.native_functions(color)}
+assert {"Value.std.fmt.Debug.fmt", "Value.std.fmt.Display.fmt", "Value.eq"} <= color_names.keys()
+assert "Value.fmt" not in color_names
+assert "rv_entropy" in color_names
+raster = (contracts.ROOT / "stdlib/modules/raster/adapter.rv").read_text(encoding="utf-8")
+raster_names = {name for name, _, _ in contract_coverage.native_functions(raster)}
+assert "decode_bytes" not in raster_names and "rv_decode" in raster_names
+stream = (contracts.ROOT / "stdlib/modules/sdl/stream.rv").read_text(encoding="utf-8")
+stream_names = {name for name, _, _ in contract_coverage.native_functions(stream)}
+assert "Memory.allocate" in stream_names
+assert not {"reserve", "release", "Memory.drop"} & stream_names
+instrumented = contract_coverage.instrument_native(color, color_names)
+assert instrumented.index('RustV measured color/rv_entropy"') < instrumented.index('#[cfg(target_family = "wasm")]')
+for key in color_names.values():
+    assert instrumented.count(contract_coverage.MARK + key + '"') == 1
+try:
+    contract_coverage.instrument_native(color.replace("std::fmt::Display", "std::fmt::Debug"), color_names)
+except ValueError as e:
+    assert "Duplicate native adapter body" in str(e)
+else:
+    raise AssertionError("accepted duplicate formatter")
+
 # Method names repeat across callback implementations. Lowering changes
 # parameter order but must preserve each qualified method and its body.
 native = """use rust native;

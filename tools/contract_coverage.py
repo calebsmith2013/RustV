@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Measure entry into RustV bodies in a separate, test-only native SDK."""
+from collections import Counter
 from contextlib import contextmanager
 import hashlib
 import json
@@ -86,13 +87,40 @@ NATIVE_ITEM = re.compile(
     r"fn[ \t]+(\w+)\b(?:[^{;\[]|\[[^\]]*\])*\{", re.M)
 
 
+WASM_ITEM = re.compile(
+    r'^[ \t]*#\[cfg\(\s*target_family\s*=\s*"wasm"\s*\)\][ \t]*\n\s*'
+    r'(?:pub(?:\([^)]+\))?\s+)?(?:mod|impl|(?:async\s+)?fn)\b', re.M)
+
+
+def mask_browser_items(code, masked):
+    """Skip browser functions, modules and implementations in the native SDK."""
+    for item in WASM_ITEM.finditer(code):
+        if not masked[item.start():item.end()].strip().startswith("#[cfg("):
+            continue
+        depth = 0
+        for i in range(item.end(), len(masked)):
+            if masked[i] == "{":
+                depth += 1
+            elif masked[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    part = re.sub(r"[^\n]", " ", masked[item.start():i + 1])
+                    masked = masked[:item.start()] + part + masked[i + 1:]
+                    break
+        else:
+            raise ValueError("Unclosed browser-only native adapter item")
+    return masked
+
+
 def native_functions(code):
     """Yield qualified method names and original byte-independent character spans."""
     # Keep offsets, including blank lines and multibyte characters, while
     # shielding braces and illustrative snippets in strings and comments.
     masked = NON_CODE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), code)
-    owner = ""
-    seen = set()
+    masked = mask_browser_items(code, masked)
+    owner = trait = ""
+    spans = []
+    counts = Counter()
     for item in NATIVE_ITEM.finditer(masked):
         header, end, name = item.groups("")
         if header:
@@ -102,14 +130,25 @@ def native_functions(code):
             if not receiver:
                 raise ValueError(f"Cannot identify native adapter implementation {header.strip()}")
             owner = receiver[1]
+            interface = re.match(r"\s*(?:<.*>\s+)?([\w:]+)(?:\s*<.*>)?\s+for\s+", owner_header, re.S)
+            trait = interface[1].replace("::", ".") if interface else ""
         elif end:
-            owner = ""
+            owner = trait = ""
         else:
-            symbol = f"{owner}.{name}" if owner else name
-            if symbol in seen:
-                raise ValueError(f"Duplicate native adapter body {symbol}")
-            seen.add(symbol)
-            yield symbol, item.start(), item.end()
+            counts[owner, name] += 1
+            spans.append((owner, trait, name, item.start(), item.end()))
+
+    # Keep existing report keys for unambiguous methods. Use the trait path
+    # when one receiver implements e.g. both Debug::fmt and Display::fmt.
+    seen = set()
+    for owner, trait, name, start, end in spans:
+        if trait and counts[owner, name] > 1:
+            owner = f"{owner}.{trait}"
+        symbol = f"{owner}.{name}" if owner else name
+        if symbol in seen:
+            raise ValueError(f"Duplicate native adapter body {symbol}")
+        seen.add(symbol)
+        yield symbol, start, end
 
 
 def declaration_lines(path):
