@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Link commands with only the standalone kit's four local libraries."""
+from pathlib import Path
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+import stdlib_progress
+
+COMMAND = """fn main() -> result<int> {
+    if math.count_ones(7) != 3 { return err("count"); }
+    if random.int_at(42,0) != 0xbdd732262feb6e95 { return err("indexed draw"); }
+    let upper = text.trim(" RUSTV ");
+    if upper != "RUSTV" { return err("text"); }
+    write_bytes("saved.bin", b"abc");
+    print(upper);
+    ok(7)
+}
+"""
+
+
+def check(kit, work):
+    # Copy the four libraries by name. Adding another search path to the
+    # normal SDK must never hide a transitive dependency in this test.
+    sdk = work / "kit"
+    (sdk / "stdlib-deps").mkdir(parents=True)
+    files = ("rustv", "sdk.version", "standalone.modules", "librustv_std.rlib",
+             "librustv_modules.rlib", "stdlib-deps/librustv_temp.rlib",
+             "stdlib-deps/librustv_sys.rlib")
+    for name in files:
+        try:
+            os.link(kit / name, sdk / name)
+        except OSError:
+            shutil.copy2(kit / name, sdk / name)
+
+    def run(*command, status=0):
+        result = subprocess.run(command, capture_output=True, text=True, cwd=work, timeout=180)
+        assert result.returncode == status, (command, result.returncode, result.stdout, result.stderr)
+        return result
+
+    modules = (sdk / "standalone.modules").read_text(encoding="utf-8").splitlines()
+    assert modules and modules == sorted(set(modules))
+    # An unused import alone cannot detect a missing function. Resolve
+    # every public export, including the compiler's two site-aware calls.
+    catalog = stdlib_progress.functions()
+    exports = []
+    for module in modules:
+        for group in catalog[module].values():
+            for name in group:
+                function = name.split(".")[1]
+                prefix = "" if name in ("error.here", "error.trace") else "rv_"
+                exports.append(f"use rustv_modules::{module}::{prefix}{function} as _;\n")
+    references = work / "public.rs"
+    references.write_text("".join(exports), encoding="utf-8")
+    run("rustc", "--edition=2021", "--emit=metadata", "--crate-type=lib", "-Aunused_imports",
+        "--extern", f"rustv_modules={sdk / 'librustv_modules.rlib'}",
+        "-L", f"dependency={sdk}", "-L", f"dependency={sdk / 'stdlib-deps'}", references)
+
+    compiler = sdk / "rustv"
+    source = work / "main.rv"
+    app = work / "command"
+    source.write_text("".join(f"use std {m};\n" for m in modules) + COMMAND, encoding="utf-8")
+    run(compiler, "build", source, "-o", app)
+    assert run(app, status=7).stdout == "RUSTV\n"
+    assert (work / "saved.bin").read_bytes() == b"abc"
+
+    callbacks = ROOT / "tests/programs/concurrency/callback_tasks.rv"
+    shutil.copyfile(callbacks, source)
+    run(compiler, "build", source, "-o", app)
+    assert run(app).stdout.splitlines() == [f"joined {n}" for n in (3, 0, 1, 2)] + ["done"]
+
+    for module in ("task", "stats", "net", "encoding", "url", "unicode", "io"):
+        for body in ("", "spawn sleep(1);"):
+            source.write_text(f"use std {module}; fn main() {{ {body} }}", encoding="utf-8")
+            issue = run(compiler, "check", source, status=1)
+            assert "full RustV SDK" in issue.stderr, (module, body, issue.stderr)
+    print(f"{len(modules)} imports, {len(exports)} exports, four libraries, child tasks and hosted exclusions passed")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="Standalone SDK ", dir=ROOT / "build") as folder:
+        check(Path(sys.argv[1]).resolve(), Path(folder))

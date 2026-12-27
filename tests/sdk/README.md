@@ -1,5 +1,7 @@
 # Distribution and documentation tests
 
+[Standalone commands](standalone.py) build and run from four local libraries
+in a separate directory. Run `make check-standalone-sdk`.
 [Native SDK checks](native_sdk.py), [portable SDK checks](portable_sdk.py)
 and [full SDK checks](full_sdk.py) exercise assembled distributions.
 [Lantern](lantern.py) uses a built game SDK. [SDL sources](sdl_sources.py)

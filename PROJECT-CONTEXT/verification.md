@@ -170,6 +170,13 @@ toolchain. An earlier native build can hide a missing prerequisite.
 
 ## Check native record profiles
 
+Run `make check-standalone-sdk` for native commands with no third-party
+runtime crates. `tests/sdk/standalone.py` starts with just the compiler,
+its two manifests and the four libraries from `mk/standalone.mk`. The
+isolated copy must resolve every public function, compile all imports, run a nested
+callback program and reject programs that require the hosted runtime.
+The compiler build still uses the importer. See `docs/toolchain.md`.
+
 Run `make check-direct-sdk` to compile the workspace without Serde and run
 typed records and compressed snapshots with `build/direct-sdk/rustv`.
 `tools/build_std.py --direct-records` rejects Serde build artifacts.

@@ -94,6 +94,8 @@ def build(work, root, driver, suite, timeout, env, measured):
     (work / "main.rs").write_text(lower(HOST[name]), encoding="utf-8")
     output = work
     flags = []
+    if name in (TIMERS, BLOCKING):
+        flags = ["--cfg", 'feature="shared-runtime"']
     if name == TIMERS:
         run(driver, "emit-sync", "--inline", root / "core/runtime/timer_queue.rv",
             "-o", "timer_policy.rs")

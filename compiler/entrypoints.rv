@@ -18,7 +18,7 @@ fn standalone_program(ProgramMode program) -> bool {
 // Inspect the whole import set even after ruling out standalone execution,
 // since a later module may require the SDK location helper.
 fn native_headers(ProgramMode program, list<(text,bool)> modules, bool shared, bool visual)
-        -> (text,text) {
+        -> (text,text,bool) {
     let mut standalone = standalone_program(program);
     let mut location = false;
     for (name,embedded) in modules {
@@ -37,7 +37,7 @@ fn native_headers(ProgramMode program, list<(text,bool)> modules, bool shared, b
     let helper = if location {
         "async fn rv_sdk_path() -> std::path::PathBuf { std::env::var_os(\"RUSTV_SDK\").map(Into::into).unwrap_or_else(|| std::path::PathBuf::from(env!(\"RUSTV_BUILD_SDK\"))) }"
     } else { "" };
-    (header,helper)
+    (header,helper,standalone)
 }
 
 // A library can be checked as a binary by Cargo. Its empty entry point

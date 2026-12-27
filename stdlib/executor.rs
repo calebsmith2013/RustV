@@ -8,7 +8,7 @@ mod blocking_policy {
 mod blocking {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/task_blocking.rs"));
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "shared-runtime"))]
     mod tests {
         use super::*;
         include!("tests/unit/blocking.rs");
@@ -30,6 +30,7 @@ mod timers {
 }
 
 #[doc(hidden)]
+#[cfg(feature = "shared-runtime")]
 pub use timers::{sleep_for, sleep_until};
 
 mod serial_driver {
@@ -41,6 +42,7 @@ mod serial_driver {
     }
 }
 
+#[cfg(feature = "shared-runtime")]
 static EXECUTOR: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
 fn thread_count() -> u64 {
@@ -48,6 +50,7 @@ fn thread_count() -> u64 {
     blocking_policy::rv__execution_threads(available)
 }
 
+#[cfg(feature = "shared-runtime")]
 pub fn block_on<F: Future>(future: F) -> F::Output {
     EXECUTOR
         .get_or_init(|| {
@@ -61,18 +64,24 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
         .block_on(future)
 }
 
+#[cfg(not(feature = "shared-runtime"))]
+pub fn block_on<F: Future>(future: F) -> F::Output {
+    children::drive(future)
+}
+
 pub async fn worker<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     if serial_driver::active() {
         return work();
     }
-    if children::active() {
-        static IO: OnceLock<Arc<blocking::Pool>> = OnceLock::new();
-        let pool = IO.get_or_init(|| {
-            blocking::Pool::standalone(blocking_policy::rv__blocking_limit(), "rustv-io")
-        });
-        return blocking::execute(Some(pool.clone()), work).await;
+    #[cfg(feature = "shared-runtime")]
+    if !children::active() {
+        return blocking::execute(blocking::shared(), work).await;
     }
-    blocking::execute(blocking::shared(), work).await
+    static IO: OnceLock<Arc<blocking::Pool>> = OnceLock::new();
+    let pool = IO.get_or_init(|| {
+        blocking::Pool::standalone(blocking_policy::rv__blocking_limit(), "rustv-io")
+    });
+    blocking::dispatch(|job| pool.submit(job), true, work).await
 }
 
 #[allow(unused, nonstandard_style)]
@@ -102,11 +111,13 @@ pub async fn rv_sleep(ms: u64) {
     let duration = Duration::from_millis(ms);
     if serial_driver::active() {
         thread::sleep(duration);
-    } else if children::active() {
-        timers::standalone(duration).await;
-    } else {
-        sleep_for(duration).await;
+        return;
     }
+    #[cfg(feature = "shared-runtime")]
+    if !children::active() {
+        return sleep_for(duration).await;
+    }
+    timers::standalone(duration).await;
 }
 pub async fn rv_print(text: String) {
     worker(move || println!("{text}")).await;

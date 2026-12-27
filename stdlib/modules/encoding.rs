@@ -4,24 +4,9 @@ use rustv_std::RvList;
 #[cfg(not(target_family = "wasm"))]
 use rustv_std::prelude::TaskFuture;
 use std::sync::Arc;
-
-pub async fn rv_bytes(text: String) -> Arc<[u8]> {
-    crate::bytes::rustv::rv_bytes(text)
-}
-pub async fn rv_text(bytes: Arc<[u8]>) -> Result<String, String> {
-    crate::bytes::rustv::rv_text(bytes)
-}
-// Scalar helpers called only within this module can leave unused async adapters.
-#[allow(dead_code, unused_parens, unused_braces, non_camel_case_types, non_snake_case)]
-mod conversions {
-    use crate as rustv_modules;
-    use rustv_std::prelude::*;
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/encoding.rs"));
-}
-pub use conversions::{
-    rv_base64, rv_decode64, rv_decode_utf16, rv_hex, rv_hex_int, rv_hex_upper, rv_read_uint_be,
-    rv_read_uint_le, rv_u64_le, rv_uint_be, rv_uint_le, rv_unhex,
-};
+#[path = "encoding_values.rs"]
+mod values;
+pub use values::*;
 
 /// Open an AES-GCM message whose 16-byte authentication tag follows its ciphertext.
 #[cfg(not(target_family = "wasm"))]

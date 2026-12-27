@@ -15,7 +15,7 @@ path = "lib.rs"
 
 [dependencies]
 serde = { version = "1", optional = true, features = ["rc"] }
-tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "test-util"] }
+tokio = { version = "1", optional = true, features = ["rt-multi-thread", "time", "net", "test-util"] }
 [target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies]
 rustv_sys = { path = "../native" }
 
@@ -26,6 +26,9 @@ incremental = false
 
 [features]
 default = ["shared-runtime"]
-shared-runtime = []
+shared-runtime = ["dep:tokio"]
+# Use the same child, timer and worker queues in programs with no host.
+# If Cargo unifies both features the full runtime remains available.
+standalone-runtime = []
 serde-records = ["dep:serde"]
 contract-probes = []

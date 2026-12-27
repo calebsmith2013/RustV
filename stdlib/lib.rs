@@ -19,5 +19,6 @@ pub use callbacks::{RvAction, RvDirect, RvFunction};
 pub mod unix;
 
 pub mod prelude;
+#[cfg(feature = "shared-runtime")]
 pub mod test_clock;
 pub mod trace;

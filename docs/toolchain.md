@@ -797,6 +797,29 @@ During SDK construction the builder verifies the `libgit2-sys` source archive ag
 
 Use the [Lantern Web SDK](lantern-web.md) to compile a game to WebAssembly. `rustv1 web` uses the matching target libraries and linker from the installed package.
 
+### Build a standalone command SDK
+
+Run `make standalone-sdk` to build commands that only need the RustV
+runtime and its local adapters. Use the same Rust toolchain that built
+the kit. The build uses the Rust importer to translate SDK sources.
+The finished kit links no third-party Rust crates.
+
+```sh
+make standalone-sdk
+cat build/standalone-sdk/standalone.modules
+build/standalone-sdk/rustv build tests/programs/concurrency/callback_tasks.rv -o build/joined
+build/joined
+```
+
+You can move the whole `build/standalone-sdk` directory. Its module list
+covers imports available to commands, including `std math` and `std seq`.
+Tasks launched with `spawn` can call these modules too. See
+[how the compiler chooses a runtime](#startup-for-short-commands).
+
+For tests, SDK packages, native extensions, `std stats` and other services
+outside that list, run `make compiler` and use `build/rustv`. Both kits
+can coexist in the same checkout.
+
 ## Requiring precompiled dependencies
 
 Inside a project, `rustv build --sdk-only -o app` checks the selected

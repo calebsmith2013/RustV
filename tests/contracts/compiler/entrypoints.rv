@@ -15,7 +15,7 @@ fn test_compiler_program_mode() -> result<unit> {
         test.equal(standalone_program(mode),choice==0 || choice==3);
         let shared = draw(n,1)%2==1;
         let visual = choice==10 && draw(n,2)%2==1;
-        let (header,helper) = native_headers(mode,[("math",true),("graph",true)],shared,visual);
+        let (header,helper,standalone) = native_headers(mode,[("math",true),("graph",true)],shared,visual);
         let mut expected = "#![forbid(unsafe_code)]\nuse rustv_std::prelude::";
         if choice==0 { text_append(expected,"serial::"); }
         if choice==3 { text_append(expected,"parallel::"); }
@@ -26,6 +26,7 @@ fn test_compiler_program_mode() -> result<unit> {
         if visual { text_append(expected,"use rustv_visual as lantern;\n"); }
         else if choice==10 { text_append(expected,"use rustv_lantern as lantern;\n"); }
         test.equal(header,expected);
+        test.equal(standalone,choice==0 || choice==3);
         test.equal(helper,"");
         ok(())
     })
@@ -33,14 +34,16 @@ fn test_compiler_program_mode() -> result<unit> {
 
 fn test_compiler_native_imports() -> result<unit> {
     for partial in ["url","unicode","encoding","stats"] {
-        let (header,_) = native_headers(program_options(0),[(partial,true)],false,false);
+        let (header,_,standalone) = native_headers(program_options(0),[(partial,true)],false,false);
+        test.equal(standalone,false);
         test.expect(!text_contains(header,"serial::"),"incomplete embedded module");
     }
     trials(|n| {
         let excluded = ["url","unicode","encoding","stats"][n%4];
         for child in [0,3] {
             for extra in [[(excluded,true)],[("task",false)],[("math",true),("net",false)]] {
-                let (plain,_) = native_headers(program_options(child),extra,false,false);
+                let (plain,_,selected) = native_headers(program_options(child),extra,false,false);
+                test.equal(selected,false);
                 test.equal(plain,"#![forbid(unsafe_code)]\nuse rustv_std::prelude::*;\n");
             }
         }
@@ -48,7 +51,8 @@ fn test_compiler_native_imports() -> result<unit> {
         let mut names = [("text",true),("task",false)];
         if n%3==0 { push(names,(sdk,false)); }
         if n%2==0 { push(names,("math",true)); }
-        let (header,helper) = native_headers(program_options(0),names,false,false);
+        let (header,helper,standalone) = native_headers(program_options(0),names,false,false);
+        test.equal(standalone,false);
         test.equal(header,"#![forbid(unsafe_code)]\nuse rustv_std::prelude::*;\n");
         test.equal(text_contains(helper,"async fn rv_sdk_path()"),n%3==0);
         test.equal(text_contains(helper,"RUSTV_BUILD_SDK"),n%3==0);

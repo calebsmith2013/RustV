@@ -4,11 +4,13 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
 };
+#[cfg(feature = "shared-runtime")]
 use tokio::runtime::Builder;
 
 // Use one runtime thread so all five children are still unpolled when the
 // parent first suspends. No timer or thread timing determines the result.
 #[test]
+#[cfg(feature = "shared-runtime")]
 fn abandoning_join_aborts_the_current_child_and_unvisited_tail() {
     struct Probe(Arc<AtomicUsize>);
     impl Drop for Probe {
@@ -48,6 +50,7 @@ fn abandoning_join_aborts_the_current_child_and_unvisited_tail() {
 }
 
 #[test]
+#[cfg(feature = "shared-runtime")]
 fn a_failure_still_joins_later_children() {
     Builder::new_current_thread()
         .build()
@@ -81,12 +84,14 @@ fn native_schedules_keep_one_active_poll_and_coalesce_early_wakes() {
     let total = Arc::new(AtomicUsize::new(0));
     super::drive(async {
         assert!(super::active());
+        #[cfg(feature = "shared-runtime")]
         assert!(tokio::runtime::Handle::try_current().is_err());
         let mut children = Vec::new();
         for _ in 0..48 {
             let count = total.clone();
             children.push(schedule(Box::pin(async move {
                 assert!(super::active());
+                #[cfg(feature = "shared-runtime")]
                 assert!(tokio::runtime::Handle::try_current().is_err());
                 let mut index = 0;
                 let exclusive = AtomicUsize::new(0);
@@ -110,6 +115,7 @@ fn native_schedules_keep_one_active_poll_and_coalesce_early_wakes() {
                 .await;
                 let expected = std::thread::current().id();
                 let work = crate::worker(|| {
+                    #[cfg(feature = "shared-runtime")]
                     assert!(tokio::runtime::Handle::try_current().is_err());
                     std::thread::sleep(Duration::from_millis(1));
                     std::thread::current().id()

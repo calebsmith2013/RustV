@@ -3,14 +3,14 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-#[cfg(not(feature = "shared-runtime"))]
+#[cfg(not(any(feature = "shared-runtime", feature = "standalone-runtime")))]
 use std::{
     sync::Mutex,
     task::{Context, Poll, Wake, Waker},
 };
-#[cfg(not(feature = "shared-runtime"))]
+#[cfg(not(any(feature = "shared-runtime", feature = "standalone-runtime")))]
 include!("seed_executor.rs");
-#[cfg(feature = "shared-runtime")]
+#[cfg(any(feature = "shared-runtime", feature = "standalone-runtime"))]
 include!("../stdlib/executor.rs");
 
 include!("scalar.rs");

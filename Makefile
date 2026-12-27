@@ -14,6 +14,7 @@ include mk/inputs.mk
 include mk/compiler.mk
 include mk/embedded.mk
 include mk/library.mk
+include mk/standalone.mk
 include mk/playground.mk
 include mk/docs.mk
 

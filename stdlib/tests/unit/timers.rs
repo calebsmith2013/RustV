@@ -70,6 +70,7 @@ fn cancelled_and_expired_waits_leave_no_stale_entries() {
 }
 
 #[test]
+#[cfg(feature = "shared-runtime")]
 fn a_paused_embedding_runtime_drives_its_own_sleep() {
     let host = tokio::runtime::Builder::new_current_thread()
         .enable_time()
@@ -91,6 +92,7 @@ fn a_paused_embedding_runtime_drives_its_own_sleep() {
 }
 
 #[test]
+#[cfg(feature = "shared-runtime")]
 fn the_shared_clock_wakes_sleepers_while_an_older_long_wait_is_live() {
     crate::block_on(async {
         let mut long = Box::pin(sleep_for(Duration::from_secs(3600)));

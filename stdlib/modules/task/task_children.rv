@@ -3,6 +3,7 @@ use rust native;
 // The runtime launches the future. Its owner keeps the abort guard
 // throughout the wait, including while another child is being joined.
 use crate::prelude::TaskFuture;
+#[cfg(feature = "shared-runtime")]
 use tokio::task::JoinHandle;
 
 use super::blocking::Pool;
@@ -32,6 +33,7 @@ impl Drop for Enter {
 }
 
 // Only a standalone application's own polls may start native children.
+#[cfg(any(feature = "shared-runtime", test))]
 pub(super) fn active() -> bool { ACTIVE.with(Cell::get) }
 
 // The main future may borrow the caller and must stay on its thread.
@@ -190,6 +192,7 @@ impl Child {
 
 enum Handle {
     Native(Arc<Child>),
+    #[cfg(feature = "shared-runtime")]
     Hosted(JoinHandle<()>),
 }
 
@@ -200,6 +203,7 @@ impl Drop for ChildTask {
     fn drop(&mut self) {
         match &self.0 {
             Handle::Native(task) => task.cancel(),
+            #[cfg(feature = "shared-runtime")]
             Handle::Hosted(task) => task.abort(),
         }
     }
@@ -208,14 +212,14 @@ impl Drop for ChildTask {
 // Attach the spawn site before handing the future to the executor.
 pub fn schedule(TaskFuture<()> child) -> ChildTask {
     let work = crate::trace::child(child);
-    if active() {
-        let task = Child::new(Box::pin(work));
-        let guard = ChildTask(Handle::Native(task.clone()));
-        task.notify();
-        guard
-    } else {
-        ChildTask(Handle::Hosted(tokio::spawn(work)))
+    #[cfg(feature = "shared-runtime")]
+    if !active() {
+        return ChildTask(Handle::Hosted(tokio::spawn(work)));
     }
+    let task = Child::new(Box::pin(work));
+    let guard = ChildTask(Handle::Native(task.clone()));
+    task.notify();
+    guard
 }
 
 struct Children(std::vec::IntoIter<ChildTask>);
@@ -228,6 +232,7 @@ impl crate::RvAction<(), Result<(), String>> for Children {
         let _wait = crate::trace::waiting("join children", || None);
         match &mut task.0 {
             Handle::Native(child) => await_rust(child.join()),
+            #[cfg(feature = "shared-runtime")]
             Handle::Hosted(child) => await_rust(child).map_err(|err| err.to_string()),
         }
     }

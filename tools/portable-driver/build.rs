@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 fn main() {
     // The scanner includes runtime sources also compiled by the full SDK.
-    println!("cargo:rustc-check-cfg=cfg(feature, values(\"shared-runtime\"))");
+    println!("cargo:rustc-check-cfg=cfg(feature, values(\"shared-runtime\", \"standalone-runtime\"))");
     for cfg in ["portable_sdk", "rv_scanner", "rv_prebuilt", "bundled_driver", "browser_frontend"] {
         println!("cargo:rustc-check-cfg=cfg({cfg})");
     }

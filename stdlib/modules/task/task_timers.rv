@@ -153,6 +153,7 @@ fn shared(Instant at) -> Alarm {
 #[doc(hidden)]
 // Use the absolute time chosen before the job started, including for
 // cancellation probes that run after a pending network operation.
+#[cfg(feature = "shared-runtime")]
 pub async fn sleep_until(tokio::time::Instant at) {
     if super::blocking::owner().is_some() {
         await_rust(shared(at.into_std()));
@@ -180,6 +181,7 @@ pub(super) async fn standalone(Duration duration) {
 
 #[doc(hidden)]
 // A zero-duration sleep must still give other tasks a chance to run.
+#[cfg(feature = "shared-runtime")]
 pub async fn sleep_for(Duration duration) {
     if super::blocking::owner().is_none() {
         await_rust(tokio::time::sleep(duration));

@@ -419,7 +419,7 @@ struct PlaygroundCalls {
 
 impl Libraries {
     #[cfg(rv_scanner)]
-    fn native_headers(&self, module_only: bool, shared: bool, visual: bool) -> (String, String) {
+    fn native_headers(&self, module_only: bool, shared: bool, visual: bool) -> (String, String, bool) {
         let program = scanner::rv_ProgramMode {
             p_complete: self.complete_types,
             p_has_main: self.has_main,
@@ -446,7 +446,7 @@ impl Libraries {
 
     // Stage zero cannot depend on the program wrapper it is about to emit.
     #[cfg(not(rv_scanner))]
-    fn native_headers(&self, module_only: bool, shared: bool, visual: bool) -> (String, String) {
+    fn native_headers(&self, module_only: bool, shared: bool, visual: bool) -> (String, String, bool) {
         let mut code = String::from("#![forbid(unsafe_code)]\n");
         let standalone = !module_only && self.standalone_entry();
         code.push_str(if standalone && self.has_spawn {
@@ -468,7 +468,7 @@ impl Libraries {
         if self.standard.contains("desktop") || self.standard.contains("document") || self.standard.contains("lfs") || self.standard.contains("process") {
             helper.push_str("async fn rv_sdk_path() -> std::path::PathBuf { std::env::var_os(\"RUSTV_SDK\").map(Into::into).unwrap_or_else(|| std::path::PathBuf::from(env!(\"RUSTV_BUILD_SDK\"))) }");
         }
-        (code, helper)
+        (code, helper, standalone)
     }
 
     #[cfg(not(rv_scanner))]
@@ -1779,7 +1779,12 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
     if libraries.game_loop && libraries.lantern && !with_engine && interface.is_none() {
         return Err("lantern.run and lantern.sketch need the Lantern SDK. Check this compiler with rustv1 --lantern. A portable release kit can install the engine with rustv sdk add lantern. You can also use the HTML playground.".into());
     }
-    let (mut code, helper) = libraries.native_headers(module_only, shared, with_engine || interface.is_some());
+    let (mut code, helper, standalone) = libraries.native_headers(module_only, shared, with_engine || interface.is_some());
+    // A local standalone kit contains no service scheduler. Reuse the exact
+    // decision that selected the prelude before passing any input to rustc.
+    if !standalone && !native && host.is_none() && lib.join("standalone.modules").is_file() {
+        return Err("this program requires the full RustV SDK. Run make compiler and use build/rustv. The standalone SDK supports native commands without tests, packages or host services.".into());
+    }
     code.push_str(&items);
     code.push_str(&helper);
     if let Some(runner) = harness {

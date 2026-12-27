@@ -7,7 +7,7 @@ use std::{
     collections::VecDeque,
     future::poll_fn,
     panic::{catch_unwind, AssertUnwindSafe},
-    sync::{Arc, Condvar, Mutex, OnceLock},
+    sync::{Arc, Condvar, Mutex},
     time::Duration,
     task::{Poll, Waker},
 };
@@ -26,10 +26,20 @@ struct Threads {
     queue: Mutex<Queue>,
     changed: Condvar,
 }
+// Standalone queues never inherit an enclosing Tokio runtime. A foreign
+// host retains its own task accounting and its own worker limit.
+#[derive(Clone)]
+enum Launch {
+    Standalone(&'static str),
+    #[cfg(feature = "shared-runtime")]
+    Shared(tokio::runtime::Handle),
+    #[cfg(feature = "shared-runtime")]
+    Foreign,
+}
+
 pub(super) struct Pool {
     limit: u64,
-    runtime: Option<tokio::runtime::Handle>,
-    standalone: Option<&'static str>,
+    launch: Launch,
     threads: Arc<Threads>,
 }
 
@@ -37,6 +47,7 @@ struct Driver(Option<Arc<Threads>>);
 
 // Only the SDK owns workers on the process-wide executor. Other runtimes
 // keep control of thread limits, shutdown and paused-time bookkeeping.
+#[cfg(feature = "shared-runtime")]
 pub(super) fn owner() -> Option<tokio::runtime::Handle> {
     let handle = super::EXECUTOR.get()?.handle();
     let current = tokio::runtime::Handle::try_current().ok()?;
@@ -45,24 +56,25 @@ pub(super) fn owner() -> Option<tokio::runtime::Handle> {
 
 impl Pool {
     // Threads are created on demand and keep the original runtime context.
+    #[cfg(feature = "shared-runtime")]
     pub(super) fn new(u64 limit) -> Arc<Self> {
-        Self::build(limit, owner(), None)
+        Self::build(limit, owner().map_or(Launch::Foreign, Launch::Shared))
     }
 
     // Native children use separate queues for polling and blocking work.
     pub(super) fn standalone(u64 limit, &'static str name) -> Arc<Self> {
-        Self::build(limit, None, Some(name))
+        Self::build(limit, Launch::Standalone(name))
     }
 
     // A foreign host retains responsibility for launching blocking jobs.
-    fn build(u64 limit, Option<tokio::runtime::Handle> runtime, Option<&'static str> standalone) -> Arc<Self> {
+    fn build(u64 limit, Launch launch) -> Arc<Self> {
         let threads = Arc::new(Threads {
             queue: Mutex::new(Queue {
                 workers: 0, parked: 0, closed: false, waiting: VecDeque::new(),
             }),
             changed: Condvar::new(),
         });
-        Arc::new(Self { limit, runtime, standalone, threads })
+        Arc::new(Self { limit, launch, threads })
     }
 
     // A reservation counts toward the limit even before its thread starts.
@@ -86,18 +98,27 @@ impl Pool {
                 } else { job };
                 drop(queue);
                 let driver = Driver(Some(self.threads.clone()));
-                if self.runtime.is_some() || self.standalone.is_some() {
-                    let handle = self.runtime.clone();
-                    let name = self.standalone.unwrap_or("rustv-blocking");
-                    // A failed OS launch drops both guards. The reservation
-                    // is returned and every affected caller gets woken.
-                    drop(std::thread::Builder::new().name(name.into()).spawn(move || {
-                        let _scope = handle.as_ref().map(|h| h.enter());
-                        driver.run(first, true);
-                    }).expect("create RustV blocking worker"));
-                } else {
-                    drop(tokio::task::spawn_blocking(move || driver.run(first, false)));
-                }
+                let launch = self.launch.clone();
+                let name = match &launch {
+                    Launch::Standalone(name) => *name,
+                    #[cfg(feature = "shared-runtime")]
+                    Launch::Shared(_) => "rustv-blocking",
+                    #[cfg(feature = "shared-runtime")]
+                    Launch::Foreign => {
+                        drop(tokio::task::spawn_blocking(move || driver.run(first, false)));
+                        return;
+                    }
+                };
+                // A failed OS launch drops both guards. The reservation
+                // is returned and every affected caller gets woken.
+                drop(std::thread::Builder::new().name(name.into()).spawn(move || {
+                    #[cfg(feature = "shared-runtime")]
+                    let _scope = match &launch {
+                        Launch::Shared(handle) => Some(handle.enter()),
+                        _ => None,
+                    };
+                    driver.run(first, true);
+                }).expect("create RustV blocking worker"));
             }
         }
     }
@@ -181,7 +202,10 @@ impl<T> Drop for Return<T> {
 // Register the latest caller and deliver once. Waker clones, drops and
 // panics must never run under the lock, even with a custom executor.
 async fn receive<T>(Arc<Mutex<Reply<T>>> reply, bool standalone) -> T {
+    #[cfg(not(feature = "shared-runtime"))]
+    let _ = standalone;
     let output = await_rust(poll_fn(|cx| {
+        #[cfg(feature = "shared-runtime")]
         let budget = if standalone { None } else {
             Some(std::task::ready!(tokio::task::coop::poll_proceed(cx)))
         };
@@ -195,6 +219,7 @@ async fn receive<T>(Arc<Mutex<Reply<T>>> reply, bool standalone) -> T {
                 Poll::Pending
             }
             Reply::Complete(value) => {
+                #[cfg(feature = "shared-runtime")]
                 if let Some(budget) = budget { budget.made_progress(); }
                 Poll::Ready(value.take())
             }
@@ -209,25 +234,34 @@ async fn receive<T>(Arc<Mutex<Reply<T>>> reply, bool standalone) -> T {
 
 // Dropping an awaiting task detaches the operation. The guard still owns
 // its non-cloneable inputs until they are run or the host shuts down.
-pub(super) async fn execute<T: Send + 'static>(Option<Arc<Pool>> pool, impl FnOnce() -> T + Send + 'static work) -> T {
+pub(super) async fn dispatch<T: Send + 'static>(
+    impl FnOnce(Job) submit, bool standalone, impl FnOnce() -> T + Send + 'static work,
+) -> T {
     let reply = Arc::new(Mutex::new(Reply::Pending(None)));
     let mut delivery = Return { reply: reply.clone(), output: None };
     let job = move || {
         delivery.output = Some(catch_unwind(AssertUnwindSafe(work)));
         drop(delivery);
     };
-    let standalone = pool.as_ref().is_some_and(|p| p.standalone.is_some());
-    match pool {
-        Some(pool) => pool.submit(Box::new(job)),
-        None => drop(tokio::task::spawn_blocking(job)),
-    }
+    submit(Box::new(job));
     await_rust(receive(reply, standalone))
+}
+
+#[cfg(feature = "shared-runtime")]
+// A hosted caller may provide a queue or delegate to the active runtime.
+pub(super) async fn execute<T: Send + 'static>(Option<Arc<Pool>> pool, impl FnOnce() -> T + Send + 'static work) -> T {
+    let standalone = pool.as_ref().is_some_and(|p| matches!(p.launch, Launch::Standalone(_)));
+    await_rust(dispatch(move |job| match pool {
+        Some(pool) => pool.submit(job),
+        None => drop(tokio::task::spawn_blocking(job)),
+    }, standalone, work))
 }
 
 // Never dispatch foreign-runtime work through a different runtime. An
 // embedder controls its own blocking limit, shutdown and virtual clock.
+#[cfg(feature = "shared-runtime")]
 pub(super) fn shared() -> Option<Arc<Pool>> {
-    static POOL: OnceLock<Arc<Pool>> = OnceLock::new();
+    static POOL: std::sync::OnceLock<Arc<Pool>> = std::sync::OnceLock::new();
     owner()?;
     Some(POOL.get_or_init(|| Pool::new(policy::rv__blocking_limit())).clone())
 }

@@ -217,7 +217,7 @@ fn wait_for_workers(threads: &Threads, workers: u64, parked: u64) {
 fn shared_workers_park_reuse_their_context_and_close_without_leaking() {
     crate::block_on(async {
         let pool = Pool::new(1);
-        assert!(pool.runtime.is_some());
+        assert!(matches!(pool.launch, Launch::Shared(_)));
         let threads = pool.threads.clone();
         let parent = tokio::runtime::Handle::current().id();
         let mut previous = None;
