@@ -1736,3 +1736,5 @@ Limits	stdlib.http_fetch	test_fetch_limit_stops_retries	http.get_retry_all http.
 Limits	stdlib.http_fetch	test_fetch_retry_intervals	http.get_retry_all	Reject malformed request values and overflowing delays after open, read and status failures
 Integrity	stdlib.arduino_compile	test_board_serial_plan	arduino.plan_pins	Track both serial pins to the first call, distinguish input from observation and enforce the digital bank limit
 Integrity	stdlib.arduino_compile	test_board_pwm_ownership	arduino.plan_pins	Check every PWM pin against its timer and verify both conflicting uses and the first remaining suggestion
+Limits	stdlib.raster_gif	test_gif_screen_and_extensions	raster.decode_as	Place an offset frame on a clear screen and check local colors, control lifetime and invalid extension boundaries
+Limits	stdlib.raster_dds	test_dds_row_pitch	raster.decode raster.decode_as	Compare padded rows under legacy and DX10 channel layouts and reject incomplete pixels, invalid masks and short strides

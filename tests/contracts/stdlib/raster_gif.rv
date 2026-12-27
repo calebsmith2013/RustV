@@ -116,3 +116,70 @@ fn test_gif_color_limits() -> result<unit> {
         ok(())
     })
 }
+
+// The two pixels are dictionary literals 0 and 1. Comments leave the
+// control block in effect. Plain text consumes it as a rendering block.
+fn test_gif_screen_and_extensions() -> result<unit> {
+    let palette = hex"e12b0c349af1";
+    let control = hex"21f9040100000100";
+    let comment = hex"21fe024142014300";
+    let plain = hex"21010c000000000100010001010001014100";
+    let samples = hex"020144010a003b";
+    trials(|n| {
+        let w = 2+draw(n,0)%8;
+        let h = 1+draw(n,1)%7;
+        let x = if n%2==0 { w-2 } else { draw(n,2)%(w-1) };
+        let y = if n%2==0 { h-1 } else { draw(n,3)%h };
+        let local = n%3==0;
+        let reset = n%4<2;
+        let colors = if local { hex"102030405060" } else { palette };
+        let mut screen = hex"47494638396102000100800000";
+        screen[6] = w;
+        screen[8] = h;
+        let global = !local || reset || n%2==0;
+        if !global { screen[10] = 0; }
+        let head = if global { bytes.concat(screen,colors) } else { screen };
+        let mut rect = hex"2c000000000200010000";
+        rect[1] = x;
+        rect[3] = y;
+        if local { rect[9] = 128; }
+        let table = if local { palette } else { b"" };
+        let enabled = n%7!=0;
+        let mut pending = control;
+        if !enabled { pending[3] = 0; }
+        let prefix = bytes.join([head,pending,if reset { plain } else { comment }],b"");
+        let payload = bytes.concat(table,samples);
+        let file = bytes.join([prefix,rect,payload],b"");
+        let frame = raster.decode_as(file,"gif")?;
+        test.equal((image_width(frame),image_height(frame)),(w,h));
+        for row in 0..h {
+            for col in 0..w {
+                let expected = if row==y && col==x { 0xe12b0cff }
+                               else if row==y && col==x+1 && (reset || !enabled) { 0x349af1ff }
+                               else { 0 };
+                test.equal(image_pixel(frame,col,row),expected);
+            }
+        }
+        test.expect(is_err(raster.decode_as(prefix,"gif")),"missing image descriptor");
+        let mut empty = file;
+        empty[if n%2==0 { 6 } else { 8 }] = 0;
+        test.expect(is_err(raster.decode_as(empty,"gif")),"empty logical screen");
+        // Invalid code width, missing data, short data or missing trailer.
+        let broken_data = [hex"09003b",hex"02003b",hex"020144010a",hex"0202440a00"];
+        let incomplete = bytes.join([prefix,rect,table,broken_data[n%4]],b"");
+        test.expect(is_err(raster.decode_as(incomplete,"gif")),"invalid GIF image data");
+        let mut beyond = rect;
+        if n%2==0 { beyond[1] = w-1; } else { beyond[3] = h; }
+        test.expect(is_err(raster.decode_as(bytes.join([prefix,beyond,payload],b""),"gif")),"GIF outside screen");
+        let mut broken = control;
+        if n%2==0 { broken[2] = 3; } else { broken[7] = 1; }
+        let malformed = bytes.join([head,broken,rect,payload],b"");
+        test.expect(is_err(raster.decode_as(malformed,"gif")),"invalid control length or terminator");
+        let short = bytes.concat(head,comment[..(n%7+1)]);
+        test.expect(is_err(raster.decode_as(short,"gif")),"incomplete comment");
+        let mut bad = file;
+        bad[n%6] = 0;
+        test.expect(is_err(raster.decode_as(bad,"gif")),"invalid signature");
+        ok(())
+    })
+}

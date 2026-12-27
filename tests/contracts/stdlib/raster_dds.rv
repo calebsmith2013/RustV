@@ -96,3 +96,87 @@ fn test_dds_partial_blocks() -> result<unit> {
         ok(())
     })
 }
+
+// Describe the same padded rows with legacy channel masks and a DX10
+// extension. The padding deliberately differs from the neighboring pixel.
+fn test_dds_row_pitch() -> result<unit> {
+    let red = hex"ff000000";
+    let green = hex"00ff0000";
+    let blue = hex"0000ff00";
+    let zero = hex"00000000";
+    let reserved = option_ok_or(bytes.from_octets([0;52]),"reserved fields")?;
+    let caps = hex"0010000000000000000000000000000000000000";
+    let marker = hex"200000000400000044583130";
+    let ignored = option_ok_or(bytes.from_octets([0;20]),"unused masks")?;
+    trials(|n| {
+        let w = 1+draw(n,0)%6;
+        let h = 1+draw(n,1)%5;
+        let padding = draw(n,2)%8;
+        let pitch = 4*w+padding;
+        let bgra = n%4>=2;
+        let opaque = (n&4)!=0;
+        let id = [28,29,87,91][n%4];
+        let header = bytes.join([hex"444453207c0000000f100000",encoding.uint_le(h,4)?,
+            encoding.uint_le(w,4)?,encoding.uint_le(pitch,4)?,reserved],b"");
+        let fields = if opaque { hex"20000000400000000000000020000000" }
+                     else { hex"20000000410000000000000020000000" };
+        let masks = bytes.join([if bgra { blue } else { red },green,if bgra { red } else { blue },
+            if opaque { zero } else { hex"000000ff" }],b"");
+        let dimension = if h==1 { 2 } else { 3 };
+        let extra = bytes.join([encoding.uint_le(id,4)?,encoding.uint_le(dimension,4)?,
+            zero,hex"01000000",if opaque { hex"03000000" } else { zero }],b"");
+        let mut rows = list<int>();
+        let mut expected = list<int>();
+        for y in 0..h {
+            for x in 0..w {
+                let color = draw(n,3+y*w+x);
+                let r = color&255;
+                let g = (color>>8)&255;
+                let b = (color>>16)&255;
+                let a = (color>>24)&255;
+                push(rows,if bgra { b } else { r });
+                push(rows,g);
+                push(rows,if bgra { r } else { b });
+                push(rows,a);
+                push(expected,(r<<24)|(g<<16)|(b<<8)|(if opaque { 255 } else { a }));
+            }
+            for i in 0..padding { push(rows,0xed); }
+        }
+        let data = option_ok_or(bytes.from_octets(rows),"row bytes")?;
+        let legacy = bytes.join([header,fields,masks,caps,data],b"");
+        let dx10 = bytes.join([header,marker,ignored,caps,extra,data],b"");
+        for file in [legacy,dx10] {
+            let frame = raster.decode(file)?;
+            test.equal((image_width(frame),image_height(frame)),(w,h));
+            for y in 0..h {
+                for x in 0..w { test.equal(image_pixel(frame,x,y),expected[y*w+x]); }
+            }
+            let mut narrow = file;
+            narrow[20] = 4*w-1;
+            test.expect(is_err(raster.decode(narrow)),"pitch shorter than one row");
+            if padding==0 {
+                // With DDSD_PITCH clear, the stale pitch field is ignored.
+                narrow[8] = 7;
+                test.equal(image_bytes(raster.decode(narrow)?),image_bytes(frame));
+            }
+            let short = file[..(bytes.len(file)-padding-1)];
+            test.expect(is_err(raster.decode(short)),"truncated final pixel");
+        }
+        let mut unknown = dx10;
+        if n%2==0 { unknown[84] = 0; } else { unknown[128] = 0; }
+        test.expect(is_err(raster.decode(unknown)),"unknown compression or DX10 format");
+        let mut missing = legacy;
+        missing[12] = 0;
+        test.expect(is_err(raster.decode(missing)),"empty DDS surface");
+        let mut invalid = dx10;
+        invalid[132] = if h>1 && n%2==0 { 2 } else { 5 };
+        test.expect(is_err(raster.decode(invalid)),"wrong resource dimension");
+        let mut empty = dx10;
+        empty[140] = 0;
+        test.expect(is_err(raster.decode(empty)),"empty resource array");
+        let mut bad = legacy;
+        bad[[4,8,76,80,88,92,96,100,104][n%9]] = 1;
+        test.expect(is_err(raster.decode_as(bad,"dds")),"invalid size, flags or channel masks");
+        ok(())
+    })
+}

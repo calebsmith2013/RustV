@@ -3233,9 +3233,14 @@ python3 tools/contracts.py stdlib.raster_jpeg stdlib.raster_tiff --stage 2 --see
 ```
 
 The [DDS tests](../tests/contracts/stdlib/raster_dds.rv) read clipped
-blocks with known colors and alpha values. The [GIF tests](../tests/contracts/stdlib/raster_gif.rv)
-check all four interlace passes and the transition from an exact palette
-to weighted color averages. The [icon tests](../tests/contracts/stdlib/raster_ico.rv)
+blocks with known colors and alpha values. They also check both channel
+orders, padding and forced opacity for legacy and DX10 rows. A stride
+one byte too small and a missing final pixel byte must each fail.
+The [GIF tests](../tests/contracts/stdlib/raster_gif.rv) check all four
+interlace passes and the transition from an exact palette to weighted
+color averages. A two-pixel frame checks the local color table,
+transparency across comments and plain text, and clear pixels outside
+the frame. The [icon tests](../tests/contracts/stdlib/raster_ico.rv)
 compare each bitmap row with its transparency mask across byte and word
 boundaries, including a width of 256 encoded as zero.
 
