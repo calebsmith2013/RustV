@@ -18,6 +18,9 @@ These RustV modules run inside their packages so they can inspect private state.
 
 - [Directory traversal](directory_tree_tests.rv) checks batches and cursor state.
 - [Gzip](gzip_tests.rv) checks member handling and decode limits.
+- [Directory cursors](directory_reader_tests.rv) and [file dates](file_metadata_tests.rv) cover file samples, shared cursor state and clocks.
+- [Loopback](local_http_tests.rv) checks request limits, handler lifetimes and shutdown.
+- [SQLite cells](sqlite_tests.rv) and [SQLite transactions](sqlite_store_tests.rv) check statement shape, scalar values, byte budgets and counts.
 - [Temporary storage](temp_space_tests.rv) checks cleanup and replacement paths.
 - [ZIP](zip_writer_tests.rv) checks archive layout and member validation.
 

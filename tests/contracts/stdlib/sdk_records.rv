@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk file_metadata;
+use sdk directory_reader;
+use sdk local_http;
+use sdk sqlite;
+use sdk sqlite_store;
+use std fs;
+use std json;
+use std encoding;
+use std text;
+use std bytes;
+use std net;
+use std test;
+
+// Both directory operations must advance the same cursor, even after a rejected request.
+fn test_package_cursors() -> result<unit> {
+    trials(|n| {
+        let temp = fs.temporary()?;
+        let root = temp.path;
+        let unseen = fs.join(root,"absent");
+        let missing = await_rust(directory_reader.open_if_present(unseen))?;
+        test.expect(!is_some(missing),"missing directory");
+        test.expect(!is_some(await_rust(file_metadata.inspect(unseen))?),"missing entry");
+        let name = fs.join(root,"note");
+        let other = fs.join(root,"folder");
+        let word = f"item {n} é";
+        let length = text.byte_len(word);
+        fs.create_dirs(other)?;
+        fs.create_text(name,word)?;
+        let row = option_ok_or(await_rust(file_metadata.inspect(name))?,"lost file")?;
+        test.equal((row.kind,row.size),("file",length));
+        let folder = option_ok_or(await_rust(file_metadata.inspect(other))?,"lost directory")?;
+        test.equal(folder.kind,"directory");
+        let reader = await_rust(directory_reader.open(root))?;
+        test.expect(is_err(await_rust(directory_reader.next(reader,0))),"empty batch");
+        test.expect(is_err(await_rust(directory_reader.next_paths(reader,4097))),"large batch");
+        let a = await_rust(directory_reader.next_paths(reader,1))?;
+        let b = await_rust(directory_reader.next(reader,3))?;
+        test.equal((a.skipped,b.skipped),(0,0));
+        test.equal((list_len(a.paths),list_len(b.entries)),(1,1));
+        test.expect((a.paths[0] == name && b.entries[0].path == other) ||
+                    (a.paths[0] == other && b.entries[0].path == name),"cursor overlap");
+        test.expect(b.finished && await_rust(directory_reader.next_paths(reader,1))?.finished,
+                    "exhausted cursor restarted");
+        let again = option_ok_or(await_rust(directory_reader.open_if_present(root))?,"lost directory")?;
+        let both = await_rust(directory_reader.next(again,3))?;
+        test.equal(list_len(both.entries),2);
+        test.expect(is_err(await_rust(directory_reader.open_if_present(name))),"file as folder");
+        let sample = await_rust(directory_reader.read_regular(name,length))?;
+        test.equal(encoding.text(sample.data)?,word);
+        // The synchronous API must read exactly the bytes the SDK cursor observed.
+        let stamp = fs.file_stamp(name)?;
+        test.equal(fs.read_regular_bounded(name,length)?,sample.data);
+        test.equal(fs.sha256_stamped(name,stamp)?,encoding.sha256(sample.data));
+        test.expect(is_err(await_rust(directory_reader.read_regular(name,length-1))),"short budget");
+        test.expect(is_err(await_rust(directory_reader.read_regular(other,1024))),"directory as file");
+        ok(())
+    })
+}
+
+// Observe committed state across separate handles and verify rollback on an incorrect row count.
+fn test_package_transactions() -> result<unit> {
+    trials(|n| {
+        let temp = fs.temporary()?;
+        let file = fs.join(temp.path,"inventory.sqlite");
+        let schema = ["CREATE TABLE items(id INTEGER PRIMARY KEY, label TEXT NOT NULL)"];
+        let label = f"Bob's desk {n} π";
+        let insert = sqlite_store.change("INSERT INTO items(label) VALUES(?1)",[json.value(label)?],1);
+        let app = 1+n%2147483647;
+        let version = draw(n,0)%65536;
+        let started = await_rust(sqlite_store.create(file,app,version,schema,[insert]))?;
+        test.equal(started.total_changes,1);
+        test.equal(started.changes,[1]);
+        test.expect(is_err(await_rust(sqlite_store.create(file,app,version,schema,[insert]))),"replaced database");
+        let update = sqlite_store.change("UPDATE items SET label=?1 WHERE id=1",[json.value("new")?],1);
+        let absent = sqlite_store.change("DELETE FROM items WHERE id=?1",[json.value(2)?],1);
+        test.expect(is_err(await_rust(sqlite_store.apply(file,app,version,[update,absent]))),"incorrect affected rows");
+        test.expect(is_err(await_rust(sqlite_store.apply(file,app,version+1,[update]))),"wrong header");
+        let query = "SELECT label FROM items WHERE id = ?1";
+        let bindings = [json.value(1)?];
+        let before = await_rust(sqlite.read_snapshot(file,query,bindings,1,256))?;
+        test.equal((before.application_id,before.user_version),(app,version));
+        test.equal(list_len(before.rows),1);
+        test.equal(json.get(before.rows[0],"label"),some(json.value(label)?));
+        let written = await_rust(sqlite_store.apply(file,app,version,[update]))?;
+        test.equal(written.total_changes,1);
+        let after = await_rust(sqlite.read_snapshot(file,query,bindings,1,256))?;
+        test.equal(json.get(after.rows[0],"label"),some(json.value("new")?));
+        test.expect(is_err(await_rust(sqlite.read_snapshot(file,query,bindings,1,1))),"row exceeds result budget");
+        test.expect(is_err(await_rust(sqlite.read_snapshot(file,query+"; SELECT 1",bindings,2,256))),"trailing statement");
+        ok(())
+    })
+}
+
+// Bound the reply before checking its status and body across arbitrary TCP fragments.
+fn local_wire(net.Connection peer) -> result<text> {
+    let mut pieces = list<bytes>();
+    let mut count = 0;
+    loop {
+        let some(part) = net.tcp_read(peer,4096,10000)? else { return err("local response timeout"); };
+        if bytes.len(part) == 0 { break; }
+        count += bytes.len(part);
+        if count > 16384 { return err("oversized local response"); }
+        push(pieces,part);
+    }
+    net.tcp_close(peer);
+    encoding.text(bytes.join(pieces,b""))
+}
+
+// Exchange a real loopback request and consume a cloned reply slot only once.
+fn test_package_loopback() -> result<unit> {
+    trials(|n| {
+        let site = await_rust(local_http.listen(0))?;
+        let host = f"127.0.0.1:{site.port}";
+        let peer = net.tcp_connect(host,10000)?;
+        let request = f"GET /item?id={n} HTTP/1.1\r\nHost: {host}\r\n\r\n";
+        net.tcp_write(peer,encoding.bytes(request),10000)?;
+        let item = option_ok_or(await_rust(local_http.next(site,10000))?,"request timeout")?;
+        test.equal((item.method,item.path,item.query),("GET","/item",f"id={n}"));
+        let body = f"ticket {n} ✓";
+        let reply = local_http.page(200,"text",body)?;
+        local_http.reply(item,reply)?;
+        test.expect(is_err(local_http.reply(item,reply)),"duplicate delivery");
+        let wire = local_wire(peer)?;
+        test.expect(text.starts_with(wire,"HTTP/1.1 200 "),"local response status");
+        test.expect(text.ends_with(wire,"\r\n\r\n"+body),"local response body");
+        test.expect(is_err(local_http.page(204,"text",body)),"body on empty status");
+        // Unsupported methods receive a complete response without entering the app queue.
+        let other = net.tcp_connect(host,10000)?;
+        let put = f"PUT /item?id={n} HTTP/1.1\r\nHost: {host}\r\n\r\n";
+        net.tcp_write(other,encoding.bytes(put),10000)?;
+        let refused = local_wire(other)?;
+        test.expect(text.starts_with(refused,"HTTP/1.1 405 "),"read-only status");
+        test.expect(text.ends_with(refused,"\r\n\r\nread-only listener"),"read-only body");
+        test.expect(is_err(await_rust(local_http.next(site,86400001))),"excessive wait");
+        await_rust(local_http.shutdown(site))?;
+        await_rust(local_http.shutdown(site))?;
+        ok(())
+    })
+}

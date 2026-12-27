@@ -652,9 +652,10 @@ The standard module registry lives in `bootstrap/compiler.rs`. See `stdlib/modul
 rlibs already in the kit. Only enable `precompiled-deps` for packages
 without a build script or target-specific dependency selection. List
 earlier compatible SDK versions explicitly after testing them. The
-gzip and file metadata packages translate their RustV sources with the
-installed driver before invoking the kit's Rust compiler. Keep the sources
-compatible with the oldest listed compiler. On a kit without gzip run
+extension tool translates native RustV adapters with `rustv-import`.
+Kits without an importer need the checkout's `build/rustv-import`.
+The installed driver still translates the synchronous RustV kernels,
+so keep those sources compatible with the oldest listed driver. On a kit without gzip run
 `python3 tests/sdk/extend_portable_sdk.py "$SDK"` to check both drivers,
 the manifest hashes, an incompatible kit and failed publication.
 
@@ -664,8 +665,8 @@ The browser compiler uses the shared frontend compiled to WebAssembly. The inter
 
 ### SQLite packages
 
-Use [sqlite](../stdlib/packages/sqlite/lib.rs) for a bounded read snapshot.
-[sqlite_store](../stdlib/packages/sqlite_store/lib.rs) handles creation and
+Use [sqlite](../stdlib/packages/sqlite/lib.rv) for a bounded read snapshot.
+[sqlite_store](../stdlib/packages/sqlite_store/lib.rv) handles creation and
 immediate write transactions in a separate package. It reuses the same
 bundled engine and scalar formats, checks both file header values under
 the writer lock and returns a receipt only after commit. The application
@@ -687,7 +688,7 @@ charging the statement text. Validate one operation at a
 time so a later invalid binding cannot mask an earlier SQLite error. Keep
 signed insert IDs and the cumulative total (including cascades) separate
 from the direct counts. Only commit after receiving the full receipt.
-`stdlib/sqlite.rs` maps callbacks and borrowed scalar views into that policy.
+`stdlib/packages/sqlite/binding.rv` maps callbacks and borrowed scalar views into that policy.
 Keep string allocation after the byte check. The packages own the database
 connection, prepared statements, lock and rollback. Run
 `python3 tools/contracts.py stdlib.sqlite --stage 2` to exercise the limits.

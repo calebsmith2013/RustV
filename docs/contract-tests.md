@@ -668,7 +668,7 @@ suites or release readiness. For full reports, omit `--focused`.
 
 ## Measure bundled SDK packages
 
-Test Lab lists the native RustV exports of four `use sdk` packages. In
+Test Lab lists the native RustV exports of nine `use sdk` packages. In
 **Browse**, search for `gzip.decompress` to jump to its tests. In the
 library coverage view, open `stdlib/packages/gzip/lib.rv` to see which
 functions ran. Use the same steps for the other packages.
@@ -679,16 +679,22 @@ functions ran. Use the same steps for the other packages.
 | [zip_writer](api/zip_writer.md) | ZIP directory offsets, ambiguous names and extraction limits |
 | [temp_space](api/temp_space.md) | Path identity and cleanup after the last handle goes away |
 | [directory_tree](api/directory_tree.md) | Rejected batch sizes leave a traversal ready to resume |
+| [directory_reader](api/directory_reader.md) | Paths and metadata share a bounded cursor. Samples honor a byte limit. |
+| [file_metadata](api/file_metadata.md) | Missing entries and directories remain distinct from regular files. |
+| [local_http](api/local_http.md) | A loopback request receives one reply. Callers can repeat shutdown. |
+| [sqlite](api/sqlite.md) | A reader sees one committed header and bounded set of rows. |
+| [sqlite_store](api/sqlite_store.md) | An unexpected row count rolls back all changes in the transaction. |
 
 Build Test Lab and measure these packages together.
 
 ```sh
 make compiler build/rustv2 build/contracts/test-lab
-python3 tools/contracts.py stdlib.filesystem stdlib.compression \
+python3 tools/contracts.py stdlib.filesystem stdlib.compression stdlib.sdk_records \
     --stage 2 --cases 128 --sdk-coverage --timeout 3600 \
     --report build/contracts/packages.json
 build/contracts/test-lab --verify-checks stdlib.gzip stdlib.zip_writer \
-    stdlib.temp_space stdlib.directory_tree build/contracts/packages.json
+    stdlib.temp_space stdlib.directory_tree stdlib.directory_reader stdlib.file_metadata \
+    stdlib.local_http stdlib.sqlite stdlib.sqlite_store build/contracts/packages.json
 ```
 
 The JSON field `sdk_exports` counts public package functions separately
@@ -2180,7 +2186,7 @@ The [listener tests](../tests/contracts/stdlib/http_listener.rv) feed
 request bytes in fragments, test the loopback host and port and check
 the 16 KiB request header, 64-field and 16 MiB page limits. Shutdown tests
 cover a worker that already exited, an interrupted join and repeated
-shutdown. The [native test](../stdlib/packages/local_http/tests.rs)
+shutdown. The [native test](../tests/programs/packages/local_http_tests.rv)
 drops the first caller before the worker returns its error. The
 [response tests](../tests/contracts/stdlib/http.rv) try every ASCII
 byte in header names and values and check which status codes allow a body.

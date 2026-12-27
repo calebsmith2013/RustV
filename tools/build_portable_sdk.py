@@ -105,6 +105,8 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
         translate("pkg_" + package, [ROOT / "stdlib/packages" / package / "lib.rv"], "project", "lower")
         tests = ROOT / "tests/programs/packages" / (package + "_tests.rv")
         translate("pkg_" + package + "_tests", [tests], "project", "lower")
+    for stem, source in sdk_packages.PACKAGE_SUPPORT.items():
+        translate(stem, [ROOT / source], "project", "lower")
     for name in ("engine", "canvas"):
         translate("host_" + name, [ROOT / "native/synchronous" / (name + ".rv")], "project", "lower")
         embedded = ROOT / "bootstrap/lantern" / (name + ".rs")

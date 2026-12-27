@@ -3,6 +3,7 @@
 Handle ownership, local I/O and read and write operations connect
 [the RustV io sources](../../../core/io/README.md) to the native SDK.
 
+- [Bounded reads and early stops](read_prefix.rv)
 - [`io_handle.rs`](io_handle.rs)
 - [`io_local.rs`](io_local.rs)
 - [`io_read.rs`](io_read.rs)

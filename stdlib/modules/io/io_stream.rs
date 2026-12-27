@@ -94,8 +94,9 @@ pub fn rv_read_chunk_detailed(reader: Reader, size: u64) -> TaskFuture<Result<Ar
     }))
 }
 
-#[path = "../../read_prefix.rs"]
-mod prefix;
+mod prefix {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/read_prefix.rs"));
+}
 // SDK components such as Parquet link against this crate separately.
 #[doc(hidden)]
 pub use prefix::read_prefix;

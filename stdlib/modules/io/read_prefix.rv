@@ -1,0 +1,53 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// One borrowed file or pipe. The RustV collector owns sizing and retries.
+use super::rustv;
+use std::io;
+
+// Supply one read at a time to the same RustV loop as buffered streams.
+// A temporary BufReader could consume bytes beyond the requested prefix.
+// Retain the OS error so detailed file operations can report its cause.
+#[doc(hidden)]
+pub fn read_prefix(
+    impl io::Read input,
+    int limit,
+    &mut list<u8> output,
+) -> io::Result<int> {
+    read_parts(input, limit, output, |_| none())
+}
+
+// An early boundary can discard part of a block. Use this only for a
+// disposable stream, never when the caller needs to resume after a line.
+pub(crate) fn read_parts(
+    mut impl io::Read input,
+    int limit,
+    &mut list<u8> output,
+    impl Fn(&[u8]) -> option<usize> finish,
+) -> io::Result<int> {
+    let mut block = [0u8; 8192];
+    let mut cause = none();
+    let result = rustv::rv__collect_parts(limit, len(block) as int, |size| {
+        let window = &mut block[..size as usize];
+        match input.read(window) {
+            ok(n) => {
+                let some(data) = window.get(..n) else {
+                    return ok(some(rustv::rv__InputChunk(n as int, false)));
+                };
+                let end = finish(data);
+                let kept = &data[..unwrap_or(end, n)];
+                if is_err(output.try_reserve(len(kept))) {
+                    cause = some(io::ErrorKind::OutOfMemory.into());
+                    return err(String::new());
+                }
+                output.extend_from_slice(kept);
+                ok(some(rustv::rv__InputChunk(len(kept) as int, is_some(end))))
+            }
+            err(error) if error.kind() == io::ErrorKind::Interrupted => ok(none()),
+            err(error) => {
+                cause = some(error);
+                err(String::new())
+            }
+        }
+    });
+    result.map_err(|message| cause.unwrap_or_else(|| io::Error::other(message)))
+}

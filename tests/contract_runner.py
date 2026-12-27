@@ -206,7 +206,9 @@ public_sdk = set().union(*sdk_calls.values())
 assert report["sdk_exports"] == len(public_sdk) and not public_sdk.intersection(report["missing"])
 assert report["stdlib"] == sum(map(len, contract_coverage.standard_functions().values()))
 for suite_name, groups in {"stdlib.compression": ("gzip", "zip_writer"),
-                           "stdlib.filesystem": ("temp_space", "directory_tree")}.items():
+                           "stdlib.filesystem": ("temp_space", "directory_tree"),
+                           "stdlib.sdk_records": ("directory_reader", "file_metadata", "local_http",
+                                                  "sqlite", "sqlite_store")}.items():
     package_suite, = contracts.select(report["suites"], [suite_name])
     for package in groups:
         assert sdk_calls[package] <= set(package_suite["calls"])

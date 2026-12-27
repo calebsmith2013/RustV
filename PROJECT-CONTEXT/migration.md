@@ -39,10 +39,13 @@ collision with core kernels. Native tests live in
 `tests/programs/packages/NAME_tests.rv`. Keep package names separate
 from standard module names in probe reports. `tools/contracts.py` resolves
 `use sdk` imports independently and emits `sdk_exports`. Test Lab reads
-older reports as zero package entries. The first four packages are
-`gzip`, `zip_writer`, `temp_space` and `directory_tree`. These changes
-move the entry points and tests. Track platform helpers and dependencies
-separately. Run `python3 tests/contract_runner.py` and the
+older reports as zero package entries. The package table in [the contract guide](../docs/contract-tests.md#measure-bundled-sdk-packages)
+lists the reviewed operations. The main, portable and offline builds
+also lower shared timestamp, prefix and SQLite bindings from
+`tools/sdk_packages.py`'s `PACKAGE_SUPPORT`. Keep the same output names
+in `mk/library.mk`. Include the prefix reader for pressure metrics even
+when building without directory support. Track remaining platform and
+database dependencies separately. Run `python3 tests/contract_runner.py` and the
 [package checks](../docs/contract-tests.md#measure-bundled-sdk-packages).
 Add a new package to the measured SDK only after its tests and review
 entries are ready.
@@ -385,7 +388,7 @@ after concurrent configuration changes.
 `core/io/io_read.rv` checks read sizes and seek distances, retries interrupted
 chunks and opens, and chooses when to consume a non-seekable stream.
 `_collect_input` in `core/io/io_prefix.rv` drives `read_exact`, `read_up_to`, `read_all`, non-seekable
-skips, `read_stdin` and `read_remaining`. The adapter in `stdlib/read_prefix.rs`
+skips, `read_stdin` and `read_remaining`. The adapter in `stdlib/modules/io/read_prefix.rv`
 uses that loop for raw file, private state, process, Git and directory sample
 reads. Keep `_InputChunk` named for offline SDK 0.0.2, whose compiler
 does not accept a tuple inside the callback result. Check the package with

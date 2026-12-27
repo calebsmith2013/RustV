@@ -1,0 +1,284 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Read-only HTTP/1 for local applications. Share the RustV request
+// decoder and response writer with the native server.
+use rustv_modules::{http_listener as wire, task_buffer, task_gate::Mutex as AsyncMutex, task_set::Jobs};
+use rustv_std::prelude::TaskFuture;
+use std::{
+    net::Ipv4Addr,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use rustv_modules::task_clock::timeout;
+use tokio::{
+    net::{TcpListener, TcpStream},
+    task::JoinHandle,
+};
+
+#[allow(unused, nonstandard_style)]
+mod policy {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/local_page.rs"));
+}
+
+#[allow(unused, nonstandard_style)]
+mod application {
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/local_listener.rs"));
+}
+
+#[cfg(test)]
+mod tests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/pkg_local_http_tests.rs"));
+}
+
+#[cfg(test)]
+const MAX_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Clone)]
+pub struct Page {
+    int status,
+    text content_type,
+    Arc<str> body,
+}
+
+/// A prepared response is cheap to clone across RustV calls.
+pub fn page(int status, text kind, text body) -> result<Page, text> {
+    let content_type = policy::rv__page_type(status, kind, len(body) as int)?;
+    ok(Page { status, content_type, body: body.into() })
+}
+
+// Construct a plain UTF-8 response for a listener error.
+fn plain(int status, &str body) -> Page {
+    Page {
+        status,
+        content_type: "text/plain; charset=utf-8".into(),
+        body: body.into(),
+    }
+}
+
+
+#[derive(Clone)]
+pub struct Request {
+    pub text p_method,
+    pub text p_path,
+    pub text p_query,
+    Arc<Mutex<option<task_buffer::Sender<Page>>>> send,
+}
+
+// Consume the shared reply slot once and report whether the connection is still waiting.
+pub fn reply(Request request, Page page) -> result<(), text> {
+    let sender = request
+        .send
+        .lock()
+        .map_err(|_| "reply lock failed")?
+        .take();
+    policy::rv__page_receipt(sender.map(|tx| is_ok(tx.try_send(page))))
+}
+
+// Queue a decoded request or supply a bounded error response if it cannot be served.
+async fn dispatch(
+    result<rustv_modules::http_stream::Request, int> input,
+    task_buffer::Sender<Request> queue,
+) -> Page {
+    let req = match input {
+        ok(req) => req,
+        err(status) => {
+            let (code, message) = policy::rv__page_failure(status);
+            return plain(code, &message);
+        }
+    };
+    let (tx, mut rx) = task_buffer::channel(1);
+    let request = Request {
+        p_method: req.p_method,
+        p_path: req.p_path,
+        p_query: req.p_query,
+        send: Arc::new(Mutex::new(some(tx))),
+    };
+    if is_err(queue.try_send(request)) {
+        return plain(503, "busy");
+    }
+    await_rust(rx.recv()).unwrap_or_else(|| plain(503, "unavailable"))
+}
+
+// Read one local request and write its response within the connection deadline.
+async fn connection(
+    mut TcpStream stream,
+    u16 port,
+    task_buffer::Sender<Request> queue,
+    Duration deadline,
+) {
+    let connection = async {
+        let input = await_rust(wire::read(&mut stream, 0, port))?;
+        let page = await_rust(dispatch(input.request, queue));
+        let fields = policy::rv__page_headers(page.status).into_vec();
+        wire::write(
+            &mut stream,
+            input.head,
+            input.legacy,
+            page.status,
+            page.content_type,
+            rustv_std::RvList::from_vec(fields),
+            page.body.as_bytes(),
+        )
+        .await
+    };
+    let _ = await_rust(timeout(deadline, connection));
+}
+
+struct Serving {
+    TcpListener listener,
+    u16 port,
+    task_buffer::Sender<Request> queue,
+    task_buffer::Receiver<()> stop,
+    Jobs<()> active,
+}
+
+impl rustv_std::RvAction<(int,), result<option<int>, text>> for Serving {
+    // Poll for a stop signal, a completed request or a fresh connection in policy order.
+    async fn rv_invoke(&mut self, (deadline,): (int,)) -> result<option<int>, text> {
+        use policy::rv__PageWait as Wait;
+        use std::future::{poll_fn, Future};
+        use std::task::Poll;
+
+        let _listening = self.active.listening();
+        let mut stop = std::pin::pin!(self.stop.recv());
+        await_rust(poll_fn(|cx| {
+            if !tokio::task::coop::has_budget_remaining() {
+                cx.waker().wake_by_ref();
+                return Poll::Pending;
+            }
+            let event = policy::rv__page_poll(len(self.active) as int, deadline, |which| {
+                match which {
+                    Wait::v_Stop => stop.as_mut().poll(cx).is_ready().then_some(ok(none())),
+                    Wait::v_Complete => self.active.poll_join_next(cx).is_ready()
+                        .then(|| ok(some(len(self.active) as int))),
+                    Wait::v_Accept => {
+                        let Poll::Ready(result) = self.listener.poll_accept(cx) else {
+                            return none();
+                        };
+                        some(result.map(|(stream, _)| {
+                            self.active.spawn(connection(
+                                stream, self.port, self.queue.clone(), Duration::from_millis(deadline),
+                            ));
+                            some(len(self.active) as int)
+                        }).map_err(|e| e.to_string()))
+                    }
+                }
+            });
+            event.map_or(Poll::Pending, Poll::Ready)
+        }))
+    }
+}
+
+// Run the listener state machine with a bounded number of active jobs.
+async fn serve(mut Serving serving, int capacity) -> result<(), text> {
+    let grace = await_rust(application::rv__local_serve(capacity, &mut serving))?;
+    drop(serving.listener);
+    drop(serving.queue);
+    // Already accepted connections share one deadline for flushing replies.
+    let _ = timeout(Duration::from_millis(grace), async {
+        while is_some(await_rust(serving.active.join_next())) {}
+    })
+    .await;
+    ok(())
+}
+
+struct Worker {
+    option<task_buffer::Sender<()>> stop,
+    JoinHandle<result<(), text>> task,
+}
+
+struct State {
+    AsyncMutex<task_buffer::Receiver<Request>> requests,
+    AsyncMutex<option<Worker>> shutdown,
+}
+
+#[derive(Clone)]
+pub struct Listener {
+    pub int p_port,
+    Arc<State> state,
+}
+
+/// Pass zero to let the OS pick an available loopback port.
+pub fn listen(int port) -> TaskFuture<result<Listener, text>> {
+    Box::pin(async move {
+        let (port, capacity) = await_rust(application::rv__local_bind(port))?;
+        let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, port as u16))
+            .await
+            .map_err(|e| e.to_string())?;
+        let port = socket.local_addr().map_err(|e| e.to_string())?.port();
+        let (queue, requests) = task_buffer::channel(capacity as usize);
+        let (tx, rx) = task_buffer::channel(1);
+        let serving = Serving { listener: socket, port, queue, stop: rx, active: Jobs::new() };
+        let task = tokio::spawn(serve(serving, capacity));
+        ok(Listener {
+            p_port: port.into(),
+            state: Arc::new(State {
+                requests: AsyncMutex::new(requests),
+                shutdown: AsyncMutex::new(some(Worker { stop: some(tx), task })),
+            }),
+        })
+    })
+}
+
+struct Waiting<'a>(&'a mut task_buffer::Receiver<Request>);
+
+impl rustv_std::RvAction<(), result<option<(Request, bool)>, text>> for Waiting<'_> {
+    // Receive a queued request and report whether its client is still waiting.
+    async fn rv_invoke(&mut self, (): ()) -> result<option<(Request, bool)>, text> {
+        let some(request) = await_rust(self.0.recv()) else { return ok(none()); };
+        let open = request
+            .send
+            .lock()
+            .map_err(|_| "reply lock failed")?
+            .as_ref()
+            .is_some_and(|s| !s.is_closed());
+        ok(some((request, open)))
+    }
+}
+
+// Wait for a live request until the optional timeout expires.
+pub fn next(Listener listener, int milliseconds) -> TaskFuture<result<option<Request>, text>> {
+    Box::pin(async move {
+        let wait = await_rust(application::rv__local_wait(milliseconds))?;
+        let receive = async {
+            let mut queue = await_rust(listener.state.requests.lock());
+            await_rust(application::rv__local_receive(&mut Waiting(&mut queue))).map(Some)
+        };
+        match wait {
+            none() => await_rust(receive),
+            some(ms) => unwrap_or(await_rust(timeout(Duration::from_millis(ms), receive)), ok(none())),
+        }
+    })
+}
+
+use application::rv__LocalStop as Stop;
+
+struct Stopping<'a>(&'a mut option<Worker>);
+
+impl rustv_std::RvAction<(Stop,), result<(), text>> for Stopping<'_> {
+    // Execute one shutdown transition and retain the join handle across interruptions.
+    async fn rv_invoke(&mut self, (step,): (Stop,)) -> result<(), text> {
+        let worker = self.0.as_mut().expect("live listener worker");
+        match step {
+            Stop::v_Signal => {
+                let sender = worker.stop.take().expect("pending stop signal");
+                sender.try_send(()).map_err(|_| "worker already stopped".into())
+            }
+            Stop::v_Join => await_rust((&mut worker.task)).map_err(|e| e.to_string())?,
+            Stop::v_Retire => {
+                *self.0 = none();
+                ok(())
+            }
+        }
+    }
+}
+
+// Serialize shutdown calls and wait for the listener worker to finish.
+pub fn shutdown(Listener listener) -> TaskFuture<result<(), text>> {
+    Box::pin(async move {
+        let mut state = await_rust(listener.state.shutdown.lock());
+        let worker = state.as_ref().map(|worker| is_some(worker.stop));
+        await_rust(application::rv__local_shutdown(worker, &mut Stopping(&mut state)))
+    })
+}

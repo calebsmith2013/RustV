@@ -166,6 +166,13 @@ def extend(pack, compiler, identity, packages, driver, work):
             env.update(CARGO_MANIFEST_DIR=str(source.parent), RUSTV_CORE_DIR=str(work))
             source = adapter
             args.extend(["-F", "unsafe-code"])
+        for stem in {
+                "directory_reader": ("entry_stamp", "read_prefix"),
+                "file_metadata": ("entry_stamp",),
+                "pressure_metrics": ("read_prefix",),
+                "sqlite_store": ("sqlite_binding",),
+        }.get(name, ()):
+            lower(driver, ROOT / sdk_packages.PACKAGE_SUPPORT[stem], work / f"{stem}.rs")
         # Translate once with the installed driver, including 0.0.2, and
         # share the source across targets. Keep the formatter out of readers.
         kernel = {

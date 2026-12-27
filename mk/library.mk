@@ -267,6 +267,10 @@ PACKAGE_ADAPTERS := $(addprefix build/pkg_,$(addsuffix .rs,$(RUSTV_PACKAGES)))
 PACKAGE_TESTS := $(addprefix build/pkg_,$(addsuffix _tests.rs,$(RUSTV_PACKAGES)))
 $(PACKAGE_ADAPTERS): build/pkg_%.rs: stdlib/packages/%/lib.rv
 $(PACKAGE_TESTS): build/pkg_%_tests.rs: tests/programs/packages/%_tests.rv
+build/entry_stamp.rs: stdlib/packages/file_metadata/stamp.rv
+build/read_prefix.rs: stdlib/modules/io/read_prefix.rv
+build/sqlite_binding.rs: stdlib/packages/sqlite/binding.rv
+PACKAGE_ADAPTERS += build/entry_stamp.rs build/read_prefix.rs build/sqlite_binding.rs
 SDK_INPUTS += bootstrap/native_package.rs
 
 # Native Cargo roots have the package name. Sibling platform drivers

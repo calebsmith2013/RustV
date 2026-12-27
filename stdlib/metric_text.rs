@@ -3,8 +3,9 @@
 //! record only when the caller will not need the rest of the file.
 use super::rustv;
 
-#[path = "read_prefix.rs"]
-mod prefix;
+mod prefix {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/read_prefix.rs"));
+}
 
 pub(crate) fn read(mut file: impl std::io::Read, limit: u64, first_line: bool) -> Option<String> {
     let mut data = Vec::new();

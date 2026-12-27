@@ -1,0 +1,14 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Preserve the full native timestamp without converting it to signed nanoseconds.
+use super::rustv;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+// Split a timestamp into direction, unsigned seconds and fractional nanoseconds.
+pub(super) fn stamp(SystemTime time) -> rustv::rv__EntryTime {
+    let (before, delta) = match time.duration_since(UNIX_EPOCH) {
+        ok(elapsed) => (false, elapsed),
+        err(error) => (true, error.duration()),
+    };
+    rustv::rv__EntryTime(before, delta.as_secs(), delta.subsec_nanos().into())
+}

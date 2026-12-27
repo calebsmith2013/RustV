@@ -10,7 +10,10 @@ release = true
 guide = "Text and data"
 
 [lib]
-path = "lib.rs"
+path = "../../../bootstrap/native_package.rs"
+
+[lints.rust]
+unsafe_code = "forbid"
 
 [dependencies]
 rusqlite = { version = "0.41.1", default-features = false, features = ["bundled", "hooks"] }

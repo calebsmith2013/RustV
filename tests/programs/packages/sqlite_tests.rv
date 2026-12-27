@@ -1,0 +1,30 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::*;
+
+// A cell must retain signed precision or fail before its JSON value is published.
+#[test]
+fn cell_kinds_and_encoding() {
+    assert_eq!(cell(ValueRef::Integer(i64::MIN)).unwrap().as_i64(), Some(i64::MIN));
+    assert!(cell(ValueRef::Null).unwrap().is_null());
+    let checked_1 = is_err(cell(ValueRef::Real(f64::INFINITY)));
+    assert!(checked_1);
+    let checked_2 = is_err(cell(ValueRef::Text(&[255])));
+    assert!(checked_2);
+    let checked_3 = is_err(cell(ValueRef::Blob(&[1,2])));
+    assert!(checked_3);
+}
+
+// Accept one result set and reject a second statement even if both are read-only.
+#[test]
+fn read_shape() {
+    let db = Connection::open_in_memory().unwrap();
+    let checked_4 = is_ok(binding::statement(&db,"SELECT ?1 AS amount;",true));
+    assert!(checked_4);
+    let checked_5 = is_err(binding::statement(&db,"SELECT 1; SELECT 2",true));
+    assert!(checked_5);
+    let checked_6 = is_err(binding::statement(&db,"  -- empty",true));
+    assert!(checked_6);
+    let checked_7 = is_err(binding::statement(&db,"CREATE TABLE marks(id)",true));
+    assert!(checked_7);
+}

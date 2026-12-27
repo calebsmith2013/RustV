@@ -1,0 +1,215 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Visit directory entries in bounded batches and inspect the file actually read.
+use rustv_std::{prelude::TaskFuture, RvList};
+use std::fs::{self, File, Metadata, ReadDir};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/directory_batch.rs"));
+
+mod entry_times {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/entry_stamp.rs"));
+}
+
+mod prefix {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/read_prefix.rs"));
+}
+
+#[derive(Clone)]
+pub struct Reader(Arc<Mutex<option<ReadDir>>>);
+
+#[derive(Clone)]
+pub struct Entry {
+    pub PathBuf p_path,
+    pub text p_kind,
+    pub int p_size,
+    pub option<int> p_age_seconds,
+}
+
+#[derive(Clone)]
+pub struct Batch {
+    pub RvList<Entry> p_entries,
+    pub int p_skipped,
+    pub bool p_finished,
+}
+
+#[derive(Clone)]
+pub struct Paths {
+    pub RvList<PathBuf> p_paths,
+    pub int p_skipped,
+    pub bool p_finished,
+}
+
+#[derive(Clone)]
+pub struct Sample {
+    pub Arc<[u8]> p_data,
+    pub option<int> p_age_seconds,
+}
+
+// Measure elapsed whole seconds using this entry’s last modification time.
+fn age(&Metadata metadata) -> option<int> {
+    let modified = entry_times::stamp(metadata.modified().ok()?);
+    rustv::rv__entry_age(
+        some(modified),
+        entry_times::stamp(std::time::SystemTime::now()),
+    )
+}
+
+/// Open a shared, forward-only directory cursor. Clones share the same position.
+pub fn open(PathBuf path) -> TaskFuture<result<Reader, text>> {
+    Box::pin(rustv_std::worker(move || {
+        open_reader(&path).map_err(|e| e.to_string())
+    }))
+}
+
+/// Return none for a missing directory, preserving other open failures.
+pub fn open_if_present(PathBuf path) -> TaskFuture<result<option<Reader>, text>> {
+    Box::pin(rustv_std::worker(move || {
+        let opened = open_reader(&path).map_err(|error| rustv::rv__DirectoryIssue {
+            p_missing: error.kind() == std::io::ErrorKind::NotFound,
+            p_message: error.to_string(),
+        });
+        rustv::rv__directory_present(opened)
+    }))
+}
+
+// Share one operating system cursor across all handles to the reader.
+fn open_reader(&Path path) -> std::io::Result<Reader> {
+    let entries = fs::read_dir(path)?;
+    ok(Reader(Arc::new(Mutex::new(some(entries)))))
+}
+
+/// Visit up to limit entries in native order, counting failed metadata reads.
+pub fn next(Reader reader, int limit) -> TaskFuture<result<Batch, text>> {
+    Box::pin(rustv_std::worker(move || read_batch(reader, limit)))
+}
+
+/// Advance the same cursor without querying metadata for each child.
+pub fn next_paths(Reader reader, int limit) -> TaskFuture<result<Paths, text>> {
+    Box::pin(rustv_std::worker(move || read_paths(reader, limit)))
+}
+
+// Advance a bounded number of slots under the cursor lock and account for skipped entries.
+fn visit<T>(
+    Reader reader,
+    int limit,
+    mut impl FnMut(fs::DirEntry) -> std::io::Result<T> observe,
+) -> result<(list<T>, int, bool), text> {
+    rustv::rv__directory_limit(limit)?;
+    let mut cursor = reader
+        .0
+        .lock()
+        .map_err(|_| "directory reader unavailable")?;
+    let mut entries = Vec::new();
+    let progress = rustv::rv__directory_visit(limit, || {
+        let entry = cursor.as_mut()?.next()?;
+        match entry.and_then(&mut observe) {
+            ok(item) => {
+                push(entries, item);
+                some(true)
+            }
+            err(_) => some(false),
+        }
+    });
+    if progress.p_finished {
+        *cursor = none();
+    }
+    ok((entries, progress.p_skipped, progress.p_finished))
+}
+
+// Return paths without collecting metadata, sharing the cursor used by full batches.
+fn read_paths(Reader reader, int limit) -> result<Paths, text> {
+    let (paths, skipped, finished) = visit(reader, limit, |entry| ok(entry.path()))?;
+    ok(Paths {
+        p_paths: RvList::new(paths),
+        p_skipped: skipped,
+        p_finished: finished,
+    })
+}
+
+// Build a batch with entry kind, size and age, recording observations that failed.
+fn read_batch(Reader reader, int limit) -> result<Batch, text> {
+    let (entries, skipped, finished) = visit(reader, limit, |entry| {
+        let metadata = entry.metadata()?;
+        let kind = rustv::rv__directory_kind(
+            metadata.file_type().is_symlink(),
+            metadata.is_file(),
+            metadata.is_dir(),
+        );
+        ok(Entry {
+            p_path: entry.path(),
+            p_kind: kind,
+            p_size: len(metadata),
+            p_age_seconds: age(&metadata),
+        })
+    })?;
+    ok(Batch {
+        p_entries: RvList::new(entries),
+        p_skipped: skipped,
+        p_finished: finished,
+    })
+}
+
+/// Return bounded bytes and the age of the same open regular file.
+/// Earlier path components follow normal platform path resolution.
+pub fn read_regular(PathBuf path, int maximum) -> TaskFuture<result<Sample, text>> {
+    Box::pin(rustv_std::worker(move || sample(&path, maximum)))
+}
+
+// Check the directory entry before opening a candidate regular file.
+fn sample(&Path path, int maximum) -> result<Sample, text> {
+    let initial = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    rustv::rv__directory_regular(initial.is_file(), || sample_file(path, maximum))
+}
+
+// Open the final component without following links, then validate the handle and size.
+fn sample_file(&Path path, int maximum) -> result<Sample, text> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::{env::consts::{ARCH, OS}, os::unix::fs::OpenOptionsExt};
+        let flags = rustv::rv__unix_sample_flags(OS.into(), ARCH.into())
+            .and_then(|bits| u32::try_from(bits).ok())
+            .ok_or("unsupported platform for no-follow file reads")?;
+        options.custom_flags(flags as i32);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path).map_err(|e| e.to_string())?;
+    let metadata = file.metadata().map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    let reparse = {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    };
+    #[cfg(not(windows))]
+    let reparse = false;
+    rustv::rv__directory_file(metadata.is_file(), len(metadata), maximum, reparse)?;
+    let bytes = checked_bytes(file, len(metadata))?;
+    ok(Sample {
+        p_data: bytes.into(),
+        p_age_seconds: age(&metadata),
+    })
+}
+
+// Check the exact byte count and read at most one extra byte to detect growth.
+fn checked_bytes(mut impl Read file, int expected) -> result<list<u8>, text> {
+    let mut data = Vec::new();
+    rustv::rv__directory_sample(expected, |cap| {
+        prefix::read_prefix(&mut file, cap, &mut data).map_err(|e| e.to_string())
+    })?;
+    ok(data)
+}
+
+#[cfg(test)]
+mod tests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/pkg_directory_reader_tests.rs"));
+}

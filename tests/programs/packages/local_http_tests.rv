@@ -1,8 +1,9 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use std::io::{Read, Write};
 
-fn run(job: impl std::future::Future<Output = ()>) {
+fn run(impl std::future::Future<Output = ()> job) {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -10,11 +11,11 @@ fn run(job: impl std::future::Future<Output = ()>) {
         .block_on(job);
 }
 
-fn exchange(port: u64, request: String) -> JoinHandle<String> {
+fn exchange(int port, text request) -> JoinHandle<text> {
     tokio::task::spawn_blocking(move || {
         let mut stream = std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port as u16)).unwrap();
         stream
-            .set_read_timeout(Some(Duration::from_secs(4)))
+            .set_read_timeout(some(Duration::from_secs(4)))
             .unwrap();
         stream.write_all(request.as_bytes()).unwrap();
         let mut reply = String::new();
@@ -27,7 +28,7 @@ fn exchange(port: u64, request: String) -> JoinHandle<String> {
 fn limits_and_shutdown() {
     run(async {
         assert_eq!(listen(65536).await.err().as_deref(), Some("port out of range"));
-        let site = listen(0).await.unwrap();
+        let site = await_rust(listen(0)).unwrap();
         assert!(site.p_port > 0);
         assert!(listen(site.p_port).await.is_err());
         assert!(next(site.clone(), 1).await.unwrap().is_none());
@@ -35,8 +36,8 @@ fn limits_and_shutdown() {
             next(site.clone(), 86_400_001).await.err().as_deref(),
             Some("timeout exceeds one day")
         );
-        shutdown(site.clone()).await.unwrap();
-        shutdown(site.clone()).await.unwrap();
+        await_rust(shutdown(site.clone())).unwrap();
+        await_rust(shutdown(site.clone())).unwrap();
         assert_eq!(next(site, 0).await.err().as_deref(), Some("listener closed"));
     });
 }
@@ -44,7 +45,7 @@ fn limits_and_shutdown() {
 #[test]
 fn routing_and_single_use_replies() {
     run(async {
-        let site = listen(0).await.unwrap();
+        let site = await_rust(listen(0)).unwrap();
         let port = site.p_port;
         for method in ["GET", "HEAD"] {
             let client = exchange(
@@ -53,28 +54,28 @@ fn routing_and_single_use_replies() {
                     "{method} /report%20page?q=one%20two HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"
                 ),
             );
-            let req = next(site.clone(), 2000).await.unwrap().unwrap();
+            let req = await_rust(next(site.clone(), 2000)).unwrap().unwrap();
             assert_eq!(req.p_path, "/report%20page");
             assert_eq!(req.p_query, "q=one%20two");
             assert_eq!(req.p_method, method);
             let response = page(200, "text".into(), "café".into()).unwrap();
             reply(req.clone(), response.clone()).unwrap();
             assert_eq!(reply(req, response).unwrap_err(), "request already answered");
-            let answer = client.await.unwrap();
+            let answer = await_rust(client).unwrap();
             let (head, body) = answer.split_once("\r\n\r\n").unwrap();
             assert!(head.starts_with("HTTP/1.1 200"));
             assert!(head.to_lowercase().contains("cache-control: no-store"));
             assert!(head.to_lowercase().contains("content-length: 5"));
             assert_eq!(body, if method == "HEAD" { "" } else { "café" });
         }
-        shutdown(site).await.unwrap();
+        await_rust(shutdown(site)).unwrap();
     });
 }
 
 #[test]
 fn rejected_messages_never_reach_application() {
     run(async {
-        let site = listen(0).await.unwrap();
+        let site = await_rust(listen(0)).unwrap();
         let port = site.p_port;
         for (request, code) in [
             (
@@ -90,18 +91,18 @@ fn rejected_messages_never_reach_application() {
                 400,
             ),
         ] {
-            let answer = exchange(port, request).await.unwrap();
+            let answer = await_rust(exchange(port, request)).unwrap();
             assert!(answer.starts_with(&format!("HTTP/1.1 {code}")), "{answer}");
         }
         assert!(next(site.clone(), 5).await.unwrap().is_none());
-        shutdown(site).await.unwrap();
+        await_rust(shutdown(site)).unwrap();
     });
 }
 
 #[test]
 fn dropped_request_and_simultaneous_connections() {
     run(async {
-        let site = listen(0).await.unwrap();
+        let site = await_rust(listen(0)).unwrap();
         let port = site.p_port;
         let one = exchange(
             port,
@@ -111,14 +112,14 @@ fn dropped_request_and_simultaneous_connections() {
             port,
             format!("GET /two HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"),
         );
-        let first = next(site.clone(), 2000).await.unwrap().unwrap();
-        let second = next(site.clone(), 2000).await.unwrap().unwrap();
+        let first = await_rust(next(site.clone(), 2000)).unwrap().unwrap();
+        let second = await_rust(next(site.clone(), 2000)).unwrap().unwrap();
         for req in [first, second] {
             if req.p_path == "/two" {
                 reply(req, page(200, "json".into(), "{}".into()).unwrap()).unwrap();
             }
         }
-        shutdown(site).await.unwrap();
+        await_rust(shutdown(site)).unwrap();
         assert!(one.await.unwrap().starts_with("HTTP/1.1 503"));
         assert!(two.await.unwrap().ends_with("\r\n\r\n{}"));
     });
@@ -137,7 +138,7 @@ fn checked_responses() {
 #[test]
 fn strict_loopback_headers_and_empty_bodies() {
     run(async {
-        let site = listen(0).await.unwrap();
+        let site = await_rust(listen(0)).unwrap();
         let port = site.p_port;
         let line = format!("GET / HTTP/1.1\r\nHost: localhost:{port}\r\n");
         for (request, status) in [
@@ -156,7 +157,7 @@ fn strict_loopback_headers_and_empty_bodies() {
                 405,
             ),
         ] {
-            let text = exchange(port, request).await.unwrap().to_ascii_lowercase();
+            let text = await_rust(exchange(port, request)).unwrap().to_ascii_lowercase();
             assert!(text.starts_with(&format!("http/1.1 {status}")), "{text}");
             assert!(text.contains("cache-control: no-store\r\n"));
             assert!(text.contains("x-content-type-options: nosniff\r\n"));
@@ -167,20 +168,20 @@ fn strict_loopback_headers_and_empty_bodies() {
             }
         }
         assert!(next(site.clone(), 5).await.unwrap().is_none());
-        shutdown(site).await.unwrap();
+        await_rust(shutdown(site)).unwrap();
     });
 }
 
 #[test]
 fn stale_requests_are_skipped_and_lost_connections_are_distinct() {
     run(async {
-        fn pending(path: &str) -> (Request, task_buffer::Receiver<Page>) {
+        fn pending(&str path) -> (Request, task_buffer::Receiver<Page>) {
             let (tx, rx) = task_buffer::channel(1);
             (Request {
                 p_method: "GET".into(),
                 p_path: path.into(),
                 p_query: String::new(),
-                send: Arc::new(Mutex::new(Some(tx))),
+                send: Arc::new(Mutex::new(some(tx))),
             }, rx)
         }
         let (queue, mut requests) = task_buffer::channel(2);
@@ -191,7 +192,7 @@ fn stale_requests_are_skipped_and_lost_connections_are_distinct() {
         queue.try_send(live).unwrap();
         drop(queue);
         let mut waiting = Waiting(&mut requests);
-        let req = application::rv__local_receive(&mut waiting).await.unwrap();
+        let req = await_rust(application::rv__local_receive(&mut waiting)).unwrap();
         assert_eq!(req.p_path, "/new");
         assert_eq!(reply(dropped, plain(200, "lost")).unwrap_err(), "connection closed");
         reply(req, plain(200, "ready")).unwrap();
@@ -213,31 +214,31 @@ fn interrupted_shutdown_leaves_the_worker_joinable() {
         let (stop, mut stopped) = task_buffer::channel(1);
         let (finish, mut finishing) = task_buffer::channel(1);
         let task = tokio::spawn(async move {
-            finishing.recv().await.unwrap();
-            Err("drain failed".into())
+            await_rust(finishing.recv()).unwrap();
+            err("drain failed".into())
         });
         let site = Listener {
             p_port: 0,
             state: Arc::new(State {
                 requests: AsyncMutex::new(requests),
-                shutdown: AsyncMutex::new(Some(Worker { stop: Some(stop), task })),
+                shutdown: AsyncMutex::new(some(Worker { stop: some(stop), task })),
             }),
         };
         let mut first = shutdown(site.clone());
-        poll_fn(|cx| {
+        await_rust(poll_fn(|cx| {
             assert!(first.as_mut().poll(cx).is_pending());
             Poll::Ready(())
-        }).await;
+        }));
         assert_eq!(stopped.try_recv(), Ok(()));
         drop(first);
 
         let mut retry = shutdown(site.clone());
-        poll_fn(|cx| {
+        await_rust(poll_fn(|cx| {
             assert!(retry.as_mut().poll(cx).is_pending());
             Poll::Ready(())
-        }).await;
+        }));
         finish.try_send(()).unwrap();
         assert_eq!(retry.await.unwrap_err(), "drain failed");
-        shutdown(site).await.unwrap();
+        await_rust(shutdown(site)).unwrap();
     });
 }
