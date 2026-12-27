@@ -90,13 +90,13 @@ eight masks in order. Equal scores keep the earlier mask. The output
 checksums in `tests/programs/formats/qr_encode.rv` use unscaled RGBA with no border.
 
 Build the `QR_SOURCES` in `mk/library.mk` with `emit-sync --inline` so the worker can import the
-SDK image type. `stdlib/modules/qr.rs` supplies the platform raster limit
+SDK image type. `stdlib/modules/qr/adapter.rv` supplies the platform raster limit
 and constructs the returned image. Render a border in modules before
 scaling. The last terminal row has an unused lower half even on a light
 background. Run `python3 tests/stages/qr.py` and `python3 tests/sdk/docs.py` to check
 the native and browser fixtures.
 
-The [QR adapter](../stdlib/modules/qr.rs) shares the immutable RGB plane
+The [QR adapter](../stdlib/modules/qr/adapter.rv) shares the immutable RGB plane
 from `bootstrap/texture.rs`. `core/qr/qr_threshold.rv` applies a two-way moving
 average and stores one bit per pixel. The finder traces four-connected
 contours along pixel boundaries. Keep centers on this coordinate system

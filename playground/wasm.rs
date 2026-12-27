@@ -91,8 +91,10 @@ use byte_ops as bytes;
 mod encoding;
 #[path = "../stdlib/modules/hash/auth.rs"]
 mod crypto;
-#[path = "../stdlib/modules/color.rs"]
-mod color;
+#[forbid(unsafe_code)]
+mod color {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/color_host.rs"));
+}
 #[allow(unused_imports)]
 #[path = "../stdlib/modules/csv/csv_format.rs"]
 mod csv_format;
@@ -108,10 +110,14 @@ mod text_ops;
 use text_ops as text;
 #[path = "../stdlib/modules/hash.rs"]
 mod hash;
-#[path = "../stdlib/modules/qr.rs"]
-mod qr;
-#[path = "../stdlib/modules/raster.rs"]
-mod raster;
+#[forbid(unsafe_code)]
+mod qr {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/qr_host.rs"));
+}
+#[forbid(unsafe_code)]
+mod raster {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/raster_host.rs"));
+}
 #[forbid(unsafe_code)]
 mod sdl {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/sdl_host_adapter.rs"));

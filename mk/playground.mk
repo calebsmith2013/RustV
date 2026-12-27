@@ -10,9 +10,9 @@ $(VISUAL_MODULES): build/visual/%.rs: native/visual/%.rv build/rustv-import $(GE
 
 WEB_SDK_SOURCES := build/visual/polygons.rs build/visual/replay_keys.rs build/visual/clips.rs build/sound.rs $(wildcard \
     playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,hash/auth.rs cli.rs \
-    color.rs csv/csv_format.rs docopt.rs hash.rs json/record_nodes.rs qr.rs raster.rs \
-    raster_filters.rs stats.rs stats/stats_series.rs storage.rs toml_host.rs uuid.rs) \
-    bootstrap/texture.rs $(SDL_ADAPTERS)
+    csv/csv_format.rs docopt.rs hash.rs json/record_nodes.rs \
+    stats.rs stats/stats_series.rs storage.rs toml_host.rs uuid.rs) \
+    bootstrap/texture.rs $(SDL_ADAPTERS) $(IMAGE_ADAPTERS)
 WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs bytes/byte_storage.rs bytes/byte_segments.rs url.rs seq.rs \
     types/seq_types.rs) build/cli.rs build/docopt.rs build/grid.rs build/seq.rs
 WEB_SDK_SOURCES += build/encoding.rs stdlib/modules/encoding.rs build/url.rs build/url_scope.rs build/uuid.rs

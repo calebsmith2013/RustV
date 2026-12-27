@@ -1,0 +1,68 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Still-image codecs and transforms shared by CLI tools and Lantern sprites.
+use rustv_std::{prelude::TaskFuture, worker, Image};
+use std::sync::Arc;
+
+const EDGE: int = if cfg!(target_family = "wasm") {
+    512
+} else {
+    16_384
+};
+const PIXELS: int = if cfg!(target_family = "wasm") {
+    512 * 512
+} else {
+    64 * 1024 * 1024
+};
+
+// Check both sides before multiplying and enforce the target pixel budget.
+pub(super) fn size(int width, int height) -> result<(u32, u32), text> {
+    if !(1..=EDGE).contains(&width) || !(1..=EDGE).contains(&height) || width * height > PIXELS {
+        return err("invalid image dimensions".into());
+    }
+    ok((width as u32, height as u32))
+}
+
+// Read a BMP with the shared SDL adapter. Other formats use the portable decoders.
+fn decode(&[u8] bytes, &str name) -> result<Image, text> {
+    if name == "bmp" {
+        return super::sdl::bitmap::decode(bytes);
+    }
+    err(format!("unknown image format '{name}'"))
+}
+
+// Write a BMP through SDL after the portable encoder selects this path.
+fn encode(Image source, &str name) -> result<Arc<[u8]>, text> {
+    if name == "bmp" {
+        return super::sdl::bitmap::encode(source);
+    }
+    err(format!("unknown image format '{name}'"))
+}
+
+// Decode the browser's borrowed byte slice without copying it into a shared buffer.
+#[cfg(target_family = "wasm")]
+pub(crate) fn decode_bytes(&[u8] data) -> result<Image, text> {
+    transforms::rv__decode(transforms::native::View::Read(data))
+}
+
+/// Detect the format by its magic bytes. Use decode_as for headerless formats.
+pub fn rv_decode(Arc<[u8]> data) -> TaskFuture<result<Image, text>> {
+    Box::pin(worker(move || transforms::rv_decode(data)))
+}
+
+// Decode with an explicit extension such as `tga` or `png` without a leading dot.
+pub fn rv_decode_as(Arc<[u8]> data, text format) -> TaskFuture<result<Image, text>> {
+    Box::pin(worker(move || transforms::rv_decode_as(data, format)))
+}
+
+// Render SVG or gzip-compressed SVGZ to RGBA at its intrinsic size.
+pub fn rv_decode_svg(Arc<[u8]> data) -> TaskFuture<result<Image, text>> {
+    Box::pin(worker(move || transforms::rv_decode_svg(data)))
+}
+
+// PNG output stores 8-bit RGBA channels.
+pub fn rv_encode(Image source, text format) -> TaskFuture<result<Arc<[u8]>, text>> {
+    Box::pin(worker(move || transforms::rv_encode(source, format)))
+}
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/raster_filters.rs"));

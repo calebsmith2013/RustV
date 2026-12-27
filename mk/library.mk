@@ -245,7 +245,12 @@ build/net_host.rs build/socket_io.rs build/tls_client.rs: build/%.rs: stdlib/mod
 # Shared between native programs, compiled games and the Playground.
 SDL_ADAPTERS := $(patsubst stdlib/modules/sdl/%.rv,build/sdl_host_%.rs,$(sort $(wildcard stdlib/modules/sdl/*.rv)))
 $(SDL_ADAPTERS): build/sdl_host_%.rs: stdlib/modules/sdl/%.rv
-NATIVE_ADAPTERS += $(SDL_ADAPTERS)
+build/color_host.rs: stdlib/modules/color/adapter.rv
+build/raster_host.rs: stdlib/modules/raster/adapter.rv
+build/raster_filters.rs: stdlib/modules/raster/filters.rv
+build/qr_host.rs: stdlib/modules/qr/adapter.rv
+IMAGE_ADAPTERS := build/color_host.rs build/qr_host.rs build/raster_host.rs build/raster_filters.rs
+NATIVE_ADAPTERS += $(SDL_ADAPTERS) $(IMAGE_ADAPTERS)
 $(NATIVE_ADAPTERS): build/rustv-import $(GENERATOR_RULES)
 	$(call emit_source,build/rustv-import --project lower $(filter %.rv,$^),,,stdout)
 

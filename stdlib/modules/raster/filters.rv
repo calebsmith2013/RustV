@@ -1,0 +1,231 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Shared by native programs, the playground and compiled web applications.
+// Use the same rounded integer operations on every target.
+
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+mod transforms {
+    use super::Image;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/raster.rs"));
+}
+
+mod host {
+    use super::transforms::native::{Buffer, View};
+    use super::{size, Image};
+    use std::sync::Arc;
+
+    // Accept a borrowed input slice and reject writable cell storage.
+    fn input(View<'_> data) -> result<&[u8], text> {
+        match data {
+            View::Read(bytes) => ok(bytes),
+            View::Cells(_) => err("expected an immutable image payload".into()),
+        }
+    }
+
+    // Keep the owned bytes alive for the entire decoder callback.
+    pub(super) fn rv_payload(
+        Arc<[u8]> data,
+        impl Fn(View) -> result<Image, text> read,
+    ) -> result<Image, text> {
+        read(View::Read(&data))
+    }
+
+    // Pass immutable image bytes to the host decoder for the named format.
+    pub(super) fn rv_unpack(View data, text name) -> result<Image, text> {
+        super::decode(input(data)?, &name)
+    }
+
+    // Forward an owned image and the requested output format to the host encoder.
+    pub(super) fn rv_compress(Image source, text name) -> result<Arc<[u8]>, text> {
+        super::encode(source, &name)
+    }
+
+    // Validate dimensions before allocating a zeroed plane and publish only a successful draw.
+    pub(super) fn rv_canvas(
+        int width,
+        int height,
+        impl Fn(Buffer) -> result<(), text> draw,
+    ) -> result<Image, text> {
+        rv_dimensions(width, height)?;
+        let mut data = list![0; (width * height * 4) as usize];
+        draw(Buffer::new(&mut data))?;
+        Image::from_rgba(width, height, &data)
+    }
+
+    // Check the source dimensions, then lend a pixel copy and a bounded output buffer to the
+    // writer.
+    pub(super) fn rv_encode_pixels(
+        Image source,
+        int capacity,
+        impl Fn(View, Buffer) -> result<int, text> write,
+    ) -> result<Arc<[u8]>, text> {
+        rv_shape(source.clone())?;
+        let (_, _, data) = source.rgba_pixels();
+        rv_encoded(capacity, |out| write(View::Read(&data), out))
+    }
+
+    // Allocate the requested output space and return only the initialized prefix reported by
+    // the encoder.
+    pub(super) fn rv_encoded(
+        int capacity,
+        impl Fn(Buffer) -> result<int, text> write,
+    ) -> result<Arc<[u8]>, text> {
+        let size = usize::try_from(capacity).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(size).map_err(|e| e.to_string())?;
+        bytes.resize(size, 0);
+        let len = write(Buffer::new(&mut bytes))?;
+        if len > capacity {
+            return err("image encoder exceeded the output buffer".into());
+        }
+        ok(Arc::from(&bytes[..len as usize]))
+    }
+
+    // Read the maximum number of pixels allowed by this host profile.
+    pub(super) fn rv_pixel_limit() -> int {
+        super::PIXELS
+    }
+
+    // Reserve scratch bytes with a fallible allocation and lend a zeroed buffer to the
+    // operation.
+    pub(super) fn rv_storage(
+        int count,
+        impl Fn(Buffer) -> result<int, text> action,
+    ) -> result<int, text> {
+        let mut scratch = Vec::new();
+        let count = usize::try_from(count).map_err(|e| e.to_string())?;
+        scratch.try_reserve_exact(count).map_err(|e| e.to_string())?;
+        scratch.resize(count, 0);
+        action(Buffer::new(&mut scratch))
+    }
+
+    // Lend a zeroed floating-point workspace for one filter pass.
+    pub(super) fn rv_scratch(int count, impl Fn(super::transforms::native::F32Buffer) apply) {
+        let mut temp = list![0.0; count as usize];
+        apply(super::transforms::native::F32Buffer::new(&mut temp));
+    }
+
+    // Validate a proposed output size without allocating an image.
+    pub(super) fn rv_dimensions(int width, int height) -> result<(), text> {
+        size(width, height).map(|_| ())
+    }
+
+    // Check the dimensions of an existing SDK image against this target's limits.
+    pub(super) fn rv_shape(Image source) -> result<(int, int), text> {
+        let (w, h) = source.dimensions();
+        rv_dimensions(w as int, h as int)?;
+        ok((w as int, h as int))
+    }
+
+    // Lend separate input and output planes to a transform that changes image dimensions.
+    pub(super) fn rv_rebuild(
+        Image source,
+        int width,
+        int height,
+        impl Fn(View, Buffer, int, int) draw,
+    ) -> result<Image, text> {
+        rv_dimensions(width, height)?;
+        let (w, h) = rv_shape(source.clone())?;
+        let (_, _, data) = source.rgba_pixels();
+        let mut out = list![0; (4 * width * height) as usize];
+        draw(View::Read(&data), Buffer::new(&mut out), w, h);
+        Image::from_rgba(width, height, &out)
+    }
+
+    // Apply a fallible in-place effect to a pixel copy, preserving the original image on
+    // failure.
+    pub(super) fn rv_edit(
+        Image source,
+        impl Fn(Buffer, int, int) -> result<(), text> apply,
+    ) -> result<Image, text> {
+        let (w, h) = rv_shape(source.clone())?;
+        let (_, _, mut data) = source.rgba_pixels();
+        apply(Buffer::new(&mut data), w, h)?;
+        Image::from_rgba(w, h, &data)
+    }
+
+    // Give the callback a read-only view of a checked RGBA copy.
+    pub(super) fn rv_inspect(
+        Image source,
+        impl Fn(View, int, int) -> result<(), text> apply,
+    ) -> result<(), text> {
+        let (w, h) = rv_shape(source.clone())?;
+        let (_, _, data) = source.rgba_pixels();
+        apply(View::Read(&data), w, h)
+    }
+}
+
+// Replace the three color channels with the rounded sum of 21.26% red, 71.52% green and 7.22%
+// blue.
+pub fn rv_grayscale(Image source) -> TaskFuture<result<Image, text>> {
+    Box::pin(worker(move || transforms::rv_grayscale(source)))
+}
+
+// Turn a pixel white if its grayscale value reaches `cutoff`, black otherwise.
+pub fn rv_threshold(Image source, int cutoff) -> TaskFuture<result<Image, text>> {
+    Box::pin(worker(move || transforms::rv_threshold(source, cutoff)))
+}
+
+// Multiply each channel by the corresponding byte of a `0xRRGGBBAA` color, dividing by 255 and
+// rounding.
+pub fn rv_tint(Image source, int color) -> TaskFuture<result<Image, text>> {
+    Box::pin(worker(move || transforms::rv_tint(source, color)))
+}
+
+// Replace each red, green and blue byte with its complement while keeping alpha unchanged.
+pub fn rv_invert(Image source) -> TaskFuture<result<Image, text>> {
+    Box::pin(worker(move || transforms::rv_invert(source)))
+}
+
+// Draw `layer` over `base` with its top left at `(x, y)`.
+pub fn rv_overlay(Image base, Image layer, i64 x, i64 y) -> TaskFuture<result<Image, text>> {
+    Box::pin(worker(move || transforms::rv_overlay(base, layer, x, y)))
+}
+
+// Divide the image into square blocks starting at the top left.
+pub fn rv_pixelate(Image source, int block) -> TaskFuture<result<Image, text>> {
+    Box::pin(worker(move || transforms::rv_pixelate(source, block)))
+}
+
+// Apply a square box blur in one pass.
+pub fn rv_blur(Image source, int radius) -> TaskFuture<result<Image, text>> {
+    Box::pin(worker(move || transforms::rv_blur(source, radius)))
+}
+
+// Copy a rectangle starting at the zero-based upper-left pixel `x`, `y`.
+pub fn rv_crop(
+    Image source,
+    int x,
+    int y,
+    int width,
+    int height,
+) -> TaskFuture<result<Image, text>> {
+    Box::pin(worker(move || transforms::rv_crop(source, x, y, width, height)))
+}
+
+// Rotate clockwise through a whole number of quarter turns.
+pub fn rv_rotate(Image source, int degrees) -> TaskFuture<result<Image, text>> {
+    Box::pin(worker(move || transforms::rv_rotate(source, degrees)))
+}
+
+// Reflect an image left to right when `horizontal` is true, or top to bottom when false.
+pub fn rv_flip(Image source, bool horizontal) -> TaskFuture<result<Image, text>> {
+    Box::pin(worker(move || transforms::rv_flip(source, horizontal)))
+}
+
+// Produce exact dimensions using `nearest`, `triangle`, `catmull-rom`, `gaussian` or `lanczos3`
+// filtering.
+pub fn rv_resize(
+    Image source,
+    int width,
+    int height,
+    text filter,
+) -> TaskFuture<result<Image, text>> {
+    Box::pin(worker(move || transforms::rv_resize(source, width, height, filter)))
+}
+
+// Fit within the supplied bounding box while preserving proportions and avoiding enlargement.
+pub fn rv_thumbnail(Image source, int width, int height) -> TaskFuture<result<Image, text>> {
+    Box::pin(worker(move || transforms::rv_thumbnail(source, width, height)))
+}

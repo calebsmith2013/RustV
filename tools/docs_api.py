@@ -632,10 +632,12 @@ def collect(*, records=None, rustv_functions=None):
         else:
             source = (STDLIB / f"{group}.rs").read_text()
         add_rust(group, source, "standard", directory)
-        if group == "sdl":
-            # Read the type-first bridge before applying the public RustV
-            # declarations and re-exports from the portable SDL kernels.
-            adapter = (STDLIB / "sdl/adapter.rv").read_text()
+        if group in ("color", "qr", "raster", "sdl"):
+            # Read native signatures before the portable kernels so public
+            # records retain the same display names across host profiles.
+            adapter = (STDLIB / group / "adapter.rv").read_text()
+            if group == "raster":
+                adapter += "\n" + (STDLIB / group / "filters.rv").read_text()
             add(group, rust_exports(adapter, native=True))
             if records is not None:
                 records.update(rust_records(group, adapter, None, native=True))

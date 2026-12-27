@@ -1,0 +1,101 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Immutable QR symbols with independent text, vector and pixel renderers.
+use super::raster;
+use rustv_std::{prelude::TaskFuture, worker, Image, RvList};
+use std::sync::Arc;
+
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+mod rustv {
+    use super::Image;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/qr.rs"));
+}
+
+mod host {
+    use super::{raster, Arc, Image};
+
+    // Apply the target raster limits to a square barcode before drawing.
+    pub(super) fn rv_dimensions(int edge) -> result<(), text> {
+        raster::size(edge, edge).map(|_| ())
+    }
+
+    // Wrap one square RGBA plane as an SDK image.
+    pub(super) fn rv_picture(int edge, Arc<[u8]> rgba) -> result<Image, text> {
+        Image::from_rgba(edge, edge, &rgba)
+    }
+
+    // Return the decoded payload as text only if every UTF-8 sequence is valid.
+    pub(super) fn rv_as_text(Arc<[u8]> data) -> result<text, text> {
+        std::str::from_utf8(&data)
+            .map(str::to_owned)
+            .map_err(|e| e.to_string())
+    }
+
+    // Check the source dimensions before sharing immutable RGB bytes with the scanner.
+    pub(super) fn rv_rgb(Image source) -> result<(int, int, Arc<[u8]>), text> {
+        let (width, height) = source.dimensions();
+        let (width, height) = (width as int, height as int);
+        raster::size(width, height)?;
+        ok((width, height, source.rgb_bytes()))
+    }
+}
+
+pub type Code = rustv::rv_Code;
+
+// Encode bytes at correction level `low`, `medium`, `quartile` or `high`.
+pub fn rv_encode(Arc<[u8]> data, text level) -> TaskFuture<result<Code, text>> {
+    Box::pin(worker(move || rustv::rv_encode(data, level)))
+}
+
+// Count the modules on one side, excluding any border or pixel scaling.
+pub async fn rv_size(Code code) -> int {
+    rustv::rv_size(code)
+}
+// Return the selected QR version from 1 through 40.
+pub async fn rv_version(Code code) -> int {
+    rustv::rv_version(code)
+}
+// Return the correction level as a full lowercase name even if the encoder received a
+// one-letter abbreviation.
+pub async fn rv_level(Code code) -> text {
+    rustv::rv_level(code)
+}
+// Test a module at zero-based column `x` and row `y`.
+pub async fn rv_dark(Code code, int x, int y) -> option<bool> {
+    rustv::rv_dark(code, x, y)
+}
+
+// Render a square RGBA image with `margin` modules on each side and `scale` pixels per module.
+pub fn rv_image(
+    Code code,
+    int margin,
+    int scale,
+    bool invert,
+) -> TaskFuture<result<Image, text>> {
+    Box::pin(worker(move || rustv::rv_image(code, margin, scale, invert)))
+}
+
+// Return scalable SVG markup with a nominal eight pixels per module.
+pub fn rv_svg(Code code, int margin, bool invert) -> TaskFuture<result<text, text>> {
+    Box::pin(worker(move || rustv::rv_svg(code, margin, invert)))
+}
+
+// Return a multiline text rendering that combines two vertical modules per terminal cell.
+pub fn rv_unicode(Code code, int margin, bool invert) -> TaskFuture<result<text, text>> {
+    Box::pin(worker(move || rustv::rv_unicode(code, margin, invert)))
+}
+
+// Scan an image and return each decoded payload as raw bytes.
+pub fn rv_read_bytes(Image source) -> TaskFuture<result<RvList<Arc<[u8]>>, text>> {
+    Box::pin(worker(move || {
+        ok(RvList::from_shared(rustv::rv_read_bytes(source)?.into_shared()))
+    }))
+}
+
+// Scan an image for QR symbols and decode each payload as UTF-8.
+pub fn rv_read(Image source) -> TaskFuture<result<RvList<text>, text>> {
+    Box::pin(worker(move || {
+        ok(RvList::from_shared(rustv::rv_read(source)?.into_shared()))
+    }))
+}

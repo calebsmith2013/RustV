@@ -151,6 +151,8 @@ def source_inputs():
         build_portable_sdk.generate_library(work, record, prepare_importer=prepare_importer,
                                            headless=True)
         assert {"net_host", "tls_client", "hash_compare", "rustv-import"} | callbacks <= generated
+        assert "color_host" in generated
+        assert not {"qr_host", "raster_host", "raster_filters"} & generated
         for stale in sorted(callbacks):
             generated.clear()
             try:

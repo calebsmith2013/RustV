@@ -268,6 +268,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
                               ("calendar", "http_link", "http_request", "http_date", "http_retry")], "emit-sync")
     colors = ("color", "color_spaces", "color_gradient", "color_distance", "color_names", "color_terminal", "color_parse", "color_format", "random_draw", "color_palette")
     translate("color", [core_source(name) for name in colors], "emit-sync")
+    translate("color_host", [ROOT / "stdlib/modules/color/adapter.rv"], "project", "lower")
     translate("seeded", [ROOT / "core/random/random_draw.rv", ROOT / "core/random/seeded.rv"], "emit-sync")
     translate("bytes", [core_source(name)
                         for name in ("bytes", "byte_search", "byte_runs", "byte_segments", "utf8_decode", "utf8_text", "utf8_convert")], "emit-sync")
@@ -314,6 +315,9 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
 
 
 def generate_graphics(generated, translate):
+    for name in ("qr", "raster"):
+        translate(name + "_host", [ROOT / f"stdlib/modules/{name}/adapter.rv"], "project", "lower")
+    translate("raster_filters", [ROOT / "stdlib/modules/raster/filters.rv"], "project", "lower")
     raster = ("raster", "raster_resize", "raster_format", "raster_qoi",
               "raster_binary", "raster_photo_blocks", "raster_photo",
               "raster_png_blocks", "raster_png", "raster_png_write", "raster_farbfeld", "raster_tga",

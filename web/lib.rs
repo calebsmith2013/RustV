@@ -45,8 +45,10 @@ pub mod encoding;
 #[path = "../stdlib/modules/hash/auth.rs"]
 pub mod crypto;
 #[cfg(not(feature = "console-only"))]
-#[path = "../stdlib/modules/color.rs"]
-pub mod color;
+#[forbid(unsafe_code)]
+pub mod color {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/color_host.rs"));
+}
 #[path = "../stdlib/modules/geo.rs"]
 pub mod geo;
 #[path = "../stdlib/modules/url.rs"]
@@ -62,8 +64,10 @@ pub mod hash;
 #[path = "../stdlib/modules/random/seeded.rs"]
 pub mod random;
 #[cfg(not(feature = "console-only"))]
-#[path = "../stdlib/modules/raster.rs"]
-pub mod raster;
+#[forbid(unsafe_code)]
+pub mod raster {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/raster_host.rs"));
+}
 #[path = "../stdlib/modules/storage.rs"]
 pub mod storage;
 #[cfg(not(feature = "console-only"))]

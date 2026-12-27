@@ -10,7 +10,10 @@ mod native_core {
 pub use serde;
 pub mod cli;
 include!(concat!(env!("RUSTV_CORE_DIR"), "/shared_modules.rs"));
-pub mod color;
+#[forbid(unsafe_code)]
+pub mod color {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/color_host.rs"));
+}
 pub mod crypto;
 #[allow(unused, nonstandard_style)]
 pub mod db {
@@ -61,9 +64,15 @@ mod tls_client {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/tls_client.rs"));
 }
 #[cfg(feature = "graphics")]
-pub mod qr;
+#[forbid(unsafe_code)]
+pub mod qr {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/qr_host.rs"));
+}
 #[cfg(feature = "graphics")]
-pub mod raster;
+#[forbid(unsafe_code)]
+pub mod raster {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/raster_host.rs"));
+}
 #[cfg(feature = "graphics")]
 #[forbid(unsafe_code)]
 pub mod sdl {

@@ -21,7 +21,7 @@ Build, compare and display palettes. Import with `use std color;`.
 
 [`color.rv`](color.rv) [`color_distance.rv`](color_distance.rv) [`color_format.rv`](color_format.rv) [`color_gradient.rv`](color_gradient.rv) [`color_names.rv`](color_names.rv) [View all sources](.)
 
-The [SDK adapter](../../stdlib/modules/color.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/color/README.md) links the implementation to the native runtime.
 
 ## Tests
 

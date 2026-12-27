@@ -17,7 +17,7 @@ Decode, edit and encode images. Import with `use std raster;`.
 
 [`raster.rv`](raster.rv) [`raster_dds.rv`](raster_dds.rv) [`raster_farbfeld.rv`](raster_farbfeld.rv) [`raster_format.rv`](raster_format.rv) [`raster_gif.rv`](raster_gif.rv) [View all sources](.)
 
-The [SDK adapter](../../stdlib/modules/raster.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/raster/README.md) links the implementation to the native runtime.
 
 Codec folders include [avif](avif/README.md), [exr](exr/README.md), [jpeg](jpeg/README.md), [svg](svg/README.md), [tiff](tiff/README.md), [webp](webp/README.md).
 

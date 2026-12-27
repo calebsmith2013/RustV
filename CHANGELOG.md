@@ -211,6 +211,7 @@
 ### Changed
 
 - The [Lantern visual bindings](native/visual/README.md) now build from native RustV for desktop games, compiled browser apps and the shared Playground helpers. The repository checks include comments on these declarations. The worker packaging check now verifies all three browser lockfiles independently.
+- The [color](stdlib/modules/color/README.md), [QR](stdlib/modules/qr/README.md) and [raster](stdlib/modules/raster/README.md) adapters now build from native RustV. The Playground and desktop tools use the same image limits and conversion rules for each target.
 - The [SDL data adapters](stdlib/modules/sdl/README.md) now use RustV for stream ownership, image transfers and audio buffers. Native, web and Playground builds share the same sources.
 - The [synchronous Lantern bindings](native/synchronous/README.md) now have RustV native sources for drawing, input, cameras and movement. SDK builds compare the embedded bootstrap copies with those sources.
 - An update such as `items = apply(items, Edit::Add(n))?;` can reuse the owned collection. A repeated read in the variant or a local `try` that can observe the previous value still keeps its snapshot. Returning a local from a nested block, matching an owned value or passing a matched value out of its arm now avoids a copy on the last read. The RustV compiler decides which list indices and field reads can borrow their input. Comparing two list elements with simple indices borrows both values. An index that runs a callback still observes the original left operand.

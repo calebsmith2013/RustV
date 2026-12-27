@@ -14,7 +14,7 @@ Create and scan QR codes. Import with `use std qr;`.
 
 [`qr.rv`](qr.rv) [`qr_data.rv`](qr_data.rv) [`qr_decode.rv`](qr_decode.rv) [`qr_ecc.rv`](qr_ecc.rv) [`qr_finder.rv`](qr_finder.rv) [View all sources](.)
 
-The [SDK adapter](../../stdlib/modules/qr.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/qr/README.md) links the implementation to the native runtime.
 
 ## Tests
 
