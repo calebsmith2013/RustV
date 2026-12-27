@@ -1929,7 +1929,11 @@ and completion on both x64 and PowerPC64.
 Run `python3 tools/contracts.py kernel.photo kernel.photo_color kernel.photo_transform kernel.photo_grid kernel.photo_scans --stage 2 --cases 256 --seed 1329137 --sdk-coverage --timeout 1200`.
 In `tests/contracts/kernel/photo_scans.rv`, construct predictive JPEG
 rows from unit differences and reconstruct single-pixel channel layouts
-from the intended output. The band fixture uses two to sixteen blocks.
+from the intended output. `test_kernel_photo_ink` uses baseline DC
+coefficients with quantizer eight. For each group of three inputs keep
+the same colors, dimensions and black level across the three encodings.
+Check every output channel against integer division and the remainder.
+The band fixture uses two to sixteen blocks.
 Run `python3 tools/contracts.py kernel.photo_scans --stage 2 --from-input 0 --cases 240` to cross those widths
 with 8- and 16-bit tables, both refinement methods and all four edits.
 In `photo_transform.rv`, compressed ALPH reads only green. The short

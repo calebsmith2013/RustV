@@ -3519,7 +3519,10 @@ python3 tests/sdk/kernel_byte_order.py kernel.png kernel.png_deflate kernel.phot
   subsampled chroma, all seven lossless predictors and a reversible
   nine-bit color transform. The [scan tests](../tests/contracts/kernel/photo_scans.rv)
   check prediction after a restart counter wraps, interleaved RGB,
-  reversible RGBA, YCbCr, CMYK and YCCK. They check 9- to 16-bit Huffman
+  reversible RGBA, YCbCr, CMYK and YCCK. For baseline JPEG, replay
+  `test_kernel_photo_ink` with inputs 3, 4 and 5 to compare normal CMYK,
+  inverted CMYK and neutral YCCK with full intensity. Inputs 0, 1 and 2
+  must produce black with opaque alpha. The tests check 9- to 16-bit Huffman
   codes and progressive scans that skip whole bands of coefficients.
   Repeated components, out-of-range samples, zero quantizers and
   short scans must fail.

@@ -1802,3 +1802,4 @@ Limits	kernel.zstd_literals	test_kernel_zstd_literal_tables	kernel.zstd_begin ke
 Integrity	kernel.zstd_literals	test_kernel_zstd_literal_bits	kernel.zstd_decode_space	Compare backward bit order with a one-bit reference and check the requested output length
 Limits	kernel.zstd_literals	test_kernel_zstd_literal_streams	kernel.zstd_decode_space	Check four literal streams with uneven lengths, missing markers and guards around the output
 Limits	kernel.zstd_literals	test_kernel_zstd_literal_lengths	kernel.zstd_block_size kernel.zstd_decode_space	Compare stored and repeated literals at size field transitions through the largest block
+Integrity	kernel.photo_scans	test_kernel_photo_ink	kernel.native.photo_layout kernel.native.photo_decode	Compare baseline CMYK, inverted CMYK and YCCK against rounded opaque pixels with exact output and scratch bounds

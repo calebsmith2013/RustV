@@ -68,6 +68,30 @@ export fn test_kernel_photo_restart_rows(int n, native.View data, native.Buffer 
     0
 }
 
+// The four-bit DC prefix is the width of the magnitude. Negative
+// differences use the complemented magnitude in the following field.
+fn photo_difference(int sample, int middle) -> (int,int) {
+    let delta = if sample < middle { middle-sample } else { sample-middle };
+    let mut width = 0;
+    while (1<<width) <= delta { width += 1; }
+    let field = if sample < middle { (1<<width)-1-delta } else { delta };
+    ((width<<width) | field,4+width)
+}
+
+// Finish a single scan. Pad with one bits and escape any FF byte.
+fn photo_end(native.Buffer work, mut int pos, mut int stream, mut int bits) -> int {
+    while bits%8 != 0 { stream = (stream<<1) | 1; bits += 1; }
+    while bits > 0 {
+        bits -= 8;
+        let byte = (stream>>bits) & 255;
+        native.put_u8(work, pos, byte);
+        pos += 1;
+        if byte == 255 { native.put_u8(work, pos, 0); pos += 1; }
+    }
+    native.copy(work, pos, hex"ffd9", 0, 2);
+    pos
+}
+
 // A single interleaved SOF3 unit. Choose the target pixels first and
 // encode their component values. These six formats share the scan code
 // but disagree about channel order, polarity and the fourth component.
@@ -115,26 +139,14 @@ export fn test_kernel_photo_channels(int n, native.View data, native.Buffer out,
         native.put_u8(work, frame+12+3*i, 0);
         native.put_u8(work, scan+5+2*i, id);
         native.put_u8(work, scan+6+2*i, 0);
-        let s = samples[i];
-        let delta = if s < middle { middle-s } else { s-middle };
-        let mut width = 0;
-        while (1<<width) <= delta { width += 1; }
-        let field = if s < middle { (1<<width)-1-delta } else { delta };
-        stream = (((stream<<4) | width)<<width) | field;
-        bits += 4+width;
+        let (code,length) = photo_difference(samples[i],middle);
+        stream = (stream<<length) | code;
+        bits += length;
     }
-    let mut pos = scan+8+2*count;
-    native.put_u8(work, pos-3, 1+n%7);
-    native.fill_u8(work, pos-2, 2, 0);
-    while bits%8 != 0 { stream = (stream<<1) | 1; bits += 1; }
-    while bits > 0 {
-        bits -= 8;
-        let byte = (stream>>bits) & 255;
-        native.put_u8(work, pos, byte);
-        pos += 1;
-        if byte == 255 { native.put_u8(work, pos, 0); pos += 1; }
-    }
-    native.copy(work, pos, hex"ffd9", 0, 2);
+    let start = scan+8+2*count;
+    native.put_u8(work, start-3, 1+n%7);
+    native.fill_u8(work, start-2, 2, 0);
+    let pos = photo_end(work,start,stream,bits);
     let file = native.slice(native.view(work), 0, pos+2);
     let some(info) = native.photo_layout(file) else { return violation(report, b"component layout"); };
     let need = 9728+2*count;
@@ -165,6 +177,81 @@ export fn test_kernel_photo_channels(int n, native.View data, native.Buffer out,
         !guard(native.region(work, pos+2, 126-pos), 0) || !guard(out, offset+need) ||
         !guard(native.region(out, 0, offset), 0) {
         return violation(report, b"repeated component or output guard");
+    }
+    0
+}
+
+// One baseline MCU with four constant 8x8 blocks. Quantizing the DC
+// coefficient by eight makes the encoded difference exactly sample-128.
+// Adjacent triples select ordinary CMYK, Adobe CMYK and neutral YCCK.
+export fn test_kernel_photo_ink(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let mode = n%3;
+    let seed = n/3;
+    let r = _draw(seed,0)%256;
+    let g = _draw(seed,1)%256;
+    let b = _draw(seed,2)%256;
+    let k = match seed%8 { 0 { 0 } 1 { 255 } 2 { 1 } 3 { 254 } _ { _draw(seed,3)%256 } };
+    let samples = match mode {
+        0 { array[255-r,255-g,255-b,255-k] }
+        1 { array[r,g,b,k] }
+        _ { array[255-r,128,128,k] }
+    };
+    let w = 1+_draw(seed,4)%8;
+    let h = 1+_draw(seed,5)%8;
+    native.copy(work,0,hex"ffd8ffdb004300",0,7);
+    native.fill_u8(work,7,64,8);
+    let frame = if mode==0 { 71 } else {
+        native.copy(work,71,hex"ffee000e41646f626500640000000000",0,16);
+        if mode==2 { native.put_u8(work,86,2); }
+        87
+    };
+    native.copy(work,frame,hex"ffc00014080001000104011100021100031100041100",0,22);
+    native.put_u8(work,frame+6,h);
+    native.put_u8(work,frame+8,w);
+    native.copy(work,frame+22,hex"ffc4001d000000000a00000000000000000000000000010203040506070809",0,31);
+    native.copy(work,frame+53,hex"ffc40014100100000000000000000000000000000000",0,22);
+    native.copy(work,frame+75,hex"ffda000e040100020003000400003f00",0,16);
+    let mut bits = 0;
+    let mut stream = 0;
+    for i in 0..4 {
+        let (code,length) = photo_difference(samples[i],128);
+        // One zero bit after each difference ends the AC coefficients.
+        stream = ((stream<<length) | code)<<1;
+        bits += length+1;
+    }
+    let end = photo_end(work,frame+91,stream,bits)+2;
+    let file = native.slice(native.view(work),0,end);
+    let some(info) = native.photo_layout(file) else { return violation(report,b"ink layout"); };
+    let size = w*h*4;
+    let need = 9728+4*64;
+    let first = 224+n%29;
+    let dst = native.region(work,first,size);
+    let offset = 1+_draw(seed,6)%31;
+    let pool = native.region(out,offset,need);
+    if info.width!=w || info.height!=h || info.alpha || info.grayscale || info.progressive ||
+        info.predictive || !info.jpeg || info.depth!=8 || info.pixels!=size || info.scratch!=need ||
+        native.photo_decode(file,native.region(work,first,size-1),pool)!=none() ||
+        native.photo_decode(file,native.region(work,first,size+1),pool)!=none() ||
+        native.photo_decode(file,dst,native.region(pool,0,need-1))!=some(need) ||
+        !guard(work,end) || !guard(out,0) || native.photo_decode(file,dst,pool)!=some(0) {
+        return violation(report,b"ink sizing or decode");
+    }
+    let rgb = if mode==2 { array[r,r,r] } else { array[r,g,b] };
+    for i in 0..w*h {
+        for j in 0..3 {
+            let product = rgb[j]*k;
+            let rounded = product/255 + if product%255>=128 { 1 } else { 0 };
+            if native.u8(native.view(dst),4*i+j)!=rounded {
+                return violation(report,b"ink polarity or rounding");
+            }
+        }
+        if native.u8(native.view(dst),4*i+3)!=255 { return violation(report,b"black became alpha"); }
+    }
+    if native.photo_decode(native.slice(file,0,end-1),dst,pool)!=none() ||
+        !guard(native.region(work,end,first-end),0) || !guard(work,first+size) ||
+        !guard(native.region(out,0,offset),0) || !guard(out,offset+need) {
+        return violation(report,b"ink truncation or guards");
     }
     0
 }
