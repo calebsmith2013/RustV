@@ -4,7 +4,9 @@ use std::sync::OnceLock;
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
-pub(super) fn observe(text: &str) {
+// Protocol messages must bypass the blocking pool. Otherwise the
+// runner can count a worker's wake or retirement as part of a trial.
+pub(super) fn observe(text: &str) -> bool {
     if text == "RustV trials done" {
         ACTIVE.store(false, Ordering::SeqCst);
     } else if text
@@ -12,7 +14,10 @@ pub(super) fn observe(text: &str) {
         .is_some_and(|s| s.parse::<u64>().is_ok())
     {
         ACTIVE.store(true, Ordering::SeqCst);
+    } else {
+        return text.starts_with("RustV property ");
     }
+    true
 }
 
 #[inline]

@@ -3002,6 +3002,15 @@ to check the five LFS entry points alongside their RustV plans. In
 both checkout and SDK root. Its `.git` file stops valid plans in
 `stdlib/modules/lfs.rs` before any engine lookup or network access.
 
+In the measured SDK, write property and trial markers directly in
+`stdlib/prelude.rs`. Otherwise logging an input can wake a blocking
+worker after the trial starts. In `stdlib/prelude/contract_probes.rs`,
+`observe` identifies the markers and changes the phase only at the
+start or end of input trials. Keep ordinary stderr on its normal path.
+Run `python3 tools/contracts.py stdlib.mssql stdlib.structured_text stdlib.task_inspection --stage 2 --seed 1524137 --cases 128 --sdk-coverage --timeout 1200 --report build/contracts/workers.json`.
+Look at `trial_hits`. The local SQL checks and TOML edits should have
+no blocking jobs, while task inspection still measures its workers.
+
 The runner merges the test program's stdout and stderr. In
 `stdlib/prelude/contract_probes.rs` keep each measured entry and SDK
 location on a fresh line. Only the first visit per phase is reported.

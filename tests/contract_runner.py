@@ -934,7 +934,7 @@ pub mod prelude {
     pub mod contract_probes {
 """ + hooks + """
     }
-    pub fn mark(message: &str) { contract_probes::observe(message); }
+    pub fn mark(message: &str) -> bool { contract_probes::observe(message) }
 }
 """ + probe + """
 fn main() {
@@ -953,18 +953,27 @@ fn main() {
     use std::io::Write;
     use std::sync::atomic::AtomicU8;
     static LOCATION: AtomicU8 = AtomicU8::new(0);
+    // The same marker decision controls dispatch in the contract SDK.
+    assert!(!prelude::mark("test output"));
+    assert!(!prelude::mark("RustV trial 18446744073709551616"));
+    assert!(prelude::mark("RustV property test_a"));
+    assert!(!prelude::contract_probes::active());
     rv_setup();
     print!("prefix");
     std::io::stdout().flush().unwrap();
     rv_first();
     eprintln!("RustV trial 42");
-    prelude::mark("RustV trial 42");
+    assert!(prelude::mark("RustV trial 42"));
+    assert!(prelude::contract_probes::active());
+    assert!(!prelude::mark("RustV trial invalid"));
+    assert!(prelude::contract_probes::active());
     print!("雪");
     std::io::stdout().flush().unwrap();
     for _ in 0..1000 { rv_first(); }
     eprint!("prompt");
     prelude::contract_probes::site(&LOCATION, "core/demo.rv:2");
-    prelude::mark("RustV trials done");
+    assert!(prelude::mark("RustV trials done"));
+    assert!(!prelude::contract_probes::active());
     eprintln!("RustV trials done");
     rv_first();
     rv_final();

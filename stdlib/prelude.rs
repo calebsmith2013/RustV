@@ -33,7 +33,9 @@ pub mod contract_probes;
 
 pub fn rv_stderr(text: String) -> TaskFuture<()> {
     #[cfg(feature = "contract-probes")]
-    contract_probes::observe(&text);
+    if contract_probes::observe(&text) {
+        return Box::pin(async move { eprintln!("{text}") });
+    }
     Box::pin(super::rv_stderr(text))
 }
 

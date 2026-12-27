@@ -4336,7 +4336,10 @@ function name to find related tests and copy a command to rerun them.
 object contains totals and a `functions` list. Each entry reports the
 executable lines and outcomes of `if`, `?` and `match`. Check `hit` and
 `taken` for the run as a whole and `trial_lines` and `trial_taken`
-for the portion reached during input trials. Several probes on the
+for the portion reached during input trials. The measured SDK writes
+trial markers directly to stderr so logging an input cannot start a
+worker that would appear in that input's results. Actual background
+work can still run across a trial boundary. Several probes on the
 same source line count as one line. Repeated calls and embedded copies
 of a module also count once.
 
