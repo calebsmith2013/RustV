@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Every virtual test case has independent trace positions. Even a rejected
+// checkpoint consumes an event number. A failed write consumes no bytes.
+struct _ClockRun(int events, option<int> written, bool failed);
+
+// A missing byte count disables recording without allocating a trace row.
+fn _clock_run(bool recording) -> _ClockRun {
+    _ClockRun(0,if recording { some(0) } else { none() },false)
+}
+
+// Ask for exactly one checkpoint and commit its step only after the record
+// is saved. Once a checkpoint fails, later successes cannot clear the fault.
+fn _clock_checkpoint(mut _ClockRun state,
+                      mut fn(int,option<int>) -> result<(text,int)> plan,
+                      mut fn(text) -> result<int> save) -> (_ClockRun,result<int>) {
+    state.events += 1;
+    let (row,step) = match plan(state.events,state.written) {
+        ok(pair) { pair }
+        err(issue) {
+            state.failed = true;
+            return (state,err(issue));
+        }
+    };
+    if let some(offset) = state.written {
+        match save(row) {
+            ok(size) { state.written = some(offset+size); }
+            err(issue) {
+                state.failed = true;
+                return (state,err("cannot save time trace: "+issue));
+            }
+        }
+    }
+    (state,ok(step))
+}
+
+// Report the first unconsumed part of a replay even if the test returned
+// successfully. A previous failure was already reported at its checkpoint.
+fn _clock_finished(_ClockRun state, bool remaining) -> result<bool> {
+    if remaining { return err("time replay ended early after "+int_text(state.events)+" events"); }
+    ok(!state.failed)
+}

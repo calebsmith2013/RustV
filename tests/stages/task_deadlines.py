@@ -63,6 +63,11 @@ fn test_failed() -> result<unit> {
         assert "event entered" in failure.read_text()
         run(changed, fail="use rustv test --virtual-time")
         run(changed, "--repeat", "2", fail="--repeat needs --replay-time")
+        # A successful test cannot discard a trailing event from its replay.
+        changed.write_text(changed.read_text().replace('err("intentional failure")', 'ok(())'))
+        assert "1 passed" in run(changed, "--replay-time", failure)
+        failure.write_text(failure.read_text() + "0 event skipped\n")
+        run(changed, "--replay-time", failure, fail="time replay ended early after 1 event")
         run(changed, "--virtual-time", "--bench", fail="virtual time requires running tests")
         if driver == drivers[-1]:
             run_reference(driver, work, "task", {"Wait for readings or configuration": "Twice the reading is 68\n"})

@@ -207,7 +207,7 @@ COMPANIONS = {
     "stdlib.postgres_bytes": ("postgres_auth",),
     "stdlib.process": ("process_io",),
     "stdlib.test": ("test_assertions",),
-    "stdlib.test_schedule": ("test_schedule",),
+    "stdlib.test_schedule": ("test_schedule", "clock_session"),
     "stdlib.service": ("service_policy",),
     "stdlib.service_state": ("service_policy", "service"),
     "stdlib.host_counters": ("host_counters", "metric_text", "unix_open"),

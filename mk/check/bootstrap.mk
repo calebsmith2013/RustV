@@ -279,6 +279,8 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/task_serial.rs build/task_serial-stage2.rs
 	build/rustv2 emit-sync --inline core/runtime/blocking_jobs.rv -o build/blocking_jobs-stage2.rs
 	cmp build/blocking_jobs.rs build/blocking_jobs-stage2.rs
+	build/rustv2 emit-sync --inline core/runtime/clock_session.rv -o build/clock_session-stage2.rs
+	cmp build/clock_session.rs build/clock_session-stage2.rs
 	build/rustv2 emit-module core/runtime/child_jobs.rv -o build/child_jobs-stage2.rs
 	cmp build/child_jobs.rs build/child_jobs-stage2.rs
 	build/rustv2 project lower stdlib/modules/task/task_error.rv >build/task_error-stage2.rs

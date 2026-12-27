@@ -9,13 +9,16 @@ use std::io::Write;
 use std::process::ExitCode;
 use tokio::time::{Duration, Instant};
 
+#[allow(unused, nonstandard_style)]
+mod session {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/clock_session.rs"));
+}
+
 struct Clock {
     start: Instant,
     replay: Option<VecDeque<String>>,
     record: Option<File>,
-    bytes: u64,
-    events: u64,
-    failed: bool,
+    progress: session::rv__ClockRun,
 }
 
 thread_local! {
@@ -31,25 +34,22 @@ pub fn checkpoint(
 ) -> Result<Option<u64>, String> {
     CLOCK.with_borrow_mut(|slot| {
         let Some(clock) = slot.as_mut() else { return Ok(None) };
-        clock.events += 1;
-        let expected = clock.replay.as_mut().map(|rows| rows.pop_front().unwrap_or_default());
-        let written = clock.record.as_ref().map(|_| clock.bytes);
-        let elapsed = clock.start.elapsed().as_millis().to_string();
-        let (line, step) = plan(elapsed, clock.events, expected, written).inspect_err(|_| {
-            clock.failed = true;
-            // A rejected record exhausts the budget for the whole trace.
-            if written.is_some() && clock.replay.is_none() {
-                clock.bytes = u64::MAX;
-            }
-        })?;
-        if let Some(file) = &mut clock.record {
-            writeln!(file, "{line}").map_err(|e| {
-                clock.failed = true;
-                format!("cannot save time trace: {e}")
-            })?;
-            clock.bytes += line.len() as u64 + 1;
-        }
-        Ok(Some(step))
+        let mut request = Some(plan);
+        let (progress, step) = session::rv__clock_checkpoint(
+            clock.progress.clone(),
+            |index, written| {
+                let expected = clock.replay.as_mut().map(|rows| rows.pop_front().unwrap_or_default());
+                let elapsed = clock.start.elapsed().as_millis().to_string();
+                request.take().expect("one clock request")(elapsed, index, expected, written)
+            },
+            |line| {
+                let file = clock.record.as_mut().expect("recording enabled");
+                writeln!(file, "{line}").map_err(|e| e.to_string())?;
+                Ok(line.len() as u64 + 1)
+            },
+        );
+        clock.progress = progress;
+        step.map(Some)
     })
 }
 
@@ -86,21 +86,20 @@ pub fn run(main: std::pin::Pin<Box<dyn Future<Output = ExitCode>>>) -> ExitCode 
             .map(|path| File::create_new(path).expect("create time trace"));
         CLOCK.set(Some(Clock {
             start: Instant::now(),
+            progress: session::rv__clock_run(record.is_some()),
             record,
             replay,
-            bytes: 0,
-            events: 0,
-            failed: false,
         }));
         let result = main.await;
         let state = CLOCK.take().unwrap();
-        if state.replay.is_some_and(|r| !r.is_empty()) {
-            eprintln!("time replay ended early after {} events", state.events);
-            ExitCode::FAILURE
-        } else if state.failed {
-            ExitCode::FAILURE
-        } else {
-            result
+        let remaining = state.replay.is_some_and(|rows| !rows.is_empty());
+        match session::rv__clock_finished(state.progress, remaining) {
+            Ok(true) => result,
+            Ok(false) => ExitCode::FAILURE,
+            Err(issue) => {
+                eprintln!("{issue}");
+                ExitCode::FAILURE
+            }
         }
     })
 }

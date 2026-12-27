@@ -135,3 +135,54 @@ fn test_clock_replay_suffixes() -> result<unit> {
         ok(())
     })
 }
+
+fn test_virtual_clock_progress() -> result<unit> {
+    trials(|n| {
+        let step = draw(n,1);
+        let size = 1+draw(n,2)%32768;
+        let mut state = _clock_run(true);
+        let mut calls = 0;
+        let mut writes = 0;
+        let mut offset = 0;
+        let bad_plan = n%8;
+        let bad_write = (bad_plan+3)%8;
+        for i in 0..8 {
+            let (next,applied) = _clock_checkpoint(state,|index,written| {
+                calls += 1;
+                test.equal(index,i+1);
+                test.equal(written,some(offset));
+                if i==bad_plan { return err("diverged"); }
+                ok(("line-"+int_text(i),step))
+            },|line| {
+                writes += 1;
+                test.equal(line,"line-"+int_text(i));
+                if i==bad_write { return err("full"); }
+                ok(size)
+            });
+            state = next;
+            if i==bad_plan {
+                test.equal(applied,err("diverged"));
+            } else if i==bad_write {
+                test.equal(applied,err("cannot save time trace: full"));
+            } else {
+                test.equal(applied,ok(step));
+                offset += size;
+            }
+            test.equal(state.events,i+1);
+            test.equal(state.written,some(offset));
+            test.equal(_clock_finished(state,false),ok(i<bad_plan && i<bad_write));
+            test.equal(_clock_finished(state,true),err("time replay ended early after "+int_text(i+1)+" events"));
+        }
+        test.equal(calls,8);
+        test.equal(writes,7);
+        let (silent,applied) = _clock_checkpoint(_clock_run(false),|index,written| {
+            test.equal(index,1);
+            test.equal(written,none());
+            ok(("",step))
+        },|line| { err("unrequested record") });
+        test.equal(applied,ok(step));
+        test.equal(silent.written,none());
+        test.equal(_clock_finished(silent,false),ok(true));
+        ok(())
+    })
+}

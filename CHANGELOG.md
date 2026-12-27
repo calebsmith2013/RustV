@@ -233,6 +233,7 @@
 
 - SDK timers check each byte of the worker startup message in RustV. Interrupted waits and partial replies share a ten-second timeout on Unix and Windows.
 - RustV task caches allocate payload slots only for new links. Replacing, evicting or removing a value and rejecting a write to a disabled cache release the lock before dropping the value. API generation preserves cache signatures and the fields of `task.ReadSlot`.
+- RustV tracks virtual-time checkpoints, including failed writes. A later successful step cannot hide a failed checkpoint or an incomplete replay.
 - [Standalone native commands](docs/toolchain.md#startup-for-short-commands) with one application future now start without a Tokio runtime. RustV waits for wakeups and runs timers and blocking operations on the calling thread. Commands that spawn jobs or use asynchronous services keep the shared scheduler.
 - RustV joins spawned children in order. A failure waits for later siblings before surfacing, and cancelling a suspended parent stops both its current child and the children it has yet to join.
 - Task retries use the shared RustV timer policy. A zero backoff yields once. Cancelling a pending delay stops the retry loop without invoking the callback again.
