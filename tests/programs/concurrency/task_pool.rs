@@ -657,3 +657,68 @@ fn group_reuse_keeps_results_and_accounts_for_every_removal() {
         assert_eq!(rv_pending(group).await, 0);
     });
 }
+
+#[test]
+fn retry_reuses_its_capture_and_cancels_the_delay() {
+    crate::run(async {
+        let mut seen = Vec::new();
+        let value = rv_retry(3, 0, 0, async |n| {
+            seen.push(n);
+            if n < 3 {
+                Err("again".into())
+            } else {
+                Ok(n)
+            }
+        })
+        .await;
+        assert_eq!(value, Ok(3));
+        assert_eq!(seen, [1, 2, 3]);
+
+        // Emitted programs use the exported macro, including in submitted jobs.
+        let direct = tokio::spawn(async {
+            let mut attempts = Vec::new();
+            let result = rustv_modules::__rustv_attempts!(3, 0, 0, async |n| {
+                attempts.push(n);
+                if n < 3 {
+                    Err("again".into())
+                } else {
+                    Ok(n)
+                }
+            })
+            .await;
+            (result, attempts)
+        })
+        .await
+        .unwrap();
+        assert_eq!(direct, (value, seen));
+        let cancelled = rv_cancellation().await;
+        rv_cancel(cancelled.clone()).await;
+        let mut called = false;
+        let skipped = rustv_modules::__rustv_attempts!(cancelled, 2, 1, 10, async |_| {
+            called = true;
+            Ok::<_, String>(12)
+        })
+        .await;
+        assert_eq!(skipped, Ok(None));
+        assert!(!called);
+
+        let token = rv_cancellation().await;
+        let stop = token.clone();
+        let mut count = 0;
+        let work = rv_retry_until(token, 5, 60000, 60000, async |_| {
+            count += 1;
+            Err::<(), _>("again".into())
+        });
+        {
+            let mut retry = std::pin::pin!(work);
+            std::future::poll_fn(|cx| {
+                assert!(retry.as_mut().poll(cx).is_pending());
+                std::task::Poll::Ready(())
+            })
+            .await;
+            rv_cancel(stop).await;
+            assert_eq!(retry.await, Ok(None));
+        }
+        assert_eq!(count, 1);
+    });
+}

@@ -12,7 +12,7 @@ Channel state, shared caches, jobs and worker pools connect
 - [`task_set.rv`](task_set.rv) collects completed jobs.
 - [`task_channels.rs`](task_channels.rs)
 - [`task_cache.rv`](task_cache.rv) stores cache payloads, signal sets and revisioned slots.
-- [`task_jobs.rs`](task_jobs.rs)
+- [`task_jobs.rv`](task_jobs.rv) moves completed values between groups, retries and ordered maps.
 - [`task_worker.rv`](task_worker.rv) restores the enclosing worker on return, suspension or panic.
 - [`task_pool.rv`](task_pool.rv) holds worker futures and scope guards.
 
