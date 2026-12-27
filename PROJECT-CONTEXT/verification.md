@@ -594,6 +594,16 @@ side of 9/10 and 26/27, where the count widths change. In
 including zero-width reads at and past the end.
 
 Run `python3 tools/contracts.py stdlib.qr --stage 1 --cases 128 --seed 923670 --sdk-coverage --timeout 1200`.
+Run `python3 tools/contracts.py stdlib.qr --stage 2 --from-input 0 --cases 48 --sdk-coverage --timeout 1200`.
+In `test_qr_version_fields`, octets above the Kanji lead ranges select
+byte mode. The first 16 inputs use the smallest payload per version and
+level, the next 16 use the largest, and the last 16 sample that interval.
+Use independent version words for both 3×6 fields, starting at version 7.
+Replay `0` for version 32. Its 26-module pitch yields centers at 6, 34,
+60, 86, 112 and 138. Skip the three finder corners and check all 25 cells
+of every remaining pattern. The trial samples version 32 once per 61 input values
+because large symbol placement is expensive.
+
 The [graphics and geometry run](../docs/contract-tests.md#review-graphics-and-geometry-together)
 covers all ten modules with a single report. In `test_algorithm_repeated_splits`
 put the next maximum at the pivot index and check that low ranks survive

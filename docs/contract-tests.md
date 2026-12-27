@@ -2959,6 +2959,12 @@ check accepted and rejected counts at 65,536 separated components and
 ## Check QR codes
 
 Run `python3 tools/contracts.py stdlib.qr --stage 1 --cases 128 --seed 923670 --sdk-coverage --timeout 1200`.
+Run `python3 tools/contracts.py stdlib.qr --stage 2 --from-input 0 --cases 48`
+to check both version fields, image dimensions and decoded bytes across
+versions 7 to 10 at every correction level. This covers the first version
+with explicit version bits and the wider byte count at version 10.
+Replay `0` to check alignment pattern spacing in version 32.
+
 The [QR tests](../tests/contracts/stdlib/qr.rv) build a new image from
 the individual modules of an encoded symbol. A perspective transform
 varies the module size across the page. Some inputs also rotate the

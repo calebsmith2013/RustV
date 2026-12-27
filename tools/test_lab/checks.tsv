@@ -1678,3 +1678,4 @@ Integrity	compiler.expressions	test_compiler_constraint_order	compiler.constrain
 Integrity	compiler.expressions	test_compiler_argument_edges	compiler.constrain_argument	Track unary inputs in source order and attach declarations to argument constraints
 Integrity	stdlib.raster_svg_filters	test_svg_filter_gamma	raster.decode_svg	Compare channel complements in sRGB and linear light before and after a shifted pass
 Limits	stdlib.raster_svg_filters	test_svg_filter_local_units	raster.decode_svg	Check fractional offsets, clipped primitive regions and empty filter output across a full viewport
+Integrity	stdlib.qr	test_qr_version_fields	qr.encode qr.size qr.version qr.dark qr.image qr.read_bytes	Verify both version fields, byte capacities and decoded payloads for versions 7 through 10 and alignment patterns in version 32

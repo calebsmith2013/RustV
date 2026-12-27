@@ -180,3 +180,59 @@ fn test_qr_capacity_and_reflection() -> result<unit> {
         ok(())
     })
 }
+
+// Version 7 first includes version information. Use fixed version words
+// and single-segment byte capacities across the version 9/10 transition.
+fn test_qr_version_fields() -> result<unit> {
+    trials(|n| {
+        let mode = n%4;
+        let index = (n/4)%4;
+        let version = 7+index;
+        let level = ["L","M","Q","H"][mode];
+        let capacities = [[134,106,74,58],[154,122,86,64],[192,152,108,84],
+                          [230,180,130,98],[271,213,151,119]];
+        let lower = capacities[index][mode]+1;
+        let upper = capacities[index+1][mode];
+        let width = upper-lower+1;
+        let length = match (n/16)%3 {
+            0 { lower } 1 { upper } _ { lower+draw(n,0)%width }
+        };
+        // A lead byte above the Kanji ranges forces byte encoding.
+        let data = buffer.fill(length,240+draw(n,1)%16)?;
+        let code = qr.encode(data,level)?;
+        let size = 17+4*version;
+        test.equal((qr.version(code),qr.size(code)),(version,size));
+        let word = [0x07c94,0x085bc,0x09a99,0x0a4d3][index];
+        for i in 0..18 {
+            let x = size-11+i%3;
+            let y = i/3;
+            let bit = some((word & (1<<i)) != 0);
+            test.equal(qr.dark(code,x,y),bit);
+            test.equal(qr.dark(code,y,x),bit);
+        }
+        test.equal(qr.dark(code,size,size-1),none());
+        test.equal(qr.dark(code,size-1,size),none());
+        let image = qr.image(code,4,2,false)?;
+        test.equal((image_width(image),image_height(image)),((size+8)*2,(size+8)*2));
+        test.equal(qr.read_bytes(image)?,[data]);
+        // Version 32 has a special alignment pitch of 26 modules.
+        // Check every 5x5 pattern, skipping only the three finder corners.
+        if n%61==0 {
+            let large = qr.encode(buffer.fill(800+draw(n,2)%32,0xff)?,"H")?;
+            test.equal((qr.version(large),qr.size(large)),(32,145));
+            let centers = [6,34,60,86,112,138];
+            for cy in centers {
+                for cx in centers {
+                    if list_contains([(6,6),(138,6),(6,138)],(cx,cy)) { continue; }
+                    for y in 0..5 {
+                        for x in 0..5 {
+                            let black = x==0 || x==4 || y==0 || y==4 || (x==2 && y==2);
+                            test.equal(qr.dark(large,cx+x-2,cy+y-2),some(black));
+                        }
+                    }
+                }
+            }
+        }
+        ok(())
+    })
+}
