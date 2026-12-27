@@ -54,9 +54,22 @@ with tempfile.TemporaryDirectory() as tmp:
     assert sdl.direct_files(root / "direct") == direct
     for driver in sdl.DRIVERS:
         assert (root / "direct" / driver).stat().st_mode & 0o111
+    activity = sdl.ACTIVITY + "/org/libsdl/app/SDLActivity.java"
+    loader = {path for path in direct if path.startswith("upstream/")}
+    assert activity in loader and all(p.startswith(sdl.ACTIVITY + "/") and p.endswith(".java") for p in loader)
+    assert not (root / "direct/tools/ActivityHandoff.java").stat().st_mode & 0o111
     sdl.DIRECT = root / "direct"
+    project = sdl.DIRECT / "upstream/android-project"
+    stored = root / "outside"
+    project.rename(stored)
+    project.symlink_to(stored, target_is_directory=True)
+    with checks.assertRaisesRegex(ValueError, "symlink"):
+        sdl.direct_files()
+    project.unlink()
+    stored.rename(project)
     for name in ("bindings/native/lib.rv", "port/adapter/abi.rv", "port/cmake/DirectLink.cmake",
-                 "tools/cargo.sh", "tools/cross.sh"):
+                 "tools/cargo.sh", "tools/cross.sh", "tools/ActivityHandoff.java",
+                 "bindings/android/package.rv", "bindings/android/AndroidManifest.xml", activity):
         path = sdl.DIRECT / name
         path.write_bytes(direct[name] + b"\n")
         with checks.assertRaisesRegex(ValueError, "differ"):

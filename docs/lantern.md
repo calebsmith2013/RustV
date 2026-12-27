@@ -289,11 +289,11 @@ Run `build/ink` without the capture setting to draw in a window. For your own na
 
 ### Target Linux ARM64
 
-The [direct engine build](https://github.com/ktheindifferent/LanternEngine/blob/961a60694b074679bf701be2c5c19150f5282d42/docs/rustv.md#cross-compile-for-arm64-linux) accepts `--linux-arm64` with `--test` or `--player`. Use the [ARM64 SDL target](https://github.com/ktheindifferent/RustV-SDL/blob/6bdf88c3021011b07476a8cf1d5f8be8275ae871/docs/linux-arm64.md), GNU ARM64 linker and matching target libraries for all three parts of the game. This is a source build on a Linux x86-64 host. The downloadable Linux Lantern SDK still targets x86-64.
+The [direct engine build](https://github.com/ktheindifferent/LanternEngine/blob/2a5dd5a2020db22946ed6c5b23384d9f179212da/docs/rustv.md#cross-compile-for-arm64-linux) accepts `--linux-arm64` with `--test` or `--player`. Use the [ARM64 SDL target](https://github.com/ktheindifferent/RustV-SDL/blob/d2e78a96142d16f93a912b05be7b93ca90f02493/docs/linux-arm64.md), GNU ARM64 linker and matching target libraries for all three parts of the game. This is a source build on a Linux x86-64 host. The downloadable Linux Lantern SDK still targets x86-64.
 
 ### Target Win64
 
-Cross-compile the pinned Lantern Ink example on Linux x86-64 using the [Win64 build instructions](https://github.com/ktheindifferent/LanternEngine/blob/961a60694b074679bf701be2c5c19150f5282d42/docs/rustv.md#cross-compile-for-win64). Set `RUSTV_COMPILER` to the absolute path of `build/rustv1` and `RUSTV_SDL_DIR` to the absolute path of `stdlib/rustv-sdl` before entering `stdlib/lantern`. The engine builder accepts `--win64` together with `--test` or `--player`.
+Cross-compile the pinned Lantern Ink example on Linux x86-64 using the [Win64 build instructions](https://github.com/ktheindifferent/LanternEngine/blob/2a5dd5a2020db22946ed6c5b23384d9f179212da/docs/rustv.md#cross-compile-for-win64). Set `RUSTV_COMPILER` to the absolute path of `build/rustv1` and `RUSTV_SDL_DIR` to the absolute path of `stdlib/rustv-sdl` before entering `stdlib/lantern`. The engine builder accepts `--win64` together with `--test` or `--player`.
 
 The SDL binding and import library must come from one Win64 build. Ship its `SDL3.dll` beside the game. To check the first frame on the build host, run the Windows example under Wine as described in the engine guide, then return to the RustV checkout and run
 
@@ -304,6 +304,56 @@ build/rustv1 run tests/programs/lantern/ink_capture.rv < "$out/ink.ppm"
 The checker reads the entire 640 × 360 software frame. A headless run can check replay and rendering, but still test the game on Windows with its real display, audio and input devices.
 
 For a game's online worker, [build the Win64 JSON client](portable-sdk.md#call-a-json-service-from-win64) with the same backend as the engine. Keep network waits off the rendering thread.
+
+### Target Android
+
+Build Lantern Ink as a local debug APK on Linux x86-64. Start with
+`make compiler-lantern-direct` and both submodules. Use CMake, Ninja,
+GNU `readelf`, a JDK with `javac`, `jar` and `keytool`, Android platform 35,
+build tools 35 or later and NDK 27. Set `ANDROID_HOME` and `ANDROID_NDK_HOME`
+to the SDK and NDK directories. Install the selected target library for
+the same backend you use to build the engine.
+
+| Target | SDL profile | Backend target |
+| --- | --- | --- |
+| x86-64 emulator | `android-x86_64` | `x86_64-linux-android` |
+| 64-bit Arm device | `android` | `aarch64-linux-android` |
+
+From the RustV checkout, select the emulator profile or replace it with
+`android` for Arm. The APK needs Android API 22 or newer. Use a fresh output
+directory for each build or reuse the SDL build directory to retain
+its debug signing key.
+
+```sh
+sdk="$PWD/build/lantern-direct"
+compiler="$sdk/rustv1"
+port="$sdk/sources/rustv-sdl"
+backend=$(rustup which rustc)
+out=$(mktemp -d "$PWD/build/phone.XXXXXXXX")
+cmake -S "$port/port/cmake" -B "$out/sdl" -G Ninja \
+    -DRUSTV_SDL_TARGET=android-x86_64 -DRUSTV_SDL_PROFILE=engine \
+    -DRUSTV_SDL_BINDINGS=ON -DRUSTV_SDL_CARGO_BUILD=OFF \
+    -DRUSTV_COMPILER="$compiler" -DRUSTV_NATIVE_RUSTC="$backend"
+cmake --build "$out/sdl" --target SDL3-rustv SDL3-static SDL3-cargo
+(
+    cd build/lantern-src
+    "$compiler" project lower src/sdk_build.rv > "$out/driver.rs"
+    "$backend" --edition=2024 "$out/driver.rs" -o "$out/build-engine"
+    "$out/build-engine" "$compiler" "$backend" --apk "$port" "$out/sdl" \
+        "$out/ink" src/native/examples/rustv_ink.rv local.lantern.ink \
+        "Lantern Ink" sensorLandscape 1.0 1
+)
+```
+
+With one test device connected, run `adb install -r "$out/ink/game.apk"`
+and open **Lantern Ink**. Draw two strokes, tap **Replay** and then **Clear**.
+The [engine builder](https://github.com/ktheindifferent/LanternEngine/blob/2a5dd5a2020db22946ed6c5b23384d9f179212da/docs/rustv.md#build-a-local-android-apk-with-rustv)
+also accepts a native RustV module directory with `lib.rv`. Supply an entry
+point with `lantern_engine::android_main!`. The final four arguments give
+the label, orientation, version and version code. Append `--internet` only
+for an app that needs the network. A game that links its own worker can
+use the [Android JSON client](portable-sdk.md#call-a-json-service-from-android)
+and the [SDL packager](sdl.md#package-a-local-android-app).
 
 ### Resume a game from a private file
 

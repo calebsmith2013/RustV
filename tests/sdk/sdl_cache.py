@@ -46,9 +46,9 @@ def snapshot(label):
 
 def stamp():
     pin = sdl.LOCK.read_text().split("sha256 =")[0]
-    files = {f"{dir}/{name}": data for dir in ("port", "bindings")
+    files = {f"{dir}/{name}": data for dir in sdl.SOURCE_TREES
              for name, data in sdl.contents(sdl.DIRECT / dir).items()}
-    files.update({name: (sdl.DIRECT / name).read_bytes() for name in sdl.DRIVERS})
+    files.update({name: (sdl.DIRECT / name).read_bytes() for name in sdl.SOURCE_FILES})
     pin += f'sha256 = "{sdl.digest(sdl.contents(sdl.PORT))}"\n'
     pin += f'direct_sha256 = "{sdl.digest(files)}"\n'
     sdl.LOCK.write_text(pin)

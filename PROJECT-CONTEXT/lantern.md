@@ -104,6 +104,26 @@ Keep the helpers copied by `tools/build_lantern.py` in sync with `SDK_HELPERS` i
 
 The previous 8bc93fbc engine and ded1ef49 SDL pins passed the native checks, including the game startup paths, SDL declarations, sample tests and glyph comparison. Use `make check-lantern`. A test recording for each of Reef Roll and Tide Pool exercises the key named `Return`. Its host frame must match a Space press and differ from an idle tick. See `tests/sdk/lantern.py`, `examples/lantern/reef_roll.json` and `examples/lantern/tide_pool.json`.
 
+## Android builds
+
+The Android profiles in `stdlib/lantern/src/sdk_build.rv` consume the SDL
+binding, link record, shared library and CMake record from a single ABI.
+The direct SDK stages `tools/ActivityHandoff.java` and the Android activity
+source directory from the SDL pin alongside `port` and `bindings`. Keep
+`tools/rustv_sdl.py`, offline exports, source hashing and cache fixtures
+on the same input list. The upstream SDL C library stays outside this
+source distribution. `tests/sdk/sdl_sources.py` checks the nested paths,
+including symbolic links above the Java directory.
+
+Run `make check-lantern-direct`, then `python3 tests/sdk/sdl_cache.py` and
+[build Lantern Ink](../docs/lantern.md#target-android) for each ABI. Run
+the x86-64 APK on an emulator to exercise touch input and activity startup.
+Check `aapt2 dump badging` for the higher native minimum from the two ABI
+notes (22 for Lantern, at least 24 with `--test-loopback`).
+A shell test can check native file workers but cannot supply the JNI
+environment used by the Android JSON client. Device checks and Linux
+JVM checks are separate. Hardware playback still needs device testing.
+
 ## Playback across updates
 
 `core/audio/sound.rv` tracks the unconsumed tail of a worker buffer, fractional output frames at 44,100 Hz and an integer source frame with a separate phase per voice. Advance the window through silent updates too. Clamp only the prefix delivered now, since later events can still overlap the tail. The per-program WebAssembly instance owns the buffer and cursors. The compiled worker uses the engine's returned length. `tools/build_lantern_web.py` keeps the earlier ABI for archived engines.

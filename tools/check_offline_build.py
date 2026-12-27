@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tomllib
 
-from rustv_sdl import DRIVERS
+from rustv_sdl import DIRECT_PATHS
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -70,7 +70,7 @@ def main():
             sdl = source / "stdlib/rustv-sdl"
             sdl.mkdir(exist_ok=True)
             with subprocess.Popen(["git", "-C", args.sdl_dir, "archive", pin["revision"],
-                                   "port", "bindings", *DRIVERS], stdout=subprocess.PIPE) as archive:
+                                   *DIRECT_PATHS], stdout=subprocess.PIPE) as archive:
                 subprocess.run(["tar", "-xf", "-", "-C", sdl], stdin=archive.stdout, check=True)
                 if archive.wait():
                     raise RuntimeError("could not export the pinned RustV-SDL sources")

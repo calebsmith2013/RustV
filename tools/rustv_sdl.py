@@ -21,6 +21,12 @@ PORT = ROOT / "stdlib/sdl"  # Only portable kernels and their notices for offlin
 LOCK = ROOT / "stdlib/sdl.lock"
 DIRECT = Path(os.environ.get("RUSTV_SDL_DIR") or game_sources.SDL).resolve()
 DRIVERS = ("tools/cargo.sh", "tools/cross.sh")
+# Distribute just the Android activity loader from the pinned upstream
+# tree. SDL, the game ABI and the APK builder come from the RustV port.
+ACTIVITY = "upstream/android-project/app/src/main/java"
+SOURCE_TREES = ("port", "bindings", ACTIVITY)
+SOURCE_FILES = (*DRIVERS, "tools/ActivityHandoff.java")
+DIRECT_PATHS = (*SOURCE_TREES, *SOURCE_FILES)
 VERSION = "3.4.14"
 UPSTREAM = "147a8ee32dbf9ac02f3794964490687b6bbda1bc"
 TREE = "727f1804f6c7ca819501f20a402a6e4f821272e9"
@@ -73,13 +79,21 @@ def direct_files(directory=None):
     if not (directory / "port/cmake/CMakeLists.txt").is_file():
         raise ValueError("Initialize RustV-SDL with git submodule update --init stdlib/rustv-sdl "
                          "or set RUSTV_SDL_DIR to the pinned checkout.")
-    files = {f"{part}/{name}": data for part in ("port", "bindings")
+    # Nested paths can leave the checkout through any parent. Never
+    # follow an intermediate link while exporting Android loader files.
+    for item in DIRECT_PATHS:
+        path = directory
+        for component in Path(item).parts:
+            path = path / component
+            if path.is_symlink():
+                raise ValueError(f"unexpected RustV-SDL symlink {path}")
+    files = {f"{part}/{name}": data for part in SOURCE_TREES
              for name, data in contents(directory / part).items()}
-    for name in DRIVERS:
-        script = directory / name
-        if script.parent.is_symlink() or script.is_symlink() or not script.is_file():
-            raise ValueError(f"missing or invalid RustV-SDL driver {name}")
-        files[name] = script.read_bytes()
+    for name in SOURCE_FILES:
+        path = directory / name
+        if not path.is_file():
+            raise ValueError(f"missing or invalid RustV-SDL input {name}")
+        files[name] = path.read_bytes()
     if digest(files) != lock["direct_sha256"] or kernels(files) != contents(PORT):
         raise ValueError("RustV-SDL implementation, bindings, drivers or portable sources differ from the pin")
     return files
@@ -180,18 +194,20 @@ def refresh(repository, revision):
     if (git("cat-file", "-t", revision).strip() != b"commit"
             or git("rev-parse", revision + ":upstream").decode().strip() != TREE):
         raise ValueError("expected a RustV-SDL commit with the original upstream release")
-    archive = git("archive", "--format=tar", revision, "port", "bindings", *DRIVERS)
+    archive = git("archive", "--format=tar", revision, *DIRECT_PATHS)
     files = {}
     with tarfile.open(fileobj=io.BytesIO(archive)) as tree:
         for entry in tree:
             if entry.isdir():
                 continue
             if (not entry.isfile() or ".." in Path(entry.name).parts
-                    or not (entry.name.startswith(("port/", "bindings/")) or entry.name in DRIVERS)):
+                    or not (any(entry.name.startswith(root + "/") for root in SOURCE_TREES)
+                            or entry.name in SOURCE_FILES)):
                 raise ValueError(f"unexpected RustV-SDL entry {entry.name}")
             files[entry.name] = tree.extractfile(entry).read()
-    if not all(name in files for name in DRIVERS):
-        raise ValueError("missing RustV-SDL build drivers")
+    if not all(name in files for name in (*SOURCE_FILES, "bindings/android/package.rv",
+                                           ACTIVITY + "/org/libsdl/app/SDLActivity.java")):
+        raise ValueError("missing RustV-SDL build or Android loader input")
     snapshot = kernels(files)
     if snapshot.get("LICENSE.txt") != git("show", revision + ":upstream/LICENSE.txt"):
         raise ValueError("missing or altered SDL license")

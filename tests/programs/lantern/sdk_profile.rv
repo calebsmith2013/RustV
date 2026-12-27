@@ -52,6 +52,27 @@ fn check_libraries(path root) -> result<int> {
     ok(count)
 }
 
+// Check what a relocated Android game consumes. Keep both clients under
+// the existing Windows folder for SDKs with an older game build script.
+fn check_mobile_sources(path root) -> result<unit> {
+    let sources = fs.join(root,"sources");
+    let sdl = fs.join(sources,"rustv-sdl");
+    let client = fs.join(sources,"winhttp");
+    for name in ["bindings/android/package.rv","bindings/android/AndroidManifest.xml",
+            "port/cmake/android.toolchain.cmake","tools/ActivityHandoff.java",
+            "upstream/android-project/app/src/main/java/org/libsdl/app/SDLActivity.java"] {
+        if fs.read_text_bounded(fs.join(sdl,name),1048576)? == "" {
+            return err(f"empty SDL mobile source {name}");
+        }
+    }
+    for name in ["build.rv","lib.rv","winhttp.rv","android.rv","jni.rv","inputs.txt"] {
+        if fs.read_text_bounded(fs.join(client,name),1048576)? == "" {
+            return err(f"empty HTTP source {name}");
+        }
+    }
+    ok(())
+}
+
 // Check the host declaration separately from the library contents.
 fn main() -> result<unit> {
     let options = args();
@@ -63,6 +84,7 @@ fn main() -> result<unit> {
     let direct = text.starts_with(host,"records direct\n");
     if direct != (mode == "direct") || text_contains(host,"serde ") != !direct ||
         text_contains(host,"serde_json ") != !direct { return err("wrong host library profile"); }
+    check_mobile_sources(root)?;
     let count = check_libraries(root)?;
     print(f"Verified {count} installed Lantern SDK files with {mode} records");
     ok(())

@@ -208,6 +208,13 @@ For a local build use `make compiler-android-http`. Set
 `make check-android-http-host JAVA_HOME=/path/to/jdk` runs the local
 fixture through a checked Java VM without an Android SDK.
 
+For a complete device build see [Lantern Ink on Android](lantern.md#target-android).
+In a combined Linux Lantern archive use `sources/lantern` for the engine
+source directory and `sources/rustv-sdl` for the matching ABI and packager.
+The local development build exports the engine to `build/lantern-src`.
+The SDK keeps both HTTP clients together in `sources/winhttp` so existing
+Windows build scripts can keep their paths.
+
 ## Add Lantern to a release kit
 
 The base kit can run `rustv play` and export a self-contained HTML game

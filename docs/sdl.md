@@ -768,6 +768,30 @@ RUSTV_SDL_DIRECT=1 RUSTV_SDL_BINDINGS=1 \
 
 For native games on Linux ARM64, follow [the source build](lantern.md#target-linux-arm64). The adapter selects the ARM64 channel mixer and six-lobe resampler. The scalar and NEON paths accumulate samples in different orders. Compare decoded audio with a tolerance when switching processors. [Audio contract tests](contract-tests.md#check-sdl-inputs-and-wave-streams) demonstrate how to check channel isolation, phase and output size.
 
+## Package a local Android app
+
+The Linux Lantern SDK includes the RustV-SDL implementation and the
+[APK builder](https://github.com/ktheindifferent/RustV-SDL/blob/d2e78a96142d16f93a912b05be7b93ca90f02493/docs/direct.md#package-a-linked-android-game)
+under `sources/rustv-sdl`. Use [Lantern Ink](lantern.md#target-android)
+as a first app. Both the executable and the SDL library must target the
+same Android ABI. Keep the `.note.android.ident` section in both files.
+The packager reads their NDK targets and uses the higher
+[minimum Android version](https://developer.android.com/ndk/guides/sdk-versions).
+The SDL library targets API 21. The Lantern game targets API 22. The
+packager checks the entry points, library alignment, signed manifest
+and local debug signature before installing the output file. The build
+uses the Android SDK, a JDK and SDL's Java activity loader. The native
+code comes from the locked RustV-SDL sources.
+
+The default APK has no Internet permission. A native shell test can
+exercise file loading without an activity. Run code that uses the Java
+VM in a test app. To host an HTTP fixture on the device, give the
+standalone packager a separate application ID ending in `.test` and
+`--test-loopback` after the version code. This installs a
+[network policy](https://developer.android.com/privacy-and-security/security-config)
+for that test app on Android 7 or later. It grants Internet permission,
+permits plain HTTP only to `127.0.0.1` and preserves certificate checks.
+
 ## Scope
 
 [SDL 3.4.14](https://github.com/libsdl-org/SDL/tree/147a8ee32dbf9ac02f3794964490687b6bbda1bc) is the reference release. The RustV-SDL repository maintains its original snapshot, the portable functions and the native profiles. RustV uses a Rust backend for native code generation. Platform libraries and drivers remain runtime dependencies. The macOS and Windows SDKs link the pinned upstream static library. The standalone SDL repository also supplies cross-build recipes for Android, MinGW and Emscripten.
