@@ -94,8 +94,13 @@ these inputs, busy paths, link failures and target isolation.
 [Rust host selection](../docs/portable-sdk.md#compile-a-rust-host) uses
 the same catalog for `--sdk-crate` and `sdk-crates` in program manifests.
 `tools/build_portable_sdk.py` records each target rlib's basename and
-explicit package version in `stdlib-deps/rustv-crates.tsv`. The driver
-matches records against files it already found. A missing index leaves
+explicit package version in `stdlib-deps/rustv-crates.tsv`. In later stages
+`compiler/targets.rv` checks selectors and version records. `sdk_catalog`
+only accepts names present in the target directory, asks the driver
+whether each candidate is a file and retains ambiguity across all variants.
+The Rust seed in `bootstrap/rust_host.rs` performs the same checks.
+Exercise malformed records, missing files and multiple variants with
+`python3 tools/contracts.py compiler.dispatch --stage 2 --cases 256`. A missing index leaves
 bare names and exact Cargo suffixes usable. No paths, package IDs or
 guessed versions are needed.
 

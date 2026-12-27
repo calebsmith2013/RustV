@@ -30,7 +30,13 @@ fn native_artifact(text file, text name) -> bool {
     if size <= start + 5 || !utf8.starts_with(file,prefix) || !utf8.ends_with(file,".rlib") {
         return false;
     }
-    for i in start..size-5 {
+    _crate_hex(file,start,size-5)
+}
+
+// Cargo artifact hashes are nonempty hexadecimal strings.
+fn _crate_hex(text file, int start, int end) -> bool {
+    if start >= end { return false; }
+    for i in start..end {
         let c = text_byte_at(file,i);
         if (c < 48 || c > 57) && (c < 65 || c > 70) && (c < 97 || c > 102) { return false; }
     }
@@ -178,4 +184,100 @@ fn sdk_pack(text manifest, text path, text target, text host, text commit, text 
         return err(target+": incompatible host or compiler version in "+path);
     }
     ok((list_contains(entries,"headless"),list_contains(entries,"target-std")))
+}
+
+// Crate selectors use the Rust identifier exposed by Cargo. The SDK
+// accepts an ASCII letter followed by letters, digits and underscores.
+fn _crate_name(text name) -> bool {
+    let size = utf8.byte_len(name);
+    if size == 0 { return false; }
+    for i in 0..size {
+        let c = text_byte_at(name,i);
+        if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) { continue; }
+        if i == 0 || (c != 95 && (c < 48 || c > 57)) { return false; }
+    }
+    true
+}
+
+// Exact Cargo versions have three numeric components. Both optional
+// suffixes are nonempty sequences of dot-separated identifiers.
+fn _crate_version(text version) -> bool {
+    let mut dots = 0;
+    let mut core = true;
+    let mut build = false;
+    let mut part = false;
+    for i in 0..utf8.byte_len(version) {
+        let c = text_byte_at(version,i);
+        if c == 46 {
+            if !part { return false; }
+            if core { dots += 1; }
+            part = false;
+        } else if c == 43 || (core && c == 45) {
+            if !part || build || dots != 2 { return false; }
+            core = false;
+            build = c == 43;
+            part = false;
+        } else {
+            if (c < 48 || c > 57) && (core ||
+               (c != 45 && (c < 65 || c > 90) && (c < 97 || c > 122))) { return false; }
+            part = true;
+        }
+    }
+    part && dots == 2
+}
+
+// Return the unqualified name used to detect a second binding of one crate.
+fn sdk_selector(text selector) -> option<text> {
+    let mut name = selector;
+    if let ok(parts) = utf8.split_once(selector,"#") {
+        if !_crate_hex(parts[1],0,utf8.byte_len(parts[1])) { return none(); }
+        name = parts[0];
+    } else if let ok(parts) = utf8.split_once(selector,"@") {
+        if !_crate_version(parts[1]) { return none(); }
+        name = parts[0];
+    }
+    if !_crate_name(name) { return none(); }
+    some(name)
+}
+
+// Validate the optional index before scanning the directory. Records can
+// label files in this pack, but never supply a filesystem path.
+fn sdk_versions(text path, text data) -> result<map<text,text>> {
+    let mut versions = map<text,text>();
+    for i,line in utf8.lines(data) {
+        if let ok(pair) = utf8.split_once(line,"\t") {
+            let file = pair[0];
+            if utf8.starts_with(file,"lib") && utf8.ends_with(file,".rlib") &&
+               !text_contains(file,"/") && !text_contains(file,"\\") &&
+               _crate_version(pair[1]) && !map_contains(versions,file) {
+                put(versions,file,pair[1]);
+                continue;
+            }
+        }
+        let row = i + 1;
+        return err(f"{path}:{row}: invalid SDK crate version record");
+    }
+    ok(versions)
+}
+
+// Keep every full suffix. An ambiguous name or version must remain
+// ambiguous even if more matching variants are encountered later.
+fn sdk_catalog(map<text,text> versions, list<text> files, mut fn(text) -> bool is_file)
+    -> map<text,option<text>> {
+    let mut entries = map<text,option<text>>();
+    for file in files {
+        let some(base) = utf8.strip_prefix(file,"lib") else { continue; };
+        let ok(pair) = utf8.split_once(base,"-") else { continue; };
+        let name = pair[0];
+        if !_crate_name(name) || !native_artifact(file,name) || !is_file(file) { continue; }
+        let ok(suffix) = utf8.split_once(pair[1],".") else { continue; };
+        put(entries,name+"#"+suffix[0],some(file));
+        let mut labels = [name];
+        if let some(version) = map_get(versions,file) { push(labels,name+"@"+version); }
+        for key in labels {
+            let value = if map_contains(entries,key) { none::<text>() } else { some(file) };
+            put(entries,key,value);
+        }
+    }
+    entries
 }

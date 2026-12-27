@@ -37,20 +37,27 @@ impl Config {
         let selector = selector
             .into_string()
             .map_err(|_| "expected an SDK crate name")?;
-        let (name, valid) = if let Some((name, hash)) = selector.split_once('#') {
-            (name, valid_hash(hash))
-        } else if let Some((name, version)) = selector.split_once('@') {
-            (name, valid_version(version))
-        } else {
-            (selector.as_str(), true)
+        #[cfg(rv_scanner)]
+        let name = super::scanner::rv_sdk_selector(selector.clone())
+            .ok_or_else(|| format!("invalid SDK crate name {selector:?}"))?;
+        #[cfg(not(rv_scanner))]
+        let name = {
+            let (name, valid) = if let Some((name, hash)) = selector.split_once('#') {
+                (name, valid_hash(hash))
+            } else if let Some((name, version)) = selector.split_once('@') {
+                (name, valid_version(version))
+            } else {
+                (selector.as_str(), true)
+            };
+            if !valid || !valid_name(name) {
+                return Err(format!("invalid SDK crate name {selector:?}"));
+            }
+            name.to_owned()
         };
-        if !valid || !valid_name(name) {
-            return Err(format!("invalid SDK crate name {selector:?}"));
-        }
-        if self.crates.contains_key(name) {
+        if self.crates.contains_key(&name) {
             return Err(format!("duplicate SDK crate {name}"));
         }
-        self.crates.insert(name.to_owned(), selector);
+        self.crates.insert(name, selector);
         Ok(())
     }
 }
@@ -155,16 +162,19 @@ impl targets::Options {
     }
 }
 
+#[cfg(not(rv_scanner))]
 fn valid_name(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_alphabetic())
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+#[cfg(not(rv_scanner))]
 fn valid_hash(hash: &str) -> bool {
     !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 // These are exact Cargo version strings, never ranges or partial matches.
+#[cfg(not(rv_scanner))]
 fn valid_version(version: &str) -> bool {
     let valid_suffix = |s: &str| {
         s.split('.').all(|part| {
@@ -184,13 +194,19 @@ fn valid_version(version: &str) -> bool {
         && core.split('.').all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn versions(directory: &Path) -> Result<BTreeMap<String, String>> {
+fn version_records(directory: &Path) -> Result<(PathBuf, String)> {
     let path = directory.join("rustv-crates.tsv");
     let data = match fs::read_to_string(&path) {
         Ok(data) => data,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("{}: {e}", path.display())),
     };
+    Ok((path, data))
+}
+
+#[cfg(not(rv_scanner))]
+fn versions(directory: &Path) -> Result<BTreeMap<String, String>> {
+    let (path, data) = version_records(directory)?;
     let mut versions = BTreeMap::new();
     for (i, line) in data.lines().enumerate() {
         let (file, version) = line.split_once('\t').unwrap_or_default();
@@ -210,8 +226,29 @@ fn versions(directory: &Path) -> Result<BTreeMap<String, String>> {
     Ok(versions)
 }
 
+// The host supplies directory entries and checks file types. Only an
+// existing filename selected by the RustV catalog becomes a link path.
+#[cfg(rv_scanner)]
+pub(super) fn catalog(directory: &Path) -> Result<BTreeMap<String, Option<PathBuf>>> {
+    use super::scanner::{rv_sdk_catalog, rv_sdk_versions, RvList};
+    let (path, data) = version_records(directory)?;
+    let versions = rv_sdk_versions(path.display().to_string(), data)?;
+    let mut names = Vec::new();
+    for entry in fs::read_dir(directory).map_err(|e| format!("{}: {e}", directory.display()))? {
+        let file = entry.map_err(|e| e.to_string())?.file_name();
+        if let Ok(name) = file.into_string() {
+            names.push(name);
+        }
+    }
+    let entries = rv_sdk_catalog(versions, RvList::new(names), |name| directory.join(name).is_file());
+    Ok(entries.into_map().into_iter()
+        .map(|(key, file)| (key, file.map(|name| directory.join(name))))
+        .collect())
+}
+
 // Cargo can build different feature sets for one crate. Keep an explicit
 // ambiguity marker so neither the inventory nor linking chooses by order.
+#[cfg(not(rv_scanner))]
 pub(super) fn catalog(directory: &Path) -> Result<BTreeMap<String, Option<PathBuf>>> {
     let versions = versions(directory)?;
     let mut entries = BTreeMap::new();

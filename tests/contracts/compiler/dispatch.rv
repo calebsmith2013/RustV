@@ -460,3 +460,69 @@ fn test_compiler_manifest_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_crate_selectors() -> result<unit> {
+    trials(|n| {
+        let name = "Sdk_"+int_text(n);
+        let version = f"{n}.05.03-preview.1+build-7";
+        test.expect(_crate_name(name) && _crate_version(version),"valid name and version");
+        test.expect(_crate_hex("!aF093+",1,6) && !_crate_hex("abc",2,2),"hexadecimal range");
+        for suffix in ["","#abcDEF09","@1.0.0","@"+version,"@1.0.0+hash.4","@0.0.0--"] {
+            test.equal(sdk_selector(name+suffix),some(name));
+        }
+        for bad in ["","_crate","7up","a-b","x y","rust#","rust#xyz","rust#1#2",
+                    name+"@1.2.3#1","name@1.2#x","foo/other","日本"] {
+            test.expect(is_none(sdk_selector(bad)),"invalid selector");
+        }
+        for bad in ["","0","0.1","1.2.3.4","1..3","1.2.","1.2.3-","1.2.3+","1.2.3-+x",
+                    "1.2.3+v..x","1.2.3-a.+b","1.2.3+a+b","v1.2.3","1.2.3-q_1","1.2.3+日"] {
+            test.expect(!_crate_version(bad) && is_none(sdk_selector(name+"@"+bad)),"version grammar");
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_crate_index() -> result<unit> {
+    trials(|n| {
+        let path = f"kit {n}/rustv-crates.tsv";
+        let row = f"libunit-f.rlib\t1.0.{n}";
+        let versions = sdk_versions(path,row+"\r\nlibfoo-f.rlib\t2.3.4\n")?;
+        test.equal(map_get(versions,"libunit-f.rlib"),some(f"1.0.{n}"));
+        test.equal(map_get(versions,"libfoo-f.rlib"),some("2.3.4"));
+        test.equal(map_len(sdk_versions(path,"")?),0);
+        for bad in [row,"","libbad.rlib","libbad\t1.0.0","unit.rlib\t1.0.0","libo.rlib\t2.2",
+                    "lib/a.rlib\t1.0.0","lib\\a.rlib\t2.2.2","liba.rlib\t1.2.3\t2.0.1"] {
+            let err(message) = sdk_versions(path,row+"\n"+bad+"\n") else { return err("invalid version index"); };
+            test.equal(message,path+":2: invalid SDK crate version record");
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_crate_variants() -> result<unit> {
+    trials(|n| {
+        let version = f"1.0.{n}";
+        let versions = sdk_versions("index",
+            "liba-1.rlib\t"+version+"\nliba-2.rlib\t"+version+"\nliba-3.rlib\t"+version+
+            "\nliba-4.rlib\t2.0.0\nlibmissing-a.rlib\t1.2.3\n")?;
+        let first = if n%2 == 0 { "liba-1.rlib" } else { "liba-2.rlib" };
+        let other = if n%2 == 0 { "liba-2.rlib" } else { "liba-1.rlib" };
+        let mut checked = list<text>();
+        let entries = sdk_catalog(versions,
+            [first,other,"liba-3.rlib","liba-4.rlib","libb-f3.rlib","libdir-0.rlib",
+             "libb-x.rlib","libb-a-3.rlib","libbad.rlib","liba-f.rmeta","liba-9.rlib/more"],|file| {
+                push(checked,file);
+                file != "libdir-0.rlib"
+            });
+        test.equal(checked,[first,other,"liba-3.rlib","liba-4.rlib","libb-f3.rlib","libdir-0.rlib"]);
+        test.expect(!map_contains(entries,"missing") && !map_contains(entries,"dir"),"invented artifact");
+        test.equal(map_get(entries,"a"),some(none::<text>()));
+        test.equal(map_get(entries,"a@"+version),some(none::<text>()));
+        test.equal(map_get(entries,"a#1"),some(some("liba-1.rlib")));
+        test.equal(map_get(entries,"a@2.0.0"),some(some("liba-4.rlib")));
+        test.equal(map_get(entries,"b"),some(some("libb-f3.rlib")));
+        test.equal(map_get(entries,"b#f3"),some(some("libb-f3.rlib")));
+        test.equal(map_len(entries),9);
+        ok(())
+    })
+}
