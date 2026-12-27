@@ -2794,6 +2794,13 @@ Keep the guarded source separate from the callback counter in
 key must appear in separated runs. Verify both modules with
 `--seed 1217137 --sdk-coverage --timeout 1200` and check the report with Test Lab.
 
+Run `python3 tools/contracts.py stdlib.task --stage 2 --from-input 0 --cases 96 --sdk-coverage --timeout 1200`
+for task limits. In `test_task_channel_limits`, rotate the queue through
+more than two capacities before closing and keep closed receivers in
+front of the active one. In `test_task_pool_limits`, cross twice the
+worker count and reject a recursive scope from inside a worker. Use long
+budgets only on operations that are already ready or cancelled.
+
 Run `python3 tools/contracts.py stdlib.task stdlib.task_policy stdlib.option stdlib.result --stage 2 --cases 256 --seed 1226137 --sdk-coverage --timeout 1200`.
 Use `_usable_cpus` in `core/task/task.rv` to inject an absent or zero
 host count without changing the running machine. Replay 0 to enumerate

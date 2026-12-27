@@ -514,3 +514,251 @@ fn test_pair_closed_buffers() -> result<unit> {
         ok(())
     })
 }
+
+// Capacity counts keys, not nonempty payloads. A stored none() is still
+// a hit and occupies one slot. A trailing zero is part of a text key.
+fn test_task_state_limits() -> result<unit> {
+    trials(|n| {
+        let a = sample_text(n);
+        let b = a+"\0";
+        let c = b+"雪";
+        let missing = none::<int>();
+        let value = some(n);
+        for capacity in [0,1,2,MAX_INT] {
+            let cache: task.Cache<option<int>> = task.cache(capacity);
+            task.cache_put(cache,a,missing);
+            let first = task.cache_keys(cache);
+            test.equal(first,if capacity==0 { [] } else { [a] });
+            test.equal(task.cache_get(cache,a),if capacity==0 { none() } else { some(missing) });
+            task.cache_put(cache,b,value);
+            let keys = task.cache_keys(cache);
+            test.equal(keys,if capacity==0 { [] } else if capacity==1 { [b] } else { [a,b] });
+            test.equal(task.cache_peek(cache,b),if capacity==0 { none() } else { some(value) });
+            test.equal(task.cache_get(cache,a),if capacity<2 { none() } else { some(missing) });
+            task.cache_put(cache,c,missing);
+            let kept = task.cache_keys(cache);
+            if capacity==0 { test.equal(kept,[]); }
+            else if capacity==1 { test.equal(kept,[c]); }
+            else if capacity==2 { test.equal(kept,[a,c]); }
+            else { test.equal(kept,[b,a,c]); }
+            test.expect(list_len(kept)<=capacity,"cache exceeded capacity");
+            task.cache_remove(cache,b);
+            task.cache_remove(cache,b);
+            test.equal(task.cache_peek(cache,b),none());
+            task.cache_clear(cache);
+            test.equal(task.cache_keys(cache),[]);
+            test.equal(task.cache_get(cache,c),none());
+            test.equal(first,if capacity==0 { [] } else { [a] });
+        }
+
+        let slot: task.Slot<option<int>> = task.slot();
+        let before = task.slot_read(slot);
+        test.equal(before.value,none());
+        test.expect(task.slot_publish(slot,0,missing),"first write");
+        let saved = task.slot_read(slot);
+        test.equal(saved.value,some(missing));
+        for wrong in [0,2,MAX_INT] {
+            test.expect(!task.slot_publish(slot,wrong,value),"accepted stale revision");
+            test.equal(task.slot_read(slot).revision,1);
+        }
+        test.expect(task.slot_publish(slot,1,value),"second write");
+        test.equal(task.slot_read(slot).value,some(value));
+        test.equal(saved.value,some(missing));
+        test.equal(before.revision,0);
+
+        let marks = task.signals();
+        task.mark(marks,b);
+        task.mark(marks,a);
+        task.mark(marks,b);
+        test.expect(!task.take_mark(marks,c),"matched a prefix");
+        test.expect(task.take_mark(marks,b) && !task.take_mark(marks,b),"duplicate mark");
+        test.expect(task.marked(marks,a) && task.take_mark(marks,a),"lost adjacent key");
+        ok(())
+    })
+}
+
+// Rotate a full buffer through multiple wraparounds, then select the
+// sole nonempty channel. Its position includes all preceding closed ones.
+fn test_task_channel_limits() -> result<unit> {
+    trials(|n| {
+        let capacity = 1+n%8;
+        let key = sample_text(n);
+        let q = task.channel(capacity)?;
+        let other = task.channel(1)?;
+        task.close(other.receiver);
+        let live = task.cancellation();
+        let stop = task.deadline(live,0);
+        let mut receivers = [other.receiver;draw(n,1)%9];
+        let position = list_len(receivers);
+        push(receivers,q.receiver);
+        push(receivers,other.receiver);
+        for i in 0..capacity { task.send(q.sender,key+int_text(i))?; }
+        for i in 0..capacity*2+1 {
+            test.expect(!task.try_send(q.sender,"excess")?,"capacity exceeded");
+            test.expect(!task.send_timeout(q.sender,"late",0)?,"full send succeeded");
+            test.expect(!task.send_until(q.sender,"stopped",stop)?,"cancelled send succeeded");
+            test.equal(task.receive_until(q.receiver,stop),none());
+            test.expect(is_none(task.select_until(receivers,stop)),"cancel consumed a value");
+            let expected = key+int_text(i);
+            if i%3==0 {
+                test.equal(task.try_receive(q.receiver)?,some(expected));
+            } else if i%3==1 {
+                test.equal(task.receive_timeout(q.receiver,0),some(expected));
+            } else {
+                test.equal(task.receive(q.receiver),some(expected));
+            }
+            let next = key+int_text(capacity+i);
+            if i%2==0 { test.expect(task.send_until(q.sender,next,live)?,"available after read"); }
+            else { test.expect(task.send_timeout(q.sender,next,0)?,"available after timeout"); }
+        }
+        task.close(q.receiver);
+        for i in 0..capacity {
+            let picked = if i%3==0 { task.select(receivers) }
+                         else if i%3==1 { task.select_timeout(receivers,0) }
+                         else { task.select_until(receivers,live) };
+            let hit = option_ok_or(picked,"closed before draining")?;
+            test.equal(hit.index,position);
+            test.equal(hit.value,key+int_text(capacity*2+1+i));
+        }
+        test.expect(is_none(task.select(receivers)),"unexpected remaining item");
+        test.expect(is_err(task.try_receive(q.receiver)),"missing closed state");
+
+        let typed: task.Channel<option<int>> = task.channel_of(1)?;
+        let missing = none::<int>();
+        task.send(typed.sender,missing)?;
+        task.close(typed.receiver);
+        let timed = task.select_pair(typed.receiver,q.receiver,live,0);
+        test.expect(timed.timed_out && is_none(timed.left),"timer consumed final value");
+        let last = task.select_pair(typed.receiver,q.receiver,live,5000);
+        test.equal(last.left,some(missing));
+        test.expect(is_none(last.right) && !last.closed && !last.timed_out,"missing stored none");
+        let done = task.select_pair(typed.receiver,q.receiver,live,5000);
+        test.expect(done.closed && is_none(done.left),"closed receiver produced a value");
+        ok(())
+    })
+}
+
+// Read zero, one and several jobs without depending on completion order.
+// A value of none() is distinct from an empty group and a cancelled read.
+fn test_task_group_limits() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%4;
+        let group: task.Group<option<int>> = task.group();
+        let live = task.cancellation();
+        let stop = task.deadline(live,0);
+        let missing = none::<int>();
+        test.equal(task.next_timeout(group,0)?,some(none()));
+        task.submit(group,missing,|v| v);
+        test.equal(task.next_until(group,stop)?,none());
+        test.equal(task.pending(group),1);
+        test.equal(task.next_until(group,live)?,some(some(missing)));
+        test.equal(task.next(group)?,none());
+        for i in 0..count { task.submit(group,i,|v| some(v)); }
+        test.equal(task.pending(group),count);
+        let mut seen = [false;count];
+        for i in 0..count {
+            let item = option_ok_or(task.next(group)?,"group ended too early")?;
+            let index = option_ok_or(item,"empty job result")?;
+            test.expect(index<count && !seen[index],"repeated or invalid job index");
+            seen[index] = true;
+            test.equal(task.pending(group),count-i-1);
+        }
+        test.equal(task.gather(group)?,[]);
+        task.cancel_group(group);
+        task.submit(group,missing,|v| v);
+        test.equal(task.gather(group)?,[missing]);
+        let checked: task.Group<result<option<int>>> = task.group();
+        test.equal(task.try_gather(checked)?,[]);
+        task.submit(checked,missing,|v| -> result<option<int>> { ok(v) });
+        test.equal(task.try_gather(checked)?,[missing]);
+        test.equal(task.pending(checked),0);
+        ok(())
+    })
+}
+
+fn test_task_pool_limits() -> result<unit> {
+    trials(|n| {
+        for invalid in [0,4097,MAX_INT] {
+            test.expect(is_err(task.pool(invalid)),"accepted unsupported worker count");
+        }
+        let workers = 1+n%2;
+        let pool = task.pool(workers)?;
+        let copy = pool;
+        test.equal(task.pool_size(copy),workers);
+        for count in [0,workers,2*workers,2*workers+1] {
+            let done = task.scope::<int>(pool,|jobs| {
+                for index in 0..count {
+                    task.fork(jobs,index,|i| -> result<int> {
+                        let worker = option_ok_or(task.worker_index(copy),"no worker index")?;
+                        test.expect(worker<workers,"out-of-range worker");
+                        if i==0 {
+                            test.expect(is_err(task.scope::<int>(copy,|nested| ok(()))),"reentered own pool");
+                            test.expect(is_err(task.close_pool(copy)),"worker closed its own pool");
+                        }
+                        ok(n^i)
+                    })?;
+                }
+                ok(())
+            })?;
+            test.equal(done,[for i in 0..count { n^i }]);
+            test.equal(task.worker_index(pool),none());
+        }
+        task.close_pool(copy)?;
+        let calls = task.signals();
+        let closed = task.scope::<int>(pool,|jobs| { task.mark(calls,"after close"); ok(()) });
+        test.expect(is_err(closed) && !task.marked(calls,"after close"),"closed pool admitted a scope");
+        task.close_pool(pool)?;
+        ok(())
+    })
+}
+
+// Long budgets only accompany already-ready operations. Neither an
+// exhausted token nor an exhausted retry budget may start another call.
+fn test_task_budget_limits() -> result<unit> {
+    trials(|n| {
+        let root = task.cancellation();
+        let live = task.deadline(root,MAX_INT);
+        let branch = task.child(live);
+        let stopped = task.deadline(branch,0);
+        let deep = task.deadline(stopped,MAX_INT);
+        test.expect(task.is_cancelled(deep) && !task.is_cancelled(branch),"lost deadline bound");
+        test.expect(!task.wait_cancelled_timeout(live,0),"cancelled a live parent");
+        task.wait_cancelled(deep);
+        let log: task.Slot<int> = task.slot();
+        let first = task.run_until(n,deep,|i| {
+            task.slot_publish(log,0,i);
+            i
+        });
+        test.equal(first,none());
+        test.equal(task.slot_read(log).revision,0);
+        let second = task.timeout(n,0,|i| {
+            test.expect(task.slot_publish(log,0,i),"repeated poll");
+            i
+        });
+        test.equal(second,some(n));
+        test.equal(task.slot_read(log).revision,1);
+
+        let limit = 1+n%5;
+        let mut called = 0;
+        let complete = task.retry(MAX_INT,0,0,|attempt| -> result<int> {
+            called += 1;
+            test.equal(called,attempt);
+            if attempt<limit { err("again") } else { ok(n) }
+        });
+        test.equal(complete,ok(n));
+        test.equal(called,limit);
+        let mut controlled = 0;
+        let outcome = task.retry_until(branch,limit+1,0,0,|attempt| -> result<int> {
+            controlled += 1;
+            test.equal(controlled,attempt);
+            if attempt==limit { task.cancel(branch); }
+            err("again")
+        });
+        test.equal(outcome,ok(none()));
+        test.equal(controlled,limit);
+        test.expect(task.wait_cancelled_timeout(branch,MAX_INT),"lost cancellation");
+        test.expect(!task.is_cancelled(root) && task.cancel(root),"child cancelled parent");
+        test.expect(task.is_cancelled(live) && !task.cancel(live),"uncancelled child");
+        ok(())
+    })
+}

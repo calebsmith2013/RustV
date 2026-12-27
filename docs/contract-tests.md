@@ -2892,6 +2892,12 @@ output length for up to 129 causes and messages up to 4,097 bytes long.
 
 ## Check task limits and cleanup
 
+Use `python3 tools/contracts.py stdlib.task --stage 2 --from-input 0 --cases 96`
+to run the [task checks](../tests/contracts/stdlib/task.rv) with consecutive
+inputs. They distinguish a stored `none()` from a missing cache entry,
+an empty group and a closed channel. They check pending counts after
+each read, worker indices and callback counts at cancellation.
+
 ```sh
 python3 tools/contracts.py stdlib.task stdlib.task_policy --stage 2 --cases 512 --seed 511049 --sdk-coverage
 python3 tools/contracts.py stdlib.task_policy --replay 18446744073709551615
