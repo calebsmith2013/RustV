@@ -421,7 +421,7 @@
 
 ### Fixed
 
-- Cargo runs the SDK module unit tests in their owning modules without trying to build them a second time as standalone programs. The portable integration test remains discoverable on macOS and Windows. SDK documentation tests resolve generated HTTP record imports within the library.
+- The [runtime](stdlib/tests/) and [module test guides](stdlib/modules/tests/unit/) document where to run private checks. Cargo runs the SDK module unit tests in their owning modules without trying to build them a second time as standalone programs. The portable integration test remains discoverable on macOS and Windows. SDK documentation tests resolve generated HTTP record imports within the library.
 - [SDK coverage](docs/contract-tests.md) reports color debug and display formatting separately when both implement `fmt` on the same type. [Browser adapter tests](docs/contract-tests.md#check-browser-adapters-and-packed-pixels) exercise the browser-only color, raster and SDL functions in a separate host build. They check packed pixels, clipped copies, stream storage and stereo output limits.
 - [Private prompts](docs/api/io.md#iosecret_line) hold the Unix input lock until echo is restored. RustV selects terminal dimensions and handles errors during a private read.
 - [Single-precision sine and cosine](docs/api/math.md#convert-a-direction-between-angles-and-components) retain small components near multiples of π/2. Rebuild the engine and the application together when comparing game replays made with earlier development builds.

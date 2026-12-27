@@ -19,6 +19,7 @@ how to measure the remaining native code and dependencies.
 | --- | --- |
 | [lib.rs](lib.rs), [prelude.rs](prelude.rs), [executor.rs](executor.rs) | Runtime entry point, prelude and asynchronous execution |
 | [modules/](modules/) | Standard module entry files and [portable checks](modules/tests/) |
+| [Runtime tests](tests/) and [private module tests](modules/tests/unit/) | Worker lifetimes, cancellation, storage and socket progress |
 | [fs](modules/fs/), [io](modules/io/), [net](modules/net/), [http](modules/http/) | Filesystem operations, watchers, streams, sockets and HTTP transports |
 | [bytes](modules/bytes/), [text](modules/text/), [regex](modules/regex/), [csv](modules/csv/), [json](modules/json/) | Byte and text storage, matching, record adapters and streaming data |
 | [hash](modules/hash/), [random](modules/random/), [stats](modules/stats/) | Digest streams, entropy and table adapters |

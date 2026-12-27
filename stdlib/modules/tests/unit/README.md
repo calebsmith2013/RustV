@@ -1,0 +1,23 @@
+# Private module checks
+
+These tests use private state in their owning modules. Keep the public
+[portable smoke test](../portable.rs) one level above them.
+
+| Checks | What they exercise |
+| --- | --- |
+| [Input blocks](input_blocks.rs) and [local input](local_input.rs) | Buffer boundaries, partial reads and message framing |
+| [Socket I/O](socket_io.rs) | Vectored operations and transfer progress |
+| [Buffers](task_buffer.rs) and [cache](task_cache.rs) | Task storage, replacement and value lifetimes |
+| [Clock](task_clock.rs), [gate](task_gate.rs) and [signal](task_signal.rs) | Timers, slot handoff and cancellation |
+| [Queue](task_queue.rs), [set](task_set.rs) and [worker](task_worker.rs) | Job completion, worker identity and shutdown |
+
+See the [task adapters](../../task/) and [runtime tests](../../../tests/)
+for the implementation and blocking executor. Run `make compiler` first,
+then use the module library target from the checkout root.
+
+```sh
+RUSTV_CORE_DIR="$PWD/build" RUSTV_GLOB_RS="$PWD/build/glob.rs" \
+    RUSTV_TIME_RS="$PWD/build/time.rs" cargo test --locked --offline \
+    --manifest-path stdlib/Cargo.toml --config build/vendor.toml \
+    --target-dir build/cargo -p rustv_modules --lib
+```
