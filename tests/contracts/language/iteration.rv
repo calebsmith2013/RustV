@@ -257,3 +257,79 @@ fn test_language_literal_spreads() -> result<unit> {
         ok(())
     })
 }
+
+// The slot revision is the next operand index. An extra evaluation,
+// a skipped expression or a reordered pair fails at the first mismatch.
+fn literal_part<T>(task.Slot<int> trace, int index, int stop, T item) -> result<T,int> {
+    test.expect(task.slot_publish(trace,index,index),"literal operand order");
+    if index==stop { return err(index); }
+    ok(item)
+}
+
+fn check_literal_stop(task.Slot<int> trace, int stop, int count, result<unit,int> status) {
+    let last = task.slot_read(trace);
+    let visits = if stop==count { count } else { stop+1 };
+    test.equal(last.revision,visits);
+    test.equal(last.value,some(visits-1));
+    if stop==count { test.equal(status,ok(())); }
+    else { test.equal(status,err(stop)); }
+}
+
+fn test_language_literal_order() -> result<unit> {
+    trials(|n| {
+        let a = (n,false);
+        let b = (n,true);
+        let base = map[b => n^1,a => n^2];
+        let key = if n%2==0 { a } else { b };
+        // A spread replaces the first explicit value. The last
+        // explicit pair replaces one of the two spread values.
+        for stop in 0..6 {
+            let trace: task.Slot<int> = task.slot();
+            let mut out = map[(n^1,false) => n];
+            let previous = out;
+            let status: result<unit,int> = try result {
+                out = map<(int,bool),_>[
+                    literal_part(trace,0,stop,b)? => literal_part(trace,1,stop,n^3)?,
+                    ..literal_part(trace,2,stop,base)?,
+                    literal_part(trace,3,stop,key)? => literal_part(trace,4,stop,n^4)?
+                ];
+                ()
+            };
+            check_literal_stop(trace,stop,5,status);
+            test.equal(map_values(base),[n^2,n^1]);
+            if stop<5 { test.equal(out,previous); }
+            else {
+                test.equal(map_keys(out),[a,b]);
+                test.equal(map_values(out),if n%2==0 { [n^4,n^1] } else { [n^2,n^4] });
+            }
+        }
+        let middle = [b,a,b];
+        let distinct = set[a,b];
+        for stop in 0..4 {
+            let steps: task.Slot<int> = task.slot();
+            let mut unique = set[(n^1,true)];
+            let before = unique;
+            let attempt: result<unit,int> = try result {
+                unique = set[literal_part(steps,0,stop,b)?,
+                    ..literal_part(steps,1,stop,distinct)?,literal_part(steps,2,stop,key)?];
+                ()
+            };
+            check_literal_stop(steps,stop,3,attempt);
+            if stop<3 { test.equal(unique,before); }
+            else { test.equal(set_values(unique),[a,b]); }
+            let order: task.Slot<int> = task.slot();
+            let mut sequence = [(n^1,true)];
+            let saved = sequence;
+            let copied: result<unit,int> = try result {
+                sequence = list<(int,bool)>[literal_part(order,0,stop,key)?,
+                    ..literal_part(order,1,stop,middle)?,literal_part(order,2,stop,a)?];
+                ()
+            };
+            check_literal_stop(order,stop,3,copied);
+            test.equal(sequence,if stop<3 { saved } else { [key,b,a,b,a] });
+            test.equal(middle,[b,a,b]);
+            test.equal(set_values(distinct),[a,b]);
+        }
+        ok(())
+    })
+}

@@ -4751,6 +4751,14 @@ map value. For runtime behavior, `test_language_literal_spreads` compares
 sorted keys with a row-by-row scan. It checks which write survives a
 duplicate, removes entries from a copy and verifies the original contents.
 
+Run `python3 tools/contracts.py language.iteration compiler.literals compiler.literal_bounds --stage 2 --cases 1024 --seed 1573137`
+to check the parser and compiled literals together. The RustV test
+`test_language_literal_order` traces a map key, its value, a spread,
+and another pair. It stops at each position in turn and checks the
+reported error, the number of operands evaluated and the unchanged
+destination. List and set spreads repeat the check, including duplicate
+items and a successful assignment.
+
 The [collection tests](../tests/contracts/compiler/literal_bounds.rv)
 give each reader a token position. A successful read must advance and
 stay within the stream. The tests try returning the original position,

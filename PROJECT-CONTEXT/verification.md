@@ -1994,6 +1994,11 @@ checkers. Include a case with no later use of the map so a bound from
 a lookup cannot hide a missing constructor constraint. Run
 `python3 tools/contracts.py language.diagnostics language.iteration compiler.callbacks --stage 2 --cases 128 --seed 1266137 --timeout 1200`
 to check inferred keys, spread order and synchronous callback forwarding.
+Run `python3 tools/contracts.py language.iteration compiler.literals compiler.literal_bounds --stage 2 --cases 1024 --seed 1573137`
+for the literal parser and assignment checks. In `literal_part` the
+slot revision is the exact operand index. Each trial fails every key,
+value, spread or element in turn. Independently check which duplicate
+wins and that propagation leaves the original collection intact.
 For `sync_callback`, build the expected comma list with repetition and
 check that both borrowed forms skip the use scan, including 256 arguments.
 
