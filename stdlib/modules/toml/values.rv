@@ -1,0 +1,12 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Node construction and platform limits shared by the two TOML builds.
+include!(concat!(env!("RUSTV_CORE_DIR"), "/record_nodes_host.rs"));
+// Bound document indexes by the platform's addressable range.
+pub(super) async fn rv_index_limit() -> int {
+    usize::MAX as int
+}
+// Use the shared double-precision formatter for a TOML number.
+pub(super) async fn rv_number_text(f64 value) -> text {
+    crate::csv_format::codec::rv__float(value.to_bits(), false)
+}

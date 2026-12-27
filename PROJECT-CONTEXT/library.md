@@ -421,7 +421,7 @@ Both SDK builders compile the synchronous codec from `core/csv/csv.rv`,
 `core/csv/csv_columns.rv`, `core/bytes/byte_integer.rv`, `core/csv/csv_cursor.rv`, `core/text/decimal_parse.rv`, `core/text/decimal_shortest.rv`,
 `core/csv/csv_float.rv`, `core/csv/csv_input.rv` and `core/csv/csv_output.rv`.
 It runs inside workers without an async runtime.
-`stdlib/modules/csv/csv_format.rs` adapts lists and native workers.
+`stdlib/modules/csv/format.rv` adapts lists and native workers.
 Keep the playground's dialect field names in `playground/wasm/data.rv` in
 sync with `playground/sdk.js`. `csv.Dialect` fields stay mutable and
 `csv.dialect()` remains the way to construct the defaults.
@@ -532,7 +532,7 @@ subnormals, negative zero, each precision from 0 through 20 and a
 nonzero digit beyond the retained input prefix.
 
 In-memory operations also build in `web/runtime/lib.rv`. The host in
-`csv_stream.rs` supplies byte blocks, file handles and locks.
+`stream.rv` supplies byte blocks, file handles and locks.
 `core/csv/csv_index.rv` writes big-endian offsets and a trailer count,
 validates the length before offset arithmetic and translates logical row
 numbers past the optional header. `index_memory` keeps a shared list
@@ -588,7 +588,7 @@ Run `python3 tools/contracts.py stdlib.json` and `python3 tests/stages/json_stre
 
 `core/json/json_snapshot.rv` selects streaming buffer sizes up to 64 KiB, bounds
 compressed and decoded transfers separately and requires a completed frame
-before sync. `stdlib/modules/json/json_snapshot.rs` adapts native Zstandard and
+before sync. `stdlib/modules/json/snapshot.rv` adapts native Zstandard and
 Serde streams and atomically publishes the temporary file. The extra byte
 read at the exact limit distinguishes EOF from a larger decoded payload.
 `tests/contracts/stdlib/json.rv` exercises both limits and failed replacement.
@@ -613,7 +613,7 @@ more data is needed and never reach a user. Cursors share an immutable
 byte snapshot. `json.next` passes this span to `core/json/json_parse.rv`.
 `core/json/json_records.rv` uses the same span for `json.next_record`
 and splits JSON Lines at LF or CRLF. Decode the original byte slice in
-`stdlib/modules/json/json_stream.rs` so duplicate fields and column positions
+`stdlib/modules/json/stream.rv` so duplicate fields and column positions
 survive the handoff to Serde. `tests/contracts/stdlib/json.rv` checks byte
 offsets, retries, physical line numbers and raw fragments. `tests/browser/docs_worker.cjs` checks
 playground limits.
@@ -652,7 +652,7 @@ token beyond the supplied budget. Only the writer retains the output.
 Keep key order and UTF-8 byte counts consistent with SQLite snapshots.
 
 `json.value` constructs the dynamic tree in RustV. The scanner and the
-typed writers use separate runtimes. `stdlib/modules/json/record_nodes.rs`
+typed writers use separate runtimes. `stdlib/modules/json/nodes.rv`
 adapts their lists, maps and scalar constructors for JSON and TOML. Keep sign handling
 and the distinction between a widened single and a decimal round trip
 in `core/json/json_encode.rv`. The `test_record_value` trials check these

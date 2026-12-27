@@ -55,8 +55,10 @@ mod unix_process;
 
 // Tables accept byte-preserving CSV rows without exposing file streams.
 #[allow(dead_code)]
-#[path = "csv/csv_format.rs"]
-mod csv_format;
+#[forbid(unsafe_code)]
+mod csv_format {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/csv_format_host.rs"));
+}
 
 // In commands, encoding remains internal. The hosted module also
 // provides authenticated decryption and digest operations.

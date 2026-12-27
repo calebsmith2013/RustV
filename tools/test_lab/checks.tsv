@@ -825,6 +825,7 @@ Limits	stdlib.csv	test_csv_writer_aliases	csv.encode_rows csv.encode_with csv.fi
 Limits	stdlib.csv	test_csv_reader_state	csv.headers csv.read csv.read_many csv.read_record csv.reader csv.skip	Check header visibility, shared position, skipped records and bounded reads
 Input	stdlib.csv	test_csv_indexed_limits	csv.read csv.seek	Confirm valid seeks at generated positions and reject indexes outside the file
 Integrity	stdlib.csv	test_csv_generated_streams	csv.align_tabs csv.decode_rows csv.dialect csv.encode_rows csv.next csv.open csv.open_flexible csv.parse csv.row	Compare raw and streamed records with flexible widths and check tab expansion limits
+Input	stdlib.csv	test_csv_field_boundaries	csv.finish csv.index_count csv.next csv.open csv.read csv.reader csv.seek csv.write csv.writer	Preserve raw fields across buffer boundaries, report the first invalid UTF-8 byte and resume at the next row
 Limits	stdlib.csv	test_csv_generated_indexes	csv.create_index csv.index_count csv.index_memory csv.indexed csv.lookup csv.read csv.read_many csv.seek csv.skip	Compare disk and memory indexes with source records, repeated lookups, skips and end positions
 Limits	stdlib.csv	test_csv_scalar_columns	csv.align_tabs	Count tab stops using scalar positions and compare output lengths at padding limits
 Limits	stdlib.csv_records	test_csv_signed_field_limits	csv.columns csv.decode csv.encode	Verify signed integer extrema, rejected fields and exact record numbers for invalid data

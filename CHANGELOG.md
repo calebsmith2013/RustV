@@ -218,6 +218,7 @@
 
 ### Changed
 
+- Native [CSV](stdlib/modules/csv/README.md) streams, [JSON](stdlib/modules/json/README.md) buffers, pages and snapshots, and shared [TOML](stdlib/modules/toml/README.md) value helpers now build from RustV. CSV and Zstandard snapshot writers propagate a final sink flush error before publishing a file.
 - [Test Lab](docs/contract-tests.md#measure-bundled-sdk-packages) tracks 38 public functions in fourteen SDK packages separately from standard imports. Both SQLite packages, local HTTP, file metadata, directory batches and trees, temporary files, gzip, ZIP and all five [system metrics packages](stdlib/packages/README.md) now build their entry points and native tests from RustV. Tests cover live observations and scripted Windows and macOS provider replies. The Linux SDK archive includes those sources. Existing imports and calls are unchanged. The offline manual includes Test Lab’s review checklist so the contract guide opens it without a checkout.
 - Switching between `make compiler` and `make direct-sdk` reuses matching dependency builds. Each SDK keeps its own libraries and record format.
 - The [Playground WebAssembly bindings](playground/wasm/README.md) now build from RustV. Once the importer is available, the RustV builder links the browser compiler without invoking Cargo. The browser loads the same compiler entry points, numeric operations, media tools and SDK request protocol.

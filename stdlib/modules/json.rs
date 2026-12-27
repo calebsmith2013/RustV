@@ -54,7 +54,7 @@ pub mod replay;
 
 include!("json/json_value.rs");
 include!("json/json_typed.rs");
-include!("json/json_stream.rs");
+include!(concat!(env!("RUSTV_CORE_DIR"), "/json_stream_host.rs"));
 
 // Other typed formats use the same RustV field and index diagnostics.
 // There is no JSON token position for an already parsed record.

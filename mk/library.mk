@@ -311,6 +311,17 @@ build/net_host.rs build/socket_io.rs build/tls_client.rs: build/%.rs: stdlib/mod
 # the SDK. The generated series adapter and its types live side by side.
 build/stats_types.rs: stdlib/modules/types/stats_types.rs $(GENERATOR_RULES)
 	$(call emit_source,cat $<,,,stdout)
+build/csv_format_host.rs: stdlib/modules/csv/format.rv
+build/csv_stream_host.rs: stdlib/modules/csv/stream.rv
+build/json_source_host.rs: stdlib/modules/json/source.rv
+build/record_nodes_host.rs: stdlib/modules/json/nodes.rv
+build/toml_values.rs: stdlib/modules/toml/values.rv
+build/json_snapshot_host.rs: stdlib/modules/json/snapshot.rv
+build/json_pages_host.rs: stdlib/modules/json/pages.rv
+build/json_stream_host.rs: stdlib/modules/json/stream.rv
+NATIVE_ADAPTERS += build/csv_format_host.rs build/csv_stream_host.rs build/json_source_host.rs build/record_nodes_host.rs \
+    build/toml_values.rs build/json_snapshot_host.rs build/json_pages_host.rs build/json_stream_host.rs
+
 build/docopt_host.rs: stdlib/modules/docopt/adapter.rv
 build/stats_host.rs: stdlib/modules/stats/adapter.rv
 build/stats_population.rs: stdlib/modules/stats/population.rv

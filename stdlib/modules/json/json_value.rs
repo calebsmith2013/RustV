@@ -25,7 +25,7 @@ mod values {
             crate::json::rv_from_value(super::rv__dynamic_value(value, false).await).await
         }
 
-        include!("record_nodes.rs");
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/record_nodes_host.rs"));
 
         pub(super) async fn rv_quoted_json(value: String) -> String {
             crate::json_scan::rustv::rv__json_string(value)

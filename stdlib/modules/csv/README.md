@@ -1,11 +1,16 @@
 # CSV adapters
 
-Field formatting, streaming input and typed record conversion connect
-[the RustV csv sources](../../../core/csv/README.md) to the native SDK.
+[Format and alignment](format.rv) adapt the same [CSV codec](../../../core/csv/README.md)
+for files, in-memory data and browser code. Keep raw fields as shared
+byte slices until the caller asks for text.
 
-- [`csv_format.rs`](csv_format.rs)
-- [`csv_stream.rs`](csv_stream.rs)
-- [`csv_typed.rs`](csv_typed.rs)
+[Streaming I/O](stream.rv) connects a blocking reader or staged writer to
+the parser. Copies of a handle share a cursor or encoder. Finishing
+takes the encoder once, flushes its output and returns the writer for
+publication. A failed batch closes every copy. The [typed binding](csv_typed.rs)
+connects generated record fields to column positions and defaults.
 
-See [the csv API](../../../docs/api/csv.md) for caller-visible
-behavior and [the adapter index](../README.md) for shared build inputs.
+Read [the CSV guide](../../../docs/api/csv.md) or run
+`python3 tools/contracts.py stdlib.csv stdlib.csv_records stdlib.csv_cursor`
+from the top of a built checkout. Keep the [adapter index](../README.md)
+and the [portable build](../../../tools/build_portable_sdk.py) in sync.

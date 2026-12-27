@@ -276,6 +276,14 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
         translate(name + "_host", [ROOT / "stdlib/modules" / name / "adapter.rv"], "project", "lower")
     translate("shared_modules", [ROOT / "stdlib/modules/shared_modules.rv"], "project", "lower")
     for name, adapter in (
+            ("csv_format_host", "csv/format.rv"),
+            ("csv_stream_host", "csv/stream.rv"),
+            ("json_source_host", "json/source.rv"),
+            ("record_nodes_host", "json/nodes.rv"),
+            ("toml_values", "toml/values.rv"),
+            ("json_snapshot_host", "json/snapshot.rv"),
+            ("json_pages_host", "json/pages.rv"),
+            ("json_stream_host", "json/stream.rv"),
             ("docopt_host", "docopt/adapter.rv"),
             ("stats_host", "stats/adapter.rv"),
             ("stats_population", "stats/population.rv"),

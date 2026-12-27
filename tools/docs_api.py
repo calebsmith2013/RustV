@@ -567,6 +567,8 @@ def rust_records(group, source, selected, *, native=False):
 
 NATIVE_INTERFACES = {
     "color": ("adapter.rv",),
+    "csv": ("format.rv", "stream.rv"),
+    "json": ("stream.rv", "snapshot.rv"),
     "http": ("http_server.rv",),
     "qr": ("adapter.rv",),
     "raster": ("adapter.rv", "filters.rv"),

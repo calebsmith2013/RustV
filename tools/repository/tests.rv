@@ -43,6 +43,8 @@ fn test_source_comments() -> result<unit> {
     test.expect(library_source("core/time/clock_read.rv") && library_source("native/lantern/table.rv") &&
         library_source("native/synchronous/canvas.rv") && library_source("stdlib/sdl/src/color.rv"),
         "included sources");
+    test.expect(library_source("stdlib/modules/csv/stream.rv") && library_source("stdlib/modules/json/pages.rv") &&
+        library_source("stdlib/modules/toml/values.rv"), "streaming record adapters");
     test.expect(library_source("stdlib/modules/archive/adapter.rv") && library_source("stdlib/modules/docopt/adapter.rv") &&
         library_source("stdlib/modules/stats/table.rv") && library_source("stdlib/modules/unicode/adapter.rv") &&
         library_source("stdlib/modules/wav/adapter.rv") && library_source("stdlib/modules/xml/adapter.rv"),

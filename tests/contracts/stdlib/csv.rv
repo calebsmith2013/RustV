@@ -309,6 +309,40 @@ fn test_csv_generated_streams() -> result<unit> {
     })
 }
 
+// Preserve binary fields that span input blocks. Report the exact bad
+// byte for text callers, then let them continue with the following row.
+fn test_csv_field_boundaries() -> result<unit> {
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"mixed.csv");
+    trials(|n| {
+        let mut format = csv.dialect();
+        format.headers = false;
+        // Check a non-seekable reader without consuming the caller's stdin.
+        let pipe = csv.reader(none(),format)?;
+        test.equal(csv.index_count(pipe)?,none());
+        test.equal(csv.seek(pipe,n),err("CSV reader has no index"));
+
+        let size = if n%8 == 0 { 32754 + draw(n,0)%16 } else { n%64 };
+        let head = encoding.bytes(text.repeat("a",size) + "雪,\"x\"\r\n");
+        let offset = bytes.len(head);
+        let tail = if n%2 == 0 { hex"ff" } else { hex"e298" };
+        let field = bytes.concat(head,tail);
+        let raw = [b"0",field];
+        let out = csv.writer(some(file),format)?;
+        csv.write(out,raw)?;
+        csv.write(out,[b"1",b"ok"])?;
+        csv.finish(out)?;
+        let input = csv.reader(some(file),format)?;
+        test.equal(csv.read(input)?,some(raw));
+        let reader = csv.open(file)?;
+        let err(issue) = csv.next(reader) else { return err("invalid field accepted"); };
+        test.expect(text.ends_with(issue,f"field 1 near byte index {offset}"),"incorrect UTF-8 offset");
+        test.equal(csv.next(reader)?,some(["1","ok"]));
+        test.equal(csv.next(reader)?,none());
+        ok(())
+    })
+}
+
 fn test_csv_generated_indexes() -> result<unit> {
     let temp = fs.temporary()?;
     let file = fs.join(temp.path,"records.csv");

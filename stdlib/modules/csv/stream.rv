@@ -1,6 +1,7 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Buffered binary-safe CSV I/O and csv-index random access. The shared
-//! handles serialize operations, and all device access runs off the executor.
+// Buffered binary-safe CSV I/O and csv-index random access. The shared
+// handles serialize operations, and all device access runs off the executor.
 use crate::csv_format::{codec, from_rows, Dialect, Row, Rows};
 use crate::csv_typed::{column_names, decode_record, schema, Record};
 use crate::io::{flush_stream, write_span, Writer};
@@ -13,82 +14,91 @@ use std::sync::{Arc, Mutex};
 
 // The RustV reader holds the current block, its position and header.
 // Return a block on demand. An empty block marks end of input.
-fn read_block(input: &mut impl Read) -> Result<Arc<[u8]>, String> {
-    let mut block = vec![0; 32768];
+fn read_block(&mut impl Read input) -> result<Arc<[u8]>, text> {
+    let mut block = list![0; 32768];
     let size = loop {
         match input.read(&mut block) {
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             answer => break answer.map_err(|e| e.to_string())?,
         }
     };
     block.truncate(size);
-    Ok(block.into())
+    ok(block.into())
 }
 
 type Fields = codec::RvList<Arc<[u8]>>;
 struct Records<R> {
-    source: R,
-    cursor: codec::rv__Stream,
+    R source,
+    codec::rv__Stream cursor,
 }
 
 impl<R: Read> Records<R> {
-    fn new(source: R, dialect: Dialect) -> Result<Self, String> {
-        Ok(Self {
+    // Validate the dialect and pair a fresh parser with the input.
+    fn new(R source, Dialect dialect) -> result<Self, text> {
+        ok(Self {
             source,
             cursor: codec::rv__stream(dialect)?,
         })
     }
 
+    // Report whether the first record is reserved for column names.
     fn has_headers(&self) -> bool {
         self.cursor.p_reader.p_format.p_headers
     }
 
-    fn headers(&mut self) -> Result<Fields, String> {
+    // Request the header through the codec and retain any buffered lookahead.
+    fn headers(&mut self) -> result<Fields, text> {
         let (next, result) =
             codec::rv_headers(self.cursor.clone(), || read_block(&mut self.source));
         self.cursor = next;
         result
     }
 
-    fn next(&mut self) -> Result<Option<Fields>, String> {
+    // Advance by one record, keeping the parser state even on a rejected row.
+    fn next(&mut self) -> result<option<Fields>, text> {
         let (next, result) = codec::rv_read(self.cursor.clone(), || read_block(&mut self.source));
         self.cursor = next;
         result
     }
 
+    // Read the starting location recorded by the parser.
     fn position(&self) -> codec::rv__Location {
         self.cursor.p_reader.p_start
     }
 }
 
 impl<R: Read + Seek> Records<R> {
-    fn seek(&mut self, offset: u64, record: u64) -> Result<(), String> {
+    // Load any header, reposition the source and discard stale parser lookahead.
+    fn seek(&mut self, int offset, int record) -> result<(), text> {
         self.headers()?;
         self.source
             .seek(SeekFrom::Start(offset))
             .map_err(|e| e.to_string())?;
         self.cursor = codec::rv__seek(self.cursor.clone(), offset, record);
-        Ok(())
+        ok(())
     }
 }
 
-fn into_row(fields: Fields) -> Row {
+// Move the shared field list into the application's row representation.
+fn into_row(Fields fields) -> Row {
     RvList::from_shared(fields.into_shared())
 }
 
-struct Source(Option<File>);
+struct Source(option<File>);
 
 impl Read for Source {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+    // Fill the requested slice from the open file or standard input.
+    fn read(&mut self, &mut [u8] buf) -> io::Result<usize> {
         match &mut self.0 {
-            Some(file) => file.read(buf),
-            None => io::stdin().read(buf),
+            some(file) => file.read(buf),
+            none() => io::stdin().read(buf),
         }
     }
 }
 
 impl Seek for Source {
-    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+    // Forward a seek to a file and reject attempts to seek standard input.
+    fn seek(&mut self, SeekFrom pos) -> io::Result<int> {
         self.0
             .as_mut()
             .ok_or_else(|| io::Error::other("stdin is not seekable"))?
@@ -102,33 +112,37 @@ mod index_format {
 use index_format::rustv as offsets;
 
 struct Index {
-    source: Option<File>,
-    layout: offsets::rv__Index,
+    option<File> source,
+    offsets::rv__Index layout,
 }
 
-fn read_word(file: &mut File, at: SeekFrom) -> Result<offsets::rv_Word, String> {
+// Read one complete eight-byte index entry at a specified file position.
+fn read_word(&mut File file, SeekFrom at) -> result<offsets::rv_Word, text> {
     let mut word = [0; 8];
     file.seek(at)
         .and_then(|_| file.read_exact(&mut word))
         .map_err(|e| e.to_string())?;
-    Ok(offsets::RvArray(word))
+    ok(offsets::RvArray(word))
 }
 
 impl Records<File> {
-    fn header_offset(&mut self) -> Result<Option<u64>, String> {
-        if self.has_headers() && !self.headers()?.as_slice().is_empty() {
-            Ok(Some(self.position().p_offset))
+    // Record the header position only when a header was actually read.
+    fn header_offset(&mut self) -> result<option<int>, text> {
+        if self.has_headers() && !is_empty(self.headers()?.as_slice()) {
+            ok(some(self.position().p_offset))
         } else {
-            Ok(None)
+            ok(none())
         }
     }
 
-    fn next_offset(&mut self) -> Result<Option<u64>, String> {
-        Ok(self.next()?.map(|_| self.position().p_offset))
+    // Return the starting byte of the next indexed record, or none at EOF.
+    fn next_offset(&mut self) -> result<option<int>, text> {
+        ok(self.next()?.map(|_| self.position().p_offset))
     }
 }
 
-fn create_index(reader: &mut Records<File>, out: &mut impl Write) -> Result<(), String> {
+// Stream record offsets to the index writer and append the count.
+fn create_index(&mut Records<File> reader, &mut impl Write out) -> result<(), text> {
     offsets::rv__create(
         reader.header_offset()?,
         || reader.next_offset(),
@@ -137,21 +151,24 @@ fn create_index(reader: &mut Records<File>, out: &mut impl Write) -> Result<(), 
 }
 
 struct Cursor {
-    reader: Records<Source>,
-    index: Option<Index>,
-    checked: Option<(TypeId, codec::rv__Layout)>,
+    Records<Source> reader,
+    option<Index> index,
+    option<(TypeId, codec::rv__Layout)> checked,
 }
 
 impl Cursor {
-    fn layout(&self) -> Option<offsets::rv__Index> {
+    // Clone the optional layout so the codec can inspect it without borrowing the cursor.
+    fn layout(&self) -> option<offsets::rv__Index> {
         self.index.as_ref().map(|i| i.layout.clone())
     }
 
-    fn count(&self) -> Option<u64> {
+    // Return the count of data records when an index is available.
+    fn count(&self) -> option<int> {
         offsets::rv_index_count(self.layout())
     }
 
-    fn seek(&mut self, row: u64) -> Result<(), String> {
+    // Resolve an indexed row against the current file length before moving the reader.
+    fn seek(&mut self, int row) -> result<(), text> {
         let layout = self.layout();
         let mut source = self.index.as_mut().and_then(|i| i.source.as_mut());
         let data = self.reader.source.0.as_ref();
@@ -160,14 +177,14 @@ impl Cursor {
             row,
             |at| {
                 read_word(
-                    source.as_deref_mut().ok_or("CSV reader has no index")?,
+                    ok_or(source.as_deref_mut(), "CSV reader has no index")?,
                     SeekFrom::Start(at),
                 )
             },
             || {
-                data.ok_or("Cannot use <stdin> with indexes")?
+                ok_or(data, "Cannot use <stdin> with indexes")?
                     .metadata()
-                    .map(|m| m.len())
+                    .map(|m| len(m))
                     .map_err(|e| e.to_string())
             },
         )?;
@@ -179,18 +196,20 @@ impl Cursor {
 pub struct Input(Arc<Mutex<Cursor>>);
 
 impl Input {
-    fn new(reader: Records<Source>, index: Option<Index>) -> Self {
+    // Give cloned handles one shared cursor and an empty schema cache.
+    fn new(Records<Source> reader, option<Index> index) -> Self {
         Self(Arc::new(Mutex::new(Cursor {
             reader,
             index,
-            checked: None,
+            checked: none(),
         })))
     }
 
+    // Run a cursor operation on a worker while holding the input lock.
     fn with<T: Send + 'static>(
         self,
-        f: impl FnOnce(&mut Cursor) -> Result<T, String> + Send + 'static,
-    ) -> TaskFuture<Result<T, String>> {
+        impl FnOnce(&mut Cursor) -> result<T, text> + Send + 'static f,
+    ) -> TaskFuture<result<T, text>> {
         Box::pin(worker(move || {
             let mut cursor = self.0.lock().map_err(|e| e.to_string())?;
             f(&mut cursor)
@@ -198,21 +217,23 @@ impl Input {
     }
 }
 
-fn modified(file: &std::fs::Metadata) -> Result<offsets::rv_Modified, String> {
+// Represent modification times on either side of the Unix epoch.
+fn modified(&std::fs::Metadata file) -> result<offsets::rv_Modified, text> {
     let time = file.modified().map_err(|e| e.to_string())?;
     let (before, span) = match time.duration_since(std::time::UNIX_EPOCH) {
-        Ok(span) => (false, span),
-        Err(error) => (true, error.duration()),
+        ok(span) => (false, span),
+        err(error) => (true, error.duration()),
     };
-    Ok((before, span.as_secs(), u64::from(span.subsec_nanos())))
+    ok((before, span.as_secs(), u64::from(span.subsec_nanos())))
 }
 
+// Open the data source and validate the optional on-disk index against its metadata.
 fn open(
-    file: PathBuf,
-    dialect: Dialect,
-    index: Option<PathBuf>,
-    show_path: bool,
-) -> Result<Input, String> {
+    PathBuf file,
+    Dialect dialect,
+    option<PathBuf> index,
+    bool show_path,
+) -> result<Input, text> {
     let source = File::open(&file).map_err(|e| {
         if show_path {
             format!("failed to open {}: {e}", file.display())
@@ -220,8 +241,8 @@ fn open(
             e.to_string()
         }
     })?;
-    let reader = Records::new(Source(Some(source)), dialect)?;
-    let index = if let Some(path) = index {
+    let reader = Records::new(Source(some(source)), dialect)?;
+    let index = if let some(path) = index {
         let mut file = File::open(path).map_err(|e| e.to_string())?;
         let metadata = file.metadata().map_err(|e| e.to_string())?;
         let input = reader
@@ -233,36 +254,38 @@ fn open(
         let layout = offsets::rv_indexed(
             modified(&data)?,
             modified(&metadata)?,
-            metadata.len(),
-            data.len(),
+            len(metadata),
+            len(data),
             reader.has_headers(),
             || read_word(&mut file, SeekFrom::End(-8)),
         )?;
-        Some(Index {
-            source: Some(file),
+        some(Index {
+            source: some(file),
             layout,
         })
     } else {
-        None
+        none()
     };
-    Ok(Input::new(reader, index))
+    ok(Input::new(reader, index))
 }
 
-pub fn rv_reader(file: Option<PathBuf>, dialect: Dialect) -> TaskFuture<Result<Input, String>> {
+// Start a reader for the supplied path or standard input.
+pub fn rv_reader(option<PathBuf> file, Dialect dialect) -> TaskFuture<result<Input, text>> {
     Box::pin(files::rv_reader(file, dialect))
 }
 
+// Open the data and index files together on a blocking worker.
 pub fn rv_indexed(
-    file: PathBuf,
-    index: PathBuf,
-    dialect: Dialect,
-) -> TaskFuture<Result<Input, String>> {
-    Box::pin(worker(move || open(file, dialect, Some(index), true)))
+    PathBuf file,
+    PathBuf index,
+    Dialect dialect,
+) -> TaskFuture<result<Input, text>> {
+    Box::pin(worker(move || open(file, dialect, some(index), true)))
 }
 
 /// Build a temporary offset table only. The original file descriptor is
 /// rewound and kept open for all subsequent reads.
-pub fn rv_index_memory(file: PathBuf, dialect: Dialect) -> TaskFuture<Result<Input, String>> {
+pub fn rv_index_memory(PathBuf file, Dialect dialect) -> TaskFuture<result<Input, text>> {
     Box::pin(worker(move || {
         let source = File::open(file).map_err(|e| e.to_string())?;
         let mut reader = Records::new(source, dialect.clone())?;
@@ -272,19 +295,20 @@ pub fn rv_index_memory(file: PathBuf, dialect: Dialect) -> TaskFuture<Result<Inp
             })?;
         let mut source = reader.source;
         source.rewind().map_err(|e| e.to_string())?;
-        let size = source.metadata().map_err(|e| e.to_string())?.len();
+        let size = len(source.metadata().map_err(|e| e.to_string())?);
         let index = Index {
-            source: None,
+            source: none(),
             layout: offsets::rv__verify(layout, size)?,
         };
-        Ok(Input::new(
-            Records::new(Source(Some(source)), dialect)?,
-            Some(index),
+        ok(Input::new(
+            Records::new(Source(some(source)), dialect)?,
+            some(index),
         ))
     }))
 }
 
-pub fn rv_lookup(input: Input, positions: RvList<u64>) -> TaskFuture<Result<Rows, String>> {
+// Seek and read requested records under one cursor lock, preserving caller order.
+pub fn rv_lookup(Input input, RvList<int> positions) -> TaskFuture<result<Rows, text>> {
     input.with(move |c| {
         codec::rv_lookup(codec::RvList::from_shared(positions.into_shared()), |position| {
             c.seek(position)?;
@@ -294,21 +318,25 @@ pub fn rv_lookup(input: Input, positions: RvList<u64>) -> TaskFuture<Result<Rows
     })
 }
 
-pub fn rv_headers(input: Input) -> TaskFuture<Result<Row, String>> {
+// Read the active cursor's column names as unmodified byte fields.
+pub fn rv_headers(Input input) -> TaskFuture<result<Row, text>> {
     input.with(|c| c.reader.headers().map(into_row))
 }
 
-pub fn rv_index_count(input: Input) -> TaskFuture<Result<Option<u64>, String>> {
-    input.with(|c| Ok(c.count()))
+// Return the shared cursor's optional indexed row count.
+pub fn rv_index_count(Input input) -> TaskFuture<result<option<int>, text>> {
+    input.with(|c| ok(c.count()))
 }
 
-pub fn rv_seek(input: Input, row: u64) -> TaskFuture<Result<(), String>> {
+// Move the shared input to a data row using its verified index.
+pub fn rv_seek(Input input, int row) -> TaskFuture<result<(), text>> {
     input.with(move |c| c.seek(row))
 }
 
+// Decode a typed row, reusing a checked layout only for the same record type.
 pub fn rv_read_record<T: Record + Send + 'static>(
-    input: Input,
-) -> TaskFuture<Result<Option<T>, String>> {
+    Input input,
+) -> TaskFuture<result<option<T>, text>> {
     input.with(|c| {
         let id = TypeId::of::<T>();
         let cached = c.checked.as_ref().and_then(|(previous, layout)| {
@@ -322,18 +350,20 @@ pub fn rv_read_record<T: Record + Send + 'static>(
             || read_block(&mut reader.source),
         );
         reader.cursor = next;
-        if let Some(checked) = layout {
-            c.checked = Some((id, checked));
+        if let some(checked) = layout {
+            c.checked = some((id, checked));
         }
         result?.map(decode_record::<T>).transpose()
     })
 }
 
-pub fn rv_read(input: Input) -> TaskFuture<Result<Option<Row>, String>> {
-    input.with(|c| Ok(c.reader.next()?.map(into_row)))
+// Read one raw row or report the end of the input.
+pub fn rv_read(Input input) -> TaskFuture<result<option<Row>, text>> {
+    input.with(|c| ok(c.reader.next()?.map(into_row)))
 }
 
-pub fn rv_read_many(input: Input, limit: u64) -> TaskFuture<Result<Rows, String>> {
+// Read at most the requested batch and preserve the next parser position.
+pub fn rv_read_many(Input input, int limit) -> TaskFuture<result<Rows, text>> {
     input.with(move |c| {
         let reader = &mut c.reader;
         let (next, batch) = codec::rv_read_many(reader.cursor.clone(), limit, || {
@@ -344,7 +374,8 @@ pub fn rv_read_many(input: Input, limit: u64) -> TaskFuture<Result<Rows, String>
     })
 }
 
-pub fn rv_skip(input: Input, limit: u64) -> TaskFuture<Result<u64, String>> {
+// Advance over a bounded batch and return the number skipped.
+pub fn rv_skip(Input input, int limit) -> TaskFuture<result<int, text>> {
     input.with(move |c| {
         let reader = &mut c.reader;
         let (next, count) = codec::rv_skip(reader.cursor.clone(), limit, || {
@@ -355,22 +386,25 @@ pub fn rv_skip(input: Input, limit: u64) -> TaskFuture<Result<u64, String>> {
     })
 }
 
+// Schedule the staged creation of a persistent offset table.
 pub fn rv_create_index(
-    file: PathBuf,
-    index: PathBuf,
-    dialect: Dialect,
-) -> TaskFuture<Result<(), String>> {
+    PathBuf file,
+    PathBuf index,
+    Dialect dialect,
+) -> TaskFuture<result<(), text>> {
     Box::pin(files::rv_create_index(file, index, dialect))
 }
 
 struct Sink(Writer);
 impl Write for Sink {
-    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+    // Write the whole span through the underlying SDK writer or propagate its error.
+    fn write(&mut self, &[u8] data) -> io::Result<usize> {
         self.0
             .with_writer(|out| write_span(out, data))
             .map_err(io::Error::other)?;
-        Ok(data.len())
+        ok(len(data))
     }
+    // Flush the underlying SDK writer without taking ownership of it.
     fn flush(&mut self) -> io::Result<()> {
         self.0
             .with_writer(flush_stream)
@@ -385,57 +419,61 @@ enum Layout {
 }
 
 struct Encoder {
-    writer: BufWriter<Sink>,
-    format: codec::rv__Encoder,
-    layout: Option<Layout>,
+    BufWriter<Sink> writer,
+    codec::rv__Encoder format,
+    option<Layout> layout,
 }
 
-fn send(writer: &mut BufWriter<Sink>) -> impl FnMut(Arc<[u8]>) -> Result<(), String> + '_ {
+// Adapt encoded byte chunks to the buffered output writer.
+fn send(&mut BufWriter<Sink> writer) -> impl FnMut(Arc<[u8]>) -> result<(), text> + '_ {
     |line| write_span(writer, &line)
 }
 
 #[derive(Clone)]
-pub struct Output(Arc<Mutex<Option<Encoder>>>);
+pub struct Output(Arc<Mutex<option<Encoder>>>);
 
-pub fn rv_writer(file: Option<PathBuf>, dialect: Dialect) -> TaskFuture<Result<Output, String>> {
+// Create a staged file writer or an output stream for standard output.
+pub fn rv_writer(option<PathBuf> file, Dialect dialect) -> TaskFuture<result<Output, text>> {
     Box::pin(files::rv_writer(file, dialect))
 }
 
 impl Output {
+    // Serialize one batch, enforce the first layout and close every alias on failure.
     fn with(
         self,
-        layout: Layout,
-        write: impl FnOnce(
+        Layout layout,
+        impl FnOnce(
                 codec::rv__Encoder,
-                Option<bool>,
+                option<bool>,
                 &mut BufWriter<Sink>,
-            ) -> Result<codec::rv__Encoder, String>
+            ) -> result<codec::rv__Encoder, text>
             + Send
-            + 'static,
-    ) -> TaskFuture<Result<(), String>> {
+            + 'static write,
+    ) -> TaskFuture<result<(), text>> {
         Box::pin(worker(move || {
             let mut state = self.0.lock().map_err(|e| e.to_string())?;
-            let encoder = state.as_mut().ok_or("CSV output is closed")?;
+            let encoder = ok_or(state.as_mut(), "CSV output is closed")?;
             let same = encoder.layout.replace(layout).map(|old| old == layout);
             match write(encoder.format, same, &mut encoder.writer) {
-                Ok(next) => {
+                ok(next) => {
                     encoder.format = next;
-                    Ok(())
+                    ok(())
                 }
-                Err(error) => {
+                err(error) => {
                     // Every alias must see a closed writer after a failed batch.
                     state.take();
-                    Err(error)
+                    err(error)
                 }
             }
         }))
     }
 }
 
+// Encode a typed record using the column names associated with its type.
 pub fn rv_write_record<T: Record + Send + 'static>(
-    output: Output,
-    record: T,
-) -> TaskFuture<Result<(), String>> {
+    Output output,
+    T record,
+) -> TaskFuture<result<(), text>> {
     output.with(
         Layout::Typed(TypeId::of::<T>()),
         move |format, same, out| {
@@ -450,7 +488,8 @@ pub fn rv_write_record<T: Record + Send + 'static>(
     )
 }
 
-pub fn rv_write(output: Output, row: Row) -> TaskFuture<Result<(), String>> {
+// Write one untyped record under the shared output lock.
+pub fn rv_write(Output output, Row row) -> TaskFuture<result<(), text>> {
     output.with(Layout::Raw, move |format, same, out| {
         codec::rv_write(
             format,
@@ -461,20 +500,22 @@ pub fn rv_write(output: Output, row: Row) -> TaskFuture<Result<(), String>> {
     })
 }
 
-pub fn rv_write_many(output: Output, rows: Rows) -> TaskFuture<Result<(), String>> {
+// Write raw records as a batch with one consistent layout.
+pub fn rv_write_many(Output output, Rows rows) -> TaskFuture<result<(), text>> {
     output.with(Layout::Raw, move |format, same, out| {
         let rows = rows.as_slice();
         codec::rv_write_many(
             format,
             same,
-            rows.len() as u64,
+            len(rows) as int,
             |i| Fields::from_shared(rows[i as usize].clone().into_shared()),
             send(out),
         )
     })
 }
 
-pub fn rv_finish(output: Output) -> TaskFuture<Result<(), String>> {
+// Drain the CSV buffer and commit the underlying writer.
+pub fn rv_finish(Output output) -> TaskFuture<result<(), text>> {
     Box::pin(files::rv_finish(output))
 }
 
@@ -492,27 +533,31 @@ pub type Reader = files::rv_Reader;
 mod host {
     use super::*;
 
+    // Validate the dialect before acquiring the output destination.
     pub(super) async fn rv_start_output(
-        dialect: Dialect,
-        acquire: impl AsyncFnOnce() -> Result<Writer, String>,
-    ) -> Result<Output, String> {
+        Dialect dialect,
+        impl AsyncFnOnce() -> result<Writer, text> acquire,
+    ) -> result<Output, text> {
         let format = codec::rv__encoder(dialect)?;
-        let writer = acquire().await?;
-        Ok(Output(Arc::new(Mutex::new(Some(Encoder {
+        let writer = await_rust(acquire())?;
+        ok(Output(Arc::new(Mutex::new(some(Encoder {
             writer: BufWriter::with_capacity(32768, Sink(writer)),
             format,
-            layout: None,
+            layout: none(),
         })))))
     }
 
-    pub(super) async fn rv_drain_output(output: Output) -> Result<Writer, String> {
+    // Take the encoder exactly once, flush its buffered bytes and return its writer.
+    pub(super) async fn rv_drain_output(Output output) -> result<Writer, text> {
         worker(move || {
-            let encoder = output
+            let mut encoder = output
                 .0
                 .lock()
                 .map_err(|e| e.to_string())?
                 .take()
                 .ok_or("CSV output is closed")?;
+            // Propagate a final sink error before handing the file to io.commit.
+            flush_stream(&mut encoder.writer)?;
             encoder
                 .writer
                 .into_inner()
@@ -522,17 +567,18 @@ mod host {
         .await
     }
 
+    // Check that the index and data paths differ, then write and flush the offsets.
     pub(super) async fn rv_fill_index(
-        file: PathBuf,
-        index: PathBuf,
-        dialect: Dialect,
-        output: Writer,
-    ) -> Result<(), String> {
+        PathBuf file,
+        PathBuf index,
+        Dialect dialect,
+        Writer output,
+    ) -> result<(), text> {
         worker(move || {
             let source = File::open(&file).map_err(|e| e.to_string())?;
-            if let Ok(target) = index.canonicalize() {
+            if let ok(target) = index.canonicalize() {
                 if file.canonicalize().map_err(|e| e.to_string())? == target {
-                    return Err("CSV data and index must be different files".into());
+                    return err("CSV data and index must be different files".into());
                 }
             }
             let mut reader = Records::new(source, dialect)?;
@@ -545,28 +591,31 @@ mod host {
         .await
     }
 
+    // Start a worker to open an unindexed file with the requested diagnostics.
     pub(super) async fn rv_open_file(
-        file: PathBuf,
-        dialect: Dialect,
-        show_path: bool,
-    ) -> Result<Input, String> {
-        worker(move || open(file, dialect, None, show_path)).await
+        PathBuf file,
+        Dialect dialect,
+        bool show_path,
+    ) -> result<Input, text> {
+        await_rust(worker(move || open(file, dialect, none(), show_path)))
     }
 
-    pub(super) async fn rv_standard_input(dialect: Dialect) -> Result<Input, String> {
-        Ok(Input::new(Records::new(Source(None), dialect)?, None))
+    // Create a reader that draws its blocks from standard input.
+    pub(super) async fn rv_standard_input(Dialect dialect) -> result<Input, text> {
+        ok(Input::new(Records::new(Source(none()), dialect)?, none()))
     }
 
+    // Read one row together with its record number, starting line and byte offset.
     pub(super) async fn rv_next_fields(
-        input: Input,
-    ) -> Result<Option<(u64, u64, u64, Row)>, String> {
+        Input input,
+    ) -> result<option<(int, int, int, Row)>, text> {
         input
             .with(|c| {
-                let Some(fields) = c.reader.next()? else {
-                    return Ok(None);
+                let some(fields) = c.reader.next()? else {
+                    return ok(none());
                 };
                 let pos = c.reader.position();
-                Ok(Some((
+                ok(some((
                     pos.p_record,
                     pos.p_line,
                     pos.p_offset,
@@ -576,9 +625,10 @@ mod host {
             .await
     }
 
-    pub(super) async fn rv_valid_prefix(field: Arc<[u8]>) -> u64 {
+    // Count the original UTF-8 bytes preceding the first invalid sequence.
+    pub(super) async fn rv_valid_prefix(Arc<[u8]> field) -> int {
         std::str::from_utf8(&field)
             .err()
-            .map_or(field.len(), |e| e.valid_up_to()) as u64
+            .map_or(len(field), |e| e.valid_up_to()) as int
     }
 }

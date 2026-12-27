@@ -1,0 +1,94 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The scanner owns the cursor. Decode only the exact span it returned
+// so callers can retry the original stream with another record type.
+pub type Stream = syntax::rv_Stream;
+
+// Open a complete UTF-8 input for reading a sequence of values.
+pub async fn rv_stream(text text) -> Stream {
+    syntax::rv_stream(text)
+}
+
+// Open a complete byte buffer, deferring string checks to the scanner.
+pub async fn rv_stream_bytes(std::sync::Arc<[u8]> data) -> Stream {
+    syntax::rv_stream_bytes(data)
+}
+
+// Create an input that can receive chunks until the caller marks it finished.
+pub async fn rv_buffer() -> Stream {
+    syntax::rv_buffer()
+}
+
+// Append a chunk to the unread suffix of the current stream.
+pub async fn rv_feed(Stream stream, std::sync::Arc<[u8]> chunk) -> result<Stream, text> {
+    syntax::rv_feed(stream, chunk)
+}
+
+// Mark the last chunk so a trailing number or incomplete token can be resolved.
+pub async fn rv_finish(Stream stream) -> Stream {
+    syntax::rv_finish(stream)
+}
+
+// Read the absolute byte position in the original stream.
+pub async fn rv_offset(Stream stream) -> int {
+    syntax::rv_offset(stream)
+}
+
+// Return the number of bytes still available to the scanner.
+pub async fn rv_buffered(Stream stream) -> int {
+    syntax::rv_buffered(stream)
+}
+
+// Return the source span of each element in an array as text.
+pub async fn rv_raw_array(text text) -> result<super::RvList<text>, text> {
+    syntax::rv_raw_array(text).map(|items| super::RvList::from_shared(items.into_shared()))
+}
+
+// Read the requested object's field without reformatting its value.
+pub async fn rv_raw_field(text text, text key) -> result<text, text> {
+    syntax::rv_raw_field(text, key)
+}
+
+// Decode the next dynamic value and return the updated stream.
+pub async fn rv_next(Stream stream) -> result<option<(Value, Stream)>, text> {
+    syntax::rv_next(stream)
+}
+
+#[allow(unused, nonstandard_style)]
+mod records {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+
+    mod host {
+        use super::super::{syntax, typed, Decode, Stream};
+        use std::sync::Arc;
+
+        // Return a complete record's byte bounds and a cursor advanced past that value.
+        pub(super) async fn rv_ready_record(
+            Stream stream,
+        ) -> result<option<(Arc<[u8]>, int, int, Stream)>, text> {
+            ok(syntax::rv__read_span(stream)?
+                .map(|(start, end, rest)| (rest.p_data.clone(), start, end, rest)))
+        }
+
+        // Attach the scanner's input position to a record conversion error.
+        pub(super) async fn rv_record_issue(Stream stream, int start, text issue) -> text {
+            syntax::rv__record_error(stream, start, issue)
+        }
+
+        // Bind a typed record directly from the selected byte range.
+        pub(super) async fn rv_decode_range<T: Decode>(
+            Arc<[u8]> data,
+            int start,
+            int end,
+        ) -> result<T, text> {
+            let mut item = none();
+            super::super::bind_range(data, start, end, &mut |src, at| typed(&mut item, src, at))?;
+            ok(item.expect("successful JSON read"))
+        }
+    }
+
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/json_records.rs"));
+}
+
+pub use records::{rv_decode_lines, rv_next_record};

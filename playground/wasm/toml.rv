@@ -6,7 +6,7 @@ use crate as rustv_modules;
 use crate::*;
 
 mod host {
-    include!("../../stdlib/modules/toml_host.rs");
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/toml_values.rs"));
 }
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/playground_toml.rs"));

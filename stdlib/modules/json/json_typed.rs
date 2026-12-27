@@ -7,8 +7,10 @@ use self::record::{source as typed, tree as typed_tree, Unpack as Decode};
 use serde::de::DeserializeOwned as Decode;
 
 #[cfg(any(feature = "serde-records", feature = "full"))]
-#[path = "json_pages.rs"]
-mod pages;
+#[forbid(unsafe_code)]
+mod pages {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/json_pages_host.rs"));
+}
 #[cfg(all(feature = "full", not(feature = "serde-records")))]
 pub(crate) use record::read_pages;
 

@@ -1,6 +1,7 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! The RustV snapshot policy supplies byte budgets, buffering and save order.
-//! Keep the codec and open handles on the worker to avoid copying large inputs.
+// The RustV snapshot policy supplies byte budgets, buffering and save order.
+// Keep the codec and open handles on the worker to avoid copying large inputs.
 #[cfg(not(feature = "serde-records"))]
 use crate::json::record::{Pack as Encode, Unpack as Decode};
 use rustv_std::{prelude::TaskFuture, worker};
@@ -15,37 +16,41 @@ use std::{
 include!(concat!(env!("RUSTV_CORE_DIR"), "/json_snapshot.rs"));
 
 struct Bounded<R> {
-    source: R,
-    left: u64,
+    R source,
+    int left,
 }
 
 impl<R: Read> Read for Bounded<R> {
-    fn read(&mut self, dest: &mut [u8]) -> io::Result<usize> {
-        let max = rustv::rv__read_size(self.left, dest.len() as u64) as usize;
+    // Cap reads at the remaining budget and probe once for EOF when it reaches zero.
+    fn read(&mut self, &mut [u8] dest) -> io::Result<usize> {
+        let max = rustv::rv__read_size(self.left, len(dest) as int) as usize;
         if max == 0 {
-            return Ok(0);
+            return ok(0);
         }
         let n = self.source.read(&mut dest[..max])?;
-        self.left = rustv::rv__charge(self.left, n as u64, true).map_err(io::Error::other)?;
-        Ok(n)
+        self.left = rustv::rv__charge(self.left, n as int, true).map_err(io::Error::other)?;
+        ok(n)
     }
 }
 
 impl<W: Write> Write for Bounded<W> {
-    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+    // Check the entire request against the limit and charge only bytes actually written.
+    fn write(&mut self, &[u8] data) -> io::Result<usize> {
         let remaining =
-            rustv::rv__charge(self.left, data.len() as u64, false).map_err(io::Error::other)?;
+            rustv::rv__charge(self.left, len(data) as int, false).map_err(io::Error::other)?;
         let n = self.source.write(data)?;
-        self.left = remaining + (data.len() - n) as u64;
-        Ok(n)
+        self.left = remaining + (len(data) - n) as int;
+        ok(n)
     }
 
+    // Propagate a flush to the underlying stream without changing the byte count.
     fn flush(&mut self) -> io::Result<()> {
         self.source.flush()
     }
 }
 
-fn open(path: &Path) -> io::Result<File> {
+// Open a sample for reading, applying the Unix file checks when available.
+fn open(&Path path) -> io::Result<File> {
     #[cfg(unix)]
     { rustv_std::unix::open_sample(path) }
     #[cfg(not(unix))]
@@ -56,16 +61,16 @@ fn open(path: &Path) -> io::Result<File> {
 // supplies only its serializer or visitor.
 #[inline(never)]
 fn read_snapshot(
-    path: &Path,
-    max_bytes: u64,
-    max_decoded: u64,
-    deserialize: &mut dyn FnMut(&mut dyn BufRead) -> Result<(), String>,
-) -> Result<(), String> {
+    &Path path,
+    int max_bytes,
+    int max_decoded,
+    &mut dyn FnMut(&mut dyn BufRead) -> result<(), text> deserialize,
+) -> result<(), text> {
     let file = open(path).map_err(|e| e.to_string())?;
     let meta = file.metadata().map_err(|e| e.to_string())?;
     rustv::rv_read_zstd(
         meta.is_file(),
-        meta.len(),
+        len(meta),
         max_bytes,
         max_decoded,
         |limits, log| {
@@ -86,31 +91,33 @@ fn read_snapshot(
     )
 }
 
+// Decode a bounded Zstandard snapshot into a typed record on the worker pool.
 pub fn rv_read_zstd<T: Decode + Send + 'static>(
-    path: PathBuf,
-    max_bytes: u64,
-    max_decoded: u64,
-) -> TaskFuture<Result<T, String>> {
+    PathBuf path,
+    int max_bytes,
+    int max_decoded,
+) -> TaskFuture<result<T, text>> {
     Box::pin(worker(move || {
-        let mut result = None;
+        let mut result = none();
         read_snapshot(&path, max_bytes, max_decoded, &mut |source| {
-            result = Some(crate::json::read_pages(source)?);
-            Ok(())
+            result = some(crate::json::read_pages(source)?);
+            ok(())
         })?;
-        Ok(result.expect("successful JSON snapshot read"))
+        ok(result.expect("successful JSON snapshot read"))
     }))
 }
 
+// Stage a bounded frame beside the destination and publish it only after sync.
 #[inline(never)]
 fn write_snapshot(
-    path: &Path,
-    max_bytes: u64,
-    max_decoded: u64,
-    serialize: &mut dyn FnMut(&mut dyn Write) -> Result<(), String>,
-) -> Result<(), String> {
+    &Path path,
+    int max_bytes,
+    int max_decoded,
+    &mut dyn FnMut(&mut dyn Write) -> result<(), text> serialize,
+) -> result<(), text> {
     let parent = path
         .parent()
-        .filter(|p| !p.as_os_str().is_empty())
+        .filter(|p| !is_empty(p.as_os_str()))
         .unwrap_or(Path::new("."));
     let tmp = super::output_file::temporary(parent, 0o600).map_err(|e| e.to_string())?;
     rustv::rv_store_zstd(
@@ -130,21 +137,24 @@ fn write_snapshot(
             let mut buffer = BufWriter::with_capacity(limits.p_buffer as usize, output);
             serialize(&mut buffer)?;
             let frame = buffer.into_inner().map_err(|e| e.to_string())?;
-            frame.source.finish().map_err(|e| e.to_string())?;
-            Ok(())
+            // Complete the final block before flushing the underlying file.
+            // Flushing the encoder itself here would split the last block.
+            frame.source.finish().and_then(|mut file| file.flush()).map_err(|e| e.to_string())?;
+            ok(())
         },
         || tmp.as_file().sync_all().map_err(|e| e.to_string()),
     )?;
     tmp.persist(path).map_err(|e| e.to_string())?;
-    Ok(())
+    ok(())
 }
 
+// Encode a typed record to a bounded snapshot on the worker pool.
 pub fn rv_store_zstd<T: Encode + Send + 'static>(
-    path: PathBuf,
-    value: T,
-    max_bytes: u64,
-    max_decoded: u64,
-) -> TaskFuture<Result<(), String>> {
+    PathBuf path,
+    T value,
+    int max_bytes,
+    int max_decoded,
+) -> TaskFuture<result<(), text>> {
     Box::pin(worker(move || {
         write_snapshot(&path, max_bytes, max_decoded, &mut |target| {
             crate::json::write_message(target, &value)

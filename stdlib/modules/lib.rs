@@ -123,8 +123,10 @@ pub mod regex {
 }
 
 #[cfg(feature = "full")]
-#[path = "json/json_snapshot.rs"]
-mod json_snapshot;
+#[forbid(unsafe_code)]
+mod json_snapshot {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/json_snapshot_host.rs"));
+}
 #[cfg(feature = "full")]
 use rustv_zstd as zstandard;
 pub mod json;
@@ -132,10 +134,14 @@ pub mod json;
 mod json_scan;
 #[cfg(feature = "full")]
 pub mod http;
-#[path = "csv/csv_format.rs"]
-mod csv_format;
-#[path = "csv/csv_stream.rs"]
-mod csv_stream;
+#[forbid(unsafe_code)]
+mod csv_format {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/csv_format_host.rs"));
+}
+#[forbid(unsafe_code)]
+mod csv_stream {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/csv_stream_host.rs"));
+}
 #[path = "csv/csv_typed.rs"]
 mod csv_typed;
 pub mod csv {

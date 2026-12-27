@@ -13,7 +13,7 @@ mod syntax {
         include!("json/record_values.rs");
         #[cfg(not(feature = "serde-records"))]
         include!("toml_binding.rs");
-        include!("toml_host.rs");
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/toml_values.rs"));
     }
 
     include!(concat!(env!("RUSTV_CORE_DIR"), "/toml.rs"));

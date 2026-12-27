@@ -10,7 +10,7 @@ STANDALONE_MODULES := $(sort $(STANDALONE_SHARED) bytes color db env error glob 
 STANDALONE_GENERATED := shared_modules $(STANDALONE_SHARED) bytes error error_context iter math \
     seeded random random_native random_stream seq unicode unicode_host unicode_text encoding url url_scope native_core \
     task task_state task_cache task_buffer task_error task_gate task_worker task_clock task_signal \
-    task_channels task_set task_jobs task_pool csv stats stats_series stats_columns stats_table \
+    task_channels task_set task_jobs task_pool csv csv_format_host stats stats_series stats_columns stats_table \
     stats_host stats_types stats_population series_host table_host \
     color color_host env glob glob_walk ids object_id cuid parallel syntax_tree syntax_machine time uuid_native digests xml log xml_host
 STANDALONE_GENERATED += command_modules db env_host syntax_host url_host

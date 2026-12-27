@@ -1,42 +1,48 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Byte snapshots shared by the native and browser SDKs.
 mod host {
     pub(super) use crate::storage::{rv_assigned, rv_disk_host, rv_locked, rv_session_backed};
     use std::sync::Arc;
 
-    pub(super) fn rv_float_digits(bits: u64, single: bool) -> String {
+    // Render the original single- or double-precision bit pattern as decimal.
+    pub(super) fn rv_float_digits(int bits, bool single) -> text {
         crate::csv_format::codec::rv__float(bits, single)
     }
 
-    pub(super) fn rv_text_data(input: String) -> Arc<[u8]> {
+    // Transfer the input string's bytes to shared scanner storage.
+    pub(super) fn rv_text_data(text input) -> Arc<[u8]> {
         input.into_bytes().into()
     }
 
-    pub(super) fn rv_length(data: Arc<[u8]>) -> u64 {
-        data.len() as u64
+    // Return the byte length of the shared input snapshot.
+    pub(super) fn rv_length(Arc<[u8]> data) -> int {
+        len(data) as int
     }
 
-    pub(super) fn rv_fragment(data: Arc<[u8]>, start: u64, end: u64) -> String {
+    // Copy a scanned token between two validated UTF-8 boundaries.
+    pub(super) fn rv_fragment(Arc<[u8]> data, int start, int end) -> text {
         std::str::from_utf8(&data[start as usize..end as usize])
             .expect("scanned JSON spans end at text boundaries")
             .to_owned()
     }
 
+    // Allocate the unread tail and next chunk together after checking the total length.
     pub(super) fn rv_joined(
-        data: Arc<[u8]>,
-        start: u64,
-        chunk: Arc<[u8]>,
-    ) -> Result<Arc<[u8]>, String> {
+        Arc<[u8]> data,
+        int start,
+        Arc<[u8]> chunk,
+    ) -> result<Arc<[u8]>, text> {
         let tail = &data[start as usize..];
         let mut out = Vec::new();
         let size = tail
             .len()
-            .checked_add(chunk.len())
+            .checked_add(len(chunk))
             .ok_or("JSON buffer too large")?;
         out.try_reserve_exact(size)
             .map_err(|_| "JSON buffer too large")?;
         out.extend_from_slice(tail);
         out.extend_from_slice(&chunk);
-        Ok(out.into())
+        ok(out.into())
     }
 }

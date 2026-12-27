@@ -34,8 +34,10 @@ include!("../../bootstrap/texture.rs");
 include!(concat!(env!("RUSTV_CORE_DIR"), "/shared_modules.rs"));
 #[path = "../../stdlib/modules/bytes.rs"]
 pub mod bytes;
-#[path = "../../stdlib/modules/csv/csv_format.rs"]
-mod csv_format;
+#[forbid(unsafe_code)]
+mod csv_format {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/csv_format_host.rs"));
+}
 #[path = "../../stdlib/modules/csv/csv_typed.rs"]
 mod csv_typed;
 pub mod csv {

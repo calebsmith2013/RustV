@@ -1,20 +1,22 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Supply complete tokens to the ordinary typed visitor. The caller owns
-//! both byte budgets and the buffered decoder.
+// Supply complete tokens to the ordinary typed visitor. The caller owns
+// both byte budgets and the buffered decoder.
 use super::syntax as rv;
 use std::io::BufRead;
 use std::sync::Arc;
 
 pub(super) struct Pages<'a> {
-    input: &'a mut dyn BufRead,
-    pending: Vec<u8>,
-    quoted: bool,
-    escape: bool,
+    &'a mut dyn BufRead input,
+    list<u8> pending,
+    bool quoted,
+    bool escape,
 }
 
 impl<'a> Pages<'a> {
+    // Start a reader at a token boundary with no pending string escapes.
     #[cfg(feature = "full")]
-    pub(super) fn new(input: &'a mut dyn BufRead) -> Self {
+    pub(super) fn new(&'a mut dyn BufRead input) -> Self {
         Self {
             input,
             pending: Vec::new(),
@@ -23,20 +25,21 @@ impl<'a> Pages<'a> {
         }
     }
 
-    pub(super) fn next(&mut self) -> Result<Arc<[u8]>, String> {
+    // Read whole token pages, retaining split tokens and returning an incomplete tail at EOF.
+    pub(super) fn next(&mut self) -> result<Arc<[u8]>, text> {
         loop {
             let block: Arc<[u8]> = self.input.fill_buf().map_err(|e| e.to_string())?.into();
-            if block.is_empty() {
+            if is_empty(block) {
                 // Give even an unfinished token to the scanner at EOF.
-                return Ok(std::mem::take(&mut self.pending).into());
+                return ok(std::mem::take(&mut self.pending).into());
             }
-            self.input.consume(block.len());
+            self.input.consume(len(block));
             let (cut, quoted, escape) = rv::rv__page_cut(block.clone(), self.quoted, self.escape);
             self.quoted = quoted;
             self.escape = escape;
             let end = cut as usize;
-            if end == block.len() && self.pending.is_empty() {
-                return Ok(block);
+            if end == len(block) && is_empty(self.pending) {
+                return ok(block);
             }
             if end == 0 {
                 self.pending.extend_from_slice(&block);
@@ -45,15 +48,15 @@ impl<'a> Pages<'a> {
             let mut page = std::mem::take(&mut self.pending);
             page.extend_from_slice(&block[..end]);
             self.pending.extend_from_slice(&block[end..]);
-            return Ok(page.into());
+            return ok(page.into());
         }
     }
 }
 
 // Use the same bounded pieces for host and directly bound strings.
-pub(super) fn string(out: &mut dyn std::io::Write, text: &str) -> Result<(), String> {
+pub(super) fn string(&mut dyn std::io::Write out, &str text) -> result<(), text> {
     rv::rv__write_json_string(
-        text.len() as u64,
+        len(text) as int,
         |i| u64::from(text.as_bytes()[i as usize]),
         |start, end| text[start as usize..end as usize].to_owned(),
         |part| crate::io::write_span(out, part.as_bytes()),

@@ -1,0 +1,44 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Both formats assemble the same scanner-owned nodes.
+use crate::json_scan::rustv::{rv_Value as Tree, rv__Node as Node, RvList, RvMap};
+
+// Construct a null value for an absent or unit field.
+pub(super) async fn rv_null_node() -> Tree {
+    Tree(Node::v_Null)
+}
+
+// Store a boolean without converting it to text.
+pub(super) async fn rv_flag_node(bool value) -> Tree {
+    Tree(Node::v_Flag(value))
+}
+
+// Preserve all bits of a nonnegative integer.
+pub(super) async fn rv_unsigned_node(int value) -> Tree {
+    Tree(Node::v_Unsigned(value))
+}
+
+// Keep a negative integer distinct from a floating-point value.
+pub(super) async fn rv_negative_node(i64 value) -> Tree {
+    Tree(Node::v_Negative(value))
+}
+
+// Wrap the double-precision value selected by the number encoder.
+pub(super) async fn rv_real_node(f64 value) -> Tree {
+    Tree(Node::v_Real(value))
+}
+
+// Move the original string into the value tree.
+pub(super) async fn rv_text_node(text value) -> Tree {
+    Tree(Node::v_String(value))
+}
+
+// Transfer the shared list of child nodes in input order.
+pub(super) async fn rv_array_node(super::RvList<Tree> items) -> Tree {
+    Tree(Node::v_Array(RvList::from_shared(items.into_shared())))
+}
+
+// Transfer the field map to the scanner's object representation.
+pub(super) async fn rv_object_node(super::RvMap<text, Tree> fields) -> Tree {
+    Tree(Node::v_Object(RvMap::from(fields.into_map())))
+}

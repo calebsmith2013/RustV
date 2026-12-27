@@ -106,8 +106,10 @@ mod compression {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/compression_host.rs"));
 }
 #[allow(unused_imports)]
-#[path = "../../stdlib/modules/csv/csv_format.rs"]
-mod csv_format;
+#[forbid(unsafe_code)]
+mod csv_format {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/csv_format_host.rs"));
+}
 #[allow(unused, nonstandard_style)]
 #[forbid(unsafe_code)]
 mod docopt {
@@ -142,7 +144,7 @@ mod sdl {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/sdl_host_adapter.rs"));
 }
 mod json_scan {
-    include!("../../stdlib/modules/json/json_source.rs");
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/json_source_host.rs"));
     include!(concat!(env!("RUSTV_CORE_DIR"), "/playground_json.rs"));
 }
 #[path = "../../stdlib/modules/json/json_model.rs"]
