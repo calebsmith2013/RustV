@@ -518,7 +518,12 @@ In `test_io_relay_eof` keep bind, connect and forwarding inside the trial.
 Leave the second bind until after the exchange because ownership detection
 can itself connect. `tests/contracts/stdlib/io_frame.rv` separately checks
 the stale endpoint callbacks, short writes and retry outcomes. Use a
-simulated transfer to check byte counts near the integer limit. Verify both paths with
+simulated transfer to check byte counts near the integer limit.
+`test_local_output_progress` checks every retry offset against the bytes
+already delivered. `test_local_output_limits` leaves 1 to 8,192 bytes in
+a virtual `MAX_INT` frame and checks the final count before addition.
+Run `python3 tools/contracts.py stdlib.io_frame --stage 2 --from-input 0 --cases 256`.
+Verify both paths with
 `python3 tools/contracts.py stdlib.io stdlib.io_frame --stage 2 --seed 1065161 --cases 256 --sdk-coverage --timeout 1200`.
 
 Run `python3 tools/contracts.py stdlib.env stdlib.process stdlib.text stdlib.io stdlib.crypto stdlib.encoding --stage 2 --cases 128 --seed 1207137 --sdk-coverage --timeout 1200`.

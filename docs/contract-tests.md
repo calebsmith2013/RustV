@@ -3156,6 +3156,10 @@ leave the active listener in place. The companion
 interrupted transfers, invalid read and write counts, a disconnect
 after a partial write and a busy endpoint that disappears during retry.
 Input `0` checks a reported size of `MAX_INT` without allocating it.
+For `test_local_output_limits`, replay `0` to leave one byte at the end
+of a virtual frame or `8191` to leave 8,192. Each input checks an exact
+write, a zero count, one byte too many and `MAX_INT`. The writer must
+stop after the second callback even when the count would wrap the offset.
 
 The [filter tests](../tests/contracts/stdlib/dsp.rv) vary sample rates,
 frequencies, channel counts and gains. For a two-sample moving average,

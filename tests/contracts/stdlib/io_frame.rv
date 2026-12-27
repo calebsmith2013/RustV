@@ -192,3 +192,62 @@ fn test_local_buffer_commit() -> result<unit> {
         ok(())
     })
 }
+
+// A short write may split a character or leave just the final LF.
+// Track actual bytes and the next offset separately on every retry.
+fn test_local_output_progress() -> result<unit> {
+    trials(|n| {
+        let message = "雪"+int_text(n)+"\r";
+        let frame = local_write_line(message);
+        let size = text.byte_len(frame);
+        let mut sent = list<int>();
+        _local_output(size,|offset| {
+            test.equal(offset,list_len(sent));
+            test.expect(offset<size,"write past LF");
+            let offered = if offset==0 { 1+n%2 } else { 1+draw(n,offset)%7 };
+            let count = if offered>size-offset { size-offset } else { offered };
+            for i in 0..count { push(sent,text_byte_at(frame,offset+i)); }
+            ok(count)
+        })?;
+        let expected = message+"\n";
+        test.equal(sent,[for i in 0..text.byte_len(expected) { text_byte_at(expected,i) }]);
+
+        let mut offsets = list<int>();
+        _local_output(0,|offset| {
+            push(offsets,offset);
+            err("unexpected empty transfer")
+        })?;
+        test.equal(offsets,list<int>());
+        let stop = n%size;
+        let failure = _local_output(size,|offset| {
+            push(offsets,offset);
+            if offset==stop { err("transport error") } else { ok(1) }
+        });
+        test.equal(failure,err("transport error"));
+        test.equal(offsets,[for i in 0..=stop { i }]);
+        ok(())
+    })
+}
+
+// Exercise the last representable offset without allocating a large frame.
+// An excess count must fail before the addition could wrap.
+fn test_local_output_limits() -> result<unit> {
+    trials(|n| {
+        let remaining = 1+n%8192;
+        let start = MAX_INT-remaining;
+        for count in [0,remaining,remaining+1,MAX_INT] {
+            let mut calls = list<int>();
+            let outcome = _local_output(MAX_INT,|offset| {
+                push(calls,offset);
+                if list_len(calls)==1 { ok(start) }
+                else if list_len(calls)==2 { ok(count) }
+                else { err("extra write after final count") }
+            });
+            test.equal(calls,[0,start]);
+            if count==0 { test.equal(outcome,err("write zero")); }
+            else if count==remaining { test.equal(outcome,ok(())); }
+            else { test.equal(outcome,err("socket write exceeded the buffer size")); }
+        }
+        ok(())
+    })
+}
