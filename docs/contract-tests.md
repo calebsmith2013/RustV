@@ -5585,6 +5585,21 @@ python3 tools/contracts.py compiler.entrypoints --stage 2 --from-input 0 --cases
 build/contracts/test-lab --verify-suites compiler.entrypoints build/contracts/entrypoints.json
 ```
 
+Check [portable build options](../tests/contracts/compiler/portable_options.rv)
+and [target packs](../tests/contracts/compiler/portable_packs.rv) with a
+consecutive range of inputs. The tests check every missing operand,
+preserve original argument positions after an opaque OS argument and
+reject a second target without an output directory. They also verify
+which archives the linker requests, when it stops and how it limits
+parallel work for empty, small and large target lists.
+
+```sh
+python3 tools/contracts.py compiler.portable_options compiler.portable_packs \
+    --stage 2 --from-input 0 --cases 256 --measure-stdlib --timeout 1200 \
+    --report build/contracts/portable-build.json
+build/contracts/test-lab --verify-suites compiler.portable_options compiler.portable_packs build/contracts/portable-build.json
+```
+
 Run `python3 tools/contracts.py compiler.entrypoints compiler.dispatch --stage 2 --from-input 0 --cases 256`
 to exercise all eight selection bits. The tests check the list of SDK
 archives, flag order, the eight-thread ceiling and how often the driver

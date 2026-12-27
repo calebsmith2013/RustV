@@ -102,3 +102,45 @@ fn test_pack_outputs_and_jobs() -> result<unit> {
         ok(())
     })
 }
+
+fn test_pack_limits() -> result<unit> {
+    trials(|n| {
+        let host = "host-"+int_text(n);
+        let count = n%67;
+        let targets = [for i in 0..count { host }];
+        let names = sdk_target_order(targets,false,"packs",host,|| err("unexpected lookup"))?;
+        test.equal(names,if count==0 { [host] } else { targets });
+        test.expect(sdk_local_engine(false,false,host,host,names),"local target list");
+        let mut mixed = names;
+        push(mixed,"remote");
+        test.expect(!sdk_local_engine(false,false,host,host,mixed),"last target is remote");
+        let sorted = sdk_target_order(["z"],true,"packs",host,|| ok(["a",host]))?;
+        test.equal(sorted,["a",host,"z"]);
+
+        // A failed final lookup must use the import name and stop at the
+        // last requested archive, including the zero-package case.
+        let packages = [for i in 0..count { "lib_"+int_text(i) }];
+        let plan = PackLink(host,host,false,false,none(),[],[],packages);
+        let mut files = list<text>();
+        let checked = sdk_check_link(plan,|file| {
+            push(files,file);
+            if list_len(files)==count { return err("missing"); }
+            ok(())
+        });
+        test.equal(files,[for package in packages { "packages/lib"+package+".rlib" }]);
+        if count==0 { test.equal(checked,ok(())); }
+        else {
+            test.equal(checked,err(host+": package "+packages[count-1]+" is missing from the installed SDK"));
+        }
+
+        let target = host+"-windows-msvc";
+        for stem in ["","雪","log.exe.bak"] { test.expect(sdk_exe_suffix(target,stem),"requires suffix"); }
+        for suffix in [".exe",".eXE","雪.ExE"] { test.expect(!sdk_exe_suffix(target,suffix),"existing suffix"); }
+        for limit in [1,3,64] {
+            let work = sdk_link_jobs(some(limit),count,|| 0);
+            test.equal(work,if count<limit { count } else { limit });
+            test.equal(sdk_link_jobs(none(),count,|| limit),if work<3 { work } else { 3 });
+        }
+        ok(())
+    })
+}

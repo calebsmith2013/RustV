@@ -132,3 +132,73 @@ fn test_portable_programs_and_targets() -> result<unit> {
         ok(())
     })
 }
+
+fn test_portable_argument_limits() -> result<unit> {
+    trials(|n| {
+        let name = "pack-"+int_text(n);
+        let jobs = if n%2==0 { 1 } else { 64 };
+        let count = "+000"+int_text(jobs);
+        test.equal(sdk_jobs(count),ok(jobs));
+        for outside in ["0","+0065",count+"00"] {
+            test.equal(sdk_jobs(outside),err("--jobs must be between 1 and 64"));
+        }
+
+        // The parser may take the very last operand but never the following flag.
+        let words = sample_words(["build","--jobs",count,"--target",name]);
+        let end = list_len(words);
+        test.equal(_sdk_value(words,end-1,"--target","usage"),ok((name,true)));
+        for at in [1,end,end+1+n%128] {
+            test.equal(_sdk_value(words,at,"--target","usage"),err("missing value for --target\nusage"));
+        }
+        let empty = sdk_options([],true,false,sample_help(),|s| s,|s| ok(()))?;
+        test.expect(list_len(empty.rest)==0 && empty.inherit,"empty argument list");
+        let mut plan = sdk_options(words,false,false,sample_help(),|s| s,|s| ok(()))?;
+        test.equal(plan.jobs,some(jobs));
+        test.equal(plan.rest,[0]);
+        test.equal(plan.targets,[name]);
+        let single = _sdk_finish(plan,false,false,true,sample_help())?;
+        test.equal(single.targets,[name]);
+        push(plan.targets,"other");
+        let err(reason) = _sdk_finish(plan,false,false,true,sample_help())
+            else { return err("accepted two targets without an output directory"); };
+        test.equal(reason,"multiple targets require --out-dir");
+
+        // An option that takes a name requires UTF-8. An opaque argument in
+        // flag position instead ends parsing, preserving every original index.
+        for (flag,why) in [("--program","invalid program name"),("--target","invalid target name"),
+                           ("--sdk-crate","expected an SDK crate name")] {
+            let argv = [("build",true),(flag,true),(name,false)];
+            let err(problem) = sdk_options(argv,false,false,sample_help(),|s| s,|s| ok(()))
+                else { return err("lossy option value was accepted"); };
+            test.equal(problem,why);
+        }
+        let mut argv = [("build",true),("--jobs",false),("0",true)];
+        for i in 0..n%23 { push(argv,(name,i%2==0)); }
+        let raw = sdk_options(argv,false,false,sample_help(),|s| s,|s| ok(()))?;
+        test.expect(is_none(raw.jobs),"opaque job flag");
+        test.equal(raw.rest,[for i in 0..list_len(argv) { i }]);
+        ok(())
+    })
+}
+
+fn test_portable_missing_values() -> result<unit> {
+    trials(|n| {
+        let word = "--other-"+int_text(n);
+        for flag in ["--sdk-root","--target","--programs","--program","--rust-host","--sdk-crate",
+                     "--out-dir","--cache-dir","--incremental-dir","--jobs"] {
+            let why = "missing value for "+flag+"\nbuild flags";
+            for tail in [list<text>(),[""],[word]] {
+                let mut argv = ["build",flag];
+                for value in tail { push(argv,value); }
+                let err(problem) = sdk_options(sample_words(argv),false,n%2==0,sample_help(),
+                                                |s| s,|s| err("unexpected selector"))
+                    else { return err("missing operand consumed"); };
+                test.equal(problem,why);
+                test.equal(_sdk_value(sample_words(argv),2,flag,"build flags"),err(why));
+            }
+        }
+        arguments_fail(["build","--jobs",int_text(65+n%1000)],"--jobs must be between 1 and 64")?;
+        arguments_fail(["sdk-crates",word],"crate flags")?;
+        ok(())
+    })
+}

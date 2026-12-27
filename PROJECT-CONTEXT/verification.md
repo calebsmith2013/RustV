@@ -2408,6 +2408,15 @@ In `test_compiler_crate_limits`, n distinct files at one version must yield
 n suffix keys and two shared labels for n > 0. Both shared labels become
 ambiguous at the second file. An empty directory must yield no keys.
 
+Run `python3 tools/contracts.py compiler.portable_options compiler.portable_packs --stage 2 --from-input 0 --cases 256 --measure-stdlib --timeout 1200`.
+The portable argument tests distinguish an opaque OS argument from a
+missing option value. Once forwarding starts, every index must refer
+to the original argument vector in order. Check all value-taking flags,
+including the error returned by the jobs parser. In `test_pack_limits`
+vary the archive count from 0 through 66. Check the full sequence of
+requested names, including a missing final archive. Explicit job
+counts are capped by the work left, automatic counts by three as well.
+
 Run `python3 tools/contracts.py compiler.entrypoints --stage 2 --from-input 0 --cases 5280 --measure-stdlib --timeout 1200`.
 In `test_compiler_import_order`, vary the embedded flags independently
 and compare exact prelude imports. Check the SDK helper even after a
