@@ -448,6 +448,8 @@ Integrity	compiler.source_sites	test_compiler_source_tables	compiler.source_tabl
 Integrity	compiler.source_sites	test_compiler_error_sites	compiler.error_target compiler.error_call compiler.error_value compiler.error_reference	Keep the original error site for direct calls and callbacks through both synchronous and async entries
 Integrity	compiler.source_sites	test_compiler_assertion_sites	compiler.assertion_target compiler.assertion_expression	Attach a location only to calls of the resolved assertion functions.
 Integrity	compiler.source_sites	test_compiler_trace_expressions	compiler.trace_expression	Keep suspending frames live across polls and enter a scalar frame without a future.
+Integrity	compiler.task_report	test_compiler_task_identity	compiler.task_summary compiler.task_source compiler.task_owner	Report live and omitted counts, process state, root tasks and spawn sites.
+Integrity	compiler.task_report	test_compiler_task_wait	compiler.task_wait	Report elapsed wait time and show occupancy only for bounded queues.
 Limits	compiler.diagnostic_spans	test_compiler_token_bounds	compiler.diagnostic_end compiler.diagnostic_fallback	Keep the end of a diagnostic within the source and respect the next token boundary
 Limits	compiler.diagnostic_spans	test_compiler_cached_positions	compiler.diagnostic_position	Match line and column results across checkpoint boundaries and long input lines
 Integrity	compiler.diagnostic_spans	test_compiler_diagnostic_json	compiler.diagnostic_entry compiler.diagnostic_location compiler.diagnostic_note	Check the exact JSON for a located diagnostic including Unicode paths, byte ranges and notes

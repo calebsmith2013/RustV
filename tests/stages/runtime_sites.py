@@ -61,6 +61,35 @@ def snapshot_when(predicate):
     raise AssertionError(last)
 
 
+def snapshot_display(driver, path):
+    """Compare the seed and compiled components with an immutable sample."""
+    site = dict(file="λ\nwork.rv", line=2, column=3, function="step\tone")
+    sample = dict(schema=1, pid=7, finished=False, omitted=4294967295, tasks=[
+        dict(id=1, parent=None, wait=None),
+        dict(id=2, parent=1, spawn=site, wait=dict(
+            operation="send\nline", milliseconds=99, site=None, queued=0, capacity=3)),
+        dict(id=3, parent=2, spawn=None, wait=dict(
+            operation="sleep", milliseconds=0, site=site)),
+    ])
+    data = ("  " + json.dumps(sample, ensure_ascii=False) + "\r\n").encode()
+    path.write_bytes(data)
+    assert subprocess.check_output([driver, "tasks", "--json", path], env=ENV) == data
+    lines = subprocess.check_output([driver, "tasks", path], env=ENV, encoding="utf-8").splitlines()
+    assert lines == [
+        "RustV process 7 (running)  3 live tasks  4294967295 omitted",
+        "task 1  root",
+        "  no recorded wait",
+        r"task 2  parent 1  spawned at λ\nwork.rv:2:3 in step\tone",
+        r"  send\nline  99 ms  queue 0/3  at unknown source",
+        "task 3  parent 2  spawned at unknown source",
+        r"  sleep  0 ms  at λ\nwork.rv:2:3 in step\tone",
+    ], (driver, lines)
+    sample.update(finished=True, omitted=0, tasks=[])
+    path.write_bytes(json.dumps(sample).encode())
+    lines = subprocess.check_output([driver, "tasks", path], env=ENV, text=True).splitlines()
+    assert lines == ["RustV process 7 (finished)  0 live tasks  0 omitted"], (driver, lines)
+
+
 with tempfile.TemporaryDirectory(prefix="RustV task sites ") as tmp:
     work = Path(tmp)
     project = work / "example"
@@ -89,6 +118,7 @@ pub fn divide(int value) -> int {
 }
 """)
     for driver in STAGES:
+        snapshot_display(driver, work / "recorded tasks.json")
         for options in ([], ["-O"]) if driver == STAGES[-1] else ([],):
             build(driver, "    print(int_text(metrics.read(7)));", *options)
             crash("metrics.rv:5:9", "metrics.lookup", "called from metrics.rv:8:",

@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_task_identity() -> result<unit> {
+    trials(|n| {
+        let id = draw(n,1);
+        let parent = draw(n,2);
+        let line = draw(n,3);
+        let column = draw(n,4);
+        let finished = n%2==0;
+        let state = if finished { "finished" } else { "running" };
+        test.equal(task_summary(id,finished,n,parent),
+                   f"RustV process {id} ({state})  {n} live tasks  {parent} omitted");
+        test.equal(task_source(none()),"unknown source");
+        let source = task_source(some(("λ file.rv",line,column,"worker")));
+        test.equal(source,f"λ file.rv:{line}:{column} in worker");
+        test.equal(task_owner(id,none()),f"task {id}  root");
+        test.equal(task_owner(id,some((parent,source))),f"task {id}  parent {parent}  spawned at {source}");
+        ok(())
+    })
+}
+
+fn test_compiler_task_wait() -> result<unit> {
+    trials(|n| {
+        let delay = draw(n,1);
+        let capacity = 1+draw(n,2)%4096;
+        let used = n%(capacity+1);
+        let state = some(("task.send",delay,"worker.rv:7:9 in work"));
+        test.equal(task_wait(none(),none()),"  no recorded wait");
+        test.equal(task_wait(state,none()),f"  task.send  {delay} ms  at worker.rv:7:9 in work");
+        test.equal(task_wait(state,some((used,capacity))),
+                   f"  task.send  {delay} ms  queue {used}/{capacity}  at worker.rv:7:9 in work");
+        ok(())
+    })
+}

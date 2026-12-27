@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The snapshot reader passes escaped names, so each task and each wait
+// occupies exactly one line even when a source path contains a newline.
+fn task_source(option<(text,int,int,text)> source) -> text {
+    let some((file,line,column,name)) = source else { return "unknown source"; };
+    text_join([file,":",int_text(line),":",int_text(column)," in ",name],"")
+}
+
+// Omitted tasks are reported separately from the live records in this sample.
+fn task_summary(int pid, bool finished, int live, int omitted) -> text {
+    let state = if finished { "finished" } else { "running" };
+    text_join(["RustV process ",int_text(pid)," (",state,")  ",int_text(live),
+               " live tasks  ",int_text(omitted)," omitted"],"")
+}
+
+// A root has no parent or creation site.
+fn task_owner(int id, option<(int,text)> parent) -> text {
+    let prefix = "task " + int_text(id) + "  ";
+    let some((owner,site)) = parent else { return prefix + "root"; };
+    text_join([prefix,"parent ",int_text(owner),"  spawned at ",site],"")
+}
+
+// Only a bounded wait carries the current occupancy and capacity.
+fn task_wait(option<(text,int,text)> wait, option<(int,int)> queue) -> text {
+    let some((operation,delay,site)) = wait else { return "  no recorded wait"; };
+    let counts = if let some((used,capacity)) = queue {
+        text_join(["  queue ",int_text(used),"/",int_text(capacity)],"")
+    } else { "" };
+    text_join(["  ",operation,"  ",int_text(delay)," ms",counts,"  at ",site],"")
+}

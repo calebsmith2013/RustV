@@ -461,6 +461,15 @@ For stale token positions, return the ordinary no-transfer sentinel before any i
 
 `Parser::counter_arm` in `bootstrap/mutations.rs` accepts a single addition or subtraction of a literal on a known local `int` or `i64`. The guard selects the operand before the destination is borrowed. The ordinary assignment still performs the checked update. Exclude indexed targets, `if let`, `else`, non-integers and coverage runs. See `tests/programs/math/conditional_updates.rv` and `python3 tests/stages/test_coverage.py`.
 
+### Task snapshot display
+
+`compiler/task_report.rv` owns display of process totals, source labels,
+parentage and waits. `bootstrap/launch.rs` keeps the standalone seed,
+bounded file access, JSON validation and escaping of dynamic labels.
+`--json` returns the original bytes, including whitespace. Check the
+`compiler.task_report` contracts and run `python3 tests/stages/runtime_sites.py
+build/rustv0 build/rustv1 build/rustv2` to compare fixed and live samples.
+
 ### Native entry point
 
 `compiler/entrypoints.rv` selects the application prelude, SDK path helper

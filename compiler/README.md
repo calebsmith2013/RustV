@@ -51,3 +51,7 @@ cover nested targets, checked operations, guards and source locations.
 [Collection updates](mutations.rv) preserves argument order and text aliases.
 [Mutation checks](../tests/contracts/compiler/mutations.rv) exercise every
 built-in update and guard the conditional counter optimization.
+
+[Task reports](task_report.rv) format the process summary, parent chains,
+source locations and waits shown by `rustv tasks`. The driver reads one
+bounded snapshot and handles the `--json` pass-through.

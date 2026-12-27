@@ -419,6 +419,42 @@ pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
     Ok(())
 }
 
+#[cfg(rv_scanner)]
+use super::scanner as task_report;
+
+// The Rust seed can inspect snapshots before the compiler components exist.
+#[cfg(not(rv_scanner))]
+mod task_report {
+    pub(super) fn rv_task_source(source: Option<(String, u64, u64, String)>) -> String {
+        let Some((file, line, column, name)) = source else { return "unknown source".into() };
+        format!("{file}:{line}:{column} in {name}")
+    }
+
+    pub(super) fn rv_task_summary(pid: u64, finished: bool, live: u64, omitted: u64) -> String {
+        let state = if finished { "finished" } else { "running" };
+        format!("RustV process {pid} ({state})  {live} live tasks  {omitted} omitted")
+    }
+
+    pub(super) fn rv_task_owner(id: u64, parent: Option<(u64, String)>) -> String {
+        match parent {
+            Some((owner, site)) => format!("task {id}  parent {owner}  spawned at {site}"),
+            None => format!("task {id}  root"),
+        }
+    }
+
+    pub(super) fn rv_task_wait(
+        wait: Option<(String, u64, String)>,
+        queue: Option<(u64, u64)>,
+    ) -> String {
+        let Some((operation, ms, site)) = wait else { return "  no recorded wait".into() };
+        let counts = match queue {
+            Some((used, capacity)) => format!("  queue {used}/{capacity}"),
+            None => String::new(),
+        };
+        format!("  {operation}  {ms} ms{counts}  at {site}")
+    }
+}
+
 /// Show one immutable sample. The application replaces the snapshot
 /// atomically, so multiple terminals can read the same live program.
 pub(super) fn tasks(args: &[OsString]) -> Result<()> {
@@ -426,12 +462,16 @@ pub(super) fn tasks(args: &[OsString]) -> Result<()> {
     use std::io::Read;
     const HELP: &str = "usage: rustv tasks [--json] FILE";
     fn label(site: &Value) -> Result<String> {
-        if matches!(site, Value::Null) {
-            return Ok("unknown source".into());
-        }
-        Ok(format!("{}:{}:{} in {}",
-            site.field("file")?.text()?.escape_debug(), site.field("line")?.uint()?,
-            site.field("column")?.uint()?, site.field("function")?.text()?.escape_debug()))
+        let source = match site {
+            Value::Null => None,
+            site => Some((
+                site.field("file")?.text()?.escape_debug().to_string(),
+                site.field("line")?.uint()? as u64,
+                site.field("column")?.uint()? as u64,
+                site.field("function")?.text()?.escape_debug().to_string(),
+            )),
+        };
+        Ok(task_report::rv_task_source(source))
     }
     let mut args = args.to_vec();
     let json = flag(&mut args, "--json")?;
@@ -452,28 +492,29 @@ pub(super) fn tasks(args: &[OsString]) -> Result<()> {
         print!("{}", String::from_utf8(bytes).map_err(|_| "expected a UTF-8 snapshot")?);
         return Ok(());
     }
-    let state = if matches!(data.field("finished")?, Value::Bool(true)) { "finished" } else { "running" };
-    println!("RustV process {pid} ({state})  {} live tasks  {omitted} omitted", tasks.len());
+    let finished = matches!(data.field("finished")?, Value::Bool(true));
+    println!("{}", task_report::rv_task_summary(pid as u64, finished, tasks.len() as u64, omitted as u64));
     for task in tasks {
         let id = task.field("id")?.uint()?;
         let parent = match task.field("parent")? {
-            Value::Null => "root".into(),
-            n => format!("parent {}  spawned at {}", n.uint()?, label(task.field("spawn")?)?),
+            Value::Null => None,
+            n => Some((n.uint()? as u64, label(task.field("spawn")?)?)),
         };
-        println!("task {id}  {parent}");
+        println!("{}", task_report::rv_task_owner(id as u64, parent));
         let wait = task.field("wait")?;
-        if matches!(wait, Value::Null) {
-            println!("  no recorded wait");
+        let (wait, queue) = if matches!(wait, Value::Null) {
+            (None, None)
         } else {
-            let operation = wait.field("operation")?.text()?.escape_debug();
+            let operation = wait.field("operation")?.text()?.escape_debug().to_string();
             let ms = wait.field("milliseconds")?.uint()?;
             let site = label(wait.field("site")?)?;
             let queue = match wait.optional("capacity")? {
-                Some(n) => format!("  queue {}/{}", wait.field("queued")?.uint()?, n.uint()?),
-                None => String::new(),
+                Some(n) => Some((wait.field("queued")?.uint()? as u64, n.uint()? as u64)),
+                None => None,
             };
-            println!("  {operation}  {ms} ms{queue}  at {site}");
-        }
+            (Some((operation, ms as u64, site)), queue)
+        };
+        println!("{}", task_report::rv_task_wait(wait, queue));
     }
     Ok(())
 }
