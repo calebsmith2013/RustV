@@ -66,7 +66,7 @@ impl Clock {
     }
 }
 
-struct Alarm {
+pub(super) struct Alarm {
     at: Instant,
     clock: Arc<Clock>,
     slot: Option<(u64, Arc<Waker>)>,
@@ -145,7 +145,7 @@ impl Future for Alarm {
 }
 
 // Avoid even initializing a shared queue on a foreign or paused clock.
-fn shared(Instant at) -> Alarm {
+pub(super) fn shared(Instant at) -> Alarm {
     static CLOCK: OnceLock<Arc<Clock>> = OnceLock::new();
     Alarm { at, clock: CLOCK.get_or_init(Clock::new).clone(), slot: None }
 }

@@ -17,7 +17,7 @@ use super::task_buffer;
 use super::task_signal::Flag;
 use crate::task_gate::{Mutex, Semaphore};
 use super::task_buffer::error;
-use tokio::time::Instant;
+use rustv_std::budget::{self, Instant};
 
 #[derive(Clone)]
 pub struct Cancellation(Arc<Signal>);
@@ -68,7 +68,7 @@ impl Cancellation {
 
     // Check expiry before inspecting the local and inherited stop flags.
     pub(crate) fn stopped(&self) -> bool {
-        let expired = self.0.deadline.is_some_and(|at| Instant::now() >= at);
+        let expired = self.0.deadline.is_some_and(|at| budget::now() >= at);
         let mut lineage = self.lineage();
         state::rv_is_cancelled(expired, || lineage.next().map(|token| token.0.stopped.is_set()))
     }
@@ -122,9 +122,9 @@ pub async fn rv_child(Cancellation parent) -> Cancellation {
 // Check the clock even when the timer wheel has not yet delivered its
 // wakeup. Cancellation wins a tie with a message at the exact deadline.
 async fn expires(Instant at) {
-    let mut sleep = std::pin::pin!(rustv_std::sleep_until(at));
+    let mut sleep = std::pin::pin!(budget::sleep_until(at));
     await_rust(poll_fn(|cx| {
-        if Instant::now() >= at {
+        if budget::now() >= at {
             Poll::Ready(())
         } else {
             sleep.as_mut().poll(cx)
@@ -134,7 +134,7 @@ async fn expires(Instant at) {
 
 // Keep deadlines absolute so a resumed wait cannot extend its budget.
 pub async fn rv_deadline(Cancellation parent, u64 milliseconds) -> Cancellation {
-    let at = Instant::now().checked_add(Duration::from_millis(milliseconds));
+    let at = budget::now().checked_add(Duration::from_millis(milliseconds));
     Cancellation::branch(parent, at)
 }
 
@@ -294,7 +294,7 @@ impl<T, F: Future<Output = T> + Unpin> rustv_std::RvAction<(Timer,), Option<T>> 
         // budget. Lift it only for this one bounded runtime probe.
         // Never bypass cooperative limits for arbitrary user callbacks.
         if matches!(mode, Timer::v_Poll) {
-            await_rust(limited(mode, tokio::task::coop::unconstrained(&mut self.0)))
+            await_rust(limited(mode, budget::unconstrained(&mut self.0)))
         } else {
             await_rust(limited(mode, &mut self.0))
         }
@@ -512,7 +512,7 @@ pub async fn rv_select_pair<T, U>(
     u64 milliseconds,
 ) -> Choice<T, U> {
     use super::task_cache::state::{rv__Choice as ChoiceState, rv__Interest as Interest, rv_select_pair};
-    let at = Instant::now().checked_add(Duration::from_millis(milliseconds));
+    let at = budget::now().checked_add(Duration::from_millis(milliseconds));
     let timer = async {
         match at {
             Some(at) => await_rust(expires(at)),

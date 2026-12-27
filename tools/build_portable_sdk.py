@@ -254,6 +254,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("task_worker", [ROOT / "stdlib/modules/task/task_worker.rv"], "project", "lower")
     translate("task_clock", [ROOT / "stdlib/modules/task/task_clock.rv"], "project", "lower")
     translate("task_blocking", [ROOT / "stdlib/modules/task/task_blocking.rv"], "project", "lower")
+    translate("task_budget", [ROOT / "stdlib/modules/task/task_budget.rv"], "project", "lower")
     translate("task_children", [ROOT / "stdlib/modules/task/task_children.rv"], "project", "lower")
     translate("task_serial", [ROOT / "stdlib/modules/task/task_serial.rv"], "project", "lower")
     translate("task_timers", [ROOT / "stdlib/modules/task/task_timers.rv"], "project", "lower")

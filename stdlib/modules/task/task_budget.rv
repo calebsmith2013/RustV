@@ -1,0 +1,111 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the host's cooperative scheduler and clock when it owns the poll.
+// A standalone turn owns an allowance that travels with that poll only.
+use super::ready_policy as policy;
+use std::{
+    cell::Cell,
+    future::{poll_fn, Future},
+    task::{Context, Poll},
+    time::Duration,
+};
+#[cfg(feature = "shared-runtime")]
+pub use tokio::time::Instant;
+#[cfg(not(feature = "shared-runtime"))]
+pub use std::time::Instant;
+
+std::thread_local! {
+    static LEFT: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+struct Restore(Option<u64>);
+
+impl Drop for Restore {
+    // A nested driver can finish or unwind in the middle of a poll.
+    fn drop(&mut self) { LEFT.set(self.0); }
+}
+
+// Only the enclosing executor can decide when a new turn begins.
+pub(super) fn turn<T, F: FnOnce() -> T>(F run) -> T {
+    let _restore = Restore(LEFT.replace(Some(policy::rv__turn_budget())));
+    run()
+}
+
+#[cfg(feature = "shared-runtime")]
+// Task-local activation distinguishes standalone programs embedded in
+// an existing runtime from jobs actually scheduled by that runtime.
+fn hosted() -> bool {
+    !super::children::active() && !super::serial_driver::active()
+}
+
+// The standalone pool and the host may have different worker counts.
+pub fn workers() -> u64 {
+    #[cfg(feature = "shared-runtime")]
+    if hosted() { return tokio::runtime::Handle::current().metrics().num_workers() as u64; }
+    super::thread_count()
+}
+
+// Check before reserving a permit or taking an item from a channel.
+pub fn has_budget_remaining() -> bool {
+    #[cfg(feature = "shared-runtime")]
+    if hosted() { return tokio::task::coop::has_budget_remaining(); }
+    policy::rv__turn_admit(LEFT.get()).1
+}
+
+// A pending operation restores the previous allowance. A completed
+// operation keeps the charge until the executor starts a new turn.
+pub fn attempt<T, F: FnOnce(std::task::Waker) -> Poll<T>>(&mut Context<'_> cx, F work) -> Poll<T> {
+    #[cfg(feature = "shared-runtime")]
+    if hosted() {
+        let budget = std::task::ready!(tokio::task::coop::poll_proceed(cx));
+        let result = work(cx.waker().clone());
+        if result.is_ready() { budget.made_progress(); }
+        return result;
+    }
+    let (next, admitted) = policy::rv__turn_admit(LEFT.get());
+    if !admitted {
+        cx.waker().wake_by_ref();
+        return Poll::Pending;
+    }
+    let restore = Restore(LEFT.replace(next));
+    let result = work(cx.waker().clone());
+    if result.is_ready() { std::mem::forget(restore); }
+    result
+}
+
+// Lift the limit for this probe only, including across a pending poll.
+pub async fn unconstrained<F: Future>(F job) -> F::Output {
+    #[cfg(feature = "shared-runtime")]
+    if hosted() { return await_rust(tokio::task::coop::unconstrained(job)); }
+    let mut job = std::pin::pin!(job);
+    await_rust(poll_fn(|cx| {
+        let _restore = Restore(LEFT.replace(None));
+        job.as_mut().poll(cx)
+    }))
+}
+
+// Use a host's virtual clock only when it can advance this future.
+pub fn now() -> Instant {
+    #[cfg(feature = "shared-runtime")]
+    if !hosted() { return Instant::from_std(std::time::Instant::now()); }
+    Instant::now()
+}
+
+// Register exactly one deadline with the corresponding clock.
+pub async fn sleep_until(Instant at) {
+    #[cfg(feature = "shared-runtime")]
+    if hosted() { return await_rust(super::timers::sleep_until(at)); }
+    #[cfg(feature = "shared-runtime")]
+    let at = at.into_std();
+    await_rust(super::timers::shared(at));
+}
+
+// Backoff with no delay still yields to another runnable task.
+pub async fn pause(Duration delay) {
+    #[cfg(feature = "shared-runtime")]
+    if hosted() {
+        if delay.is_zero() { return await_rust(tokio::task::yield_now()); }
+        return await_rust(super::timers::sleep_for(delay));
+    }
+    await_rust(super::timers::standalone(delay));
+}

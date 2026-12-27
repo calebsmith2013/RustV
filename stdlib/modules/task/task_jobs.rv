@@ -282,13 +282,13 @@ where
     F: Fn(T) -> Fut,
     Fut: Future<Output = U> + Send + 'static,
 {
-    let workers = tokio::runtime::Handle::current().metrics().num_workers();
+    let workers = rustv_std::budget::workers();
     let count = values.len() as u64;
     let mut mapping = Mapping::new(values, move |value| {
         let job = function(value);
         async move { Ok(await_rust(job)) }
     });
-    await_rust(policy::rv_parallel_map(count, workers as u64, &mut mapping))
+    await_rust(policy::rv_parallel_map(count, workers, &mut mapping))
         .expect("parallel task failed");
     mapping.finish()
 }
@@ -369,8 +369,8 @@ pub fn retry_step(
 pub async fn backoff(u64 delay) {
     use policy::rv__Timer as Timer;
     match await_rust(policy::rv__timer(delay)) {
-        Timer::v_Poll => await_rust(tokio::task::yield_now()),
-        Timer::v_Timed(ms) => await_rust(rustv_std::sleep_for(Duration::from_millis(ms))),
+        Timer::v_Poll => await_rust(rustv_std::budget::pause(Duration::ZERO)),
+        Timer::v_Timed(ms) => await_rust(rustv_std::budget::pause(Duration::from_millis(ms))),
     }
 }
 

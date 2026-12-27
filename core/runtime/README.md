@@ -17,3 +17,6 @@ compare insertion, cancellation and delivery against a sorted list.
 [Runnable children](ready_tasks.rv) records whether a child is parked,
 queued or being polled. The [state tests](../../tests/contracts/stdlib/ready_tasks.rv)
 compare each transition with an independent model of queue membership.
+The same file sets the allowance for ready channel and permit operations.
+[Poll accounting](../../stdlib/modules/task/task_budget.rv) restores the
+outer allowance after a nested driver and skips charges for pending waits.

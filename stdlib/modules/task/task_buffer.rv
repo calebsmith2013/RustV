@@ -157,12 +157,7 @@ impl<T> Writing<'_, T> {
     // Charge the scheduler only for a completed attempt. A suspended
     // operation can resume on a different task with a different waker.
     async fn wait(&mut self) -> bool {
-        await_rust(poll_fn(|cx| {
-            let budget = std::task::ready!(tokio::task::coop::poll_proceed(cx));
-            let result = self.offer(Some(cx.waker().clone()));
-            if result.is_ready() { budget.made_progress(); }
-            result
-        }))
+        await_rust(poll_fn(|cx| rustv_std::budget::attempt(cx, |wake| self.offer(Some(wake)))))
     }
 }
 
@@ -304,11 +299,6 @@ impl<T> Receiver<T> {
     // Wait for a committed value or the end of a drained queue.
     pub async fn recv(&mut self) -> Option<T> {
         let mut read = Reading { queue: &self.0, registered: false };
-        await_rust(poll_fn(|cx| {
-            let budget = std::task::ready!(tokio::task::coop::poll_proceed(cx));
-            let result = read.pull(Some(cx.waker().clone()));
-            if result.is_ready() { budget.made_progress(); }
-            result
-        }))
+        await_rust(poll_fn(|cx| rustv_std::budget::attempt(cx, |wake| read.pull(Some(wake)))))
     }
 }

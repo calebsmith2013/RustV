@@ -9,7 +9,7 @@ STANDALONE_MODULES := $(sort $(STANDALONE_SHARED) bytes error geo iter math rand
 STANDALONE_GENERATED := shared_modules $(STANDALONE_SHARED) bytes error error_context geo iter math \
     seeded random random_native random_stream seq unicode unicode_text encoding url url_scope native_core
 STANDALONE_RUNTIME := blocking_jobs child_jobs ready_tasks timer_queue task_blocking task_children \
-    task_serial task_timers mount_table unix_open
+    task_budget task_serial task_timers mount_table unix_open
 STANDALONE_LIBS := $(STANDALONE_DEPS)/librustv_sys.rlib $(STANDALONE_DEPS)/librustv_temp.rlib \
     $(STANDALONE)/librustv_std.rlib $(STANDALONE)/librustv_modules.rlib
 

@@ -33,6 +33,16 @@ mod timers {
 #[cfg(feature = "shared-runtime")]
 pub use timers::{sleep_for, sleep_until};
 
+#[doc(hidden)]
+pub mod budget {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/task_budget.rs"));
+
+    #[cfg(test)]
+    mod tests {
+        include!("tests/unit/budget.rs");
+    }
+}
+
 mod serial_driver {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/task_serial.rs"));
 

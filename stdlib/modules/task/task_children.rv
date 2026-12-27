@@ -135,7 +135,7 @@ impl<T: Send + 'static> Child<T> {
         let _enter = Enter::new();
         let mut context = Context::from_waker(&self.waker);
         let poll = catch_unwind(AssertUnwindSafe(move || {
-            match work.as_mut().poll(&mut context) {
+            match super::budget::turn(|| work.as_mut().poll(&mut context)) {
                 Poll::Ready(value) => Ok(value),
                 Poll::Pending => Err(work),
             }

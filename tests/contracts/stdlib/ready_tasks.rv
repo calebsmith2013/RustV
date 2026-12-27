@@ -116,3 +116,26 @@ fn test_ready_children() -> result<unit> {
         ok(())
     })
 }
+
+fn test_turn_budget() -> result<unit> {
+    trials(|n| {
+        let start = _turn_budget();
+        test.expect(start > 0 && start <= 1024,"bounded poll allowance");
+        let mut left = some(start);
+        for i in 0..start {
+            let (next,allowed) = _turn_admit(left);
+            test.expect(allowed,"unused allowance");
+            test.equal(next,some(start-1-i));
+            left = next;
+        }
+        test.equal(_turn_admit(left),(some(0),false));
+        test.equal(_turn_admit(none()),(none(),true));
+        let free = n%2==0;
+        let price = if free { none() } else { some(n) };
+        let (next,allowed) = _turn_admit(price);
+        test.equal(allowed,free || n>0);
+        if free { test.equal(next,none()); }
+        else if n>0 { test.equal(next,some(n-1)); }
+        ok(())
+    })
+}

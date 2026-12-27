@@ -65,7 +65,7 @@ pub(super) fn wait_main<F: Future>(F main) -> F::Output {
     let mut future = std::pin::pin!(main);
     let mut result = None;
     super::blocking_policy::rv__drive_serial(|| {
-        match future.as_mut().poll(&mut context) {
+        match super::budget::turn(|| future.as_mut().poll(&mut context)) {
             Poll::Pending => false,
             Poll::Ready(value) => {
                 result = Some(value);

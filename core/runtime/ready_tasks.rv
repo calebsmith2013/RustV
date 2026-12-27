@@ -49,3 +49,15 @@ fn _job_released(_RunState state) -> (_RunState,_RunEffect) {
     if state == _RunState::Releasing { return (_RunState::Done,_RunEffect::Publish); }
     (state,_RunEffect::None)
 }
+
+// Each standalone task starts a fresh turn with a bounded allowance for
+// completed channel and lock operations. A suspended attempt is free.
+fn _turn_budget() -> int { 128 }
+
+// Exhaustion defers the next wait. A lifted limit is used for a single
+// nonblocking probe, including the final check at a deadline.
+fn _turn_admit(option<int> left) -> (option<int>,bool) {
+    let some(count) = left else { return (none(),true); };
+    if count == 0 { return (left,false); }
+    (some(count-1),true)
+}

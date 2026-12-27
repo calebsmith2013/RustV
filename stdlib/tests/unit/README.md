@@ -3,6 +3,10 @@
 [serial.rs](serial.rs) exercises nested standalone calls, panics, private
 wake signals and repeated notifications in the [single-future driver](../../modules/task/task_serial.rv).
 
+[budget.rs](budget.rs) covers exhausted polls, pending operations, a
+nested panic, a probe without limits and a clock with no host executor.
+See [task budgets](../../modules/task/task_budget.rv).
+
 [children.rs](children.rs) drops a suspended join and checks that the
 active child and the unvisited tail release their captures. It also
 checks a panicking child with a later sibling, cancellation during a poll,

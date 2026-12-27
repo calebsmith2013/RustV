@@ -124,12 +124,7 @@ impl Semaphore {
     // Charge the executor's cooperative budget on completed waits only.
     pub(super) async fn enter(&self) -> bool {
         let mut claim = Claim { gate: self, ticket: None };
-        await_rust(poll_fn(|cx| {
-            let budget = std::task::ready!(tokio::task::coop::poll_proceed(cx));
-            let result = claim.poll(Some(cx.waker().clone()));
-            if result.is_ready() { budget.made_progress(); }
-            result
-        }))
+        await_rust(poll_fn(|cx| rustv_std::budget::attempt(cx, |wake| claim.poll(Some(wake)))))
     }
 
     // Return a movable permit that can outlive the client or producer.
