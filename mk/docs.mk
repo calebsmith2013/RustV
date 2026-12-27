@@ -15,7 +15,13 @@ docs: build/rustv-frontend.wasm build/rustv0
 lantern-starters: docs
 	python3 tools/build_lantern_gallery.py --playground
 
-check-docs: docs compiler
+.PHONY: check-web-builder
+check-web-builder: build/rustv0
+	build/rustv0 project lower web/sdk_build.rv > build/test-web-builder.rs
+	rustc --edition=2024 --test build/test-web-builder.rs -o build/test-web-builder
+	build/test-web-builder
+
+check-docs: docs compiler check-web-builder
 	python3 tools/target_matrix.py --playground build/site/compiled/playground.json
 	rustc --edition=2021 --test tests/programs/lantern/polygons.rs -o build/test-polygons
 	build/test-polygons

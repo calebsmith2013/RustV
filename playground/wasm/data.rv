@@ -1,9 +1,11 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Pure SDK data operations. Only explicitly supplied input is visible.
 use super::*;
 use crate::{csv_format as csv, docopt, stats};
 
-fn summary(value: stats::Summary) -> Reply {
+// Encode the count and five floating point statistics as decimal strings.
+fn summary(stats::Summary value) -> Reply {
     reply((
         value.p_count.to_string(),
         value.p_minimum.to_string(),
@@ -14,14 +16,15 @@ fn summary(value: stats::Summary) -> Reply {
     ))
 }
 
-fn reals(value: &Value) -> Result<RvList<f64>, String> {
-    Ok(RvList::new(
+// Read a list of decimal numbers into the SDK's floating point list.
+fn reals(&Value value) -> result<RvList<f64>, text> {
+    ok(RvList::new(
         value
             .as_array()
             .ok_or("expected a list")?
             .iter()
             .map(real)
-            .collect::<Result<_, _>>()?,
+            .collect::<result<_, _>>()?,
     ))
 }
 
@@ -29,12 +32,14 @@ fn reals(value: &Value) -> Result<RvList<f64>, String> {
 // itself has no dependency on Serde.
 macro_rules! csv_dialect {
     ($($field:ident),+) => {
+        // Validate the browser dialect and copy the fields selected by this invocation.
         fn dialect(value: &Value) -> Result<csv::Dialect, String> {
             let row = crate::json_scan::rustv::rv__worker_dialect(value.clone())?;
             Ok(csv::Dialect { $($field: row.$field,)+ })
         }
 
         impl wire::Wire for csv::Dialect {
+            // Serialize a dialect using the interpreter's existing field names.
             fn send(&self, out: &mut wire::Output<'_>) -> Result<(), ()> {
                 out.object(|row| {
                     $(row.field(stringify!($field), &self.$field)?;)+
@@ -50,49 +55,50 @@ csv_dialect!(
     p_quote_style, p_record_end, p_crlf
 );
 
-pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
+// Apply data operations to supplied values and enforce browser result bounds.
+pub(super) async fn dispatch(&str op, &Value v) -> Reply {
     let (a, b, c, d) = (&v[1], &v[2], &v[3], &v[4]);
     match op {
         "docopt.parse" => {
-            let version = if d.is_null() { None } else { Some(text(d)?) };
-            match docopt::rv_parse(text(a)?, RvList::new(strings(b)?), flag(c)?, version).await {
-                Ok(matches) => save(Object::Options(matches)),
-                Err(e) => diagnostic(e),
+            let version = if d.is_null() { none() } else { some(text(d)?) };
+            match await_rust(docopt::rv_parse(text(a)?, RvList::new(strings(b)?), flag(c)?, version)) {
+                ok(matches) => save(Object::Options(matches)),
+                err(e) => diagnostic(e),
             }
         }
-        "docopt.flag" => reply(docopt::rv_flag(handle!(a, Options), text(b)?).await),
-        "docopt.count" => reply(docopt::rv_count(handle!(a, Options), text(b)?).await),
-        "docopt.value" => reply(docopt::rv_value(handle!(a, Options), text(b)?).await),
+        "docopt.flag" => reply(await_rust(docopt::rv_flag(handle!(a, Options), text(b)?))),
+        "docopt.count" => reply(await_rust(docopt::rv_count(handle!(a, Options), text(b)?))),
+        "docopt.value" => reply(await_rust(docopt::rv_value(handle!(a, Options), text(b)?))),
         "docopt.values" => reply(docopt::rv_values(handle!(a, Options), text(b)?)
             .await
             .elements()
-            .collect::<Vec<_>>()),
+            .collect::<list<_>>()),
         "docopt.number" => reply(docopt::rv_number(handle!(a, Options), text(b)?)
             .await?
             .map(|x| x.to_string())),
-        "stats.series" => save(Object::Series(stats::rv_series().await)),
+        "stats.series" => save(Object::Series(await_rust(stats::rv_series()))),
         "stats.add" => save(Object::Series(
-            stats::rv_add(handle!(a, Series), real(b)?).await?,
+            await_rust(stats::rv_add(handle!(a, Series), real(b)?))?,
         )),
         "stats.combine" => save(Object::Series(
-            stats::rv_combine(handle!(a, Series), handle!(b, Series)).await?,
+            await_rust(stats::rv_combine(handle!(a, Series), handle!(b, Series)))?,
         )),
         "stats.summary" => stats::rv_summary(handle!(a, Series))
             .await
             .map_or_else(|| reply(()), summary),
-        "stats.summarize" => summary(stats::rv_summarize(reals(a)?).await?),
-        "stats.median" => reply(stats::rv_median(reals(a)?).await?.to_string()),
-        "csv.row" => reply(csv::rv_row(RvList::new(strings(a)?)).await),
-        "csv.dialect" => reply(csv::rv_dialect().await),
+        "stats.summarize" => summary(await_rust(stats::rv_summarize(reals(a)?))?),
+        "stats.median" => reply(await_rust(stats::rv_median(reals(a)?))?.to_string()),
+        "csv.row" => reply(await_rust(csv::rv_row(RvList::new(strings(a)?)))),
+        "csv.dialect" => reply(await_rust(csv::rv_dialect())),
         "csv.parse" => {
             let rows = csv::codec::rv__parse(text(a)?, 16384)?;
-            reply(rows.into_vec().into_iter().map(|row| row.into_vec()).collect::<Vec<_>>())
+            reply(rows.into_vec().into_iter().map(|row| row.into_vec()).collect::<list<_>>())
         }
         "csv.decode_rows" => {
             let rows = csv::codec::rv__decode_rows(bytes(a)?, dialect(b)?, 16384)?;
             reply(rows.elements()
-                .map(|row| row.elements().map(wire_hex).collect::<Vec<_>>())
-                .collect::<Vec<_>>())
+                .map(|row| row.elements().map(wire_hex).collect::<list<_>>())
+                .collect::<list<_>>())
         }
         "csv.encode_rows" => {
             let rows = a
@@ -104,12 +110,12 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
                         .ok_or("expected a CSV row")?
                         .iter()
                         .map(bytes)
-                        .collect::<Result<Vec<_>, String>>()
+                        .collect::<result<list<_>, text>>()
                         .map(RvList::new)
                 })
-                .collect::<Result<Vec<_>, String>>()?;
+                .collect::<result<list<_>, text>>()?;
             reply(wire_hex(
-                csv::rv_encode_rows(RvList::new(rows), dialect(b)?).await?
+                await_rust(csv::rv_encode_rows(RvList::new(rows), dialect(b)?))?
             ))
         }
         "csv.align_tabs" => {
@@ -119,13 +125,13 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
                 || padding > 1024
                 || input.iter().filter(|&&c| c == b'\t').count() > 16384
             {
-                return Err("table exceeds the playground limit".into());
+                return err("table exceeds the playground limit".into());
             }
             let output = csv::codec::rv__align_tabs(
                 input,
                 width,
                 padding,
-                MAX_TEXT as u64,
+                MAX_TEXT as int,
                 "table exceeds the playground limit".into(),
             )?;
             reply(wire_hex(output))
@@ -141,10 +147,10 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
         "regex.replace_bytes" => {
             let program = handle!(a, BytePattern).p_engine;
             let plan = regex::rv__template(program.clone(), bytes(c)?, flag(&v[5])?);
-            let output = regex::rv__rewrite(program, bytes(b)?, plan, number(d)?, MAX_TEXT as u64)
+            let output = regex::rv__rewrite(program, bytes(b)?, plan, number(d)?, MAX_TEXT as int)
                 .ok_or("regex output exceeds the playground limit")?;
             reply(wire_hex(output))
         }
-        _ => Err("unknown SDK data operation".into()),
+        _ => err("unknown SDK data operation".into()),
     }
 }

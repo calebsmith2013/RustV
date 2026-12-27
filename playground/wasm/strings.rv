@@ -1,0 +1,164 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Share Unicode, literal and number formatting rules with the native SDK.
+use super::{flag, integers, number, real, text, reply, Reply, Value, MAX_ITEMS, MAX_TEXT};
+use crate::{text_ops as strings, RvList};
+
+// Check the result length before exporting a collection to the interpreter.
+fn items(RvList<text> values) -> Reply {
+    if len(values) > MAX_ITEMS {
+        return err("collection is too large for the playground".into());
+    }
+    reply(values.into_vec())
+}
+
+// Scalar predicates also run inside character loops.
+#[no_mangle]
+pub extern "C" fn text_is_whitespace(int value) -> bool {
+    crate::unicode::shared::text_values::rv_is_whitespace(value)
+}
+
+// Check the letter or digit classification of a character.
+#[no_mangle]
+pub extern "C" fn text_is_alphanumeric(int value) -> bool {
+    crate::unicode::shared::text_values::rv_is_alphanumeric(value)
+}
+
+// Three 21-bit scalars fit in a single positive WebAssembly i64.
+// A view can stop between expansions without buffering the whole string.
+#[no_mangle]
+pub extern "C" fn text_case_map(u32 value, bool upper) -> int {
+    let (a, b, c) = crate::unicode::shared::text_values::rv__case_one(u64::from(value), upper);
+    a | (b << 21) | (c << 42)
+}
+
+// Package a two-part text result for the browser.
+fn pair(option<strings::SplitPair> value) -> Reply {
+    reply(value.map(|p| (p.p_first, p.p_second)))
+}
+
+// Route text requests and apply the browser's result limits.
+pub(super) async fn dispatch(&str op, &Value args) -> Reply {
+    let (a, b, c) = (&args[1], &args[2], &args[3]);
+    match op {
+        "text.lower" => reply(await_rust(strings::rv_lower(text(a)?))),
+        "text.upper" => reply(await_rust(strings::rv_upper(text(a)?))),
+        "text.trim" => reply(await_rust(strings::rv_trim(text(a)?))),
+        "text.trim_end" => reply(await_rust(strings::rv_trim_end(text(a)?))),
+        "text.ascii_lower" => reply(await_rust(strings::rv_ascii_lower(text(a)?))),
+        "text.ascii_hex" => reply(await_rust(strings::rv_ascii_hex(text(a)?))),
+        "text.ascii_digits" => reply(await_rust(strings::rv_ascii_digits(text(a)?))),
+        "text.has_control" => reply(await_rust(strings::rv_has_control(text(a)?))),
+        "text.has_control_except" => reply(
+            await_rust(strings::rv_has_control_except(text(a)?, text(b)?))
+        ),
+        "text.char_count" => reply(await_rust(strings::rv_char_count(text(a)?))),
+        "text.nonspace_count" => reply(await_rust(strings::rv_nonspace_count(text(a)?))),
+        "text.strip_prefix" => reply(await_rust(strings::rv_strip_prefix(text(a)?, text(b)?))),
+        "text.strip_suffix" => reply(await_rust(strings::rv_strip_suffix(text(a)?, text(b)?))),
+        "text.strip_edges" => reply(
+            await_rust(strings::rv_strip_edges(text(a)?, text(b)?, text(c)?))?
+        ),
+        "text.first_segment" => reply(await_rust(strings::rv_first_segment(text(a)?, text(b)?))),
+        "text.last_segment" => reply(await_rust(strings::rv_last_segment(text(a)?, text(b)?))),
+        "text.split_once" => items(await_rust(strings::rv_split_once(text(a)?, text(b)?))?),
+        "text.rsplit_once" => pair(await_rust(strings::rv_rsplit_once(text(a)?, text(b)?))),
+        "text.find" => reply(await_rust(strings::rv_find(text(a)?, text(b)?))),
+        "text.rfind" => reply(await_rust(strings::rv_rfind(text(a)?, text(b)?))),
+        // Unlike a byte offset into bounded input, a parsed word may
+        // exceed the exact integer range of a JavaScript number.
+        "text.parse_u64" => reply(strings::rv_parse_u64(text(a)?)
+            .await
+            .map(|n| n.to_string())),
+        "text.parse_radix" => reply(strings::rv_parse_radix(text(a)?, number(b)?)
+            .await
+            .map(|n| n.to_string())),
+        "text.radix" => reply(
+            await_rust(strings::rv_radix(number(a)?, number(b)?, number(c)?, flag(&args[4])?))?
+        ),
+        "text.from_codepoint" => reply(await_rust(strings::rv_from_codepoint(number(a)?))),
+        "text.codepoint" => reply(await_rust(strings::rv_codepoint(text(a)?))),
+        "text.from_codepoints" => reply(await_rust(strings::rv_from_codepoints(integers(a)?))),
+        "text.char_offset" => reply(await_rust(strings::rv_char_offset(text(a)?, number(b)?))),
+        "text.char_index" => reply(await_rust(strings::rv_char_index(text(a)?, number(b)?))),
+        "text.char_at" => reply(await_rust(strings::rv_char_at(text(a)?, number(b)?))),
+        "text.slice_chars" => reply(
+            await_rust(strings::rv_slice_chars(text(a)?, number(b)?, number(c)?))
+        ),
+        "text.replace_chars" => reply(
+            await_rust(strings::rv_replace_chars(text(a)?, number(b)?, number(c)?, text(&args[4])?,))
+        ),
+        "text.split_at_char" => pair(await_rust(strings::rv_split_at_char(text(a)?, number(b)?))),
+        "text.take_chars" => reply(await_rust(strings::rv_take_chars(text(a)?, number(b)?))),
+        "text.drop_chars" => reply(await_rust(strings::rv_drop_chars(text(a)?, number(b)?))),
+        "text.ellipsize" => reply(
+            await_rust(strings::rv_ellipsize(text(a)?, number(b)?, text(c)?))
+        ),
+        "text.lines" => {
+            let value = text(a)?;
+            if is_some(value.lines().nth(MAX_ITEMS)) {
+                return err("collection is too large for the playground".into());
+            }
+            items(await_rust(strings::rv_lines(value)))
+        }
+        "text.codepoints" => {
+            let value = text(a)?;
+            if is_some(value.chars().nth(MAX_ITEMS)) {
+                return err("collection is too large for the playground".into());
+            }
+            reply(await_rust(strings::rv_codepoints(value)).into_vec())
+        }
+        "text.alnum_count" => reply(await_rust(strings::rv_alnum_count(text(a)?))),
+        "text.alphanumeric" => reply(await_rust(strings::rv_alphanumeric(text(a)?))),
+        "text.clean_lines" => reply(await_rust(strings::rv_clean_lines(text(a)?, number(b)?))),
+        "text.contains_any" => reply(
+            await_rust(strings::rv_contains_any(text(a)?, integers(b)?))
+        ),
+        "text.trim_start" => reply(await_rust(strings::rv_trim_start(text(a)?))),
+        "text.dedent" => reply(await_rust(strings::rv_dedent(text(a)?))),
+        "text.wrap" => items(await_rust(strings::rv_wrap(text(a)?, number(b)?))?),
+        "text.debug_literal" => reply(await_rust(strings::rv_debug_literal(text(a)?))),
+        "text.identifier_words" => items(await_rust(strings::rv_identifier_words(text(a)?))),
+        "text.portable_name" => reply(await_rust(strings::rv_portable_name(text(a)?))),
+        "text.split_delimiters" => items(await_rust(strings::rv_split_delimiters(text(a)?, text(b)?))),
+        "text.strip_extension" => reply(await_rust(strings::rv_strip_extension(text(a)?))),
+        "text.trim_ascii_identifier" => reply(
+            await_rust(strings::rv_trim_ascii_identifier(text(a)?, text(b)?))
+        ),
+        "text.trim_end_slashes" => reply(await_rust(strings::rv_trim_end_slashes(text(a)?))),
+        "text.truncate_utf8" => reply(await_rust(strings::rv_truncate_utf8(text(a)?, number(b)?))),
+        "text.char_windows" => {
+            let value = text(a)?;
+            let width = number(b)?;
+            let limit = number(c)?;
+            // Overlap can turn a small input into a quadratic amount of
+            // output. Bound both the list and the copies before allocating.
+            let len = value.chars().count() as int;
+            if width == 0 || width > len || limit == 0 {
+                return reply(Vec::<text>::new());
+            }
+            let count = limit.min(len - width + 1);
+            if count > MAX_ITEMS as int || width * count > MAX_TEXT as int {
+                return err(
+                    "text.char_windows exceeds the playground limit. Use a smaller width or limit."
+                        .into(),
+                );
+            }
+            items(await_rust(strings::rv_char_windows(value, width, count)))
+        }
+        "text.escape_html" => reply(await_rust(strings::rv_escape_html(text(a)?))),
+        // Parse exactly once at f32 precision. Widen before transport so
+        // JavaScript receives the exact binary value, including signed zero.
+        "text.parse_f32" => reply(strings::rv_parse_f32(text(a)?)
+            .await
+            .map(|x| f64::from(x).to_string())),
+        "text.parse_f64" => reply(strings::rv_parse_f64(text(a)?)
+            .await
+            .map(|x| x.to_string())),
+        "text.fixed" => reply(await_rust(strings::rv_fixed(real(a)?, number(b)?))?),
+        "text.scientific" => reply(await_rust(strings::rv_scientific(real(a)?, number(b)?))?),
+        "text.decimal" => reply(await_rust(strings::rv_decimal(real(a)?))),
+        "text.decimal32" => reply(await_rust(strings::rv_decimal32(real(a)? as f32))),
+        _ => err(format!("unknown text operation {op}")),
+    }
+}

@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Keep all 64 bits on calls between WebAssembly and the interpreter.
 //! A scalar math operation completes in one poll.
@@ -83,14 +84,15 @@ scalar! {
 // NaN payloads can be canonicalized by the JavaScript Number boundary.
 // Transport these operands as words. RustV still defines order and rounding.
 #[no_mangle]
-pub extern "C" fn math_total_less(x: u32, y: u32) -> bool {
-    ready(async { Ok(math::rv_total_less(f32::from_bits(x), f32::from_bits(y)).await) })
+pub extern "C" fn math_total_less(u32 x, u32 y) -> bool {
+    ready(async { ok(await_rust(math::rv_total_less(f32::from_bits(x), f32::from_bits(y)))) })
         .expect("synchronous math")
 }
 
+// Compare double-precision bit patterns using RustV's total order.
 #[no_mangle]
-pub extern "C" fn math_total_less64(x: u64, y: u64) -> bool {
-    ready(async { Ok(math::rv_total_less64(f64::from_bits(x), f64::from_bits(y)).await) })
+pub extern "C" fn math_total_less64(int x, int y) -> bool {
+    ready(async { ok(await_rust(math::rv_total_less64(f64::from_bits(x), f64::from_bits(y)))) })
         .expect("synchronous math")
 }
 
@@ -129,8 +131,9 @@ thread_local! {
     static VALUE: Cell<u64> = const { Cell::new(0) };
 }
 
+// Retrieve the saved result bits of the most recent successful numeric operation.
 #[no_mangle]
-pub extern "C" fn math_value() -> u64 {
+pub extern "C" fn math_value() -> int {
     VALUE.get()
 }
 
@@ -140,20 +143,23 @@ thread_local! {
     static COSINE: Cell<f64> = const { Cell::new(0.0) };
 }
 
+// Return the sine and retain the single-precision cosine for the next read.
 #[no_mangle]
-pub extern "C" fn math_sin_cos(angle: f32) -> f32 {
-    let (s, c) = ready(async { Ok(math::rv_sin_cos(angle).await) }).expect("synchronous math");
+pub extern "C" fn math_sin_cos(f32 angle) -> f32 {
+    let (s, c) = ready(async { ok(await_rust(math::rv_sin_cos(angle))) }).expect("synchronous math");
     COSINE.set(c.into());
     s
 }
 
+// Return the sine and retain the double-precision cosine for the next read.
 #[no_mangle]
-pub extern "C" fn math_sin_cos64(angle: f64) -> f64 {
-    let (s, c) = ready(async { Ok(math::rv_sin_cos64(angle).await) }).expect("synchronous math");
+pub extern "C" fn math_sin_cos64(f64 angle) -> f64 {
+    let (s, c) = ready(async { ok(await_rust(math::rv_sin_cos64(angle))) }).expect("synchronous math");
     COSINE.set(c);
     s
 }
 
+// Read the cosine saved by the most recent paired trigonometric call.
 #[no_mangle]
 pub extern "C" fn math_second_component() -> f64 {
     COSINE.get()
@@ -190,8 +196,9 @@ optional! {
     math_integer(value: f64) = rv_integer;
 }
 
-fn checked<T: crate::RvInteger>(value: Option<T>) -> bool {
-    if let Some(bits) = value {
+// Store a present integer result and tell the caller whether it succeeded.
+fn checked<T: crate::RvInteger>(option<T> value) -> bool {
+    if let some(bits) = value {
         VALUE.set(bits.integer());
         true
     } else {
@@ -199,6 +206,7 @@ fn checked<T: crate::RvInteger>(value: Option<T>) -> bool {
     }
 }
 
+// Store the wrapped integer and return its overflow flag separately.
 fn overflowing<T: crate::RvInteger>((value, overflow): (T, bool)) -> bool {
     VALUE.set(value.integer());
     overflow
@@ -210,6 +218,7 @@ macro_rules! integer {
     ($($export:ident($x:ident, $y:ident, $n:ident) -> $out:ty = $body:expr;)*) => {$(
         #[no_mangle]
         pub extern "C" fn $export(width: i32, left: u64, right: u64) -> $out {
+            // Narrow operands to the requested RustV width and apply the chosen operation.
             fn call<T: crate::RvInteger>(left: u64, right: u64) -> $out {
                 let $x = T::rv_from_bits(left);
                 let $y = T::rv_from_bits(right);

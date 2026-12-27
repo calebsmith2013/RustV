@@ -1,6 +1,6 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Build a console or Lantern worker from a checked SDK source tree.
+//! Build the browser compiler and workers from a checked SDK source tree.
 //! The packager verifies the exact comparison provider before this step.
 //! All compiler paths go directly to the backend without shell evaluation.
 
@@ -45,34 +45,68 @@ fn compile(&mut Command command, &Path source, &Path output) -> io::Result<()> {
     ok(())
 }
 
+/// Build the editor's compiler frontend with the same backend, target
+/// library and checked comparison source used by compiled web programs.
+fn playground(&Path backend, &Path sysroot, &Path generated, &Path equal, &Path out) -> io::Result<()> {
+    let mut command = Command::new(backend);
+    let mut mapping = env::current_dir()?.into_os_string();
+    mapping.push("=rustv");
+    command.args(["--edition=2021","--crate-name=rustv_playground","--crate-type=cdylib",
+        "--target=wasm32-unknown-unknown","--sysroot"]).arg(sysroot)
+        .args(["--cfg=rv_scanner","--cfg=browser_frontend","-Cpanic=abort","-Copt-level=s",
+            "-Ccodegen-units=8","-Clto=thin","-Cstrip=symbols","-Cmetadata=rustv-playground",
+            "-Clink-arg=--max-memory=67108864","-Clink-arg=-zstack-size=2097152"])
+        .arg("--remap-path-prefix").arg(mapping)
+        .arg("--extern").arg(named("constant_time_eq", equal))
+        .env("RUSTV_CORE_DIR", generated);
+    // The compiler loads its synchronous scanner through this single path.
+    command.env("RUSTV_SCANNER_RS", generated.join("scanner.rs"));
+    compile(&mut command, &generated.join("playground/wasm.rs"), &out.join("rustv-frontend.wasm"))
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Product { Console, Lantern, Playground }
+
+/// The editor is the only mode with a single trailing argument. Keep
+/// extra input from silently selecting the wrong worker or engine.
+fn product(&[OsString] args) -> io::Result<Product> {
+    if len(args) == 5 { return ok(Product::Console); }
+    if len(args) == 6 && args[5] == "--playground" { return ok(Product::Playground); }
+    if len(args) == 7 && args[5] != "--playground" { return ok(Product::Lantern); }
+    err(io::Error::other("usage: build-worker BACKEND SYSROOT GENERATED PROVIDER NEW_DIRECTORY [--playground | LANTERN MODULE]"))
+}
+
 /// The provider's locked build uses its standard portable implementation
 /// on wasm32. This driver never selects native assembly or test features.
 fn main() -> io::Result<()> {
     let args = env::args_os().skip(1).collect::<list<_>>();
-    if len(args) != 5 && len(args) != 7 {
-        return err(io::Error::other("usage: build-worker BACKEND SYSROOT GENERATED PROVIDER NEW_DIRECTORY [LANTERN MODULE]"));
-    }
+    let selected = product(&args)?;
+    let editor = selected == Product::Playground;
     let backend = Path::new(&args[0]);
     let sysroot = Path::new(&args[1]).canonicalize()?;
     let generated = Path::new(&args[2]).canonicalize()?;
     let provider = Path::new(&args[3]).canonicalize()?.join("src/lib.rs");
-    if !provider.is_file() || !generated.join("binary.rs").is_file() ||
-        !generated.join("shared_modules.rs").is_file() ||
+    if !provider.is_file() ||
+        (!editor && (!generated.join("binary.rs").is_file() || !generated.join("shared_modules.rs").is_file())) ||
+        (editor && (!generated.join("playground/wasm.rs").is_file() || !generated.join("scanner.rs").is_file())) ||
         !sysroot.join("lib/rustlib/wasm32-unknown-unknown/lib").is_dir() {
         return err(io::Error::other("missing worker sources or WebAssembly target"));
     }
     fs::create_dir(&args[4])?;
     let out = Path::new(&args[4]).canonicalize()?;
-    let identity = if len(args) == 7 { "metadata=rustv-lantern-web" } else { "metadata=rustv-console-web" };
+    let identity = if editor { "metadata=rustv-playground" } else if selected == Product::Lantern {
+        "metadata=rustv-lantern-web"
+    } else { "metadata=rustv-console-web" };
     let equal = out.join("libconstant_time_eq.rlib");
     let mut comparison = library(backend, &sysroot, &generated, "constant_time_eq", identity)?;
     comparison.args(["--cfg",r#"feature="std""#]);
     compile(&mut comparison, &provider, &equal)?;
 
+    if editor { return playground(backend, &sysroot, &generated, &equal, &out); }
     let mut worker = library(backend, &sysroot, &generated, "rustv_web", identity)?;
     worker.env("RUSTV_CORE_DIR", &generated)
         .arg("--extern").arg(named("constant_time_eq", &equal));
-    if len(args) == 7 {
+    if selected == Product::Lantern {
         let engine = Path::new(&args[5]).canonicalize()?;
         worker.env("RUSTV_WEB_CORE", Path::new(&args[6]).canonicalize()?)
             .arg("-L").arg(named("dependency", &engine))
@@ -83,4 +117,35 @@ fn main() -> io::Result<()> {
         worker.args(["--cfg",r#"feature="console-only""#]);
     }
     compile(&mut worker, Path::new("build/web/lib.rs"), &out.join("librustv_web.rlib"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reject truncated and ambiguous worker commands before opening files.
+    #[test]
+    fn separate_browser_products() {
+        let mut args = Vec::<OsString>::new();
+        for entry in ["compiler","target","sources","provider","new directory"] {
+            assert!(product(&args).is_err());
+            args.push(entry.into());
+        }
+        assert_eq!(product(&args).unwrap(),Product::Console);
+        args.push("--playground".into());
+        assert_eq!(product(&args).unwrap(),Product::Playground);
+        args.push("game".into());
+        assert!(product(&args).is_err());
+        args[5] = "engine libraries".into();
+        assert_eq!(product(&args).unwrap(),Product::Lantern);
+        args.pop();
+        assert!(product(&args).is_err());
+    }
+
+    /// Exercise path handling with a space and a non-ASCII file name.
+    #[test]
+    fn dependency_arguments_are_lossless() {
+        let input = Path::new("SDK files/海=blue.rlib");
+        assert_eq!(named("engine",input),OsString::from("engine=SDK files/海=blue.rlib"));
+    }
 }

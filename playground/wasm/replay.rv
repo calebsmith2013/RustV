@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Translate validated rows directly to the worker's sparse response.
 //! Keep one row per hold. The interpreter advances the tick cursor.
@@ -5,57 +6,64 @@ use super::wire::{Output, Wire};
 use crate::json_scan::rustv::{self as input, RvList};
 use crate::replay_keys::{BUTTONS, KEY_NAMES};
 
-pub(super) fn read(bytes: &[u8], width: u32, height: u32) -> Result<(input::rv__InputTape, u64), String> {
-    if bytes.len() > 2 * 1024 * 1024 {
-        return Err("replay exceeds 2 MiB".into());
+// Validate a replay and its dimensions against the available keys and buttons.
+pub(super) fn read(&[u8] bytes, u32 width, u32 height) -> result<(input::rv__InputTape, int), text> {
+    if len(bytes) > 2 * 1024 * 1024 {
+        return err("replay exceeds 2 MiB".into());
     }
     let names = |items: &[&str]| RvList::new(items.iter().map(|s| (*s).to_owned()).collect());
     input::rv__input_replay(bytes.into(), width.into(), height.into(), names(KEY_NAMES), names(&BUTTONS))
 }
 
 impl<T: Wire> Wire for RvList<T> {
-    fn send(&self, out: &mut Output<'_>) -> Result<(), ()> {
+    // Serialize a RustV list through the shared slice writer.
+    fn send(&self, &mut Output<'_> out) -> result<(), ()> {
         self.as_slice().send(out)
     }
 }
 
 impl Output<'_> {
-    fn optional<T: Wire>(&mut self, name: &str, value: &Option<T>) -> Result<(), ()> {
-        if let Some(value) = value {
+    // Write an optional field only when it has a value.
+    fn optional<T: Wire>(&mut self, &str name, &option<T> value) -> result<(), ()> {
+        if let some(value) = value {
             self.field(name, value)?;
         }
-        Ok(())
+        ok(())
     }
 
-    fn items<T: Wire>(&mut self, name: &str, values: &RvList<T>) -> Result<(), ()> {
-        if !values.as_slice().is_empty() {
+    // Skip empty lists when writing sparse input events.
+    fn items<T: Wire>(&mut self, &str name, &RvList<T> values) -> result<(), ()> {
+        if !is_empty(values.as_slice()) {
             self.field(name, values)?;
         }
-        Ok(())
+        ok(())
     }
 
-    fn active<T: Wire + Default + PartialEq>(&mut self, name: &str, value: &T) -> Result<(), ()> {
+    // Omit values equal to their type's default.
+    fn active<T: Wire + Default + PartialEq>(&mut self, &str name, &T value) -> result<(), ()> {
         if *value != T::default() {
             self.field(name, value)?;
         }
-        Ok(())
+        ok(())
     }
 }
 
 impl Wire for input::rv__InputPad {
-    fn send(&self, out: &mut Output<'_>) -> Result<(), ()> {
+    // Write the active axes and controls for one gamepad.
+    fn send(&self, &mut Output<'_> out) -> result<(), ()> {
         out.object(|row| {
             row.items("axes", &self.p_axes)?;
             row.items("buttons", &self.p_buttons)?;
             row.items("pressed", &self.p_pressed)?;
             row.items("released", &self.p_released)?;
-            Ok(())
+            ok(())
         })
     }
 }
 
 impl Wire for input::rv__InputContact {
-    fn send(&self, out: &mut Output<'_>) -> Result<(), ()> {
+    // Encode a touch or pen contact and its optional attributes.
+    fn send(&self, &mut Output<'_> out) -> result<(), ()> {
         out.object(|row| {
             row.field("id", &self.p_id)?;
             row.field("kind", if self.p_pen { "pen" } else { "touch" })?;
@@ -71,13 +79,14 @@ impl Wire for input::rv__InputContact {
             row.active("pressed", &self.p_pressed)?;
             row.active("released", &self.p_released)?;
             row.active("canceled", &self.p_canceled)?;
-            Ok(())
+            ok(())
         })
     }
 }
 
 impl Wire for input::rv__InputStep {
-    fn send(&self, out: &mut Output<'_>) -> Result<(), ()> {
+    // Write one input transition, preserving the number of ticks held.
+    fn send(&self, &mut Output<'_> out) -> result<(), ()> {
         out.object(|row| {
             row.optional("ticks", &self.p_ticks)?;
             row.optional("dt", &self.p_dt)?;
@@ -104,19 +113,20 @@ impl Wire for input::rv__InputStep {
             row.active("focusGained", &self.p_focus_gained)?;
             row.items("contacts", &self.p_contacts)?;
             row.optional("pad", &self.p_pad)?;
-            Ok(())
+            ok(())
         })
     }
 }
 
 impl Wire for input::rv__InputTape {
-    fn send(&self, out: &mut Output<'_>) -> Result<(), ()> {
+    // Write the replay header and sequence of input transitions.
+    fn send(&self, &mut Output<'_> out) -> result<(), ()> {
         out.object(|row| {
             row.field("version", &self.p_version)?;
             row.optional("width", &self.p_width)?;
             row.optional("height", &self.p_height)?;
             row.field("frames", &self.p_frames)?;
-            Ok(())
+            ok(())
         })
     }
 }

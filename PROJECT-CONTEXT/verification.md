@@ -154,7 +154,7 @@ test also compares 2,048 pixels and checks an existing recording.
 `emit_source` stages generated library files and skips replacement when their bytes match. A `.checked` file records the last successful comparison, so an unchanged compiler output can retain its older timestamp. The grouped SDK rule dates all installed artifacts from the start of the successful build because Cargo can supply an earlier timestamp for a cached library. Keep `RUNTIME_SOURCES` in sync with the files included from `stdlib/lib.rs`. List generated SDK inputs outside `CORE_MODULES` in `SDK_SUPPORT`. The isolated Make fixture clears that variable to exercise the graph module without unrelated sources. Run `python3 tests/compiler/generated_sources.py` to compare the include list, force a failure and check the next build after a concurrent edit. For a full check, rebuild after a frontend-only change and compare modification times of `build/vendor.toml`, `build/sdk-deps.list` and the SDK libraries.
 
 The WebAssembly frontend includes generated encoding, URL and UUID
-modules through `playground/wasm.rs`, `stdlib/modules/url.rs` and
+modules through `playground/wasm/wasm.rv`, `stdlib/modules/url.rs` and
 `stdlib/modules/uuid.rs`. Keep both URL outputs and the other generated modules in `WEB_SDK_SOURCES`.
 Run `make docs` in a fresh checkout after setting up the documentation
 toolchain. An earlier native build can hide a missing prerequisite.

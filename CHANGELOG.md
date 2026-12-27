@@ -210,6 +210,7 @@
 
 ### Changed
 
+- The [Playground WebAssembly bindings](playground/wasm/README.md) now build from RustV. Once the importer is available, the RustV builder links the browser compiler without invoking Cargo. The browser loads the same compiler entry points, numeric operations, media tools and SDK request protocol.
 - [Compiled browser programs](docs/cli.md#export-a-console-program) share a RustV worker runtime for text and games. A download with a missing or unusable filename now uses `rustv-output.bin`. An oversized file clears the pending offer.
 - The [Lantern visual bindings](native/visual/README.md) now build from native RustV for desktop games, compiled browser apps and the shared Playground helpers. The repository checks include comments on these declarations. The worker packaging check now verifies all three browser lockfiles independently.
 - The [color](stdlib/modules/color/README.md), [QR](stdlib/modules/qr/README.md) and [raster](stdlib/modules/raster/README.md) adapters now build from native RustV. The Playground and desktop tools use the same image limits and conversion rules for each target.

@@ -19,6 +19,22 @@ at 760 px and the search breakpoint at 940 px. Keep the release archive,
 its scripts and all offline links unchanged. Publishing a release replaces
 the pair with that release's clean site.
 
+## WebAssembly source and tests
+
+The [bindings](../playground/wasm/README.md) use the native RustV profile.
+`mk/playground.mk` lowers each file to the same relative path in
+`build/playground`. `web/sdk_build.rv --playground` takes the same checked
+comparison library and wasm32 sysroot as the compiled worker. Keep
+`playground/Cargo.lock` for provider verification, attribution and the
+compatibility manifest. Only the importer needs Cargo when starting
+from source. Run `python3 tools/build_web_frontend.py` after generation
+to relink directly. It replaces the old binary after a successful link
+and second provider check.
+The browser ABI and the [SDK client](../playground/sdk.js) must agree on
+request limits, buffer lifetimes and packed numeric results. Run
+`make docs`, `node tests/browser/docs_api.cjs` and
+`python3 tests/sdk/language_programs.py --playground`.
+
 ## Playground execution history
 
 The [Trace tab](../docs/playground.md#trace-a-program) requests a history

@@ -57,6 +57,7 @@ fn test_visual_comments() -> result<unit> {
         "// Start playback.\npub(super) async fn play() {}\n" +
         "#[test]\nfn missing() {}\n// Empty gap.\n\npub async fn other() {}\n";
     test.expect(library_source("native/visual/lantern.rv"),"native visual checks");
+    test.expect(library_source("playground/wasm/math_calls.rv"),"playground bridge checks");
     test.equal(declarations(code)?,[Declaration("get",5,true),Declaration("play",7,true),
         Declaration("missing",9,false),Declaration("other",12,false)]);
     ok(())

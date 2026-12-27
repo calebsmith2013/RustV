@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Keep decoded clips in the program's WebAssembly instance. Only a
 //! single update of interleaved samples crosses the worker boundary.
@@ -12,17 +13,19 @@ thread_local! {
     static WINDOW: std::cell::Cell<(u64, f64)> = const { std::cell::Cell::new((0, 0.0)) };
 }
 
+// Return the current audio output pointer for the worker to copy.
 #[no_mangle]
 pub extern "C" fn sdk_audio() -> *const u8 {
     AUDIO.with_borrow(|out| out.as_ptr())
 }
 
+// Subtract retained clip bytes from the instance's clip budget.
 fn remaining() -> usize {
     let used = OBJECTS.with_borrow(|items| {
         items
             .iter()
             .map(|obj| match obj {
-                Object::Sound(clip) => clip.stereo.len(),
+                Object::Sound(clip) => len(clip.stereo),
                 _ => 0,
             })
             .sum::<usize>()
@@ -34,55 +37,61 @@ fn remaining() -> usize {
 // handle back and forth must not spend additional SDK handles or gradually
 // fill the clip storage budget. All offsets on the wire are in frames.
 struct Selection {
-    master: Arc<Clip>,
-    range: std::ops::Range<usize>,
+    Arc<Clip> master,
+    std::ops::Range<usize> range,
 }
 
 impl Selection {
-    fn read(value: &Value) -> Result<Self, String> {
+    // Check both frame offsets against the immutable master clip.
+    fn read(&Value value) -> result<Self, text> {
         let master = handle!(&value[0], Sound);
-        let offset = |i: usize| value[i].as_u64().ok_or("invalid sound offset");
-        let range = clips::range(offset(1)?, offset(2)?, master.stereo.len() / 8)?;
-        Ok(Self { master, range })
+        let offset = |i: usize| ok_or(value[i].as_u64(), "invalid sound offset");
+        let range = clips::range(offset(1)?, offset(2)?, len(master.stereo) / 8)?;
+        ok(Self { master, range })
     }
 
+    // Borrow stereo sample bytes for just the selected frames.
     fn samples(&self) -> &[u8] {
         &self.master.stereo[self.range.start * 8..self.range.end * 8]
     }
 
-    fn describe(id: &Value, range: std::ops::Range<usize>, rate: u32) -> Reply {
-        let frames = range.len();
+    // Describe a stored clip in terms of its handle and selection.
+    fn describe(&Value id, std::ops::Range<usize> range, u32 rate) -> Reply {
+        let frames = len(range);
         reply(((id, range.start, range.end), f64::from(frames as f32 / rate as f32), frames))
     }
 }
 
-fn store(clip: Clip) -> Reply {
-    if clip.stereo.len() > remaining() {
-        return Err(
+// Check the memory budget before retaining a new sound.
+fn store(Clip clip) -> Reply {
+    if len(clip.stereo) > remaining() {
+        return err(
             "Playground sound clips use at most 24 MiB. Load them once before the loop.".into(),
         );
     }
-    let frames = clip.stereo.len() / 8;
+    let frames = len(clip.stereo) / 8;
     let rate = clip.rate;
     let id = Value::from(save_index(Object::Sound(Arc::new(clip)))? as i64);
     Selection::describe(&id, 0..frames, rate)
 }
 
-fn float(value: &Value) -> Result<f64, String> {
+// Read a numeric component of an audio command.
+fn float(&Value value) -> result<f64, text> {
     value
         .as_f64()
         .ok_or_else(|| "expected a finite audio value".into())
 }
 
-fn mix(time: &Value, voices: &Value, bursts: &Value, volume: &Value, had_voices: bool) -> Reply {
+// Mix bounded voice and transient commands into the shared output window.
+fn mix(&Value time, &Value voices, &Value bursts, &Value volume, bool had_voices) -> Reply {
     let seconds = float(time)? as f32;
     let volume = float(volume)? as f32;
-    let actions = voices.as_array().ok_or("expected audio commands")?;
-    let bursts = bursts.as_array().ok_or("expected tone or noise commands")?;
+    let actions = ok_or(voices.as_array(), "expected audio commands")?;
+    let bursts = ok_or(bursts.as_array(), "expected tone or noise commands")?;
     if !(0.0..=0.25).contains(&seconds) || !(0.0..=1.0).contains(&volume)
-        || actions.len() > 32 || bursts.len() > 64
+        || len(actions) > 32 || len(bursts) > 64
     {
-        return Err("invalid audio update".into());
+        return err("invalid audio update".into());
     }
     AUDIO.with_borrow_mut(|out| {
         let (sent, carry) = WINDOW.get();
@@ -91,28 +100,28 @@ fn mix(time: &Value, voices: &Value, bursts: &Value, volume: &Value, had_voices:
             sent,
             seconds,
             carry,
-            had_voices || !actions.is_empty() || !bursts.is_empty(),
+            had_voices || !is_empty(actions) || !is_empty(bursts),
         );
         let size = window.p_bytes as usize;
         out.truncate(window.p_kept as usize);
-        out.resize(size.max(out.len()), 0);
+        out.resize(size.max(len(out)), 0);
         // A burst can ring past the end of this simulation update. Only
         // advance the cursors of decoded clips by the update duration.
         for entry in bursts {
             let hz = float(&entry[0])? as f32;
             let duration = float(&entry[1])? as f32;
             let gain = float(&entry[2])? as f32;
-            let seed = entry[3].as_u64().ok_or("expected noise seed")?;
+            let seed = ok_or(entry[3].as_u64(), "expected noise seed")?;
             if !(0.0..=2.0).contains(&duration) {
-                return Err("invalid burst duration".into());
+                return err("invalid burst duration".into());
             }
             let length = (duration * RATE as f32) as usize * 8;
-            out.resize(length.max(out.len()), 0);
+            out.resize(length.max(len(out)), 0);
             if !sound::rv_mix_burst(&mut out[..length], hz == 0.0, seed, hz, gain, volume) {
-                return Err("invalid audio burst".into());
+                return err("invalid audio burst".into());
             }
         }
-        let mut cursors = Vec::with_capacity(actions.len());
+        let mut cursors = Vec::with_capacity(len(actions));
         for entry in actions {
             let clip = Selection::read(&entry[0])?;
             let pos = sound::rv_play_voice(
@@ -126,7 +135,7 @@ fn mix(time: &Value, voices: &Value, bursts: &Value, volume: &Value, had_voices:
                 float(&entry[4])? as f32,
                 flag(&entry[5])?,
             );
-            cursors.push((pos.p_frame, pos.p_phase));
+            push(cursors, (pos.p_frame, pos.p_phase));
         }
         sound::rv_finish_window(&mut out[..size]);
         WINDOW.set((window.p_bytes, window.p_carry));
@@ -134,13 +143,14 @@ fn mix(time: &Value, voices: &Value, bursts: &Value, volume: &Value, had_voices:
     })
 }
 
-pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
+// Serve sound editing and playback requests using instance-local clips.
+pub(super) async fn dispatch(&str op, &Value v) -> Reply {
     let (a, b, c, d) = (&v[1], &v[2], &v[3], &v[4]);
     match op {
         "lantern.sound_info" => {
             let clip = Selection::read(a)?;
             let levels = sound::rv_clip_levels(clip.samples());
-            let frames = clip.range.len();
+            let frames = len(clip.range);
             reply((
                 clip.master.rate, frames, f64::from(frames as f32 / clip.master.rate as f32),
                 f64::from(levels.p_peak), f64::from(levels.p_rms)
@@ -149,30 +159,30 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
         "lantern.waveform" => {
             let clip = Selection::read(a)?;
             let count = clips::columns(number(b)?)?;
-            let mut peaks = vec![0; count * 4];
+            let mut peaks = list![0; count * 4];
             if !sound::rv_clip_waveform(&mut peaks, clip.samples()) {
-                return Err("Invalid stereo samples".into());
+                return err("Invalid stereo samples".into());
             }
-            let data: Vec<f64> = peaks.chunks_exact(4)
+            let data: list<f64> = peaks.chunks_exact(4)
                 .map(|s| f64::from(f32::from_ne_bytes([s[0], s[1], s[2], s[3]]))).collect();
             reply(data)
         }
         "lantern.sound_slice" => {
             let clip = Selection::read(a)?;
-            let span = clips::range(number(b)?, number(c)?, clip.range.len())?;
+            let span = clips::range(number(b)?, number(c)?, len(clip.range))?;
             let start = clip.range.start + span.start;
-            Selection::describe(&a[0], start..start + span.len(), clip.master.rate)
+            Selection::describe(&a[0], start..start + len(span), clip.master.rate)
         }
         "lantern.sound_wav" => {
             let clip = Selection::read(a)?;
-            if clip.range.len() * 4 + 44 > MAX_TEXT {
-                return Err("WAVE output exceeds 128 KiB. Save a shorter sound slice.".into());
+            if len(clip.range) * 4 + 44 > MAX_TEXT {
+                return err("WAVE output exceeds 128 KiB. Save a shorter sound slice.".into());
             }
-            clips::check_stereo(clip.range.len())?;
-            byte_reply(clips::wav(Arc::from(clip.samples()), clip.master.rate).await?)
+            clips::check_stereo(len(clip.range))?;
+            byte_reply(await_rust(clips::wav(Arc::from(clip.samples()), clip.master.rate))?)
         }
         "lantern.sound" => store(Clip::wave(&bytes(a)?, remaining())?),
-        "lantern.pcm" => store(Clip::pcm(bytes(a)?, text(b)?, number(c)?, number(d)?).await?),
+        "lantern.pcm" => store(await_rust(Clip::pcm(bytes(a)?, text(b)?, number(c)?, number(d)?))?),
         "lantern.pitch" => reply(f64::from(clips::pitch(string(a)?)?)),
         "lantern.note" => {
             let seconds = string(c)?.parse().map_err(|_| "invalid note duration")?;
@@ -184,17 +194,17 @@ pub(super) async fn dispatch(op: &str, v: &Value) -> Reply {
         "preview-melody" => {
             let clip = Clip::melody(string(a)?, string(b)?, number(c)?)?;
             let data = if flag(d)? {
-                clips::check_stereo(clip.stereo.len() / 8)?;
-                clips::wav(Arc::from(clip.stereo), clip.rate).await?.to_vec()
+                clips::check_stereo(len(clip.stereo) / 8)?;
+                await_rust(clips::wav(Arc::from(clip.stereo), clip.rate))?.to_vec()
             } else {
                 clip.stereo
             };
-            let size = data.len();
-            WINDOW.set((size as u64, 0.0));
+            let size = len(data);
+            WINDOW.set((size as int, 0.0));
             AUDIO.with_borrow_mut(|out| *out = data);
             reply((clip.rate, size))
         }
         "mix-voices" => mix(a, b, c, d, flag(&v[5])?),
-        _ => Err(format!("unsupported Lantern call {op}")),
+        _ => err(format!("unsupported Lantern call {op}")),
     }
 }

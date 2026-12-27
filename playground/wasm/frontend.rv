@@ -1,10 +1,11 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! A single-use WebAssembly front end. The host copies UTF-8 bytes into the
 //! exported linear memory, then calls compile and reads a length-delimited reply.
 #![deny(unsafe_op_in_unsafe_fn)]
 
 #[allow(dead_code)]
-#[path = "../bootstrap/compiler.rs"]
+#[path = "../../bootstrap/compiler.rs"]
 mod compiler;
 
 use std::cell::RefCell;
@@ -14,8 +15,9 @@ thread_local! {
     static RESPONSE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
+// Reserve input space for a single source file up to 32 KiB.
 #[no_mangle]
-pub extern "C" fn source(size: usize) -> *mut u8 {
+pub extern "C" fn source(usize size) -> *mut u8 {
     if size > 32768 {
         return std::ptr::null_mut();
     }
@@ -25,7 +27,7 @@ pub extern "C" fn source(size: usize) -> *mut u8 {
 // Allow for JSON string escaping. The compiler also checks every individual
 // source and the combined size before scanning.
 #[no_mangle]
-pub extern "C" fn project_source(size: usize) -> *mut u8 {
+pub extern "C" fn project_source(usize size) -> *mut u8 {
     if size > 850_000 { return std::ptr::null_mut(); }
     SOURCE.with_borrow_mut(|buffer| {
         buffer.resize(size, 0);
@@ -33,6 +35,7 @@ pub extern "C" fn project_source(size: usize) -> *mut u8 {
     })
 }
 
+// Compile the current input as a program with an entry point.
 #[no_mangle]
 pub extern "C" fn compile() -> usize {
     compile_input(Input::Program)
@@ -45,6 +48,7 @@ pub extern "C" fn compile_module() -> usize {
     compile_input(Input::Module)
 }
 
+// Compile the uploaded multi-file project with the browser frontend.
 #[no_mangle]
 pub extern "C" fn compile_project() -> usize {
     compile_input(Input::Project)
@@ -52,7 +56,8 @@ pub extern "C" fn compile_project() -> usize {
 
 enum Input { Program, Module, Project }
 
-fn compile_input(kind: Input) -> usize {
+// Run the selected compiler mode and keep the diagnostic or result bytes.
+fn compile_input(Input kind) -> usize {
     let reply = SOURCE.with_borrow(|input| {
         if matches!(kind, Input::Project) { return compiler::browser_project(input); }
         let text = std::str::from_utf8(input).map_err(|_| "main.rv:1:1: expected UTF-8".to_owned())?;
@@ -60,13 +65,14 @@ fn compile_input(kind: Input) -> usize {
     });
     RESPONSE.with_borrow_mut(|buffer| {
         *buffer = match reply {
-            Ok(body) => body.into_bytes(),
-            Err(reason) => format!("error\n{reason}").into_bytes(),
+            ok(body) => body.into_bytes(),
+            err(reason) => format!("error\n{reason}").into_bytes(),
         };
-        buffer.len()
+        len(buffer)
     })
 }
 
+// Return the location of the last compiler reply until the next request.
 #[no_mangle]
 pub extern "C" fn response() -> *const u8 {
     RESPONSE.with_borrow(|buffer| buffer.as_ptr())
@@ -78,14 +84,14 @@ pub extern "C" fn response() -> *const u8 {
 #[no_mangle]
 pub extern "C" fn suggest_name() -> usize {
     SOURCE.with_borrow(|input| {
-        let Ok(text) = std::str::from_utf8(input) else { return 0 };
+        let ok(text) = std::str::from_utf8(input) else { return 0 };
         let mut lines = text.lines();
-        let Some(word) = lines.next() else { return 0 };
-        let Some(name) = compiler::spelling::closest(word, lines) else { return 0 };
+        let some(word) = lines.next() else { return 0 };
+        let some(name) = compiler::spelling::closest(word, lines) else { return 0 };
         RESPONSE.with_borrow_mut(|buffer| {
-            buffer.clear();
+            clear(buffer);
             buffer.extend_from_slice(name.as_bytes());
-            buffer.len()
+            len(buffer)
         })
     })
 }

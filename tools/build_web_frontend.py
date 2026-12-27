@@ -182,26 +182,23 @@ def main():
     if args.fetch:
         print(f"Using {TARGET} from {root}")
         return
-    generated = {f"RUSTV_{path.stem.upper()}_RS": str(BUILD / f"{path.stem}.rs")
-                 for path in sorted((ROOT / "compiler").glob("*.rv"))}
-    generated["RUSTV_CORE_DIR"] = str(BUILD)
-    target = BUILD / "cargo-wasm"
-    flags = ["--sysroot=" + str(root),
-             "-C", "link-arg=--max-memory=67108864",
-             "-C", "link-arg=-zstack-size=2097152", "--remap-path-prefix", f"{ROOT}=rustv"]
-    env = {**os.environ, **generated, "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags)}
-    subprocess.run([
-        "cargo", "rustc", "--offline", "--locked", "--config", BUILD / "vendor.toml",
-        "--manifest-path", ROOT / "playground/Cargo.toml", "--release", "--target", TARGET,
-        "--target-dir", target, "--", "--cfg", "rv_scanner", "--cfg", "browser_frontend",
-    ], cwd=ROOT, check=True, env=env)
-    compiled = target / TARGET / "release/rustv_playground.wasm"
-    output = BUILD / "rustv-frontend.wasm"
-    with tempfile.NamedTemporaryFile(dir=BUILD, delete=False) as staging:
-        with compiled.open("rb") as source:
-            shutil.copyfileobj(source, staging)
-    os.chmod(staging.name, 0o644)
-    os.replace(staging.name, output)
+    # Keep the last working editor until both the link and provider recheck
+    # succeed. Only the selected WebAssembly file leaves the staging directory.
+    backend = shutil.which("rustc")
+    if not backend:
+        raise RuntimeError("the browser compiler needs a Rust backend")
+    compiler = BUILD / ("rustv0.exe" if os.name == "nt" else "rustv0")
+    provider = worker_provider()
+    with tempfile.TemporaryDirectory(dir=BUILD) as directory:
+        work = Path(directory)
+        builder = worker_builder(work, ROOT / "web/sdk_build.rv", compiler, backend)
+        out = work / "frontend"
+        subprocess.run([builder, backend, root, BUILD, provider, out, "--playground"],
+                       cwd=ROOT, check=True)
+        worker_provider()
+        compiled = out / "rustv-frontend.wasm"
+        compiled.chmod(0o644)
+        compiled.replace(BUILD / compiled.name)
 
 
 if __name__ == "__main__":

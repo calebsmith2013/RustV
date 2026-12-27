@@ -1,0 +1,242 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Keep the interpreter's positional calls and tagged replies on the SDK
+//! JSON model. A missing optional argument has the same meaning as null.
+use super::MAX_WIRE;
+pub(super) use crate::json::Value;
+use crate::json_scan::rustv::{self as rv, rv__Node as Node};
+use std::collections::BTreeMap;
+
+impl std::ops::Index<usize> for Value {
+    type Output = Self;
+
+    // Read a positional argument or return the null sentinel for a missing index.
+    fn index(&self, usize i) -> &Self {
+        static NULL: Value = rv::rv_Value { p_node: Node::v_Null };
+        unwrap_or(self.as_array().and_then(|v| v.get(i)), &NULL)
+    }
+}
+
+// Wrap an ordered value list as a RustV JSON array.
+pub(super) fn array(list<Value> items) -> Value {
+    rv::rv_Value(Node::v_Array(rv::RvList::new(items)))
+}
+
+// Build a JSON object from fixed field names and values.
+pub(super) fn fields<const N: usize>([(&str, Value); N] entries) -> Value {
+    Value::from(BTreeMap::from(entries.map(|(k, v)| (k.to_owned(), v))))
+}
+
+// Feed the same RustV record tokens as native JSON. No intermediate
+// response tree is needed for repeated rows, tuples or tagged results.
+use rv::{rv__PageAtom as Atom, rv__PageGroup as Group, rv__ReplyPart as Part};
+
+type Written = result<(), ()>;
+
+pub(super) struct Output<'a> {
+    &'a mut list<u8> buffer,
+    option<rv::RvList<Group>> groups,
+}
+
+impl Output<'_> {
+    // Advance the shared reply writer by one token and enforce its bounds.
+    fn put(&mut self, Part token) -> Written {
+        let (next, prefix, data) = rv::rv__reply_part(
+            ok_or(self.groups.take(), ())?, token, (MAX_WIRE - len(self.buffer)) as int,
+        ).map_err(|_| ())?;
+        self.groups = some(next);
+        self.buffer.extend_from_slice(prefix.as_bytes());
+        self.buffer.extend_from_slice(data.as_bytes());
+        ok(())
+    }
+
+    // Stream text in UTF-8 chunks, preserving field and value boundaries.
+    fn string(&mut self, mut &str text, bool field) -> Written {
+        // Avoid expanding a large text into one temporary JSON string.
+        let mut first = true;
+        loop {
+            let mut end = len(text).min(8192);
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            let (chunk, rest) = text.split_at(end);
+            self.put(Part::v_String(chunk.to_owned(), first, is_empty(rest), field))?;
+            if is_empty(rest) {
+                return ok(());
+            }
+            text = rest;
+            first = false;
+        }
+    }
+
+    // Write an object member's name and its value.
+    pub(super) fn field<T: Wire + ?Sized>(&mut self, &str name, &T value) -> Written {
+        self.string(name,true)?;
+        value.send(self)
+    }
+
+    // Surround the supplied fields with the object delimiters.
+    pub(super) fn object(&mut self, impl FnOnce(&mut Self) -> Written fields) -> Written {
+        self.put(Part::v_Begin(true))?;
+        fields(self)?;
+        self.put(Part::v_End)
+    }
+}
+
+pub(super) trait Wire {
+    // Append this value to the current reply or report a writer failure.
+    fn send(&self, &mut Output<'_> out) -> Written;
+}
+
+impl<T: Wire + ?Sized> Wire for &T {
+    // Forward a borrowed value to its own writer.
+    fn send(&self, &mut Output<'_> out) -> Written {
+        (**self).send(out)
+    }
+}
+
+impl Wire for Value {
+    // Pass a prebuilt JSON tree directly to the reply writer.
+    fn send(&self, &mut Output<'_> out) -> Written {
+        out.put(Part::v_Tree(self.clone()))
+    }
+}
+
+impl Wire for str {
+    // Encode borrowed text as a value.
+    fn send(&self, &mut Output<'_> out) -> Written {
+        out.string(self,false)
+    }
+}
+
+impl Wire for std::path::PathBuf {
+    // Reject paths that cannot be represented as UTF-8.
+    fn send(&self, &mut Output<'_> out) -> Written {
+        ok_or(self.to_str(), ())?.send(out)
+    }
+}
+
+impl<T: Wire> Wire for rv::RvMap<text, T> {
+    // Serialize the entries of a shared RustV map.
+    fn send(&self, &mut Output<'_> out) -> Written {
+        self.as_map().send(out)
+    }
+}
+
+impl<T: Wire> Wire for map<text, T> {
+    // Write each key and corresponding value as an object field.
+    fn send(&self, &mut Output<'_> out) -> Written {
+        out.object(|row| {
+            for (name, value) in self {
+                row.field(name, value)?;
+            }
+            ok(())
+        })
+    }
+}
+
+impl Wire for text {
+    // Write an owned string through its borrowed representation.
+    fn send(&self, &mut Output<'_> out) -> Written {
+        self.as_str().send(out)
+    }
+}
+
+macro_rules! scalar {
+    ($ty:ty, $value:ident, $token:expr) => {
+        impl Wire for $ty {
+            // Emit the scalar variant selected for this primitive type.
+            fn send(&self, out: &mut Output<'_>) -> Written {
+                let $value = *self;
+                out.put(Part::v_Atom($token))
+            }
+        }
+    };
+}
+scalar!((), _unit, Atom::v_Null);
+scalar!(bool, v, Atom::v_Flag(v));
+scalar!(u64, v, Atom::v_Unsigned(v));
+scalar!(usize, v, Atom::v_Unsigned(v as u64));
+scalar!(u32, v, Atom::v_Unsigned(v.into()));
+scalar!(i64, v, Atom::v_Signed(v));
+scalar!(f32, v, Atom::v_Float(v.to_bits().into(), true));
+scalar!(f64, v, Atom::v_Float(v.to_bits(), false));
+
+impl<T: Wire> Wire for option<T> {
+    // Write the contained value or JSON null.
+    fn send(&self, &mut Output<'_> out) -> Written {
+        match self {
+            some(v) => v.send(out),
+            none() => ().send(out),
+        }
+    }
+}
+
+impl<T: Wire, E: Wire> Wire for result<T, E> {
+    // Tag the result with its success or error field.
+    fn send(&self, &mut Output<'_> out) -> Written {
+        out.object(|row| match self {
+            ok(value) => row.field("Ok", value),
+            err(message) => row.field("Err", message),
+        })
+    }
+}
+
+impl<T: Wire> Wire for [T] {
+    // Stream elements between array delimiters in slice order.
+    fn send(&self, &mut Output<'_> out) -> Written {
+        out.put(Part::v_Begin(false))?;
+        for item in self {
+            item.send(out)?;
+        }
+        out.put(Part::v_End)
+    }
+}
+
+impl<T: Wire> Wire for list<T> {
+    // Serialize a list using its backing slice.
+    fn send(&self, &mut Output<'_> out) -> Written {
+        self.as_slice().send(out)
+    }
+}
+
+impl<T: Wire, const N: usize> Wire for [T; N] {
+    // Serialize a fixed-size array through its slice.
+    fn send(&self, &mut Output<'_> out) -> Written {
+        self.as_slice().send(out)
+    }
+}
+
+macro_rules! tuple {
+    ($($t:ident $index:tt),+) => {
+        impl<$($t: Wire),+> Wire for ($($t,)+) {
+            // Emit tuple fields in positional order as one JSON array.
+            fn send(&self, out: &mut Output<'_>) -> Written {
+                out.put(Part::v_Begin(false))?;
+                $(self.$index.send(out)?;)+
+                out.put(Part::v_End)
+            }
+        }
+    }
+}
+tuple!(A 0, B 1);
+tuple!(A 0, B 1, C 2);
+tuple!(A 0, B 1, C 2, D 3);
+tuple!(A 0, B 1, C 2, D 3, E 4);
+tuple!(A 0, B 1, C 2, D 3, E 4, F 5);
+tuple!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7);
+
+// Reuse the reply buffer and replace incomplete output with a complete error frame.
+pub(super) fn encode<T: Wire>(&mut list<u8> buffer, &T value) {
+    clear(buffer);
+    let mut out = Output { buffer, groups: some(rv::RvList::new(Vec::new())) };
+    if is_err(value.send(&mut out)) || !out.groups.is_some_and(|stack| is_empty(stack.as_slice())) {
+        error_frame(buffer);
+    }
+}
+
+// Replace the current output with a bounded diagnostic.
+fn error_frame(&mut list<u8> buffer) {
+    clear(buffer);
+    buffer.extend_from_slice(br#"{"Err":"SDK result exceeds playground memory limit"}"#);
+}

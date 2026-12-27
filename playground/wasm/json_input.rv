@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Adapt the RustV scanner to the interpreter's typed JSON wire format.
 //! Keep duplicate names in order until the destination type is known.
@@ -5,7 +6,8 @@ use super::{MAX_ITEMS, MAX_TEXT};
 use crate::json_scan::rustv::{self as rv, rv__Node as Node};
 use super::wire::{array, fields, Value};
 
-pub(super) fn tree(item: &rv::rv_Value) -> Value {
+// Preserve integer precision and distinguish real values while adapting a JSON tree.
+pub(super) fn tree(&rv::rv_Value item) -> Value {
     match &item.p_node {
         Node::v_Null | Node::v_Flag(_) | Node::v_String(_) => item.clone(),
         Node::v_Unsigned(n) => fields([("integer", Value::from(n.to_string()))]),
@@ -16,37 +18,40 @@ pub(super) fn tree(item: &rv::rv_Value) -> Value {
             let entries = fields
                 .as_map()
                 .iter()
-                .map(|(k, v)| array(vec![Value::from(k.clone()), tree(v)]))
+                .map(|(k, v)| array(list![Value::from(k.clone()), tree(v)]))
                 .collect();
             object(entries)
         }
     }
 }
 
-fn object(entries: Vec<Value>) -> Value {
+// Wrap an ordered list of key and value pairs for the typed decoder.
+fn object(list<Value> entries) -> Value {
     fields([("fields", array(entries))])
 }
 
-pub(super) fn decode(text: &str) -> Result<Value, String> {
-    if text.len() > MAX_TEXT {
-        return Err("JSON exceeds the playground text limit".into());
+// Validate one complete JSON value within the browser text and item limits.
+pub(super) fn decode(&str text) -> result<Value, text> {
+    if len(text) > MAX_TEXT {
+        return err("JSON exceeds the playground text limit".into());
     }
     let src = rv::rv__source(text.to_owned());
     let start = rv::rv__skip(src.clone(), 0);
     let mut left = MAX_ITEMS;
     let (end, value) = read(&src, start, 0, &mut left)?;
     rv::rv__complete(src, end)?;
-    Ok(value)
+    ok(value)
 }
 
+// Decode a nested value and account for its entries before descending.
 fn read(
-    src: &rv::rv__Source,
-    start: u64,
-    depth: u64,
-    left: &mut usize,
-) -> Result<(u64, Value), String> {
+    &rv::rv__Source src,
+    int start,
+    int depth,
+    &mut usize left,
+) -> result<(int, Value), text> {
     let ch = rv::rv__typed_kind(src.clone(), start);
-    if ch != b'[' as u64 && ch != b'{' as u64 {
+    if ch != b'[' as int && ch != b'{' as int {
         let (end, item) = rv::rv__typed_item(src.clone(), start)?;
         // An f32 reader needs the original digits, including any beyond
         // the nearest binary64 halfway point. Integers already have them.
@@ -56,33 +61,33 @@ fn read(
                 .get(start as usize..end as usize)
                 .and_then(|data| std::str::from_utf8(data).ok())
                 .ok_or("invalid JSON number")?;
-            return Ok((end, fields([
+            return ok((end, fields([
                 ("real", item),
                 ("digits", Value::from(digits.to_owned())),
             ])));
         }
-        return Ok((end, tree(&item)));
+        return ok((end, tree(&item)));
     }
     let close = ch + 2;
     let mut at = rv::rv__typed_open(src.clone(), start, depth, close)?;
     let mut entries = Vec::new();
     loop {
-        let (next, more) = rv::rv__typed_next(src.clone(), at, close, entries.is_empty())?;
+        let (next, more) = rv::rv__typed_next(src.clone(), at, close, is_empty(entries))?;
         if !more {
             let end = rv::rv__typed_close(src.clone(), next, close)?;
-            let value = if ch == b'[' as u64 {
+            let value = if ch == b'[' as int {
                 array(entries)
             } else {
                 object(entries)
             };
-            return Ok((end, value));
+            return ok((end, value));
         }
         *left = left
             .checked_sub(1)
             .ok_or("too many JSON elements for the playground")?;
-        if ch == b'[' as u64 {
+        if ch == b'[' as int {
             let (end, item) = read(src, next, depth + 1, left)?;
-            entries.push(item);
+            push(entries, item);
             at = end;
         } else {
             let (colon, key) = rv::rv__typed_key(src.clone(), next)?;
@@ -91,12 +96,12 @@ fn read(
             // Escapes take more bytes than their decoded UTF-8 text. A
             // direct numeric or boolean map key must use literal digits
             // or letters. Text keys and record names still use the text.
-            let escaped = colon - next != key.len() as u64 + 2;
-            let mut pair = vec![Value::from(key), item];
+            let escaped = colon - next != len(key) as int + 2;
+            let mut pair = list![Value::from(key), item];
             if escaped {
-                pair.push(rv::rv_Value(Node::v_Flag(true)));
+                push(pair, rv::rv_Value(Node::v_Flag(true)));
             }
-            entries.push(array(pair));
+            push(entries, array(pair));
             at = end;
         }
     }

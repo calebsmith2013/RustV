@@ -60,7 +60,7 @@ the playground.
 playground. Keep control arguments on a single line and escape leading
 dots in text. Include the extra source in `mk/library.mk`, stage comparison
 and `tools/build_portable_sdk.py`. The browser dispatch is in
-`playground/bridge.rs` and `playground/sdk.js`.
+`playground/wasm/bridge.rv` and `playground/sdk.js`.
 
 ## Usage patterns
 
@@ -133,7 +133,7 @@ The SDK reuses that implementation through the Unicode runtime and
 `stdlib/modules/text_values.rs`. `core/text/text_storage.rv` computes `byte_len` through a full view, including for callbacks. The backing store supplies both bounds from one string. Direct length reads in `compiler/reads.rv` borrow stable values or evaluate a temporary once. Run `python3 tests/stages/buffer_reads.py` and `python3 tools/contracts.py stdlib.text compiler.reads --stage 2`. Convert lists at the boundary. Keep
 the `SplitPair` type and its Rust traits in `text_types.rs` and
 expose only its fields to RustV. The playground calls the same code
-through `playground/strings.rs`. Preserve the early-exit loop paths
+through `playground/wasm/strings.rv`. Preserve the early-exit loop paths
 in `playground/segments.js` and carry parsed 64-bit words as decimal
 strings in JSON.
 
@@ -189,7 +189,7 @@ The interpreter runs the same source through `tools/build_docs.py`. Only
 bundled SDK fragments can declare a host function. `playground/seq.js`
 checks the playground size limit for `reserve`. For at least 64 elements
 it also maps ordered keys to ranks after invoking every callback once.
-`playground/bridge.rs` calls the compiled RustV implementations for grouping,
+`playground/wasm/bridge.rv` calls the compiled RustV implementations for grouping,
 counting and deduplication. Finish callbacks before acquiring the WebAssembly
 request buffer because nested SDK calls can overwrite it. Run
 `python3 tests/stages/queue_values.py` for `tests/programs/collections/sequence_groups.rv` and
@@ -401,7 +401,7 @@ Both SDK builders compile the synchronous codec from `core/csv/csv.rv`,
 `core/csv/csv_float.rv`, `core/csv/csv_input.rv` and `core/csv/csv_output.rv`.
 It runs inside workers without an async runtime.
 `stdlib/modules/csv/csv_format.rs` adapts lists and native workers.
-Keep the playground's dialect field names in `playground/data.rs` in
+Keep the playground's dialect field names in `playground/wasm/data.rv` in
 sync with `playground/sdk.js`. `csv.Dialect` fields stay mutable and
 `csv.dialect()` remains the way to construct the defaults.
 
@@ -410,7 +410,7 @@ block. At EOF, supply a final block even if it is empty. It counts every
 LF, including those inside a field with a custom record end. In CRLF
 mode the next record starts just past the CR to keep existing index
 offsets valid. The browser uses the same parser with a 16,384-field
-limit in `playground/data.rs`. Run
+limit in `playground/wasm/data.rv`. Run
 `printf '[]' | node tests/browser/docs_worker.cjs` to check both limits.
 
 Inside quotes, `_unquote` consumes an explicit escape in either quote
@@ -562,7 +562,7 @@ adapts the scanner to the generated record visitors. Do not construct a map
 before the visitor reads field names. A repeated name must still be visible.
 `json_tree.rs` borrows a pre-parsed node for each visit and builds
 `json.Value` fields directly. Keep the `serde_json::Value` conversions
-for native host callers that still exchange their own JSON trees. The WebAssembly targets under `web/` and `playground/` use the RustV model directly. Keep the positional worker protocol in `playground/wire.rs`. It adapts SDK return types to the RustV token writer in `playground/reply.rv`. The writer checks remaining space before it returns a fragment. Discard a partial response on overflow. Check the exact 3 MiB boundary and the next request in `tests/browser/docs_worker.cjs` with `make check-docs`. The worker includes `json_model.rs` directly. Only `json_value.rs` includes the additional `json_serde.rs` traits for host and compiled web records. `playground/csv_input.rv` validates CSV settings and the dynamic TOML build uses `TOML_TREE_SOURCES`. Verify the playground dependency graph with `cargo tree --offline --locked --config build/vendor.toml --manifest-path playground/Cargo.toml`. The native host compatibility dependencies stay in the SDK manifest. Check both compact and alternate debug output against native JSON values with `python3 tests/library/json_snapshots.py`.
+for native host callers that still exchange their own JSON trees. The WebAssembly targets under `web/` and `playground/` use the RustV model directly. Keep the positional worker protocol in `playground/wasm/wire.rv`. It adapts SDK return types to the RustV token writer in `playground/reply.rv`. The writer checks remaining space before it returns a fragment. Discard a partial response on overflow. Check the exact 3 MiB boundary and the next request in `tests/browser/docs_worker.cjs` with `make check-docs`. The worker includes `json_model.rs` directly. Only `json_value.rs` includes the additional `json_serde.rs` traits for host and compiled web records. `playground/csv_input.rv` validates CSV settings and the dynamic TOML build uses `TOML_TREE_SOURCES`. Verify the playground dependency graph with `cargo tree --offline --locked --config build/vendor.toml --manifest-path playground/Cargo.toml`. The native host compatibility dependencies stay in the SDK manifest. Check both compact and alternate debug output against native JSON values with `python3 tests/library/json_snapshots.py`.
 Run `python3 tools/contracts.py stdlib.json` and `python3 tests/stages/json_stream.py`.
 
 `core/json/json_snapshot.rv` selects streaming buffer sizes up to 64 KiB, bounds
@@ -620,7 +620,7 @@ probes. Run `python3 tools/contracts.py stdlib.storage stdlib.json --measure-std
 
 `core/json/json_access.rv` keeps the parent chain for edits and walks a
 separate stack for redaction. Account for every use of a shared subtree
-in `playground/bridge.rs` before allowing a handle to expand into text.
+in `playground/wasm/bridge.rv` before allowing a handle to expand into text.
 `tests/programs/formats/json_stream.rv` checks reads on places and temporary expressions,
 typed records carrying dynamic fields and errors in individual records.
 `tests/browser/docs_worker.cjs` covers the playground limits.
@@ -679,7 +679,7 @@ For 2²⁴ through 2⁴⁶−1, `_pair32` adds two scaled, exact 23-bit pieces.
 For larger values keep the upper 46 bits and set their low bit if any
 discarded bit was set. Even at 2⁴⁶ this leaves 29 significant positions,
 so this sticky bit is below the rounding bit. The final scale by 2¹⁸ is
-exact. Keep the integer intact through `playground/math_calls.rs`.
+exact. Keep the integer intact through `playground/wasm/math_calls.rv`.
 Passing a JavaScript Number first can erase a single bit above a midpoint.
 Run [the consecutive integer check](../tools/kernels/README.md),
 `python3 tools/contracts.py stdlib.math --stage 2 --cases 1024` for all
@@ -753,7 +753,7 @@ reference. These samples do not establish a bound for every input.
 Rebuild Lantern and the consuming application with the same compiler
 because both embed synchronous math. The manual build checks numeric
 examples by topic, including the sign-bit example for `bit_cast`.
-`playground/standard.js` passes words to `playground/math_calls.rs` for
+`playground/standard.js` passes words to `playground/wasm/math_calls.rv` for
 comparisons in total order and both 16-bit storage formats. JavaScript
 numbers can lose a NaN sign or payload at the Wasm boundary. Recheck
 `tests/browser/docs_worker.cjs` and the geometry case in `tests/sdk/docs.py`.
@@ -794,7 +794,7 @@ compile the scalar source using `math_algorithms` in
 `bootstrap/synchronous.rs`. Keep that source independent of strings,
 collections and hosted math so `bootstrap/abi.rs` can include it in
 a `no_std` library. The playground calls the compiled functions directly
-through `playground/math_calls.rs`. A negative width selects a signed
+through `playground/wasm/math_calls.rv`. A negative width selects a signed
 operand. The boolean returned by a checked call indicates presence.
 Read the word on success. An overflowing call always sets the word
 and returns the overflow flag. Read it before the next call.
@@ -1256,7 +1256,7 @@ The playground parses a bundled library with its own prefix in `playground/worke
 
 ## Typed JSON
 
-Native and compiled web builds share [json.rs](../stdlib/modules/json.rs) and the RustV scanner. Web and base portable targets use `stdlib/modules/json/record_binding.rs` and `record_collections.rs` to bind RustV records directly to typed slots. Check a custom kit with `python3 tests/sdk/portable_sdk.py build/base-kit` after `python3 tools/build_portable_sdk.py --headless --output build/base-kit`. `bootstrap/map_serde.rs` handles list, box, set and map newtypes for native hosts. Keep `bootstrap/value_types.rs` independent of host traits so an embedded module needs no dependency. Check `tests/library/json_snapshots.py` and `tests/sdk/shared_sync.py`. In the playground, [json_input.rs](../playground/json_input.rs) calls the RustV scanner and preserves real digits and exact integers. It sends keys in order with an escape marker so a record sees repeated fields and a typed map can validate literal keys. A tree conversion has only the decoded names. The interpreter passes the expected type from annotated bindings, function returns, arguments and branches to [json.js](../playground/json.js). An untyped decode needs a concrete destination. Run `node tests/browser/typed_json.cjs build/lantern-local` after rebuilding the manual and engine SDK. The plain command checks the playground alone.
+Native and compiled web builds share [json.rs](../stdlib/modules/json.rs) and the RustV scanner. Web and base portable targets use `stdlib/modules/json/record_binding.rs` and `record_collections.rs` to bind RustV records directly to typed slots. Check a custom kit with `python3 tests/sdk/portable_sdk.py build/base-kit` after `python3 tools/build_portable_sdk.py --headless --output build/base-kit`. `bootstrap/map_serde.rs` handles list, box, set and map newtypes for native hosts. Keep `bootstrap/value_types.rs` independent of host traits so an embedded module needs no dependency. Check `tests/library/json_snapshots.py` and `tests/sdk/shared_sync.py`. In the playground, [json_input.rv](../playground/wasm/json_input.rv) calls the RustV scanner and preserves real digits and exact integers. It sends keys in order with an escape marker so a record sees repeated fields and a typed map can validate literal keys. A tree conversion has only the decoded names. The interpreter passes the expected type from annotated bindings, function returns, arguments and branches to [json.js](../playground/json.js). An untyped decode needs a concrete destination. Run `node tests/browser/typed_json.cjs build/lantern-local` after rebuilding the manual and engine SDK. The plain command checks the playground alone.
 
 ## Saves and desktop integration
 
@@ -1652,7 +1652,7 @@ conditional requests. The same two digits can select 1970 or 2070 and
 the corresponding weekday must change. In the default policy an explicit
 `Retry-After` takes precedence over the rate-limit reset timestamp.
 
-`emit-sync` embeds `url.ip`, `url.Ip`, `url.segment` and `url.decode_segment` from `core/url/url.rv` and `core/url/url_address.rv`. The decoder assembles UTF-8 scalars directly. It continues scanning after a bad scalar so malformed escapes keep priority. Keep the restricted calls in `bootstrap/parser.rs`, `tools/target_matrix.py`, `playground/sdk.js`, `playground/bridge.rs` and the [import table](../docs/embedded.md#scope) in sync. Run `python3 tests/stages/synchronous_ip.py` and compare `tests/programs/network/url_segments.rv` with `python3 tests/sdk/language_programs.py --playground`.
+`emit-sync` embeds `url.ip`, `url.Ip`, `url.segment` and `url.decode_segment` from `core/url/url.rv` and `core/url/url_address.rv`. The decoder assembles UTF-8 scalars directly. It continues scanning after a bad scalar so malformed escapes keep priority. Keep the restricted calls in `bootstrap/parser.rs`, `tools/target_matrix.py`, `playground/sdk.js`, `playground/wasm/bridge.rv` and the [import table](../docs/embedded.md#scope) in sync. Run `python3 tests/stages/synchronous_ip.py` and compare `tests/programs/network/url_segments.rv` with `python3 tests/sdk/language_programs.py --playground`.
 
 Native, web and browser programs share the URL record and [WHATWG parsing rules](https://url.spec.whatwg.org/#url-parsing) in `core/url/url_value.rv`. `stdlib/modules/url.rs` links the existing RustV NFC implementation. `tools/idna_tables.py UCD.zip IdnaMappingTable.txt` checks the pinned Unicode 18 tables. Use `python3` to run it and pass `--write` to regenerate. Retain rejection of malformed `xn--` domains even on the ASCII fast path. `core/url/url_transport.rv` supplies HTTP, Git and WebSocket policy. Git also checks the origin against the transport parser before accepting a remote.
 

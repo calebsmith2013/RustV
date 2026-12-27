@@ -8,8 +8,15 @@ $(VISUAL_MODULES): build/visual/%.rs: native/visual/%.rv build/rustv-import $(GE
 	@mkdir -p $(@D)
 	$(call emit_source,build/rustv-import --project lower $<,,,stdout)
 
-WEB_SDK_SOURCES := build/visual/polygons.rs build/visual/replay_keys.rs build/visual/clips.rs build/sound.rs $(wildcard \
-    playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,hash/auth.rs cli.rs \
+# The WebAssembly crate and its nested modules live together so relative
+# module paths resolve the same way in every SDK and documentation build.
+PLAYGROUND_BINDINGS := $(patsubst playground/wasm/%.rv,build/playground/%.rs,$(sort $(wildcard playground/wasm/*.rv)))
+$(PLAYGROUND_BINDINGS): build/playground/%.rs: playground/wasm/%.rv build/rustv-import $(GENERATOR_RULES) mk/playground.mk
+	@mkdir -p $(@D)
+	$(call emit_source,build/rustv-import --project lower $<,,,stdout)
+
+WEB_SDK_SOURCES := build/visual/polygons.rs build/visual/replay_keys.rs build/visual/clips.rs build/sound.rs \
+    $(PLAYGROUND_BINDINGS) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,hash/auth.rs cli.rs \
     csv/csv_format.rs docopt.rs hash.rs json/record_nodes.rs \
     stats.rs stats/stats_series.rs storage.rs toml_host.rs uuid.rs) \
     bootstrap/texture.rs $(SDL_ADAPTERS) $(IMAGE_ADAPTERS)
@@ -74,5 +81,5 @@ build/lantern_art.rs: core/lantern/lantern_art.rv core/lantern/lantern_math.rv c
 	$(call emit_source,build/rustv0 emit-module $(filter %.rv,$^))
 
 build/rustv-frontend.wasm: $(COMPILER_SOURCES) $(STAGE1) $(WEB_SDK_SOURCES) build/lantern_art.rs build/sdl_api.rs \
-    build/bytes.rs build/checksum.rs build/hash.rs build/digests.rs build/vendor.toml tools/build_web_frontend.py
+    build/bytes.rs build/checksum.rs build/hash.rs build/digests.rs web/sdk_build.rv tools/build_web_frontend.py tools/vendor_sdk.py
 	python3 tools/build_web_frontend.py
