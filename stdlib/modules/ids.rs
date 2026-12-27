@@ -93,21 +93,22 @@ mod cuid {
 
         #[cfg(windows)]
         pub(super) async fn rv_machine_name() -> Option<String> {
-            use windows_sys::Win32::System::SystemInformation::{
-                ComputerNamePhysicalDnsHostname, GetComputerNameExW,
-            };
+            const PHYSICAL_DNS_HOSTNAME: i32 = 5;
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn GetComputerNameExW(kind: i32, name: *mut u16, size: *mut u32) -> i32;
+            }
             let mut name = [0u16; 256];
             let mut size = name.len() as u32;
-            // The API receives the writable capacity in UTF-16 code units
+            // SAFETY: Windows receives the writable capacity in UTF-16 units
             // and returns a count excluding the terminator on success.
             let ok = unsafe {
-                GetComputerNameExW(
-                    ComputerNamePhysicalDnsHostname,
-                    name.as_mut_ptr(),
-                    &mut size,
-                )
+                GetComputerNameExW(PHYSICAL_DNS_HOSTNAME, name.as_mut_ptr(), &mut size)
             };
-            (ok != 0).then(|| String::from_utf16_lossy(&name[..size as usize]))
+            if ok == 0 {
+                return None;
+            }
+            Some(String::from_utf16_lossy(name.get(..size as usize)?))
         }
 
         #[cfg(not(any(unix, windows)))]

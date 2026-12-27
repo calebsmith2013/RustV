@@ -961,6 +961,12 @@ On Linux, `core/system/metric_text.rv` budgets one extra byte and counts the
 first LF when reading one line. Open files with the package's existing
 platform checks. Only `stdlib/metric_text.rs` can discard a suffix from
 these single-use files. A shared cursor needs the buffered stream path.
+Windows terminal and prompt adapters share `_console_window` and
+`_console_hidden` in `core/io/io_read.rv`. Widen both signed coordinates
+before measuring an inclusive window. Restore the exact original mode
+after a hidden prompt. Check `tests/programs/runtime/console_layout.c`
+with `x86_64-w64-mingw32-gcc -std=c11 -fsyntax-only` and exercise
+`python3 tools/contracts.py stdlib.io_policy stdlib.terminal`.
 Keep `io_read` and `io_prefix` together in `stdlib.io_policy`. The discovery test in `tests/contract_runner.py` checks both source paths and the bounded prefix property.
 Build both counter packages with `core/io/io_prefix.rv` and the metric
 source. Check `python3 tests/sdk/extend_portable_sdk.py KIT --package pressure_metrics`.

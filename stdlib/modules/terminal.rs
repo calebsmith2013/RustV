@@ -29,25 +29,34 @@ mod generated {
         #[cfg(windows)]
         pub(super) async fn rv_dimensions(stream: u64) -> Option<(u64, u64)> {
             use std::os::windows::io::AsRawHandle;
-            use windows_sys::Win32::System::Console::{
-                GetConsoleScreenBufferInfo, CONSOLE_SCREEN_BUFFER_INFO,
-            };
+            // tests/programs/runtime/console_layout.c checks the Windows
+            // layout. Only the four signed coordinates are interpreted.
+            #[repr(C)]
+            #[derive(Default)]
+            struct ScreenInfo {
+                buffer_and_cursor: [i16; 4],
+                attributes: u16,
+                window: [i16; 4],
+                maximum: [i16; 2],
+            }
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn GetConsoleScreenBufferInfo(handle: *mut std::ffi::c_void, info: *mut ScreenInfo) -> i32;
+            }
             let handle = match stream {
                 0 => std::io::stdin().as_raw_handle(),
                 1 => std::io::stdout().as_raw_handle(),
                 2 => std::io::stderr().as_raw_handle(),
                 _ => return None,
             };
-            let mut info = CONSOLE_SCREEN_BUFFER_INFO::default();
-            // The process owns the standard handle. The API borrows the
+            let mut info = ScreenInfo::default();
+            // SAFETY: the process owns the standard handle. The API borrows the
             // pointer only during the call, including for redirected handles.
             if unsafe { GetConsoleScreenBufferInfo(handle, &mut info) } == 0 {
                 return None;
             }
-            let rect = info.srWindow;
-            let width = i32::from(rect.Right) - i32::from(rect.Left) + 1;
-            let height = i32::from(rect.Bottom) - i32::from(rect.Top) + 1;
-            Some((width.try_into().ok()?, height.try_into().ok()?))
+            let [left, top, right, bottom] = info.window;
+            crate::io::rv__console_window(left, top, right, bottom)
         }
 
         #[cfg(not(any(unix, windows)))]

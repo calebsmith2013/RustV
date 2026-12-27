@@ -522,3 +522,26 @@ fn test_borrowed_blocks() -> result<unit> {
         ok(())
     })
 }
+
+fn test_console_window_and_echo() -> result<unit> {
+    trials(|n| {
+        let mode = option_unwrap_or(to_u32(n%4294967296),0u32);
+        let quiet = _console_hidden(mode);
+        test.equal(quiet & 4u32,0u32);
+        test.equal(quiet | 4u32,mode | 4u32);
+        test.equal(_console_hidden(quiet),quiet);
+        let width = n%20000+1;
+        let height = n%9000+1;
+        let left = option_unwrap_or(to_i16(n%512),0i16);
+        let top = option_unwrap_or(to_i16(n%256),0i16);
+        let right = left+option_unwrap_or(to_i16(width-1),0i16);
+        let bottom = top+option_unwrap_or(to_i16(height-1),0i16);
+        test.equal(_console_window(left,top,right,bottom),some((width,height)));
+        test.equal(_console_window(left,top,left,top),some((1,1)));
+        test.equal(_console_window(0i16,1i16,1i16,0i16),none());
+        test.equal(_console_window(1i16,0i16,0i16,1i16),none());
+        let low = -32767i16-1i16;
+        test.equal(_console_window(low,low,32767i16,32767i16),some((65536,65536)));
+        ok(())
+    })
+}

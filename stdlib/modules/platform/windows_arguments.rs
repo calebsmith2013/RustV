@@ -3,7 +3,11 @@
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
-use windows_sys::Win32::System::Environment::GetCommandLineW;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetCommandLineW() -> *mut u16;
+}
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/windows_arguments.rs"));
 

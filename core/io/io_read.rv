@@ -285,3 +285,16 @@ fn read_remaining(int capacity, mut fn(int) -> result<option<int>> receive) -> r
     _collect_input(0xffffffffffffffff,capacity,false,receive)?;
     ok(())
 }
+
+// A Windows SMALL_RECT has signed 16-bit, inclusive endpoints. Widen
+// both coordinates before subtraction and reject an inverted window.
+fn _console_window(i16 left, i16 top, i16 right, i16 bottom) -> option<(int,int)> {
+    if left > right || top > bottom { return none(); }
+    let columns = to_i32(right)? - to_i32(left)? + 1i32;
+    let rows = to_i32(bottom)? - to_i32(top)? + 1i32;
+    some((to_int(columns)?,to_int(rows)?))
+}
+
+// Temporarily clear ENABLE_ECHO_INPUT alone. The host restores the exact
+// original mode on every exit from a secret input prompt.
+fn _console_hidden(u32 mode) -> u32 { mode & 0xfffffffbu32 }
