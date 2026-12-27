@@ -148,3 +148,57 @@ pub fn rv_status_report(PathBuf root, int limit) -> TaskFuture<result<StatusRepo
             .map_err(|e| e.to_string())
     }))
 }
+
+// Check all local tips against the union of the recorded remote histories.
+// Classify ASCII namespaces before peeling. Lossy display cannot change a
+// namespace, and the original reference supplies the object ID.
+fn local_history(&Repository repo) -> result<bool, git2::Error> {
+    let mut walk = repo.revwalk()?;
+    for item in repo.references()? {
+        let reference = item?;
+        let name = String::from_utf8_lossy(reference.name_bytes());
+        let remote = rustv::rv__export_remote(name.into_owned())
+            .map_err(|message| git2::Error::from_str(&message))?;
+        let tip = reference.peel_to_commit().map_err(|error| git2::Error::from_str(&format!(
+            "refusing cleanup because a Git reference cannot be verified as a commit: {error}"
+        )))?.id();
+        if remote { walk.hide(tip)?; } else { walk.push(tip)?; }
+    }
+    walk.next().transpose().map(|id| is_some(id))
+}
+
+// Present a read-only view to the storage package. Only the SDK adapter
+// depends on the underlying repository, status and revision-walk types.
+#[doc(hidden)]
+pub fn verify_export(
+    &std::path::Path path, &str chosen, &str alternate, option<&str> expected,
+) -> result<(), text> {
+    use rustv::rv__ExportCheck as Check;
+    let message = |e: git2::Error| e.to_string();
+    let repo = open_repository(path).map_err(message)?;
+    let origin = repo.find_remote("origin").map_err(message)?;
+    let address = origin.url().map_err(message)?;
+    let inspect = |step| -> result<bool, git2::Error> {
+        match step {
+            Check::v_Changed => {
+                let mut options = git2::StatusOptions::new();
+                options.include_untracked(true).include_ignored(true)
+                    .recurse_untracked_dirs(true).exclude_submodules(false);
+                ok(!is_empty(repo.statuses(some(&mut options))?))
+            }
+            Check::v_Busy => ok(repo.state() != git2::RepositoryState::Clean),
+            Check::v_Detached => repo.head_detached(),
+            Check::v_Linked => ok(repo.is_worktree() || !is_empty(repo.worktrees()?)),
+            Check::v_Local => local_history(&repo),
+        }
+    };
+    rustv::rv__export_ready(
+        address.to_owned(), chosen.to_owned(), alternate.to_owned(), expected.map(str::to_owned),
+        || path.display().to_string(),
+        |step| inspect(step).map_err(message),
+        || {
+            let head = repo.head().map_err(message)?;
+            ok((head.is_branch(), head.target().map(|id| id.to_string())))
+        },
+    )
+}

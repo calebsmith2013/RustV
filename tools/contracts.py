@@ -1261,6 +1261,10 @@ def run_adapter_batch(suites, args, root, driver, env, measurement):
         interrupted = {}
         if suite["name"] == contract_adapters.RUNTIME:
             env["RUSTV_TASK_SNAPSHOT"] = str(work / "runtime-tasks.json")
+        if suite["name"] == contract_adapters.GIT_EXPORTS:
+            git_fixture(work / "history.git")
+            env["RUSTV_CONTRACT_FORWARD"] = str(work / "forward-checkout")
+            env["RUSTV_CONTRACT_ORIGIN"] = (work / "history.git").resolve().as_uri()
         code, (results, details) = invoke([app], work, env, args.timeout, local, interrupted=interrupted)
         if local is not None:
             sources = contract_adapters.SOURCES[suite["name"]].values()

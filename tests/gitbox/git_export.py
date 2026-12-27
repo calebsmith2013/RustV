@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: GPL-3.0-only
+"""Exercise the read-only export checks with real local references and worktrees."""
+from pathlib import Path
+import os
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def check(driver, work):
+    binary = work / ("check.exe" if os.name == "nt" else "check")
+    subprocess.run([driver, "build", "--sdk-only", ROOT / "tests/programs/storage/git_export.rv",
+                    "-o", binary], check=True, cwd=ROOT, timeout=180)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(HOME=str(work), GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_ALLOW_PROTOCOL="file", GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
+               GIT_AUTHOR_EMAIL="test@example.test", GIT_COMMITTER_EMAIL="test@example.test")
+    repo = work / "checkout"
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=repo, env=env, text=True, timeout=30).strip()
+
+    def expect(message, selected="source", alternate=""):
+        line = subprocess.check_output([binary, selected, alternate], env=env, text=True, cwd=repo,
+                                       timeout=30).strip()
+        assert message in line, (line, message)
+
+    repo.mkdir()
+    git("init", "-q", "-b", "main")
+    git("remote", "add", "origin", "source")
+    (repo / ".gitignore").write_text("ignored\n", encoding="utf-8")
+    git("add", ".gitignore")
+    git("commit", "-qm", "seed")
+    base = git("rev-parse", "HEAD")
+    expect("not reachable")
+    git("update-ref", "refs/remotes/origin/main", base)
+    expect("eligible")
+    expect("eligible", "other", "source")
+    expect("origin differs", "other")
+    for name in ("untracked", "ignored"):
+        file = repo / name
+        file.touch()
+        expect("modified, untracked, or ignored")
+        file.unlink()
+    tracked = repo / ".gitignore"
+    tracked.write_text("edited\n", encoding="utf-8")
+    expect("modified, untracked, or ignored")
+    git("stash", "push", "-q")
+    expect("stashed work")
+    git("stash", "clear")
+    git("switch", "-q", "--detach")
+    expect("detached HEAD")
+    git("switch", "-q", "main")
+    other = work / "linked"
+    git("worktree", "add", "-q", "-b", "other", str(other))
+    expect("linked worktrees")
+    git("worktree", "remove", str(other))
+    git("update-ref", "refs/notes/extra", base)
+    expect("additional local Git references")
+    git("update-ref", "-d", "refs/notes/extra")
+    git("tag", "blob", git("rev-parse", "HEAD:.gitignore"))
+    expect("cannot be verified as a commit")
+    git("tag", "-d", "blob")
+    git("switch", "-q", "other")
+    git("commit", "--allow-empty", "-qm", "unpublished")
+    git("switch", "-q", "main")
+    expect("not reachable")
+    git("tag", "-a", "annotated", "-m", "keep", "other")
+    tip = git("rev-parse", "other")
+    git("branch", "-D", "other")
+    expect("not reachable")
+    git("update-ref", "refs/remotes/peer/side", tip)
+    expect("eligible")
+    assert git("rev-parse", "HEAD") == base and not git("status", "--porcelain")
+    print(driver.name, "checked ignored files, private refs, annotated tags, stashes and reachability")
+
+
+if __name__ == "__main__":
+    for name in sys.argv[1:] or ["build/rustv2"]:
+        with tempfile.TemporaryDirectory(prefix="Git export ", dir=ROOT / "build") as folder:
+            check(Path(name).resolve(), Path(folder))

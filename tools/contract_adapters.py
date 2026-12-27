@@ -14,6 +14,7 @@ SYSTEM = "stdlib.system_handles"
 RUNTIME = "stdlib.runtime_dispatch"
 CHANNEL = "stdlib.channel_errors"
 PARQUET = "stdlib.parquet_records"
+GIT_EXPORTS = "stdlib.git_exports"
 JSON_DIRECT = "stdlib.json_direct"
 JSON_SERDE = "stdlib.json_serde"
 JSON_SCAN = ("bytes/utf8_decode", "json/json_string", "json/json_path", "json/json_scan",
@@ -76,6 +77,7 @@ HOST = {
     CHANNEL: "tests/contracts/channel_fixture.rv",
     PCM: "tests/contracts/pcm_fixture.rv",
     PARQUET: "tests/contracts/parquet_fixture.rv",
+    GIT_EXPORTS: "tests/contracts/git_export_fixture.rv",
     SOCKET: "tests/contracts/socket_fixture.rv",
     RETRY: "tests/contracts/socket_retry_fixture.rv",
     READY: "tests/contracts/socket_ready_fixture.rv",
@@ -140,6 +142,7 @@ SOURCES = {
     CHANNEL: {"errors.rs": "stdlib/modules/task/task_error.rv"},
     # The typed row API is part of the SDK. No separately linked copy.
     PARQUET: {},
+    GIT_EXPORTS: {},
     SOCKET: {"wire.rs": "stdlib/modules/net/socket_io.rv"},
     PIPES: {"pipe_jobs.rs": "stdlib/modules/platform/pipe_jobs.rv"},
     PIPE_QUEUE: {"windows_pipe.rs": "stdlib/modules/platform/windows_pipe.rv"},

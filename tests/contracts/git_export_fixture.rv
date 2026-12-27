@@ -1,0 +1,31 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Call the installed Git adapter on a worker, without removing any files.
+use rustv_std::prelude::*;
+
+mod host {
+    use std::path::PathBuf;
+
+    // Keep the same check as Gitbox, including a second check of the exported tip.
+    pub async fn rv_verify_export(PathBuf path, text chosen, text alternate,
+                                  option<text> expected) -> result<(), text> {
+        await_rust(rustv_std::worker(move || {
+            rustv_modules::git::verify_export(&path, &chosen, &alternate, expected.as_deref())
+        }))
+    }
+}
+
+include!("contract.rs");
+
+// Use the standard replay and result markers for this single adapter trial.
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(problem) = await_rust(rv_test_git_exports()) {
+            eprintln!("{problem}");
+            eprintln!("FAILED  test_git_exports");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_git_exports");
+        std::process::ExitCode::SUCCESS
+    }))
+}

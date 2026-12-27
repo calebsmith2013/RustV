@@ -54,3 +54,47 @@ fn apply_update(bool local, fn() -> result<bool> upstream, fn() -> result<text> 
     publish()?;
     ok("pulled")
 }
+
+// Verify one export before cleanup and again after moving the directory.
+// Each observation can fail. A refusal must stop the remaining probes.
+eq enum _ExportCheck { Changed, Busy, Detached, Linked, Local }
+
+// Disallow a missing origin, even when a caller has no alternate URL.
+fn _export_ready(text origin, text chosen, text alternate, option<text> expected,
+                 fn() -> text path, mut fn(_ExportCheck) -> result<bool> inspect,
+                 fn() -> result<(bool,option<text>)> head) -> result<unit> {
+    if origin=="" || (origin!=chosen && origin!=alternate) {
+        return err("checkout origin differs from the selected repository");
+    }
+    if inspect(_ExportCheck::Changed)? {
+        return err("refusing to delete "+path()+" because it has modified, untracked, or ignored files");
+    }
+    if inspect(_ExportCheck::Busy)? {
+        return err("refusing cleanup because a Git operation is in progress");
+    }
+    if inspect(_ExportCheck::Detached)? {
+        return err("refusing cleanup because the checkout has a detached HEAD");
+    }
+    if inspect(_ExportCheck::Linked)? {
+        return err("refusing cleanup because linked worktrees depend on this checkout");
+    }
+    let (branch,actual) = head()?;
+    if !branch || (is_some(expected) && actual!=expected) {
+        return err("checkout HEAD differs from the verified export");
+    }
+    if inspect(_ExportCheck::Local)? {
+        return err("refusing cleanup because local commits are not reachable from any remote-tracking reference");
+    }
+    ok(())
+}
+
+// Only a remote-tracking reference can exclude commits from a reachability
+// check. Local branches and tags contribute tips, even when not checked out.
+fn _export_remote(text name) -> result<bool> {
+    if name=="refs/stash" {
+        return err("refusing cleanup because the checkout contains stashed work");
+    }
+    if utf8.starts_with(name,"refs/remotes/") { return ok(true); }
+    if utf8.starts_with(name,"refs/heads/") || utf8.starts_with(name,"refs/tags/") { return ok(false); }
+    err("refusing cleanup because the checkout contains additional local Git references")
+}

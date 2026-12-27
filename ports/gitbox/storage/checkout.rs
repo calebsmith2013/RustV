@@ -141,89 +141,12 @@ impl ExportedCheckout {
         {
             return Err("checkout has no private Git directory".into());
         }
-        let repo = rustv_modules::git::open_repository(path).map_err(|e| e.to_string())?;
-        let verify = || -> Result<(), git2::Error> {
-            let origin = repo.find_remote("origin")?;
-            let addr = origin.url()?;
-            if addr.is_empty() || (addr != self.origin && addr != self.other_origin) {
-                return Err(git2::Error::from_str(
-                    "checkout origin differs from the selected repository",
-                ));
-            }
-            let mut status = git2::StatusOptions::new();
-            status
-                .include_untracked(true)
-                .include_ignored(true)
-                .recurse_untracked_dirs(true)
-                .exclude_submodules(false);
-            if !repo.statuses(Some(&mut status))?.is_empty() {
-                return Err(git2::Error::from_str(&format!(
-                    "refusing to delete {} because it has modified, untracked, or ignored files",
-                    path.display()
-                )));
-            }
-            if repo.state() != git2::RepositoryState::Clean {
-                return Err(git2::Error::from_str(
-                    "refusing cleanup because a Git operation is in progress",
-                ));
-            }
-            if repo.head_detached()? {
-                return Err(git2::Error::from_str(
-                    "refusing cleanup because the checkout has a detached HEAD",
-                ));
-            }
-            if repo.is_worktree() || !repo.worktrees()?.is_empty() {
-                return Err(git2::Error::from_str(
-                    "refusing cleanup because linked worktrees depend on this checkout",
-                ));
-            }
-            let head = repo.head()?;
-            if !head.is_branch()
-                || self.commit.as_ref().is_some_and(|expected| {
-                    head.target().is_none_or(|id| id.to_string() != *expected)
-                })
-            {
-                return Err(git2::Error::from_str(
-                    "checkout HEAD differs from the verified export",
-                ));
-            }
-
-            // Protect all locally held history. A branch or annotated tag
-            // can safely point to an ancestor of any recorded remote tip.
-            let mut walk = repo.revwalk()?;
-            for reference in repo.references()? {
-                let reference = reference?;
-                let name = reference.name_bytes();
-                if name == b"refs/stash" {
-                    return Err(git2::Error::from_str(
-                        "refusing cleanup because the checkout contains stashed work",
-                    ));
-                }
-                let remote = name.starts_with(b"refs/remotes/");
-                if !remote && !name.starts_with(b"refs/heads/") && !name.starts_with(b"refs/tags/")
-                {
-                    return Err(git2::Error::from_str(
-                        "refusing cleanup because the checkout contains additional local Git references",
-                    ));
-                }
-                let tip = reference.peel_to_commit().map_err(|err| git2::Error::from_str(&format!(
-                    "refusing cleanup because a Git reference cannot be verified as a commit: {err}"
-                )))?.id();
-                if remote {
-                    walk.hide(tip)?;
-                } else {
-                    walk.push(tip)?;
-                }
-            }
-            if let Some(commit) = walk.next() {
-                commit?;
-                return Err(git2::Error::from_str(
-                    "refusing cleanup because local commits are not reachable from any remote-tracking reference",
-                ));
-            }
-            Ok(())
-        };
-        verify().map_err(|e| e.to_string())
+        rustv_modules::git::verify_export(
+            path,
+            &self.origin,
+            &self.other_origin,
+            self.commit.as_deref(),
+        )
     }
 }
 pub fn check_export_cleanup(

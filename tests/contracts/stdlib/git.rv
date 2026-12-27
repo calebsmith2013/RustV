@@ -1204,3 +1204,67 @@ fn test_clone_retry_reports() -> result<unit> {
         ok(())
     })
 }
+
+// An export may only be removed from its original, unmodified checkout.
+// Test every early refusal and propagate failures without opening later probes.
+fn test_git_export_checks() -> result<unit> {
+    trials(|n| {
+        let origin = "repo-"+int_text(n);
+        let hash = "commit-"+int_text(n);
+        let expected = if n%2==0 { some(hash) } else { none() };
+        let alternate = "ssh-"+origin;
+        let address = if n%2==0 { alternate } else { origin };
+        let steps = [_ExportCheck::Changed,_ExportCheck::Busy,_ExportCheck::Detached,
+                     _ExportCheck::Linked,_ExportCheck::Local];
+        let messages = ["refusing to delete here because it has modified, untracked, or ignored files",
+            "refusing cleanup because a Git operation is in progress",
+            "refusing cleanup because the checkout has a detached HEAD",
+            "refusing cleanup because linked worktrees depend on this checkout",
+            "refusing cleanup because local commits are not reachable from any remote-tracking reference"];
+        for i in 0..5 {
+            let mut calls = list<_ExportCheck>();
+            let issue = _export_ready(address,origin,alternate,expected,|| "here",|step| {
+                push(calls,step);
+                ok(step==steps[i])
+            },|| ok((true,some(hash))));
+            test.equal(issue,err(messages[i]));
+            test.equal(list_len(calls),i+1);
+            for j in 0..i+1 { test.equal(calls[j],steps[j]); }
+            let failed = _export_ready(address,origin,alternate,expected,|| "here",|step| {
+                if step==steps[i] { return err("read failed"); }
+                ok(false)
+            },|| ok((true,some(hash))));
+            test.equal(failed,err("read failed"));
+        }
+        test.equal(_export_ready(address,origin,alternate,expected,|| "",|step| ok(false),
+                   || ok((true,some(hash)))),ok(()));
+        for bad in ["","different"] {
+            test.equal(_export_ready(bad,origin,"",expected,|| "",|step| err("inspected"),
+                       || err("read HEAD")),err("checkout origin differs from the selected repository"));
+        }
+        for bad in [(false,some(hash)),(true,none()),(true,some(hash+"!"))] {
+            test.equal(_export_ready(origin,origin,"",some(hash),|| "",|step| {
+                if step==_ExportCheck::Local { return err("walked"); }
+                ok(false)
+            },|| ok(bad)),err("checkout HEAD differs from the verified export"));
+        }
+        test.equal(_export_ready(origin,origin,"",none(),|| "",|step| ok(false),
+                   || err("missing HEAD")),err("missing HEAD"));
+        ok(())
+    })
+}
+
+fn test_git_export_references() -> result<unit> {
+    trials(|n| {
+        let label = "work/雪-"+int_text(n);
+        for prefix in ["refs/heads/","refs/tags/"] {
+            test.equal(_export_remote(prefix+label),ok(false));
+        }
+        test.equal(_export_remote("refs/remotes/"+label),ok(true));
+        test.equal(_export_remote("refs/stash"),err("refusing cleanup because the checkout contains stashed work"));
+        for name in ["HEAD","refs/remotes","refs/stash/"+label,"refs/notes/"+label,"refs/tags-extra/"+label] {
+            test.equal(_export_remote(name),err("refusing cleanup because the checkout contains additional local Git references"));
+        }
+        ok(())
+    })
+}

@@ -8,7 +8,6 @@ license = "GPL-3.0-only"
 path = "../../../ports/gitbox/storage/lib.rs"
 
 [dependencies]
-git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2", "https", "ssh"] }
 rustv_parquet = { path = "../../parquet" }
 rustv_modules = { path = "../../modules", default-features = false, features = ["full"] }
 rustv_std = { path = "../.." }

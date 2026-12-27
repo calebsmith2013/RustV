@@ -28,6 +28,7 @@ check-gitbox: gitbox build/gitbox-research-export
 	python3 tests/gitbox/gitbox_dataset.py build/gitbox
 	python3 tests/gitbox/gitbox_binary.py build/gitbox
 	python3 tests/gitbox/gitbox_receipts.py build/gitbox
+	python3 tests/gitbox/git_export.py build/rustv1
 	python3 tests/gitbox/gitbox_retirement.py build/gitbox
 	python3 tests/gitbox/gitbox_prune.py build/gitbox
 	python3 tests/gitbox/gitbox_shard_recovery.py build/gitbox

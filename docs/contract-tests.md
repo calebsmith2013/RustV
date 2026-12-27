@@ -887,6 +887,12 @@ RustV files, the Unicode tables, the RustV tests and `tests/contracts/kernel_hos
 includes uncommitted edits. It does not identify the compiler binary,
 generated SDK, Rust host code outside the test adapter or build flags.
 
+Run `python3 tools/contracts.py stdlib.git_exports --stage 2 --cases 128`
+to verify Gitbox export eligibility against a private local history. Before
+fetching, the checkout has a commit that no remote-tracking reference can
+reach. After fetching its descendant, either configured address must match
+and the exported tip must still agree. The test never deletes a checkout.
+
 Run `python3 tools/contracts.py stdlib.git stdlib.test --stage 2 --cases 256 --seed 761399`
 to check Git and the assertion library. The [Git tests](../tests/contracts/stdlib/git.rv)
 read a temporary repository with known file names and tree sizes.

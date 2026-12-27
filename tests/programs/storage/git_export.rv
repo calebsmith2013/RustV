@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Report eligibility only. This fixture never removes a checkout.
+use sdk gitbox_storage;
+use std io;
+
+fn main() -> result<unit> {
+    let argv = args();
+    let origin = path_text(argv[0])?;
+    let alternate = path_text(argv[1])?;
+    let checked = await_rust(gitbox_storage.check_export_cleanup(path("."), origin, alternate));
+    if let err(issue) = checked { return io.write_line(issue); }
+    io.write_line("eligible")
+}

@@ -187,6 +187,7 @@ for suite_name, required in {
                                 "stdlib/runtime/unix.rv", "stdlib/runtime/callbacks.rv",
                                 "stdlib/runtime/executor.rv", "core/fs/unix_open.rv"},
     "stdlib.parquet_records": {"tests/contracts/parquet_fixture.rv"},
+    "stdlib.git_exports": {"tests/contracts/git_export_fixture.rv"},
     "stdlib.metric_adapters": {"tests/contracts/metric_fixture.rv", "tests/contracts/metric_devices.rv",
                                "core/system/host_counters.rv", "core/system/volume_roots.rv",
                                "core/system/windows_counters.rv", *contract_coverage.METRIC_ADAPTERS.values()},
@@ -2148,6 +2149,12 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([records], replay, None, frozen)
     assert records["passed"], records["error"]
     assert records["results"]["test_parquet_records"]["inputs"] == 1
+    exports, = contracts.select(report["suites"], ["stdlib.git_exports"])
+    assert exports["properties"] == ["test_git_exports"]
+    assert {"git.open", "git.head", "git.fetch_update_at"} <= set(exports["calls"])
+    contracts.run_batch([exports], replay, None, frozen)
+    assert exports["passed"], exports["error"]
+    assert exports["results"]["test_git_exports"]["inputs"] == 1
     assert adapters["library"]["executed"] == 0
     assert adapters["library"]["source_only"] == [
         "core/bytes/encoding_sync.rv/bytes", "core/bytes/encoding_sync.rv/text",

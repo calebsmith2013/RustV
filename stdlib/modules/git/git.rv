@@ -782,7 +782,7 @@ pub fn rv_working_files(PathBuf root) -> TaskFuture<result<RvList<text>, text>> 
 mod worktree_status {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/host_git_status.rs"));
 }
-pub use worktree_status::{rv_status_report, StatusPath, StatusReport};
+pub use worktree_status::{rv_status_report, verify_export, StatusPath, StatusReport};
 
 mod history_query {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/host_git_history.rs"));

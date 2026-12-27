@@ -105,6 +105,8 @@ entries are ready.
 
 - `fetch_update_at` rechecks both the selected remote name and address. `fetch_update` reads shorthand only when the status needs it. A missing upstream reports the local branch. A combined anonymous or credentialed fast-forward must carry the exact URL requested by the caller. The combined `git.update` still returns the short legacy status or an error when there is no upstream.
 
+- `core/git/git_update.rv` checks the export origin, checkout state, saved HEAD and reachability before Gitbox cleanup. Keep the checks before and after quarantine in `ports/gitbox/storage/checkout.rs`. `stdlib/modules/git/git_status.rv` reads status including ignored files and walks commits from every local branch and tag, hiding only remote-tracking tips. Run `python3 tools/contracts.py stdlib.git stdlib.git_exports` and `python3 tests/gitbox/git_export.py build/rustv1`.
+
 - `apply_update` verifies local and tracking references under one libgit2 transaction before repeating the preflight. Keep those locks through safe checkout and reference publication. Run `python3 tests/library/git_updates.py` to exercise changes between inspection and application.
 
 - `worktrees` chooses a branch, a twelve-character detached commit ID or a directory label. `working_files` streams both index and untracked paths into an ordered set. The host skips invalid UTF-8, retains the index even for missing files and reads object sizes without loading blobs.

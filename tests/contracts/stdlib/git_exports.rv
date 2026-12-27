@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std env;
+use std git;
+use std test;
+
+// Ask the SDK about eligibility only. The checkout stays in the trial directory.
+host fn verify_export(path root, text chosen, text alternate, option<text> expected) -> result<unit>;
+
+// The empty checkout has a local commit and no remote-tracking references.
+// Fetch its descendant without moving HEAD, then recheck the recorded tip.
+fn test_git_exports() -> result<unit> {
+    let some(root) = env.path("RUSTV_CONTRACT_FORWARD") else { return err("missing checkout fixture"); };
+    let some(origin) = env.get("RUSTV_CONTRACT_ORIGIN") else { return err("missing local origin"); };
+    let repo = git.open(root)?;
+    let tip = git.head(repo)?.commit;
+    test.equal(verify_export(root,origin,"",none()),
+        err("refusing cleanup because local commits are not reachable from any remote-tracking reference"));
+    test.equal(git.fetch_update_at(repo,origin)?.status,"behind");
+    trials(|n| {
+        let other = origin + "-" + int_text(draw(n,0));
+        let chosen = if n%2==0 { origin } else { other };
+        let alternate = if n%2==0 { other } else { origin };
+        verify_export(root,chosen,alternate,some(tip))?;
+        test.equal(verify_export(root,chosen,alternate,some(tip+int_text(n))),
+            err("checkout HEAD differs from the verified export"));
+        test.equal(verify_export(root,other,"",none()),err("checkout origin differs from the selected repository"));
+        test.equal(git.head(repo)?.commit,tip);
+        ok(())
+    })
+}
