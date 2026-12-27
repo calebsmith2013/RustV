@@ -649,10 +649,8 @@ fn compare_stage_calls(Report catalog, list<Report> reports) -> result<StageCall
             if list_len(changed) == 0 { continue; }
             changed_cases += 1;
             differences += list_len(changed);
-            if list_len(details) == 12 { continue; }
             list_sort(changed);
             for hit in changed {
-                if list_len(details) == 12 { break; }
                 let mask = option_unwrap_or(map_get(seen,hit),0);
                 let which = [for stage in 0..3 if (mask & (1 << stage)) != 0 { int_text(stage) }];
                 push(details,TrialChange(plan.name,name,index,hit,which));
@@ -800,7 +798,9 @@ fn verify_stage_calls(Report catalog, list<path> files, text manifest, bool focu
         return ok(summary + f"\nAll three stages reached the same functions in each of {calls.properties} properties.");
     }
     let mut details = list<text>();
+    // Keep the terminal summary short. The offline pages use every pair.
     for item in calls.details {
+        if list_len(details) == 12 { break; }
         let label = item.suite + "/" + item.name;
         push(details,label + "  " + item.hit + "  stages " + text_join(item.stages,", "));
     }

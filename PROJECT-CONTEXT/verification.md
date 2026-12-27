@@ -2904,8 +2904,12 @@ indirect calls, after the full checks pass. Keep it optional. Timing can
 change which helpers run even with identical inputs. The
 `test_lab_full_review` fixture checks all six ways a function can occur on
 only one or two stages, empty and missing measurements, reordered calls
-and the twelve-line diagnostic limit. `publish_stages` reuses those
-verified reports and passes the same differences to all three pages.
+and the twelve-line diagnostic limit. Apply this limit only when formatting
+the terminal error. `publish_stages` passes all pairs to all three pages.
+`python3 tests/test_lab.py --browser` checks 53 pairs across two suites,
+including a suite found only on page two. Search and copy commands must
+use every matching pair. Hide the command when no runnable suite matches
+because an empty list of suites would select the entire catalog.
 
 Run `build/contracts/test-lab --export-stages build/contracts/stages build/contracts/full-2.json build/contracts/full-0.json build/contracts/full-1.json`
 with a fresh destination. In `tools/test_lab/verify.rv`, keep the three

@@ -390,6 +390,35 @@ def verify_review_command(work, original):
             assert "Focused comparison · 1 suite" in html
             assert "All three stages verified" not in html
             assert f"href='{name}' aria-current='page'" in html
+        # Stage 1 reaches two suites' worth of extra helpers. The last
+        # three pairs and their suite must be accessible beyond page one.
+        destination = work / "difference-review"
+        for path in inputs:
+            stage = json.loads(path.read_text(encoding="utf-8"))["stage"]
+            focused = json.loads(json.dumps(dict(catalog, stage=stage, suites=suites[:2])))
+            if stage == 1:
+                for suite, added in zip(focused["suites"], [
+                    [f"helper.{i:02d}" for i in range(50)],
+                    ["driver.start", "driver.stop", "driver.<end>'&"],
+                ]):
+                    result = suite["results"][suite["cases"][0]]
+                    for field in ("hits", "trial_hits"):
+                        result[field].extend(added)
+            path.write_text(json.dumps(focused), encoding="utf-8")
+        result = subprocess.run([LAB, "--verify-stage-calls", "--focused", *inputs], cwd=work,
+                                capture_output=True, text=True, timeout=45)
+        assert result.returncode and "And 41 more." in result.stderr, result
+        assert "helper.11" in result.stderr and "helper.12" not in result.stderr
+        result = subprocess.run([LAB, "--export-stages", "--focused", destination, *inputs], cwd=work,
+                                capture_output=True, text=True, timeout=45)
+        assert result.returncode == 0, result
+        for name in ("stage-0.html", "stage-1.html", "index.html"):
+            html = (destination / name).read_text(encoding="utf-8")
+            assert "helper.49</code>" in html and "driver.stop</code>" in html
+            assert "driver.&lt;end&gt;" in html and "driver.<end>" not in html
+            assert "aria-label='Filter trial call differences'" in html
+        assert (page.read_bytes() if page.exists() else None) == before
+        assert (previous.read_bytes() if previous.exists() else None) == saved
         math_result = run("stdlib.math", True).strip()
         assert f"{len(math_names)}/{len(math_names)} functions" in math_result
         compiler_result = run("compiler", True).strip()

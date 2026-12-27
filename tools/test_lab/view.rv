@@ -426,6 +426,13 @@ fn entry_summary(Report shown, list<text> missing) -> text {
         "</details>"
 }
 
+fn list_pages(text heading, text label) -> text {
+    f"<div class='path-pages' role='group' aria-label='{escape(heading)} pages' hidden>" +
+        f"<button aria-label='Previous page'>{icon("right")}</button>" +
+        f"<select aria-label='{escape(label)}'></select>" +
+        f"<button aria-label='Next page'>{icon("right")}</button></div>"
+}
+
 fn source_group(text heading, list<text> names) -> text {
     source_targets(heading,names,map<text,list<text>>())
 }
@@ -445,10 +452,7 @@ fn source_targets(text heading, list<text> names, map<text,list<text>> targets) 
     }
     "<section class='source-group'><div class='source-heading'>" +
         f"<h3>{heading} <span>{list_len(names)}</span></h3>" +
-        f"<div class='path-pages' role='group' aria-label='{heading} pages' hidden>" +
-        f"<button aria-label='Previous page'>{icon("right")}</button>" +
-        "<select aria-label='Entry range'></select>" +
-        f"<button aria-label='Next page'>{icon("right")}</button></div></div>" +
+        list_pages(heading,"Entry range") + "</div>" +
         f"<div class='chips' role='region' aria-label='{heading}'>" +
         text_join(entries,"") + "</div></section>"
 }

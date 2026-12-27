@@ -650,9 +650,11 @@ This performs the full checks and compares the set of functions reached
 during each property's trials, including helpers. It ignores fixed examples,
 call order, frequency and which input first reached each function. On a
 difference it exits with an error and lists up to twelve test and function
-pairs with the stages that reached them. The linked offline pages show
-the same differences under **Trial calls varied across stages**. Select
-a row to open the test on the current stage.
+pairs with the stages that reached them. Open **Trial calls varied across
+stages** on any linked offline page to see every pair, 50 per page.
+Search by suite, test or function. Choose a row to open its test on the
+current stage. **Copy command** includes each runnable suite matching
+the search once, across all pages, with this stage's input settings.
 Operations that depend on scheduling or time can take different paths even
 with the same inputs.
 

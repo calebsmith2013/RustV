@@ -386,6 +386,53 @@ async function test(browser) {
     assert.equal(await page.locator("tr.current .name:focus").count(), 1);
     assert.equal(await page.inputValue("#status"), "all");
     await page.setViewportSize({width: 1280, height: 800});
+    await page.goto(pathToFileURL("difference-review/stage-0.html").href);
+    await page.click(".stage-calls > summary");
+    const differences = page.locator(".stage-calls");
+    const pairs = differences.locator("article");
+    const searchPairs = differences.locator("input");
+    const copyPairs = differences.locator(".copy-calls");
+    assert.equal(await differences.locator("output").textContent(), "53 of 53 differences");
+    assert.equal(await pairs.count(), 50);
+    const firstSuite = await pairs.first().locator(".visit-case").getAttribute("data-suite");
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+        value: {writeText: async command => { window.copied = command; }}
+    }));
+    await copyPairs.click();
+    const both = await page.evaluate(() => window.copied);
+    for (const width of [1440, 760, 320]) {
+        await page.setViewportSize({width, height: 720});
+        assert.ok(await differences.evaluate(node => [node, ...node.querySelectorAll(
+            ".source-filter, .source-heading, .case-group, article, .visit-case"
+        )].every(el => el.scrollWidth <= el.clientWidth + 1)), width);
+    }
+    await differences.locator("[aria-label='Next page']").click();
+    assert.equal(await pairs.count(), 3);
+    assert.equal(await pairs.first().locator("div code").textContent(), "driver.<end>'&");
+    const link = pairs.first().locator(".visit-case");
+    const secondSuite = await link.getAttribute("data-suite");
+    assert.equal(both.split(" --stage")[0], "python3 tools/contracts.py " + [firstSuite, secondSuite].sort().join(" "));
+    assert.match(both, / --stage 0 --seed 42 .* --cases 3$/);
+    await searchPairs.fill("missing.helper");
+    assert.equal(await differences.locator("output").textContent(), "No matching differences");
+    assert.equal(await pairs.count(), 0);
+    assert.ok(await copyPairs.isHidden());
+    await searchPairs.fill(" DRIVER. ");
+    assert.equal(await differences.locator("output").textContent(), "3 of 53 differences");
+    assert.ok(await differences.locator(".path-pages").isHidden());
+    await copyPairs.click();
+    assert.equal((await page.evaluate(() => window.copied)).split(" --stage")[0],
+        "python3 tools/contracts.py " + secondSuite);
+    const selectedTest = await link.locator("code").textContent();
+    await searchPairs.fill(selectedTest);
+    assert.equal(await pairs.count(), 3);
+    await differences.locator(".source-filter button").click();
+    assert.equal(await pairs.count(), 50);
+    await searchPairs.fill(secondSuite);
+    await link.click();
+    assert.equal(await page.getAttribute("tr.current", "data-name"), secondSuite);
+    assert.equal(await page.locator(".inspector:visible li:focus").count(), 1);
+    await page.setViewportSize({width: 1280, height: 800});
     await page.goto(pathToFileURL("trial-changes.html").href);
     await page.click(".comparison > summary");
     assert.equal(await page.locator(".case-diff").count(), 4);

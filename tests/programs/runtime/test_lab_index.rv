@@ -430,6 +430,9 @@ fn compare_stage_trials(Report catalog, list<path> paths, text rules, Report run
         if report.stage != 2 { return ok(report); }
         ok(language_calls(report,some([for i in 0..26 { int_text(i) }])))
     };
+    let (_,_,full) = stage_comparison(catalog,paths,rules,false,many)?;
+    test.equal((full.changed,full.differences,list_len(full.details)),(1,26,26));
+    test.equal((full.details[25].hit,full.details[25].stages),("9",["2"]));
     let err(more) = verify_stage_calls(catalog,paths,rules,false,many) else { return err("missing differences"); };
     let lines = text_split(more,"\n");
     test.equal(list_len(lines),14);

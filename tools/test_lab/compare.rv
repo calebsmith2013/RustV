@@ -17,15 +17,16 @@ fn stage_call_changes(StageCalls calls) -> text {
         push(rows,"<article>" + compared_case(item.suite,item.name,item.index) +
             "<div><code>" + escape(item.hit) + "</code><span>" + escape(which) + "</span></div></article>");
     }
-    let count = list_len(rows);
-    let more = if calls.differences > count {
-        f"<p>Showing the first {count} of {calls.differences} test and function pairs.</p>"
-    } else { "" };
     let changes = f"{calls.changed} of {calls.properties} properties";
     "<details class='gaps stage-calls'><summary>Trial calls varied across stages · " + changes +
         "</summary><p>Each row lists the stages that reached the function during this test. " +
         "Timing can affect which helpers run. Choose a test to inspect it on this stage.</p>" +
-        "<div class='case-group'>" + text_join(rows,"") + "</div>" + more + "</details>"
+        "<div class='source-filter' hidden><input type='search' placeholder='Suite, test or function' " +
+        "aria-label='Filter trial call differences'><button>Clear</button><output></output></div>" +
+        "<div class='source-heading'><button class='copy-calls' hidden>Copy command</button>" +
+        list_pages("Trial call differences","Difference range") + "</div>" +
+        "<div class='case-group' role='region' aria-label='Trial call differences'>" +
+        text_join(rows,"") + "</div></details>"
 }
 
 fn compared_group(text label, text style, list<text> rows) -> text {

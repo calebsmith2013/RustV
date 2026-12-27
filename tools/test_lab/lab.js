@@ -687,6 +687,36 @@ document.addEventListener('DOMContentLoaded', () => {
       display(0);
     };
   }
+  function prepareStageCalls(section, available) {
+    const filter = section.querySelector('.source-filter');
+    const query = filter.querySelector('input'), clear = filter.querySelector('button');
+    const copy = section.querySelector('.copy-calls');
+    const list = section.querySelector('.case-group');
+    const show = preparePages(list, section.querySelector('.path-pages'));
+    const entries = Array.from(list.children, row => {
+      const suite = row.querySelector('.visit-case').dataset.suite;
+      const search = Array.from(row.querySelectorAll('code, span'), item => item.textContent).join(' ').toLowerCase();
+      return {row, suite, search};
+    });
+    function apply() {
+      const term = query.value.trim().toLowerCase();
+      const matches = term ? entries.filter(entry => entry.search.includes(term)) : entries;
+      filter.querySelector('output').textContent = !matches.length ? 'No matching differences' :
+        matches.length + ' of ' + entries.length + (entries.length === 1 ? ' difference' : ' differences');
+      clear.disabled = !query.value;
+      // Use every matching page, deduplicate repeated tests and never
+      // produce a command with no suite arguments (the entire catalog).
+      const names = Array.from(new Set(matches.map(item => item.suite).filter(name => available.has(name)))).sort();
+      copy.hidden = !names.length;
+      copy.textContent = 'Copy command for ' + names.length + (names.length === 1 ? ' suite' : ' suites');
+      copy.onclick = names.length ? () => copySuites(names) : null;
+      show(matches);
+    }
+    filter.hidden = false;
+    query.oninput = apply;
+    clear.onclick = () => { query.value = ''; apply(); query.focus(); };
+    apply();
+  }
   function prepareSources(section) {
     const filter = section.querySelector('.source-filter');
     const query = filter.querySelector('input'), clear = filter.querySelector('button');
@@ -938,6 +968,7 @@ document.addEventListener('DOMContentLoaded', () => {
     for (const section of all('.by-function')) prepareCoverage(section);
     for (const section of all('#source-coverage, #entry-coverage')) prepareSources(section);
     const available = new Set(rows.filter(r => r.box).map(r => r.name));
+    for (const section of all('.stage-calls')) prepareStageCalls(section, available);
     for (const name of selected) if (!available.has(name)) selected.delete(name);
     const baseline = $('#baseline');
     if (baseline) baseline.dataset.shown = baseline.value;
@@ -954,10 +985,12 @@ document.addEventListener('DOMContentLoaded', () => {
       selection();
       toast('Selection updated');
     };
-    actions.querySelector(copy).onclick = () => {
-      try { reproduce(recorded(undefined, false, names)); }
-      catch (error) { warn(error.message); }
-    };
+    actions.querySelector(copy).onclick = () => copySuites(names);
+  }
+
+  function copySuites(names) {
+    try { reproduce(recorded(undefined, false, names)); }
+    catch (error) { warn(error.message); }
   }
 
   function activateChanges() {

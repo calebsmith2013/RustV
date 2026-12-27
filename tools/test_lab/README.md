@@ -60,7 +60,10 @@ matching input settings and per-case counts. The [full run guide](../../docs/con
 includes the commands for collecting all three reports. Use
 `--verify-stage-calls` with those three paths to also compare the functions
 reached during each property's trials. Differences include indirect calls
-and can reflect timing, particularly in network tests.
+and can reflect timing, particularly in network tests. The command
+lists up to twelve differences. In the linked HTML reports, expand
+**Trial calls varied across stages** to search every pair and copy a
+rerun command for the matching suites across all pages.
 
 For a [focused comparison](../../docs/contract-tests.md#compare-selected-suites-across-stages),
 pass `--focused` immediately after `--verify-stage-calls` or
