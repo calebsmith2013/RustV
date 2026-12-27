@@ -26,6 +26,15 @@ Run commands from the repository root. See [toolchain prerequisites](../docs/too
 | Optional native and web component | After building the single-host release kit with `--release-packages --data-libs --embed-tools --embed-cargo`, run `python3 tools/build_lantern_component.py build/kit HOST` before packaging the kit. Run `python3 tests/sdk/lantern_component.py build/kit build/dist` on a disposable copy. The six-host workflow also tests it after installation. |
 | Full Linux acceptance | `make check-sdk-linux-full` |
 
+The [Gitbox MCP tests](../tests/gitbox/mcp/README.md) that bind Unix
+sockets use a relative cache inside a private working directory. Keep
+the workspace absolute because it determines the daemon key. To check
+a deeply nested temporary directory after `make gitbox`, use
+`mkdir -p build/contracts/long-socket-directory` and
+`TMPDIR="$PWD/build/contracts/long-socket-directory" python3 tests/gitbox/mcp/gitbox_mcp_cli.py build/gitbox`.
+Run `make check-gitbox-mcp` for all four socket clients and the other
+MCP checks.
+
 To compare [API examples](../docs/README.md#maintain-the-guides) across the three stages, build `make compiler build/rustv2` and run `python3 tests/sdk/docs_api.py --from-source --stages`. With the `0cef5dd` compiler, 562 programs, 21 host callbacks and 16 sets of C headers and slice bindings matched byte for byte. Standalone emission excludes SDK and Cargo imports, so all three stages ran full type checks on the other 17 programs.
 
 To verify linking too, build `make compiler-lantern` with a matching engine checkout, then run `python3 tests/sdk/docs_api.py --from-source -j 2`. The same 616 examples yielded 579 compiled programs, 16 native libraries with slice bindings and 21 type-checked host callbacks. The checks leave programs unexecuted because examples can modify files.

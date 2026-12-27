@@ -6,6 +6,7 @@ from pathlib import Path
 import socket
 import subprocess
 import tempfile
+from contextlib import chdir
 import time
 
 from gitbox_mcp_ranking import fixture
@@ -42,13 +43,13 @@ class Peer:
 
 
 def exercise(program):
-    with tempfile.TemporaryDirectory() as temp:
+    with tempfile.TemporaryDirectory() as temp, chdir(temp):
         base=Path(temp)
         workspace=base/'work'
         workspace.mkdir()
         fixture(workspace,'catalog',{'lib.rs':'pub fn catalog_item() {}\n'})
         (workspace/'.gitbox-mcp.toml').write_text('version=1\nfreshness_interval_seconds=3600\n')
-        env={**os.environ,'HOME':str(base/'home'),'XDG_CACHE_HOME':str(base/'cache'),'XDG_DATA_HOME':str(base/'data')}
+        env={**os.environ,'HOME':str(base/'home'),'XDG_CACHE_HOME':'cache','XDG_DATA_HOME':str(base/'data')}
         (base/'home').mkdir()
         def command(*args,check=True):
             return subprocess.run([program,'mcp',*args],env=env,text=True,capture_output=True,check=check,timeout=10)

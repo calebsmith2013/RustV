@@ -8,17 +8,18 @@ import select
 import socket
 import subprocess
 import tempfile
+from contextlib import chdir
 import time
 
 def run(candidate, reference):
-    with tempfile.TemporaryDirectory() as temp:
+    with tempfile.TemporaryDirectory() as temp, chdir(temp):
         home = Path(temp)
         repo = home / 'repo'
         subprocess.run(['git', 'init', '-q', str(repo)], check=True)
         (repo / 'main.rs').write_text('fn main() {}\n')
         subprocess.run(['git', '-C', str(repo), 'add', '.'],check=True)
         subprocess.run(['git', '-C', str(repo), '-c', 'user.name=Test','-c', 'user.email=test@localhost','commit','-qm','one'],check=True)
-        env = {'HOME': str(home), 'XDG_CACHE_HOME': str(home / 'cache'), 'XDG_DATA_HOME':str(home / 'data'), 'PATH': os.environ['PATH']}
+        env = {'HOME': str(home), 'XDG_CACHE_HOME': 'cache', 'XDG_DATA_HOME':str(home / 'data'), 'PATH': os.environ['PATH']}
         def invoke(exe, *args, check=True):
             return subprocess.run([exe, 'mcp', *args], env=env, capture_output=True, check=check, timeout=15)
         def status():

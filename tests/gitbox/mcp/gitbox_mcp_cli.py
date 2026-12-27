@@ -7,6 +7,7 @@ from pathlib import Path
 import socket
 import subprocess
 import tempfile
+from contextlib import chdir
 import threading
 import time
 
@@ -19,9 +20,9 @@ reference = args.reference.resolve() if args.reference else None
 
 
 def run():
-    with tempfile.TemporaryDirectory() as directory:
+    with tempfile.TemporaryDirectory() as directory, chdir(directory):
         home = Path(directory)
-        env = {"HOME": str(home), "PATH": "", "XDG_CACHE_HOME": str(home / "cache")}
+        env = {"HOME": str(home), "PATH": "", "XDG_CACHE_HOME": "cache"}
         target = home / "target"
         target.mkdir()
 
@@ -79,7 +80,7 @@ def run():
         assert not collection.exists()
 
         key = hashlib.sha1(b"gitbox-mcp-target-v1\0" + bytes(target)).hexdigest()
-        runtime = home / "cache/gitbox/mcp/runtime"
+        runtime = Path(env["XDG_CACHE_HOME"]) / "gitbox/mcp/runtime"
         runtime.mkdir(parents=True)
         sock = runtime / (key + ".sock")
         log = runtime / (key + ".log")

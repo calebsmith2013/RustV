@@ -7,6 +7,7 @@ from pathlib import Path
 import socket
 import subprocess
 import tempfile
+from contextlib import chdir
 import threading
 
 parser=argparse.ArgumentParser(description=__doc__)
@@ -14,11 +15,11 @@ parser.add_argument('candidate',type=Path)
 parser.add_argument('--reference',type=Path,default=os.getenv('GITBOX_REFERENCE_CLI'))
 args=parser.parse_args()
 programs=[p.resolve() for p in [args.candidate,args.reference] if p]
-with tempfile.TemporaryDirectory() as tmp:
+with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
     root=Path(tmp)
     target=root/'repo'
     target.mkdir()
-    env={'HOME':tmp,'XDG_CACHE_HOME':str(root/'cache'),'PATH':''}
+    env={'HOME':tmp,'XDG_CACHE_HOME':'cache','PATH':''}
     def hook(program,raw):
         proc=subprocess.run([program,'mcp','hook',target],input=raw,env=env,capture_output=True,timeout=10)
         return proc.returncode, proc.stdout, proc.stderr
@@ -29,7 +30,7 @@ with tempfile.TemporaryDirectory() as tmp:
         rc,out,err=results[0]
         assert (rc,out)==(0,b'') and err.startswith(b'[gitbox-hook] context skipped: ')
     key=hashlib.sha1(b'gitbox-mcp-target-v1\x00'+bytes(target)).hexdigest()
-    sock=root/'cache/gitbox/mcp/runtime'/f'{key}.sock'
+    sock=Path(env['XDG_CACHE_HOME'])/'gitbox/mcp/runtime'/f'{key}.sock'
     sock.parent.mkdir(parents=True)
     # Include an unrelated notification before the response: hooks only accept their own request ID.
     with socket.socket(socket.AF_UNIX) as server:
