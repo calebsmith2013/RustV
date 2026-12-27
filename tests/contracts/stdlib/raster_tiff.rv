@@ -571,3 +571,148 @@ fn test_tiff_partial_blocks() -> result<unit> {
         ok(())
     })
 }
+
+// A single opaque gray pixel. Every scalar occupies the first two bytes
+// of its four-byte slot in either byte order. Keep the strip readable
+// while changing one field so directory validation determines the error.
+fn tiff_fields(bool be, int gray, int change, int kind, int count, int value) -> result<bytes> {
+    let tags = [(256,1),(257,1),(258,8),(259,1),(262,1),(266,1),(273,218),
+                (274,1),(277,2),(278,1),(279,2),(284,1),(317,1),(320,0),
+                (338,2),(339,1),(347,0)];
+    let magic = if be { hex"4d4d002a" } else { hex"49492a00" };
+    let mut parts = [magic,tiff_number(be,8,4)?,tiff_number(be,list_len(tags),2)?];
+    for (tag,normal) in tags {
+        let selected = tag==change;
+        push(parts,tiff_number(be,tag,2)?);
+        push(parts,tiff_number(be,if selected { kind } else { 3 },2)?);
+        push(parts,tiff_number(be,if selected { count } else { 1 },4)?);
+        push(parts,tiff_number(be,if selected { value } else { normal },2)?);
+        push(parts,hex"0000");
+    }
+    push(parts,hex"00000000");
+    let header = bytes.join(parts,b"");
+    test.equal(bytes.len(header),218);
+    ok(bytes.concat(header,option_ok_or(bytes.from_octets([gray,255]),"gray sample")?))
+}
+
+fn tiff_field_error(bytes file, text expected) -> result<unit> {
+    let err(automatic) = raster.decode(file) else { return err("accepted invalid TIFF field"); };
+    let err(explicit) = raster.decode_as(file,"tif") else { return err("accepted explicit TIFF"); };
+    test.equal(automatic,expected);
+    test.equal(explicit,expected);
+    ok(())
+}
+
+fn test_tiff_directory_fields() -> result<unit> {
+    trials(|n| {
+        let be = n%2==0;
+        let gray = draw(n,0)%256;
+        let good = tiff_fields(be,gray,0,0,0,0)?;
+        let pixels = raster.decode(good)?;
+        test.equal((image_width(pixels),image_height(pixels)),(1,1));
+        test.equal(image_pixel(pixels,0,0),gray*0x01010100+255);
+        test.equal(image_bytes(raster.decode_as(good,"TIFF")?),image_bytes(pixels));
+        // Run both byte orders for every field, including optional
+        // palette, extra sample and JPEG table tags.
+        let fields = [256,257,258,259,262,266,273,274,277,278,279,284,317,320,338,339,347];
+        let tag = fields[(n/2)%list_len(fields)];
+        tiff_field_error(tiff_fields(be,gray,tag,2,1,0)?,"invalid TIFF integer type")?;
+        tiff_field_error(tiff_fields(be,gray,tag,3,0,0)?,"invalid TIFF tag range")?;
+        ok(())
+    })
+}
+
+fn test_tiff_layout_values() -> result<unit> {
+    trials(|n| {
+        let layout = "unsupported TIFF layout";
+        let format = "unsupported TIFF sample format";
+        let (tag,count,value,issue) = match (n/2)%18 {
+            0 { (277,1,0,layout) }
+            1 { (277,1,5,layout) }
+            2 { (274,1,0,layout) }
+            3 { (274,1,9,layout) }
+            4 { (284,1,0,layout) }
+            5 { (284,1,3,layout) }
+            6 { (266,1,2,layout) }
+            7 { (258,1,12,format) }
+            8 { (258,1,4,format) }
+            9 { (339,1,2,format) }
+            10 { (317,1,3,"unsupported TIFF predictor") }
+            11 { (262,1,2,"unsupported TIFF color space") }
+            12 { (259,1,6,"unsupported TIFF compression") }
+            13 { (259,1,7,"unsupported TIFF JPEG layout") }
+            14 { (258,2,8,"mixed TIFF sample formats") }
+            15 { (339,2,1,"mixed TIFF sample formats") }
+            16 { (274,2,1,"expected a single TIFF tag value") }
+            _ { (338,2,2,"expected a single TIFF tag value") }
+        };
+        let file = tiff_fields(n%2==0,draw(n,0)%256,tag,3,count,value)?;
+        tiff_field_error(file,issue)
+    })
+}
+
+// Force the TIFF route when even the signature is damaged. For intact
+// signatures, exercise both the automatic and explicit decoders.
+fn test_tiff_directory_limits() -> result<unit> {
+    trials(|n| {
+        let be = n%2==0;
+        let gray = draw(n,0)%256;
+        let good = tiff_fields(be,gray,0,0,0,0)?;
+        let mut version = good;
+        version[if be { 3 } else { 2 }] = 44;
+        let mut big = good;
+        big[if be { 3 } else { 2 }] = 43;
+        // BigTIFF requires eight-byte offsets and two reserved zeros.
+        let field = if be { 5 } else { 4 };
+        big[field] = if n%4<2 { 4 } else { 8 };
+        if n%4>=2 { big[field+2] = 1; }
+        for (packet,reason) in [(good[..7],"invalid TIFF byte order"),
+            (version,"invalid TIFF version"),(big,"invalid BigTIFF offset width")] {
+            let err(issue) = raster.decode_as(packet,"tiff") else { return err("accepted TIFF header"); };
+            test.equal(issue,reason);
+        }
+        let mut repeated = good;
+        // Change ImageLength (257) into a second ImageWidth (256).
+        repeated[if be { 23 } else { 22 }] = 0;
+        tiff_field_error(repeated,"repeated TIFF tag")?;
+        tiff_field_error(tiff_fields(be,gray,256,1,1,0)?,"invalid image dimensions")?;
+        tiff_field_error(tiff_fields(be,gray,258,3,3,0)?,"invalid TIFF sample count")?;
+        tiff_field_error(tiff_fields(be,gray,278,3,1,0)?,"empty TIFF strip")?;
+        ok(())
+    })
+}
+
+// Four, eight or sixteen columns reach the padded pixel limit. A one-pixel
+// decrease in tile width adds a column to the same one-row image.
+// Use empty ranges so the exact limit stops at block validation.
+fn test_tiff_tile_budgets() -> result<unit> {
+    trials(|n| {
+        let columns = 4 << (n%3);
+        let width = 16384/columns;
+        let zeros = bytes.join([hex"00000000";2*(columns+1)],b"");
+        let mut file = tiff_gray_blocks(16384,1,true,zeros)?;
+        file[54] = 1; // Uncompressed, so scratch space is independent of tile size.
+        file[78] = 0;
+        file[79] = width/256;
+        file[90] = 0;
+        file[91] = 64; // 16384
+        file[98] = columns;
+        file[110] = columns;
+        file[114] = 122+4*(columns+1);
+        tiff_field_error(file,"invalid TIFF block range")?;
+        file[78] = 255;
+        file[79] = width/256-1;
+        tiff_field_error(file,"invalid TIFF strip or tile count")?;
+        file[98] = columns+1;
+        tiff_field_error(file,"invalid TIFF strip or tile count")?;
+        file[110] = columns+1;
+        tiff_field_error(file,"TIFF padding exceeds pixel limit")?;
+        let at = if n%2==0 { 72 } else { 84 };
+        file[at] = 2;
+        tiff_field_error(file,"invalid TIFF integer type")?;
+        file[at] = 3;
+        file[at+6] = 0;
+        file[at+7] = 0;
+        tiff_field_error(file,"invalid image dimensions")
+    })
+}

@@ -3614,6 +3614,14 @@ that an oversized compressed block is rejected before allocating space.
 The other trials cover 1-, 2- and 4-bit indices, row padding, palette
 lengths, alpha conversion, CMYK and short or overlong PackBits runs.
 
+Use `--from-input 0 --cases 72` with `stdlib.raster_tiff` to check
+invalid types and zero counts on 17 directory fields in both byte
+orders. The tests call both `decode` and `decode_as`. In
+`test_tiff_tile_budgets` a one-row image needs four, eight or sixteen
+tiles. Making each tile one pixel narrower forces an extra column.
+The tests check the offset and length counts, then the padded pixel
+limit. Empty blocks keep the fixture small even at the limit.
+
 Run both WebP suites to check lossless and lossy inputs.
 
 ```sh

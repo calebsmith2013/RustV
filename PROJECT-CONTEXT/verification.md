@@ -770,6 +770,12 @@ In `test_tiff_partial_blocks`, a grayscale JPEG has four blocks
 with zero DC differences. The expected intensity is 128, or 127 with
 white at zero. Replay `0` for an 8,192 × 4,097 RGBA16 block that
 exceeds the native scratch limit by 64 KiB.
+`test_tiff_tile_budgets` uses empty ranges and uncompressed tiles. At
+268,435,456 padded pixels the reader should reach block validation. A
+one-pixel decrease in tile width adds a column. After both counts are
+updated the reader should reject the padding before checking any range.
+Run `python3 tools/contracts.py stdlib.raster_tiff --stage 2 --from-input 0 --cases 72 --sdk-coverage --timeout 1200`
+to include every field and layout case in both byte orders.
 Run `python3 tools/contracts.py stdlib.raster_tiff --stage 2 --cases 512 --seed 1036981 --sdk-coverage --timeout 1200`.
 
 Run `python3 tools/contracts.py stdlib.raster_webp stdlib.raster_vp8 --stage 2 --seed 275891 --cases 256 --sdk-coverage --timeout 1200`.
