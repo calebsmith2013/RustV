@@ -20,3 +20,8 @@ and tool overrides for the bundled Linux compiler.
 [Source locations](source_sites.rv) maps token offsets to lines and columns
 for errors, runtime frames and test failures. [The contracts](../tests/contracts/compiler/source_sites.rv)
 check ordering, path quoting and synchronous and asynchronous frames.
+
+[Call values](call_values.rv) emits typed option, result and record constructors
+and preserves argument order for sorting by stored or inline callbacks.
+[Compiler checks](../tests/contracts/compiler/call_values.rv) exercise both
+synchronous and asynchronous output.

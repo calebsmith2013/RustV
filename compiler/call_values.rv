@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The parser has resolved names, including local functions and records
+// that shadow built-ins, before requesting a sorting callback.
+fn sort_callback(text target) -> (int,bool) {
+    if target=="rv_sorted_with" { (2,false) } else { (1,true) }
+}
+
+// Stored keys evaluate before a limit. Inline callbacks borrow local
+// variables only after the limit expression has finished mutating them.
+fn sort_expression(bool by_key, text types, text items, text key, option<text> limit,
+                   bool stored, bool synchronous) -> text {
+    let wait = if synchronous { "" } else { ".await" };
+    if !by_key {
+        return text_join(["rv_sort_with",types,"(",items,", ",key,")",wait],"");
+    }
+    let some(count) = limit else {
+        return text_join(["rv_sort_keys",types,"(",items,", ",key,")",wait],"");
+    };
+    let mut setup = text_join(["{let items = ",items,"; "],"");
+    let mut argument = key;
+    if stored {
+        text_append(setup,"let key = ");
+        text_append(setup,argument);
+        text_append(setup,"; ");
+        argument = "key";
+    }
+    text_join([setup,"let limit = ",count,"; rv_sort_keys_limit",types,
+               "(items, ",argument,", limit)",wait,"}"],"")
+}
+
+// The constructor decides which input type to check. A missing error
+// type on a result defaults to text before inference sees the payload.
+struct ValueConstructor(bool optional, text variant, option<int> input, bool default_error);
+
+fn value_constructor(text target, int width) -> option<ValueConstructor> {
+    match target {
+        "rv_none" { some(ValueConstructor(true,"None",none(),false)) }
+        "rv_some" { some(ValueConstructor(true,"Some",some(0),false)) }
+        "rv_ok" { some(ValueConstructor(false,"Ok",some(0),width==1)) }
+        "rv_err" { some(ValueConstructor(false,"Err",some(1),width==1)) }
+        _ { none() }
+    }
+}
+
+// Empty option constructors have no parentheses in the generated code.
+fn value_expression(ValueConstructor form, text types, text value) -> text {
+    let owner = if form.optional { "Option" } else { "Result" };
+    let path = text_join([owner,"::<",types,">::",form.variant],"");
+    if is_none(form.input) { return path; }
+    text_join([path,"(",value,")"],"")
+}
+
+// Retain every argument on an arity mismatch so the declaration check
+// can report the original call. A synchronous module uses its factory.
+fn record_expression(text target, text types, list<text> fields, list<text> values,
+                     bool synchronous) -> text {
+    if synchronous || list_len(fields)!=list_len(values) {
+        return text_join([target,types,"(",text_join(values,","),")"],"");
+    }
+    let mut pairs = list<text>();
+    for i in 0..list_len(fields) {
+        push(pairs,text_join([fields[i],": ",values[i]],""));
+    }
+    text_join(["(",target,types," { ",text_join(pairs,",")," })"],"")
+}

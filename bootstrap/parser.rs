@@ -2370,7 +2370,7 @@ impl Parser {
         &mut self, scope: &Scope, pos: usize, target: &str,
         types: &str, slots: &[super::inference::Id],
     ) -> Result<String> {
-        let comparator = target == "rv_sorted_with";
+        let (arity, by_key) = syntax::rv_sort_callback(target.to_owned());
         let signature = self.declarations.typing.instantiate(target, Some(pos), slots);
         let [items, callback, rest @ ..] = signature.inputs.as_slice() else {
             return Err("missing sorting signature".into());
@@ -2382,31 +2382,24 @@ impl Parser {
         self.expect(",")?;
         let callback_at = self.words.pos;
         let stored = self.stored_argument(scope);
-        let arity = if comparator { 2 } else { 1 };
+        let arity = arity as usize;
         let key = if stored { self.forward_value(scope, arity)? }
             else { self.callback_argument(scope, arity, true, false, false)? };
         self.expect_expression(scope, callback_at, *callback);
-        let wait = if self.synchronous { "" } else { ".await" };
-        let call = if comparator {
-            format!("rv_sort_with{types}({values}, {key}){wait}")
-        } else if self.at(",") && self.words.as_slice().get(1).is_none_or(|next| next != ")") {
+        let limit = if by_key && self.at(",")
+            && self.words.as_slice().get(1).is_none_or(|next| next != ")")
+        {
             self.discard()?;
             let start = self.words.pos;
             let limit = self.expression(scope, 0)?;
             self.expect_expression(scope, start, *rest.first().ok_or("missing sort limit type")?);
-            // The limit expression can change a local the key reads. Start
-            // borrowing captures only after all argument values are ready.
-            if stored {
-                format!("{{let items = {values}; let key = {key}; let limit = {limit}; rv_sort_keys_limit{types}(items, key, limit){wait}}}")
-            } else {
-                format!("{{let items = {values}; let limit = {limit}; rv_sort_keys_limit{types}(items, {key}, limit){wait}}}")
-            }
+            Some(limit)
         } else {
-            format!("rv_sort_keys{types}({values}, {key}){wait}")
+            None
         };
         self.end_arguments()?;
         self.declarations.typing.graph.remember(pos, self.words.pos, signature.output);
-        Ok(call)
+        Ok(syntax::rv_sort_expression(by_key, types.to_owned(), values, key, limit, stored, self.synchronous))
     }
 
     fn runtime_site(&mut self, pos: usize) -> Option<usize> {
@@ -2543,54 +2536,47 @@ impl Parser {
         self.expect("<")?;
         let (mut types, mut slots) = self.call_instantiation(&target)?;
         let n = types.len();
-        match target.as_str() {
-            "rv_bit_cast" if !self.declarations.is_function(&target)
-                && self.declarations.constructor_fields(&target).is_none() => {
-                check_arity("", "bit_cast", 1, n)?;
-                self.expect("(")?;
-                let start = self.words.pos;
-                let value = self.expression(scope, 0)?;
-                let input = self.expression_type(scope, start);
-                self.end_arguments()?;
-                let output = slots[0];
-                let code = super::integers::bit_cast_expression(&types[0], value)?;
-                let graph = &mut self.declarations.typing.graph;
-                graph.bit_cast(start, input, output);
-                graph.remember(pos, self.words.pos, output);
-                return Ok(code);
+        if target == "rv_bit_cast" && !self.declarations.is_function(&target)
+            && self.declarations.constructor_fields(&target).is_none()
+        {
+            check_arity("", "bit_cast", 1, n)?;
+            self.expect("(")?;
+            let start = self.words.pos;
+            let value = self.expression(scope, 0)?;
+            let input = self.expression_type(scope, start);
+            self.end_arguments()?;
+            let output = slots[0];
+            let code = super::integers::bit_cast_expression(&types[0], value)?;
+            let graph = &mut self.declarations.typing.graph;
+            graph.bit_cast(start, input, output);
+            graph.remember(pos, self.words.pos, output);
+            return Ok(code);
+        }
+        if let Some(form) = syntax::rv_value_constructor(target.clone(), n as u64) {
+            check_arity("", &target[3..], 1, n)?;
+            if form.p_default_error {
+                types.push("String".into());
+                slots.push(self.declarations.typing.graph.atom("text"));
             }
-            "rv_some" | "rv_none" | "rv_ok" | "rv_err" => {
-                let name = &target[3..];
-                let option = matches!(name, "some" | "none");
-                check_arity("", name, 1, n)?;
-                if !option && n == 1 {
-                    types.push("String".into());
-                    slots.push(self.declarations.typing.graph.atom("text"));
-                }
-                self.expect("(")?;
-                let path = types.join(",");
-                let expected = slots.get(usize::from(name == "err")).copied().unwrap_or_default();
-                let kind = if option { "option" } else { "result" };
-                let output = self.declarations.typing.graph.term(kind, slots);
-                self.declarations.typing.graph.incomplete_value(pos, output);
-                if name == "none" {
-                    self.expect(")")?;
-                    self.declarations.typing.graph.remember(pos, self.words.pos, output);
-                    return Ok(format!("Option::<{path}>::None"));
-                }
+            self.expect("(")?;
+            let expected = form.p_input.map(|slot| slots.get(slot as usize).copied().unwrap_or_default());
+            let kind = if form.p_optional { "option" } else { "result" };
+            let output = self.declarations.typing.graph.term(kind, slots);
+            self.declarations.typing.graph.incomplete_value(pos, output);
+            let value = if let Some(expected) = expected {
                 let start = self.words.pos;
                 let value = self.expression(scope, 0)?;
                 self.expect_expression(scope, start, expected);
                 self.end_arguments()?;
-                self.declarations.typing.graph.remember(pos, self.words.pos, output);
-                return Ok(match name {
-                    "some" => format!("Option::<{path}>::Some({value})"),
-                    "ok" => format!("Result::<{path}>::Ok({value})"),
-                    _ => format!("Result::<{path}>::Err({value})"),
-                });
-            }
-            _ => self.check_function_types(pos, &target, n)?,
+                value
+            } else {
+                self.expect(")")?;
+                String::new()
+            };
+            self.declarations.typing.graph.remember(pos, self.words.pos, output);
+            return Ok(syntax::rv_value_expression(form, types.join(","), value));
         }
+        self.check_function_types(pos, &target, n)?;
         let suffix = format!("::<{}>", types.join(","));
         if self.at(".") {
             if let Some(owner) = target.strip_prefix("rv_").filter(|t| self.declarations.methods.declared(t)) {
@@ -2701,6 +2687,12 @@ impl Parser {
         if let Some(fields) = self.declarations.constructor_fields(&target) {
             // The pending declaration check owns arity errors. Never zip a
             // mismatched call into a partial record or discard an argument.
+            #[cfg(rv_scanner)]
+            let value = syntax::rv_record_expression(
+                target, types.to_owned(), syntax::RvList::new(fields.to_vec()),
+                syntax::RvList::new(args), self.synchronous,
+            );
+            #[cfg(not(rv_scanner))]
             let value = if self.synchronous || fields.len() != args.len() {
                 format!("{target}{types}({})", args.join(","))
             } else {

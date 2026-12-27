@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_sort_calls() -> result<unit> {
+    trials(|n| {
+        test.equal(sort_callback("rv_sorted_by"),(1,true));
+        test.equal(sort_callback("rv_sorted_with"),(2,false));
+        let types = if n%2==0 { "" } else { "::<u64,u8>" };
+        let key = "make_key("+int_text(n)+")";
+        let limit = "advance("+int_text(draw(n,0))+")";
+        for sync in [true,false] {
+            let wait = if sync { "" } else { ".await" };
+            for stored in [true,false] {
+                test.equal(sort_expression(false,types,"rows()",key,none(),stored,sync),
+                           "rv_sort_with"+types+"(rows(), "+key+")"+wait);
+                test.equal(sort_expression(true,types,"rows()",key,none(),stored,sync),
+                           "rv_sort_keys"+types+"(rows(), "+key+")"+wait);
+                let actual = sort_expression(true,types,"rows()",key,some(limit),stored,sync);
+                let (setup,arg) = if stored { ("let key = "+key+"; ","key") } else { ("",key) };
+                test.equal(actual,"{let items = rows(); "+setup+"let limit = "+limit+
+                           "; rv_sort_keys_limit"+types+"(items, "+arg+", limit)"+wait+"}");
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_value_constructors() -> result<unit> {
+    trials(|n| {
+        let ty = "Item"+int_text(n);
+        let value = "input("+int_text(draw(n,0))+")";
+        test.expect(is_none(value_constructor(ty,n)),"ordinary function");
+        let some(empty) = value_constructor("rv_none",1) else { return err("none"); };
+        let some(present) = value_constructor("rv_some",1) else { return err("some"); };
+        test.expect(empty.optional && present.optional,"option");
+        test.expect(!empty.default_error && !present.default_error,"option error");
+        test.expect(is_none(empty.input),"unexpected argument");
+        test.equal(present.input,some(0));
+        test.equal(value_expression(empty,ty,""),"Option::<"+ty+">::None");
+        test.equal(value_expression(present,ty,value),"Option::<"+ty+">::Some("+value+")");
+        for width in [1,2] {
+            let some(good) = value_constructor("rv_ok",width) else { return err("ok"); };
+            let some(bad) = value_constructor("rv_err",width) else { return err("err"); };
+            test.expect(!good.optional && !bad.optional,"result");
+            test.equal(good.default_error,width==1);
+            test.equal(bad.default_error,width==1);
+            test.equal(good.input,some(0));
+            test.equal(bad.input,some(1));
+            let types = ty + if width==1 { ",String" } else { ",Issue" };
+            let path = "Result::<"+types+">::";
+            test.equal(value_expression(good,types,value),path+"Ok("+value+")");
+            test.equal(value_expression(bad,types,value),path+"Err("+value+")");
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_record_calls() -> result<unit> {
+    trials(|n| {
+        let name = "Row"+int_text(n);
+        let mut fields = list<text>();
+        let mut values = list<text>();
+        let mut expected = "";
+        for i in 0..(n%17) {
+            let field = "p_"+int_text(i);
+            let value = "read("+int_text(draw(n,i))+")";
+            push(fields,field);
+            push(values,value);
+            if i!=0 { text_append(expected,","); }
+            text_append(expected,field+": "+value);
+        }
+        let types = "::<u64>";
+        test.equal(record_expression(name,types,fields,values,false),"("+name+types+" { "+expected+" })");
+        test.equal(record_expression(name,types,fields,values,true),name+types+"("+text_join(values,",")+")");
+        push(values,"extra()");
+        test.equal(record_expression(name,types,fields,values,false),name+types+"("+text_join(values,",")+")");
+        push(fields,"extra");
+        push(fields,"missing");
+        test.equal(record_expression(name,"",fields,values,false),name+"("+text_join(values,",")+")");
+        ok(())
+    })
+}

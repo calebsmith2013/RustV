@@ -974,3 +974,54 @@ pub(super) fn rv_relay_parameter(name: String, ty: String, writable: bool) -> (S
         (format!("{name}: std::sync::Arc<{ty}>"), format!("std::sync::Arc::new({name})"))
     }
 }
+
+// Independent seed for compiler/call_values.rv. The parser supplies
+// resolved names and evaluated argument expressions to both stages.
+pub(super) fn rv_sort_callback(target: String) -> (u64, bool) {
+    if target == "rv_sorted_with" { (2, false) } else { (1, true) }
+}
+
+pub(super) fn rv_sort_expression(
+    by_key: bool, types: String, items: String, key: String, limit: Option<String>,
+    stored: bool, synchronous: bool,
+) -> String {
+    let wait = if synchronous { "" } else { ".await" };
+    if !by_key {
+        return format!("rv_sort_with{types}({items}, {key}){wait}");
+    }
+    let Some(limit) = limit else {
+        return format!("rv_sort_keys{types}({items}, {key}){wait}");
+    };
+    if stored {
+        format!("{{let items = {items}; let key = {key}; let limit = {limit}; rv_sort_keys_limit{types}(items, key, limit){wait}}}")
+    } else {
+        format!("{{let items = {items}; let limit = {limit}; rv_sort_keys_limit{types}(items, {key}, limit){wait}}}")
+    }
+}
+
+pub(super) struct rv_ValueConstructor {
+    pub(super) p_optional: bool,
+    variant: &'static str,
+    pub(super) p_input: Option<u64>,
+    pub(super) p_default_error: bool,
+}
+
+pub(super) fn rv_value_constructor(target: String, width: u64) -> Option<rv_ValueConstructor> {
+    let (p_optional, variant, p_input) = match target.as_str() {
+        "rv_none" => (true, "None", None),
+        "rv_some" => (true, "Some", Some(0)),
+        "rv_ok" => (false, "Ok", Some(0)),
+        "rv_err" => (false, "Err", Some(1)),
+        _ => return None,
+    };
+    Some(rv_ValueConstructor {
+        p_optional, variant, p_input,
+        p_default_error: !p_optional && width == 1,
+    })
+}
+
+pub(super) fn rv_value_expression(form: rv_ValueConstructor, types: String, value: String) -> String {
+    let owner = if form.p_optional { "Option" } else { "Result" };
+    let path = format!("{owner}::<{types}>::{}", form.variant);
+    if form.p_input.is_none() { path } else { format!("{path}({value})") }
+}
