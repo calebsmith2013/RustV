@@ -2732,6 +2732,13 @@ tables in the array survive. In `test_toml_query_recovery` build the key
 from a scalar independently of the escaped query. Try the 129th step as
 both a key and an index, then read a valid path again.
 
+Run `python3 tools/contracts.py stdlib.collections --stage 2 --from-input 0 --cases 55`
+for the five collection limit tests. In `check_hash_rows`, bound each
+one-based link before indexing it and visit each occupied row exactly
+once. Compare iteration order separately. A correct lookup alone can
+miss stale rows. For ordered maps, slot revisions count callbacks up
+to the first error, even when the callback returns no values.
+
 Run `python3 tools/contracts.py stdlib.collections --stage 2 --cases 256 --seed 1217137 --sdk-coverage --timeout 1200`
 and `python3 tests/stages/rings.py`. In `test_bitset_word_edges`, check
 both the packed words and the logical index list. The Linux child in

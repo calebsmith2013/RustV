@@ -1247,6 +1247,11 @@ for [collection tests](../tests/contracts/stdlib/collections.rv). The bitset
 trials check the last bit before a word boundary, the first bit after it
 and the unused bits of the final word. The map trials check which duplicate
 is removed and where a reinserted key appears after compaction.
+Use `--from-input 0 --cases 55` to replay the collection limits. The
+checks follow every hash chain across growth and compaction, shrink
+a deque after rotating it and compare multimap groups before and after
+removing a repeated value. A failing map operation must stop invoking
+its callback at the first error.
 Run `python3 tests/stages/rings.py` for an independent model. On Linux
 this also checks that an invalid index in a huge request returns `none()`
 under a memory limit.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std collections as c;
 use std test;
+use std task;
 
 fn test_deque_model() -> result<unit> {
     trials(|n| {
@@ -402,6 +403,271 @@ fn test_collection_sparse_groups() -> result<unit> {
         for i in 0..12 {
             test.equal(c.hash_get(packed, i), if i < 9 { none() } else { some(n ^ i) });
         }
+        ok(())
+    })
+}
+
+// Put the cut on either side of the two backing stacks. Remember must
+// trim only the oldest values even when the capacity shrinks abruptly.
+fn test_deque_limits() -> result<unit> {
+    trials(|n| {
+        let sizes = [0,1,2,3,7,8,9,16,17,32,33];
+        let count = sizes[n%list_len(sizes)];
+        let split = draw(n,0)%(count+1);
+        let data = [for i in 0..count { i^n }];
+        let mut original = c.deque(list<int>());
+        for i in 0..split { original = c.push_front(original,data[split-1-i]); }
+        for i in split..count { original = c.push_back(original,data[i]); }
+        test.equal(c.size(original),count);
+        test.equal(c.values(original),data);
+        let lower = if count==0 { 0 } else { count-1 };
+        for distance in [0,split,split+1,lower,count,count+1,MAX_INT,draw(n,1)] {
+            let offset = if count==0 { 0 } else { distance%count };
+            let mut expected = data[offset..];
+            list_extend(expected,data[..offset]);
+            let items = c.rotate(original,distance);
+            test.equal(c.size(items),count);
+            test.equal(c.values(items),expected);
+            test.equal(c.front(items),list_first(expected));
+            test.equal(c.back(items),list_last(expected));
+            test.equal(is_some(c.pop_front(items)),count!=0);
+            test.equal(is_some(c.pop_back(items)),count!=0);
+        }
+        let fresh = n^MAX_INT;
+        for capacity in [0,1,2,split,lower,count,count+1,MAX_INT] {
+            let retained = c.remember(original,fresh,capacity);
+            let keep = if capacity<count+1 { capacity } else { count+1 };
+            let mut rows = data;
+            push(rows,fresh);
+            let expected = rows[count+1-keep..];
+            test.equal(c.size(retained),keep);
+            test.equal(c.values(retained),expected);
+            if let some(first) = c.pop_front(retained) {
+                test.equal(first.value,expected[0]);
+                test.equal(c.values(first.rest),expected[1..]);
+            } else { test.equal(keep,0); }
+            if let some(last) = c.pop_back(retained) {
+                test.equal(last.value,fresh);
+                test.equal(c.values(last.rest),expected[..keep-1]);
+            } else { test.equal(keep,0); }
+        }
+        test.equal(c.values(original),data);
+        ok(())
+    })
+}
+
+// The last possible duplicate, the first failure and the case with no
+// failure have different output and callback counts.
+fn test_ordered_map_limits() -> result<unit> {
+    trials(|n| {
+        let count = n%17;
+        let pairs = [for i in 0..count { (i,n^i) }];
+        let source = c.from_entries(pairs);
+        test.equal(c.entries(source),pairs);
+        test.equal(c.try_from_entries(pairs)?,source);
+        let mut duplicate = pairs;
+        push(duplicate,(MAX_INT,n));
+        push(duplicate,(MAX_INT,0));
+        push(duplicate,(MAX_INT,1));
+        test.equal(c.try_from_entries(duplicate),err("duplicate key at entry "+int_text(count+1)));
+        test.equal(map_len(c.from_entries(duplicate)),count+1);
+
+        let changes: task.Slot<int> = task.slot();
+        let added = c.update(source,MAX_INT,|old| {
+            test.expect(is_none(old) && task.slot_publish(changes,0,0),"absent key update");
+            some(MAX_INT)
+        });
+        let cleared = c.update(added,MAX_INT,|old| {
+            test.expect(old==some(MAX_INT) && task.slot_publish(changes,1,1),"present key update");
+            none()
+        });
+        test.equal(task.slot_read(changes).revision,2);
+        test.equal(c.changes(added,cleared),[(MAX_INT,some(MAX_INT),none())]);
+        test.equal(c.changes(source,added),[(MAX_INT,none(),some(MAX_INT))]);
+        test.equal(c.changes(source,cleared),list<(int,option<int>,option<int>)>());
+
+        let visits: task.Slot<int> = task.slot();
+        let mapped = c.map_values(source,|k,v| {
+            test.expect(task.slot_publish(visits,k,v),"map key order");
+            v^k
+        });
+        test.equal(task.slot_read(visits).revision,count);
+        test.equal(c.entries(mapped),[for k in 0..count { (k,n) }]);
+        let groups = c.keys_by_value(mapped);
+        test.equal(map_len(groups),if count==0 { 0 } else { 1 });
+        test.equal(option_unwrap_or(map_get(groups,n),list<int>()),[for i in 0..count { i }]);
+
+        let right = c.update(mapped,MAX_INT,|old| some(0));
+        let combines: task.Slot<int> = task.slot();
+        let joined = c.merge_with(source,right,|k,a,b| {
+            test.expect(task.slot_publish(combines,k,a),"unexpected merge conflict");
+            a^b
+        });
+        test.equal(task.slot_read(combines).revision,count);
+        test.equal(c.entries(joined),[for i in 0..count+1 { if i==count { (MAX_INT,0) } else { (i,i) } }]);
+        for stop in [0,count/2,if count==0 { 0 } else { count-1 },count] {
+            let filtered = c.filter_map_values(source,|k,v| bool_then_some(k<stop,v));
+            test.equal(c.entries(filtered),pairs[..stop]);
+            let maps: task.Slot<int> = task.slot();
+            let merges: task.Slot<int> = task.slot();
+            let converted = c.try_map_values(source,|k,v| {
+                test.expect(task.slot_publish(maps,k,v),"map past failure");
+                if k==stop { err(k) } else { ok(k^v) }
+            });
+            let result = c.try_merge_with(source,right,|k,a,b| {
+                test.expect(task.slot_publish(merges,k,a),"merge past failure");
+                if k==stop { err(k) } else { ok(a^b) }
+            });
+            let expected = if stop==count { count } else { stop+1 };
+            test.equal(task.slot_read(maps).revision,expected);
+            test.equal(task.slot_read(merges).revision,expected);
+            test.equal(converted,if stop==count { ok(mapped) } else { err(stop) });
+            test.equal(result,if stop==count { ok(joined) } else { err(stop) });
+        }
+        test.equal(c.entries(source),pairs);
+        ok(())
+    })
+}
+
+fn test_multimap_limits() -> result<unit> {
+    trials(|n| {
+        let sizes = [0,1,2,3,15,16,17,31,32,33];
+        let size = sizes[n%list_len(sizes)];
+        let values = [for i in 0..size { if i%2==0 { n } else { MAX_INT^n } }];
+        let rows = [for x in values { (MAX_INT,x) }];
+        let empty = c.multimap(list<(int,int)>());
+        let index = c.multi_extend(empty,MAX_INT,values);
+        test.equal(c.multi_entries(index),rows);
+        test.equal(c.multi_keys(index),if size==0 { list<int>() } else { [MAX_INT] });
+        test.equal(c.multi_count(index),size);
+        test.equal(c.multi_get(index,MAX_INT),values);
+        test.equal(c.multi_contains(index,MAX_INT,n),size!=0);
+        test.equal(c.multi_contains(index,MAX_INT,MAX_INT^n),size>=2);
+        let (absent,same) = c.multi_take(index,0);
+        test.equal(absent,list<int>());
+        test.equal(c.multi_entries(same),rows);
+        let appended = c.multi_add(index,MAX_INT,n);
+        let shorter = c.multi_remove(appended,MAX_INT,n);
+        let mut all = values;
+        push(all,n);
+        test.equal(c.multi_get(shorter,MAX_INT),all[1..]);
+        test.equal(c.multi_count(shorter),size);
+        test.equal(c.multi_keys(shorter),c.multi_keys(index));
+        let inverse = c.multi_invert(appended);
+        test.equal(c.multi_count(inverse),size+1);
+        test.equal(c.multi_get(inverse,n),[for i in 0..1+size/2+size%2 { MAX_INT }]);
+        test.equal(c.multi_get(inverse,MAX_INT^n),[for i in 0..size/2 { MAX_INT }]);
+        let second = c.multimap([(MAX_INT,n),(0,n)]);
+        let merged = c.multi_merge(index,second);
+        test.equal(c.multi_count(merged),size+2);
+        test.equal(c.multi_keys(merged),[0,MAX_INT]);
+        let (group,tail) = c.multi_take(merged,MAX_INT);
+        test.equal(group,all);
+        test.equal(c.multi_entries(tail),[(0,n)]);
+        test.equal(c.multi_count(c.multi_remove(tail,0,n)),0);
+        test.equal(c.multi_entries(index),rows);
+        ok(())
+    })
+}
+
+// Hash chains use one-based links and zero as an end marker.
+// Validate each link before indexing and require each live row once.
+fn check_hash_rows(c.HashMap<int,int> table, list<(int,int)> expected) -> result<unit> {
+    let slots = list_len(table.rows);
+    test.equal(list_len(table.links),slots);
+    test.equal(table.count,list_len(expected));
+    let mut visited = map<int,bool>();
+    for head in table.heads {
+        let mut link = head;
+        while link!=0 {
+            if link>slots || map_contains(visited,link) { return err("invalid or repeated hash link"); }
+            let index = link-1;
+            if is_none(table.rows[index]) { return err("hash chain reached a vacant row"); }
+            put(visited,link,true);
+            link = table.links[index];
+        }
+    }
+    test.equal(map_len(visited),table.count);
+    for i,row in table.rows { test.equal(map_contains(visited,i+1),is_some(row)); }
+    test.equal(c.hash_entries(table),expected);
+    test.equal(c.hash_keys(table),[for x in expected { x.0 }]);
+    test.equal(c.hash_values(table),[for x in expected { x.1 }]);
+    for (key,value) in expected {
+        test.expect(c.hash_contains(table,key),"lost live hash key");
+        test.equal(c.hash_get(table,key),some(value));
+    }
+    ok(())
+}
+
+fn test_hash_map_limits() -> result<unit> {
+    trials(|n| {
+        // Growth starts at three quarters of the bucket count. Removing
+        // enough entries also triggers a rebuild of the remaining rows.
+        let sizes = [0,1,3,4,5,6,7,8,11,12,13,23,24,25,47,48,49];
+        let count = sizes[n%list_len(sizes)];
+        let rows = [for i in 0..count { (MAX_INT-i,n^i) }];
+        let mut table = c.hash_map::<int,int>();
+        for (k,v) in rows { table = c.hash_put(table,k,v); }
+        check_hash_rows(table,rows)?;
+        let snapshot = c.hash_from(rows);
+        check_hash_rows(snapshot,rows)?;
+        let remove = (n/list_len(sizes))%(count+1);
+        for i in 0..remove {
+            let (old,next) = c.hash_take(table,MAX_INT-i);
+            test.equal(old,some(n^i));
+            test.expect(!c.hash_contains(next,MAX_INT-i),"removed key remained");
+            table = next;
+        }
+        let rest = rows[remove..];
+        check_hash_rows(table,rest)?;
+        let compacted = c.hash_compact(table);
+        test.equal(list_len(compacted.rows),count-remove);
+        test.expect(list_len(compacted.heads)>2*(count-remove),"no spare buckets");
+        check_hash_rows(compacted,rest)?;
+        check_hash_rows(c.hash_remove(compacted,0),rest)?;
+        test.equal(c.hash_get(compacted,0),none());
+        let more = c.hash_put(compacted,0,n);
+        let replaced = c.hash_put(more,0,MAX_INT^n);
+        let mut after = rest;
+        push(after,(0,MAX_INT^n));
+        check_hash_rows(replaced,after)?;
+        check_hash_rows(c.hash_remove(replaced,0),rest)?;
+        check_hash_rows(snapshot,rows)?;
+        ok(())
+    })
+}
+
+fn test_hash_set_limits() -> result<unit> {
+    trials(|n| {
+        let count = n%33;
+        let common = draw(n,1)%(count+1);
+        let keys = [for k in 0..count { MAX_INT-k }];
+        let mut repeated = keys;
+        list_extend(repeated,keys);
+        let left = c.hash_set(repeated);
+        let mut other = keys[..common];
+        push(other,0);
+        push(other,0);
+        let right = c.hash_set(other);
+        let mut expected = keys;
+        push(expected,0);
+        test.equal(c.hash_set_len(left),count);
+        test.equal(c.hash_set_values(left),keys);
+        let inserted = c.hash_set_insert(c.hash_set_insert(left,0),0);
+        test.equal(c.hash_set_len(inserted),count+1);
+        test.expect(c.hash_set_contains(inserted,0),"inserted key missing");
+        let removed = c.hash_set_remove(c.hash_set_remove(inserted,0),0);
+        test.expect(!c.hash_set_contains(removed,0),"key survived removal");
+        test.equal(c.hash_set_values(removed),keys);
+        let both = c.hash_intersection(left,right);
+        let either = c.hash_union(left,right);
+        let rest = c.hash_difference(left,right);
+        test.equal(c.hash_set_values(both),keys[..common]);
+        test.equal(c.hash_set_values(either),expected);
+        test.equal(c.hash_set_values(rest),keys[common..]);
+        test.equal(c.hash_set_len(both)+c.hash_set_len(rest),count);
+        test.equal(c.hash_set_len(either),count+1);
+        test.equal(c.hash_set_values(left),keys);
         ok(())
     })
 }
