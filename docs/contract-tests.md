@@ -5300,6 +5300,23 @@ comparing an element. For text, the last byte of a multibyte character
 is a valid inclusive end. Every cut inside that character must fail a
 checked read.
 
+## Check runtime selection
+
+```sh
+python3 tools/contracts.py compiler.entrypoints --stage 2 --from-input 0 --cases 4320 \
+    --measure-stdlib --timeout 1200 \
+    --report build/contracts/entrypoints.json
+build/contracts/test-lab --verify-suites compiler.entrypoints build/contracts/entrypoints.json
+```
+
+The [import trials](../tests/contracts/compiler/entrypoints.rv) combine
+27 local adapters, five modules that can start parallel work and four
+services. The 4,320 inputs vary three embedded flags independently.
+A worker import changes the prelude selected for a standalone program.
+A service or a partial `encoding` import requires the full runtime in
+any position. The tests check the SDK path separately. For example,
+`process` needs the path even when the program remains standalone.
+
 ## Check compiler scans and record layouts
 
 ```sh

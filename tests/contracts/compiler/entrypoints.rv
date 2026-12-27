@@ -114,3 +114,64 @@ fn test_compiler_native_main() -> result<unit> {
         ok(())
     })
 }
+
+// Exercise each combination in both orders. A process import needs
+// the SDK path even in a standalone program. A file or stream import
+// selects the worker runtime, but does not need that path by itself.
+fn test_compiler_import_order() -> result<unit> {
+    trials(|n| {
+        let locals = ["time","env","glob","color","uuid","ids","syntax","xml","log","db",
+                      "unicode","url","compression","csv","storage","process","json","terminal","toml","wav",
+                      "archive","cli","docopt","dotenv","regex","streams","system"];
+        let workers = ["task","stats","parallel","io","fs"];
+        let services = ["desktop","document","lfs","net"];
+        let after_local = n/list_len(locals);
+        let after_worker = after_local/list_len(workers);
+        let flags = after_worker/list_len(services);
+        let name = locals[n%list_len(locals)];
+        let service = services[after_worker%list_len(services)];
+        let adapter = (name,flags&1!=0);
+        let parallel = (workers[after_local%list_len(workers)],flags&2!=0);
+        let hosted = (service,false);
+        let partial = ("encoding",flags&4!=0);
+        let prefix = "#![forbid(unsafe_code)]\nuse rustv_std::prelude::";
+        let serial = prefix+"serial::*;\n";
+        let child = prefix+"parallel::*;\n";
+        let shared = prefix+"*;\n";
+        let plain = program_options(0);
+        let (header,path,allowed) = native_headers(plain,[adapter,adapter],false,false);
+        test.equal((header,allowed),(serial,true));
+        test.equal(text_contains(path,"async fn rv_sdk_path()"),name=="process");
+        if name!="process" { test.equal(path,""); }
+        test.equal(native_headers(program_options(3),[adapter],false,false),(child,path,true));
+        for items in [[parallel,adapter],[adapter,parallel],[adapter,parallel,adapter]] {
+            test.equal(native_headers(plain,items,false,false),(child,path,true));
+        }
+        // Either extra module requires the full runtime. Only some
+        // combinations need the SDK path, independent of import order.
+        for full in [true,false] {
+            let extra = if full { hosted } else { partial };
+            let location = name=="process" || (full && service!="net");
+            let mut first = none::<text>();
+            for items in [[extra,adapter,parallel],[parallel,extra,adapter],[adapter,parallel,extra]] {
+                let (code,helper,selected) = native_headers(plain,items,false,false);
+                test.equal((code,selected),(shared,false));
+                test.equal(text_contains(helper,"async fn rv_sdk_path()"),location);
+                test.equal(text_contains(helper,"RUSTV_SDK"),location);
+                test.equal(text_contains(helper,"RUSTV_BUILD_SDK"),location);
+                if !location { test.equal(helper,""); }
+                if let some(saved) = first { test.equal(helper,saved); }
+                first = some(helper);
+            }
+        }
+        // Keep looking for a path request even if the program mode
+        // already requires the full runtime.
+        let mode = program_options(4+n%6);
+        let imports = [partial,adapter,parallel,("process",false)];
+        let (code,helper,selected) = native_headers(mode,imports,false,false);
+        test.equal((code,selected),(shared,false));
+        test.expect(text_contains(helper,"RUSTV_SDK") && text_contains(helper,"RUSTV_BUILD_SDK"),
+                    "stopped scanning imports early");
+        ok(())
+    })
+}

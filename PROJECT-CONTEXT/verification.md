@@ -2256,6 +2256,15 @@ Run `python3 tools/contracts.py compiler --stage 2 --cases 512 --seed 1254137 --
 then `build/contracts/test-lab --verify-checks compiler build/contracts/literal-review.json`
 to verify the loop, record and collection checks against their own trials.
 
+Run `python3 tools/contracts.py compiler.entrypoints --stage 2 --from-input 0 --cases 4320 --measure-stdlib --timeout 1200`.
+In `test_compiler_import_order`, vary the embedded flags independently
+and compare exact prelude imports. Check the SDK helper even after a
+partial module has ruled out standalone execution. Include `process` in
+the local set because SDK location and runtime choice are independent.
+Pair this test of
+`compiler/entrypoints.rv` with `python3 tests/stages/runtime_selection.py`
+when changing the Rust seed or the set of local adapters.
+
 Run `python3 tools/contracts.py compiler.reads language.storage --stage 2 --sdk-coverage --seed 1386137 --cases 256 --timeout 1200`.
 In `test_compiler_read_cutoffs`, compare the emitted join with the
 pieces recorded while building the tokens. A computed piece, subscript
