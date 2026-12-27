@@ -48,6 +48,12 @@ fn test_net_addresses() -> result<unit> {
         test.expect(is_err(net.udp_bind(malformed)), "truncated UDP port");
         test.expect(is_err(net.resolve("127.0.0.1",overflow,SOCKET_MS)), "truncated resolver port");
         test.equal(net.resolve("127.0.0.1",port,SOCKET_MS)?,[f"127.0.0.1:{port}"]);
+        // A literal may not be silently shortened at the system string boundary.
+        let invalid = "127.0.0.1\0" + int_text(port);
+        let err(rejected) = net.resolve(invalid,port,SOCKET_MS) else {
+            return err("accepted a host truncated at NUL");
+        };
+        test.expect(rejected != "network operation timed out", "resolver did not finish");
         let length = 1+draw(n,1)%127;
         test.expect(is_err(net.tcp_read(server,length,SOCKET_MS)), "closed stream read");
         let err(closed) = net.tcp_read_detailed(server,length,SOCKET_MS) else {

@@ -3691,6 +3691,12 @@ worker isolation.
 Use `python3 tests/library/tls_client.py` for the fragmented TLS exchange
 and its independent 15 second deadline.
 
+Run `python3 tools/contracts.py stdlib.net --stage 2 --cases 128`.
+Pair each generated port with both a literal IPv4 address and that address
+followed by a NUL and decimal suffix. The literal takes the RustV fast path.
+The other reaches `rv_lookup` without an external DNS request. A success or
+timeout cannot stand in for rejection of the malformed name.
+
 Run `python3 tools/contracts.py stdlib.socket_io stdlib.socket_retry stdlib.socket_ready --stage 2 --from-input 0 --cases 289 --sdk-coverage`.
 The selected stage's translation of `stdlib/modules/net/socket_io.rv`
 exercises private vectored methods even on transports that only write
