@@ -2470,6 +2470,16 @@ in `test_token_lineage` and the busy queue callback guard in
 `test_delivery_policy`. Use `--verify-checks` on the same report for
 `stdlib.task`, `stdlib.option` and `stdlib.result` separately.
 
+Use `python3 tools/contracts.py stdlib.ready_tasks --stage 2 --from-input 0 --cases 625`
+for every four-event order in `core/runtime/ready_tasks.rv`. Three
+events suffice to reach any of the six states. The fourth exercises
+each transition, including a second start or a late wake. Keep the
+short traces in `tests/contracts/stdlib/ready_tasks.rv` separate from
+the longer sequences, which can restart after completion. Check both
+with `python3 tools/contracts.py stdlib.ready_tasks --stage 2 --seed 1630137 --cases 4096`.
+The model checks state and release ownership. Exercise actual threads
+separately with `stdlib.serial_dispatch`.
+
 Use `python3 tools/contracts.py stdlib.task stdlib.task_policy --stage 2 --from-input 0 --cases 49 --sdk-coverage --timeout 1200`
 for all pairs of closed queue lengths from zero to six. The public
 `test_pair_closed_buffers` interleaves ready reads with cancellation

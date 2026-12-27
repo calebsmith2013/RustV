@@ -2593,6 +2593,14 @@ belong to exactly one chain. Injecting a second error during group
 cleanup checks that the first error reaches the caller and that the
 group stops collecting values after cancellation.
 
+Run `python3 tools/contracts.py stdlib.ready_tasks --stage 2 --from-input 0 --cases 625`
+for every order of four child-task events, including repeats. The
+[scheduler tests](../tests/contracts/stdlib/ready_tasks.rv) model a
+wake, a poll start, a pending poll, a finished poll and cancellation.
+Every input also generates 100 events. When the parent drops a running
+child, its polling worker must release it once. A late wake or poll
+start must leave a finished child alone.
+
 ## Check hash snapshots and file ranges
 
 ```sh
