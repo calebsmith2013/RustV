@@ -44,7 +44,7 @@ def assemble(kit, host, repository, stage, work):
     desktop.compile_engine(native, compiler=kit / ("rustv1" + SUFFIX), upstream_sdl=upstream)
     desktop.bind_engine(kit, native, dependency(kit, "tokio"))
 
-    web.web_engine()
+    web.web_engine(kit / ("rustv1" + SUFFIX))
     before = lantern_package.source_manifest(web.WEB_ENGINE)
     target = stage / "lantern-web"
     target.mkdir()

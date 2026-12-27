@@ -232,6 +232,13 @@ A native filesystem, child processes and background tasks require a native
 build. The HTML runner stops a program after ten seconds. Keep output
 within 64 KiB.
 
+Compiled exports read LF and CRLF as line endings. A lone carriage return
+stays in the line. Standard output and error share 65,536 UTF-8 bytes,
+including line breaks. If the next write exceeds the remaining space,
+the worker skips that whole write, prints `[output limit reached]` once
+and stops accepting output. Filling the buffer exactly ends output silently.
+A fresh run starts with new input and an empty output buffer.
+
 For a raw module, the [compiled worker](../web/worker.js) exports
 `compiledProgram(binary)`. Call the returned function with
 `{args: ["two words"], stdin: "line\n"}`. It returns `stdout`, `stderr`

@@ -7,6 +7,7 @@ Fixtures for command parsing, terminal streams, structured errors and the Test L
 - [Windows private file layout](private_layout.c)
 - [Windows file watcher layout](watch_layout.c)
 - [`console_io.rv`](console_io.rv) and the [Windows layout check](console_layout.c)
+- [Compiled worker boundaries and fresh launches](worker_limits.rv)
 - [`detailed_errors.rv`](detailed_errors.rv)
 - [`test_lab_index.rv`](test_lab_index.rv)
 

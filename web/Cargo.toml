@@ -6,7 +6,7 @@ publish = false
 license = "GPL-3.0-only"
 
 [lib]
-path = "lib.rs"
+path = "../build/web/lib.rs"
 
 [dependencies]
 lantern_engine = { path = "../build/lantern-web-src" }

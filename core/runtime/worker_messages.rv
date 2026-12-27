@@ -72,6 +72,64 @@ fn _web_launch(bytes data, bool console) -> result<_WebOptions> {
     ok(options)
 }
 
+// Store valid UTF-8 once so a long stream of short lines can be read
+// without copying the unread suffix or rescanning already consumed bytes.
+struct _WebInput(bytes source, int next);
+
+// A fresh stdin cursor belongs to just one program launch.
+fn _web_reader(text input) -> _WebInput {
+    _WebInput(text_data(input),0)
+}
+
+// Return the next line and cursor. Consume LF or CRLF, preserve an
+// isolated CR and do not invent another empty line after a final LF.
+fn _web_read(mut _WebInput input) -> option<(_WebInput,text)> {
+    let start = input.next;
+    let size = length(input.source);
+    if start >= size { return none(); }
+    let mut end = start;
+    while end < size && byte_at(input.source,end) != 10 { end += 1; }
+    input.next = end;
+    if end < size {
+        input.next += 1;
+        if end > start && byte_at(input.source,end-1) == 13 { end -= 1; }
+    }
+    some((input,fragment(input.source,start,end)))
+}
+
+// Both streams share a 64 KiB allowance. A write fits in full or the
+// first overrun emits one notice. Charge the optional LF separately
+// using the remaining budget so even a maximum-sized count cannot wrap.
+fn _web_output(int used, int size, bool newline) -> (int,bool,bool) {
+    let limit = 65536;
+    if used >= limit { return (limit,false,false); }
+    let available = limit - used;
+    if size > available || (newline && size == available) {
+        return (limit,false,true);
+    }
+    let next = used + size;
+    (if newline { next + 1 } else { next },true,false)
+}
+
+// Only the last path component crosses into the download prompt.
+// Use a short neutral name for an absent or unusable component.
+fn _web_download(text filename, int size) -> result<(text,int)> {
+    if size > 8388608 { return err("Web game output files must fit in 8 MiB"); }
+    let fallback = "rustv-output.bin";
+    let source = text_data(filename);
+    let end = length(source);
+    let mut first = end;
+    while first > 0 {
+        let ch = byte_at(source,first-1);
+        if ch == 47 || ch == 92 { break; }
+        if ch < 32 || ch == 127 || end-first == 240 { return ok((fallback,size)); }
+        first -= 1;
+    }
+    let part = fragment(source,first,end);
+    if part == "" || part == "." || part == ".." { return ok((fallback,size)); }
+    ok((part,size))
+}
+
 struct _WebGame(int number, text title, int fps, bool audio, bool typing, f32 volume,
                 option<int> replay, bool record);
 struct _WebReply(option<int> status, bool console, option<text> error, option<_WebGame> game,

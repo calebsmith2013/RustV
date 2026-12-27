@@ -13,13 +13,13 @@ import tomllib
 import lantern_package
 from build_lantern import (BUILD, LOCAL, ROOT, SOURCE, REVISION, default_repository, engine_api,
                            engine_artifacts, export, rustv_engine, worker_api)
-from build_web_frontend import TARGET, direct_worker, install_target, sysroot
+from build_web_frontend import TARGET, direct_worker, install_target, sysroot, worker_sources
 
 WEB = ROOT / "web"
 WEB_ENGINE = BUILD / "lantern-web-src"
 
 
-def web_engine():
+def web_engine(compiler=BUILD / "rustv1"):
     """Adapt only the checked staging tree, keeping the desktop copy intact."""
     # The port compiles its RustV modules before skipping the native SDL
     # linker on wasm. Older build scripts only handle the desktop target.
@@ -51,7 +51,7 @@ def web_engine():
             storage = storage.replace('#[cfg(target_arch = "wasm32")]\nfn ' + helper + '(',
                                       '#[cfg(target_os = "emscripten")]\nfn ' + helper + '(')
         entries[Path("src/storage.rs")] = storage.encode()
-        entries[Path("src/lib.rs")] += b"\n" + (WEB / "engine_audio.rs").read_bytes()
+        entries[Path("src/lib.rs")] += b"\n" + (worker_sources(compiler) / "engine_audio.rs").read_bytes()
     if WEB_ENGINE.is_symlink():
         raise RuntimeError("web engine staging directory is a symlink")
     existing = {p.relative_to(WEB_ENGINE) for p in WEB_ENGINE.rglob("*") if p.is_file()}
@@ -87,6 +87,8 @@ def compile_target(destination, target_root, *, drivers=BUILD, generated=BUILD, 
         return direct_worker(destination, target_root, drivers / ("rustv1" + suffix), generated,
                              lantern=(WEB_ENGINE, module))
     # Older development overrides can still use the locked compatibility build.
+    if worker_api():
+        worker_sources(drivers / ("rustv1" + suffix))
     flags = ["--sysroot=" + str(target_root), "--remap-path-prefix=" + str(ROOT) + "=rustv",
              "-Cmetadata=rustv-lantern-web"]
     env = {**os.environ, "RUSTV_CORE_DIR": str(generated),

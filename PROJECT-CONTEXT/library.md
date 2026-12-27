@@ -510,7 +510,7 @@ even. A carry past the first digit increments the scientific exponent.
 subnormals, negative zero, each precision from 0 through 20 and a
 nonzero digit beyond the retained input prefix.
 
-In-memory operations also build in `web/lib.rs`. The host in
+In-memory operations also build in `web/runtime/lib.rv`. The host in
 `csv_stream.rs` supplies byte blocks, file handles and locks.
 `core/csv/csv_index.rv` writes big-endian offsets and a trailer count,
 validates the length before offset arithmetic and translates logical row

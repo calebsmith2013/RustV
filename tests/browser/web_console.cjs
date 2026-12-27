@@ -61,6 +61,46 @@ function runCases(file, cases) {
     }
 }
 
+// Exercise the actual wasm buffers and the same instance after failures.
+function checkWorkerLimits() {
+    const file = path.join(__dirname, "../programs/runtime/worker_limits.rv");
+    driver("web", "--console", file, "-o", "limits.wasm");
+    const run = compiledProgram(fs.readFileSync(path.join(work, "limits.wasm")));
+    const start = (...args) => run({args, stdin: ""});
+    const full = start("full");
+    assert.equal(full.status, 0, full.error);
+    assert.equal(full.stdout, "λ".repeat(32766));
+    assert.equal(full.stderr, "猫\n");
+    const spill = start("spill");
+    assert.equal(spill.stdout, "猫".repeat(21845));
+    assert.equal(spill.stderr, "[output limit reached]\n");
+    const newline = start("newline");
+    assert.equal(newline.stdout, "a".repeat(65533) + "[output limit reached]\n");
+    assert.equal(newline.stderr, "");
+    const leaf = "🍵".repeat(60);
+    for (const [arg, wanted] of [["a\\temp/" + leaf, leaf], [leaf + "x", "rustv-output.bin"],
+                               ["dir/..", "rustv-output.bin"], ["x\ny", "rustv-output.bin"],
+                               ["folder\\", "rustv-output.bin"], ["", "rustv-output.bin"]]) {
+        const offered = start(arg);
+        assert.equal(offered.status, 0, offered.error);
+        assert.equal(offered.file.name, wanted);
+        assert.deepEqual([...offered.file.data], [0, 128, 255]);
+    }
+    const exact = start("size");
+    assert.equal(exact.status, 0, exact.error);
+    assert.equal(exact.file.data.length, 8388608);
+    assert.equal(exact.file.data.at(-1), 102);
+    const failed = start("oversized");
+    assert.match(failed.error, /8 MiB/);
+    assert.equal(failed.file, undefined);
+    const next = run({stdin: "\n".repeat(32768)});
+    assert.equal(next.stdout, "32768\n");
+    assert.equal(next.file, undefined);
+    assert.equal(next.stderr, "");
+    assert.equal(next.status, 0);
+    assert.equal(start().stdout, "0\n");
+}
+
 function packageImports() {
     const app = path.join(work, "packages");
     for (const [name, n] of [["east", 10], ["west", 20]]) {
@@ -214,6 +254,7 @@ async function main() {
     runCases(path.join(__dirname, "../../examples/word_count.rv"),
         [[["pear apple pear"], "", "apple,1\npear,2\n", "", 0],
             [[], "", "", 'usage: word_count "words to count"\n', 2]]);
+    if (compiled) checkWorkerLimits();
     packageImports();
     checkExport();
     if (process.argv.includes("--browser")) {

@@ -63,6 +63,25 @@ def worker_builder(work, source, compiler, backend):
     return executable
 
 
+def worker_sources(compiler):
+    """Stage one complete set of generated native bindings before compiling a worker."""
+    folder = BUILD / "web"
+    if folder.is_symlink():
+        raise RuntimeError("web binding directory must not be a symlink")
+    folder.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder) as directory:
+        for name in ("game", "lib", "engine_audio"):
+            source = ROOT / "web/runtime" / (name + ".rv")
+            pending = Path(directory) / (name + ".rs")
+            with pending.open("xb") as output:
+                subprocess.run([compiler, "project", "lower", source], stdout=output, check=True)
+        for pending in sorted(Path(directory).iterdir()):
+            target = folder / pending.name
+            if target.is_symlink() or not target.is_file() or target.read_bytes() != pending.read_bytes():
+                pending.replace(target)
+    return folder
+
+
 def direct_worker(destination, target_root, compiler, generated, *, lantern=None):
     """Build only the requested libraries. No manifest resolution or host macros."""
     backend = shutil.which("rustc")
@@ -70,6 +89,7 @@ def direct_worker(destination, target_root, compiler, generated, *, lantern=None
         raise RuntimeError("the worker needs the Rust backend for its matching sysroot")
     provider = worker_provider()
     compiler = compiler.absolute()
+    worker_sources(compiler)
     with tempfile.TemporaryDirectory(dir=BUILD) as directory:
         work = Path(directory)
         builder = worker_builder(work, ROOT / "web/sdk_build.rv", compiler, backend)

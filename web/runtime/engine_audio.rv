@@ -1,0 +1,14 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Included only in the build-local WebAssembly copy of LanternEngine.
+// Expose the same per-update mixer queue as a native audio device consumes.
+/// Reset the compatibility mixer and advance its update clock.
+pub fn rustv_audio_begin(&mut Audio audio, f32 seconds) {
+    audio.clear_queue();
+    audio.begin_update(seconds);
+}
+
+/// Drain the compatibility mixer's queued samples into the current browser frame.
+pub fn rustv_audio_samples(&mut Audio audio) -> &[f32] {
+    audio.drain()
+}

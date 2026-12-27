@@ -105,7 +105,7 @@ def generate(api, worker):
     core = set().union(*(exports(f"bootstrap/{part}.rs") for part in
                          ("system", "runtime", "glb", "texture", "png")))
     native = {"sleep", "sdk_path", "await_rust", "rust_result", "borrow", "owned"}
-    web_core = exports("web/lib.rs") | exports("bootstrap/texture.rs")
+    web_core = exports("web/runtime/lib.rv") | exports("bootstrap/texture.rs")
     for module in sorted({i["module"] for i in api if i["platform"] == "sdk"}):
         add("sdk", module, "FP---", "package")
     for item in api:

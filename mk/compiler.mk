@@ -31,6 +31,16 @@ check-engine-seed: $(ENGINE_HOSTS)
 	cmp bootstrap/lantern/engine.rs build/host_engine.rs
 	cmp bootstrap/lantern/canvas.rs build/host_canvas.rs
 
+# Standalone rustc can build the seed before the RustV importer is available.
+# Later stages verify the exported WebAssembly ABI from its canonical source.
+build/host_web_entry.rs: web/runtime/entry.rv build/rustv-import $(GENERATOR_RULES)
+	$(call emit_source,build/rustv-import --project lower $<,,,stdout)
+
+.PHONY: check-web-seed
+bootstrap compiler direct-sdk build/rustv-linux-driver: | check-web-seed
+check-web-seed: build/host_web_entry.rs
+	cmp bootstrap/web_entry.rs build/host_web_entry.rs
+
 build/rustv: build/rustv1
 	ln -sfn rustv1 "$@"
 

@@ -30,7 +30,7 @@ mod sprites;
 mod typeface;
 mod widgets;
 #[cfg(target_arch = "wasm32")]
-#[path = "../../web/game.rs"]
+#[path = "../web/game.rs"]
 pub mod web;
 #[cfg(target_arch = "wasm32")]
 pub use web::rv_run;

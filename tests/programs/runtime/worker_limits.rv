@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A compiled worker retains its instance between calls. Exercise launches
+// with several output budgets and offers, including failures and restarts.
+use std encoding;
+use std io;
+use std text;
+
+// Read the whole supplied stream even when all the lines are empty.
+fn lines() -> result<int> {
+    let mut count = 0;
+    while let some(line) = io.read_line()? {
+        if line != "" { return err("expected an empty line"); }
+        count += 1;
+    }
+    ok(count)
+}
+
+// Select a protocol case through the same argument API as a real app.
+fn main() -> result<unit> {
+    let values = [for arg in args() { path_text(arg)? }];
+    if list_len(values) == 0 {
+        print(int_text(lines()?));
+        return ok(());
+    }
+    let mode = values[0];
+    if mode == "full" {
+        io.write_text(text.repeat("λ",32766))?;
+        stderr("猫");
+        print("suppressed");
+    } else if mode == "spill" {
+        io.write_text(text.repeat("猫",21845))?;
+        stderr("λ");
+        io.write_text("x")?;
+        stderr("suppressed");
+    } else if mode == "newline" {
+        io.write_text(text.repeat("a",65533))?;
+        io.write_line("猫")?;
+        print("suppressed");
+    } else if mode == "size" || mode == "oversized" {
+        write_bytes("old.bin",hex"ff");
+        let block = text.repeat("0123456789abcdef",524288);
+        let data = if mode == "size" { block } else { block + "x" };
+        write_bytes("file.bin",encoding.bytes(data));
+    } else {
+        write_bytes("old.bin",hex"ff");
+        write_bytes(mode,hex"0080ff");
+    }
+    ok(())
+}

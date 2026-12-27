@@ -140,13 +140,19 @@ the destination platform before shipping.
 
 Register `http_listener` in `stdlib/modules/lib.rs`. Keep the shared
 `http_stream.rs` independent of the socket adapter. Both WebAssembly
-targets include that codec directly through `web/lib.rs` without Tokio.
+targets include that codec directly through `web/runtime/lib.rv` without Tokio.
+
+`tools/build_web_frontend.py` stages the generated bindings under
+`build/web` for both component builders. `web/runtime/entry.rv` also
+has a checked bootstrap projection because a standalone seed cannot lower
+native profiles yet. Run `make check-web-seed` before `make check-lantern-web`.
+Use `python3 tools/contracts.py stdlib.state_files` for the stream limits.
 
 After preparing a native portable release kit, run
 `python3 tools/build_console_component.py build/kit HOST --output build/dist`
 before staging Lantern. The independent `web/console/Cargo.toml` and lock
-reuse `web/lib.rs` and the same argument, stream and status handling in
-`web/game.rs`. Keep the text build free of LanternEngine and graphics
+reuse `web/runtime/lib.rv` and the same argument, stream and status handling in
+`web/runtime/game.rv`. Keep the text build free of LanternEngine and graphics
 dependencies. The compiler selects the component after resolving imports
 in every file. A Lantern, color, raster or SDL import selects the full web
 target. Standalone HTML and raw Wasm use the same module.

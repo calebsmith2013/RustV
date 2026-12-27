@@ -7,7 +7,7 @@ license = "GPL-3.0-only"
 
 [lib]
 name = "rustv_web"
-path = "../lib.rs"
+path = "../../build/web/lib.rs"
 
 [dependencies]
 constant_time_eq = "=0.6.2"

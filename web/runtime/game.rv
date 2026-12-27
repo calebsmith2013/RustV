@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! A Worker owns the whole WebAssembly instance. Each message polls the
 //! program once, ending at the next frame boundary or at program exit.
@@ -16,120 +17,119 @@ type Options = messages::rv__WebOptions;
 type Response = messages::rv__WebReply;
 
 impl Default for Options {
+    /// Represent a worker with empty input before its first launch.
     fn default() -> Self { messages::rv__web_options() }
 }
 
 impl Default for Response {
+    /// Start each reply with no borrowed buffers or recorded side effects.
     fn default() -> Self { messages::rv__web_pending() }
 }
 
+/// Keep polling state and outgoing buffers alive between calls on this worker.
 #[derive(Default)]
 struct Browser {
-    bytes: Vec<u8>,
-    reply: Response,
+    list<u8> bytes,
+    Response reply,
     #[cfg(not(feature = "console-only"))]
-    audio: Vec<f32>,
-    file: Option<Arc<[u8]>>,
+    list<f32> audio,
+    option<Arc<[u8]>> file,
     #[cfg(not(feature = "console-only"))]
-    image: Option<FrameCapture>,
+    option<FrameCapture> image,
     #[cfg(not(feature = "console-only"))]
-    drawing: Option<rv_Frame>,
-    options: Options,
-    consumed: usize,
+    option<rv_Frame> drawing,
+    Options options,
+    option<messages::rv__WebInput> stdin,
     #[cfg(not(feature = "console-only"))]
-    input: Option<Step>,
+    option<Step> input,
     #[cfg(not(feature = "console-only"))]
-    running: bool,
-    printed: usize,
+    bool running,
+    int printed,
 }
 
-type Program = Pin<Box<dyn Future<Output = Result<u8, String>>>>;
+type Program = Pin<Box<dyn Future<Output = result<u8, text>>>>;
 
 thread_local! {
     static STATE: RefCell<Browser> = RefCell::default();
     static APP: RefCell<Option<Program>> = const { RefCell::new(None) };
 }
 
-pub fn arguments() -> Vec<PathBuf> {
+/// Convert the current launch arguments to the paths expected by std.io.
+pub fn arguments() -> list<PathBuf> {
     STATE.with_borrow(|b| b.options.p_args.as_slice().iter().map(PathBuf::from).collect())
 }
 
-pub fn read_line() -> Option<String> {
+/// Move the cursor into the shared RustV reader and retain only its successor.
+pub fn read_line() -> option<text> {
     STATE.with_borrow_mut(|b| {
-        let remaining = &b.options.p_stdin[b.consumed..];
-        if remaining.is_empty() {
-            return None;
-        }
-        if let Some((line, _)) = remaining.split_once('\n') {
-            b.consumed += line.len() + 1;
-            Some(line.strip_suffix('\r').unwrap_or(line).to_owned())
-        } else {
-            b.consumed += remaining.len();
-            Some(remaining.to_owned())
-        }
+        let (next,line) = messages::rv__web_read(b.stdin.take()?)?;
+        b.stdin = some(next);
+        some(line)
     })
 }
 
-pub fn write(text: &str, error: bool, newline: bool) {
+/// Apply the shared output budget before appending any part of a write.
+pub fn write(&str text, bool error, bool newline) {
     STATE.with_borrow_mut(|b| {
-        const MAX: usize = 64 * 1024;
-        if b.printed >= MAX {
-            return;
-        }
+        let (used,accepted,warn) = messages::rv__web_output(b.printed,len(text) as int,newline);
+        b.printed = used;
         let output = if error {
             &mut b.reply.p_stderr
         } else {
             &mut b.reply.p_stdout
         };
-        b.printed = b.printed.saturating_add(text.len()).saturating_add(usize::from(newline));
-        if b.printed > MAX {
+        if warn {
             output.push_str("[output limit reached]\n");
-        } else {
+        } else if accepted {
             output.push_str(text);
-            if newline {
-                output.push('\n');
-            }
+            if newline { push(output, '\n'); }
         }
     });
 }
 
 // Keep the most recent write alive only until the host asks for the
 // next input slot. The browser offers a download on an explicit click.
-pub fn offer_file(path: String, data: Arc<[u8]>) {
+pub fn offer_file(text path, Arc<[u8]> data) {
     STATE.with_borrow_mut(|b| {
-        if data.len() > 8 * 1024 * 1024 {
-            b.reply.p_error = Some("Web game output files must fit in 8 MiB".into());
-            return;
+        match messages::rv__web_download(path,len(data) as int) {
+            ok(file) => {
+                b.reply.p_file = some(file);
+                b.file = some(data);
+            }
+            err(reason) => {
+                b.reply.p_error = some(reason);
+                b.reply.p_file = none();
+                b.file = none();
+            }
         }
-        let name = path.rsplit(['/', '\\']).next().unwrap_or("");
-        let name = if name.len() > 240 { "rustv-output.bin" } else { name };
-        b.reply.p_file = Some((name.into(), data.len() as u64));
-        b.file = Some(data);
     });
 }
 
+/// Borrow the pending download until the next reservation. Null means absent.
 pub fn file_bytes() -> *const u8 {
     STATE.with_borrow(|b| b.file.as_ref().map_or(std::ptr::null(), |data| data.as_ptr()))
 }
 
 // Only these buffers cross the JS boundary. Pointers are offsets in the
 // instance's own linear memory and are read before the next host call.
-pub fn reserve(len: usize) -> *mut u8 {
+pub fn reserve(usize len) -> *mut u8 {
     STATE.with_borrow_mut(|b| {
         // A serialized tape can be escaped a second time in Options.
         if len > BYTE_LIMIT * 6 + 64 * 1024 {
             return std::ptr::null_mut();
         }
-        b.file = None;
+        b.file = none();
         b.bytes.resize(len, 0);
         b.bytes.as_mut_ptr()
     })
 }
 
+/// Locate the encoded reply without transferring ownership to JavaScript.
 pub fn message() -> *const u8 {
     STATE.with_borrow(|b| b.bytes.as_ptr())
 }
 
+/// Locate the most recent frame while its capture is still held by the worker.
 #[cfg(not(feature = "console-only"))]
 pub fn pixels() -> *const u8 {
     STATE.with_borrow(|b| {
@@ -139,41 +139,49 @@ pub fn pixels() -> *const u8 {
     })
 }
 
+/// Expose the current sample buffer for the count reported by the last reply.
 #[cfg(not(feature = "console-only"))]
 pub fn samples() -> *const f32 {
     STATE.with_borrow(|b| b.audio.as_ptr())
 }
 
+/// Translate the supported return types of main into one process status.
 pub trait WebExit {
-    fn finish(self) -> Result<u8, String>;
+    /// Return a status byte or the application error for the browser to present.
+    fn finish(self) -> result<u8, text>;
 }
 impl WebExit for () {
-    fn finish(self) -> Result<u8, String> {
-        Ok(0)
+    /// A completed unit entry point succeeds.
+    fn finish(self) -> result<u8, text> {
+        ok(0)
     }
 }
-impl WebExit for u64 {
-    fn finish(self) -> Result<u8, String> {
-        Ok(self.try_into().unwrap_or(1))
+impl WebExit for int {
+    /// Report an out-of-range status as failure instead of truncating it.
+    fn finish(self) -> result<u8, text> {
+        ok(unwrap_or(self.try_into(), 1))
     }
 }
-impl<T: WebExit> WebExit for Result<T, String> {
-    fn finish(self) -> Result<u8, String> {
+impl<T: WebExit> WebExit for result<T, text> {
+    /// Propagate the application error or convert its successful return value.
+    fn finish(self) -> result<u8, text> {
         self?.finish()
     }
 }
 
-pub fn start<T: WebExit>(main: impl Future<Output = T> + 'static, console: bool) -> usize {
+/// Decode one launch, restore its save snapshot and poll main for the first time.
+pub fn start<T: WebExit>(impl Future<Output = T> + 'static main, bool console) -> usize {
     let options = STATE.with_borrow(|b| messages::rv__web_launch(b.bytes.as_slice().into(), console));
     let mut options = match options {
-        Ok(value) => value,
-        Err(error) => return respond(Err(error)),
+        ok(value) => value,
+        err(error) => return respond(err(error)),
     };
     let invalid_saves = !crate::storage::restore(options.p_saves.take().as_deref());
     STATE.replace(Browser {
+        stdin: some(messages::rv__web_reader(std::mem::take(&mut options.p_stdin))),
         options,
         #[cfg(not(feature = "console-only"))]
-        input: Some(messages::rv__input_empty()),
+        input: some(messages::rv__input_empty()),
         reply: Response {
             p_console: console,
             #[cfg(not(feature = "console-only"))]
@@ -185,115 +193,120 @@ pub fn start<T: WebExit>(main: impl Future<Output = T> + 'static, console: bool)
         },
         ..Browser::default()
     });
-    APP.replace(Some(Box::pin(async move { main.await.finish() })));
+    APP.replace(some(Box::pin(async move { await_rust(main).finish() })));
     advance()
 }
 
+/// Read one input update and resume a suspended game.
 #[cfg(not(feature = "console-only"))]
 pub fn step() -> usize {
     let input = STATE.with_borrow(|b| super::replay_format::live(&b.bytes));
     let input = match input {
-        Ok(value) => value,
-        Err(error) => return respond(Err(error)),
+        ok(value) => value,
+        err(error) => return respond(err(error)),
     };
-    STATE.with_borrow_mut(|b| b.input = Some(input));
+    STATE.with_borrow_mut(|b| b.input = some(input));
     advance()
 }
 
 // A still can be produced by a helper, and later drawings can change it
 // through a cloned handle. Take the pixels only once, when main returns.
 #[cfg(not(feature = "console-only"))]
-pub(super) fn remember(frame: &rv_Frame, drawn: bool) {
+pub(super) fn remember(&rv_Frame frame, bool drawn) {
     STATE.with_borrow_mut(|b| {
         if !b.running && b.drawing.as_ref().is_none_or(|old| drawn && !Arc::ptr_eq(&old.0, &frame.0)) {
-            b.drawing = Some(frame.clone());
+            b.drawing = some(frame.clone());
         }
     });
 }
 
-fn finish(result: Result<u8, String>) -> Result<u8, String> {
+/// Resolve terminal status and capture a still frame when no game loop ran.
+fn finish(result<u8, text> result) -> result<u8, text> {
     let status = match result {
-        Err(message) if STATE.with_borrow(|b| b.reply.p_console) => {
+        err(message) if STATE.with_borrow(|b| b.reply.p_console) => {
             write(&format!("Error: {message}"), true, true);
-            return Ok(1);
+            return ok(1);
         }
         other => other?,
     };
     #[cfg(feature = "console-only")]
-    return Ok(status);
+    return ok(status);
     #[cfg(not(feature = "console-only"))]
     STATE.with_borrow_mut(|b| {
         if !b.running && !b.reply.p_console {
-            if b.options.p_record || b.options.p_replay.is_some() {
-                return Err("a still drawing has no input to record or replay".into());
+            if b.options.p_record || is_some(b.options.p_replay) {
+                return err("a still drawing has no input to record or replay".into());
             }
             if status != 0 {
-                return Err(format!("drawing exited with code {status}"));
+                return err(format!("drawing exited with code {status}"));
             }
-            let last = b.drawing.take().ok_or("the program did not create a canvas")?;
+            let last = ok_or(b.drawing.take(), "the program did not create a canvas")?;
             let frame = FrameCapture::from_frame(&last.lock());
-            b.reply.p_width = frame.width() as u64;
-            b.reply.p_height = frame.height() as u64;
+            b.reply.p_width = frame.width() as int;
+            b.reply.p_height = frame.height() as int;
             b.reply.p_still = true;
-            b.image = Some(frame);
+            b.image = some(frame);
         }
-        Ok(status)
+        ok(status)
     })
 }
 
+/// Poll until a frame is available or main returns. Only the game loop may yield.
 fn advance() -> usize {
-    let Some(mut program) = APP.take() else {
-        return respond(Err("The Lantern game has stopped".into()));
+    let some(mut program) = APP.take() else {
+        return respond(err("The Lantern game has stopped".into()));
     };
     match program
         .as_mut()
         .poll(&mut Context::from_waker(Waker::noop()))
     {
-        Poll::Pending if STATE.with_borrow(|b| b.reply.p_game.is_some()) => {
-            APP.replace(Some(program));
-            respond(Ok(None))
+        Poll::Pending if STATE.with_borrow(|b| is_some(b.reply.p_game)) => {
+            APP.replace(some(program));
+            respond(ok(none()))
         }
-        Poll::Pending => respond(Err("Only lantern.run can suspend a web program".into())),
+        Poll::Pending => respond(err("Only lantern.run can suspend a web program".into())),
         Poll::Ready(out) => respond(finish(out).map(Some)),
     }
 }
 
-fn respond(result: Result<Option<u8>, String>) -> usize {
+/// Serialize one reply and include storage changes only after a successful update.
+fn respond(result<option<u8>, text> result) -> usize {
     STATE.with_borrow_mut(|b| {
         let mut reply = std::mem::take(&mut b.reply);
         match result {
-            Ok(status) => reply.p_status = status.map(u64::from),
-            Err(message) => reply.p_error = Some(message),
+            ok(status) => reply.p_status = status.map(u64::from),
+            err(message) => reply.p_error = some(message),
         }
-        if reply.p_error.is_none() && reply.p_status.unwrap_or_default() == 0 {
+        if is_none(reply.p_error) && reply.p_status.unwrap_or_default() == 0 {
             reply.p_saves = crate::storage::take_changes();
         }
         b.bytes = messages::rv__web_message(reply).into_bytes();
-        b.bytes.len()
+        len(b.bytes)
     })
 }
 
+/// Drive one game loop, yielding after each frame for the next input update.
 #[cfg(not(feature = "console-only"))]
-pub async fn rv_run<S, F>(window: rv_Window, mut state: S, mut callback: F) -> Result<(), String>
+pub async fn rv_run<S, F>(rv_Window window, mut S state, mut F callback) -> result<(), text>
 where
-    F: AsyncFnMut(rv_Frame, rv_Input, S) -> Result<Option<S>, String>,
+    F: AsyncFnMut(rv_Frame, rv_Input, S) -> result<option<S>, text>,
 {
     let (width, height) = check_window(&window)?;
     if window.p_fullscreen || window.p_capture_mouse {
-        return Err("Web games start in a page. Leave fullscreen and capture_mouse off".into());
+        return err("Web games start in a page. Leave fullscreen and capture_mouse off".into());
     }
     if STATE.with_borrow_mut(|b| std::mem::replace(&mut b.running, true)) {
-        return Err("Call lantern.run once in a web game".into());
+        return err("Call lantern.run once in a web game".into());
     }
     let mut stream = match STATE.with_borrow_mut(|b| {
-        b.drawing = None;
+        b.drawing = none();
         b.options.p_replay.take()
     }) {
-        Some(source) => replay::Stream::play(source.as_bytes(), &window)?,
-        None => replay::Stream::Live,
+        some(source) => replay::Stream::play(source.as_bytes(), &window)?,
+        none() => replay::Stream::Live,
     };
-    let page = rv_frame(window.p_width, window.p_height).await?;
-    let record = stream.length().is_none() && STATE.with_borrow(|b| b.options.p_record);
+    let page = await_rust(rv_frame(window.p_width, window.p_height))?;
+    let record = is_none(stream.length()) && STATE.with_borrow(|b| b.options.p_record);
     let dt = 1.0 / window.p_fps as f32;
     let mut text_input = window.p_text_input;
     let mut audio = Audio::new(44100, window.p_volume);
@@ -345,12 +358,12 @@ where
             contacts: Default::default(),
             commands: commands.clone(),
         };
-        if stream.length().is_some() {
+        if is_some(stream.length()) {
             stream.tick(&mut event, keys, buttons)?;
         } else {
             replay::apply_step(&mut event, &step, true, dt, keys, buttons, &mut previous);
             if !text_input {
-                event.p_text.clear();
+                clear(event.p_text);
             }
         }
         keys = event.down;
@@ -358,18 +371,18 @@ where
         let elapsed = event.p_dt;
         seconds += f64::from(elapsed);
         if record {
-            STATE.with_borrow_mut(|b| b.reply.p_recorded = Some(replay::capture(&event)));
+            STATE.with_borrow_mut(|b| b.reply.p_recorded = some(replay::capture(&event)));
         }
-        let next = callback(page.clone(), event, state).await;
+        let next = await_rust(callback(page.clone(), event, state));
         // Limit device catch-up without discarding the elapsed time seen by
         // the simulation. Playback is interleaved stereo at 44.1 kHz.
         let slice = elapsed.min(0.25);
         if window.p_audio {
             lantern_engine::rustv_audio_begin(&mut audio, slice);
         }
-        let had_voices = !voices.is_empty();
+        let had_voices = !is_empty(voices);
         commands.finish(
-            next.is_ok(),
+            is_ok(next),
             &mut audio,
             &mut text_input,
             &mut voices,
@@ -378,39 +391,39 @@ where
         let next = next?;
         let image = FrameCapture::from_frame(&page.lock());
         STATE.with_borrow_mut(|b| {
-            b.image = Some(image);
-            b.reply.p_width = width as u64;
-            b.reply.p_height = height as u64;
-            b.audio.clear();
+            b.image = some(image);
+            b.reply.p_width = width as int;
+            b.reply.p_height = height as int;
+            clear(b.audio);
             if window.p_audio {
                 let mix = lantern_engine::rustv_audio_samples(&mut audio);
-                let playing = had_voices || !voices.is_empty();
+                let playing = had_voices || !is_empty(voices);
                 if playing || mix.iter().any(|&sample| sample != 0.0) {
                     // The worker owns the unplayed tail and carries partial
                     // frames across ticks. Its slice is exactly one block.
                     // Older archives return the entire burst immediately.
                     b.reply.p_segment = if cfg!(lantern_audio_blocks) {
-                        (mix.len() / 2) as u64
+                        (len(mix) / 2) as int
                     } else if playing {
-                        (slice * 44100.0) as usize as u64
+                        (slice * 44100.0) as usize as int
                     } else {
                         0
                     };
                     b.audio.extend_from_slice(mix);
                 }
             }
-            b.reply.p_samples = b.audio.len() as u64;
-            b.reply.p_game = Some(messages::rv__WebGame(
+            b.reply.p_samples = len(b.audio) as int;
+            b.reply.p_game = some(messages::rv__WebGame(
                 number, window.p_title.clone(), window.p_fps, window.p_audio,
                 text_input, window.p_volume, stream.length(), record,
             ));
         });
         number += 1;
-        let Some(next) = next else { break };
-        if stream.length() == Some(number) {
+        let some(next) = next else { break };
+        if stream.length() == some(number) {
             break;
         }
         state = next;
     }
-    Ok(())
+    ok(())
 }

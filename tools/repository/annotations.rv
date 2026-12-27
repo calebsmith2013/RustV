@@ -9,7 +9,7 @@ eq struct Declaration(text name, int line, bool documented);
 fn library_source(text file) -> bool {
     text.ends_with(file, ".rv") &&
         (text.starts_with(file, "core/") || text.starts_with(file, "native/lantern/") ||
-         text.starts_with(file, "native/visual/") ||
+         text.starts_with(file, "native/visual/") || text.starts_with(file, "web/runtime/") ||
          text.starts_with(file, "stdlib/modules/color/") ||
          text.starts_with(file, "stdlib/modules/qr/") ||
          text.starts_with(file, "stdlib/modules/raster/") ||
@@ -39,8 +39,11 @@ fn declarations(text code) -> result<list<Declaration>> {
            tokens[i + 1].kind != lexer.Kind::Name { continue; }
         let mut start = i;
         while start > 0 {
-            if list_contains(["pub","export","host","async","unsafe"],tokens[start-1].word) {
+            if list_contains(["pub","export","host","async","unsafe","extern"],tokens[start-1].word) {
                 start -= 1;
+            } else if start >= 2 && tokens[start-2].word == "extern" &&
+                tokens[start-1].kind == lexer.Kind::Quoted {
+                start -= 2;
             } else if start >= 4 && tokens[start-4].word == "pub" && tokens[start-3].word == "(" &&
                 list_contains(["super","crate","self"],tokens[start-2].word) && tokens[start-1].word == ")" {
                 start -= 4;

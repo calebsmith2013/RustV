@@ -39,7 +39,7 @@ Run `make -j2 check-contracts` and check for jobserver warnings even when Make s
 ## Library sources
 
 The [shared module list](../stdlib/modules/shared_modules.rv) binds core
-implementations directly in both `stdlib/modules/lib.rs` and `web/lib.rs`.
+implementations directly in both `stdlib/modules/lib.rs` and `web/runtime/lib.rv`.
 Use `shared_module!(name);` only when the generated module needs the common
 prelude and no host adapter or extra aliases. `mk/library.mk` and
 `tools/build_portable_sdk.py` lower the list after building the importer.

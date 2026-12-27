@@ -82,5 +82,5 @@ fn main() -> io::Result<()> {
     } else {
         worker.args(["--cfg",r#"feature="console-only""#]);
     }
-    compile(&mut worker, Path::new("web/lib.rs"), &out.join("librustv_web.rlib"))
+    compile(&mut worker, Path::new("build/web/lib.rs"), &out.join("librustv_web.rlib"))
 }

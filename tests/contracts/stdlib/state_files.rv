@@ -749,6 +749,95 @@ fn test_replay_header_limits() -> result<unit> {
     })
 }
 
+// A cursor always begins at a UTF-8 boundary and never copies the unread
+// suffix. Repeat a read from the original snapshot to check independence.
+fn test_worker_input_lines() -> result<unit> {
+    let empty = _web_reader("");
+    test.expect(is_none(_web_read(empty)),"empty stream");
+    let mut many = _web_reader(text.repeat("\n",32768));
+    for i in 0..32768 {
+        let (next,line) = option_ok_or(_web_read(many),"missing newline")?;
+        if line != "" || next.next != i+1 { return err("cursor skipped an empty line"); }
+        many = next;
+    }
+    test.expect(is_none(_web_read(many)),"no trailing empty line");
+    trials(|n| {
+        let label = "λ" + int_text(n) + " 🍵";
+        let final_lf = if n%2 == 0 { "\n" } else { "" };
+        let raw = label+"\r\n\n\r\r\nA\rB\n"+label+"\r"+final_lf;
+        let last = if n%2 == 0 { label } else { label+"\r" };
+        let source = _web_reader(raw);
+        let mut cursor = source;
+        for expected in [label,"","\r","A\rB",last] {
+            let (next,part) = option_ok_or(_web_read(cursor),"incomplete worker stdin")?;
+            test.equal(part,expected);
+            test.expect(next.next > cursor.next && next.next <= text.byte_len(raw),"advance");
+            cursor = next;
+        }
+        test.expect(is_none(_web_read(cursor)),"read after EOF");
+        let (again,line) = option_ok_or(_web_read(source),"replay stdin")?;
+        test.equal(line,label);
+        test.equal(again.next,text.byte_len(label)+2);
+        ok(())
+    })
+}
+
+// A console or game has one byte budget for both output streams. Charge
+// the complete write, including the optional LF, or report a single limit.
+fn test_worker_output_limits() -> result<unit> {
+    for used in [0,1,65535,65536,65537,~0] {
+        for size in [0,1,65534,65535,65536,65537,~0] {
+            for lf in [true,false] {
+                let (total,accepted,warned) = _web_output(used,size,lf);
+                let extra = if lf { 1 } else { 0 };
+                if used >= 65536 {
+                    test.equal((total,accepted,warned),(65536,false,false));
+                } else if size > 65536 || used+size+extra > 65536 {
+                    test.equal((total,accepted,warned),(65536,false,true));
+                } else {
+                    test.equal((total,accepted,warned),(used+size+extra,true,false));
+                }
+            }
+        }
+    }
+    trials(|n| {
+        let used = n%65536;
+        let size = draw(n,0)%65537;
+        let (total,accepted,notice) = _web_output(used,size,true);
+        test.equal(accepted,used+size < 65536);
+        test.equal(notice,!accepted);
+        if notice {
+            test.equal(_web_output(total,1,false),(65536,false,false));
+        } else {
+            test.equal(total,used+size+1);
+            if total < 65536 {
+                test.equal(_web_output(total,65536-total,false),(65536,true,false));
+            }
+        }
+        ok(())
+    })
+}
+
+// Export only the leaf name. Check bytes at both multilingual filename
+// and file-size boundaries without allocating an eight-megabyte buffer.
+fn test_worker_downloads() -> result<unit> {
+    let fallback = "rustv-output.bin";
+    for name in ["","./","folder\\",".","a/..","a/B\nC","x\t","x\r","a/λ"+option_unwrap_or(text.from_codepoint(127),"")] {
+        test.equal(_web_download(name,0)?,(fallback,0));
+    }
+    test.expect(is_err(_web_download("a",8388609)),"large output");
+    test.expect(is_err(_web_download("a",~0)),"unrepresentable count");
+    trials(|n| {
+        let base = text.repeat("🍵",60);
+        let size = n%8388609;
+        let file = "frames/"+int_text(n)+"\\exports/"+base;
+        test.equal(_web_download(file,size)?,(base,size));
+        test.equal(_web_download(file+"q",size)?,(fallback,size));
+        test.equal(_web_download("C:\\folder/first\\frame.png",8388608)?,("frame.png",8388608));
+        ok(())
+    })
+}
+
 // Exercise the two sides of a worker exchange without a browser.
 fn test_worker_messages() -> result<unit> {
     trials(|n| {

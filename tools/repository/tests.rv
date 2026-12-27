@@ -94,3 +94,16 @@ fn test_guide_links() {
         test.expect(!tracked_link("docs/README.md",target,files),"untracked path "+target);
     }
 }
+
+// The ABI string belongs to the entry point. A second declaration on
+// the same line must not borrow the first one's comment.
+fn test_worker_export_comments() -> result<unit> {
+    let code = "use rust native;\n// Locate the frame.\n#[cfg(test)]\n#[no_mangle]\n" +
+        "pub extern \"C\" fn pixels() {} extern \"C\" fn next() {}\n" +
+        "// No ABI name.\npub unsafe extern fn bind() {}\n" +
+        "extern \"system\" fn missing() {}\n";
+    test.expect(library_source("web/runtime/entry.rv"),"browser worker checks");
+    test.equal(declarations(code)?,[Declaration("pixels",5,true),Declaration("next",5,false),
+        Declaration("bind",7,true),Declaration("missing",8,false)]);
+    ok(())
+}

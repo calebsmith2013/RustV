@@ -123,9 +123,11 @@ After `make docs` run `node tests/browser/playground_tests.cjs`,
 
 `bootstrap/web.rs` validates `--console` for compiled and playground pages.
 Preserve the frame requirement for visual exports. The compiled target passes
-`rustv_console` to `web/entry.rs`. The response has `console: true` with no
-frame. `web/game.rs` owns the input cursor and the output budget.
-`web/worker.js` resets both streams on a fresh call. Check `web/lib.rs` and
+`rustv_console` to `web/runtime/entry.rv`. The response has `console: true` with no
+frame. `web/runtime/game.rv` holds the input cursor and output count across polls.
+`core/runtime/worker_messages.rv` advances it on UTF-8 line boundaries and
+checks the shared 64 KiB streams and the last downloadable filename.
+`web/worker.js` resets both streams on a fresh call. Check `web/runtime/lib.rv` and
 `playground/standard.js` together for the supported `std io` subset.
 `web/player.js` handles console controls independently of canvas playback.
 `docs/editor.js` enables export on a successful run, excludes test runs and
