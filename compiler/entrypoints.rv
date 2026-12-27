@@ -74,3 +74,32 @@ fn native_entry(bool module_only, bool engine) -> text {
         "if let Some(ca) = option_env!(\"RUSTV_CA_BUNDLE\") { if std::env::var_os(\"SSL_CERT_FILE\").is_none() { std::env::set_var(\"SSL_CERT_FILE\", ca); } } ",
         "run_app(Box::pin(",app,")) }"],"")
 }
+
+struct VisualLink(bool engine, option<text> interface);
+
+// A test enters the chosen case instead of the application's main.
+// A portable build validates the chosen file inside each target pack.
+fn visual_link(bool lantern, bool game_loop, bool synchronous, bool checking,
+               bool tests, bool portable, mut fn() -> bool local_engine,
+               mut fn(text) -> bool present) -> result<VisualLink> {
+    if !lantern { return ok(VisualLink(false,none())); }
+    if !synchronous && local_engine() { return ok(VisualLink(true,none())); }
+    if checking || tests {
+        let name = if checking { "librustv_visual_check.rmeta" }
+                   else { "librustv_visual_check.rlib" };
+        if portable || present(name) { return ok(VisualLink(false,some(name))); }
+    }
+    if game_loop {
+        return err("lantern.run and lantern.sketch need the Lantern SDK. Check this compiler with rustv1 --lantern. A portable release kit can install the engine with rustv sdk add lantern. You can also use the HTML playground.");
+    }
+    ok(VisualLink(false,none()))
+}
+
+// The compact kit supports its own prelude, native sources and host wrappers.
+// Reject unavailable SDK services before invoking the backend.
+fn check_native_kit(bool standalone, bool native, bool host, mut fn() -> bool command_kit) -> result<unit> {
+    if !standalone && !native && !host && command_kit() {
+        return err("this program requires the full RustV SDK. Run make compiler and use build/rustv. The standalone SDK supports local commands and tests without packages or host services.");
+    }
+    ok(())
+}

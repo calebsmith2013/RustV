@@ -1777,24 +1777,43 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
     let shared = cfg!(target_os = "linux") && !cfg!(portable_sdk) && !libraries.external
         && libraries.uses_standard_library(StandardLibrary::Parquet)
         && bundled.join("lib/librustv_sdk.so").is_file();
-    let visual = lantern_target(lib, "lantern-engine");
-    let with_engine = !synchronous && libraries.lantern && visual.join("librustv_visual.rlib").is_file();
-    #[cfg(portable_sdk)]
-    let with_engine = with_engine && options.local_engine();
-    // A test executable enters the selected case, never the game's main.
-    // Only that disposable executable may link the engine-free interface.
-    // Portable kits check the file in the selected target pack below.
-    let interface = match (libraries.lantern && !with_engine, checking, libraries.test_harness) {
-        (true, true, _) => Some("librustv_visual_check.rmeta"),
-        (true, _, true) => Some("librustv_visual_check.rlib"),
-        _ => None,
-    }.filter(|name| cfg!(portable_sdk) || lib.join(name).is_file());
-    if libraries.game_loop && libraries.lantern && !with_engine && interface.is_none() {
-        return Err("lantern.run and lantern.sketch need the Lantern SDK. Check this compiler with rustv1 --lantern. A portable release kit can install the engine with rustv sdk add lantern. You can also use the HTML playground.".into());
-    }
+    let local_engine = || {
+        let visual = lantern_target(lib, "lantern-engine");
+        let installed = visual.join("librustv_visual.rlib").is_file();
+        #[cfg(portable_sdk)]
+        let installed = installed && options.local_engine();
+        installed
+    };
+    #[cfg(rv_scanner)]
+    let visual = scanner::rv_visual_link(
+        libraries.lantern, libraries.game_loop, synchronous, checking,
+        libraries.test_harness, cfg!(portable_sdk), local_engine,
+        |name| lib.join(name).is_file(),
+    )?;
+    #[cfg(rv_scanner)]
+    let (with_engine, interface) = (visual.p_engine, visual.p_interface.as_deref());
+    // Stage zero must choose the same target before RustV can compile itself.
+    #[cfg(not(rv_scanner))]
+    let (with_engine, interface) = {
+        let with_engine = !synchronous && libraries.lantern && local_engine();
+        let interface = match (libraries.lantern && !with_engine, checking, libraries.test_harness) {
+            (true, true, _) => Some("librustv_visual_check.rmeta"),
+            (true, _, true) => Some("librustv_visual_check.rlib"),
+            _ => None,
+        }.filter(|name| cfg!(portable_sdk) || lib.join(name).is_file());
+        if libraries.game_loop && libraries.lantern && !with_engine && interface.is_none() {
+            return Err("lantern.run and lantern.sketch need the Lantern SDK. Check this compiler with rustv1 --lantern. A portable release kit can install the engine with rustv sdk add lantern. You can also use the HTML playground.".into());
+        }
+        (with_engine, interface)
+    };
     let (mut code, helper, standalone) = libraries.native_headers(module_only, shared, with_engine || interface.is_some());
     // The standalone kit has the workers but only a subset of the modules.
     // Diagnose missing services before passing any input to rustc.
+    #[cfg(rv_scanner)]
+    scanner::rv_check_native_kit(standalone, native, host.is_some(), || {
+        lib.join("standalone.modules").is_file()
+    })?;
+    #[cfg(not(rv_scanner))]
     if !standalone && !native && host.is_none() && lib.join("standalone.modules").is_file() {
         return Err("this program requires the full RustV SDK. Run make compiler and use build/rustv. The standalone SDK supports local commands and tests without packages or host services.".into());
     }
@@ -1869,7 +1888,7 @@ struct LinkPlan<'a> {
     game_entry: Option<&'a Path>,
     shared: bool,
     with_engine: bool,
-    interface: Option<&'static str>,
+    interface: Option<&'a str>,
 }
 
 fn link(

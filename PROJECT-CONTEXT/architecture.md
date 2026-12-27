@@ -490,6 +490,15 @@ Stage zero has independent header and entry emitters. Keep scanning
 imports for `rv_sdk_path` even when the scheduler choice is known. Run
 `python3 tools/contracts.py compiler.entrypoints` and
 `python3 tests/stages/runtime_selection.py` on all three stages.
+`visual_link` selects Lantern core, the installed engine, check metadata,
+or the test interface. Check metadata takes priority over the test rlib.
+The portable compiler checks the selected file in each target pack.
+`check_native_kit` reads the standalone marker through a callback only
+when a program needs additional services. Keep stage zero independent.
+Run `python3 tools/contracts.py compiler.entrypoints --stage 2 --from-input 0 --cases 256`
+for every flag combination and `python3 tests/sdk/lantern_tests.py build/rustv2`
+in a kit with the interface and without the engine.
+
 `std io` and `std fs` select the parallel driver because file producers and
 local streams can need a second task. The standalone and full module
 roots share `stdlib/modules/command/files.rv`. Build the direct JSON record path

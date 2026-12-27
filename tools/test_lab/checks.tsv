@@ -455,6 +455,8 @@ Limits	compiler.diagnostic_spans	test_compiler_cached_positions	compiler.diagnos
 Integrity	compiler.diagnostic_spans	test_compiler_diagnostic_json	compiler.diagnostic_entry compiler.diagnostic_location compiler.diagnostic_note	Check the exact JSON for a located diagnostic including Unicode paths, byte ranges and notes
 Input	compiler.entrypoints	test_compiler_program_mode	compiler.native_program compiler.native_headers	Check command and library test eligibility while preserving hosted entry points
 Input	compiler.entrypoints	test_compiler_native_imports	compiler.command_module compiler.native_headers	Check worker selection in both kits, partial imports and SDK path detection
+Input	compiler.entrypoints	test_compiler_visual_link	compiler.visual_link	Check all Lantern engine, interface and pack choices, including which paths are probed.
+Input	compiler.entrypoints	test_compiler_required_services	compiler.check_native_kit	Require the full SDK only for programs missing native or host services in the standalone kit.
 Input	compiler.entrypoints	test_compiler_native_main	compiler.native_entry	Check module stubs, engine startup, tracing and the application exit status
 Input	compiler.dispatch	test_compiler_call_locations	compiler.invocation_expression	Check argument order, callback and default prefixes, assertion guards and runtime locations for all five entry points
 Input	compiler.dispatch	test_compiler_loop_sources	compiler.loop_target	Use iterator views for four complete loop sources and leave unrelated or shadowing names intact

@@ -212,3 +212,56 @@ fn test_compiler_import_order() -> result<unit> {
         ok(())
     })
 }
+
+// Exercise the full 256 combinations with consecutive inputs. Probes
+// record paths so that a successful fallback cannot mask an extra lookup.
+fn test_compiler_visual_link() -> result<unit> {
+    trials(|n| {
+        let lantern = (n&1) != 0;
+        let game = (n&2) != 0;
+        let sync = (n&4) != 0;
+        let checking = (n&8) != 0;
+        let tests = (n&16) != 0;
+        let portable = (n&32) != 0;
+        let engine = (n&64) != 0;
+        let file = (n&128) != 0;
+        let mut calls = 0;
+        let mut paths = list<text>();
+        let linked = visual_link(lantern,game,sync,checking,tests,portable,
+            || { calls += 1; engine },
+            |path| { push(paths,path); file });
+        let live = lantern && !sync && engine;
+        let optional = lantern && !live && (checking || tests);
+        let name = if checking { "librustv_visual_check.rmeta" } else { "librustv_visual_check.rlib" };
+        test.equal(calls,if lantern && !sync { 1 } else { 0 });
+        test.equal(paths,if optional && !portable { [name] } else { list<text>() });
+        if lantern && game && !live && !(optional && (portable || file)) {
+            let err(reason) = linked else { return err("game has no engine"); };
+            test.expect(text_contains(reason,"need the Lantern SDK"),"installation hint");
+        } else {
+            let plan = linked?;
+            test.equal(plan.engine,live);
+            if optional && (portable || file) { test.equal(plan.interface,some(name)); }
+            else { test.equal(plan.interface,none()); }
+        }
+        ok(())
+    })
+}
+
+// A native source or an explicit host can supply its own entry and runtime.
+fn test_compiler_required_services() -> result<unit> {
+    trials(|n| {
+        let standalone = (n&1) != 0;
+        let native = (n&2) != 0;
+        let host = (n&4) != 0;
+        let small = (n&8) != 0;
+        let mut lookups = 0;
+        let status = check_native_kit(standalone,native,host,|| { lookups += 1; small });
+        test.equal(lookups,if n%8 == 0 { 1 } else { 0 });
+        if n%16 == 8 {
+            let err(reason) = status else { return err("missing SDK accepted"); };
+            test.expect(text_contains(reason,"requires the full RustV SDK"),"full kit hint");
+        } else { status?; }
+        ok(())
+    })
+}
