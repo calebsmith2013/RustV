@@ -1715,3 +1715,6 @@ Integrity	stdlib.decimal	test_decimal_units	decimal.from_units decimal.units dec
 Integrity	stdlib.decimal	test_decimal_arithmetic	decimal.add decimal.subtract decimal.multiply decimal.multiply_to decimal.divide decimal.remainder decimal.units	Check exact integer identities, signed remainders and half-even quotient rounding
 Integrity	stdlib.decimal	test_decimal_split	decimal.allocate decimal.sum decimal.negate decimal.units	Conserve the amount and bound each share by its exact floor and ceiling including refunds
 Limits	stdlib.math	test_math_inverse_series	math.asin64 math.acos64	Compare inverse angles to an independent series near zero, cancellation and both domain endpoints
+Limits	kernel.frames	test_kernel_frame_spans	kernel.sdl_convert_frame kernel.sdl_frame_workspace kernel.sdl_pixel_bytes	Reject wrong frame sizes, transfer names and scratch bounds before writing and check exact RGB rows
+Integrity	kernel.frames	test_kernel_frame_planes	kernel.sdl_convert_frame kernel.sdl_frame_workspace	Check odd chroma edges without scratch and gray samples across full-range video conversions in two strips
+Limits	kernel.frames	test_kernel_frame_hdr	kernel.sdl_convert_frame kernel.sdl_frame_workspace kernel.sdl_pixel_bytes	Keep all ten P010 bits with neutral chroma and ignore the six padding bits in each word

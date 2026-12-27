@@ -250,3 +250,137 @@ export fn test_kernel_split_upload(int n, native.View data, native.Buffer out,
     if !native.equal(native.view(dst), expected) { return violation(report, b"independent row directions"); }
     return 0;
 }
+
+export fn test_kernel_frame_spans(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let w = 1+n%8;
+    let h = 1+_draw(n,1)%33;
+    let rgb = 4*w*h;
+    let size = w*h+2*((w+1)/2)*((h+1)/2);
+    let pixels = native.region(work,0,rgb);
+    for i in 0..rgb { native.put_u8(pixels,i,_draw(n,i)&255); }
+    let src = native.view(pixels);
+    let video = native.slice(src,0,size);
+    let target = native.region(out,0,rgb);
+    let frame = native.region(out,0,size);
+    let rows = if h<16 { h } else { 16 };
+    let work_bytes = 1088+4*rows*w;
+    let scratch = native.region(work,rgb,work_bytes);
+    let simd = n&1!=0;
+    if sdl_pixel_bytes(b"nv12",w,h)!=size ||
+       sdl_frame_workspace(w,h,b"nv12",b"bt709",b"rgba32",b"srgb")!=work_bytes ||
+       sdl_frame_workspace(w,h,b"rgba32",b"srgb",b"bgra32",b"srgb")!=1088 ||
+       sdl_convert_frame(src,frame,0,h,b"rgba32",b"srgb",b"nv12",b"bt709",scratch,simd) ||
+       sdl_convert_frame(src,frame,w,~0,b"rgba32",b"srgb",b"nv12",b"bt709",scratch,simd) {
+        return violation(report,b"frame dimensions or workspace size");
+    }
+    // Frame conversion requires an exact span on both sides, including
+    // the last pair of chroma samples when a dimension is odd.
+    for i in 0..2 {
+        let amount = size-1+2*i;
+        let short_or_long = native.slice(src,0,amount);
+        let wrong = native.region(out,0,amount);
+        if sdl_convert_frame(short_or_long,target,w,h,b"nv12",b"bt709",b"rgba32",b"srgb",scratch,simd) ||
+           sdl_convert_frame(src,wrong,w,h,b"rgba32",b"srgb",b"nv12",b"bt709",scratch,simd) {
+            return violation(report,b"accepted a short or overlong video frame");
+        }
+    }
+    if sdl_convert_frame(src,frame,w,h,b"unknown",b"srgb",b"nv12",b"bt709",scratch,simd) ||
+       sdl_convert_frame(video,target,w,h,b"nv12",b"bt709",b"unknown",b"srgb",scratch,simd) ||
+       sdl_convert_frame(video,target,w,h,b"nv12",b"srgb",b"rgba32",b"srgb",scratch,simd) ||
+       sdl_convert_frame(src,frame,w,h,b"rgba32",b"srgb",b"nv12",b"srgb",scratch,simd) ||
+       sdl_convert_frame(video,target,w,h,b"nv12",b"bt709",b"rgba32",b"bt709",scratch,simd) ||
+       sdl_convert_frame(src,frame,w,h,b"rgba32",b"bt709",b"nv12",b"bt709",scratch,simd) ||
+       sdl_convert_frame(src,target,w,h,b"rgba32",b"srgb",b"bgra32",b"srgb",
+                         native.region(scratch,0,1087),simd) || !guard(out,0) || !guard(work,rgb) {
+        return violation(report,b"invalid frame format or transfer changed storage");
+    }
+    if !sdl_convert_frame(src,target,w,h,b"rgba32",b"srgb",b"bgra32",b"srgb",
+                          native.region(scratch,0,1088),simd) ||
+       !guard(out,rgb) || !guard(work,rgb+1088) {
+        return violation(report,b"RGB frame with exact scratch");
+    }
+    for i in 0..rgb {
+        let index = if i%2==0 { i^2 } else { i };
+        if native.u8(native.view(target),i)!=(_draw(n,index)&255) {
+            return violation(report,b"RGB frame channel order");
+        }
+    }
+    return 0;
+}
+
+export fn test_kernel_frame_planes(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let w = 1+n%8;
+    let h = 1+_draw(n,1)%33;
+    let y = w*h;
+    let chroma = ((w+1)/2)*((h+1)/2);
+    let size = y+2*chroma;
+    let rows = if h<16 { h } else { 16 };
+    let needed = 1088+8*w*rows;
+    let planar = native.region(work,0,size);
+    let scratch = native.region(work,size,needed);
+    let target = native.region(out,0,size);
+    let simd = n&1!=0;
+    for i in 0..size { native.put_u8(planar,i,_draw(n,i)&255); }
+    let input = native.view(planar);
+    // Equal spaces only rearrange the planes, with no temporary rows.
+    if sdl_frame_workspace(w,h,b"iyuv",b"bt601_full",b"nv12",b"bt601_full")!=0 ||
+       !sdl_convert_frame(input,target,w,h,b"iyuv",b"bt601_full",b"nv12",b"bt601_full",
+                          native.region(scratch,0,0),simd) || !guard(out,size) || !guard(work,size) {
+        return violation(report,b"equal-space frame needs no workspace");
+    }
+    for i in 0..size {
+        let from = if i<y { i } else { y+((i-y)%2)*chroma+(i-y)/2 };
+        if native.u8(native.view(target),i)!=(_draw(n,from)&255) {
+            return violation(report,b"luma or interleaved chroma at an odd edge");
+        }
+    }
+    // With neutral chroma both full-range matrices preserve every
+    // gray sample. A change of space needs two independent RGB strips.
+    native.fill_u8(planar,y,2*chroma,128);
+    let result = native.region(out,size,size);
+    if sdl_frame_workspace(w,h,b"iyuv",b"bt601_full",b"nv12",b"bt709_full")!=needed ||
+       sdl_convert_frame(input,result,w,h,b"iyuv",b"bt601_full",b"nv12",b"bt709_full",
+                         native.region(scratch,0,needed-1),simd) || !guard(out,size) || !guard(work,size) ||
+       !sdl_convert_frame(input,result,w,h,b"iyuv",b"bt601_full",b"nv12",b"bt709_full",scratch,simd) ||
+       !native.equal(native.view(result),input) || !guard(out,2*size) || !guard(work,size+needed) {
+        return violation(report,b"full-range gray or two-strip workspace");
+    }
+    return 0;
+}
+
+export fn test_kernel_frame_hdr(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let w = 1+n%8;
+    let h = 1+_draw(n,2)%33;
+    let count = w*h;
+    let size = 2*count+4*((w+1)/2)*((h+1)/2);
+    let needed = 1088+4*w*(if h<16 { h } else { 16 });
+    let hdr = native.region(work,0,size);
+    let scratch = native.region(work,size,needed);
+    let target = native.region(out,0,4*count);
+    // P010 stores ten bits at the top of each word. Vary the unused
+    // low bits of both the luma and the neutral chroma independently.
+    for i in 0..size/2 {
+        let word = _draw(n,i)&65535;
+        native.put_u16(hdr,2*i,if i<count { word } else { 0x8000|(word&63) });
+    }
+    let src = native.view(hdr);
+    if sdl_pixel_bytes(b"p010",w,h)!=size || sdl_pixel_bytes(b"p010",~0,h)!=0 ||
+       sdl_frame_workspace(w,h,b"p010",b"bt2020_full",b"xbgr2101010",b"hdr10")!=needed ||
+       sdl_convert_frame(native.slice(src,0,size-1),target,w,h,
+                         b"p010",b"bt2020_full",b"xbgr2101010",b"hdr10",scratch,false) ||
+       !guard(out,0) || !guard(work,size) ||
+       !sdl_convert_frame(src,target,w,h,b"p010",b"bt2020_full",b"xbgr2101010",b"hdr10",scratch,n&1!=0) ||
+       !guard(out,4*count) || !guard(work,size+needed) {
+        return violation(report,b"P010 sample or scratch span");
+    }
+    for i in 0..count {
+        let gray = (_draw(n,i)>>6)&1023;
+        if native.u32(native.view(target),4*i)!=(0xc0000000|gray*0x100401) {
+            return violation(report,b"ten-bit channel or padding changed in HDR strip");
+        }
+    }
+    return 0;
+}

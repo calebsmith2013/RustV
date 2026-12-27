@@ -2885,6 +2885,15 @@ rows and padding around both 16-byte destinations. Conflicting
 blend bits leave a generated ARGB row unchanged.
 Run `python3 tools/contracts.py kernel.packed --stage 2 --from-draw 0 --cases 512 --seed 1530137 --sdk-coverage --timeout 1200`.
 
+Run `python3 tools/contracts.py kernel.frames --stage 2 --seed 1537137 --from-draw 0 --cases 512 --sdk-coverage --timeout 1200`.
+`tests/contracts/kernel/frames.rv` checks exact video spans and
+interleaves two planes independently for odd dimensions. Equal video
+spaces use no scratch. Different spaces need two RGB strips of up to
+16 rows plus 1,088 bytes. Neutral chroma preserves full-range gray.
+P010 keeps the high ten bits of each word. The measurements reached
+39 of 42 lines of `sdl_convert_frame`. The three remaining returns
+handle failures inside the per-strip calls after frame validation.
+
 Run `python3 tools/contracts.py kernel.video kernel.packed --stage 2 --cases 512 --seed 1468137 --from-draw 0 --sdk-coverage --timeout 1200`.
 In `test_kernel_video_crops`, mark samples by visiting each pixel so
 the reference handles shared chroma independently of the row spans

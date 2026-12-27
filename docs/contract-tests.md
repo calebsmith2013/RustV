@@ -3751,6 +3751,14 @@ product separately. The general blitter rounds down the sum. Replay
 `0` to see both rules applied to the same four pixels. The generated
 path must also preserve the destination when blend flags conflict.
 
+Run `python3 tools/contracts.py kernel.frames --stage 2 --seed 1537137 --cases 512`.
+The [frame checks](../tests/contracts/kernel/frames.rv) vary widths from
+1 to 8 and heights from 1 to 33. They reject an extra or missing video
+byte before any write. For odd sizes they check the final pair of chroma
+samples. Grayscale must survive a change between full-range BT.601 and
+BT.709. The HDR check changes the six padding bits in each P010 word
+and verifies the three ten-bit output channels.
+
 Run `python3 tools/contracts.py kernel.samples kernel.resampling --stage 2 --cases 512 --seed 312561`.
 The [downmix test](../tests/contracts/kernel/samples.rv) checks each stereo
 channel against a wider calculation. The [resampling test](../tests/contracts/kernel/resampling.rv)
