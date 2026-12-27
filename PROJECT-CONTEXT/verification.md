@@ -2259,7 +2259,8 @@ to verify the loop, record and collection checks against their own trials.
 Run `python3 tools/contracts.py compiler.entrypoints --stage 2 --from-input 0 --cases 4320 --measure-stdlib --timeout 1200`.
 In `test_compiler_import_order`, vary the embedded flags independently
 and compare exact prelude imports. Check the SDK helper even after a
-partial module has ruled out standalone execution. Include `process` in
+partial module has ruled out the small SDK. Full SDK programs with a
+RustV entry point can use workers. Hosts still supply their own executor. Include `process` in
 the local set because SDK location and runtime choice are independent.
 Pair this test of
 `compiler/entrypoints.rv` with `python3 tests/stages/runtime_selection.py`

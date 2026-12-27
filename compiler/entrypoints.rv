@@ -19,7 +19,10 @@ fn standalone_program(ProgramMode program) -> bool {
 // since a later module may require the SDK location helper.
 fn native_headers(ProgramMode program, list<(text,bool)> modules, bool shared, bool visual)
         -> (text,text,bool) {
-    let mut standalone = standalone_program(program);
+    // Owning the entry point and fitting in the smaller SDK are separate
+    // decisions. A full SDK network program can drive its own workers.
+    let owns_main = standalone_program(program);
+    let mut standalone = owns_main;
     let mut parallel = program.children;
     let mut location = false;
     for (name,embedded) in modules {
@@ -38,7 +41,7 @@ fn native_headers(ProgramMode program, list<(text,bool)> modules, bool shared, b
         if name=="desktop" || name=="document" || name=="lfs" || name=="process" { location = true; }
     }
     let mut header = "#![forbid(unsafe_code)]\n";
-    if standalone && parallel { text_append(header,"use rustv_std::prelude::parallel::*;\n"); }
+    if owns_main && (parallel || !standalone) { text_append(header,"use rustv_std::prelude::parallel::*;\n"); }
     else if standalone { text_append(header,"use rustv_std::prelude::serial::*;\n"); }
     else { text_append(header,"use rustv_std::prelude::*;\n"); }
     if shared {

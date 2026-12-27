@@ -76,8 +76,8 @@ with TemporaryDirectory(prefix="RustV entry ") as tmp:
         for module in ("db", "env", "syntax", "url", "unicode", "parallel", "encoding"):
             main.write_text(f"use std {module}; fn main() {{}}", encoding="utf-8")
             selection(driver, root, main, serial=module not in ("parallel", "encoding"),
-                      parallel=module == "parallel")
-            selection(driver, root, main, other, parallel=module != "encoding")
+                      parallel=module in ("parallel", "encoding"))
+            selection(driver, root, main, other, parallel=True)
 
         services = ROOT / "tests/programs/concurrency/local_services.rv"
         selection(driver, root, services, serial=True)
@@ -129,9 +129,14 @@ with TemporaryDirectory(prefix="RustV entry ") as tmp:
         selection(driver, root, main, parallel=True)
         main.write_text("use std io; fn main() { io.stdin_terminal(); }", encoding="utf-8")
         selection(driver, root, main, parallel=True)
+        # Worker scheduling is independent of standalone kit availability.
+        for module in ("net", "http", "hash"):
+            main.write_text(f"use std {module}; fn main() {{}}", encoding="utf-8")
+            selection(driver, root, main, parallel=True)
+            selection(driver, root, other, main, parallel=True)
         main.write_text("use std io; use std net; fn main() {}", encoding="utf-8")
-        selection(driver, root, main)
+        selection(driver, root, main, parallel=True)
         main.write_text('fn main() { print("spawn is just text"); }', encoding="utf-8")
         selection(driver, root, main, serial=True)
 
-print("Serial, parallel and hosted entry, console writes, timers, blocking I/O and exit status passed")
+print("Serial and parallel entry in both kits, console writes, timers, blocking I/O and exit status passed")

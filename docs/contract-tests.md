@@ -5313,8 +5313,9 @@ The [import trials](../tests/contracts/compiler/entrypoints.rv) combine
 27 local adapters, five modules that can start parallel work and four
 services. The 4,320 inputs vary three embedded flags independently.
 A worker import changes the prelude selected for a standalone program.
-A service or a partial `encoding` import requires the full runtime in
-any position. The tests check the SDK path separately. For example,
+A service or a partial `encoding` import requires the full SDK in any
+position. These programs also run on RustV workers. Embedded programs
+keep the host scheduler. The tests check the SDK path separately. For example,
 `process` needs the path even when the program remains standalone.
 
 ## Check compiler scans and record layouts

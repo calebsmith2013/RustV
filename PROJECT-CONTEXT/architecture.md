@@ -490,7 +490,7 @@ Generated command adapters belong in `command_modules.rv`. Keep relative
 module paths in `files.rs`, since generated code lives under `build/`.
 Exercise argument parsing, literal settings and streaming with
 `tests/programs/runtime/command_tools.rv`. The system example validates a
-request before any desktop action. Keep `std hash` on the hosted path
+request before any desktop action. Keep `std hash` in the full SDK
 while its comparison API uses the native constant-time provider.
 
 Import either `serial` or `parallel` from `stdlib/prelude.rs` by glob
@@ -499,9 +499,13 @@ Standalone imports of `std task`, `std parallel` or `std stats` select the paral
 driver even without `spawn`. `stats.describe` can call `task.map_limit`
 with two or more columns at 1,024 rows. Test this through
 `tests/programs/concurrency/task_stats.rv` with the stage checks and
-`make check-standalone-sdk`. A service import anywhere in the source
-still selects the shared runtime. Only the full kit records test clock
-selections. Both libraries include `stdlib/modules/tasks.rs`.
+`make check-standalone-sdk`. `standalone_program` decides whether RustV
+owns the entry point. For a program that owns it, any import outside the
+small kit selects RustV workers and leaves the small kit unsupported.
+Keep the third `native_headers` result false in this case. The driver
+uses it to diagnose unavailable modules before linking. Test harnesses,
+Lantern and hosts keep their runtime and clock. Both libraries include
+`stdlib/modules/tasks.rs`.
 
 The serial set includes adapters for environment values, time, identifiers,
 color, globbing, XML, syntax trees and logging. Verify labels in two

@@ -449,11 +449,12 @@ impl Libraries {
     #[cfg(not(rv_scanner))]
     fn native_headers(&self, module_only: bool, shared: bool, visual: bool) -> (String, String, bool) {
         let mut code = String::from("#![forbid(unsafe_code)]\n");
-        let standalone = !module_only && self.standalone_entry();
+        let owns_main = !module_only && self.owns_entry();
+        let standalone = owns_main && self.standalone_imports();
         let parallel = self.has_spawn || self.standard.iter().any(|name| {
             matches!(name.as_str(), "task" | "parallel" | "stats" | "io" | "fs")
         });
-        code.push_str(if standalone && parallel {
+        code.push_str(if owns_main && (parallel || !standalone) {
             "use rustv_std::prelude::parallel::*;\n"
         } else if standalone {
             "use rustv_std::prelude::serial::*;\n"
@@ -476,27 +477,28 @@ impl Libraries {
     }
 
     #[cfg(not(rv_scanner))]
-    // A standalone program can drive its own main and child futures.
-    // Some local adapters depend on the standalone clock or worker queues.
-    // Remaining imports must be fully available to the synchronous host.
-    fn standalone_entry(&self) -> bool {
+    // The full SDK can run RustV workers even for modules absent from the
+    // standalone kit. Preserve an embedding host's scheduler and clock.
+    fn owns_entry(&self) -> bool {
         self.complete_types && self.has_main
             && !self.test_harness && !self.for_cargo && !self.external
             && !self.lantern && !self.synchronous && !self.compiled_web
             && self.playground.is_none() && self.abi.is_none()
             && !self.host_declarations && !self.has_host_functions
             && self.packages.is_empty() && self.cargo_imports.is_empty()
-            // A normal program may need the rest of a partially embedded
-            // module. Keep the native executor available for those imports.
-            && self.standard.iter().all(|name| {
-                matches!(name.as_str(), "task" | "stats" | "parallel" | "time" | "env" |
-                         "color" | "glob" | "syntax" | "xml" | "uuid" | "ids" | "log" |
-                         "db" | "unicode" | "url" |
-                         "compression" | "csv" | "storage" | "process" | "io" | "fs" | "json" |
-                         "terminal" | "toml" | "wav" |
-                         "archive" | "cli" | "docopt" | "dotenv" | "regex" | "streams" | "system") ||
-                    (name != "encoding" && synchronous::supports(name))
-            })
+    }
+
+    #[cfg(not(rv_scanner))]
+    fn standalone_imports(&self) -> bool {
+        self.standard.iter().all(|name| {
+            matches!(name.as_str(), "task" | "stats" | "parallel" | "time" | "env" |
+                     "color" | "glob" | "syntax" | "xml" | "uuid" | "ids" | "log" |
+                     "db" | "unicode" | "url" |
+                     "compression" | "csv" | "storage" | "process" | "io" | "fs" | "json" |
+                     "terminal" | "toml" | "wav" |
+                     "archive" | "cli" | "docopt" | "dotenv" | "regex" | "streams" | "system") ||
+                (name != "encoding" && synchronous::supports(name))
+        })
     }
 
     fn uses_standard_library(&self, wanted: StandardLibrary) -> bool {
@@ -1790,8 +1792,8 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
         return Err("lantern.run and lantern.sketch need the Lantern SDK. Check this compiler with rustv1 --lantern. A portable release kit can install the engine with rustv sdk add lantern. You can also use the HTML playground.".into());
     }
     let (mut code, helper, standalone) = libraries.native_headers(module_only, shared, with_engine || interface.is_some());
-    // A local standalone kit contains no service scheduler. Reuse the exact
-    // decision that selected the prelude before passing any input to rustc.
+    // The standalone kit has the workers but only a subset of the modules.
+    // Diagnose missing services before passing any input to rustc.
     if !standalone && !native && host.is_none() && lib.join("standalone.modules").is_file() {
         return Err("this program requires the full RustV SDK. Run make compiler and use build/rustv. The standalone SDK supports native commands without tests, packages or host services.".into());
     }

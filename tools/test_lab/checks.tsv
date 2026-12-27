@@ -454,7 +454,7 @@ Limits	compiler.diagnostic_spans	test_compiler_token_bounds	compiler.diagnostic_
 Limits	compiler.diagnostic_spans	test_compiler_cached_positions	compiler.diagnostic_position	Match line and column results across checkpoint boundaries and long input lines
 Integrity	compiler.diagnostic_spans	test_compiler_diagnostic_json	compiler.diagnostic_entry compiler.diagnostic_location compiler.diagnostic_note	Check the exact JSON for a located diagnostic including Unicode paths, byte ranges and notes
 Input	compiler.entrypoints	test_compiler_program_mode	compiler.standalone_program compiler.native_headers	Choose serial or parallel standalone execution and check each condition that requires the shared runtime
-Input	compiler.entrypoints	test_compiler_native_imports	compiler.native_headers	Check partial modules and keep scanning for SDK paths after selecting the shared scheduler
+Input	compiler.entrypoints	test_compiler_native_imports	compiler.native_headers	Check full SDK worker selection, preserve hosted entry points and keep scanning for SDK paths
 Input	compiler.entrypoints	test_compiler_native_main	compiler.native_entry	Check module stubs, engine startup, tracing and the application exit status
 Input	compiler.dispatch	test_compiler_call_locations	compiler.invocation_expression	Check argument order, callback and default prefixes, assertion guards and runtime locations for all five entry points
 Input	compiler.dispatch	test_compiler_loop_sources	compiler.loop_target	Use iterator views for four complete loop sources and leave unrelated or shadowing names intact
@@ -1833,4 +1833,4 @@ Integrity	stdlib.autodiff	test_autodiff_checkpoint_fields	autodiff.resume autodi
 Limits	stdlib.autodiff	test_autodiff_parameter_budget	autodiff.adam autodiff.resume autodiff.parameters autodiff.updates	Count every name and element when restoring shared tensors. Reject an extra parameter or one extra element beyond the optimizer limits.
 Integrity	stdlib.raster_jpeg	test_jpeg_predictor_grid	raster.decode raster.decode_as	Check all seven lossless predictors across restart intervals and reject invalid prediction, precision and marker fields.
 Input	stdlib.raster_jpeg	test_jpeg_predictive_padding	raster.decode_as raster.decode	Check a byte of excess data before a restart or the end of a lossless scan and reject a DC category above sixteen.
-Integrity	compiler.entrypoints	test_compiler_import_order	compiler.native_headers	Preserve runtime selection and SDK path lookup across local, parallel and shared import orders
+Integrity	compiler.entrypoints	test_compiler_import_order	compiler.native_headers	Keep full SDK workers and SDK path lookup independent of import order and preserve the caller's scheduler

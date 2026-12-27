@@ -50,7 +50,7 @@ fn test_compiler_native_imports() -> result<unit> {
             let net = ("net",false);
             for combo in [[feature,net],[net,feature]] {
                 let (mixed,_,standalone) = native_headers(program_options(0),combo,false,false);
-                test.expect(!standalone && !text_contains(mixed,"parallel::"),"host service in either order");
+                test.expect(!standalone && text_contains(mixed,"parallel::"),"full SDK workers in either order");
             }
         }
     }
@@ -64,14 +64,14 @@ fn test_compiler_native_imports() -> result<unit> {
             let blocked = ("encoding",true);
             for combo in [[blocked,import],[import,blocked]] {
                 let (mixed,_,selected) = native_headers(program_options(0),combo,false,false);
-                test.expect(!selected && !text_contains(mixed,"serial::"),"partial SDK overrides command selection");
+                test.expect(!selected && text_contains(mixed,"parallel::"),"partial import needs the full SDK");
             }
         }
     }
     for partial in ["encoding"] {
         let (header,_,standalone) = native_headers(program_options(0),[(partial,true)],false,false);
         test.equal(standalone,false);
-        test.expect(!text_contains(header,"serial::"),"incomplete embedded module");
+        test.expect(text_contains(header,"parallel::"),"incomplete embedded module");
     }
     trials(|n| {
         let local = ["url","unicode","env","db","syntax","time","color","glob","xml","uuid","ids","log"][n%12];
@@ -80,16 +80,21 @@ fn test_compiler_native_imports() -> result<unit> {
             for extra in [[(excluded,true),(local,false)],[("http",false)],[(local,false),("net",false)]] {
                 let (plain,_,selected) = native_headers(program_options(child),extra,false,false);
                 test.equal(selected,false);
-                test.equal(plain,"#![forbid(unsafe_code)]\nuse rustv_std::prelude::*;\n");
+                test.equal(plain,"#![forbid(unsafe_code)]\nuse rustv_std::prelude::parallel::*;\n");
             }
         }
+        let mode = n%17;
+        let (service,_,small) = native_headers(program_options(mode),[("net",false),("http",false)],n%2==0,false);
+        test.equal(small,false);
+        test.equal(text_contains(service,"parallel::"),mode==0 || mode==3);
+        test.equal(text_contains(service,"prelude::*;"),mode!=0 && mode!=3);
         let sdk = ["desktop","document","lfs","process"][n%4];
         let mut names = [("text",true),("task",false),("http",false)];
         if n%3==0 { push(names,(sdk,false)); }
         if n%2==0 { push(names,("math",true)); }
         let (header,helper,standalone) = native_headers(program_options(0),names,false,false);
         test.equal(standalone,false);
-        test.equal(header,"#![forbid(unsafe_code)]\nuse rustv_std::prelude::*;\n");
+        test.equal(header,"#![forbid(unsafe_code)]\nuse rustv_std::prelude::parallel::*;\n");
         test.equal(text_contains(helper,"async fn rv_sdk_path()"),n%3==0);
         test.equal(text_contains(helper,"RUSTV_BUILD_SDK"),n%3==0);
         test.equal(text_contains(helper,"RUSTV_SDK"),n%3==0);
@@ -132,7 +137,7 @@ fn test_compiler_import_order() -> result<unit> {
         let service = services[after_worker%list_len(services)];
         let adapter = (name,flags&1!=0);
         let parallel = (workers[after_local%list_len(workers)],flags&2!=0);
-        let hosted = (service,false);
+        let full_import = (service,false);
         let partial = ("encoding",flags&4!=0);
         let prefix = "#![forbid(unsafe_code)]\nuse rustv_std::prelude::";
         let serial = prefix+"serial::*;\n";
@@ -147,15 +152,15 @@ fn test_compiler_import_order() -> result<unit> {
         for items in [[parallel,adapter],[adapter,parallel],[adapter,parallel,adapter]] {
             test.equal(native_headers(plain,items,false,false),(child,path,true));
         }
-        // Either extra module requires the full runtime. Only some
+        // Either extra module requires full SDK workers. Only some
         // combinations need the SDK path, independent of import order.
         for full in [true,false] {
-            let extra = if full { hosted } else { partial };
+            let extra = if full { full_import } else { partial };
             let location = name=="process" || (full && service!="net");
             let mut first = none::<text>();
             for items in [[extra,adapter,parallel],[parallel,extra,adapter],[adapter,parallel,extra]] {
                 let (code,helper,selected) = native_headers(plain,items,false,false);
-                test.equal((code,selected),(shared,false));
+                test.equal((code,selected),(child,false));
                 test.equal(text_contains(helper,"async fn rv_sdk_path()"),location);
                 test.equal(text_contains(helper,"RUSTV_SDK"),location);
                 test.equal(text_contains(helper,"RUSTV_BUILD_SDK"),location);
@@ -165,7 +170,7 @@ fn test_compiler_import_order() -> result<unit> {
             }
         }
         // Keep looking for a path request even if the program mode
-        // already requires the full runtime.
+        // already requires the host runtime.
         let mode = program_options(4+n%6);
         let imports = [partial,adapter,parallel,("process",false)];
         let (code,helper,selected) = native_headers(mode,imports,false,false);

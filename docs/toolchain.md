@@ -1130,9 +1130,11 @@ without `spawn`. Groups, channels and table summaries can start work
 while the main function waits. For example, run
 `build/standalone-sdk/rustv run tests/programs/concurrency/task_stats.rv`
 to summarize two columns in parallel.
-Imports of `std encoding` or a shared service
-such as `std io` keep the shared runtime, as do Lantern programs and
-applications embedded in a host.
+`std io` and `std fs` also use RustV workers. A native RustV program can
+use the same workers for `std net`, `std http` and other services in the
+full SDK. These services still require the full SDK. Tests, Lantern
+programs, package imports and applications embedded in a host keep
+their existing runtime and clock.
 
 Run `make bench-startup` to time short commands in fresh processes. The
 four cases read an empty argument list, print a line, print 200 lines or
