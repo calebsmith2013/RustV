@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The test host supplies two measured IOAPICVER values, four masked
+// entries read back from the paused emulator, then its checksummed MADT.
+// Verify them in a freestanding kernel with no device mappings.
+use native;
+
+export fn kernel(native.Buffer video, native.View boot, native.Buffer work) -> int {
+    let data = native.boot_resource(boot);
+    if native.length(data) < 84 || native.capacity(work) < 32 { return 1; }
+    let madt = native.slice(data,40,native.length(data)-40);
+    let some(info) = native.apic_info(madt) else { return 2; };
+    if info.controllers != 2 || info.enabled != 2 { return 3; }
+    let samples = native.region(work,0,32);
+    for i in 0..2 {
+        let some(controller) = native.io_apic(madt,i) else { return 4; };
+        if controller.address != 0xfec00000+i*0x10000 || controller.first != i*24 { return 5; }
+        let version = native.u32(data,4*i);
+        if native.io_apic_inputs(version) != some(24) ||
+            !native.record_io_apic(samples,i,controller,version) { return 6; }
+    }
+    for i in 0..4 {
+        let index = i/2;
+        let local = (i%2)*23;
+        let global = index*24+local;
+        let some(bank) = native.io_apic_bank(madt,native.view(samples),global) else { return 7; };
+        if bank.index != index || bank.pin != local { return 8; }
+        let some(cpu) = native.io_apic_destination(madt,index) else { return 9; };
+        let route = native.IrqRoute(0,global,false,false);
+        let some(entry) = native.io_apic_entry(bank.controller,bank.inputs,route,64+i,cpu.id,true)
+            else { return 10; };
+        if entry.selector != 16+2*local || entry.low != native.u32(data,8+i*8) ||
+            entry.high != native.u32(data,12+i*8) { return 11; }
+    }
+    let some(timer) = native.io_apic_isa(madt,native.view(samples),0,64,0,true) else { return 12; };
+    if timer.bank.index != 0 || timer.route.interrupt != 0 ||
+        timer.entry.low != native.u32(data,8) || timer.entry.high != native.u32(data,12) { return 13; }
+    if native.io_apic_bank(madt,native.view(samples),48) != none() { return 14; }
+    76
+}

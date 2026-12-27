@@ -88,6 +88,20 @@ fn acpi_address(native.View data, int index) -> option<int> {
 copy struct _Apics(ApicInfo info, option<ApicProcessor> cpu, option<IoApic> io,
     option<IrqOverride> irq);
 
+// Decode a processor at a checked record boundary in a MADT.
+fn _cpu_at(native.View data, int at, bool x2) -> ApicProcessor {
+    let flags = native.u32(data, at + if x2 { 8 } else { 4 });
+    let enabled = flags & 1 != 0;
+    let id = if x2 { native.u32(data, at + 4) } else { native.u8(data, at + 3) };
+    let uid = if x2 { native.u32(data, at + 12) } else { native.u8(data, at + 2) };
+    ApicProcessor(uid, id, x2, enabled, !enabled && flags & 2 != 0, at)
+}
+
+// Decode a type-one entry after checking its length and page alignment.
+fn _controller_at(native.View data, int at) -> IoApic {
+    IoApic(native.u8(data, at + 2),native.u32(data, at + 4),native.u32(data, at + 8),at)
+}
+
 // Validate the APIC table and count the supported processor, I/O controller and interrupt
 // records.
 fn _apics(native.View data, int index) -> option<_Apics> {
@@ -109,21 +123,16 @@ fn _apics(native.View data, int index) -> option<_Apics> {
         if kind == 0 || kind == 9 {
             let x2 = kind == 9;
             if x2 && length < 16 || !x2 && length < 8 { return none(); }
-            let flags = native.u32(data, at + if x2 { 8 } else { 4 });
-            let enabled = flags & 1 != 0;
-            if info.processors == index {
-                let id = if x2 { native.u32(data, at + 4) } else { native.u8(data, at + 3) };
-                let uid = if x2 { native.u32(data, at + 12) } else { native.u8(data, at + 2) };
-                cpu = some(ApicProcessor(uid, id, x2, enabled, !enabled && flags & 2 != 0, at));
-            }
-            if enabled { info.enabled += 1; }
+            let item = _cpu_at(data,at,x2);
+            if info.processors == index { cpu = some(item); }
+            if item.enabled { info.enabled += 1; }
             info.processors += 1;
         } else if kind == 1 {
             if length < 12 { return none(); }
             let address = native.u32(data, at + 4);
             if address == 0 || address % 4096 != 0 { return none(); }
             if info.controllers == index {
-                io = some(IoApic(native.u8(data, at + 2), address, native.u32(data, at + 8), at));
+                io = some(_controller_at(data,at));
             }
             info.controllers += 1;
         } else if kind == 2 {

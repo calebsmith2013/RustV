@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Join a checked firmware table to I/O APIC version readings without
+// dereferencing any firmware addresses. Keep all per-bank state with the
+// caller so this works before a kernel has an allocator or scheduler.
+use native;
+
+// A global interrupt selects one physical register page and one local pin.
+copy struct IoApicBank(IoApic controller, int index, int inputs, int pin);
+
+// One complete ISA assignment, including the processor that owns its vector.
+copy struct IoApicLine(IoApicBank bank, ApicProcessor cpu, IrqRoute route, Redirection entry);
+
+// IOAPICVER bits 23:16 hold the last valid index, not the input count.
+// Reject absent hardware and banks that would wrap the selector byte.
+fn io_apic_inputs(int version) -> option<int> {
+    let revision = version & 255;
+    let last = (version >> 16) & 255;
+    if version > 0xffffffff || revision == 0 || revision == 255 || last >= 120 {
+        return none();
+    }
+    some(last + 1)
+}
+
+// Record a firmware descriptor and its measured version together. Check
+// the whole slot before any write. One slot is four little-endian words.
+fn record_io_apic(native.Buffer samples, int index, IoApic controller, int version) -> bool {
+    if !native.little_endian() || index >= 256 || native.capacity(samples) < (index + 1) * 16 {
+        return false;
+    }
+    let some(inputs) = io_apic_inputs(version) else { return false; };
+    if controller.first > 0x100000000 - inputs { return false; }
+    let at = index * 16;
+    native.put_u32(samples,at,controller.id);
+    native.put_u32(samples,at+4,controller.address);
+    native.put_u32(samples,at+8,controller.first);
+    native.put_u32(samples,at+12,version);
+    true
+}
+
+// Earlier slots have already been matched against the firmware. Keeping
+// the range in the sample bounds pairwise checks to 256 controller slots
+// without a second scan across processor or vendor-specific records.
+fn _bank_size(native.View samples, int index, IoApic controller) -> option<int> {
+    let at = index * 16;
+    if native.u32(samples,at) != controller.id ||
+        native.u32(samples,at+4) != controller.address ||
+        native.u32(samples,at+8) != controller.first { return none(); }
+    let inputs = io_apic_inputs(native.u32(samples,at+12))?;
+    if controller.first > 0x100000000 - inputs { return none(); }
+    let limit = controller.first + inputs;
+    for earlier in 0..index {
+        let pos = earlier * 16;
+        let first = native.u32(samples,pos+8);
+        let count = io_apic_inputs(native.u32(samples,pos+12))?;
+        if native.u32(samples,pos) == controller.id ||
+            native.u32(samples,pos+4) == controller.address ||
+            (controller.first < first + count && first < limit) { return none(); }
+    }
+    some(inputs)
+}
+
+// Locate a GSI even when the firmware declares the banks out of order.
+// Validate the entire set before returning a result. Gaps have no owner.
+fn io_apic_bank(native.View madt, native.View samples, int interrupt) -> option<IoApicBank> {
+    if !native.little_endian() || interrupt > 0xffffffff { return none(); }
+    let info = apic_info(madt)?;
+    if info.controllers > 256 || native.length(samples) != info.controllers * 16 {
+        return none();
+    }
+    let mut found = none::<IoApicBank>();
+    let mut index = 0;
+    let mut at = 44;
+    while at < info.length {
+        if native.u8(madt,at) == 1 {
+            let controller = _controller_at(madt,at);
+            if controller.address == info.address { return none(); }
+            let count = _bank_size(samples,index,controller)?;
+            if interrupt >= controller.first && interrupt - controller.first < count {
+                found = some(IoApicBank(controller,index,count,interrupt - controller.first));
+            }
+            index += 1;
+        }
+        at += native.u8(madt,at+1);
+    }
+    found
+}
+
+// Resolve the ACPI processor UID, which can differ from the local APIC ID.
+// Direct physical delivery uses eight bits. Never truncate a wider x2APIC
+// destination, send to the broadcast ID or target an offline processor.
+fn io_apic_destination(native.View madt, int uid) -> option<ApicProcessor> {
+    let info = apic_info(madt)?;
+    let mut selected = none::<ApicProcessor>();
+    let mut at = 44;
+    while at < info.length {
+        let kind = native.u8(madt,at);
+        if kind == 0 || kind == 9 {
+            let cpu = _cpu_at(madt,at,kind == 9);
+            if cpu.uid == uid {
+                if !cpu.enabled || cpu.id >= 255 || is_some(selected) { return none(); }
+                selected = some(cpu);
+            }
+        }
+        at += native.u8(madt,at+1);
+    }
+    // The destination register identifies a processor only by its APIC
+    // ID. A second matching ID would make that physical target ambiguous.
+    let cpu = selected?;
+    at = 44;
+    while at < info.length {
+        let kind = native.u8(madt,at);
+        if at != cpu.offset && (kind == 0 || kind == 9) {
+            if _cpu_at(madt,at,kind == 9).id == cpu.id { return none(); }
+        }
+        at += native.u8(madt,at+1);
+    }
+    some(cpu)
+}
+
+// Combine ISA overrides and NMI exclusions with the measured topology.
+// This prepares words only. The caller owns mapping, masking and readback.
+fn io_apic_isa(native.View madt, native.View samples, int source, int vector,
+    int uid, bool masked) -> option<IoApicLine> {
+    let route = isa_route(madt,source)?;
+    let bank = io_apic_bank(madt,samples,route.interrupt)?;
+    let cpu = io_apic_destination(madt,uid)?;
+    let entry = io_apic_entry(bank.controller,bank.inputs,route,vector,cpu.id,masked)?;
+    some(IoApicLine(bank,cpu,route,entry))
+}

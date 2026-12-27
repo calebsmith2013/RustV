@@ -391,6 +391,8 @@ native	GptStep	-	eq
 native	HeapStats	-	eq
 native	Interrupt	-	eq
 native	IoApic	-	eq
+native	IoApicBank	-	eq
+native	IoApicLine	-	eq
 native	IoEvent	-	eq
 native	IoReply	-	eq
 native	IrqOverride	-	eq

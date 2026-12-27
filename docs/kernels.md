@@ -215,6 +215,22 @@ In emulator builds `R` means the loader read back the routed entries.
 press and release, then requires another eight timer deliveries. A test
 image using `--emulator` writes to QEMU debug ports. Run it only in QEMU.
 
+### Check a machine with two controllers
+
+For a custom kernel, [match the measured register banks to firmware](api/native.md#select-an-interrupt-controller-and-processor)
+before selecting a physical destination. For example, an input numbered 24
+can be the first pin on a second I/O APIC. Retain the processor's ACPI UID
+separately from its APIC ID.
+
+Run `make check-os-interrupt-banks` on Linux with OVMF and a QEMU build
+that supports `microvm,ioapic2=on`. The test reads the firmware table and
+both version registers on a stopped two-processor microvm. It programs
+the masked first and last pin of each bank for different processors, reads
+both words back and checks them in a [RustV kernel](../tests/programs/kernel/native_banks.rv)
+under the q35 UEFI loader. Success prints status 76 and trace `EK`.
+This checks register selection and encoding. The built-in `--io-apic`
+interrupt handler still uses the single-controller q35 path above.
+
 ## Run periodic jobs
 
 Boot [Cadence](../examples/os/cadence.rv) to watch three jobs share a hardware timer and the [cooperative queue](#run-cooperative-jobs). Use the [QEMU command](#run-in-qemu) above after building the application.

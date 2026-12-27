@@ -3546,6 +3546,9 @@ Run `python3 tools/contracts.py kernel.acpi kernel.clock kernel.fault stdlib.uef
 The [ACPI cases](../tests/contracts/kernel/acpi.rv) vary trigger mode,
 polarity and the signal number, then recalculate table checksums. They
 reject competing routes, reserved encodings and out-of-range selectors.
+Two-bank tests vary capacities and processor IDs, probe every pin, and
+reject gaps, aliases and stale slots. Use [the dual-controller probe](kernels.md#check-a-machine-with-two-controllers)
+for independent readback against paused QEMU hardware.
 The [paging checks](../tests/contracts/kernel/fault.rv) walk both device
 pages, their neighbours and guarded stacks. The [loader cases](../tests/contracts/stdlib/uefi.rv)
 resolve every vector in the image and inspect the acknowledgement

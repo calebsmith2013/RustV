@@ -3482,6 +3482,8 @@ call	native.BlockPart	native.BlockPart	int input	int output	int length
 call	native.Fault	native.Fault	int vector	int error	int rip	int cs	int flags	int rsp	int ss	int cr2	int cr3
 call	native.Gate	native.Gate	int address	int selector	int stack	int privilege	bool trap
 call	native.Interrupt	native.Interrupt	bool opened	int vector	int ticks	option<native.KeySample> keyboard
+call	native.IoApicBank	native.IoApicBank	native.IoApic controller	int index	int inputs	int pin
+call	native.IoApicLine	native.IoApicLine	native.IoApicBank bank	native.ApicProcessor cpu	native.IrqRoute route	native.Redirection entry
 call	native.IrqRoute	native.IrqRoute	int source	int interrupt	bool active_low	bool level
 call	native.JsonIndex	native.JsonIndex	int tokens	int bytes	int depth
 call	native.JsonToken	native.JsonToken	int start	int end	int next
@@ -3654,7 +3656,11 @@ call	native.interrupt_control	option<int>	option<int> status
 call	native.interrupt_event	option<native.Interrupt>	int report	int ticks
 call	native.interrupt_hardware	bool	native.View madt	native.View fadt	bool keyboard
 call	native.io_apic	option<native.IoApic>	native.View madt	int index
+call	native.io_apic_bank	option<native.IoApicBank>	native.View madt	native.View samples	int interrupt
+call	native.io_apic_destination	option<native.ApicProcessor>	native.View madt	int uid
 call	native.io_apic_entry	option<native.Redirection>	native.IoApic controller	int inputs	native.IrqRoute route	int vector	int destination	bool masked
+call	native.io_apic_inputs	option<int>	int version
+call	native.io_apic_isa	option<native.IoApicLine>	native.View madt	native.View samples	int source	int vector	int uid	bool masked
 call	native.io_apic_plan	option<int>	native.View madt	native.View fadt	bool keyboard
 call	native.io_control	option<int>	native.Buffer slot	native.IoEvent event	native.IoReply reply
 call	native.io_data	native.View	native.View pair	native.IoEvent event
@@ -3749,6 +3755,7 @@ call	native.read_bits	option<int>	native.View data	int offset	int first	int coun
 call	native.read_key	option<native.KeyEvent>	native.Buffer keys	native.IoEvent event
 call	native.read_mouse	option<native.MouseEvent>	native.Buffer state	native.IoEvent event
 call	native.read_uint	option<int>	native.View data	int offset	int width	bool little
+call	native.record_io_apic	bool	native.Buffer samples	int index	native.IoApic controller	int version
 call	native.record_offset	option<int>	int limit	int start	int index	int stride	int width
 call	native.region	native.Buffer	native.Buffer buffer	int offset	int size
 call	native.serial_control	option<int>	native.SerialReply reply

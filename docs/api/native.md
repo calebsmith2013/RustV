@@ -1440,6 +1440,108 @@ for the I/O APIC. Both windows are supervisor-only, writable and
 non-executable with PAT selector 3. Use inactive storage and discard the
 tables on failure.
 
+## Select an interrupt controller and processor
+
+A firmware table describes where each I/O APIC's interrupts begin.
+Its version register gives the number of inputs. Read the register only
+through a device mapping established by the kernel. Keep the selector
+write and the window read together under the same lock. These helpers
+use a snapshot, so they can also run on a host without any device access.
+See the [ACPI interrupt mapping rules](https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html).
+
+For two 24-input banks starting at 0 and 24, use `0x170020` for each
+measured version. Interrupt 23 belongs to the first controller.
+Interrupt 24 is pin zero of the second. The examples return `~0` on
+error. The last one assumes an identity mapping for the keyboard.
+
+```rustv
+use native;
+
+// version0 and version1 come from register 1 of the corresponding controllers.
+export fn owner(native.View madt, native.Buffer samples, int version0, int version1,
+    int global) -> int {
+    if native.capacity(samples) != 32 { return ~0; }
+    let some(a) = native.io_apic(madt,0) else { return ~0; };
+    let some(b) = native.io_apic(madt,1) else { return ~0; };
+    if !native.record_io_apic(samples,0,a,version0) ||
+        !native.record_io_apic(samples,1,b,version1) { return ~0; }
+    let some(bank) = native.io_apic_bank(madt,native.view(samples),global) else { return ~0; };
+    return bank.controller.address;
+}
+
+export fn keyboard(native.View madt, native.View samples, int uid) -> int {
+    let some(cpu) = native.io_apic_destination(madt,uid) else { return ~0; };
+    let some(line) = native.io_apic_isa(madt,samples,1,49,cpu.uid,true) else { return ~0; };
+    return line.entry.selector;
+}
+
+// A raw record is useful for describing an expected result in a test.
+export fn check_bank(native.View madt, native.View samples, int uid) -> bool {
+    let some(controller) = native.io_apic(madt,0) else { return false; };
+    let some(count) = native.io_apic_inputs(0x170020) else { return false; };
+    let some(cpu) = native.io_apic_destination(madt,uid) else { return false; };
+    let bank = native.IoApicBank(controller,0,count,1);
+    let key = native.IrqRoute(1,1,false,false);
+    let entry = native.Redirection(18,0x10031,cpu.id<<24);
+    let expected = native.IoApicLine(bank,cpu,key,entry);
+    return native.io_apic_isa(madt,samples,1,49,uid,true) == some(expected);
+}
+```
+
+### `native.io_apic_inputs`
+
+Decode register 1. Bits 16 through 23 hold the last input index. Return
+the count, from 1 through 120. Reject values wider than 32 bits, a revision
+byte of zero or 255, or a bank too large for an eight-bit selector.
+
+### `native.record_io_apic`
+
+Pass writable storage, the zero-based controller index in MADT order,
+the matching `native.io_apic` record and its version register. On a
+little-endian host each slot takes 16 bytes. It holds the ID, physical
+page address, first global interrupt number and version as four 32-bit
+words. Use one slot per controller, up to 256. A bad index, short slot,
+invalid version or range past interrupt `0xffffffff` returns false
+without changing any byte.
+
+### `native.io_apic_bank`
+
+Find the [bank](../api-types.md#nativeioapicbank) owning a global
+system interrupt. Pass a checksummed MADT and a view covering exactly
+the recorded slots. The firmware can list banks in any order. The
+sample order must match it. Reject duplicate controller IDs, repeated
+register pages, a page shared with the local APIC, overlapping ranges,
+invalid measurements and a gap at the requested interrupt. A bank
+lookup alone does not check whether a device owns the interrupt.
+
+### `native.IoApicBank`
+
+Construct a record from a controller, its firmware index, the input count
+and a local pin. Use `native.io_apic_bank` to verify a measured layout.
+
+### `native.io_apic_destination`
+
+Find the enabled processor with a given firmware UID. Use its APIC ID
+for physical delivery. Reject duplicate UIDs or matching APIC IDs,
+offline processors and IDs 255 or above. This also reads x2APIC records.
+A wider destination needs interrupt remapping. Never truncate the ID.
+
+### `native.io_apic_isa`
+
+Resolve one ISA source using the MADT and measured slots. Supply a
+vector from 32 through 255, an enabled processor UID and a mask flag.
+Return a [line](../api-types.md#nativeioapicline) with its controller,
+processor, resolved signal and fixed redirection words. A conflicting
+override, NMI assignment, unusable bank or invalid destination returns
+`none()`. This call does no mapping, register I/O or processor startup.
+Reserve a vector supported by the destination's interrupt table before
+using the result.
+
+### `native.IoApicLine`
+
+Combine a bank, processor, signal and entry into a record for comparison.
+Use `native.io_apic_isa` to derive the fields together from firmware.
+
 ## Schedule a kernel callback
 
 A [timer entry](../kernels.md#run-periodic-jobs) receives a ready event and returns one alarm. This example waits 10 ms from the first reading, then stops. To check it on the host, pass a valid FADT and 64 writable bytes to `check_timer`. The adapter reads two simulated samples.

@@ -52,6 +52,7 @@ Use `use native;` for the host buffer operations in the public guide. The freest
 | Read named boot files | `native.initrd_count`, `native.initrd_entry`, `native.initrd_name` |
 | Inspect a firmware snapshot | `native.boot_tables`, `native.boot_table`, `native.acpi_root` |
 | Read interrupt controllers | `native.apic_info`, `native.apic_processor`, `native.io_apic`, `native.irq_override` |
+| [Select an interrupt controller and processor](../../docs/api/native.md#select-an-interrupt-controller-and-processor) | `native.record_io_apic`, `native.io_apic_bank`, `native.io_apic_isa` |
 | [Resolve ISA interrupt routes](../../docs/api/native.md#resolve-isa-interrupt-routes) | `native.isa_route`, `native.io_apic_entry`, `native.io_apic_plan`, `native.x64_io_apic_map` |
 | Locate a PCIe configuration register | `native.mcfg_count`, `native.mcfg_region`, `native.ecam_address` |
 | Supply a firmware collector | `native.acpi_request` |
@@ -86,7 +87,7 @@ For kernels, start with [native_core.rv](native_core.rv) and the [OS examples](.
 
 ## Source files
 
-[`native_acpi.rv`](native_acpi.rv) [`native_ata.rv`](native_ata.rv) [`native_atlas.rv`](native_atlas.rv) [`native_blocks.rv`](native_blocks.rv) [`native_boot.rv`](native_boot.rv) [View all sources](.)
+[`native_acpi.rv`](native_acpi.rv) [`native_apic.rv`](native_apic.rv) [`native_ata.rv`](native_ata.rv) [`native_atlas.rv`](native_atlas.rv) [`native_blocks.rv`](native_blocks.rv) [`native_boot.rv`](native_boot.rv) [View all sources](.)
 
 ## Tests
 

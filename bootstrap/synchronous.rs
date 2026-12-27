@@ -155,6 +155,7 @@ pub(super) fn native_algorithms(slices: bool, program: &str) -> Result<String> {
         (Path::new("core/native/native_checksum.rv"), include_str!("../core/native/native_checksum.rv")),
         (Path::new("core/native/native_boot.rv"), include_str!("../core/native/native_boot.rv")),
         (Path::new("core/native/native_acpi.rv"), include_str!("../core/native/native_acpi.rv")),
+        (Path::new("core/native/native_apic.rv"), include_str!("../core/native/native_apic.rv")),
         (Path::new("core/native/native_tables.rv"), include_str!("../core/native/native_tables.rv")),
         (Path::new("core/native/native_pci.rv"), include_str!("../core/native/native_pci.rv")),
         (Path::new("core/native/native_frames.rv"), include_str!("../core/native/native_frames.rv")),

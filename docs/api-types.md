@@ -3090,6 +3090,20 @@ An I/O APIC with a register address and its first global system interrupt.
 
 `int id` · `int address` · `int first`
 
+### `native.IoApicBank`
+
+The [controller and pin](api/native.md#select-an-interrupt-controller-and-processor)
+for a global interrupt. The index counts I/O APIC records in firmware order.
+
+`native.IoApic controller` · `int index` · `int inputs` · `int pin`
+
+### `native.IoApicLine`
+
+An [ISA assignment](api/native.md#select-an-interrupt-controller-and-processor).
+The selector belongs to `bank.controller` and the destination is `cpu.id`.
+
+`native.IoApicBank bank` · `native.ApicProcessor cpu` · `native.IrqRoute route` · `native.Redirection entry`
+
 ### `native.IrqOverride`
 
 An ISA source IRQ and its global system interrupt. Zero flags inherit bus defaults. Polarity 1 is high and 3 is low. Trigger 1 is edge and 3 is level.

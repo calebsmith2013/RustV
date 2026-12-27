@@ -4,6 +4,7 @@ Inputs for native buffers, disk operations, fault handling and emulator runs.
 
 - [`native_arrays.rv`](native_arrays.rv)
 - [`native_ata.rv`](native_ata.rv)
+- [`native_banks.rv`](native_banks.rv) verifies two I/O APICs against [QTest readback](uefi_faults.rv) in `make check-os-interrupt-banks`.
 - [`native_fault.rv`](native_fault.rv)
 - [`native_interrupts.rv`](native_interrupts.rv) with [timer and keyboard boot checks](uefi_faults.rv) for the PIC and I/O APIC. Pass `--interrupts` to the QEMU test runner to select these four boots.
 - [`uefi_qemu.rv`](uefi_qemu.rv)

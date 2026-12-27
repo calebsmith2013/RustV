@@ -11,6 +11,11 @@ build/rustv-os: examples/os/compile.rv build/rustv1 build/sdk.version $(SDK_HELP
 check-os-finch: compiler-os
 	build/rustv1 run tests/programs/kernel/uefi_qemu.rv tests/programs/kernel/uefi_faults.rv -- --finch
 
+# QEMU microvm with two emulated I/O APICs and a q35 UEFI test boot.
+.PHONY: check-os-interrupt-banks
+check-os-interrupt-banks: compiler-os
+	build/rustv1 run tests/programs/kernel/uefi_qemu.rv tests/programs/kernel/uefi_faults.rv -- --interrupt-banks
+
 # Optional x86-64 Linux check with OVMF, QEMU and GNU timeout.
 check-os: compiler-os
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/buffer.rv tests/contracts/stdlib/elf.rv tests/contracts/stdlib/pe.rv tests/contracts/stdlib/uefi.rv tests/contracts/stdlib/disk.rv tests/contracts/stdlib/fat.rv tests/contracts/stdlib/initrd.rv tests/contracts/stdlib/packed.rv

@@ -4,6 +4,7 @@
 use std bytes as buf;
 use std encoding;
 use std fs;
+use std io;
 use std net;
 use std process;
 use std time;
@@ -121,4 +122,136 @@ fn interrupt_checks(path sdk, path root, path esp, path target, path log) -> res
     push(keys,path("--io-apic"));
     if command(sdk,keys)? != 0 { return err("routed keyboard compilation failed"); }
     keyboard_boot(machine(esp,log,true,"max",2,false,"none")?,log,["a"],80,75,"EAFPKRI")
+}
+
+// QTest runs with both virtual CPUs stopped. Only the two emulated APIC
+// windows and a private transfer area in guest RAM are accessed.
+fn bank_request(net.Connection link, text request) -> result<bytes> {
+    net.tcp_write(link,encoding.bytes(request+"\n"),5000)?;
+    let row = serial_receive(link,b"\n",140000,5000)?;
+    if row == b"OK\n" { return ok(b""); }
+    if !buf.starts_with(row,b"OK 0x") || buf.len(row) < 7 { return err("unexpected QTest reply"); }
+    encoding.unhex(encoding.text(row[5..buf.len(row)-1])?)
+}
+
+// Read a bounded fw_cfg file. The DMA descriptor consists of big-endian
+// control, length and guest address words. Only the read bit is set.
+fn bank_firmware(net.Connection link, int item, int size) -> result<bytes> {
+    if item > 65535 || size == 0 || size > 65536 { return err("invalid fw_cfg request"); }
+    let length = encoding.hex(encoding.uint_be(size,4)?);
+    bank_request(link,f"outw 0x510 {item}")?;
+    bank_request(link,"write 0x1000 16 0x00000002"+length+"0000000000010000")?;
+    bank_request(link,"outl 0x514 0")?;
+    bank_request(link,"outl 0x518 0x00100000")?;
+    if bank_request(link,"read 0x1000 4")? != hex"00000000" { return err("fw_cfg read failed"); }
+    let payload = bank_request(link,f"read 0x10000 {size}")?;
+    if buf.len(payload) != size { return err("truncated fw_cfg file"); }
+    ok(payload)
+}
+
+// Select etc/acpi/tables by name. Firmware normally applies the checksum
+// relocation during boot. Apply only that relocation to this MADT copy.
+fn bank_table(net.Connection link) -> result<bytes> {
+    let head = bank_firmware(link,25,4)?;
+    let count = option_ok_or(encoding.read_uint_be(head,0,4),"missing fw_cfg count")?;
+    if count > 512 { return err("large fw_cfg directory"); }
+    let entries = bank_firmware(link,25,4+count*64)?;
+    for i in 0..count {
+        let pos = 4+i*64;
+        if entries[pos+8..pos+24] != buf.concat(b"etc/acpi/tables",hex"00") { continue; }
+        let size = option_ok_or(encoding.read_uint_be(entries,pos,4),"missing ACPI size")?;
+        let item = option_ok_or(encoding.read_uint_be(entries,pos+4,2),"missing ACPI selector")?;
+        let tables = bank_firmware(link,item,size)?;
+        let start = option_ok_or(buf.find(tables,b"APIC"),"missing MADT")?;
+        let length = option_ok_or(encoding.read_uint_le(tables,start+4,4),"short MADT header")?;
+        if length < 44 || length > size-start { return err("invalid MADT length"); }
+        let mut table = tables[start..start+length];
+        let mut sum = 0;
+        for byte_index in 0..length { sum += table[byte_index]; }
+        if table[9] != 0 && sum%256 != 0 { return err("unexpected MADT checksum"); }
+        if table[9] == 0 { table[9] = (256-sum%256)%256; }
+        return ok(table);
+    }
+    err("missing ACPI file")
+}
+
+// IOREGSEL and IOWIN are separate registers. Explicitly reselect each
+// half before reading it so a stale selector cannot satisfy the test.
+fn bank_word(net.Connection link, int base, int selector, option<int> write) -> result<bytes> {
+    bank_request(link,f"writel {base} {selector}")?;
+    if let some(value) = write { bank_request(link,f"writel {base+16} {value}")?; }
+    let raw = bank_request(link,f"readl {base+16}")?;
+    let number = option_ok_or(encoding.read_uint_be(raw,0,buf.len(raw)),"bad register word")?;
+    encoding.uint_le(number,4)
+}
+
+// Test distinct destinations and both ends of both banks. Keep all the
+// pins masked and read back only after all four pairs have been written.
+fn bank_capture(net.Connection link) -> result<bytes> {
+    let table = bank_table(link)?;
+    let mut result_bytes = b"";
+    for bank in 0..2 {
+        let address = 0xfec00000+bank*0x10000;
+        let version = bank_word(link,address,1,none())?;
+        result_bytes = buf.concat(result_bytes,version);
+        for edge in 0..2 {
+            let selector = 16+46*edge;
+            bank_word(link,address,selector+1,some(bank<<24))?;
+            bank_word(link,address,selector,some(0x10040+bank*2+edge))?;
+        }
+    }
+    for bank in 0..2 {
+        let address = 0xfec00000+bank*0x10000;
+        for edge in 0..2 {
+            let selector = 16+46*edge;
+            let lo = bank_word(link,address,selector,none())?;
+            let hi = bank_word(link,address,selector+1,none())?;
+            result_bytes = buf.join([result_bytes,lo,hi],b"");
+        }
+    }
+    ok(buf.concat(result_bytes,table))
+}
+
+// Shut the paused machine down through its monitor, even if capture fails.
+fn bank_dialog(net.Listener test_room, net.Listener control_room) -> result<bytes> {
+    let some(monitor) = net.tcp_accept(control_room,12000)? else { return err("no bank monitor"); };
+    let some(link) = net.tcp_accept(test_room,12000)? else { return err("no bank probe"); };
+    let greeting = serial_until(monitor,b"\r\n",16384)?;
+    if is_none(buf.find(greeting,b"\"QMP\"")) { return err("expected QMP greeting"); }
+    net.tcp_write(monitor,b"{\"execute\":\"qmp_capabilities\"}\r\n",5000)?;
+    qmp_return(monitor)?;
+    let snapshot = bank_capture(link);
+    net.tcp_write(monitor,b"{\"execute\":\"quit\"}\r\n",5000)?;
+    qmp_return(monitor)?;
+    net.tcp_close(link);
+    net.tcp_close(monitor);
+    snapshot
+}
+
+// Use the regular q35 UEFI loader to run the freestanding test against
+// the microvm snapshot. Neither machine needs a host device or network.
+fn bank_checks(path sdk, path root, path esp, path target, path log) -> result<unit> {
+    let test_room = net.tcp_listen("127.0.0.1:0")?;
+    let control_room = net.tcp_listen("127.0.0.1:0")?;
+    let options = ["-k","2s","45s","qemu-system-x86_64","-nodefaults","-no-user-config","-S",
+        "-machine","microvm,accel=tcg,acpi=on,ioapic2=on","-smp","2","-m","48M",
+        "-nic","none","-display","none","-monitor","none","-serial","none",
+        "-qmp","tcp:"+control_room.address+",nodelay=on","-qtest","tcp:"+test_room.address+",nodelay=on",
+        "-qtest-log","/dev/null"];
+    let child = process.start_program(path("timeout"),[for arg in options { path(arg) }])?;
+    let outcome = bank_dialog(test_room,control_room);
+    net.listener_close(test_room);
+    net.listener_close(control_room);
+    while let some(line) = process.next_line(child)? { stderr(line); }
+    let status = process.finish(child)?;
+    let snapshot = outcome?;
+    if status != 0 { return err(f"QTest process exited with {status}"); }
+    let resource = fs.join(root,"dual controller snapshot");
+    let writer = io.stage(resource)?;
+    io.write(writer,snapshot)?;
+    io.commit(writer)?;
+    let source = path("tests/programs/kernel/native_banks.rv");
+    let flags = [source,path("--emulator"),path("--resource"),resource,path("-o"),target];
+    if command(sdk,flags)? != 0 { return err("bank probe compilation failed"); }
+    boot(esp,log,false,76,"EK")
 }

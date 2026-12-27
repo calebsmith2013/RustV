@@ -395,3 +395,168 @@ export fn test_kernel_io_apic_entries(int n, native.View data, native.Buffer out
     }
     return 0;
 }
+
+// The second record owns the lower GSIs. Put an override on the first
+// bank and a local x2APIC record after the legacy destination.
+fn dual_madt(native.Buffer table, int inputs, int first, int pin, int cpu) {
+    table_head(table,b"APIC",102);
+    native.put_u32(table,36,0xfee00000);
+    native.put_u32(table,40,1);
+    native.copy(table,44,hex"0008050301000000",0,8);
+    native.copy(table,52,hex"010c09000000c1fe00000000",0,12);
+    native.put_u32(table,60,first);
+    native.copy(table,64,hex"010c01000000c0fe00000000",0,12);
+    native.put_u32(table,72,first - inputs);
+    native.copy(table,76,hex"020a0005000000000f00",0,10);
+    native.put_u32(table,80,first+pin);
+    native.copy(table,86,hex"09100000000000000100000078563412",0,16);
+    native.put_u32(table,90,cpu);
+    table_sum(table,102,9);
+}
+
+// Record two measured capacities without trusting an inferred distance
+// between adjacent firmware entries. Exercise every representable pin.
+export fn test_kernel_apic_banks(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if !native.little_endian() { return 0; }
+    let madt = native.region(work,0,102);
+    let records = native.region(work,128,32);
+    let tables = native.view(madt);
+    let snapshot = native.view(records);
+    let a = 1 + _draw(n,0)%120;
+    let b = 1 + _draw(n,1)%120;
+    let first = if n%2 == 0 { 0x100000000 - a } else { b };
+    let pin = if n%3 == 0 { a - 1 } else { _draw(n,2)%a };
+    let cpu = 4 + _draw(n,3)%251;
+    dual_madt(madt,b,first,pin,cpu);
+    let some(high) = native.io_apic(tables,0) else { return violation(report,b"high bank"); };
+    let some(low) = native.io_apic(tables,1) else { return violation(report,b"low bank"); };
+    let va = 0x20 + ((a-1)<<16);
+    let vb = 0x11 + ((b-1)<<16);
+    if native.io_apic_inputs(va) != some(a) || native.io_apic_inputs(vb) != some(b) ||
+        !native.record_io_apic(records,0,high,va) || !native.record_io_apic(records,1,low,vb) {
+        return violation(report,b"measured capacity");
+    }
+    for bank in 0..2 {
+        let start = if bank == 0 { first } else { first - b };
+        let count = if bank == 0 { a } else { b };
+        let addr = if bank == 0 { 0xfec10000 } else { 0xfec00000 };
+        for i in 0..count {
+            let some(owner) = native.io_apic_bank(tables,snapshot,start+i)
+                else { return violation(report,b"valid pin"); };
+            if owner.controller.address != addr || owner.index != bank || owner.pin != i || owner.inputs != count {
+                return violation(report,b"wrong register bank");
+            }
+        }
+    }
+    if native.io_apic_bank(tables,snapshot,first+a) != none() ||
+        native.io_apic_bank(tables,snapshot,~0) != none() {
+        return violation(report,b"exclusive upper bound");
+    }
+    let some(assigned) = native.io_apic_isa(tables,snapshot,5,64,0x12345678,true)
+        else { return violation(report,b"routed override"); };
+    if !assigned.cpu.x2 || assigned.cpu.id != cpu || assigned.cpu.uid != 0x12345678 ||
+        assigned.route.interrupt != first+pin || assigned.bank.index != 0 || assigned.bank.pin != pin ||
+        assigned.entry.low != 0x1a040 || assigned.entry.high != (cpu<<24) ||
+        assigned.entry.selector != 16+2*pin {
+        return violation(report,b"signal and destination");
+    }
+    let some(local) = native.io_apic_destination(tables,5)
+        else { return violation(report,b"local processor"); };
+    if local.x2 || local.id != 3 || native.io_apic_destination(tables,0) != none() ||
+        native.io_apic_isa(tables,snapshot,5,31,5,false) != none() ||
+        native.io_apic_isa(tables,snapshot,16,32,5,false) != none() {
+        return violation(report,b"invalid vector, line or processor");
+    }
+    0
+}
+
+// A second processor may be online-capable and still be unavailable.
+// Direct physical delivery must not truncate an ID or alias another CPU.
+export fn test_kernel_apic_targets(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if !native.little_endian() { return 0; }
+    let madt = native.region(work,0,102);
+    let table = native.view(madt);
+    dual_madt(madt,24,24,5,4);
+    let uid = 0x12345678;
+    if native.io_apic_destination(table,uid) == none() { return violation(report,b"enabled CPU"); }
+    for id in 0..5 {
+        let next = if id == 0 { 255 } else if id == 1 { 256 } else if id == 2 { 0xffffffff }
+            else if id == 3 { 3 } else { 256 + n%0xffffff00 };
+        native.put_u32(madt,90,next);
+        table_sum(madt,102,9);
+        if native.io_apic_destination(table,uid) != none() {
+            return violation(report,b"unrepresentable destination");
+        }
+    }
+    native.put_u32(madt,90,4);
+    native.put_u32(madt,98,5);
+    table_sum(madt,102,9);
+    if native.io_apic_destination(table,5) != none() { return violation(report,b"duplicate UID"); }
+    native.put_u32(madt,98,uid);
+    native.put_u32(madt,94,if n%2==0 { 0 } else { 2 });
+    table_sum(madt,102,9);
+    if native.io_apic_destination(table,uid) != none() { return violation(report,b"disabled CPU"); }
+    native.put_u32(madt,94,1);
+    if native.io_apic_destination(table,uid) != none() { return violation(report,b"bad table checksum"); }
+    0
+}
+
+// Reject stale snapshots and collisions even when a requested pin was
+// already found. Invalid measurements and short writes preserve the slot.
+export fn test_kernel_apic_snapshot(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    if !native.little_endian() { return 0; }
+    let madt = native.region(work,0,102);
+    let records = native.region(work,128,32);
+    let tables = native.view(madt);
+    let snapshot = native.view(records);
+    dual_madt(madt,24,24,7,4);
+    let some(high) = native.io_apic(tables,0) else { return violation(report,b"controller zero"); };
+    let some(low) = native.io_apic(tables,1) else { return violation(report,b"controller one"); };
+    native.fill_u8(records,0,32,0x5a);
+    let narrow = native.region(records,0,16+n%16);
+    if native.record_io_apic(narrow,1,low,0x170011) || native.record_io_apic(records,~0,low,0x170011) ||
+        native.record_io_apic(records,2,low,0x170011) { return violation(report,b"short buffer"); }
+    for i in 0..5 {
+        let version = if i == 0 { 0 } else if i == 1 { 0x17ffff } else if i == 2 { 0x780010 }
+            else if i == 3 { 0xffffffff } else { 0x100000011 };
+        if native.io_apic_inputs(version) != none() || native.record_io_apic(records,0,high,version) {
+            return violation(report,b"invalid version");
+        }
+    }
+    for i in 0..32 {
+        if native.u8(snapshot,i) != 0x5a { return violation(report,b"partial write"); }
+    }
+    if !native.record_io_apic(records,0,high,0x170020) || !native.record_io_apic(records,1,low,0x170011) {
+        return violation(report,b"valid sample");
+    }
+    if native.io_apic_bank(tables,snapshot,31) == none() ||
+        native.io_apic_bank(tables,native.slice(snapshot,0,n%32),31) != none() ||
+        native.io_apic_bank(tables,native.view(native.region(work,128,33)),31) != none() {
+        return violation(report,b"exact sample size");
+    }
+    let at = 16+n%12;
+    native.put_u8(records,at,native.u8(snapshot,at)^1);
+    if native.io_apic_bank(tables,snapshot,31) != none() { return violation(report,b"stale slot"); }
+    if !native.record_io_apic(records,1,low,0x160011) || native.io_apic_bank(tables,snapshot,23) != none() ||
+        native.io_apic_bank(tables,snapshot,24) == none() { return violation(report,b"gap"); }
+    for clash in 0..4 {
+        dual_madt(madt,24,24,7,4);
+        if clash == 0 { native.put_u32(madt,72,1+n%24); }
+        if clash == 1 { native.put_u8(madt,66,9); }
+        if clash == 2 { native.put_u32(madt,68,0xfec10000); }
+        if clash == 3 { native.put_u32(madt,68,0xfee00000); }
+        table_sum(madt,102,9);
+        let some(other) = native.io_apic(tables,1) else { return violation(report,b"later slot"); };
+        if !native.record_io_apic(records,1,other,0x170011) ||
+            native.io_apic_bank(tables,snapshot,31) != none() {
+            return violation(report,b"ambiguous later bank");
+        }
+    }
+    dual_madt(madt,24,0xffffffff,0,4);
+    let some(last) = native.io_apic(tables,0) else { return violation(report,b"last GSI"); };
+    if native.record_io_apic(records,0,last,0x10011) { return violation(report,b"range overflow"); }
+    0
+}

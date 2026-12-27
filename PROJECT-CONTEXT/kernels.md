@@ -274,6 +274,25 @@ x2APIC, multiple controller banks and physical machines remain unverified.
 
 Run `make check-os` for the [boot checks](../tests/programs/kernel/uefi_faults.rv) and `python3 tools/contracts.py kernel.acpi kernel.clock kernel.fault stdlib.uefi --stage 2 --cases 256` for table declarations, report bits, permissions and all vector destinations. See [Pulse](../examples/os/pulse.rv) and the [guide](../docs/kernels.md#sleep-between-interrupts).
 
+### Multiple controller banks
+
+Use `core/native/native_apic.rv` for a caller-supplied IOAPICVER snapshot.
+Each little-endian 16-byte slot repeats its MADT descriptor so reordering
+the firmware cannot silently exchange measured capacities. Check every
+bank, including those after the requested GSI. Bound the pair comparisons
+to 256 slots. Keep physical IDs below 255 and select CPUs by UID.
+An x2APIC record can supply an ID, but high IDs require remapping.
+
+Run `python3 tools/contracts.py kernel.acpi --stage 2 --cases 256`
+and `make check-os-interrupt-banks`. In `tests/programs/kernel/uefi_faults.rv`,
+[QTest](https://www.qemu.org/docs/master/devel/testing/qtest.html) reads
+[fw_cfg](https://www.qemu.org/docs/master/specs/fw_cfg.html) on a stopped
+microvm. Only the pending checksum relocation is applied to the MADT.
+Both banks stay masked. `native_banks.rv` verifies the bytes in a second
+q35 guest. Retain the adjacent `--interrupts` tests for real IRQs. This
+adds no secondary CPU startup, interrupt remapping or secondary IRQ
+delivery to the default boot path.
+
 ## Timed callbacks
 
 `core/native/native_time.rv` carries the division remainder across samples.

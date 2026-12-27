@@ -2137,6 +2137,8 @@ call	native.BlockPart	--S--	host
 call	native.Fault	--S--	host
 call	native.Gate	--S--	host
 call	native.Interrupt	--S--	host
+call	native.IoApicBank	--S--	host
+call	native.IoApicLine	--S--	host
 call	native.IrqRoute	--S--	host
 call	native.JsonIndex	--S--	host
 call	native.JsonToken	--S--	host
@@ -2309,7 +2311,11 @@ call	native.interrupt_control	--S--	host
 call	native.interrupt_event	--S--	host
 call	native.interrupt_hardware	--S--	host
 call	native.io_apic	--S--	host
+call	native.io_apic_bank	--S--	host
+call	native.io_apic_destination	--S--	host
 call	native.io_apic_entry	--S--	host
+call	native.io_apic_inputs	--S--	host
+call	native.io_apic_isa	--S--	host
 call	native.io_apic_plan	--S--	host
 call	native.io_control	--S--	host
 call	native.io_data	--S--	host
@@ -2404,6 +2410,7 @@ call	native.read_bits	--S--	host
 call	native.read_key	--S--	host
 call	native.read_mouse	--S--	host
 call	native.read_uint	--S--	host
+call	native.record_io_apic	--S--	host
 call	native.record_offset	--S--	host
 call	native.region	--S--	host
 call	native.serial_control	--S--	host

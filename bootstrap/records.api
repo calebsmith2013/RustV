@@ -340,6 +340,8 @@ record	native.GptStep	bool done	int lba	int fault	int needed
 record	native.HeapStats	int base	int size	int blocks	int used	int peak	int available	int largest
 record	native.Interrupt	bool opened	int vector	int ticks	option<native.KeySample> keyboard
 record	native.IoApic	int id	int address	int first
+record	native.IoApicBank	native.IoApic controller	int index	int inputs	int pin
+record	native.IoApicLine	native.IoApicBank bank	native.ApicProcessor cpu	native.IrqRoute route	native.Redirection entry
 record	native.IoEvent	option<native.SerialEvent> serial	option<native.AtaEvent> disk	option<native.AtaDrive> drive	option<native.KeySample> keyboard	option<native.MouseSample> mouse
 record	native.IoReply
 record	native.IrqOverride	int irq	int interrupt	int polarity	int trigger
