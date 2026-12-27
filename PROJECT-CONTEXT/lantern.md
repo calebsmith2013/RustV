@@ -12,9 +12,18 @@ independent scanline hash for the unfiltered postcard.
 
 `make check-lantern` builds the exported Lantern Ink program and its pressure
 and replay tests through the SDK. The first software frame matches on
-x86-64 Linux and under ARM64 Linux user-mode emulation. Check both captures
+x86-64 Linux, ARM64 Linux user-mode emulation and Win64 under Wine. Check captures
 with `build/rustv1 run tests/programs/lantern/ink_capture.rv < ink.ppm`.
 When changing the toolbar, inspect the image before updating its reference.
+[Cross-compile the engine for Win64](../docs/lantern.md#target-win64) on
+Linux with the GNU target. Keep the SDL import library beside its binding and
+the DLL beside the executable. For the pinned engine the authoring and player
+test suites passed under Wine with dummy SDL drivers. The virtual controller
+tests run separately on Linux. Windows and Linux scalar sine functions can
+round adjacent values differently. Recheck `math::waveform` when changing
+the engine's clock or sound calculations. It tests the RustV phase samples
+against the Linux reference bits and double precision on each host.
+
 The native engine's `src/native/webgl/stream.rv` caps reused instance layouts
 at twelve per mesh, keyed by byte offset. Keep draw order and instance
 contents independent of this cache.
