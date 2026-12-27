@@ -2981,6 +2981,11 @@ pool, a filter must yield one error and run no predicate. Use the
 archive fixture to verify all shared writer handles close on failure.
 The Linux display fixture and headless clipboard tests need the runner's
 isolated environment for the entire group to verify.
+In `tests/contracts/stdlib/desktop.rv` exercise all three display modes
+on the first input and sample subsequent ones to limit process launches.
+Choosing the mode only by remainder missed `desktop.resume_virtual` with
+`python3 tools/contracts.py stdlib.desktop --from-draw 0 --cases 128 --seed 1496137 --stage 2 --sdk-coverage`.
+A single replay must exercise all six public entries.
 
 Run `python3 tools/contracts.py stdlib.task stdlib.git stdlib.mssql --stage 2 --cases 96 --seed 1396137 --sdk-coverage --timeout 2400`
 on each stage to compare trial hits. In `test_task_cancel_group_and_reuse`,

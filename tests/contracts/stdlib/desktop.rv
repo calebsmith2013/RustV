@@ -93,7 +93,9 @@ fn test_display_trials() -> result<unit> {
     let tmp = fs.temporary()?;
     let target = fs.join(tmp.path,"trial.png");
     let storage = env.path("RUSTV_CONTRACT_DISPLAY");
-    trials(|n| {
+    let inputs = trial_inputs()?;
+    let first = inputs[0];
+    trial_group(inputs,|n| {
         let id = int_text(n);
         let invalid = "/dev/fb"+id+["\n","a"," ","-","９"][n%5];
         let err(issue) = desktop.open(tmp.path,"{}",invalid,"","") else {
@@ -104,23 +106,24 @@ fn test_display_trials() -> result<unit> {
         fs.replace_text(target,previous)?;
         test.expect(is_err(desktop.snapshot(tmp.path,"{}",target)),"missing pack captured an image");
         test.equal(fs.read_text_bounded(target,text.byte_len(previous))?,previous);
-        // A small subset starts the private SDK fixture. Its loader
-        // only checks arguments and emits known events and image bytes.
+        // The first value, including a single replay, exercises every
+        // display mode. Sample later values to bound process launches.
         let some(sdk) = storage else { return ok(()); };
-        let mode = n%64;
-        if mode>2 { return ok(()); }
-        let folder = fs.join(tmp.path,"session-"+id);
-        let screen = if mode==0 {
-            desktop.virtual(sdk,"new "+id,folder)?
-        } else if mode==1 {
-            desktop.resume_virtual(sdk,"resume "+id,folder)?
-        } else {
-            desktop.open(sdk,"interactive "+id,"/dev/fb23","/dev/input/event4","")?
-        };
-        test.equal(desktop.next(screen)?,some("send\n"));
-        desktop.update(screen,"line","two\nlines","🌙")?;
-        test.equal(desktop.next(screen)?,some("done\n"));
-        test.equal(desktop.next(screen)?,none());
+        if n != first && n%64 != 0 { return ok(()); }
+        for mode in 0..3 {
+            let folder = fs.join(tmp.path,"session-"+id+"-"+int_text(mode));
+            let screen = if mode==0 {
+                desktop.virtual(sdk,"new "+id,folder)?
+            } else if mode==1 {
+                desktop.resume_virtual(sdk,"resume "+id,folder)?
+            } else {
+                desktop.open(sdk,"interactive "+id,"/dev/fb23","/dev/input/event4","")?
+            };
+            test.equal(desktop.next(screen)?,some("send\n"));
+            desktop.update(screen,"line","two\nlines","🌙")?;
+            test.equal(desktop.next(screen)?,some("done\n"));
+            test.equal(desktop.next(screen)?,none());
+        }
         test.expect(is_err(desktop.snapshot(sdk,"bad "+id,target)),"malformed capture");
         test.equal(fs.read_text_bounded(target,text.byte_len(previous))?,previous);
         desktop.snapshot(sdk,"capture",target)?;
