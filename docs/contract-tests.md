@@ -3724,7 +3724,12 @@ mono samples at equal rates. At twice the sample rate, they start
 at each valid half-frame offset and compare the output from a cached
 filter with the corresponding part of the whole clip. The [packed pixel tests](../tests/contracts/kernel/packed.rv)
 check where alpha and unused bytes go on odd and even rows. Short
-buffers must leave the destination unchanged.
+buffers must leave the destination unchanged. Each input also checks
+all four color and alpha tint settings across seven integer copy and
+blend modes. In multiply mode the generated blitter rounds down each
+product separately. The general blitter rounds down the sum. Replay
+`0` to see both rules applied to the same four pixels. The generated
+path must also preserve the destination when blend flags conflict.
 
 Run `python3 tools/contracts.py kernel.samples kernel.resampling --stage 2 --cases 512 --seed 312561`.
 The [downmix test](../tests/contracts/kernel/samples.rv) checks each stereo

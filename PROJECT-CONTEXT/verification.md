@@ -2869,6 +2869,15 @@ Use all 13 legal steps and reject an extra byte or a missing byte in the
 filter. `test_kernel_swizzle_lanes` keeps the destination X byte for
 scalar XRGB to XBGR and sets it to 255 for the SIMD path.
 
+In `tests/contracts/kernel/packed.rv`, compare the generated and general
+ARGB paths to a channel model for copy and all six blend flags. Use
+source `0x80010101` over `0x7f020202` to distinguish multiply rounding.
+The generated path divides 2 and 254 separately by 255, while the
+general path divides 256 once. Each trial also checks rejected 15-byte
+rows and padding around both 16-byte destinations. Conflicting
+blend bits leave a generated ARGB row unchanged.
+Run `python3 tools/contracts.py kernel.packed --stage 2 --from-draw 0 --cases 512 --seed 1530137 --sdk-coverage --timeout 1200`.
+
 Run `python3 tools/contracts.py kernel.video kernel.packed --stage 2 --cases 512 --seed 1468137 --from-draw 0 --sdk-coverage --timeout 1200`.
 In `test_kernel_video_crops`, mark samples by visiting each pixel so
 the reference handles shared chroma independently of the row spans

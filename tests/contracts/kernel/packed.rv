@@ -214,3 +214,103 @@ export fn test_kernel_swizzle_lanes(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+// Reference the four ARGB bytes by channel. Tint is RGBA. SDL's generated
+// multiply rounds each product down, while the general blit divides once.
+fn packed_blend_expected(int src, int dst, int tint, int mode, bool generated) -> int {
+    let alpha = (src>>24)*(tint&255)/255;
+    let old = dst>>24;
+    let mut out = if mode==0 { alpha } else { old };
+    if mode==16 || mode==32 { out = (alpha*255+(255-alpha)*old)/255; }
+    out = out<<24;
+    for lane in 0..3 {
+        let shift = 8*lane;
+        let s = ((src>>shift)&255)*((tint>>(shift+8))&255)/255;
+        let d = (dst>>shift)&255;
+        // Straight, premultiplied and product blends differ in the
+        // factors applied to the two colors before saturation.
+        let left = if mode==16 || mode==64 { alpha }
+            else if mode==256 || mode==512 { d } else { 255 };
+        let right = if mode==16 || mode==32 || mode==512 { 255-alpha }
+            else if mode==64 || mode==128 { 255 } else { 0 };
+        let value = if mode==512 && !generated { (s*left+d*right)/255 }
+            else { s*left/255 + d*right/255 };
+        let bounded = if value>255 { 255 } else { value };
+        out = out | (bounded<<shift);
+    }
+    return out;
+}
+
+export fn test_kernel_integer_blends(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let argb = 0x16362004;
+    let format = pixel_format(work,0,argb);
+    let row = SdlRows(SdlPlane(4,1,16),false);
+    let pixels = native.region(work,32,16);
+    let previous = native.region(work,48,16);
+    let cache = native.region(work,64,0);
+    // In the first pixel the two multiply terms are 2/255 and 254/255.
+    // The second pixel forces saturation even with zero source alpha.
+    native.put_u32(pixels,0,0x80010101);
+    native.put_u32(pixels,4,0x00ffffff);
+    native.put_u32(pixels,8,n&0xffffffff);
+    native.put_u32(pixels,12,_draw(n,0)&0xffffffff);
+    native.put_u32(previous,0,0x7f020202);
+    native.put_u32(previous,4,0xffffffff);
+    native.put_u32(previous,8,_draw(n,4)&0xffffffff);
+    native.put_u32(previous,12,_draw(n,5)&0xffffffff);
+    let before = native.view(previous);
+    let src = native.view(pixels);
+    let short = native.slice(src,0,15);
+    let tiny = native.region(out,4,15);
+    let fast = native.region(out,4,16);
+    let slow = native.region(out,24,16);
+    let op = SdlCopy(512,0xffffffff,0);
+    if sdl_blit_generated(short,row,argb,fast,row,argb,op) ||
+       sdl_blit_generated(src,row,argb,tiny,row,argb,op) ||
+       sdl_blit_pixels(short,row,format,b"",slow,row,format,b"",op,cache) ||
+       sdl_blit_pixels(src,row,format,b"",tiny,row,format,b"",op,cache) || !guard(out,0) {
+        return violation(report,b"integer blend accepted short storage or wrote before validation");
+    }
+    for kind in 0..7 {
+        let mode = if kind==0 { 0 } else { 8<<kind };
+        for mask in 0..4 {
+            let raw = _draw(n,1)&0xffffffff;
+            let blend = SdlCopy(mode|mask,raw,0);
+            // Inactive factors are one, regardless of their stored byte.
+            let rgb = if mask&1==0 { 0xffffff00 } else { 0 };
+            let alpha = if mask&2==0 { 255 } else { 0 };
+            let tint = raw|rgb|alpha;
+            if !native.copy(fast,0,before,0,16) || !native.copy(slow,0,before,0,16) {
+                return violation(report,b"integer blend destination setup");
+            }
+            if !sdl_blit_generated(src,row,argb,fast,row,argb,blend) ||
+               !sdl_blit_pixels(src,row,format,b"",slow,row,format,b"",blend,cache) {
+                return violation(report,b"integer blend rejected exact storage");
+            }
+            for i in 0..4 {
+                let old = native.u32(before,4*i);
+                let word = native.u32(src,4*i);
+                if native.u32(native.view(fast),4*i)!=packed_blend_expected(word,old,tint,mode,true) ||
+                   native.u32(native.view(slow),4*i)!=packed_blend_expected(word,old,tint,mode,false) {
+                    return violation(report,b"integer blend color, alpha or rounding");
+                }
+            }
+        }
+    }
+    // Conflicting blend bits have no defined color operation. The
+    // generated path must leave the destination intact in this case.
+    let conflict = SdlCopy(16 | (32<<(n%5)),0xffffffff,0);
+    if !native.copy(fast,0,before,0,16) {
+        return violation(report,b"conflicting blend destination setup");
+    }
+    sdl_blit_generated(src,row,argb,fast,row,argb,conflict);
+    if !native.equal(native.view(fast),before) {
+        return violation(report,b"conflicting blend flags changed the destination");
+    }
+    if native.u32(native.view(out),0)!=0xa5a5a5a5 || native.u32(native.view(out),20)!=0xa5a5a5a5 ||
+       !guard(out,40) || !guard(work,64) {
+        return violation(report,b"integer blend changed padding");
+    }
+    return 0;
+}
