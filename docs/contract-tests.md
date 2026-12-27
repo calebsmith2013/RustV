@@ -2692,6 +2692,12 @@ belong to exactly one chain. Injecting a second error during group
 cleanup checks that the first error reaches the caller and that the
 group stops collecting values after cancellation.
 
+Replay 3 in `stdlib.task_policy` to check the last available task slot.
+Completing a child must make exactly one slot available again. The
+tests also count delivery attempts when a channel accepts a value,
+reports no room or closes. A blocking send and an immediate send can
+report different results but each must try the callback only once.
+
 Run `python3 tools/contracts.py stdlib.ready_tasks --stage 2 --from-input 0 --cases 1296`
 for every order of four child-task events, including repeats. The
 [scheduler tests](../tests/contracts/stdlib/ready_tasks.rv) model a

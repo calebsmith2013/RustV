@@ -447,6 +447,24 @@ fn test_delivery_policy() -> result<unit> {
     trials(|n| {
         let mut calls = 0;
         let ready = if n % 3 == 0 { none() } else { some(n % 3 == 1) };
+        // A blocking send can only report success after accepting
+        // the value. Neither variant may attempt a second delivery.
+        let delivered = send(|mode| {
+            calls += 1;
+            test.equal(mode,_SendMode::Wait);
+            ready
+        });
+        test.equal(delivered,if ready==some(true) { ok(()) } else { err("channel closed") });
+        test.equal(calls,1);
+        calls = 0;
+        let immediate = try_send(|mode| {
+            calls += 1;
+            test.equal(mode,_SendMode::Immediate);
+            ready
+        });
+        test.equal(immediate,option_ok_or(ready,"channel closed"));
+        test.equal(calls,1);
+        calls = 0;
         test.equal(try_receive(false, || { calls += 1; ready }), ok(false));
         test.equal(calls, 0);
         test.equal(try_receive(true, || { calls += 1; ready }), option_ok_or(ready, "channel closed"));
@@ -720,7 +738,16 @@ fn test_scope_reservation() -> result<unit> {
     test.equal(fork(false, true, true, MAX_INT), err("worker pool is closed"));
     test.equal(fork(false, false, true, MAX_INT), err("task scope is closed"));
     trials(|n| {
-        let current = n%1024;
+        let worker = n&1!=0;
+        let unavailable = n&2!=0;
+        let fresh = scope(worker,unavailable);
+        if worker { test.equal(fresh,err("a worker cannot wait on its own pool")); }
+        else if unavailable { test.equal(fresh,err("worker pool is closed")); }
+        else { test.equal(fresh?,_ScopeStatus(false,0,none())); }
+
+        // The last free slot is valid. Releasing it permits one
+        // replacement even at the unsigned upper bound.
+        let current = if n%4==3 { MAX_INT-1 } else { n%1024 };
         let admitted = fork(false, false, false, current)?;
         test.equal(admitted, current+1);
         let (drained, empty) = _scope_complete(_ScopeStatus(false, admitted, none()));
@@ -733,9 +760,17 @@ fn test_scope_reservation() -> result<unit> {
 }
 
 fn test_token_lineage() -> result<unit> {
-    let root = cancellation::<int,int>();
-    test.expect(!root.stopped && root.parent == none() && root.expires == none(), "fresh root");
     trials(|n| {
+        let root = cancellation::<int,int>();
+        test.expect(!root.stopped && root.parent == none() && root.expires == none(), "fresh root");
+        // With no inherited deadline the comparator has no pair of
+        // instants to order, even when the child requests a deadline.
+        let requested = if n%2==0 { none() } else { some(n) };
+        let first = child(n,root.expires,requested,|a,b| {
+            test.expect(false,"compared an absent deadline");
+            a<b
+        });
+        test.equal((first.stopped,first.parent,first.expires),(false,some(n),requested));
         // A local token subscribes directly. Only a token with a
         // parent may consult the ancestor state, and only once.
         for parent in [false,true] {

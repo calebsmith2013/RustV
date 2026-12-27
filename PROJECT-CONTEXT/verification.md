@@ -2524,7 +2524,10 @@ Use `_usable_cpus` in `core/task/task.rv` to inject an absent or zero
 host count without changing the running machine. Replay 0 to enumerate
 4,096 worker identifiers with a counter. Keep the ancestor read count
 in `test_token_lineage` and the busy queue callback guard in
-`test_delivery_policy`. Use `--verify-checks` on the same report for
+`test_delivery_policy`. Replay 3 to reserve the last scope slot, release
+it and reserve it again. In `test_token_lineage`, constructing a child
+of a fresh root must skip the deadline comparator. Use `--verify-checks`
+on the same report for
 `stdlib.task`, `stdlib.option` and `stdlib.result` separately.
 
 Use `python3 tools/contracts.py stdlib.ready_tasks --stage 2 --from-input 0 --cases 1296`
