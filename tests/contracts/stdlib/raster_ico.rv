@@ -67,3 +67,143 @@ fn test_icon_masks() -> result<unit> {
         ok(())
     })
 }
+
+fn icon_entry(int w, int h, int bits, bytes data, int at) -> result<bytes> {
+    ok(bytes.join([encoding.uint_le(w%256,1)?,encoding.uint_le(h%256,1)?,hex"00000100",
+        encoding.uint_le(bits,2)?,encoding.uint_le(bytes.len(data),4)?,encoding.uint_le(at,4)?],b""))
+}
+
+fn icon_file(int w, int h, int bits, bytes data) -> result<bytes> {
+    ok(bytes.join([hex"000001000100",icon_entry(w,h,bits,data,22)?,data],b""))
+}
+
+fn icon_error(bytes file, text why) -> result<unit> {
+    let err(automatic) = raster.decode(file) else { return err("automatically accepted invalid icon"); };
+    let err(explicit) = raster.decode_as(file,"ico") else { return err("explicitly accepted invalid icon"); };
+    test.equal((automatic,explicit),(why,why));
+    ok(())
+}
+
+// Prefer color depth, then area, then the last entry on a tie. Keep
+// the unused entry out of range to detect reads of the wrong payload.
+fn test_icon_directory_order() -> result<unit> {
+    trials(|n| {
+        let (left,first,right,last,choose_left) = match n%6 {
+            0 { (1,32,256,24,true) }
+            1 { (256,24,1,32,false) }
+            2 { (256,32,255,32,true) }
+            3 { (255,32,256,32,false) }
+            4 { (1,32,1,32,false) }
+            _ { (256,32,256,32,false) }
+        };
+        let color = (draw(n,0)&0xffffff00)|255;
+        let other = color ^ 0xffffff00;
+        let a = raster.encode(image_from_pixels(left,1,[color;left])?,"png")?;
+        let b = raster.encode(image_from_pixels(right,1,[other;right])?,"png")?;
+        let second = 38+bytes.len(a);
+        let mut file = bytes.join([hex"000001000200",icon_entry(left,1,first,a,38)?,
+            icon_entry(right,1,last,b,second)?,a,b],b"");
+        let w = if choose_left { left } else { right };
+        let rgb = if choose_left { color } else { other };
+        let expected = image_bytes(image_from_pixels(w,1,[rgb;w])?);
+        test.equal(image_bytes(raster.decode(file)?),expected);
+        let chosen = if choose_left { 6 } else { 22 };
+        let unused = if choose_left { 22 } else { 6 };
+        for i in 0..4 { file[unused+12+i] = 255; }
+        test.equal(image_bytes(raster.decode_as(file,"ico")?),expected);
+        let mut bad = file;
+        // Alter the PNG width, keeping the directory ranking unchanged.
+        let at = if choose_left { 38 } else { second };
+        bad[at+19] ^= 1;
+        icon_error(bad,"icon PNG size mismatch")?;
+        for i in 0..4 { file[chosen+12+i] = 0; }
+        file[chosen+12] = 37;
+        icon_error(file,"invalid icon entry range")?;
+        file[4] = 0;
+        icon_error(file,"invalid icon directory")?;
+        file[4] = 2;
+        icon_error(file[..37],"invalid icon directory")
+    })
+}
+
+// CORE stores three bytes per palette entry. Compute the bit position
+// within the packed row independently of the transparency mask.
+fn test_icon_core_palette() -> result<unit> {
+    trials(|n| {
+        let bits = [1,4,8][n%3];
+        let w = [1,3,7,8,9,31,32,33,255,256][(n/3)%10];
+        let h = 1+draw(n,0)%3;
+        let count = 1<<bits;
+        let palette = sample_bytes(draw(n,1),3*count);
+        let pitch = ((w*bits+31)/32)*4;
+        let pixels = sample_bytes(draw(n,2),pitch*h);
+        let stride = 4*((w+31)/32);
+        let masked = (n/30)%2==1;
+        let mask = if masked { sample_bytes(n,stride*h) } else { b"" };
+        let body = bytes.join([hex"0c000000",encoding.uint_le(w,2)?,encoding.uint_le(2*h,2)?,
+            hex"0100",encoding.uint_le(bits,2)?,palette,pixels,mask],b"");
+        let file = icon_file(w,h,bits,body)?;
+        let frame = raster.decode(file)?;
+        test.equal((image_width(frame),image_height(frame)),(w,h));
+        for y in 0..h {
+            let row = h-y-1;
+            for x in 0..w {
+                let group = pixels[row*pitch+x*bits/8];
+                let index = (group>>(8-bits-(x*bits)%8))&(count-1);
+                let pos = 3*index;
+                let rgb = (palette[pos+2]<<24)|(palette[pos+1]<<16)|(palette[pos]<<8);
+                let clear = masked && (mask[row*stride+x/8] & (128>>(x%8)))!=0;
+                test.equal(image_pixel(frame,x,y),rgb | (if clear { 0 } else { 255 }));
+            }
+        }
+        let short = icon_file(w,h,bits,body[..bytes.len(body)-1])?;
+        icon_error(short,"truncated icon pixels or mask")
+    })
+}
+
+// The 40-byte header is followed by three separate channel masks.
+// Later headers include those masks in the declared header length.
+fn test_icon_bitfields() -> result<unit> {
+    trials(|n| {
+        let header = [40,52,56,108,124][n%5];
+        let padding = if header>52 { header-52 } else { 0 };
+        let zeros = bytes.join([hex"00";padding],b"");
+        let info = bytes.join([encoding.uint_le(header,4)?,hex"03000000020000000100100003000000",
+            hex"0800000000000000000000000000000000000000",hex"00f80000e00700001f000000",zeros],b"");
+        let extra = draw(n,0)%65536;
+        let body = bytes.join([info,hex"00f8e0071f00",encoding.uint_le(extra,2)?],b"");
+        let file = icon_file(3,1,16,body)?;
+        let colors = hex"ff0000ff00ff00ff0000ffff";
+        test.equal(image_bytes(raster.decode_as(file,"ico")?),colors);
+        let masked = bytes.join([body,hex"40ffffff"],b"");
+        test.equal(image_bytes(raster.decode(icon_file(3,1,16,masked)?)?),hex"ff0000ff00ff00000000ffff");
+        let mut bad = body;
+        bad[41] = 0; // Zero red mask.
+        let invalid = icon_file(3,1,16,bad)?;
+        test.expect(is_err(raster.decode_as(invalid,"ico")),"accepted missing red mask");
+        test.expect(is_err(raster.decode(invalid)),"ignored bitmap error");
+        ok(())
+    })
+}
+
+fn test_icon_bitmap_fields() -> result<unit> {
+    trials(|n| {
+        let mut body = hex"2800000001000000020000000100180000000000040000000000000000000000000000000000000033221100";
+        let (at,value,why) = match n%9 {
+            0 { (0,39,"unsupported icon bitmap header") }
+            1 { (0,124,"truncated icon bitmap") }
+            2 { (4,0,"icon bitmap size mismatch") }
+            3 { (8,1,"icon bitmap size mismatch") }
+            4 { (14,2,"unsupported icon bitmap format") }
+            5 { (16,1,"unsupported icon bitmap format") }
+            6 { (33,2,"invalid icon palette") }
+            7 { (32,1,"truncated icon pixels or mask") }
+            _ { (16,3,"truncated icon pixels or mask") }
+        };
+        body[43] = draw(n,0)%256;
+        let good = icon_file(1,1,24,body)?;
+        test.equal(image_bytes(raster.decode(good)?),hex"112233ff");
+        body[at] = value;
+        icon_error(icon_file(1,1,24,body)?,why)
+    })
+}

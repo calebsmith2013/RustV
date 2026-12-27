@@ -741,7 +741,13 @@ before ranking. Run `python3 tools/contracts.py stdlib.vision_inputs --stage 2 -
 Run `python3 tools/contracts.py stdlib.raster_dds stdlib.raster_gif stdlib.raster_ico stdlib.raster_jpeg stdlib.raster_tiff --stage 2 --cases 512 --seed 740337 --sdk-coverage --timeout 1200`.
 The [image trials](../docs/contract-tests.md#check-image-formats) use
 known selectors for DDS, exact bin averages for GIF palette reduction
-and separate color and mask strides for ICO. Compare the same padded
+and separate color and mask strides for ICO. In `test_icon_directory_order`,
+change the PNG width inside the chosen payload. Changing the directory
+width can select a different entry and hide the size mismatch. Run
+`python3 tools/contracts.py stdlib.raster_ico --stage 2 --from-input 0 --cases 120 --sdk-coverage --timeout 1200`.
+The trials cover the directory, all bitmap lines and delegated bitmap
+errors. They do not force an allocation failure in the host encoder.
+Compare the same padded
 rows under legacy DDS masks and DX10 formats. In GIF, distinguish a
 comment that preserves a pending transparency index from a plain text
 block that consumes it. Keep the frame smaller than the screen in some

@@ -3600,7 +3600,11 @@ color averages. A two-pixel frame checks the local color table,
 transparency across comments and plain text, and clear pixels outside
 the frame. The [icon tests](../tests/contracts/stdlib/raster_ico.rv)
 compare each bitmap row with its transparency mask across byte and word
-boundaries, including a width of 256 encoded as zero.
+boundaries, including a width of 256 encoded as zero. They check
+three-byte palettes at 1, 4 and 8 bits per pixel, RGB565 masks inside
+or after a bitmap header, and directory entries with competing depths
+and dimensions. Use `--from-input 0 --cases 120` with `stdlib.raster_ico`
+to include ties, short masks and a damaged entry alongside a valid one.
 
 For predictive JPEG, the [hosted suite](../tests/contracts/stdlib/raster_jpeg.rv)
 uses the same RGB source in interleaved and separate scans, at eight and
