@@ -63,3 +63,11 @@ fn record_expression(text target, text types, list<text> fields, list<text> valu
     }
     text_join(["(",target,types," { ",text_join(pairs,",")," })"],"")
 }
+
+// A declared function owns no caller state. Pass it straight to the
+// SDK. Keep closures and relayed actions in the caller so their futures
+// can borrow locals even when the retry loop runs in a submitted job.
+fn retry_expression(text routine, bool named, text arguments) -> text {
+    let call = if named { routine } else { "rustv_modules::__rustv_attempts!" };
+    text_join(["Box::pin(",call,"(",arguments,")).await"],"")
+}

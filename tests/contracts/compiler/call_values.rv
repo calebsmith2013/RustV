@@ -80,3 +80,18 @@ fn test_compiler_record_calls() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_retry_calls() -> result<unit> {
+    trials(|n| {
+        let limits = int_text(n)+"u64,0u64,0u64,";
+        for token in ["","stop(),"] {
+            let routine = "rustv_modules::task::rv_retry"+if token == "" { "" } else { "_until" };
+            let values = token+limits+"rv_attempt";
+            test.equal(retry_expression(routine,true,values),"Box::pin("+routine+"("+values+")).await");
+            let closure = token+limits+"async |n| { step(n).await }";
+            test.equal(retry_expression(routine,false,closure),
+                       "Box::pin(rustv_modules::__rustv_attempts!("+closure+")).await");
+        }
+        ok(())
+    })
+}

@@ -118,6 +118,10 @@ fn retried(mut fn(int) -> result<int> step) -> result<int> {
 }
 
 fn resumed(int start) -> result<int> {
+    // A named function can also run through the SDK inside a submitted job.
+    let direct = task.retry(2, 0, 0, second)?;
+    let controlled = task.retry_until(task.cancellation(), 2, 0, 0, second)?;
+    if direct != 2 || controlled != some(2) { return err("submitted retry"); }
     let mut count = start;
     let read = retried(|attempt| {
         sleep(1);

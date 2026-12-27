@@ -981,6 +981,11 @@ pub(super) fn rv_sort_callback(target: String) -> (u64, bool) {
     if target == "rv_sorted_with" { (2, false) } else { (1, true) }
 }
 
+pub(super) fn rv_retry_expression(routine: String, named: bool, arguments: String) -> String {
+    let call = if named { routine.as_str() } else { "rustv_modules::__rustv_attempts!" };
+    format!("Box::pin({call}({arguments})).await")
+}
+
 pub(super) fn rv_sort_expression(
     by_key: bool, types: String, items: String, key: String, limit: Option<String>,
     stored: bool, synchronous: bool,

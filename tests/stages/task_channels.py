@@ -30,6 +30,21 @@ with tempfile.TemporaryDirectory() as directory:
     app = work / ("app.exe" if os.name == "nt" else "app")
     source = work / "main.rv"
     for driver in stages:
+        source.write_text("""use std task;
+fn once(int n) -> result<int> { ok(n) }
+fn run() -> result<int> {
+    let mut count = 0;
+    let first = task.retry(2,0,0,once)?;
+    let second = task.retry_until(task.cancellation(),2,0,0,once)?;
+    task.retry(2,0,0,|n| -> result<int> { count += 1; ok(first+count) })
+}
+""")
+        generated = work / "retry.rs"
+        subprocess.run([driver, "emit-module", source, "-o", generated], check=True, timeout=30)
+        output = generated.read_text()
+        for call in ("rv_retry", "rv_retry_until"):
+            assert f"rustv_modules::task::{call}(" in output, (driver, call)
+        assert output.count("rustv_modules::__rustv_attempts!(") == 1, driver
         run(driver, ROOT / "tests/programs/concurrency/task_channels.rv", app, "channels\n")
         run(driver, ROOT / "tests/programs/concurrency/task_scope.rv", app, "scoped\n")
         run(driver, ROOT / "tests/programs/concurrency/task_jobs.rv", app, "tasks\n")

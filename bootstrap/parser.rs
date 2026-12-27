@@ -2704,15 +2704,16 @@ impl Parser {
                 return Ok(read);
             }
         }
-        let args = args.join(",");
-        // A mutable retry callback may borrow locals across suspension.
-        // Expand its loop alongside the concrete callback in the caller.
         if types.is_empty() && matches!(target.as_str(),
             "rustv_modules::task::rv_retry" | "rustv_modules::task::rv_retry_until")
         {
-            let retry = format!("Box::pin(rustv_modules::__rustv_attempts!({args})).await");
+            // Require the actual function item. A named argument temporary,
+            // stored callable or forwarded action can still capture a borrow.
+            let named = args.last().is_some_and(|value| self.declarations.is_function(value));
+            let retry = syntax::rv_retry_expression(target, named, args.join(","));
             return Ok(named_arguments::with_setup(setup, retry));
         }
+        let args = args.join(",");
         // Inspect fields directly. Cloning a record's text or collection to
         // test its discriminant would make polling a large result expensive.
         let inspect = match target.as_str() {

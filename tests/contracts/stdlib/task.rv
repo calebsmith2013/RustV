@@ -167,9 +167,24 @@ fn test_task_queue_boundaries() -> result<unit> {
     })
 }
 
+fn second_attempt(int attempt) -> result<int> {
+    if attempt == 1 { return err("again"); }
+    ok(attempt)
+}
+
 fn test_task_retry_limits() -> result<unit> {
     trials(|n| {
         let tries = 1+draw(n,0)%8;
+        let direct = task.retry(tries,n,0,second_attempt);
+        let token = task.cancellation();
+        let controlled = task.retry_until(token,tries,n,0,second_attempt);
+        if tries == 1 {
+            test.equal(direct,err("again"));
+            test.equal(controlled,err("again"));
+        } else {
+            test.equal(direct,ok(2));
+            test.equal(controlled,ok(some(2)));
+        }
         let success = 1+draw(n,1)%(tries+1);
         let mut calls = 0;
         let outcome = task.retry(tries,n,0,|attempt| -> result<int> {

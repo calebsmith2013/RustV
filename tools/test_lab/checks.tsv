@@ -333,6 +333,7 @@ Integrity	compiler.mutations	test_compiler_text_append	compiler.append_input com
 Integrity	compiler.mutations	test_compiler_counter_update	compiler.counter_update	Preserve explicit branches when instrumented, using a computed target or carrying an else arm
 Integrity	compiler.call_values	test_compiler_sort_calls	compiler.sort_callback compiler.sort_expression	Order stored keys before limits and delay inline key borrows until after the limit expression
 Integrity	compiler.call_values	test_compiler_value_constructors	compiler.value_constructor compiler.value_expression	Place generic constructor inputs in the correct type slot and preserve the default text error
+Integrity	compiler.call_values	test_compiler_retry_calls	compiler.retry_expression	Call named retry functions through the SDK and keep borrowed callbacks in their submitting task
 Integrity	compiler.call_values	test_compiler_record_calls	compiler.record_expression	Keep every argument on an arity mismatch and use named fields only for complete asynchronous record constructors
 Integrity	compiler.calls	test_compiler_argument_plan	compiler.argument_plan	Render expressions in source order and place defaults and inline callbacks in declaration order
 Integrity	compiler.calls	test_compiler_argument_calls	compiler.argument_setup compiler.argument_call	Use blocks for temporaries and tuples for stored asynchronous calls
