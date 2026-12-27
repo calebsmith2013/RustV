@@ -3,8 +3,7 @@ use rustv_modules::{encoding,io,vault};
 use std::sync::Arc;
 #[test]
 fn private_local_resources() {
-    let runtime=tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    runtime.block_on(async {
+    rustv_std::block_on_native(async {
         let temp=rustv_temp::Entry::scratch().unwrap();
         std::env::set_var("XDG_DATA_HOME",temp.path().join("data"));
         let endpoint=temp.path().join("mcp/daemon.sock");

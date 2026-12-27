@@ -252,11 +252,7 @@ pub async fn rv_udp_close(socket: DatagramSocket) {
 
 #[cfg(test)]
 fn run_socket_test(job: impl Future<Output = ()>) {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(job);
+    rustv_std::block_on_native(job);
 }
 
 #[cfg(test)]

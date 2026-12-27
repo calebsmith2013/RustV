@@ -56,28 +56,49 @@ fn standalone_streams_release_on_close_and_on_last_drop() {
 }
 
 #[test]
+fn shared_streams_release_on_close_and_on_last_drop() {
+    rustv_std::block_on(async {
+        crate::task_clock::timeout(Duration::from_secs(20), async {
+            lifetime(false).await;
+            lifetime(true).await;
+        })
+        .await
+        .unwrap();
+    });
+}
+
+// Cancellation before the first poll needs a single driver. A worker
+// pool can start the producer on another thread before the drop.
+async fn before_first_poll() {
+    let queue = rv_channel_of::<u32>(1).await.unwrap();
+    let (release, mut finished) = signal(1);
+    let capture = Capture(release);
+    let (started, mut check) = signal(1);
+    let receiver = queue.p_receiver.producing(Box::pin(async move {
+        started.try_send(()).unwrap();
+        drop(capture);
+    }));
+    drop(receiver);
+    finished.recv().await.unwrap();
+    assert!(check.recv().await.is_none());
+}
+
+#[test]
+fn paused_streams_release_even_before_the_first_poll() {
+    crate::task_clock_tests::run(async {
+        crate::task_clock::timeout(Duration::from_secs(20), before_first_poll()).await.unwrap();
+    });
+}
+
+// The optional Rust data host also exposes a current-thread executor.
+#[cfg(feature = "portable-data")]
+#[test]
 fn hosted_streams_release_even_before_the_first_poll() {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()
         .unwrap();
     rt.block_on(async {
-        tokio::time::timeout(Duration::from_secs(20), async {
-            lifetime(false).await;
-            lifetime(true).await;
-            let queue = rv_channel_of::<u32>(1).await.unwrap();
-            let (release, mut finished) = signal(1);
-            let capture = Capture(release);
-            let (started, mut check) = signal(1);
-            let receiver = queue.p_receiver.producing(Box::pin(async move {
-                started.try_send(()).unwrap();
-                drop(capture);
-            }));
-            drop(receiver);
-            finished.recv().await.unwrap();
-            assert!(check.recv().await.is_none());
-        })
-        .await
-        .unwrap();
+        crate::task_clock::timeout(Duration::from_secs(20), before_first_poll()).await.unwrap();
     });
 }

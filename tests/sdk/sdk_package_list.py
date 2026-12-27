@@ -39,8 +39,10 @@ class PackageList(unittest.TestCase):
                 self.assertNotIn("net", requested, path)
                 self.assertNotIn("test-util", requested, path)
                 self.assertTrue(config["dependencies"]["tokio"]["optional"], path)
-                test_features = config["dev-dependencies"]["tokio"]["features"]
-                self.assertEqual("test-util" in test_features, path == "Cargo.toml", path)
+                if path == "Cargo.toml":
+                    self.assertEqual(config["dev-dependencies"]["tokio"]["features"], ["test-util"])
+                else:
+                    self.assertNotIn("tokio", config.get("dev-dependencies", {}), path)
             for name, features in config.get("features", {}).items():
                 self.assertNotIn("tokio/net", features, (path, name))
                 if path == "modules/Cargo.toml" and name == "portable-data":

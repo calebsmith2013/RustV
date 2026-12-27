@@ -115,6 +115,11 @@ mod children {
     }
 }
 
+// Run a borrowing callback directly on RustV's scheduler, including
+// when the containing library was built with Rust host support.
+#[doc(hidden)]
+pub use children::drive as block_on_native;
+
 pub use children::{join_tasks, ChildTask};
 #[doc(hidden)]
 pub use children::{launch_job, launch_service, Job, JobAbort, JobError};

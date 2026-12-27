@@ -297,7 +297,7 @@ mod tests {
     #[test]
     fn cancelled_read_preserves_a_split_chunk_header() {
         use std::future::Future;
-        tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(async {
+        rustv_std::block_on_native(async {
             timeout(Duration::from_secs(5), async {
                 let peer = Peer { host: "local".into(), tls: false, port: 80 };
                 let request = b"GET / HTTP/1.1\r\nHost: local\r\n\r\n";
@@ -312,7 +312,7 @@ mod tests {
                 let (socket, mut remote) = duplex(512);
                 let pool = Pool::new(Some(1));
                 pool.put(peer.clone(), Box::new(socket));
-                let opened = tokio::spawn(Incoming::start(pool.clone(), wire));
+                let opened = rustv_std::launch_job(Box::pin(Incoming::start(pool.clone(), wire)));
                 let mut sent = vec![0; request.len()];
                 remote.read_exact(&mut sent).await.unwrap();
                 assert_eq!(sent, request);
@@ -343,7 +343,7 @@ mod tests {
     // succeeds and the next operation encounters EOF deterministically.
     #[test]
     fn only_a_stale_bodyless_read_can_reconnect_before_response_bytes() {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+        rustv_std::block_on_native(async {
             timeout(Duration::from_secs(10), async {
                 for (method, body, partial, replay) in [
                     ("GET", "", false, true),
@@ -371,7 +371,7 @@ mod tests {
                     let (socket, mut remote) = duplex(1024);
                     let pool = Pool::new(Some(1));
                     pool.put(peer, Box::new(socket));
-                    let response = tokio::spawn(Incoming::start(pool, wire));
+                    let response = rustv_std::launch_job(Box::pin(Incoming::start(pool, wire)));
                     let mut sent = vec![0; request.len()];
                     remote.read_exact(&mut sent).await.unwrap();
                     assert_eq!(sent, request.as_bytes());
@@ -398,7 +398,7 @@ mod tests {
 
     #[test]
     fn reuse_skips_readable_and_closed_sockets_without_mixing_peers() {
-        tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(async {
+        rustv_std::block_on_native(async {
             timeout(Duration::from_secs(5), async {
                 let peer = Peer { host: "local".into(), tls: false, port: 80 };
                 let secure = Peer { tls: true, ..peer.clone() };

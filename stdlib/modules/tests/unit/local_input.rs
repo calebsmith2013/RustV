@@ -14,7 +14,7 @@ async fn send(peer: &mut std::os::unix::net::UnixStream, bytes: &[u8]) {
 
 #[test]
 fn local_retry_retains_partial_utf8_and_following_lines() {
-    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+    rustv_std::block_on_native(async {
         let (stream, mut peer) = duplex(32);
         let mut reader = LocalInput::new(stream);
         send(&mut peer, b"a\xe9\x9b").await;
@@ -26,7 +26,7 @@ fn local_retry_retains_partial_utf8_and_following_lines() {
             }).await;
         }
         assert_eq!(reader.pending, b"a\xe9\x9b");
-        assert!(tokio::time::timeout(Duration::from_millis(1), reader.next(8)).await.is_err());
+        assert!(crate::task_clock::timeout(Duration::from_millis(1), reader.next(8)).await.is_err());
         send(&mut peer, b"\xaa\r\nb\n\nlast\r").await;
         drop(peer);
         assert_eq!(reader.next(4).await.unwrap_err().to_string(), "local socket frame exceeds size limit");
@@ -49,7 +49,7 @@ impl super::LocalBytes for &[u8] {
 
 #[test]
 fn local_retry_handles_long_frames_and_consumes_invalid_text_once() {
-    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+    rustv_std::block_on_native(async {
         let mut data = vec![b'x'; 131073];
         data.extend_from_slice(b"\n\xff\nend\n");
         let mut reader = LocalInput::new(data.as_slice());

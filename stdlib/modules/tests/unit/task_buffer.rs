@@ -132,7 +132,7 @@ fn discarded_messages_can_reenter_the_queue() {
 
 #[test]
 fn timeout_preserves_the_pending_payload() {
-    tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(async {
+    crate::task_clock_tests::run(async {
         let (tx, mut rx) = channel(1);
         tx.try_send(1).unwrap();
         let error = tx.send_timeout(2, Duration::from_millis(1)).await.unwrap_err();
@@ -147,19 +147,18 @@ fn timeout_preserves_the_pending_payload() {
 
 #[test]
 fn concurrent_writers_keep_per_sender_order() {
-    tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_time()
-        .build().unwrap().block_on(async {
-        tokio::time::timeout(Duration::from_secs(45), async {
+    rustv_std::block_on_native(async {
+        crate::task_clock::timeout(Duration::from_secs(45), async {
             for capacity in [1, 7, 256] {
                 let (tx, mut rx) = channel(capacity);
                 let mut producers = Vec::new();
                 for id in 0..6 {
                     let writer = tx.clone();
-                    producers.push(tokio::spawn(async move {
+                    producers.push(rustv_std::launch_job(Box::pin(async move {
                         for n in 0..512 {
                             writer.send((id, n)).await.unwrap();
                         }
-                    }));
+                    })));
                 }
                 drop(tx);
                 let mut next = [0; 6];

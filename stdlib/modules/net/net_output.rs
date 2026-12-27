@@ -80,7 +80,7 @@ mod tests {
 
     #[test]
     fn one_byte_writes_keep_order_and_preserve_native_errors() {
-        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+        rustv_std::block_on_native(async {
             let mut out = Short::default();
             crate::http_listener::write_request(&mut out, b"ab", b"cde").await.unwrap();
             assert_eq!(out.data, b"abcde");

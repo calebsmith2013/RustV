@@ -436,7 +436,7 @@ mod tests {
             let socket = WebSocket::new(Box::new(wire), true, input).await;
             assert!(rv_ws_receive(socket.clone(), 10).await.unwrap().is_none());
             let mut reply = [0; 8];
-            let pending = tokio::spawn(rv_ws_receive(socket, 1000));
+            let pending = rustv_std::launch_job(Box::pin(rv_ws_receive(socket, 1000)));
             let bytes = crate::task_clock::timeout(
                 std::time::Duration::from_secs(1),
                 remote.read_exact(&mut reply),
@@ -466,7 +466,7 @@ mod tests {
             input.extend(packet(false, 1, b"next").unwrap());
             let socket = WebSocket::new(Box::new(wire), true, input).await;
             assert!(rv_ws_receive(socket.clone(), 10).await.unwrap().is_none());
-            let sending = tokio::spawn(rv_ws_text(socket.clone(), "ok".into(), 2000));
+            let sending = rustv_std::launch_job(Box::pin(rv_ws_text(socket.clone(), "ok".into(), 2000)));
             let mut frames = [0; 12];
             crate::task_clock::timeout(
                 std::time::Duration::from_secs(2),

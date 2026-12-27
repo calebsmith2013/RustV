@@ -7,9 +7,12 @@ use std::{
     time::Duration,
 };
 
-fn run(job: impl Future<Output = ()>) {
-    tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap()
-        .block_on(async { tokio::time::timeout(Duration::from_secs(30), job).await.unwrap() });
+// A series of submissions, acknowledgements and aborts must share a
+// single poller until the parent yields to the paused queue.
+fn run(job: impl Future<Output = ()> + 'static) {
+    crate::task_clock_tests::run(async move {
+        crate::task_clock::timeout(Duration::from_secs(30), job).await.unwrap();
+    });
 }
 
 struct DropCount(Arc<AtomicUsize>);
@@ -107,29 +110,29 @@ fn shutting_down_and_dropping_never_detach_work() {
                 let held = DropCount(count.clone());
                 jobs.spawn(async move { pending::<()>().await; drop(held); });
             }
-            tokio::task::yield_now().await;
+            rustv_std::rv_sleep(0).await;
             jobs.shutdown().await;
             assert_eq!(jobs.len(), 0);
         }
         assert_eq!(count.load(Ordering::SeqCst), 32);
         let held = DropCount(count.clone());
         jobs.spawn(async move { pending::<()>().await; drop(held); });
-        tokio::task::yield_now().await;
+        rustv_std::rv_sleep(0).await;
         drop(jobs);
-        while count.load(Ordering::SeqCst) != 33 { tokio::task::yield_now().await; }
+        rustv_std::rv_sleep(0).await;
+        assert_eq!(count.load(Ordering::SeqCst), 33);
     });
 }
 
 #[test]
 fn concurrent_notifications_are_collected_once() {
-    tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_time()
-        .build().unwrap().block_on(async {
-        tokio::time::timeout(Duration::from_secs(45), async {
+    rustv_std::block_on_native(async {
+        crate::task_clock::timeout(Duration::from_secs(45), async {
             let mut set = Jobs::new();
             let mut seen = vec![false; 4096];
             for i in 0..seen.len() {
                 set.spawn(async move {
-                    for _ in 0..i%4 { tokio::task::yield_now().await; }
+                    for _ in 0..i%4 { rustv_std::rv_sleep(0).await; }
                     i
                 });
             }
