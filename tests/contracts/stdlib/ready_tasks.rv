@@ -24,14 +24,15 @@ fn ready_events(int n, bool short_trace) {
     let mut again = false;
     let mut cancelled = false;
     let mut ended = false;
+    let mut releasing = false;
     let count = if short_trace { 4 } else { 100 };
-    let mut word = n%625;
+    let mut word = n%1296;
     for i in 0..count {
-        // Four base-five digits choose wake, start, pending, finish or
-        // cancel. Inputs 0 through 624 cover every four-event order.
+        // Four base-six digits choose wake, start, pending, finish,
+        // cancel or release completion. Cleanup can span several events.
         let event = if short_trace {
-            let code = [0,6,10,14,15][word%5];
-            word = word/5;
+            let code = [0,6,10,14,15,16][word%6];
+            word = word/6;
             code
         } else { draw(n,i)%16 };
         let mut expected = _RunEffect::None;
@@ -66,6 +67,12 @@ fn ready_events(int n, bool short_trace) {
                 }
                 again = false;
             }
+        } else if event == 16 {
+            action = _job_released(state);
+            if releasing {
+                releasing = false;
+                expected = _RunEffect::Publish;
+            }
         } else {
             action = _job_cancelled(state);
             cancelled = true;
@@ -78,10 +85,12 @@ fn ready_events(int n, bool short_trace) {
         state = action.0;
         test.equal(action.1,expected);
         if expected == _RunEffect::Release {
-            state = release_child(state,n%2==0);
+            if short_trace { releasing = true; }
+            else { state = release_child(state,n%2==0); }
         }
-        test.equal(_job_released(state),(state,_RunEffect::None));
-        test.equal(state==_RunState::Done,ended);
+        if !releasing { test.equal(_job_released(state),(state,_RunEffect::None)); }
+        test.equal(state==_RunState::Releasing,releasing);
+        test.equal(state==_RunState::Done,ended && !releasing);
         test.equal(state==_RunState::Waiting,!ended && !queued && !running);
         test.equal(state==_RunState::Ready,queued);
         test.equal(state==_RunState::Running,running && !again && !cancelled);
@@ -93,6 +102,7 @@ fn ready_events(int n, bool short_trace) {
             state = _RunState::Waiting;
         }
     }
+    if releasing { state = release_child(state,n%2==0); }
     // Dropping the parent must release each surviving child once.
     // A polling worker owns the release even if it reports completion.
     let (closing,release) = _job_cancelled(state);
