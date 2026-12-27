@@ -5300,6 +5300,24 @@ comparing an element. For text, the last byte of a multibyte character
 is a valid inclusive end. Every cut inside that character must fail a
 checked read.
 
+## Check task reports
+
+```sh
+python3 tools/contracts.py compiler.task_report --stage 2 --from-draw 0 --cases 256 --seed 1643137
+python3 tests/stages/runtime_sites.py
+```
+
+The [formatter trials](../tests/contracts/compiler/task_report.rv) combine
+Unicode names, literal escapes and words such as `at` and `in`. They compare
+the complete output for the largest integer counters and distinguish a
+missing queue from both `0/0` and a full queue.
+
+The [driver checks](../tests/stages/runtime_sites.py) run `tasks` and
+`tasks --json` on a snapshot padded to exactly 8 MiB. The formatted lines
+must stay the same and JSON output must retain every byte of padding.
+Adding one byte or supplying an unknown schema must produce a diagnostic,
+a failing exit status and no output on stdout.
+
 ## Check runtime selection
 
 ```sh

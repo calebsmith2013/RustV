@@ -2274,6 +2274,14 @@ Run `python3 tools/contracts.py compiler --stage 2 --cases 512 --seed 1254137 --
 then `build/contracts/test-lab --verify-checks compiler build/contracts/literal-review.json`
 to verify the loop, record and collection checks against their own trials.
 
+Run `python3 tools/contracts.py compiler.task_report --stage 2 --from-draw 0 --cases 256 --seed 1643137`
+to check the four task formatters with escaped names and maximum
+counters. The formatters receive text after escaping. Run
+`python3 tests/stages/runtime_sites.py` to check escaping and the
+8 MiB byte limit through the drivers. The exact-size snapshot includes
+multibyte text. Require unchanged JSON bytes, the same formatted lines
+as the small snapshot and empty stdout on both rejection paths.
+
 Run `python3 tools/contracts.py compiler.entrypoints --stage 2 --from-input 0 --cases 5280 --measure-stdlib --timeout 1200`.
 In `test_compiler_import_order`, vary the embedded flags independently
 and compare exact prelude imports. Check the SDK helper even after a

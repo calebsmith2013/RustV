@@ -75,7 +75,7 @@ def snapshot_display(driver, path):
     path.write_bytes(data)
     assert subprocess.check_output([driver, "tasks", "--json", path], env=ENV) == data
     lines = subprocess.check_output([driver, "tasks", path], env=ENV, encoding="utf-8").splitlines()
-    assert lines == [
+    expected = [
         "RustV process 7 (running)  3 live tasks  4294967295 omitted",
         "task 1  root",
         "  no recorded wait",
@@ -83,7 +83,25 @@ def snapshot_display(driver, path):
         r"  send\nline  99 ms  queue 0/3  at unknown source",
         "task 3  parent 2  spawned at unknown source",
         r"  sleep  0 ms  at λ\nwork.rv:2:3 in step\tone",
-    ], (driver, lines)
+    ]
+    assert lines == expected, (driver, lines)
+
+    # Both output modes consume the same bounded byte stream. Use a
+    # non-ASCII name to keep character counts distinct from byte lengths.
+    limit = 8 * 1024 * 1024
+    bounded = data.ljust(limit, b" ")
+    path.write_bytes(bounded)
+    assert subprocess.check_output([driver, "tasks", "--json", path], env=ENV) == bounded
+    shown = subprocess.check_output([driver, "tasks", path], env=ENV, encoding="utf-8")
+    assert shown.splitlines() == expected, driver
+    for payload, reason in ((bounded + b" ", b"task snapshot exceeds 8 MiB"),
+                            (b'{"schema":2}', b"unknown task snapshot version")):
+        path.write_bytes(payload)
+        for flags in ([], ["--json"]):
+            refused = subprocess.run([driver, "tasks", *flags, path], env=ENV, capture_output=True)
+            assert refused.returncode and not refused.stdout and reason in refused.stderr, (
+                driver, flags, refused.returncode, refused.stdout[:128], refused.stderr[:128])
+
     sample.update(finished=True, omitted=0, tasks=[])
     path.write_bytes(json.dumps(sample).encode())
     lines = subprocess.check_output([driver, "tasks", path], env=ENV, text=True).splitlines()

@@ -33,3 +33,35 @@ fn test_compiler_task_wait() -> result<unit> {
         ok(())
     })
 }
+
+// The snapshot reader has already escaped control characters. Preserve
+// those literal sequences, delimiters and multi-byte names exactly once.
+fn test_compiler_task_limits() -> result<unit> {
+    trials(|n| {
+        let parts = ["","\\n","\\t","\\r","\\0","\\\\","\\\""," in ",":"," at ","λ","雪","👩‍💻"];
+        let mut file = "";
+        let mut name = "";
+        for i in 0..(n%33) {
+            file += parts[draw(n,i*2)%list_len(parts)];
+            name += parts[draw(n,i*2+1)%list_len(parts)];
+        }
+        let site = task_source(some((file,MAX_INT,0,name)));
+        let expected = file+":18446744073709551615:0 in "+name;
+        test.equal(site,expected);
+        test.equal(task_owner(MAX_INT,some((0,site))),
+                   "task 18446744073709551615  parent 0  spawned at "+expected);
+        test.equal(task_summary(MAX_INT,true,0,MAX_INT),
+                   "RustV process 18446744073709551615 (finished)  0 live tasks  18446744073709551615 omitted");
+        let full = some((MAX_INT,MAX_INT));
+        test.equal(task_wait(none(),full),"  no recorded wait");
+        let waiting = some((name,MAX_INT,site));
+        let lead = "  "+name+"  18446744073709551615 ms";
+        let tail = "  at "+expected;
+        test.equal(task_wait(waiting,none()),lead+tail);
+        test.equal(task_wait(waiting,some((0,0))),lead+"  queue 0/0"+tail);
+        let line = task_wait(waiting,full);
+        test.equal(line,lead+"  queue 18446744073709551615/18446744073709551615"+tail);
+        test.expect(!text_contains(line,"\n") && !text_contains(line,"\r"),"split task record");
+        ok(())
+    })
+}
