@@ -479,8 +479,12 @@ a connected pair and split frames with
 Validate size, allocate the channel and open the input before launch so
 setup errors reach the caller. Check closure before each read, release
 the worker before each send and stop after one terminal error. The host
-in `stdlib/modules/fs/file_stream.rs` spawns the task and supplies a line
-reader that stops on overflow. Run `python3 tools/contracts.py stdlib.fs_stream`
+in `stdlib/modules/fs/file_stream.rs` supplies a bounded line reader and
+attaches the scheduled job to the receiver in `task/task_channels.rv`.
+Only share the job with reader clones so that dropping the last one
+aborts it. Explicit close seals the queue before cancellation to preserve
+buffered values and release its lock before a producer can be dropped.
+See `stdlib/modules/tests/unit/task_channels.rs` for both schedulers. Run `python3 tools/contracts.py stdlib.fs_stream`
 and `python3 tests/library/file_streams.py`.
 
 ### Terminal

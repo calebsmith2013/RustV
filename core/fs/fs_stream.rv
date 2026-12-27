@@ -6,9 +6,11 @@ use std task;
 use std bytes;
 
 // Start the background line producer on the supplied reader.
-host fn start_lines(io.Reader input, int limit, task.Sender<result<text>> sender);
+host fn start_lines(io.Reader input, int limit, task.Channel<result<text>> queue)
+        -> task.Receiver<result<text>>;
 // Start the background byte producer on the supplied reader.
-host fn start_chunks(io.Reader input, int limit, task.Sender<result<bytes>> sender);
+host fn start_chunks(io.Reader input, int limit, task.Channel<result<bytes>> queue)
+        -> task.Receiver<result<bytes>>;
 // Check whether the stream's receiving end has closed.
 host fn closed<T>(task.Sender<T> sender) -> bool;
 // Read a bounded line or return no value at end of file.
@@ -27,8 +29,7 @@ fn lines(path path, int max_bytes, int capacity) -> result<task.Receiver<result<
     _valid(max_bytes)?;
     let queue: task.Channel<result<text>> = task.channel_of(capacity)?;
     let input = io.open(path)?;
-    start_lines(input,max_bytes,queue.sender);
-    ok(queue.receiver)
+    ok(start_lines(input,max_bytes,queue))
 }
 
 // Read blocks of the requested byte size into a queue with the specified capacity.
@@ -36,8 +37,7 @@ fn chunks(path path, int size, int capacity) -> result<task.Receiver<result<byte
     _valid(size)?;
     let queue: task.Channel<result<bytes>> = task.channel_of(capacity)?;
     let input = io.open(path)?;
-    start_chunks(input,size,queue.sender);
-    ok(queue.receiver)
+    ok(start_chunks(input,size,queue))
 }
 
 // Forward values until end of input or receiver closure, reporting the first read failure before

@@ -13,7 +13,7 @@ pub use stream::{rv_chunks, rv_lines};
 
 mod host {
     use super::stream;
-    use crate::{io, task::Sender};
+    use crate::{io, task::{Channel, Receiver, Sender}};
     use std::sync::Arc;
 
     pub(super) async fn rv_closed<T>(sender: Sender<T>) -> bool {
@@ -32,16 +32,18 @@ mod host {
     pub(super) async fn rv_start_lines(
         input: io::Reader,
         limit: u64,
-        sender: Sender<Result<String, String>>,
-    ) {
-        tokio::spawn(stream::rv__lines(input, limit, sender));
+        queue: Channel<Result<String, String>>,
+    ) -> Receiver<Result<String, String>> {
+        let work = stream::rv__lines(input, limit, queue.p_sender);
+        queue.p_receiver.producing(Box::pin(work))
     }
 
     pub(super) async fn rv_start_chunks(
         input: io::Reader,
         limit: u64,
-        sender: Sender<Result<Arc<[u8]>, String>>,
-    ) {
-        tokio::spawn(stream::rv__chunks(input, limit, sender));
+        queue: Channel<Result<Arc<[u8]>, String>>,
+    ) -> Receiver<Result<Arc<[u8]>, String>> {
+        let work = stream::rv__chunks(input, limit, queue.p_sender);
+        queue.p_receiver.producing(Box::pin(work))
     }
 }

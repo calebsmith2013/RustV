@@ -48,6 +48,9 @@ mod task_signal_tests;
 mod task_channels {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/task_channels.rs"));
 }
+#[cfg(test)]
+#[path = "tests/unit/task_channels.rs"]
+mod task_channel_tests;
 #[doc(hidden)]
 pub mod task_set {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/task_set.rs"));

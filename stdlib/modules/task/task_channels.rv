@@ -162,12 +162,25 @@ struct Inbox<T> {
     first: AtomicUsize,
 }
 
-pub struct Receiver<T = String>(Arc<Inbox<T>>);
+// Only stream receivers own a producer. It retains the sending endpoint,
+// never the receiver. Ordinary channels need no extra allocation or producer lock.
+pub struct Receiver<T = String>(Arc<Inbox<T>>, Option<Arc<rustv_std::ChildTask>>);
+
+impl<T> Receiver<T> {
+    // The file adapter attaches the guard before the receiver escapes.
+    // A clone keeps the job alive until the last reader leaves.
+    #[allow(dead_code)]
+    pub(crate) fn producing(mut self, rustv_std::prelude::TaskFuture<()> work) -> Self {
+        debug_assert!(self.1.is_none());
+        self.1 = Some(Arc::new(rustv_std::prelude::schedule(work)));
+        self
+    }
+}
 
 impl<T> Clone for Receiver<T> {
-    // All receiver handles share a single queue and closing signal.
+    // Each clone shares the queue, closing signal and any producer.
     fn clone(&self) -> Self {
-        Self(Arc::clone(&self.0))
+        Self(Arc::clone(&self.0), self.1.clone())
     }
 }
 
@@ -204,7 +217,7 @@ pub async fn rv_channel_of<T>(u64 capacity) -> Result<Channel<T>, String> {
             queue: Mutex::new(receiver),
             closing: Cancellation::new(),
             first: AtomicUsize::new(first as usize),
-        })),
+        }), None),
     })
 }
 
@@ -332,7 +345,10 @@ pub async fn rv_send_until<T>(
 
 // Wake an idle reader before acquiring its lock to seal the queue.
 pub async fn rv_close<T>(Receiver<T> receiver) {
-    await_rust(policy::rv_close(Shutdown(&receiver.0)))
+    await_rust(policy::rv_close(Shutdown(&receiver.0)));
+    // The queue is sealed and unlocked. Preserve any buffered messages
+    // and release pending work even if another reader keeps its handle.
+    if let Some(job) = &receiver.1 { job.abort(); }
 }
 
 struct Shutdown<'a, T>(&'a Inbox<T>);
