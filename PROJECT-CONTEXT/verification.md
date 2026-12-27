@@ -176,6 +176,12 @@ typed records and compressed snapshots with `build/direct-sdk/rustv`.
 The first line of its private host manifest is `records direct` so the driver
 still rejects missing libraries in an unmarked host kit. The RustV reader in
 `compiler/targets.rv` validates the full list before opening any artifact.
+Run `python3 tools/contracts.py compiler.dispatch --stage 2 --from-draw 0 --cases 512 --seed 1597137 --measure-stdlib --timeout 1200`.
+Keep the four exact targets in `test_compiler_loop_sources` inside
+`trials`. Fixed examples previously covered the four iterator arms of
+`compiler/invocations.rv` before the first input. Check the loop target
+for all six lines and all five match outcomes during trials.
+
 Check `python3 tools/contracts.py compiler.dispatch` and compare the
 `synchronous::host_tests` seed in `bootstrap/synchronous.rs`. Build the normal
 profile with `make compiler` and check `python3 tests/library/json_snapshots.py`

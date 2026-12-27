@@ -241,14 +241,23 @@ fn test_compiler_call_locations() -> result<unit> {
 }
 
 fn test_compiler_loop_sources() -> result<unit> {
-    for (module,name) in [("text","lines"),("text","codepoints"),("bytes","first_lines"),("bytes","line_range")] {
-        let base = "rustv_modules::"+module+"::rv_";
-        test.equal(loop_target(base+name),base+"iter_"+name);
-        test.equal(loop_target("rv_"+name),"rv_"+name);
-    }
     trials(|n| {
-        let local = "rustv_modules::text::rv_lines"+int_text(n);
-        test.equal(loop_target(local),local);
+        let sources = [("text","lines"),("text","codepoints"),("bytes","first_lines"),("bytes","line_range")];
+        let extra = int_text(n)+sample_text(draw(n,0));
+        for i in 0..4 {
+            let (module,name) = sources[(i+n%4)%4];
+            let base = "rustv_modules::"+module+"::rv_";
+            let original = base+name;
+            let view = base+"iter_"+name;
+            let other = if module=="text" { "bytes" } else { "text" };
+            test.equal(loop_target(original),view);
+            test.equal(loop_target(view),view);
+            // A partial name, a shadowing local or another module keeps its list.
+            for target in ["rv_"+name, "rustv_modules::"+other+"::rv_"+name,
+                           extra+original, original+extra, base+extra+name] {
+                test.equal(loop_target(target),target);
+            }
+        }
         ok(())
     })
 }

@@ -4917,6 +4917,12 @@ lookup in a graph with repeated roots, shared dependencies and a cycle.
 Each name must be requested once, in traversal order. With no roots
 there must be no lookups.
 
+The loop source test checks the iterator forms of `text.lines`,
+`text.codepoints`, `bytes.first_lines` and `bytes.line_range` on every
+input. A local name, a different module, an existing iterator or a
+generated prefix, suffix or insertion must keep its original target.
+Run `python3 tools/contracts.py compiler.dispatch --stage 2 --seed 1597137 --cases 512`.
+
 The [record tests](../tests/contracts/compiler/record_metadata.rv)
 supply different numbers of generic names and bounds to the reader
 and writer. They check that aliases map to the same position, an
