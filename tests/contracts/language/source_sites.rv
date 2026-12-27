@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compare actual module output to the original character positions.
+// A string or comment that looks like a call must never allocate a site.
+use std env;
+use std fs;
+use std process;
+use std test;
+use std text;
+
+fn test_emitted_error_sites() -> result<unit> {
+    let driver = option_ok_or(env.get("RUSTV_CONTRACT_DRIVER"),"use tools/contracts.py language.source_sites")?;
+    let folder = fs.temporary()?;
+    let emitted = fs.join(folder.path,"sites.rs");
+    trials(|n| {
+        // Reuse a bounded set of paths even for long campaigns.
+        let name = "sites 雪 "+int_text(n%17)+".rv";
+        let file = fs.join(folder.path,name);
+        let count = n%8;
+        let mut source = "use std error as loc;\r\nfn inspect() -> text {\n";
+        let mut answer = "\"loc.here()\"";
+        let mut line = 3;
+        let mut row = "\t";
+        let mut table = "\nconst __RUSTV_ERROR_SITES: &[(&str,u64,u64)] = &[\n";
+        for i in 0..count {
+            let v = draw(n,i);
+            if (v&1)!=0 {
+                source += row + "// loc.here()" + if (v&2)==0 { "\n" } else { "\r\n" };
+                row = text.repeat(" ",v%13);
+                line += 1;
+            }
+            let id = int_text(i);
+            let pad = text.repeat(["é","e\u{301}","雪","🧭","👩‍💻"][(v>>8)%5],1+(v>>16)%9);
+            row += "let tag"+id+" = \""+pad+"\";\tlet s"+id+" = ";
+            let column = text.char_count(row)+1;
+            table += "(\""+name+"\","+int_text(line)+","+int_text(column)+"),\n";
+            row += "loc.here(); ";
+            answer += " + tag"+id+" + s"+id+".source";
+        }
+        source += row + answer + "\n}\n";
+        test.expect(text.byte_len(source)<4096,"source budget");
+        fs.replace_text(file,source)?;
+        let run = process.capture_command(path(driver),["emit-module",path_text(file)?,"-o",path_text(emitted)?])?;
+        test.expect(run.success && run.stderr=="",run.stderr);
+        let code = fs.read_text_bounded(emitted,16384)?;
+        test.expect(!text_contains(code,path_text(folder.path)?),"temporary path in module");
+        test.equal(list_len(text_split(code,"__RUSTV_ERROR_SITES[")),count+1);
+        if count==0 {
+            test.expect(!text_contains(code,"__RUSTV_ERROR_SITES"),"unused table");
+        } else {
+            test.expect(text_contains(code,table+"];\n"),"site filename, line, column or order");
+        }
+        for i in 0..count {
+            let id = int_text(i);
+            let call = "let p_s"+id+" = rustv_modules::error::here(__RUSTV_ERROR_SITES["+id+"]);";
+            test.expect(text_contains(code,call),"call index "+id);
+        }
+        ok(())
+    })
+}

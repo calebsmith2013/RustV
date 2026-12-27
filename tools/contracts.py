@@ -1241,7 +1241,8 @@ def run_batch(suites, args, measurement=None, root=ROOT):
         command.extend([tests / "packed_fixture.rv", tests / "packed_reference.rv"])
     command.extend(root / suite["source"] for suite in suites)
     env = contract_coverage.trial_environment(args)
-    generated = {"language.calls", "language.programs", "language.conditions", "language.diagnostics", "language.packed"}
+    generated = {"language.calls", "language.programs", "language.conditions",
+                 "language.diagnostics", "language.packed", "language.source_sites"}
     if any(suite["name"] in generated for suite in suites):
         # Use the selected compiler and SDK for every generated program.
         env["RUSTV_CONTRACT_DRIVER"] = str(driver.resolve())

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
+use std text;
 
 fn test_compiler_source_positions() -> result<unit> {
     trials(|n| {
@@ -12,6 +13,46 @@ fn test_compiler_source_positions() -> result<unit> {
         test.equal(actual,[for i in slots { expected[i] }]);
         test.equal(source_positions(0,|i| i,|i| i),list<(int,int)>());
         test.equal(source_positions(2,|i| 0,|i| 10),[(1,1),(1,1)]);
+        ok(())
+    })
+}
+
+// Build the expected positions while appending complete scalars. Give the
+// compiler only byte offsets, including the end, repeats and backward jumps.
+fn test_compiler_site_boundaries() -> result<unit> {
+    let units = ["\0","\t","\r","\n","A","é","\u{301}","雪","\u{2028}","🧭","\u{10ffff}"];
+    trials(|n| {
+        let mut source = "";
+        let mut offsets = [0];
+        let mut expected = [(1,1)];
+        let mut line = 1;
+        let mut column = 1;
+        for i in 0..n%65 {
+            let unit = units[draw(n,i)%list_len(units)];
+            source += unit;
+            if unit=="\n" { line += 1; column = 1; }
+            else { column += 1; }
+            push(offsets,text.byte_len(source));
+            push(expected,(line,column));
+        }
+        let last = list_len(offsets)-1;
+        let mut order = [last,0,last];
+        for i in 0..last {
+            push(order,last-i);
+            push(order,draw(n,100+i)%list_len(offsets));
+        }
+        let sites = source_positions(list_len(order),|i| offsets[order[i]],|i| text_byte_at(source,i));
+        test.equal(sites,[for slot in order { expected[slot] }]);
+        // Only frame tables have labels. Empty storage catches any attempt
+        // to look one up while writing an error table.
+        let labels = list<text>();
+        let table = source_table("",SiteTable::Errors,"unit.rv",sites,|i| labels[i],|s| "\""+s+"\"");
+        let mut rows = "\nconst __RUSTV_ERROR_SITES: &[(&str,u64,u64)] = &[\n";
+        for slot in order {
+            let (row,col) = expected[slot];
+            rows += "(\"unit.rv\","+int_text(row)+","+int_text(col)+"),\n";
+        }
+        test.equal(table,rows+"];\n");
         ok(())
     })
 }

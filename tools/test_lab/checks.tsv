@@ -1702,3 +1702,4 @@ Limits	lantern.particles	test_lantern_burst_limits	lantern.sparks	Sample station
 Limits	lantern.particles	test_lantern_emitter_limits	lantern.particles	Bound particle cycles, phase rounding and color, including a trajectory where only the tail leaves the canvas.
 Integrity	stdlib.socket_io	test_socket_vector_prefix	bytes.concat	Compare concatenated chunks with the exact prefix accepted through joined and split socket adapters after a pending poll, including empty parts and a final write error.
 Integrity	stdlib.web_adapters	test_web_adapters	bytes.from_octets bytes.join	Compare borrowed pixels and packed tiles, clip sprites, check rotation and stereo output caps, and retain storage charges until the last stream owner closes.
+Limits	compiler.source_sites	test_compiler_site_boundaries	compiler.source_positions compiler.source_table	Keep repeated and reversed byte offsets in registration order through the final Unicode scalar and emit exactly one row per site

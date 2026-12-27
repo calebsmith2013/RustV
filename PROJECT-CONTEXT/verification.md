@@ -1887,6 +1887,15 @@ after changing `compiler/value_checks.rv`. In `test_language_operand_diagnostics
 the positive program and the invalid program share their body. Keep the
 source location independent of the diagnostic text and include multibyte
 characters on the same line. Replay 0 covers all 20 forms.
+
+Check `compiler/source_sites.rv` with both offset lists and real modules.
+`tests/contracts/compiler/source_sites.rv` records scalar positions while
+constructing the input. Include repeated end offsets, reverse order and
+an empty label list for errors. `tests/contracts/language/source_sites.rv`
+uses the selected driver through the generated suite list in
+`tools/contracts.py`. The expected table comes from the source rows,
+independent of the compiler's byte scan. Keep paths bounded in long runs.
+Run `python3 tools/contracts.py compiler.source_sites language.source_sites --stage 2 --seed 1528137 --cases 256 --sdk-coverage`.
 `compiler.types` also exercises `type_argument_issue` with counts too
 large to materialize as input files, including the maximum `int`.
 

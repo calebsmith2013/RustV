@@ -4290,6 +4290,23 @@ invalid byte inside a line comment leaves the next token intact. Outside
 a comment, a truncated character or an unexpected byte must stop the
 scan at that byte, even if another token follows.
 
+## Check emitted error locations
+
+```sh
+python3 tools/contracts.py compiler.source_sites language.source_sites --stage 2 --seed 1528137 --cases 256
+```
+
+Each generated module contains zero to seven calls to `error.here`.
+The selected compiler must emit the correct source basename, line
+and Unicode column for each call. A comment or string containing the
+same spelling must leave the table unchanged. The test also checks
+the index at each call and rejects a temporary directory in the output.
+
+Use `--replay 0` for a module without a table and `--replay 7` for seven calls.
+The compiler tests also submit duplicate byte offsets and walk
+backwards from the end of a buffer. Positions must appear in the
+original request order.
+
 ## Check type diagnostics
 
 ```sh
