@@ -2678,6 +2678,13 @@ limit and the first byte over with `verify_review_command` in
 `tests/test_lab.py`. Replay must select the suite beside
 the input, even when the inspector was opened from another suite.
 
+For native SDK adapters, `contract_coverage.NATIVE_ADAPTER` is the
+`stdlib/modules/` prefix. These RustV sources have entry probes only.
+`entry_only_sources` combines their distinct hits with `sources.missing`
+before checking the size of the inventory. A shortfall of unknown origin
+must still suppress the bars. `python3 tests/test_lab.py --browser` checks
+the separate denominator for the functions with location data.
+
 In `tools/test_lab/source_totals.rv`, combine only a complete set of
 measured bodies, using `sources.targets` to group aliases. A location is
 missing if every copy missed it, including hits outside trials only.

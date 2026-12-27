@@ -434,14 +434,19 @@ fn trial_summary(Sources src, Report shown) -> text {
     for route in [shown.coverage,shown.sdk_coverage,shown.direct_coverage,shown.kernel_coverage] {
         if let some(cov) = route { push(routes,cov); }
     }
-    let some(totals) = source_totals(src,routes) else { return ""; };
+    let some(totals) = source_totals(src,routes,shown.suites) else { return ""; };
     let mut meters = trial_meter("Lines reached",totals.hit,totals.lines);
     let mut note = "Shared code counts once. A function is complete when input trials reach every measured line and branch outcome across its copies.";
     if totals.uncertain == 0 {
         meters += trial_meter("Branch outcomes taken",totals.taken,totals.branches);
-        meters += trial_meter("Functions with complete coverage",totals.complete,src.total);
+        meters += trial_meter("Functions with complete coverage",totals.complete,totals.functions);
     } else {
         note = "Shared code counts once. Some branch locations could not be matched across copies. Review outcomes by target below.";
+    }
+    let entries = src.total - totals.functions;
+    if entries > 0 {
+        let who = if entries == 1 { "1 native function" } else { f"{entries} native functions" };
+        note += f" The bars exclude {who} with entry probes only.";
     }
     "<section class='trial-summary' aria-label='Input trial coverage'><h3>Input trial coverage</h3>" +
         f"<div>{meters}</div><p>{note}</p></section>"

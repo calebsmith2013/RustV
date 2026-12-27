@@ -672,27 +672,38 @@ fn test_lab_source_totals() -> result<unit> {
         some([Outcome(12,0,1,some(4),some("if false"))]));
     let a = Coverage(4,3,4,3,[],some([sdk]),some(2),some(2));
     let b = Coverage(4,3,4,3,[],some([direct]),some(2),some(2));
-    let some(part) = source_totals(src,[a,b]) else { return err("missing shared coverage"); };
+    let some(part) = source_totals(src,[a,b],[]) else { return err("missing shared coverage"); };
     test.expect(part.lines == 4 && part.hit == 3 && part.branches == 4 && part.taken == 3 &&
                 part.complete == 0 && part.uncertain == 0, "intersect missed locations across names");
     let same = Sources(1,1,[],[],[],some([]),some(1),some(map<text,list<text>>()));
-    let some(twice) = source_totals(same,[a,a]) else { return err("duplicate name"); };
+    let some(twice) = source_totals(same,[a,a],[]) else { return err("duplicate name"); };
     test.expect(twice.hit == 2 && twice.taken == 2 && twice.complete == 0, "same name counts once");
     let old = FunctionCoverage(body,path,10,4,4,4,3,[],[Outcome(12,0,1,none(),none())],
         some(4),some([]),some(3),some([]));
     let c = Coverage(4,4,4,3,[],some([old]),some(4),some(3));
-    let some(unknown) = source_totals(src,[a,c]) else { return err("missing line counts"); };
+    let some(unknown) = source_totals(src,[a,c],[]) else { return err("missing line counts"); };
     test.expect(unknown.hit == 4 && unknown.uncertain == 1, "never infer a shared arm from a block number");
     let all = FunctionCoverage(body,path,10,4,4,4,4,[],[],some(4),some([]),some(4),some([]));
     let d = Coverage(4,4,4,4,[],some([all]),some(4),some(4));
-    let some(full) = source_totals(src,[a,c,d]) else { return err("missing complete source"); };
+    let some(full) = source_totals(src,[a,c,d],[]) else { return err("missing complete source"); };
     test.expect(full.complete == 1 && full.hit == 4 && full.taken == 4 &&
                 full.uncertain == 0, "one complete copy can account for every location");
     let other = FunctionCoverage(body,path,11,4,4,4,4,[],[],some(4),some([]),some(4),some([]));
     let moved = Coverage(4,4,4,4,[],some([other]),some(4),some(4));
-    test.expect(is_none(source_totals(src,[a,moved])), "different declarations cannot be combined");
-    test.expect(is_none(source_totals(src,[])), "no locations");
+    test.expect(is_none(source_totals(src,[a,moved],[])), "different declarations cannot be combined");
+    test.expect(is_none(source_totals(src,[],[])), "no locations");
     let partial = Sources(2,1,["another"],[],[body],some([]),some(1),some(targets));
-    test.expect(is_none(source_totals(partial,[a,b])), "partial set of functions");
+    test.expect(is_none(source_totals(partial,[a,b],[])), "partial set of functions");
+    let adapter = "stdlib/modules/net/socket_io.rv/WriteHalf.is_write_vectored";
+    let hit = Check(true,none(),"",some([adapter]),some(1),some([adapter]),some([some("0")]));
+    let mut rows = map<text,Check>();
+    put(rows,"test_socket_vector_prefix",hit);
+    let suite = Suite("stdlib.socket_io","tests/contracts/stdlib/socket_io.rv",["test_socket_vector_prefix"],
+                      [],some(true),none(),some(rows),none(),none(),none());
+    let native = Sources(2,2,[],[],[body],some([]),some(2),some(targets));
+    let some(total) = source_totals(native,[a,b],[suite,suite]) else { return err("entry-only body"); };
+    test.expect(total.functions == 1 && total.hit == 3 && total.taken == 3,
+                "a native entry counts once and contributes no lines or outcomes");
+    test.expect(is_none(source_totals(native,[a,b],[])), "unknown source cannot be assumed native");
     ok(())
 }

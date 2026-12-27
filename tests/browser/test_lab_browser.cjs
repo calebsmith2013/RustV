@@ -737,6 +737,7 @@ async function test(browser) {
     await page.goto(pathToFileURL("trials.html").href);
     await page.click("#source-coverage > summary");
     assert.ok(await page.isVisible(".trial-summary"));
+    assert.match(await page.textContent(".trial-summary"), /exclude 1 native function/);
     assert.deepEqual(await page.locator(".trial-summary progress").evaluateAll(
         meters => meters.map(meter => [meter.value, meter.max])), [[1, 3], [0, 2], [0, 1]]);
     await page.click("#source-coverage > summary");

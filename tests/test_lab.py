@@ -780,7 +780,8 @@ def export(work):
     sample = dict(name="compiler.choose", source="compiler/example.rv", start=8, lines=3, hit=2,
                   trial_lines=1, branches=2, taken=1, uncovered=[11], unobserved=[site])
     coverage = dict(lines=3, hit=2, branches=2, taken=1, missed=[], functions=[sample])
-    inventory = dict(total=1, executed=1, missing=[], unassigned=[], shared=[], examples_only=[],
+    adapter = "stdlib/modules/net/socket_io.rv/WriteHalf.is_write_vectored"
+    inventory = dict(total=2, executed=1, missing=[adapter], unassigned=[], shared=[], examples_only=[],
                      trial_executed=1, targets={})
     focused = dict(fixture, compiler=1, coverage=coverage, sources=inventory)
     source.write_text(json.dumps(focused), encoding="utf-8")
@@ -811,6 +812,7 @@ def export(work):
     subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
     html = page.read_text(encoding="utf-8")
     assert "Input trials reached 1/3 lines and 0/2 outcomes" in html
+    assert "The bars exclude 1 native function with entry probes only." in html
     assert "aria-label='Lines reached' value='1' max='3'" in html
     assert "aria-label='Branch outcomes taken' value='0' max='2'" in html
     assert "aria-label='Functions with complete coverage' value='0' max='1'" in html

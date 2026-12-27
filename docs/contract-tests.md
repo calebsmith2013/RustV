@@ -4021,6 +4021,11 @@ Trial coverage records the union of hits across inputs. Use a single
 `--replay` to see what one input reaches. Older reports without
 `trial_executed` distinguish whole test cases only.
 
+Some native adapters record function entry without finer locations.
+The note under the bars gives their count. They contribute to
+**RustV functions reached** and stay out of the line, outcome and
+complete-function totals.
+
 When every function has measurements, **Input trial coverage** shows
 the lines and branch outcomes reached during trials. The last bar counts
 functions where trials reached every measured line and outcome. A shared

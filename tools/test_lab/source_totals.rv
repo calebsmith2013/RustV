@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std text;
+
 // One body can run in the SDK, the kernel and a direct source test. It
 // misses a location only when every measured copy misses that location.
-struct SourceTotals(int lines, int hit, int branches, int taken, int complete, int uncertain);
+struct SourceTotals(int functions, int lines, int hit, int branches, int taken, int complete, int uncertain);
 
 fn trial_line_gaps(list<FunctionCoverage> copies) -> int {
     let mut missed = set<int>();
@@ -51,10 +53,33 @@ fn trial_outcome_gaps(list<FunctionCoverage> copies) -> option<int> {
     some(map_len(missed))
 }
 
+// Native adapters currently record entry only. Both the source name
+// and the hit key use the adapter path (contract_coverage.NATIVE_ADAPTER).
+// In older reports these names can appear in the missing list or in a
+// test's hits. Never infer this count by subtracting from src.total.
+fn entry_only_sources(Sources src, list<Suite> suites) -> set<text> {
+    let mut names = set<text>();
+    for name in src.missing {
+        if text.starts_with(name,"stdlib/modules/") { set_insert(names,name); }
+    }
+    for suite in suites {
+        if let some(results) = suite.results {
+            for check, row in results {
+                if let some(hits) = row.hits {
+                    for name in hits {
+                        if text.starts_with(name,"stdlib/modules/") { set_insert(names,name); }
+                    }
+                }
+            }
+        }
+    }
+    names
+}
+
 // Only combine validated reports with a complete source inventory. A
 // partial run can omit whole direct source files. Keep its per-target
 // figures available without treating unmeasured code as covered.
-fn source_totals(Sources src, list<Coverage> routes) -> option<SourceTotals> {
+fn source_totals(Sources src, list<Coverage> routes, list<Suite> suites) -> option<SourceTotals> {
     let some(targets) = src.targets else { return none(); };
     if list_len(src.unassigned) > 0 || is_none(src.trial_executed) { return none(); }
     let mut owners = map<text,text>();
@@ -72,7 +97,15 @@ fn source_totals(Sources src, list<Coverage> routes) -> option<SourceTotals> {
             put(groups,body,copies);
         }
     }
-    if map_len(groups) != src.total { return none(); }
+    let count = map_len(groups);
+    if count == 0 || count > src.total { return none(); }
+    if count != src.total {
+        let entries = entry_only_sources(src,suites);
+        if set_len(entries) != src.total - count { return none(); }
+        for name in entries {
+            if is_some(map_get(groups,name)) { return none(); }
+        }
+    }
     let mut locations = set<(text,int)>();
     let mut lines = 0;
     let mut hit = 0;
@@ -102,5 +135,5 @@ fn source_totals(Sources src, list<Coverage> routes) -> option<SourceTotals> {
             uncertain += 1;
         }
     }
-    some(SourceTotals(lines,hit,branches,taken,complete,uncertain))
+    some(SourceTotals(count,lines,hit,branches,taken,complete,uncertain))
 }
