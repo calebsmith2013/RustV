@@ -2537,6 +2537,12 @@ same `report_page` renderer as the CLI and leave the latest files intact.
 The browser saves the response bytes directly so it preserves inputs
 above the JavaScript integer precision limit.
 
+`build/contracts/test-lab --export-catalog` renders the current inventory
+with an empty report list. Replace only `build/contracts/catalog.html`.
+Keep the last saved HTML and JSON intact even when they describe a failed
+run. `python3 tests/test_lab.py --browser` checks the saved files, local
+navigation, input filters and suite selection from a file URL.
+
 Use `build/contracts/test-lab --export current.json --baseline earlier.json`
 for two saved reports. Validate both before saving either output.
 The offline page keeps the counts, settings and case links without

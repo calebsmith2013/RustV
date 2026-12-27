@@ -107,6 +107,14 @@ fn main() -> result<unit> {
         return ok(());
     }
     let files = assets()?;
+    if count == 1 && argv[0] == path("--export-catalog") {
+        // Use an empty history just like the initial live view. Do not
+        // attach a previous run or replace its HTML and JSON reports.
+        let body = render(catalog,list<Report>(),0,none(),none(),public_api(),files.rules);
+        fs.replace_text(path("build/contracts/catalog.html"),offline_page(files,body))?;
+        print("Saved build/contracts/catalog.html");
+        return ok(());
+    }
     if (count == 2 || (count == 4 && argv[2] == path("--baseline"))) && argv[0] == path("--export") {
         let report = read_report(argv[1])?;
         let baseline = if count == 4 { some(read_report(argv[3])?) } else { none() };
@@ -123,7 +131,7 @@ fn main() -> result<unit> {
     if count > 0 && argv[0] == path("--open") {
         history = open_history(argv[1..])?;
     } else if count > 0 {
-        return err("Usage: test-lab [--open REPORT.json... | --export REPORT.json [--baseline PRIOR.json] | --export-stages DIRECTORY REPORT.json REPORT.json REPORT.json | --verify-suites SUITE... REPORT.json | --verify-checks AREA... REPORT.json | --verify-full REPORT.json [REPORT.json REPORT.json] | --verify-stage-calls REPORT.json REPORT.json REPORT.json | --review-progress AREA [REPORT.json]]");
+        return err("Usage: test-lab [--open REPORT.json... | --export-catalog | --export REPORT.json [--baseline PRIOR.json] | --export-stages DIRECTORY REPORT.json REPORT.json REPORT.json | --verify-suites SUITE... REPORT.json | --verify-checks AREA... REPORT.json | --verify-full REPORT.json [REPORT.json REPORT.json] | --verify-stage-calls REPORT.json REPORT.json REPORT.json | --review-progress AREA [REPORT.json]]");
     } else if let ok(last) = read_report(path("build/contracts/last.json")) {
         push(history,last);
     }

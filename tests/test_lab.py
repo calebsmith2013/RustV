@@ -431,6 +431,23 @@ def verify_safety_trials(work, original):
         assert not any(checks[key]["measured"] for key in (fixed, missing, early))
         if "--browser" in sys.argv:
             (work / "safety-plans.html").write_text(page, encoding="utf-8")
+        # Keep the saved failure intact while reviewing today's catalog.
+        output = work / "build/contracts"
+        before = (output / "last.json").read_bytes()
+        result = subprocess.run([LAB, "--export-catalog"], cwd=work, check=True,
+                                capture_output=True, text=True, timeout=45)
+        assert "build/contracts/catalog.html" in result.stdout
+        unrun = (output / "catalog.html").read_text(encoding="utf-8")
+        index = json.loads(unescape(unrun.split("<div id='index-data' hidden>", 1)[1].split("</div>", 1)[0]))
+        assert index["source"] == "unrun" and "No recorded run" in unrun
+        assert {item["check"]: item["plan"] for item in index["checks"]} == {
+            name: item["plan"] for name, item in checks.items()
+        }
+        assert all(item["status"] == "pending" and not item["measured"] for item in index["checks"])
+        assert (output / "last.json").read_bytes() == before
+        assert (output / "index.html").read_text(encoding="utf-8") == page
+        if "--browser" in sys.argv:
+            (work / "catalog.html").write_text(unrun, encoding="utf-8")
     finally:
         path.write_bytes(original)
 

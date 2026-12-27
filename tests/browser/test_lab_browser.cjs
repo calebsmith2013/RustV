@@ -28,8 +28,29 @@ async function saveRun(page, format) {
     return fs.readFileSync(name, "utf8");
 }
 
+async function reviewCatalog(page) {
+    await page.goto(pathToFileURL("catalog.html").href);
+    assert.equal(await page.textContent("#mode"), "Test catalog");
+    assert.match(await page.textContent("#snapshot .summary"), /No recorded run/);
+    assert.equal(await page.locator("#copy-run").count(), 0);
+    await page.click('#lab-nav [data-pane="safety"]');
+    await page.selectOption("#index-status", "pending");
+    const rows = page.locator("#index-items .index-row");
+    assert.equal(await rows.count(), 4);
+    await page.selectOption("#index-plan", "fixed");
+    assert.equal(await rows.count(), 1);
+    assert.match(await rows.textContent(), /test_postgres_transactions/);
+    assert.equal(await page.textContent("#index-suites"), "1 matching suite");
+    assert.ok(await page.isEnabled("#copy-matches"));
+    assert.equal(await page.isVisible("#select-matches"), false);
+    await rows.click();
+    assert.equal(await page.getAttribute("tr.current", "data-name"), "stdlib.postgres");
+    assert.match(await page.textContent(".inspector:visible li:focus code"), /test_postgres_transactions/);
+}
+
 async function reviewInputPlans(page) {
     await page.goto(pathToFileURL("safety-plans.html").href);
+    assert.equal(await page.textContent("#mode"), "Saved report");
     await page.click('#lab-nav [data-pane="safety"]');
     const rows = page.locator("#index-items .index-row");
     await page.selectOption("#index-plan", "fixed");
@@ -397,6 +418,7 @@ async function test(browser) {
     await page.setViewportSize({width: 1280, height: 800});
     await reviewSafetyTrials(page);
     await reviewInputPlans(page);
+    await reviewCatalog(page);
     await page.goto(pathToFileURL("legacy.html").href);
     await reviewIndex(page);
     await page.reload();

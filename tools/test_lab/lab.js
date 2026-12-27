@@ -1430,7 +1430,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   } else {
     document.body.classList.add('offline');
-    mode('Saved report');
     mount(true);
+    mode(directory?.source === 'unrun' ? 'Test catalog' : 'Saved report');
   }
 });

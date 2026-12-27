@@ -356,6 +356,13 @@ new code and unmeasured dependencies. **No suite identified** means that
 these records did not identify a current suite. Run the full check before
 release. Older reports still show **Sources differ** without the file list.
 
+To browse the current tests offline, run `build/contracts/test-lab --export-catalog`
+and open `build/contracts/catalog.html`. This replaces the previous catalog
+and keeps the last saved run. In **Safety**, filter by input type to see
+which checks use generated inputs or fixed examples. Select suites and use
+**Copy command** to run them in your checkout. Each check in the catalog shows as
+pending. Open a saved report to see results.
+
 To keep a named JSON result, choose a new file in an existing directory.
 Exporting it replaces the latest saved report.
 
