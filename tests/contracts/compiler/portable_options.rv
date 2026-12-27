@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn sample_help() -> SdkHelp { SdkHelp("build flags","export flags","crate flags","program flags") }
+
+fn sample_words(list<text> argv) -> list<(text,bool)> {
+    [for word in argv { (word,true) }]
+}
+
+fn sample_options(list<text> argv, bool inherited, bool force) -> result<SdkOptions> {
+    sdk_options(sample_words(argv),inherited,force,sample_help(),|s| "<"+s+">",|selector| {
+        if selector == "reject" { return err("crate rejected"); }
+        ok(())
+    })
+}
+
+fn arguments_fail(list<text> argv, text why) -> result<unit> {
+    let err(message) = sample_options(argv,false,false) else { return err("accepted bad options"); };
+    test.equal(message,why);
+    ok(())
+}
+
+fn test_portable_jobs_and_values() -> result<unit> {
+    trials(|n| {
+        let jobs = 1 + n%64;
+        let count = int_text(jobs);
+        for word in [count,"+00"+count,"000000000000000000000000000000000000000"+count] {
+            test.equal(sdk_jobs(word),ok(jobs));
+            let plan = sample_options(["build","--jobs",word,"--target","a-b","x.rv"],false,false)?;
+            test.equal(plan.jobs,some(jobs));
+            test.equal(plan.targets,["a-b"]);
+            test.equal(plan.rest,[0,5]);
+        }
+        for bad in ["","0","65","64 "," 1","+","-1","++1","1_0","18446744073709551617",count+"é"] {
+            test.equal(sdk_jobs(bad),err("--jobs must be between 1 and 64"));
+        }
+        test.equal(_sdk_value([(count,true),("bad",false)],1,"--jobs","help"),ok(("bad",false)));
+        test.equal(_sdk_value([(count,true)],1,"--jobs","help"),err("missing value for --jobs\nhelp"));
+        for word in ["","--flag"] {
+            arguments_fail(["build","--jobs",word],"missing value for --jobs\nbuild flags")?;
+        }
+        arguments_fail(["targets","--export","--target","b"],"missing value for --export\nexport flags")?;
+        ok(())
+    })
+}
+
+fn test_portable_build_paths() -> result<unit> {
+    trials(|n| {
+        let name = "kit-"+int_text(n);
+        let mut argv = sample_words(["build","--out-dir","out","--target","a","--target",name,
+            "--sdk-root","kit","--incremental-dir","work","--sdk-only","-O","source.rv","--jobs","0"]);
+        for i in [2,8,10,13] { argv[i] = ("unrepresentable",false); }
+        let plan = sdk_options(argv,true,false,sample_help(),|s| s,|s| ok(()))?;
+        test.equal(plan.paths.directory,some(2));
+        test.equal(plan.paths.root,some(8));
+        test.equal(plan.paths.incremental,some(10));
+        test.expect(!plan.inherit && !plan.cached && !plan.all,"explicit directory");
+        test.equal(plan.rest,[0,11,12,13,14,15]);
+        test.equal(plan.targets,["a",name]);
+        let edit = _sdk_finish(plan,true,false,true,sample_help())?;
+        test.expect(is_none(edit.paths.incremental) && !edit.inherit && !edit.cached,"forced rebuild");
+        let mut selected = list<text>();
+        let host = sdk_options(sample_words(["build","--rust-host","host.rs","--sdk-crate",name,
+            "--test","--deny-warnings","--locked","-O","mod.rv"]),false,false,sample_help(),
+            |s| s,|selector| { push(selected,selector); ok(()) })?;
+        test.equal(selected,[name]);
+        test.expect(host.tests && host.strict,"host flags");
+        test.equal(host.paths.host,some(2));
+        test.equal(host.rest,[0,7,8,9]);
+        for game in ["--lantern-host","--sdl-host"] {
+            let direct = sample_options(["build","-O",game,"--test","--jobs","bad"],false,false)?;
+            test.equal(direct.rest,[0,1,2,3,4,5]);
+            test.expect(!direct.tests && is_none(direct.jobs),"game arguments forwarded");
+        }
+        ok(())
+    })
+}
+
+fn test_portable_cache_options() -> result<unit> {
+    trials(|n| {
+        let dir = "cache-"+int_text(n);
+        for force in [true,false] {
+            let profile = sample_options(["build","--cache-dir",dir,"--incremental"],false,force)?;
+            test.equal(profile.paths.cache,some(2));
+            test.equal(profile.cached,!force);
+            let implicit = sample_options(["build","source"],true,force)?;
+            test.equal(implicit.inherit,!force);
+            let err(both) = sample_options(["build","--cache-dir",dir,"--incremental"],true,force)
+                else { return err("inherited directory with --incremental"); };
+            test.equal(both,"use --incremental or RUSTV_INCREMENTAL_DIR separately");
+            let run = sample_options(["run","--jobs","0"],true,force)?;
+            test.equal(run.rest,[0,1,2]);
+            test.expect(run.inherit,"other commands do not process build flags");
+        }
+        arguments_fail(["build","--incremental"],"--incremental requires --cache-dir DIR")?;
+        arguments_fail(["build","--incremental-dir",dir,"--incremental-dir",dir],"duplicate --incremental-dir")?;
+        arguments_fail(["build","--cache-dir",dir,"--incremental-dir",dir],
+            "use --incremental-dir or --cache-dir separately")?;
+        arguments_fail(["build","--rust-host",dir,"--cache-dir",dir],
+            "--cache-dir cannot track Rust host modules and embedded files")?;
+        ok(())
+    })
+}
+
+fn test_portable_programs_and_targets() -> result<unit> {
+    trials(|n| {
+        let name = "a-"+int_text(n);
+        let programs = sample_options(["build","--programs","all.toml","--out-dir","here",
+            "--program",name,"--all-targets","--optimize","--sdk-only"],false,false)?;
+        test.equal(programs.paths.programs,some(2));
+        test.expect(programs.all && set_contains(programs.selected,name),"selected program");
+        test.equal(programs.rest,[0,8,9]);
+        let export = sample_options(["targets","--target",name,"--export","packs"],false,false)?;
+        test.equal(export.paths.directory,some(4));
+        test.equal(export.targets,[name]);
+        let loads = sample_options(["sdk-crates","--sdk-root","kit","--variants"],false,false)?;
+        test.equal(loads.qualifier,"#");
+        test.equal(loads.paths.root,some(2));
+        test.equal(sample_options(["sdk-crates","--versions"],false,false)?.qualifier,"@");
+        arguments_fail(["sdk-crates","--versions","--variants"],"crate flags")?;
+        arguments_fail(["targets","--target",name],"build flags")?;
+        arguments_fail(["targets","--export","a","--sdk-root","b"],"export flags")?;
+        arguments_fail(["build","--program",name],"--program requires --programs FILE.toml\nprogram flags")?;
+        arguments_fail(["build","--programs","a","--out-dir","b","--locked"],"program flags")?;
+        arguments_fail(["build","--program",name,"--program",name],"duplicate program selection <"+name+">")?;
+        arguments_fail(["build","--target",name,"--target",name],"invalid or duplicate target <"+name+">")?;
+        arguments_fail(["build","--all-targets"],"--all-targets requires --out-dir")?;
+        arguments_fail(["build","--target",name,"--target","b"],"multiple targets require --out-dir")?;
+        arguments_fail(["build","--test"],"expected --rust-host FILE.rs\ncrate flags")?;
+        arguments_fail(["build","--sdk-crate","reject"],"crate rejected")?;
+        arguments_fail(["build","--jobs","1","--jobs","2"],"unexpected --jobs\nbuild flags")?;
+        ok(())
+    })
+}

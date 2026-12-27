@@ -283,6 +283,13 @@ under `target-std/lib/rustlib/<target>/lib` and adds the `target-std`
 manifest line. Keep the full target directory, including self-contained
 runtime objects. The compiler, LLD and input importer stay in the host kit.
 
+`compiler/portable_options.rv` parses portable build, target and crate
+options after the seed. Keep paths and forwarded arguments as indices
+into the original OS strings. Only target, program and crate names need
+UTF-8. The driver keeps callbacks for diagnostic quoting and Rust host
+configuration. Compare `python3 tools/contracts.py compiler.portable_options
+--stage 2 --cases 256` with the portable driver tests in `tests/sdk/`.
+
 `compiler/targets.rv` checks target spellings and validates the target,
 host, compiler and SDK identities before selecting a sysroot. The seed
 in `bootstrap/targets.rs` checks the same manifest independently. Keep

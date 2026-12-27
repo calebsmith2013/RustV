@@ -183,6 +183,61 @@ impl Options {
             && self.requested.iter().all(|target| target == DEFAULT)
     }
 
+    #[cfg(rv_scanner)]
+    pub fn parse(args: Vec<OsString>) -> Result<(Vec<OsString>, Self)> {
+        use super::scanner::{rv_sdk_options, rv_SdkHelp, RvList};
+        let inherited = env::var_os("RUSTV_INCREMENTAL_DIR").filter(|v| !v.is_empty());
+        let mut host_config = super::rust_host::Config::default();
+        let help = rv_SdkHelp {
+            p_build: USAGE.into(),
+            p_export: target_export::USAGE.into(),
+            p_crates: super::rust_host::USAGE.into(),
+            p_programs: programs::USAGE.into(),
+        };
+        let words = args.iter().map(|arg| match arg.to_str() {
+            Some(word) => (word.to_owned(), true),
+            None => (arg.to_string_lossy().into_owned(), false),
+        }).collect();
+        let plan = rv_sdk_options(
+            RvList::new(words),
+            inherited.is_some(),
+            env::var_os("RUSTV_FORCE_REBUILD").is_some(),
+            help,
+            |name| format!("{name:?}"),
+            |selector| host_config.add(selector.into()),
+        )?;
+        host_config.tests = plan.p_tests;
+        host_config.strict = plan.p_strict;
+        // Use the original OS strings for paths, including non-UTF-8 values.
+        let path = |i: u64| PathBuf::from(&args[i as usize]);
+        let cache = plan.p_paths.p_cache.map(path);
+        let incremental = if plan.p_cached {
+            cache.as_ref().map(|dir| dir.join("rustv-incremental"))
+        } else if plan.p_inherit {
+            inherited.map(PathBuf::from)
+        } else {
+            plan.p_paths.p_incremental.map(path)
+        };
+        let options = Options {
+            programs: plan.p_paths.p_programs.map(path),
+            selected: plan.p_selected.as_set().clone(),
+            incremental,
+            rust_host: plan.p_paths.p_host.map(path),
+            host_config,
+            cache,
+            root: plan.p_paths.p_root.map(path),
+            crate_qualifier: plan.p_qualifier.chars().next(),
+            requested: plan.p_targets.into_vec(),
+            all: plan.p_all,
+            dir: plan.p_paths.p_directory.map(path),
+            jobs: plan.p_jobs.map(|n| n as usize),
+            ..Options::default()
+        };
+        let rest = plan.p_rest.into_vec().into_iter().map(|i| args[i as usize].clone()).collect();
+        Ok((rest, options))
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn parse(args: Vec<OsString>) -> Result<(Vec<OsString>, Self)> {
         let mut options = Options {
             incremental: env::var_os("RUSTV_INCREMENTAL_DIR").filter(|s| !s.is_empty()).map(PathBuf::from),

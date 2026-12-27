@@ -29,6 +29,7 @@ impl Config {
         &self.crates
     }
 
+    #[cfg(not(rv_scanner))]
     pub fn requested(&self) -> bool {
         !self.crates.is_empty() || self.tests || self.strict
     }

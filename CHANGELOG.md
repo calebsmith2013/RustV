@@ -185,7 +185,7 @@
 
 - Cargo-backed projects can use [prebuilt dependencies](docs/native-projects.md#reuse-compiled-dependencies) with installed targets or a matching `--sdk-root` export. Reuse packs for a subset of applications and through compatible library updates. Windows GNU platforms built with `--prebuilt-runtime --embed-cargo` include resource and import library tools.
 
-- Use `rustv capabilities [--json] [NAME]` to inspect calls, language features and installed modules. `rustv check --for MODE` and `rustv lsp --stdio --for MODE` locate incompatible uses and suggest alternatives. RustV checks portable target names and pack versions and formats capability listings, target diagnostics and editor hints from the same table used by the manual, playground and VS Code extension.
+- Use `rustv capabilities [--json] [NAME]` to inspect calls, language features and installed modules. `rustv check --for MODE` and `rustv lsp --stdio --for MODE` locate incompatible uses and suggest alternatives. RustV parses portable build options, checks target names and pack versions, and formats capability listings, target diagnostics and editor hints from the same table used by the manual, playground and VS Code extension.
 
 - Portable Rust hosts and program manifests can [select precompiled crates](docs/portable-sdk.md#compile-a-rust-host) by exact version or full archive suffix. RustV checks the version index and keeps ambiguous names out of the listing. Use `sdk-crates --versions` or `sdk-crates --variants` to list the choices.
 

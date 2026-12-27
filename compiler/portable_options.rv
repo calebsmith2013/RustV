@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A word carries its display text and whether the original is valid UTF-8.
+// Paths and forwarded operands always refer to the original OS arguments.
+use std text as utf8;
+
+struct SdkHelp(text build, text export, text crates, text programs);
+struct SdkPaths(option<int> programs, option<int> host, option<int> root,
+                option<int> directory, option<int> cache, option<int> incremental);
+struct SdkOptions(SdkPaths paths, list<int> rest, list<text> targets, set<text> selected,
+                  bool all, bool tests, bool strict, text qualifier, option<int> jobs,
+                  bool inherit, bool cached);
+
+// Match unsigned decimal parsing, including a leading plus and leading zeros.
+// Reject out-of-range counts before any arithmetic can wrap.
+fn sdk_jobs(text word) -> result<int> {
+    let message = "--jobs must be between 1 and 64";
+    let mut count = 0;
+    for i in 0..utf8.byte_len(word) {
+        let c = text_byte_at(word,i);
+        if i == 0 && c == 43 { continue; }
+        if c < 48 || c > 57 { return err(message); }
+        count = count * 10 + (c - 48);
+        if count > 64 { return err(message); }
+    }
+    if count == 0 { return err(message); }
+    ok(count)
+}
+
+// An empty operand or another long option never supplies a flag value.
+fn _sdk_value(list<(text,bool)> words, int at, text flag, text usage) -> result<(text,bool)> {
+    if at >= list_len(words) || words[at].0 == "" || utf8.starts_with(words[at].0,"--") {
+        return err("missing value for " + flag + "\n" + usage);
+    }
+    ok(words[at])
+}
+
+// Resolve cache and host conflicts after parsing. An explicit incremental
+// directory replaces the environment. A forced build still validates flags.
+fn _sdk_finish(mut SdkOptions plan, bool force, bool crates, bool programs_only,
+               SdkHelp help) -> result<SdkOptions> {
+    let paths = plan.paths;
+    if is_some(paths.incremental) && (plan.cached || is_some(paths.cache)) {
+        return err("use --incremental-dir or --cache-dir separately");
+    }
+    if plan.cached {
+        if is_none(paths.cache) { return err("--incremental requires --cache-dir DIR"); }
+        if plan.inherit { return err("use --incremental or RUSTV_INCREMENTAL_DIR separately"); }
+    }
+    if force {
+        plan.paths.incremental = none();
+        plan.inherit = false;
+        plan.cached = false;
+    }
+    if set_len(plan.selected) != 0 && is_none(paths.programs) {
+        return err("--program requires --programs FILE.toml\n" + help.programs);
+    }
+    let host_options = crates || plan.tests || plan.strict;
+    if is_some(paths.programs) && (is_none(paths.directory) || is_some(paths.host) ||
+       host_options || !programs_only) { return err(help.programs); }
+    if is_none(paths.host) && host_options { return err("expected --rust-host FILE.rs\n" + help.crates); }
+    if is_some(paths.host) && is_some(paths.cache) {
+        return err("--cache-dir cannot track Rust host modules and embedded files");
+    }
+    if is_none(paths.directory) {
+        if plan.all { return err("--all-targets requires --out-dir"); }
+        if list_len(plan.targets) > 1 { return err("multiple targets require --out-dir"); }
+    }
+    ok(plan)
+}
+
+// The portable driver consumes its own options up to the first source,
+// game host or non-UTF-8 operand. Leave the rest in their original order.
+fn sdk_options(list<(text,bool)> words, bool inherited, bool force, SdkHelp help,
+               mut fn(text) -> text quote, mut fn(text) -> result<unit> add_crate)
+    -> result<SdkOptions> {
+    let paths = SdkPaths(none(),none(),none(),none(),none(),none());
+    let mut plan = SdkOptions(paths,[],[],set<text>(),false,false,false,"",none(),inherited,false);
+    let count = list_len(words);
+    if count == 0 { return ok(plan); }
+    let command = words[0].0;
+    let crates = command == "sdk-crates";
+    let listing = crates || command == "targets";
+    if !listing && command != "build" {
+        for i in 0..count { push(plan.rest,i); }
+        return ok(plan);
+    }
+    let export = command == "targets" && list_contains(words,("--export",true));
+    let usage = if export { help.export } else { help.build };
+    let mut has_crate = false;
+    let mut programs_only = true;
+    push(plan.rest,0);
+    let mut at = 1;
+    while at < count {
+        let index = at;
+        let (spelling,valid) = words[at];
+        let flag = if valid { spelling } else { "" };
+        at += 1;
+        if flag == "--export" && export && is_none(plan.paths.directory) {
+            _sdk_value(words,at,flag,usage)?;
+            plan.paths.directory = some(at);
+        } else if flag == "--sdk-root" && !export && is_none(plan.paths.root) {
+            _sdk_value(words,at,flag,usage)?;
+            plan.paths.root = some(at);
+        } else if flag == "--target" && (!listing || export) && !plan.all {
+            let (name,exact) = _sdk_value(words,at,flag,usage)?;
+            if !exact { return err("invalid target name"); }
+            if !valid_target(name) || list_contains(plan.targets,name) {
+                return err("invalid or duplicate target " + quote(name));
+            }
+            push(plan.targets,name);
+        } else if export { return err(help.export); }
+        else if crates {
+            if plan.qualifier != "" { return err(help.crates); }
+            if flag == "--variants" { plan.qualifier = "#"; }
+            else if flag == "--versions" { plan.qualifier = "@"; }
+            else { return err(help.crates); }
+            continue;
+        } else if listing { return err(help.build); }
+        else if flag == "--programs" && is_none(plan.paths.programs) {
+            _sdk_value(words,at,flag,usage)?;
+            plan.paths.programs = some(at);
+        } else if flag == "--program" {
+            let (name,exact) = _sdk_value(words,at,flag,usage)?;
+            if !exact { return err("invalid program name"); }
+            if !set_insert(plan.selected,name) { return err("duplicate program selection " + quote(name)); }
+        } else if flag == "--rust-host" && is_none(plan.paths.host) {
+            _sdk_value(words,at,flag,usage)?;
+            plan.paths.host = some(at);
+        } else if flag == "--sdk-crate" {
+            let (selector,exact) = _sdk_value(words,at,flag,usage)?;
+            if !exact { return err("expected an SDK crate name"); }
+            add_crate(selector)?;
+            has_crate = true;
+        } else if flag == "--test" && !plan.tests { plan.tests = true; continue; }
+        else if flag == "--deny-warnings" && !plan.strict { plan.strict = true; continue; }
+        else if flag == "--sdk-only" || flag == "--optimize" || flag == "-O" || flag == "--locked" {
+            if flag == "--locked" { programs_only = false; }
+            push(plan.rest,index);
+            continue;
+        } else if flag == "--all-targets" && !plan.all && list_len(plan.targets) == 0 {
+            plan.all = true;
+            continue;
+        } else if flag == "--out-dir" && is_none(plan.paths.directory) {
+            _sdk_value(words,at,flag,usage)?;
+            plan.paths.directory = some(at);
+        } else if flag == "--cache-dir" && is_none(plan.paths.cache) {
+            _sdk_value(words,at,flag,usage)?;
+            plan.paths.cache = some(at);
+        } else if flag == "--incremental-dir" {
+            if is_some(plan.paths.incremental) { return err("duplicate --incremental-dir"); }
+            _sdk_value(words,at,flag,usage)?;
+            plan.paths.incremental = some(at);
+            plan.inherit = false;
+        } else if flag == "--incremental" && !plan.cached { plan.cached = true; continue; }
+        else if flag == "--jobs" && is_none(plan.jobs) {
+            let (value,exact) = _sdk_value(words,at,flag,usage)?;
+            plan.jobs = some(sdk_jobs(value)?);
+        } else {
+            if flag != "--lantern-host" && flag != "--sdl-host" && utf8.starts_with(flag,"--") {
+                return err("unexpected " + flag + "\n" + help.build);
+            }
+            programs_only = false;
+            for i in index..count { push(plan.rest,i); }
+            break;
+        }
+        // Every branch reaching here consumed a value as well as a flag.
+        at += 1;
+    }
+    _sdk_finish(plan,force,has_crate,programs_only,help)
+}
