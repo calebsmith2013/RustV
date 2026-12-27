@@ -681,8 +681,8 @@ Current kits reuse the precompiled `rustv_temp` library. For a 0.0.2 kit,
 `tools/extend_portable_sdk.py` translates `core/fs/file_identity.rv` once with
 the installed compiler, builds the helper for each target and records its
 digest. Linux uses `getentropy` because that kit lacks the `rustix` random
-feature. Windows probes the included bindings for a single compatible
-version. A custom kit can lack `rusqlite` or its features. Run
+feature. Windows uses the system random provider and exclusive rename directly,
+so the helper no longer searches for a matching `windows_sys` library. A custom kit can lack `rusqlite` or its features. Run
 `python3 tests/sdk/extend_portable_sdk.py build/host --package sqlite_store`
 against a kit with the SQLite reader and without the writer. Both drivers
 of the extended 0.0.2 Linux x86-64 kit passed the store and snapshot suites.

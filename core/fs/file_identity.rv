@@ -133,3 +133,31 @@ fn publish(Temporary entry, path destination, bool replace,
     }
     err("file publication unavailable")
 }
+
+// Accept only the low nine permission bits before attempting a creation,
+// including on platforms where the file mode itself is ignored.
+fn _temporary_mode(int mode) -> bool { mode <= 511 }
+
+// Pass native UTF-16 code units through unchanged. An embedded zero would
+// let the Windows rename call see only a prefix of the checked path.
+fn _temporary_windows_name(int size, fn(int) -> int read) -> bool {
+    for index in 0..size {
+        if read(index) == 0 { return false; }
+    }
+    true
+}
+
+// Only INVALID_FUNCTION, NOT_SUPPORTED or INVALID_PARAMETER may mean that
+// this filesystem cannot return a wide identifier. Preserve every other error.
+fn _identity_windows_fallback(int code) -> bool {
+    code == 1 || code == 50 || code == 87
+}
+
+// FileIdInfo supplies two 64-bit halves. Older filesystems return the
+// 32-bit halves of a single index. Keep the two kinds distinct.
+fn _identity_windows(bool directory, bool regular, int attributes, int volume,
+                     int low, int high, bool wide) -> Info {
+    let link = (attributes & 0x400) != 0;
+    if wide { return Info(directory,regular,link,volume,low,high,true); }
+    Info(directory,regular,link,volume,low+high*4294967296,0,false)
+}

@@ -7,6 +7,7 @@ Programs that import SDK packages to inspect directories, files and system metri
 - [`file_metadata.rv`](file_metadata.rv)
 - [`host_metrics.rv`](host_metrics.rv) with [Linux flag](host_linux.c), [macOS layout](host_layout.c) and [Windows layout](host_windows.c) checks
 - [`windows_metrics.rv`](windows_metrics.rv) and the [Windows performance counter layout check](performance_layout.c)
+- [`temp_space.rv`](temp_space.rv) and the [Windows staging flag checks](temporary_layout.c)
 - [`volume_metrics.rv`](volume_metrics.rv) and the [macOS mount layout check](mount_layout.c)
 - [`gzip.rv`](gzip.rv)
 

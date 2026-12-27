@@ -26,9 +26,11 @@ pub(crate) use getentropy::fill;
 
 #[cfg(windows)]
 pub(crate) fn fill(buffer: &mut [u8]) -> io::Result<()> {
-    use windows_sys::Win32::Security::Cryptography::{
-        BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
-    };
+    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 2;
+    #[link(name = "bcrypt")]
+    unsafe extern "system" {
+        fn BCryptGenRandom(provider: *mut std::ffi::c_void, data: *mut u8, size: u32, flags: u32) -> i32;
+    }
     let size = u32::try_from(buffer.len()).map_err(|_| io::ErrorKind::InvalidInput)?;
     // SAFETY: the preferred system provider takes a null algorithm
     // handle. The slice provides exactly size writable bytes.

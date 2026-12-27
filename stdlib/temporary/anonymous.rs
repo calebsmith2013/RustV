@@ -42,9 +42,8 @@ pub(super) fn staged(parent: &Path) -> io::Result<id::rv_Temporary> {
     #[cfg(windows)]
     let mut entry = {
         use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::{
-            FILE_ATTRIBUTE_TEMPORARY, FILE_FLAG_DELETE_ON_CLOSE,
-        };
+        const FILE_ATTRIBUTE_TEMPORARY: u32 = 0x100;
+        const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
         Entry::create(parent, ".tmp", "", false, |name| {
             File::options()
                 .read(true)

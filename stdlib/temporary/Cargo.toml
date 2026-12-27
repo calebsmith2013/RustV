@@ -17,8 +17,5 @@ rustv_std = { path = "..", optional = true, features = ["contract-probes"] }
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs", "rand"] }
 
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security_Cryptography"] }
-
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(rustv_linux_002)'] }

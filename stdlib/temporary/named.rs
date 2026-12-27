@@ -16,7 +16,7 @@ impl NamedFile {
     }
 
     pub fn with_mode(parent: &Path, mode: u64) -> io::Result<Self> {
-        if mode > 0o777 {
+        if !id::rv__temporary_mode(mode) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "invalid file mode",
@@ -128,10 +128,14 @@ pub fn publish_new(source: &Path, destination: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
+        const MOVEFILE_WRITE_THROUGH: u32 = 8;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn MoveFileExW(source: *const u16, destination: *const u16, flags: u32) -> i32;
+        }
         fn wide(path: &Path) -> io::Result<Vec<u16>> {
             let mut name: Vec<_> = path.as_os_str().encode_wide().collect();
-            if name.contains(&0) {
+            if !id::rv__temporary_windows_name(name.len() as u64, |i| name[i as usize].into()) {
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, "NUL in path"));
             }
             name.push(0);

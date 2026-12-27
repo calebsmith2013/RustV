@@ -417,3 +417,21 @@ fn anonymous_fallback_never_unlinks_a_replacement() {
     assert_eq!(names.len(), 1);
     assert_eq!(fs::read(&names[0]).unwrap(), b"keep");
 }
+
+#[test]
+#[cfg(windows)]
+fn publishing_does_not_truncate_names_at_nul() {
+    let parent = scratch();
+    let path = |name: &str| parent.path().join(name);
+    let source = path("source");
+    let destination = path("target");
+    fs::write(&source, b"original").unwrap();
+    for (from, to) in [
+        (path("source\0hidden"), destination.clone()),
+        (source.clone(), path("target\0hidden")),
+    ] {
+        assert_eq!(publish_new(&from, &to).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(fs::read(&source).unwrap(), b"original");
+        assert!(!destination.exists());
+    }
+}

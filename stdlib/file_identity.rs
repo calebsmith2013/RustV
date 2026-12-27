@@ -73,9 +73,8 @@ mod host {
     #[cfg(windows)]
     pub(super) fn rv_open_entry(name: PathBuf) -> Result<Handle, String> {
         use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::{
-            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        };
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
         File::options()
             .access_mode(0)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
@@ -86,61 +85,81 @@ mod host {
 
     #[cfg(windows)]
     pub(super) fn rv_information(handle: Handle) -> Result<rv_Info, String> {
-        use std::os::windows::{fs::MetadataExt, io::AsRawHandle};
-        use windows_sys::Win32::Foundation::{
-            ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED,
+        use std::{
+            ffi::c_void,
+            os::windows::{fs::MetadataExt, io::AsRawHandle},
         };
-        use windows_sys::Win32::Storage::FileSystem::{
-            FileIdInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
-            BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ID_INFO,
-        };
+
+        // tests/programs/packages/temporary_layout.c verifies both layouts.
+        const FILE_ID_INFO: i32 = 18;
+
+        #[repr(C, align(8))]
+        #[derive(Default)]
+        struct FileId {
+            volume: u64,
+            low: u64,
+            high: u64,
+        }
+
+        #[repr(C)]
+        #[derive(Default)]
+        struct LegacyId {
+            attributes_and_times: [u32; 7],
+            volume: u32,
+            length_and_links: [u32; 3],
+            high: u32,
+            low: u32,
+        }
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetFileInformationByHandleEx(
+                handle: *mut c_void,
+                class: i32,
+                data: *mut c_void,
+                size: u32,
+            ) -> i32;
+            fn GetFileInformationByHandle(handle: *mut c_void, data: *mut LegacyId) -> i32;
+        }
+
         let info = handle.metadata().map_err(|e| e.to_string())?;
-        let link = info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+        let make = |volume, low, high, wide| {
+            super::rustv::rv__identity_windows(
+                info.is_dir(),
+                info.is_file(),
+                info.file_attributes().into(),
+                volume,
+                low,
+                high,
+                wide,
+            )
+        };
         let raw = handle.as_raw_handle();
-        let mut id = FILE_ID_INFO::default();
-        // SAFETY: handle stays open and the class, size and output storage
-        // all describe FILE_ID_INFO. Keep all 128 bits on ReFS.
+        let mut id = FileId::default();
+        // SAFETY: the handle stays open. The selector, size and writable
+        // buffer describe FILE_ID_INFO, including both halves of a ReFS ID.
         if unsafe {
             GetFileInformationByHandleEx(
                 raw,
-                FileIdInfo,
+                FILE_ID_INFO,
                 (&raw mut id).cast(),
-                size_of::<FILE_ID_INFO>() as u32,
+                size_of::<FileId>() as u32,
             )
         } != 0
         {
-            let index = u128::from_le_bytes(id.FileId.Identifier);
-            return Ok(rv_Info(
-                info.is_dir(),
-                info.is_file(),
-                link,
-                id.VolumeSerialNumber,
-                index as u64,
-                (index >> 64) as u64,
-                true,
-            ));
+            return Ok(make(id.volume, id.low, id.high, true));
         }
         let error = io::Error::last_os_error();
-        // Only fall back on filesystems without the extended query.
-        match error.raw_os_error().map(|v| v as u32) {
-            Some(ERROR_INVALID_FUNCTION | ERROR_INVALID_PARAMETER | ERROR_NOT_SUPPORTED) => {}
-            _ => return Err(error.to_string()),
+        let code = error.raw_os_error().unwrap_or_default() as u32;
+        if !super::rustv::rv__identity_windows_fallback(code.into()) {
+            return Err(error.to_string());
         }
-        let mut id = BY_HANDLE_FILE_INFORMATION::default();
-        // SAFETY: the same live handle and a writable output structure.
+        let mut id = LegacyId::default();
+        // SAFETY: the same live handle and a writable BY_HANDLE_FILE_INFORMATION.
         if unsafe { GetFileInformationByHandle(raw, &mut id) } == 0 {
             return Err(io::Error::last_os_error().to_string());
         }
-        let index = (u64::from(id.nFileIndexHigh) << 32) | u64::from(id.nFileIndexLow);
-        Ok(rv_Info(
-            info.is_dir(),
-            info.is_file(),
-            link,
-            id.dwVolumeSerialNumber.into(),
-            index,
-            0,
-            false,
-        ))
+        Ok(make(id.volume.into(), id.low.into(), id.high.into(), false))
     }
 
     #[cfg(not(any(windows, unix)))]

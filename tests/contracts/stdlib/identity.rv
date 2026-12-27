@@ -228,3 +228,41 @@ fn test_identity_publication_failures() -> result<unit> {
     test.equal(calls, 1);
     ok(())
 }
+
+fn test_temporary_native_arguments() -> result<unit> {
+    trials(|n| {
+        test.expect(_temporary_mode(n%512),"nine permission bits");
+        test.expect(!_temporary_mode(512+n%65536),"mode contains extra bits");
+        test.expect(!_temporary_mode(18446744073709551615),"invalid mode");
+        let name = [67,58,92,0xd800,65,0xdc00,n%65535+1];
+        let size = list_len(name);
+        test.expect(_temporary_windows_name(size,|i| name[i]),"preserve native code units");
+        let stop = n%size;
+        let valid = _temporary_windows_name(size,|i| {
+            test.expect(i<=stop,"stop at first NUL");
+            if i==stop { 0 } else { name[i] }
+        });
+        test.expect(!valid,"NUL inside Windows path");
+        ok(())
+    })
+}
+
+fn test_identity_windows_width() -> result<unit> {
+    trials(|n| {
+        let high = n >> 32;
+        let low = n%4294967296;
+        let link = n%2 == 1;
+        let attributes = if link { 1040 } else { 16 };
+        let legacy = _identity_windows(true,false,attributes,42,low,high,false);
+        test.equal(legacy,Info(true,false,link,42,n,0,false));
+        let wide = _identity_windows(false,true,attributes,n,high,n,true);
+        test.equal(wide,Info(false,true,link,n,high,n,true));
+        for code in [1,50,87] {
+            test.expect(_identity_windows_fallback(code),"unknown extended query");
+        }
+        for code in [0,2,5,32,80,88+n%1000] {
+            test.expect(!_identity_windows_fallback(code),"keep the original error");
+        }
+        ok(())
+    })
+}

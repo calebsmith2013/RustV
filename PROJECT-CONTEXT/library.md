@@ -1676,6 +1676,15 @@ rename shared by staged writers, directory publication and Git checkout.
 On Unix use `symlink_metadata` for the second identity query. Reopening
 the file for reading would break publication after restoring mode `000`.
 On Windows open reparse points directly and compare the entire file ID.
+RustV keeps both halves of the wide identifier. Only errors 1, 50 and 87
+permit the legacy query. Keep the width marker when comparing identifiers.
+The staging helper checks the nine mode bits and scans native Windows code
+units for embedded NULs in RustV. Keep unpaired surrogates intact. The
+adapter requests delete-on-close for anonymous files and write-through
+without replacement for `MoveFileExW`. `stdlib/modules/random/entropy.rs`
+calls the Windows system provider directly. Check the constants with
+`x86_64-w64-mingw32-gcc -std=c11 -fsyntax-only tests/programs/packages/temporary_layout.c`.
+Run `python3 tools/contracts.py stdlib.identity`.
 Run the `rustv_temp` tests for racing writers, substituted files and
 fallback publication.
 
