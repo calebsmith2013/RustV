@@ -2752,7 +2752,10 @@ Run `python3 tools/contracts.py stdlib.env stdlib.error --stage 2 --seed 1187137
 to check nested call coordinates and environment lookups. Keep `stdlib.env`
 in its own batch. Only the child should inherit synthetic variables,
 including undecodable path bytes on POSIX. `tests/contract_runner.py`
-checks isolation even when the parent defines the same names.
+checks isolation even when the parent defines the same names. The
+`stdlib.env_default` batch removes `TMPDIR` from its own child to exercise
+`rv_native_temp`. Running it with the normal temporary override misses
+the fallback.
 
 Run `python3 tools/contracts.py stdlib.error --cases 4096` for changes to
 `core/error/error.rv`, `core/runtime/error_context.rv` and `stdlib/modules/error_host.rs`. The generated chains
@@ -3671,7 +3674,16 @@ The first control pair fails. Retry, reuse and both readiness directions
 run through the same queue. Check initialization in direct source hits
 and the separate loopback exchange in the SDK's `TcpStream` hits.
 Keep `contract_adapters.READY` in `EXTRA_MODULE_SUITES` so the suite
-records a source line for its `bytes.concat` comparison.
+records a source line for its `bytes.concat` comparison. The same test
+polls and drops the translated TCP `fallback_wait`, then lets another
+wait finish before the loopback transfer.
+
+Run `python3 tools/contracts.py stdlib.pipe_jobs stdlib.socket_ready stdlib.env_default --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1200`.
+The [pipe fixture](../tests/contracts/pipe_fixture.rv) links the selected
+stage's `stdlib/modules/platform/pipe_jobs.rv` with an in-process queue.
+A held completion permits cancellation and waker replacement without
+a scheduling race. Require the new waker before polling for the result.
+Check direct source hits for the operation and subscription drop paths.
 
 Run `python3 tools/contracts.py stdlib.net stdlib.websocket --stage 2 --cases 256 --seed 182713 --sdk-coverage --timeout 1200`.
 Keep `tcp_connect_detailed` and both directions of `tcp_finish` inside

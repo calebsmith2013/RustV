@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std test;
+
+// Check both the host's 8 KiB submission limit and a shorter completion.
+// A separate operation keeps its original buffer across a cancelled wait.
+host fn pipe_exchange(bytes input, bytes output, int allowed, bool first) -> result<(bytes,int)>;
+
+fn test_pipe_jobs() -> result<unit> {
+    trials(|n| {
+        let bounds = [0,1,2,255,8191,8192,8193,16385];
+        let size = bounds[n%8];
+        let split = if size > 8192 { 8192 } else { size };
+        let output = bytes.concat(sample_bytes(n,split),sample_bytes(draw(n,3),size-split));
+        let input = sample_bytes(draw(n,0),draw(n,1)%513);
+        let allowed = if n&8==0 { 16385 } else { draw(n,2)%8193 };
+        let (data,sent) = pipe_exchange(input,output,allowed,n&16!=0)?;
+        test.equal(data,input);
+        test.equal(sent,if allowed < split { allowed } else { split });
+        ok(())
+    })
+}

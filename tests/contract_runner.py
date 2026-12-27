@@ -185,7 +185,9 @@ for suite_name, required in {
                                "core/system/windows_counters.rv", *contract_coverage.METRIC_ADAPTERS.values()},
     "stdlib.socket_io": {"stdlib/modules/net/socket_io.rv", "tests/contracts/socket_fixture.rv"},
     "stdlib.socket_retry": {"stdlib/modules/net/net_host.rv", "tests/contracts/socket_retry_fixture.rv"},
-    "stdlib.socket_ready": {"stdlib/modules/platform/socket_ready.rv", "tests/contracts/socket_ready_fixture.rv"},
+    "stdlib.socket_ready": {"stdlib/modules/platform/socket_ready.rv", "stdlib/modules/net/tcp_stream.rv",
+                            "tests/contracts/socket_ready_fixture.rv"},
+    "stdlib.pipe_jobs": {"stdlib/modules/platform/pipe_jobs.rv", "tests/contracts/pipe_fixture.rv"},
     "stdlib.web_adapters": {"stdlib/modules/color/adapter.rv", "stdlib/modules/raster/adapter.rv",
                             "stdlib/modules/sdl/stream.rv", "tests/contracts/web_stream.rv",
                             "tests/contracts/web_media.rv", "tests/contracts/web_fixture.rv"},
@@ -399,10 +401,13 @@ portable_wait = '''async fn on_socket() {
 '''
 gate = "#[cfg(not(any(unix, windows)))]\n// no poll adapter\n"
 extract = contracts.contract_adapters.socket_fallback
-assert extract(gate + portable_wait + "fn following() {}\n") == portable_wait
+second = portable_wait.replace("on_socket", "fallback_wait")
+joined = gate + portable_wait + gate + second + "fn following() {}\n"
+assert extract(joined, "on_socket") == portable_wait
+assert extract(joined, "fallback_wait") == second
 for invalid in (portable_wait, gate + portable_wait[:-2], gate + portable_wait * 2):
     try:
-        extract(invalid)
+        extract(invalid, "on_socket")
     except ValueError:
         pass
     else:
@@ -537,6 +542,8 @@ for stem, targets in {
     "pcm_output": {"wav.encode_pcm16"},
     "socket_io": {"bytes.concat"},
     "socket_ready": {"bytes.concat"},
+    "pipe_jobs": {"bytes.concat"},
+    "env_default": {"env.get", "env.path", "env.temp_dir"},
     "codec_streams": {"bytes.concat"},
     "metric_adapters": {"math.count_ones"},
     "web_adapters": {"bytes.join", "bytes.from_octets"},
@@ -1464,10 +1471,15 @@ fn main() {
     # suite's child even if the caller has keys with the same names.
     variables, = contracts.select(report["suites"], ["stdlib.env"])
     other, = contracts.select(report["suites"], ["stdlib.error"])
-    assert list(contracts.batches([variables, other], "stdlib")) == [[variables], [other]]
+    defaults, = contracts.select(report["suites"], ["stdlib.env_default"])
+    assert list(contracts.batches([variables, defaults, other], "stdlib")) == [[variables], [defaults], [other]]
     settings = {f"RUSTV_CONTRACT_{key}": "inherited" for key in
                 ("ABSENT", "BLANK", "VALUE", "NATIVE_0", "NATIVE_1", "NATIVE_2")}
+    settings["TMPDIR"] = str(work)
     with patch.dict(os.environ, settings):
+        contracts.run_batch([defaults], replay)
+        assert defaults["passed"], defaults
+        assert defaults["results"]["test_temp_default"]["inputs"] == 1
         contracts.run_batch([variables], replay)
         assert variables["passed"], variables
         assert variables["results"]["test_env_value_boundaries"]["inputs"] == 1
@@ -1785,9 +1797,9 @@ impl<T: Writer> Writer for Buffer<T> {
         "stdlib.blocking_dispatch", "stdlib.serial_dispatch", "stdlib.timer_dispatch",
         "stdlib.replay_dispatch", "stdlib.channel_errors",
         "stdlib.pcm_output", "stdlib.socket_io", "stdlib.socket_retry", "stdlib.socket_ready",
-        "stdlib.web_adapters", "stdlib.bytes"])
+        "stdlib.pipe_jobs", "stdlib.web_adapters", "stdlib.bytes"])
     batches = list(contracts.batches(chosen, "stdlib"))
-    assert all(len(group) == 1 for group in batches) and len(batches) == 11
+    assert all(len(group) == 1 for group in batches) and len(batches) == 12
     jobs, = [s for s in chosen if s["name"] == "stdlib.blocking_dispatch"]
     assert jobs["properties"] == ["test_blocking_queue_order"]
     timers, = [s for s in chosen if s["name"] == "stdlib.timer_dispatch"]
@@ -1828,6 +1840,11 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([ready], replay, None, frozen)
     assert ready["passed"], ready["error"]
     assert ready["results"]["test_socket_ready"]["inputs"] == 1
+    pipes, = [s for s in chosen if s["name"] == "stdlib.pipe_jobs"]
+    assert pipes["properties"] == ["test_pipe_jobs"]
+    contracts.run_batch([pipes], replay, None, frozen)
+    assert pipes["passed"], pipes["error"]
+    assert pipes["results"]["test_pipe_jobs"]["inputs"] == 1
     contracts.run_batch([serial], replay, None, frozen)
     assert serial["passed"], serial["error"]
     assert serial["results"]["test_serial_driver"]["inputs"] == 1

@@ -55,8 +55,10 @@ EXTRA_MODULE_SUITES = {
     contract_adapters.PARQUET: ("parquet",),
     contract_adapters.CODECS: ("bytes",),
     contract_adapters.METRICS: ("math",),
+    "stdlib.env_default": ("env",),
     contract_adapters.SOCKET: ("bytes",),
     contract_adapters.READY: ("bytes",),
+    contract_adapters.PIPES: ("bytes",),
     contract_adapters.WEB: ("bytes",),
     "stdlib.https": ("http", "net"),
     "stdlib.http_cache": ("http",),
@@ -141,7 +143,7 @@ STORAGE_SUITES = {"stdlib.storage", "stdlib.storage_session"}
 # file-heavy Parquet suites independent of one another and their
 # neighbors. The metadata suites still share their companion sources.
 ISOLATED_SUITES = STORAGE_SUITES | {
-    "stdlib.env", "stdlib.clock_virtual", "stdlib.task_inspection",
+    "stdlib.env", "stdlib.env_default", "stdlib.clock_virtual", "stdlib.task_inspection",
     "stdlib.parquet", "stdlib.parquet_nested", "stdlib.parquet_pages",
 }
 # The embedded and interpreted targets replace a few native operations.
@@ -1307,7 +1309,11 @@ def run_batch(suites, args, measurement=None, root=ROOT):
     coverage = None
     with run_directory() as tmp, eeprom_directory(suites, tmp) as chip:
         work = Path(tmp)
-        env["TMPDIR"] = tmp
+        if suites[0]["name"] == "stdlib.env_default":
+            # Exercise the native fallback in this isolated child alone.
+            env.pop("TMPDIR", None)
+        else:
+            env["TMPDIR"] = tmp
         if suites[0]["name"] == "stdlib.task_inspection":
             # Each process creates its snapshot exclusively.
             env["RUSTV_TASK_SNAPSHOT"] = str(work / "tasks.json")

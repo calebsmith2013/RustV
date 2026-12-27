@@ -1,0 +1,224 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Use the real RustV dispatch and futures with an in-process completion
+// port. A read completes only when the test releases its original buffer.
+use rustv_std::prelude::*;
+use std::{io, sync::Arc};
+
+mod pipe_jobs {
+    // Supply just the handle type missing outside Windows.
+    mod std {
+        pub use ::std::{future,io,pin,sync,task,thread,time};
+        pub mod os { pub mod windows { pub mod io {
+            pub use crate::windows_pipe::OwnedHandle;
+        } } }
+    }
+    include!("pipe_jobs.rs");
+
+    pub fn complete(&[u8] data, bool fail) {
+        shared().unwrap().finish(data,fail);
+    }
+}
+
+mod windows_pipe {
+    use super::*;
+    use std::sync::{Mutex, mpsc, atomic::{AtomicBool, AtomicUsize, Ordering}};
+
+    pub struct OwnedHandle { bool first, bool reject }
+    pub enum Kind { Connect, Read, Write }
+    pub static IMMEDIATE: AtomicBool = AtomicBool::new(false);
+    pub static STARTS: AtomicUsize = AtomicUsize::new(0);
+    pub static CANCELS: AtomicUsize = AtomicUsize::new(0);
+    pub static CLOSES: AtomicUsize = AtomicUsize::new(0);
+    pub static LIMIT: AtomicUsize = AtomicUsize::new(0);
+    pub static WRITTEN: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+    pub fn server(&str name, bool first) -> io::Result<OwnedHandle> {
+        assert_eq!(name,"local");
+        ok(OwnedHandle { first, reject: false })
+    }
+    pub fn client(&str name) -> io::Result<OwnedHandle> {
+        assert!(matches!(name,"local"|"denied"));
+        ok(OwnedHandle { first: false, reject: name=="denied" })
+    }
+    pub fn close(&OwnedHandle _) { CLOSES.fetch_add(1,Ordering::SeqCst); }
+
+    type Completion<T> = (Arc<T>,io::Result<(Vec<u8>,usize)>);
+    type Pending<T> = (Arc<OwnedHandle>,Arc<T>,Vec<u8>);
+    pub struct Queue<T> {
+        mpsc::Sender<Completion<T>> send,
+        Mutex<mpsc::Receiver<Completion<T>>> receive,
+        Mutex<Option<Pending<T>>> pending,
+    }
+    impl<T> Queue<T> {
+        pub fn new() -> io::Result<Self> {
+            if STARTS.fetch_add(1,Ordering::SeqCst)==0 {
+                return err(io::ErrorKind::OutOfMemory.into());
+            }
+            let (send,receive) = mpsc::channel();
+            ok(Self { send, receive: Mutex::new(receive), pending: Mutex::new(None) })
+        }
+
+        pub fn attach(&self, &OwnedHandle file) -> io::Result<()> {
+            if file.reject { return err(io::ErrorKind::PermissionDenied.into()); }
+            ok(())
+        }
+
+        pub fn submit(&'static self, Arc<OwnedHandle> file, Kind kind, Vec<u8> data,
+                      Arc<T> ticket) -> io::Result<option<usize>> {
+            let result = match kind {
+                Kind::Connect => {
+                    assert!(data.is_empty());
+                    IMMEDIATE.store(file.first,Ordering::SeqCst);
+                    if file.first { return ok(none()); }
+                    (data,0)
+                }
+                Kind::Read => {
+                    assert!(data.iter().all(|b| *b == 0));
+                    let old = self.pending.lock().unwrap().replace((file,ticket,data));
+                    assert!(old.is_none());
+                    return ok(some(1));
+                }
+                Kind::Write => {
+                    assert!(data.len() <= 8192);
+                    let sent = data.len().min(LIMIT.load(Ordering::SeqCst));
+                    *WRITTEN.lock().unwrap() = data.clone();
+                    (data,sent)
+                }
+            };
+            self.send.send((ticket,ok(result))).unwrap();
+            ok(some(2))
+        }
+
+        pub fn receive(&self) -> option<Completion<T>> {
+            self.receive.lock().unwrap().recv().ok()
+        }
+
+        pub fn cancel(&self, usize id, &Arc<T> ticket) {
+            assert_eq!(id,1);
+            let (_,owner,_) = self.pending.lock().unwrap().take().unwrap();
+            assert!(Arc::ptr_eq(ticket,&owner));
+            CANCELS.fetch_add(1,Ordering::SeqCst);
+        }
+
+        pub fn finish(&self, &[u8] input, bool fail) {
+            let (_,ticket,mut data) = self.pending.lock().unwrap().take().unwrap();
+            let result = if fail {
+                err(io::ErrorKind::ConnectionReset.into())
+            } else {
+                assert_eq!(data.len(),input.len()+3);
+                data[..input.len()].copy_from_slice(input);
+                ok((data,len(input)))
+            };
+            self.send.send((ticket,result)).unwrap();
+        }
+    }
+}
+
+mod host {
+    use super::*;
+    use super::pipe_jobs::Pipe;
+    use super::windows_pipe::*;
+    use std::{future::Future, sync::{mpsc,atomic::Ordering}, task::{Context,Poll,Wake,Waker}, time::Duration};
+
+    struct Signal(mpsc::Sender<()>);
+    impl Wake for Signal {
+        fn wake(self: Arc<Self>) { self.0.send(()).unwrap(); }
+    }
+
+    // Discard a pending wait, then replace a live subscription. Only the
+    // newest waker should run. Polling before the wake could hide a miss.
+    fn resumed(&Pipe pipe, &[u8] input) -> io::Result<Vec<u8>> {
+        let mut job = pipe.read(len(input)+3)?;
+        let (out,old) = mpsc::channel();
+        let signal = Arc::new(Signal(out));
+        let stale = Waker::from(signal.clone());
+        let mut previous = Context::from_waker(&stale);
+        let mut cancelled = Box::pin(job.wait());
+        assert!(cancelled.as_mut().poll(&mut previous).is_pending());
+        drop(cancelled);
+        assert_eq!(Arc::strong_count(&signal),2);
+        let mut pending = Box::pin(job.wait());
+        assert!(pending.as_mut().poll(&mut previous).is_pending());
+        let (out,ready) = mpsc::channel();
+        let current = Waker::from(Arc::new(Signal(out)));
+        let mut cx = Context::from_waker(&current);
+        assert!(pending.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(Arc::strong_count(&signal),2);
+        pipe_jobs::complete(input,false);
+        ready.recv_timeout(Duration::from_secs(5)).expect("missed pipe completion");
+        assert!(old.try_recv().is_err());
+        assert!(ready.try_recv().is_err());
+        let Poll::Ready(value) = pending.as_mut().poll(&mut cx) else {
+            panic!("pipe woke without a result");
+        };
+        let (mut data,count) = value?;
+        assert_eq!(&data[count..],&[0,0,0]);
+        data.truncate(count);
+        ok(data)
+    }
+
+    async fn transfer(&[u8] input, &[u8] output, usize limit, bool first) -> io::Result<(Vec<u8>,usize)> {
+        if STARTS.load(Ordering::SeqCst)==0 {
+            assert!(matches!(Pipe::client("local"),Err(e) if e.kind()==io::ErrorKind::OutOfMemory));
+        }
+        assert!(matches!(Pipe::client("denied"),Err(e) if e.kind()==io::ErrorKind::PermissionDenied));
+        let server = Pipe::server("local",first)?;
+        let client = Pipe::client("local")?;
+        assert_eq!(STARTS.load(Ordering::SeqCst),2);
+        let mut opening = Box::pin(server.connect()?);
+        assert_eq!(IMMEDIATE.load(Ordering::SeqCst),first);
+        let accepted = if first {
+            let mut cx = Context::from_waker(Waker::noop());
+            let Poll::Ready(value) = opening.as_mut().poll(&mut cx) else {
+                panic!("already connected pipe waited for a packet");
+            };
+            value?
+        } else {
+            await_rust(opening)?
+        };
+        assert_eq!(accepted,(Vec::new(),0));
+
+        let before = CANCELS.load(Ordering::SeqCst);
+        drop(client.read(1)?);
+        assert_eq!(CANCELS.load(Ordering::SeqCst),before+1);
+        let data = resumed(&client,input)?;
+        let failed = client.read(0)?;
+        pipe_jobs::complete(&[],true);
+        let failure = await_rust(failed).unwrap_err();
+        assert_eq!(failure.kind(),io::ErrorKind::ConnectionReset);
+        LIMIT.store(limit,Ordering::SeqCst);
+        let sent = await_rust(server.write(output))?;
+        assert_eq!(*WRITTEN.lock().unwrap(),output[..output.len().min(8192)]);
+        assert_eq!(CANCELS.load(Ordering::SeqCst),before+1);
+
+        let closed = CLOSES.load(Ordering::SeqCst);
+        for pipe in [&client,&server] {
+            pipe.close();
+            pipe.close();
+            assert!(matches!(pipe.read(1),Err(e) if e.kind()==io::ErrorKind::BrokenPipe));
+        }
+        assert_eq!(CLOSES.load(Ordering::SeqCst),closed+2);
+        ok((data,sent))
+    }
+
+    pub async fn rv_pipe_exchange(Arc<[u8]> input, Arc<[u8]> output, int allowed, bool first)
+        -> result<(Arc<[u8]>,int),text> {
+        await_rust(transfer(&input,&output,allowed as usize,first))
+            .map(|(bytes,count)| (bytes.into(),count as u64)).map_err(|e| e.to_string())
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(problem) = await_rust(rv_test_pipe_jobs()) {
+            eprintln!("{problem}");
+            eprintln!("FAILED  test_pipe_jobs");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_pipe_jobs");
+        std::process::ExitCode::SUCCESS
+    }))
+}

@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std env;
+use std fs;
+use std test;
+
+// The runner removes TMPDIR only for this batch. Check the native path
+// without disclosing its spelling or writing anything in that directory.
+fn test_temp_default() -> result<unit> {
+    let first = env.temp_dir();
+    trials(|n| {
+        test.expect(is_none(env.get("TMPDIR")) && is_none(env.path("TMPDIR")),"unexpected override");
+        let base = env.temp_dir();
+        test.expect(base == first && base != path(""),"unstable system temporary directory");
+        if env.os() == "linux" {
+            test.expect(base == path("/tmp"),"unexpected Linux fallback");
+        }
+        let stem = ["leaf","日","🙂","a = b","line\nbreak"];
+        let leaf = stem[n%list_len(stem)]+int_text(draw(n,0));
+        let item = fs.join(base,leaf);
+        test.expect(fs.file_name(item) == some(path(leaf)),"temporary name changed");
+        test.expect(fs.parent(item) == some(base),"temporary parent changed");
+        ok(())
+    })
+}

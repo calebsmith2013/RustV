@@ -59,6 +59,9 @@ mod host {
     use rustv_modules::net::{bind_listener, incoming, socket_io::AsyncWrite};
     use std::{future::poll_fn, net::TcpStream, pin::Pin, time::Duration};
 
+    type Socket = TcpStream;
+    include!("tcp_wait.rs");
+
     struct Signal { AtomicUsize calls, bool output, bool fail }
     impl windows_poll::Descriptor for Signal {
         fn check(&self, bool output) -> io::Result<bool> {
@@ -108,7 +111,20 @@ mod host {
     async fn exchange(&[u8] first, &[u8] second, bool prompt) -> io::Result<Arc<[u8]>> {
         let listener = Arc::new(bind_listener("127.0.0.1:0".parse().unwrap())?);
         let limit = Duration::from_secs(10);
-        let peer = TcpStream::connect_timeout(&listener.local_addr()?,limit)?;
+        let peer = Arc::new(TcpStream::connect_timeout(&listener.local_addr()?,limit)?);
+        // Exercise the timed wait normally reserved for targets without
+        // a poller. Neither a dropped wait nor a completed one may retain
+        // the socket. The peer must still receive the exact message.
+        {
+            use std::{future::Future,task::{Context,Poll,Waker}};
+            let mut pending = Box::pin(fallback_wait(peer.clone(),!prompt));
+            let mut cx = Context::from_waker(Waker::noop());
+            // A timer may already have fired if this task was preempted.
+            if let Poll::Ready(result) = pending.as_mut().poll(&mut cx) { result?; }
+        }
+        assert_eq!(Arc::strong_count(&peer),1);
+        await_rust(fallback_wait(peer.clone(),prompt))?;
+        let peer = Arc::try_unwrap(peer).expect("socket retained after wait");
         peer.set_read_timeout(some(limit))?;
         let mut socket = await_rust(incoming(&listener))?;
         socket.set_nodelay(prompt)?;

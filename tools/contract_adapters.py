@@ -17,6 +17,7 @@ METRICS = "stdlib.metric_adapters"
 SOCKET = "stdlib.socket_io"
 RETRY = "stdlib.socket_retry"
 READY = "stdlib.socket_ready"
+PIPES = "stdlib.pipe_jobs"
 PCM = "stdlib.pcm_output"
 WEB = "stdlib.web_adapters"
 HOST = {
@@ -30,6 +31,7 @@ HOST = {
     SOCKET: "tests/contracts/socket_fixture.rv",
     RETRY: "tests/contracts/socket_retry_fixture.rv",
     READY: "tests/contracts/socket_ready_fixture.rv",
+    PIPES: "tests/contracts/pipe_fixture.rv",
     CODECS: "tests/contracts/codec_fixture.rv",
     METRICS: "tests/contracts/metric_fixture.rv",
     WEB: "tests/contracts/web_fixture.rv",
@@ -79,8 +81,10 @@ SOURCES = {
     # The typed row API is part of the SDK. No separately linked copy.
     PARQUET: {},
     SOCKET: {"wire.rs": "stdlib/modules/net/socket_io.rv"},
+    PIPES: {"pipe_jobs.rs": "stdlib/modules/platform/pipe_jobs.rv"},
     RETRY: {"fallback.rs": "stdlib/modules/net/net_host.rv"},
-    READY: {"socket_ready.rs": "stdlib/modules/platform/socket_ready.rv"},
+    READY: {"socket_ready.rs": "stdlib/modules/platform/socket_ready.rv",
+            "tcp_wait.rs": "stdlib/modules/net/tcp_stream.rv"},
     CODECS: contract_coverage.CODEC_ADAPTERS,
     METRICS: contract_coverage.METRIC_ADAPTERS,
     WEB: {
@@ -113,12 +117,12 @@ def files(name):
     return {HOST[name], *SOURCES[name].values()} | ({STREAM, MEDIA} if name == WEB else set())
 
 
-def socket_fallback(code):
+def socket_fallback(code, function):
     """Build the real non-polling path without compiling a second network stack."""
-    # Only this function in net_host is independent of the private SDK
-    # socket types. Preserve its body, including any measurement probe.
+    # Keep the guarded function and its measurement probe. The rest
+    # of the transport still uses the installed SDK.
     [(start, body)] = [(i, j) for key, i, j in contract_coverage.native_functions(code)
-                       if key == "on_socket"]
+                       if key == function]
     masked = contract_coverage.NON_CODE.sub(lambda m: " " * len(m[0]), code)
     if not masked[:start].rstrip().endswith("#[cfg(not(any(unix, windows)))]"):
         raise ValueError("expected the portable socket fallback")
@@ -220,8 +224,10 @@ def build(work, root, driver, suite, timeout, env, measured):
             keys = {key: source + "/" + key for key in symbols}
             code = contract_coverage.instrument_native(code, keys, include_browser=browser)
         if name == RETRY:
-            code = socket_fallback(code)
-        if name == READY:
+            code = socket_fallback(code, "on_socket")
+        elif name == READY and file == "tcp_wait.rs":
+            code = socket_fallback(code, "fallback_wait")
+        elif name == READY:
             # Exercise the Windows startup path with a scripted poller.
             # Keep the queue, retry logic and their probes intact.
             code = code.replace("#[cfg(unix)]", "#[cfg(any())]")

@@ -1274,11 +1274,14 @@ then checks delivery in order after both resume. Run
 The [environment tests](../tests/contracts/stdlib/env.rv) run in a separate
 process with known missing, empty and multiline values. They insert NUL
 and equal signs into keys. On POSIX they also check that distinct paths
-with invalid UTF-8 stay distinct and have no text value. Replay both
-suites with the same seed used for these checks.
+with invalid UTF-8 stay distinct and have no text value. The separate
+[default directory test](../tests/contracts/stdlib/env_default.rv)
+removes `TMPDIR` in its child process. It checks that the native directory
+stays stable, resolves to `/tmp` on Linux and preserves generated child
+names. It uses path operations without creating those files.
 
 ```sh
-python3 tools/contracts.py stdlib.env stdlib.error --stage 2 --seed 1187137 --cases 512
+python3 tools/contracts.py stdlib.env stdlib.env_default stdlib.error --stage 2 --seed 1187137 --cases 512
 ```
 
 The [record tests](../tests/contracts/language/records.rv) read older
@@ -2189,8 +2192,17 @@ startup, a successful retry and reuse of the same queue after interrupted
 polls. A separate loopback exchange uses the installed TCP transport. It
 sends two buffers with empty slices between them, shuts down the write
 side twice and requires the peer to receive exactly the concatenated
-bytes. Another write must report a broken pipe. The simulated poller
-does not exercise native Windows system calls.
+bytes. Another write must report a broken pipe. Before the transfer,
+dropping a polled fallback wait and completing a second wait must each
+release their reference to the socket.
+
+Run `python3 tools/contracts.py stdlib.pipe_jobs --stage 2 --cases 256 --seed 1643137`
+to exercise the RustV pipe queue on any host. The [pipe trials](../tests/contracts/stdlib/pipe_jobs.rv)
+compare the exact bytes submitted for writes up to 16,385 bytes. They
+check the 8,192-byte cap, shorter completions, connection failures
+and repeated close. A pending read keeps its buffer when a wait is
+cancelled. Only the newest waiter should wake. Both the Windows poller
+and the pipe completion interface use in-process simulations.
 
 [Local TLS trials](../tests/contracts/stdlib/net_tls.rv) require the OpenSSL
 command to create a one-day test certificate. The runner starts a
