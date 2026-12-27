@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Preserve the line format used by the native task logger. Fetch the
 // label in the calling task before dispatching the complete stderr line.
-host fn task_label() -> text;
+host fn task_id() -> option<int>;
 
 // Write the log level, current task label and message to standard error.
 fn _write(text level, text message) -> unit {
-    let task = task_label();
+    let task = match task_id() {
+        some(id) { f"{id}" }
+        none() { "main" }
+    };
     stderr(level + " [task=" + task + "] " + message);
 }
 

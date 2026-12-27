@@ -320,3 +320,44 @@ fn cancelling_a_suspended_job_reports_a_panicking_destructor_once() {
     task.abort();
     assert!(super::drive(task).unwrap_err().is_panic());
 }
+
+#[test]
+fn diagnostic_numbers_follow_child_polls_and_restore_their_parent() {
+    use crate::trace::{child, task_id};
+    use std::future::{poll_fn, Future};
+    use std::task::{Context, Poll, Waker};
+
+    assert_eq!(task_id(), None);
+    let mut outer = Box::pin(child(async {
+        let first = task_id().unwrap();
+        assert_eq!(task_id(), Some(first));
+        let nested = child(async { task_id().unwrap() }).await;
+        assert_ne!(nested, first);
+        assert_eq!(task_id(), Some(first));
+        let mut suspended = false;
+        poll_fn(|cx| {
+            if suspended {
+                return Poll::Ready(());
+            }
+            suspended = true;
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        }).await;
+        assert_eq!(task_id(), Some(first));
+        first
+    }));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(outer.as_mut().poll(&mut cx).is_pending());
+    assert_eq!(task_id(), None);
+    let mut sibling = std::pin::pin!(child(async { task_id().unwrap() }));
+    let Poll::Ready(other) = sibling.as_mut().poll(&mut cx) else { panic!() };
+    std::thread::spawn(move || {
+        let mut cx = Context::from_waker(Waker::noop());
+        let Poll::Ready(first) = outer.as_mut().poll(&mut cx) else { panic!() };
+        assert_ne!(first, other);
+        assert_eq!(task_id(), None);
+    })
+    .join()
+    .unwrap();
+    assert_eq!(task_id(), None);
+}

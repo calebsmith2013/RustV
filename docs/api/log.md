@@ -21,7 +21,7 @@ fn main() {
 
 ### `log.info`
 
-Write an `INFO` line for a normal milestone. The output includes the current task ID, falling back to `main` when there is no task ID.
+Write an `INFO` line for a normal milestone. The root task prints `main`. Each RustV child that logs gets a number for its lifetime, even if it resumes on another thread. Treat that number as a local diagnostic label. It can differ from the ID in a task snapshot.
 
 ### `log.debug`
 

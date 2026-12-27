@@ -39,13 +39,37 @@ type Location = &'static Site;
 #[derive(Clone, Copy)]
 struct Context {
     id: u64,
+    // The inspector can be disabled, or omit a child when its table is full.
+    // Allocate a diagnostic label independently, only for children that log.
+    label: u64,
     spawn: Option<Location>,
 }
 
 thread_local! {
     static FRAMES: RefCell<Vec<Location>> = const { RefCell::new(Vec::new()) };
     static OMITTED: Cell<usize> = const { Cell::new(0) };
-    static TASK: Cell<Context> = const { Cell::new(Context { id: 1, spawn: None }) };
+    static TASK: Cell<Context> = const { Cell::new(Context { id: 1, label: 0, spawn: None }) };
+}
+
+/// Return the same diagnostic number on every poll of a RustV child.
+#[doc(hidden)]
+pub fn task_id() -> Option<u64> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    let mut context = TASK.get();
+    if context.id == 1 {
+        return None;
+    }
+    if context.label == 0 {
+        loop {
+            context.label = NEXT.fetch_add(1, Ordering::Relaxed) as u64;
+            if context.label != 0 {
+                break;
+            }
+        }
+        TASK.set(context);
+    }
+    Some(context.label)
 }
 
 pub struct Frame(bool);
@@ -283,14 +307,16 @@ pub fn child<F: Future>(future: F) -> impl Future<Output = F::Output> {
     let id = LIVE.get().map_or(0, |registry| {
         registry.lock().unwrap().insert(Some(TASK.get().id), spawn)
     });
-    let job = Job(Context { id, spawn });
+    let job = Job(Context { id, label: 0, spawn });
     async move {
-        let _job = job;
+        let mut job = job;
         let mut pinned = std::pin::pin!(future);
         poll_fn(|cx| {
-            let _reset = Restore(TASK.replace(_job.0));
-            let _frame = _job.0.spawn.map(Frame::enter);
-            pinned.as_mut().poll(cx)
+            let _reset = Restore(TASK.replace(job.0));
+            let _frame = job.0.spawn.map(Frame::enter);
+            let result = pinned.as_mut().poll(cx);
+            job.0.label = TASK.get().label;
+            result
         })
         .await
     }
