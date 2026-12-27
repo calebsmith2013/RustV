@@ -35,11 +35,20 @@ def package(name):
             raise ValueError(f"{name} needs a normal SDK build")
     binding = entry = "lib.rs"
     allowed_keys = {"package", "lib", "dependencies", "target"}
+    dependencies = manifest.get("dependencies", {})
     if name in sdk_packages.NATIVE_PACKAGES:
         binding = "lib.rv"
         entry = "../../../bootstrap/native_package.rs"
         allowed_keys.add("lints")
-        if manifest.get("lints") != {"rust": {"unsafe_code": "forbid"}}:
+        policy = {"unsafe_code": "forbid"}
+        if name == "clock_metrics":
+            # The Linux timex query is the only FFI operation in this extension.
+            # A normal installed clock reader needs no coverage runtime.
+            policy = {"unsafe_code": "deny", "unsafe_op_in_unsafe_fn": "deny"}
+            if dependencies != {"rustv_std": {"path": "../..", "optional": True}}:
+                raise ValueError(f"{name} needs a normal SDK build")
+            dependencies = {}
+        if manifest.get("lints") != {"rust": policy}:
             raise ValueError(f"{name} needs a normal SDK build")
     if (info["name"] != name or metadata.get("portable") is not True
             or metadata.get("precompiled-deps") is not True
@@ -47,7 +56,7 @@ def package(name):
             or manifest.get("lib") != {"path": entry}
             or "build" in info or (path / "build.rs").exists()):
         raise ValueError(f"{name} needs a normal SDK build")
-    return (path / binding, info["edition"], sorted(manifest.get("dependencies", {})),
+    return (path / binding, info["edition"], sorted(dependencies),
             metadata.get("compatible-sdk-versions", []), fs_gate)
 
 
@@ -165,11 +174,14 @@ def extend(pack, compiler, identity, packages, driver, work):
             lower(driver, source, adapter)
             env.update(CARGO_MANIFEST_DIR=str(source.parent), RUSTV_CORE_DIR=str(work))
             source = adapter
-            args.extend(["-F", "unsafe-code"])
+            if name == "clock_metrics":
+                args.extend(["-Dunsafe-code", "-Dunsafe-op-in-unsafe-fn"])
+            else:
+                args.extend(["-F", "unsafe-code"])
         for stem in {
                 "directory_reader": ("entry_stamp", "read_prefix"),
                 "file_metadata": ("entry_stamp",),
-                "pressure_metrics": ("read_prefix",),
+                "pressure_metrics": ("read_prefix", "sample_text", "pressure_metrics_scope", "pressure_metrics_linux"),
                 "sqlite_store": ("sqlite_binding",),
         }.get(name, ()):
             lower(driver, ROOT / sdk_packages.PACKAGE_SUPPORT[stem], work / f"{stem}.rs")

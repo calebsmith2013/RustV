@@ -1,0 +1,33 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Kernel counter files have one owner. Discard bytes after the first
+// record only when the caller will not need the rest of the file.
+use super::rustv;
+
+mod prefix {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/read_prefix.rs"));
+}
+
+// Read a bounded UTF-8 sample or a first line that fits the same byte budget.
+pub(crate) fn read(mut impl std::io::Read file, int limit, bool first_line) -> option<text> {
+    let mut data = Vec::new();
+    let complete = rustv::rv__metric_text(limit, |cap| {
+        if first_line {
+            prefix::read_parts(&mut file, cap, &mut data, |part| {
+                rustv::rv__metric_line(len(part) as int, |i| part[i as usize].into())
+                    .map(|n| n as usize)
+            }).ok()
+        } else {
+            prefix::read_prefix(&mut file, cap, &mut data).ok()
+        }
+    });
+    if !complete {
+        return none();
+    }
+    String::from_utf8(data).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/pkg_sample_text_tests.rs"));
+}

@@ -1,17 +1,20 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Find local volume roots without probing capacity or walking directories.
-//! Call space_with_timeout separately for the roots a program needs.
+// Find local volume roots without probing capacity or walking directories.
+// Call space_with_timeout separately for the roots a program needs.
 
 use rustv_std::{prelude::TaskFuture, RvList};
 use std::path::PathBuf;
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/volume_roots.rs"));
 
+// Apply root selection to all observations before converting retained entries.
 #[cfg(any(test, target_os = "linux"))]
-fn candidates(rows: Vec<rustv::rv__VolumeRoot>, macos: bool) -> Result<Listing, String> {
+fn candidates(list<rustv::rv__VolumeRoot> rows, bool macos) -> result<Listing, text> {
     rustv::rv__volume_candidates(rustv::RvList::new(rows), macos).map(listing)
 }
 
+// Convert selected roots to the public list and retain the exclusion flag.
 #[cfg(any(test, target_os = "linux", target_os = "macos"))]
 fn listing((kept, filtered): (rustv::RvList<rustv::rv__VolumeRoot>, bool)) -> Listing {
     let volumes = kept.into_vec().into_iter().map(|row| Volume {
@@ -22,26 +25,33 @@ fn listing((kept, filtered): (rustv::RvList<rustv::rv__VolumeRoot>, bool)) -> Li
 }
 
 #[cfg(any(target_os = "linux", test))]
-mod linux;
+mod linux {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/volume_metrics_linux.rs"));
+}
 #[cfg(any(target_os = "macos", all(test, unix)))]
-mod macos;
+mod macos {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/volume_metrics_macos.rs"));
+}
 #[cfg(any(windows, test))]
-mod windows;
+mod windows {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/volume_metrics_windows.rs"));
+}
 
 #[derive(Clone)]
 pub struct Volume {
-    pub p_root: PathBuf,
-    pub p_filesystem: Option<String>,
+    pub PathBuf p_root,
+    pub option<text> p_filesystem,
 }
 
 #[derive(Clone)]
 pub struct Listing {
-    pub p_volumes: RvList<Volume>,
-    pub p_filtered: bool,
+    pub RvList<Volume> p_volumes,
+    pub bool p_filtered,
 }
 
 impl Listing {
-    fn new(volumes: Vec<Volume>, filtered: bool) -> Self {
+    // Keep the filtered flag independent of the number of returned volumes.
+    fn new(list<Volume> volumes, bool filtered) -> Self {
         Self {
             p_volumes: RvList::new(volumes),
             p_filtered: filtered,
@@ -51,10 +61,10 @@ impl Listing {
 
 /// Enumerate local candidates. A filtered list cannot establish that a
 /// previously observed mount disappeared from the system.
-pub fn local() -> TaskFuture<Result<Listing, String>> {
+pub fn local() -> TaskFuture<result<Listing, text>> {
     #[cfg(target_os = "linux")]
     return Box::pin(async {
-        let mounts = rustv_std::rv_mounts().await?;
+        let mounts = await_rust(rustv_std::rv_mounts())?;
         linux::select(mounts.into_vec())
     });
     #[cfg(target_os = "macos")]
@@ -62,24 +72,10 @@ pub fn local() -> TaskFuture<Result<Listing, String>> {
     #[cfg(windows)]
     return Box::pin(rustv_std::worker(windows::list));
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-    Box::pin(async { Err("local volumes are unavailable on this platform".into()) })
+    Box::pin(async { err("local volumes are unavailable on this platform".into()) })
 }
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos", windows)))]
 mod tests {
-    use super::*;
-
-    #[test]
-    fn native_roots_are_absolute_and_distinct() {
-        let listing = rustv_std::block_on(local()).unwrap();
-        let mut roots = std::collections::HashSet::new();
-        for row in listing.p_volumes.as_slice() {
-            assert!(row.p_root.is_absolute());
-            assert!(roots.insert(&row.p_root));
-            assert!(row.p_filesystem.as_ref().is_none_or(|s| !s.is_empty()));
-        }
-        assert!(!roots.is_empty() || listing.p_filtered);
-        #[cfg(target_os = "macos")]
-        assert!(roots.iter().any(|root| root.as_os_str() == "/"));
-    }
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/pkg_volume_metrics_tests.rs"));
 }

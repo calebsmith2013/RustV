@@ -1,0 +1,153 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Aggregate local capacity and CPU time. No process list or child commands.
+// Each reading is independent and unsupported readings remain absent.
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/host_counters.rs"));
+
+#[cfg(target_os = "linux")]
+mod metric_text {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/sample_text.rs"));
+}
+
+#[cfg(any(target_os = "linux", test))]
+mod linux {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_metrics_linux.rs"));
+}
+#[cfg(target_os = "macos")]
+mod macos {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_metrics_macos.rs"));
+}
+#[cfg(windows)]
+mod windows {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_metrics_windows.rs"));
+}
+
+#[cfg(target_os = "linux")]
+use linux as platform;
+#[cfg(target_os = "macos")]
+use macos as platform;
+#[cfg(windows)]
+use windows as platform;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Memory {
+    pub int p_total,
+    pub int p_available,
+    pub option<int> p_swap_total,
+    pub option<int> p_swap_available,
+}
+
+impl Memory {
+    // Build the public memory record from already validated byte counts.
+    fn from_counters((total, available, swap, free): (int, int, option<int>, option<int>)) -> Self {
+        Self {
+            p_total: total,
+            p_available: available,
+            p_swap_total: swap,
+            p_swap_available: free,
+        }
+    }
+
+}
+
+#[cfg(any(test, windows, rustv_metric_fixture))]
+mod observed {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_metrics_observed.rs"));
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ticks {
+    pub int p_total,
+    pub int p_idle,
+    pub option<int> p_iowait,
+    pub option<int> p_steal,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Load {
+    pub f64 p_one,
+    pub f64 p_five,
+    pub f64 p_fifteen,
+}
+
+/// Take two samples around the application's own delay to compute utilization.
+pub fn cpu() -> option<Ticks> {
+    platform::cpu()
+}
+
+// Read physical memory and expose swap counters only when available.
+pub fn memory() -> option<Memory> {
+    platform::memory()
+}
+
+// Read whole seconds since startup when the platform supplies them.
+pub fn uptime() -> option<int> {
+    platform::uptime()
+}
+
+/// Machine-level CPU description. A missing topology field does not
+/// invalidate other readings. Logical CPUs can share a physical core.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Topology {
+    pub option<text> p_model,
+    pub option<int> p_physical_cores,
+    pub option<int> p_logical_processors,
+}
+
+/// Inspect the visible CPU topology without spawning a platform tool.
+/// Use parallelism() separately to size a worker pool.
+pub fn topology() -> Topology {
+    let online = logical_processors();
+    let (model, cores) = platform::processor_details(online);
+    Topology {
+        p_model: model,
+        p_physical_cores: rustv::rv__host_cores(cores, online),
+        p_logical_processors: online,
+    }
+}
+
+/// Number of logical processors online, independent of process quotas.
+pub fn logical_processors() -> option<int> {
+    platform::logical_processors().filter(|n| *n > 0)
+}
+
+/// Effective parallelism available to the calling process.
+pub fn parallelism() -> option<int> {
+    std::thread::available_parallelism()
+        .ok()
+        .map(|v| v.get() as int)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+unsafe extern "C" {
+    // Fill up to three floating-point load averages and return the count.
+    fn getloadavg(*mut f64 values, i32 count) -> i32;
+    // Request the system limit or page size for a platform-specific selector.
+    fn sysconf(i32 name) -> std::ffi::c_long;
+}
+
+// Return all three host load averages together or report an unavailable sample.
+pub fn load() -> option<Load> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let mut loads = [0.0; 3];
+        // SAFETY: getloadavg receives a writable array of exactly three doubles.
+        let count = unsafe { getloadavg(loads.as_mut_ptr(), 3) };
+        let (one, five, fifteen) =
+            rustv::rv__host_load(count.try_into().ok()?, loads[0], loads[1], loads[2])?;
+        some(Load { p_one: one, p_five: five, p_fifteen: fifteen })
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    none()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+mod platform {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_metrics_unsupported.rs"));
+}
+
+#[cfg(test)]
+mod tests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/pkg_host_metrics_tests.rs"));
+}

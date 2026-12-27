@@ -930,7 +930,7 @@ on POSIX hosts, a dangling symlink.
 
 ## Linux clock state
 
-The [clock package](../stdlib/packages/clock_metrics/lib.rs) uses one
+The [clock package](../stdlib/packages/clock_metrics/lib.rv) uses one
 zero-initialized `adjtimex` query on Linux GNU and musl. Keep the API
 read-only and preserve `TIME_ERROR` as an observed state. A failed or
 unsupported query returns no value. [The guide](../docs/api/clock_metrics.md)
@@ -997,7 +997,7 @@ or `cl /std:c11 /Zs tests/programs/packages/host_windows.c`. The package has
 no Cargo dependencies.
 On Linux, `core/system/metric_text.rv` budgets one extra byte and counts the
 first LF when reading one line. Open files with the package's existing
-platform checks. Only `stdlib/metric_text.rs` can discard a suffix from
+platform checks. Only `stdlib/modules/io/sample_text.rv` can discard a suffix from
 these single-use files. A shared cursor needs the buffered stream path.
 Unix prompt and size rules live in `core/io/io_read.rv`. Hold the
 stdin lock while `stdlib/modules/io/unix_terminal.rs` saves and restores
@@ -1021,16 +1021,16 @@ mirror ready, `make build/host_counters.rs` then
 
 ## Windows performance counters
 
-The [Windows package](../stdlib/packages/windows_metrics/lib.rs) returns
+The [Windows package](../stdlib/packages/windows_metrics/lib.rv) returns
 optional local measurements for three independently selected groups.
 [RustV sampling](../core/system/windows_counters.rv) selects fixed English
 paths, registers handles, shares one interval and checks counter status
 and range. Preserve disabled and missing slots so later values cannot
 shift to another field. `_counter_handles` keeps only integer indices in
 RustV. `_counter_readings` skips missing handles before formatting.
-The [PDH adapter](../stdlib/packages/windows_metrics/windows.rs) binds
+The [PDH adapter](../stdlib/packages/windows_metrics/windows.rv) binds
 `pdh` directly and owns the query and all native handles. Check the fixed
-double format with `x86_64-w64-mingw32-gcc -std=c11 -fsyntax-only tests/programs/packages/performance_layout.c`. The [worker](../stdlib/packages/windows_metrics/sample.rs) keeps
+double format with `x86_64-w64-mingw32-gcc -std=c11 -fsyntax-only tests/programs/packages/performance_layout.c`. The [worker](../stdlib/packages/windows_metrics/sample/counters.rv) keeps
 the timeout slot occupied until a stalled native call returns. See the [package guide](../docs/api/windows_metrics.md)
 for units and timeout behavior.
 
@@ -1044,14 +1044,14 @@ disabled, so the query fixtures check values independently.
 
 ## Pressure sources
 
-The [pressure package](../stdlib/packages/pressure_metrics/lib.rs)
+The [pressure package](../stdlib/packages/pressure_metrics/lib.rv)
 keeps system PSI separate from the current process's group and retains
 kernel text, including large counters and local `max` limits.
 [RustV scope selection](../core/system/pressure_scope.rv) validates one unified
 membership, decodes escaped mount paths once and ranks at most sixteen roots
 from the first 4,096 rows. Add a large member suffix only to retained paths.
 RustV selects the system files and checks both sides of a group sample
-for membership changes. The [worker](../stdlib/packages/pressure_metrics/scope.rs)
+for membership changes. The [worker](../stdlib/packages/pressure_metrics/scope/directory.rv)
 holds the selected directory until the check finishes. A migration after
 the first PID check discards the sample without trying a broader mount. Run `python3 tools/contracts.py stdlib.pressure_scope`
 and `make build/pressure_scope.rs build/mount_table.rs` before testing the host package. `pressure_metrics` forbids unsafe code. `core/fs/unix_open.rv` supplies the
@@ -1164,7 +1164,7 @@ Run `python3 tests/compiler/test_runner.py` and, after
 
 ## Local volume candidates
 
-[The package](../stdlib/packages/volume_metrics/lib.rs) returns native paths
+[The package](../stdlib/packages/volume_metrics/lib.rv) returns native paths
 for the existing `space_with_timeout` call. Enumeration runs on the SDK worker
 pool and never probes capacity. Keep `mount_table.rs` in `bootstrap/system.rs` so coverage probes can
 use `rustv_std`. The dependency-free `rustv_sys` returns raw fields to

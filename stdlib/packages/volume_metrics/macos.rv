@@ -1,0 +1,84 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::rustv;
+use std::{ffi::OsString, mem, os::unix::ffi::OsStringExt, path::PathBuf};
+#[cfg(any(target_os = "macos", rustv_metric_fixture))]
+use {super::{listing, Listing}, std::{io, ptr, sync::Arc}};
+
+// Darwin's 64-bit inode layout. Keep unused fields opaque and retain
+// the full native stride when asking for more than one row. Compare
+// with the installed system headers in tests/programs/packages/mount_layout.c.
+#[repr(C, align(8))]
+#[derive(Clone, Copy)]
+struct Mount {
+    [int; 8] before_flags,
+    u32 flags,
+    u32 subtype,
+    [u8; 16] kind,
+    [u8; 1024] path,
+    [u8; 1056] after_path,
+}
+
+const _: () = {
+    assert!(mem::size_of::<Mount>() == 2168 && mem::align_of::<Mount>() == 8);
+    assert!(mem::offset_of!(Mount, flags) == 64);
+    assert!(mem::offset_of!(Mount, kind) == 72);
+    assert!(mem::offset_of!(Mount, path) == 88);
+};
+
+#[cfg(all(target_os = "macos", not(rustv_metric_fixture)))]
+unsafe extern "C" {
+    // Count or fill a bounded array of cached mount records.
+    #[cfg_attr(any(target_arch = "x86", target_arch = "x86_64"), link_name = "getfsstat$INODE64")]
+    fn getfsstat(*mut Mount rows, i32 bytes, i32 flags) -> i32;
+}
+
+#[cfg(any(target_os = "macos", rustv_metric_fixture))]
+const MNT_NOWAIT: i32 = 2;
+
+// Decode one cached record without requiring a Unicode volume path.
+fn mount(&Mount row) -> result<rustv::rv__VolumeRoot, text> {
+    let (end, label, local) = rustv::rv__volume_darwin(
+        row.flags.into(), len(row.path) as int, len(row.kind) as int,
+        |path, i| u64::from(if path { row.path[i as usize] } else { row.kind[i as usize] }),
+    )?;
+    let root = PathBuf::from(OsString::from_vec(row.path[..end as usize].to_vec()));
+    let kind = label.and_then(|len| std::str::from_utf8(&row.kind[..len as usize]).ok());
+    ok(rustv::rv__VolumeRoot {
+        p_absolute: root.is_absolute(),
+        p_target: root,
+        p_kind: kind.map(str::to_owned),
+        p_local: local,
+    })
+}
+
+// Read the cached mount count and reject a table that changes size unexpectedly.
+#[cfg(any(target_os = "macos", rustv_metric_fixture))]
+pub(super) fn list() -> result<Listing, text> {
+    // SAFETY: a null buffer requests only the cached mount count.
+    let count = unsafe { getfsstat(ptr::null_mut(), 0, MNT_NOWAIT) };
+    if count < 0 {
+        return err(io::Error::last_os_error().to_string());
+    }
+    rustv::rv__volume_table(count as int, snapshot, |rows, i| mount(&rows[i as usize])).map(listing)
+}
+
+// Fill a bounded record buffer, preserving the reported number of entries.
+#[cfg(any(target_os = "macos", rustv_metric_fixture))]
+fn snapshot(int capacity) -> result<(Arc<list<Mount>>, int), text> {
+    // SAFETY: Mount consists entirely of integer fields and byte arrays.
+    let mut rows = list![unsafe { mem::zeroed::<Mount>() }; capacity as usize];
+    let bytes = i32::try_from(mem::size_of_val(rows.as_slice()))
+        .map_err(|_| "mount table exceeds the local volume limit")?;
+    // SAFETY: rows is aligned and owns bytes of writable storage.
+    let n = unsafe { getfsstat(rows.as_mut_ptr(), bytes, MNT_NOWAIT) };
+    if n < 0 {
+        return err(io::Error::last_os_error().to_string());
+    }
+    ok((Arc::new(rows), n as int))
+}
+
+#[cfg(test)]
+mod tests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/pkg_volume_metrics_macos_tests.rs"));
+}

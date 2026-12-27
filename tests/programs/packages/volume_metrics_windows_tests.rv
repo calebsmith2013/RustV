@@ -1,0 +1,25 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::*;
+
+#[test]
+fn fixed_and_ram_roots_only_in_drive_letter_order() {
+    let listed = select((1 << 2) | (1 << 25), |root| {
+        assert_eq!(root[1..], [58, 92, 0]);
+        match root[0] as u8 {
+            b'C' => 3,
+            b'Z' => 6,
+            _ => panic!("queried a drive outside the mask"),
+        }
+    });
+    let rows = listed.p_volumes.as_slice();
+    assert!(!listed.p_filtered);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].p_root.to_str(), Some("C:\\"));
+    assert_eq!(rows[1].p_root.to_str(), Some("Z:\\"));
+    for code in [0, 1, 2, 4, 5, 7] {
+        let skipped = select(1, |_| code);
+        assert!(skipped.p_filtered);
+        assert_eq!(skipped.p_volumes.len(), 0);
+    }
+}

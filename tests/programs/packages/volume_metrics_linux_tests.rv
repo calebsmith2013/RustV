@@ -1,0 +1,68 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::*;
+
+fn entry(&str path, &str kind) -> RvMount {
+    #[cfg(windows)]
+    let path = if path.starts_with('/') {
+        format!("C:{path}")
+    } else {
+        path.to_owned()
+    };
+    RvMount {
+        p_id: 1,
+        p_parent: 0,
+        p_root: "/".into(),
+        p_target: path.into(),
+        p_source: "/dev/example".into(),
+        p_kind: kind.into(),
+        p_major: 1,
+        p_minor: 2,
+    }
+}
+
+#[test]
+fn only_explicit_local_types_are_selected() {
+    let mut rows = list![entry("/", "ext4"), entry("/with spaces", "xfs")];
+    let all = select(rows.clone()).unwrap();
+    assert!(!all.p_filtered);
+    assert_eq!(all.p_volumes.len(), 2);
+    for kind in ["autofs", "nfs4", "cifs", "fuse.sshfs", "proc", "other"] {
+        push(rows, entry(&format!("/{kind}"), kind));
+    }
+    push(rows, entry("relative", "ext4"));
+    let partial = select(rows).unwrap();
+    assert!(partial.p_filtered);
+    assert_eq!(partial.p_volumes.len(), 2);
+    let last = &partial.p_volumes.as_slice()[1];
+    assert_eq!(last.p_root, entry("/with spaces", "xfs").p_target);
+    assert_eq!(last.p_filesystem.as_deref(), Some("xfs"));
+}
+
+#[test]
+fn a_local_layer_hidden_by_another_mount_is_skipped_in_either_order() {
+    let mut rows = list![entry("/data", "xfs"), entry("/data", "nfs")];
+    for _ in 0..2 {
+        let listing = select(rows.clone()).unwrap();
+        assert!(listing.p_filtered);
+        assert_eq!(listing.p_volumes.len(), 0);
+        rows.reverse();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn distinct_non_unicode_roots_never_merge() {
+    use std::os::unix::ffi::OsStrExt;
+    let rows = [b"/test-\xff", b"/test-\xfe"].map(|name| {
+        let mut row = entry("/", "ext4");
+        row.p_target = std::ffi::OsStr::from_bytes(name).into();
+        row
+    });
+    let listed = select(rows.to_vec()).unwrap();
+    assert!(!listed.p_filtered);
+    assert_eq!(listed.p_volumes.len(), 2);
+    for (actual, expected) in listed.p_volumes.as_slice().iter().zip(rows) {
+        assert_eq!(actual.p_root, expected.p_target);
+    }
+}

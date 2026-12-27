@@ -44,7 +44,13 @@ lists the reviewed operations. The main, portable and offline builds
 also lower shared timestamp, prefix and SQLite bindings from
 `tools/sdk_packages.py`'s `PACKAGE_SUPPORT`. Keep the same output names
 in `mk/library.mk`. Include the prefix reader for pressure metrics even
-when building without directory support. Track remaining platform and
+when building without directory support. For the clock and host readers
+the optional `rustv_std` dependency is enabled only for SDK probes. Shared
+platform adapters are exercised once in `stdlib.metric_adapters` against
+bounded replies. `tests/contracts/metric_devices.rv` links these as a separate
+library with `rustv_metric_fixture` set. Leave the SDK copies of those adapters
+unprobed to avoid crediting a simulated call to a live provider.
+`stdlib.sdk_metrics` samples the real platform. Track remaining platform and
 database dependencies separately. Run `python3 tests/contract_runner.py` and the
 [package checks](../docs/contract-tests.md#measure-bundled-sdk-packages).
 Add a new package to the measured SDK only after its tests and review

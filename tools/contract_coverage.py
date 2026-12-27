@@ -55,7 +55,20 @@ CODEC_ADAPTERS = {
 # OS-specific PCM drivers link separately from the safe playback host.
 # Rebuild them from the same snapshot even on hosts that cannot run them.
 PCM_OUTPUTS = {"rustv_audio_device.rs", "pcm_alsa.rs", "pcm_audio_queue.rs", "pcm_wave_out.rs", "pcm_unavailable.rs"}
-STANDALONE_OUTPUTS = {*CODEC_MODULES, *CODEC_ADAPTERS, "block_io.rs", *PCM_OUTPUTS}
+# Darwin and Windows providers also run against fixed in-process calls in
+# the metrics fixture. Attribute each adapter there exactly once. Kernel
+# code keeps its separate portable tests. Linux runs through the real SDK.
+METRIC_ADAPTERS = {
+    "host_metrics_observed.rs": "stdlib/packages/host_metrics/observed.rv",
+    "host_metrics_unsupported.rs": "stdlib/packages/host_metrics/unsupported.rv",
+    "host_metrics_windows.rs": "stdlib/packages/host_metrics/windows.rv",
+    "host_metrics_macos.rs": "stdlib/packages/host_metrics/macos.rv",
+    "volume_metrics_windows.rs": "stdlib/packages/volume_metrics/windows.rv",
+    "volume_metrics_macos.rs": "stdlib/packages/volume_metrics/macos.rv",
+    "windows_metrics_sample.rs": "stdlib/packages/windows_metrics/sample/counters.rv",
+    "windows_metrics_windows.rs": "stdlib/packages/windows_metrics/windows.rv",
+}
+STANDALONE_OUTPUTS = {*CODEC_MODULES, *CODEC_ADAPTERS, "block_io.rs", *PCM_OUTPUTS, *METRIC_ADAPTERS}
 
 
 def worker_environment(parent, *, timed=False):
@@ -552,7 +565,8 @@ def compile_sdk(sdk, stage):
     command = ["cargo", "build", "--offline", "--locked", "--config", BUILD / "vendor.toml",
                "--config", "paths=" + json.dumps([str(patched)]), "--config", "profile.dev.opt-level=0",
                "--manifest-path", ROOT / "stdlib/Cargo.toml", "--target-dir", target,
-               "--message-format=json-render-diagnostics", "--features", "rustv_temp/contract-probes",
+               "--message-format=json-render-diagnostics", "--features",
+               "rustv_temp/contract-probes,clock_metrics/rustv_std,host_metrics/rustv_std",
                *[arg for name in crates + packages for arg in ("-p", name)]]
     # Follow Cargo's artifact records. Some toolchains use per-crate output
     # directories and keeping old artifacts on the search path is unreliable.

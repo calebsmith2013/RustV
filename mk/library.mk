@@ -264,13 +264,32 @@ build/task_error.rs: stdlib/modules/task/task_error.rv
 # Package entry points are separate from similarly named core kernels.
 RUSTV_PACKAGES := $(notdir $(patsubst %/lib.rv,%,$(sort $(wildcard stdlib/packages/*/lib.rv))))
 PACKAGE_ADAPTERS := $(addprefix build/pkg_,$(addsuffix .rs,$(RUSTV_PACKAGES)))
-PACKAGE_TESTS := $(addprefix build/pkg_,$(addsuffix _tests.rs,$(RUSTV_PACKAGES)))
+PACKAGE_TESTS := $(patsubst tests/programs/packages/%.rv,build/pkg_%.rs,$(sort \
+    $(wildcard tests/programs/packages/*_tests.rv)))
 $(PACKAGE_ADAPTERS): build/pkg_%.rs: stdlib/packages/%/lib.rv
 $(PACKAGE_TESTS): build/pkg_%_tests.rs: tests/programs/packages/%_tests.rv
 build/entry_stamp.rs: stdlib/packages/file_metadata/stamp.rv
 build/read_prefix.rs: stdlib/modules/io/read_prefix.rv
 build/sqlite_binding.rs: stdlib/packages/sqlite/binding.rv
 PACKAGE_ADAPTERS += build/entry_stamp.rs build/read_prefix.rs build/sqlite_binding.rs
+build/host_metrics_linux.rs: stdlib/packages/host_metrics/linux.rv
+build/host_metrics_macos.rs: stdlib/packages/host_metrics/macos.rv
+build/host_metrics_observed.rs: stdlib/packages/host_metrics/observed.rv
+build/host_metrics_unsupported.rs: stdlib/packages/host_metrics/unsupported.rv
+build/host_metrics_windows.rs: stdlib/packages/host_metrics/windows.rv
+build/pressure_metrics_linux.rs: stdlib/packages/pressure_metrics/linux.rv
+build/pressure_metrics_scope.rs: stdlib/packages/pressure_metrics/scope/directory.rv
+build/sample_text.rs: stdlib/modules/io/sample_text.rv
+build/volume_metrics_linux.rs: stdlib/packages/volume_metrics/linux.rv
+build/volume_metrics_macos.rs: stdlib/packages/volume_metrics/macos.rv
+build/volume_metrics_windows.rs: stdlib/packages/volume_metrics/windows.rv
+build/windows_metrics_sample.rs: stdlib/packages/windows_metrics/sample/counters.rv
+build/windows_metrics_windows.rs: stdlib/packages/windows_metrics/windows.rv
+PACKAGE_ADAPTERS += build/host_metrics_linux.rs build/host_metrics_macos.rs build/host_metrics_observed.rs \
+    build/host_metrics_unsupported.rs build/host_metrics_windows.rs build/pressure_metrics_linux.rs \
+    build/pressure_metrics_scope.rs build/sample_text.rs build/volume_metrics_linux.rs \
+    build/volume_metrics_macos.rs build/volume_metrics_windows.rs build/windows_metrics_sample.rs \
+    build/windows_metrics_windows.rs
 SDK_INPUTS += bootstrap/native_package.rs
 
 # Native Cargo roots have the package name. Sibling platform drivers

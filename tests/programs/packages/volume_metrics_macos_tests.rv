@@ -1,0 +1,25 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::*;
+use std::os::unix::ffi::OsStrExt;
+
+#[test]
+fn cached_names_preserve_bytes_and_use_the_native_stride() {
+    let mut rows = [unsafe { mem::zeroed::<Mount>() }; 2];
+    rows[0].flags = 0x1001;
+    rows[0].path[..4].copy_from_slice(&[47, 255, 0, 65]);
+    rows[0].kind[..4].copy_from_slice(b"apfs");
+    rows[1].path[..2].copy_from_slice(b"/x");
+    rows[1].kind[0] = 255;
+    let first = mount(&rows[0]).unwrap();
+    let next = mount(&rows[1]).unwrap();
+    assert!(first.p_local && first.p_absolute && !next.p_local);
+    assert_eq!(first.p_target.as_os_str().as_bytes(), &[47, 255]);
+    assert_eq!(first.p_kind.as_deref(), Some("apfs"));
+    assert_eq!(next.p_target, PathBuf::from("/x"));
+    assert_eq!(next.p_kind, None);
+    rows[1].path.fill(65);
+    assert!(mount(&rows[1]).is_err());
+    rows[1].path[0] = 0;
+    assert!(mount(&rows[1]).is_err());
+}

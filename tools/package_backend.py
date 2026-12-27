@@ -91,7 +91,8 @@ compat_files.extend((compat / "src").glob("*.rs"))
 compat_files.extend((compat / "tests").glob("*.rs"))
 for source in [*compat_files, *port.glob("*.rv"), *(port/"examples").glob("*.rv"), *(source for source in (port/"gui").rglob("*") if source.is_file()), *(port/"storage").glob("*.rs"), *(port/"storage").glob("*.rv"), port/"LICENSE",
                root/"bootstrap/native_package.rs", root/"stdlib/modules/io/read_prefix.rv",
-               *sorted((root/"stdlib/packages").glob("*/*.rv")),
+               root/"stdlib/modules/io/sample_text.rv",
+               *sorted((root/"stdlib/packages").rglob("*.rv")),
                *sorted((root/"tests/programs/packages").glob("*_tests.rv")),
                *sorted((root/"stdlib/packages").glob("*/*.rs")),
                *sorted((root/"stdlib/packages").glob("*/*/tests.rs")),

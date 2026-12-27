@@ -1,0 +1,59 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Bounded, read-only Linux pressure sources for portable applications.
+// Keep the kernel text so callers can choose windows, units and precision.
+// A process scope and a procfs view are always separate observations.
+
+use rustv_std::prelude::TaskFuture;
+
+#[cfg(target_os = "linux")]
+mod linux {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/pressure_metrics_linux.rs"));
+}
+#[cfg(any(target_os = "linux", test))]
+mod scope {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/pressure_metrics_scope.rs"));
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Pressure {
+    pub option<text> p_cpu,
+    pub option<text> p_memory,
+    pub option<text> p_io,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Group {
+    pub bool p_non_root,
+    pub Pressure p_pressure,
+    pub option<text> p_memory_current,
+    pub option<text> p_memory_max,
+    pub option<text> p_cpu_max,
+    pub option<text> p_cpu_stat,
+}
+
+/// Request only the procfs files needed by the caller. In a container
+/// these can show stalls across a wider scope than the current group.
+pub fn system(bool cpu, bool memory, bool io) -> TaskFuture<Pressure> {
+    #[cfg(target_os = "linux")]
+    return Box::pin(rustv_std::worker(move || linux::system(cpu, memory, io)));
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (cpu, memory, io);
+        Box::pin(async { Pressure::default() })
+    }
+}
+
+/// Read the caller's verified cgroup v2 files. A move during sampling
+/// invalidates the result. Missing controllers remain absent independently.
+pub fn current_group() -> TaskFuture<option<Group>> {
+    #[cfg(target_os = "linux")]
+    return Box::pin(rustv_std::worker(linux::current_group));
+    #[cfg(not(target_os = "linux"))]
+    Box::pin(async { none() })
+}
+
+#[cfg(test)]
+mod tests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/pkg_pressure_metrics_tests.rs"));
+}

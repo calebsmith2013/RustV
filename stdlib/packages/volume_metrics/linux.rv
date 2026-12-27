@@ -1,0 +1,20 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{candidates, rustv, Listing};
+use rustv_std::RvMount;
+
+// Retain unambiguous local mount points and preserve the native root names.
+pub(super) fn select(list<RvMount> mounts) -> result<Listing, text> {
+    let rows = mounts.into_iter().map(|row| rustv::rv__VolumeRoot {
+        p_absolute: row.p_target.is_absolute(),
+        p_target: row.p_target,
+        p_kind: some(row.p_kind),
+        p_local: false,
+    });
+    candidates(rows.collect(), false)
+}
+
+#[cfg(test)]
+mod tests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/pkg_volume_metrics_linux_tests.rs"));
+}

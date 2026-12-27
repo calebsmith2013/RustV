@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk clock_metrics;
+use sdk host_metrics;
+use sdk volume_metrics;
+use sdk pressure_metrics;
+use sdk windows_metrics;
+use std env;
+use std text;
+use std test;
+
+// Request optional observations in different combinations. Each reading is
+// a snapshot, so avoid equalities across samples on a changing system.
+fn test_metric_host() -> result<unit> {
+    trials(|mask| {
+        if (mask & 1) != 0 {
+            if let some(value) = host_metrics.memory() {
+                test.expect(value.total > 0 && value.available <= value.total,"physical bytes");
+                if let some(free) = value.swap_available {
+                    test.expect(free <= option_ok_or(value.swap_total,"no swap capacity")?,"swap bytes");
+                }
+            }
+            if let some(cpu) = host_metrics.cpu() {
+                test.expect(cpu.idle <= cpu.total,"aggregate idle time");
+            }
+        }
+        if (mask & 2) != 0 {
+            if let some(count) = host_metrics.logical_processors() {
+                test.expect(count > 0,"logical processors");
+            }
+            if let some(parallel) = host_metrics.parallelism() {
+                test.expect(parallel > 0,"effective parallelism");
+            }
+            let cpu = host_metrics.topology();
+            test.expect(cpu.model != some(""),"blank processor name");
+            if let some(cores) = cpu.physical_cores {
+                test.expect(cores > 0 && cores <= option_unwrap_or(cpu.logical_processors,cores),"physical cores");
+            }
+        }
+        if (mask & 4) != 0 {
+            if let some(seconds) = host_metrics.uptime() {
+                // Linux and Windows expose elapsed boot time, independent of wall clock adjustments.
+                if env.os() == "linux" || env.os() == "windows" {
+                    if let some(later) = host_metrics.uptime() {
+                        test.expect(later >= seconds,"uptime moved backwards");
+                    }
+                }
+            }
+            if let some(average) = host_metrics.load() {
+                test.expect(average.one >= 0.0f64 && average.five >= 0.0f64 &&
+                    average.fifteen >= 0.0f64,"negative load");
+            }
+        }
+        if (mask & 8) != 0 {
+            if let some(clock) = clock_metrics.linux_discipline() {
+                test.equal(env.os(),"linux");
+                test.expect(clock.state <= 5 && clock.status_flags <= 0xffffffff,"clock observation");
+                test.equal(clock.synchronized,clock.state != 5 && (clock.status_flags & 64) == 0);
+            }
+        }
+        ok(())
+    })
+}
+
+// Check the byte limit without exposing any of the local counter text.
+fn metric_bounded(option<text> value) -> bool {
+    if let some(raw) = value { return text.byte_len(raw) <= 16384; }
+    true
+}
+
+// Unselected groups stay absent even when a selected controller is missing.
+fn test_metric_pressure() -> result<unit> {
+    trials(|mask| {
+        let cpu = (mask & 1) != 0;
+        let memory = (mask & 2) != 0;
+        let io = (mask & 4) != 0;
+        let pressure = await_rust(pressure_metrics.system(cpu,memory,io));
+        let linux = env.os() == "linux";
+        test.expect((linux && cpu || !is_some(pressure.cpu)) && metric_bounded(pressure.cpu),"CPU pressure");
+        test.expect((linux && memory || !is_some(pressure.memory)) && metric_bounded(pressure.memory),"memory pressure");
+        test.expect((linux && io || !is_some(pressure.io)) && metric_bounded(pressure.io),"I/O pressure");
+        if (mask & 8) != 0 {
+            if let some(group) = await_rust(pressure_metrics.current_group()) {
+                test.expect(linux && metric_bounded(group.pressure.cpu) && metric_bounded(group.pressure.memory) &&
+                    metric_bounded(group.pressure.io),"group pressure");
+                test.expect(metric_bounded(group.memory_current) && metric_bounded(group.memory_max) &&
+                    metric_bounded(group.cpu_max) && metric_bounded(group.cpu_stat),"group limits");
+            }
+        }
+        // No Windows provider query is needed for the empty selection.
+        let selected = env.os() != "windows";
+        let counters = await_rust(windows_metrics.performance(selected && cpu,selected && memory,selected && io));
+        test.expect(!is_some(counters),"no provider or no counters");
+        ok(())
+    })
+}
+
+// Exercise both traversal orders while retaining platform-native paths.
+// Lossless conversion can fail for a non-Unicode volume name.
+fn test_metric_volumes() -> result<unit> {
+    trials(|mask| {
+        let result = await_rust(volume_metrics.local());
+        if env.os() != "windows" && env.os() != "linux" && env.os() != "macos" {
+            if let ok(listing) = result { return err("unexpected volume provider"); }
+            return ok(());
+        }
+        let listing = result?;
+        let roots = listing.volumes;
+        let size = list_len(roots);
+        test.expect(size != 0 || listing.filtered,"no roots or exclusions");
+        let mut seen = map<text,bool>();
+        for i in 0..size {
+            let index = if (mask & 1) == 0 { i } else { size - 1 - i };
+            let row = roots[index];
+            if let ok(root) = path_text(row.root) {
+                test.expect(root != "" && !map_contains(seen,root),"duplicate or empty root");
+                put(seen,root,true);
+            }
+            test.expect(row.filesystem != some(""),"empty volume type");
+        }
+        ok(())
+    })
+}

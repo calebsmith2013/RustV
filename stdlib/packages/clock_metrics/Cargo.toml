@@ -12,4 +12,12 @@ precompiled-deps = true
 compatible-sdk-versions = ["0.0.2"]
 
 [lib]
-path = "lib.rs"
+path = "../../../bootstrap/native_package.rs"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unsafe_code = "deny"
+
+# Only the coverage configuration records hits in the shared runtime.
+[dependencies]
+rustv_std = { path = "../..", optional = true }

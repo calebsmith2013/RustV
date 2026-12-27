@@ -1,0 +1,24 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::*;
+
+#[test]
+fn no_groups_never_starts_a_query() {
+    assert_eq!(rustv_std::block_on(performance(false, false, false)), None);
+}
+
+#[cfg(not(windows))]
+#[test]
+fn other_platforms_do_not_invent_windows_data() {
+    assert_eq!(rustv_std::block_on(performance(true, true, true)), None);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_native_cpu_query_never_populates_unrequested_fields() {
+    if let some(data) = rustv_std::block_on(performance(true, false, false)) {
+        assert_eq!(data.p_available_mb, None);
+        assert_eq!(data.p_reads_per_second, None);
+        assert!(data.p_cpu_percent.is_some() || data.p_queue_length.is_some());
+    }
+}

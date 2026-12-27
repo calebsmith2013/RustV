@@ -1,6 +1,7 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Resolve the calling process's unified hierarchy in its own mount view.
-//! Keep mount selection independent of native calls for fixture tests.
+// Resolve the calling process's unified hierarchy in its own mount view.
+// Keep mount selection independent of native calls for fixture tests.
 use super::{Group, Pressure};
 
 #[cfg(test)]
@@ -9,15 +10,18 @@ pub(super) const FILE_LIMIT: usize = 16 * 1024;
 include!(concat!(env!("RUSTV_CORE_DIR"), "/pressure_scope.rs"));
 
 #[cfg(target_os = "linux")]
-#[path = "../../metric_text.rs"]
-pub(super) mod metric_text;
+pub(super) mod metric_text {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/sample_text.rs"));
+}
 
 pub(super) trait Directory {
-    fn text(&self, file: &str, limit: usize) -> Option<String>;
+    // Read the named observation within the supplied byte limit.
+    fn text(&self, &str file, usize limit) -> option<text>;
 }
 
 impl From<rustv::rv__PressureData> for Pressure {
-    fn from(data: rustv::rv__PressureData) -> Self {
+    // Preserve each independently available pressure field.
+    fn from(rustv::rv__PressureData data) -> Self {
         Self {
             p_cpu: data.p_cpu,
             p_memory: data.p_memory,
@@ -26,14 +30,15 @@ impl From<rustv::rv__PressureData> for Pressure {
     }
 }
 
+// Share the pressure directory between requested observations.
 pub(super) fn read_system<D: Directory>(
-    cpu: bool,
-    memory: bool,
-    io: bool,
-    open: impl Fn() -> Option<D>,
+    bool cpu,
+    bool memory,
+    bool io,
+    impl Fn() -> option<D> open,
 ) -> Pressure {
     // Open at most once and skip the native lookup when no group was requested.
-    let mut source = None;
+    let mut source = none();
     rustv::rv__pressure_system(cpu, memory, io, |name, limit| {
         let dir = source.get_or_insert_with(&open);
         dir.as_ref()?.text(&name, limit as usize)
@@ -41,25 +46,26 @@ pub(super) fn read_system<D: Directory>(
     .into()
 }
 
+// Read from one selected group and check membership again before returning it.
 pub(super) fn read_group<D: Directory>(
-    process: &impl Directory,
-    pid: u32,
-    open: impl Fn(&str) -> Option<D>,
-) -> Option<Group> {
+    &impl Directory process,
+    u32 pid,
+    impl Fn(&str) -> option<D> open,
+) -> option<Group> {
     // Both callbacks share the same open directory throughout a sample.
-    let selected = std::cell::RefCell::new(None);
+    let selected = std::cell::RefCell::new(none());
     let group = rustv::rv__pressure_group(
         pid.into(),
         |file, limit| process.text(&file, limit as usize),
         |path| {
             let dir = open(&path);
-            let found = dir.is_some();
+            let found = is_some(dir);
             selected.replace(dir);
             found
         },
         |file, limit| selected.borrow().as_ref()?.text(&file, limit as usize),
     )?;
-    Some(Group {
+    some(Group {
         p_non_root: group.p_non_root,
         p_pressure: group.p_pressure.into(),
         p_memory_current: group.p_memory_current,
@@ -70,4 +76,6 @@ pub(super) fn read_group<D: Directory>(
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/pkg_pressure_metrics_scope_tests.rs"));
+}

@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use super::Performance;
 use std::{
@@ -12,31 +13,35 @@ use std::{
 include!(concat!(env!("RUSTV_CORE_DIR"), "/windows_counters.rs"));
 
 pub(super) trait Counters {
-    fn add(&mut self, path: &str) -> Option<usize>;
+    // Attach one counter by English name and return a query-local index.
+    fn add(&mut self, &str path) -> option<usize>;
+    // Collect the next observation for every attached counter.
     fn collect(&mut self) -> bool;
-    fn formatted(&self, handle: usize) -> Option<(u32, f64)>;
+    // Read the provider status and value for one attached counter.
+    fn formatted(&self, usize handle) -> option<(u32, f64)>;
 }
 
+// Take a shared pair of observations and preserve each valid field independently.
 pub(super) fn read<Q: Counters>(
-    query: &mut Q,
-    cpu: bool,
-    memory: bool,
-    disk: bool,
-    wait: impl FnMut(),
-) -> Option<Performance> {
+    &mut Q query,
+    bool cpu,
+    bool memory,
+    bool disk,
+    impl FnMut() wait,
+) -> option<Performance> {
     let (handles, active) = rustv::rv__counter_handles(cpu, memory, disk, |path| {
-        query.add(&path).map(|index| index as u64)
+        query.add(&path).map(|index| index as int)
     });
     if !rustv::rv__counter_interval(active, || query.collect(), wait) {
-        return None;
+        return none();
     }
     let values = rustv::rv__counter_readings(handles, |index| {
         let (status, value) = query.formatted(usize::try_from(index).ok()?)?;
-        Some((u64::from(status), value))
+        some((u64::from(status), value))
     })?;
     let [cpu, queue, available, pages, reads, writes, latency]: [_; 7] =
         values.into_vec().try_into().ok()?;
-    Some(Performance {
+    some(Performance {
         p_cpu_percent: cpu,
         p_queue_length: queue,
         p_available_mb: available,
@@ -49,24 +54,26 @@ pub(super) fn read<Q: Counters>(
 
 // Some providers can stall inside a native call. Bound the caller's wait
 // and keep the slot occupied until that call really returns.
-#[cfg(windows)]
+#[cfg(any(windows, rustv_metric_fixture))]
 pub(super) fn bounded(
-    work: impl FnOnce() -> Option<Performance> + Send + 'static,
-) -> Option<Performance> {
+    impl FnOnce() -> option<Performance> + Send + 'static work,
+) -> option<Performance> {
     static ACTIVE: AtomicBool = AtomicBool::new(false);
     with_slot(&ACTIVE, Duration::from_secs(3), work)
 }
 
+// Limit concurrency to one provider call, including after a caller timeout.
 fn with_slot(
-    active: &'static AtomicBool,
-    limit: Duration,
-    work: impl FnOnce() -> Option<Performance> + Send + 'static,
-) -> Option<Performance> {
+    &'static AtomicBool active,
+    Duration limit,
+    impl FnOnce() -> option<Performance> + Send + 'static work,
+) -> option<Performance> {
     if active.swap(true, Ordering::AcqRel) {
-        return None;
+        return none();
     }
     struct Slot(&'static AtomicBool);
     impl Drop for Slot {
+        // Make the worker slot available once the native operation has actually ended.
         fn drop(&mut self) {
             self.0.store(false, Ordering::Release);
         }
@@ -84,4 +91,6 @@ fn with_slot(
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/pkg_windows_metrics_sample_tests.rs"));
+}

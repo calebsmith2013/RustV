@@ -668,7 +668,7 @@ suites or release readiness. For full reports, omit `--focused`.
 
 ## Measure bundled SDK packages
 
-Test Lab lists the native RustV exports of nine `use sdk` packages. In
+Test Lab lists the native RustV exports of fourteen `use sdk` packages. In
 **Browse**, search for `gzip.decompress` to jump to its tests. In the
 library coverage view, open `stdlib/packages/gzip/lib.rv` to see which
 functions ran. Use the same steps for the other packages.
@@ -684,17 +684,32 @@ functions ran. Use the same steps for the other packages.
 | [local_http](api/local_http.md) | A loopback request receives one reply. Callers can repeat shutdown. |
 | [sqlite](api/sqlite.md) | A reader sees one committed header and bounded set of rows. |
 | [sqlite_store](api/sqlite_store.md) | An unexpected row count rolls back all changes in the transaction. |
+| [clock_metrics](api/clock_metrics.md) | Unsynchronized status and a clock fault both override a successful query. |
+| [host_metrics](api/host_metrics.md) | Physical, swap, core and tick counters stay within their reported totals. |
+| [pressure_metrics](api/pressure_metrics.md) | Unselected controllers remain absent. Each sampled file has a byte limit. |
+| [volume_metrics](api/volume_metrics.md) | The same root never occurs twice, including after a reverse walk. |
+| [windows_metrics](api/windows_metrics.md) | A disabled group stays empty even when another group returns data. |
+
+[Live observations](../tests/contracts/stdlib/sdk_metrics.rv) use the current machine.
+The [adapter test](../tests/contracts/stdlib/metric_adapters.rv) supplies repeatable
+Windows and Darwin records inside the test process, including failed queries,
+growing tables and malformed lengths. These samples exercise the real conversion
+code and resource cleanup. Run the [native package checks](../tests/programs/packages/README.md)
+on each target to verify its OS bindings.
 
 Build Test Lab and measure these packages together.
 
 ```sh
 make compiler build/rustv2 build/contracts/test-lab
 python3 tools/contracts.py stdlib.filesystem stdlib.compression stdlib.sdk_records \
+    stdlib.sdk_metrics stdlib.metric_adapters \
     --stage 2 --cases 128 --sdk-coverage --timeout 3600 \
     --report build/contracts/packages.json
 build/contracts/test-lab --verify-checks stdlib.gzip stdlib.zip_writer \
     stdlib.temp_space stdlib.directory_tree stdlib.directory_reader stdlib.file_metadata \
-    stdlib.local_http stdlib.sqlite stdlib.sqlite_store build/contracts/packages.json
+    stdlib.local_http stdlib.sqlite stdlib.sqlite_store stdlib.clock_metrics \
+    stdlib.host_metrics stdlib.pressure_metrics stdlib.volume_metrics stdlib.windows_metrics \
+    build/contracts/packages.json
 ```
 
 The JSON field `sdk_exports` counts public package functions separately

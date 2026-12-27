@@ -1,0 +1,49 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{Listing, Volume};
+
+// Read the drive mask before requesting the type of each occupied letter.
+#[cfg(any(windows, rustv_metric_fixture))]
+pub(super) fn list() -> result<Listing, text> {
+    #[cfg(not(rustv_metric_fixture))]
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        // Return the mask of assigned drive letters.
+        fn GetLogicalDrives() -> u32;
+        // Classify the supplied NUL-terminated wide drive root.
+        fn GetDriveTypeW(*const u16 root) -> u32;
+    }
+
+    // SAFETY: GetLogicalDrives has no pointer arguments.
+    let mask = unsafe { GetLogicalDrives() };
+    if mask == 0 {
+        return err(std::io::Error::last_os_error().to_string());
+    }
+    ok(select(mask, |root| {
+        // SAFETY: root is a NUL-terminated wide X:\ path for this call.
+        unsafe { GetDriveTypeW(root.as_ptr()) }
+    }))
+}
+
+// Build wide drive names and retain fixed and RAM-backed volumes.
+fn select(u32 mask, impl Fn(&[u16; 4]) -> u32 kind) -> Listing {
+    let (roots, filtered) = super::rustv::rv__volume_drives(mask.into(), |root| {
+        // The RustV walker supplies an ASCII drive letter, colon and
+        // backslash. Keep the trailing NUL in the host buffer.
+        let mut wide = [0u16; 4];
+        for (slot, unit) in wide[..3].iter_mut().zip(root.encode_utf16()) {
+            *slot = unit;
+        }
+        kind(&wide).into()
+    });
+    let volumes = roots.into_vec().into_iter().map(|root| Volume {
+        p_root: root,
+        p_filesystem: none(),
+    });
+    Listing::new(volumes.collect(), filtered)
+}
+
+#[cfg(test)]
+mod tests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/pkg_volume_metrics_windows_tests.rs"));
+}

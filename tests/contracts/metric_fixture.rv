@@ -1,0 +1,24 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Compile with unsafe code forbidden. Only the separately linked
+// fixture library writes the native caller's output buffers.
+use rustv_std::prelude::*;
+mod host {
+    // The worker returns the subset of groups with validated fields.
+    pub async fn rv_sample_metrics(int mask, int fault) -> result<(int,int), text> {
+        rustv_metric_devices::sample(mask, fault)
+    }
+}
+
+include!("contract.rs");
+
+// Report the ordinary trial markers, including for a single replay.
+fn main() -> std::process::ExitCode {
+    if let err(problem) = rustv_std::block_on(rv_test_metric_adapters()) {
+        eprintln!("{problem}");
+        eprintln!("FAILED  test_metric_adapters");
+        return std::process::ExitCode::FAILURE;
+    }
+    eprintln!("ok  test_metric_adapters");
+    std::process::ExitCode::SUCCESS
+}

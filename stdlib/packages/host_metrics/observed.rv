@@ -1,0 +1,15 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{Memory, rustv};
+
+impl Memory {
+    // Validate the physical and optional swap observations before exposing them.
+    pub(super) fn checked(
+        int total,
+        int available,
+        option<int> capacity,
+        option<int> free,
+    ) -> option<Self> {
+        rustv::rv__host_memory(total, available, capacity, free).map(Self::from_counters)
+    }
+}

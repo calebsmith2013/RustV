@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std math;
+
+// The native harness also checks memory and mount records with mismatched
+// sizes. Return both the selected groups and the count of valid fields.
+host fn sample_metrics(int mask, int fault) -> result<(int,int)>;
+
+fn test_metric_adapters() -> result<unit> {
+    trials(|n| {
+        let groups = n & 7;
+        let fault = draw(n,1)%8;
+        let (present,count) = sample_metrics(groups,fault)?;
+        let expected = if fault <= 3 { groups } else { 0 };
+        let fields = 2 * math.count_ones(expected) + ((expected >> 2) & 1);
+        if present != expected || count != fields {
+            return err("missing or unselected group reached the caller");
+        }
+        ok(())
+    })
+}

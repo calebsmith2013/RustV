@@ -178,6 +178,9 @@ for suite_name, required in {
                              "core/compression/snappy.rv", *contract_coverage.CODEC_ADAPTERS.values()},
     "stdlib.channel_errors": {"stdlib/modules/task/task_error.rv", "tests/contracts/channel_fixture.rv"},
     "stdlib.parquet_records": {"tests/contracts/parquet_fixture.rv"},
+    "stdlib.metric_adapters": {"tests/contracts/metric_fixture.rv", "tests/contracts/metric_devices.rv",
+                               "core/system/host_counters.rv", "core/system/volume_roots.rv",
+                               "core/system/windows_counters.rv", *contract_coverage.METRIC_ADAPTERS.values()},
     "stdlib.socket_io": {"stdlib/modules/net/socket_io.rv", "tests/contracts/socket_fixture.rv"},
     "stdlib.web_adapters": {"stdlib/modules/color/adapter.rv", "stdlib/modules/raster/adapter.rv",
                             "stdlib/modules/sdl/stream.rv", "tests/contracts/web_stream.rv",
@@ -207,6 +210,8 @@ assert report["sdk_exports"] == len(public_sdk) and not public_sdk.intersection(
 assert report["stdlib"] == sum(map(len, contract_coverage.standard_functions().values()))
 for suite_name, groups in {"stdlib.compression": ("gzip", "zip_writer"),
                            "stdlib.filesystem": ("temp_space", "directory_tree"),
+                           "stdlib.sdk_metrics": ("host_metrics", "volume_metrics", "windows_metrics",
+                                                  "pressure_metrics", "clock_metrics"),
                            "stdlib.sdk_records": ("directory_reader", "file_metadata", "local_http",
                                                   "sqlite", "sqlite_store")}.items():
     package_suite, = contracts.select(report["suites"], [suite_name])
@@ -399,6 +404,7 @@ for stem, targets in {
     "pcm_output": {"wav.encode_pcm16"},
     "socket_io": {"bytes.concat"},
     "codec_streams": {"bytes.concat"},
+    "metric_adapters": {"math.count_ones"},
     "web_adapters": {"bytes.join", "bytes.from_octets"},
     "time_zones": {"time.zone_offset", "time.format_zoned"},
     "url_inputs": {"url.host", "url.ip", "url.parse", "url.resolve",
@@ -1656,6 +1662,11 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([streams], replay, None, frozen)
     assert streams["passed"], streams["error"]
     assert streams["results"]["test_codec_streams"]["inputs"] == 1
+    devices, = contracts.select(report["suites"], ["stdlib.metric_adapters"])
+    assert devices["properties"] == ["test_metric_adapters"]
+    contracts.run_batch([devices], replay, None, frozen)
+    assert devices["passed"], devices["error"]
+    assert devices["results"]["test_metric_adapters"]["inputs"] == 1
     contracts.run_batch([wire], replay, None, frozen)
     assert wire["passed"], wire["error"]
     assert wire["results"]["test_socket_vector_prefix"]["inputs"] == 1

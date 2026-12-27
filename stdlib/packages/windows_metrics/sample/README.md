@@ -1,5 +1,8 @@
-# Windows sampling checks
+# Windows performance samples
 
-[tests.rs](tests.rs) checks sample handling in
-[the Windows metrics package](../lib.rs). Use the
-[package guide](../README.md) for supported counters and example calls.
+[Counter sampling](counters.rv) shares the interval across all selected groups.
+Each field retains its own validity. A timed-out native worker occupies its
+slot until the provider returns.
+[Provider tests](../../../../tests/programs/packages/windows_metrics_sample_tests.rv)
+cover invalid readings, missing groups and stalled calls.
+See [performance counters](../README.md) for the public interface.

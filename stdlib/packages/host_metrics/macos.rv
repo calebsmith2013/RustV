@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{rustv, Memory, Ticks};
 use std::{
@@ -16,16 +17,21 @@ const SC_PAGESIZE: i32 = 29;
 #[repr(C, align(8))]
 struct VmStats([u32; 38]);
 
+#[cfg(not(rustv_metric_fixture))]
 unsafe extern "C" {
+    // Acquire the send right used for Mach host queries.
     fn mach_host_self() -> u32;
-    fn host_statistics(host: u32, flavor: i32, data: *mut i32, count: *mut u32) -> i32;
-    fn host_statistics64(host: u32, flavor: i32, data: *mut i32, count: *mut u32) -> i32;
+    // Fill the requested flavor of 32-bit statistics and its count.
+    fn host_statistics(u32 host, i32 flavor, *mut i32 data, *mut u32 count) -> i32;
+    // Fill a 64-bit statistics record and report the number of words written.
+    fn host_statistics64(u32 host, i32 flavor, *mut i32 data, *mut u32 count) -> i32;
+    // Read the selected system property into the supplied bounded output.
     fn sysctlbyname(
-        name: *const c_char,
-        data: *mut c_void,
-        size: *mut usize,
-        new_value: *mut c_void,
-        new_size: usize,
+        *const c_char name,
+        *mut c_void data,
+        *mut usize size,
+        *mut c_void new_value,
+        usize new_size,
     ) -> i32;
 }
 
@@ -37,8 +43,8 @@ fn host() -> u32 {
 }
 
 // Read-only sysctl with a bounded buffer. No typed reads of kernel memory.
-fn query(name: &CStr, out: &mut [u8]) -> Option<usize> {
-    let mut size = out.len();
+fn query(&CStr name, &mut [u8] out) -> option<usize> {
+    let mut size = len(out);
     // SAFETY: name is NUL-terminated. The output has size writable bytes
     // and the null new-value pointer requests a read only.
     let rc = unsafe {
@@ -50,39 +56,42 @@ fn query(name: &CStr, out: &mut [u8]) -> Option<usize> {
             0,
         )
     };
-    (rc == 0 && size <= out.len()).then_some(size)
+    (rc == 0 && size <= len(out)).then_some(size)
 }
 
-fn scalar<const N: usize>(name: &CStr) -> Option<[u8; N]> {
+// Require an exact byte width before converting a native scalar.
+fn scalar<const N: usize>(&CStr name) -> option<[u8; N]> {
     let mut data = [0; N];
     (query(name, &mut data)? == N).then_some(data)
 }
 
-pub fn memory() -> Option<Memory> {
+// Convert free pages and subtract no additional memory categories.
+pub fn memory() -> option<Memory> {
     let total = u64::from_ne_bytes(scalar(c"hw.memsize")?);
     let mut pages = VmStats([0; 38]);
-    let mut count = pages.0.len() as u32;
+    let mut count = len(pages.0) as u32;
     // SAFETY: the flavor selects a vm_statistics64 record. The aligned
     // buffer holds count writable words. Neither pointer is retained.
     let result = unsafe {
         host_statistics64(host(), HOST_VM_INFO64, pages.0.as_mut_ptr().cast(), &mut count)
     };
     let free = rustv::rv__host_mach_free(
-        result == 0, count.into(), pages.0.len() as u64,
+        result == 0, count.into(), len(pages.0) as int,
         |i| u64::from(pages.0[i as usize]),
     )?;
     // SAFETY: this Darwin selector takes no pointer arguments.
     let size = u64::try_from(unsafe { super::sysconf(SC_PAGESIZE) }).ok()?;
     let mut swap = [0; 32];
-    let length = query(c"vm.swapusage", &mut swap).unwrap_or(0);
+    let length = unwrap_or(query(c"vm.swapusage", &mut swap), 0);
     let (capacity, available) =
-        rustv::rv__host_mach_swap(length as u64, |i| u64::from(swap[i as usize]));
+        rustv::rv__host_mach_swap(length as int, |i| u64::from(swap[i as usize]));
     rustv::rv__host_mach_memory(total, free, size, capacity, available).map(Memory::from_counters)
 }
 
-pub fn cpu() -> Option<Ticks> {
+// Return the sum of all four CPU states and the separate idle count.
+pub fn cpu() -> option<Ticks> {
     let mut ticks = [0u32; 4];
-    let mut count = ticks.len() as u32;
+    let mut count = len(ticks) as u32;
     // SAFETY: the flavor selects four CPU state counters. Each occupies
     // one writable word in ticks and the call retains no pointer.
     let result = unsafe {
@@ -90,34 +99,39 @@ pub fn cpu() -> Option<Ticks> {
     };
     let (total, idle) =
         rustv::rv__host_mach_cpu(result == 0, count.into(), |i| u64::from(ticks[i as usize]))?;
-    Some(Ticks {
+    some(Ticks {
         p_total: total,
         p_idle: idle,
-        p_iowait: None,
-        p_steal: None,
+        p_iowait: none(),
+        p_steal: none(),
     })
 }
 
-pub fn uptime() -> Option<u64> {
+// Subtract the validated boot time from the current wall clock.
+pub fn uptime() -> option<int> {
     let mut boot = [0; 16];
     let size = query(c"kern.boottime", &mut boot)?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
-    rustv::rv__host_mach_uptime(now, size as u64, |i| u64::from(boot[i as usize]))
+    rustv::rv__host_mach_uptime(now, size as int, |i| u64::from(boot[i as usize]))
 }
 
-fn processors(name: &CStr) -> Option<u64> {
+// Read a nonnegative native processor count.
+fn processors(&CStr name) -> option<int> {
     u64::try_from(i32::from_ne_bytes(scalar(name)?)).ok()
 }
 
-pub fn logical_processors() -> Option<u64> {
+// Read the reported logical processor count.
+pub fn logical_processors() -> option<int> {
     processors(c"hw.logicalcpu")
 }
 
-pub(super) fn processor_details(_: Option<u64>) -> (Option<String>, Option<u64>) {
+// Keep the model and physical processor count independently optional.
+pub(super) fn processor_details(option<int> _) -> (option<text>, option<int>) {
     (brand(), processors(c"hw.physicalcpu"))
 }
 
-fn brand() -> Option<String> {
+// Decode the bounded NUL-terminated processor label.
+fn brand() -> option<text> {
     let mut label = [0u8; 512];
     let size = query(c"machdep.cpu.brand_string", &mut label)?;
     rustv::rv__host_brand(label[..size].into(), true)

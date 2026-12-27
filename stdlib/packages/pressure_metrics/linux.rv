@@ -1,0 +1,72 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Native input for the process and system views. File descriptors keep
+// later reads relative to the selected directory throughout a sample.
+use super::scope::{self, rustv, Directory};
+use super::{Group, Pressure};
+use std::{env::consts::ARCH, fs::File};
+
+struct Source {
+    File dir,
+    bool group,
+}
+
+// Require procfs or cgroup v2 as appropriate for this open descriptor.
+fn check_filesystem(&File file, bool group) -> option<()> {
+    let kind = rustv_sys::filesystem_type(file).ok()?;
+    rustv::rv__pressure_filesystem(group, kind).then_some(())
+}
+
+// Open one permitted component relative to its directory handle.
+fn child(&File parent, &str part, int flags) -> option<File> {
+    rustv_sys::open_at(parent, part.as_ref(), flags.try_into().ok()?).ok()
+}
+
+impl Source {
+    // Walk the validated path from the root and confirm the final filesystem.
+    fn at(&str path, bool group) -> option<Self> {
+        let mut dir = File::open("/").ok()?;
+        let reached = rustv::rv__pressure_walk(path.into(), ARCH.into(), |name, flags| {
+            let some(next) = child(&dir, &name, flags) else {
+                return false;
+            };
+            dir = next;
+            true
+        });
+        if !reached {
+            return none();
+        }
+        check_filesystem(&dir, group)?;
+        some(Self { dir, group })
+    }
+}
+
+impl Directory for Source {
+    // Read a bounded regular counter file on the expected filesystem.
+    fn text(&self, &str name, usize limit) -> option<text> {
+        let flags = rustv::rv__pressure_flags(name.into(), ARCH.into(), false)?;
+        let file = child(&self.dir, name, flags)?;
+        check_filesystem(&file, self.group)?;
+        if !file.metadata().ok()?.is_file() {
+            return none();
+        }
+        scope::metric_text::read(file, limit as int, false)
+    }
+}
+
+// Resolve the current process membership from its own procfs directory.
+pub(super) fn current_group() -> option<Group> {
+    let pid = std::process::id();
+    let process = Source::at(&format!("/proc/{pid}"), false)?;
+    scope::read_group(&process, pid, |path| Source::at(path, true))
+}
+
+// Sample selected kernel pressure groups without querying any other group.
+pub(super) fn system(bool cpu, bool memory, bool io) -> Pressure {
+    scope::read_system(cpu, memory, io, || Source::at("/proc/pressure", false))
+}
+
+#[cfg(test)]
+mod tests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/pkg_pressure_metrics_linux_tests.rs"));
+}

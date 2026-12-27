@@ -69,6 +69,19 @@ WORKSPACE = dict(declarations(ROOT / "stdlib/packages"))
 NATIVE_PACKAGES = tuple(name for name in WORKSPACE
                         if (ROOT / "stdlib/packages" / name / "lib.rv").is_file())
 PACKAGE_SUPPORT = {
+    "host_metrics_linux": "stdlib/packages/host_metrics/linux.rv",
+    "host_metrics_macos": "stdlib/packages/host_metrics/macos.rv",
+    "host_metrics_observed": "stdlib/packages/host_metrics/observed.rv",
+    "host_metrics_unsupported": "stdlib/packages/host_metrics/unsupported.rv",
+    "host_metrics_windows": "stdlib/packages/host_metrics/windows.rv",
+    "pressure_metrics_linux": "stdlib/packages/pressure_metrics/linux.rv",
+    "pressure_metrics_scope": "stdlib/packages/pressure_metrics/scope/directory.rv",
+    "sample_text": "stdlib/modules/io/sample_text.rv",
+    "volume_metrics_linux": "stdlib/packages/volume_metrics/linux.rv",
+    "volume_metrics_macos": "stdlib/packages/volume_metrics/macos.rv",
+    "volume_metrics_windows": "stdlib/packages/volume_metrics/windows.rv",
+    "windows_metrics_sample": "stdlib/packages/windows_metrics/sample/counters.rv",
+    "windows_metrics_windows": "stdlib/packages/windows_metrics/windows.rv",
     "entry_stamp": "stdlib/packages/file_metadata/stamp.rv",
     "read_prefix": "stdlib/modules/io/read_prefix.rv",
     "sqlite_binding": "stdlib/packages/sqlite/binding.rv",

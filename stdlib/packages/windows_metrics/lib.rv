@@ -1,0 +1,48 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Fixed local performance counters. All selected groups share one native
+// query and one sampling interval. No commands or provider enumeration.
+use rustv_std::prelude::TaskFuture;
+
+#[cfg(any(windows, test))]
+mod sample {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/windows_metrics_sample.rs"));
+}
+#[cfg(windows)]
+mod windows {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/windows_metrics_windows.rs"));
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Performance {
+    pub option<f64> p_cpu_percent,
+    pub option<f64> p_queue_length,
+    pub option<f64> p_available_mb,
+    pub option<f64> p_pages_per_second,
+    pub option<f64> p_reads_per_second,
+    pub option<f64> p_writes_per_second,
+    pub option<f64> p_seconds_per_transfer,
+}
+
+/// Sample selected local CPU, memory and disk counters. No reading is
+/// returned when the query is unavailable or all groups are disabled.
+pub fn performance(bool cpu, bool memory, bool disk) -> TaskFuture<option<Performance>> {
+    #[cfg(windows)]
+    if cpu || memory || disk {
+        return Box::pin(rustv_std::worker(move || {
+            sample::bounded(move || {
+                let mut query = windows::Query::open()?;
+                sample::read(&mut query, cpu, memory, disk, || {
+                    std::thread::sleep(std::time::Duration::from_secs(1))
+                })
+            })
+        }));
+    }
+    let _ = (cpu, memory, disk);
+    Box::pin(async { none() })
+}
+
+#[cfg(test)]
+mod tests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/pkg_windows_metrics_tests.rs"));
+}

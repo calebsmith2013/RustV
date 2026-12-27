@@ -1,0 +1,64 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Opaque query and counter handles are never dereferenced. Each query
+// belongs to one worker and can be closed only once.
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+static OPEN: AtomicBool = AtomicBool::new(false);
+static COLLECTED: AtomicUsize = AtomicUsize::new(0);
+
+// Provide a stable identity without fabricating a pointer value.
+fn identity() -> Handle {
+    std::ptr::from_ref(&OPEN).cast_mut().cast()
+}
+
+// Reject an extra open and model a missing provider.
+unsafe fn PdhOpenQueryW(*const u16 source, usize user, *mut Handle query) -> i32 {
+    if !source.is_null() || user != 0 || query.is_null() || crate::fault() == 4 { return 1; }
+    if OPEN.swap(true,Ordering::AcqRel) { return 1; }
+    COLLECTED.store(0,Ordering::Release);
+    // SAFETY: Query::open supplies one exclusive output slot.
+    unsafe { query.write(identity()) };
+    0
+}
+
+// Preserve the distinction between a failed attach and a failed sample.
+unsafe fn PdhAddEnglishCounterW(Handle query, *const u16 name, usize user, *mut Handle counter) -> i32 {
+    if query != identity() || user != 0 || name.is_null() || counter.is_null() || crate::fault() == 5 {
+        return 1;
+    }
+    // SAFETY: add passes an exclusive out slot until the call returns.
+    unsafe { counter.write(identity()) };
+    0
+}
+
+// Simulate failure on the second observation of a rate.
+unsafe fn PdhCollectQueryData(Handle query) -> i32 {
+    if query != identity() { return 1; }
+    if COLLECTED.fetch_add(1,Ordering::AcqRel) == 1 && crate::fault() == 6 { return 1; }
+    0
+}
+
+// Accept only the requested double format after exactly two observations.
+unsafe fn PdhGetFormattedCounterValue(
+    Handle counter, u32 format, *mut u32 kind, *mut FormattedValue value,
+) -> i32 {
+    if counter != identity() || format != 0x8200 || !kind.is_null() || value.is_null() ||
+       COLLECTED.load(Ordering::Acquire) != 2 { return 1; }
+    let status = if crate::fault() == 7 { 2 } else { 1 };
+    // SAFETY: formatted owns the output record and retains no pointers.
+    unsafe { value.write(FormattedValue { status, reserved: 0, value: 12.5 }) };
+    0
+}
+
+// Check that Drop releases each successful query including early returns.
+unsafe fn PdhCloseQuery(Handle query) -> i32 {
+    assert_eq!(query,identity());
+    assert!(OPEN.swap(false,Ordering::AcqRel));
+    0
+}
+
+// Expose only the cleanup result to the fixture's caller.
+pub(super) fn released() -> bool {
+    !OPEN.load(Ordering::Acquire)
+}

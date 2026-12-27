@@ -10,7 +10,11 @@ release = true
 guide = "System integration"
 
 [lib]
-path = "lib.rs"
+path = "../../../bootstrap/native_package.rs"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(rustv_metric_fixture)"] }
 
 [dependencies]
 rustv_std = { path = "../.." }

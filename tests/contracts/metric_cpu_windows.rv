@@ -1,0 +1,54 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Only the adapter in this module can call these in-process providers.
+// All outputs are written into records supplied by that adapter.
+
+// Accept the same explicit size as the real memory-status call.
+unsafe fn GlobalMemoryStatusEx(*mut MemoryStatus values) -> i32 {
+    if values.is_null() { return 0; }
+    // SAFETY: memory() supplies one initialized, writable record.
+    let row = unsafe { &mut *values };
+    if row.length != size_of::<MemoryStatus>() as u32 { return 0; }
+    row.total = 8192;
+    row.available = if crate::fault() == 1 { 8193 } else { 4096 };
+    1
+}
+
+// Return a machine-wide count only for the all-groups selector.
+unsafe fn GetActiveProcessorCount(u16 group) -> u32 {
+    if group == 0xffff { 4 } else { 0 }
+}
+
+// Keep the high word nonzero to catch truncation at the ABI boundary.
+unsafe fn GetSystemTimes(*mut FileTime idle, *mut FileTime kernel, *mut FileTime user) -> i32 {
+    if idle.is_null() || kernel.is_null() || user.is_null() { return 0; }
+    // SAFETY: cpu() lives through this call and owns three distinct records.
+    unsafe {
+        idle.write(FileTime { low: 1, high: 1 });
+        kernel.write(FileTime { low: 5, high: 1 });
+        user.write(FileTime { low: 7, high: 0 });
+    }
+    1
+}
+
+// Convert to whole seconds only after receiving the 64-bit value.
+unsafe fn GetTickCount64() -> int { 9876 }
+
+// First report the required size, then model a valid record, a truncated
+// record or an increase in the required capacity before the second read.
+unsafe fn GetLogicalProcessorInformationEx(i32 relation, *mut c_void data, *mut u32 size) -> i32 {
+    if size.is_null() || relation != 0 { return 0; }
+    // SAFETY: physical_cores supplies a writable byte-count field.
+    let capacity = unsafe { &mut *size };
+    if data.is_null() {
+        *capacity = 48;
+        return 0;
+    }
+    if *capacity < 48 { return 0; }
+    if crate::fault() == 2 { *capacity = 96; return 1; }
+    let length = if crate::fault() == 3 { 47u32 } else { 48u32 };
+    // SAFETY: physical_cores allocates an aligned, zeroed buffer of at
+    // least 48 bytes. The length word is at offset four in the first row.
+    unsafe { data.cast::<u32>().add(1).write(length) };
+    1
+}

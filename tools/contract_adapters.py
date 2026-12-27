@@ -12,6 +12,7 @@ SERIAL = "stdlib.serial_dispatch"
 CHANNEL = "stdlib.channel_errors"
 PARQUET = "stdlib.parquet_records"
 CODECS = "stdlib.codec_streams"
+METRICS = "stdlib.metric_adapters"
 SOCKET = "stdlib.socket_io"
 PCM = "stdlib.pcm_output"
 WEB = "stdlib.web_adapters"
@@ -24,6 +25,7 @@ HOST = {
     PARQUET: "tests/contracts/parquet_fixture.rv",
     SOCKET: "tests/contracts/socket_fixture.rv",
     CODECS: "tests/contracts/codec_fixture.rv",
+    METRICS: "tests/contracts/metric_fixture.rv",
     WEB: "tests/contracts/web_fixture.rv",
 }
 STREAM = "tests/contracts/web_stream.rv"
@@ -33,6 +35,22 @@ PCM_FIXTURES = {
     "pcm_drivers.rs": "tests/contracts/pcm_drivers.rv",
     "pcm_callbacks.rs": "tests/contracts/pcm_alsa.rv",
 }
+METRIC_FIXTURES = {
+    "metric_devices.rs": "tests/contracts/metric_devices.rv",
+    "metric_cpu_windows.rs": "tests/contracts/metric_cpu_windows.rv",
+    "metric_cpu_macos.rs": "tests/contracts/metric_cpu_macos.rv",
+    "metric_pdh.rs": "tests/contracts/metric_pdh.rv",
+}
+METRIC_SUPPORT = {
+    "pkg_host_metrics.rs": "stdlib/packages/host_metrics/lib.rv",
+    "pkg_volume_metrics.rs": "stdlib/packages/volume_metrics/lib.rv",
+    "pkg_windows_metrics.rs": "stdlib/packages/windows_metrics/lib.rv",
+    "host_metrics_linux.rs": "stdlib/packages/host_metrics/linux.rv",
+    "volume_metrics_linux.rs": "stdlib/packages/volume_metrics/linux.rv",
+    "sample_text.rs": "stdlib/modules/io/sample_text.rv",
+    "read_prefix.rs": "stdlib/modules/io/read_prefix.rv",
+}
+METRIC_KERNELS = ("host_counters", "volume_roots", "windows_counters")
 PCM_STREAM = "tests/contracts/pcm_stream.rv"
 PCM_CORE = ("core/audio/audio.rv", "core/audio/audio_device.rv")
 SOURCES = {
@@ -53,6 +71,7 @@ SOURCES = {
     PARQUET: {},
     SOCKET: {"wire.rs": "stdlib/modules/net/socket_io.rv"},
     CODECS: contract_coverage.CODEC_ADAPTERS,
+    METRICS: contract_coverage.METRIC_ADAPTERS,
     WEB: {
         "color_host.rs": "stdlib/modules/color/adapter.rv",
         "raster_host.rs": "stdlib/modules/raster/adapter.rv",
@@ -68,6 +87,10 @@ def files(name):
         return {HOST[name], *SOURCES[name].values(), "core/runtime/timer_queue.rv"}
     if name == PCM:
         return {HOST[name], *SOURCES[name].values(), *PCM_CORE, *PCM_FIXTURES.values(), PCM_STREAM}
+    if name == METRICS:
+        kernels = {f"core/system/{stem}.rv" for stem in METRIC_KERNELS}
+        return {HOST[name], *SOURCES[name].values(), *METRIC_SUPPORT.values(), *METRIC_FIXTURES.values(),
+                *kernels, "core/system/metric_text.rv", "core/io/io_prefix.rv", "core/fs/unix_open.rv"}
     if name == CODECS:
         kernels = {f"core/compression/{stem}.rv" for group in contract_coverage.CODEC_MODULES.values()
                    for stem in group}
@@ -122,6 +145,14 @@ def build(work, root, driver, suite, timeout, env, measured):
         standalone = [*contract_coverage.CODEC_MODULES, "block_io.rs"]
         contract_coverage.emit_modules(work, [output / file for file in standalone])
         child["RUSTV_CORE_DIR"] = str(output)
+    if name == METRICS:
+        # The public package calls in sdk_metrics use the real SDK. This
+        # separately linked fixture supplies only scripted platform calls.
+        output = work / "build"
+        contract_coverage.emit_modules(work, [output / (stem + ".rs") for stem in METRIC_KERNELS])
+        child["RUSTV_CORE_DIR"] = str(output)
+        for file, source in {**METRIC_SUPPORT, **METRIC_FIXTURES}.items():
+            (output / file).write_text(lower(source), encoding="utf-8")
     if name == WEB:
         # Re-emit plain cores so this separately linked test never claims
         # SDK lines. Only select the browser conditions in the adapters.
@@ -155,6 +186,13 @@ def build(work, root, driver, suite, timeout, env, measured):
         if file == "sdl_host_stream.rs":
             code += "\n" + lower(STREAM)
         (output / file).write_text(code, encoding="utf-8")
+    if name == METRICS:
+        device = work / "librustv_metric_devices.rlib"
+        run("rustc", "--edition=2021", "--crate-name=rustv_metric_devices", "--crate-type=rlib",
+            "--cfg", "rustv_metric_fixture", "-Dunsafe-op-in-unsafe-fn", "-C", "overflow-checks=yes",
+            "--extern", f"rustv_std={sdk}/librustv_std.rlib", "-L", sdk, "-L", sdk / "stdlib-deps",
+            output / "metric_devices.rs", "-o", device)
+        flags.extend(["--extern", f"rustv_metric_devices={device}"])
     if name == PCM:
         # Only the ABI test binary may call unsafe platform functions.
         # Preserve the SDK's prohibition on unsafe playback host code.

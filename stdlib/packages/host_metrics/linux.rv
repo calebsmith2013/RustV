@@ -1,0 +1,98 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{rustv, Memory, Ticks};
+
+// Use a 64 KiB bound for the short kernel counters.
+#[cfg(target_os = "linux")]
+fn read(&'static str name, bool first_line) -> option<text> {
+    bounded_read(name, first_line, 65_536)
+}
+
+// Open a regular file with the native sampling flags and cap its contents.
+#[cfg(target_os = "linux")]
+fn bounded_read(&str name, bool first_line, int maximum) -> option<text> {
+    use std::{
+        fs::OpenOptions,
+        os::unix::fs::OpenOptionsExt,
+    };
+    let flags = rustv::rv__unix_sample_flags("linux".into(), std::env::consts::ARCH.into())?;
+    let f = OpenOptions::new()
+        .read(true)
+        .custom_flags(i32::try_from(flags).ok()?)
+        .open(name)
+        .ok()?;
+    if !f.metadata().ok()?.is_file() {
+        return none();
+    }
+    super::metric_text::read(f, maximum, first_line)
+}
+
+// Convert Linux memory fields to validated byte counts.
+fn parse_memory(impl Into<text> input) -> option<Memory> {
+    rustv::rv__host_meminfo(input.into()).map(Memory::from_counters)
+}
+
+// Take only the aggregate CPU counters, preserving wait and steal separately.
+fn parse_cpu(impl Into<text> input) -> option<Ticks> {
+    let (total, idle, wait, steal) = rustv::rv__host_cpu(input.into())?;
+    some(Ticks {
+        p_total: total,
+        p_idle: idle,
+        p_iowait: some(wait),
+        p_steal: some(steal),
+    })
+}
+
+// Read the whole seconds field and discard any fractional part.
+fn parse_seconds(impl Into<text> input) -> option<int> {
+    rustv::rv__host_uptime(input.into())
+}
+
+// Report observed memory totals from procfs.
+#[cfg(target_os = "linux")]
+pub fn memory() -> option<Memory> {
+    parse_memory(read("/proc/meminfo", false)?)
+}
+
+// Read the first line of procfs CPU accounting.
+#[cfg(target_os = "linux")]
+pub fn cpu() -> option<Ticks> {
+    parse_cpu(read("/proc/stat", true)?)
+}
+
+// Return elapsed boot time without the aggregate idle field.
+#[cfg(target_os = "linux")]
+pub fn uptime() -> option<int> {
+    parse_seconds(read("/proc/uptime", true)?)
+}
+
+// Count online processors, falling back to the host selector if needed.
+#[cfg(target_os = "linux")]
+pub fn logical_processors() -> option<int> {
+    let online = read("/sys/devices/system/cpu/online", true);
+    rustv::rv__host_linux_cpus(online, |key| {
+        let key = i32::try_from(key).ok()?;
+        // SAFETY: sysconf takes a scalar selector and retains no pointers.
+        u64::try_from(unsafe { super::sysconf(key) }).ok()
+    })
+}
+
+// Read the bounded per-CPU description once for brand and topology.
+#[cfg(target_os = "linux")]
+pub(super) fn processor_details(option<int> online) -> (option<text>, option<int>) {
+    // Unlike /proc/stat, this file has one block per CPU. Keep the read
+    // bounded while allowing large hosts with hundreds of processor records.
+    bounded_read("/proc/cpuinfo", false, 4 * 1024 * 1024)
+        .map(|raw| parse_topology(raw, online))
+        .unwrap_or_default()
+}
+
+// Require consistent socket and core identifiers relative to the visible count.
+fn parse_topology(impl Into<text> raw, option<int> online) -> (option<text>, option<int>) {
+    rustv::rv__host_topology(raw.into(), online)
+}
+
+#[cfg(test)]
+mod tests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/pkg_host_metrics_linux_tests.rs"));
+}

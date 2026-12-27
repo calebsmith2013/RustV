@@ -1,0 +1,59 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Only the fixture's Mach and sysctl adapters see these functions.
+
+// Provide a stable host port so repeated samples can reuse it.
+unsafe fn mach_host_self() -> u32 { 23 }
+
+// Fill the four consecutive CPU counters, then vary the reported word count.
+unsafe fn host_statistics(u32 host, i32 flavor, *mut i32 data, *mut u32 count) -> i32 {
+    if host != 23 || flavor != 3 || data.is_null() || count.is_null() { return 1; }
+    // SAFETY: cpu() owns the count and all four writable words.
+    unsafe {
+        if *count != 4 { return 1; }
+        data.copy_from_nonoverlapping([3,5,7,11].as_ptr(),4);
+        if crate::fault() == 2 { *count = 3; }
+    }
+    0
+}
+
+// Write the free-page counter into the aligned virtual-memory record.
+unsafe fn host_statistics64(u32 host, i32 flavor, *mut i32 data, *mut u32 count) -> i32 {
+    if host != 23 || flavor != 4 || data.is_null() || count.is_null() { return 1; }
+    // SAFETY: memory() owns the 38-word array and a separate count.
+    unsafe {
+        if *count != 38 { return 1; }
+        data.write(3);
+        if crate::fault() == 1 { *count = 39; }
+    }
+    0
+}
+
+// These names select the layouts consumed by the real scalar, uptime,
+// brand and swap readers. Reject writes and leave unrecognized names absent.
+unsafe fn sysctlbyname(
+    *const c_char name, *mut c_void data, *mut usize size, *mut c_void new_value, usize new_size,
+) -> i32 {
+    if name.is_null() || data.is_null() || size.is_null() || !new_value.is_null() || new_size != 0 { return 1; }
+    // SAFETY: query() borrows a CStr, an output capacity and a separate
+    // initialized byte slice for the duration of this call.
+    let bytes = unsafe { CStr::from_ptr(name) }.to_bytes();
+    let source: &[u8] = match bytes {
+        b"hw.memsize" => &65536u64.to_ne_bytes(),
+        b"hw.logicalcpu" => &8i32.to_ne_bytes(),
+        b"hw.physicalcpu" => &4i32.to_ne_bytes(),
+        b"machdep.cpu.brand_string" => b"Fixture CPU\0",
+        b"vm.swapusage" => &[0;32],
+        b"kern.boottime" => &[0;16],
+        _ => return 1,
+    };
+    // SAFETY: copy exactly the selected byte count into the disjoint
+    // destination, only after checking its capacity.
+    unsafe {
+        if *size < len(source) { return 1; }
+        data.cast::<u8>().copy_from_nonoverlapping(source.as_ptr(),len(source));
+        *size = len(source);
+        if crate::fault() == 3 && bytes == b"hw.logicalcpu" { *size += 1; }
+    }
+    0
+}

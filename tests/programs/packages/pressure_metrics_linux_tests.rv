@@ -1,0 +1,40 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::scope::FILE_LIMIT;
+use super::*;
+
+#[test]
+fn directory_lookups_reject_links_and_multiple_components() {
+    let some(dir) = Source::at("/proc", false) else {
+        return;
+    };
+    for name in ["", ".", "..", "self", "self/", "1/..", "1\0more"] {
+        assert!(dir.text(name, FILE_LIMIT).is_none(), "{name:?}");
+    }
+    for path in [
+        "/proc/self",
+        "/proc/self/status",
+        "/proc/../proc",
+        "/proc//1",
+    ] {
+        assert!(Source::at(path, false).is_none(), "{path}");
+    }
+    let path = format!("/proc/{}", std::process::id());
+    let process = Source::at(&path, false).expect("current pid directory");
+    assert!(process.text("status", FILE_LIMIT).is_some());
+    assert!(process.text("fd", FILE_LIMIT).is_none());
+    assert!(Source::at(&path, true).is_none());
+    assert!(child(&dir.dir, "invalid\0name", 0).is_none());
+}
+
+#[test]
+fn procfs_reads_respect_bounds_and_absent_names() {
+    let some(dir) = Source::at("/proc", false) else {
+        return;
+    };
+    assert_eq!(dir.text("uptime", 0), None);
+    assert_eq!(dir.text("self/status", FILE_LIMIT), None);
+    assert_eq!(dir.text(".", FILE_LIMIT), None);
+    assert!(Source::at("/proc", true).is_none());
+    let _ = current_group();
+}

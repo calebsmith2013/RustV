@@ -1,0 +1,179 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// In-process records for platforms other than the test host. Only the
+// platform call sites are replaced. All conversion runs in SDK adapters.
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static FAULT: AtomicU64 = AtomicU64::new(0);
+
+// Trials are serialized by the adapter runner. The PDH worker releases its query
+// and publishes its result before the next request can change the selected response.
+fn fault() -> int {
+    FAULT.load(Ordering::Acquire)
+}
+
+mod machine {
+    include!("pkg_host_metrics.rs");
+
+    // Keep the scripted page size independent of the host libc selector.
+    mod simulated {
+        use super::{Memory,Ticks,rustv};
+
+        // Darwin's page-size selector is 29 on both supported ABIs.
+        unsafe fn sysconf(i32 selector) -> i32 {
+            if selector == 29 { 4096 } else { -1 }
+        }
+
+        mod darwin {
+            include!("host_metrics_macos.rs");
+            include!("metric_cpu_macos.rs");
+        }
+        mod win {
+            include!("host_metrics_windows.rs");
+            include!("metric_cpu_windows.rs");
+        }
+        mod missing {
+            include!("host_metrics_unsupported.rs");
+        }
+
+        // Compare byte, tick and topology fields at each platform boundary.
+        pub(crate) fn check() {
+            let fault = crate::fault();
+            assert_eq!(win::memory().map(|m| (m.p_total,m.p_available,m.p_swap_total)),
+                (fault != 1).then_some((8192,4096,None)));
+            let cpu = win::cpu().unwrap();
+            assert_eq!((cpu.p_idle,cpu.p_total),(4294967297,4294967308));
+            assert_eq!(win::logical_processors(),Some(4));
+            assert_eq!(win::uptime(),Some(9));
+            let (brand,physical) = win::processor_details(some(4));
+            assert_ne!(brand.as_deref(),Some(""));
+            assert_eq!(physical,(!matches!(fault,2|3)).then_some(1));
+
+            let memory = darwin::memory();
+            assert_eq!(memory.map(|m| (m.p_total,m.p_available,m.p_swap_available)),
+                (fault != 1).then_some((65536,12288,Some(0))));
+            assert_eq!(darwin::cpu().map(|cpu| (cpu.p_total,cpu.p_idle)),(fault != 2).then_some((26,7)));
+            assert_eq!(darwin::logical_processors(),(fault != 3).then_some(8));
+            assert!(darwin::uptime().is_some());
+            assert_eq!(darwin::processor_details(None),(Some("Fixture CPU".into()),Some(4)));
+
+            assert!(missing::memory().is_none() && missing::cpu().is_none());
+            assert!(missing::logical_processors().is_none() && missing::uptime().is_none());
+            assert_eq!(missing::processor_details(Some(1)),(None,None));
+        }
+    }
+
+    // Keep private package records inside their defining module.
+    pub(super) fn run() {
+        simulated::check();
+    }
+}
+
+mod roots {
+    include!("pkg_volume_metrics.rs");
+
+    mod drives {
+        include!("volume_metrics_windows.rs");
+
+        // C is local and Z is remote. A zero mask represents a failed query.
+        unsafe fn GetLogicalDrives() -> u32 {
+            if crate::fault() == 2 { 0 } else { (1<<2) | (1<<25) }
+        }
+
+        // Verify that each selector is a terminated wide root path.
+        unsafe fn GetDriveTypeW(*const u16 root) -> u32 {
+            // SAFETY: select passes a live four-unit array to each call.
+            let name = unsafe { std::slice::from_raw_parts(root,4) };
+            assert_eq!(&name[1..],&[58,92,0]);
+            if name[0] == 67 { 3 } else { 4 }
+        }
+    }
+
+    mod mounts {
+        include!("volume_metrics_macos.rs");
+
+        // Model the two-pass Darwin mount query without looking up a filesystem.
+        unsafe fn getfsstat(*mut Mount rows, i32 bytes, i32 flags) -> i32 {
+            if flags != 2 { return -1; }
+            if rows.is_null() { return 1; }
+            if bytes < mem::size_of::<Mount>() as i32 { return -1; }
+            if crate::fault() == 3 { return 2; }
+            // SAFETY: snapshot initializes each full record before the query.
+            let row = unsafe { &mut *rows };
+            row.flags = 0x1000;
+            if crate::fault() != 1 { row.path[0] = b'/'; }
+            row.kind[..4].copy_from_slice(b"apfs");
+            1
+        }
+    }
+
+    // An inconsistent count or a missing name cannot escape as a list.
+    pub(super) fn run() {
+        let drives = drives::list();
+        assert_eq!(drives.is_err(),crate::fault() == 2);
+        if let ok(rows) = drives {
+            assert!(rows.p_filtered);
+            assert_eq!(rows.p_volumes.as_slice().len(),1);
+            assert_eq!(rows.p_volumes.as_slice()[0].p_root.to_str(),Some("C:\\"));
+        }
+        let volumes = mounts::list();
+        assert_eq!(volumes.is_err(),matches!(crate::fault(),1|3));
+        if let ok(rows) = volumes {
+            assert!(!rows.p_filtered);
+            assert_eq!(rows.p_volumes.as_slice().len(),1);
+            assert_eq!(rows.p_volumes.as_slice()[0].p_filesystem.as_deref(),Some("apfs"));
+        }
+    }
+}
+
+mod counters {
+    include!("pkg_windows_metrics.rs");
+
+    mod simulated {
+        use super::Performance;
+        mod sample {
+            include!("windows_metrics_sample.rs");
+        }
+        mod pdh {
+            include!("windows_metrics_windows.rs");
+            include!("metric_pdh.rs");
+        }
+
+        // Scan through the real bounded worker with no physical one-second wait.
+        pub(super) fn read(int mask) -> option<Performance> {
+            let value = sample::bounded(move || {
+                let mut query = pdh::Query::open()?;
+                sample::read(&mut query,mask&1!=0,mask&2!=0,mask&4!=0,|| {})
+            });
+            assert!(pdh::released());
+            value
+        }
+    }
+
+    // Return both the group mask and the number of observed fields.
+    pub(super) fn run(int mask) -> (int,int) {
+        let some(sample) = simulated::read(mask) else { return (0,0); };
+        let fields = [sample.p_cpu_percent,sample.p_queue_length,sample.p_available_mb,
+            sample.p_pages_per_second,sample.p_reads_per_second,sample.p_writes_per_second,
+            sample.p_seconds_per_transfer];
+        let mut observed = 0;
+        let mut count = 0;
+        for (i,value) in fields.into_iter().enumerate() {
+            if let some(v) = value {
+                assert_eq!(v,12.5);
+                observed |= [1,1,2,2,4,4,4][i];
+                count += 1;
+            }
+        }
+        (observed,count)
+    }
+}
+
+// Read one complete set of scripted provider replies for this input.
+pub fn sample(int groups, int selected) -> result<(int,int), text> {
+    if groups > 7 || selected > 7 { return err("unknown metric trial".into()); }
+    FAULT.store(selected,Ordering::Release);
+    machine::run();
+    roots::run();
+    ok(counters::run(groups))
+}

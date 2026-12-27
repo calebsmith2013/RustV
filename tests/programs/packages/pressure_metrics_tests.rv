@@ -1,0 +1,16 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::*;
+
+#[test]
+fn selection_and_missing_platforms() {
+    let empty = rustv_std::block_on(system(false, false, false));
+    assert_eq!(empty, Pressure::default());
+    let data = rustv_std::block_on(system(false, true, false));
+    assert!(data.p_cpu.is_none() && data.p_io.is_none());
+    #[cfg(not(target_os = "linux"))]
+    {
+        assert_eq!(data, Pressure::default());
+        assert!(rustv_std::block_on(current_group()).is_none());
+    }
+}

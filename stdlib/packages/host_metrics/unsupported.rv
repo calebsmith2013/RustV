@@ -1,0 +1,22 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// No physical memory provider is available on this target.
+pub fn memory() -> option<super::Memory> {
+    none()
+}
+// No aggregate CPU provider is available on this target.
+pub fn cpu() -> option<super::Ticks> {
+    none()
+}
+// No boot-time provider is available on this target.
+pub fn uptime() -> option<int> {
+    none()
+}
+// Leave the machine-wide processor count unknown.
+pub fn logical_processors() -> option<int> {
+    none()
+}
+// Keep both the CPU model and physical core count absent.
+pub(super) fn processor_details(option<int> _) -> (option<text>, option<int>) {
+    (none(), none())
+}

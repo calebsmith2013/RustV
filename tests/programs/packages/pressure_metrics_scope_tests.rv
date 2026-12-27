@@ -1,13 +1,14 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 
 #[derive(Default)]
-struct Files(RefCell<BTreeMap<String, VecDeque<String>>>);
+struct Files(RefCell<map<text, VecDeque<text>>>);
 
 impl Files {
-    fn put(&self, name: &str, text: &str) {
+    fn put(&self, &str name, &str text) {
         self.0
             .borrow_mut()
             .entry(name.to_owned())
@@ -17,15 +18,15 @@ impl Files {
 }
 
 impl Directory for Files {
-    fn text(&self, file: &str, limit: usize) -> Option<String> {
+    fn text(&self, &str file, usize limit) -> option<text> {
         let mut table = self.0.borrow_mut();
         let choices = table.get_mut(file)?;
-        let value = if choices.len() == 1 {
+        let value = if len(choices) == 1 {
             choices.front()?.clone()
         } else {
             choices.pop_front()?
         };
-        (value.len() <= limit).then_some(value)
+        (len(value) <= limit).then_some(value)
     }
 }
 
@@ -58,7 +59,7 @@ fn group() -> Files {
 fn prefers_specific_visible_mount_and_bounds_each_file() {
     let view = read_group(&process(), 41, |path| {
         assert_eq!(path, "/part one/week");
-        Some(group())
+        some(group())
     })
     .unwrap();
     assert!(view.p_non_root);
@@ -86,7 +87,7 @@ fn migration_invalidates_both_pressure_and_limits() {
     let attempts = Cell::new(0);
     let result = read_group(&proc, 41, |_| {
         attempts.set(attempts.get() + 1);
-        Some(group())
+        some(group())
     });
     assert!(result.is_none());
     assert_eq!(attempts.get(), 1);
@@ -105,7 +106,7 @@ fn root_and_exact_mounts_keep_their_scope() {
     proc.put("mountinfo", MOUNTS);
     let view = read_group(&proc, 41, |path| {
         assert_eq!(path, "/all");
-        Some(group())
+        some(group())
     })
     .unwrap();
     assert!(!view.p_non_root);
@@ -173,7 +174,7 @@ fn system_opens_lazily_and_shares_a_single_directory() {
         dir.put("cpu", "some data");
         dir.put("memory", &"x".repeat(FILE_LIMIT + 1));
         dir.put("io", "other");
-        Some(dir)
+        some(dir)
     };
     assert_eq!(
         read_system(false, false, false, available),

@@ -1,0 +1,17 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::*;
+
+#[test]
+fn native_roots_are_absolute_and_distinct() {
+    let listing = rustv_std::block_on(local()).unwrap();
+    let mut roots = std::collections::HashSet::new();
+    for row in listing.p_volumes.as_slice() {
+        assert!(row.p_root.is_absolute());
+        assert!(roots.insert(&row.p_root));
+        assert!(row.p_filesystem.as_ref().is_none_or(|s| !s.is_empty()));
+    }
+    assert!(!roots.is_empty() || listing.p_filtered);
+    #[cfg(target_os = "macos")]
+    assert!(roots.iter().any(|root| root.as_os_str() == "/"));
+}
