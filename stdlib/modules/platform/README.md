@@ -28,3 +28,9 @@ Keep pending buffers until the system returns their completion packet.
 See [CancelIoEx](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-cancelioex)
 and [GetQueuedCompletionStatus](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueuedcompletionstatus).
 Check the layouts and mode flags against Windows headers in [private_layout.c](../../../tests/programs/runtime/private_layout.c).
+
+The [outbound TCP adapter](tcp_open.rs) opens a nonblocking stream and
+starts a single connection attempt. [Unix headers](../../../tests/programs/runtime/unix_process.c)
+and [Windows headers](../../../tests/programs/runtime/private_layout.c)
+check the address layouts and selectors. The [stream](../net/tcp_stream.rv)
+owns cancellation and checks the result before sending application bytes.

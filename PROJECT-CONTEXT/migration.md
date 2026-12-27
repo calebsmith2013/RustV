@@ -519,7 +519,13 @@ the socket and a wake handle, never the supplied byte slices. Test
 receive initialized slices and report the number of bytes read. The separate
 HTTP component imports these same traits through the installed modules.
 Run `python3 tools/contracts.py stdlib.socket_io` and the socket and
-HTTP component unit tests. TCP connection setup still uses Tokio. Other
+HTTP component unit tests. `platform/tcp_open.rs` starts a single nonblocking connect on Windows,
+Apple platforms, FreeBSD and common Linux and Android targets. Start the
+Windows control pair first to initialize Winsock. In `net/tcp_stream.rv`
+check `take_error` and `peer_addr` after write readiness. Dropping a
+pending future unregisters that attempt. Unrecognized ABIs use a blocking
+worker for the OS connect. Cover address order, refusal and IPv6 in
+`tests/unit/tcp_stream.rs`. Other
 targets without a polling adapter retry nonblocking operations on a timer.
 Exercise `stdlib/modules/tests/unit/socket_ready.rs` and
 `python3 tools/contracts.py stdlib.net stdlib.net_lifetime`. Readiness can race another

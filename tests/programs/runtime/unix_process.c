@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Compare the fields and the parameter widths in platform/unix_process.rs.
+// Compare process and socket records against the target SDK.
 #define _GNU_SOURCE 1
 #include <fcntl.h>
 #include <limits.h>
@@ -10,6 +10,28 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <errno.h>
+#include <netinet/in.h>
+
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__linux__)
+// platform/tcp_open.rs passes either of these records to connect.
+_Static_assert(AF_INET == 2 && SOCK_STREAM == 1, "TCP stream kind");
+_Static_assert(sizeof(struct sockaddr_in) == 16 && sizeof(struct sockaddr_in6) == 28, "TCP addresses");
+_Static_assert(offsetof(struct sockaddr_in, sin_port) == 2 && offsetof(struct sockaddr_in, sin_addr) == 4, "IPv4 address");
+_Static_assert(offsetof(struct sockaddr_in6, sin6_port) == 2 && offsetof(struct sockaddr_in6, sin6_flowinfo) == 4, "IPv6 port");
+_Static_assert(offsetof(struct sockaddr_in6, sin6_addr) == 8 && offsetof(struct sockaddr_in6, sin6_scope_id) == 24, "IPv6 address");
+#if defined(__APPLE__) || defined(__FreeBSD__)
+_Static_assert(offsetof(struct sockaddr_in, sin_family) == 1 && offsetof(struct sockaddr_in6, sin6_family) == 1, "BSD address family");
+_Static_assert(SOL_SOCKET == 0xffff && EINPROGRESS == 36, "BSD socket options");
+#if defined(__FreeBSD__)
+_Static_assert(AF_INET6 == 28 && SO_NOSIGPIPE == 0x0800 && SOCK_CLOEXEC == 0x10000000, "FreeBSD TCP constants");
+#else
+_Static_assert(AF_INET6 == 30 && SO_NOSIGPIPE == 0x1022, "Apple TCP constants");
+#endif
+#else
+_Static_assert(AF_INET6 == 10 && offsetof(struct sockaddr_in6, sin6_family) == 0, "Linux TCP constants");
+#endif
+#endif
+
 #if defined(__APPLE__) || (defined(__linux__) && (defined(__i386__) || defined(__x86_64__) || defined(__aarch64__) || defined(__arm__) || defined(__riscv)))
 _Static_assert(AF_UNIX == 1 && SOCK_STREAM == 1, "local socket kind");
 _Static_assert(offsetof(struct sockaddr_un, sun_path) == 2, "local address fields");

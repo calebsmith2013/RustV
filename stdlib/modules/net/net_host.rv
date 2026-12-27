@@ -74,6 +74,35 @@ pub(super) async fn rv_issue(text operation, text kind, text detail) -> Error {
     Error::failure(&operation, &kind, detail)
 }
 
+// Parse numeric endpoints in RustV. The blocking system lookup owns all
+// of its inputs and the original caller continues to own the deadline.
+impl TcpStream {
+    // Resolve only names which were not already literal socket addresses.
+    pub async fn connect(text name) -> std::io::Result<Self> {
+        let destinations = if let some(endpoint) = await_rust(protocol::rv__literal(name.clone())) {
+            let address = address(endpoint).map_err(|issue| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, issue)
+            })?;
+            vec![address]
+        } else {
+            await_rust(rustv_std::worker(move || {
+                name.to_socket_addrs().map(|items| items.collect::<Vec<_>>())
+            }))?
+        };
+        await_rust(Self::open_all(destinations))
+    }
+
+    // HTTP and WebSocket URLs pass an unbracketed host and a checked port.
+    pub async fn connect_host(&str host, u16 port) -> std::io::Result<Self> {
+        let address = if host.contains(':') {
+            format!("[{host}]:{port}")
+        } else {
+            format!("{host}:{port}")
+        };
+        await_rust(Self::connect(address))
+    }
+}
+
 // Return none on timeout. Keep host connection failures distinct from timeouts.
 pub(super) async fn rv_connect(text name, int ms) -> result<option<Connection>, Error> {
     let result = await_rust(timeout(Duration::from_millis(ms), TcpStream::connect(name)));

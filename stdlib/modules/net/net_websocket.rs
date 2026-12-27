@@ -310,7 +310,7 @@ pub(super) async fn rv_ws_open(
 ) -> Result<WebSocket, String> {
     let host = hostname.trim_matches(['[', ']']);
     let port = u16::try_from(port).map_err(error)?;
-    let tcp = TcpStream::connect((host, port)).await.map_err(error)?;
+    let tcp = TcpStream::connect_host(host, port).await.map_err(error)?;
     let socket: Wire = if secure {
         let name = ServerName::try_from(host.to_owned()).map_err(error)?;
         Box::new(crate::tls_client::connect(tls(None)?, name, tcp).await.map_err(error)?)

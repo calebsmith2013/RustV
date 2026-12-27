@@ -56,7 +56,7 @@ impl Peer {
             .strip_prefix('[')
             .and_then(|s| s.strip_suffix(']'))
             .unwrap_or(&self.host);
-        let socket = TcpStream::connect((host, self.port))
+        let socket = TcpStream::connect_host(host, self.port)
             .await
             .map_err(|e| e.to_string())?;
         let _ = socket.set_nodelay(true);

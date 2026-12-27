@@ -71,21 +71,52 @@ pub struct TcpStream {
 }
 
 impl TcpStream {
-    // Borrow the host connector only while opening an outbound socket.
-    pub async fn connect<A: tokio::net::ToSocketAddrs>(A address) -> io::Result<Self> {
-        let stream = await_rust(tokio::net::TcpStream::connect(address))?;
-        Self::from_std(stream.into_std()?)
+    // Try the resolver's sequence in order. On total failure retain the
+    // last native diagnostic, including its platform error code.
+    pub(super) async fn open_all(Vec<SocketAddr> destinations) -> io::Result<Self> {
+        let mut last = none();
+        for address in destinations {
+            match await_rust(Self::open(address)) {
+                ok(stream) => return ok(stream),
+                err(issue) => last = some(issue),
+            }
+        }
+        err(last.unwrap_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "could not resolve to any address")
+        }))
+    }
+
+    // Writable means the attempt completed. Check both the pending error
+    // and peer address before exposing the socket to an application.
+    async fn open(SocketAddr address) -> io::Result<Self> {
+        let some(start) = super::tcp_open::start(address) else {
+            let stream = await_rust(rustv_std::worker(move || Socket::connect(address)))?;
+            return Self::from_std(stream);
+        };
+        let opening = start?;
+        let socket = Arc::new(opening.stream);
+        if opening.pending {
+            await_rust(wait_for(socket.clone(), true))?;
+            if let some(issue) = socket.take_error()? { return err(issue); }
+            socket.peer_addr()?;
+        }
+        ok(Self::connected(socket))
     }
 
     // Accepted sockets need not inherit the listener's nonblocking flag.
     pub(super) fn from_std(Socket socket) -> io::Result<Self> {
         socket.set_nonblocking(true)?;
-        ok(Self {
-            socket: Arc::new(socket),
+        ok(Self::connected(Arc::new(socket)))
+    }
+
+    // Keep both halves on the socket used during connection setup.
+    fn connected(Arc<Socket> socket) -> Self {
+        Self {
+            socket,
             input: Interest::default(),
             output: Interest::default(),
             finished: false,
-        })
+        }
     }
 
     // Report the interface chosen by the operating system.

@@ -150,3 +150,27 @@ fn a_full_send_buffer_does_not_block_the_read_half() {
     }
     reader.join().unwrap();
 }
+
+#[test]
+fn outbound_tries_each_endpoint_and_checks_connection_errors() {
+    rustv_std::block_on(async {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let destination = listener.local_addr().unwrap();
+        let empty = TcpStream::open_all(Vec::new()).await.err().unwrap();
+        assert_eq!(empty.kind(), io::ErrorKind::InvalidInput);
+        let invalid = "127.0.0.1:0".parse().unwrap();
+        assert!(TcpStream::open_all(vec![invalid]).await.is_err());
+        let stream = TcpStream::open_all(vec![invalid, destination]).await.unwrap();
+        assert_eq!(stream.peer_addr().unwrap(), destination);
+        assert_eq!(stream.local_addr().unwrap(), listener.accept().unwrap().1);
+    });
+}
+
+#[test]
+fn outbound_supports_ipv6_when_loopback_is_available() {
+    let Ok(listener) = TcpListener::bind("[::1]:0") else { return };
+    let address = listener.local_addr().unwrap();
+    let stream = rustv_std::block_on(TcpStream::open_all(vec![address])).unwrap();
+    assert_eq!(stream.peer_addr().unwrap(), address);
+    assert_eq!(stream.local_addr().unwrap(), listener.accept().unwrap().1);
+}

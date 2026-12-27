@@ -4,11 +4,26 @@
 #define _WIN32_WINNT 0x0601
 #endif
 #define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <aclapi.h>
 #include <sddl.h>
 #include <wincrypt.h>
 #include <stddef.h>
+
+// platform/tcp_open.rs passes either of these records to connect.
+_Static_assert(AF_INET == 2 && SOCK_STREAM == 1, "TCP stream kind");
+_Static_assert(sizeof(struct sockaddr_in) == 16 && sizeof(struct sockaddr_in6) == 28, "TCP addresses");
+_Static_assert(offsetof(struct sockaddr_in, sin_port) == 2 && offsetof(struct sockaddr_in, sin_addr) == 4, "IPv4 address");
+_Static_assert(offsetof(struct sockaddr_in6, sin6_port) == 2 && offsetof(struct sockaddr_in6, sin6_flowinfo) == 4, "IPv6 port");
+_Static_assert(offsetof(struct sockaddr_in6, sin6_addr) == 8 && offsetof(struct sockaddr_in6, sin6_scope_id) == 24, "IPv6 address");
+_Static_assert(AF_INET6 == 23 && offsetof(struct sockaddr_in6, sin6_family) == 0, "Winsock address family");
+_Static_assert(WSA_FLAG_OVERLAPPED == 1 && WSA_FLAG_NO_HANDLE_INHERIT == 0x80, "Winsock flags");
+_Static_assert(sizeof(SOCKET) == sizeof(void *) && sizeof(WSAPOLLFD) == 2 * sizeof(SOCKET), "poll stride");
+_Static_assert(offsetof(WSAPOLLFD, fd) == 0 && offsetof(WSAPOLLFD, events) == sizeof(SOCKET), "poll socket");
+_Static_assert(offsetof(WSAPOLLFD, revents) == sizeof(SOCKET) + 2, "poll result");
+_Static_assert(POLLRDNORM == 0x0100 && POLLWRNORM == 0x0010, "poll flags");
 
 _Static_assert(sizeof(SECURITY_ATTRIBUTES) == 3 * sizeof(void *), "attribute layout changed");
 _Static_assert(offsetof(SECURITY_ATTRIBUTES, lpSecurityDescriptor) == sizeof(void *), "descriptor moved");

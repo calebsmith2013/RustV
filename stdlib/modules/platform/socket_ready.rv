@@ -95,6 +95,12 @@ fn shared() -> io::Result<Arc<Driver>> {
     ok(driver)
 }
 
+#[cfg(windows)]
+// Create the control pair before making a raw Winsock call.
+pub(super) fn initialize() -> io::Result<()> {
+    shared().map(drop)
+}
+
 struct Registration {
     driver: Arc<Driver>,
     ticket: Option<u128>,

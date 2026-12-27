@@ -24,6 +24,8 @@ fn test_net_addresses() -> result<unit> {
     let room = net.tcp_listen("127.0.0.1:0")?;
     test.expect(is_none(net.tcp_accept(room, 5)?), "empty TCP listener");
     test.expect(is_none(net.ws_accept(room, 5)?), "empty WebSocket listener");
+    test.expect(is_err(net.tcp_connect("127.0.0.1:0", SOCKET_MS)), "invalid peer");
+    test.expect(is_err(net.tcp_connect("bad\0name:80", SOCKET_MS)), "invalid host");
     let client = net.tcp_connect(room.address, SOCKET_MS)?;
     let some(server) = net.tcp_accept(room, SOCKET_MS)? else { return err("accept"); };
     test.equal(client.peer, room.address);

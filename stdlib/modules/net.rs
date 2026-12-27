@@ -6,6 +6,9 @@ use rustv_std::RvList;
 use std::{future::Future, net::{SocketAddr, TcpListener, UdpSocket}, sync::Arc, time::Duration};
 use crate::task_gate::Mutex;
 use crate::task_clock::timeout;
+#[path = "platform/tcp_open.rs"]
+mod tcp_open;
+
 #[doc(hidden)]
 #[forbid(unsafe_code)]
 pub mod tcp_stream {
