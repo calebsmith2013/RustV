@@ -94,3 +94,20 @@ fn test_windows_timer_arguments() -> result<unit> {
         ok(())
     });
 }
+
+fn test_windows_shortcut_check() -> result<unit> {
+    trials(|n| {
+        let name = sample_text(n);
+        let marked = _shortcut_description(name);
+        _shortcut_check(true,n%65537,name,|| some(marked))?;
+        _shortcut_check(true,65536,name,|| some(marked))?;
+        test.equal(_shortcut_check(true,65537+n%4096,name,|| {
+            test.expect(false,"never inspect an oversized shortcut");
+            none()
+        }),err("unexpected Startup file"));
+        test.equal(_shortcut_check(false,1,name,|| some(marked)),err("unexpected Startup file"));
+        test.equal(_shortcut_check(true,0,name,|| none()),err("unrelated Startup shortcut"));
+        test.equal(_shortcut_check(true,12,name,|| some(marked+"x")),err("unrelated Startup shortcut"));
+        ok(())
+    })
+}

@@ -25,19 +25,10 @@ pub(super) fn login_file(file: &Path, name: &str) -> io::Result<Option<Vec<u8>>>
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         result => result?,
     };
-    if !metadata.is_file() || metadata.len() > 65536 {
-        return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "unexpected Startup file",
-        ));
-    }
-    let expected = rustv::rv__shortcut_description(name.to_owned());
-    if shell::description(file).ok().as_ref() != Some(&expected) {
-        return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "unrelated Startup shortcut",
-        ));
-    }
+    rustv::rv__shortcut_check(metadata.is_file(), metadata.len(), name.to_owned(), || {
+        shell::description(file).ok()
+    })
+    .map_err(|message| io::Error::new(io::ErrorKind::AlreadyExists, message))?;
     fs::read(file).map(Some)
 }
 

@@ -8,29 +8,52 @@ use std::{
     path::Path,
     ptr,
 };
-use windows_sys::{
-    core::{IUnknown_Vtbl, GUID, HRESULT},
-    Win32::{
-        Foundation::RPC_E_CHANGED_MODE,
-        System::Com::{
-            CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
-            COINIT_APARTMENTTHREADED, STGM_READ,
-        },
-        UI::Shell::ShellLink,
-    },
-};
 
-// The Windows SDK declares IShellLinkW in shobjidl_core.h and IPersistFile
-// in objidl.h. Preserve their inherited slots. Opaque slots are never called.
-const LINK: GUID = GUID::from_u128(0x000214f9_0000_0000_c000_000000000046);
-const FILE: GUID = GUID::from_u128(0x0000010b_0000_0000_c000_000000000046);
+// Use the SDK's class and interface IDs directly. Keep only the methods
+// called by this adapter, at the offsets defined by the COM interfaces.
+type HResult = i32;
+const RPC_E_CHANGED_MODE: HResult = 0x80010106u32 as i32;
+const COINIT_APARTMENTTHREADED: u32 = 2;
+const CLSCTX_INPROC_SERVER: u32 = 1;
+const STGM_READ: u32 = 0;
+
+#[repr(C, align(4))]
+struct Guid([u8; 16]);
+
+#[link(name = "uuid", kind = "static", modifiers = "-bundle")]
+unsafe extern "C" {
+    static CLSID_ShellLink: Guid;
+    static IID_IShellLinkW: Guid;
+    static IID_IPersistFile: Guid;
+}
+
+#[link(name = "ole32")]
+unsafe extern "system" {
+    fn CoInitializeEx(reserved: *const c_void, model: u32) -> HResult;
+    fn CoUninitialize();
+    fn CoCreateInstance(
+        class: *const Guid,
+        outer: Raw,
+        context: u32,
+        interface: *const Guid,
+        object: *mut Raw,
+    ) -> HResult;
+}
+
+#[repr(C)]
+struct Unknown {
+    query_interface: unsafe extern "system" fn(Raw, *const Guid, *mut Raw) -> HResult,
+    add_ref: unsafe extern "system" fn(Raw) -> u32,
+    release: unsafe extern "system" fn(Raw) -> u32,
+}
+
 type Raw = *mut c_void;
-type GetWide = unsafe extern "system" fn(Raw, *mut u16, i32) -> HRESULT;
-type SetWide = unsafe extern "system" fn(Raw, *const u16) -> HRESULT;
+type GetWide = unsafe extern "system" fn(Raw, *mut u16, i32) -> HResult;
+type SetWide = unsafe extern "system" fn(Raw, *const u16) -> HResult;
 
 #[repr(C)]
 struct Link {
-    base: IUnknown_Vtbl,
+    base: Unknown,
     path_and_id_list: [usize; 3],
     get_description: GetWide,
     set_description: SetWide,
@@ -45,14 +68,14 @@ struct Link {
 
 #[repr(C)]
 struct File {
-    base: IUnknown_Vtbl,
+    base: Unknown,
     get_class_id: usize,
     is_dirty: usize,
-    load: unsafe extern "system" fn(Raw, *const u16, u32) -> HRESULT,
-    save: unsafe extern "system" fn(Raw, *const u16, i32) -> HRESULT,
+    load: unsafe extern "system" fn(Raw, *const u16, u32) -> HResult,
+    save: unsafe extern "system" fn(Raw, *const u16, i32) -> HResult,
 }
 
-fn status(code: HRESULT) -> io::Result<()> {
+fn status(code: HResult) -> io::Result<()> {
     if code < 0 {
         Err(io::Error::from_raw_os_error(code))
     } else {
@@ -78,8 +101,8 @@ impl Drop for Interface {
     fn drop(&mut self) {
         // SAFETY: Every COM interface starts with the IUnknown methods.
         unsafe {
-            let table = *self.0.cast::<*const IUnknown_Vtbl>();
-            ((*table).Release)(self.0);
+            let table = *self.0.cast::<*const Unknown>();
+            ((*table).release)(self.0);
         }
     }
 }
@@ -90,17 +113,17 @@ fn with_link<T>(action: impl FnOnce(Raw, &Link, Raw, &File) -> io::Result<T>) ->
     // the output pointer and owns one reference. The guards unwind in
     // reverse order, including on a failed query or a failed operation.
     unsafe {
-        let init = CoInitializeEx(ptr::null(), COINIT_APARTMENTTHREADED as u32);
+        let init = CoInitializeEx(ptr::null(), COINIT_APARTMENTTHREADED);
         if init != RPC_E_CHANGED_MODE {
             status(init)?;
         }
         let _apartment = Apartment(init >= 0);
         let mut raw = ptr::null_mut();
         status(CoCreateInstance(
-            &ShellLink,
+            &CLSID_ShellLink,
             ptr::null_mut(),
             CLSCTX_INPROC_SERVER,
-            &LINK,
+            &IID_IShellLinkW,
             &mut raw,
         ))?;
         if raw.is_null() {
@@ -109,7 +132,7 @@ fn with_link<T>(action: impl FnOnce(Raw, &Link, Raw, &File) -> io::Result<T>) ->
         let link = Interface(raw);
         let shell = &**raw.cast::<*const Link>();
         let mut raw = ptr::null_mut();
-        status((shell.base.QueryInterface)(link.0, &FILE, &mut raw))?;
+        status((shell.base.query_interface)(link.0, &IID_IPersistFile, &mut raw))?;
         if raw.is_null() {
             return Err(io::Error::other("missing file interface"));
         }
@@ -188,6 +211,9 @@ mod tests {
     #[test]
     fn shell_layout() {
         let width = size_of::<Raw>();
+        assert_eq!(size_of::<Guid>(), 16);
+        assert_eq!(std::mem::align_of::<Guid>(), 4);
+        assert_eq!(size_of::<Unknown>(), 3 * width);
         assert_eq!(offset_of!(Link, get_description), 6 * width);
         assert_eq!(offset_of!(Link, set_description), 7 * width);
         assert_eq!(offset_of!(Link, set_arguments), 11 * width);

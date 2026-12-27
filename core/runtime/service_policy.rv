@@ -154,3 +154,14 @@ fn _worker_handshake(mut fn() -> int elapsed, mut fn(int) -> result<_WorkerByte>
     }
     ok(())
 }
+
+// Check the entry before opening the document. Keep an unrelated user
+// shortcut in place even when the Shell cannot read its description.
+fn _shortcut_check(bool regular, int size, text name, fn() -> option<text> description)
+    -> result<unit> {
+    if !regular || size > 65536 { return err("unexpected Startup file"); }
+    if description() != some(_shortcut_description(name)) {
+        return err("unrelated Startup shortcut");
+    }
+    ok(())
+}
