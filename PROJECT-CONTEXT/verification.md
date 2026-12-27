@@ -285,6 +285,14 @@ size check before the library allocates the activation tensors.
 For arithmetic overflow, matrix products fail value validation
 and elementwise operations report an arithmetic error.
 
+Run `python3 tools/contracts.py stdlib.lora --stage 2 --cases 192 --seed 1463137 --sdk-coverage --timeout 1200`
+for the adapter tests. Compare a frozen square root at zero with the
+same update at one. The trainable derivative stays constant. For the
+module check in [the model guide](../docs/contract-tests.md#review-model-and-statistics-checks),
+include `stdlib.autodiff_sparse` and `stdlib.lora` in suite selection.
+The latter covers functions in `autodiff` and `transformer`. Use those
+module names with `--verify-checks`.
+
 Run `python3 tools/contracts.py stdlib.transformer --stage 2 --cases 1024 --seed 908485 --measure-stdlib`.
 Sum the matrices from `transformer.shapes` to test the exact parameter cap
 without allocating a maximum model. Exchanging a vocabulary item for two

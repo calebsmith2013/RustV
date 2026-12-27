@@ -1176,7 +1176,7 @@ nonfinite values, counter exhaustion and the 8,192-byte packing boundary.
 
 ### Review model and statistics checks
 
-The following run covers 254 public functions across seven modules. The
+The following run covers 275 public functions across seven modules. The
 [graph checks](../tests/contracts/stdlib/autodiff.rv) repeat a seeded
 dropout pass and compare the retained values and gradients with the
 expected scale. A second test joins up to 256 copies of a single input
@@ -1185,7 +1185,7 @@ The [network tests](../tests/contracts/stdlib/neural.rv) check that a
 checkpoint taken before the first update restores the original model.
 
 ```sh
-python3 tools/contracts.py stdlib.autodiff stdlib.matrix stdlib.neural \
+python3 tools/contracts.py stdlib.autodiff stdlib.autodiff_sparse stdlib.matrix stdlib.neural \
     stdlib.lora stdlib.quantized stdlib.recurrent stdlib.spatial stdlib.stats \
     stdlib.stats_columns stdlib.stats_inputs stdlib.stats_series \
     stdlib.tensor stdlib.tensor_quantized stdlib.tensor_views \
@@ -1194,7 +1194,7 @@ python3 tools/contracts.py stdlib.autodiff stdlib.matrix stdlib.neural \
     --report build/contracts/models.json
 build/contracts/test-lab --verify-checks stdlib.autodiff stdlib.matrix \
     stdlib.neural stdlib.safetensors stdlib.stats stdlib.tensor \
-    stdlib.lora stdlib.transformer build/contracts/models.json
+    stdlib.transformer build/contracts/models.json
 ```
 
 Run `python3 tools/contracts.py stdlib.tensor --cases 2048` for generated
@@ -1214,11 +1214,22 @@ They compare little-endian samples across the 8,192-byte output buffer and
 check both signs at the transition from zero to the smallest subnormal
 and from the largest finite number to overflow.
 
+The model command includes the sparse autodiff suite for its tensor
+and graph checks. The LoRA suite contributes to both `autodiff` and
+`transformer` in the module report.
+
 The [adapter tests](../tests/contracts/stdlib/lora.rv) compare gradients
 for two uses of the same projection with central differences of a scalar
-loop. They also check optimizer resume, frozen weights, malformed factor
-tables and mismatched model identifiers. Run `python3 tools/contracts.py
-stdlib.lora --stage 2 --cases 256` for this group.
+loop. They test ranks up to the smaller matrix dimension and one step
+beyond it. Each training trial compares the logits from the merged
+model with the adapter predictions. A full checkpoint must restore
+the optimizer step while a weights file starts at step zero. The
+archive trials check truncated files, extra bytes and model identifiers
+at the 255-byte UTF-8 limit.
+
+```sh
+python3 tools/contracts.py stdlib.lora --stage 2 --cases 192 --seed 1463137
+```
 
 Run `python3 tools/contracts.py stdlib.transformer --stage 2 --cases 1024 --seed 908485`
 for the [decoder properties](../tests/contracts/stdlib/transformer.rv).
