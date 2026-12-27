@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+host fn serde_shapes(int n, text values) -> result<unit>;
+host fn serde_rejected(text source) -> result<bool>;
+host fn serde_wide(int n, text limits) -> result<unit>;
+host fn serde_overflow(bool signed, text number) -> bool;
+host fn serde_visits(int n, text source) -> result<unit>;
+
+fn test_json_serde_records() -> result<unit> {
+    trials(|n| {
+        let values = "[null,["+int_text(n)+",0],[0,255],\"雪\",1.5,null]";
+        serde_shapes(n,values)?;
+        serde_visits(n,"{\"items\":[null,true,-7,"+int_text(n)+",1.25,\"雪\"]}")?;
+        let top = "170141183460469231731687303715884105727";
+        let low = "-170141183460469231731687303715884105728";
+        let full = "340282366920938463463374607431768211455";
+        serde_wide(n,"["+low+","+top+","+full+"]")?;
+        for bad in ["170141183460469231731687303715884105728",
+                    "-170141183460469231731687303715884105729",top+int_text(n%10)] {
+            test.expect(serde_overflow(true,bad),"signed overflow "+bad);
+        }
+        for bad in ["-1","340282366920938463463374607431768211456",full+int_text(n%10)] {
+            test.expect(serde_overflow(false,bad),"unsigned overflow "+bad);
+        }
+        for invalid in ["\"Pair\"","\"Label\"","\"Count\"","{\"Pair\":false}","{\"Label\":[]}",
+                        "{\"Empty\":5}","{\"Pair\":[1]}","{\"Label\":{}}","{\"Unknown\":true}"] {
+            test.expect(serde_rejected(invalid)?,"accepted "+invalid);
+        }
+        ok(())
+    })
+}

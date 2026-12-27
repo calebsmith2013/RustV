@@ -1904,6 +1904,17 @@ destination and any unused space must remain unchanged.
 python3 tools/contracts.py stdlib.json_direct --stage 2 --cases 256 --sdk-coverage --timeout 1200
 ```
 
+The [Serde tests](../tests/contracts/stdlib/json_serde.rv) use the full
+SDK's Serde and serde_json dependencies. They compare records decoded
+from bytes, a tree and the packed representation. They also check
+typed map keys, missing variant payloads and signed and unsigned 128-bit
+integers at their exact decimal limits. A large integer goes straight
+to a typed reader so no floating-point conversion can round it first.
+
+```sh
+python3 tools/contracts.py stdlib.json_direct stdlib.json_serde --stage 2 --cases 256 --sdk-coverage --timeout 1200
+```
+
 The [number tests](../tests/contracts/stdlib/json_roundtrip.rv) check
 the bits of halfway values, subnormals and negative zero, and reject
 overflow. A direct `f32` read rounds the input digits once. A real

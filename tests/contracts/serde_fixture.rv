@@ -1,0 +1,274 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Exercise typed host records, including values outside the RustV integer range.
+use rustv_std::prelude::*;
+use rustv_modules::{io, math, text};
+
+mod csv_format {
+    pub mod codec {
+        include!("csv.rs");
+    }
+}
+mod json_scan {
+    include!("json_source_host.rs");
+    include!("json_scan.rs");
+}
+#[path = "json_records.rs"]
+mod json;
+
+mod host {
+    use super::json;
+    use serde::{Deserialize, Serialize, Serializer};
+    use serde::de::{self, value::Error, DeserializeOwned, Deserializer, Visitor};
+    use std::collections::{BTreeMap, HashMap};
+
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    enum Choice {
+        Empty,
+        Count(int),
+        Pair(int, bool),
+        Label { name: text },
+    }
+
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    struct Marker;
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    struct Point(int, int);
+    #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+    enum Key { Left, Right }
+    #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+    struct Name(text);
+    #[derive(Clone, Debug, PartialEq, Deserialize)]
+    struct Octets(list<u8>);
+
+    impl Serialize for Octets {
+        fn serialize<S: Serializer>(&self, S out) -> result<S::Ok, S::Error> {
+            out.serialize_bytes(&self.0)
+        }
+    }
+
+    // A bounded write must leave the adjacent bytes and all slack untouched.
+    fn write<T: Serialize>(&T value, &str expected, usize cap) -> result<(), text> {
+        let mut bytes = vec![0xfd; cap + 2];
+        let mut target = &mut bytes[1..cap+1];
+        let written = json::write_message(&mut target, value);
+        let used = cap - target.len();
+        if written.is_ok() != (cap >= expected.len()) ||
+            used != cap.min(expected.len()) || bytes[0] != 0xfd ||
+            bytes[1..1+used] != expected.as_bytes()[..used] ||
+            bytes[1+used..].iter().any(|&b| b != 0xfd) {
+            return err(format!("bad host write at {used}/{cap} of {expected}"));
+        }
+        ok(())
+    }
+
+    async fn record<T: Clone + std::fmt::Debug + PartialEq + Serialize + DeserializeOwned>(
+        T value, &str expected, int n,
+    ) -> result<(), text> {
+        let length = expected.len();
+        for cap in [0, n as usize % length, length - 1, length, length + 1] {
+            write(&value, expected, cap)?;
+        }
+        let encoded = await_rust(json::rv_encode_record(value.clone()))?;
+        let flat = json::read_message::<T>(expected.as_bytes())?;
+        let tree = json::parse_row(expected.to_owned())?;
+        let parsed = await_rust(json::rv_from_value::<T>(tree))?;
+        let packed = await_rust(json::rv_serialized(value.clone()))?;
+        let unpacked = await_rust(json::rv_deserialized::<T>(packed))?;
+        if encoded != expected || flat != value || parsed != value || unpacked != value {
+            return err(format!("record {value:?} became {encoded}, {flat:?}, {parsed:?}, {unpacked:?}"));
+        }
+        ok(())
+    }
+
+    pub async fn rv_serde_shapes(int n, text values) -> result<(), text> {
+        let shapes = (Marker, Point(n, 0), Octets(vec![0, 255]), '雪', 1.5_f32, ());
+        await_rust(record(shapes, &values, n))?;
+        for (value, expected) in [
+            (Choice::Empty, "\"Empty\"".to_owned()),
+            (Choice::Count(n), format!(r#"{{"Count":{n}}}"#)),
+            (Choice::Pair(n, true), format!(r#"{{"Pair":[{n},true]}}"#)),
+            (Choice::Label { name: "雪".into() }, r#"{"Label":{"name":"雪"}}"#.to_owned()),
+        ] {
+            await_rust(record(value, &expected, n))?;
+        }
+        for (source, choice) in [
+            (r#"{"Empty":null}"#, Choice::Empty),
+            (r#"{"Label":{"name":"a","skip":[1,null]}}"#, Choice::Label { name: "a".into() }),
+        ] {
+            let tree = json::parse_row(source.to_owned())?;
+            if json::read_message::<Choice>(source.as_bytes())? != choice ||
+                await_rust(json::rv_from_value::<Choice>(tree))? != choice {
+                return err(format!("bad tagged record {source}"));
+            }
+        }
+        ok(())
+    }
+
+    pub async fn rv_serde_rejected(text source) -> result<bool, text> {
+        let tree = json::parse_row(source.clone())?;
+        let flat = json::read_message::<Choice>(source.as_bytes());
+        let bound = await_rust(json::rv_from_value::<Choice>(tree));
+        ok(flat.is_err() && bound.is_err())
+    }
+
+    pub async fn rv_serde_wide(int n, text limits) -> result<(), text> {
+        // Compare all three extremes with independent decimal strings from
+        // the property, then move each endpoint inward by a generated value.
+        let extremes = (i128::MIN, i128::MAX, u128::MAX);
+        write(&extremes, &limits, limits.len())?;
+        if json::read_message::<(i128, i128, u128)>(limits.as_bytes())? != extremes {
+            return err("integer endpoints".into());
+        }
+        let signed = i128::MIN + i128::from(n);
+        let unsigned = u128::MAX - u128::from(n);
+        let row = format!("[{signed},{unsigned}]");
+        write(&(signed, unsigned), &row, n as usize % row.len())?;
+        write(&(signed, unsigned), &row, row.len())?;
+        if json::read_message::<(i128, u128)>(row.as_bytes())? != (signed, unsigned) {
+            return err("wide values lost precision".into());
+        }
+        let keys = format!(r#"[{{"{signed}":1}},{{"{unsigned}":2}}]"#);
+        type Wide = (BTreeMap<i128, u8>, BTreeMap<u128, u8>);
+        let (left, right) = json::read_message::<Wide>(keys.as_bytes())?;
+        let tree = json::parse_row(keys)?;
+        let pair = await_rust(json::rv_from_value::<Wide>(tree))?;
+        if left != BTreeMap::from([(signed, 1)]) || right != BTreeMap::from([(unsigned, 2)]) ||
+            pair != (left, right) {
+            return err("wide object keys".into());
+        }
+        ok(())
+    }
+
+    pub async fn rv_serde_overflow(bool signed, text number) -> bool {
+        let key = format!(r#"{{"{number}":1}}"#);
+        if signed {
+            json::read_message::<i128>(number.as_bytes()).is_err() &&
+                json::read_message::<BTreeMap<i128, u8>>(key.as_bytes()).is_err()
+        } else {
+            json::read_message::<u128>(number.as_bytes()).is_err() &&
+                json::read_message::<BTreeMap<u128, u8>>(key.as_bytes()).is_err()
+        }
+    }
+
+    // These callbacks are available to host formats even when the JSON
+    // scanner itself has no borrowed byte or explicit option token.
+    enum Token {
+        Missing,
+        Present(bool),
+        Bytes(list<u8>),
+    }
+
+    impl<'de> Deserializer<'de> for Token {
+        type Error = Error;
+        fn deserialize_any<V: Visitor<'de>>(self, V visitor) -> result<V::Value, Error> {
+            match self {
+                Self::Missing => visitor.visit_none(),
+                Self::Present(b) => visitor.visit_some(de::value::BoolDeserializer::new(b)),
+                Self::Bytes(bytes) => visitor.visit_byte_buf(bytes),
+            }
+        }
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf
+            option unit unit_struct newtype_struct seq tuple tuple_struct map struct enum
+            identifier ignored_any
+        }
+    }
+
+    struct Small;
+    impl<'de> Deserialize<'de> for Small {
+        fn deserialize<D: Deserializer<'de>>(D input) -> result<Self, D::Error> {
+            u8::deserialize(input).map(|_| Self)
+                .map_err(|e| de::Error::custom(format!("small integer: {e}")))
+        }
+    }
+
+    fn keys(int n) -> result<(), text> {
+        let strict = json::record::Field {
+            names: &["left", "雪"], count: 2, strict: true,
+            lookup: |name| match name {
+                "left" => some(0),
+                "雪" => some(1),
+                _ => none(),
+            },
+        };
+        let loose = json::record::Field { strict: false, ..strict };
+        let expected = format!("{}", &strict as &dyn de::Expected);
+        if expected != "field identifier" || strict.visit_u64::<Error>(0).ok() != some(some(0)) ||
+            strict.visit_u64::<Error>(1).ok() != some(some(1)) ||
+            strict.visit_bytes::<Error>("雪".as_bytes()).ok() != some(some(1)) {
+            return err(format!("invalid {expected}"));
+        }
+        for index in [2, 2 + n % 1000, u64::MAX] {
+            if strict.visit_u64::<Error>(index).is_ok() || loose.visit_u64::<Error>(index).ok() != some(none()) {
+                return err(format!("unexpected field index {index}"));
+            }
+        }
+        for key in [&b"no"[..], &[0xff], &"雪".as_bytes()[..2]] {
+            if strict.visit_bytes::<Error>(key).is_ok() || loose.visit_bytes::<Error>(key).ok() != some(none()) {
+                return err("invalid field spelling".into());
+            }
+        }
+        ok(())
+    }
+
+    pub async fn rv_serde_visits(int n, text source) -> result<(), text> {
+        use de::value::{BorrowedBytesDeserializer, BorrowedStrDeserializer, BytesDeserializer};
+        keys(n)?;
+        type Names = BTreeMap<option<Name>, bool>;
+        let names = json::read_message::<Names>(br#"{"left":true}"#)?;
+        let map = json::read_message::<BTreeMap<Key, bool>>(br#"{"Right":true}"#)?;
+        let packed = await_rust(json::rv_serialized(BTreeMap::from([("Right".to_owned(), true)])))?;
+        let unpacked = await_rust(json::rv_deserialized::<BTreeMap<Key, bool>>(packed))?;
+        let hashed = json::read_message::<HashMap<text, bool>>(br#"{"left":true}"#)?;
+        if names != BTreeMap::from([(some(Name("left".into())), true)]) ||
+            map != BTreeMap::from([(Key::Right, true)]) || unpacked != map ||
+            hashed.len() != 1 || hashed.get("left") != some(&true) {
+            return err("host map keys".into());
+        }
+        let problem = json::read_message::<Small>(b"256").err().unwrap_or_default();
+        if !problem.contains("small integer:") || !problem.contains("256") {
+            return err(format!("missing numeric detail {problem}"));
+        }
+
+        let label = format!("雪-{n}");
+        let bytes = label.as_bytes();
+        for actual in [
+            json::read_record::<text, _>(BorrowedStrDeserializer::<Error>::new(&label))?,
+            json::read_record::<text, _>(BytesDeserializer::<Error>::new(bytes))?,
+            json::read_record::<text, _>(BorrowedBytesDeserializer::<Error>::new(bytes))?,
+            json::read_record::<text, _>(Token::Bytes(bytes.to_vec()))?,
+        ] {
+            if actual != label { return err("borrowed or copied bytes".into()); }
+        }
+        let flag = n % 2 == 0;
+        let absent = json::read_record::<json::Value, _>(Token::Missing)?;
+        let value = json::read_record::<json::Value, _>(Token::Present(flag))?;
+        let invalid = json::read_record::<json::Value, _>(Token::Bytes(vec![0xff]));
+        if !serde_json::Value::from(absent).is_null() || serde_json::Value::from(value) != flag ||
+            !invalid.err().unwrap_or_default().contains("a JSON value") {
+            return err("dynamic value visitor".into());
+        }
+        let host: serde_json::Value = serde_json::from_str(&source).map_err(|e| e.to_string())?;
+        let tree = json::Value::from(host.clone());
+        let dynamic: json::Value = serde_json::from_str(&source).map_err(|e| e.to_string())?;
+        let back = serde_json::to_value(&dynamic).map_err(|e| e.to_string())?;
+        if back != host || serde_json::Value::from(tree) != host {
+            return err("JSON tree changed in host conversion".into());
+        }
+        ok(())
+    }
+}
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(problem) = await_rust(rv_test_json_serde_records()) {
+            eprintln!("{problem}");
+            eprintln!("FAILED  test_json_serde_records");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_json_serde_records");
+        std::process::ExitCode::SUCCESS
+    }))
+}

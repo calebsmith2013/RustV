@@ -15,6 +15,7 @@ RUNTIME = "stdlib.runtime_dispatch"
 CHANNEL = "stdlib.channel_errors"
 PARQUET = "stdlib.parquet_records"
 JSON_DIRECT = "stdlib.json_direct"
+JSON_SERDE = "stdlib.json_serde"
 JSON_SCAN = ("bytes/utf8_decode", "json/json_string", "json/json_path", "json/json_scan",
              "json/json_raw", "json/json_pages", "json/json_stream", "json/json_value",
              "text/decimal_parse", "json/json_numbers", "json/json_parse", "json/json_typed",
@@ -87,6 +88,7 @@ HOST = {
     LOCAL: "tests/contracts/local_fixture.rv",
     COLUMNS: "tests/contracts/csv_columns_fixture.rv",
     JSON_DIRECT: "tests/contracts/record_fixture.rv",
+    JSON_SERDE: "tests/contracts/serde_fixture.rv",
     CODECS: "tests/contracts/codec_fixture.rv",
     METRICS: "tests/contracts/metric_fixture.rv",
     WEB: "tests/contracts/web_fixture.rv",
@@ -154,6 +156,9 @@ SOURCES = {
             "tcp_wait.rs": "stdlib/modules/net/tcp_stream.rv"},
     JSON_DIRECT: {f"json_{stem}.rs": f"stdlib/modules/json/{stem}.rv" for stem in
                   ("record_binding", "record_collections", "record_pages", "value", "model")},
+    JSON_SERDE: {f"json_{stem}.rs": f"stdlib/modules/json/{stem}.rv" for stem in
+                 ("events", "input", "model", "output", "record_field", "record_values", "serde",
+                  "tree", "typed", "value")},
     CODECS: contract_coverage.CODEC_ADAPTERS,
     METRICS: contract_coverage.METRIC_ADAPTERS,
     TEMPORARY: {stem + ".rs": path.relative_to(contract_coverage.ROOT).as_posix()
@@ -200,7 +205,7 @@ def files(name):
         kernels = {f"core/system/{stem}.rv" for stem in METRIC_KERNELS}
         return {HOST[name], *SOURCES[name].values(), *METRIC_SUPPORT.values(), *METRIC_FIXTURES.values(),
                 *kernels, "core/system/metric_text.rv", "core/io/io_prefix.rv", "core/fs/unix_open.rv"}
-    if name == JSON_DIRECT:
+    if name in (JSON_DIRECT, JSON_SERDE):
         kernels = {f"core/{stem}.rv" for stem in (*JSON_SCAN, *JSON_DECIMAL, *JSON_ENCODER)}
         return {HOST[name], JSON_API, *SOURCES[name].values(), *JSON_SUPPORT.values(), *kernels}
     if name == CODECS:
@@ -274,15 +279,16 @@ def temporary_variants(output, file, code):
         (output / target).write_text(selected, encoding="utf-8")
 
 
-def tokio(sdk):
+def dependency(sdk, crate):
     # Local builds can retain dependencies from older SDKs. A measured
     # SDK contains only the exact Cargo artifacts used for that build.
     manifest = sdk / "sdk-deps.list"
     if manifest.is_file():
         deps = manifest.read_text(encoding="utf-8").splitlines()
-        libraries = [sdk / name for name in deps if re.fullmatch(r"stdlib-deps/libtokio-[\da-f]+\.rlib", name)]
+        pattern = rf"stdlib-deps/lib{re.escape(crate)}-[\da-f]+\.rlib"
+        libraries = [sdk / name for name in deps if re.fullmatch(pattern, name)]
     else:
-        libraries = list((sdk / "stdlib-deps").glob("libtokio-*.rlib"))
+        libraries = list((sdk / "stdlib-deps").glob(f"lib{crate}-*.rlib"))
     if not libraries:
         return None
     library, = libraries
@@ -307,7 +313,7 @@ def build(work, root, driver, suite, timeout, env, measured):
     flags = []
     # Exercise the embedding path only when the SDK provides it. Normal
     # kits can run all three fixtures directly on the RustV scheduler.
-    if name in (TIMERS, BLOCKING, SERIAL) and (runtime := tokio(sdk)):
+    if name in (TIMERS, BLOCKING, SERIAL) and (runtime := dependency(sdk, "tokio")):
         flags += ["--extern", f"tokio={runtime}", "--cfg", 'feature="shared-runtime"']
     if name == REPLAY:
         run(driver, "emit-sync", "--inline", root / "core/runtime/ready_tasks.rv",
@@ -347,10 +353,17 @@ def build(work, root, driver, suite, timeout, env, measured):
         child["RUSTV_CORE_DIR"] = str(output)
         for file, source in TEMPORARY_FIXTURES.items():
             (output / file).write_text(lower(source), encoding="utf-8")
-    if name == JSON_DIRECT:
-        # Build the production direct binding with no serde-records flag.
-        # Its scalar writer needs full, independently of the installed SDK.
+    if name in (JSON_DIRECT, JSON_SERDE):
+        # Build each production binding from the same RustV scanner and
+        # scalar writer. The latter requires full for both record ABIs.
         flags += ["--cfg", 'feature="full"']
+        if name == JSON_SERDE:
+            flags += ["--cfg", 'feature="serde-records"']
+            for crate in ("serde", "serde_json"):
+                library = dependency(sdk, crate)
+                if library is None:
+                    raise ValueError(f"{name} requires {crate} from the full SDK")
+                flags += ["--extern", f"{crate}={library}"]
         child["RUSTV_CORE_DIR"] = str(work)
 
         def kernels(parts):
@@ -360,6 +373,8 @@ def build(work, root, driver, suite, timeout, env, measured):
         run(driver, "emit-module", *kernels(JSON_ENCODER), "-o", "json.rs")
         run(driver, "emit-sync", *kernels(JSON_SCAN), "-o", "json_scan.rs")
         for file, source in JSON_SUPPORT.items():
+            if file in SOURCES[name]:
+                continue  # Lower this one with source probes below.
             code = lower(source)
             if file == "json_source_host.rs":
                 # The scanner subset excludes the storage session policies.
@@ -367,12 +382,16 @@ def build(work, root, driver, suite, timeout, env, measured):
                                     "rv_locked, rv_session_backed};", "")
             (work / file).write_text(code, encoding="utf-8")
         api = lower(JSON_API)
-        start = api.index("use crate::json_scan::rustv as syntax;")
-        end = api.index('#[path = "json_replay.rs"]', start)
-        record = api[start:api.rindex("#[doc(hidden)]", start, end)]
-        (work / "json_direct.rs").write_text(
-            record + 'include!("json_value.rs");\ninclude!("json_typed.rs");\n'
-            'pub(crate) use values::rv_deserialized;\n', encoding="utf-8")
+        # Keep the record selector and both typed includes. The snapshot,
+        # replay and stream APIs belong to other fixtures.
+        start = api.index('#[path = "json_events.rs"]' if name == JSON_SERDE
+                          else "use crate::json_scan::rustv as syntax;")
+        end = api.index('#[doc(hidden)]\n#[path = "json_replay.rs"]', start)
+        record = api[start:end] + 'include!("json_value.rs");\ninclude!("json_typed.rs");\n'
+        record += 'pub(crate) use values::{rv_deserialized, rv_serialized};\n'
+        if name == JSON_SERDE:
+            record += api[api.index("pub(crate) fn read_record", end):]
+        (work / "json_records.rs").write_text(record, encoding="utf-8")
     if name == PARQUET:
         flags = ["--extern", f"rustv_parquet={sdk}/librustv_parquet.rlib"]
     if name == BLOCKING:

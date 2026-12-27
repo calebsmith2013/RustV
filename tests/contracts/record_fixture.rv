@@ -13,7 +13,7 @@ mod json_scan {
     include!("json_source_host.rs");
     include!("json_scan.rs");
 }
-#[path = "json_direct.rs"]
+#[path = "json_records.rs"]
 mod json;
 
 mod host {

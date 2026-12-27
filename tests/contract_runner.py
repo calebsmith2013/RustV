@@ -200,6 +200,12 @@ for suite_name, required in {
         "stdlib/modules/json/record_binding.rv", "stdlib/modules/json/record_collections.rv",
         "stdlib/modules/json/record_pages.rv", "stdlib/modules/json/api.rv", "stdlib/modules/json/value.rv",
     },
+    "stdlib.json_serde": {
+        "tests/contracts/serde_fixture.rv", "core/json/json_encode.rv", "core/json/json_binding.rv",
+        "stdlib/modules/json/api.rv", "stdlib/modules/json/events.rv", "stdlib/modules/json/serde.rv",
+        "stdlib/modules/json/input.rv", "stdlib/modules/json/output.rv", "stdlib/modules/json/tree.rv",
+        "stdlib/modules/json/record_field.rv", "stdlib/modules/json/record_values.rv",
+    },
     "stdlib.csv_columns": {"stdlib/modules/csv/csv_typed.rv", "tests/contracts/csv_columns_fixture.rv"},
     "stdlib.bsd_watch": {"tests/contracts/bsd_fixture.rv", "tests/contracts/bsd_device.rv",
                          "tests/contracts/bsd_queue.rv", "stdlib/modules/fs/watch_bsd.rv",
@@ -556,22 +562,24 @@ owners = {"Port.ready": "default", "forward.ready": "wrapper", "ready": "functio
 assert [key for key, _, _ in contract_coverage.native_functions(delegation)] == list(owners)
 instrumented = contract_coverage.instrument_native(delegation, owners)
 assert all(instrumented.count(contract_coverage.MARK + key + '"') == 1 for key in owners.values())
-# In-place rebuilds can leave an old runtime beside a native SDK.
+# In-place rebuilds can leave stale dependencies beside a native SDK.
 with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
     sdk = Path(tmp)
     deps = sdk / "stdlib-deps"
     deps.mkdir()
-    runtime = contracts.contract_adapters.tokio
-    assert runtime(sdk) is None
-    host = deps / "libtokio-abcd.rlib"
-    host.touch()
-    assert runtime(sdk) == host
+    dependency = contracts.contract_adapters.dependency
     manifest = sdk / "sdk-deps.list"
-    manifest.write_text("stdlib-deps/libtokio_macros-aaaa.so\n", encoding="utf-8")
-    assert runtime(sdk) is None
-    (deps / "libtokio-ffff.rlib").touch()
-    manifest.write_text("stdlib-deps/libtokio-abcd.rlib\n", encoding="utf-8")
-    assert runtime(sdk) == host
+    for crate in ("tokio", "serde", "serde_json"):
+        assert dependency(sdk, crate) is None
+        host = deps / f"lib{crate}-abcd.rlib"
+        host.touch()
+        assert dependency(sdk, crate) == host
+        manifest.write_text(f"stdlib-deps/lib{crate}_macros-aaaa.so\n", encoding="utf-8")
+        assert dependency(sdk, crate) is None
+        (deps / f"lib{crate}-ffff.rlib").touch()
+        manifest.write_text(f"stdlib-deps/{host.name}\n", encoding="utf-8")
+        assert dependency(sdk, crate) == host
+        manifest.unlink()
 
 # Only the fallback body may run under the simulator. A host-specific
 # replacement, a partial block or the next item must not receive credit.
@@ -2015,7 +2023,7 @@ impl<T: Writer> Writer for Buffer<T> {
     # even without SDK probes. Give it its own build and replay process.
     chosen = contracts.select(report["suites"], [
         "stdlib.blocking_dispatch", "stdlib.serial_dispatch", "stdlib.timer_dispatch",
-        "stdlib.runtime_dispatch", "stdlib.system_handles", "stdlib.json_direct",
+        "stdlib.runtime_dispatch", "stdlib.system_handles", "stdlib.json_direct", "stdlib.json_serde",
         "stdlib.replay_dispatch", "stdlib.channel_errors",
         "stdlib.pcm_output", "stdlib.socket_io", "stdlib.socket_retry", "stdlib.socket_ready",
         "stdlib.csv_columns", "stdlib.pipe_jobs", "stdlib.pipe_queue", "stdlib.local_frames",
@@ -2118,11 +2126,13 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([runtime], replay, None, frozen)
     assert runtime["passed"], runtime["error"]
     assert runtime["results"]["test_runtime_dispatch"]["inputs"] == 1
-    binding, = [s for s in chosen if s["name"] == "stdlib.json_direct"]
-    assert binding["properties"] == ["test_json_direct_records"]
-    contracts.run_batch([binding], replay, None, frozen)
-    assert binding["passed"], binding["error"]
-    assert binding["results"]["test_json_direct_records"]["inputs"] == 1
+    for codec in ("direct", "serde"):
+        binding, = [s for s in chosen if s["name"] == f"stdlib.json_{codec}"]
+        case = f"test_json_{codec}_records"
+        assert binding["properties"] == [case]
+        contracts.run_batch([binding], replay, None, frozen)
+        assert binding["passed"], binding["error"]
+        assert binding["results"][case]["inputs"] == 1
     contracts.run_batch([paused], replay, None, frozen)
     assert paused["passed"], paused["error"]
     assert paused["results"]["test_paused_driver"]["inputs"] == 1

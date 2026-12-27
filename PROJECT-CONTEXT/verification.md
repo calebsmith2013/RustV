@@ -664,6 +664,15 @@ layout, collection and page implementations in the measured set.
 bounded slice. Check the exact prefix and both guards even on short writes.
 The adapter measures the linked bodies separately from SDK calls.
 
+Run `python3 tools/contracts.py stdlib.json_serde --stage 2 --cases 256 --sdk-coverage --timeout 1200`
+for the other record ABI. Resolve both libraries from `sdk-deps.list`
+when present so a leftover Cargo artifact cannot select a different
+Serde version. The [native fixture](../tests/contracts/serde_fixture.rv)
+links the real reader, serializer and visitor implementations. It also
+supplies the explicit option and borrowed byte callbacks of non-JSON
+hosts. For 128-bit values use the original decimal token. The dynamic
+tree preserves the spelling only for object keys.
+
 In `stdlib.json_roundtrip` exercise both entries of a generated
 integer and exponent pair and reject the next array index. Check that
 `json.decode_at` reports the exact path on a narrowing overflow.
