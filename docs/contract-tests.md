@@ -638,6 +638,34 @@ Keep the three HTML files together if you move the directory.
 The command applies the same checks as `--verify-full` before saving
 the pages. It leaves existing directories and the last saved run intact.
 
+### Compare selected suites across stages
+
+To investigate a difference, repeat just the affected suites. For
+example, collect new reports for the HTTP tests and open the comparison
+in `build/contracts/http-review/index.html`.
+
+```sh
+(
+    set -e
+    for stage in 0 1 2; do
+        python3 tools/contracts.py stdlib.http --stage "$stage" --sdk-coverage \
+            --seed 1608137 --cases 192 --timeout 1200 \
+            --report "build/contracts/http-$stage.json"
+    done
+    build/contracts/test-lab --export-stages --focused build/contracts/http-review \
+        build/contracts/http-0.json build/contracts/http-1.json build/contracts/http-2.json
+    build/contracts/test-lab --verify-stage-calls --focused \
+        build/contracts/http-0.json build/contracts/http-1.json build/contracts/http-2.json
+)
+```
+
+Both commands require matching sources, selected suites, test plans,
+input settings and counts. All selected tests must pass, including
+fixed examples. Select at least one property and measure its calls on
+every stage. The export shows call differences even when the last
+command would fail. A focused comparison makes no claim about omitted
+suites or release readiness. For full reports, omit `--focused`.
+
 ## Measure bundled SDK packages
 
 Test Lab lists the native RustV exports of four `use sdk` packages. In

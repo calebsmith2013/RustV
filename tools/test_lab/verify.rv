@@ -662,11 +662,72 @@ fn compare_stage_calls(Report catalog, list<Report> reports) -> result<StageCall
     ok(StageCalls(properties,changed_cases,differences,details))
 }
 
-fn verify_stage_calls(Report catalog, list<path> files, text manifest,
+fn suite_count_label(int suites) -> text {
+    if suites==1 { return "1 suite"; }
+    f"{suites} suites"
+}
+
+// A focused comparison uses the same input and case checks as a full
+// run. Match the selected suites by name and compare their counts in
+// catalog order. Keep full verification on its existing path.
+fn stage_comparison(Report catalog, list<path> files, text manifest, bool focused,
+                    fn(path) -> result<Report> load) -> result<(text,list<Report>,StageCalls)> {
+    if !focused {
+        let (summary,reports) = verified_stages(catalog,files,manifest,load)?;
+        return ok((summary,reports,compare_stage_calls(catalog,reports)?));
+    }
+    if list_len(files)!=3 { return err("Supply a focused report for each of stages 0, 1 and 2."); }
+    let mut by_stage = map<int,Report>();
+    for file in files {
+        let report = load(file)?;
+        if map_contains(by_stage,report.stage) { return err(f"Duplicate stage {report.stage}."); }
+        if is_some(report.full_check) { return err("Omit --focused for a full check report."); }
+        put(by_stage,report.stage,report);
+    }
+    let mut reports = list<Report>();
+    let mut plan = catalog;
+    let mut first = list<int>();
+    for stage in 0..3 {
+        let some(report) = map_get(by_stage,stage) else { return err(f"Missing stage {stage}."); };
+        let width = trial_width(catalog,report)?;
+        let selected = map[for suite in report.suites { (suite.name,suite) }];
+        if map_len(selected)==0 || map_len(selected)!=list_len(report.suites) {
+            return err(f"Stage {stage} requires a nonempty set of distinct suites.");
+        }
+        if stage==0 {
+            plan.suites = [for suite in catalog.suites if map_contains(selected,suite.name) { suite }];
+        }
+        if map_len(selected)!=list_len(plan.suites) {
+            return err(f"Stage {stage} has a different or unknown suite selection.");
+        }
+        let mut counts = list<int>();
+        for suite in plan.suites {
+            let some(run) = map_get(selected,suite.name) else {
+                return err(f"Stage {stage} is missing suite {suite.name}.");
+            };
+            list_extend(counts,suite_input_counts(suite,run,width)?);
+        }
+        if stage==0 { first = counts; }
+        else if !same_inputs(report,reports[0]) || counts!=first {
+            return err(f"Stage {stage} used different input settings or counts.");
+        }
+        push(reports,report);
+    }
+    let calls = compare_stage_calls(plan,reports)?;
+    if calls.properties==0 { return err("Select at least one input property to compare."); }
+    let scope = suite_count_label(list_len(plan.suites));
+    let cases = list_len(first);
+    let mut inputs = 0;
+    for count in first { inputs += count; }
+    let summary = f"Focused comparison of stages 0, 1 and 2. Each stage passed {cases} tests in {scope} with {inputs} property inputs.";
+    ok((summary,reports,calls))
+}
+
+fn verify_stage_calls(Report catalog, list<path> files, text manifest, bool focused,
                       fn(path) -> result<Report> load) -> result<text> {
-    let (summary,reports) = verified_stages(catalog,files,manifest,load)?;
-    let calls = compare_stage_calls(catalog,reports)?;
+    let (summary,_,calls) = stage_comparison(catalog,files,manifest,focused,load)?;
     if calls.differences == 0 {
+        if calls.properties==1 { return ok(summary + "\nAll three stages reached the same functions in the selected property."); }
         return ok(summary + f"\nAll three stages reached the same functions in each of {calls.properties} properties.");
     }
     let mut details = list<text>();
@@ -681,11 +742,10 @@ fn verify_stage_calls(Report catalog, list<path> files, text manifest,
 }
 
 // Deliver the standalone pages only once all three are ready.
-fn publish_stages(Report catalog, list<path> files, text manifest,
+fn publish_stages(Report catalog, list<path> files, text manifest, bool focused,
                   fn(path) -> result<Report> load, path target,
                   fn(Report,option<Report>,StageCalls) -> text page) -> result<text> {
-    let (summary,reports) = verified_stages(catalog,files,manifest,load)?;
-    let calls = compare_stage_calls(catalog,reports)?;
+    let (summary,reports,calls) = stage_comparison(catalog,files,manifest,focused,load)?;
     fs.build_dir(target,|folder| {
         let mut previous = none::<Report>();
         for report in reports {

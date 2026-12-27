@@ -36,7 +36,7 @@ fn report_page(Assets files, list<Rule> rules, ApiSources api, Report catalog,
     offline_page(files,render(catalog,[report],0,baseline,none(),api,rules))
 }
 
-fn stage_links(int shown, StageCalls calls) -> text {
+fn stage_links(int shown, StageCalls calls, bool focused, int suites) -> text {
     let mut links = list<text>();
     for stage in 0..3 {
         let current = if stage == shown { " aria-current='page'" } else { "" };
@@ -46,17 +46,21 @@ fn stage_links(int shown, StageCalls calls) -> text {
         else { f"Compared with stage {shown-1}" };
     let same = if calls.differences == 0 { "Same sources, tests, input counts and trial calls" }
         else { "Same sources, tests and input counts" };
-    "<nav class='verified-stages' aria-label='Verified compiler stages'><div>" +
-        icon("check") + "<strong>All three stages verified</strong>" +
+    let label = if focused { "Focused compiler stage comparison" } else { "Verified compiler stages" };
+    let title = if focused { "Focused comparison · " + suite_count_label(suites) }
+        else { "All three stages verified" };
+    f"<nav class='verified-stages' aria-label='{label}'><div>" +
+        icon("check") + "<strong>"+title+"</strong>" +
         "<span>"+same+"</span></div><div>" +
         "<span>"+info+"</span><div class='stage-pages'>"+text_join(links,"")+"</div></div></nav>"
 }
 
-fn export_stages(Assets files, text manifest, Report catalog, path target, list<path> sources) -> result<text> {
+fn export_stages(Assets files, text manifest, Report catalog, path target,
+                 list<path> sources, bool focused) -> result<text> {
     let rules = checked_rules(manifest)?;
     let api = public_api();
-    publish_stages(catalog,sources,manifest,read_report,target,|report,prior,calls| {
-        let body = stage_links(report.stage,calls) + stage_call_changes(calls) +
+    publish_stages(catalog,sources,manifest,focused,read_report,target,|report,prior,calls| {
+        let body = stage_links(report.stage,calls,focused,list_len(report.suites)) + stage_call_changes(calls) +
             render(catalog,[report],0,prior,none(),api,rules);
         offline_page(files,body)
     })
@@ -123,7 +127,9 @@ fn main() -> result<unit> {
         return ok(());
     }
     if count >= 1 && argv[0] == path("--verify-stage-calls") {
-        print(verify_stage_calls(catalog, argv[1..], manifest, read_report)?);
+        let focused = count > 1 && argv[1] == path("--focused");
+        let start = if focused { 2 } else { 1 };
+        print(verify_stage_calls(catalog, argv[start..], manifest, focused, read_report)?);
         return ok(());
     }
     if count >= 3 && argv[0] == path("--verify-checks") {
@@ -133,9 +139,12 @@ fn main() -> result<unit> {
         return ok(());
     }
     let files = assets()?;
-    if count == 5 && argv[0] == path("--export-stages") {
-        print(export_stages(files,manifest,catalog,argv[1],argv[2..])?);
-        print("Saved three verified reports. Open index.html in the new directory.");
+    let focused = count > 1 && argv[1] == path("--focused");
+    let target = if focused { 2 } else { 1 };
+    if count == target + 4 && argv[0] == path("--export-stages") {
+        print(export_stages(files,manifest,catalog,argv[target],argv[target+1..],focused)?);
+        if focused { print("Saved a focused comparison. Open index.html in the new directory."); }
+        else { print("Saved three verified reports. Open index.html in the new directory."); }
         return ok(());
     }
     let rules = checked_rules(manifest)?;
@@ -158,7 +167,7 @@ fn main() -> result<unit> {
     if count > 0 && argv[0] == path("--open") {
         history = open_history(argv[1..])?;
     } else if count > 0 {
-        return err("Usage: test-lab [--open REPORT.json... | --export-catalog | --export REPORT.json [--baseline PRIOR.json] | --export-stages DIRECTORY REPORT.json REPORT.json REPORT.json | --verify-suites SUITE... REPORT.json | --verify-checks AREA... REPORT.json | --verify-catalog | --verify-compiler REPORT.json | --verify-full REPORT.json [REPORT.json REPORT.json] | --verify-release REPORT.json [REPORT.json REPORT.json] | --verify-stage-calls REPORT.json REPORT.json REPORT.json | --review-progress AREA [REPORT.json]]");
+        return err("Usage: test-lab [--open REPORT.json... | --export-catalog | --export REPORT.json [--baseline PRIOR.json] | --export-stages [--focused] DIRECTORY REPORT.json REPORT.json REPORT.json | --verify-suites SUITE... REPORT.json | --verify-checks AREA... REPORT.json | --verify-catalog | --verify-compiler REPORT.json | --verify-full REPORT.json [REPORT.json REPORT.json] | --verify-release REPORT.json [REPORT.json REPORT.json] | --verify-stage-calls [--focused] REPORT.json REPORT.json REPORT.json | --review-progress AREA [REPORT.json]]");
     } else if let ok(last) = read_report(path("build/contracts/last.json")) {
         push(history,last);
     }

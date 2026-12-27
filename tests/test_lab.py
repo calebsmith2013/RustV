@@ -348,6 +348,31 @@ def verify_review_command(work, original):
             assert not destination.exists()
             assert (page.read_bytes() if page.exists() else None) == before
             assert (previous.read_bytes() if previous.exists() else None) == saved
+        # The opt-in comparison must check the selected trials and
+        # preserve the ordinary export and most recent report.
+        inputs = []
+        for stage in (1, 2, 0):
+            path = work / f"focus-{stage}.json"
+            path.write_text(json.dumps(dict(catalog, stage=stage, suites=suites[:1])), encoding="utf-8")
+            inputs.append(path)
+        for args, message in [
+            (["--verify-stage-calls", "--focused", *inputs[:2]], "Supply a focused report"),
+            (["--export-stages", "--focused", destination, *inputs[:2]], "Usage:"),
+            (["--export-stages", "--focused", destination, *inputs[:2], inputs[1]], "Duplicate stage 2"),
+        ]:
+            result = subprocess.run([LAB, *args], cwd=work, capture_output=True, text=True, timeout=45)
+            assert result.returncode and message in result.stderr, result
+            assert not destination.exists()
+        for args in [["--verify-stage-calls", "--focused"], ["--export-stages", "--focused", destination]]:
+            result = subprocess.run([LAB, *args, *inputs], cwd=work, capture_output=True, text=True, timeout=45)
+            assert result.returncode == 0 and "in 1 suite with " in result.stdout, result
+            assert (page.read_bytes() if page.exists() else None) == before
+            assert (previous.read_bytes() if previous.exists() else None) == saved
+        for name in ("stage-0.html", "stage-1.html", "index.html"):
+            html = (destination / name).read_text(encoding="utf-8")
+            assert "Focused comparison · 1 suite" in html
+            assert "All three stages verified" not in html
+            assert f"href='{name}' aria-current='page'" in html
         math_result = run("stdlib.math", True).strip()
         assert f"{len(math_names)}/{len(math_names)} functions" in math_result
         compiler_result = run("compiler", True).strip()

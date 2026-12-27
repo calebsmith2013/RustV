@@ -2794,6 +2794,14 @@ input settings and refusal to replace a directory. In the exported
 index, open **Functions** and **Safety** and switch between stages.
 Each page must show its own stage under **Suites**.
 
+For selected reports, use the [focused comparison commands](../docs/contract-tests.md#compare-selected-suites-across-stages).
+In `tools/test_lab/verify.rv`, keep full checks on `verified_stages`.
+Only an explicit `--focused` accepts subsets. Match suites by name,
+compare counts in catalog order and reject even one `full_check` field.
+Use `compare_focused_trials` in `tests/programs/runtime/test_lab_index.rv`
+for a changed helper and mismatched plans. Run `python3 tests/test_lab.py`
+after building Test Lab to exercise the CLI and all three page links.
+
 The **Suites** summary uses the same tracked entries as **Functions**.
 On an older source revision it shows the catalog's input checks. See
 `reviewSafetyTrials` in `tests/browser/test_lab_browser.cjs` for area

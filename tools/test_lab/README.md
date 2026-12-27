@@ -54,3 +54,8 @@ includes the commands for collecting all three reports. Use
 `--verify-stage-calls` with those three paths to also compare the functions
 reached during each property's trials. Differences include indirect calls
 and can reflect timing, particularly in network tests.
+
+For a [focused comparison](../../docs/contract-tests.md#compare-selected-suites-across-stages),
+pass `--focused` immediately after `--verify-stage-calls` or
+`--export-stages`. Collect three measured reports for the same suites
+and inputs. Each page shows the number of selected suites.
