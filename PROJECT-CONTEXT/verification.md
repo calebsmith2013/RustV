@@ -450,7 +450,10 @@ Keep the directory transitions, scoped reads, copies and staged versions
 inside `trials` in `tests/contracts/stdlib/filesystem.rv`. The callback
 tests cover failure ordering but cannot exercise the public SDK handles.
 Use different lengths for successive file versions to avoid relying on
-timestamp resolution.
+timestamp resolution. In `test_directory_copy_boundaries`, hash the
+published copy with its stamp and compare it with the digest of the
+original in-memory bytes. Grow the replacement by one byte to invalidate
+both the old stamp and the old read budget.
 
 Run `python3 tools/contracts.py stdlib.fs stdlib.fs_bounds stdlib.fs_stream stdlib.fs_lexical stdlib.filesystem --seed 1221137 --cases 128 --sdk-coverage --timeout 1200`.
 Use all five suites to verify `stdlib.fs` in Test Lab. In `test_resolved_paths`

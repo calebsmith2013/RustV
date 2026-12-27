@@ -2600,7 +2600,10 @@ Run `python3 tools/contracts.py stdlib.filesystem --stage 2 --seed 916357 --case
 for real files under temporary directories. The tests compare a walk at
 depth zero with a nested walk, then try scoped reads and copies one byte
 below the file size and at the exact limit. A failed copy must leave the
-destination absent.
+destination absent. The [tree copy test](../tests/contracts/stdlib/filesystem.rv)
+compares the published bytes and digest with the original input.
+It then replaces the copy with a file one byte longer. The old stamp
+and read budget must both fail.
 
 Directory tests keep a second handle and check that a failed publication
 leaves it usable. A successful keep, discard or publication must consume

@@ -587,7 +587,7 @@ Integrity	stdlib.filesystem	test_temporary_identity	temp_space.directory temp_sp
 Limits	stdlib.filesystem	test_directory_tree_limits	directory_tree.open directory_tree.next	Resume a bounded traversal after invalid batch limits and compare every entry
 Integrity	stdlib.compression	test_gzip_members	gzip.compress gzip.decompress	Check binary round trips and reject truncated input, changed checksums and excessive output
 Limits	stdlib.compression	test_zip_layout_and_names	zip_writer.entry zip_writer.create zip_writer.read	Check directory offsets, member contents, exact file and byte limits and ambiguous names
-Limits	stdlib.filesystem	test_directory_copy_boundaries	fs.copy_tree fs.scoped_file_info fs.entry_exists	Enforce byte and entry budgets and leave no partial destination after a failed tree copy
+Limits	stdlib.filesystem	test_directory_copy_boundaries	fs.copy_tree fs.scoped_file_info fs.entry_exists fs.read_regular_bounded fs.sha256_stamped	Enforce copy budgets, check exact bytes and reject the old stamp after replacing the copy
 Integrity	stdlib.filesystem	test_directory_handle_transitions	fs.temporary fs.temporary_in fs.build_dir fs.discard_dir fs.keep_dir fs.publish_dir fs.entries	Publish once across aliases and clean up a failed directory build without a visible destination
 Limits	stdlib.filesystem	test_scoped_copy_limits	fs.walk_regular fs.read_scoped_regular fs.copy_file	Bound traversal depth and file length, reject parent paths and preserve an existing destination
 Integrity	stdlib.filesystem	test_staged_versions	fs.stage_text fs.publish_staged fs.remove_stamped fs.update_text	Reject consumed handles, stale updates and excess output without changing the winner

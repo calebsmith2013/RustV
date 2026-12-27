@@ -138,10 +138,16 @@ fn test_directory_copy_boundaries() -> result<unit> {
         let snapshot = fs.file_stamp(target)?;
         let start = n%(size+1);
         let expected = encoding.bytes(data);
+        test.expect(is_err(fs.read_regular_bounded(target,size-1)),"short regular read budget");
+        test.equal(fs.read_regular_bounded(target,size)?,expected);
+        test.equal(fs.sha256_stamped(target,snapshot)?,encoding.sha256(expected));
         test.equal(fs.read_range_stamped(target,snapshot,start,size-start)?,expected[start..]);
         test.expect(is_err(fs.read_range_stamped(target,snapshot,start,size-start+1)),"past copy");
         fs.replace_text(target,data+"!")?;
         test.expect(is_err(fs.read_range_stamped(target,snapshot,0,1)),"stale copy stamp");
+        test.expect(is_err(fs.sha256_stamped(target,snapshot)),"digest used a stale copy stamp");
+        test.expect(is_err(fs.read_regular_bounded(target,size)),"old budget after copy grew");
+        test.equal(fs.read_regular_bounded(target,size+1)?,encoding.bytes(data+"!"));
         test.equal(fs.read_text_bounded(fs.join(root,key),size)?,data);
         ok(())
     })
