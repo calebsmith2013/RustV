@@ -2412,6 +2412,14 @@ in `test_token_lineage` and the busy queue callback guard in
 `test_delivery_policy`. Use `--verify-checks` on the same report for
 `stdlib.task`, `stdlib.option` and `stdlib.result` separately.
 
+Use `python3 tools/contracts.py stdlib.task stdlib.task_policy --stage 2 --from-input 0 --cases 49 --sdk-coverage --timeout 1200`
+for all pairs of closed queue lengths from zero to six. The public
+`test_pair_closed_buffers` interleaves ready reads with cancellation
+and zero deadlines. Only the queue polls advance rotation. Every
+maximum wait uses already closed inputs so it needs no timed wakeup.
+The policy case `test_pair_priority` covers pending polls and checks
+the three status flags for each choice.
+
 Run `python3 tools/contracts.py stdlib.option stdlib.result --seed 1223605 --cases 4096`
 to check which callbacks run and in what order. Include all five outcomes
 of `result.using` when changing cleanup. Acquisition failure skips both

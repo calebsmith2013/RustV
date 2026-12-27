@@ -470,3 +470,47 @@ fn test_spawn_joins_each_child() -> result<unit> {
         ok(())
     })
 }
+
+// Close both inputs while their lengths can differ. A cancelled or
+// expired wait must not consume a message or advance the rotation.
+fn test_pair_closed_buffers() -> result<unit> {
+    trials(|n| {
+        let count_a = n%7;
+        let count_b = (n/7)%7;
+        let a: task.Channel<int> = task.channel_of(count_a+1)?;
+        let b: task.Channel<text> = task.channel_of(count_b+1)?;
+        let prefix = sample_text(draw(n,0))+"\0";
+        for i in 0..count_a { task.send(a.sender,n^i)?; }
+        for i in 0..count_b { task.send(b.sender,prefix+int_text(i))?; }
+        task.close(a.receiver);
+        task.close(b.receiver);
+        let live = task.cancellation();
+        let stop = task.child(live);
+        task.cancel(stop);
+        let mut left = 0;
+        let mut right = 0;
+        for turn in 0..count_a+count_b+1 {
+            let cancel = (n^turn)%2==0;
+            let token = if cancel { stop } else { live };
+            let skipped = task.select_pair(a.receiver,b.receiver,token,0);
+            test.equal((skipped.cancelled,skipped.timed_out,skipped.closed),(cancel,!cancel,false));
+            test.equal((skipped.left,skipped.right),(none::<int>(),none::<text>()));
+
+            // Both inputs are closed, so no call can need a wake-up.
+            let next = task.select_pair(a.receiver,b.receiver,live,MAX_INT);
+            let done = turn==count_a+count_b;
+            test.equal((next.cancelled,next.timed_out,next.closed),(false,false,done));
+            if done {
+                test.equal((next.left,next.right),(none::<int>(),none::<text>()));
+            } else if right==count_b || (left<count_a && turn%2==0) {
+                test.equal((next.left,next.right),(some(n^left),none::<text>()));
+                left += 1;
+            } else {
+                test.equal((next.left,next.right),(none::<int>(),some(prefix+int_text(right))));
+                right += 1;
+            }
+        }
+        test.equal((left,right),(count_a,count_b));
+        ok(())
+    })
+}

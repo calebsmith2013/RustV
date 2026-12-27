@@ -2509,6 +2509,12 @@ Run `python3 tools/contracts.py stdlib.task --stage 2 --cases 128 --seed 934100 
 for paired integer and text channels. Cancellation and a zero timeout
 must leave both values queued. With two ready inputs, successive polls
 must alternate, and closing one side must leave the other usable.
+Run `python3 tools/contracts.py stdlib.task --stage 2 --from-input 0 --cases 49`
+to close both sides with every pair of lengths from zero to six.
+Each wait with a zero timeout or cancelled token must preserve the
+buffered messages and the next turn. A wait with the maximum timeout
+must return the next message immediately, then report closure once
+both buffers are empty.
 The timed send tests fill queues of one to eight messages and check
 the exact order after both an immediate refusal and a timeout.
 
