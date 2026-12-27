@@ -74,7 +74,7 @@ The matcher uses a stack for nested groups and a queue for repeated groups.
 Keep the first path to a given input position and set of remaining and
 optional flag counts. It wins ties even when another path captured different
 values. Links into one list of spans avoid copying long captures on each
-iteration. `stdlib/modules/docopt.rs` constructs `cli.Diagnostic` for the
+iteration. `stdlib/modules/docopt/adapter.rv` constructs `cli.Diagnostic` for the
 native and WebAssembly SDKs. Run `python3 tests/stages/data.py` and
 `python3 tests/sdk/docs.py` for `tests/programs/formats/usage_patterns.rv` on both targets.
 
@@ -262,7 +262,7 @@ Native API topics can follow the RustV block with a `text` fence. Confirm that o
 
 ## Sample statistics
 
-`core/stats/stats.rv` implements finite sample operations and `core/stats/stats_series.rv` computes running population summaries and medians. `stdlib/modules/stats/stats_series.rs` shares list snapshots with the synchronous code. `stats_types.rs` supplies the fused multiply-add to recover the division remainder in a compensated mean. The column worker uses the same median on its private values. Both run on native, synchronous and compiled WebAssembly targets. `core/stats/stats_columns.rv` owns table selections, batch validation, repeated-handle merges, frequency counts, modes and ranking. Keep `Rows` bound to the native CSV rows to avoid copying the outer list. Check the widest requested column against the shortest input row before taking the lock. Each merge first snapshots the source and releases its lock. A ranking holds an immutable count map while the table can accept more rows. A limited result keeps only the best requested keys. Run `python3 tools/contracts.py stdlib.stats --measure-stdlib` and `python3 tests/stages/data.py`.
+`core/stats/stats.rv` implements finite sample operations and `core/stats/stats_series.rv` computes running population summaries and medians. `stdlib/modules/stats/series.rv` shares list snapshots with the synchronous code. `stats_types.rs` supplies the fused multiply-add to recover the division remainder in a compensated mean. The column worker uses the same median on its private values. Both run on native, synchronous and compiled WebAssembly targets. `core/stats/stats_columns.rv` owns table selections, batch validation, repeated-handle merges, frequency counts, modes and ranking. Keep `Rows` bound to the native CSV rows to avoid copying the outer list. Check the widest requested column against the shortest input row before taking the lock. Each merge first snapshots the source and releases its lock. A ranking holds an immutable count map while the table can accept more rows. A limited result keeps only the best requested keys. Run `python3 tools/contracts.py stdlib.stats --measure-stdlib` and `python3 tests/stages/data.py`.
 
 In `core/stats/stats.rv`, `_totals` uses base 2³² digits for each sign and
 the weight sum. Finite samples have at most 2,098 bits in units of
@@ -278,7 +278,7 @@ for cancellation, subnormals and both sides of the overflow tie.
 
 `_Sum` in `core/stats/stats_columns.rv` holds exact signed totals as two words until the first float. A u64 count of i64 inputs cannot overflow a signed 128-bit sum. Preserve a sticky bit for any discarded nonzero digits before converting the high 64 bits to binary64. Rounding the words separately can double-round near a midpoint. `test_stats_column_totals` in `tests/contracts/stdlib/stats.rv` checks both sides of the tie at 2⁶⁵ and repeated doubling near the count limit.
 
-`core/stats/stats_fields.rv` promotes a column from integers to reals, text and bytes. Preserve raw byte extrema when an early prefix looks numeric. `core/stats/table_summary.rv` handles extrema, population moments and batch merging. The worker adapter in `stats_table.rs` takes the cell out of its slot while updating it. Cloning on every row would repeatedly detach its frequency map and median list. The two SDK builders emit the shared synchronous runtime from `core/native/native_core.rv`. Empty batches must preserve the populated side. Run `python3 tests/stages/data.py` to check finite and overflowing populations, mixed byte fields and the optional treatment of missing values as zero. The compiler checks table calls and types at the source in synchronous and compiled web builds, including aliases. Keep the `n - 1` sample denominator separate from the existing population API.
+`core/stats/stats_fields.rv` promotes a column from integers to reals, text and bytes. Preserve raw byte extrema when an early prefix looks numeric. `core/stats/table_summary.rv` handles extrema, population moments and batch merging. The worker adapter in `stdlib/modules/stats/table.rv` takes the cell out of its slot while updating it. Cloning on every row would repeatedly detach its frequency map and median list. The two SDK builders emit the shared synchronous runtime from `core/native/native_core.rv`. Empty batches must preserve the populated side. Run `python3 tests/stages/data.py` to check finite and overflowing populations, mixed byte fields and the optional treatment of missing values as zero. The compiler checks table calls and types at the source in synchronous and compiled web builds, including aliases. Keep the `n - 1` sample denominator separate from the existing population API.
 
 The median reads the caller's snapshot without allocating an input-sized copy. After checking finiteness and order it counts buckets of up to eight bits and keeps the extrema of each one. This gives linear worst-case time with three 256-entry arrays. On a busy Linux x86-64 host, 13 interleaved optimized runs on 250,000 values took about 22 ms for random order and 4 ms for sorted order, against 7 ms each for the old host selection. Recheck on the application workload. The time cost of scanning a large unsorted list is a tradeoff for bounded scratch space.
 
@@ -306,7 +306,7 @@ The native and compiled WebAssembly libraries share Unicode 18.0.0
 data. `core/unicode/unicode_grapheme.rv` handles extended clusters using
 [UAX #29](https://www.unicode.org/reports/tr29/). Both eager and lazy
 traversal call `_read_cluster` on a shared view. The sequence adapter in
-`stdlib/modules/unicode.rs` keeps an independent byte cursor for each
+`stdlib/modules/unicode/adapter.rv` keeps an independent byte cursor for each
 traversal. Keep the suffix state for combining characters, Indic linkers,
 emoji and regional indicators. The terminal boundary is always valid.
 `core/unicode/unicode_words.rv` and `core/unicode/unicode_sentences.rv` compute byte
@@ -409,7 +409,7 @@ Python tar reader. The full SDK supplies this module.
 accepts open tags at EOF and checks closing names in stack order. A bad
 reference leaves the next tag or reference available. Quote and delimiter
 state survives input boundaries. Never expand entity declarations or
-fetch external resources. The adapter in `stdlib/modules/xml.rs` runs one
+fetch external resources. The adapter in `stdlib/modules/xml/adapter.rv` runs one
 event per worker call and holds a shared lock across every block it reads.
 Move the cursor out of its slot during this call to avoid repeatedly
 copying the open-tag stack. `tests/stages/xml_stream.py` covers aliases, split

@@ -13,7 +13,7 @@ Write compressed tar archives. Import with `use std archive;`.
 
 [`archive.rv`](archive.rv)
 
-The [SDK adapter](../../stdlib/modules/archive.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/archive/README.md) links the implementation to the native runtime.
 
 ## Tests
 

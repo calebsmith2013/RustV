@@ -1,0 +1,133 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// File publication and Zstandard compression for the RustV tar writer.
+use rustv_std::{prelude::TaskFuture, worker};
+use std::{path::PathBuf, sync::Arc};
+
+mod host {
+    use super::rustv::RvList;
+    use std::{
+        fs::File,
+        path::{Path, PathBuf},
+        sync::{Arc, Mutex},
+    };
+    use rustv_temp::NamedFile;
+
+    pub(crate) struct Output {
+        crate::zstandard::Encoder<NamedFile> encoder,
+        PathBuf destination,
+    }
+
+    pub(crate) type Handle = Arc<Mutex<option<Output>>>;
+
+    // Allocate the zeroed header, padding or end markers requested by the tar writer.
+    pub(super) fn rv_zeroes(int count) -> Arc<[u8]> {
+        list![0; count as usize].into()
+    }
+
+    // Preserve UTF-8 bytes for names and extended headers.
+    pub(super) fn rv_text_data(text value) -> Arc<[u8]> {
+        value.into_bytes().into()
+    }
+
+    // Tell the path parser whether a backslash is a system separator.
+    pub(super) fn rv_windows() -> bool {
+        cfg!(windows)
+    }
+
+    // Use the working directory for a destination with no explicit parent.
+    fn parent(&Path path) -> &Path {
+        path.parent()
+            .filter(|p| !is_empty(p.as_os_str()))
+            .unwrap_or(Path::new("."))
+    }
+
+    // Stage a compressed file next to its destination and share a single open slot.
+    pub(super) fn rv_stage(PathBuf destination, int mode) -> result<Handle, text> {
+        if is_none(destination.file_name()) {
+            return err("archive output must name a file".into());
+        }
+        let dir = parent(&destination);
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let tmp = crate::output_file::temporary(dir, mode).map_err(|e| e.to_string())?;
+        let encoder = crate::zstandard::Encoder::new(tmp, 3).map_err(|e| e.to_string())?;
+        ok(Arc::new(Mutex::new(some(Output {
+            encoder,
+            destination,
+        }))))
+    }
+
+    // Write a complete member under the writer lock. Discard staging on any failure.
+    pub(super) fn rv_append(
+        Handle writer,
+        text name,
+        result<RvList<Arc<[u8]>>, text> parts,
+    ) -> result<(), text> {
+        let mut slot = writer.lock().map_err(|_| "archive unavailable")?;
+        let output = ok_or(slot.as_mut(), "archive already closed")?;
+        let result = parts.and_then(|parts| {
+            for part in parts.into_vec() {
+                crate::io::write_span(&mut output.encoder, &part)?;
+            }
+            ok(())
+        });
+        if is_err(result) {
+            slot.take();
+        }
+        result.map_err(|e| format!("cannot append {name}: {e}"))
+    }
+
+    // Consume the writer, finish compression, sync and publish the staged file once.
+    pub(super) fn rv_publish(Handle writer, Arc<[u8]> end) -> result<(), text> {
+        let mut output = writer
+            .lock()
+            .map_err(|_| "archive unavailable")?
+            .take()
+            .ok_or("archive already closed")?;
+        crate::io::write_span(&mut output.encoder, &end)?;
+        let file = output.encoder.finish().map_err(|e| e.to_string())?;
+        file.as_file().sync_all().map_err(|e| e.to_string())?;
+        file.persist(&output.destination)
+            .map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        File::open(parent(&output.destination))
+            .and_then(|d| d.sync_all())
+            .map_err(|e| e.to_string())?;
+        ok(())
+    }
+}
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/archive.rs"));
+pub type Writer = rustv::rv_Writer;
+
+// Start a tar.zst writer on a worker with the default output permissions.
+pub fn rv_create(PathBuf destination) -> TaskFuture<result<Writer, text>> {
+    Box::pin(worker(move || rustv::rv_create(destination)))
+}
+
+// Open a staged archive with an explicit output mode.
+pub fn rv_create_with_mode(PathBuf destination, int mode) -> TaskFuture<result<Writer, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_create_with_mode(destination, mode)
+    }))
+}
+
+// Submit one regular file with its archive name and permission bits.
+pub fn rv_file(
+    Writer writer,
+    text name,
+    Arc<[u8]> data,
+    int mode,
+) -> TaskFuture<result<(), text>> {
+    Box::pin(worker(move || rustv::rv_file(writer, name, data, mode)))
+}
+
+// Record a symbolic link without opening its target on the host.
+pub fn rv_link(Writer writer, text name, text target) -> TaskFuture<result<(), text>> {
+    Box::pin(worker(move || rustv::rv_link(writer, name, target)))
+}
+
+// Close the tar stream and wait for the worker to publish its output.
+pub fn rv_finish(Writer writer) -> TaskFuture<result<(), text>> {
+    Box::pin(worker(move || rustv::rv_finish(writer)))
+}

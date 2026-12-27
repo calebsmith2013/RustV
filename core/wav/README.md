@@ -12,7 +12,7 @@ Read and encode PCM audio. Import with `use std wav;`.
 
 [`wav.rv`](wav.rv)
 
-The [SDK adapter](../../stdlib/modules/wav.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/wav/README.md) links the implementation to the native runtime.
 
 ## Tests
 

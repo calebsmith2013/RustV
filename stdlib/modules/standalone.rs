@@ -12,7 +12,6 @@ include!(concat!(env!("RUSTV_CORE_DIR"), "/shared_modules.rs"));
 pub mod bytes;
 #[allow(dead_code)]
 pub mod error;
-pub mod geo;
 pub mod iter;
 #[path = "math_values.rs"]
 pub mod math;
@@ -23,8 +22,11 @@ mod random_stream;
 mod seeded;
 pub mod random;
 pub mod seq;
-#[path = "statistics.rs"]
-pub mod stats;
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+pub mod stats {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/stats_host.rs"));
+}
 const RECORD_SELECTION: Option<fn(&'static str)> = None;
 include!("tasks.rs");
 #[path = "text_values.rs"]
@@ -41,6 +43,8 @@ mod csv_format;
 #[path = "encoding_values.rs"]
 mod encoding;
 #[allow(dead_code, unused_imports)]
-mod unicode;
+mod unicode {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/unicode_host.rs"));
+}
 #[allow(dead_code, unused_imports)]
 mod url;

@@ -1,0 +1,14 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Population statistics for finite measurements. Series have value semantics.
+mod series {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/series_host.rs"));
+}
+pub use series::*;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod table {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/table_host.rs"));
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub use table::*;

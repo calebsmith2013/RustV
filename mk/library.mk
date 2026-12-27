@@ -281,6 +281,21 @@ NATIVE_ADAPTERS := $(CODEC_ADAPTERS) build/shared_modules.rs build/hash_compare.
 build/http_listener.rs build/http_server.rs: build/%.rs: stdlib/modules/http/%.rv
 build/hash_compare.rs: stdlib/modules/hash/hash_compare.rv
 build/net_host.rs build/socket_io.rs build/tls_client.rs: build/%.rs: stdlib/modules/net/%.rv
+# Keep the synchronous compiler's Series type definitions identical in
+# the SDK. The generated series adapter and its types live side by side.
+build/stats_types.rs: stdlib/modules/types/stats_types.rs $(GENERATOR_RULES)
+	$(call emit_source,cat $<,,,stdout)
+build/docopt_host.rs: stdlib/modules/docopt/adapter.rv
+build/stats_host.rs: stdlib/modules/stats/adapter.rv
+build/stats_population.rs: stdlib/modules/stats/population.rv
+build/series_host.rs: stdlib/modules/stats/series.rv
+build/table_host.rs: stdlib/modules/stats/table.rv
+build/unicode_host.rs: stdlib/modules/unicode/adapter.rv
+build/wav_host.rs: stdlib/modules/wav/adapter.rv
+build/archive_host.rs: stdlib/modules/archive/adapter.rv
+build/xml_host.rs: stdlib/modules/xml/adapter.rv
+NATIVE_ADAPTERS += build/docopt_host.rs build/stats_host.rs build/stats_population.rs build/series_host.rs \
+    build/table_host.rs build/unicode_host.rs build/wav_host.rs build/archive_host.rs build/xml_host.rs
 # Shared between native programs, compiled games and the Playground.
 SDL_ADAPTERS := $(patsubst stdlib/modules/sdl/%.rv,build/sdl_host_%.rs,$(sort $(wildcard stdlib/modules/sdl/*.rv)))
 $(SDL_ADAPTERS): build/sdl_host_%.rs: stdlib/modules/sdl/%.rv
@@ -502,7 +517,7 @@ SDK_SUPPORT := build/git_tree.rs build/git_history.rs build/lfs_checkout.rs buil
     build/file_identity.rs build/tree_walk.rs build/directory_batch.rs build/http_policy.rs
 SDK_SUPPORT += build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs \
     build/zstandard.rs build/block_io.rs build/snappy.rs build/digests.rs build/native_core.rs
-SDK_SUPPORT += $(NATIVE_ADAPTERS)
+SDK_SUPPORT += $(NATIVE_ADAPTERS) build/stats_types.rs
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/local_listener.rs build/websocket.rs build/tls_io.rs \
     build/blocking_jobs.rs build/ready_tasks.rs build/timer_queue.rs build/clock_session.rs build/child_jobs.rs build/url_scope.rs build/task_state.rs build/host_counters.rs build/volume_roots.rs build/windows_counters.rs build/clock_state.rs build/mount_table.rs build/unix_open.rs build/pressure_scope.rs build/sqlite_policy.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs \
     $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs

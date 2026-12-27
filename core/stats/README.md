@@ -22,7 +22,7 @@ Summarize measurements and count values. Import with `use std stats;`.
 
 [`stats.rv`](stats.rv) [`stats_columns.rv`](stats_columns.rv) [`stats_fields.rv`](stats_fields.rv) [`stats_series.rv`](stats_series.rv) [`stats_table.rv`](stats_table.rv) [View all sources](.)
 
-The [SDK adapter](../../stdlib/modules/stats.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/stats/README.md) links the implementation to the native runtime.
 
 ## Tests
 

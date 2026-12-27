@@ -17,15 +17,15 @@ $(PLAYGROUND_BINDINGS): build/playground/%.rs: playground/wasm/%.rv build/rustv-
 
 WEB_SDK_SOURCES := build/visual/polygons.rs build/visual/replay_keys.rs build/visual/clips.rs build/sound.rs \
     $(PLAYGROUND_BINDINGS) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,hash/auth.rs cli.rs \
-    csv/csv_format.rs docopt.rs hash.rs json/record_nodes.rs \
-    stats.rs stats/stats_series.rs storage.rs toml_host.rs uuid.rs) \
+    csv/csv_format.rs hash.rs json/record_nodes.rs \
+    storage.rs toml_host.rs uuid.rs) \
     bootstrap/texture.rs $(SDL_ADAPTERS) $(IMAGE_ADAPTERS)
 WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs bytes/byte_storage.rs bytes/byte_segments.rs url.rs seq.rs \
     types/seq_types.rs) build/cli.rs build/docopt.rs build/grid.rs build/seq.rs
 WEB_SDK_SOURCES += build/encoding.rs stdlib/modules/encoding.rs build/url.rs build/url_scope.rs build/uuid.rs
 WEB_SDK_SOURCES += build/visual/light_pass.rs build/light_pass.rs build/csv.rs build/unicode_text.rs build/playground_toml.rs \
     build/color.rs build/qr.rs build/raster.rs
-WEB_SDK_SOURCES += stdlib/modules/types/stats_types.rs build/stats_series.rs
+WEB_SDK_SOURCES += build/docopt_host.rs build/stats_population.rs build/series_host.rs build/stats_types.rs build/stats_series.rs
 WEB_SDK_SOURCES += stdlib/modules/error.rs stdlib/modules/error_host.rs build/error_context.rs build/error.rs
 WEB_SDK_SOURCES += stdlib/modules/text_values.rs
 WEB_SDK_SOURCES += stdlib/modules/math_values.rs build/math.rs

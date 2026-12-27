@@ -1,6 +1,6 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Usage patterns and matching are shared by the native and browser SDKs.
-#![allow(dead_code, unused_parens, unused_braces, non_camel_case_types, non_snake_case)]
+// Usage patterns and matching are shared by the native and browser SDKs.
 use crate as rustv_modules;
 use rustv_std::prelude::*;
 
@@ -11,7 +11,8 @@ mod host {
     use crate::cli::Diagnostic;
 
     // cli.Diagnostic is a read-only SDK record.
-    pub(super) async fn rv_diagnostic(message: String, status: u64, stderr: bool) -> Diagnostic {
+    // Construct the read-only CLI diagnostic shared by both matchers.
+    pub(super) async fn rv_diagnostic(text message, int status, bool stderr) -> Diagnostic {
         Diagnostic { p_message: message, p_status: status, p_stderr: stderr }
     }
 }

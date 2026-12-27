@@ -35,6 +35,7 @@ shared_module!(elf);
 shared_module!(fat);
 shared_module!(firmware);
 shared_module!(forms);
+shared_module!(geo);
 shared_module!(graph);
 shared_module!(grid);
 shared_module!(history);

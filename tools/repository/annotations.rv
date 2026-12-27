@@ -13,6 +13,9 @@ fn library_source(text file) -> bool {
          text.starts_with(file, "stdlib/audio/") || text.starts_with(file, "stdlib/audio_device/") ||
          text.starts_with(file, "stdlib/packages/") ||
          text.starts_with(file, "stdlib/parquet/") ||
+         text.starts_with(file, "stdlib/modules/archive/") || text.starts_with(file, "stdlib/modules/docopt/") ||
+         text.starts_with(file, "stdlib/modules/stats/") || text.starts_with(file, "stdlib/modules/unicode/") ||
+         text.starts_with(file, "stdlib/modules/wav/") || text.starts_with(file, "stdlib/modules/xml/") ||
          text.starts_with(file, "stdlib/modules/color/") ||
          text.starts_with(file, "stdlib/modules/io/") ||
          text.starts_with(file, "stdlib/snap/") || text.starts_with(file, "stdlib/zstd/") ||

@@ -14,7 +14,7 @@ Move a map and find a tile. Import with `use std geo;`.
 
 [`geo.rv`](geo.rv)
 
-The [SDK adapter](../../stdlib/modules/geo.rs) links the implementation to the native runtime.
+The [shared SDK registry](../../stdlib/modules/shared_modules.rv) includes these transforms on native and compiled web targets.
 
 ## Tests
 

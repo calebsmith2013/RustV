@@ -1,0 +1,101 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// WAV files are processed on the blocking executor.
+use rustv_std::{prelude::TaskFuture, worker, RvList};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+mod host {
+    use std::fs::File;
+    use std::io::{self, BufReader};
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+
+    pub(crate) type Reader = Arc<Mutex<BufReader<File>>>;
+    const SHORT: &str = "Failed to read enough bytes.";
+
+    // Open one buffered input shared by the header parser and sample decoder.
+    pub(super) fn rv_source(PathBuf path) -> result<Reader, text> {
+        let file = File::open(path).map_err(|e| e.to_string())?;
+        ok(Arc::new(Mutex::new(BufReader::new(file))))
+    }
+
+    // Return the exact byte count or report a truncated WAV chunk.
+    pub(super) fn rv_read(Reader file, int size) -> result<Arc<[u8]>, text> {
+        let mut data = list![0; size as usize];
+        let mut input = file.lock().map_err(|e| e.to_string())?;
+        crate::io::fill_input(&mut *input, &mut data, false).map_err(|e| match e.kind() {
+            io::ErrorKind::UnexpectedEof => SHORT.to_owned(),
+            _ => e.to_string(),
+        })?;
+        ok(data.into())
+    }
+
+    // Drain an unneeded chunk and reject a short payload.
+    pub(super) fn rv_skip(Reader file, int size) -> result<(), text> {
+        let mut input = file.lock().map_err(|e| e.to_string())?;
+        match crate::io::drain_input(&mut *input, size) {
+            ok(n) if n == size => ok(()),
+            ok(_) => err(SHORT.to_owned()),
+            err(e) => err(e.to_string()),
+        }
+    }
+
+    // Allocate the zeroed bytes requested by the PCM encoder.
+    pub(super) fn rv_zeroes(int size) -> Arc<[u8]> {
+        list![0; size as usize].into()
+    }
+}
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/wav.rs"));
+
+// Encode interleaved floating-point samples into a complete PCM16 WAV buffer.
+pub fn rv_encode_pcm16(
+    int rate,
+    int channels,
+    RvList<f32> samples,
+) -> TaskFuture<result<Arc<[u8]>, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_encode_pcm16(rate, channels, rustv::RvList::from_shared(samples.into_shared()))
+    }))
+}
+
+pub type Info = rustv::rv_Info;
+
+// Run the WAV metadata reader off the async executor.
+pub fn rv_info(PathBuf path) -> TaskFuture<result<Info, text>> {
+    Box::pin(worker(move || rustv::rv_info(path)))
+}
+
+// Decode interleaved samples and share their allocation with the SDK list.
+pub fn rv_read_pcm16(PathBuf path) -> TaskFuture<result<RvList<f32>, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_read_pcm16(path).map(|samples| RvList::from_shared(samples.into_shared()))
+    }))
+}
+
+/// Interleaved input shared with the native audio device adapter.
+#[doc(hidden)]
+pub struct Playback(rustv::rv__Playback);
+
+impl Playback {
+    // Read the header and keep the data cursor ready for block playback.
+    pub fn open(PathBuf path) -> result<Self, text> {
+        rustv::rv__playback(path).map(Self)
+    }
+
+    // Return the format and frame counts without advancing the stream.
+    pub fn info(&self) -> Info {
+        self.0.p_header.p_info
+    }
+
+    // Decode the next block, decrementing the sample count only on success.
+    pub fn block(&mut self) -> result<list<i16>, text> {
+        if self.0.p_remaining == 0 {
+            return ok(Vec::new());
+        }
+        let block = rustv::rv__block(self.0.clone())?.into_vec();
+        self.0.p_remaining -= len(block) as int;
+        ok(block)
+    }
+}

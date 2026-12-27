@@ -147,6 +147,9 @@ def source_inputs():
         required |= callbacks
         required |= {"rustv_audio", "rustv_audio_device", "pcm_alsa", "pcm_audio_queue",
                      "pcm_wave_out", "pcm_unavailable"}
+        # The stats adapter shares the exact template embedded by rustv0.
+        required.remove("stats_types")
+        assert (work / "stats_types.rs").read_bytes() == (ROOT / "stdlib/modules/types/stats_types.rs").read_bytes()
         assert required <= generated, required - generated
         assert "rustv-import" in generated
         generated.clear()

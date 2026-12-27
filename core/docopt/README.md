@@ -13,7 +13,7 @@ Parse command lines from a usage string. Import with `use std docopt;`.
 
 [`docopt.rv`](docopt.rv)
 
-The [SDK adapter](../../stdlib/modules/docopt.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/docopt/README.md) links the implementation to the native runtime.
 
 ## Tests
 

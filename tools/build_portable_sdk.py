@@ -266,6 +266,19 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("child_jobs", [core_source("child_jobs")], "emit-module")
     translate("task_error", [ROOT / "stdlib/modules/task/task_error.rv"], "project", "lower")
     translate("shared_modules", [ROOT / "stdlib/modules/shared_modules.rv"], "project", "lower")
+    for name, adapter in (
+            ("docopt_host", "docopt/adapter.rv"),
+            ("stats_host", "stats/adapter.rv"),
+            ("stats_population", "stats/population.rv"),
+            ("series_host", "stats/series.rv"),
+            ("table_host", "stats/table.rv"),
+            ("unicode_host", "unicode/adapter.rv"),
+            ("wav_host", "wav/adapter.rv"),
+            ("archive_host", "archive/adapter.rv"),
+            ("xml_host", "xml/adapter.rv"),
+    ):
+        translate(name, [ROOT / "stdlib/modules" / adapter], "project", "lower")
+    shutil.copyfile(ROOT / "stdlib/modules/types/stats_types.rs", generated / "stats_types.rs")
     translate("hash_compare", [ROOT / "stdlib/modules/hash/hash_compare.rv"], "project", "lower")
     for module, names in (("net", ("net_host", "socket_io", "tls_client")), ("http", ("http_listener", "http_server"))):
         for name in names:

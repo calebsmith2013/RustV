@@ -13,7 +13,7 @@ Read XML elements and events. Import with `use std xml;`.
 
 [`xml.rv`](xml.rv)
 
-The [SDK adapter](../../stdlib/modules/xml.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/xml/README.md) links the implementation to the native runtime.
 
 ## Tests
 

@@ -18,7 +18,7 @@ Keep visible characters together. Import with `use std unicode;`.
 
 [`unicode.rv`](unicode.rv) [`unicode_columns.rv`](unicode_columns.rv) [`unicode_grapheme.rv`](unicode_grapheme.rv) [`unicode_normalize.rv`](unicode_normalize.rv) [`unicode_properties.rv`](unicode_properties.rv) [View all sources](.)
 
-The [SDK adapter](../../stdlib/modules/unicode.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/unicode/README.md) links the implementation to the native runtime.
 
 ## Tests
 

@@ -26,6 +26,8 @@ also provides the authenticated decryption and digest APIs.
 | Processes and machines | [Environment](env/README.md), [platform](platform/README.md), [tasks](task/README.md), [files](fs/README.md), [I/O](io/README.md) |
 | Network and repositories | [Sockets](net/README.md), [HTTP](http/README.md), [Git](git/README.md) |
 | Numeric and media | [Statistics](stats/README.md), [random sources](random/README.md), [hashes](hash/README.md), [colors](color/README.md), [QR codes](qr/README.md), [images](raster/README.md), [SDL](sdl/README.md) |
+| Documents and command lines | [Compressed archives](archive/README.md), [XML events](xml/README.md), [Unicode](unicode/README.md), [usage matching](docopt/README.md) |
+| Audio files | [WAV buffers and playback](wav/README.md) |
 | Cross-target support | [Shared types](types/README.md) and [portable tests](tests/README.md) |
 
 Check public declarations with `python3 tools/standard_signatures.py`.

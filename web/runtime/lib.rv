@@ -51,8 +51,6 @@ pub mod crypto;
 pub mod color {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/color_host.rs"));
 }
-#[path = "../../stdlib/modules/geo.rs"]
-pub mod geo;
 #[path = "../../stdlib/modules/url.rs"]
 pub mod url;
 #[path = "../../stdlib/modules/json.rs"]
@@ -79,14 +77,20 @@ pub mod sdl {
 }
 #[path = "../../stdlib/modules/seq.rs"]
 pub mod seq;
-#[path = "../../stdlib/modules/statistics.rs"]
-pub mod stats;
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+pub mod stats {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/stats_host.rs"));
+}
 #[path = "../../stdlib/modules/error.rs"]
 pub mod error;
 #[path = "../../stdlib/modules/text_values.rs"]
 pub mod text;
-#[path = "../../stdlib/modules/unicode.rs"]
-pub mod unicode;
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+pub mod unicode {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/unicode_host.rs"));
+}
 #[path = "../../stdlib/modules/iter.rs"]
 pub mod iter;
 

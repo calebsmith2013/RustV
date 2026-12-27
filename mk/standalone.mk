@@ -5,11 +5,12 @@ STANDALONE := build/standalone-sdk
 STANDALONE_DEPS := $(STANDALONE)/stdlib-deps
 STANDALONE_FLAGS := --edition=2021 --crate-type=rlib -Cdebuginfo=0 -Copt-level=1
 STANDALONE_SHARED := $(patsubst shared_module!(%);,%,$(filter shared_module!%,$(file <stdlib/modules/shared_modules.rv)))
-STANDALONE_MODULES := $(sort $(STANDALONE_SHARED) bytes error geo iter math random seq stats task text)
-STANDALONE_GENERATED := shared_modules $(STANDALONE_SHARED) bytes error error_context geo iter math \
-    seeded random random_native random_stream seq unicode unicode_text encoding url url_scope native_core \
+STANDALONE_MODULES := $(sort $(STANDALONE_SHARED) bytes error iter math random seq stats task text)
+STANDALONE_GENERATED := shared_modules $(STANDALONE_SHARED) bytes error error_context iter math \
+    seeded random random_native random_stream seq unicode unicode_host unicode_text encoding url url_scope native_core \
     task task_state task_cache task_buffer task_error task_gate task_worker task_clock task_signal \
-    task_channels task_set task_jobs task_pool csv stats stats_series stats_columns stats_table
+    task_channels task_set task_jobs task_pool csv stats stats_series stats_columns stats_table \
+    stats_host stats_types stats_population series_host table_host
 STANDALONE_RUNTIME := blocking_jobs child_jobs ready_tasks timer_queue task_blocking task_children \
     task_budget task_serial task_timers mount_table unix_open
 STANDALONE_LIBS := $(STANDALONE_DEPS)/librustv_sys.rlib $(STANDALONE_DEPS)/librustv_temp.rlib \

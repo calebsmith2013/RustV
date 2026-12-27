@@ -1,0 +1,168 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Extended grapheme clusters, normalization and terminal column formatting.
+use rustv_std::{RvList, RvSequence};
+
+// Apply the requested Unicode normalization form to the input.
+pub async fn rv_normalize(text value, text normalization) -> result<text, text> {
+    shared::rv_normalize(value, normalization)
+}
+
+// Check the chosen normalization form without changing the input.
+pub async fn rv_is_normalized(text value, text normalization) -> result<bool, text> {
+    shared::rv_is_normalized(value, normalization)
+}
+
+// Compare two strings for canonical equivalence.
+pub async fn rv_equivalent(text left, text right) -> bool {
+    shared::rv_equivalent(left, right)
+}
+
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+pub(crate) mod shared {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/unicode_text.rs"));
+    pub(crate) use self::rustv::rustv_modules::text as text_values;
+    pub(crate) use self::rustv::*;
+}
+
+pub type Graphemes = shared::rv_Graphemes;
+
+impl RvSequence for Graphemes {
+    type Item = text;
+    // Keep a separate forward byte cursor for each iterator over the same text.
+    fn elements(&self) -> impl Iterator<Item = text> + '_ {
+        let mut start = 0;
+        std::iter::from_fn(move || {
+            let (value, next) = shared::rv__read_cluster(self.clone(), start)?;
+            start = next;
+            some(value)
+        })
+    }
+}
+
+// Build a reusable sequence of extended grapheme clusters.
+pub async fn rv_iter_graphemes(text value) -> Graphemes {
+    shared::rv_iter_graphemes(value)
+}
+
+// Return owned clusters in input order using the shared list storage.
+pub async fn rv_graphemes(text value) -> RvList<text> {
+    RvList::from_shared(shared::rv_graphemes(value).into_shared())
+}
+
+// Count extended grapheme clusters.
+pub async fn rv_count(text value) -> int {
+    shared::rv_count(value)
+}
+
+// Return a cluster by index, or an empty option if it is absent.
+pub async fn rv_at(text value, int index) -> option<text> {
+    shared::rv_at(value, index)
+}
+
+// Reverse cluster order while preserving the contents of each cluster.
+pub async fn rv_reverse(text value) -> text {
+    shared::rv_reverse(value)
+}
+
+// Map a cluster boundary to its UTF-8 byte offset.
+pub async fn rv_offset(text value, int index) -> option<int> {
+    shared::rv_offset(value, index)
+}
+
+// Map a byte offset to a cluster index only at valid boundaries.
+pub async fn rv_index(text value, int offset) -> option<int> {
+    shared::rv_index(value, offset)
+}
+
+// Copy a half-open range of clusters when both indices are valid.
+pub async fn rv_slice(text value, int start, int end) -> option<text> {
+    shared::rv_slice(value, start, end)
+}
+
+// Replace a checked half-open cluster range.
+pub async fn rv_replace(
+    text value,
+    int start,
+    int end,
+    text replacement,
+) -> option<text> {
+    shared::rv_replace(value, start, end, replacement)
+}
+
+// Collect word segments containing letters or numbers.
+pub async fn rv_words(text value) -> RvList<text> {
+    RvList::from_shared(shared::rv_words(value).into_shared())
+}
+
+// Return UTF-8 byte ranges of the words in the original text.
+pub async fn rv_word_spans(text value) -> RvList<(int, int)> {
+    RvList::from_shared(shared::rv_word_spans(value).into_shared())
+}
+
+// Collect sentence segments using the shared Unicode break rules.
+pub async fn rv_sentences(text value) -> RvList<text> {
+    RvList::from_shared(shared::rv_sentences(value).into_shared())
+}
+
+// Measure terminal columns using narrow ambiguous-width characters.
+pub async fn rv_width(text value) -> int {
+    shared::rv_width(value)
+}
+
+// Measure terminal columns treating ambiguous-width characters as wide.
+pub async fn rv_width_cjk(text value) -> int {
+    shared::rv_width_cjk(value)
+}
+
+// Take the longest cluster-aligned prefix within the column limit.
+pub async fn rv_truncate(text value, int columns) -> text {
+    shared::rv_truncate(value, columns)
+}
+
+// Shorten text to fit the requested display width with a truncation marker.
+pub async fn rv_ellipsize(text value, int columns, text marker) -> text {
+    shared::rv_ellipsize(value, columns, marker)
+}
+
+// Pad to the requested column width and validate the alignment.
+pub async fn rv_pad(text value, int columns, text alignment) -> result<text, text> {
+    shared::rv_pad(value, columns, alignment)
+}
+
+// Break lines at cluster boundaries using the given column budget.
+pub async fn rv_wrap(text value, int columns) -> result<RvList<text>, text> {
+    shared::rv_wrap(value, columns).map(|lines| RvList::from_shared(lines.into_shared()))
+}
+
+use super::text::View;
+
+// Return views into the original allocation, one per grapheme cluster.
+pub async fn rv_grapheme_views(View value) -> RvList<View> {
+    let parts = shared::rv_grapheme_views(value);
+    RvList::from_shared(parts.into_shared())
+}
+
+// Return views of word segments without copying their text.
+pub async fn rv_word_views(View value) -> RvList<View> {
+    let parts = shared::rv_word_views(value);
+    RvList::from_shared(parts.into_shared())
+}
+
+// View a checked range of clusters in the supplied text view.
+pub async fn rv_grapheme_view(View value, int start, int end) -> option<View> {
+    shared::rv_grapheme_view(value, start, end)
+}
+
+// Split a view into the fitting prefix and its remaining suffix.
+pub async fn rv_split_columns(View value, int columns) -> (View, View) {
+    shared::rv_split_columns(value, columns)
+}
+
+#[allow(unused_parens, unused_braces, non_camel_case_types, non_snake_case)]
+mod conversions {
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/unicode.rs"));
+}
+pub use conversions::*;

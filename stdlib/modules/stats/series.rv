@@ -1,0 +1,67 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Adapt the synchronous statistics implementation to the SDK list type.
+use rustv_std::RvList;
+
+mod implementation {
+    use self::rustv::{rv_Series, rv_Summary, rv_series};
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/stats_types.rs"));
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/stats_series.rs"));
+}
+
+use implementation::rustv;
+pub use implementation::{Series, Summary};
+
+// Create an empty population accumulator.
+pub async fn rv_series() -> Series {
+    rustv::rv_series()
+}
+
+// Return the series with one finite observation added.
+pub async fn rv_add(Series series, f64 value) -> result<Series, text> {
+    rustv::rv_add(series, value)
+}
+
+// Combine moments, counts and ranges from two independent series.
+pub async fn rv_combine(Series first, Series second) -> result<Series, text> {
+    rustv::rv_combine(first, second)
+}
+
+// Read a snapshot, returning an empty option for an empty series.
+pub async fn rv_summary(Series series) -> option<Summary> {
+    rustv::rv_summary(series)
+}
+
+// Use the shared sample allocation to compute a population summary.
+pub async fn rv_summarize(RvList<f64> values) -> result<Summary, text> {
+    rustv::rv_summarize(rustv::RvList::from_shared(values.into_shared()))
+}
+
+// Find the central value or average the two middle observations.
+pub async fn rv_median(RvList<f64> values) -> result<f64, text> {
+    rustv::rv_median(rustv::RvList::from_shared(values.into_shared()))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+// Compute a column median without making a second async worker request.
+pub(super) fn median(std::sync::Arc<list<f64>> values) -> result<f64, text> {
+    rustv::rv_median(rustv::RvList::from_shared(values))
+}
+
+// Wrap all complete rolling summaries in an SDK list.
+pub async fn rv_moving_summary(RvList<f64> values, int width) -> result<RvList<Summary>, text> {
+    rustv::rv_moving_summary(rustv::RvList::from_shared(values.into_shared()), width)
+        .map(|items| RvList::from_shared(items.into_shared()))
+}
+
+// Return one population variance for each full window.
+pub async fn rv_moving_variance(RvList<f64> values, int width) -> result<RvList<f64>, text> {
+    rustv::rv_moving_variance(rustv::RvList::from_shared(values.into_shared()), width)
+        .map(|items| RvList::from_shared(items.into_shared()))
+}
+
+// Return one population standard deviation for each full window.
+pub async fn rv_moving_stddev(RvList<f64> values, int width) -> result<RvList<f64>, text> {
+    rustv::rv_moving_stddev(rustv::RvList::from_shared(values.into_shared()), width)
+        .map(|items| RvList::from_shared(items.into_shared()))
+}

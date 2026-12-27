@@ -100,10 +100,16 @@ mod color {
 #[allow(unused_imports)]
 #[path = "../../stdlib/modules/csv/csv_format.rs"]
 mod csv_format;
-#[path = "../../stdlib/modules/docopt.rs"]
-mod docopt;
-#[path = "../../stdlib/modules/stats.rs"]
-mod stats;
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+mod docopt {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/docopt_host.rs"));
+}
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+mod stats {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/stats_population.rs"));
+}
 #[path = "../../stdlib/modules/storage.rs"]
 mod storage;
 #[allow(unused_imports)]

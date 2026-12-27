@@ -1,10 +1,7 @@
-# Statistical data adapters
+# Summarize series and tables
 
-Series and table representation connects
-[the RustV stats sources](../../../core/stats/README.md) to the native SDK.
+[The statistics adapter](adapter.rv) combines [the RustV sample operations](../../../core/stats/README.md) with [population summaries](population.rv). Native programs, compiled web apps and the Playground share [the series bridge](series.rv). It passes the same list allocation to the rolling statistics routines.
 
-- [`stats_series.rs`](stats_series.rs)
-- [`stats_table.rs`](stats_table.rs)
+Native programs can also use [the table bridge](table.rv). It keeps one slot per selected column. Describing a table takes a snapshot before scheduling workers, so later updates cannot change an in-progress result. Only opt-in tracking retains samples or distinct field counts.
 
-See [the stats API](../../../docs/api/stats.md) for caller-visible
-behavior and [the adapter index](../README.md) for shared build inputs.
+See [the API guide](../../../docs/api/stats.md), [series trials](../../../tests/contracts/stdlib/stats_series.rv) and [table trials](../../../tests/contracts/stdlib/stats_columns.rv).

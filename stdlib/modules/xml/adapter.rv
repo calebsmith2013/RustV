@@ -1,0 +1,90 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// File ownership, blocking I/O and text conversion for the XML cursor.
+use rustv_std::{prelude::TaskFuture, worker, RvList};
+use std::path::PathBuf;
+
+mod host {
+    use super::rustv::{rv_Item, rv__Reader};
+    use std::fs;
+    use std::io::{self, Read};
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+
+    type Block = Arc<[u8]>;
+    pub(crate) type File = Arc<fs::File>;
+    pub(crate) type Handle = Arc<Mutex<Input>>;
+
+    pub(crate) struct Input {
+        option<rv__Reader> cursor,
+        File file,
+    }
+
+    // Share the UTF-8 input bytes with the in-memory cursor.
+    pub(super) fn rv_text_data(text input) -> Block {
+        input.into_bytes().into()
+    }
+
+    // Reject invalid UTF-8 before handing a literal to the parser.
+    pub(super) fn rv_literal(Block data) -> result<text, text> {
+        std::str::from_utf8(&data)
+            .map(str::to_owned)
+            .map_err(|e| e.to_string())
+    }
+
+    // Read up to 32 KiB, retry interrupted reads and return an empty block at EOF.
+    pub(super) fn rv_block(File file) -> result<Block, text> {
+        let mut buffer = [0; 32768];
+        loop {
+            match (&*file).read(&mut buffer) {
+                ok(size) => return ok(Arc::from(&buffer[..size])),
+                err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                err(e) => return err(format!("I/O error: {e}")),
+            }
+        }
+    }
+
+    // Associate a file with a single shared parser position.
+    pub(super) fn rv_source(PathBuf path, rv__Reader cursor) -> result<Handle, text> {
+        let file = fs::File::open(path).map_err(|e| format!("I/O error: {e}"))?;
+        ok(Arc::new(Mutex::new(Input {
+            cursor: some(cursor),
+            file: Arc::new(file),
+        })))
+    }
+
+    // Advance the cursor exclusively and keep its state for the next event.
+    pub(super) fn rv_with_reader(
+        Handle handle,
+        impl Fn(rv__Reader, File) -> rv__Reader read,
+    ) -> result<option<rv_Item>, text> {
+        let mut input = handle.lock().map_err(|_| "XML reader unavailable")?;
+        // Transfer the open-tag stack so a push doesn't copy every ancestor.
+        let cursor = ok_or(input.cursor.take(), "XML reader unavailable")?;
+        let mut next = read(cursor, input.file.clone());
+        let result = std::mem::replace(&mut next.p_event, ok(none()));
+        input.cursor = some(next);
+        result
+    }
+}
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/xml.rs"));
+pub type Stream = rustv::rv_Stream;
+pub type Item = rustv::rv_Item;
+
+// Initialize a buffered XML stream on a blocking worker.
+pub fn rv_open(PathBuf path) -> TaskFuture<result<Stream, text>> {
+    Box::pin(worker(move || rustv::rv_open(path)))
+}
+
+// Read one event or return an empty option at end of input.
+pub fn rv_next(Stream stream) -> TaskFuture<result<option<Item>, text>> {
+    Box::pin(worker(move || rustv::rv_next(stream)))
+}
+
+// Collect names from start and empty tags in document order.
+pub fn rv_elements(text input) -> TaskFuture<result<RvList<text>, text>> {
+    Box::pin(async move {
+        rustv::rv_elements(input).map(|names| RvList::from_shared(names.into_shared()))
+    })
+}

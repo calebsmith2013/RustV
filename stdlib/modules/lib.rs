@@ -52,14 +52,17 @@ pub mod postgres {
     use rustv_std::prelude::*;
     include!(concat!(env!("RUSTV_CORE_DIR"), "/postgres.rs"));
 }
-pub mod docopt;
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+pub mod docopt {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/docopt_host.rs"));
+}
 #[allow(unused, nonstandard_style)]
 pub mod dotenv {
     use crate as rustv_modules;
     use rustv_std::prelude::*;
     include!(concat!(env!("RUSTV_CORE_DIR"), "/dotenv.rs"));
 }
-pub mod geo;
 pub mod glob;
 pub mod hash;
 pub mod ids;
@@ -83,8 +86,11 @@ pub mod sdl {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/sdl_host_adapter.rs"));
 }
 pub mod seq;
-#[path = "statistics.rs"]
-pub mod stats;
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+pub mod stats {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/stats_host.rs"));
+}
 pub mod storage;
 pub mod streams;
 pub mod system;
@@ -137,8 +143,16 @@ pub mod csv {
     pub use super::csv_format::*;
     pub use super::csv_stream::*;
 }
-pub mod xml;
-pub mod wav;
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+pub mod xml {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/xml_host.rs"));
+}
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+pub mod wav {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/wav_host.rs"));
+}
 pub mod encoding;
 pub mod log;
 use rustv_temp::entropy;
@@ -154,10 +168,18 @@ include!("tasks.rs");
 pub mod error;
 #[path = "text_values.rs"]
 pub mod text;
-pub mod unicode;
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+pub mod unicode {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/unicode_host.rs"));
+}
 
 #[cfg(feature = "full")]
-pub mod archive;
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+pub mod archive {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/archive_host.rs"));
+}
 #[cfg(feature = "full")]
 pub mod document;
 #[cfg(feature = "full")]
