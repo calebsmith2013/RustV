@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Keep the Linux directory handles and native/linux.rs statfs prefix
+// Keep the Linux directory handles and native/system/linux.rv statfs prefix
 // in sync with the selected target's headers.
 #define _GNU_SOURCE 1
 #include <fcntl.h>

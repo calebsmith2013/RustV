@@ -47,18 +47,19 @@ $(STANDALONE) $(STANDALONE_DEPS):
 	mkdir -p "$@"
 
 $(STANDALONE_LIBS): mk/standalone.mk build/toolchain.id
-$(STANDALONE_DEPS)/librustv_sys.rlib: native/sys.rs $(wildcard native/*.rs) | $(STANDALONE_DEPS)
-	$(call compile_staged,rustc $(STANDALONE_FLAGS) --crate-name rustv_sys native/sys.rs)
+$(STANDALONE_DEPS)/librustv_sys.rlib: $(SYSTEM_BINDINGS) | $(STANDALONE_DEPS)
+	$(call compile_staged,RUSTV_CORE_DIR="$(abspath build)" rustc $(STANDALONE_FLAGS) \
+	    --crate-name rustv_sys build/rustv_sys.rs)
 
 $(STANDALONE_DEPS)/librustv_temp.rlib: bootstrap/native_library.rs $(TEMP_HOST) build/file_identity.rs | $(STANDALONE_DEPS)
 	$(call standalone_adapter,rustv_temp)
 
 $(STANDALONE)/librustv_std.rlib: $(STANDALONE_DEPS)/librustv_sys.rlib $(RUNTIME_SOURCES) \
-    stdlib/lib.rs stdlib/callbacks.rs stdlib/executor.rs stdlib/unix.rs stdlib/prelude.rs stdlib/trace.rs \
+    $(RUNTIME_BINDINGS) \
     $(addprefix build/,$(addsuffix .rs,$(STANDALONE_RUNTIME))) | $(STANDALONE)
 	$(call compile_staged,RUSTV_CORE_DIR="$(abspath build)" rustc $(STANDALONE_FLAGS) \
 	    --crate-name rustv_std --cfg 'feature="standalone-runtime"' \
-	    --extern rustv_sys=$(STANDALONE_DEPS)/librustv_sys.rlib stdlib/lib.rs)
+	    --extern rustv_sys=$(STANDALONE_DEPS)/librustv_sys.rlib bootstrap/native_runtime.rs)
 
 # Request all operations of the selected modules, including JSON snapshots
 # and the software image adapters. This crate has a separate module root

@@ -9,7 +9,7 @@ are available on each host. Cargo discovers the portable test through the
 The other fixtures need access to their module's private state. The owning
 modules include them only in test builds. These checks share the
 [task adapters](../../../../stdlib/modules/task/) and complement the
-[executor checks](../../../../stdlib/tests/).
+[executor checks](../executor/).
 
 | Checks | What they exercise |
 | --- | --- |

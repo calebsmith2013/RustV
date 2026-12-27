@@ -18,10 +18,13 @@ check-language: compiler build/rustv2
 	python3 tests/compiler/index_writes.py
 	python3 tests/stages/collection_literals.py
 
+build/system_probes.rs: tests/programs/runtime/probes.rv build/rustv-import $(GENERATOR_RULES)
+	$(call emit_source,build/rustv-import --project lower $<,,,stdout)
+
 .PHONY: check-system
-check-system: compiler
+check-system: compiler build/system_probes.rs
 	python3 tests/library/system.py
-	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 --test tests/programs/runtime/probes.rs \
+	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 --test build/system_probes.rs \
 	    -L dependency=build/stdlib-deps --extern rustv_sys=build/$(filter stdlib-deps/librustv_sys-%.rlib,$(file <build/sdk-deps.list)) -o build/test-probes
 	build/test-probes
 

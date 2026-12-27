@@ -9,10 +9,10 @@ controller state during a host callback. The [Lantern bindings](lantern/README.m
 add RustV drawing and input helpers. [Native RustV modules](visual/README.md)
 connect window, controller, audio and drawing calls to the engine.
 
-[The system adapter](sys.rs) reads filesystem counters with statvfs on
+[The system adapters](system/README.md) read filesystem counters with statvfs on
 Linux and macOS and GetDiskFreeSpaceExW on Windows. The [RustV mount
 policy](../core/system/mount_table.rv) chooses units and preserves quota
-counters. See [the Linux adapter](linux.rs) for
+counters. See [the Linux adapter](system/linux.rv) for
 the pressure reader's descriptor operations.
 
 For the separate game engine, see [the pinned Lantern checkout](../stdlib/lantern/).
@@ -26,8 +26,8 @@ for the normalized seven fields. The Unix adapter now returns the block
 size, fragment size and six counters. The Windows adapter returns the
 three byte counts from `disk_free_space`.
 
-[Linux attributes](attributes.rs) reads and writes a build receipt on
+[Linux attributes](system/attributes.rv) read and write a build receipt on
 an open file. The bundled driver uses the adapter without linking the SDK.
 
-[Relative opens](open.rs) preserve native names. Linux includes the
-same file from [linux.rs](linux.rs) in the 0.0.2 offline pressure extension.
+[Relative opens](system/open.rv) preserve native names. Linux includes the
+same file from [linux.rv](system/linux.rv) in the 0.0.2 offline pressure extension.

@@ -58,7 +58,7 @@ MODULE_HOST = module_hosts()
 # The synchronous seed contains only the adapters needed before the importer exists.
 VALUE_SEEDS = frozenset(("byte_storage", "byte_segments", "byte_pairs", "text_storage", "text_segments",
                          "iter_types", "seq_types", "stats_types", "text_types", "bounds_host", "error_host",
-                         "host_sha256_stream"))
+                         "host_sha256_stream", "zip_members"))
 VALUE_HOST = {
     name: ROOT / "stdlib/modules" / (path + ".rv")
     for name, path in (
@@ -87,6 +87,26 @@ VALUE_HOST = {
         ("regex_text", "regex/regex_text"),
         ("regex_replace", "regex/replace"),
     )
+}
+VALUE_HOST["zip_members"] = ROOT / "stdlib/packages/zip_writer/member.rv"
+
+# Keep generated names independent of the target directory. Both native
+# registries and the web runtime include these files by name.
+SYSTEM_HOST = {
+    "rustv_sys": ROOT / "native/system/sys.rv",
+    **{f"rustv_sys_{name}": ROOT / f"native/system/{name}.rv"
+       for name in ("attributes", "linux", "open", "space")},
+}
+RUNTIME_HOST = {
+    **SYSTEM_HOST,
+    "rustv_std": ROOT / "stdlib/lib.rv",
+    "rustv_sdk": ROOT / "stdlib/sdk.rv",
+    "runtime_contract_probes": ROOT / "tests/contracts/runtime_probes.rv",
+    **{f"runtime_{source.stem}": source
+       for folder in ("runtime", "prelude")
+       for source in sorted((ROOT / "stdlib" / folder).glob("*.rv"))},
+    **{f"runtime_test_{source.stem}": source
+       for source in sorted((ROOT / "tests/programs/runtime/executor").glob("*.rv"))},
 }
 TEMPORARY_HOST = {
     "rustv_temp": ROOT / "stdlib/temporary/lib.rv",

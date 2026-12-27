@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std test;
+
+// Check the descriptor and volume adapters with isolated system calls.
+host fn handle_roundtrip(bytes payload, int seed) -> result<bytes>;
+
+// Writes must preserve arbitrary bytes, including an empty attribute.
+// Each trial also tests errors with the same path and capacity counters.
+fn test_system_handles() -> result<unit> {
+    trials(|n| {
+        let sizes = [0,1,2,3,7,8,15,16,127,128,254,255,256,257,1023,4096];
+        let first = sample_bytes(draw(n,0),sizes[n%list_len(sizes)]);
+        let second = sample_bytes(draw(n,1),draw(n,2)%31);
+        let payload = bytes.concat(first,second);
+        test.equal(handle_roundtrip(payload,draw(n,3))?,payload);
+        ok(())
+    })
+}

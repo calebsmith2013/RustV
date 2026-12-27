@@ -3,7 +3,6 @@
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 
@@ -83,7 +82,9 @@ def verify_host(work, mode, single):
         host = host.replace("op(op(x))", "op(op(x).await).await")
         host = host.replace("impl FnMut(", "impl AsyncFnMut(")
         host = host.replace("step(1); step(2)", "step(1).await; step(2).await")
-        shutil.copyfile(ROOT / "stdlib/callbacks.rs", work / "callbacks.rs")
+        with (work / "callbacks.rs").open("wb") as output:
+            subprocess.run([ROOT / ("build/rustv-import" + SUFFIX), "--project", "lower",
+                            ROOT / "stdlib/runtime/callbacks.rv"], check=True, stdout=output)
         host += '#[macro_use] mod callbacks; use callbacks::*;\n'
         host += 'mod device { use super::*; include!("device.rs"); }\n' + ASYNC
     else:

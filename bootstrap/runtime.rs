@@ -11,7 +11,7 @@ use std::{
 #[cfg(not(any(feature = "shared-runtime", feature = "standalone-runtime")))]
 include!("seed_executor.rs");
 #[cfg(any(feature = "shared-runtime", feature = "standalone-runtime"))]
-include!("../stdlib/executor.rs");
+include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_executor.rs"));
 
 include!("scalar.rs");
 include!("pure.rs");

@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// Dispatch callbacks and check task identity against the installed runtime.
+host fn runtime_step(int value) -> result<int>;
+
+// Three increments and two borrowed additions must survive a nested future.
+fn test_runtime_dispatch() -> result<unit> {
+    trials(|n| {
+        let start = n % 100000;
+        test.equal(runtime_step(start)?, start + 8);
+        ok(())
+    })
+}

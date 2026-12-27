@@ -1,15 +1,18 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! The asynchronous function and callback types used by generated RustV modules.
+// The asynchronous function and callback types used by generated RustV modules.
 
 // A mutable callback lends its captures to each invocation. Use one
 // tuple of inputs so the same interface supports any number of arguments.
 #[doc(hidden)]
 pub trait RvAction<A, R> {
-    fn rv_invoke(&mut self, args: A) -> impl std::future::Future<Output = R>;
+    // Return the future for one call with the supplied argument tuple.
+    fn rv_invoke(&mut self, A args) -> impl std::future::Future<Output = R>;
 }
 
 impl<A, R, F: RvAction<A, R>> RvAction<A, R> for &mut F {
-    fn rv_invoke(&mut self, args: A) -> impl std::future::Future<Output = R> {
+    // Forward a borrowed action to the underlying implementation.
+    fn rv_invoke(&mut self, A args) -> impl std::future::Future<Output = R> {
         (**self).rv_invoke(args)
     }
 }
@@ -18,7 +21,8 @@ impl<A, R, F: RvAction<A, R>> RvAction<A, R> for &mut F {
 pub struct RvDirect<F>(pub F);
 
 impl<A, R, F: AsyncFnMut(A) -> R> RvAction<A, R> for RvDirect<F> {
-    fn rv_invoke(&mut self, args: A) -> impl std::future::Future<Output = R> {
+    // Invoke a direct asynchronous closure without erasing its future type.
+    fn rv_invoke(&mut self, A args) -> impl std::future::Future<Output = R> {
         (self.0)(args)
     }
 }
@@ -40,10 +44,12 @@ macro_rules! rv_borrow {
         #[allow(non_camel_case_types)]
         impl<A, R, C, $($name),+> $crate::RvAction<A, R> for Loan<'_, C, $($name),+>
         where C: AsyncFnMut($(&$($kind)? $name,)+ A) -> R {
+            // Pass the borrowed captures before the call arguments.
             fn rv_invoke(&mut self, args: A) -> impl std::future::Future<Output = R> {
                 (self.callback)($(self.$name,)+ args)
             }
         }
+        // Keep the callback and its borrowed captures together for the duration of the loan.
         #[allow(non_camel_case_types)]
         fn bind<'a, A, R, C, $($name),+>($($name: &'a $($kind)? $name,)+ callback: C) -> Loan<'a, C, $($name),+>
         where C: AsyncFnMut($(&$($kind)? $name,)+ A) -> R {
@@ -61,19 +67,22 @@ type StoredFuture<R> = std::pin::Pin<Box<dyn std::future::Future<Output = R> + S
 pub struct RvFunction<A, R>(pub std::sync::Arc<dyn Fn(A) -> StoredFuture<R> + Send + Sync>);
 
 impl<A, R> Clone for RvFunction<A, R> {
+    // Share ownership of the stored callback.
     fn clone(&self) -> Self {
         Self(self.0.clone())
     }
 }
 
 impl<A, R> RvFunction<A, R> {
-    pub fn rv_call(&self, args: A) -> StoredFuture<R> {
+    // Create a future by invoking the shared function with this argument tuple.
+    pub fn rv_call(&self, A args) -> StoredFuture<R> {
         (self.0)(args)
     }
 }
 
 impl<A, R> RvAction<A, R> for RvFunction<A, R> {
-    fn rv_invoke(&mut self, args: A) -> impl std::future::Future<Output = R> {
+    // Dispatch an action through the stored function interface.
+    fn rv_invoke(&mut self, A args) -> impl std::future::Future<Output = R> {
         self.rv_call(args)
     }
 }

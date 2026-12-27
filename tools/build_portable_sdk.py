@@ -95,12 +95,31 @@ def generate_frontend(translate):
     translate("unix_open", [core_source("unix_open")], "emit-sync", "--inline")
 
 
-def generate_library(generated, translate, *, prepare_importer, headless=False):
-    """Shared portable and native library inputs, in dependency order."""
+def generate_runtime(translate, prepare_importer):
+    """Build the same executor, prelude and callbacks even for the core-only SDK."""
     # The importer embeds both modules and is itself needed by project lower.
     translate("library_archive", sdk_packages.LIBRARY_ARCHIVE_SOURCES, "emit-sync")
     translate("compression", sdk_packages.COMPRESSION_SOURCES, "emit-sync", "--slices")
     prepare_importer()
+    for name, source in sdk_packages.RUNTIME_HOST.items():
+        translate(name, [source], "project", "lower")
+    translate("task_blocking", [ROOT / "stdlib/modules/task/task_blocking.rv"], "project", "lower")
+    translate("task_budget", [ROOT / "stdlib/modules/task/task_budget.rv"], "project", "lower")
+    translate("task_children", [ROOT / "stdlib/modules/task/task_children.rv"], "project", "lower")
+    translate("task_serial", [ROOT / "stdlib/modules/task/task_serial.rv"], "project", "lower")
+    translate("task_timers", [ROOT / "stdlib/modules/task/task_timers.rv"], "project", "lower")
+    translate("task_session", [ROOT / "stdlib/modules/task/task_session.rv"], "project", "lower")
+    translate("task_replay", [ROOT / "stdlib/modules/task/task_replay.rv"], "project", "lower")
+    translate("ready_tasks", [core_source("ready_tasks")], "emit-sync", "--inline")
+    translate("timer_queue", [core_source("timer_queue")], "emit-sync", "--inline")
+    translate("blocking_jobs", [core_source("blocking_jobs")], "emit-sync", "--inline")
+    translate("clock_session", [core_source("clock_session")], "emit-sync", "--inline")
+    translate("child_jobs", [core_source("child_jobs")], "emit-module")
+
+
+def generate_library(generated, translate, *, prepare_importer, headless=False):
+    """Shared portable and native library inputs, in dependency order."""
+    generate_runtime(translate, prepare_importer)
     translate("compression_api", [core_source("compression")], "emit-module")
     translate("compression_host", [ROOT / "stdlib/modules/compression/adapter.rv"], "project", "lower")
     translate("gzip_memory", [ROOT / "stdlib/modules/compression/gzip_memory.rv"], "project", "lower")
@@ -267,19 +286,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("task_cache", [ROOT / "stdlib/modules/task/task_cache.rv"], "project", "lower")
     translate("task_worker", [ROOT / "stdlib/modules/task/task_worker.rv"], "project", "lower")
     translate("task_clock", [ROOT / "stdlib/modules/task/task_clock.rv"], "project", "lower")
-    translate("task_blocking", [ROOT / "stdlib/modules/task/task_blocking.rv"], "project", "lower")
-    translate("task_budget", [ROOT / "stdlib/modules/task/task_budget.rv"], "project", "lower")
-    translate("task_children", [ROOT / "stdlib/modules/task/task_children.rv"], "project", "lower")
-    translate("task_serial", [ROOT / "stdlib/modules/task/task_serial.rv"], "project", "lower")
-    translate("task_timers", [ROOT / "stdlib/modules/task/task_timers.rv"], "project", "lower")
-    translate("task_session", [ROOT / "stdlib/modules/task/task_session.rv"], "project", "lower")
-    translate("task_replay", [ROOT / "stdlib/modules/task/task_replay.rv"], "project", "lower")
     translate("test_host", [ROOT / "stdlib/modules/test/adapter.rv"], "project", "lower")
-    translate("ready_tasks", [core_source("ready_tasks")], "emit-sync", "--inline")
-    translate("timer_queue", [core_source("timer_queue")], "emit-sync", "--inline")
-    translate("blocking_jobs", [core_source("blocking_jobs")], "emit-sync", "--inline")
-    translate("clock_session", [core_source("clock_session")], "emit-sync", "--inline")
-    translate("child_jobs", [core_source("child_jobs")], "emit-module")
     translate("task_error", [ROOT / "stdlib/modules/task/task_error.rv"], "project", "lower")
     translate("storage_host", [ROOT / "stdlib/modules/storage/adapter.rv"], "project", "lower")
     translate("command_modules", [ROOT / "stdlib/modules/command_modules.rv"], "project", "lower")

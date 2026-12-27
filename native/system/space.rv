@@ -1,5 +1,6 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Native capacity record prefix. The OS can write a longer record,
+// Native capacity record prefix. The OS can write a longer record,
 // so reserve the full buffer checked in tests/programs/runtime/space_layout.c.
 use std::{
     ffi::{c_char, c_int, c_ulong, CString},
@@ -12,17 +13,18 @@ use std::{
 #[cfg(target_os = "macos")]
 type Count = u32;
 #[cfg(target_os = "linux")]
-type Count = u64;
+type Count = int;
 
 #[repr(C, align(16))]
 struct Capacity {
-    block: c_ulong,
-    fragment: c_ulong,
-    counts: [Count; 6],
-    rest: [u8; 224],
+    c_ulong block,
+    c_ulong fragment,
+    [Count; 6] counts,
+    [u8; 224] rest,
 }
 
 unsafe extern "C" {
+    // Write capacity counters for the volume containing the terminated path.
     #[cfg_attr(
         all(
             target_os = "linux",
@@ -31,11 +33,11 @@ unsafe extern "C" {
         ),
         link_name = "statvfs64"
     )]
-    fn statvfs(name: *const c_char, output: *mut Capacity) -> c_int;
+    fn statvfs(*const c_char name, *mut Capacity output) -> c_int;
 }
 
 /// Query the resolved filesystem without interpreting native paths as UTF-8.
-pub fn query(path: &Path) -> io::Result<(u64, u64, [u64; 6])> {
+pub fn query(&Path path) -> io::Result<(int, int, [int; 6])> {
     let name = CString::new(path.as_os_str().as_bytes())?;
     let mut storage = MaybeUninit::<Capacity>::uninit();
     let out = storage.as_mut_ptr();
@@ -44,9 +46,9 @@ pub fn query(path: &Path) -> io::Result<(u64, u64, [u64; 6])> {
     // initialized fields after success, leaving the opaque tail alone.
     let (block, fragment, counts) = unsafe {
         if statvfs(name.as_ptr(), out) != 0 {
-            return Err(io::Error::last_os_error());
+            return err(io::Error::last_os_error());
         }
         ((*out).block, (*out).fragment, (*out).counts)
     };
-    Ok((block.into(), fragment.into(), counts.map(u64::from)))
+    ok((block.into(), fragment.into(), counts.map(u64::from)))
 }

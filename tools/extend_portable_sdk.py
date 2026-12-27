@@ -74,7 +74,7 @@ def library(pack, name):
     raise ValueError(f"need exactly one precompiled {name} library in {pack}")
 
 
-def legacy_pressure(pack, flags, manifest):
+def legacy_pressure(pack, flags, driver, work, manifest):
     """Leave the installed 0.0.2 system library intact. Add just the missing calls."""
     deps = pack / "stdlib-deps"
     output = deps / "librustv_linux-002.rlib"
@@ -82,7 +82,10 @@ def legacy_pressure(pack, flags, manifest):
         raise ValueError(f"unexpected Linux helper in 0.0.2 kit {pack}")
     args = list(flags)
     args[args.index("--crate-name") + 1] = "rustv_linux"
-    subprocess.run([*args, ROOT / "native/linux.rs", "-o", output], check=True)
+    for name in ("rustv_sys_open", "rustv_sys_linux"):
+        lower(driver, sdk_packages.SYSTEM_HOST[name], work / (name + ".rs"))
+    env = dict(os.environ, RUSTV_CORE_DIR=str(work.resolve()))
+    subprocess.run([*args, work / "rustv_sys_linux.rs", "-o", output], env=env, check=True)
     with output.open("rb") as file:
         digest = hashlib.file_digest(file, "sha256").hexdigest()
     manifest.append(f"{digest}  {output.relative_to(pack).as_posix()}")
@@ -179,7 +182,7 @@ def extend(pack, compiler, identity, packages, driver, work):
                     [compiler, "--print", "cfg", "--target", target], text=True
                 ).splitlines()
             if fs_gate in target_cfg:
-                system = (legacy_pressure(pack, flags, lines) if installed == "0.0.2"
+                system = (legacy_pressure(pack, flags, driver, work, lines) if installed == "0.0.2"
                           else library(pack, "rustv_sys"))
                 args.extend(["--extern", f"rustv_sys={system}"])
         env = os.environ.copy()

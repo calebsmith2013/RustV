@@ -6,7 +6,7 @@ use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::sync::Arc;
 
 mod host {
-    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../zip.rs"));
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/zip_members.rs"));
 }
 include!(concat!(env!("RUSTV_CORE_DIR"), "/zip_writer.rs"));
 

@@ -9,6 +9,13 @@
 - After changing an export run `python3 tools/standard_signatures.py --write`. Commit `bootstrap/standard.api`, `bootstrap/records.api`, `bootstrap/library_types.api` and `bootstrap/lsp/catalog.api` with the source. All four use `tools/docs_api.py`. The compiler and editor share generic signatures and field layouts. The editor table adds parameter names and full signatures for native ABI calls. Public SDK package signatures live alongside the standard signatures under `sdk/`. `check-bootstrap` runs `python3 tools/standard_signatures.py` to check all four tables and `python3 tests/compiler/lsp.py --catalog` to verify completions.
 - Rebuild the API index and manual with `make docs`. The same metadata feeds the language server. Run `node tests/browser/docs_api.cjs` and `python3 tests/sdk/docs_read.py`. Add native execution checks to `check-standard` and cover browser behavior in the playground tests.
 
+## Application runtime
+
+- Keep the parallel entry point and the default `block_on` on the same `block_on_native` driver. The optional shared runtime uses its own `block_on` and can still enter RustV for a borrowed call. `trace::Site` implements `Display` to write frames straight into the diagnostic. Check both schedulers with `python3 tools/contracts.py stdlib.runtime_dispatch --stage 2 --cases 64`, then repeat with `--sdk-coverage`. Run `python3 tests/stages/runtime_sites.py` for full panic messages.
+- [native_runtime.rs](../bootstrap/native_runtime.rs) keeps the crate-wide unsafe-code ban and includes the seed runtime and generated `rustv_std.rs`. The executor, callbacks, trace registry and Unix file operations live in [stdlib/runtime](../stdlib/runtime/). Use `RUSTV_CORE_DIR` so generated files work in portable and isolated builds. Generated web modules need `runtime_callbacks.rs` too.
+- `tools/build_portable_sdk.py:generate_runtime` is shared with `tools/package_native_sdk.py`. The core profile needs all the task and clock sources even though it omits the module library. `tests/compiler/generated_sources.py` checks both profiles. Run the [executor tests](../tests/programs/runtime/executor/) after `make compiler`.
+- The [probe sink](../tests/contracts/runtime_probes.rv) is test infrastructure. It must stay outside the measured runtime to avoid injecting a coverage call into itself. The serial and parallel entry points use distinct [prelude sources](../stdlib/prelude/) so the coverage keys identify each implementation.
+
 ## Native module registries
 
 - [Full](../stdlib/modules/lib.rv) and [standalone](../stdlib/modules/standalone.rv) registries lower to `rustv_modules.rs` and `standalone.rs` under `build/`. Cargo includes the first via `bootstrap/native_library.rs`. Keep the second beside the shared fragments when compiling without Cargo. Avoid relative Rust module lookup in generated files. Use the source path in the manifest and the generated filename in `include!`.
@@ -1069,8 +1076,8 @@ the first PID check discards the sample without trying a broader mount. Run `pyt
 and `make build/pressure_scope.rs build/mount_table.rs` before testing the host package. `pressure_metrics` forbids unsafe code. `core/fs/unix_open.rv` supplies the
 Linux flags. RustV validates the full path before walking from the root,
 selects each descriptor mode and requires the expected procfs or cgroup2
-identifier on both the selected directory and the open file. `native/open.rs`
-and `native/linux.rs` call `openat` and `fstatfs` in `rustv_sys`. Run
+identifier on both the selected directory and the open file. `native/system/open.rv`
+and `native/system/linux.rv` call `openat` and `fstatfs` in `rustv_sys`. Run
 `cc -std=c11 -fsyntax-only tests/programs/packages/pressure_linux.c` before
 adding an ABI. On a Linux 0.0.2 kit, the extension builds that module alone
 and records it alongside the original system library without replacing it. The receipt
@@ -1180,7 +1187,7 @@ Run `python3 tests/compiler/test_runner.py` and, after
 for the existing `space_with_timeout` call. Enumeration runs on the SDK worker
 pool and never probes capacity. Keep `mount_table.rs` in `bootstrap/system.rs` so coverage probes can
 use `rustv_std`. The dependency-free `rustv_sys` returns raw fields to
-the generated policy. `native/space.rs` reads the
+the generated policy. `native/system/space.rv` reads the
 `statvfs` prefix directly. The six counters are 32 bits on macOS and 64
 bits on Linux. Use the large-file symbol on 32-bit GNU hosts. Check with
 `cc -std=c11 -fsyntax-only tests/programs/runtime/space_layout.c`.
@@ -1295,7 +1302,7 @@ package needs only `rustv_std`.
 `core/compression/zip_reader.rv` checks the directory before inflating any files.
 Traversal by increasing local offset detects duplicate and overlapping
 records and gaps. A separate index preserves directory order in the result.
-The checks bound both compressed and uncompressed bytes. `stdlib/zip.rs`
+The checks bound both compressed and uncompressed bytes. `stdlib/packages/zip_writer/member.rv`
 adapts the borrowed RustV kernels. Its first inflation pass counts output
 even if the short buffer fills. Only a matching end position and exact
 decoded length permit a second pass with a larger allocation.
@@ -1995,11 +2002,11 @@ wait outside both locks. `stdlib/modules/task/task_pool.rv` runs a fixed set of 
 
 `core/parallel/parallel.rv` batches a lazy input with `iter.split_at` and a scope per batch. A failed batch emits one error and ends the stream. Tails capture completed results so abandoned iterations leave no background jobs. Selection can consume more than one batch to find a match. Pairwise reduction needs a finite input. Run `python3 tests/stages/task_channels.py` and `python3 tests/stages/parallel.py` on the SDK. The `tests/programs/concurrency/task_pool.rs` recipe in `mk/check/standard.mk` checks reuse by task ID, bounded submission, drop, concurrent close, panics and sibling cancellation with barriers and notifications.
 
-`stdlib/trace.rs` scopes source frames to individual future polls. Holding a thread-local guard across an await would corrupt another task's diagnostics. Use `trace::child` when scheduling a RustV job so its original spawn location and parent travel with it. Wait guards record the current operation only in an opted-in registry. Windows readers can block replacement and opens can race deletion. `bootstrap/snapshot_file.rs` retries only the open or rename for up to 255 ms. Keep file contents and parsing outside that retry. The live snapshot test holds a reader across three update periods. Run `rustc --edition=2021 --test bootstrap/snapshot_file.rs -o build/test-snapshot-file` and `build/test-snapshot-file`. `bootstrap/source_sites.rs` emits basename-only tables in executable builds. Arithmetic sites in `compiler/expressions.rv` and its independent seed in `bootstrap/expression_ir.rs` use zero to keep ordinary module output unchanged. Run `python3 tests/stages/runtime_sites.py` to compare checked overflow, bounds, spawned panics, raw output and a stalled sender. Compare the default runtime with an earlier SDK using `python3 tools/bench_tasks.py --reference previous/rustv1`.
+`stdlib/runtime/trace.rv` scopes source frames to individual future polls. Holding a thread-local guard across an await would corrupt another task's diagnostics. Use `trace::child` when scheduling a RustV job so its original spawn location and parent travel with it. Wait guards record the current operation only in an opted-in registry. Windows readers can block replacement and opens can race deletion. `bootstrap/snapshot_file.rs` retries only the open or rename for up to 255 ms. Keep file contents and parsing outside that retry. The live snapshot test holds a reader across three update periods. Run `rustc --edition=2021 --test bootstrap/snapshot_file.rs -o build/test-snapshot-file` and `build/test-snapshot-file`. `bootstrap/source_sites.rs` emits basename-only tables in executable builds. Arithmetic sites in `compiler/expressions.rv` and its independent seed in `bootstrap/expression_ir.rs` use zero to keep ordinary module output unchanged. Run `python3 tests/stages/runtime_sites.py` to compare checked overflow, bounds, spawned panics, raw output and a stalled sender. Compare the default runtime with an earlier SDK using `python3 tools/bench_tasks.py --reference previous/rustv1`.
 
 On a shared x86-64 Linux host, 15 interleaved optimized runs of 300,000 send/receive pairs took a median of 669.1 ms on 0.0.9, 480.4 ms on the development build with inspection off and 719.7 ms with snapshots on. The 28.2% reduction with inspection disabled includes the new direct receive path. This comparison measures the whole runtime change and cannot isolate the cost of one hook.
 
-`core/runtime/child_jobs.rv` waits in spawn order. Preserve the final failure and continue joining the remaining siblings before propagating it. `stdlib/modules/task/task_children.rv` owns the current guard and the iterator of remaining guards across suspension. Dropping a bare Tokio handle would detach a child. Exercise both paths with `stdlib/tests/unit/children.rs` and `python3 tools/contracts.py stdlib.task_policy stdlib.task`. The independent Rust seed keeps its thread joins in `bootstrap/seed_executor.rs`. `tests/programs/concurrency/task_scope.rv` verifies shutdown by waiting for all senders to drop, both in the parent body and during the implicit join. It also checks that an early return still joins children. The task channel test runs this on every stage with normal and single-CPU scheduling where available.
+`core/runtime/child_jobs.rv` waits in spawn order. Preserve the final failure and continue joining the remaining siblings before propagating it. `stdlib/modules/task/task_children.rv` owns the current guard and the iterator of remaining guards across suspension. Dropping a bare Tokio handle would detach a child. Exercise both paths with `tests/programs/runtime/executor/children.rv` and `python3 tools/contracts.py stdlib.task_policy stdlib.task`. The independent Rust seed keeps its thread joins in `bootstrap/seed_executor.rs`. `tests/programs/concurrency/task_scope.rv` verifies shutdown by waiting for all senders to drop, both in the parent body and during the implicit join. It also checks that an early return still joins children. The task channel test runs this on every stage with normal and single-CPU scheduling where available.
 
 `stdlib/modules/task/task_jobs.rv` bounds map concurrency and applies the common RustV timer policy to retries, yielding once for a zero delay. It schedules work using a join set and records output indices independently of completion order. A group has one active consumer. Never wait for that consumer before cancelling its jobs. `task.retry` and `retry_until` borrow mutable callbacks sequentially. Spawned callbacks use `ClosureMode::Job` in `bootstrap/parser.rs` and snapshot local state. Update the task arities in `bootstrap/operations.rs` alongside these signatures.
 
@@ -2007,7 +2014,7 @@ On a shared x86-64 Linux host, 15 interleaved optimized runs of 300,000 send/rec
 
 Keep `extern crate self as rustv_modules` in `stdlib/modules/lib.rv`. Cargo passes its own compiled library to rustdoc as an external crate. Without a crate-level binding, imports in nested HTTP record macros can resolve to both that crate and a local alias via `use super::*`. Run `cargo test --doc --manifest-path stdlib/Cargo.toml -p rustv_modules` with the SDK environment.
 
-[Module checks](../tests/programs/runtime/modules/) use RustV sources outside the Cargo manifest directory. The portable integration target uses `bootstrap/native_test.rs`. Run `make check-task-host` to check the separate `task_pool_host` target with the optional host runtime. Keep the same output names in `mk/library.mk` and `tools/build_portable_sdk.py`. See [executor checks](../stdlib/tests/unit/) for the runtime and run `make check-layout` when adding a test directory.
+[Module checks](../tests/programs/runtime/modules/) use RustV sources outside the Cargo manifest directory. The portable integration target uses `bootstrap/native_test.rs`. Run `make check-task-host` to check the separate `task_pool_host` target with the optional host runtime. Keep the same output names in `mk/library.mk` and `tools/build_portable_sdk.py`. See [executor checks](../tests/programs/runtime/executor/) for the runtime and run `make check-layout` when adding a test directory.
 
 `stdlib/modules/task/task_clock.rv` shares deadline polling across channels, file watches, local streams, sockets, WebSocket messages and HTTP. A relative wait records the absolute deadline during construction. An HTTP stream reuses its deadline across slot acquisition, connection and reads. Preserve the ready-job tie break and the single timer poll after a job drains the cooperative budget. `tests/programs/runtime/tasks/task_clock.rv` uses a paused clock and non-Send payloads.
 

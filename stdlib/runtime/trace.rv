@@ -1,6 +1,7 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Source frames follow polls across scheduler threads. The inspector keeps
-//! at most one live wait per task. It never retains futures or their inputs.
+// Source frames follow polls across scheduler threads. The inspector keeps
+// at most one live wait per task. It never retains futures or their inputs.
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -11,24 +12,24 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-#[path = "../bootstrap/snapshot_file.rs"]
-mod snapshot_file;
+use crate::snapshot_file;
 
 const LIMIT: usize = 1024;
 const DEPTH: usize = 64;
 
 #[derive(Clone, Copy)]
 pub struct Site {
-    pub file: &'static str,
-    pub line: usize,
-    pub column: usize,
-    pub function: &'static str,
+    pub &'static str file,
+    pub usize line,
+    pub usize column,
+    pub &'static str function,
 }
 
-impl Site {
-    fn label(&self) -> String {
-        format!(
-            "{}:{}:{} in {}",
+impl std::fmt::Display for Site {
+    // Append the source location directly to the diagnostic buffer.
+    fn fmt(&self, &mut std::fmt::Formatter<'_> output) -> std::fmt::Result {
+        write!(
+            output, "{}:{}:{} in {}",
             self.file, self.line, self.column, self.function
         )
     }
@@ -38,11 +39,11 @@ type Location = &'static Site;
 
 #[derive(Clone, Copy)]
 struct Context {
-    id: u64,
+    int id,
     // The inspector can be disabled, or omit a child when its table is full.
     // Allocate a diagnostic label independently, only for children that log.
-    label: u64,
-    spawn: Option<Location>,
+    int label,
+    option<Location> spawn,
 }
 
 thread_local! {
@@ -53,36 +54,37 @@ thread_local! {
 
 /// Return the same diagnostic number on every poll of a RustV child.
 #[doc(hidden)]
-pub fn task_id() -> Option<u64> {
+pub fn task_id() -> option<int> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static NEXT: AtomicUsize = AtomicUsize::new(1);
     let mut context = TASK.get();
     if context.id == 1 {
-        return None;
+        return none();
     }
     if context.label == 0 {
         loop {
-            context.label = NEXT.fetch_add(1, Ordering::Relaxed) as u64;
+            context.label = NEXT.fetch_add(1, Ordering::Relaxed) as int;
             if context.label != 0 {
                 break;
             }
         }
         TASK.set(context);
     }
-    Some(context.label)
+    some(context.label)
 }
 
 pub struct Frame(bool);
 
 impl Frame {
+    // Push a source frame or record an omitted frame when the depth limit is reached.
     #[inline]
-    pub fn enter(site: Location) -> Self {
+    pub fn enter(Location site) -> Self {
         FRAMES.with_borrow_mut(|stack| {
-            if stack.len() == DEPTH {
+            if len(stack) == DEPTH {
                 OMITTED.set(OMITTED.get() + 1);
                 Frame(false)
             } else {
-                stack.push(site);
+                push(stack, site);
                 Frame(true)
             }
         })
@@ -90,11 +92,12 @@ impl Frame {
 }
 
 impl Drop for Frame {
+    // Undo the frame or omission recorded when entering this scope.
     #[inline]
     fn drop(&mut self) {
         if self.0 {
             FRAMES.with_borrow_mut(|stack| {
-                stack.pop();
+                pop(stack);
             });
         } else {
             OMITTED.set(OMITTED.get() - 1);
@@ -102,16 +105,18 @@ impl Drop for Frame {
     }
 }
 
+// Return the innermost tracked source location if available.
 #[inline]
-fn current() -> Option<Location> {
+fn current() -> option<Location> {
     FRAMES.with_borrow(|stack| stack.last().copied())
 }
 
+// Update the current frame when the active source location is visible.
 #[inline]
-pub fn at(site: Location) {
+pub fn at(Location site) {
     if OMITTED.get() == 0 {
         FRAMES.with_borrow_mut(|stack| {
-            if let Some(frame) = stack.last_mut() {
+            if let some(frame) = stack.last_mut() {
                 *frame = site;
             }
         });
@@ -122,8 +127,8 @@ pub fn at(site: Location) {
 // the future, then pop an unrelated caller if the task migrated.
 #[inline]
 pub fn frame<'a, F: Future + 'a>(
-    mut site: Location,
-    mut pinned: std::pin::Pin<&'a mut F>,
+    mut Location site,
+    mut std::pin::Pin<&'a mut F> pinned,
 ) -> impl Future<Output = F::Output> + 'a {
     poll_fn(move |cx| {
         let guard = Frame::enter(site);
@@ -135,18 +140,19 @@ pub fn frame<'a, F: Future + 'a>(
     })
 }
 
+// Install source-aware panic diagnostics unless raw errors are requested.
 fn diagnostics() {
-    if std::env::var_os("RUSTV_RAW_ERRORS").as_deref() == Some(std::ffi::OsStr::new("1")) {
+    if std::env::var_os("RUSTV_RAW_ERRORS").as_deref() == some(std::ffi::OsStr::new("1")) {
         return;
     }
     let fallback = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let handled = FRAMES
             .try_with(|frames| {
-                let Ok(stack) = frames.try_borrow() else {
+                let ok(stack) = frames.try_borrow() else {
                     return false;
                 };
-                let Some((site, callers)) = stack.split_last() else {
+                let some((site, callers)) = stack.split_last() else {
                     return false;
                 };
                 let mut message = String::new();
@@ -160,15 +166,15 @@ fn diagnostics() {
                         OMITTED.get()
                     )
                     .unwrap();
-                    writeln!(message, "  last known frame {}", site.label()).unwrap();
+                    writeln!(message, "  last known frame {site}").unwrap();
                 } else {
-                    writeln!(message, "{}: {reason}", site.label()).unwrap();
+                    writeln!(message, "{site}: {reason}").unwrap();
                 }
                 for caller in callers.iter().rev() {
-                    writeln!(message, "  called from {}", caller.label()).unwrap();
+                    writeln!(message, "  called from {caller}").unwrap();
                 }
-                if let Some(spawn) = TASK.get().spawn {
-                    writeln!(message, "  spawned at {}", spawn.label()).unwrap();
+                if let some(spawn) = TASK.get().spawn {
+                    writeln!(message, "  spawned at {spawn}").unwrap();
                 }
                 eprint!("{message}");
                 true
@@ -182,33 +188,34 @@ fn diagnostics() {
 
 #[derive(Clone, Copy)]
 struct Waiting {
-    site: Option<Location>,
-    start: Instant,
-    operation: &'static str,
-    queue: Option<(usize, usize)>,
-    sequence: u64,
+    option<Location> site,
+    Instant start,
+    &'static str operation,
+    option<(usize, usize)> queue,
+    int sequence,
 }
 
 struct Task {
-    parent: Option<u64>,
-    spawn: Option<Location>,
-    wait: Option<Waiting>,
+    option<int> parent,
+    option<Location> spawn,
+    option<Waiting> wait,
 }
 
 #[derive(Default)]
 struct Registry {
-    tasks: BTreeMap<u64, Task>,
-    sequence: u64,
-    dropped: usize,
-    finished: bool,
+    map<int, Task> tasks,
+    int sequence,
+    usize dropped,
+    bool finished,
 }
 
 static LIVE: OnceLock<Mutex<Registry>> = OnceLock::new();
 
 impl Registry {
-    fn insert(&mut self, parent: Option<u64>, spawn: Option<Location>) -> u64 {
+    // Assign a task sequence number and record its origin within the registry limit.
+    fn insert(&mut self, option<int> parent, option<Location> spawn) -> int {
         self.sequence += 1;
-        if self.tasks.len() == LIMIT {
+        if len(self.tasks) == LIMIT {
             self.dropped += 1;
             return 0;
         }
@@ -217,15 +224,17 @@ impl Registry {
             Task {
                 parent,
                 spawn,
-                wait: None,
+                wait: none(),
             },
         );
         self.sequence
     }
 
-    fn snapshot(&self) -> String {
-        fn site(location: Option<Location>) -> String {
-            let Some(s) = location else {
+    // Serialize the current task, parent and wait information as JSON.
+    fn snapshot(&self) -> text {
+        // Format an optional source location for the snapshot.
+        fn site(option<Location> location) -> text {
+            let some(s) = location else {
                 return "null".into();
             };
             format!(
@@ -244,7 +253,7 @@ impl Registry {
         );
         for (i, (id, task)) in self.tasks.iter().enumerate() {
             if i != 0 {
-                text.push(',');
+                push(text, ',');
             }
             let parent = task
                 .parent
@@ -255,7 +264,7 @@ impl Registry {
                 site(task.spawn)
             )
             .unwrap();
-            if let Some(wait) = task.wait {
+            if let some(wait) = task.wait {
                 write!(
                     text,
                     r#"{{"operation":{},"milliseconds":{},"site":{}"#,
@@ -264,14 +273,14 @@ impl Registry {
                     site(wait.site)
                 )
                 .unwrap();
-                if let Some((queued, capacity)) = wait.queue {
+                if let some((queued, capacity)) = wait.queue {
                     write!(text, r#","queued":{queued},"capacity":{capacity}"#).unwrap();
                 }
-                text.push('}');
+                push(text, '}');
             } else {
                 text.push_str("null");
             }
-            text.push('}');
+            push(text, '}');
         }
         text.push_str("]}\n");
         text
@@ -281,8 +290,9 @@ impl Registry {
 struct Job(Context);
 
 impl Drop for Job {
+    // Retire the completed task from the live registry.
     fn drop(&mut self) {
-        if let Some(live) = LIVE.get() {
+        if let some(live) = LIVE.get() {
             let mut registry = live.lock().unwrap();
             if self.0.id == 0 {
                 registry.dropped -= 1;
@@ -296,16 +306,17 @@ impl Drop for Job {
 struct Restore(Context);
 
 impl Drop for Restore {
+    // Restore the previous task identity after a poll.
     fn drop(&mut self) {
         TASK.set(self.0);
     }
 }
 
 // Capture the parent while creating the child, before it can be polled.
-pub fn child<F: Future>(future: F) -> impl Future<Output = F::Output> {
+pub fn child<F: Future>(F future) -> impl Future<Output = F::Output> {
     let spawn = current().or(TASK.get().spawn);
     let id = LIVE.get().map_or(0, |registry| {
-        registry.lock().unwrap().insert(Some(TASK.get().id), spawn)
+        registry.lock().unwrap().insert(some(TASK.get().id), spawn)
     });
     let job = Job(Context { id, label: 0, spawn });
     async move {
@@ -322,51 +333,54 @@ pub fn child<F: Future>(future: F) -> impl Future<Output = F::Output> {
     }
 }
 
-pub struct Wait(Option<(u64, u64)>);
+pub struct Wait(option<(int, int)>);
 
 impl Drop for Wait {
+    // Clear the active wait only when its sequence still matches.
     fn drop(&mut self) {
-        if let Some((id, sequence)) = self.0 {
+        if let some((id, sequence)) = self.0 {
             let mut registry = LIVE.get().unwrap().lock().unwrap();
-            if let Some(task) = registry.tasks.get_mut(&id) {
+            if let some(task) = registry.tasks.get_mut(&id) {
                 if task.wait.is_some_and(|w| w.sequence == sequence) {
-                    task.wait = None;
+                    task.wait = none();
                 }
             }
         }
     }
 }
 
+// Record a task's current wait and return a guard to clear it.
 #[inline]
-pub fn waiting(operation: &'static str, queue: impl FnOnce() -> Option<(usize, usize)>) -> Wait {
-    let Some(live) = LIVE.get() else {
-        return Wait(None);
+pub fn waiting(&'static str operation, impl FnOnce() -> option<(usize, usize)> queue) -> Wait {
+    let some(live) = LIVE.get() else {
+        return Wait(none());
     };
     let id = TASK.get().id;
     let queue = queue();
     let mut registry = live.lock().unwrap();
     registry.sequence += 1;
     let sequence = registry.sequence;
-    if let Some(task) = registry.tasks.get_mut(&id) {
-        task.wait = Some(Waiting {
+    if let some(task) = registry.tasks.get_mut(&id) {
+        task.wait = some(Waiting {
             sequence,
             site: current(),
             start: Instant::now(),
             operation,
             queue,
         });
-        Wait(Some((id, sequence)))
+        Wait(some((id, sequence)))
     } else {
-        Wait(None)
+        Wait(none())
     }
 }
 
-pub struct Session(Option<std::thread::JoinHandle<()>>);
+pub struct Session(option<std::thread::JoinHandle<()>>);
 
 impl Drop for Session {
+    // Stop the snapshot writer and wait for it to finish.
     fn drop(&mut self) {
-        if let Some(writer) = self.0.take() {
-            if let Ok(mut registry) = LIVE.get().unwrap().lock() {
+        if let some(writer) = self.0.take() {
+            if let ok(mut registry) = LIVE.get().unwrap().lock() {
                 registry.finished = true;
                 registry.tasks.remove(&1);
             }
@@ -376,26 +390,28 @@ impl Drop for Session {
     }
 }
 
-fn publish(path: &PathBuf, snapshot: String) -> io::Result<()> {
+// Stage a new snapshot before replacing the previous file.
+fn publish(&PathBuf path, text snapshot) -> io::Result<()> {
     let mut temp = path.as_os_str().to_owned();
-    temp.push(format!(".{}.tmp", std::process::id()));
+    push(temp, format!(".{}.tmp", std::process::id()));
     let mut output = File::create_new(&temp)?;
     let result = output.write_all(snapshot.as_bytes());
     drop(output);
     let result = result.and_then(|_| snapshot_file::access(|| fs::rename(&temp, path)));
-    if result.is_err() {
+    if is_err(result) {
         let _ = fs::remove_file(temp);
     }
     result
 }
 
+// Initialize diagnostics and optionally start a task snapshot session.
 pub fn start() -> Session {
     diagnostics();
-    let Some(path) = std::env::var_os("RUSTV_TASK_SNAPSHOT").map(PathBuf::from) else {
-        return Session(None);
+    let some(path) = std::env::var_os("RUSTV_TASK_SNAPSHOT").map(PathBuf::from) else {
+        return Session(none());
     };
     let mut registry = Registry::default();
-    registry.insert(None, None);
+    registry.insert(none(), none());
     let mut output = File::create_new(&path)
         .unwrap_or_else(|e| panic!("cannot create task snapshot {}: {e}", path.display()));
     output
@@ -411,7 +427,7 @@ pub fn start() -> Session {
                 let registry = live.lock().unwrap();
                 (registry.snapshot(), registry.finished)
             };
-            if let Err(e) = publish(&path, snapshot) {
+            if let err(e) = publish(&path, snapshot) {
                 eprintln!("cannot update task snapshot {}: {e}", path.display());
                 break;
             }
@@ -420,13 +436,13 @@ pub fn start() -> Session {
             }
         })
         .expect("start task inspector");
-    Session(Some(writer))
+    Session(some(writer))
 }
 
 // Evaluate an operand exactly once and install its source position after
 // any nested argument calls, immediately before the consuming operation.
 #[inline(always)]
-pub fn located<T>(site: Location, value: T) -> T {
+pub fn located<T>(Location site, T value) -> T {
     at(site);
     value
 }

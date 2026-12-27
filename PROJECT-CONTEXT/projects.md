@@ -293,7 +293,7 @@ in the staged layout. The `rustv-import` helper in
 `tools/rust-import/src/archive.rs` handles file access, manifest parsing
 and TOML edits. `core/compression/library_archive.rv` validates paths, enforces limits
 and builds the checksum list. It compiles with the SDK ZIP reader, writer
-and SHA-256 code in `build/library_archive.rs`. The shared `stdlib/zip.rs`
+and SHA-256 code in `build/library_archive.rs`. The shared `stdlib/packages/zip_writer/member.rv`
 adapter calls RustV DEFLATE and CRC kernels. The same generated digest
 state serves the streaming file hash and project cache.
 The v1 ZIP comment ends with 64 lowercase hexadecimal characters covering

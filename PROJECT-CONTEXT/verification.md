@@ -72,7 +72,13 @@ controls the read-only attribute. In `tests/sdk/release_archives.py` compare
 the SDK tar mode to the source mode on Windows. ZIP execute bits depend
 on the name and the Lantern archive always uses regular data files.
 
-## Byte and text bindings
+## Runtime and value bindings
+
+Use `python3 tools/contracts.py stdlib.runtime_dispatch stdlib.serial_dispatch --stage 2 --sdk-coverage`
+for the installed runtime. Keep `tests/contracts/runtime_fixture.rv` linked to
+the SDK's own callbacks and executor. `tools/contract_adapters.py` lists the
+runtime sources for test attribution. `tools/contracts.py` points the trace
+writer at the fresh test directory before the first application call.
 
 `make check-value-seeds` compares the projections used before the importer
 is built. After `make compiler build/rustv2`, run `python3 tests/stages/decimal_text.py`,
@@ -176,7 +182,7 @@ a hash in their name. Leave linked directories, custom files, notices
 and unlisted libraries alone. A loaded Windows macro can remain locked.
 Run `python3 tests/sdk/sdk_package_list.py` to exercise incremental cleanup.
 
-`emit_source` stages generated library files and skips replacement when their bytes match. A `.checked` file records the last successful comparison, so an unchanged compiler output can retain its older timestamp. The grouped SDK rule dates all installed artifacts from the start of the successful build because Cargo can supply an earlier timestamp for a cached library. Keep `RUNTIME_SOURCES` in sync with the files included from `stdlib/lib.rs`. List generated SDK inputs outside `CORE_MODULES` in `SDK_SUPPORT`. The isolated Make fixture clears that variable to exercise the graph module without unrelated sources. Run `python3 tests/compiler/generated_sources.py` to compare the include list, force a failure and check the next build after a concurrent edit. For a full check, rebuild after a frontend-only change and compare modification times of `build/vendor.toml`, `build/sdk-deps.list` and the SDK libraries.
+`emit_source` stages generated library files and skips replacement when their bytes match. A `.checked` file records the last successful comparison, so an unchanged compiler output can retain its older timestamp. The grouped SDK rule dates all installed artifacts from the start of the successful build because Cargo can supply an earlier timestamp for a cached library. Keep `RUNTIME_SOURCES` in sync with the files included from `bootstrap/native_runtime.rs`. List generated SDK inputs outside `CORE_MODULES` in `SDK_SUPPORT`. The isolated Make fixture clears that variable to exercise the graph module without unrelated sources. Run `python3 tests/compiler/generated_sources.py` to compare the include list, force a failure and check the next build after a concurrent edit. For a full check, rebuild after a frontend-only change and compare modification times of `build/vendor.toml`, `build/sdk-deps.list` and the SDK libraries.
 
 The WebAssembly frontend includes generated encoding, URL and UUID
 modules through `playground/wasm/wasm.rv`, `stdlib/modules/url/adapter.rv` and
@@ -281,7 +287,25 @@ The generated Lantern check library uses a temporary directory so parallel or fa
 
 At `edb1c6f` on x86-64 Linux both the source build and the bundled Linux SDK reproduced the fixture byte for byte across directories. The optimized application built from the checkout measured 1,051,432 bytes, compared with 5,175,528 bytes in development mode. Run `python3 tests/stages/incremental.py` for the separate edit test. Each compiler stage and the bundled driver reused 71, 70 and 53 object files after an asset change, a function edit and an addition to the source list, respectively.
 
-The Linux compiler builds `native/sys.rs` directly for descriptor attributes
+The [system adapters](../native/system/) lower to `build/rustv_sys*.rs`.
+Both the standalone SDK and the bundled compiler build `rustv_sys` directly
+from that output. Cargo uses the same files through `bootstrap/native_library.rs`.
+Keep `SYSTEM_BINDINGS` in `mk/inputs.mk` and `SYSTEM_HOST` in
+`tools/sdk_packages.py` aligned. The 0.0.2 pressure extension needs only
+the Linux and relative-open adapters. Check it with `python3 tests/sdk/extend_portable_sdk.py
+KIT --package pressure_metrics --package directory_reader`.
+
+Run `make check-system` for real handles and `python3 tools/contracts.py
+stdlib.system_handles --stage 2 --sdk-coverage` for the separately linked
+device fixture. `tools/contract_adapters.py` extracts each complete lowered
+body after instrumentation. The driver library cannot depend on the probe
+recorder in `rustv_std`. [The fixture](../tests/contracts/system_devices.rv)
+supplies deterministic types and call results and checks that buffer writes
+stay inside the provided slice. Check native layouts separately with
+`cc -std=c11 -fsyntax-only tests/programs/runtime/space_layout.c
+tests/programs/packages/pressure_linux.c` on Linux.
+
+The Linux compiler reads build receipts with these descriptor attributes
 and shares `unix_open.rs` from `core/fs/unix_open.rv` with `rustv_std`. Its executable
 reuse tests can run without compiling the SDK libraries. Run `make build/rustv-linux-driver`
 and `python3 tools/contracts.py compiler.build_reuse`. The driver hashes
@@ -1912,7 +1936,7 @@ coverage empty.
 
 For `--require-all`, every SDK body must also be reached inside `trial_group`
 or a kernel input trial. Only measured SDK builds enable the Cargo feature
-`rustv_temp/contract-probes`. Both stderr paths in `stdlib/prelude.rs`
+`rustv_temp/contract-probes`. Both stderr paths in `stdlib/prelude/prelude.rv`
 observe the `RustV trial` and `RustV trials done` markers. A process runs
 one test, including its worker threads. SDK entry probes emit again if
 setup entered a body before its first trial hit. Kernel probes run only
@@ -3362,8 +3386,8 @@ both checkout and SDK root. Its `.git` file stops valid plans in
 `stdlib/modules/git/lfs.rv` before any engine lookup or network access.
 
 In the measured SDK, write property and trial markers directly in
-`stdlib/prelude.rs`. Otherwise logging an input can wake a blocking
-worker after the trial starts. In `stdlib/prelude/contract_probes.rs`,
+`stdlib/prelude/prelude.rv`. Otherwise logging an input can wake a blocking
+worker after the trial starts. In `tests/contracts/runtime_probes.rv`,
 `observe` identifies the markers and changes the phase only at the
 start or end of input trials. Keep ordinary stderr on its normal path.
 Run `python3 tools/contracts.py stdlib.mssql stdlib.structured_text stdlib.task_inspection --stage 2 --seed 1524137 --cases 128 --sdk-coverage --timeout 1200 --report build/contracts/workers.json`.
@@ -3371,7 +3395,7 @@ Look at `trial_hits`. The local SQL checks and TOML edits should have
 no blocking jobs, while task inspection still measures its workers.
 
 The runner merges the test program's stdout and stderr. In
-`stdlib/prelude/contract_probes.rs` keep each measured entry and SDK
+`tests/contracts/runtime_probes.rv` keep each measured entry and SDK
 location on a fresh line. Only the first visit per phase is reported.
 A prompt without a newline used to hide that visit. In measured runs
 `read_results` skips empty probe separators before keeping the last
@@ -3659,7 +3683,7 @@ server may start just inside or outside the first trial.
 
 Run `python3 tools/contracts.py stdlib.task_inspection --stage 2 --replay 16676212159154118799 --sdk-coverage --timeout 1200`.
 `stdlib/modules/task/task_channels.rv` registers `task.send` before it
-checks for free space. `stdlib/trace.rs` can sample that wait during
+checks for free space. `stdlib/runtime/trace.rv` can sample that wait during
 setup. In `tests/contracts/stdlib/task_inspection.rv`, prefill with
 `try_send`, check that one more send would block and inspect only the
 first trial. Keep the length and capacity assertions for both workers.
@@ -3699,7 +3723,7 @@ Replay `python3 tools/contracts.py stdlib.process --stage 1 --seed 828383 --sdk-
 The driver starts a case without arguments. Its copies inherit
 `RUSTV_TEST_CASE` and receive the operation as an argument. Keep
 body and site markers out of their stderr in the measured SDK.
-`stdlib/prelude/contract_probes.rs` supplies both hooks, and
+`tests/contracts/runtime_probes.rv` supplies both hooks, and
 `tests/contract_runner.py` checks the same code with and without
 the inherited case. The slice adapter in `tests/contracts/kernel_host.rs`
 records its own calls, all inside trials.

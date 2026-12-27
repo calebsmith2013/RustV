@@ -1,0 +1,10 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+pub use super::*;
+
+// Drive the application while child workers use their own wake loop.
+pub fn run_app(
+    std::pin::Pin<Box<dyn Future<Output = std::process::ExitCode>>> main,
+) -> std::process::ExitCode {
+    crate::block_on_native(main)
+}

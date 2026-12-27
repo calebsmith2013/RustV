@@ -1,5 +1,6 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Open native paths using the flags shared with the RustV identity checks.
+// Open native paths using the flags shared with the RustV identity checks.
 use std::{env::consts, fs::File, io, os::unix::fs::OpenOptionsExt, path::Path};
 
 #[allow(unused, nonstandard_style)]
@@ -22,10 +23,11 @@ pub fn sample_flags() -> io::Result<i32> {
 }
 
 /// Check the returned handle's type before reading from it.
-pub fn open_sample(path: &Path) -> io::Result<File> {
+pub fn open_sample(&Path path) -> io::Result<File> {
     File::options().read(true).custom_flags(sample_flags()?).open(path)
 }
 
+// Resolve the directory open flags for the current Linux architecture.
 #[cfg(target_os = "linux")]
 fn folder_flags() -> io::Result<u32> {
     policy::rv__linux_folder_flags(consts::ARCH.into())
@@ -35,22 +37,22 @@ fn folder_flags() -> io::Result<u32> {
 
 /// Open a directory suitable for locking or relative lookup.
 #[cfg(target_os = "linux")]
-pub fn open_folder(path: &Path) -> io::Result<File> {
+pub fn open_folder(&Path path) -> io::Result<File> {
     File::options().read(true).custom_flags(folder_flags()? as i32).open(path)
 }
 
 /// Check a single native path component without converting to text.
-pub fn child_name(name: &std::ffi::OsStr) -> bool {
+pub fn child_name(&std::ffi::OsStr name) -> bool {
     use std::os::unix::ffi::OsStrExt;
     let bytes = name.as_bytes();
-    policy::rv__unix_child(bytes.len() as u64, |i| bytes[i as usize].into())
+    policy::rv__unix_child(len(bytes) as int, |i| bytes[i as usize].into())
 }
 
 /// Descend by one component, keeping the current parent open throughout.
 #[cfg(target_os = "linux")]
-pub fn open_child_folder(parent: &File, name: &std::ffi::OsStr) -> io::Result<File> {
+pub fn open_child_folder(&File parent, &std::ffi::OsStr name) -> io::Result<File> {
     if !child_name(name) {
-        return Err(io::ErrorKind::InvalidInput.into());
+        return err(io::ErrorKind::InvalidInput.into());
     }
     rustv_sys::open_at(parent, name, folder_flags()?)
 }
@@ -65,25 +67,25 @@ pub fn event_flags() -> io::Result<i32> {
 
 /// Traverse relative to open handles. Reject parent, root and prefix
 /// components before opening the first name, retaining native Unix bytes.
-pub fn open_under(root: &Path, relative: &Path) -> io::Result<File> {
+pub fn open_under(&Path root, &Path relative) -> io::Result<File> {
     use std::path::Component;
     let mut names = relative.components();
-    if relative.as_os_str().is_empty() || !names.clone().all(|part| matches!(part, Component::Normal(_))) {
-        return Err(io::Error::other("expected a repository-relative path"));
+    if is_empty(relative.as_os_str()) || !names.clone().all(|part| matches!(part, Component::Normal(_))) {
+        return err(io::Error::other("expected a repository-relative path"));
     }
     let flags = policy::rv__scoped_flags(consts::OS.into(), consts::ARCH.into())
         .ok_or(io::ErrorKind::Unsupported)?;
     let root = File::options().read(true).custom_flags(flags.p_folder as i32).open(root)?;
-    let mut current = Ok(root);
+    let mut current = ok(root);
     let count = names.clone().count();
-    let complete = policy::rv__scoped_walk(flags, count as u64, |bits| {
-        let (Ok(parent), Some(name)) = (&current, names.next()) else { return false; };
+    let complete = policy::rv__scoped_walk(flags, count as int, |bits| {
+        let (ok(parent), some(name)) = (&current, names.next()) else { return false; };
         current = rustv_sys::open_at(parent, name.as_os_str(), bits as u32);
-        current.is_ok()
+        is_ok(current)
     });
     let file = current?;
     if !complete || !file.metadata()?.is_file() {
-        return Err(io::Error::other("expected a regular file"));
+        return err(io::Error::other("expected a regular file"));
     }
-    Ok(file)
+    ok(file)
 }

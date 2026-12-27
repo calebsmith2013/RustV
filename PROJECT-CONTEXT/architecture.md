@@ -190,7 +190,7 @@ Read-only async callbacks with local captures receive a snapshot outside the loo
 and `RvAction`. The former hides the erased function and future lifetimes
 from the backend's `Send` checks. The latter lets the caller lend state
 again after each suspension. Both native and compiled web SDKs export
-`stdlib/callbacks.rs`. Rebuild the SDK with the compiler, including
+`stdlib/runtime/callbacks.rv`. Rebuild the SDK with the compiler, including
 `core/iter/iter.rv`. The iterator cursor calls its RustV `next` function on
 both synchronous and asynchronous hosts.
 
@@ -522,7 +522,7 @@ Exercise argument parsing, literal settings and streaming with
 request before any desktop action. Keep `std hash` in the full SDK
 while its comparison API uses the native constant-time provider.
 
-Import either `serial` or `parallel` from `stdlib/prelude.rs` by glob
+Import either `serial` or `parallel` from `stdlib/prelude/prelude.rv` by glob
 to preserve shadowing. The parent in both modes stays on the caller.
 Standalone imports of `std task`, `std parallel` or `std stats` select the parallel
 driver even without `spawn`. `stats.describe` can call `task.map_limit`

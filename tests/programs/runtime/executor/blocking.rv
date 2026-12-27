@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use std::{
     future::Future,
@@ -16,7 +17,7 @@ fn runtime() -> Runtime {
     Builder::new_current_thread().enable_all().build().unwrap()
 }
 
-fn poll<F: Future>(job: std::pin::Pin<&mut F>, wake: &Waker) -> Poll<F::Output> {
+fn poll<F: Future>(std::pin::Pin<&mut F> job, &Waker wake) -> Poll<F::Output> {
     job.poll(&mut Context::from_waker(wake))
 }
 
@@ -35,7 +36,7 @@ fn a_saturated_thread_takes_queued_jobs_in_order_even_after_detach() {
     let (_, worker) = recv.recv_timeout(LIMIT).unwrap();
     for id in 1..=128 {
         let sent = send.clone();
-        let mut reply = Box::pin(execute(Some(pool.clone()), move || {
+        let mut reply = Box::pin(execute(some(pool.clone()), move || {
             sent.send((id, std::thread::current().id())).unwrap();
         }));
         assert!(poll(reply.as_mut(), Waker::noop()).is_pending());
@@ -55,8 +56,8 @@ fn a_saturated_thread_takes_queued_jobs_in_order_even_after_detach() {
 }
 
 struct CheckWake {
-    hits: AtomicUsize,
-    reply: std::sync::Weak<Mutex<Reply<usize>>>,
+    AtomicUsize hits,
+    std::sync::Weak<Mutex<Reply<usize>>> reply,
 }
 impl Wake for CheckWake {
     fn wake(self: Arc<Self>) {
@@ -67,7 +68,7 @@ impl Wake for CheckWake {
 
 #[test]
 fn only_the_last_registered_waker_runs_and_the_result_moves_once() {
-    let reply = Arc::new(Mutex::new(Reply::Pending(None)));
+    let reply = Arc::new(Mutex::new(Reply::Pending(none())));
     let make = || {
         Arc::new(CheckWake {
             hits: AtomicUsize::new(0),
@@ -81,7 +82,7 @@ fn only_the_last_registered_waker_runs_and_the_result_moves_once() {
     }
     drop(Return {
         reply,
-        output: Some(Ok(41)),
+        output: some(ok(41)),
     });
     assert_eq!(first.hits.load(Ordering::SeqCst), 0);
     assert_eq!(last.hits.load(Ordering::SeqCst), 1);
@@ -93,11 +94,11 @@ fn a_panic_reaches_the_caller_without_poisoning_the_worker() {
     let rt = runtime();
     let pool = Pool::new(1);
     let panic = catch_unwind(AssertUnwindSafe(|| {
-        rt.block_on(execute(Some(pool.clone()), || std::panic::panic_any(73u32)));
+        rt.block_on(execute(some(pool.clone()), || std::panic::panic_any(73u32)));
     }));
     assert_eq!(panic.unwrap_err().downcast_ref::<u32>(), Some(&73));
-    struct Unique(u64);
-    let last = rt.block_on(execute(Some(pool), || Unique(29)));
+    struct Unique(int);
+    let last = rt.block_on(execute(some(pool), || Unique(29)));
     assert_eq!(last.0, 29);
 }
 
@@ -115,11 +116,11 @@ fn losing_the_last_reservation_releases_every_pending_job_outside_the_lock() {
     let (sent, recv) = mpsc::channel();
     let held = CheckDrop(pool.clone(), sent);
     pool.submit(Box::new(move || drop(held)));
-    let mut queued = Box::pin(execute(Some(pool.clone()), || 3));
+    let mut queued = Box::pin(execute(some(pool.clone()), || 3));
     assert!(poll(queued.as_mut(), Waker::noop()).is_pending());
-    drop(Driver(Some(pool.threads.clone())));
+    drop(Driver(some(pool.threads.clone())));
     assert_eq!(pool.threads.queue.lock().unwrap().waiting.len(), 2);
-    drop(Driver(Some(pool.threads.clone())));
+    drop(Driver(some(pool.threads.clone())));
     recv.recv_timeout(LIMIT).unwrap();
     assert!(catch_unwind(AssertUnwindSafe(|| poll(queued.as_mut(), Waker::noop()))).is_err());
     let state = pool.threads.queue.lock().unwrap();
@@ -133,7 +134,7 @@ fn a_stopped_host_discards_a_launch_without_leaking_its_reservation() {
     drop(rt);
     let _scope = handle.enter();
     let pool = Pool::new(1);
-    for choice in [None, Some(pool.clone())] {
+    for choice in [none(), some(pool.clone())] {
         let mut job = Box::pin(execute(choice, || 1));
         assert!(catch_unwind(AssertUnwindSafe(|| poll(job.as_mut(), Waker::noop()))).is_err());
     }
@@ -183,7 +184,7 @@ fn concurrent_submissions_cannot_race_the_last_retirement() {
     drop(sent);
     let mut seen = Vec::new();
     for _ in 0..2000 {
-        seen.push(recv.recv_timeout(LIMIT).unwrap());
+        push(seen, recv.recv_timeout(LIMIT).unwrap());
     }
     seen.sort_unstable();
     assert_eq!(seen, (0..2000).collect::<Vec<_>>());
@@ -193,7 +194,7 @@ fn concurrent_submissions_cannot_race_the_last_retirement() {
 
 // Observe the state while holding the submission lock. Do not assume that
 // a returned result means its worker has already parked or retired.
-fn wait_for_workers(threads: &Threads, workers: u64, parked: u64) {
+fn wait_for_workers(&Threads threads, int workers, int parked) {
     let start = std::time::Instant::now();
     loop {
         let state = threads.queue.lock().unwrap();
@@ -220,9 +221,9 @@ fn shared_workers_park_reuse_their_context_and_close_without_leaking() {
         assert!(matches!(pool.launch, Launch::Shared(_)));
         let threads = pool.threads.clone();
         let parent = tokio::runtime::Handle::current().id();
-        let mut previous = None;
+        let mut previous = none();
         for _ in 0..64 {
-            let (id, owner) = execute(Some(pool.clone()), || {
+            let (id, owner) = execute(some(pool.clone()), || {
                 assert_eq!(std::thread::current().name(), Some("rustv-blocking"));
                 (
                     std::thread::current().id(),
@@ -231,10 +232,10 @@ fn shared_workers_park_reuse_their_context_and_close_without_leaking() {
             })
             .await;
             assert_eq!(owner, parent);
-            if let Some(before) = previous {
+            if let some(before) = previous {
                 assert_eq!(before, id);
             }
-            previous = Some(id);
+            previous = some(id);
             wait_for_workers(&threads, 1, 1);
         }
         drop(pool);
@@ -256,7 +257,7 @@ fn the_last_owner_drains_accepted_jobs_and_wakes_every_thread() {
                 tx.send(std::thread::current().id()).unwrap();
                 wait.recv_timeout(LIMIT).unwrap();
             }));
-            release.push(go);
+            push(release, go);
         }
         let mut ids = std::collections::HashSet::new();
         for _ in 0..3 {
@@ -274,7 +275,7 @@ fn the_last_owner_drains_accepted_jobs_and_wakes_every_thread() {
         }
         let mut seen = Vec::new();
         for _ in 0..256 {
-            seen.push(recv.recv_timeout(LIMIT).unwrap());
+            push(seen, recv.recv_timeout(LIMIT).unwrap());
         }
         seen.sort_unstable();
         assert_eq!(seen, (0..256).collect::<Vec<_>>());

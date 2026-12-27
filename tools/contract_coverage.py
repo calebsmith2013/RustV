@@ -68,7 +68,11 @@ METRIC_ADAPTERS = {
     "windows_metrics_sample.rs": "stdlib/packages/windows_metrics/sample/counters.rv",
     "windows_metrics_windows.rs": "stdlib/packages/windows_metrics/windows.rv",
 }
-STANDALONE_OUTPUTS = {*CODEC_MODULES, *CODEC_ADAPTERS, "block_io.rs", *PCM_OUTPUTS, *METRIC_ADAPTERS}
+# The driver and the low-level system library cannot link a runtime
+# recorder. The contract fixture measures the exact lowered functions.
+SYSTEM_ADAPTERS = {stem + ".rs": path.relative_to(ROOT).as_posix()
+                   for stem, path in docs_api.sdk_packages.SYSTEM_HOST.items()}
+STANDALONE_OUTPUTS = {*SYSTEM_ADAPTERS, *CODEC_MODULES, *CODEC_ADAPTERS, "block_io.rs", *PCM_OUTPUTS, *METRIC_ADAPTERS}
 
 
 def worker_environment(parent, *, timed=False):
@@ -104,8 +108,10 @@ def trial_environment(args):
 # Native SDK adapters keep their spelling when lowered. Both the RustV
 # source and the lowered module must name the same methods, even when two
 # implementations provide rv_invoke. Bodies use ordinary block syntax.
-NATIVE_ADAPTER = ("stdlib/modules/", "stdlib/audio/", "stdlib/audio_device/", "stdlib/packages/",
+NATIVE_ADAPTER = ("native/system/", "stdlib/modules/", "stdlib/audio/", "stdlib/audio_device/", "stdlib/packages/",
                   "stdlib/parquet/", "stdlib/snap/", "stdlib/zstd/", "stdlib/sqlite_driver/",
+                  "stdlib/runtime/", "stdlib/prelude/", "stdlib/lib.rv", "stdlib/sdk.rv",
+                  "stdlib/http_component.rv", "tests/contracts/runtime_probes.rv",
                   # The test targets live beside their library. Count only
                   # production inputs used by the portable SDK.
                   *(p.relative_to(ROOT).as_posix() for p in docs_api.sdk_packages.TEMPORARY_HOST.values()))
@@ -536,7 +542,10 @@ class Measurement:
         emit_modules(self.root, [output for output, sources in modules if sources] + [lantern],
                      self.sites, native=native)
         for output, sources in modules:
-            names = {} if output.name in STANDALONE_OUTPUTS else symbols(sources)
+            # Generate the recorder from the same snapshot as its callers.
+            # An entry mark inside the recorder itself would recurse.
+            skip = output.name in STANDALONE_OUTPUTS or output.name == "runtime_contract_probes.rs"
+            names = {} if skip else symbols(sources)
             dest = self.sdk / output.name
             if names:
                 raw = output.read_text(encoding="utf-8")

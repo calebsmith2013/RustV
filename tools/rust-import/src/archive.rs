@@ -8,7 +8,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::Path;
 
-#[path = "../../../stdlib/zip.rs"]
+#[path = "../../../bootstrap/values/zip_members.rs"]
 mod host;
 include!(concat!(env!("RUSTV_CORE_DIR"), "/library_archive.rs"));
 

@@ -10,6 +10,8 @@ BLOCKING = "stdlib.blocking_dispatch"
 TIMERS = "stdlib.timer_dispatch"
 REPLAY = "stdlib.replay_dispatch"
 SERIAL = "stdlib.serial_dispatch"
+SYSTEM = "stdlib.system_handles"
+RUNTIME = "stdlib.runtime_dispatch"
 CHANNEL = "stdlib.channel_errors"
 PARQUET = "stdlib.parquet_records"
 CODECS = "stdlib.codec_streams"
@@ -30,6 +32,7 @@ BSD = "stdlib.bsd_watch"
 BSD_QUEUE = "tests/contracts/bsd_queue.rv"
 DEVICES = {
     PIPE_QUEUE: "pipe_device", UNIX_HOST: "unix_device", PRIVATE: "private_device", BSD: "bsd_device",
+    SYSTEM: "system_devices",
 }
 PRIVATE_IO = ("core/io/io_prefix.rv", "core/io/io_send.rv")
 PRIVATE_SUPPORT = {
@@ -53,6 +56,8 @@ HOST = {
     TIMERS: "tests/contracts/timer_fixture.rv",
     REPLAY: "tests/contracts/replay_fixture.rv",
     SERIAL: "tests/contracts/serial_fixture.rv",
+    SYSTEM: "tests/contracts/system_fixture.rv",
+    RUNTIME: "tests/contracts/runtime_fixture.rv",
     CHANNEL: "tests/contracts/channel_fixture.rv",
     PCM: "tests/contracts/pcm_fixture.rv",
     PARQUET: "tests/contracts/parquet_fixture.rv",
@@ -113,6 +118,8 @@ SOURCES = {
     BLOCKING: {"blocking.rs": "stdlib/modules/task/task_blocking.rv"},
     # Run the SDK entry point itself. There is no separately lowered copy.
     SERIAL: {},
+    SYSTEM: contract_coverage.SYSTEM_ADAPTERS,
+    RUNTIME: {},
     CHANNEL: {"errors.rs": "stdlib/modules/task/task_error.rv"},
     # The typed row API is part of the SDK. No separately linked copy.
     PARQUET: {},
@@ -159,6 +166,10 @@ def files(name):
     if name == LOCAL:
         return {HOST[name], *SOURCES[name].values(), *LOCAL_SUPPORT.values(), *LOCAL_STATE,
                 "core/io/io_frame.rv", "core/io/io.rv"}
+    if name == RUNTIME:
+        return {HOST[name], "tests/contracts/runtime_probes.rv", "core/fs/unix_open.rv",
+                *(f"stdlib/runtime/{stem}.rv" for stem in ("callbacks", "executor", "unix", "trace")),
+                *(f"stdlib/prelude/{stem}.rv" for stem in ("prelude", "serial", "parallel"))}
     if name == TEMPORARY:
         return {HOST[name], *SOURCES[name].values(), *TEMPORARY_FIXTURES.values(),
                 "core/fs/file_identity.rv", "core/fs/temporary_unix.rv", "core/fs/unix_open.rv"}
@@ -392,6 +403,11 @@ def build(work, root, driver, suite, timeout, env, measured):
             code = code.replace(check, "any()")
         if name in (PIPE_QUEUE, PRIVATE) or file == "unix_process.rs":
             code = disable_bindings(code, file)
+        if name == SYSTEM:
+            # Keep complete lowered functions and their probe sites. The
+            # platform fixture supplies the ABI records and system calls.
+            code = "".join(native_body(code, key) for key, _, _ in
+                           contract_coverage.native_functions(code))
         if file == "unix_host.rs":
             # Run the real display and poll helpers independently of the
             # host cfg, without the nested includes or unit tests.

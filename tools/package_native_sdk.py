@@ -204,6 +204,7 @@ def generate_native(work, translate, profile, prepare_importer):
     """Generate all sources required by the selected Cargo packages."""
     build_portable_sdk.generate_frontend(translate)
     if profile == "core":
+        build_portable_sdk.generate_runtime(translate, prepare_importer)
         return
     build_portable_sdk.generate_library(work, translate, prepare_importer=prepare_importer)
     translate("audio", [core_source("audio"), core_source("audio_device")], "emit-sync")

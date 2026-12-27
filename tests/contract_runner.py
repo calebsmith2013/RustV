@@ -179,6 +179,13 @@ for suite_name, required in {
                              "core/io/io_prefix.rv", "core/compression/zstd_frame.rv",
                              "core/compression/snappy.rv", *contract_coverage.CODEC_ADAPTERS.values()},
     "stdlib.channel_errors": {"stdlib/modules/task/task_error.rv", "tests/contracts/channel_fixture.rv"},
+    "stdlib.system_handles": {"tests/contracts/system_fixture.rv", "tests/contracts/system_devices.rv",
+                              *contract_coverage.SYSTEM_ADAPTERS.values()},
+    "stdlib.runtime_dispatch": {"tests/contracts/runtime_fixture.rv", "tests/contracts/runtime_probes.rv",
+                                "stdlib/prelude/prelude.rv", "stdlib/prelude/serial.rv",
+                                "stdlib/prelude/parallel.rv", "stdlib/runtime/trace.rv",
+                                "stdlib/runtime/unix.rv", "stdlib/runtime/callbacks.rv",
+                                "stdlib/runtime/executor.rv", "core/fs/unix_open.rv"},
     "stdlib.parquet_records": {"tests/contracts/parquet_fixture.rv"},
     "stdlib.metric_adapters": {"tests/contracts/metric_fixture.rv", "tests/contracts/metric_devices.rv",
                                "core/system/host_counters.rv", "core/system/volume_roots.rv",
@@ -277,6 +284,12 @@ assert contract_kernels.source_hits(contracts.ROOT, partial) == {
     "core/native/native_checksum.rv/adler32", "core/compression/checksum.rv/crc32_append",
 }
 outputs = {output.name: sources for output, sources in contract_coverage.inputs()}
+assert outputs["runtime_contract_probes.rs"] == ["tests/contracts/runtime_probes.rv"]
+for name, path in contract_coverage.SYSTEM_ADAPTERS.items():
+    assert outputs[name] == [path] and name in contract_coverage.STANDALONE_OUTPUTS
+assert outputs["rustv_std.rs"] == ["stdlib/lib.rv"]
+assert outputs["rustv_sdk.rs"] == ["stdlib/sdk.rv"]
+assert outputs["http_component.rs"] == ["stdlib/http_component.rv"]
 assert outputs["hash_compare.rs"] == ["stdlib/modules/hash/hash_compare.rv"]
 assert outputs["http_listener.rs"] == ["stdlib/modules/http/http_listener.rv"]
 assert outputs["http_server.rs"] == ["stdlib/modules/http/http_server.rv"]
@@ -710,6 +723,7 @@ for stem, targets in {
     "pipe_queue": {"bytes.get_range"},
     "pipe_jobs": {"bytes.concat"},
     "local_frames": {"bytes.concat", "encoding.bytes"},
+    "system_handles": {"bytes.concat"},
     "temporary_handles": {"bytes.concat"},
     "env_default": {"env.get", "env.path", "env.temp_dir"},
     "codec_streams": {"bytes.concat"},
@@ -1261,7 +1275,9 @@ pub fn rv_final() {}
     program = work / "probe.rs"
     # Compile the same probe sink as the SDK so child output is checked
     # against the actual setup and trial logic.
-    hooks = (ROOT / "stdlib/prelude/contract_probes.rs").read_text(encoding="utf-8")
+    hooks = subprocess.check_output(
+        [ROOT / "build/rustv-import", "--project", "lower", ROOT / "tests/contracts/runtime_probes.rv"],
+        text=True, encoding="utf-8")
     program.write_text("""
 extern crate self as rustv_std;
 pub mod prelude {
@@ -1848,7 +1864,14 @@ fn test_fixed() -> bool { "trials(" != "" }
     blocks = first / "build/block_io.rs"
     sites = contract_sites.SdkCoverage({"core/bytes/bytes.rv", "core/initrd/cpio.rv", *outputs[blocks.name]})
     wrappers = [first / "build" / name for name in contract_coverage.CODEC_ADAPTERS]
-    contract_coverage.emit_modules(first, [output, *streams, *codecs, *wrappers, blocks], sites, native=True)
+    sink = first / "tests/contracts/runtime_probes.rv"
+    original = sink.read_text(encoding="utf-8")
+    sink.write_text(original.replace("RustV trials done", "RustV snapshot done"), encoding="utf-8")
+    recorder = first / "build/runtime_contract_probes.rs"
+    contract_coverage.emit_modules(first, [output, *streams, *codecs, *wrappers, blocks, recorder], sites, native=True)
+    assert "RustV snapshot done" in recorder.read_text(encoding="utf-8")
+    assert "RustV snapshot done" not in (frozen / "tests/contracts/runtime_probes.rv").read_text()
+    sink.write_text(original, encoding="utf-8")
     for sdk_output in [output, *streams]:
         assert "contract_probes::site" in sdk_output.read_text(encoding="utf-8"), sdk_output.name
     for package_output in [*codecs, *wrappers, blocks]:
@@ -1965,6 +1988,7 @@ impl<T: Writer> Writer for Buffer<T> {
     # even without SDK probes. Give it its own build and replay process.
     chosen = contracts.select(report["suites"], [
         "stdlib.blocking_dispatch", "stdlib.serial_dispatch", "stdlib.timer_dispatch",
+        "stdlib.runtime_dispatch", "stdlib.system_handles",
         "stdlib.replay_dispatch", "stdlib.channel_errors",
         "stdlib.pcm_output", "stdlib.socket_io", "stdlib.socket_retry", "stdlib.socket_ready",
         "stdlib.csv_columns", "stdlib.pipe_jobs", "stdlib.pipe_queue", "stdlib.local_frames",
@@ -1980,6 +2004,10 @@ impl<T: Writer> Writer for Buffer<T> {
     assert paused["properties"] == ["test_paused_driver"]
     serial, = [s for s in chosen if s["name"] == "stdlib.serial_dispatch"]
     assert serial["properties"] == ["test_serial_driver"]
+    handles, = [s for s in chosen if s["name"] == "stdlib.system_handles"]
+    assert handles["properties"] == ["test_system_handles"]
+    runtime, = [s for s in chosen if s["name"] == "stdlib.runtime_dispatch"]
+    assert runtime["properties"] == ["test_runtime_dispatch"]
     errors, = [s for s in chosen if s["name"] == "stdlib.channel_errors"]
     assert errors["properties"] == ["test_channel_error_ownership"]
     web, = [s for s in chosen if s["name"] == "stdlib.web_adapters"]
@@ -1989,6 +2017,9 @@ impl<T: Writer> Writer for Buffer<T> {
     wire, = [s for s in chosen if s["name"] == "stdlib.socket_io"]
     assert wire["properties"] == ["test_socket_vector_prefix"]
     replay = Namespace(**{**vars(native), "replay": 0})
+    contracts.run_batch([handles], replay, None, frozen)
+    assert handles["passed"], handles["error"]
+    assert handles["results"]["test_system_handles"]["inputs"] == 1
     streams, = contracts.select(report["suites"], ["stdlib.codec_streams"])
     assert streams["properties"] == ["test_codec_streams"]
     contracts.run_batch([streams], replay, None, frozen)
@@ -2057,6 +2088,9 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([serial], replay, None, frozen)
     assert serial["passed"], serial["error"]
     assert serial["results"]["test_serial_driver"]["inputs"] == 1
+    contracts.run_batch([runtime], replay, None, frozen)
+    assert runtime["passed"], runtime["error"]
+    assert runtime["results"]["test_runtime_dispatch"]["inputs"] == 1
     contracts.run_batch([paused], replay, None, frozen)
     assert paused["passed"], paused["error"]
     assert paused["results"]["test_paused_driver"]["inputs"] == 1

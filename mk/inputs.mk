@@ -120,7 +120,7 @@ BYTE_SOURCES := core/bytes/bytes.rv core/bytes/byte_search.rv core/bytes/byte_ru
     core/bytes/utf8_decode.rv core/bytes/utf8_text.rv core/bytes/utf8_convert.rv
 COMPILER_SOURCES += $(BYTE_SOURCES)
 # The seed compiler emits synchronous modules before the native importer exists.
-VALUE_SEEDS := bounds_host error_host host_sha256_stream byte_storage byte_segments byte_pairs text_storage text_segments \
+VALUE_SEEDS := zip_members bounds_host error_host host_sha256_stream byte_storage byte_segments byte_pairs text_storage text_segments \
     iter_types seq_types stats_types text_types
 COMPILER_SOURCES += $(addprefix bootstrap/values/,$(addsuffix .rs,$(VALUE_SEEDS)))
 COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs bootstrap/constant_bridge.rs bootstrap/lengths.rs \
@@ -154,13 +154,16 @@ GITBOX_PORT_FILES := $(wildcard ports/gitbox/*.rv ports/gitbox/examples/*.rv por
     ports/gitbox/compat/build.rs ports/gitbox/compat/Cargo.toml ports/gitbox/compat/Cargo.lock \
     ports/gitbox/compat/README.md ports/gitbox/LICENSE stdlib/packages/gitbox_storage/Cargo.toml
 
-# Track only the bootstrap files included by stdlib/lib.rs and runtime.rs.
+# The bundled compiler, standalone tools and SDK share one system interface.
+SYSTEM_BINDINGS := build/rustv_sys.rs $(addprefix build/rustv_sys_,$(addsuffix .rs,attributes linux open space))
+
+# Track only the bootstrap files included by native_runtime.rs and runtime.rs.
 # A frontend edit still regenerates the RustV modules below.
-RUNTIME_SOURCES := $(addprefix bootstrap/,runtime.rs snapshot_file.rs system.rs texture.rs inflate.rs png.rs json.rs glb.rs \
+RUNTIME_SOURCES := $(addprefix bootstrap/,native_runtime.rs runtime.rs snapshot_file.rs system.rs texture.rs inflate.rs png.rs json.rs glb.rs \
     seed_executor.rs scalar.rs pure.rs value_types.rs map_serde.rs collections.rs sets.rs maps.rs slices.rs \
     sorting.rs exit_status.rs)
 SDK_INPUTS := $(RUNTIME_SOURCES) $(wildcard ports/gitbox/storage/*.rs stdlib/packages/*/Cargo.toml \
-    stdlib/packages/*/*.rs) $(wildcard stdlib/*.rs stdlib/*/*.rs stdlib/*/Cargo.toml native/*.rs) \
+    stdlib/packages/*/*.rs) $(wildcard stdlib/*/Cargo.toml) \
     native/Cargo.toml stdlib/Cargo.toml stdlib/Cargo.lock stdlib/modules/git/lfs_sync.sh \
     stdlib/modules/git/lfs_ssh.py stdlib/modules/platform/desktop.py stdlib/modules/platform/desktop_tray.py \
     tools/build_std.py tools/prepare_libgit2.py $(wildcard tools/patches/libgit2-*.patch)
@@ -174,7 +177,7 @@ VENDOR_INPUTS := tools/vendor_sdk.py web/Cargo.lock web/console/Cargo.lock stdli
     $(wildcard stdlib/vendor/receipts.sha256 stdlib/vendor/*.crate)
 IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.toml tools/rust-import/Cargo.lock \
     bootstrap/json.rs
-IMPORT_INPUTS += stdlib/zip.rs bootstrap/values/host_sha256_stream.rs build/library_archive.rs build/compression.rs
+IMPORT_INPUTS += bootstrap/values/zip_members.rs bootstrap/values/host_sha256_stream.rs build/library_archive.rs build/compression.rs
 
 # Modules built by the shared emit-module rule in mk/library.mk.
 CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer cli collections crypto \

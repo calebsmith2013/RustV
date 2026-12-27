@@ -7,8 +7,9 @@ use rust native;
 extern crate self as rustv_std;
 use std::{future::Future, path::PathBuf, sync::Arc};
 
-#[path = "../../stdlib/callbacks.rs"]
-mod callbacks;
+mod callbacks {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_callbacks.rs"));
+}
 pub use callbacks::{RvAction, RvDirect, RvFunction};
 
 pub mod prelude {

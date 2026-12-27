@@ -1,3 +1,5 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
 pub use rustv_audio as audio;
 pub use rustv_lantern as lantern;
 pub use rustv_modules as modules;

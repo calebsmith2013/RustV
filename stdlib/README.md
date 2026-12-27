@@ -1,7 +1,7 @@
 # Standard library and SDK
 
 Use [core](../core/README.md) to edit the algorithms behind a standard import.
-Use this tree for [native adapters](modules/README.md), runtime services,
+Use this tree for [native adapters](modules/README.md), [runtime services](runtime/),
 [bundled SDK packages](packages/README.md) and the pinned game libraries.
 The [API index](../docs/api/README.md) links each import to its sources
 and tests. The [migration notes](../PROJECT-CONTEXT/migration.md) explain
@@ -17,9 +17,9 @@ how to measure the remaining native code and dependencies.
 
 | Location | Contents |
 | --- | --- |
-| [lib.rs](lib.rs), [prelude.rs](prelude.rs), [executor.rs](executor.rs) | Runtime entry point, prelude and asynchronous execution |
+| [lib.rv](lib.rv), [prelude.rv](prelude/prelude.rv), [executor.rv](runtime/executor.rv) | Runtime entry point, prelude and asynchronous execution |
 | [modules/](modules/) | Standard module entry files and [portable checks](../tests/programs/runtime/modules/) |
-| [Runtime tests](tests/) and [private module tests](../tests/programs/runtime/modules/) | Worker lifetimes, cancellation, storage and socket progress |
+| [Executor tests](../tests/programs/runtime/executor/) and [private module tests](../tests/programs/runtime/modules/) | Worker lifetimes, cancellation, storage and socket progress |
 | [fs](modules/fs/), [io](modules/io/), [net](modules/net/), [http](modules/http/) | Filesystem operations, watchers, streams, sockets and HTTP transports |
 | [bytes](modules/bytes/), [text](modules/text/), [regex](modules/regex/), [csv](modules/csv/), [json](modules/json/) | Byte and text storage, matching, record adapters and streaming data |
 | [hash](modules/hash/), [random](modules/random/), [stats](modules/stats/) | Digest streams, entropy and table adapters |
@@ -35,5 +35,5 @@ how to measure the remaining native code and dependencies.
 
 Build from the repository root with `make compiler`. Generated RustV translations and SDK artifacts go in `build/`. See [repository layout](../PROJECT-CONTEXT/structure.md) for path conventions and [verification](../PROJECT-CONTEXT/verification.md) for target-specific checks.
 
-[Unix handle operations](unix.rs) apply [RustV open rules](../core/fs/unix_open.rv)
+[Unix handle operations](runtime/unix.rv) apply [RustV open rules](../core/fs/unix_open.rv)
 to file samples, lock files and directory lookups.

@@ -70,7 +70,7 @@ def source_inputs():
     # Follow both includes and out-of-line modules, including cfg-specific
     # sources. A host-only dep-info file would miss the other platforms.
     found = set()
-    queue = [ROOT / "stdlib/lib.rs"]
+    queue = [ROOT / "bootstrap/native_runtime.rs"]
     while queue:
         path = queue.pop()
         if path in found:
@@ -85,7 +85,7 @@ def source_inputs():
             if override:
                 child = path.parent / override
             else:
-                folder = path.parent if path.stem in ("lib", "mod") else path.with_suffix("")
+                folder = path.parent if path.stem in ("lib", "mod", "native_runtime") else path.with_suffix("")
                 child = folder / (name + ".rs")
                 if not child.is_file():
                     child = folder / name / "mod.rs"
@@ -130,7 +130,11 @@ def source_inputs():
                 assert source.is_file(), source
             generated.add(name)
             output = work / (name + ".rs")
-            if name in sdk_packages.MODULE_HOST:
+            if name in sdk_packages.RUNTIME_HOST:
+                assert options == ("project", "lower")
+                assert sources == [sdk_packages.RUNTIME_HOST[name]]
+                output.touch()
+            elif name in sdk_packages.MODULE_HOST:
                 assert options == ("project", "lower")
                 assert sources == [sdk_packages.MODULE_HOST[name]]
                 output.touch()
@@ -154,7 +158,13 @@ def source_inputs():
                 output.touch()
 
         package_native_sdk.generate_native(work, record, "core", prepare_importer)
-        assert generated == {"scanner", "sdk_image", "mount_table", "unix_open"}, generated
+        core_runtime = {"scanner", "sdk_image", "mount_table", "unix_open", "compression",
+                        "library_archive", "rustv-import", "blocking_jobs", "child_jobs", "clock_session",
+                        "ready_tasks", "timer_queue", "task_blocking", "task_budget", "task_children",
+                        "task_serial", "task_timers", "task_session", "task_replay"}
+        assert generated == core_runtime | sdk_packages.RUNTIME_HOST.keys(), generated
+        for name in sdk_packages.RUNTIME_HOST:
+            assert f"build/{name}.rs" in support.split(), name
         generated.clear()
         package_native_sdk.generate_native(work, record, "gitbox", prepare_importer)
         required = native | {Path(output).stem for output in support.split()}
@@ -162,6 +172,7 @@ def source_inputs():
         required |= {"rustv_audio", "rustv_audio_device", "pcm_alsa", "pcm_audio_queue",
                      "pcm_wave_out", "pcm_unavailable"}
         required.update(sdk_packages.VALUE_HOST)
+        required.update(sdk_packages.RUNTIME_HOST)
         required.update(sdk_packages.MODULE_HOST)
         required.update(("rustv_modules", "standalone", "host_socket_io", "host_tcp_stream",
                          "rustv_modules_test_portable", "http_component"))
@@ -172,6 +183,7 @@ def source_inputs():
                                            headless=True)
         assert {"net_host", "tls_client", "hash_compare", "rustv-import"} | callbacks <= generated
         assert sdk_packages.VALUE_HOST.keys() <= generated
+        assert sdk_packages.RUNTIME_HOST.keys() <= generated
         assert sdk_packages.MODULE_HOST.keys() <= generated
         assert "color_host" in generated
         assert not {"qr_host", "raster_host", "raster_filters"} & generated
@@ -190,8 +202,20 @@ def source_inputs():
     # A new subdirectory must still participate in incremental builds.
     files = {p.relative_to(ROOT).as_posix() for p in (ROOT / "core").rglob("*.rv")}
     assert set(core.split()) == files, set(core.split()) ^ files
-    modules = ROOT / "stdlib/modules"
-    assert not list(modules.rglob("*.rs")), "module sources must be RustV"
+    # Pinned engines have their own source checks. Local Cargo output may
+    # include generated Rust files and is never part of the SDK sources.
+    library = ROOT / "stdlib"
+    rust_sources = []
+    for directory, children, files in os.walk(library):
+        root = Path(directory)
+        children[:] = [name for name in children if name not in {"target", "build"} and
+                       (root != library or name not in {"lantern", "rustv-sdl", "vendor"})]
+        rust_sources.extend((root / name).relative_to(ROOT).as_posix()
+                            for name in files if name.endswith(".rs"))
+    assert not rust_sources, f"expected RustV library sources, found {sorted(rust_sources)}"
+    system = ROOT / "native/system"
+    assert set(system.glob("*.rv")) == set(sdk_packages.SYSTEM_HOST.values())
+    assert not list(system.rglob("*.rs"))
     sources = {p.relative_to(ROOT).as_posix() for p in sdk_packages.MODULE_HOST.values()}
     assert sources == set(adapters.split()), sources ^ set(adapters.split())
     for name in ("rustv_modules", "rustv_modules_test_portable", "standalone"):

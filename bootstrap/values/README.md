@@ -1,16 +1,17 @@
 # Synchronous value seeds
 
 The seed compiler can emit a synchronous module with only rustc installed.
-The compiler and importer use twelve generated fragments before the
+The compiler and importer use thirteen generated fragments before the
 importer can regenerate them from RustV. The native importer uses the
-SHA-256 stream for archive checks. The synchronous compiler needs error
+SHA-256 stream for archive checks and the ZIP member adapter for compression. The synchronous compiler needs error
 storage and the scalar bounds handler alongside its type and byte helpers.
-Edit the RustV sources under [stdlib/modules](../../stdlib/modules/).
+Edit the RustV sources listed below.
 
 | Source directory | Fragments |
 | --- | --- |
 | [Error storage](../../stdlib/modules/error/error_host.rv) | `error_host` |
 | [Stream digest](../../stdlib/modules/hash/sha256_stream.rv) | `host_sha256_stream` |
+| [ZIP members](../../stdlib/packages/zip_writer/member.rv) | `zip_members` |
 | [Math bounds](../../stdlib/modules/math/bounds.rv) | `bounds_host` |
 | `stdlib/modules/bytes` | `byte_storage`, `byte_segments`, `byte_pairs` |
 | `stdlib/modules/text` | `text_storage`, `text_segments` |

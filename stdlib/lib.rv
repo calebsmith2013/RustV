@@ -1,0 +1,26 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Generated code normally runs in a consumer of this crate. The volume
+// helpers run here and use the same absolute path for contract probes.
+#[cfg(feature = "contract-probes")]
+extern crate self as rustv_std;
+
+mod callbacks {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_callbacks.rs"));
+}
+pub use callbacks::{RvAction, RvDirect, RvFunction};
+
+#[cfg(unix)]
+pub mod unix {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_unix.rs"));
+}
+
+pub mod prelude {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_prelude.rs"));
+}
+pub mod test_clock {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/task_session.rs"));
+}
+pub mod trace {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_trace.rs"));
+}

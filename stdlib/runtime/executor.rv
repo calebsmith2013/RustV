@@ -1,3 +1,5 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
 use std::sync::OnceLock;
 
 #[allow(unused, nonstandard_style)]
@@ -11,7 +13,7 @@ mod blocking {
     #[cfg(all(test, feature = "shared-runtime"))]
     mod tests {
         use super::*;
-        include!("tests/unit/blocking.rs");
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_test_blocking.rs"));
     }
 }
 
@@ -25,7 +27,7 @@ mod timers {
 
     #[cfg(test)]
     mod tests {
-        include!("tests/unit/timers.rs");
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_test_timers.rs"));
     }
 }
 
@@ -39,7 +41,7 @@ pub mod budget {
 
     #[cfg(test)]
     mod tests {
-        include!("tests/unit/budget.rs");
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_test_budget.rs"));
     }
 }
 
@@ -48,20 +50,22 @@ mod serial_driver {
 
     #[cfg(test)]
     mod tests {
-        include!("tests/unit/serial.rs");
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_test_serial.rs"));
     }
 }
 
 #[cfg(feature = "shared-runtime")]
 static EXECUTOR: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
-fn thread_count() -> u64 {
-    let available = thread::available_parallelism().ok().map(|n| n.get() as u64);
+// Choose a worker count based on available parallelism.
+fn thread_count() -> int {
+    let available = thread::available_parallelism().ok().map(|n| n.get() as int);
     blocking_policy::rv__execution_threads(available)
 }
 
+// Run the application future on the shared host executor.
 #[cfg(feature = "shared-runtime")]
-pub fn block_on<F: Future>(future: F) -> F::Output {
+pub fn block_on<F: Future>(F future) -> F::Output {
     EXECUTOR
         .get_or_init(|| {
             tokio::runtime::Builder::new_multi_thread()
@@ -74,25 +78,26 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
         .block_on(future)
 }
 
+// Native applications enter the same RustV scheduler as a borrowed
+// callback. Only hosts with the shared runtime need a separate driver.
 #[cfg(not(feature = "shared-runtime"))]
-pub fn block_on<F: Future>(future: F) -> F::Output {
-    children::drive(future)
-}
+pub use block_on_native as block_on;
 
-pub async fn worker<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+// Offload blocking work or run it directly when the serial driver is active.
+pub async fn worker<T: Send + 'static>(impl FnOnce() -> T + Send + 'static work) -> T {
     if serial_driver::active() {
         return work();
     }
     #[cfg(feature = "shared-runtime")]
     if !children::active() {
-        return blocking::execute(blocking::shared(), work).await;
+        return await_rust(blocking::execute(blocking::shared(), work));
     }
     let _waiting = test_clock::local::hold();
     static IO: OnceLock<Arc<blocking::Pool>> = OnceLock::new();
     let pool = IO.get_or_init(|| {
         blocking::Pool::standalone(blocking_policy::rv__blocking_limit(), "rustv-io")
     });
-    blocking::dispatch(|job| pool.submit(job), true, work).await
+    await_rust(blocking::dispatch(|job| pool.submit(job), true, work))
 }
 
 #[allow(unused, nonstandard_style)]
@@ -111,21 +116,24 @@ mod children {
 
     #[cfg(test)]
     mod tests {
-        include!("tests/unit/children.rs");
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_test_children.rs"));
     }
 }
 
 // Run a borrowing callback directly on RustV's scheduler, including
 // when the containing library was built with Rust host support.
 #[doc(hidden)]
-pub use children::drive as block_on_native;
+pub fn block_on_native<F: Future>(F future) -> F::Output {
+    children::drive(future)
+}
 
 pub use children::{join_tasks, ChildTask};
 #[doc(hidden)]
 pub use children::{launch_job, launch_service, Job, JobAbort, JobError};
 
-pub async fn rv_sleep(ms: u64) {
-    let _wait = trace::waiting("sleep", || None);
+// Suspend the current task for the requested number of milliseconds.
+pub async fn rv_sleep(int ms) {
+    let _wait = trace::waiting("sleep", || none());
     let duration = Duration::from_millis(ms);
     if serial_driver::active() {
         thread::sleep(duration);
@@ -133,16 +141,18 @@ pub async fn rv_sleep(ms: u64) {
     }
     #[cfg(feature = "shared-runtime")]
     if !children::active() {
-        return sleep_for(duration).await;
+        return await_rust(sleep_for(duration));
     }
-    timers::standalone(duration).await;
+    await_rust(timers::standalone(duration));
 }
-pub async fn rv_print(text: String) {
-    worker(move || println!("{text}")).await;
+// Send a line to standard output using the blocking worker interface.
+pub async fn rv_print(text text) {
+    await_rust(worker(move || println!("{text}")));
 }
 
+// Drive the application entry point and return its process exit code.
 pub fn run_app(
-    main: std::pin::Pin<Box<dyn Future<Output = std::process::ExitCode>>>,
+    std::pin::Pin<Box<dyn Future<Output = std::process::ExitCode>>> main,
 ) -> std::process::ExitCode {
     block_on(main)
 }

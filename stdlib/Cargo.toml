@@ -11,7 +11,7 @@ edition = "2021"
 license = "GPL-3.0-only"
 
 [lib]
-path = "lib.rs"
+path = "../bootstrap/native_runtime.rs"
 
 [dependencies]
 serde = { version = "1", optional = true, features = ["rc"] }

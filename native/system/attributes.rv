@@ -1,5 +1,6 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Linux extended attributes on an already open file.
+// Linux extended attributes on an already open file.
 use std::{
     ffi::{c_char, c_int, c_void, CStr},
     fs::File,
@@ -8,18 +9,20 @@ use std::{
 };
 
 unsafe extern "C" {
-    fn fgetxattr(fd: c_int, name: *const c_char, value: *mut c_void, size: usize) -> isize;
+    // Return the stored length for size zero, otherwise copy the attribute into value.
+    fn fgetxattr(c_int fd, *const c_char name, *mut c_void value, usize size) -> isize;
+    // Store exactly size bytes on fd, respecting the create or replace flags.
     fn fsetxattr(
-        fd: c_int,
-        name: *const c_char,
-        value: *const c_void,
-        size: usize,
-        flags: c_int,
+        c_int fd,
+        *const c_char name,
+        *const c_void value,
+        usize size,
+        c_int flags,
     ) -> c_int;
 }
 
 /// Return the byte count from the descriptor or the original OS error.
-pub fn read(file: &File, name: &CStr, output: &mut [u8]) -> io::Result<usize> {
+pub fn read(&File file, &CStr name, &mut [u8] output) -> io::Result<usize> {
     // SAFETY: the descriptor and terminated name remain live. The
     // writable slice has exactly the size supplied to the kernel.
     let count = unsafe {
@@ -27,18 +30,18 @@ pub fn read(file: &File, name: &CStr, output: &mut [u8]) -> io::Result<usize> {
             file.as_raw_fd(),
             name.as_ptr(),
             output.as_mut_ptr().cast(),
-            output.len(),
+            len(output),
         )
     };
     if count < 0 {
-        Err(io::Error::last_os_error())
+        err(io::Error::last_os_error())
     } else {
-        Ok(count as usize)
+        ok(count as usize)
     }
 }
 
 /// Use flags zero to create or replace the named attribute.
-pub fn write(file: &File, name: &CStr, data: &[u8]) -> io::Result<()> {
+pub fn write(&File file, &CStr name, &[u8] data) -> io::Result<()> {
     // SAFETY: the descriptor, name and input buffer remain live until
     // the synchronous operation returns.
     let status = unsafe {
@@ -46,13 +49,13 @@ pub fn write(file: &File, name: &CStr, data: &[u8]) -> io::Result<()> {
             file.as_raw_fd(),
             name.as_ptr(),
             data.as_ptr().cast(),
-            data.len(),
+            len(data),
             0,
         )
     };
     if status == 0 {
-        Ok(())
+        ok(())
     } else {
-        Err(io::Error::last_os_error())
+        err(io::Error::last_os_error())
     }
 }

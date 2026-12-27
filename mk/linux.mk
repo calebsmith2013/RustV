@@ -2,7 +2,7 @@
 # Linux SDK packaging and installation checks.
 
 .PHONY: sdk-linux
-build/librustv_sdk.so: stdlib/sdk.rs $(addprefix build/,$(SDK_LIBS)) build/sdk-deps.list
+build/librustv_sdk.so: build/rustv_sdk.rs $(addprefix build/,$(SDK_LIBS)) build/sdk-deps.list
 	rustc --edition=2021 -C prefer-dynamic --crate-type=dylib --crate-name=rustv_sdk $(STD_FLAGS) \
 	    --extern rustv_modules=build/librustv_modules.rlib --extern rustv_audio=build/librustv_audio.rlib \
 	    --extern rustv_parquet=build/librustv_parquet.rlib --extern rustv_lantern=build/librustv_lantern.rlib $< -o $@

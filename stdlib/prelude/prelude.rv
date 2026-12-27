@@ -1,5 +1,7 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
 // These entry points hide the backend future types from downstream rustc.
-// This keeps Tokio, filesystem and formatting code generation in the SDK.
+// This keeps task, filesystem and formatting code generation in the SDK.
 pub use super::*;
 use std::pin::Pin;
 pub type TaskFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
@@ -13,15 +15,25 @@ macro_rules! compiled_calls {
 }
 
 compiled_calls! {
+    // Print a line on the standard output stream.
     fn rv_print(text: String) -> ();
+    // Wait for the requested number of milliseconds.
     fn rv_sleep(ms: u64) -> ();
+    // Return the program arguments as native paths.
     fn rv_args() -> RvList<std::path::PathBuf>;
+    // Convert a native path to text when it has a valid representation.
     fn rv_path_text(path: std::path::PathBuf) -> Result<String, String>;
+    // Split text into words on whitespace.
     fn rv_text_words(text: String) -> RvList<String>;
+    // Format a list of text fields as a CSV row.
     fn rv_csv_row(cells: RvList<String>) -> String;
+    // List the mounted volumes visible to this process.
     fn rv_mounts() -> Result<RvList<RvMount>, String>;
+    // Read the filesystem capacity at the specified path.
     fn rv_space(path: std::path::PathBuf) -> Result<RvSpace, String>;
+    // Read filesystem capacity within the supplied millisecond budget.
     fn rv_space_with_timeout(path: std::path::PathBuf, ms: u64) -> Result<RvSpace, String>;
+    // Publish the supplied bytes to a file at the requested path.
     fn rv_write_bytes(path: String, data: Arc<[u8]>) -> ();
 }
 
@@ -29,9 +41,12 @@ compiled_calls! {
 // test runs in its own process and a trial may hand work to other threads.
 #[cfg(feature = "contract-probes")]
 #[doc(hidden)]
-pub mod contract_probes;
+pub mod contract_probes {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_contract_probes.rs"));
+}
 
-pub fn rv_stderr(text: String) -> TaskFuture<()> {
+// Route test phase markers immediately and send other output through the runtime.
+pub fn rv_stderr(text text) -> TaskFuture<()> {
     #[cfg(feature = "contract-probes")]
     if contract_probes::observe(&text) {
         return Box::pin(async move { eprintln!("{text}") });
@@ -45,32 +60,10 @@ pub use super::children::schedule;
 // No other RustV task can run while this application sleeps or performs
 // a blocking operation. Drive it directly on the calling thread.
 pub mod serial {
-    pub use super::*;
-
-    pub fn run_app(
-        main: std::pin::Pin<Box<dyn Future<Output = std::process::ExitCode>>>,
-    ) -> std::process::ExitCode {
-        crate::serial_driver::drive(main)
-    }
-
-    pub async fn rv_print(text: String) {
-        println!("{text}");
-    }
-
-    pub async fn rv_stderr(text: String) {
-        #[cfg(feature = "contract-probes")]
-        contract_probes::observe(&text);
-        eprintln!("{text}");
-    }
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_serial.rs"));
 }
 
 // Standalone parents use a separate wake loop from their child workers.
 pub mod parallel {
-    pub use super::*;
-
-    pub fn run_app(
-        main: std::pin::Pin<Box<dyn Future<Output = std::process::ExitCode>>>,
-    ) -> std::process::ExitCode {
-        crate::children::drive(main)
-    }
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_parallel.rs"));
 }

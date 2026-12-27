@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{join_tasks, schedule};
 use std::sync::{
@@ -26,9 +27,9 @@ fn abandoning_join_aborts_the_current_child_and_unvisited_tail() {
             let mut tasks = Vec::new();
             for _ in 0..5 {
                 let probe = Probe(released.clone());
-                tasks.push(schedule(Box::pin(async move {
+                push(tasks, schedule(Box::pin(async move {
                     let _probe = probe;
-                    std::future::pending::<()>().await;
+                    await_rust(std::future::pending::<()>());
                 })));
             }
             let mut joining = Box::pin(join_tasks(tasks));
@@ -40,7 +41,7 @@ fn abandoning_join_aborts_the_current_child_and_unvisited_tail() {
             .await;
             drop(joining);
             for _ in 0..10 {
-                tokio::task::yield_now().await;
+                await_rust(tokio::task::yield_now());
                 if released.load(Ordering::SeqCst) == 5 {
                     break;
                 }
@@ -62,14 +63,14 @@ fn a_failure_still_joins_later_children() {
                 panic!("first child");
             }));
             let last = schedule(Box::pin(async move {
-                tokio::task::yield_now().await;
+                await_rust(tokio::task::yield_now());
                 completed.store(1, Ordering::SeqCst);
             }));
-            let error = tokio::spawn(join_tasks(vec![first, last]))
+            let error = tokio::spawn(join_tasks(list![first, last]))
                 .await
                 .unwrap_err();
             assert!(error.is_panic());
-            let message = error.into_panic().downcast::<String>().unwrap();
+            let message = error.into_panic().downcast::<text>().unwrap();
             assert!(message.starts_with("child task failed: "), "{message}");
             assert!(message.contains("first child"), "{message}");
             assert_eq!(count.load(Ordering::SeqCst), 1);
@@ -89,7 +90,7 @@ fn native_schedules_keep_one_active_poll_and_coalesce_early_wakes() {
         let mut children = Vec::new();
         for _ in 0..48 {
             let count = total.clone();
-            children.push(schedule(Box::pin(async move {
+            push(children, schedule(Box::pin(async move {
                 assert!(super::active());
                 #[cfg(feature = "shared-runtime")]
                 assert!(tokio::runtime::Handle::try_current().is_err());
@@ -122,10 +123,10 @@ fn native_schedules_keep_one_active_poll_and_coalesce_early_wakes() {
                 })
                 .await;
                 assert_ne!(expected, work);
-                crate::rv_sleep(1).await;
+                await_rust(crate::rv_sleep(1));
             })));
         }
-        join_tasks(children).await;
+        await_rust(join_tasks(children));
     });
     assert_eq!(total.load(Ordering::SeqCst), 48 * 64);
     assert!(!super::active());
@@ -174,7 +175,7 @@ fn native_drop_during_a_poll_disarms_a_waiting_child_and_all_late_wakes() {
 #[test]
 fn abandoned_dispatch_releases_captures_without_polling_and_reports_failure() {
     let child = super::Child::<()>::new(Box::pin(async { panic!("abandoned job ran") }));
-    drop(super::Reservation(Some(child.clone())));
+    drop(super::Reservation(some(child.clone())));
     let issue = super::drive(std::future::poll_fn(|cx| child.poll_join(cx))).unwrap_err();
     assert_eq!(issue.to_string(), "child worker stopped");
     assert!(child.slot.lock().unwrap().work.is_none());
@@ -209,22 +210,22 @@ fn native_parent_drains_siblings_and_restores_the_calling_thread_after_panics() 
             }));
             let child = schedule(Box::pin(async move {
                 let nested = schedule(Box::pin(async move {
-                    crate::rv_sleep(2).await;
+                    await_rust(crate::rv_sleep(2));
                     count.fetch_add(1, Ordering::SeqCst);
                 }));
-                join_tasks(vec![nested]).await;
+                await_rust(join_tasks(list![nested]));
                 panic!("last failed");
             }));
-            join_tasks(vec![bad, child]).await;
+            await_rust(join_tasks(list![bad, child]));
         })
     })
     .unwrap_err();
     assert_eq!(observed.load(Ordering::SeqCst), 1);
-    let message = error.downcast_ref::<String>().unwrap();
+    let message = error.downcast_ref::<text>().unwrap();
     assert_eq!(message, "child task failed: last failed");
     assert!(!super::active());
     super::drive(async {
-        join_tasks(vec![schedule(Box::pin(async {}))]).await;
+        await_rust(join_tasks(list![schedule(Box::pin(async {}))]));
     });
 }
 
@@ -234,8 +235,8 @@ fn jobs_return_non_sync_values_and_preserve_a_ready_result_across_abort() {
     super::drive(async {
         let mut jobs = Vec::new();
         for i in 0..100 {
-            jobs.push(super::launch_job(Box::pin(async move {
-                crate::rv_sleep(i % 3).await;
+            push(jobs, super::launch_job(Box::pin(async move {
+                await_rust(crate::rv_sleep(i % 3));
                 Cell::new(i)
             })));
         }
@@ -253,7 +254,7 @@ fn jobs_return_non_sync_values_and_preserve_a_ready_result_across_abort() {
         assert_eq!(task.await.unwrap().get(), 23);
 
         let failed = super::launch_job::<u32>(Box::pin(async { panic!("job failed") }));
-        let issue = failed.await.unwrap_err();
+        let issue = await_rust(failed).unwrap_err();
         assert!(issue.is_panic());
         assert_eq!(issue.to_string(), "job failed");
     });
@@ -310,7 +311,7 @@ fn cancelling_a_suspended_job_reports_a_panicking_destructor_once() {
 
     let value = Broken;
     let child = super::Child::new(Box::pin(async move {
-        std::future::pending::<()>().await;
+        await_rust(std::future::pending::<()>());
         drop(value);
     }));
     child.slot.lock().unwrap().phase = super::State::v_Ready;
@@ -331,18 +332,18 @@ fn diagnostic_numbers_follow_child_polls_and_restore_their_parent() {
     let mut outer = Box::pin(child(async {
         let first = task_id().unwrap();
         assert_eq!(task_id(), Some(first));
-        let nested = child(async { task_id().unwrap() }).await;
+        let nested = await_rust(child(async { task_id().unwrap() }));
         assert_ne!(nested, first);
         assert_eq!(task_id(), Some(first));
         let mut suspended = false;
-        poll_fn(|cx| {
+        await_rust(poll_fn(|cx| {
             if suspended {
                 return Poll::Ready(());
             }
             suspended = true;
             cx.waker().wake_by_ref();
             Poll::Pending
-        }).await;
+        }));
         assert_eq!(task_id(), Some(first));
         first
     }));
@@ -376,13 +377,13 @@ fn a_service_releases_its_result_after_the_last_listener_leaves() {
     let (finish, flushed) = mpsc::channel();
     super::drive(async {
         let job = super::launch_service(Box::pin(async move {
-            let mut park = Some(park);
+            let mut park = some(park);
             poll_fn(|cx| match park.take() {
-                Some(tx) => {
+                some(tx) => {
                     tx.send(cx.waker().clone()).unwrap();
                     Poll::Pending
                 }
-                None => Poll::Ready(()),
+                none() => Poll::Ready(()),
             })
             .await;
             Flushed(finish)

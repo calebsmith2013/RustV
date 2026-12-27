@@ -1,0 +1,29 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The test executable forbids unsafe code. Only its device fixture
+// supplies the pointer-based platform calls under test.
+use rustv_std::prelude::*;
+use std::sync::Arc;
+
+mod host {
+    use super::*;
+
+    pub async fn rv_handle_roundtrip(Arc<[u8]> payload, int seed) -> result<Arc<[u8]>, text> {
+        rustv_system_devices::roundtrip(&payload, seed)
+            .map(Into::into).map_err(|error| error.to_string())
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_system_handles()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_system_handles");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_system_handles");
+        std::process::ExitCode::SUCCESS
+    }))
+}

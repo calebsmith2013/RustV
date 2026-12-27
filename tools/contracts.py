@@ -58,6 +58,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.env_default": ("env",),
     contract_adapters.SOCKET: ("bytes",),
     contract_adapters.READY: ("bytes",),
+    contract_adapters.SYSTEM: ("bytes",),
     contract_adapters.TEMPORARY: ("bytes",),
     contract_adapters.PIPES: ("bytes",),
     contract_adapters.PIPE_QUEUE: ("bytes",),
@@ -364,7 +365,7 @@ FRAGMENTS = {
 def source_files(root):
     # Independent of the module registry. A new file still needs tests
     # even when it has not yet been added to a build or a probe list.
-    for folder in ("core", "compiler"):
+    for folder in ("core", "compiler", "native/system"):
         yield from (root / folder).rglob("*.rv")
     # A recursive checkout adds two entire upstream repositories. Their
     # examples and source copies are absent from RustV source archives.
@@ -1257,6 +1258,8 @@ def run_adapter_batch(suites, args, root, driver, env, measurement):
         if local is not None:
             local.hits = set()
         interrupted = {}
+        if suite["name"] == contract_adapters.RUNTIME:
+            env["RUSTV_TASK_SNAPSHOT"] = str(work / "runtime-tasks.json")
         code, (results, details) = invoke([app], work, env, args.timeout, local, interrupted=interrupted)
         if local is not None:
             sources = contract_adapters.SOURCES[suite["name"]].values()
@@ -1480,7 +1483,8 @@ def source_coverage(root, suites, measurement):
     direct = {core_source(stem, root) for group in TARGET_SOURCES.values() for stem in group}
     web = {source for suite in contract_adapters.BROWSER for source in contract_adapters.SOURCES[suite].values()}
     pcm = set(contract_adapters.SOURCES[contract_adapters.PCM].values())
-    direct_native = {*pcm, *contract_coverage.CODEC_ADAPTERS.values(), *contract_coverage.METRIC_ADAPTERS.values()}
+    direct_native = {*pcm, *contract_coverage.CODEC_ADAPTERS.values(),
+                     *contract_coverage.METRIC_ADAPTERS.values(), *contract_coverage.SYSTEM_ADAPTERS.values()}
     for path in source_files(root):
         file = path.relative_to(root).as_posix()
         # Only the independently measured platform files run outside

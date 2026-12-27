@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The bootstrap interpreter and the installed SDK use the same base runtime.
+// Keep the crate-wide safety lint on the outer entry used by both SDK builds.
+#![forbid(unsafe_code)]
+
+include!("runtime.rs");
+include!("system.rs");
+include!("texture.rs");
+include!("inflate.rs");
+include!("png.rs");
+include!("json.rs");
+include!("glb.rs");
+mod snapshot_file;
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/rustv_std.rs"));

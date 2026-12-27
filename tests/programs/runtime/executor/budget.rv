@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 use std::sync::{
@@ -87,9 +88,9 @@ fn standalone_workers_can_wait_for_a_deadline_and_yield_without_a_host() {
         let at = now() + Duration::from_millis(2);
         assert_eq!(workers(), super::super::thread_count());
         let child = super::super::launch_job(Box::pin(async move {
-            pause(Duration::ZERO).await;
-            sleep_until(at).await;
-            pause(Duration::from_millis(1)).await;
+            await_rust(pause(Duration::ZERO));
+            await_rust(sleep_until(at));
+            await_rust(pause(Duration::from_millis(1)));
             now()
         }));
         assert!(child.await.unwrap() >= at);

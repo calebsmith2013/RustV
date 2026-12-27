@@ -1,0 +1,136 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise the installed SDK through its public entry points. All files
+// belong to the test runner's fresh working directory.
+use rustv_std::prelude::*;
+use std::{path::Path, process::ExitCode};
+
+mod host {
+    use super::*;
+
+    static OUTER: trace::Site = trace::Site {
+        file: "runtime.rv", line: 3, column: 4, function: "outer",
+    };
+    static INNER: trace::Site = trace::Site {
+        file: "runtime.rv", line: 5, column: 6, function: "inner",
+    };
+
+    // The direct and erased calls each make one increment.
+    async fn bump(int value) -> int {
+        value + 1
+    }
+
+    // Cross an await with a borrowed accumulator, then let the caller reuse it.
+    async fn add(&mut int total, int amount) -> int {
+        await_rust(rustv_std::rv_sleep(0));
+        *total += amount;
+        *total
+    }
+
+    // Exercise action dispatch, nested frames and task-local identity across a poll.
+    pub async fn rv_runtime_step(int value) -> result<int, text> {
+        if format!("{OUTER} / {INNER}") != "runtime.rv:3:4 in outer / runtime.rv:5:6 in inner" {
+            return err("a diagnostic lost its frame coordinates".into());
+        }
+        // A borrowed native callback must return to the previous scheduler.
+        let mut borrowed = value;
+        let amount = rustv_std::block_on_native(add(&mut borrowed, 3));
+        if amount != value + 3 || borrowed != amount {
+            return err("the native scheduler lost a borrowed update".into());
+        }
+        let mut direct = RvDirect(bump);
+        let mut alias = &mut direct;
+        let first = await_rust(RvAction::rv_invoke(&mut alias, value));
+        let stored = RvFunction::<int, int>(std::sync::Arc::new(|x| Box::pin(bump(x))));
+        let mut copy = stored.clone();
+        let second = await_rust(stored.rv_call(first));
+        let third = await_rust(copy.rv_invoke(second));
+        let mut total = third;
+        {
+            let mut apply = rustv_std::rv_borrow!(total [mut] = &mut total, => add);
+            let a = await_rust(apply.rv_invoke(2));
+            let b = await_rust(apply.rv_invoke(3));
+            if a != third + 2 || b != third + 5 {
+                return err("borrowed action lost its accumulator".into());
+            }
+        }
+        let parent = trace::task_id();
+        let mut work = Box::pin(async {
+            trace::at(&INNER);
+            await_rust(trace::child(async {
+                let id = trace::task_id();
+                let wait = trace::waiting("runtime fixture", || some((1, 2)));
+                await_rust(rustv_std::rv_sleep(0));
+                drop(wait);
+                is_some(id) && trace::task_id() == id && id != parent
+            }))
+        });
+        if !await_rust(trace::frame(&OUTER, work.as_mut())) || trace::task_id() != parent {
+            return err("task identity crossed a frame boundary".into());
+        }
+        ok(trace::located(&OUTER, total))
+    }
+}
+
+include!("contract.rs");
+
+// Use the same file operations as native volume and resource readers.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn local_files() -> std::io::Result<()> {
+    use rustv_std::unix;
+    use std::io::Read;
+    let root = Path::new("runtime-files");
+    std::fs::create_dir(root)?;
+    std::fs::create_dir(root.join("part"))?;
+    let relative = Path::new("part/value");
+    std::fs::write(root.join(relative), b"one")?;
+    let mut bytes = Vec::new();
+    unix::open_under(root, relative)?.read_to_end(&mut bytes)?;
+    assert_eq!(&bytes, b"one");
+    assert!(unix::open_under(root, Path::new("..")).is_err());
+    assert!(unix::open_under(root, Path::new("")).is_err());
+    assert!(unix::child_name("part".as_ref()));
+    assert!(!unix::child_name("..".as_ref()));
+    unix::nofollow()?;
+    unix::sample_flags()?;
+    unix::open_sample(&root.join(relative))?;
+    #[cfg(target_os = "linux")]
+    {
+        unix::event_flags()?;
+        let parent = unix::open_folder(root)?;
+        unix::open_child_folder(&parent, "part".as_ref())?;
+        assert!(unix::open_child_folder(&parent, "..".as_ref()).is_err());
+    }
+    ok(())
+}
+
+// Run in a distinct process so diagnostics and the trace writer have a single lifetime.
+fn main() -> ExitCode {
+    let snapshot = std::env::var_os("RUSTV_TASK_SNAPSHOT").unwrap();
+    let session = trace::start();
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    local_files().unwrap();
+    let status = rustv_std::run_app(Box::pin(async {
+        await_rust(rustv_std::rv_print("shared application".into()));
+        if let err(issue) = await_rust(rv_test_runtime_dispatch()) {
+            eprintln!("{issue}");
+            return ExitCode::FAILURE;
+        }
+        ExitCode::SUCCESS
+    }));
+    let serial = rustv_std::prelude::serial::run_app(Box::pin(async {
+        await_rust(rustv_std::prelude::serial::rv_print("serial application".into()));
+        await_rust(rustv_std::prelude::serial::rv_stderr("serial diagnostic".into()));
+        ExitCode::SUCCESS
+    }));
+    let parallel = rustv_std::prelude::parallel::run_app(Box::pin(async { ExitCode::SUCCESS }));
+    drop(session);
+    let finished = std::fs::read_to_string(snapshot).unwrap();
+    if [status, serial, parallel].iter().any(|s| *s != ExitCode::SUCCESS)
+        || !finished.contains("\"finished\":true") || !finished.ends_with("\"tasks\":[]}\n") {
+        eprintln!("FAILED  test_runtime_dispatch");
+        return ExitCode::FAILURE;
+    }
+    eprintln!("ok  test_runtime_dispatch");
+    ExitCode::SUCCESS
+}

@@ -1,0 +1,22 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+pub use super::*;
+
+// Drive a single application future on the current thread.
+pub fn run_app(
+    std::pin::Pin<Box<dyn Future<Output = std::process::ExitCode>>> main,
+) -> std::process::ExitCode {
+    crate::serial_driver::drive(main)
+}
+
+// Print directly when no second application task needs the thread.
+pub async fn rv_print(text text) {
+    println!("{text}");
+}
+
+// Report trial boundaries before writing to standard error.
+pub async fn rv_stderr(text text) {
+    #[cfg(feature = "contract-probes")]
+    contract_probes::observe(&text);
+    eprintln!("{text}");
+}

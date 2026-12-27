@@ -28,7 +28,7 @@ WEB_SDK_SOURCES += build/visual/light_pass.rs build/light_pass.rs build/csv.rs b
     build/color.rs build/qr.rs build/raster.rs
 WEB_SDK_SOURCES += build/docopt_host.rs build/stats_population.rs build/series_host.rs build/stats_types.rs build/stats_series.rs
 WEB_SDK_SOURCES += build/host_digest_stream.rs build/host_sha256_stream.rs
-WEB_SDK_SOURCES += build/host_error.rs build/error_host.rs build/error_context.rs build/error.rs
+WEB_SDK_SOURCES += build/runtime_callbacks.rs build/host_error.rs build/error_host.rs build/error_context.rs build/error.rs
 WEB_SDK_SOURCES += build/host_math_values.rs build/bounds_host.rs build/math.rs
 WEB_SDK_SOURCES += build/tracing.rs
 WEB_SDK_SOURCES += build/compression_api.rs build/compression_host.rs build/gzip_memory.rs \

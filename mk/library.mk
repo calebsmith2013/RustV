@@ -327,6 +327,23 @@ MODULE_FIXTURES := $(sort $(wildcard tests/programs/runtime/adapters/*.rv tests/
     tests/programs/runtime/modules/tcp_stream.rv tests/programs/runtime/modules/socket_io.rv)
 MODULE_TESTS := $(addprefix build/host_,$(addsuffix .rs,$(basename $(notdir $(MODULE_FIXTURES)))))
 $(foreach src,$(MODULE_FIXTURES),$(eval build/host_$(notdir $(basename $(src))).rs: $(src)))
+build/rustv_sys.rs: native/system/sys.rv
+$(filter-out build/rustv_sys.rs,$(SYSTEM_BINDINGS)): build/rustv_sys_%.rs: native/system/%.rv
+NATIVE_ADAPTERS += $(SYSTEM_BINDINGS)
+
+# All targets load the same RustV runtime modules. Keep test bodies out
+# of the standalone library prerequisites.
+RUNTIME_INPUTS := $(sort $(wildcard stdlib/runtime/*.rv stdlib/prelude/*.rv))
+RUNTIME_BINDINGS := build/rustv_std.rs $(addprefix build/runtime_,$(addsuffix .rs,$(basename $(notdir $(RUNTIME_INPUTS)))))
+EXECUTOR_FIXTURES := tests/programs/runtime/executor
+RUNTIME_TESTS := $(patsubst $(EXECUTOR_FIXTURES)/%.rv,build/runtime_test_%.rs,$(wildcard $(EXECUTOR_FIXTURES)/*.rv))
+$(foreach src,$(RUNTIME_INPUTS),$(eval build/runtime_$(notdir $(basename $(src))).rs: $(src)))
+$(RUNTIME_TESTS): build/runtime_test_%.rs: $(EXECUTOR_FIXTURES)/%.rv
+build/runtime_contract_probes.rs: tests/contracts/runtime_probes.rv
+build/rustv_std.rs: stdlib/lib.rv
+build/rustv_sdk.rs: stdlib/sdk.rv
+build/zip_members.rs: stdlib/packages/zip_writer/member.rv
+NATIVE_ADAPTERS += $(RUNTIME_BINDINGS) $(RUNTIME_TESTS) build/runtime_contract_probes.rs build/rustv_sdk.rs build/zip_members.rs
 build/http_component.rs: stdlib/http_component.rv
 build/rustv_modules.rs: stdlib/modules/lib.rv
 build/standalone.rs: stdlib/modules/standalone.rv

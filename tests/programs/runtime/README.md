@@ -2,6 +2,7 @@
 
 Fixtures for command parsing, terminal streams, structured errors and the Test Lab index. The contract recipe supplies the dashboard sources for the index test.
 
+- [Executor checks](executor/) exercise blocking jobs, timer queues, child tasks and wake handling.
 - [Module checks](modules/) cover the portable SDK, TCP, socket I/O and private adapter fixtures.
 - [`socket_pair_tests.rv`](socket_pair_tests.rv) provides bounded byte streams for HTTP, WebSocket and socket unit tests.
 - [`command_data.rv`](command_data.rv) indexes source files and prepares a parameterized query in the standalone SDK.
@@ -9,6 +10,8 @@ Fixtures for command parsing, terminal streams, structured errors and the Test L
 - [`command_records.rv`](command_records.rv) checks local messages, a compressed typed snapshot, saved records and stream limits. Run both examples in the fixture created by `make check-standalone-sdk`.
 - [`command_tools.rv`](command_tools.rv) parses arguments and a settings file, filters a name and writes a buffered stream to a compressed archive.
 - [`cli_parser.rv`](cli_parser.rv)
+- [Filesystem probes](probes.rv) exercise descriptor ownership after renames,
+  Linux attribute buffers and volume queries. Run `make check-system`.
 - [Unix filesystem counter layout](space_layout.c)
 - [Windows private file layout](private_layout.c)
 - [Windows file watcher layout](watch_layout.c)
