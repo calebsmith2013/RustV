@@ -37,6 +37,7 @@ export fn test_kernel_console_cells(int n, native.View data, native.Buffer out,
         !native.console_colors(c, ~0, 0).failed || !native.console_colors(c, 0, 0x1000000).failed ||
         !native.console_clear(short, c).failed || !native.console_write(short, c, b"x").failed ||
         !native.console_flush(short, c).failed || !native.console_write(frame, bad, b"bad").failed ||
+        !native.console_number(short, c, n, 10, 1).failed ||
         !native.console_number(frame, c, n, 1, 0).failed || !native.console_number(frame, c, n, 37, 0).failed ||
         !native.console_number(frame, c, n, 10, 65).failed ||
         !native.console_scroll(frame, c, ~0).failed || !guard(out, 0) {
@@ -46,7 +47,40 @@ export fn test_kernel_console_cells(int n, native.View data, native.Buffer out,
     let y = _draw(n, 3) % c.rows;
     let empty = native.console_clear(frame, c);
     let cursor = native.console_move(empty, x, y);
-    let end = native.console_write(frame, cursor, b"A");
+    // Render single scalars through the UTF-8 stream. The row reference
+    // includes blank lines above and below the seven rows in each cell.
+    let symbol = (n/4)%14;
+    let code = array[65,0xb0,0xb1,0xb5,0x3bc,0xd7,0xa0,0x2013,0x2014,0x2022,
+                     0x2190,0x2191,0x2192,0x2193][symbol];
+    let utf8 = hex"41c2b0c2b1c2b5cebcc397c2a0e28093e28094e280a2e28690e28691e28692e28693";
+    let offsets = array[0,1,3,5,7,9,11,13,16,19,22,25,28,31,34];
+    let start_byte = offsets[symbol];
+    let bytes = native.slice(utf8,start_byte,offsets[symbol+1]-start_byte);
+    let rows = match symbol {
+        0 { hex"000e11111f11111100" } // A
+        1 { hex"000c120c0000000000" } // degree
+        2 { hex"000004041f04041f00" } // plus or minus
+        3 | 4 { hex"0000001111131d1000" } // micro sign and Greek mu
+        5 { hex"0000110a040a110000" } // multiplication
+        6 { hex"000000000000000000" } // nonbreaking space
+        7 | 8 { hex"000000001f00000000" } // en and em dashes
+        9 { hex"0000040e1f0e040000" } // bullet
+        10 { hex"000004081f08040000" } // left
+        11 { hex"00040e150404040400" } // up
+        12 { hex"000004021f02040000" } // right
+        _ { hex"0004040404150e0400" } // down
+    };
+    let mut pattern = 0;
+    for line in 1..8 {
+        pattern = (pattern<<8)|native.u8(rows,line);
+    }
+    if native.glyph5x7(code) != pattern { return violation(report,b"console symbol rows"); }
+    let split = _draw(n,4)%(native.length(bytes)+1);
+    let begin = native.console_write(frame,cursor,native.slice(bytes,0,split));
+    if begin.failed || (split < native.length(bytes) && begin.column != x) {
+        return violation(report,b"incomplete UTF-8 moved the cursor");
+    }
+    let end = native.console_write(frame,begin,native.slice(bytes,split,native.length(bytes)-split));
     if end.failed || end.column != x + 1 || end.row != y ||
         native.u8(native.view(out), 0) != 0xa5 || !guard(out, 1 + s.size) {
         return violation(report, b"cursor or trailing guard");
@@ -62,7 +96,7 @@ export fn test_kernel_console_cells(int n, native.View data, native.Buffer out,
             }
             let cx = (column - 1) / u;
             let cy = (row - 1) / u;
-            let line = array[0, 14, 17, 17, 31, 17, 17, 17, 0][cy % 9];
+            let line = native.u8(rows,cy%9);
             let on = cx / 6 == x && cy / 9 == y && (line & (16 >> (cx % 6))) != 0;
             if native.surface_read(view, s, column, row) != some(if on { ink } else { paper }) {
                 return violation(report, b"scaled console cell");
@@ -103,6 +137,11 @@ export fn test_kernel_console_streams(int n, native.View data, native.Buffer out
     if cursor.failed || expected.failed || cursor.row != 2 || cursor.column != 1 ||
         !native.equal(native.view(one), native.view(two)) {
         return violation(report, b"line scroll");
+    }
+    cursor = native.console_scroll(one, cursor, 0);
+    if cursor.failed || cursor.row != 2 || cursor.column != 1 ||
+        !native.equal(native.view(one),native.view(two)) {
+        return violation(report,b"scroll by zero changed the cursor or frame");
     }
     cursor = native.console_scroll(one, cursor, 2);
     expected = native.console_clear(two, expected);

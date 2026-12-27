@@ -3565,6 +3565,19 @@ for those paths.
 Use the SDL groups to check input handling, text, file names and rendering
 without starting a window or opening devices.
 
+Run `python3 tools/contracts.py kernel.console kernel.samples --stage 2 --cases 512 --seed 1473137 --from-draw 0`.
+The [sample tests](../tests/contracts/kernel/samples.rv) expand signed
+16-bit PCM in place, then contract it in the same buffer. They check
+every sample, including the two limits, and the unused bytes following
+the shorter output. Other trials cover signed bytes, clipped 32-bit
+outputs, half steps and transfers missing their last byte.
+
+The [console tests](../tests/contracts/kernel/console.rv) split a UTF-8
+symbol across two writes. They compare the resulting pixels with
+reference rows at two scales. Replay inputs 0 through 55 to cover
+all 14 symbols at both scales, including the micro sign, Greek mu
+and the four arrow directions.
+
 Run `python3 tools/contracts.py kernel.samples kernel.resampling --stage 2 --cases 512 --seed 312561`.
 The [downmix test](../tests/contracts/kernel/samples.rv) checks each stereo
 channel against a wider calculation. The [resampling test](../tests/contracts/kernel/resampling.rv)

@@ -158,3 +158,136 @@ export fn test_kernel_arm_channels(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+// Expansion must read backwards if the input shares the output's
+// first byte. Contraction leaves the unused floating samples untouched.
+export fn test_kernel_pcm_overlap(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let count = 6+_draw(n,0)%58;
+    let mode = n%3;
+    let pcm = if native.little_endian() { 0x8010 } else { 0x9010 };
+    let real = if native.little_endian() { 0x8120 } else { 0x9120 };
+    let size = 2*count;
+    let full = 4*count;
+    let input = native.region(work,0,size);
+    let reference = native.region(work,128,full);
+    for i in 0..count {
+        let word = match i {
+            0 { 0x8000 } 1 { 0xffff } 2 { 0 } 3 { 1 } 4 { 0x7fff }
+            _ { _draw(n,i)&0xffff }
+        };
+        native.put_u16(input,2*i,word);
+        let value = math.from_int(word^0x8000)-32768.0;
+        native.put_f32(reference,4*i,value/32768.0);
+    }
+    let src = native.view(input);
+    let bytes = native.region(out,0,size);
+    let floats = native.region(out,0,full);
+    if sdl_convert_samples(floats,native.slice(src,0,size-1),pcm,real,mode) ||
+       sdl_convert_samples(native.region(out,0,full-1),src,pcm,real,mode) ||
+       sdl_convert_samples(native.region(out,0,full+1),src,pcm,real,mode) ||
+       sdl_convert_samples(floats,src,pcm,~0,mode) || !guard(out,0) {
+        return violation(report,b"PCM transfer must have exact sample and byte counts");
+    }
+    if !sdl_convert_samples(bytes,src,pcm,pcm^0x1000,mode) || !guard(out,size) {
+        return violation(report,b"signed 16-bit endian conversion");
+    }
+    for i in 0..size {
+        if native.u8(native.view(bytes),i) != native.u8(src,i^1) {
+            return violation(report,b"PCM endian conversion moved a sample");
+        }
+    }
+    if !sdl_convert_samples(bytes,src,pcm,pcm,mode) || !native.equal(native.view(bytes),src) ||
+       !sdl_convert_samples(floats,native.view(bytes),pcm,real,mode) ||
+       !native.equal(native.view(floats),native.view(reference)) || !guard(out,full) {
+        return violation(report,b"in-place PCM expansion or normalization");
+    }
+    if !sdl_convert_samples(bytes,native.view(floats),real,pcm,mode) ||
+       !native.equal(native.view(bytes),src) || !guard(out,full) ||
+       !native.equal(native.slice(native.view(floats),size,size),native.slice(native.view(reference),size,size)) {
+        return violation(report,b"in-place PCM contraction changed a sample or its trailing bytes");
+    }
+    // Exact half steps round to even in modes 0 and 1. Mode 2 keeps
+    // the high word of the signed 32-bit result, including for negatives.
+    let half = 1.0/65536.0;
+    for i in 0..6 {
+        let value = match i {
+            0 { -2.0 } 1 { -3.0*half } 2 { -half } 3 { half } 4 { 3.0*half } _ { 2.0 }
+        };
+        native.put_f32(floats,4*i,value);
+    }
+    let clipped = native.region(work,512,12);
+    if !sdl_convert_samples(clipped,native.slice(native.view(floats),0,24),real,pcm,mode) ||
+       !guard(work,524) { return violation(report,b"PCM clipping extent"); }
+    for i in 0..6 {
+        let expected = match i {
+            0 { 0x8000 } 1 { 0xfffe } 2 { if mode == 2 { 0xffff } else { 0 } }
+            3 { 0 } 4 { if mode == 2 { 1 } else { 2 } } _ { 0x7fff }
+        };
+        if native.u16(native.view(clipped),2*i) != expected {
+            return violation(report,b"PCM ties or saturated endpoints");
+        }
+    }
+    return 0;
+}
+
+// Every signed byte is exactly representable at the wider scales.
+// Include the two endpoints and -1 even for a short generated stream.
+export fn test_kernel_signed_pcm(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let count = 5+n%60;
+    let mode = n%3;
+    let short = if native.little_endian() { 0x8010 } else { 0x9010 };
+    let wide = if native.little_endian() { 0x8020 } else { 0x9020 };
+    let real = if native.little_endian() { 0x8120 } else { 0x9120 };
+    let source = native.region(work,0,count);
+    let words = native.region(work,64,2*count);
+    let longs = native.region(work,192,4*count);
+    for i in 0..count {
+        let byte = match i {
+            0 { 0x80 } 1 { 0xff } 2 { 0 } 3 { 1 } 4 { 0x7f } _ { _draw(n,i)&255 }
+        };
+        native.put_u8(source,i,byte);
+    }
+    let src = native.view(source);
+    let dst = native.region(out,0,count);
+    let odd = 2*count-1;
+    if sdl_swap_audio(native.region(out,0,odd),native.slice(native.view(words),0,odd),2) ||
+       !guard(out,0) { return violation(report,b"incomplete PCM word"); }
+    if !sdl_convert_samples(words,src,0x8008,short,mode) ||
+       !sdl_convert_samples(longs,src,0x8008,wide,mode) {
+        return violation(report,b"signed byte expansion");
+    }
+    for i in 0..count {
+        let byte = native.u8(src,i);
+        if native.u16(native.view(words),i*2) != byte<<8 ||
+           native.u32(native.view(longs),i*4) != byte<<24 {
+            return violation(report,b"signed PCM scaling");
+        }
+    }
+    if !sdl_convert_samples(dst,native.view(words),short,0x8008,mode) ||
+       !native.equal(native.view(dst),src) || !guard(out,count) {
+        return violation(report,b"signed 16-bit to byte");
+    }
+    native.fill_u8(out,0,count,0xa5);
+    if !sdl_convert_samples(dst,native.view(longs),wide,0x8008,mode) ||
+       !native.equal(native.view(dst),src) || !guard(out,count) {
+        return violation(report,b"signed 32-bit to byte");
+    }
+    // Scalar conversion clips both ends. Mode 1 maps a quiet NaN
+    // to the minimum signed sample regardless of the payload.
+    let limits = native.region(out,128,8);
+    native.put_f32(words,0,1.0);
+    native.put_f32(words,4,-1.0);
+    if !sdl_convert_samples(limits,native.slice(native.view(words),0,8),real,wide,0) ||
+       native.u32(native.view(limits),0) != 0x7fffffff ||
+       native.u32(native.view(limits),4) != 0x80000000 || !guard(out,136) {
+        return violation(report,b"32-bit clipping endpoints");
+    }
+    native.put_u32(words,0,0x7fc00000|(n&0x3fffff));
+    if !sdl_convert_samples(native.region(out,128,4),native.slice(native.view(words),0,4),real,wide,1) ||
+       native.u32(native.view(limits),0) != 0x80000000 || !guard(out,136) {
+        return violation(report,b"32-bit NaN conversion");
+    }
+    return 0;
+}

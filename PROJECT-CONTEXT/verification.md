@@ -1737,6 +1737,14 @@ rows against `SDL_GetDefaultKeyFromScancode` and `SDL_ConvertNumpadKeycode`
 in the pinned SDL sources. Reverse lookup prefers the plain hash key to
 Shift+3. In `stdlib/sdl/src/gamepad.rv` the fallback for a scaled value
 outside the validated endpoints remains unobserved.
+Run `python3 tools/contracts.py kernel.console kernel.samples --stage 2 --cases 512 --seed 1473137 --from-draw 0 --sdk-coverage --timeout 1200`.
+In `test_kernel_pcm_overlap`, compare the expanded frame with an
+independent signed scale and check the remaining bytes after contraction.
+Mode 2 takes the high word of a signed result. The two other modes round
+ties to even. In `test_kernel_console_cells`, the reference rows include
+the blank top and bottom of each cell. A partial UTF-8 sequence must
+leave the cursor in place.
+
 Run `python3 tools/contracts.py kernel.channels kernel.samples --stage 2 --seed 317582 --cases 1024`.
 When the SDL mixer changes, check its private calls in
 `test_kernel_channel_limits` as well as the two public wrappers. The

@@ -1667,3 +1667,5 @@ Input	stdlib.webapp_service	test_webapp_service_binding	webapp.arguments webapp.
 Limits	stdlib.ui_input	test_ui_control_edges	ui.panel ui.controls ui.control ui.button ui.reset ui.hit ui.enable ui.captured ui.focused ui.action	Check adjacent controls at both coordinate limits and prevent clicks through disabled overlays
 Limits	kernel.video	test_kernel_video_crops	kernel.sdl_video_patch	Copy only the luma and chroma samples touched by a crop across eight layouts and reject short or mismatched frames
 Integrity	kernel.packed	test_kernel_packed_keyed	kernel.sdl_blit_packed	Preserve skipped RGB565 pixels and row padding during keyed copies with opposite row orders
+Limits	kernel.samples	test_kernel_pcm_overlap	kernel.sdl_convert_samples	Check in-place PCM expansion, clipping, half-step rounding and unchanged bytes after contraction
+Integrity	kernel.samples	test_kernel_signed_pcm	kernel.sdl_convert_samples kernel.sdl_swap_audio	Round-trip signed bytes through wider PCM, clip endpoints and reject partial words before writing
