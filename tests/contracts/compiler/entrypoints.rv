@@ -33,7 +33,7 @@ fn test_compiler_program_mode() -> result<unit> {
 }
 
 fn test_compiler_native_imports() -> result<unit> {
-    for name in ["time","color","glob","xml","uuid","ids","log"] {
+    for name in ["time","color","glob","xml","uuid","ids","log","compression","csv","storage","process","json","terminal","toml","wav"] {
         for embedded in [true,false] {
             let (code,_,allowed) = native_headers(program_options(0),[(name,embedded)],false,false);
             test.expect(allowed && text_contains(code,"serial::"),"standalone adapter");
@@ -41,7 +41,7 @@ fn test_compiler_native_imports() -> result<unit> {
             test.expect(scheduled && text_contains(child,"parallel::"),"child using an adapter");
         }
     }
-    for name in ["task","stats","parallel"] {
+    for name in ["task","stats","parallel","io","fs"] {
         for embedded in [false,true] {
             let feature = (name,embedded);
             let (code,_,ok) = native_headers(program_options(0),[feature],false,false);
@@ -76,14 +76,14 @@ fn test_compiler_native_imports() -> result<unit> {
         let local = ["url","unicode","env","db","syntax","time","color","glob","xml","uuid","ids","log"][n%12];
         let excluded = "encoding";
         for child in [0,3] {
-            for extra in [[(excluded,true),(local,false)],[("io",false)],[(local,false),("net",false)]] {
+            for extra in [[(excluded,true),(local,false)],[("http",false)],[(local,false),("net",false)]] {
                 let (plain,_,selected) = native_headers(program_options(child),extra,false,false);
                 test.equal(selected,false);
                 test.equal(plain,"#![forbid(unsafe_code)]\nuse rustv_std::prelude::*;\n");
             }
         }
         let sdk = ["desktop","document","lfs","process"][n%4];
-        let mut names = [("text",true),("task",false),("io",false)];
+        let mut names = [("text",true),("task",false),("http",false)];
         if n%3==0 { push(names,(sdk,false)); }
         if n%2==0 { push(names,("math",true)); }
         let (header,helper,standalone) = native_headers(program_options(0),names,false,false);

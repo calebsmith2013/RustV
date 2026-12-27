@@ -39,6 +39,13 @@ const RECORD_SELECTION: Option<fn(&'static str)> = None;
 include!("tasks.rs");
 #[path = "text_values.rs"]
 pub mod text;
+pub mod terminal;
+pub mod toml;
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+pub mod wav {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/wav_host.rs"));
+}
 pub mod time;
 pub mod uuid;
 #[allow(unused, nonstandard_style)]
@@ -47,18 +54,32 @@ pub mod xml {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/xml_host.rs"));
 }
 
-// CUIDs use the machine name as one part of their process fingerprint.
-#[cfg(unix)]
-#[allow(dead_code)]
-#[path = "platform/unix_process.rs"]
-mod unix_process;
+include!("files.rs");
 
-// Tables accept byte-preserving CSV rows without exposing file streams.
-#[allow(dead_code)]
 #[forbid(unsafe_code)]
-mod csv_format {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/csv_format_host.rs"));
+#[allow(non_upper_case_globals, non_snake_case, unused_parens)]
+pub mod compression {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/compression_host.rs"));
 }
+
+#[forbid(unsafe_code)]
+pub mod storage {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/storage_host.rs"));
+}
+
+// Use the direct record traits for typed I/O and compile the streaming
+// codec from the same RustV source used by the full SDK.
+#[allow(dead_code)]
+mod zstandard {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/zstd.rs"));
+}
+#[forbid(unsafe_code)]
+mod json_snapshot {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/json_snapshot_host.rs"));
+}
+#[path = "json/json_scan.rs"]
+mod json_scan;
+pub mod json;
 
 // In commands, encoding remains internal. The hosted module also
 // provides authenticated decryption and digest operations.

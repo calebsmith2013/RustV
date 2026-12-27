@@ -22,7 +22,7 @@ Both also include the [syntax worker](syntax/README.md). The portable
 library without the full feature leaves that worker out.
 
 [standalone.rs](standalone.rs) connects the same generated bodies to the
-standalone runtime. It uses [encoding_values.rs](encoding_values.rs) for
+standalone runtime. [files.rs](files.rs) shares process, filesystem and local stream adapters between the two builds. It uses [encoding_values.rs](encoding_values.rs) for
 scalar operations needed inside protocols and shared digests for UUIDs. The full [encoding.rs](encoding.rs)
 also provides the authenticated decryption and digest APIs.
 

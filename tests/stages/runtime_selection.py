@@ -98,6 +98,14 @@ with TemporaryDirectory(prefix="RustV entry ") as tmp:
         selection(driver, root, main, parallel=True)
         selection(driver, root, ROOT / "tests/programs/runtime/command_data.rv", serial=True)
         selection(driver, root, ROOT / "tests/programs/concurrency/command_pool.rv", parallel=True)
+        for module in ("fs", "io"):
+            main.write_text(f"use std {module}; fn main() {{}}", encoding="utf-8")
+            selection(driver, root, main, parallel=True)
+        for module in ("compression", "csv", "json", "process", "storage", "terminal", "toml", "wav"):
+            main.write_text(f"use std {module}; fn main() {{}}", encoding="utf-8")
+            selection(driver, root, main, serial=True)
+            selection(driver, root, main, other, parallel=True)
+        selection(driver, root, ROOT / "tests/programs/storage/standalone_files.rv", parallel=True)
         main.write_text(PARENT, encoding="utf-8")
         other.write_text(CHILD, encoding="utf-8")
         selection(driver, root, other, main, parallel=True)
@@ -116,9 +124,11 @@ with TemporaryDirectory(prefix="RustV entry ") as tmp:
         main.write_text("use std task; fn main() { let jobs: task.Group<int> = task.group(); }", encoding="utf-8")
         selection(driver, root, main, parallel=True)
         main.write_text("use std io; use std task; fn main() {}", encoding="utf-8")
-        selection(driver, root, main)
+        selection(driver, root, main, parallel=True)
         main.write_text("use std io; fn main() { io.stdin_terminal(); }", encoding="utf-8")
-        selection(driver, root, main, serial=False)
+        selection(driver, root, main, parallel=True)
+        main.write_text("use std io; use std net; fn main() {}", encoding="utf-8")
+        selection(driver, root, main)
         main.write_text('fn main() { print("spawn is just text"); }', encoding="utf-8")
         selection(driver, root, main, serial=True)
 

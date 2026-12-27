@@ -483,7 +483,7 @@ standalone and hosted callers use their own clock. On the Linux and Android arch
 `tests/programs/runtime/unix_process.c` and on Apple targets, use
 `stdlib/modules/platform/unix_dial.rs` for nonblocking opens and live
 listener probes. Wait for writability and check the socket error after
-an in-progress connect. Other Unix ABIs keep the hosted constructor. The
+an in-progress connect. Other Unix ABIs open a native stream on a RustV worker and set it nonblocking before use. The OS can finish the initial connection after the caller times out. The
 adapter wraps one timer around the entire `local_connect` retry
 loop, including each sleep. Zero disables that timer. `local_timeout` decodes a stream interval once
 on open or update. Read its snapshot before a timed operation, then

@@ -25,3 +25,15 @@ pub use conversions::{
 pub(crate) mod digests {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/digests.rs"));
 }
+
+use digests::rustv as hashes;
+#[cfg(not(target_family = "wasm"))]
+#[path = "hash/digest_stream.rs"]
+mod stream;
+#[cfg(not(target_family = "wasm"))]
+pub use stream::Sha1;
+#[cfg(not(target_family = "wasm"))]
+#[path = "hash/sha256_stream.rs"]
+mod stream256;
+#[cfg(not(target_family = "wasm"))]
+pub use stream256::Sha256;

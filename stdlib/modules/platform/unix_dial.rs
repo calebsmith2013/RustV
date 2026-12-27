@@ -161,10 +161,15 @@ mod native {
 )))]
 mod native {
     use super::*;
-    // Other Unix ABIs keep the hosted socket constructor.
+    // Keep the platform's native address layout on other Unix ABIs.
+    // Only the worker can block while establishing the connection.
     pub(crate) async fn open(path: &Path) -> io::Result<Option<Arc<UnixStream>>> {
-        let stream = tokio::net::UnixStream::connect(path).await?;
-        Ok(Some(Arc::new(stream.into_std()?)))
+        let address = path.to_owned();
+        rustv_std::worker(move || {
+            let stream = UnixStream::connect(address)?;
+            stream.set_nonblocking(true)?;
+            Ok(Some(Arc::new(stream)))
+        }).await
     }
 
     pub(crate) fn probe(path: &Path) -> io::Result<()> {

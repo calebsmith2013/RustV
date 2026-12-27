@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std compression;
+use std csv;
+use std fs;
+use std io;
+use std json;
+use std process;
+use std storage;
+use std terminal;
+use std toml;
+use std wav;
+
+csv struct Stock(text name, int units);
+json struct Entry(text name, int units);
+
+fn exchange(path address) -> result<unit> {
+    let some(server) = io.local_bind(address)? else { return err("busy"); };
+    if is_some(io.local_accept(server, 0)?) { return err("early connection"); }
+    let some(client) = io.local_connect(address, 5000)? else { return err("connect"); };
+    let some(peer) = io.local_accept(server, 5000)? else { return err("accept"); };
+    io.local_timeout(peer, 5);
+    if !is_err(io.local_read_line(peer, 32)) { return err("message deadline"); }
+    io.local_timeout(peer, 5000);
+    io.local_write_line(client, "雪")?;
+    if io.local_read_line(peer, 3)? != some("雪") { return err("local read"); }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let root = fs.temporary_in(path("."))?;
+    let file = fs.join(root.path, "record.jsonl");
+    let value = Entry("a\n茶", 12);
+    io.with_writer(file, |writer| io.write_json_line(writer, value))?;
+    let some(row) = io.with_reader(file, |reader| io.next_json_line::<Entry>(reader, 128))?
+        else { return err("missing record"); };
+    if row.name != value.name || row.units != 12 { return err("JSON record"); }
+
+    let table = fs.join(root.path, "sample.csv");
+    let dialect = csv.dialect();
+    let csv_output = csv.writer(some(table), dialect)?;
+    csv.write_record(csv_output, Stock("雪,\"tea\"\n茶", row.units))?;
+    csv.finish(csv_output)?;
+    let input = csv.index_memory(table, dialect)?;
+    let some(stock) = csv.read_record::<Stock>(input)? else { return err("CSV row"); };
+    if stock.name != "雪,\"tea\"\n茶" || stock.units != row.units { return err("CSV record"); }
+    let snapshot = fs.join(root.path, "snapshot.zst");
+    json.store_zstd(snapshot, row, 4096, 128)?;
+    if !is_err(json.read_zstd::<Entry>(snapshot, 4096, 2)) { return err("snapshot budget"); }
+    let restored = json.read_zstd::<Entry>(snapshot, 4096, 128)?;
+    if restored.name != value.name || restored.units != 12 { return err("snapshot"); }
+    let decoded = toml.decode::<Entry>("name = 'tea'\nunits = 12")?;
+    if decoded.name != "tea" || decoded.units != row.units { return err("TOML record"); }
+    if terminal.foreground("unsupported") != none() { return err("terminal color"); }
+    let clip = fs.join(root.path, "clip.wav");
+    let pcm = wav.encode_pcm16(44100, 1, [0.0, -0.5, 0.5])?;
+    io.with_writer(clip, |writer| io.write(writer, pcm))?;
+    if wav.info(clip)?.frames != 3 || wav.read_pcm16(clip)?[1] != -0.5 { return err("wave"); }
+    let raw = b"payload";
+    if compression.gunzip(compression.gzip(raw, 5)?, 7)? != raw ||
+       compression.unsnappy(compression.snappy(raw)?, 7)? != raw ||
+       compression.unzstd(compression.zstd(raw, 3)?, 7)? != raw {
+        return err("memory compression");
+    }
+    if !fs.entry_exists(process.executable()?)? { return err("program path"); }
+    // Keep the socket address short even when the kit lives under a deep path.
+    let some(relative) = fs.file_name(root.path) else { return err("temporary name"); };
+    exchange(fs.join(relative, "pipe"))?;
+    let app = "standalone-check";
+    storage.save(app, "message", restored.name)?;
+    if storage.load(app, "message")? != some(value.name) || !storage.remove(app, "message")? {
+        return err("save");
+    }
+    print("files");
+    ok(())
+}

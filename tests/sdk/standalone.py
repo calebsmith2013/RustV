@@ -38,8 +38,8 @@ def check(kit, work):
         except OSError:
             shutil.copy2(kit / name, sdk / name)
 
-    def run(*command, status=0):
-        result = subprocess.run(command, capture_output=True, text=True, cwd=work, timeout=180)
+    def run(*command, status=0, env=None):
+        result = subprocess.run(command, capture_output=True, text=True, cwd=work, timeout=180, env=env)
         assert result.returncode == status, (command, result.returncode, result.stdout, result.stderr)
         return result
 
@@ -115,7 +115,16 @@ fn main() {
     assert len(jobs) == 2, jobs
     assert all(events == [("INFO", "start"), ("WARN", "end")] for events in jobs.values()), jobs
 
-    for module in ("test", "net", "encoding", "mysql", "postgres", "io"):
+    shutil.copyfile(ROOT / "tests/programs/storage/standalone_files.rv", source)
+    run(compiler, "build", source, "-o", app)
+    saves = work / "saves"
+    saves.mkdir(mode=0o700)
+    env = dict(os.environ, RUSTV_STORAGE_DIR=str(saves))
+    for flag in ("RUSTV_LANTERN_PREVIEW_FILE", "RUSTV_LANTERN_RECORD", "RUSTV_LANTERN_REPLAY"):
+        env.pop(flag, None)
+    assert run(app, env=env).stdout.strip() == "files"
+
+    for module in ("test", "net", "encoding", "mysql", "postgres", "http"):
         for body in ("", "spawn sleep(1);"):
             source.write_text(f"use std {module}; fn main() {{ {body} }}", encoding="utf-8")
             issue = run(compiler, "check", source, status=1)

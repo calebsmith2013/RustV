@@ -451,7 +451,7 @@ impl Libraries {
         let mut code = String::from("#![forbid(unsafe_code)]\n");
         let standalone = !module_only && self.standalone_entry();
         let parallel = self.has_spawn || self.standard.iter().any(|name| {
-            matches!(name.as_str(), "task" | "parallel" | "stats")
+            matches!(name.as_str(), "task" | "parallel" | "stats" | "io" | "fs")
         });
         code.push_str(if standalone && parallel {
             "use rustv_std::prelude::parallel::*;\n"
@@ -491,7 +491,9 @@ impl Libraries {
             && self.standard.iter().all(|name| {
                 matches!(name.as_str(), "task" | "stats" | "parallel" | "time" | "env" |
                          "color" | "glob" | "syntax" | "xml" | "uuid" | "ids" | "log" |
-                         "db" | "unicode" | "url") ||
+                         "db" | "unicode" | "url" |
+                         "compression" | "csv" | "storage" | "process" | "io" | "fs" | "json" |
+                         "terminal" | "toml" | "wav") ||
                     (name != "encoding" && synchronous::supports(name))
             })
     }

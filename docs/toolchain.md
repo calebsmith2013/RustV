@@ -815,7 +815,13 @@ You can move the whole `build/standalone-sdk` directory. Its module list
 covers imports available to commands, including `std task`, `std stats`,
 `std parallel`, `std log`, `std time`, `std env`, `std glob`, `std ids` and `std uuid`.
 Run `build/standalone-sdk/rustv run tests/programs/concurrency/local_services.rv`
-to check clocks, identifiers, colors, file patterns, XML and syntax trees.
+to check clocks, identifiers, colors, file patterns and XML. The separate
+`tests/programs/concurrency/standalone_syntax.rv` example exercises syntax trees.
+Use `std fs`, `std io` and `std process` for files, local connections and
+child processes. The kit also provides `std terminal`, `std wav`, `std toml`, `std compression`, `std csv`, `std storage`
+and `std json`, including typed CSV, JSON lines and Zstandard snapshots.
+`make check-standalone-sdk` runs a [combined example](../tests/programs/storage/standalone_files.rv)
+with a temporary storage directory.
 
 Try the [source indexer](../tests/programs/runtime/command_data.rv)
 with `build/standalone-sdk/rustv run tests/programs/runtime/command_data.rv`.

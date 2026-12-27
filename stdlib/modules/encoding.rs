@@ -20,16 +20,6 @@ pub fn rv_open_aes256_gcm(
 }
 
 use digests::rustv as hashes;
-#[cfg(not(target_family = "wasm"))]
-#[path = "hash/digest_stream.rs"]
-mod stream;
-#[cfg(not(target_family = "wasm"))]
-pub use stream::Sha1;
-#[cfg(not(target_family = "wasm"))]
-#[path = "hash/sha256_stream.rs"]
-mod stream256;
-#[cfg(not(target_family = "wasm"))]
-pub use stream256::Sha256;
 
 pub async fn rv_sha1(bytes: Arc<[u8]>) -> String {
     hashes::rv_sha1(bytes)

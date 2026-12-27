@@ -6,5 +6,6 @@ File operations, change stamps, stream behavior and migration inputs.
 - [`file_stamp.rv`](file_stamp.rv)
 - [`file_streams.rv`](file_streams.rv)
 - [`schema_migration.rv`](schema_migration.rv)
+- [`standalone_files.rv`](standalone_files.rv) exercises local sockets, typed records, compression and saves in an isolated standalone kit.
 
 [Program index](../README.md) · [Test drivers](../../README.md)
