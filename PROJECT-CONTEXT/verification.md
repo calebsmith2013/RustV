@@ -3859,6 +3859,10 @@ and retained non-root mounts have already passed the prefix test.
 `core/database/db_client.rv` to test byte accounting with small limits.
 Keep the endpoint and wire tests in the regular database cases as well.
 Run `python3 tools/contracts.py stdlib.postgres stdlib.mysql stdlib.mssql stdlib.toml --cases 128 --seed 1287137 --sdk-coverage --timeout 2400`.
+Stop the invalid MySQL sequence at the four-byte header and the refused
+PostgreSQL login at AuthenticationOk. Additional unread bytes can produce
+a reset when the client closes. Check the rejection reason on the client
+and EOF on the peer so a timeout or truncated response cannot pass.
 The seven-column MySQL fixture has a header and two null-bitmap bytes.
 The first signed byte is at offset three. Cut PostgreSQL replies before
 ReadyForQuery and compare SQL Server RPC bodies after stripping each

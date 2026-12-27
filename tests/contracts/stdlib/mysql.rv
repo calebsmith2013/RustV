@@ -166,7 +166,9 @@ fn my_server(MyFixture script) -> result<unit> {
         if script.scenario == 2 {
             my_write(peer, wire.concat(hex"ff2804", b"private_sentinel"), 1)?;
         } else if script.scenario == 3 {
-            my_write(peer, hex"000700000000000000000000", 2)?;
+            // A wrong sequence is final at the four-byte header. A body
+            // left unread when the client closes can reset the peer.
+            net.tcp_write(peer, hex"0c000002", MY_MS)?;
         } else {
             my_write(peer, hex"000700000000000000000000", 1)?;
             test.equal(my_read(peer, 0)?, hex"17070000000001000000");
@@ -202,6 +204,7 @@ fn test_mysql_session() -> result<unit> {
             let conn = mysql.connect(server, "fixture_password")?;
             let err(reason) = mysql.execute(conn, command, MY_MS) else { return err("invalid response accepted"); };
             if i == 2 { test.equal(reason, "MySQL error 1064"); }
+            if i == 3 { test.equal(reason, "invalid MySQL packet header"); }
             test.expect(is_err(net.tcp_write(conn, b"x", MY_MS)), "invalid response left socket open");
             mysql.close(conn);
         }
@@ -222,6 +225,7 @@ fn test_mysql_session() -> result<unit> {
         let link = mysql.connect(addr,"fixture_password")?;
         let alias = link;
         let err(issue) = mysql.execute(link,command,MY_MS+n%997) else { return err("accepted response"); };
+        if scenario == 3 { test.equal(issue, "invalid MySQL packet header"); }
         test.expect(!text_contains(issue,"private_sentinel"), "server detail");
         test.expect(is_err(net.tcp_write(alias,b"ignored",MY_MS)), "stale alias");
         mysql.close(alias);

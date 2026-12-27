@@ -126,12 +126,20 @@ fn test_postgres_session() -> result<unit> {
         let some(done) = task.next(jobs)? else { return err("missing server"); };
         done?;
     }
-    for reply in [login, pg_message(b"R", hex"00000003")?, pg_message(b"R", hex"0000000a00")?] {
+    // Authentication fails before ReadyForQuery. Keep that extra message
+    // out of the receive buffer so close still produces EOF on the peer.
+    let trust = pg_message(b"R", hex"00000000")?;
+    for reply in [trust, pg_message(b"R", hex"00000003")?, pg_message(b"R", hex"0000000a00")?] {
         let room = net.tcp_listen("127.0.0.1:0")?;
         let jobs = task.group();
         task.submit(jobs, PgFixture(room, reply, []), pg_server);
         let server = db.local(parse_int(text_split(room.address, ":")[1])?, "me", "demo", PG_MS)?;
-        test.expect(is_err(postgres.connect(server, "fixture")), "authentication requirement ignored");
+        let err(reason) = postgres.connect(server, "fixture") else {
+            return err("authentication requirement ignored");
+        };
+        if reply == trust {
+            test.equal(reason,"PostgreSQL requires verified SCRAM-SHA-256 or explicit passwordless access");
+        }
         let some(done) = task.next(jobs)? else { return err("missing server"); };
         done?;
     }
