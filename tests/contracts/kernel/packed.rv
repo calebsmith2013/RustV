@@ -101,3 +101,61 @@ export fn test_kernel_generated_rows(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+// Keyed 16-bit copies use the scalar pixel loop. The first pixel of
+// every row matches the key and the second differs by exactly one bit.
+export fn test_kernel_packed_keyed(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let w = 2+_draw(n,0)%13;
+    let h = 2+_draw(n,1)%5;
+    let sp = 2*w+_draw(n,2)%5;
+    let dp = 2*w+1+_draw(n,3)%5;
+    let size = sp*(h-1)+2*w;
+    let total = dp*(h-1)+2*w;
+    let from = SdlRows(SdlPlane(w,h,sp),n%2 == 0);
+    let to = SdlRows(SdlPlane(w,h,dp),n%2 != 0);
+    let rgb = pixel_format(work,0,0x15151002);
+    let bgr = pixel_format(work,32,0x15551002);
+    let key = n&0xffff;
+    let op = SdlCopy(1024,0xffffffff,key);
+    let pixels = native.region(work,64,size);
+    for y in 0..h {
+        for x in 0..w {
+            let word = if x == 0 { key } else if x == 1 { key^1 } else { _draw(n,4+y*w+x)&0xffff };
+            native.put_u16(pixels,y*sp+2*x,word);
+        }
+    }
+    let src = native.view(pixels);
+    let dst = native.region(out,0,total);
+    if sdl_blit_packed(native.slice(src,0,size-1),from,rgb,dst,to,bgr,op,false) ||
+       sdl_blit_packed(src,from,rgb,native.region(dst,0,total-1),to,bgr,op,true) ||
+       sdl_blit_packed(src,from,native.slice(rgb,0,31),dst,to,bgr,op,true) ||
+       !guard(out,0) {
+        return violation(report,b"short keyed input, destination or pixel format");
+    }
+    for pass in 0..2 {
+        let format = if pass == 0 { rgb } else { bgr };
+        native.fill_u8(out,0,total,0xa5);
+        if !sdl_blit_packed(src,from,rgb,dst,to,format,op,n%3 == 0) || !guard(out,total) {
+            return violation(report,b"keyed copy with exact final row");
+        }
+        for y in 0..h {
+            for x in 0..w {
+                let word = native.u16(src,(h-1-y)*sp+2*x);
+                let swap = ((word&31)<<11)|(word&0x07e0)|(word>>11);
+                let expected = if word == key { 0xa5a5 } else if pass == 0 { word } else { swap };
+                if native.u16(native.view(dst),y*dp+2*x) != expected {
+                    return violation(report,b"keyed RGB565 preservation, channel order or row direction");
+                }
+            }
+            if y+1 < h {
+                for i in 2*w..dp {
+                    if native.u8(native.view(dst),y*dp+i) != 0xa5 {
+                        return violation(report,b"keyed copy changed row padding");
+                    }
+                }
+            }
+        }
+    }
+    return 0;
+}

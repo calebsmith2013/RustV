@@ -381,3 +381,65 @@ export fn test_kernel_video_colors(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+// Start with a clean destination. For each luma pixel in the crop,
+// mark its own sample and the chroma samples it shares with neighbors.
+// Include both bytes of P010 and leave odd-width dummy pixels alone.
+export fn test_kernel_video_crops(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let w = if n == 0 { 7 } else { 1+_draw(n,0)%11 };
+    let h = if n == 0 { 5 } else { 1+_draw(n,1)%9 };
+    let x = if n == 0 { 1 } else { _draw(n,2)%w };
+    let y = if n == 0 { 1 } else { _draw(n,3)%h };
+    let width = if n%3 == 0 { w-x } else { 1+_draw(n,4)%(w-x) };
+    let height = if n%3 == 0 { h-y } else { 1+_draw(n,5)%(h-y) };
+    let area = SdlRect(math.i64_from_bits(x),math.i64_from_bits(y),
+                       math.i64_from_bits(width),math.i64_from_bits(height));
+    let count = if n == 0 { 8 } else { 1 };
+    for k in 0..count {
+        let id = if n == 0 { k } else { n%8 };
+        let format = trial_fourcc(id);
+        let a = trial_grid(id,w,h,_draw(n,6)%3);
+        let b = trial_grid(id,w,h,3+_draw(n,7)%3);
+        let from = SdlPlane(w,h,a.pitch);
+        let to = SdlPlane(w,h,b.pitch);
+        let pixels = native.region(work,0,a.size);
+        let expected = native.region(work,512,b.size);
+        for i in 0..a.size {
+            let value = _draw(n,i+8)&255;
+            native.put_u8(pixels,i,if value == 0xa5 { 0x5a } else { value });
+        }
+        let src = native.view(pixels);
+        native.fill_u8(expected,0,b.size,0xa5);
+        native.fill_u8(out,0,512,0xa5);
+        let dst = native.region(out,0,b.size);
+        let step = if a.deep { 2 } else { 1 };
+        for row in y..y+height {
+            for col in x..x+width {
+                for c in 0..3 {
+                    let cx = if c == 0 { col } else { col/2 };
+                    let cy = if c == 0 || a.packed { row } else { row/2 };
+                    let read = trial_yuv_offset(a,h,c,cx,cy);
+                    let write = trial_yuv_offset(b,h,c,cx,cy);
+                    native.copy(expected,write,src,read,step);
+                }
+            }
+        }
+        let beyond = SdlRect(math.i64_from_bits(w),0i64,1i64,1i64);
+        if sdl_video_patch(format,native.slice(src,0,a.size-1),from,dst,to,area) ||
+           sdl_video_patch(format,src,from,native.region(out,0,b.size-1),to,area) ||
+           sdl_video_patch(0,src,from,dst,to,area) ||
+           sdl_video_patch(format,src,from,dst,SdlPlane(w+1,h,b.pitch),area) ||
+           sdl_video_patch(format,src,from,dst,SdlPlane(w,h-1,b.pitch),area) ||
+           sdl_video_patch(format,src,from,dst,to,SdlRect(0i64,0i64,0i64,1i64)) ||
+           sdl_video_patch(format,src,from,dst,to,SdlRect(-1i64,0i64,1i64,1i64)) ||
+           sdl_video_patch(format,src,from,dst,to,beyond) || !guard(out,0) {
+            return violation(report,b"video crop shape, span or write before rejection");
+        }
+        if !sdl_video_patch(format,src,from,dst,to,area) ||
+           !native.equal(native.view(dst),native.view(expected)) || !guard(out,b.size) {
+            return violation(report,b"video crop, shared chroma sample or row padding");
+        }
+    }
+    return 0;
+}

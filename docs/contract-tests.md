@@ -3639,6 +3639,17 @@ between rows and leave the entire output untouched when the source or
 destination is one byte short. P010 samples use the upper ten bits
 of each word. Changes to the low six bits must leave the colors intact.
 
+Replay `0` in `kernel.video` to patch a crop starting at (1, 1) in
+all eight layouts. The reference updates each pixel and the chroma
+samples it shares. The rest of the frame, including row padding, must
+stay unchanged. The [packed tests](../tests/contracts/kernel/packed.rv)
+copy RGB565 rows in reverse order. They skip a pixel that matches
+the color key and copy a neighbor that differs by one bit.
+
+```sh
+python3 tools/contracts.py kernel.video kernel.packed --stage 2 --cases 512 --seed 1468137 --from-draw 0
+```
+
 The [alpha tests](../tests/contracts/kernel/alpha.rv) check channel
 rounding, color keys and palette remapping with reversed source rows.
 The [BMP tests](../tests/contracts/kernel/bmp.rv) check short headers,

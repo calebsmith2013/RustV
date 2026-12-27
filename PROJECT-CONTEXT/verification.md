@@ -2702,6 +2702,13 @@ in the second byte. The conversion API preserves embedded NULs and must
 round-trip complete scalars. Use a checked transfer size for allocations,
 since the texture ABI truncates products to 32 bits.
 
+Run `python3 tools/contracts.py kernel.video kernel.packed --stage 2 --cases 512 --seed 1468137 --from-draw 0 --sdk-coverage --timeout 1200`.
+In `test_kernel_video_crops`, mark samples by visiting each pixel so
+the reference handles shared chroma independently of the row spans
+used by `sdl_video_patch`. For `test_kernel_packed_keyed`, end the
+buffer after the last pixel. A full trailing pitch would conceal a
+one-byte deficit.
+
 Run `python3 tools/contracts.py kernel.video kernel.alpha kernel.bmp --stage 2 --sdk-coverage --cases 1024 --seed 471179`.
 In `tests/contracts/kernel/video.rv` fill the source and expected buffer
 from the same grid with different padding. Keep the P010 low byte for a
