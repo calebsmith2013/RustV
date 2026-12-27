@@ -1876,7 +1876,11 @@ one-based links to payload offsets. Only a new link needs more storage.
 Call the owning mutation directly. Passing an index clone through a match
 can cause a full link copy. Check `stdlib/modules/tests/unit/task_cache.rs`.
 Check `python3 tools/contracts.py stdlib.task_policy` for free-slot reuse,
-eviction and disabled caches. `stdlib/modules/task/task_cache.rv`
+eviction and disabled caches. Register public adapters in `NATIVE_INTERFACES`
+in `tools/docs_api.py` before loading their internal RustV state functions.
+Type-first fields supply the record layout too. Run
+`python3 tools/standard_signatures.py` and `python3 tests/compiler/stdlib_sources.py`
+after moving an adapter. `stdlib/modules/task/task_cache.rv`
 drops displaced native values after releasing their guards, which lets
 a destructor safely access its owner. `tests/programs/concurrency/task_pool.rs` covers reentry
 and `tests/contracts/stdlib/task.rv` compares operations to a list model.

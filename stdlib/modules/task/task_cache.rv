@@ -146,8 +146,8 @@ impl<T> Clone for Slot<T> {
 
 #[derive(Clone)]
 pub struct ReadSlot<T> {
-    pub p_revision: u64,
-    pub p_value: Option<T>,
+    pub u64 p_revision,
+    pub Option<T> p_value,
 }
 
 impl<T> Default for Slot<T> {

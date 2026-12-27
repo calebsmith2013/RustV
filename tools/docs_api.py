@@ -564,6 +564,16 @@ def rust_records(group, source, selected, *, native=False):
             yield type_name(group, name), fields
 
 
+NATIVE_INTERFACES = {
+    "color": ("adapter.rv",),
+    "http": ("http_server.rv",),
+    "qr": ("adapter.rv",),
+    "raster": ("adapter.rv", "filters.rv"),
+    "sdl": ("adapter.rv",),
+    "task": ("task_cache.rv",),
+}
+
+
 def collect(*, records=None, rustv_functions=None):
     """Collect signatures, optionally recording fields and std functions defined in RustV."""
     index = {}
@@ -633,22 +643,13 @@ def collect(*, records=None, rustv_functions=None):
         else:
             source = (STDLIB / f"{group}.rs").read_text()
         add_rust(group, source, "standard", directory)
-        if group in ("color", "qr", "raster", "sdl"):
-            # Read native signatures before the portable kernels so public
-            # records retain the same display names across host profiles.
-            adapter = (STDLIB / group / "adapter.rv").read_text()
-            if group == "raster":
-                adapter += "\n" + (STDLIB / group / "filters.rv").read_text()
+        # Read public type-first declarations before their portable kernels.
+        # Internal adapters have no public namespace of their own.
+        for file in NATIVE_INTERFACES.get(group, ()):
+            adapter = (STDLIB / group / file).read_text()
             add(group, rust_exports(adapter, native=True))
             if records is not None:
                 records.update(rust_records(group, adapter, None, native=True))
-        if group == "http":
-            # Native RustV wraps the generic policy callbacks and owns the
-            # public listener address. Read its type-first declarations.
-            server = (STDLIB / "http/http_server.rv").read_text()
-            add(group, rust_exports(server, native=True))
-            if records is not None:
-                records.update(rust_records(group, server, None, native=True))
         if group == "error":
             # The compiler inserts a source location at each call site.
             add(group, [("here", [], [], "Location"),

@@ -44,6 +44,9 @@ def main():
     assert not functions["encoding"]["other"]
     assert len(functions["crypto"]["rustv"]) == 11 and not functions["crypto"]["other"]
     assert not {"crypto.SigningKey", "crypto.Sealed"} & {item["name"] for item in api}
+    assert records["task.ReadSlot"] == ["int revision", "option<T> value"]
+    cache = next(item for item in api if item["name"] == "task.cache_get")
+    assert cache["types"] == ["task.Cache<T>", "text"] and cache["returns"] == "option<T>", cache
     assert records["crypto.Sealed"] == ["bytes nonce", "bytes data"]
     assert not records.get("crypto.SigningKey")
     assert {"encoding.bytes", "encoding.text", "encoding.base64", "encoding.hex", "encoding.sha1",
