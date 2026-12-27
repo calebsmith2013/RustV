@@ -19,11 +19,6 @@ pub fn rv_open_aes256_gcm(
     Box::pin(super::crypto::rv_open_aes256_gcm(key, nonce, sealed, associated))
 }
 
-// The synchronous module reads borrowed file chunks with no asynchronous
-// callback per byte. Native files and in-memory programs share all rounds.
-pub(crate) mod digests {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/digests.rs"));
-}
 use digests::rustv as hashes;
 #[cfg(not(target_family = "wasm"))]
 #[path = "hash/digest_stream.rs"]

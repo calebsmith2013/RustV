@@ -812,7 +812,10 @@ build/joined
 ```
 
 You can move the whole `build/standalone-sdk` directory. Its module list
-covers imports available to commands, including `std math`, `std seq`, `std task` and `std stats`.
+covers imports available to commands, including `std task`, `std stats`,
+`std parallel`, `std log`, `std time`, `std env`, `std glob`, `std ids` and `std uuid`.
+Run `build/standalone-sdk/rustv run tests/programs/concurrency/local_services.rv`
+to check clocks, identifiers, colors, file patterns, XML and syntax trees.
 Tasks launched with `spawn` can call these modules too. See
 [how the compiler chooses a runtime](#startup-for-short-commands).
 
@@ -1101,7 +1104,7 @@ The compiler chooses the runtime for the whole program. Adding `spawn`
 anywhere in those sources starts workers on demand for child tasks.
 The main function stays on the calling thread. Other workers handle
 blocking operations while RustV schedules timers and runnable children.
-Importing `std task` or `std stats` selects the parallel driver even
+Importing `std task`, `std parallel` or `std stats` selects the parallel driver even
 without `spawn`. Groups, channels and table summaries can start work
 while the main function waits. For example, run
 `build/standalone-sdk/rustv run tests/programs/concurrency/task_stats.rv`

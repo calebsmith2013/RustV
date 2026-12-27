@@ -19,3 +19,9 @@ pub use conversions::{
     rv_base64, rv_decode64, rv_decode_utf16, rv_hex, rv_hex_int, rv_hex_upper, rv_read_uint_be,
     rv_read_uint_le, rv_u64_le, rv_uint_be, rv_uint_le, rv_unhex,
 };
+
+// The synchronous module reads borrowed file chunks with no asynchronous
+// callback per byte. Native files and in-memory programs share all rounds.
+pub(crate) mod digests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/digests.rs"));
+}

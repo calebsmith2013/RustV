@@ -25,8 +25,12 @@ fn native_headers(ProgramMode program, list<(text,bool)> modules, bool shared, b
     for (name,embedded) in modules {
         // Task and statistics operations can launch work without a spawn
         // expression. Poll the parent on the same clock as its children.
-        if name=="task" || name=="stats" { parallel = true; }
-        else if !embedded || name=="url" || name=="unicode" || name=="encoding" { standalone = false; }
+        let local = name=="time" || name=="env" || name=="glob" || name=="color" ||
+            name=="uuid" || name=="ids" || name=="syntax" || name=="xml" || name=="log";
+        if name=="task" || name=="stats" || name=="parallel" { parallel = true; }
+        else if !local && (!embedded || name=="url" || name=="unicode" || name=="encoding") {
+            standalone = false;
+        }
         if name=="desktop" || name=="document" || name=="lfs" || name=="process" { location = true; }
     }
     let mut header = "#![forbid(unsafe_code)]\n";

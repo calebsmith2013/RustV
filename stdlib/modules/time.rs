@@ -3,8 +3,11 @@
 mod clock {
     mod host {
         pub(super) async fn rv_elapsed_clock() -> (u64, u64) {
-            static START: std::sync::OnceLock<tokio::time::Instant> = std::sync::OnceLock::new();
-            let elapsed = START.get_or_init(tokio::time::Instant::now).elapsed();
+            // Read both endpoints from the driver polling this future.
+            use rustv_std::budget::{now, Instant};
+            static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+            let current = now();
+            let elapsed = current.saturating_duration_since(*START.get_or_init(|| current));
             (elapsed.as_secs(), elapsed.subsec_nanos().into())
         }
 

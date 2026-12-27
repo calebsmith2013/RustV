@@ -77,6 +77,18 @@ with TemporaryDirectory(prefix="RustV entry ") as tmp:
             main.write_text(f"use std {module}; fn main() {{}}", encoding="utf-8")
             selection(driver, root, main, serial=False)
 
+        services = ROOT / "tests/programs/concurrency/local_services.rv"
+        selection(driver, root, services, serial=True)
+        selection(driver, root, services, other, parallel=True)
+        subprocess.run([driver, "build", services, "-o", app], check=True, timeout=120)
+        assert run(app) == (0, b"utilities\n", b"")
+        main.write_text('use std log; fn main() { log.debug("root"); }', encoding="utf-8")
+        selection(driver, root, main, serial=True)
+        selection(driver, root, main, other, parallel=True)
+        subprocess.run([driver, "build", main, "-o", app], check=True, timeout=120)
+        assert run(app) == (0, b"", b"DEBUG [task=main] root\n")
+        main.write_text("use std parallel; fn main() {}", encoding="utf-8")
+        selection(driver, root, main, parallel=True)
         main.write_text(PARENT, encoding="utf-8")
         other.write_text(CHILD, encoding="utf-8")
         selection(driver, root, other, main, parallel=True)

@@ -17,7 +17,7 @@ for controlled-clock tests.
 
 [standalone.rs](standalone.rs) connects the same generated bodies to the
 standalone runtime. It uses [encoding_values.rs](encoding_values.rs) for
-scalar operations needed inside protocols. The full [encoding.rs](encoding.rs)
+scalar operations needed inside protocols and shared digests for UUIDs. The full [encoding.rs](encoding.rs)
 also provides the authenticated decryption and digest APIs.
 
 | Boundary | Files |

@@ -33,7 +33,15 @@ fn test_compiler_program_mode() -> result<unit> {
 }
 
 fn test_compiler_native_imports() -> result<unit> {
-    for name in ["task","stats"] {
+    for name in ["time","env","color","glob","syntax","xml","uuid","ids","log"] {
+        for embedded in [true,false] {
+            let (code,_,allowed) = native_headers(program_options(0),[(name,embedded)],false,false);
+            test.expect(allowed && text_contains(code,"serial::"),"standalone adapter");
+            let (child,_,scheduled) = native_headers(program_options(3),[(name,embedded)],false,false);
+            test.expect(scheduled && text_contains(child,"parallel::"),"child using an adapter");
+        }
+    }
+    for name in ["task","stats","parallel"] {
         for embedded in [false,true] {
             let feature = (name,embedded);
             let (code,_,ok) = native_headers(program_options(0),[feature],false,false);

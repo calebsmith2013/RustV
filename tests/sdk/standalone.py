@@ -2,6 +2,7 @@
 """Link commands with only the standalone kit's four local libraries."""
 from pathlib import Path
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -74,10 +75,37 @@ def check(kit, work):
     assert run(app).stdout.splitlines() == [f"joined {n}" for n in (3, 0, 1, 2)] + ["done"]
 
     for name, expected in (("task_jobs", "tasks"), ("task_scope", "scoped"),
-                           ("task_pools", "pool scopes"), ("task_stats", "ok")):
+                           ("task_pools", "pool scopes"), ("task_stats", "ok"),
+                           ("parallel", "parallel iterators"), ("local_services", "utilities")):
         shutil.copyfile(callbacks.with_name(name + ".rv"), source)
         run(compiler, "build", source, "-o", app)
         assert run(app).stdout.strip() == expected, name
+
+    source.write_text("""use std log;
+fn worker() {
+    log.info("start");
+    sleep(2);
+    log.warn("end");
+}
+fn main() {
+    log.error("root");
+    spawn worker();
+    spawn worker();
+}
+""", encoding="utf-8")
+    run(compiler, "build", source, "-o", app)
+    result = run(app)
+    assert not result.stdout, result
+    root, *lines = result.stderr.splitlines()
+    assert root == "ERROR [task=main] root", result
+    jobs = {}
+    for line in lines:
+        match = re.fullmatch(r"(INFO|WARN) \[task=([0-9]+)\] (start|end)", line)
+        assert match, line
+        level, label, message = match.groups()
+        jobs.setdefault(label, []).append((level, message))
+    assert len(jobs) == 2, jobs
+    assert all(events == [("INFO", "start"), ("WARN", "end")] for events in jobs.values()), jobs
 
     for module in ("test", "net", "encoding", "url", "unicode", "io"):
         for body in ("", "spawn sleep(1);"):

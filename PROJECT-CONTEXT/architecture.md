@@ -475,13 +475,21 @@ imports for `rv_sdk_path` even when the scheduler choice is known. Run
 
 Import either `serial` or `parallel` from `stdlib/prelude.rs` by glob
 to preserve shadowing. The parent in both modes stays on the caller.
-Standalone imports of `std task` or `std stats` select the parallel
+Standalone imports of `std task`, `std parallel` or `std stats` select the parallel
 driver even without `spawn`. `stats.describe` can call `task.map_limit`
 with two or more columns at 1,024 rows. Test this through
 `tests/programs/concurrency/task_stats.rv` with the stage checks and
 `make check-standalone-sdk`. A service import anywhere in the source
 still selects the shared runtime. Only the full kit records test clock
 selections. Both libraries include `stdlib/modules/tasks.rs`.
+
+The serial set includes adapters for environment values, time, identifiers,
+color, globbing, XML, syntax trees and logging. Verify labels in two
+suspended child tasks with `make check-standalone-sdk`. `stdlib/modules/time.rs` reads
+elapsed time through the driver clock to preserve controlled clocks in
+hosted tests. Check `tests/programs/concurrency/local_services.rv` on
+its own and together with a source that spawns a child. Both cases are
+part of `tests/stages/runtime_selection.py`.
 The RustV loop in `core/runtime/blocking_jobs.rv` polls one future. The
 adapter in `stdlib/modules/task/task_serial.rv` keeps a private pending bit
 and condition variable. A wake before the wait is retained, duplicate wakes

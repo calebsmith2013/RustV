@@ -2,6 +2,7 @@
 //! Native modules for programs that drive their own main and child tasks.
 //! Keep this set in sync with the compiler's standalone import checks.
 extern crate self as rustv_modules;
+use rustv_std::RvList;
 mod native_core {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/native_core.rs"));
 }
@@ -10,11 +11,20 @@ include!(concat!(env!("RUSTV_CORE_DIR"), "/shared_modules.rs"));
 // Full file adapters also use private search and OS error helpers here.
 #[allow(dead_code)]
 pub mod bytes;
+#[forbid(unsafe_code)]
+pub mod color {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/color_host.rs"));
+}
+pub mod env;
 #[allow(dead_code)]
 pub mod error;
+pub mod glob;
+pub mod ids;
 pub mod iter;
+pub mod log;
 #[path = "math_values.rs"]
 pub mod math;
+pub mod parallel;
 use rustv_temp::entropy;
 #[path = "random/random_stream.rs"]
 mod random_stream;
@@ -27,10 +37,24 @@ pub mod seq;
 pub mod stats {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/stats_host.rs"));
 }
+pub mod syntax;
 const RECORD_SELECTION: Option<fn(&'static str)> = None;
 include!("tasks.rs");
 #[path = "text_values.rs"]
 pub mod text;
+pub mod time;
+pub mod uuid;
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+pub mod xml {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/xml_host.rs"));
+}
+
+// CUIDs use the machine name as one part of their process fingerprint.
+#[cfg(unix)]
+#[allow(dead_code)]
+#[path = "platform/unix_process.rs"]
+mod unix_process;
 
 // Tables accept byte-preserving CSV rows without exposing file streams.
 #[allow(dead_code)]

@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std color;
+use std env;
+use std glob;
+use std ids;
+use std syntax;
+use std time;
+use std uuid;
+use std xml;
+
+fn main() -> result<unit> {
+    if env.os()=="" || env.process_id()==0 { return err("system"); }
+    let first = time.monotonic_ms();
+    time.sleep(2);
+    if time.monotonic_ms()<first || time.parse_rfc3339("1970-01-01T01:00:00+01:00")?!=0 {
+        return err("clock");
+    }
+    if uuid.version(uuid.v4())!=4 || uuid.version(uuid.v7())!=7 { return err("clock and entropy"); }
+    let named = uuid.v5(uuid.namespace("DNS")?, b"example.com");
+    if uuid.hyphenated(named)!="cfbff0d1-9375-5685-968c-48ce8b15ae17" { return err("name"); }
+    let id = ids.ulid_text(ids.ulid());
+    if ids.ulid_text(ids.parse_ulid(id)?)!=id { return err("identifier"); }
+    if !glob.matches_segments("???","雪") { return err("glob"); }
+    if color.hex(color.rgb(255,0,0))!="#ff0000" { return err("color"); }
+    if xml.elements("<root><item/></root>")?!=["root","item"] { return err("markup"); }
+    let tree = syntax.parse("rust","fn example() { value(); }")?;
+    if list_len(syntax.nodes(tree,["function_item"],2))!=1 { return err("syntax"); }
+    print("utilities");
+    ok(())
+}
