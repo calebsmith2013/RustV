@@ -97,6 +97,7 @@ with tempfile.TemporaryDirectory() as td:
     assert "tokio-rustls" not in resolved
     assert {"rustls", "rustls-platform-verifier"} <= resolved
     assert "webpki-roots" not in resolved
+    assert resolved.isdisjoint({"rustix", "errno", "linux-raw-sys"})
     # webpki-root-certs remains a transitive input to the platform verifier.
     # Check the exact separate data used for the bundled TCP and WSS roots.
     assert hashlib.sha256((ROOT / "core/net/web_roots.bin").read_bytes()).hexdigest() == (
