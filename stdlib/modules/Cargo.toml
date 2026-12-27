@@ -43,7 +43,3 @@ rustls-platform-verifier = { version = "=0.7.1", optional = true }
 url = { version = "=2.5.9", optional = true }
 
 git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2", "https", "ssh"], optional = true }
-
-[dev-dependencies]
-# Use an in-memory peer for deterministic suspension and cancellation.
-tokio = { version = "1", features = ["io-util", "sync"] }

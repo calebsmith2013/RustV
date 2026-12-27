@@ -238,7 +238,7 @@ changed the macOS `libc` feature set and linked a second Tokio whose reactor
 was never entered. The RustV ZIP package needs no extra host feature. Check the
 target Tokio filename against the kit before packaging. Run
 `python3 tests/sdk/sdk_package_list.py` for a mismatched runtime fixture.
-Run `python3 tests/sdk/vendor_sources.py` to compare both Tokio dependency trees offline. Base and native builds rely on `net/socket_io.rv` for borrowed reads, writes and duplex streams. Only `portable-data` and in-memory test peers select Tokio `io-util`. Check the actual normal edges because dev dependencies also appear in the lockfile. Other platforms can still resolve `bytes` through `combine`.
+Run `python3 tests/sdk/vendor_sources.py` to compare both Tokio dependency trees offline. Base and native builds rely on `net/socket_io.rv` for borrowed reads, writes and duplex streams. Only `portable-data` selects Tokio `io-util`. Compare the runtime and unit test dependency trees since the lockfile includes both. In-memory peers live in `tests/programs/runtime/socket_pair_tests.rv`. Other platforms can still resolve `bytes` through `combine`.
 The optional client no longer pulls in ICU. The base kit needs no extra
 `syn` build features to match the transport.
 `tools/target_matrix.py` extracts the client subset. The server remains

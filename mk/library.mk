@@ -361,7 +361,8 @@ build/qr_host.rs: stdlib/modules/qr/adapter.rv
 IMAGE_ADAPTERS := build/color_host.rs build/qr_host.rs build/raster_host.rs build/raster_filters.rs
 NATIVE_ADAPTERS += build/storage_host.rs
 NATIVE_ADAPTERS += $(SDL_ADAPTERS) $(IMAGE_ADAPTERS) build/rustv_audio.rs build/rustv_audio_device.rs $(PCM_DRIVERS)
-NATIVE_ADAPTERS += $(PACKAGE_ADAPTERS) $(PACKAGE_TESTS)
+build/socket_pair_tests.rs: tests/programs/runtime/socket_pair_tests.rv
+NATIVE_ADAPTERS += $(PACKAGE_ADAPTERS) $(PACKAGE_TESTS) build/socket_pair_tests.rs
 NATIVE_ADAPTERS += build/compression_host.rs build/gzip_memory.rs
 $(NATIVE_ADAPTERS): build/rustv-import $(GENERATOR_RULES)
 	$(call emit_source,build/rustv-import --project lower $(filter %.rv,$^),,,stdout)

@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::task::{rv_channel_of, rv_close, rv_receive, rv_send};
 use std::{future::pending, process::ExitCode, time::Duration};
-use tokio::sync::oneshot;
+use super::task_buffer::{channel as signal, error::TryRecvError, Sender};
 
-struct Capture(Option<oneshot::Sender<()>>);
+struct Capture(Sender<()>);
 
 impl Drop for Capture {
     fn drop(&mut self) {
-        let _ = self.0.take().unwrap().send(());
+        let _ = self.0.try_send(());
     }
 }
 
 async fn lifetime(explicit: bool) {
     let channel = rv_channel_of::<u64>(1).await.unwrap();
-    let (started, ready) = oneshot::channel();
-    let (release, mut finished) = oneshot::channel();
-    let guard = Capture(Some(release));
+    let (started, mut ready) = signal(1);
+    let (release, mut finished) = signal(1);
+    let guard = Capture(release);
     let sender = channel.p_sender;
     let first = channel.p_receiver.producing(Box::pin(async move {
         rv_send(sender.clone(), 42).await.unwrap();
-        started.send(()).unwrap();
+        started.try_send(()).unwrap();
         // Space is unavailable. Even if closing wakes the blocked send,
         // this producer will only finish when its receiver aborts it.
         let _ = rv_send(sender, 73).await;
@@ -28,20 +28,20 @@ async fn lifetime(explicit: bool) {
     }));
     let last = first.clone();
     drop(first);
-    ready.await.unwrap();
+    ready.recv().await.unwrap();
     assert!(matches!(
         finished.try_recv(),
-        Err(oneshot::error::TryRecvError::Empty)
+        Err(TryRecvError::Empty)
     ));
     if explicit {
         rv_close(last.clone()).await;
         rv_close(last.clone()).await;
-        finished.await.unwrap();
+        finished.recv().await.unwrap();
         assert_eq!(rv_receive(last.clone()).await, Some(42));
         assert_eq!(rv_receive(last).await, None);
     } else {
         drop(last);
-        finished.await.unwrap();
+        finished.recv().await.unwrap();
     }
 }
 
@@ -66,16 +66,16 @@ fn hosted_streams_release_even_before_the_first_poll() {
             lifetime(false).await;
             lifetime(true).await;
             let queue = rv_channel_of::<u32>(1).await.unwrap();
-            let (release, finished) = oneshot::channel();
-            let capture = Capture(Some(release));
-            let (started, check) = oneshot::channel();
+            let (release, mut finished) = signal(1);
+            let capture = Capture(release);
+            let (started, mut check) = signal(1);
             let receiver = queue.p_receiver.producing(Box::pin(async move {
-                started.send(()).unwrap();
+                started.try_send(()).unwrap();
                 drop(capture);
             }));
             drop(receiver);
-            finished.await.unwrap();
-            assert!(check.await.is_err());
+            finished.recv().await.unwrap();
+            assert!(check.recv().await.is_none());
         })
         .await
         .unwrap();

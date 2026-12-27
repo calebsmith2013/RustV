@@ -99,6 +99,12 @@ pub mod iter;
 pub mod uuid;
 #[path = "math_values.rs"]
 pub mod math;
+#[cfg(test)]
+#[forbid(unsafe_code)]
+mod socket_pair {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/socket_pair_tests.rs"));
+}
+
 // Native loopback servers share the transport. The WebAssembly SDK
 // imports the HTTP codec directly and has no socket runtime.
 #[doc(hidden)]

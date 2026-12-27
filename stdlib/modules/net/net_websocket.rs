@@ -383,7 +383,7 @@ pub(super) async fn rv_ws_disconnect(socket: WebSocket) {
 mod tests {
     use super::super::{rv_ws_binary, rv_ws_receive, rv_ws_text};
     use super::*;
-    use tokio::io::{duplex, AsyncReadExt};
+    use crate::socket_pair::{duplex, TestRead};
 
     #[test]
     fn incomplete_and_coalesced_frames_share_one_buffer() {

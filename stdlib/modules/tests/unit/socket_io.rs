@@ -5,7 +5,8 @@ use std::{
     io, pin::Pin,
     task::{Context, Poll},
 };
-use tokio::io::{duplex, AsyncRead, ReadBuf};
+use crate::socket_pair::duplex;
+use tokio::io::{AsyncRead, ReadBuf};
 
 struct Broken;
 

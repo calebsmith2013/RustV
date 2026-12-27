@@ -152,13 +152,14 @@ with tempfile.TemporaryDirectory() as td:
                     build / "registry" / f"{package['name']}-{package['version']}")
     # Compare the host macros as well as target dependencies. Different
     # feature flags on syn can produce two incompatible Tokio runtimes.
-    def runtime_graph(target, data_libs, *, http=False):
+    def runtime_graph(target, data_libs, *, http=False, tests=False):
         base = build_portable_sdk.library_options(sdk_packages.RELEASE, target=target, data_libs=data_libs, http=http)
         rows = subprocess.check_output([
             "cargo", "tree", "--locked", "--offline", "--config", build / "vendor.toml",
             "--manifest-path", ROOT / "stdlib/Cargo.toml", "--target", target,
             "-p", "rustv_modules", *base, "--no-default-features",
-            "--no-dedupe", "--prefix", "depth", "--edges", "normal,build", "--format", "{p} {f}",
+            "--no-dedupe", "--prefix", "depth", "--edges", "normal,build,dev" if tests else "normal,build",
+            "--format", "{p} {f}",
         ], env={**os.environ, "CARGO_HOME": str(build / "empty-home")}, text=True)
         start = None
         graph = []
@@ -182,6 +183,8 @@ with tempfile.TemporaryDirectory() as td:
             kit = runtime_graph(target, data_libs)
             http = runtime_graph(target, data_libs, http=True)
             assert kit == http, (target, kit, http)
+            tested = runtime_graph(target, data_libs, tests=True)
+            assert kit == tested, (target, kit, tested)
             assert ("io-util" in kit[0][1].split()[-1].split(",")) == data_libs, kit
             assert any(name.startswith("bytes v") for _, name in kit) == data_libs, kit
 

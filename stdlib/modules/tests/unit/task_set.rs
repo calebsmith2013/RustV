@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::task_set::Jobs;
+use super::{task_buffer::channel, task_set::Jobs};
 use std::{
     future::{pending, Future},
     sync::{atomic::{AtomicUsize, Ordering}, Arc},
@@ -49,9 +49,8 @@ fn cancellation_before_first_poll_still_reports_every_job() {
 fn interrupted_wait_does_not_retain_the_waiter_or_consume_a_job() {
     run(async {
         let mut jobs = Jobs::new();
-        let gate = Arc::new(tokio::sync::Notify::new());
-        let ready = gate.clone();
-        jobs.spawn(async move { ready.notified().await; 17 });
+        let (gate, mut ready) = channel(1);
+        jobs.spawn(async move { ready.recv().await.unwrap(); 17 });
         let signal = Arc::new(Signal::default());
         {
             let waker = Waker::from(signal.clone());
@@ -59,7 +58,7 @@ fn interrupted_wait_does_not_retain_the_waiter_or_consume_a_job() {
             assert!(wait.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
         }
         assert_eq!(Arc::strong_count(&signal), 1);
-        gate.notify_one();
+        gate.try_send(()).unwrap();
         assert_eq!(jobs.join_next().await.unwrap().unwrap(), 17);
         assert_eq!(signal.0.load(Ordering::SeqCst), 0);
     });
@@ -69,23 +68,25 @@ fn interrupted_wait_does_not_retain_the_waiter_or_consume_a_job() {
 fn ready_order_is_independent_of_submission_and_survives_failure() {
     run(async {
         let mut jobs = Jobs::new();
-        let gates: Vec<_> = (0..4).map(|_| Arc::new(tokio::sync::Notify::new())).collect();
-        let finished = Arc::new(tokio::sync::Notify::new());
-        for (id, gate) in gates.iter().cloned().enumerate() {
-            let done = finished.clone();
+        let mut gates = Vec::new();
+        let (notify, mut finished) = channel(1);
+        for id in 0..4 {
+            let (start, mut gate) = channel(1);
+            gates.push(start);
+            let done = notify.clone();
             jobs.spawn(async move {
-                gate.notified().await;
+                gate.recv().await.unwrap();
                 // The single-thread scheduler cannot resume the observer
                 // until this task returns or unwinds.
-                done.notify_one();
+                done.try_send(()).unwrap();
                 if id == 1 { panic!("worker failure"); }
                 id
             });
         }
         assert!(jobs.try_join_next().is_none());
         for id in [3, 1, 2, 0] {
-            gates[id].notify_one();
-            finished.notified().await;
+            gates[id].try_send(()).unwrap();
+            finished.recv().await.unwrap();
         }
         assert_eq!(jobs.try_join_next().unwrap().unwrap(), 3);
         assert!(jobs.join_next().await.unwrap().unwrap_err().is_panic());

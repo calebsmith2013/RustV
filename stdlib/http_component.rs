@@ -4,6 +4,12 @@
 pub use rustv_modules::*;
 use rustv_modules::task as task_channels;
 
+#[cfg(test)]
+#[forbid(unsafe_code)]
+mod socket_pair {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/socket_pair_tests.rs"));
+}
+
 mod tls_client {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/tls_client.rs"));
 }

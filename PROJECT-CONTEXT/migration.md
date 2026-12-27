@@ -284,6 +284,17 @@ result. Run `build/rustv1 run tests/programs/media/color.rv` to exercise the two
 phases, snapshot scores and fixed duplicates. Retiring `pastel` also
 removed `output_vt100` and the three `winapi` archives.
 
+### Transport tests
+
+`tests/programs/runtime/socket_pair_tests.rv` supplies a bounded test peer
+for HTTP, WebSocket and generic sockets. Keep its two directions independent
+and wake suspended peers after releasing the lock. `mk/library.mk` generates
+`build/socket_pair_tests.rs`. Include it only under `cfg(test)` in both the
+full library and the separate HTTP component. Use the socket, WebSocket and
+connection tests in `stdlib/modules` after changing its behavior. Task tests
+signal completions through single-slot `task_buffer` channels. Both sets of
+tests use the runtime built for ordinary programs.
+
 ### Data module adapters
 
 [CSV](../stdlib/modules/csv/README.md) and [JSON](../stdlib/modules/json/README.md) streams build from native RustV via the `*_host.rs` targets in `mk/library.mk`. The Playground also includes the byte format, scanner and [TOML value adapters](../stdlib/modules/toml/README.md). Use `python3 tools/contracts.py --sdk-coverage stdlib.csv stdlib.json_limits stdlib.json_roundtrip stdlib.state_files stdlib.toml`. Keep the typed CSV and record trait bridges in the remaining native work count. Flush the file returned by the Zstandard encoder after closing its last block. Flushing the encoder earlier changes the frame layout.

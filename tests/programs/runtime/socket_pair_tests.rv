@@ -1,0 +1,170 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Bounded in-memory peers for transport tests. Keep the two directions
+// independent so a pending read cannot prevent a response from being sent.
+use std::{
+    collections::VecDeque,
+    future::poll_fn,
+    io::{self, IoSlice},
+    pin::Pin,
+    sync::{Arc, Mutex},
+    task::{Context, Poll, Waker},
+};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+
+#[derive(Default)]
+struct Direction {
+    VecDeque<u8> bytes,
+    usize limit,
+    bool closed,
+    option<Waker> reader,
+    option<Waker> writer,
+}
+
+type Shared = Arc<Mutex<Direction>>;
+
+pub(crate) struct Peer {
+    Shared input,
+    Shared output,
+}
+
+// Each end owns exactly one reader and one writer.
+pub(crate) fn duplex(usize limit) -> (Peer, Peer) {
+    assert!(limit > 0);
+    let channel = || Arc::new(Mutex::new(Direction { limit, ..Direction::default() }));
+    let input = channel();
+    let output = channel();
+    (Peer { input: input.clone(), output: output.clone() }, Peer { input: output, output: input })
+}
+
+// A parked peer must observe both orderly shutdown and a dropped socket.
+fn close(&Shared channel) {
+    let mut stream = channel.lock().unwrap();
+    stream.closed = true;
+    let wake = stream.reader.take().or_else(|| stream.writer.take());
+    drop(stream);
+    if let some(waiter) = wake { waiter.wake(); }
+}
+
+impl Drop for Peer {
+    // Closing the output leaves queued bytes available to the peer.
+    fn drop(&mut self) {
+        close(&self.input);
+        close(&self.output);
+    }
+}
+
+impl AsyncRead for Peer {
+    // An empty, open channel is still waiting for data.
+    fn poll_read(self: Pin<&mut Self>, &mut Context<'_> cx,
+                 &mut ReadBuf<'_> dst) -> Poll<io::Result<()>> {
+        let mut stream = self.input.lock().unwrap();
+        let count = dst.remaining().min(stream.bytes.len());
+        if count == 0 && dst.remaining() > 0 && !stream.closed {
+            let previous = stream.reader.replace(cx.waker().clone());
+            drop(stream);
+            drop(previous);
+            return Poll::Pending;
+        }
+        for _ in 0..count { dst.put_slice(&[stream.bytes.pop_front().unwrap()]); }
+        let wake = if count > 0 { stream.writer.take() } else { none() };
+        drop(stream);
+        if let some(waiter) = wake { waiter.wake(); }
+        Poll::Ready(ok(()))
+    }
+}
+
+impl AsyncWrite for Peer {
+    // Scalar and vectored writes share the same capacity limit.
+    fn poll_write(self: Pin<&mut Self>, &mut Context<'_> cx,
+                  &[u8] bytes) -> Poll<io::Result<usize>> {
+        self.poll_write_vectored(cx, &[IoSlice::new(bytes)])
+    }
+
+    // Exercise the vectored path in the split and joined adapters.
+    fn is_write_vectored(&self) -> bool { true }
+
+    // Stop at the first partial slice. Do not publish a byte while parked.
+    fn poll_write_vectored(self: Pin<&mut Self>, &mut Context<'_> cx,
+                           &[IoSlice<'_>] parts) -> Poll<io::Result<usize>> {
+        let mut stream = self.output.lock().unwrap();
+        if stream.closed { return Poll::Ready(err(io::ErrorKind::BrokenPipe.into())); }
+        if parts.iter().all(|part| part.is_empty()) { return Poll::Ready(ok(0)); }
+        let before = stream.bytes.len();
+        if before == stream.limit {
+            let previous = stream.writer.replace(cx.waker().clone());
+            drop(stream);
+            drop(previous);
+            return Poll::Pending;
+        }
+        for part in parts {
+            let n = part.len().min(stream.limit - stream.bytes.len());
+            stream.bytes.extend(&part[..n]);
+            if n < part.len() { break; }
+        }
+        let written = stream.bytes.len() - before;
+        let wake = stream.reader.take();
+        drop(stream);
+        if let some(waiter) = wake { waiter.wake(); }
+        Poll::Ready(ok(written))
+    }
+
+    // Accepted bytes are immediately visible to the opposite reader.
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(ok(()))
+    }
+
+    // Only this half closes. A reply can still arrive at our input.
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        close(&self.output);
+        Poll::Ready(ok(()))
+    }
+}
+
+// Use these operations at the test peer only. They share no buffering
+// code with the HTTP or WebSocket implementations under test.
+pub(crate) trait TestRead: AsyncRead + Unpin {
+    // Retain the destination across a suspended read.
+    async fn read(&mut self, &mut [u8] bytes) -> io::Result<usize> {
+        let mut dst = ReadBuf::new(bytes);
+        await_rust(poll_fn(|cx| Pin::new(&mut *self).poll_read(cx, &mut dst)))?;
+        ok(dst.filled().len())
+    }
+
+    // Accept a sequence of short reads until the whole frame arrives.
+    async fn read_exact(&mut self, &mut [u8] bytes) -> io::Result<usize> {
+        let mut position = 0;
+        while position < bytes.len() {
+            let count = await_rust(self.read(&mut bytes[position..]))?;
+            if count == 0 { return err(io::ErrorKind::UnexpectedEof.into()); }
+            position += count;
+        }
+        ok(position)
+    }
+
+    // Read the marker used to distinguish otherwise identical peers.
+    async fn read_u8(&mut self) -> io::Result<u8> {
+        let mut byte = [0];
+        await_rust(self.read_exact(&mut byte))?;
+        ok(byte[0])
+    }
+}
+
+impl<T: AsyncRead + Unpin + ?Sized> TestRead for T {}
+
+pub(crate) trait TestWrite: AsyncWrite + Unpin {
+    // Keep the unaccepted suffix across a full channel or OS send queue.
+    async fn write_all(&mut self, &[u8] bytes) -> io::Result<()> {
+        let mut position = 0;
+        while position < bytes.len() {
+            let count = await_rust(poll_fn(|cx| {
+                Pin::new(&mut *self).poll_write(cx, &bytes[position..])
+            }))?;
+            if count == 0 { return err(io::ErrorKind::WriteZero.into()); }
+            position += count;
+        }
+        ok(())
+    }
+}
+
+impl<T: AsyncWrite + Unpin + ?Sized> TestWrite for T {}

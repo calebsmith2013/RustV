@@ -2,6 +2,7 @@
 
 Fixtures for command parsing, terminal streams, structured errors and the Test Lab index. The contract recipe supplies the dashboard sources for the index test.
 
+- [`socket_pair_tests.rv`](socket_pair_tests.rv) provides bounded byte streams for HTTP, WebSocket and socket unit tests.
 - [`command_data.rv`](command_data.rv) indexes source files and prepares a parameterized query in the standalone SDK.
 - [`cli_parser.rv`](cli_parser.rv)
 - [Unix filesystem counter layout](space_layout.c)

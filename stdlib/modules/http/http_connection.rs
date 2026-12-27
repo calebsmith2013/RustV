@@ -295,7 +295,7 @@ impl RvAction<(BodyStep,), Result<BodyState, String>> for Incoming {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt};
+    use crate::socket_pair::{duplex, TestRead, TestWrite};
 
     #[test]
     fn cancelled_read_preserves_a_split_chunk_header() {
