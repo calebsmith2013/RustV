@@ -1665,6 +1665,15 @@ up to 32 bytes wide and dictionary indices. They compare delta-encoded
 lengths with the actual byte strings, reject a truncated suffix and check
 that a V2 page's row and null counts agree with the decoded values.
 
+Check how inspection and projected reads handle column metadata with
+`python3 tools/contracts.py stdlib.parquet_pages --stage 2 --from-input 0 --cases 168 --timeout 2400`.
+The location test moves a single unsigned 64-bit value across offsets
+63 and 64, where the compact encoding grows by a byte. Its page ends
+exactly at the footer. The test changes only the metadata and checks
+that both operations report the expected error for each of 24 cases,
+including a wrong column path, a negative length and a data page
+starting just outside the declared chunk.
+
 The page checks also compare a single projected row with the same row
 from the complete page. They cover split byte streams, plain and delta
 lengths, UTF-8 dictionaries and signed decimal values. A Boolean page

@@ -1423,6 +1423,18 @@ return physical day, integer and fixed binary columns for the other
 fixtures. Check the RustV type and display string separately. Run
 `python3 tools/contracts.py stdlib.parquet_pages --stage 2 --seed 1090457 --cases 96 --sdk-coverage --timeout 1200`.
 
+For `_location` in `core/parquet/parquet_catalog.rv`, run
+`python3 tools/contracts.py stdlib.parquet_pages --stage 2 --sdk-coverage --cases 24 --from-input 0 --timeout 2400`.
+The column location test writes independent compact footers. Vary the
+physical type, path, stored length and dictionary offset without changing
+the 25-byte page. Each missing required field must identify its key.
+For an independent check, give `pq_chunk_file` a
+prefix of `start-4` bytes and pass the output to
+`pyarrow.parquet.ParquetFile(pyarrow.BufferReader(data))`. PyArrow
+matched the UInt64 column, data offset, compressed size and value for
+90 files at nine offsets from 4 to 8,192, with both absent and empty
+file paths and five values through `MAX_INT`.
+
 Run `python3 tools/contracts.py stdlib.parquet_pages --stage 2 --sdk-coverage --cases 96 --seed 1377137 --timeout 2400`.
 For the split and dictionary cases, compare three-row V1 and V2 files
 with `pyarrow.parquet.ParquetFile(path).read().column("v").to_pylist()`.

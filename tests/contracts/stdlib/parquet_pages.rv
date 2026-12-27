@@ -877,3 +877,84 @@ fn test_parquet_page_sequence() -> result<unit> {
         ok(())
     })
 }
+
+// Encode one UInt64 data page independently of the writer. A gap
+// before the page moves its offset through compact integer boundaries.
+// The column list and the row group size are separate footer fields.
+fn pq_chunk_file(bytes padding, int n, bytes columns) -> result<bytes> {
+    let page = hex"1500151015102c15021500150615060000";
+    let footer = buf.join([
+        hex"1502192c48017415020015042500180176251c00", // root and required v
+        hex"1602191c19",columns,hex"163216020000"     // one row in one group
+    ],b"");
+    ok(buf.join([b"PAR1",padding,page,e.u64_le(n),footer,
+        e.uint_le(buf.len(footer),4)?,b"PAR1"],b""))
+}
+
+// The offsets below are nonnegative compact i64 values. A dictionary
+// offset, when present, is the start of the stored byte range.
+fn pq_chunk(bytes file_offset, bytes physical, bytes names, bytes stored,
+            int data, bytes dictionary, bytes extra) -> bytes {
+    buf.join([hex"1c",file_offset,hex"1c15",physical,hex"19150019",names,
+        hex"15001602163216",stored,hex"26",packed.pack_varint(data*2),
+        dictionary,hex"00",extra,hex"00"],b"")
+}
+
+fn test_parquet_column_locations() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let file = fs.join(tmp.path,"location.parquet");
+    trials(|n| {
+        let start = [4,5,63,64,127,128,4+draw(n,0)%256][n%7];
+        let padding = sample_bytes(n,start-4);
+        let stop = start+25;
+        let local = if n%2==0 { hex"2600" } else { hex"18001600" };
+        let names = hex"180176";
+        let good = pq_chunk(local,hex"04",names,hex"32",start,b"",b"");
+        test.equal(parquet_cell(file,pq_chunk_file(padding,n,good)?)?,int_text(n));
+        let info = p.inspect(file)?;
+        test.equal((info.rows,list_len(info.groups),list_len(info.columns)),(1,1,1));
+        let group = info.groups[0];
+        test.equal((group.start,group.rows,group.compressed_bytes,group.uncompressed_bytes),(0,1,25,25));
+        test.equal((info.columns[0].name,info.columns[0].data_type),("v","UInt64"));
+
+        // Change only column metadata, preserving the page and row count.
+        let outside = "Parquet column outside data section";
+        let mismatch = "Parquet column does not match schema";
+        let dictionary = buf.concat(hex"26",packed.pack_varint(2*start));
+        let (columns,reason) = match n%24 {
+            0 { (hex"1500","invalid Parquet column chunk") }
+            1 { (pq_chunk(hex"1801781600",hex"04",names,hex"32",start,b"",b""),"external Parquet column") }
+            2 { (pq_chunk(hex"15001600",hex"04",names,hex"32",start,b"",b""),"external Parquet column") }
+            3 { (pq_chunk(local,hex"04",names,hex"32",start,b"",hex"5c00"),"encrypted Parquet column") }
+            4 { (pq_chunk(local,hex"02",names,hex"32",start,b"",b""),mismatch) }
+            5 { (pq_chunk(local,hex"04",hex"08",hex"32",start,b"",b""),mismatch) }
+            6 { (pq_chunk(local,hex"04",hex"180171",hex"32",start,b"",b""),"wrong Parquet column path") }
+            7 { (pq_chunk(local,hex"04",hex"1500",hex"32",start,b"",b""),"wrong Parquet column path") }
+            8 { (pq_chunk(local,hex"04",names,hex"34",start,b"",b""),outside) }
+            9 { (pq_chunk(local,hex"04",names,hex"00",start,b"",b""),outside) }
+            10 { (pq_chunk(local,hex"04",names,hex"32",start-1,dictionary,b""),outside) }
+            11 { (pq_chunk(local,hex"04",names,hex"32",stop,dictionary,b""),outside) }
+            12 { (pq_chunk(local,hex"04",names,hex"32",stop+1,b"",b""),outside) }
+            13 { (pq_chunk(local,hex"04",names,hex"32",n%4,b"",b""),outside) }
+            14 { (pq_chunk(local,hex"04",names,hex"01",start,b"",b""),"negative Parquet size") }
+            // End the chunk or its metadata just before a required field.
+            15 { (hex"1c260000","missing Parquet field 3") }
+            16 { (hex"1c26001c0000","missing Parquet field 1") }
+            17 { (hex"1c26001c15040000","missing Parquet field 3") }
+            18 { (hex"1c26001c1504191500191801760000","missing Parquet field 4") }
+            19 { (hex"1c26001c15041915001918017615000000","missing Parquet field 5") }
+            20 { (hex"1c26001c150419150019180176150016020000","missing Parquet field 6") }
+            21 { (hex"1c26001c15041915001918017615001602163216320000","missing Parquet field 9") }
+            22 { (pq_chunk(local,hex"04",hex"1801ff",hex"32",start,b"",b""),
+                  "invalid utf-8 sequence of 1 bytes from index 0") }
+            _ { (pq_chunk(local,hex"04",names,hex"32",start,hex"2800",b""),"invalid Parquet integer") }
+        };
+        let invalid = pq_chunk_file(padding,n,columns)?;
+        io.with_writer(file,|out| io.write(out,invalid))?;
+        let err(problem) = p.inspect(file) else { return err("accepted column metadata"); };
+        test.expect(t.ends_with(problem,reason),problem);
+        let err(message) = p.read_page(file,0,1,["v"]) else { return err("read inconsistent column"); };
+        test.expect(t.ends_with(message,reason),message);
+        ok(())
+    })
+}
