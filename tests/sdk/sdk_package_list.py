@@ -22,10 +22,52 @@ import check_staged_sdk
 from docs_api import SDK_PACKAGES
 from docs_guides import GROUPS
 from package_portable_release import extras, inspect_kit, sha256
-from sdk_packages import GUIDES, PORTABLE, RELEASE, WORKSPACE, declarations
+from sdk_packages import GUIDES, PORTABLE, RELEASE, WORKSPACE, declarations, publish_dependencies
 
 
 class PackageList(unittest.TestCase):
+    def test_dependency_rebuild_retires_only_previous_generated_libraries(self):
+        with tempfile.TemporaryDirectory() as folder:
+            sdk = Path(folder)
+            deps = sdk / "stdlib-deps"
+            deps.mkdir()
+            current = "libactive-0000000000000001.rlib"
+            retired = ["libold-abcdef0123456789.rlib", "libmacro-0123456789abcdef.so",
+                       "libmacro-0123456789abcdef.dylib", "macro-0123456789abcdef.dll"]
+            unlisted = "libother-0000000000000000.rlib"
+            keep = ["libcustom.rlib", "libunhashed-local.rlib", "libnotes-0000000000000000.txt"]
+            for name in [current, unlisted, *retired, *keep]:
+                (deps / name).touch()
+            outside = sdk / "liboutside-0000000000000001.rlib"
+            outside.touch()
+            before = [str(Path("stdlib-deps") / name) for name in [current, *retired, *keep]]
+            before += [str(outside), "stdlib-deps/../" + outside.name]
+            if os.name != "nt":
+                linked = deps / "liblinked-0000000000000000.rlib"
+                linked.symlink_to(outside)
+                before.append(str(linked.relative_to(sdk)))
+                keep.append(linked.name)
+            publish_dependencies(sdk, before)
+            self.assertTrue(all((deps / name).exists() for name in retired))
+            active = str(Path("stdlib-deps") / current)
+            publish_dependencies(sdk, [active, active])
+            self.assertEqual((sdk / "sdk-deps.list").read_text().splitlines(), [active])
+            self.assertEqual({p.name for p in deps.iterdir()}, {current, unlisted, *keep})
+            self.assertTrue(outside.is_file())
+
+    @unittest.skipIf(os.name == "nt", "directory links can require Windows privileges")
+    def test_dependency_rebuild_preserves_a_linked_directory(self):
+        with tempfile.TemporaryDirectory() as folder:
+            sdk = Path(folder)
+            shared = sdk / "shared"
+            shared.mkdir()
+            (sdk / "stdlib-deps").symlink_to(shared, target_is_directory=True)
+            library = shared / "libexternal-0123456789abcdef.rlib"
+            library.touch()
+            publish_dependencies(sdk, ["stdlib-deps/" + library.name])
+            publish_dependencies(sdk, [])
+            self.assertTrue(library.is_file())
+
     def test_tokio_macros_remain_opt_in_for_rust_hosts(self):
         paths = ("Cargo.toml", "modules/Cargo.toml", "packages/local_http/Cargo.toml")
         for path in paths:

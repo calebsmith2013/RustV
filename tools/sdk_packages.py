@@ -3,6 +3,7 @@
 
 from pathlib import Path
 import re
+import tempfile
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -178,3 +179,32 @@ class HostLibraries:
             raise RuntimeError(f"missing native host libraries: {sorted(missing)}")
         header = "records direct\n" if self.direct else ""
         return header + "".join(f"{name} {library}\n" for name, library in sorted(self.artifacts.items()))
+
+
+def publish_dependencies(sdk, artifacts):
+    """Publish this SDK's manifest, then retire its obsolete Cargo libraries."""
+    manifest = sdk / "sdk-deps.list"
+    previous = set()
+    if manifest.is_file() and not manifest.is_symlink():
+        previous.update(manifest.read_text(encoding="utf-8").splitlines())
+    current = set(artifacts)
+    with tempfile.NamedTemporaryFile(mode="w", dir=sdk, delete=False, encoding="utf-8") as out:
+        out.write("\n".join(sorted(current)) + "\n")
+    Path(out.name).replace(manifest)
+
+    # Keep both SDKs independent. A previous list can include registry
+    # sources and notices. Only retire versioned libraries directly in
+    # this SDK's dependency directory, never user files or linked trees.
+    deps = sdk / "stdlib-deps"
+    if not deps.is_dir() or deps.resolve() != sdk.resolve() / "stdlib-deps":
+        return
+    for path in set(map(Path, previous)) - set(map(Path, current)):
+        if (path.parent == Path("stdlib-deps")
+                and re.fullmatch(r"[a-zA-Z_]\w*-[0-9a-f]{16}\.(?:rlib|so|dylib|dll)", path.name)):
+            library = deps / path.name
+            if library.is_file() and not library.is_symlink():
+                # Windows may keep a loaded proc macro open in another build.
+                try:
+                    library.unlink(missing_ok=True)
+                except PermissionError:
+                    pass

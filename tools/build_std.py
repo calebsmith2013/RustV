@@ -141,6 +141,4 @@ Path(out.name).chmod(0o644)
 Path(out.name).replace(manifest)
 artifacts.append(str(manifest.relative_to(sdk)))
 
-with tempfile.NamedTemporaryFile(mode="w", dir=sdk, delete=False) as out:
-    out.write("\n".join(sorted(set(artifacts))) + "\n")
-Path(out.name).replace(sdk / "sdk-deps.list")
+sdk_packages.publish_dependencies(sdk, artifacts)

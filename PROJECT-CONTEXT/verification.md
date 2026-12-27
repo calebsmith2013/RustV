@@ -169,6 +169,13 @@ test also compares 2,048 pixels and checks an existing recording.
 
 `compile_staged` in `mk/compiler.mk` writes executables and generated compiler stages to unique staging directories and stamps them with the time the build started. This lets a later `make` see inputs changed while a job was running. Run `python3 tests/compiler/staged_build.py` to simulate a late edit, an unchanged repeat and a failed link. Run `make bootstrap-report` after changing compiler inputs.
 
+After successful native and direct SDK builds, `tools/build_std.py`
+publishes `sdk-deps.list`. `tools/sdk_packages.py` compares it with the
+previous manifest for that kit. Remove only retired Cargo libraries with
+a hash in their name. Leave linked directories, custom files, notices
+and unlisted libraries alone. A loaded Windows macro can remain locked.
+Run `python3 tests/sdk/sdk_package_list.py` to exercise incremental cleanup.
+
 `emit_source` stages generated library files and skips replacement when their bytes match. A `.checked` file records the last successful comparison, so an unchanged compiler output can retain its older timestamp. The grouped SDK rule dates all installed artifacts from the start of the successful build because Cargo can supply an earlier timestamp for a cached library. Keep `RUNTIME_SOURCES` in sync with the files included from `stdlib/lib.rs`. List generated SDK inputs outside `CORE_MODULES` in `SDK_SUPPORT`. The isolated Make fixture clears that variable to exercise the graph module without unrelated sources. Run `python3 tests/compiler/generated_sources.py` to compare the include list, force a failure and check the next build after a concurrent edit. For a full check, rebuild after a frontend-only change and compare modification times of `build/vendor.toml`, `build/sdk-deps.list` and the SDK libraries.
 
 The WebAssembly frontend includes generated encoding, URL and UUID
