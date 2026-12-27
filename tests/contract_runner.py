@@ -174,6 +174,7 @@ for suite_name, required in {
     "compiler.operations": {"compiler/operations.rv"},
     "stdlib.net_tls": {"tests/contracts/tls_peer.rv"},
     "stdlib.channel_errors": {"stdlib/modules/task/task_error.rv", "tests/contracts/channel_fixture.rv"},
+    "stdlib.parquet_records": {"tests/contracts/parquet_fixture.rv"},
     "stdlib.socket_io": {"stdlib/modules/net/socket_io.rv", "tests/contracts/socket_fixture.rv"},
     "stdlib.web_adapters": {"stdlib/modules/color/adapter.rv", "stdlib/modules/raster/adapter.rv",
                             "stdlib/modules/sdl/stream.rv", "tests/contracts/web_stream.rv",
@@ -1634,6 +1635,13 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([pcm], replay, None, frozen)
     assert pcm["passed"], pcm["error"]
     assert pcm["results"]["test_pcm_output"]["inputs"] == 1
+    records, = contracts.select(report["suites"], ["stdlib.parquet_records"])
+    assert records["properties"] == ["test_parquet_records"]
+    assert {"parquet.write", "parquet.read_page"} <= set(records["calls"])
+    assert all(call.startswith("parquet.") for call in records["calls"])
+    contracts.run_batch([records], replay, None, frozen)
+    assert records["passed"], records["error"]
+    assert records["results"]["test_parquet_records"]["inputs"] == 1
     assert adapters["library"]["executed"] == 0
     assert adapters["library"]["source_only"] == [
         "core/bytes/encoding_sync.rv/bytes", "core/bytes/encoding_sync.rv/text",

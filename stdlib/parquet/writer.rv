@@ -1,0 +1,116 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Staged file I/O for the RustV Parquet writer. Keep only the current
+//! group and a single compressed page in addition to the file metadata.
+use crate::{
+    rv__Cell as Cell, rv__Layout as Layout, rv__PageOp as PageOp, rv__footer, rv__layout,
+    rv__write_batches, rv__write_group, Failure, Field,
+};
+use rustv_modules::io::{flush_stream, write_span};
+use rustv_std::{block_on, RvList};
+use std::{
+    io::{Cursor, Write},
+    sync::Arc,
+};
+use zstd::{bulk::Compressor, zstd_safe::compress_bound};
+
+pub(super) struct Writer<W> {
+    W output,
+    Layout layout,
+    int offset,
+    int rows,
+    list<Arc<[u8]>> groups,
+    Compressor<'static> encoder,
+    list<u8> buffer,
+}
+
+impl<W: Write> rustv_std::RvAction<(PageOp,), result<int, text>> for Writer<W> {
+    /// Pack one page or emit its header followed by the packed bytes.
+    async fn rv_invoke(&mut self, (op,): (PageOp,)) -> result<int, text> {
+        match op {
+            PageOp::v_Pack(data) => {
+                clear(self.buffer);
+                self.buffer.try_reserve(compress_bound(len(data))).map_err(|e| e.to_string())?;
+                self.encoder
+                    .compress_to_buffer(&data, &mut Cursor::new(&mut self.buffer))
+                    .map_err(|e| e.to_string())?;
+                ok(len(self.buffer) as int)
+            }
+            PageOp::v_Emit(header) => {
+                write_span(&mut self.output, &header)?;
+                write_span(&mut self.output, &self.buffer)?;
+                ok(0)
+            }
+        }
+    }
+}
+
+impl<W: Write> Writer<W> {
+    /// Validate the schema and start the stream with the Parquet signature.
+    pub(super) fn new(mut W output, RvList<Field> fields) -> result<Self, Failure> {
+        let layout = block_on(rv__layout(fields))?;
+        write_span(&mut output, b"PAR1")?;
+        ok(Self {
+            output,
+            layout,
+            offset: 4,
+            rows: 0,
+            groups: Vec::new(),
+            encoder: Compressor::new(3)?,
+            buffer: Vec::new(),
+        })
+    }
+
+    /// Append a group of typed rows from a synchronous storage worker.
+    pub(super) fn group(&mut self, list<Cell> cells) -> result<(), Failure> {
+        ok(block_on(self.append(RvList::from_vec(cells)))?)
+    }
+
+    /// Update offsets, totals and metadata after the group has been emitted.
+    async fn append(&mut self, RvList<Cell> cells) -> result<(), text> {
+        if is_empty(cells.as_slice()) {
+            return ok(());
+        }
+        let (offset, rows, metadata) =
+            await_rust(rv__write_group(self.layout.clone(), self.offset, self.rows, cells, &mut *self))?;
+        self.offset = offset;
+        self.rows = rows;
+        push(self.groups, metadata);
+        ok(())
+    }
+
+    /// Finish a stream that has no application metadata.
+    pub(super) fn finish(self) -> result<W, Failure> {
+        self.finish_with(RvList::from_vec(Vec::new()))
+    }
+
+    /// Append the footer, flush the writer and return ownership to the caller.
+    pub(super) fn finish_with(mut self, RvList<(text, text)> entries) -> result<W, Failure> {
+        let footer = block_on(rv__footer(
+            self.layout,
+            self.rows,
+            RvList::from_vec(self.groups),
+            entries,
+        ))?;
+        write_span(&mut self.output, &footer)?;
+        flush_stream(&mut self.output)?;
+        ok(self.output)
+    }
+}
+
+/// Process bounded batches of JSON rows and flush the completed file.
+pub(super) fn write(
+    impl Write output,
+    RvList<Field> fields,
+    RvList<text> rows,
+) -> result<(), Failure> {
+    let mut writer = Writer::new(output, fields.clone())?;
+    let send = rustv_std::RvDirect(async |(batch,)| { await_rust(writer.append(batch)) });
+    block_on(rv__write_batches(fields, rows, send))?;
+    writer.finish()?;
+    ok(())
+}
+
+#[cfg(test)]
+#[path = "parquet_writer_tests.rs"]
+mod tests;

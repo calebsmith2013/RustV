@@ -10,6 +10,7 @@ BLOCKING = "stdlib.blocking_dispatch"
 TIMERS = "stdlib.timer_dispatch"
 SERIAL = "stdlib.serial_dispatch"
 CHANNEL = "stdlib.channel_errors"
+PARQUET = "stdlib.parquet_records"
 SOCKET = "stdlib.socket_io"
 PCM = "stdlib.pcm_output"
 WEB = "stdlib.web_adapters"
@@ -19,6 +20,7 @@ HOST = {
     SERIAL: "tests/contracts/serial_fixture.rv",
     CHANNEL: "tests/contracts/channel_fixture.rv",
     PCM: "tests/contracts/pcm_fixture.rv",
+    PARQUET: "tests/contracts/parquet_fixture.rv",
     SOCKET: "tests/contracts/socket_fixture.rv",
     WEB: "tests/contracts/web_fixture.rv",
 }
@@ -45,6 +47,8 @@ SOURCES = {
     # Run the SDK entry point itself. There is no separately lowered copy.
     SERIAL: {},
     CHANNEL: {"errors.rs": "stdlib/modules/task/task_error.rv"},
+    # The typed row API is part of the SDK. No separately linked copy.
+    PARQUET: {},
     SOCKET: {"wire.rs": "stdlib/modules/net/socket_io.rv"},
     WEB: {
         "color_host.rs": "stdlib/modules/color/adapter.rv",
@@ -99,6 +103,8 @@ def build(work, root, driver, suite, timeout, env, measured):
     if name == TIMERS:
         run(driver, "emit-sync", "--inline", root / "core/runtime/timer_queue.rv",
             "-o", "timer_policy.rs")
+    if name == PARQUET:
+        flags = ["--extern", f"rustv_parquet={sdk}/librustv_parquet.rlib"]
     if name == BLOCKING:
         run(driver, "emit-sync", "--inline", root / "core/runtime/blocking_jobs.rv",
             "-o", "blocking_policy.rs")

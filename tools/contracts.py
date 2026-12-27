@@ -52,6 +52,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.net_tls": ("net",),
     contract_adapters.CHANNEL: ("bytes",),
     contract_adapters.PCM: ("wav",),
+    contract_adapters.PARQUET: ("parquet",),
     contract_adapters.SOCKET: ("bytes",),
     contract_adapters.WEB: ("bytes",),
     "stdlib.https": ("http", "net"),

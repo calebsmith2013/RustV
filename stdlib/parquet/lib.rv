@@ -1,24 +1,16 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Native file handles and codec buffers for RustV Parquet.
-#![allow(
-    dead_code,
-    unused_imports, // Private host declarations in the generated module.
-    unused_variables, // The shared calendar formatter also builds with earlier compilers.
-    unused_parens,
-    unused_braces,
-    non_camel_case_types,
-    non_snake_case,
-    non_upper_case_globals
-)]
-#[path = "../output_file.rs"]
-mod output_file;
+// Native file handles and codec buffers for RustV Parquet.
 #[allow(unused_imports, unused_variables)]
 mod numbers {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/parquet_number.rs"));
 }
+#[path = "parquet_browser.rs"]
 mod browser;
 #[doc(hidden)]
+#[path = "parquet_storage_adapter.rs"]
 pub mod storage;
+#[path = "parquet_writer.rs"]
 mod writer;
 
 use rustv_std::{prelude::*, worker, RvList};
@@ -39,48 +31,54 @@ type Failure = Box<dyn std::error::Error>;
 mod host {
     use super::*;
 
-    pub(super) async fn rv_number(bits: u64, single: bool) -> String {
+    /// Format an IEEE page value with the portable Parquet number formatter.
+    pub(super) async fn rv_number(int bits, bool single) -> text {
         numbers::rv__page_number(bits, single)
     }
 
-    pub(super) async fn rv_parse_row(source: String) -> Result<rustv_modules::json::Value, String> {
+    /// Parse one JSON row while preserving exact integers and rejecting duplicate keys.
+    pub(super) async fn rv_parse_row(text source) -> result<rustv_modules::json::Value, text> {
         rustv_modules::json::parse_row(source)
     }
 
+    /// Run compression and atomic file replacement outside the async executor.
     pub(super) fn rv_store(
-        path: PathBuf,
-        fields: RvList<Field>,
-        rows: RvList<String>,
-        mode: u64,
-    ) -> TaskFuture<Result<(), String>> {
+        PathBuf path,
+        RvList<Field> fields,
+        RvList<text> rows,
+        int mode,
+    ) -> TaskFuture<result<(), text>> {
         Box::pin(worker(move || {
             write(&path, fields, rows, mode)
                 .map_err(|e| format!("cannot write {}: {e}", path.display()))
         }))
     }
 
+    /// Project required UTF-8 fields on the file worker and report the failing path.
     pub(super) fn rv_strings(
-        path: PathBuf,
-        names: RvList<String>,
-    ) -> TaskFuture<Result<RvList<String>, String>> {
+        PathBuf path,
+        RvList<text> names,
+    ) -> TaskFuture<result<RvList<text>, text>> {
         Box::pin(worker(move || {
             browser::project(&path, names)
                 .map_err(|e| format!("cannot read {}: {e}", path.display()))
         }))
     }
 
-    pub(super) fn rv_metadata(path: PathBuf) -> TaskFuture<Result<browser::Metadata, String>> {
+    /// Read the schema and row-group summary without loading page bodies.
+    pub(super) fn rv_metadata(PathBuf path) -> TaskFuture<result<browser::Metadata, text>> {
         Box::pin(worker(move || {
             browser::inspect(&path).map_err(|e| format!("cannot inspect {}: {e}", path.display()))
         }))
     }
 
+    /// Decode the requested row window and columns on one file worker.
     pub(super) fn rv_fetch(
-        path: PathBuf,
-        offset: u64,
-        limit: u64,
-        names: RvList<String>,
-    ) -> TaskFuture<Result<browser::Rows, String>> {
+        PathBuf path,
+        int offset,
+        int limit,
+        RvList<text> names,
+    ) -> TaskFuture<result<browser::Rows, text>> {
         Box::pin(worker(move || {
             browser::read_page(&path, offset, limit, names)
                 .map_err(|e| format!("cannot read {}: {e}", path.display()))
@@ -88,22 +86,23 @@ mod host {
     }
 }
 
+/// Write a complete sibling, sync it and publish it before syncing the parent on Unix.
 fn write(
-    path: &Path,
-    fields: RvList<Field>,
-    rows: RvList<String>,
-    mode: u64,
-) -> Result<(), Failure> {
+    &Path path,
+    RvList<Field> fields,
+    RvList<text> rows,
+    int mode,
+) -> result<(), Failure> {
     let parent = path
         .parent()
-        .filter(|p| !p.as_os_str().is_empty())
+        .filter(|p| !is_empty(p.as_os_str()))
         .unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent)?;
-    let file = output_file::temporary(parent, mode)?;
+    let file = rustv_temp::NamedFile::with_mode(parent, mode)?;
     writer::write(file.as_file(), fields, rows)?;
     file.as_file().sync_all()?;
     file.persist(path)?;
     #[cfg(unix)]
     File::open(parent)?.sync_all()?;
-    Ok(())
+    ok(())
 }

@@ -271,6 +271,11 @@ build/net_host.rs build/socket_io.rs build/tls_client.rs: build/%.rs: stdlib/mod
 # Shared between native programs, compiled games and the Playground.
 SDL_ADAPTERS := $(patsubst stdlib/modules/sdl/%.rv,build/sdl_host_%.rs,$(sort $(wildcard stdlib/modules/sdl/*.rv)))
 $(SDL_ADAPTERS): build/sdl_host_%.rs: stdlib/modules/sdl/%.rv
+build/rustv_parquet.rs: stdlib/parquet/lib.rv
+build/parquet_browser.rs: stdlib/parquet/browser.rv
+build/parquet_writer.rs: stdlib/parquet/writer.rv
+build/parquet_storage_adapter.rs: stdlib/parquet/storage.rv
+NATIVE_ADAPTERS += build/rustv_parquet.rs build/parquet_browser.rs build/parquet_writer.rs build/parquet_storage_adapter.rs
 build/color_host.rs: stdlib/modules/color/adapter.rv
 build/raster_host.rs: stdlib/modules/raster/adapter.rv
 build/raster_filters.rs: stdlib/modules/raster/filters.rv

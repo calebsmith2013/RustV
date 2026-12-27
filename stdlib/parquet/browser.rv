@@ -1,0 +1,159 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Seek on one open handle. Never reopen the path to fetch a page.
+use super::{rv__Catalog as Catalog, rv__Window, Column, Failure, RvList};
+use rustv_std::block_on;
+use std::{
+    fs::File,
+    io::{Seek, SeekFrom},
+    path::Path,
+    sync::Arc,
+};
+
+pub(super) type Metadata = (int, RvList<Column>, RvList<(int, int, int)>);
+pub(super) type Rows = (rv__Window, int, RvList<text>);
+
+/// Reject links and special files before opening and verify the resulting handle.
+pub(super) fn open(&Path path) -> result<File, Failure> {
+    if !std::fs::symlink_metadata(path)?.file_type().is_file() {
+        return err("expected a regular Parquet file".into());
+    }
+    let file = File::open(path)?;
+    if !file.metadata()?.is_file() {
+        return err("expected a regular Parquet file".into());
+    }
+    ok(file)
+}
+
+/// Seek to an absolute byte offset and read up to the requested number of bytes.
+fn segment(&mut File file, int at, int size) -> result<list<u8>, Failure> {
+    file.seek(SeekFrom::Start(at))?;
+    let mut data = Vec::new();
+    data.try_reserve_exact(size.try_into()?)?;
+    rustv_modules::io::read_prefix(file, size, &mut data)?;
+    ok(data)
+}
+
+/// Validate the header and footer and parse the catalog on the same file handle.
+pub(super) fn catalog(&mut File file) -> result<Catalog, Failure> {
+    let size = len(file.metadata()?);
+    let read = rustv_std::RvDirect(async |(at, len)| {
+        segment(file, at, len).map(Arc::from).map_err(|e| e.to_string())
+    });
+    let (raw, offset) = block_on(super::rv__read_footer(size, read))?;
+    ok(block_on(super::rv__catalog(raw, offset))?)
+}
+
+/// Read metadata and summarize the physical layout without decompressing rows.
+pub(super) fn inspect(&Path path) -> result<Metadata, Failure> {
+    let mut file = open(path)?;
+    ok(block_on(super::rv__summary(catalog(&mut file)?)))
+}
+
+use super::{
+    rv__Band as Band, rv__Branch as Branch, rv__Datum as Datum,
+    rv__PageCodec as Codec, rv__Payload as Payload,
+};
+use std::io::Cursor;
+
+#[derive(Default)]
+pub(super) struct Decoder {
+    option<zstd::bulk::Decompressor<'static>> zstd,
+}
+
+struct Pages<'a> {
+    &'a mut File file,
+    &'a mut Decoder decoder,
+}
+
+impl Pages<'_> {
+    /// Preserve uncompressed level bytes and decode only the value portion of a page.
+    fn read(&mut self, Payload part) -> result<Arc<[u8]>, Failure> {
+        let data = segment(self.file, part.p_at, part.p_stored)?;
+        if len(data) as int != part.p_stored {
+            return err("failed to fill whole buffer".into());
+        }
+        let prefix = usize::try_from(part.p_prefix)?;
+        let expected = usize::try_from(part.p_plain)?;
+        if prefix > expected || prefix > len(data) {
+            return err("invalid Parquet level prefix".into());
+        }
+        let (levels, packed) = data.split_at(prefix);
+        let mut raw = Vec::new();
+        match part.p_codec {
+            Codec::v_Plain => return ok(data.into()),
+            Codec::v_Snappy => {
+                if snap::raw::decompress_len(packed)? != expected - prefix {
+                    return err("wrong Snappy page length".into());
+                }
+                raw.try_reserve_exact(expected)?;
+                raw.extend_from_slice(levels);
+                raw.resize(expected, 0);
+                let n = snap::raw::Decoder::new().decompress(packed, &mut raw[prefix..])?;
+                raw.truncate(prefix + n);
+            }
+            Codec::v_Zstd => {
+                if is_none(self.decoder.zstd) {
+                    self.decoder.zstd = some(zstd::bulk::Decompressor::new()?);
+                }
+                let decoder = ok_or(self.decoder.zstd.as_mut(), "missing Parquet decompressor")?;
+                raw.try_reserve_exact(expected)?;
+                raw.extend_from_slice(levels);
+                let mut cursor = Cursor::new(&mut raw);
+                cursor.set_position(part.p_prefix);
+                decoder.decompress_to_buffer(packed, &mut cursor)?;
+            }
+        }
+        ok(raw.into())
+    }
+}
+
+impl rustv_std::RvAction<(Payload,), result<Arc<[u8]>, text>> for Pages<'_> {
+    /// Supply one page to a portable decoder and convert I/O errors to text.
+    async fn rv_invoke(&mut self, (part,): (Payload,)) -> result<Arc<[u8]>, text> {
+        self.read(part).map_err(|e| e.to_string())
+    }
+}
+
+impl Decoder {
+    /// Decode one field over a half-open row range within a single row group.
+    pub(super) fn read_column(
+        &mut self,
+        &mut File file,
+        &Branch node,
+        &Band group,
+        int low,
+        int high,
+    ) -> result<RvList<Datum>, Failure> {
+        ok(block_on(super::rv__read_column(
+            node.clone(),
+            group.clone(),
+            low,
+            high,
+            Pages { file, decoder: self },
+        ))?)
+    }
+}
+
+/// Return JSON rows for a bounded window of the selected columns.
+pub(super) fn read_page(
+    &Path path,
+    int offset,
+    int limit,
+    RvList<text> names,
+) -> result<Rows, Failure> {
+    let mut file = open(path)?;
+    let meta = catalog(&mut file)?;
+    let mut decoder = Decoder::default();
+    let pages = Pages { file: &mut file, decoder: &mut decoder };
+    ok(block_on(super::rv__read_rows(meta, offset, limit, names, pages))?)
+}
+
+/// Read required string columns in caller order from a single open file.
+pub(super) fn project(&Path path, RvList<text> names) -> result<RvList<text>, Failure> {
+    let mut file = open(path)?;
+    let meta = catalog(&mut file)?;
+    let mut decoder = Decoder::default();
+    let pages = Pages { file: &mut file, decoder: &mut decoder };
+    ok(block_on(super::rv__project_strings(meta, names, pages))?)
+}

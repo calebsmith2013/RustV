@@ -641,13 +641,10 @@ def collect(*, records=None, rustv_functions=None):
             if group in inline or (STDLIB / f"{group}.rs").exists():
                 raise ValueError(f"extra adapter for shared module {group}")
             source = ""
-        elif group == "audio":
-            # The portable playback loop defines the public signature.
-            # Its native worker and private device methods stay internal.
+        elif group in {"audio", "parquet"}:
+            # Only portable routines define the public interface. Native
+            # workers and storage helpers are implementation details.
             source = ""
-        elif group == "parquet":
-            directory = ROOT / "stdlib" / group
-            source = (directory / "lib.rs").read_text()
         elif group in inline:
             source = inline[group]
         else:

@@ -1805,6 +1805,16 @@ compare every leaf path and reject incomplete schemas. A separate test
 changes one typed value in a nested row. Replay `9223372036854775808`
 to compare the smallest signed 64-bit integer with its neighbor.
 
+Run `python3 tools/contracts.py stdlib.parquet_records --stage 2 --cases 128 --seed 24255`
+to [copy records](../tests/contracts/stdlib/parquet_records.rv) from one
+file into two row groups. The [storage fixture](../tests/contracts/parquet_fixture.rv)
+checks field identity, repeated and missing text columns, the application
+property and both records after reopening. It rejects partial rows and
+foreign schemas before checking totals. A nonempty destination must keep
+its original contents. Replay `9223372036854775808` to copy a signed
+minimum alongside a null text field. Run `make check-parquet-host` for
+the separate [interrupted stream test](../tests/contracts/parquet_partial.rv).
+
 Run `python3 tools/contracts.py stdlib.parquet_levels --stage 2 --cases 2048 --seed 69038`
 to check [packed levels and page sizes](../tests/contracts/stdlib/parquet_levels.rv).
 The tests read one bit at a time to check both packing orders. They mix

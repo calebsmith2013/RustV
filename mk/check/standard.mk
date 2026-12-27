@@ -25,8 +25,24 @@ check-local-http-package: build/vendor.toml $(CORE_MODULES) $(SDK_SUPPORT)
 	    RUSTV_TIME_RS="$(abspath build/time.rs)" cargo test --locked --offline --config build/vendor.toml \
 	    --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p local_http
 
+# Build private writer tests only for development. The regular SDK and
+# the release archive have no runtime dependency on test sources.
+build/parquet_writer_tests.rs: tests/contracts/parquet_partial.rv build/rustv-import $(GENERATOR_RULES)
+	$(call emit_source,build/rustv-import --project lower $<,,,stdout)
+
+build/test-parquet-writer: build/parquet_writer_tests.rs build/librustv_parquet.rlib
+	$(call compile_staged,RUSTV_CORE_DIR="$(abspath build)" CARGO_PKG_NAME=rustv_parquet rustc \
+	    --edition=2021 --test --crate-name rustv_parquet -Aunused -Anonstandard_style -Funsafe-code \
+	    --extern rustv_std=build/librustv_std.rlib --extern rustv_modules=build/librustv_modules.rlib \
+	    --extern rustv_temp=build/stdlib-deps/librustv_temp.rlib --extern zstd=build/stdlib-deps/libzstd.rlib \
+	    --extern snap=build/stdlib-deps/libsnap.rlib -L build/stdlib-deps -L build bootstrap/native_library.rs)
+
+.PHONY: check-parquet-host
+check-parquet-host: build/test-parquet-writer
+	$<
+
 .PHONY: check-standard check-interop
-check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs check-audio-device
+check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs check-audio-device check-parquet-host
 	python3 tests/stages/seeded.py
 	@set -eu; for stage in 0 1; do \
 		build/rustv$$stage build tests/programs/runtime/report_values.rv -o build/test-report-values; \

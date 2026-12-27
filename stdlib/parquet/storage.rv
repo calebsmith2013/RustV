@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Native storage adapter for typed Parquet rows on already managed files.
 //! The caller owns the destination transaction and verifies its manifest.
@@ -6,15 +7,16 @@ use crate::{
     rv__Catalog as Catalog, rv__Cell as Cell, rv__Kind as Kind, writer, Field,
 };
 use rustv_std::{block_on, RvList};
-use std::{fs::File, path::Path, sync::Arc};
+use std::{fs::File, io::Seek, path::Path, sync::Arc};
 
 pub struct Schema {
-    columns: RvList<Field>,
-    identity: String,
+    RvList<Field> columns,
+    text identity,
 }
 
 impl std::fmt::Debug for Schema {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    /// List field names in storage order without formatting record data.
+    fn fmt(&self, &mut std::fmt::Formatter<'_> f) -> std::fmt::Result {
         f.debug_list()
             .entries(self.columns.as_slice().iter().map(|field| &field.p_name))
             .finish()
@@ -22,19 +24,21 @@ impl std::fmt::Debug for Schema {
 }
 
 impl PartialEq for Schema {
-    fn eq(&self, other: &Self) -> bool {
+    /// Compare canonical schema identities across independently opened files.
+    fn eq(&self, &Self other) -> bool {
         self.identity == other.identity
     }
 }
 
 pub struct Record {
-    schema: Arc<Schema>,
-    cells: RvList<Cell>,
-    complete: bool,
+    Arc<Schema> schema,
+    RvList<Cell> cells,
+    bool complete,
 }
 
 impl Record {
-    pub fn text(&self, name: &str) -> Result<&str, String> {
+    /// Borrow a present UTF-8 cell, rejecting unselected, null and non-text columns.
+    pub fn text(&self, &str name) -> result<&str, text> {
         let i = self
             .schema
             .columns
@@ -43,17 +47,18 @@ impl Record {
             .position(|f| f.p_name == name)
             .ok_or_else(|| format!("lacks column {name}"))?;
         if !matches!(self.schema.columns.as_slice()[i].p_kind, Kind::v_SmallText) {
-            return Err(format!("column {name} is not a UTF-8 string"));
+            return err(format!("column {name} is not a UTF-8 string"));
         }
         match &self.cells.as_slice()[i] {
-            Cell::v_String(s) => Ok(s),
-            _ => Err(format!("column {name} is null or unavailable")),
+            Cell::v_String(s) => ok(s),
+            _ => err(format!("column {name} is null or unavailable")),
         }
     }
 }
 
 impl Record {
-    pub fn same_data(&self, other: &Self) -> bool {
+    /// Compare complete records with matching schemas using nested cell equality.
+    pub fn same_data(&self, &Self other) -> bool {
         self.complete
             && other.complete
             && self.schema == other.schema
@@ -65,22 +70,23 @@ impl Record {
 }
 
 pub struct Reader {
-    file: File,
-    catalog: Catalog,
-    schema: Arc<Schema>,
-    selected: Vec<usize>,
-    decoder: Decoder,
-    group: usize,
-    row: u64,
+    File file,
+    Catalog catalog,
+    Arc<Schema> schema,
+    list<usize> selected,
+    Decoder decoder,
+    usize group,
+    int row,
 }
 
 impl Reader {
-    pub fn open(path: &Path) -> Result<Self, String> {
+    /// Validate the file and initialize a full projection at the first row.
+    pub fn open(&Path path) -> result<Self, text> {
         let mut file = browser::open(path).map_err(|e| e.to_string())?;
         let catalog = browser::catalog(&mut file).map_err(|e| e.to_string())?;
         let (columns, identity) = block_on(crate::rv__storage_schema(catalog.p_fields.clone()))?;
-        let selected = (0..columns.as_slice().len()).collect();
-        Ok(Self {
+        let selected = (0..len(columns.as_slice())).collect();
+        ok(Self {
             file,
             catalog,
             schema: Arc::new(Schema { columns, identity }),
@@ -91,15 +97,18 @@ impl Reader {
         })
     }
 
+    /// Share the validated schema without copying its field definitions.
     pub fn schema(&self) -> Arc<Schema> {
         Arc::clone(&self.schema)
     }
 
-    pub fn rows(&self) -> u64 {
+    /// Return the declared total, independent of iteration or projection.
+    pub fn rows(&self) -> int {
         self.catalog.p_rows
     }
 
-    pub fn property(&self, key: &str) -> Result<Option<&str>, String> {
+    /// Borrow an optional footer entry and reject ambiguous duplicate keys.
+    pub fn property(&self, &str key) -> result<option<&str>, text> {
         let mut found = self
             .catalog
             .p_properties
@@ -107,85 +116,97 @@ impl Reader {
             .iter()
             .filter(|(k, _)| k == key);
         let first = found.next().map(|(_, value)| value.as_str());
-        if found.next().is_some() {
-            return Err(format!("duplicate Parquet property {key}"));
+        if is_some(found.next()) {
+            return err(format!("duplicate Parquet property {key}"));
         }
-        Ok(first)
+        ok(first)
     }
 
-    pub fn project_text(mut self, names: &[&str]) -> Result<Self, String> {
+    /// Validate required text fields and schedule each selected column once.
+    pub fn project_text(mut self, &[&str] names) -> result<Self, text> {
         let keys = RvList::from_vec(names.iter().map(|s| s.to_string()).collect());
         let indices = block_on(crate::rv__required(self.catalog.p_fields.clone(), keys))?;
         self.selected = indices.elements().map(|i| i as usize).collect();
         self.selected.sort_unstable();
         self.selected.dedup();
-        Ok(self)
+        ok(self)
     }
 
-    fn read(&mut self) -> Result<Record, String> {
+    /// Decode the current row, leaving unselected cells unavailable.
+    fn read(&mut self) -> result<Record, text> {
         let fields = self.catalog.p_fields.as_slice();
         let group = &self.catalog.p_groups.as_slice()[self.group];
-        let mut cells = vec![Cell::v_Empty; fields.len()];
+        let mut cells = list![Cell::v_Empty; fields.len()];
         for &i in &self.selected {
             let values = self
                 .decoder
                 .read_column(&mut self.file, &fields[i], group, self.row, self.row + 1)
                 .map_err(|e| e.to_string())?;
-            let value = values.into_vec().pop().ok_or("missing Parquet row")?;
+            let value = ok_or(pop(values.into_vec()), "missing Parquet row")?;
             cells[i] = block_on(crate::rv__storage_cell(value))?;
         }
-        Ok(Record {
+        ok(Record {
             schema: self.schema(),
             cells: RvList::from_vec(cells),
-            complete: self.selected.len() == fields.len(),
+            complete: len(self.selected) == len(fields),
         })
     }
 }
 
 impl Iterator for Reader {
-    type Item = Result<Record, String>;
-    fn next(&mut self) -> Option<Self::Item> {
-        while let Some(group) = self.catalog.p_groups.as_slice().get(self.group) {
+    type Item = result<Record, text>;
+    /// Advance through row groups in file order and yield one row or decoding error.
+    fn next(&mut self) -> option<Self::Item> {
+        while let some(group) = self.catalog.p_groups.as_slice().get(self.group) {
             if self.row < group.p_rows {
                 let record = self.read();
                 self.row += 1;
-                return Some(record);
+                return some(record);
             }
             self.group += 1;
             self.row = 0;
         }
-        None
+        none()
     }
 }
 
 // Each repository row can be large. Finish its row group before opening
 // the next source. Return the file to the caller for sync and publication.
 pub struct Writer {
-    core: writer::Writer<File>,
-    schema: Arc<Schema>,
-    entry: (String, String),
+    writer::Writer<File> core,
+    Arc<Schema> schema,
+    (text, text) entry,
 }
 
 impl Writer {
-    pub fn new(file: File, schema: Arc<Schema>, key: &str, value: &str) -> Result<Self, String> {
+    /// Start a managed file with a shared schema and one application metadata entry.
+    pub fn new(mut File file, Arc<Schema> schema, &str key, &str value) -> result<Self, text> {
+        // All offsets in a Parquet footer are absolute. A stale tail or a
+        // cursor beyond zero would leave a file that cannot be read back.
+        let info = file.metadata().map_err(|e| e.to_string())?;
+        if !info.is_file() || len(info) != 0 || file.stream_position().map_err(|e| e.to_string())? != 0 {
+            return err("expected an empty Parquet destination at offset zero".into());
+        }
         let core = writer::Writer::new(file, schema.columns.clone()).map_err(|e| e.to_string())?;
-        Ok(Self {
+        ok(Self {
             core,
             schema,
             entry: (key.into(), value.into()),
         })
     }
-    pub fn write(&mut self, row: Record) -> Result<(), String> {
+    /// Append one complete record of the declared schema as a new row group.
+    pub fn write(&mut self, Record row) -> result<(), text> {
         if !row.complete || row.schema != self.schema {
-            return Err("cannot write a projected or incompatible Parquet record".into());
+            return err("cannot write a projected or incompatible Parquet record".into());
         }
         self.core
-            .group(vec![Cell::v_Children(row.cells)])
+            .group(list![Cell::v_Children(row.cells)])
             .map_err(|e| e.to_string())
     }
-    pub fn finish(self) -> Result<File, String> {
+    /// Write the footer and return the file to the caller for sync and publication.
+    pub fn finish(self) -> result<File, text> {
         self.core
-            .finish_with(RvList::from_vec(vec![self.entry]))
+            .finish_with(RvList::from_vec(list![self.entry]))
             .map_err(|e| e.to_string())
     }
 }

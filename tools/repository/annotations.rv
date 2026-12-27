@@ -12,6 +12,7 @@ fn library_source(text file) -> bool {
          text.starts_with(file, "native/visual/") || text.starts_with(file, "web/runtime/") ||
          text.starts_with(file, "stdlib/audio/") || text.starts_with(file, "stdlib/audio_device/") ||
          text.starts_with(file, "stdlib/packages/") ||
+         text.starts_with(file, "stdlib/parquet/") ||
          text.starts_with(file, "stdlib/modules/color/") ||
          text.starts_with(file, "stdlib/modules/qr/") ||
          text.starts_with(file, "stdlib/modules/raster/") ||

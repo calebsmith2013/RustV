@@ -46,6 +46,7 @@ fn test_source_comments() -> result<unit> {
     test.expect(library_source("stdlib/audio/lib.rv") && library_source("stdlib/audio_device/alsa.rv"),
         "native audio worker and drivers");
     test.expect(library_source("stdlib/packages/temp_space/lib.rv"), "SDK package declarations");
+    test.expect(library_source("stdlib/parquet/storage.rv"), "typed Parquet adapter");
     test.expect(library_source("stdlib/modules/sdl/stream.rv"), "native SDL adapters");
     test.expect(library_source("stdlib/windows/winhttp.rv"), "native Windows client");
     test.expect(library_source("stdlib/platform_http/lib.rv"), "platform HTTP policy");

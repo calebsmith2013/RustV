@@ -1,0 +1,48 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Private tests for the Parquet writer. No native platform or filesystem needed.
+use super::*;
+use std::io::{self, ErrorKind};
+
+// Interrupt both the first write and the final flush. A short write
+// can split a signature, a header, a compressed block or the footer.
+#[derive(Default)]
+struct Chopped {
+    list<u8> bytes,
+    usize calls,
+    usize flushes,
+}
+
+impl Write for Chopped {
+    fn write(&mut self, &[u8] bytes) -> io::Result<usize> {
+        self.calls += 1;
+        if self.calls % 7 == 1 {
+            return err(ErrorKind::Interrupted.into());
+        }
+        let len = len(bytes).min(3);
+        self.bytes.extend_from_slice(&bytes[..len]);
+        ok(len)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.flushes += 1;
+        if self.flushes == 1 {
+            return err(ErrorKind::Interrupted.into());
+        }
+        ok(())
+    }
+}
+
+#[test]
+fn interrupted_page_writes_and_flush_preserve_every_byte() {
+    let field = block_on(crate::rv_boolean("b".into(), false));
+    let fields = RvList::from_vec(list![field]);
+    let rows = RvList::from_vec(list![r#"{"b":false}"#.into(), r#"{"b":true}"#.into()]);
+    let mut expected = Vec::new();
+    write(&mut expected, fields.clone(), rows.clone()).unwrap();
+    let mut out = Chopped::default();
+    write(&mut out, fields, rows).unwrap();
+    assert!(out.calls > 7);
+    assert_eq!(out.flushes, 2);
+    assert_eq!(out.bytes, expected);
+}

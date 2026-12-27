@@ -1,0 +1,95 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Use the linked SDK's actual storage adapter and private test files.
+use rustv_std::prelude::*;
+mod host {
+    use rustv_parquet::storage::{Reader, Record, Writer};
+    use std::{fs::File, io::{Seek, SeekFrom, Write}, path::{Path, PathBuf}};
+
+    // Report a short iterator as a contract error, even if no read failed.
+    fn row(&mut Reader rows) -> result<Record, text> {
+        ok_or(rows.next(), "missing storage record")?
+    }
+
+    // Failed projections must not be silently widened to whole records.
+    fn validate(&Path input, &Path output, &Path other, &str key) -> result<(), text> {
+        let mut source = Reader::open(input)?;
+        let mut foreign = Reader::open(other)?;
+        let schema = source.schema();
+        if source.rows() != 2 || schema == foreign.schema()
+            || format!("{schema:?}") != r#"["key", "note", "count", "enabled"]"#
+            || is_some(source.property("copied")?) {
+            return err("unexpected Parquet schema, metadata or row count".into());
+        }
+        for name in ["missing","note","count","enabled"] {
+            if Reader::open(input)?.project_text(&[name]).is_ok() {
+                return err("accepted a missing, nullable or non-text projection".into());
+            }
+        }
+        let mut partial = Reader::open(input)?.project_text(&["key","key"])?;
+        let projected = row(&mut partial)?;
+        let full = row(&mut source)?;
+        if projected.text("key")? != key || full.text("key")? != key
+            || full.text("count").is_ok() || full.text("missing").is_ok()
+            || full.text("note").is_ok() || projected.same_data(&full) || full.same_data(&projected) {
+            return err("lost distinction between full and projected records".into());
+        }
+        if row(&mut partial)?.text("note").is_ok() || is_some(partial.next()) {
+            return err("read an unselected cell or a trailing row".into());
+        }
+
+        // Neither an advanced cursor nor a stale tail may be overwritten.
+        let mut stale = File::create(output).map_err(|e| e.to_string())?;
+        stale.seek(SeekFrom::Start(3)).map_err(|e| e.to_string())?;
+        if Writer::new(stale, schema.clone(), "copied", key).is_ok() {
+            return err("accepted a nonzero cursor".into());
+        }
+        let mut stale = File::create(output).map_err(|e| e.to_string())?;
+        stale.write_all(b"previous").map_err(|e| e.to_string())?;
+        stale.rewind().map_err(|e| e.to_string())?;
+        if Writer::new(stale, schema.clone(), "copied", key).is_ok()
+            || std::fs::read(output).map_err(|e| e.to_string())? != b"previous" {
+            return err("changed a nonempty destination".into());
+        }
+        let file = File::create(output).map_err(|e| e.to_string())?;
+        let mut writer = Writer::new(file, schema, "copied", key)?;
+        if writer.write(projected).is_ok() || writer.write(row(&mut foreign)?).is_ok() {
+            return err("accepted a partial or incompatible row".into());
+        }
+        writer.write(full)?;
+        writer.write(row(&mut source)?)?;
+        if is_some(source.next()) { return err("extra source row".into()); }
+        drop(writer.finish()?);
+
+        let mut after = Reader::open(output)?;
+        let mut before = Reader::open(input)?;
+        if before.schema() != after.schema() || after.property("copied")? != some(key)
+            || is_some(after.property("absent")?) || after.rows() != 2 {
+            return err("storage copy changed schema or metadata".into());
+        }
+        let first = row(&mut after)?;
+        let second = row(&mut after)?;
+        if first.same_data(&second) || !first.same_data(&row(&mut before)?)
+            || !second.same_data(&row(&mut before)?) || is_some(after.next()) || is_some(after.next()) {
+            return err("storage copy changed row contents or iteration".into());
+        }
+        ok(())
+    }
+
+    // Synchronous storage methods use the runtime on a blocking worker.
+    pub async fn rv_copy_records(PathBuf input, PathBuf output, PathBuf other, text key) -> result<(), text> {
+        await_rust(rustv_std::worker(move || validate(&input, &output, &other, &key)))
+    }
+}
+include!("contract.rs");
+
+// Keep the same replay, assertion and failure markers as standard trials.
+fn main() -> std::process::ExitCode {
+    if let err(problem) = rustv_std::block_on(rv_test_parquet_records()) {
+        eprintln!("{problem}");
+        eprintln!("FAILED  test_parquet_records");
+        return std::process::ExitCode::FAILURE;
+    }
+    eprintln!("ok  test_parquet_records");
+    std::process::ExitCode::SUCCESS
+}

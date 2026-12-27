@@ -3,8 +3,22 @@ name = "rustv_parquet"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-only"
+
 [lib]
-path = "lib.rs"
+path = "../../bootstrap/native_library.rs"
+
+[lints.rust]
+unsafe_code = "forbid"
+# Generated stream, calendar and page routines share the same crate root.
+dead_code = "allow"
+unused_imports = "allow"
+unused_variables = "allow"
+unused_parens = "allow"
+unused_braces = "allow"
+non_camel_case_types = "allow"
+non_snake_case = "allow"
+non_upper_case_globals = "allow"
+
 [dependencies]
 rustv_std = { path = ".." }
 rustv_modules = { path = "../modules", default-features = false }

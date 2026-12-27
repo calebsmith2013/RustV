@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std parquet;
+use std test;
+use std math;
+
+// Copy complete records without a JSON round trip. The worker owns the
+// input and output handles and verifies text-only views before copying.
+host fn copy_records(path source, path output, path other, text key) -> result<unit>;
+
+// Reopen an independent group for each row. Projected and incompatible
+// rows must leave no trace in the result, including its footer totals.
+fn test_parquet_records() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let input = fs.join(tmp.path,"source.parquet");
+    let output = fs.join(tmp.path,"copy.parquet");
+    let other = fs.join(tmp.path,"other.parquet");
+    let fields = [parquet.utf8("key",false),parquet.utf8("note",true),
+                  parquet.int64("count",false),parquet.boolean("enabled",false)];
+    let foreign = [parquet.utf8("key",false),parquet.utf8("source",false)];
+    trials(|n| {
+        let key = "λ-" + int_text(draw(n,0));
+        // Shuffle and repeat the projected columns so a sorted or
+        // deduplicated result cannot stand in for the requested view.
+        parquet.write(other,foreign,["{\"key\":\"" + key + "\",\"source\":\"other\"}"])?;
+        let mut names = list<text>();
+        let mut expected = list<text>();
+        for i in 0..(3 + n%8) {
+            let select = draw(n,2+i)%2 == 0;
+            push(names,if select { "key" } else { "source" });
+            push(expected,if select { key } else { "other" });
+        }
+        test.equal(parquet.required_text_row(other,names)?,expected);
+        let count = math.i64_from_bits(n);
+        let note = if draw(n,1)%2==1 { "☀" } else { "" };
+        let one = "{\"key\":\"" + key + "\",\"note\":null,\"count\":" +
+                  f"{count}" + ",\"enabled\":false}";
+        let two = "{\"key\":\"second\",\"note\":\"" + note +
+                  "\",\"count\":-9223372036854775808,\"enabled\":true}";
+        parquet.write(input,fields,[one,two])?;
+        copy_records(input,output,other,key)?;
+        test.expect(is_err(parquet.required_text_row(output,["key"])), "accepted a multi-row projection");
+        let info = parquet.inspect(output)?;
+        test.equal(info.rows,2);
+        test.equal(list_len(info.groups),2);
+        test.equal(info.groups[0].rows,1);
+        test.equal(info.groups[1].rows,1);
+        let page = parquet.read_page(output,0,2,list<text>())?;
+        test.equal(page.rows,[one,two]);
+        test.equal(parquet.read_page(output,1,1,["note"])?.rows,["{\"note\":\"" + note + "\"}"]);
+        ok(())
+    })
+}

@@ -16,6 +16,10 @@ The [local TLS peer](tls_peer.rv) runs only with `stdlib.net_tls`. It uses
 the SDK's TLS library, a disposable certificate from the OpenSSL command
 and a loopback listener. It exits when the test runner closes its input.
 
+The [Parquet fixture](parquet_fixture.rv) checks typed record copies through
+the SDK. [Writer tests](parquet_partial.rv) run separately with
+`make check-parquet-host` to interrupt writes to an in-memory stream.
+
 | Group | What it checks |
 | --- | --- |
 | [Compiler](compiler/README.md) | Named passes and their decision paths |

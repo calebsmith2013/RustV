@@ -216,6 +216,9 @@ def generate_native(work, translate, profile, prepare_importer):
         ("mssql", ("tds_rpc", "tds_rows", "db_client", "tds_session", "tds_login", "tds_values")),
     ):
         translate(name, [core_source(x) for x in (name, *extra)], "emit-module")
+    for name, file in (("rustv_parquet", "lib"), ("parquet_browser", "browser"),
+                       ("parquet_writer", "writer"), ("parquet_storage_adapter", "storage")):
+        translate(name, [ROOT / "stdlib/parquet" / (file + ".rv")], "project", "lower")
     for name, parts in (
         ("git_tree", ("git_tree", "git_transport", "git_update", "git_status")),
         ("git_history", ("git_records", "git_history")),

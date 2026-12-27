@@ -83,7 +83,7 @@ def trial_environment(args):
 # Native SDK adapters keep their spelling when lowered. Both the RustV
 # source and the lowered module must name the same methods, even when two
 # implementations provide rv_invoke. Bodies use ordinary block syntax.
-NATIVE_ADAPTER = ("stdlib/modules/", "stdlib/audio/", "stdlib/audio_device/", "stdlib/packages/")
+NATIVE_ADAPTER = ("stdlib/modules/", "stdlib/audio/", "stdlib/audio_device/", "stdlib/packages/", "stdlib/parquet/")
 NATIVE_ITEM = re.compile(
     r"^impl(?=[\s<])([^{;]*)\{|^(\})|"
     r"^[ \t]*(?:pub(?:\([^)]+\))?[ \t]+)?(?:(?:async|unsafe|const|extern)[ \t]+)*"

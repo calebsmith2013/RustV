@@ -1562,12 +1562,22 @@ division to check the decoder’s shifts independently.
 
 Run `python3 tools/contracts.py stdlib.parquet_metadata stdlib.parquet_storage --stage 2 --cases 256 --seed 329538 --sdk-coverage --timeout 1200`.
 The shard helpers in `core/parquet/parquet_storage.rv` normally run behind
-`stdlib/parquet/storage.rs`. Keep the field constructors and value enums
+`stdlib/parquet/storage.rv`. Keep the field constructors and value enums
 in `FRAGMENTS` so the shard tests can use them without file handles.
 Group metadata, storage and level tests on `parquet_compact` in
 `tools/contracts.py`.
 Run `python3 tests/contract_runner.py` to check that each measured
 source has one set of counters across the selected programs.
+
+Run `make check-parquet-host` to lower the test-only writer module and
+compare interrupted writes and flushes with an uninterrupted byte stream.
+Normal SDK builds omit `parquet_writer_tests.rs`. Generate it with
+`make build/parquet_writer_tests.rs` before invoking Cargo tests directly.
+Run `python3 tools/contracts.py stdlib.parquet_records --stage 2 --cases 256 --sdk-coverage --timeout 1200`.
+The native fixture links the actual `rustv_parquet` SDK library. Keep its
+separate-source list empty to credit hits to the same copy used by apps.
+A stored row group uses offsets from byte zero. Give the typed writer a
+new, empty file at position zero, then sync its returned file before publishing.
 
 Run `python3 tools/contracts.py stdlib.parquet_levels --stage 2 --cases 2048 --seed 69038`.
 The level decoder in `core/parquet/parquet_levels.rv` uses `_PAGE_VALUES`
