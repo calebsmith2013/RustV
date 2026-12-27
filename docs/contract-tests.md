@@ -4462,6 +4462,12 @@ an unsupported type and reject a ninth field. A member function, the
 entry point and incomplete numeric bounds must be rejected before
 the callback reads any types.
 
+Run `python3 tools/contracts.py language.generics --stage 2 --from-input 0 --cases 13`
+to check how stored closures use inherited trait methods. One type reads
+both indices from the start. A second overrides one method to count from
+the end. Both must keep their original values when the caller changes
+the list and return `none()` for an index outside it.
+
 Run `python3 tools/contracts.py language.generics --stage 2 --cases 1024 --seed 1022479`
 to compare stored functions with calls by name. The
 [generic tests](../tests/contracts/language/generics.rv) also rotate

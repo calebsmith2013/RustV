@@ -205,3 +205,75 @@ fn test_language_callback_precedence() -> result<unit> {
         ok(())
     })
 }
+
+// Both parents inherit the same required method and its send bound.
+// A stored closure must dispatch an override through the child trait.
+trait WindowRead: send {
+    fn read_at(self, int index) -> option<int>;
+}
+trait WindowPrimary: WindowRead {
+    fn primary(self, int index) -> option<int> { self.read_at(index) }
+}
+trait WindowSecondary: WindowRead {
+    fn secondary(self, int index) -> option<int> { self.read_at(index) }
+}
+trait WindowPair: WindowPrimary + WindowSecondary {
+    fn pair(self, int first, int last) -> (option<int>,option<int>) {
+        (self.primary(first),self.secondary(last))
+    }
+}
+
+struct PlainWindow(list<int> values);
+impl WindowRead for PlainWindow {
+    fn read_at(self, int index) -> option<int> { list_get(self.values,index) }
+}
+impl WindowPrimary for PlainWindow {}
+impl WindowSecondary for PlainWindow {}
+impl WindowPair for PlainWindow {}
+
+struct MirroredWindow(list<int> values);
+impl WindowRead for MirroredWindow {
+    fn read_at(self, int index) -> option<int> { list_get(self.values,index) }
+}
+impl WindowPrimary for MirroredWindow {}
+impl WindowSecondary for MirroredWindow {
+    fn secondary(self, int index) -> option<int> {
+        let size = list_len(self.values);
+        if index>=size { none() } else { self.read_at(size-1-index) }
+    }
+}
+impl WindowPair for MirroredWindow {}
+
+fn stored_pair<S: WindowPair>(S source) -> fn(int,int) -> (option<int>,option<int>) {
+    let read: fn(int,int) -> (option<int>,option<int>) =
+        |a,b| source.pair(last: b, first: a);
+    read
+}
+
+fn test_language_inherited_reads() -> result<unit> {
+    trials(|n| {
+        let size = n%13;
+        let mut data = [for i in 0..size { draw(n,i) }];
+        let source = MirroredWindow(data);
+        let plain = stored_pair(PlainWindow(data));
+        let read = stored_pair(source);
+        let again = read;
+        push(data,MAX_INT);
+        if size>0 { data[0] = data[0]^1; }
+        let edge = if size==0 { 0 } else { size-1 };
+        for i in [0,size/2,edge,size,size+1,MAX_INT,draw(n,14)] {
+            let j = if i<size { size-i } else { 0 };
+            let first = if i<size { some(draw(n,i)) } else { none() };
+            let last = if i<size { some(draw(n,size-1-i)) } else { none() };
+            let head = if j<size { some(draw(n,j)) } else { none() };
+            let tail = if j<size { some(draw(n,size-1-j)) } else { none() };
+            test.equal(source.read_at(i),first);
+            test.equal(source.pair(first: i,last: i),(first,last));
+            test.equal(plain(i,j),(first,head));
+            test.equal(read(i,j),(first,tail));
+            test.equal(again(j,i),(head,last));
+        }
+        test.equal((list_len(data),data[size]),(size+1,MAX_INT));
+        ok(())
+    })
+}

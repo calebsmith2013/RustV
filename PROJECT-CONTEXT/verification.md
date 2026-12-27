@@ -2218,6 +2218,13 @@ cleanup observable across `defer`, `?`, loop exits and default arguments.
 `language/generics.rv` checks associated types, empty arrays, callback
 captures and early termination. Run `python3 tools/contracts.py language`
 on each stage when changing evaluation order.
+In `test_language_inherited_reads`, the two parent traits share a
+`send` ancestor. One implementation uses both defaults. Another reads
+the second index from the far end. Check stored closures after a list
+append and replacement, including empty lists and `MAX_INT` offsets.
+Run `python3 tools/contracts.py language.generics --stage 2 --from-draw 0 --cases 4096 --seed 1491137`
+and `python3 tests/stages/direct_calls.py`.
+
 Run `python3 tools/contracts.py language.read_order --stage 2 --cases 256 --seed 1210137`.
 In `tests/contracts/language/read_order.rv`, the index expression
 replaces the binding used by the first operand. Compare to the original
