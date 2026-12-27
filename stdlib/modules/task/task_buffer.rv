@@ -211,7 +211,7 @@ impl<T> Sender<T> {
     // Cancelling the wait before admission removes the registration.
     pub async fn send_timeout(&self, T value, Duration limit) -> Result<(), SendTimeoutError<T>> {
         let mut write = self.writing(value);
-        let outcome = await_rust(tokio::time::timeout(limit, write.wait()));
+        let outcome = await_rust(crate::task_clock::timeout(limit, write.wait()));
         match outcome {
             Ok(true) => ok(()),
             Ok(false) => err(SendTimeoutError::Closed(write.value.take().unwrap())),

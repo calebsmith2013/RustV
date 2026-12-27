@@ -14,10 +14,11 @@ use std::{
     task::Poll,
     time::Duration,
 };
+use crate::task_clock::timeout;
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     net::TcpStream,
-    time::{timeout, Instant},
+    time::Instant,
 };
 
 trait Socket: AsyncRead + AsyncWrite + Send + Unpin {}

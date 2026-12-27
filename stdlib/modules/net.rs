@@ -5,9 +5,9 @@ use crate::error::Error;
 use rustv_std::RvList;
 use std::{future::Future, net::SocketAddr, sync::Arc, time::Duration};
 use crate::task_gate::Mutex;
+use crate::task_clock::timeout;
 use tokio::{
     net::{lookup_host, TcpListener, TcpStream, UdpSocket},
-    time::timeout,
 };
 
 pub(crate) mod socket_io {

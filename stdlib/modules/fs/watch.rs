@@ -65,13 +65,13 @@ pub(super) async fn rv_install(
 }
 
 pub async fn rv_watch_change(w: Watcher, milliseconds: u64) -> bool {
-    tokio::time::timeout(Duration::from_millis(milliseconds), w.events.take(true))
+    crate::task_clock::timeout(Duration::from_millis(milliseconds), w.events.take(true))
         .await
         .is_ok()
 }
 
 pub async fn rv_watch_next(w: Watcher, milliseconds: u64) -> Option<Change> {
-    tokio::time::timeout(Duration::from_millis(milliseconds), w.events.take(false))
+    crate::task_clock::timeout(Duration::from_millis(milliseconds), w.events.take(false))
         .await
         .ok()
 }

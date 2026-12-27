@@ -243,6 +243,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("task_set", [ROOT / "stdlib/modules/task/task_set.rv"], "project", "lower")
     translate("task_buffer", [ROOT / "stdlib/modules/task/task_buffer.rv"], "project", "lower")
     translate("task_gate", [ROOT / "stdlib/modules/task/task_gate.rv"], "project", "lower")
+    translate("task_clock", [ROOT / "stdlib/modules/task/task_clock.rv"], "project", "lower")
     translate("task_error", [ROOT / "stdlib/modules/task/task_error.rv"], "project", "lower")
     translate("shared_modules", [ROOT / "stdlib/modules/shared_modules.rv"], "project", "lower")
     translate("hash_compare", [ROOT / "stdlib/modules/hash/hash_compare.rv"], "project", "lower")

@@ -5,7 +5,8 @@ use crate::task_channels::{rv_cancel, rv_cancellation, until, Cancellation};
 use rustv_std::{prelude::TaskFuture, RvList};
 use std::{sync::Arc, time::Duration};
 use crate::task_gate::{Mutex, MutexGuard, Permit, Semaphore};
-use tokio::time::{timeout_at, Instant};
+use crate::task_clock::timeout_at;
+use tokio::time::Instant;
 
 #[derive(Clone)]
 pub struct Client {
@@ -47,7 +48,8 @@ mod requests {
         use crate::url::{rustv::rv__url_peer, Value};
         use rustv_std::{prelude::TaskFuture, RvList};
         use std::{sync::Arc, time::Duration};
-        use tokio::time::{timeout_at, Instant};
+        use crate::task_clock::timeout_at;
+        use tokio::time::Instant;
 
         pub(super) async fn rv_valid_name(name: String) -> bool {
             crate::http_stream::rv__name(name).await

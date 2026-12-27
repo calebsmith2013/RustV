@@ -9,10 +9,10 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+use rustv_modules::task_clock::timeout;
 use tokio::{
     net::{TcpListener, TcpStream},
     task::JoinHandle,
-    time::timeout,
 };
 
 #[allow(unused, nonstandard_style)]

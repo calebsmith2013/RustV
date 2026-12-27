@@ -23,7 +23,7 @@ where
             }
             Wait::v_Unlimited => (&mut self.0).await,
             Wait::v_Timed(ms) => {
-                tokio::time::timeout(Duration::from_millis(ms), &mut self.0).await.ok()?
+                crate::task_clock::timeout(Duration::from_millis(ms), &mut self.0).await.ok()?
             }
         };
         Some(result.map_err(|error| error.to_string()))

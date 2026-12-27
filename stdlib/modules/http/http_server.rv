@@ -145,7 +145,7 @@ where
                 let identity = self.listener.identity.clone();
                 self.active.spawn(async move {
                     let connection = exchange(stream, identity, limit, handler);
-                    let _ = tokio::time::timeout(Duration::from_millis(ms), connection).await;
+                    let _ = crate::task_clock::timeout(Duration::from_millis(ms), connection).await;
                 });
             }
         }
