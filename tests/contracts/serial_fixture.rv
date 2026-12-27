@@ -5,6 +5,41 @@ use rustv_std::prelude::*;
 mod host {
     use super::*;
 
+    struct Capture(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+    impl Drop for Capture {
+        // A parent must see one release before the join is ready.
+        fn drop(&mut self) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    // A permanently pending child cannot win a race with either abort.
+    // Keeping the capture in the future also covers cancellation before
+    // the first poll, when its body has not executed.
+    async fn check_abort(int turns) {
+        use rustv_std::JobError;
+        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+        let releases = Arc::new(AtomicUsize::new(0));
+        let guard = Capture(releases.clone());
+        let child = schedule(Box::pin(async move {
+            await_rust(std::future::pending::<()>());
+            drop(guard);
+        }));
+        let other = child.abort_handle();
+        if turns % 2 == 0 { child.abort(); }
+        other.abort();
+        let error = await_rust(child).unwrap_err();
+        assert_eq!(releases.load(Ordering::SeqCst), 1);
+        assert!(error.is_cancelled() && !error.is_panic());
+        assert_eq!(error.to_string(), "task cancelled");
+        let message = format!("stopped at turn {turns}");
+        let failure = JobError::Panic(message.clone());
+        assert!(failure.is_panic() && !failure.is_cancelled());
+        assert_eq!(failure.to_string(), message);
+        assert_eq!(JobError::Stopped.to_string(), "child worker stopped");
+    }
+
     // Exercise the selected scheduler through the same public entry the
     // compiler imports. A parent must join nested children before returning.
     pub async fn rv_parallel_turns(int turns) -> result<int, text> {
@@ -14,6 +49,7 @@ mod host {
             let count = completed.clone();
             let status = rustv_std::prelude::parallel::run_app(Box::pin(async move {
                 if tokio::runtime::Handle::try_current().is_ok() { return ExitCode::FAILURE; }
+                await_rust(check_abort(turns));
                 let child = schedule(Box::pin(async move {
                     assert!(tokio::runtime::Handle::try_current().is_err());
                     let inner = schedule(Box::pin(async move {

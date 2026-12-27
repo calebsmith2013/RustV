@@ -2659,7 +2659,12 @@ short traces in `tests/contracts/stdlib/ready_tasks.rv` separate from
 the longer sequences, which can restart after completion. Check both
 with `python3 tools/contracts.py stdlib.ready_tasks --stage 2 --seed 1645137 --cases 4096`.
 The model checks state and release ownership. Exercise actual threads
-separately with `stdlib.serial_dispatch`.
+separately with `stdlib.serial_dispatch`. Each parallel trial also aborts a
+permanently pending child through its handle, sometimes after a direct
+abort. Check that the captured value drops exactly once before the join
+reports cancellation. Compare that outcome with panic and dispatch
+failure diagnostics in `tests/contracts/serial_fixture.rv`. No wall
+clock delay or assumption about the first poll is needed.
 
 Use `python3 tools/contracts.py stdlib.task stdlib.task_policy --stage 2 --from-input 0 --cases 49 --sdk-coverage --timeout 1200`
 for all pairs of closed queue lengths from zero to six. The public
