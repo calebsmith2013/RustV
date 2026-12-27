@@ -1,0 +1,159 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::super::{rv_ws_binary, rv_ws_receive, rv_ws_text};
+use super::*;
+use crate::socket_pair::{duplex, TestRead};
+
+// Verify decoding across both split and adjacent WebSocket frames.
+#[test]
+fn incomplete_and_coalesced_frames_share_one_buffer() {
+    let first = b"\x81\x85\x37\xfa\x21\x3d\x7f\x9f\x4d\x51\x58";
+    let second = b"\x89\x80\x01\x02\x03\x04";
+    let mut input = [first.as_slice(), second.as_slice()].concat();
+    for n in 0..len(first) {
+        let part = Buffer::new(&mut input[..n]);
+        assert!(protocol::rv_next_frame(part, true, 0, 0).unwrap().is_none());
+        assert_eq!(&input[..first.len()], first);
+    }
+    let action = protocol::rv_next_frame(Buffer::new(&mut input), true, 0, 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!((action.p_header, action.p_size, action.p_kind), (6, 5, 1));
+    assert_eq!(&input[..6], &first[..6]);
+    assert_eq!(&input[6..11], b"Hello");
+    assert_eq!(&input[11..], second);
+    let ping = protocol::rv_next_frame(Buffer::new(&mut input[11..]), true, 0, 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!((ping.p_reply, ping.p_size), (10, 0));
+}
+
+// Check that size rejection leaves the connection ready for a valid write.
+#[test]
+fn invalid_size_does_not_poison_the_writer() {
+    super::super::run_socket_test(async {
+        let (wire, mut remote) = duplex(16);
+        let socket = await_rust(WebSocket::new(Box::new(wire), true, Vec::new()));
+        let invalid: Arc<[u8]> = list![0; 4 * 1024 * 1024 + 1].into();
+        assert_eq!(
+            rv_ws_binary(socket.clone(), invalid, 100)
+                .await
+                .unwrap_err(),
+            "WebSocket message exceeds 4 MiB"
+        );
+        await_rust(rv_ws_text(socket, "ok".into(), 100)).unwrap();
+        let mut frame = [0; 4];
+        await_rust(remote.read_exact(&mut frame)).unwrap();
+        assert_eq!(&frame, b"\x81\x02ok");
+    });
+}
+
+// A three-byte queue stops in the middle of the pong. The next
+// receive must finish that frame before handling the text message.
+#[test]
+fn partial_pong_survives_timeout() {
+    super::super::run_socket_test(async {
+        let (wire, mut remote) = duplex(3);
+        let mut input = packet(false, 9, b"abcdef").unwrap();
+        input.extend(packet(false, 1, b"ok").unwrap());
+        let socket = await_rust(WebSocket::new(Box::new(wire), true, input));
+        assert!(rv_ws_receive(socket.clone(), 10).await.unwrap().is_none());
+        let mut reply = [0; 8];
+        let pending = rustv_std::launch_job(Box::pin(rv_ws_receive(socket, 1000)));
+        let bytes = await_rust(crate::task_clock::timeout(
+            std::time::Duration::from_secs(1),
+            remote.read_exact(&mut reply),
+        ));
+        let item = await_rust(pending).unwrap();
+        assert_eq!(bytes.unwrap().unwrap(), reply.len());
+        assert_eq!(reply, *b"\x8a\x06abcdef");
+        assert_eq!(item.unwrap().unwrap().p_text, "ok");
+    });
+}
+
+// A worker can suspend in either direction and resume on another thread.
+#[allow(dead_code)]
+fn check_worker_futures(&mut Reader reader, &mut Writer writer, &Mutex<Writer> output) {
+    // Require the test value to be transferable between threads.
+    fn transferable(impl Send _) {}
+    transferable(reader.receive(output));
+    transferable(writer.send(&mut none(), false));
+}
+
+// Sending a data frame between two receives must finish the old pong
+// once, including when the reply has left the reader's packet slot.
+#[test]
+fn data_send_resumes_a_partial_pong_once() {
+    super::super::run_socket_test(async {
+        let (wire, mut remote) = duplex(3);
+        let mut input = packet(false, 9, b"abcdef").unwrap();
+        input.extend(packet(false, 1, b"next").unwrap());
+        let socket = await_rust(WebSocket::new(Box::new(wire), true, input));
+        assert!(rv_ws_receive(socket.clone(), 10).await.unwrap().is_none());
+        let sending = rustv_std::launch_job(Box::pin(rv_ws_text(socket.clone(), "ok".into(), 2000)));
+        let mut frames = [0; 12];
+        await_rust(crate::task_clock::timeout(
+            std::time::Duration::from_secs(2),
+            remote.read_exact(&mut frames),
+        )).unwrap().unwrap();
+        await_rust(sending).unwrap().unwrap();
+        assert_eq!(frames, *b"\x8a\x06abcdef\x81\x02ok");
+        let item = await_rust(rv_ws_receive(socket, 1000)).unwrap().unwrap();
+        assert_eq!(item.p_text, "next");
+    });
+}
+
+// Verify which peer message survives a failed automatic reply.
+#[test]
+fn failed_control_reply_only_preserves_a_peer_close() {
+    super::super::run_socket_test(async {
+        for kind in [8, 9] {
+            let (wire, remote) = duplex(32);
+            let input = packet(false, kind, b"").unwrap();
+            let socket = await_rust(WebSocket::new(Box::new(wire), true, input));
+            drop(remote);
+            let result = await_rust(rv_ws_receive(socket.clone(), 1000));
+            if kind == 8 {
+                assert_eq!(result.unwrap().unwrap().p_kind, "close");
+            } else {
+                assert!(result.is_err());
+            }
+            assert_eq!(rv_ws_text(socket, "x".into(), 1000).await.unwrap_err(), "socket closed");
+        }
+    });
+}
+
+// Check that a partial write failure closes all handles for that connection.
+#[test]
+fn partial_data_send_closes_every_handle() {
+    super::super::run_socket_test(async {
+        let (wire, _remote) = duplex(3);
+        let socket = await_rust(WebSocket::new(Box::new(wire), true, list![]));
+        assert_eq!(
+            rv_ws_text(socket.clone(), "abcdef".into(), 10)
+                .await
+                .unwrap_err(),
+            "network write timed out"
+        );
+        assert_eq!(
+            rv_ws_binary(socket, Arc::from([]), 10).await.unwrap_err(),
+            "socket closed"
+        );
+    });
+}
+
+// A complete buffered upgrade must not block on a new read or consume the opening frame.
+#[test]
+fn upgrade_preserves_coalesced_frame_without_a_read() {
+    super::super::run_socket_test(async {
+        let (wire, remote) = duplex(32);
+        let mut input = b"HTTP/1.1 101 Switching Protocols\r\n\r\n".to_vec();
+        input.extend(packet(true, 1, b"hello").unwrap());
+        let socket = await_rust(WebSocket::new(Box::new(wire), false, input));
+        drop(remote);
+        let header = await_rust(rv_ws_headers(socket.clone())).unwrap();
+        assert_eq!(header, "HTTP/1.1 101 Switching Protocols\r\n\r\n");
+        let message = await_rust(rv_ws_receive(socket, 1000)).unwrap().unwrap();
+        assert_eq!(message.p_text, "hello");
+    });
+}

@@ -1,0 +1,85 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::*;
+use std::{pin::Pin, task::{Context, Poll}};
+
+#[derive(Default)]
+struct Short {
+    list<u8> data,
+    option<usize> stop,
+    bool stalled,
+    bool overshoot,
+    bool fail_flush,
+    usize flushes,
+    usize shutdowns,
+}
+
+impl AsyncWrite for Short {
+    // Advance a byte at a time or inject an illegal count or a transport failure.
+    fn poll_write(mut self: Pin<&mut Self>, &mut Context<'_> _, &[u8] bytes) -> Poll<io::Result<usize>> {
+        assert!(!bytes.is_empty());
+        if self.stalled { return Poll::Ready(ok(0)); }
+        if self.overshoot { return Poll::Ready(ok(len(bytes) + 1)); }
+        if self.stop == some(len(self.data)) {
+            return Poll::Ready(err(io::Error::from_raw_os_error(123)));
+        }
+        self.data.push(bytes[0]);
+        Poll::Ready(ok(1))
+    }
+
+    // Record every flush attempt, including unsuccessful ones.
+    fn poll_flush(mut self: Pin<&mut Self>, &mut Context<'_> _) -> Poll<io::Result<()>> {
+        self.flushes += 1;
+        if self.fail_flush { return Poll::Ready(err(io::Error::from_raw_os_error(125))); }
+        Poll::Ready(ok(()))
+    }
+
+    // Detect unwanted shutdown retries and preserve the platform error.
+    fn poll_shutdown(mut self: Pin<&mut Self>, &mut Context<'_> _) -> Poll<io::Result<()>> {
+        self.shutdowns += 1;
+        Poll::Ready(err(io::Error::from_raw_os_error(124)))
+    }
+}
+
+// Cross the header boundary in single-byte writes, then fail inside the second body.
+#[test]
+fn one_byte_writes_keep_order_and_preserve_native_errors() {
+    rustv_std::block_on_native(async {
+        let mut out = Short::default();
+        await_rust(crate::http_listener::write_request(&mut out, b"ab", b"cde")).unwrap();
+        assert_eq!(out.data, b"abcde");
+        assert_eq!(out.flushes, 1);
+        out.stop = some(8);
+        let failed = await_rust(write_parts(&mut out, b"12", b"345", End::v_Flush)).unwrap_err();
+        assert_eq!(failed.raw_os_error(), Some(123));
+        assert_eq!(out.data, b"abcde123");
+        assert_eq!(out.flushes, 1);
+        let failed = await_rust(write_parts(&mut out, &[], &[], End::v_Shutdown)).unwrap_err();
+        assert_eq!(failed.raw_os_error(), Some(124));
+        assert_eq!(out.shutdowns, 1);
+        out.stop = none();
+        out.fail_flush = true;
+        let failed = await_rust(write_parts(&mut out, b"!", &[], End::v_Flush)).unwrap_err();
+        assert_eq!(failed.raw_os_error(), Some(125));
+        assert_eq!(out.data, b"abcde123!");
+        assert_eq!(out.flushes, 2);
+    });
+}
+
+// Reject invalid progress before touching another buffer or finishing the stream.
+#[test]
+fn invalid_counts_do_not_finish_the_stream() {
+    rustv_std::block_on_native(async {
+        let mut out = Short { stalled: true, ..Short::default() };
+        let failed = await_rust(write_parts(&mut out, &[], b"x", End::v_Flush)).unwrap_err();
+        assert_eq!(failed.kind(), io::ErrorKind::WriteZero);
+        out.stalled = false;
+        out.overshoot = true;
+        let failed = await_rust(write_parts(&mut out, b"a", b"x", End::v_Shutdown)).unwrap_err();
+        assert_eq!(failed.to_string(), "socket write exceeded the buffer size");
+        assert!(out.data.is_empty());
+        assert_eq!((out.flushes, out.shutdowns), (0, 0));
+        await_rust(write_parts(&mut out, &[], &[], End::v_Keep)).unwrap();
+        assert_eq!((out.flushes, out.shutdowns), (0, 0));
+    });
+}

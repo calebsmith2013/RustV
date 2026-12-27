@@ -56,3 +56,17 @@ fn _ws_input<T>(bool pending, mut fn(_WsRead) -> result<_WsEvent<T>> perform) ->
         };
     }
 }
+
+// Inspect buffered upgrade bytes before waiting for the socket. Later reads
+// use the old length to check a terminator split across the read boundary.
+fn _ws_headers(mut fn(option<int>) -> result<(int,option<text>)> scan) -> result<text> {
+    let mut previous = none::<int>();
+    loop {
+        let (size, ready) = scan(previous)?;
+        if let some(headers) = ready { return ok(headers); }
+        if let some(before) = previous {
+            if size <= before { return err("WebSocket connection ended without a close frame"); }
+        }
+        previous = some(size);
+    }
+}

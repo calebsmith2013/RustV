@@ -68,3 +68,31 @@ fn test_websocket_reply_order() -> result<unit> {
         ok(())
     })
 }
+
+fn test_websocket_buffered_upgrade() -> result<unit> {
+    trials(|n| {
+        let size = n%64;
+        let mut first = true;
+        let mut visits = 0;
+        let headers = _ws_headers(|previous| {
+            visits += 1;
+            if first {
+                first = false;
+                if is_some(previous) { return err("missed buffered header"); }
+                return ok((size,none::<text>()));
+            }
+            if previous != some(size) { return err("lost search offset"); }
+            ok((size+3,some("done")))
+        });
+        test.equal(headers,ok("done"));
+        test.equal(visits,2);
+        test.equal(_ws_headers(|previous| {
+            if is_some(previous) { return err("unnecessary read"); }
+            ok((size+4,some("complete")))
+        }),ok("complete"));
+        test.equal(_ws_headers(|previous| ok((size,none::<text>()))),
+                   err("WebSocket connection ended without a close frame"));
+        test.equal(_ws_headers(|previous| err("read failed")),err("read failed"));
+        ok(())
+    })
+}
