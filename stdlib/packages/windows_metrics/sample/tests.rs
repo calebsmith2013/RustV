@@ -11,7 +11,6 @@ struct Fixture {
 }
 
 impl Counters for Fixture {
-    type Handle = usize;
     fn add(&mut self, path: &str) -> Option<usize> {
         let index = self.paths.len();
         self.paths.push(path.to_owned());

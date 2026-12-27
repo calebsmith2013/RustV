@@ -1,17 +1,38 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use super::sample::Counters;
-use std::ptr;
-use windows_sys::Win32::System::Performance::{
-    PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterValue,
-    PdhOpenQueryW, PDH_FMT_COUNTERVALUE, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY,
-};
+use std::{ffi::c_void, ptr};
 
-// pdh.h. The bindings expose the output types but omit this format modifier.
+type Handle = *mut c_void;
+const PDH_FMT_DOUBLE: u32 = 0x0000_0200;
 const PDH_FMT_NOCAP100: u32 = 0x0000_8000;
 
+// PDH_FMT_DOUBLE selects the double member of the result union.
+// See tests/programs/packages/performance_layout.c for the Windows ABI.
+#[repr(C, align(8))]
+#[derive(Default)]
+struct FormattedValue {
+    status: u32,
+    reserved: u32,
+    value: f64,
+}
+
+#[link(name = "pdh")]
+unsafe extern "system" {
+    fn PdhOpenQueryW(source: *const u16, user: usize, query: *mut Handle) -> i32;
+    fn PdhAddEnglishCounterW(query: Handle, name: *const u16, user: usize, counter: *mut Handle) -> i32;
+    fn PdhCollectQueryData(query: Handle) -> i32;
+    fn PdhGetFormattedCounterValue(
+        counter: Handle,
+        format: u32,
+        kind: *mut u32,
+        value: *mut FormattedValue,
+    ) -> i32;
+    fn PdhCloseQuery(query: Handle) -> i32;
+}
+
 pub(super) struct Query {
-    handle: PDH_HQUERY,
-    counters: Vec<PDH_HCOUNTER>,
+    handle: Handle,
+    counters: Vec<Handle>,
 }
 
 impl Query {
@@ -30,9 +51,7 @@ impl Query {
 }
 
 impl Counters for Query {
-    type Handle = usize;
-
-    fn add(&mut self, path: &str) -> Option<Self::Handle> {
+    fn add(&mut self, path: &str) -> Option<usize> {
         let name: Vec<_> = path.encode_utf16().chain([0]).collect();
         let mut counter = ptr::null_mut();
         // SAFETY: the query is open, name is NUL terminated and the counter
@@ -51,9 +70,9 @@ impl Counters for Query {
         unsafe { PdhCollectQueryData(self.handle) == 0 }
     }
 
-    fn formatted(&self, counter: Self::Handle) -> Option<(u32, f64)> {
+    fn formatted(&self, counter: usize) -> Option<(u32, f64)> {
         let counter = *self.counters.get(counter)?;
-        let mut value = PDH_FMT_COUNTERVALUE::default();
+        let mut value = FormattedValue::default();
         // SAFETY: read only handles returned by this query while it is open.
         // The optional type pointer may be null. The result is initialized.
         let status = unsafe {
@@ -67,8 +86,7 @@ impl Counters for Query {
         if status != 0 {
             return None;
         }
-        // SAFETY: the format requests a double and the call succeeded.
-        Some((value.CStatus, unsafe { value.Anonymous.doubleValue }))
+        Some((value.status, value.value))
     }
 }
 

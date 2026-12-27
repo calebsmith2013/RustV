@@ -49,3 +49,30 @@ fn _counter_values(list<option<(int,f64)>> readings) -> option<list<option<f64>>
     if !found { return none(); }
     some(values)
 }
+
+// A query can omit individual counters. Keep an empty slot for each
+// disabled or missing field so later readings stay in their own positions.
+fn _counter_handles(bool cpu, bool memory, bool disk, mut fn(text) -> option<int> add)
+    -> (list<option<int>>,bool) {
+    let mut handles = list<option<int>>();
+    let mut active = false;
+    for path in _counter_paths(cpu,memory,disk) {
+        let mut handle: option<int> = none();
+        if let some(name) = path { handle = add(name); }
+        if is_some(handle) { active = true; }
+        push(handles,handle);
+    }
+    (handles,active)
+}
+
+// Format only the accepted handles and validate the result slot by slot.
+fn _counter_readings(list<option<int>> handles, mut fn(int) -> option<(int,f64)> formatted)
+    -> option<list<option<f64>>> {
+    if list_len(handles) != 7 { return none(); }
+    let mut readings = list<option<(int,f64)>>();
+    for entry in handles {
+        if let some(handle) = entry { push(readings,formatted(handle)); }
+        else { push(readings,none()); }
+    }
+    _counter_values(readings)
+}

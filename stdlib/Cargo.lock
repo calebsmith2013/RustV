@@ -1224,7 +1224,6 @@ name = "windows_metrics"
 version = "0.1.0"
 dependencies = [
  "rustv_std",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

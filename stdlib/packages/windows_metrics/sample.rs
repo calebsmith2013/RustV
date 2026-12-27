@@ -12,10 +12,9 @@ use std::{
 include!(concat!(env!("RUSTV_CORE_DIR"), "/windows_counters.rs"));
 
 pub(super) trait Counters {
-    type Handle;
-    fn add(&mut self, path: &str) -> Option<Self::Handle>;
+    fn add(&mut self, path: &str) -> Option<usize>;
     fn collect(&mut self) -> bool;
-    fn formatted(&self, handle: Self::Handle) -> Option<(u32, f64)>;
+    fn formatted(&self, handle: usize) -> Option<(u32, f64)>;
 }
 
 pub(super) fn read<Q: Counters>(
@@ -25,23 +24,16 @@ pub(super) fn read<Q: Counters>(
     disk: bool,
     wait: impl FnMut(),
 ) -> Option<Performance> {
-    let handles: Vec<_> = rustv::rv__counter_paths(cpu, memory, disk)
-        .into_vec()
-        .into_iter()
-        .map(|path| path.and_then(|name| query.add(&name)))
-        .collect();
-    let active = handles.iter().any(Option::is_some);
+    let (handles, active) = rustv::rv__counter_handles(cpu, memory, disk, |path| {
+        query.add(&path).map(|index| index as u64)
+    });
     if !rustv::rv__counter_interval(active, || query.collect(), wait) {
         return None;
     }
-    let readings = handles
-        .into_iter()
-        .map(|handle| {
-            let (status, value) = query.formatted(handle?)?;
-            Some((u64::from(status), value))
-        })
-        .collect();
-    let values = rustv::rv__counter_values(rustv::RvList::new(readings))?;
+    let values = rustv::rv__counter_readings(handles, |index| {
+        let (status, value) = query.formatted(usize::try_from(index).ok()?)?;
+        Some((u64::from(status), value))
+    })?;
     let [cpu, queue, available, pages, reads, writes, latency]: [_; 7] =
         values.into_vec().try_into().ok()?;
     Some(Performance {

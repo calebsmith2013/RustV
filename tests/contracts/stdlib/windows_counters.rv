@@ -62,3 +62,39 @@ fn test_windows_values() -> result<unit> {
         ok(())
     })
 }
+
+fn test_windows_counter_handles() -> result<unit> {
+    trials(|n| {
+        let missing = n%7;
+        let mut count = 0;
+        let (handles,active) = _counter_handles(true,true,true,|name| {
+            test.expect(name != "","named query");
+            let index = count;
+            count += 1;
+            if index == missing { none() } else { some(index*3) }
+        });
+        test.expect(active && count==7 && list_len(handles)==7,"all seven slots");
+        let mut reads = 0;
+        let values = _counter_readings(handles,|id| {
+            reads += 1;
+            test.expect(id/3 != missing && id%3==0,"only accepted handles");
+            if id == 18 { return none(); }
+            some((0,5f64))
+        });
+        test.equal(reads,6);
+        let rows = option_ok_or(values,"expected surviving readings")?;
+        for i in 0..7 {
+            if i == missing || i == 6 { test.equal(rows[i],none()); }
+            else { test.equal(rows[i],some(5f64)); }
+        }
+        let (unused,off) = _counter_handles(false,false,false,|_| {
+            test.expect(false,"disabled counter");
+            none()
+        });
+        test.expect(!off && list_len(unused)==7,"disabled group slots");
+        test.equal(_counter_handles(true,true,true,|_| none()),(unused,false));
+        test.equal(_counter_readings(unused,|_| some((0,1f64))),none());
+        test.equal(_counter_readings(list<option<int>>(),|_| none()),none());
+        ok(())
+    })
+}

@@ -973,10 +973,13 @@ mirror ready, `make build/host_counters.rs` then
 The [Windows package](../stdlib/packages/windows_metrics/lib.rs) returns
 optional local measurements for three independently selected groups.
 [RustV sampling](../core/system/windows_counters.rv) selects fixed English
-paths, shares one interval and checks counter status and range. Preserve
-disabled and missing slots so later values cannot shift to another field.
-The [PDH adapter](../stdlib/packages/windows_metrics/windows.rs) owns the
-query. The [worker](../stdlib/packages/windows_metrics/sample.rs) keeps
+paths, registers handles, shares one interval and checks counter status
+and range. Preserve disabled and missing slots so later values cannot
+shift to another field. `_counter_handles` keeps only integer indices in
+RustV. `_counter_readings` skips missing handles before formatting.
+The [PDH adapter](../stdlib/packages/windows_metrics/windows.rs) binds
+`pdh` directly and owns the query and all native handles. Check the fixed
+double format with `x86_64-w64-mingw32-gcc -std=c11 -fsyntax-only tests/programs/packages/performance_layout.c`. The [worker](../stdlib/packages/windows_metrics/sample.rs) keeps
 the timeout slot occupied until a stalled native call returns. See the [package guide](../docs/api/windows_metrics.md)
 for units and timeout behavior.
 
