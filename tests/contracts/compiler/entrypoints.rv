@@ -9,10 +9,25 @@ fn program_options(int exclude) -> ProgramMode {
 }
 
 fn test_compiler_program_mode() -> result<unit> {
+    // A library test has a generated entry. It must still reject hosted
+    // imports, independent of whether a child or a main is present.
+    for children in [false,true] {
+        for has_main in [false,true] {
+            let mut library = program_options(4);
+            library.has_main = has_main;
+            library.children = children;
+            let (code,_,allowed) = native_headers(library,[("test",false),("task",false)],false,false);
+            test.expect(allowed && text_contains(code,"use rustv_std::prelude::*"),"test runner owns scheduler");
+            let (_,_,hosted) = native_headers(library,[("test",false),("http",false)],false,false);
+            test.expect(!hosted,"network test requires hosted SDK");
+            library.module_only = true;
+            test.expect(!standalone_program(library),"no standalone entry for module checks");
+        }
+    }
     trials(|n| {
         let choice = n%17;
         let mode = program_options(choice);
-        test.equal(standalone_program(mode),choice==0 || choice==3);
+        test.equal(standalone_program(mode),choice==0 || choice==3 || choice==4);
         let shared = draw(n,1)%2==1;
         let visual = choice==10 && draw(n,2)%2==1;
         let (header,helper,standalone) = native_headers(mode,[("math",true),("graph",true)],shared,visual);
@@ -26,15 +41,14 @@ fn test_compiler_program_mode() -> result<unit> {
         if visual { text_append(expected,"use rustv_visual as lantern;\n"); }
         else if choice==10 { text_append(expected,"use rustv_lantern as lantern;\n"); }
         test.equal(header,expected);
-        test.equal(standalone,choice==0 || choice==3);
+        test.equal(standalone,choice==0 || choice==3 || choice==4);
         test.equal(helper,"");
         ok(())
     })
 }
 
 fn test_compiler_native_imports() -> result<unit> {
-    for name in ["time","color","glob","xml","uuid","ids","log","compression","csv","storage","process","json","terminal","toml","wav",
-                 "archive","cli","docopt","dotenv","regex","streams","system"] {
+    for name in ["time","color","glob","xml","uuid","ids","log"] {
         for embedded in [true,false] {
             let (code,_,allowed) = native_headers(program_options(0),[(name,embedded)],false,false);
             test.expect(allowed && text_contains(code,"serial::"),"standalone adapter");
@@ -54,7 +68,12 @@ fn test_compiler_native_imports() -> result<unit> {
             }
         }
     }
-    for name in ["url","unicode","env","db","syntax"] {
+    let commands = ["url","unicode","env","db","syntax",
+        "archive","audio","cli","compression","csv","docopt","dotenv",
+        "json","parquet","process","qr","raster","regex","sdl","storage",
+        "streams","system","terminal","test","toml","wav"];
+    for name in commands {
+        test.expect(command_module(name),"complete command module");
         for flag in [true,false] {
             let import = (name,flag);
             let (single,_,yes) = native_headers(program_options(0),[import],false,false);
@@ -74,7 +93,8 @@ fn test_compiler_native_imports() -> result<unit> {
         test.expect(text_contains(header,"parallel::"),"incomplete embedded module");
     }
     trials(|n| {
-        let local = ["url","unicode","env","db","syntax","time","color","glob","xml","uuid","ids","log"][n%12];
+        let local = commands[n%list_len(commands)];
+        test.expect(command_module(local) && !command_module("encoding"),"command classification");
         let excluded = "encoding";
         for child in [0,3] {
             for extra in [[(excluded,true),(local,false)],[("http",false)],[(local,false),("net",false)]] {
@@ -89,11 +109,11 @@ fn test_compiler_native_imports() -> result<unit> {
         test.equal(text_contains(service,"parallel::"),mode==0 || mode==3);
         test.equal(text_contains(service,"prelude::*;"),mode!=0 && mode!=3);
         let sdk = ["desktop","document","lfs","process"][n%4];
-        let mut names = [("text",true),("task",false),("http",false)];
+        let mut names = [("text",true),("task",false),("io",false)];
         if n%3==0 { push(names,(sdk,false)); }
         if n%2==0 { push(names,("math",true)); }
         let (header,helper,standalone) = native_headers(program_options(0),names,false,false);
-        test.equal(standalone,false);
+        test.equal(standalone,n%3!=0 || sdk=="process");
         test.equal(header,"#![forbid(unsafe_code)]\nuse rustv_std::prelude::parallel::*;\n");
         test.equal(text_contains(helper,"async fn rv_sdk_path()"),n%3==0);
         test.equal(text_contains(helper,"RUSTV_BUILD_SDK"),n%3==0);
@@ -127,7 +147,8 @@ fn test_compiler_import_order() -> result<unit> {
     trials(|n| {
         let locals = ["time","env","glob","color","uuid","ids","syntax","xml","log","db",
                       "unicode","url","compression","csv","storage","process","json","terminal","toml","wav",
-                      "archive","cli","docopt","dotenv","regex","streams","system"];
+                      "archive","cli","docopt","dotenv","regex","streams","system",
+                      "audio","parquet","qr","raster","sdl","test"];
         let workers = ["task","stats","parallel","io","fs"];
         let services = ["desktop","document","lfs","net"];
         let after_local = n/list_len(locals);

@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run with rustv test --virtual-time. Every test checks the clock is
+// active before it requests a long wait.
+use std task;
+use std test;
+use std time;
+
+// A child can advance a parent's parked timer. The parent must observe
+// the entire jump and the next deadline must start at the new instant.
+fn test_paused_child() -> result<unit> {
+    test.event("start")?;
+    let start = time.monotonic_ms();
+    let workers: task.Group<result<unit>> = task.group();
+    task.submit(workers, 60000, |step| test.advance(step));
+    time.sleep(20000);
+    test.equal(time.monotonic_ms() - start, 60000);
+    test.equal(task.next(workers)?, some(ok(())));
+    test.event("parent")?;
+    let queue = task.channel(1)?;
+    test.equal(task.receive_timeout(queue.receiver, 5000), none());
+    let elapsed = time.monotonic_ms() - start;
+    test.expect(elapsed >= 65000 && elapsed <= 65002, "second wait");
+    test.event("timeout")
+}
+
+// Jobs that finish together must all become runnable. Self-wakes and a
+// cancelled long wait must not move the clock to a later deadline.
+fn test_paused_siblings() -> result<unit> {
+    test.event("batch")?;
+    let start = time.monotonic_ms();
+    let waiting: task.Group<int> = task.group();
+    let batch: task.Group<int> = task.group();
+    task.submit(waiting, 3600000, |ms| { sleep(ms); ms });
+    for id in 0..16 {
+        task.submit(batch, id, |number| {
+            sleep(0);
+            sleep(10000);
+            sleep(0);
+            number
+        });
+    }
+    let mut total = 0;
+    let mut seen = set<int>();
+    for number in task.gather(batch)? {
+        total += number;
+        test.expect(set_insert(seen, number),"repeated completion");
+    }
+    test.equal(total,120);
+    test.equal(set_len(seen),16);
+    task.cancel_group(waiting);
+    test.equal(task.next(waiting)?,none());
+    let elapsed = time.monotonic_ms() - start;
+    test.expect(elapsed >= 10000 && elapsed <= 10005,"batch time");
+    test.event("complete")
+}
+
+// A ready application must be able to resume a child that
+// was blocked with a much later timeout. Draining the completion queue
+// should deliver the result immediately at the current logical instant.
+fn test_paused_wake() -> result<unit> {
+    test.event("park")?;
+    let start = time.monotonic_ms();
+    let ready = task.channel(1)?;
+    let inbox: task.Channel<int> = task.channel_of(1)?;
+    let jobs: task.Group<option<int>> = task.group();
+    task.submit(jobs,inbox.receiver,|rx| {
+        if let err(_) = task.send(ready.sender,"armed") { return none(); }
+        task.receive_timeout(rx, 60000)
+    });
+    test.equal(task.receive(ready.receiver),some("armed"));
+    task.send(inbox.sender,17)?;
+    test.equal(task.next(jobs)?,some(some(17)));
+    test.equal(time.monotonic_ms()-start,0);
+    test.event("received")
+}

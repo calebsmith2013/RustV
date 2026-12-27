@@ -569,11 +569,12 @@ def rust_records(group, source, selected, *, native=False):
 NATIVE_INTERFACES = {
     "color": ("adapter.rv",),
     "csv": ("format.rv", "stream.rv"),
-    "json": ("stream.rv", "snapshot.rv"),
+    "json": ("model.rv", "typed.rv", "stream.rv", "snapshot.rv"),
     "http": ("http_server.rv",),
     "qr": ("adapter.rv",),
     "raster": ("adapter.rv", "filters.rv"),
     "sdl": ("adapter.rv",),
+    "test": ("adapter.rv",),
     "url": ("adapter.rv",),
     "task": ("task_cache.rv", "task_pool.rv", "task_jobs.rv", "task_channels.rv"),
 }
@@ -584,9 +585,11 @@ def collect(*, records=None, rustv_functions=None):
     index = {}
     lib = with_includes((STDLIB / "lib.rs").read_text(), STDLIB)
     # Command adapters are shared by the standalone and full native libraries.
-    lib += "\n" + (STDLIB / "command_modules.rv").read_text()
-    parent_paths = module_paths(lib)
-    inline = dict(re.findall(r"^pub mod (\w+) \{(.*?)^\}", lib, re.MULTILINE | re.DOTALL))
+    commands = (STDLIB / "command_modules.rv").read_text()
+    parent_paths = module_paths(lib + "\n" + commands)
+    module = re.compile(r"^pub mod (\w+) \{(.*?)^\}", re.MULTILINE | re.DOTALL)
+    native_modules = dict(module.findall(commands))
+    inline = {**dict(module.findall(lib)), **native_modules}
 
     def add(group, entries, platform="standard"):
         for name, args, types, result in entries:
@@ -607,10 +610,13 @@ def collect(*, records=None, rustv_functions=None):
     def add_rust(group, source, platform, directory=None, prefix="rv_"):
         paths = parent_paths if directory == STDLIB else {}
         parts = module_sources(source, directory, paths) if directory else [(source, None)]
-        for text, selected in parts:
-            add(group, rust_exports(text, prefix, selected, top_level=group == "core"), platform)
+        for position, (text, selected) in enumerate(parts):
+            # Only the inline RustV module uses type-first fields. Its
+            # re-exports can still refer to Rust compatibility sources.
+            native = position == 0 and group in native_modules and directory == STDLIB
+            add(group, rust_exports(text, prefix, selected, top_level=group == "core", native=native), platform)
             if records is not None:
-                records.update(rust_records(group, text, selected))
+                records.update(rust_records(group, text, selected, native=native))
 
     def add_rustv(group, entries):
         entries = list(entries)
@@ -648,9 +654,9 @@ def collect(*, records=None, rustv_functions=None):
             if group in inline or (STDLIB / f"{group}.rs").exists():
                 raise ValueError(f"extra adapter for shared module {group}")
             source = ""
-        elif group in {"audio", "parquet"}:
-            # Only portable routines define the public interface. Native
-            # workers and storage helpers are implementation details.
+        elif group in {"audio", "json", "parquet"}:
+            # These modules define their APIs in RustV. Read any native
+            # interfaces below before collecting the portable kernels.
             source = ""
         elif group in inline:
             source = inline[group]

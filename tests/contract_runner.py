@@ -265,6 +265,13 @@ assert outputs["task_blocking.rs"] == ["stdlib/modules/task/task_blocking.rv"]
 assert outputs["task_budget.rs"] == ["stdlib/modules/task/task_budget.rv"]
 assert outputs["task_children.rs"] == ["stdlib/modules/task/task_children.rv"]
 assert outputs["task_timers.rs"] == ["stdlib/modules/task/task_timers.rv"]
+assert outputs["task_session.rs"] == ["stdlib/modules/task/task_session.rv"]
+assert outputs["task_replay.rs"] == ["stdlib/modules/task/task_replay.rv"]
+assert outputs["test_host.rs"] == ["stdlib/modules/test/adapter.rv"]
+for part in ("adapter", "api", "events", "input", "model", "output",
+             "record_binding", "record_collections", "record_field", "record_pages", "record_values",
+             "replay", "serde", "tree", "typed", "value"):
+    assert outputs[f"json_{part}.rs"] == [f"stdlib/modules/json/{part}.rv"]
 assert outputs["ready_tasks.rs"] == ["core/runtime/ready_tasks.rv"]
 assert outputs["timer_queue.rs"] == ["core/runtime/timer_queue.rv"]
 assert outputs["task_serial.rs"] == ["stdlib/modules/task/task_serial.rv"]
@@ -274,7 +281,21 @@ assert outputs["child_jobs.rs"] == ["core/runtime/child_jobs.rv"]
 assert outputs["task_error.rs"] == ["stdlib/modules/task/task_error.rv"]
 assert outputs["net_host.rs"] == ["stdlib/modules/net/net_host.rv"]
 assert outputs["socket_io.rs"] == ["stdlib/modules/net/socket_io.rv"]
+assert outputs["tcp_stream.rs"] == ["stdlib/modules/net/tcp_stream.rv"]
+# Trait defaults, macro forwarding and platform waits are distinct bodies.
+wire_bodies = set(contract_coverage.definitions(contracts.ROOT / outputs["socket_io.rs"][0]))
+for name in ("is_write_vectored", "poll_write_vectored"):
+    assert "AsyncWrite." + name in wire_bodies
+    assert "forward_io." + name in wire_bodies
+tcp_bodies = set(contract_coverage.definitions(contracts.ROOT / outputs["tcp_stream.rs"][0]))
+assert {"wait_for", "fallback_wait"} <= tcp_bodies
 assert outputs["socket_ready.rs"] == ["stdlib/modules/platform/socket_ready.rv"]
+assert outputs["unix_process.rs"] == ["stdlib/modules/platform/unix_process.rv"]
+assert outputs["unix_poll.rs"] == ["stdlib/modules/platform/unix_poll.rv"]
+assert outputs["windows_poll.rs"] == ["stdlib/modules/platform/windows_poll.rv"]
+for part in ("windows_private", "windows_security"):
+    assert outputs[part + ".rs"] == [f"stdlib/modules/platform/{part}.rv"]
+assert outputs["unix_host.rs"] == ["stdlib/modules/platform/unix_host.rv"]
 assert outputs["pipe_jobs.rs"] == ["stdlib/modules/platform/pipe_jobs.rv"]
 assert outputs["tls_client.rs"] == ["stdlib/modules/net/tls_client.rv"]
 # One receiver can implement two traits with the same method name.
@@ -381,6 +402,52 @@ assert [item[0] for item in contract_coverage.native_functions(traits, include_b
 flipped = traits.replace("::Debug", "::Later").replace("::Display", "::Debug").replace("::Later", "::Display")
 marked = contract_coverage.instrument_native(flipped, named, include_browser=True)
 assert marked.index(contract_coverage.MARK + "display") < marked.index(contract_coverage.MARK + "debug")
+# Match the two-way conversions, template bodies and optional receivers
+# used by record adapters without relying on a common declaration order.
+records = """pub trait Pack {
+    fn require(&self);
+    fn write(&self) { forward() }
+}
+impl Pack for () {
+    fn write(&self) { null() }
+}
+impl<T: Pack> Pack for option<T> {
+    fn write(&self) { present() }
+}
+impl From<text> for Value {
+    fn from(text s) -> Self { string(s) }
+}
+impl From<std::collections::BTreeMap<text, Value>> for Value {
+    fn from(Map m) -> Self { fields(m) }
+}
+impl From<Value> for serde_json::Value {
+    fn from(Value v) -> Self { host(v) }
+}
+macro_rules! primitive {
+    ($t:ty) => {
+        impl Pack for $t {
+            fn write(&self) { emit(self) }
+        }
+    };
+}
+"""
+record_names = ["Pack.write", "unit.write", "option.write", "Value.From.text.from",
+                "Value.From.std.collections.BTreeMap.text.Value.from", "serde_json.Value.from",
+                "primitive.write"]
+assert [item[0] for item in contract_coverage.native_functions(records)] == record_names
+lowered_records = records.replace("option<T>", "Option<T>").replace("text", "String")
+marked_records = contract_coverage.instrument_native(lowered_records, {key: key for key in record_names})
+for name in record_names:
+    assert marked_records.count(contract_coverage.MARK + name + '"') == 1, name
+for wrong in (lowered_records.replace("BTreeMap", "DifferentMap"),
+              lowered_records.replace("std::collections::BTreeMap<String, Value>", "String")):
+    try:
+        contract_coverage.instrument_native(wrong, {key: key for key in record_names})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("accepted missing or duplicate conversion probes")
+
 for duplicate in (traits.replace("Display", "Debug"), traits.replace('#[cfg(target_family = "wasm")]', "")):
     try:
         list(contract_coverage.native_functions(duplicate, include_browser=True))
@@ -1673,14 +1740,17 @@ impl<T: Writer> Writer for Buffer<T> {
     # The private writer links to the same support.rv as other suites,
     # even without SDK probes. Give it its own build and replay process.
     chosen = contracts.select(report["suites"], [
-        "stdlib.blocking_dispatch", "stdlib.serial_dispatch", "stdlib.timer_dispatch", "stdlib.channel_errors",
+        "stdlib.blocking_dispatch", "stdlib.serial_dispatch", "stdlib.timer_dispatch",
+        "stdlib.replay_dispatch", "stdlib.channel_errors",
         "stdlib.pcm_output", "stdlib.socket_io", "stdlib.web_adapters", "stdlib.bytes"])
     batches = list(contracts.batches(chosen, "stdlib"))
-    assert all(len(group) == 1 for group in batches) and len(batches) == 8
+    assert all(len(group) == 1 for group in batches) and len(batches) == 9
     jobs, = [s for s in chosen if s["name"] == "stdlib.blocking_dispatch"]
     assert jobs["properties"] == ["test_blocking_queue_order"]
     timers, = [s for s in chosen if s["name"] == "stdlib.timer_dispatch"]
     assert timers["properties"] == ["test_timer_wake"]
+    paused, = [s for s in chosen if s["name"] == "stdlib.replay_dispatch"]
+    assert paused["properties"] == ["test_paused_driver"]
     serial, = [s for s in chosen if s["name"] == "stdlib.serial_dispatch"]
     assert serial["properties"] == ["test_serial_driver"]
     errors, = [s for s in chosen if s["name"] == "stdlib.channel_errors"]
@@ -1706,6 +1776,9 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([serial], replay, None, frozen)
     assert serial["passed"], serial["error"]
     assert serial["results"]["test_serial_driver"]["inputs"] == 1
+    contracts.run_batch([paused], replay, None, frozen)
+    assert paused["passed"], paused["error"]
+    assert paused["results"]["test_paused_driver"]["inputs"] == 1
     pcm, = [s for s in chosen if s["name"] == "stdlib.pcm_output"]
     assert pcm["properties"] == ["test_pcm_output"]
     contracts.run_batch([pcm], replay, None, frozen)

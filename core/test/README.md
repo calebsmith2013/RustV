@@ -17,7 +17,7 @@ Check a RustV program. Import with `use std test;`.
 
 [`test.rv`](test.rv) [`test_assertions.rv`](test_assertions.rv) [`test_fixtures.rv`](test_fixtures.rv)
 
-The [SDK adapter](../../stdlib/modules/test.rs) links the implementation to the native runtime.
+The [RustV adapter](../../stdlib/modules/test/adapter.rv) links the implementation to the native runtime.
 
 ## Tests
 

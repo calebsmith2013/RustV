@@ -7,7 +7,9 @@ Channel state, shared caches, jobs and worker pools connect
 - [`task_budget.rv`](task_budget.rv) applies the current poll allowance and routes deadlines to its clock.
 - [`task_children.rv`](task_children.rv) schedules standalone work, delivers results and cancels unjoined jobs.
 - [`task_serial.rv`](task_serial.rv) drives a single application and remembers early wakes.
-- [`task_timers.rv`](task_timers.rv) wakes tasks from the shared deadline queue or the embedding host clock.
+- [`task_timers.rv`](task_timers.rv) wakes tasks from the real or paused deadline queue.
+- [`task_session.rv`](task_session.rv) opens a trace for one test, records events and checks the last replay row.
+- [`task_replay.rv`](task_replay.rv) runs local tests on a single queue and advances time when all tasks are parked.
 - [`task_clock.rv`](task_clock.rv) polls jobs against cancellation and deadlines.
 - [`task_gate.rv`](task_gate.rv) orders lock and permit requests and transfers reservations on cancellation.
 - [`task_error.rv`](task_error.rv) returns undelivered payloads to native senders.

@@ -4,36 +4,16 @@ use std text;
 
 eq struct Declaration(text name, int line, bool documented);
 
-// A tracked native bridge declaration is part of the source contract too.
-// Check the SDL mirror here. Its upstream repo owns edits to those files.
+// Cover new library folders automatically. The two pinned repositories
+// maintain native declarations in their own trees. Check the SDL copy here.
 fn library_source(text file) -> bool {
-    text.ends_with(file, ".rv") &&
-        (text.starts_with(file, "core/") || text.starts_with(file, "native/lantern/") ||
-         text.starts_with(file, "native/terminal/") ||
-         text.starts_with(file, "native/visual/") || text.starts_with(file, "web/runtime/") ||
-         text.starts_with(file, "stdlib/audio/") || text.starts_with(file, "stdlib/audio_device/") ||
-         text.starts_with(file, "stdlib/modules/io/") ||
-         text.starts_with(file, "stdlib/packages/") ||
-         text.starts_with(file, "stdlib/parquet/") ||
-         text.starts_with(file, "stdlib/modules/archive/") || text.starts_with(file, "stdlib/modules/docopt/") ||
-         text.starts_with(file, "stdlib/modules/stats/") || text.starts_with(file, "stdlib/modules/unicode/") ||
-         text.starts_with(file, "stdlib/modules/wav/") || text.starts_with(file, "stdlib/modules/xml/") ||
-         text.starts_with(file, "stdlib/modules/env/") ||
-         text.starts_with(file, "stdlib/modules/syntax/") ||
-         text.starts_with(file, "stdlib/modules/url/") ||
-         text.starts_with(file, "stdlib/modules/color/") ||
-         text.starts_with(file, "stdlib/modules/io/") ||
-         text.starts_with(file, "stdlib/snap/") || text.starts_with(file, "stdlib/zstd/") ||
-         text.starts_with(file, "stdlib/modules/csv/") || text.starts_with(file, "stdlib/modules/json/") ||
-         text.starts_with(file, "stdlib/modules/toml/") ||
-         text.starts_with(file, "stdlib/modules/compression/") ||
-         text.starts_with(file, "stdlib/modules/qr/") ||
-         text.starts_with(file, "stdlib/modules/raster/") ||
-         text.starts_with(file, "stdlib/modules/sdl/") || text.starts_with(file, "stdlib/modules/storage/") ||
-         text.starts_with(file, "stdlib/windows/") || text.starts_with(file, "playground/wasm/") ||
-         text.starts_with(file, "stdlib/android/") ||
-         text.starts_with(file, "stdlib/platform_http/") ||
-         text.starts_with(file, "native/synchronous/") || text.starts_with(file, "stdlib/sdl/src/"))
+    if !text.ends_with(file, ".rv") { return false; }
+    if text.starts_with(file,"stdlib/lantern/") || text.starts_with(file,"stdlib/rustv-sdl/") {
+        return false;
+    }
+    text.starts_with(file,"stdlib/") || text.starts_with(file,"native/") ||
+        text.starts_with(file,"core/") || text.starts_with(file,"web/runtime/") ||
+        text.starts_with(file,"playground/wasm/")
 }
 
 // An SPDX header, file attribution or blank separator cannot describe a

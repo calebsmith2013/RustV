@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// Run a standalone schedule against the SDK's own queue and virtual clock.
+host fn replay_turns(int count, int delay) -> result<bool>;
+
+// Exercise short and multi-day deadlines without waiting on the system clock.
+fn test_paused_driver() -> result<unit> {
+    trials(|n| {
+        test.equal(replay_turns(1+draw(n,0)%17,1+draw(n,1)%5000000000)?,true);
+        ok(())
+    })
+}

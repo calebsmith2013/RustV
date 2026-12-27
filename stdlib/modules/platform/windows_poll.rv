@@ -1,5 +1,6 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Wait for Windows sockets without reading application data.
+// Wait for Windows sockets without reading application data.
 pub(super) use std::os::windows::io::AsSocket as Descriptor;
 use std::{
     io::{self, Read},
@@ -19,18 +20,18 @@ pub(super) fn control_pair() -> io::Result<(Control, Control)> {
     let sender = TcpStream::connect(listener.local_addr()?)?;
     let (receiver, peer) = listener.accept()?;
     if peer != sender.local_addr()? {
-        return Err(io::Error::other("unexpected socket control peer"));
+        return err(io::Error::other("unexpected socket control peer"));
     }
     sender.set_nodelay(true)?;
-    Ok((receiver, sender))
+    ok((receiver, sender))
 }
 
 // WSAPOLLFD in winsock2.h stores SOCKET followed by two SHORT fields.
 #[repr(C)]
 struct Slot<'a> {
-    socket: BorrowedSocket<'a>,
-    events: i16,
-    received: i16,
+    BorrowedSocket<'a> socket,
+    i16 events,
+    i16 received,
 }
 
 const POLLRDNORM: i16 = 0x0100;
@@ -38,34 +39,37 @@ const POLLWRNORM: i16 = 0x0010;
 
 #[link(name = "ws2_32")]
 unsafe extern "system" {
-    fn WSAPoll(slots: *mut Slot<'_>, count: u32, timeout: i32) -> i32;
+    // Wait for read, write or exception events on the borrowed sockets.
+    fn WSAPoll(*mut Slot<'_> slots, u32 count, i32 timeout) -> i32;
+    // Retrieve this thread's most recent Winsock error.
     fn WSAGetLastError() -> i32;
 }
 
-pub(super) fn ready(control: &Control, files: &[(Source, bool)]) -> io::Result<Vec<bool>> {
-    let mut slots = Vec::with_capacity(files.len() + 1);
-    slots.push(Slot {
+// Drain only the control stream and report the matching application slots.
+pub(super) fn ready(&Control control, &[(Source, bool)] files) -> io::Result<list<bool>> {
+    let mut slots = Vec::with_capacity(len(files) + 1);
+    push(slots, Slot {
         socket: control.as_socket(),
         events: POLLRDNORM,
         received: 0,
     });
     for (socket, output) in files {
-        slots.push(Slot {
+        push(slots, Slot {
             socket: socket.as_socket(),
             events: if *output { POLLWRNORM } else { POLLRDNORM },
             received: 0,
         });
     }
-    let count = u32::try_from(slots.len()).map_err(|_| io::ErrorKind::InvalidInput)?;
+    let count = u32::try_from(len(slots)).map_err(|_| io::ErrorKind::InvalidInput)?;
     // SAFETY: the array is valid for count slots. BorrowedSocket and
     // the RustV snapshot keep each handle live until WSAPoll returns.
     if unsafe { WSAPoll(slots.as_mut_ptr(), count, -1) } < 0 {
         // SAFETY: read this thread's error before another Winsock call.
-        return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
+        return err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
     }
     if slots[0].received != 0 {
         let mut wake = control;
         let _ = wake.read(&mut [0; 1024]);
     }
-    Ok(slots[1..].iter().map(|slot| slot.received != 0).collect())
+    ok(slots[1..].iter().map(|slot| slot.received != 0).collect())
 }

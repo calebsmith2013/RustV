@@ -1,0 +1,13 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the scanner and public value type identical in compiled WebAssembly,
+// standalone commands and the native SDK.
+mod json_scan {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/json_source_host.rs"));
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/json_scan.rs"));
+}
+
+#[path = "json_api.rs"]
+pub mod json;
+#[doc(hidden)]
+pub use json::__rustv_record;

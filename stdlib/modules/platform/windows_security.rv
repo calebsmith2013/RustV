@@ -1,0 +1,141 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// System declarations for private SDK state. Check record sizes and
+// selectors against tests/programs/runtime/private_layout.c.
+
+use std::ffi::c_void;
+
+pub(super) type Raw = *mut c_void;
+pub(super) const TOKEN_QUERY: u32 = 8;
+pub(super) const TOKEN_USER: i32 = 1;
+pub(super) const SE_FILE_OBJECT: i32 = 1;
+pub(super) const OWNER_SECURITY_INFORMATION: u32 = 1;
+pub(super) const DACL_SECURITY_INFORMATION: u32 = 4;
+pub(super) const SDDL_REVISION_1: u32 = 1;
+pub(super) const LOCAL_SYSTEM: i32 = 22;
+pub(super) const ADMINISTRATORS: i32 = 26;
+
+#[repr(C)]
+pub(crate) struct SecurityAttributes {
+    pub(super) u32 size,
+    pub(super) Raw descriptor,
+    pub(super) i32 inherit,
+}
+
+#[repr(C)]
+pub(super) struct TokenUser {
+    pub(super) Raw sid,
+    u32 attributes,
+}
+
+#[repr(C)]
+pub(super) struct Acl {
+    u8 revision,
+    u8 padding,
+    u16 size,
+    pub(super) u16 count,
+    u16 reserved,
+}
+
+#[repr(C)]
+pub(super) struct Ace {
+    pub(super) u8 kind,
+    u8 flags,
+    pub(super) u16 size,
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Release memory allocated by the Windows local allocator.
+    pub(super) fn LocalFree(Raw data) -> Raw;
+    // Return the pseudo-handle for this process.
+    pub(super) fn GetCurrentProcess() -> Raw;
+}
+
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    // Open the process token with the requested access mask.
+    pub(super) fn OpenProcessToken(Raw process, u32 access, *mut Raw token) -> i32;
+    // Write token information or report the required buffer size.
+    pub(super) fn GetTokenInformation(
+        Raw token,
+        i32 class,
+        Raw info,
+        u32 capacity,
+        *mut u32 size,
+    ) -> i32;
+    // Ask the system to allocate a textual identifier for this SID.
+    pub(super) fn ConvertSidToStringSidW(Raw sid, *mut *mut u16 text) -> i32;
+    // Build a security descriptor from its textual representation.
+    pub(super) fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        *const u16 text,
+        u32 revision,
+        *mut Raw descriptor,
+        *mut u32 size,
+    ) -> i32;
+    // Read the requested descriptor parts from a named object.
+    pub(super) fn GetNamedSecurityInfoW(
+        *const u16 name,
+        i32 kind,
+        u32 flags,
+        *mut Raw owner,
+        *mut Raw group,
+        *mut *mut Acl dacl,
+        *mut *mut Acl sacl,
+        *mut Raw descriptor,
+    ) -> u32;
+    // Read the requested descriptor parts from an open object handle.
+    pub(super) fn GetSecurityInfo(
+        Raw handle,
+        i32 kind,
+        u32 flags,
+        *mut Raw owner,
+        *mut Raw group,
+        *mut *mut Acl dacl,
+        *mut *mut Acl sacl,
+        *mut Raw descriptor,
+    ) -> u32;
+    // Borrow a specific entry from the supplied access list.
+    pub(super) fn GetAce(*const Acl acl, u32 index, *mut Raw ace) -> i32;
+    // Compare two security identifiers by value.
+    pub(super) fn EqualSid(Raw left, Raw right) -> i32;
+    // Check the native identifier layout before using the SID.
+    pub(super) fn IsValidSid(Raw sid) -> i32;
+    // Test whether this identifier belongs to a standard account.
+    pub(super) fn IsWellKnownSid(Raw sid, i32 kind) -> i32;
+}
+
+#[cfg(all(feature = "full", not(rustv_command_sdk)))]
+pub(super) const NO_UI: u32 = 1;
+
+#[cfg(all(feature = "full", not(rustv_command_sdk)))]
+#[repr(C)]
+pub(super) struct Blob {
+    pub(super) u32 size,
+    pub(super) *mut u8 data,
+}
+
+#[cfg(all(feature = "full", not(rustv_command_sdk)))]
+#[link(name = "crypt32")]
+unsafe extern "system" {
+    // Ask Windows to protect the supplied bytes in the selected scope.
+    pub(super) fn CryptProtectData(
+        *const Blob input,
+        *const u16 description,
+        *const Blob entropy,
+        Raw reserved,
+        Raw prompt,
+        u32 flags,
+        *mut Blob output,
+    ) -> i32;
+    // Ask Windows to restore a previously protected value.
+    pub(super) fn CryptUnprotectData(
+        *const Blob input,
+        *mut *mut u16 description,
+        *const Blob entropy,
+        Raw reserved,
+        Raw prompt,
+        u32 flags,
+        *mut Blob output,
+    ) -> i32;
+}

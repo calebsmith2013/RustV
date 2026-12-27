@@ -13,10 +13,11 @@ in the index, including files under hidden, tracked directories.
   web URLs, queries and fragments. It never opens a link target.
 - [annotations.rv](annotations.rv) uses [the RustV scanner](../../docs/api/source.md)
   to find named functions, methods, trait declarations and host calls in
-  [core](../../core/), [platform HTTP](../../stdlib/platform_http/),
-  [Windows](../../stdlib/windows/), [Android](../../stdlib/android/), [Lantern adapters](../../native/lantern/),
-  [engine callbacks](../../native/synchronous/), [SDL adapters](../../stdlib/modules/sdl/README.md)
-  and [portable SDL sources](../../stdlib/sdl/src/). Put a `//` description
+  the RustV sources under [core](../../core/), [native](../../native/),
+  [stdlib](../../stdlib/), [web/runtime](../../web/runtime/) and
+  [playground/wasm](../../playground/wasm/). This includes new folders,
+  platform bindings and the [portable SDL copy](../../stdlib/sdl/src/).
+  The pinned Lantern and RustV-SDL repositories are separate. Put a `//` description
   immediately above the declaration, including its modifiers. Native
   attributes can span multiple lines between the note and signature.
   Leave no blank line between them. A callback

@@ -12,8 +12,8 @@ these modules here in alphabetical order. Put platform-specific wrappers
 beside this file and declare them in the host that needs them.
 
 [tasks.rs](tasks.rs) shares task groups, channels, deadlines and worker
-pools with both runtimes. The full SDK also records selection events
-for controlled-clock tests.
+pools with both runtimes. The [test adapter](test/README.md) records
+selection events for controlled-clock tests in both SDKs.
 
 [command_modules.rv](command_modules.rv) connects the full and standalone
 kits to [environment values](env/README.md), the [URL adapter](url/README.md),
@@ -25,6 +25,10 @@ library without the full feature leaves that worker out.
 standalone runtime. [files.rs](files.rs) shares process, filesystem and local stream adapters between the two builds. It uses [encoding_values.rs](encoding_values.rs) for
 scalar operations needed inside protocols and shared digests for UUIDs. The full [encoding.rs](encoding.rs)
 also provides the authenticated decryption and digest APIs.
+
+The [command bindings](command_modules.rv) connect the hosted SDK and
+[standalone root](standalone.rs) to the same RustV file, record and
+media adapters. Run `make check-standalone-sdk` to test a relocated kit.
 
 | Boundary | Files |
 | --- | --- |

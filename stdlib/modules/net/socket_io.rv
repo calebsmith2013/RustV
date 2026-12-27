@@ -41,6 +41,7 @@ pub trait AsyncWrite {
 macro_rules! forward_io {
     ($wrapper:ty) => {
         impl<T: AsyncRead + Unpin + ?Sized> AsyncRead for $wrapper {
+            // Read into the caller's buffer without retaining the borrowed slice.
             fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>,
                          target: &mut [u8]) -> Poll<io::Result<usize>> {
                 Pin::new(&mut **self.get_mut()).poll_read(cx, target)
@@ -48,22 +49,27 @@ macro_rules! forward_io {
         }
 
         impl<T: AsyncWrite + Unpin + ?Sized> AsyncWrite for $wrapper {
+            // Forward the accepted prefix, including a possible short write.
             fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>,
                           bytes: &[u8]) -> Poll<io::Result<usize>> {
                 Pin::new(&mut **self.get_mut()).poll_write(cx, bytes)
             }
 
+            // Advertise scatter/gather support only when the inner writer does.
             fn is_write_vectored(&self) -> bool { (**self).is_write_vectored() }
 
+            // Pass the original slices in order and preserve the byte count.
             fn poll_write_vectored(self: Pin<&mut Self>, cx: &mut Context<'_>,
                                    parts: &[IoSlice<'_>]) -> Poll<io::Result<usize>> {
                 Pin::new(&mut **self.get_mut()).poll_write_vectored(cx, parts)
             }
 
+            // Forward the flush to the writer that owns the buffer.
             fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
                 Pin::new(&mut **self.get_mut()).poll_flush(cx)
             }
 
+            // Let the underlying transport finish closing its write side.
             fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
                 Pin::new(&mut **self.get_mut()).poll_shutdown(cx)
             }

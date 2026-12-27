@@ -1,9 +1,11 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Keep native record conversions separate from dynamic JSON values.
 use serde::{Deserialize, Serialize};
 
 impl Serialize for Value {
-    fn serialize<S: serde::Serializer>(&self, encoder: S) -> Result<S::Ok, S::Error> {
+    // Forward each dynamic node to the corresponding host serializer.
+    fn serialize<S: serde::Serializer>(&self, S encoder) -> result<S::Ok, S::Error> {
         match &self.p_node {
             Node::v_Null => encoder.serialize_unit(),
             Node::v_Flag(flag) => encoder.serialize_bool(*flag),
@@ -18,7 +20,8 @@ impl Serialize for Value {
 }
 
 impl<'de> Deserialize<'de> for Value {
-    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+    // Read a host value with the dynamic JSON visitor.
+    fn deserialize<D: serde::Deserializer<'de>>(D input) -> result<Self, D::Error> {
         input.deserialize_any(dynamic::Dynamic)
     }
 }
@@ -33,72 +36,85 @@ mod dynamic {
     pub(super) struct Dynamic;
     impl<'de> Visitor<'de> for Dynamic {
         type Value = Value;
-        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        // Identify the expected JSON value for type errors.
+        fn expecting(&self, &mut fmt::Formatter f) -> fmt::Result {
             f.write_str("a JSON value")
         }
-        fn visit_unit<E>(self) -> Result<Value, E> {
-            Ok(model::rv_Value(Node::v_Null))
+        // Represent a unit value as null.
+        fn visit_unit<E>(self) -> result<Value, E> {
+            ok(model::rv_Value(Node::v_Null))
         }
-        fn visit_none<E: de::Error>(self) -> Result<Value, E> {
+        // Convert a missing optional value to null.
+        fn visit_none<E: de::Error>(self) -> result<Value, E> {
             self.visit_unit()
         }
-        fn visit_some<D: Deserializer<'de>>(self, input: D) -> Result<Value, D::Error> {
+        // Decode the value carried by a present option.
+        fn visit_some<D: Deserializer<'de>>(self, D input) -> result<Value, D::Error> {
             input.deserialize_any(self)
         }
-        fn visit_bool<E>(self, v: bool) -> Result<Value, E> {
-            Ok(model::rv_Value(Node::v_Flag(v)))
+        // Construct a JSON boolean.
+        fn visit_bool<E>(self, bool v) -> result<Value, E> {
+            ok(model::rv_Value(Node::v_Flag(v)))
         }
-        fn visit_i64<E>(self, v: i64) -> Result<Value, E> {
-            Ok(model::rv_Value(if v < 0 {
+        // Keep negative and nonnegative integers in their corresponding nodes.
+        fn visit_i64<E>(self, i64 v) -> result<Value, E> {
+            ok(model::rv_Value(if v < 0 {
                 Node::v_Negative(v)
             } else {
-                Node::v_Unsigned(v as u64)
+                Node::v_Unsigned(v as int)
             }))
         }
-        fn visit_u64<E>(self, v: u64) -> Result<Value, E> {
-            Ok(model::rv_Value(Node::v_Unsigned(v)))
+        // Preserve an unsigned integer without a floating point conversion.
+        fn visit_u64<E>(self, int v) -> result<Value, E> {
+            ok(model::rv_Value(Node::v_Unsigned(v)))
         }
-        fn visit_f64<E>(self, v: f64) -> Result<Value, E> {
-            Ok(model::rv_Value(if v.is_finite() {
+        // Convert non-finite host numbers to JSON null.
+        fn visit_f64<E>(self, f64 v) -> result<Value, E> {
+            ok(model::rv_Value(if v.is_finite() {
                 Node::v_Real(v)
             } else {
                 Node::v_Null
             }))
         }
-        fn visit_str<E: de::Error>(self, text: &str) -> Result<Value, E> {
+        // Copy a borrowed string into the owned value tree.
+        fn visit_str<E: de::Error>(self, &str text) -> result<Value, E> {
             self.visit_string(text.to_owned())
         }
-        fn visit_string<E>(self, text: String) -> Result<Value, E> {
-            Ok(model::rv_Value(Node::v_String(text)))
+        // Move an owned string into its JSON node.
+        fn visit_string<E>(self, text text) -> result<Value, E> {
+            ok(model::rv_Value(Node::v_String(text)))
         }
-        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+        // Collect array elements in source order.
+        fn visit_seq<A: SeqAccess<'de>>(self, mut A seq) -> result<Value, A::Error> {
             let mut items = Vec::new();
-            while let Some(item) = seq.next_element()? {
-                items.push(item);
+            while let some(item) = seq.next_element()? {
+                push(items, item);
             }
-            Ok(model::rv_Value(Node::v_Array(model::RvList::new(items))))
+            ok(model::rv_Value(Node::v_Array(model::RvList::new(items))))
         }
-        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+        // Store fields in key order, retaining the last value for each key.
+        fn visit_map<A: MapAccess<'de>>(self, mut A map) -> result<Value, A::Error> {
             let mut fields = std::collections::BTreeMap::new();
-            while let Some((name, item)) = map.next_entry::<String, Value>()? {
+            while let some((name, item)) = map.next_entry::<text, Value>()? {
                 fields.insert(name, item);
             }
-            Ok(model::rv_Value(Node::v_Object(model::RvMap::from(fields))))
+            ok(model::rv_Value(Node::v_Object(model::RvMap::from(fields))))
         }
     }
 }
 
 #[cfg(all(not(target_family = "wasm"), any(feature = "full", feature = "portable-data")))]
 impl From<serde_json::Value> for Value {
-    fn from(value: serde_json::Value) -> Self {
+    // Convert a host JSON tree into scanner-owned nodes.
+    fn from(serde_json::Value value) -> Self {
         use serde_json::Value as Json;
         model::rv_Value(match value {
             Json::Null => Node::v_Null,
             Json::Bool(flag) => Node::v_Flag(flag),
             Json::Number(n) => {
-                if let Some(i) = n.as_u64() {
+                if let some(i) = n.as_u64() {
                     Node::v_Unsigned(i)
-                } else if let Some(i) = n.as_i64() {
+                } else if let some(i) = n.as_i64() {
                     Node::v_Negative(i)
                 } else {
                     Node::v_Real(n.as_f64().expect("finite JSON number"))
@@ -120,7 +136,8 @@ impl From<serde_json::Value> for Value {
 
 #[cfg(all(not(target_family = "wasm"), any(feature = "full", feature = "portable-data")))]
 impl From<Value> for serde_json::Value {
-    fn from(value: Value) -> Self {
+    // Convert scanner nodes into the host library's JSON value type.
+    fn from(Value value) -> Self {
         match value.p_node {
             Node::v_Null => Self::Null,
             Node::v_Flag(flag) => Self::Bool(flag),

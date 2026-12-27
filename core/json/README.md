@@ -23,7 +23,7 @@ Parse, query and serialize JSON. Import with `use std json;`.
 
 [`json.rv`](json.rv) [`json_access.rv`](json_access.rv) [`json_compact.rv`](json_compact.rv) [`json_encode.rv`](json_encode.rv) [`json_numbers.rv`](json_numbers.rv) [View all sources](.)
 
-The [SDK adapter](../../stdlib/modules/json.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/json/api.rv) links the implementation to the native runtime.
 
 ## Tests
 

@@ -34,8 +34,9 @@ The read limit includes one probe byte, saturating at the largest integer. Rejec
 and reaped before returning. `python3 tools/contracts.py stdlib.process`
 checks the boundary with real children and direct callback tests.
 
-`stdlib/modules/platform/unix_process.rs` supplies the Unix calls for
-`stdlib/modules/process.rs`, detached workers and desktop children.
+`stdlib/modules/platform/unix_process.rv` and `unix_poll.rv` serve both SDKs.
+`unix_host.rv` adds the desktop and service calls only to the full library
+so the command SDK needs no unused imports or warning exceptions.
 Keep `setsid` and `fcntl` allocation-free after fork. The desktop child
 alone clears close-on-exec for its anonymous account file. Test the ABI
 with `cc -std=c11 -fsyntax-only tests/programs/runtime/unix_process.c`. The compiler checks `bootstrap/targets.rs`
@@ -261,7 +262,7 @@ alongside `--release-packages`. The host uses SQLite, Tokio and Serde.
 `tests/programs/runtime/portable_data.rv` supplies timestamps and network strings and uses
 `std tracing` to report the result returned by the host.
 The release packager checks the manifest flag. Custom builders can
-still choose packages and the data profile independently. `stdlib/modules/Cargo.toml` enables `serde-records` for `portable-data` and the default Rust host. Only that feature selects `serde_json` and the native value conversions in `stdlib/modules/json/json_value.rs`. Ordinary portable programs use RustV for JSON without that dependency. Check `python3 tests/sdk/portable_sdk.py KIT` with both profiles.
+still choose packages and the data profile independently. `stdlib/modules/Cargo.toml` enables `serde-records` for `portable-data` and the default Rust host. Only that feature selects `serde_json` and the native value conversions in `stdlib/modules/json/value.rv`. Ordinary portable programs use RustV for JSON without that dependency. Check `python3 tests/sdk/portable_sdk.py KIT` with both profiles.
 
 Run `python3 tests/sdk/portable_data.py KIT` to check that the driver
 exposes `rustv_data`, resolves the selected libraries and runs a typed

@@ -17,11 +17,6 @@ include!(concat!(env!("RUSTV_CORE_DIR"), "/shared_modules.rs"));
 pub mod color {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/color_host.rs"));
 }
-#[forbid(unsafe_code)]
-#[allow(non_upper_case_globals, non_snake_case, unused_parens)]
-pub mod compression {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/compression_host.rs"));
-}
 pub mod crypto;
 include!(concat!(env!("RUSTV_CORE_DIR"), "/command_modules.rs"));
 #[cfg(feature = "full")]
@@ -53,33 +48,13 @@ pub mod net;
 mod tls_client {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/tls_client.rs"));
 }
-#[cfg(feature = "graphics")]
-#[forbid(unsafe_code)]
-pub mod qr {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/qr_host.rs"));
-}
-#[cfg(feature = "graphics")]
-#[forbid(unsafe_code)]
-pub mod raster {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/raster_host.rs"));
-}
-#[cfg(feature = "graphics")]
-#[forbid(unsafe_code)]
-pub mod sdl {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/sdl_host_adapter.rs"));
-}
 pub mod seq;
 #[allow(unused, nonstandard_style)]
 #[forbid(unsafe_code)]
 pub mod stats {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/stats_host.rs"));
 }
-#[forbid(unsafe_code)]
-pub mod storage {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/storage_host.rs"));
-}
 pub mod terminal;
-pub mod test;
 pub mod toml;
 pub mod iter;
 pub mod uuid;
@@ -104,26 +79,14 @@ pub mod syntax {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/syntax_host.rs"));
 }
 #[cfg(feature = "full")]
-#[forbid(unsafe_code)]
-mod json_snapshot {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/json_snapshot_host.rs"));
-}
-#[cfg(feature = "full")]
 use rustv_zstd as zstandard;
-pub mod json;
-#[path = "json/json_scan.rs"]
-mod json_scan;
+include!(concat!(env!("RUSTV_CORE_DIR"), "/json_adapter.rs"));
 #[cfg(feature = "full")]
 pub mod http;
 #[allow(unused, nonstandard_style)]
 #[forbid(unsafe_code)]
 pub mod xml {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/xml_host.rs"));
-}
-#[allow(unused, nonstandard_style)]
-#[forbid(unsafe_code)]
-pub mod wav {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/wav_host.rs"));
 }
 pub mod encoding;
 pub mod log;
@@ -134,7 +97,6 @@ mod random_stream;
 mod seeded;
 pub mod random;
 pub mod time;
-const RECORD_SELECTION: Option<fn(&'static str)> = Some(test::selected);
 include!("tasks.rs");
 
 pub mod error;
@@ -153,6 +115,8 @@ pub mod git;
 #[cfg(feature = "full")]
 pub mod lfs;
 include!("files.rs");
+#[cfg(unix)]
+include!(concat!(env!("RUSTV_CORE_DIR"), "/unix_host.rs"));
 pub mod bytes;
 
 #[cfg(all(feature = "full", any(unix, windows)))]

@@ -4,19 +4,24 @@ The platform adapters cover [desktop helpers](desktop.py),
 [tray actions](desktop_tray.py), [service integration](service_shell.rs)
 and [private state](private_state.rs). Windows uses separate
 [argument](windows_arguments.rs) and [state](private_state_windows.rs)
-handling. Consult [desktop](../../../docs/api/desktop.md),
+handling. [File and pipe ownership checks](windows_private.rv) share
+[native declarations](windows_security.rv) across Windows profiles.
+The standalone kit uses named pipes for local messages. Hosted builds
+also use socket readiness for TCP. Consult [desktop](../../../docs/api/desktop.md),
 [system](../../../docs/api/system.md) and
 [service](../../../docs/api/service.md) for the public interfaces.
 
-[Unix process calls](unix_process.rs) supply the effective IDs, session,
-host name and inherited display handle. [Unix polling](unix_poll.rs) waits for readiness. The pre-exec closures must use only
-async-signal-safe operations.
+[Unix process calls](unix_process.rv) supply the effective user ID, session
+and host name. [Unix polling](unix_poll.rv) waits for readiness in both
+SDKs. The [full SDK extensions](unix_host.rv) supply the effective group,
+inherit the desktop display handle and wait for service replies.
+The pre-exec closures must use only async-signal-safe operations.
 
 On Linux and Android the same polling adapter watches both the
 cancellation socket and the inotify descriptor, even during event floods.
 
 The [socket readiness queue](socket_ready.rv) watches pending operations
-through [Unix poll](unix_poll.rs) or [Windows WSAPoll](windows_poll.rs).
+through [Unix poll](unix_poll.rv) or [Windows WSAPoll](windows_poll.rv).
 A control stream interrupts the wait when registrations change. Rebuild
 with `make build/socket_ready.rs`. The [unit tests](../tests/unit/socket_ready.rs)
 exercise cancellation, hangups, TCP listeners and UDP on both systems.

@@ -27,6 +27,8 @@ for driver in drivers:
         report.write_text("previous")
         assert "3 passed" in run(ROOT / "tests/programs/concurrency/task_deadlines.rv")
         assert report.read_text() == "published" and list(work.iterdir()) == [report]
+        paused = ROOT / "tests/programs/concurrency/paused_clock.rv"
+        assert "3 passed" in run("--virtual-time", paused)
         source = ROOT / "tests/programs/concurrency/task_clock.rv"
         trace = work / "schedule.txt"
         assert "4 passed" in run("--record-time", trace, source)

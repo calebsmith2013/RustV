@@ -1,0 +1,105 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Borrow Unix descriptors across a readiness wait.
+use std::{
+    ffi::c_int,
+    io,
+    os::fd::{AsFd, BorrowedFd},
+};
+
+pub(super) use std::os::fd::AsFd as Descriptor;
+pub(super) type Control = std::os::unix::net::UnixStream;
+
+// Give the readiness queue its own interrupt channel, independent of user data.
+pub(super) fn control_pair() -> io::Result<(Control, Control)> {
+    Control::pair()
+}
+
+const POLLIN: i16 = 1;
+const POLLOUT: i16 = 4;
+
+#[repr(C)]
+struct Slot<'a> {
+    BorrowedFd<'a> fd,
+    i16 events,
+    i16 received,
+}
+
+// Keep the underlying descriptor borrowed through the entire poll call.
+fn input(&impl AsFd file) -> Slot<'_> {
+    Slot {
+        fd: file.as_fd(),
+        events: POLLIN,
+        received: 0,
+    }
+}
+
+// Linux poll uses an unsigned long count. Darwin and the BSDs use u32.
+// Names and widths are checked in tests/programs/runtime/unix_process.c.
+fn wait(&mut [Slot<'_>] slots, c_int timeout) -> io::Result<bool> {
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "solaris",
+        target_os = "illumos",
+        target_os = "aix"
+    ))]
+    type Count = std::ffi::c_ulong;
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "solaris",
+        target_os = "illumos",
+        target_os = "aix"
+    )))]
+    type Count = u32;
+    unsafe extern "C" {
+        // Fill the received field of each record without taking ownership.
+        fn poll(*mut Slot<'_> fds, Count count, c_int timeout) -> c_int;
+    }
+    let count = Count::try_from(slots.len()).map_err(|_| io::ErrorKind::InvalidInput)?;
+    // SAFETY: every descriptor is borrowed for the call. The mutable
+    // slice gives poll exactly count records to update.
+    let result = unsafe { poll(slots.as_mut_ptr(), count, timeout) };
+    if result < 0 {
+        return err(io::Error::last_os_error());
+    }
+    ok(result > 0)
+}
+
+pub(super) type Source = std::sync::Arc<dyn AsFd + Send + Sync>;
+
+// Wait for reads, writes, hangups or errors without holding the queue
+// lock. Only drain the internal wake socket. The task owns all user I/O.
+pub(super) fn ready(&Control control, &[(Source, bool)] files) -> io::Result<Vec<bool>> {
+    use io::Read;
+    let mut slots = Vec::with_capacity(files.len() + 1);
+    slots.push(input(control));
+    for (file, output) in files {
+        slots.push(Slot {
+            fd: file.as_fd(),
+            events: if *output { POLLOUT } else { POLLIN },
+            received: 0,
+        });
+    }
+    wait(&mut slots, -1)?;
+    if slots[0].received != 0 {
+        let mut wake = control;
+        let _ = wake.read(&mut [0; 1024]);
+    }
+    ok(slots[1..].iter().map(|slot| slot.received != 0).collect())
+}
+
+// The isolated stdin relay may block without occupying a task worker.
+pub(super) fn writable(&impl AsFd file) -> io::Result<()> {
+    let mut slot = input(file);
+    slot.events = POLLOUT;
+    wait(&mut [slot], -1).map(|_| ())
+}
+
+// Watch the stop socket even when the input descriptor stays busy.
+// Report both observations so RustV can give cancellation priority.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(super) fn watch(&impl AsFd stop, &impl AsFd source) -> io::Result<(bool, bool)> {
+    let mut slots = [input(stop), input(source)];
+    wait(&mut slots, -1)?;
+    ok((slots[0].received != 0, slots[1].received & POLLIN != 0))
+}

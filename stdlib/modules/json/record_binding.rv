@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Connect the RustV typed reader and ordered writer to generated field
 //! types. The cursor owns delimiters, key policy, positions and numeric
@@ -8,41 +9,45 @@ use rustv_std::RvList;
 use std::path::PathBuf;
 
 pub type Layout = rv::rv__BindLayout;
-pub type Written = Result<Item, String>;
-pub type Decoded<T> = Result<(T, u64), rv::rv__Read>;
-type End = Result<u64, rv::rv__Read>;
+pub type Written = result<Item, text>;
+pub type Decoded<T> = result<(T, int), rv::rv__Read>;
+type End = result<int, rv::rv__Read>;
 
-type Page<'a> = &'a dyn Fn(bool) -> Result<Option<rv::rv__Source>, String>;
+type Page<'a> = &'a dyn Fn(bool) -> result<option<rv::rv__Source>, text>;
 
 #[cfg(feature = "full")]
-#[path = "record_pages.rs"]
+#[path = "json_record_pages.rs"]
 mod snapshots;
 #[cfg(feature = "full")]
-pub(crate) use snapshots::read_pages;
+pub(crate) use snapshots::{read_pages, write_message};
 
 #[cfg(feature = "full")]
 use std::io::Write;
 
 pub trait Pack {
+    // Convert the value to its typed wire representation.
     fn pack(&self) -> Written;
 
+    // Write a scalar to the snapshot stream unless the type overrides streaming.
     #[cfg(feature = "full")]
-    fn write(&self, out: &mut dyn Write) -> Result<(), String> {
+    fn write(&self, &mut dyn Write out) -> result<(), text> {
         snapshots::scalar(out, self.pack()?)
     }
 }
 
 pub trait Unpack: Sized {
-    fn unpack(input: Reader) -> Decoded<Self>;
+    // Read a value and the cursor where the next token starts.
+    fn unpack(Reader input) -> Decoded<Self>;
 
-    fn absent() -> Option<Self> {
-        None
+    // Leave a missing field unresolved unless the type provides a default.
+    fn absent() -> option<Self> {
+        none()
     }
 }
 
 // Names use their current spelling on output. Wire aliases only belong
 // to the lookup table and never increase the number of positional slots.
-pub fn layout(label: &str, fields: &[&str], keys: &[(&str, u64)], strict: bool) -> Layout {
+pub fn layout(&str label, &[&str] fields, &[(&str, int)] keys, bool strict) -> Layout {
     rv::rv__bind_layout(
         label.to_owned(),
         rv::RvList::new(fields.iter().map(|s| (*s).to_owned()).collect()),
@@ -55,54 +60,62 @@ pub fn layout(label: &str, fields: &[&str], keys: &[(&str, u64)], strict: bool) 
 // and TOML can collect a tree, while a snapshot consumes fields as they
 // arrive. The selected output owns the separators and nested containers.
 pub trait Visit {
-    fn visit(&self, row: &mut dyn Row) -> Result<(), String>;
+    // Pass each declared field to the selected output.
+    fn visit(&self, &mut dyn Row row) -> result<(), text>;
 }
 
 pub trait Row {
-    fn field(&mut self, name: &str, field: &dyn Pack) -> Result<(), String>;
+    // Accept one named field and its encoder.
+    fn field(&mut self, &str name, &dyn Pack field) -> result<(), text>;
 }
 
 #[derive(Default)]
-struct Object(Vec<(String, Item)>);
+struct Object(list<(text, Item)>);
 
 impl Row for Object {
-    fn field(&mut self, name: &str, field: &dyn Pack) -> Result<(), String> {
-        self.0.push((name.to_owned(), field.pack()?));
-        Ok(())
+    // Append the field name and packed value to the object.
+    fn field(&mut self, &str name, &dyn Pack field) -> result<(), text> {
+        push(self.0, (name.to_owned(), field.pack()?));
+        ok(())
     }
 }
 
 impl Object {
+    // Return the collected fields as one packed object.
     fn finish(self) -> Written {
-        Ok(Item::v_Table(RvList::new(self.0)))
+        ok(Item::v_Table(RvList::new(self.0)))
     }
 }
 
 impl<T: Visit> Pack for T {
+    // Visit the record once to collect its named fields.
     fn pack(&self) -> Written {
         let mut object = Object::default();
         self.visit(&mut object)?;
         object.finish()
     }
 
+    // Emit fields directly into a snapshot object.
     #[cfg(feature = "full")]
-    fn write(&self, out: &mut dyn Write) -> Result<(), String> {
+    fn write(&self, &mut dyn Write out) -> result<(), text> {
         snapshots::object(out, self)
     }
 }
 
-fn status(report: rv::rv__Read) -> End {
-    if report.p_issue.is_some() {
-        Err(report)
+// Split a binding report into its end position or failure.
+fn status(rv::rv__Read report) -> End {
+    if is_some(report.p_issue) {
+        err(report)
     } else {
-        Ok(report.p_at)
+        ok(report.p_at)
     }
 }
 
-fn complete(end: End) -> rv::rv__Read {
+// Rebuild a scanner report from a typed read result.
+fn complete(End end) -> rv::rv__Read {
     match end {
-        Ok(at) => rv::rv__bind_ok(at),
-        Err(report) => report,
+        ok(at) => rv::rv__bind_ok(at),
+        err(report) => report,
     }
 }
 
@@ -111,26 +124,28 @@ fn complete(end: End) -> rv::rv__Read {
 pub struct Reader<'a>(rv::rv__Binding, bool, Page<'a>);
 
 pub struct Fields {
-    layout: &'static Layout,
-    named: bool,
-    end: u64,
+    &'static Layout layout,
+    bool named,
+    int end,
 }
 
 impl Fields {
-    pub fn position(&self) -> u64 {
+    // Return the cursor at the end of the record.
+    pub fn position(&self) -> int {
         self.end
     }
 
-    pub fn required<T: Unpack>(&self, slot: u64, field: Option<T>) -> Result<T, rv::rv__Read> {
-        if let Some(value) = field {
-            return Ok(value);
+    // Use a named field's fallback or identify the missing slot.
+    pub fn required<T: Unpack>(&self, int slot, option<T> field) -> result<T, rv::rv__Read> {
+        if let some(value) = field {
+            return ok(value);
         }
         if self.named {
-            if let Some(value) = T::absent() {
-                return Ok(value);
+            if let some(value) = T::absent() {
+                return ok(value);
             }
         }
-        Err(rv::rv__bind_absent(
+        err(rv::rv__bind_absent(
             self.layout.clone(),
             slot,
             self.named,
@@ -142,17 +157,18 @@ impl Fields {
 impl Reader<'_> {
     // The caller can reuse its input after an error. Publish the typed
     // value only when the callback has returned successfully.
-    pub fn slot<T: Unpack>(self, field: &mut Option<T>) -> End {
+    pub fn slot<T: Unpack>(self, &mut option<T> field) -> End {
         let (value, end) = T::unpack(self)?;
-        *field = Some(value);
-        Ok(end)
+        *field = some(value);
+        ok(end)
     }
 
+    // Bind the record layout to named fields or positional slots.
     pub fn fields(
         self,
-        layout: &'static Layout,
-        mut bind: impl FnMut(u64, Self) -> End,
-    ) -> Result<Fields, rv::rv__Read> {
+        &'static Layout layout,
+        mut impl FnMut(int, Self) -> End bind,
+    ) -> result<Fields, rv::rv__Read> {
         self.read_fields(layout, &mut bind)
     }
 
@@ -160,38 +176,42 @@ impl Reader<'_> {
     // destination for each completed field depends on the record type.
     fn read_fields(
         self,
-        layout: &'static Layout,
-        bind: &mut dyn FnMut(u64, Self) -> End,
-    ) -> Result<Fields, rv::rv__Read> {
+        &'static Layout layout,
+        &mut dyn FnMut(int, Self) -> End bind,
+    ) -> result<Fields, rv::rv__Read> {
         let named = rv::rv__bind_shape(self.0.clone()) == u64::from(b'{');
         let report = rv::rv__bind_fields(self.2, self.0, layout.clone(), |slot, input| {
             complete(bind(slot, Self(input, self.1, self.2)))
         });
-        Ok(Fields {
+        ok(Fields {
             layout,
             named,
             end: status(report)?,
         })
     }
 
-    fn atom(self, kind: &str) -> Decoded<Value> {
+    // Read one value with the expected scalar type.
+    fn atom(self, &str kind) -> Decoded<Value> {
         let bound = rv::rv__bind_scalar(self.2, self.0, kind.to_owned());
-        Ok((bound.p_value, status(bound.p_report)?))
+        ok((bound.p_value, status(bound.p_report)?))
     }
 
-    fn entries(self, bind: &mut dyn FnMut(bool, bool, Self) -> (rv::rv__Read, bool)) -> End {
+    // Bind key and value pairs with the caller's map reader.
+    fn entries(self, &mut dyn FnMut(bool, bool, Self) -> (rv::rv__Read, bool) bind) -> End {
         status(rv::rv__bind_entries(self.2, self.0, |key, named, input| {
             bind(key, named, Self(input, self.1, self.2))
         }))
     }
 
-    fn outcome(self, bind: &mut dyn FnMut(bool, Self) -> End) -> End {
+    // Dispatch a result payload to the success or error reader.
+    fn outcome(self, &mut dyn FnMut(bool, Self) -> End bind) -> End {
         status(rv::rv__bind_result(self.2, self.0, |ok, input| {
             complete(bind(ok, Self(input, self.1, self.2)))
         }))
     }
 
-    fn sequence(self, expected: &str, limit: u64, bind: &mut dyn FnMut(u64, Self) -> End) -> End {
+    // Pass each element and its index to the bounded sequence reader.
+    fn sequence(self, &str expected, int limit, &mut dyn FnMut(int, Self) -> End bind) -> End {
         status(rv::rv__bind_group(
             self.2,
             self.0,
@@ -203,35 +223,40 @@ impl Reader<'_> {
     }
 }
 
+// Decode at an offset in the scanner input.
 pub(super) fn source<T: Unpack>(
-    value: &mut Option<T>,
-    src: rv::rv__Source,
-    at: u64,
+    &mut option<T> value,
+    rv::rv__Source src,
+    int at,
 ) -> rv::rv__Read {
     complete(Reader(rv::rv__bind_source(src, at), false, &rv::rv__bind_fixed).slot(value))
 }
 
-pub(super) fn tree<T: Unpack>(value: &mut Option<T>, item: Value) -> rv::rv__Read {
+// Bind an existing node without reparsing its text.
+pub(super) fn tree<T: Unpack>(&mut option<T> value, Value item) -> rv::rv__Read {
     complete(Reader(rv::rv__bind_tree(item), false, &rv::rv__bind_fixed).slot(value))
 }
 
+// Decode a TOML tree with the TOML number conversion rules.
 #[cfg(not(target_family = "wasm"))]
-pub(crate) fn from_toml<T: Unpack>(tree: Value) -> Result<T, String> {
-    let mut value = None;
+pub(crate) fn from_toml<T: Unpack>(Value tree) -> result<T, text> {
+    let mut value = none();
     rv::rv_from_value(tree, |item| {
         complete(Reader(rv::rv__bind_tree(item), true, &rv::rv__bind_fixed).slot(&mut value))
     })?;
-    Ok(value.expect("successful TOML conversion"))
+    ok(value.expect("successful TOML conversion"))
 }
 
 macro_rules! integer {
     ($kind:ty, $name:literal, $tag:ident) => {
         impl Pack for $kind {
+            // Preserve the integer's signed or unsigned wire tag.
             fn pack(&self) -> Written {
                 Ok(Item::$tag((*self).into()))
             }
         }
         impl Unpack for $kind {
+            // Read the integer after checking sign and width for this type.
             fn unpack(input: Reader) -> Decoded<Self> {
                 let (value, end) = input.atom($name)?;
                 // Width and sign have both been checked by _bind_integer.
@@ -258,10 +283,12 @@ integer!(i64, "i64", v_Signed);
 macro_rules! scalar {
     ($kind:ty, $name:literal, $out:ident, $tag:ident, $convert:expr $(, $send:expr)?) => {
         impl Pack for $kind {
+            // Store the scalar with its corresponding wire tag.
             fn pack(&self) -> Written {
                 Ok(Item::$out(self.clone()))
             }
             $(
+                // Send this scalar through its specialized stream encoder.
                 #[cfg(feature = "full")]
                 fn write(&self,out:&mut dyn Write) -> Result<(),String> {
                     $send(out,self)
@@ -269,6 +296,7 @@ macro_rules! scalar {
             )?
         }
         impl Unpack for $kind {
+            // Convert a validated scalar to its destination type.
             fn unpack(input: Reader) -> Decoded<Self> {
                 let (value, end) = input.atom($name)?;
                 let Node::$tag(n) = value.p_node else {
@@ -286,16 +314,18 @@ scalar!(f32, "f32", v_Single, v_Real, |v: f64| v as f32);
 scalar!(f64, "f64", v_Real, v_Real, |v| v);
 
 impl Pack for PathBuf {
+    // Convert a UTF-8 path into a packed path value.
     fn pack(&self) -> Written {
-        Ok(Item::v_String(
+        ok(Item::v_String(
             self.to_str()
                 .ok_or("path contains invalid UTF-8 characters")?
                 .to_owned(),
         ))
     }
 
+    // Stream a UTF-8 path as a quoted string.
     #[cfg(feature = "full")]
-    fn write(&self, out: &mut dyn Write) -> Result<(), String> {
+    fn write(&self, &mut dyn Write out) -> result<(), text> {
         snapshots::string(
             out,
             self.to_str()
@@ -305,59 +335,67 @@ impl Pack for PathBuf {
 }
 
 impl Unpack for PathBuf {
-    fn unpack(input: Reader) -> Decoded<Self> {
+    // Construct a path from the decoded string.
+    fn unpack(Reader input) -> Decoded<Self> {
         let (value, end) = input.atom("path string")?;
         let Node::v_String(s) = value.p_node else {
             unreachable!()
         };
-        Ok((s.into(), end))
+        ok((s.into(), end))
     }
 }
 
 impl Pack for () {
+    // Represent a unit value with its own wire tag.
     fn pack(&self) -> Written {
-        Ok(Item::v_Unit)
+        ok(Item::v_Unit)
     }
 }
 
 impl Unpack for () {
-    fn unpack(input: Reader) -> Decoded<Self> {
-        Ok(((), input.atom("null")?.1))
+    // Accept only null for a unit value.
+    fn unpack(Reader input) -> Decoded<Self> {
+        ok(((), input.atom("null")?.1))
     }
 }
 
-impl<T: Pack> Pack for Option<T> {
+impl<T: Pack> Pack for option<T> {
+    // Preserve the distinction between absence and a present value.
     fn pack(&self) -> Written {
         match self {
-            Some(value) => value.pack(),
-            None => Ok(Item::v_Absent),
+            some(value) => value.pack(),
+            none() => ok(Item::v_Absent),
         }
     }
 
+    // Write the inner value, or JSON null when it is absent.
     #[cfg(feature = "full")]
-    fn write(&self, out: &mut dyn Write) -> Result<(), String> {
+    fn write(&self, &mut dyn Write out) -> result<(), text> {
         match self {
-            Some(value) => value.write(out),
-            None => ().write(out),
+            some(value) => value.write(out),
+            none() => ().write(out),
         }
     }
 }
 
-impl<T: Unpack> Unpack for Option<T> {
-    fn unpack(input: Reader) -> Decoded<Self> {
+impl<T: Unpack> Unpack for option<T> {
+    // Map null to absence and delegate other values to the inner type.
+    fn unpack(Reader input) -> Decoded<Self> {
         if rv::rv__bind_null(input.0.clone()) {
-            return Ok((None, input.atom("null")?.1));
+            return ok((none(), input.atom("null")?.1));
         }
         let (value, end) = T::unpack(input)?;
-        Ok((Some(value), end))
+        ok((some(value), end))
     }
 
-    fn absent() -> Option<Self> {
-        Some(None)
+    // Treat a missing named option as an empty option.
+    fn absent() -> option<Self> {
+        some(none())
     }
 }
 
 impl Pack for Value {
+    // Convert a dynamic node and its descendants to packed values.
     fn pack(&self) -> Written {
         match &self.p_node {
             Node::v_Null => ().pack(),
@@ -377,8 +415,9 @@ impl Pack for Value {
         }
     }
 
+    // Stream a dynamic value in JSON format.
     #[cfg(feature = "full")]
-    fn write(&self, out: &mut dyn Write) -> Result<(), String> {
+    fn write(&self, &mut dyn Write out) -> result<(), text> {
         match &self.p_node {
             Node::v_Array(items) => snapshots::array(out, items.as_slice().iter()),
             Node::v_Object(fields) => {
@@ -395,10 +434,11 @@ impl Pack for Value {
 }
 
 impl Unpack for Value {
-    fn unpack(input: Reader) -> Decoded<Self> {
+    // Read a dynamic node, applying TOML conversion for TOML input.
+    fn unpack(Reader input) -> Decoded<Self> {
         let toml = input.1;
         let (value, end) = input.atom("value")?;
-        Ok((
+        ok((
             if toml {
                 rv::rv__bind_toml_value(value)
             } else {
@@ -409,4 +449,4 @@ impl Unpack for Value {
     }
 }
 
-include!("record_collections.rs");
+include!("json_record_collections.rs");

@@ -378,7 +378,16 @@ nested records, argument ordering and recursive shadowing. `tests/compiler/synch
 
 ## Borrowed JSON reads
 
-The SDK exposes `core/json/json_value.rv` through `stdlib/modules/json/json_model.rs`.
+The SDK exposes `core/json/json_value.rv` through `stdlib/modules/json/model.rv`.
+Keep `JSON_BINDINGS` in `mk/library.mk` synchronized with the portable
+builder and the output checks in `tests/contract_runner.py`. The generated
+`json_adapter.rs` includes the scanner with its source buffers and loads
+`json_api.rs` from the same build directory. The Playground only needs
+`json_model.rs`. The SDK re-exports its record selector as
+`__rustv_record`. This lets consumers and the SDK's own HTTP records
+use the same path without an absolute call to an expanded macro from
+its defining crate. Run `make check-bootstrap` to compare native lowering
+and `make check-standalone-sdk` to exercise the direct record path.
 Cloning a JSON value shares the list and map allocations. `read_json` in
 `compiler/reads.rv` inspects a binding, field or simple list entry directly.
 For `list_len` and option or result tests, use only a single resolved
@@ -499,35 +508,51 @@ Standalone imports of `std task`, `std parallel` or `std stats` select the paral
 driver even without `spawn`. `stats.describe` can call `task.map_limit`
 with two or more columns at 1,024 rows. Test this through
 `tests/programs/concurrency/task_stats.rv` with the stage checks and
-`make check-standalone-sdk`. `standalone_program` decides whether RustV
-owns the entry point. For a program that owns it, any import outside the
-small kit selects RustV workers and leaves the small kit unsupported.
-Keep the third `native_headers` result false in this case. The driver
-uses it to diagnose unavailable modules before linking. Test harnesses,
-Lantern and hosts keep their runtime and clock. Both libraries include
-`stdlib/modules/tasks.rs`.
+`make check-standalone-sdk`. `standalone_program` checks entry eligibility,
+including library tests where the runner supplies the entry point.
+Ordinary native programs with full SDK imports use RustV workers. Keep
+the third `native_headers` result false for those imports so the driver can
+diagnose unavailable modules before linking. Test harnesses use the installed
+runtime's default prelude. Lantern programs and hosts also keep their own
+runtime and clock. Both kits include `stdlib/modules/tasks.rs` and record
+channel selections.
 
 The serial set includes adapters for environment values, time, identifiers,
 color, globbing, XML, syntax trees and logging. Verify labels in two
 suspended child tasks with `make check-standalone-sdk`. `stdlib/modules/time.rs` reads
 elapsed time through the driver clock to preserve controlled clocks in
-hosted tests. Check `tests/programs/concurrency/local_services.rv` on
+tests on both kits. Check `tests/programs/concurrency/local_services.rv` on
 its own and together with a source that spawns a child. Both cases are
 part of `tests/stages/runtime_selection.py`. Keep the parser probe
 `standalone_syntax.rv` separate. The portable installer runs the same
 utilities but excludes `std syntax` in `bootstrap/targets.rs`. Both probes
 execute in `tests/sdk/standalone.py`.
 
-`stdlib/modules/command_modules.rv` shares the `env`, `db`, `parallel` and
-`url` bindings. The native kit also exposes `unicode` and `syntax`.
+`stdlib/modules/command_modules.rv` shares command, record, filesystem
+and media bindings between the full and standalone SDKs. The standalone
+root links the full set of operations in the selected modules, including
+the local Zstandard stream for snapshots. Keep the type-first field order
+of `fs.Directory` in `tools/docs_api.py` when resolving re-exports.
 Keep their selection explicit in `compiler/entrypoints.rv` and the
 independent bootstrap predicate. For example, a native command can
 resolve an internationalized URL even though the synchronous export has
 only segment and address operations. `encoding` remains internal to the
-command kit because its hosted functions need extra libraries.
+command kit because its hosted functions need extra libraries. Its
+conversion helpers must be linkable from `rustv_parquet`. Keep the
+negative import tests for `std encoding` in `tests/sdk/standalone.py`.
 `tests/programs/runtime/command_data.rv` exercises real calls after the
-four local libraries move. `tests/programs/concurrency/command_pool.rv`
-checks early termination on a worker pool.
+four base libraries move. `tests/programs/concurrency/command_pool.rv`
+checks early termination on a worker pool. `command_records.rv` also
+checks a local accept timeout on the serial scheduler. `process` needs
+the SDK location helper even in a local command.
+
+`mk/standalone.mk` compiles the audio and Parquet adapters through
+`bootstrap/native_library.rs`, including the RustV device, Snappy and
+Zstandard libraries. Keep them outside `rustv_modules`. Linking only the
+selected targets keeps audio device symbols out of data-only executables.
+The serial driver runs a blocking call on the caller. A command with a
+child task uses the same adapters with the worker pool.
+
 The RustV loop in `core/runtime/blocking_jobs.rv` polls one future. The
 adapter in `stdlib/modules/task/task_serial.rv` keeps a private pending bit
 and condition variable. A wake before the wait is retained, duplicate wakes

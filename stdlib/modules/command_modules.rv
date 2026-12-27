@@ -15,17 +15,11 @@ pub mod db {
     pub type Table = rv_Table;
 }
 
-#[allow(unused, nonstandard_style)]
+// The recorder is shared by hosted and standalone tests. A plain command
+// has no active session, so a selection has no record to publish.
 #[forbid(unsafe_code)]
-pub mod docopt {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/docopt_host.rs"));
-}
-
-#[allow(unused, nonstandard_style)]
-pub mod dotenv {
-    use crate as rustv_modules;
-    use rustv_std::prelude::*;
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/dotenv.rs"));
+pub mod test {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/test_host.rs"));
 }
 
 #[forbid(unsafe_code)]
@@ -45,4 +39,139 @@ pub mod parallel {
 #[forbid(unsafe_code)]
 pub mod url {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/url_host.rs"));
+}
+
+// Use the same stream and record adapters in both native command kits.
+#[forbid(unsafe_code)]
+#[allow(non_upper_case_globals, non_snake_case, unused_parens)]
+pub mod compression {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/compression_host.rs"));
+}
+
+#[forbid(unsafe_code)]
+pub mod storage {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/storage_host.rs"));
+}
+
+#[forbid(unsafe_code)]
+mod csv_format {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/csv_format_host.rs"));
+}
+#[forbid(unsafe_code)]
+mod csv_stream {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/csv_stream_host.rs"));
+}
+
+pub mod csv {
+    pub use super::csv_typed::*;
+    pub use super::csv_format::*;
+    pub use super::csv_stream::*;
+}
+
+#[cfg(feature = "full")]
+#[forbid(unsafe_code)]
+mod json_snapshot {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/json_snapshot_host.rs"));
+}
+
+// Local Unix messages use the socket watcher. Local Windows messages use
+// named pipes, so only the hosted TCP adapter needs the Winsock watcher.
+#[cfg(any(unix, all(windows, not(rustv_command_sdk))))]
+mod socket_ready {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/socket_ready.rs"));
+}
+#[cfg(all(windows, not(rustv_command_sdk)))]
+mod windows_poll {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/windows_poll.rs"));
+}
+#[cfg(windows)]
+mod pipe_jobs {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/pipe_jobs.rs"));
+}
+
+// Preserve the same filesystem policies and record layouts for all native commands.
+pub mod fs {
+    #[allow(unused, nonstandard_style)]
+    pub(super) mod policy {
+        use crate as rustv_modules;
+        use rustv_std::prelude::*;
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/fs.rs"));
+
+        mod host {
+            pub(super) use crate::watch::rv_install;
+
+            use std::path::PathBuf;
+            // Check the destination on the active runtime's blocking queue.
+            pub(super) async fn rv_destination(PathBuf path) -> result<PathBuf, text> {
+                await_rust(rustv_std::worker(move || crate::fs_directory::destination(path)))
+                    .map_err(|error| error.to_string())
+            }
+        }
+    }
+    pub use policy::rv_watch_paths;
+    pub use super::fs_write::{
+        rv_lock, rv_lock_dir, Lock,
+        rv_create_text, rv_replace_text, rv_replace_text_exact, rv_replace_text_preserving_mode,
+        rv_replace_text_with_mode,
+    };
+    pub use super::fs_read::{
+        rv_digest, Digest,
+        rv_read_bounded, rv_read_bounded_detailed, rv_read_regular_bounded, rv_read_text_bounded,
+    };
+    pub(super) use super::fs_read::{read_limited, read_limited_vec, regular_reader};
+    pub use super::fs_copy::*;
+    pub use super::fs_directory::*;
+    pub use super::fs_lexical::*;
+    pub use super::fs_paths::{
+        rv_exists, rv_is_directory, rv_canonical, rv_remove_file, rv_create_dirs,
+        rv_application_dir, rv_checked_join, rv_child_directories, rv_directory, rv_link_kind,
+        rv_permissions, rv_sibling,
+    };
+    pub use super::file_stream::*;
+    pub use super::stamped_read::{rv_find_stamped, rv_read_range_stamped, rv_read_stamped, rv_sha256_stamped};
+    pub use super::staged_text::{StagedText, rv_stage_text, rv_publish_staged, rv_update_text};
+    pub use super::file_stamp::{DirectoryEntry, FileStamp, rv_entries, rv_entry_exists, rv_file_stamp, rv_remove_stamped};
+    pub use super::watch::*;
+    pub use super::scoped_fs::*;
+    use super::*;
+    #[derive(Clone)]
+    pub struct Directory {
+        pub text p_location,
+        pub text p_parent,
+        pub RvList<text> p_children,
+    }
+}
+
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+pub mod docopt {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/docopt_host.rs"));
+}
+#[allow(unused, nonstandard_style)]
+pub mod dotenv {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/dotenv.rs"));
+}
+
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+pub mod wav {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/wav_host.rs"));
+}
+
+#[cfg(feature = "graphics")]
+#[forbid(unsafe_code)]
+pub mod qr {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/qr_host.rs"));
+}
+#[cfg(feature = "graphics")]
+#[forbid(unsafe_code)]
+pub mod raster {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/raster_host.rs"));
+}
+#[cfg(feature = "graphics")]
+#[forbid(unsafe_code)]
+pub mod sdl {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/sdl_host_adapter.rs"));
 }

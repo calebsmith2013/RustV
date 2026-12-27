@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The launcher chooses the project. Neither tool accepts a configuration
 // filename from a project file, a terminal field or an MCP request.
+use std bytes as buf;
 use std dotenv;
-use std encoding;
 use std fs;
 use std text;
 
@@ -14,7 +14,10 @@ fn read_config(path file) -> result<ConfigFile> {
     if !fs.entry_exists(file)? { return ok(ConfigFile("", none())); }
     let stamp = fs.file_stamp(file)?;
     let raw = fs.read_stamped(file, stamp, 1048576)?;
-    let ok(source) = encoding.text(raw) else { return err("configuration is not UTF-8"); };
+    // Validate the entire file before decoding. A replacement character
+    // introduced by a decoder would change the next saved value.
+    if !buf.valid_utf8(raw) { return err("configuration is not UTF-8"); }
+    let source = buf.utf8_lossy(raw);
     dotenv.names(source)?;
     ok(ConfigFile(source, some(stamp)))
 }

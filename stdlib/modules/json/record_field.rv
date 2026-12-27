@@ -1,0 +1,94 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Serde entry points shared by the record readers emitted by RustV.
+//! Keep the original visitor requests for non-JSON hosts and path tracking.
+use serde::de::{self, Deserialize, DeserializeSeed, Deserializer, Error, Visitor};
+use std::{fmt, marker::PhantomData};
+
+#[derive(Clone, Copy)]
+pub struct Field {
+    pub &'static [&'static str] names,
+    pub fn(&str) -> option<usize> lookup,
+    pub usize count,
+    pub bool strict,
+}
+
+impl<'de> DeserializeSeed<'de> for Field {
+    type Value = option<usize>;
+
+    // Ask the host decoder for a field identifier.
+    fn deserialize<D: Deserializer<'de>>(self, D value) -> result<Self::Value, D::Error> {
+        value.deserialize_identifier(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Field {
+    type Value = option<usize>;
+
+    // Explain the expected key type in a binding error.
+    fn expecting(&self, &mut fmt::Formatter out) -> fmt::Result {
+        out.write_str("field identifier")
+    }
+
+    // Resolve named fields and aliases, respecting strict mode.
+    fn visit_str<E: Error>(self, &str name) -> result<Self::Value, E> {
+        match (self.lookup)(name) {
+            none() if self.strict => err(E::unknown_field(name, self.names)),
+            index => ok(index),
+        }
+    }
+
+    // Decode UTF-8 keys and handle invalid names according to strict mode.
+    fn visit_bytes<E: Error>(self, &[u8] key) -> result<Self::Value, E> {
+        match std::str::from_utf8(key) {
+            ok(name) => self.visit_str(name),
+            err(_) if self.strict => {
+                err(E::unknown_field(&String::from_utf8_lossy(key), self.names))
+            }
+            err(_) => ok(none()),
+        }
+    }
+
+    // Validate a positional key against the available field count.
+    fn visit_u64<E: Error>(self, int index) -> result<Self::Value, E> {
+        if index < self.count as int {
+            ok(some(index as usize))
+        } else if self.strict {
+            let expected = format!("field index 0 <= i < {}", self.count);
+            err(E::invalid_value(
+                de::Unexpected::Unsigned(index),
+                &expected.as_str(),
+            ))
+        } else {
+            ok(none())
+        }
+    }
+}
+
+// The declared field can be T, with T instantiated as Option<U> by the
+// caller. Let that type request an option when a named field was absent.
+pub fn missing<'de, T: Deserialize<'de>, E: Error>(&'static str name) -> result<T, E> {
+    T::deserialize(Absent(name, PhantomData))
+}
+
+struct Absent<E>(&'static str, PhantomData<E>);
+
+impl<'de, E: Error> Deserializer<'de> for Absent<E> {
+    type Error = E;
+
+    // Supply an empty option for a missing optional field.
+    fn deserialize_option<V: Visitor<'de>>(self, V target) -> result<V::Value, E> {
+        target.visit_none()
+    }
+
+    // Report a missing required field by name.
+    fn deserialize_any<V: Visitor<'de>>(self, V _) -> result<V::Value, E> {
+        err(E::missing_field(self.0))
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf unit unit_struct newtype_struct seq tuple tuple_struct
+        map struct enum identifier ignored_any
+    }
+}

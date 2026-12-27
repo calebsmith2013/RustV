@@ -1,0 +1,102 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+
+#[allow(unused, nonstandard_style)]
+mod timer_policy;
+#[allow(unused, nonstandard_style)]
+mod ready_policy;
+mod timers;
+mod replay;
+mod budget;
+
+mod test_clock {
+    pub(crate) use crate::replay as local;
+}
+
+// A suspended schedule runs on one thread even when the pool has more.
+fn thread_count() -> u64 { 3 }
+
+mod host {
+    use super::*;
+    use std::{
+        future::{Future, poll_fn},
+        sync::{Arc, Mutex, atomic::{AtomicUsize, Ordering}},
+        task::{Context, Poll, Wake, Waker},
+        time::Duration,
+    };
+
+    struct Counter(AtomicUsize);
+
+    impl Wake for Counter {
+        // Record a delivery independently of the root task's wake state.
+        fn wake(self: Arc<Self>) { self.0.fetch_add(1, Ordering::SeqCst); }
+    }
+
+    // The root cannot overtake children. Multiple notifications for the
+    // same root must occupy a single slot before the following child.
+    pub async fn rv_replay_turns(u64 count, u64 delay) -> result<bool, text> {
+        if replay::owner().is_some() || budget::workers() != 3 { return ok(false); }
+        let (passed, old, stale) = replay::drive(async {
+            let owner = replay::owner().unwrap();
+            let queue = owner.upgrade().unwrap();
+            let order = Arc::new(Mutex::new(Vec::<u64>::new()));
+            let span = Duration::from_millis(delay);
+            let start = budget::now();
+            let mut first = true;
+            let stale = await_rust(poll_fn(|cx| {
+                if !first { return Poll::Ready(cx.waker().clone()); }
+                first = false;
+                for i in 0..count {
+                    let rows = order.clone();
+                    queue.submit(Box::new(move || rows.lock().unwrap().push(i)));
+                }
+                let wake = cx.waker().clone();
+                queue.submit(Box::new(move || { wake.wake_by_ref(); wake.wake(); }));
+                Poll::Pending
+            }));
+            let fifo = order.lock().unwrap().iter().copied().eq(0..count);
+            let rows = order.clone();
+            queue.submit(Box::new(move || rows.lock().unwrap().push(count)));
+            await_rust(budget::pause(Duration::ZERO));
+            let yielded = order.lock().unwrap().len() == count as usize + 1;
+            let live = budget::workers() == 1 && budget::now() == start;
+
+            // Cancel a registered deadline and move directly past it.
+            let calls = Arc::new(Counter(AtomicUsize::new(0)));
+            let wake = Waker::from(calls.clone());
+            let mut alarm = Box::pin(timers::shared(start + span));
+            let pending = alarm.as_mut().poll(&mut Context::from_waker(&wake)).is_pending();
+            drop(alarm);
+            timers::advance(span);
+            let cancelled = pending && calls.0.load(Ordering::SeqCst) == 0;
+            let advanced = budget::now() == start + span;
+            let at = budget::now() + span;
+            await_rust(budget::sleep_until(at));
+
+            // Nested replay must restore both the clock and the queue.
+            let nested = replay::drive(async {
+                let before = budget::now();
+                await_rust(budget::pause(span));
+                budget::now() == before + span && !owner.ptr_eq(&replay::owner().unwrap())
+            });
+            let restored = budget::now() == at && owner.ptr_eq(&replay::owner().unwrap());
+            (fifo && yielded && live && cancelled && advanced && nested && restored, owner, stale)
+        });
+        stale.wake();
+        ok(passed && old.upgrade().is_none() && replay::owner().is_none() && budget::workers() == 3)
+    }
+}
+
+include!("contract.rs");
+
+// Drive only the outer contract with the host. Its schedule runs standalone.
+fn main() -> std::process::ExitCode {
+    if let err(issue) = rustv_std::block_on(rv_test_paused_driver()) {
+        eprintln!("{issue}");
+        eprintln!("FAILED  test_paused_driver");
+        return std::process::ExitCode::FAILURE;
+    }
+    eprintln!("ok  test_paused_driver");
+    std::process::ExitCode::SUCCESS
+}

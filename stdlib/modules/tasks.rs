@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The full and standalone libraries share task types, module visibility
-// and implementation. The including library selects its test recorder.
+// and implementation, including the test recorder.
 mod task_cache {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/task_cache.rs"));
     #[cfg(test)]

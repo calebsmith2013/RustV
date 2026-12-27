@@ -5,6 +5,14 @@ to search by function. Each suite uses the runner's seed and replay
 conventions. See [the contract guide](../../docs/contract-tests.md)
 for examples, property trials and interpretation of incomplete coverage.
 
+The [replay fixture](replay_fixture.rv) runs the standalone scheduler with
+its own virtual clock under the [replay contract](stdlib/replay_dispatch.rv).
+It checks queue order, duplicate wakes, cancelled timers and nested clocks.
+
+The [socket fixture](socket_fixture.rv) checks partial writes and read
+cancellation through split and joined streams. [Generated inputs](stdlib/socket_io.rv)
+include empty slices and capacities smaller than the offered data.
+
 The [PCM output suite](stdlib/pcm_output.rv) uses a
 [playback worker](pcm_fixture.rv), [capture device](pcm_device.rv) and
 [stream selection](pcm_stream.rv). The [driver checks](pcm_drivers.rv)

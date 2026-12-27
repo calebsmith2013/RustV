@@ -147,8 +147,9 @@ mod json_scan {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/json_source_host.rs"));
     include!(concat!(env!("RUSTV_CORE_DIR"), "/playground_json.rs"));
 }
-#[path = "../../stdlib/modules/json/json_model.rs"]
-mod json;
+mod json {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/json_model.rs"));
+}
 #[path = "toml.rs"]
 mod settings;
 #[path = "../../stdlib/modules/uuid.rs"]

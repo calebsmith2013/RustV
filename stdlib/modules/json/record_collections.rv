@@ -1,143 +1,163 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // A container owns values of a single concrete RustV type. Reuse its
 // existing storage for iteration and construct each typed child once.
 use rustv_std::{RvArray, RvBox, RvMap, RvSet};
 use std::{collections::BTreeMap, sync::Arc};
 
-fn sequence<'a, T: Pack + 'a>(values: impl Iterator<Item = &'a T>) -> Written {
-    Ok(Item::v_Array(RvList::new(
-        values.map(Pack::pack).collect::<Result<Vec<_>, _>>()?,
+// Pack each item into a sequence in iteration order.
+fn sequence<'a, T: Pack + 'a>(impl Iterator<Item = &'a T> values) -> Written {
+    ok(Item::v_Array(RvList::new(
+        values.map(Pack::pack).collect::<result<list<_>, _>>()?,
     )))
 }
 
-fn list<T: Unpack>(input: Reader) -> Decoded<Vec<T>> {
+// Read a variable-length list while tracking each element's end position.
+fn list<T: Unpack>(Reader input) -> Decoded<list<T>> {
     let mut items = Vec::new();
     let end = input.sequence("list", u64::MAX, &mut |_, child| {
         let (value, end) = T::unpack(child)?;
-        items.push(value);
-        Ok(end)
+        push(items, value);
+        ok(end)
     })?;
-    Ok((items, end))
+    ok((items, end))
 }
 
 impl<T: Pack> Pack for RvList<T> {
+    // Pack a RustV list in its original order.
     fn pack(&self) -> Written {
         sequence(self.as_slice().iter())
     }
 
+    // Stream list elements without building a second list.
     #[cfg(feature = "full")]
-    fn write(&self, out: &mut dyn Write) -> Result<(), String> {
+    fn write(&self, &mut dyn Write out) -> result<(), text> {
         snapshots::array(out, self.as_slice().iter())
     }
 }
 
 impl<T: Unpack> Unpack for RvList<T> {
-    fn unpack(input: Reader) -> Decoded<Self> {
+    // Wrap the decoded elements in a RustV list.
+    fn unpack(Reader input) -> Decoded<Self> {
         let (items, end) = list(input)?;
-        Ok((Self::from_vec(items), end))
+        ok((Self::from_vec(items), end))
     }
 }
 
 impl<T: Pack> Pack for RvBox<T> {
+    // Pack the value held by the box.
     fn pack(&self) -> Written {
         self.as_ref().pack()
     }
 
+    // Delegate streaming to the enclosed value.
     #[cfg(feature = "full")]
-    fn write(&self, out: &mut dyn Write) -> Result<(), String> {
+    fn write(&self, &mut dyn Write out) -> result<(), text> {
         self.as_ref().write(out)
     }
 }
 
 impl<T: Unpack> Unpack for RvBox<T> {
-    fn unpack(input: Reader) -> Decoded<Self> {
+    // Decode the inner type before allocating its box.
+    fn unpack(Reader input) -> Decoded<Self> {
         let (item, end) = T::unpack(input)?;
-        Ok((Self::new(item), end))
+        ok((Self::new(item), end))
     }
 }
 
 impl<T: Pack, const N: usize> Pack for RvArray<T, N> {
+    // Pack the fixed array in index order.
     fn pack(&self) -> Written {
         sequence(self.0.iter())
     }
 
+    // Emit the array's elements directly to the snapshot.
     #[cfg(feature = "full")]
-    fn write(&self, out: &mut dyn Write) -> Result<(), String> {
+    fn write(&self, &mut dyn Write out) -> result<(), text> {
         snapshots::array(out, self.0.iter())
     }
 }
 
 impl<T: Unpack, const N: usize> Unpack for RvArray<T, N> {
-    fn unpack(input: Reader) -> Decoded<Self> {
+    // Require exactly the declared array length.
+    fn unpack(Reader input) -> Decoded<Self> {
         let (items, end) = list(input)?;
-        let items = items.try_into().map_err(|v: Vec<T>| {
+        let items = items.try_into().map_err(|v: list<T>| {
             rv::rv__bind_issue(
                 end,
                 format!("expected {N} array elements, got {}", v.len()),
                 false,
             )
         })?;
-        Ok((Self(items), end))
+        ok((Self(items), end))
     }
 }
 
 impl<T: Pack + Ord> Pack for RvSet<T> {
+    // Pack set elements in sorted order.
     fn pack(&self) -> Written {
         sequence(self.as_set().iter())
     }
 
+    // Emit each distinct set element in order.
     #[cfg(feature = "full")]
-    fn write(&self, out: &mut dyn Write) -> Result<(), String> {
+    fn write(&self, &mut dyn Write out) -> result<(), text> {
         snapshots::array(out, self.as_set().iter())
     }
 }
 
 impl<T: Unpack + Ord> Unpack for RvSet<T> {
-    fn unpack(input: Reader) -> Decoded<Self> {
+    // Collect the decoded elements into an ordered set.
+    fn unpack(Reader input) -> Decoded<Self> {
         let (items, end) = list(input)?;
         let unique = items.into_iter().collect::<std::collections::BTreeSet<_>>();
-        Ok((Self::from(unique), end))
+        ok((Self::from(unique), end))
     }
 }
 
 impl Pack for Arc<[u8]> {
+    // Encode the shared bytes as a sequence of unsigned integers.
     fn pack(&self) -> Written {
         sequence(self.iter())
     }
 
+    // Stream each byte as an array element.
     #[cfg(feature = "full")]
-    fn write(&self, out: &mut dyn Write) -> Result<(), String> {
+    fn write(&self, &mut dyn Write out) -> result<(), text> {
         snapshots::array(out, self.iter())
     }
 }
 
 impl Unpack for Arc<[u8]> {
-    fn unpack(input: Reader) -> Decoded<Self> {
+    // Validate each byte before sharing the resulting buffer.
+    fn unpack(Reader input) -> Decoded<Self> {
         let (items, end) = list::<u8>(input)?;
-        Ok((Arc::from(items), end))
+        ok((Arc::from(items), end))
     }
 }
 
 impl<K: Ord + Pack, V: Pack> Visit for RvMap<K, V> {
-    fn visit(&self, row: &mut dyn Row) -> Result<(), String> {
+    // Convert supported scalar keys to object names and visit each entry.
+    fn visit(&self, &mut dyn Row row) -> result<(), text> {
         for (key, value) in self.as_map() {
             let name = match key.pack()? {
                 Item::v_String(key) => key,
                 Item::v_Flag(key) => key.to_string(),
                 Item::v_Unsigned(key) => key.to_string(),
                 Item::v_Signed(key) => key.to_string(),
-                _ => return Err("unsupported record key".into()),
+                _ => return err("unsupported record key".into()),
             };
             row.field(&name, value)?;
         }
-        Ok(())
+        ok(())
     }
 }
 
 impl<K: Ord + Unpack, V: Unpack> Unpack for RvMap<K, V> {
-    fn unpack(input: Reader) -> Decoded<Self> {
+    // Read named entries or pairs and report duplicate keys to the binder.
+    fn unpack(Reader input) -> Decoded<Self> {
         let mut map = BTreeMap::new();
-        let mut key = None;
+        let mut key = none();
         let end = input.entries(&mut |is_key, named, child| {
             if is_key {
                 return (complete(child.slot(&mut key)), false);
@@ -149,49 +169,53 @@ impl<K: Ord + Unpack, V: Unpack> Unpack for RvMap<K, V> {
                 <(K, V)>::unpack(child)
             };
             match pair {
-                Ok(((k, v), end)) => (rv::rv__bind_ok(end), map.insert(k, v).is_some()),
-                Err(report) => (report, false),
+                ok(((k, v), end)) => (rv::rv__bind_ok(end), is_some(map.insert(k, v))),
+                err(report) => (report, false),
             }
         })?;
-        Ok((Self::from(map), end))
+        ok((Self::from(map), end))
     }
 }
 
-impl<T: Pack, E: Pack> Visit for Result<T, E> {
-    fn visit(&self, row: &mut dyn Row) -> Result<(), String> {
+impl<T: Pack, E: Pack> Visit for result<T, E> {
+    // Emit a single Ok or Err field carrying the result's payload.
+    fn visit(&self, &mut dyn Row row) -> result<(), text> {
         match self {
-            Ok(v) => row.field("Ok", v)?,
-            Err(e) => row.field("Err", e)?,
+            ok(v) => row.field("Ok", v)?,
+            err(e) => row.field("Err", e)?,
         }
-        Ok(())
+        ok(())
     }
 }
 
-impl<T: Unpack, E: Unpack> Unpack for Result<T, E> {
-    fn unpack(input: Reader) -> Decoded<Self> {
-        let mut outcome = None;
+impl<T: Unpack, E: Unpack> Unpack for result<T, E> {
+    // Decode the payload using the type selected by its result tag.
+    fn unpack(Reader input) -> Decoded<Self> {
+        let mut outcome = none();
         let end = input.outcome(&mut |ok, child| {
             let pair = if ok {
-                T::unpack(child).map(|(v, end)| (Ok(v), end))
+                T::unpack(child).map(|(v, end)| (ok(v), end))
             } else {
-                E::unpack(child).map(|(v, end)| (Err(v), end))
+                E::unpack(child).map(|(v, end)| (err(v), end))
             };
             pair.map(|(value, end)| {
-                outcome = Some(value);
+                outcome = some(value);
                 end
             })
         })?;
-        Ok((outcome.expect("result payload"), end))
+        ok((outcome.expect("result payload"), end))
     }
 }
 
 macro_rules! tuple {
     ($count:literal; $($i:tt $ty:ident $slot:ident),+) => {
         impl<$($ty: Pack),+> Pack for ($($ty,)+) {
+            // Pack tuple members in their declared order.
             fn pack(&self) -> Written {
                 Ok(Item::v_Array(RvList::new(vec![$(self.$i.pack()?),+])))
             }
 
+            // Stream the tuple as a fixed sequence.
             #[cfg(feature = "full")]
             fn write(&self, out:&mut dyn Write) -> Result<(), String> {
                 let mut group=snapshots::Group::open(out,false)?;
@@ -201,6 +225,7 @@ macro_rules! tuple {
         }
 
         impl<$($ty: Unpack),+> Unpack for ($($ty,)+) {
+            // Check the tuple arity and decode each slot with its declared type.
             fn unpack(input: Reader) -> Decoded<Self> {
                 $(let mut $slot = None;)+
                 let label = concat!("a tuple of size ",stringify!($count));

@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Internal bridge between the SDK scanner and the Lantern input loop.
 pub use crate::json_scan::rustv::{

@@ -43,6 +43,9 @@ fn test_source_comments() -> result<unit> {
     test.expect(library_source("core/time/clock_read.rv") && library_source("native/lantern/table.rv") &&
         library_source("native/synchronous/canvas.rv") && library_source("stdlib/sdl/src/color.rv"),
         "included sources");
+    test.expect(library_source("stdlib/modules/test/adapter.rv") &&
+        library_source("stdlib/modules/task/task_session.rv") && library_source("stdlib/modules/task/task_replay.rv"),
+        "assertions, recording and replay");
     test.expect(library_source("stdlib/modules/csv/stream.rv") && library_source("stdlib/modules/json/pages.rv") &&
         library_source("stdlib/modules/toml/values.rv"), "streaming record adapters");
     test.expect(library_source("native/terminal/session.rv") && library_source("native/terminal/windows.rv") &&
@@ -67,7 +70,11 @@ fn test_source_comments() -> result<unit> {
     test.expect(library_source("stdlib/windows/winhttp.rv"), "native Windows client");
     test.expect(library_source("stdlib/platform_http/lib.rv"), "platform HTTP policy");
     test.expect(library_source("stdlib/android/jni.rv"), "Android transport");
+    test.expect(library_source("stdlib/modules/new_module/lib.rv") &&
+        library_source("native/future/port.rv") && library_source("stdlib/modules/command_modules.rv"),
+        "new SDK bindings are included automatically");
     test.expect(!library_source("tests/contracts/stdlib/time.rv") &&
+        !library_source("stdlib/rustv-sdl/src/new.rv") && !library_source("stdlib-examples/demo.rv") &&
         !library_source("core/time/README.md") && !library_source("stdlib/lantern/source.rv"), "separate trees");
     ok(())
 }

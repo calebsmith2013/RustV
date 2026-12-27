@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Scanner-owned values are shared by native and WebAssembly targets.
 use crate::json_scan::rustv::{self as model, rv__Node as Node};
@@ -5,13 +6,15 @@ use crate::json_scan::rustv::{self as model, rv__Node as Node};
 pub type Value = model::rv_Value;
 
 impl Default for Value {
+    // Use a JSON null for an uninitialized value.
     fn default() -> Self {
         model::rv_Value(Node::v_Null)
     }
 }
 
 impl std::fmt::Display for Value {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    // Render compact JSON, or indent it when the alternate flag is set.
+    fn fmt(&self, &mut std::fmt::Formatter<'_> out) -> std::fmt::Result {
         let (text, _) = model::rv__json_text(self.clone(), u64::MAX, true, out.alternate())
             .ok_or(std::fmt::Error)?;
         out.write_str(&text)
@@ -19,7 +22,8 @@ impl std::fmt::Display for Value {
 }
 
 impl std::fmt::Debug for Value {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    // Show the node kind and contents for diagnostics.
+    fn fmt(&self, &mut std::fmt::Formatter<'_> out) -> std::fmt::Result {
         // Keep the familiar host diagnostic representation while walking
         // borrowed fields directly. The browser needs no foreign JSON tree.
         use std::fmt::Debug;
@@ -48,70 +52,80 @@ impl std::fmt::Debug for Value {
 // The compiler can borrow a local, field or indexed value directly.
 // Keep the signatures shared by bootstrap/reads.rs and compiler/reads.rv.
 impl Value {
+    // Test for a JSON null without converting the value.
     pub fn is_null(&self) -> bool {
         matches!(self.p_node, Node::v_Null)
     }
 
+    // Check whether the integer fits the signed 64-bit range.
     pub fn is_i64(&self) -> bool {
         model::rv_is_i64(self.clone())
     }
 
-    pub fn as_bool(&self) -> Option<bool> {
+    // Return the boolean only for a flag node.
+    pub fn as_bool(&self) -> option<bool> {
         if let Node::v_Flag(b) = self.p_node {
-            Some(b)
+            some(b)
         } else {
-            None
+            none()
         }
     }
 
-    pub fn as_u64(&self) -> Option<u64> {
+    // Read a nonnegative integer without rounding a real number.
+    pub fn as_u64(&self) -> option<int> {
         if let Node::v_Unsigned(n) = self.p_node {
-            Some(n)
+            some(n)
         } else {
-            None
+            none()
         }
     }
 
-    pub fn as_f64(&self) -> Option<f64> {
+    // Convert a numeric node to a floating point value.
+    pub fn as_f64(&self) -> option<f64> {
         match self.p_node {
             Node::v_Unsigned(_) | Node::v_Negative(_) | Node::v_Real(_) => {
                 model::rv_real(self.clone())
             }
-            _ => None,
+            _ => none(),
         }
     }
 
-    pub fn as_str(&self) -> Option<&str> {
+    // Borrow a string without copying its contents.
+    pub fn as_str(&self) -> option<&str> {
         if let Node::v_String(s) = &self.p_node {
-            Some(s)
+            some(s)
         } else {
-            None
+            none()
         }
     }
 
-    pub fn as_array(&self) -> Option<&[Self]> {
+    // Borrow the array in its original element order.
+    pub fn as_array(&self) -> option<&[Self]> {
         match &self.p_node {
-            Node::v_Array(items) => Some(items.as_slice()),
-            _ => None,
+            Node::v_Array(items) => some(items.as_slice()),
+            _ => none(),
         }
     }
 
-    pub fn as_object(&self) -> Option<&std::collections::BTreeMap<String, Self>> {
+    // Borrow the object's ordered field map.
+    pub fn as_object(&self) -> option<&std::collections::BTreeMap<text, Self>> {
         match &self.p_node {
-            Node::v_Object(fields) => Some(fields.as_map()),
-            _ => None,
+            Node::v_Object(fields) => some(fields.as_map()),
+            _ => none(),
         }
     }
 
-    pub fn get(&self, key: &str) -> Option<&Self> {
+    // Look up a named field in an object.
+    pub fn get(&self, &str key) -> option<&Self> {
         if let Node::v_Object(fields) = &self.p_node {
             fields.as_map().get(key)
         } else {
-            None
+            none()
         }
     }
 
-    pub fn pointer(&self, pointer: &str) -> Option<&Self> {
+    // Follow an escaped JSON pointer through fields and array indices.
+    pub fn pointer(&self, &str pointer) -> option<&Self> {
         let mut current = self;
         for key in model::rv_pointer_parts(pointer.to_owned()).ok()?.into_vec() {
             current = match &current.p_node {
@@ -121,68 +135,85 @@ impl Value {
                 _ => current.get(&key)?,
             };
         }
-        Some(current)
+        some(current)
     }
 }
 
-pub async fn rv_parse(text: String) -> Result<Value, String> {
+// Parse a complete UTF-8 JSON document.
+pub async fn rv_parse(text text) -> result<Value, text> {
     model::rv_parse(text)
 }
 
-pub async fn rv_parse_bytes(bytes: std::sync::Arc<[u8]>) -> Result<Value, String> {
+// Parse a shared byte buffer with the same scanner as text.
+pub async fn rv_parse_bytes(std::sync::Arc<[u8]> bytes) -> result<Value, text> {
     model::rv_parse_bytes(bytes)
 }
 
-pub async fn rv_is_null(value: Value) -> bool {
+// Check for the null node.
+pub async fn rv_is_null(Value value) -> bool {
     model::rv_is_null(value)
 }
-pub async fn rv_is_i64(value: Value) -> bool {
+// Check the signed range before a native integer conversion.
+pub async fn rv_is_i64(Value value) -> bool {
     model::rv_is_i64(value)
 }
-pub async fn rv_real(value: Value) -> Option<f64> {
+// Read a number as a real value.
+pub async fn rv_real(Value value) -> option<f64> {
     model::rv_real(value)
 }
-pub async fn rv_int(value: Value) -> Option<u64> {
+// Extract a nonnegative integer in the RustV int range.
+pub async fn rv_int(Value value) -> option<int> {
     model::rv_int(value)
 }
-pub async fn rv_bool(value: Value) -> Option<bool> {
+// Extract a JSON flag without interpreting text as a boolean.
+pub async fn rv_bool(Value value) -> option<bool> {
     model::rv_bool(value)
 }
-pub async fn rv_text(value: Value) -> Option<String> {
+// Return the unquoted contents of a JSON string.
+pub async fn rv_text(Value value) -> option<text> {
     model::rv_text(value)
 }
-pub async fn rv_get(value: Value, key: String) -> Option<Value> {
+// Return an object field when present.
+pub async fn rv_get(Value value, text key) -> option<Value> {
     model::rv_get(value, key)
 }
-pub async fn rv_at(value: Value, index: u64) -> Option<Value> {
+// Look up an array element by its zero-based index.
+pub async fn rv_at(Value value, int index) -> option<Value> {
     model::rv_at(value, index)
 }
-pub async fn rv_array(value: Value) -> Result<super::RvList<Value>, String> {
+// Share the array with the caller through the SDK list type.
+pub async fn rv_array(Value value) -> result<super::RvList<Value>, text> {
     model::rv_array(value).map(|items| super::RvList::from_shared(items.into_shared()))
 }
-pub async fn rv_keys(value: Value) -> Option<super::RvList<String>> {
+// Expose an object's field names as an SDK list.
+pub async fn rv_keys(Value value) -> option<super::RvList<text>> {
     model::rv_keys(value).map(|names| super::RvList::from_shared(names.into_shared()))
 }
-pub async fn rv_with_field(object: Value, key: String, value: Value) -> Result<Value, String> {
+// Insert or replace a field in a copy of the object.
+pub async fn rv_with_field(Value object, text key, Value value) -> result<Value, text> {
     model::rv_with_field(object, key, value)
 }
-pub async fn rv_pointer(value: Value, pointer: String) -> Option<Value> {
+// Look up a value by its escaped pointer.
+pub async fn rv_pointer(Value value, text pointer) -> option<Value> {
     model::rv_pointer(value, pointer)
 }
+// Replace the existing target of a pointer and return the updated tree.
 pub async fn rv_replace_at(
-    value: Value,
-    pointer: String,
-    replacement: Value,
-) -> Result<Value, String> {
+    Value value,
+    text pointer,
+    Value replacement,
+) -> result<Value, text> {
     model::rv_replace_at(value, pointer, replacement)
 }
-pub async fn rv_remove_at(value: Value, pointer: String) -> Result<Value, String> {
+// Remove a pointer target and return the updated tree.
+pub async fn rv_remove_at(Value value, text pointer) -> result<Value, text> {
     model::rv_remove_at(value, pointer)
 }
+// Apply fragment and segment filters to field names throughout the tree.
 pub async fn rv_redact_keys(
-    value: Value,
-    fragments: super::RvList<String>,
-    segments: super::RvList<String>,
+    Value value,
+    super::RvList<text> fragments,
+    super::RvList<text> segments,
 ) -> Value {
     model::rv_redact_keys(
         value,
@@ -193,37 +224,42 @@ pub async fn rv_redact_keys(
 // SQLite exposes row identifiers as JSON integers and accepts scalar
 // parameters. Keep the signed range distinct from floating-point values.
 impl From<i64> for Value {
-    fn from(number: i64) -> Self {
+    // Preserve the sign of an integer and the full nonnegative range.
+    fn from(i64 number) -> Self {
         model::rv_Value(if number < 0 {
             Node::v_Negative(number)
         } else {
-            Node::v_Unsigned(number as u64)
+            Node::v_Unsigned(number as int)
         })
     }
 }
 
 impl Value {
+    // Check whether the stored node is a real number.
     pub fn is_f64(&self) -> bool {
         matches!(self.p_node, Node::v_Real(_))
     }
 
-    pub fn as_i64(&self) -> Option<i64> {
+    // Convert only integers representable as signed 64-bit values.
+    pub fn as_i64(&self) -> option<i64> {
         match self.p_node {
             Node::v_Unsigned(n) => n.try_into().ok(),
-            Node::v_Negative(n) => Some(n),
-            _ => None,
+            Node::v_Negative(n) => some(n),
+            _ => none(),
         }
     }
 }
 
-impl From<String> for Value {
-    fn from(text: String) -> Self {
+impl From<text> for Value {
+    // Wrap text as a JSON string without parsing it.
+    fn from(text text) -> Self {
         model::rv_Value(Node::v_String(text))
     }
 }
 
-impl From<std::collections::BTreeMap<String, Value>> for Value {
-    fn from(fields: std::collections::BTreeMap<String, Value>) -> Self {
+impl From<std::collections::BTreeMap<text, Value>> for Value {
+    // Transfer a sorted field map into an object.
+    fn from(std::collections::BTreeMap<text, Value> fields) -> Self {
         model::rv_Value(Node::v_Object(model::RvMap::from(fields)))
     }
 }
@@ -231,22 +267,24 @@ impl From<std::collections::BTreeMap<String, Value>> for Value {
 impl TryFrom<f64> for Value {
     type Error = &'static str;
 
-    fn try_from(n: f64) -> Result<Self, Self::Error> {
+    // Reject infinities and NaN before constructing a real number.
+    fn try_from(f64 n) -> result<Self, Self::Error> {
         if n.is_finite() {
-            Ok(model::rv_Value(Node::v_Real(n)))
+            ok(model::rv_Value(Node::v_Real(n)))
         } else {
-            Err("expected a finite JSON number")
+            err("expected a finite JSON number")
         }
     }
 }
 
 impl Value {
     /// Return the compact UTF-8 length, or None as soon as a token exceeds the budget.
-    pub fn compact_len(&self, limit: u64) -> Option<u64> {
+    pub fn compact_len(&self, int limit) -> option<int> {
         model::rv__json_text(self.clone(), limit, false, false).map(|(_, size)| size)
     }
 }
 
-pub async fn rv_encode(value: Value) -> String {
+// Render a value as compact JSON text.
+pub async fn rv_encode(Value value) -> text {
     model::rv_encode(value)
 }

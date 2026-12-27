@@ -268,6 +268,9 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("task_children", [ROOT / "stdlib/modules/task/task_children.rv"], "project", "lower")
     translate("task_serial", [ROOT / "stdlib/modules/task/task_serial.rv"], "project", "lower")
     translate("task_timers", [ROOT / "stdlib/modules/task/task_timers.rv"], "project", "lower")
+    translate("task_session", [ROOT / "stdlib/modules/task/task_session.rv"], "project", "lower")
+    translate("task_replay", [ROOT / "stdlib/modules/task/task_replay.rv"], "project", "lower")
+    translate("test_host", [ROOT / "stdlib/modules/test/adapter.rv"], "project", "lower")
     translate("ready_tasks", [core_source("ready_tasks")], "emit-sync", "--inline")
     translate("timer_queue", [core_source("timer_queue")], "emit-sync", "--inline")
     translate("blocking_jobs", [core_source("blocking_jobs")], "emit-sync", "--inline")
@@ -278,6 +281,10 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     translate("command_modules", [ROOT / "stdlib/modules/command_modules.rv"], "project", "lower")
     for name in ("env", "syntax", "url"):
         translate(name + "_host", [ROOT / "stdlib/modules" / name / "adapter.rv"], "project", "lower")
+    for part in ("adapter", "api", "events", "input", "model", "output",
+                 "record_binding", "record_collections", "record_field", "record_pages", "record_values",
+                 "replay", "serde", "tree", "typed", "value"):
+        translate("json_" + part, [ROOT / "stdlib/modules/json" / (part + ".rv")], "project", "lower")
     translate("shared_modules", [ROOT / "stdlib/modules/shared_modules.rv"], "project", "lower")
     for name, adapter in (
             ("csv_format_host", "csv/format.rv"),
@@ -302,6 +309,11 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     shutil.copyfile(ROOT / "stdlib/modules/types/stats_types.rs", generated / "stats_types.rs")
     translate("hash_compare", [ROOT / "stdlib/modules/hash/hash_compare.rv"], "project", "lower")
     translate("socket_ready", [ROOT / "stdlib/modules/platform/socket_ready.rv"], "project", "lower")
+    translate("unix_process", [ROOT / "stdlib/modules/platform/unix_process.rv"], "project", "lower")
+    translate("unix_poll", [ROOT / "stdlib/modules/platform/unix_poll.rv"], "project", "lower")
+    for part in ("windows_poll", "windows_private", "windows_security"):
+        translate(part, [ROOT / "stdlib/modules/platform" / (part + ".rv")], "project", "lower")
+    translate("unix_host", [ROOT / "stdlib/modules/platform/unix_host.rv"], "project", "lower")
     translate("pipe_jobs", [ROOT / "stdlib/modules/platform/pipe_jobs.rv"], "project", "lower")
     for module, names in (("net", ("net_host", "socket_io", "tcp_stream", "tls_client")), ("http", ("http_listener", "http_server"))):
         for name in names:

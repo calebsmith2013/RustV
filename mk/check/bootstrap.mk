@@ -82,6 +82,10 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/tls_io.rs build/tls-io-stage2.rs
 	build/rustv2 project lower stdlib/modules/shared_modules.rv >build/shared_modules-stage2.rs
 	cmp build/shared_modules.rs build/shared_modules-stage2.rs
+	@set -eu; for part in $(JSON_BINDINGS); do \
+	    build/rustv2 project lower "stdlib/modules/json/$$part.rv" >"build/json_$$part-stage2.rs"; \
+	    cmp "build/json_$$part.rs" "build/json_$$part-stage2.rs"; \
+	done
 	build/rustv2 project lower stdlib/modules/hash/hash_compare.rv >build/hash_compare-stage2.rs
 	cmp build/hash_compare.rs build/hash_compare-stage2.rs
 	build/rustv2 project lower stdlib/modules/net/net_host.rv >build/net_host-stage2.rs
@@ -92,6 +96,18 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/tcp_stream.rs build/tcp_stream-stage2.rs
 	build/rustv2 project lower stdlib/modules/platform/socket_ready.rv >build/socket_ready-stage2.rs
 	cmp build/socket_ready.rs build/socket_ready-stage2.rs
+	build/rustv2 project lower stdlib/modules/platform/unix_process.rv >build/unix_process-stage2.rs
+	cmp build/unix_process.rs build/unix_process-stage2.rs
+	build/rustv2 project lower stdlib/modules/platform/unix_poll.rv >build/unix_poll-stage2.rs
+	cmp build/unix_poll.rs build/unix_poll-stage2.rs
+	build/rustv2 project lower stdlib/modules/platform/windows_poll.rv >build/windows_poll-stage2.rs
+	cmp build/windows_poll.rs build/windows_poll-stage2.rs
+	@set -e; for part in windows_private windows_security; do \
+	    build/rustv2 project lower "stdlib/modules/platform/$$part.rv" >"build/$$part-stage2.rs"; \
+	    cmp "build/$$part.rs" "build/$$part-stage2.rs"; \
+	done
+	build/rustv2 project lower stdlib/modules/platform/unix_host.rv >build/unix_host-stage2.rs
+	cmp build/unix_host.rs build/unix_host-stage2.rs
 	build/rustv2 project lower stdlib/modules/platform/pipe_jobs.rv >build/pipe_jobs-stage2.rs
 	cmp build/pipe_jobs.rs build/pipe_jobs-stage2.rs
 	build/rustv2 project lower stdlib/modules/net/tls_client.rv >build/tls_client-stage2.rs
@@ -305,6 +321,12 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/blocking_jobs.rs build/blocking_jobs-stage2.rs
 	build/rustv2 project lower stdlib/modules/task/task_timers.rv >build/task_timers-stage2.rs
 	cmp build/task_timers.rs build/task_timers-stage2.rs
+	build/rustv2 project lower stdlib/modules/task/task_session.rv >build/task_session-stage2.rs
+	cmp build/task_session.rs build/task_session-stage2.rs
+	build/rustv2 project lower stdlib/modules/task/task_replay.rv >build/task_replay-stage2.rs
+	cmp build/task_replay.rs build/task_replay-stage2.rs
+	build/rustv2 project lower stdlib/modules/test/adapter.rv >build/test_host-stage2.rs
+	cmp build/test_host.rs build/test_host-stage2.rs
 	build/rustv2 emit-sync --inline core/runtime/ready_tasks.rv -o build/ready_tasks-stage2.rs
 	cmp build/ready_tasks.rs build/ready_tasks-stage2.rs
 	build/rustv2 emit-sync --inline core/runtime/timer_queue.rv -o build/timer_queue-stage2.rs

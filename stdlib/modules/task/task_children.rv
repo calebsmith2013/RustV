@@ -53,6 +53,8 @@ struct Slot<T> {
 struct Child<T> {
     slot: Mutex<Slot<T>>,
     waker: Waker,
+    #[cfg(not(feature = "shared-runtime"))]
+    owner: Option<Weak<crate::test_clock::local::Queue>>,
 }
 
 // The executor may hold the waker longer than the future. A late signal
@@ -98,6 +100,8 @@ impl<T: Send + 'static> Child<T> {
                 phase: State::v_Waiting, work: Some(work), output: None, parent: None,
             }),
             waker: Waker::from(Arc::new(Signal(child.clone()))),
+            #[cfg(not(feature = "shared-runtime"))]
+            owner: crate::test_clock::local::owner(),
         })
     }
 
@@ -105,13 +109,23 @@ impl<T: Send + 'static> Child<T> {
     // their own queue, so a blocked stream cannot starve a ready child.
     fn submit(self: Arc<Self>) {
         static READY: OnceLock<Arc<Pool>> = OnceLock::new();
-        let pool = READY.get_or_init(|| Pool::standalone(super::thread_count(), "rustv-task"));
+        #[cfg(not(feature = "shared-runtime"))]
+        let owner = self.owner.clone();
         let mut job = Reservation(Some(self));
-        pool.submit(Box::new(move || {
+        let work = Box::new(move || {
             let task = job.0.as_ref().unwrap();
             task.run();
             drop(job.0.take());
-        }));
+        });
+        // A notification can arrive on a file worker. Use the original
+        // test queue even when the notifying thread has no virtual clock.
+        #[cfg(not(feature = "shared-runtime"))]
+        if let Some(owner) = owner {
+            if let Some(queue) = owner.upgrade() { queue.submit(work); }
+            return;
+        }
+        let pool = READY.get_or_init(|| Pool::standalone(super::thread_count(), "rustv-task"));
+        pool.submit(work);
     }
 
     // Update the state before publishing the queue entry to a worker.

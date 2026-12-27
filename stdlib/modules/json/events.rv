@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Adapt Serde's callbacks to the field and index events used by core/json/json_path.rv.
 //! Pass the original deserializer and errors through unchanged. Only a failing
@@ -9,12 +10,13 @@ use serde::de::{
 use std::borrow::Cow;
 use std::fmt;
 
-pub(super) type Events = Vec<(Option<String>, u64)>;
-type Key<'de> = Option<Cow<'de, str>>;
+pub(super) type Events = list<(option<text>, int)>;
+type Key<'de> = option<Cow<'de, str>>;
 
+// Return the original decoding error with the path events collected on failure.
 pub(super) fn read<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
-    input: D,
-) -> Result<T, (D::Error, Events)> {
+    D input,
+) -> result<T, (D::Error, Events)> {
     let mut events = Vec::new();
     T::deserialize(Tap::value(input, &mut events)).map_err(|e| (e, events))
 }
@@ -22,32 +24,35 @@ pub(super) fn read<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
 // The same adapter follows a seed into its deserializer and visitor.
 // While reading a map key, borrow its spelling when the input permits.
 struct Tap<'a, 'de, T> {
-    inner: T,
-    events: &'a mut Events,
-    key: Option<&'a mut Key<'de>>,
+    T inner,
+    &'a mut Events events,
+    option<&'a mut Key<'de>> key,
 }
 
 impl<'a, 'de, T> Tap<'a, 'de, T> {
-    fn value(inner: T, events: &'a mut Events) -> Self {
+    // Wrap a value visitor without recording a key.
+    fn value(T inner, &'a mut Events events) -> Self {
         Self {
             inner,
             events,
-            key: None,
+            key: none(),
         }
     }
 
-    fn key(inner: T, events: &'a mut Events, key: &'a mut Key<'de>) -> Self {
+    // Keep a slot for the key spelling while the seed decodes it.
+    fn key(T inner, &'a mut Events events, &'a mut Key<'de> key) -> Self {
         Self {
             inner,
             events,
-            key: Some(key),
+            key: some(key),
         }
     }
 }
 
 impl<'de, S: DeserializeSeed<'de>> DeserializeSeed<'de> for Tap<'_, 'de, S> {
     type Value = S::Value;
-    fn deserialize<D: Deserializer<'de>>(self, input: D) -> Result<S::Value, D::Error> {
+    // Forward the seed to a reader that observes nested errors.
+    fn deserialize<D: Deserializer<'de>>(self, D input) -> result<S::Value, D::Error> {
         self.inner.deserialize(Tap {
             inner: input,
             events: self.events,
@@ -83,6 +88,7 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for Tap<'_, 'de, D> {
         deserialize_struct(name: &'static str, fields: &'static [&'static str]);
         deserialize_enum(name: &'static str, variants: &'static [&'static str]);
     }
+    // Preserve the underlying decoder's format preference.
     fn is_human_readable(&self) -> bool {
         self.inner.is_human_readable()
     }
@@ -101,7 +107,8 @@ macro_rules! scalars {
 
 impl<'de, V: Visitor<'de>> Visitor<'de> for Tap<'_, 'de, V> {
     type Value = V::Value;
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    // Use the requested type's description in error messages.
+    fn expecting(&self, &mut fmt::Formatter<'_> f) -> fmt::Result {
         self.inner.expecting(f)
     }
     scalars! {
@@ -111,62 +118,75 @@ impl<'de, V: Visitor<'de>> Visitor<'de> for Tap<'_, 'de, V> {
         visit_str: &str; visit_string: String;
     }
 
-    fn visit_borrowed_str<E: Error>(self, value: &'de str) -> Result<V::Value, E> {
-        if let Some(key) = self.key {
-            *key = Some(Cow::Borrowed(value));
+    // Remember a borrowed key without allocating a string.
+    fn visit_borrowed_str<E: Error>(self, &'de str value) -> result<V::Value, E> {
+        if let some(key) = self.key {
+            *key = some(Cow::Borrowed(value));
         }
         self.inner.visit_borrowed_str(value)
     }
-    fn visit_f32<E: Error>(self, value: f32) -> Result<V::Value, E> {
+    // Forward a single-precision value without widening it.
+    fn visit_f32<E: Error>(self, f32 value) -> result<V::Value, E> {
         self.inner.visit_f32(value)
     }
-    fn visit_f64<E: Error>(self, value: f64) -> Result<V::Value, E> {
+    // Forward a double-precision value to the inner visitor.
+    fn visit_f64<E: Error>(self, f64 value) -> result<V::Value, E> {
         self.inner.visit_f64(value)
     }
-    fn visit_bytes<E: Error>(self, value: &[u8]) -> Result<V::Value, E> {
+    // Pass a temporary byte slice to the inner visitor.
+    fn visit_bytes<E: Error>(self, &[u8] value) -> result<V::Value, E> {
         self.inner.visit_bytes(value)
     }
-    fn visit_borrowed_bytes<E: Error>(self, value: &'de [u8]) -> Result<V::Value, E> {
+    // Preserve the input lifetime for a borrowed byte slice.
+    fn visit_borrowed_bytes<E: Error>(self, &'de [u8] value) -> result<V::Value, E> {
         self.inner.visit_borrowed_bytes(value)
     }
-    fn visit_byte_buf<E: Error>(self, value: Vec<u8>) -> Result<V::Value, E> {
+    // Transfer ownership of a byte buffer to the inner visitor.
+    fn visit_byte_buf<E: Error>(self, list<u8> value) -> result<V::Value, E> {
         self.inner.visit_byte_buf(value)
     }
-    fn visit_none<E: Error>(self) -> Result<V::Value, E> {
+    // Forward an absent option without adding a path component.
+    fn visit_none<E: Error>(self) -> result<V::Value, E> {
         self.inner.visit_none()
     }
-    fn visit_unit<E: Error>(self) -> Result<V::Value, E> {
+    // Forward a unit without introducing a field or index.
+    fn visit_unit<E: Error>(self) -> result<V::Value, E> {
         self.inner.visit_unit()
     }
-    fn visit_some<D: Deserializer<'de>>(self, input: D) -> Result<V::Value, D::Error> {
+    // Track errors inside a present option.
+    fn visit_some<D: Deserializer<'de>>(self, D input) -> result<V::Value, D::Error> {
         self.inner.visit_some(Tap {
             inner: input,
             events: self.events,
             key: self.key,
         })
     }
-    fn visit_newtype_struct<D: Deserializer<'de>>(self, input: D) -> Result<V::Value, D::Error> {
+    // Observe the wrapped value without changing its field path.
+    fn visit_newtype_struct<D: Deserializer<'de>>(self, D input) -> result<V::Value, D::Error> {
         self.inner.visit_newtype_struct(Tap {
             inner: input,
             events: self.events,
             key: self.key,
         })
     }
-    fn visit_seq<A: SeqAccess<'de>>(self, inner: A) -> Result<V::Value, A::Error> {
+    // Begin tracking sequence elements at index zero.
+    fn visit_seq<A: SeqAccess<'de>>(self, A inner) -> result<V::Value, A::Error> {
         self.inner.visit_seq(Items {
             inner,
             events: self.events,
             index: 0,
         })
     }
-    fn visit_map<A: MapAccess<'de>>(self, inner: A) -> Result<V::Value, A::Error> {
+    // Remember the last key for errors in its paired value.
+    fn visit_map<A: MapAccess<'de>>(self, A inner) -> result<V::Value, A::Error> {
         self.inner.visit_map(Fields {
             inner,
             events: self.events,
-            key: None,
+            key: none(),
         })
     }
-    fn visit_enum<A: EnumAccess<'de>>(self, inner: A) -> Result<V::Value, A::Error> {
+    // Preserve the active key while decoding a variant.
+    fn visit_enum<A: EnumAccess<'de>>(self, A inner) -> result<V::Value, A::Error> {
         self.inner.visit_enum(Tap {
             inner,
             events: self.events,
@@ -185,7 +205,8 @@ where
     F: FnOnce(&mut Events),
 {
     type Value = S::Value;
-    fn deserialize<D: Deserializer<'de>>(self, input: D) -> Result<S::Value, D::Error> {
+    // Record the child path only if decoding that child fails.
+    fn deserialize<D: Deserializer<'de>>(self, D input) -> result<S::Value, D::Error> {
         let Self(seed, events, failed) = self;
         seed.deserialize(Tap::value(input, events))
             .inspect_err(|_| failed(events))
@@ -193,60 +214,66 @@ where
 }
 
 struct Items<'a, A> {
-    inner: A,
-    events: &'a mut Events,
-    index: u64,
+    A inner,
+    &'a mut Events events,
+    int index,
 }
 
 impl<'de, A: SeqAccess<'de>> SeqAccess<'de> for Items<'_, A> {
     type Error = A::Error;
+    // Associate a failed value read with its array index.
     fn next_element_seed<S: DeserializeSeed<'de>>(
         &mut self,
-        seed: S,
-    ) -> Result<Option<S::Value>, A::Error> {
+        S seed,
+    ) -> result<option<S::Value>, A::Error> {
         let index = self.index;
         self.index += 1;
         self.inner
             .next_element_seed(Child(seed, self.events, |events: &mut Events| {
-                events.push((None, index));
+                push(events, (none(), index));
             }))
     }
-    fn size_hint(&self) -> Option<usize> {
+    // Pass through the sequence's remaining length estimate.
+    fn size_hint(&self) -> option<usize> {
         self.inner.size_hint()
     }
 }
 
 struct Fields<'a, 'de, A> {
-    inner: A,
-    events: &'a mut Events,
-    key: Key<'de>,
+    A inner,
+    &'a mut Events events,
+    Key<'de> key,
 }
 
-fn field(events: &mut Events, key: Key<'_>) {
-    if let Some(name) = key {
-        events.push((Some(name.into_owned()), 0));
+// Append a named path event when the spelling is known.
+fn field(&mut Events events, Key<'_> key) {
+    if let some(name) = key {
+        push(events, (some(name.into_owned()), 0));
     }
 }
 
 impl<'de, A: MapAccess<'de>> MapAccess<'de> for Fields<'_, 'de, A> {
     type Error = A::Error;
+    // Capture the next field name while preserving key errors.
     fn next_key_seed<S: DeserializeSeed<'de>>(
         &mut self,
-        seed: S,
-    ) -> Result<Option<S::Value>, A::Error> {
-        self.key = None;
+        S seed,
+    ) -> result<option<S::Value>, A::Error> {
+        self.key = none();
         self.inner
             .next_key_seed(Tap::key(seed, self.events, &mut self.key))
             .inspect_err(|_| field(self.events, self.key.take()))
     }
-    fn next_value_seed<S: DeserializeSeed<'de>>(&mut self, seed: S) -> Result<S::Value, A::Error> {
+    // Report the saved key when decoding the field value fails.
+    fn next_value_seed<S: DeserializeSeed<'de>>(&mut self, S seed) -> result<S::Value, A::Error> {
         let key = self.key.take();
         self.inner
             .next_value_seed(Child(seed, self.events, |events: &mut Events| {
                 field(events, key)
             }))
     }
-    fn size_hint(&self) -> Option<usize> {
+    // Pass through the map's remaining entry estimate.
+    fn size_hint(&self) -> option<usize> {
         self.inner.size_hint()
     }
 }
@@ -254,18 +281,19 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for Fields<'_, 'de, A> {
 impl<'a, 'de, A: EnumAccess<'de>> EnumAccess<'de> for Tap<'a, 'de, A> {
     type Error = A::Error;
     type Variant = Fields<'a, 'de, A::Variant>;
+    // Retain the variant name while its payload is decoded.
     fn variant_seed<S: DeserializeSeed<'de>>(
         self,
-        seed: S,
-    ) -> Result<(S::Value, Self::Variant), A::Error> {
-        let mut key = None;
+        S seed,
+    ) -> result<(S::Value, Self::Variant), A::Error> {
+        let mut key = none();
         let (value, inner) = self
             .inner
             .variant_seed(Tap::key(seed, self.events, &mut key))?;
-        if let Some(name) = self.key {
+        if let some(name) = self.key {
             *name = key.take();
         }
-        Ok((
+        ok((
             value,
             Fields {
                 inner,
@@ -278,26 +306,30 @@ impl<'a, 'de, A: EnumAccess<'de>> EnumAccess<'de> for Tap<'a, 'de, A> {
 
 impl<'de, A: VariantAccess<'de>> VariantAccess<'de> for Fields<'_, 'de, A> {
     type Error = A::Error;
-    fn unit_variant(self) -> Result<(), A::Error> {
+    // Record the variant if the unit payload is rejected.
+    fn unit_variant(self) -> result<(), A::Error> {
         self.inner
             .unit_variant()
             .inspect_err(|_| field(self.events, self.key))
     }
-    fn newtype_variant_seed<S: DeserializeSeed<'de>>(self, seed: S) -> Result<S::Value, A::Error> {
+    // Attach the variant name to an inner value failure.
+    fn newtype_variant_seed<S: DeserializeSeed<'de>>(self, S seed) -> result<S::Value, A::Error> {
         self.inner
             .newtype_variant_seed(Tap::value(seed, self.events))
             .inspect_err(|_| field(self.events, self.key))
     }
-    fn tuple_variant<V: Visitor<'de>>(self, len: usize, visitor: V) -> Result<V::Value, A::Error> {
+    // Track nested tuple errors and their enclosing variant.
+    fn tuple_variant<V: Visitor<'de>>(self, usize len, V visitor) -> result<V::Value, A::Error> {
         self.inner
             .tuple_variant(len, Tap::value(visitor, self.events))
             .inspect_err(|_| field(self.events, self.key))
     }
+    // Track nested field errors and their enclosing variant.
     fn struct_variant<V: Visitor<'de>>(
         self,
-        names: &'static [&'static str],
-        visitor: V,
-    ) -> Result<V::Value, A::Error> {
+        &'static [&'static str] names,
+        V visitor,
+    ) -> result<V::Value, A::Error> {
         self.inner
             .struct_variant(names, Tap::value(visitor, self.events))
             .inspect_err(|_| field(self.events, self.key))

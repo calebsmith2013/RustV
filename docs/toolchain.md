@@ -811,6 +811,18 @@ build/standalone-sdk/rustv build tests/programs/concurrency/callback_tasks.rv -o
 build/joined
 ```
 
+To check a different target, build just the libraries and module list.
+Use a separate output directory for each target and toolchain. For example,
+with the Win64 GNU target installed in the active Rust toolchain, run
+
+```sh
+make standalone-libraries STANDALONE=build/commands-win64 \
+    STANDALONE_FLAGS='--edition=2021 --crate-type=rlib --target x86_64-pc-windows-gnu -Cdebuginfo=0 -Copt-level=0 -Dwarnings'
+```
+
+That directory contains the target libraries for linking applications.
+Use `make standalone-sdk` on the host to include the compiler.
+
 You can move the whole `build/standalone-sdk` directory. Its module list
 covers imports available to commands, including `std task`, `std stats`,
 `std parallel`, `std log`, `std time`, `std env`, `std glob`, `std ids` and `std uuid`.
@@ -833,13 +845,57 @@ with `build/standalone-sdk/rustv run tests/programs/runtime/command_data.rv`.
 It reads process information, normalizes a name and URL, finds a function
 with `std syntax` and prepares a bound PostgreSQL query with `std db`.
 Live database connections require the full SDK.
+
+[Local record processing](../tests/programs/runtime/command_records.rv)
+can combine typed CSV, JSON snapshots, TOML, streams, saved values and
+local sockets. [Resource preparation](../tests/programs/runtime/command_media.rv)
+uses QR codes, software image operations, WAV and compressed archives.
+Run `make check-standalone-sdk` to exercise both examples in a temporary
+directory. A full Lantern window still needs the Lantern SDK.
+
+Use [`std parquet`](api/parquet.md) to write typed records and read
+selected columns. The kit includes its own Snappy and Zstandard codecs.
+Try paging through nested records from the repository root.
+
+```sh
+build/standalone-sdk/rustv run tests/programs/formats/parquet_browser.rv
+```
+
+To play a WAV file, import [`std audio`](api/audio.md) and call
+`audio.play_wav(path("alert.wav"))?` in a function returning a result.
+Playback uses the system audio device. On Linux, linking a playback
+command needs the ALSA development library. A data-only application
+doesn't link the audio adapter.
+
+You can also [edit a project's settings](#configure-project-settings)
+with `build/standalone-sdk/rustv env` and [start a local assistant
+server](#connect-a-local-assistant) with `build/standalone-sdk/rustv mcp --stdio`.
+The server lists setting names and whether they have values. It keeps the
+values private.
+
 Use [a worker pool](../tests/programs/concurrency/command_pool.rv) with
 `std parallel` to process inputs in batches.
 Tasks launched with `spawn` can call these modules too. See
 [how the compiler chooses a runtime](#startup-for-short-commands).
 
-For tests, SDK packages, native extensions and services
-outside that list, run `make compiler` and use `build/rustv`. Both kits
+Use [`std test`](api/test.md) with a command or a library. The runner supplies
+the entry point. To watch a child task advance a paused clock and then
+replay that schedule, run these commands from the repository root.
+
+```sh
+kit=build/standalone-sdk/rustv
+suite=tests/programs/concurrency/paused_clock.rv
+trace=$(mktemp -d)/schedule.txt
+"$kit" test --record-time "$trace" "$suite"
+"$kit" test --replay-time "$trace" --repeat 5 "$suite"
+```
+
+The [test clock](#control-time-in-tests) covers sleeps, retries, group waits
+and channel deadlines. Record and replay with the same kit. Time spent
+waiting for real devices, files and services can vary between runs.
+
+For SDK packages, native extensions and services outside that list,
+run `make compiler` and use `build/rustv`. Both kits
 can coexist in the same checkout.
 
 ## Requiring precompiled dependencies
@@ -1116,7 +1172,7 @@ memory in KiB (largest individual process on Linux and macOS, otherwise
 A standalone native program can run on the calling thread if all its source
 files are RustV, it uses no `spawn` and it stays within the serial modules
 of the [standalone kit](#build-a-standalone-command-sdk). These include
-`std db`, `std env`, `std syntax`, `std unicode` and `std url`. The
+`std audio`, `std db`, `std env`, `std parquet`, `std syntax`, `std unicode` and `std url`. The
 [synchronous export](cli.md#list-available-imports) has its own import list.
 It can still suspend. RustV waits for a wakeup on the calling thread.
 In this mode `sleep` pauses that thread, file operations run there and

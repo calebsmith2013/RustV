@@ -1,0 +1,88 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Only hosted applications load the display and service adapters. Both
+// kits use the same process and polling calls for ordinary file commands.
+mod unix_process {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/unix_process.rs"));
+
+    #[cfg(all(feature = "full", target_os = "linux"))]
+    unsafe extern "C" {
+        // Read the group identity for the Linux display environment.
+        fn getegid() -> u32;
+        // Change flags on the inherited display descriptor.
+        fn fcntl(c_int fd, c_int op, ...) -> c_int;
+    }
+
+    // Supply the effective group for a display launched under this user.
+    #[cfg(all(feature = "full", target_os = "linux"))]
+    pub(super) fn group() -> u32 {
+        // SAFETY: getegid has no parameters and no failure status.
+        unsafe { getegid() }
+    }
+
+    // Keep this one display file open through exec in the forked child.
+    #[cfg(all(feature = "full", target_os = "linux"))]
+    pub(super) fn inherit(&std::fs::File file) -> io::Result<()> {
+        use std::os::fd::AsRawFd;
+        const F_SETFD: c_int = 2;
+        // SAFETY: the child holds the file throughout the pre-exec hook.
+        // The variadic argument to F_SETFD has the platform's int width.
+        if unsafe { fcntl(file.as_raw_fd(), F_SETFD, 0 as c_int) } < 0 {
+            return err(io::Error::last_os_error());
+        }
+        ok(())
+    }
+}
+
+mod unix_poll {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/unix_poll.rs"));
+
+    // Bound a service worker wait by its remaining budget. Hangup also
+    // wakes the reader so it can report EOF without another timeout.
+    #[cfg(feature = "full")]
+    pub(super) fn wait_readable(&impl AsFd file, u64 millis) -> io::Result<bool> {
+        let timeout = c_int::try_from(millis).map_err(|_| io::ErrorKind::InvalidInput)?;
+        wait(&mut [input(file)], timeout)
+    }
+
+    #[cfg(all(test, feature = "full"))]
+    mod tests {
+        use super::*;
+        use std::{
+            io::{Read, Write},
+            os::unix::net::UnixStream,
+        };
+
+        // Observe cancellation even while the input side remains readable.
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        #[test]
+        fn cancellation_stays_visible_during_input() {
+            let (stop, sender) = UnixStream::pair().unwrap();
+            let (reader, mut writer) = UnixStream::pair().unwrap();
+            writer.write_all(b"event").unwrap();
+            assert_eq!(watch(&stop, &reader).unwrap(), (false, true));
+            drop(sender);
+            assert_eq!(watch(&stop, &reader).unwrap(), (true, true));
+            drop(writer);
+            assert_eq!(watch(&stop, &reader).unwrap(), (true, true));
+        }
+
+        // Report data and hangups without consuming a byte in the poller.
+        #[test]
+        fn readiness_does_not_consume_data_and_reports_hangup() {
+            let (mut reader, mut writer) = UnixStream::pair().unwrap();
+            assert!(!wait_readable(&reader, 0).unwrap());
+            assert!(wait_readable(&reader, u64::MAX).is_err());
+            writer.write_all(b"r").unwrap();
+            assert!(wait_readable(&reader, 10).unwrap());
+            assert!(wait_readable(&reader, 0).unwrap());
+            let mut byte = [0];
+            reader.read_exact(&mut byte).unwrap();
+            assert_eq!(byte, *b"r");
+            assert!(!wait_readable(&reader, 0).unwrap());
+            drop(writer);
+            assert!(wait_readable(&reader, 10).unwrap());
+            assert_eq!(reader.read(&mut byte).unwrap(), 0);
+        }
+    }
+}

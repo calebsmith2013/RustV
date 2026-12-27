@@ -2,7 +2,6 @@
 // Keep commands separate from typed text. Pasted bytes must never execute a
 // shortcut, change field, confirm a deletion or save the document.
 use std bytes as buf;
-use std encoding;
 use std io;
 use std text;
 
@@ -11,7 +10,8 @@ struct InputKey(text action, text value);
 // Invalid byte sequences do not become replacement characters in secrets.
 fn committed(list<int> data) -> InputKey {
     let some(raw) = buf.from_octets(data) else { return InputKey("invalid", ""); };
-    let ok(word) = encoding.text(raw) else { return InputKey("invalid", ""); };
+    if !buf.valid_utf8(raw) { return InputKey("invalid", ""); }
+    let word = buf.utf8_lossy(raw);
     for c in text.iter_codepoints(word) {
         if c < 32 || (c >= 127 && c <= 159) || c == 0x2028 || c == 0x2029 {
             return InputKey("invalid", "");

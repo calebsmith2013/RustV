@@ -19,6 +19,7 @@ pub use callbacks::{RvAction, RvDirect, RvFunction};
 pub mod unix;
 
 pub mod prelude;
-#[cfg(feature = "shared-runtime")]
-pub mod test_clock;
+pub mod test_clock {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/task_session.rs"));
+}
 pub mod trace;

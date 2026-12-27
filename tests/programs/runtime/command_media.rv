@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Generate an image and an empty sound file with the local software
+// adapters. No window, audio device or external encoder is required.
+use std archive;
+use std bytes;
+use std fs;
+use std qr;
+use std raster;
+use std sdl;
+use std wav;
+
+// Read the code back from the encoded pixels and publish one archive.
+fn main() -> result<unit> {
+    let code = qr.encode(b"RV","M")?;
+    let png = raster.encode(qr.image(code,4,3,false)?,"png")?;
+    if qr.read(raster.decode(png)?)? != ["RV"] { return err("QR round trip"); }
+    if sdl.crc32(0,b"123456789") != 0xcbf43926 { return err("CRC"); }
+    let wave = wav.encode_pcm16(8000,1,[])?;
+    if bytes.len(wave) != 44 { return err("empty waveform"); }
+    let file = path("resources.tar.zst");
+    if fs.entry_exists(file)? { return err("archive already exists"); }
+    let pack = archive.create(file)?;
+    archive.file(pack,"code.png",png,420)?;
+    archive.file(pack,"empty.wav",wave,420)?;
+    archive.finish(pack)?;
+    if !fs.exists(file)? { return err("archive publication"); }
+    print("image and archive");
+    ok(())
+}

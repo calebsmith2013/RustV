@@ -453,8 +453,8 @@ Integrity	compiler.task_report	test_compiler_task_wait	compiler.task_wait	Report
 Limits	compiler.diagnostic_spans	test_compiler_token_bounds	compiler.diagnostic_end compiler.diagnostic_fallback	Keep the end of a diagnostic within the source and respect the next token boundary
 Limits	compiler.diagnostic_spans	test_compiler_cached_positions	compiler.diagnostic_position	Match line and column results across checkpoint boundaries and long input lines
 Integrity	compiler.diagnostic_spans	test_compiler_diagnostic_json	compiler.diagnostic_entry compiler.diagnostic_location compiler.diagnostic_note	Check the exact JSON for a located diagnostic including Unicode paths, byte ranges and notes
-Input	compiler.entrypoints	test_compiler_program_mode	compiler.standalone_program compiler.native_headers	Choose serial or parallel standalone execution and check each condition that requires the shared runtime
-Input	compiler.entrypoints	test_compiler_native_imports	compiler.native_headers	Check full SDK worker selection, preserve hosted entry points and keep scanning for SDK paths
+Input	compiler.entrypoints	test_compiler_program_mode	compiler.standalone_program compiler.native_headers	Check command and library test eligibility while preserving hosted entry points
+Input	compiler.entrypoints	test_compiler_native_imports	compiler.command_module compiler.native_headers	Check worker selection in both kits, partial imports and SDK path detection
 Input	compiler.entrypoints	test_compiler_native_main	compiler.native_entry	Check module stubs, engine startup, tracing and the application exit status
 Input	compiler.dispatch	test_compiler_call_locations	compiler.invocation_expression	Check argument order, callback and default prefixes, assertion guards and runtime locations for all five entry points
 Input	compiler.dispatch	test_compiler_loop_sources	compiler.loop_target	Use iterator views for four complete loop sources and leave unrelated or shadowing names intact
@@ -1752,7 +1752,7 @@ Limits	stdlib.regex_budget	test_regex_ascii_fold_ranges	regex.compile regex.comp
 Integrity	stdlib.regex_budget	test_regex_unicode_fold_offsets	regex.compile regex.find_all	Check Kelvin sign and long s case partners, match text and UTF-8 offsets with Unicode folding enabled and disabled.
 Limits	lantern.particles	test_lantern_burst_limits	lantern.sparks	Sample stationary bursts at both edges and reject excess counts, nonfinite motion, invalid timing and off-screen travel.
 Limits	lantern.particles	test_lantern_emitter_limits	lantern.particles	Bound particle cycles, phase rounding and color, including a trajectory where only the tail leaves the canvas.
-Integrity	stdlib.socket_io	test_socket_vector_prefix	bytes.concat	Compare concatenated chunks with the exact prefix accepted through joined and split socket adapters after a pending poll, including empty parts and a final write error.
+Integrity	stdlib.socket_io	test_socket_vector_prefix	bytes.concat	Check committed prefixes after partial writes and cancelled or failed reads. Exercise empty parts, default scalar writes and reads after the writer closes.
 Integrity	stdlib.codec_streams	test_codec_streams	bytes.concat	Compare joined frame contents with independent Snappy and Zstandard block checks, cursor guards and a skipped application marker
 Integrity	stdlib.web_adapters	test_web_adapters	bytes.from_octets bytes.join	Compare borrowed pixels and packed tiles, clip sprites, check rotation and stereo output caps, and retain storage charges until the last stream owner closes.
 Limits	compiler.source_sites	test_compiler_site_boundaries	compiler.source_positions compiler.source_table	Keep repeated and reversed byte offsets in registration order through the final Unicode scalar and emit exactly one row per site

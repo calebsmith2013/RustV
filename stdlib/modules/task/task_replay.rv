@@ -1,0 +1,108 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// A paused test polls its root and children in one FIFO. Delivery from
+// another thread posts a turn to this queue and cannot run the test.
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    future::Future,
+    sync::{Arc, Condvar, Mutex, Weak},
+    task::{Context, Poll, Wake, Waker},
+};
+
+type Job = Box<dyn FnOnce() + Send>;
+
+enum Turn { Root, Child(Job) }
+
+#[derive(Default)]
+struct State {
+    ready: VecDeque<Turn>,
+    root_pending: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Queue {
+    state: Mutex<State>,
+    changed: Condvar,
+}
+
+std::thread_local! {
+    static CURRENT: RefCell<Option<Weak<Queue>>> = const { RefCell::new(None) };
+}
+
+struct Restore(Option<Weak<Queue>>);
+
+impl Drop for Restore {
+    // A late wake from this session must not enter another test.
+    fn drop(&mut self) { CURRENT.set(self.0.take()); }
+}
+
+// A pending job must not keep its queue alive after the case exits.
+pub(crate) fn owner() -> Option<Weak<Queue>> { CURRENT.with_borrow(Clone::clone) }
+
+struct Root(Weak<Queue>);
+
+impl Wake for Root {
+    // Deliver the owned notification through the same pending bit.
+    fn wake(self: Arc<Self>) { self.wake_by_ref(); }
+
+    // Coalesce self-wakes without losing a wake received during a poll.
+    fn wake_by_ref(self: &Arc<Self>) {
+        if let Some(queue) = self.0.upgrade() {
+            let mut state = queue.state.lock().unwrap();
+            if !state.root_pending {
+                state.root_pending = true;
+                state.ready.push_back(Turn::Root);
+                queue.changed.notify_one();
+            }
+        }
+    }
+}
+
+impl Queue {
+    // The child state machine has already coalesced duplicate submissions.
+    pub(crate) fn submit(&self, Job work) {
+        self.state.lock().unwrap().ready.push_back(Turn::Child(work));
+        self.changed.notify_one();
+    }
+
+    // Advance only from idle. Timer callbacks can enqueue children, so
+    // release the queue lock first. Recheck under the lock before parking.
+    fn next(&self) -> Turn {
+        let mut state = self.state.lock().unwrap();
+        loop {
+            if let Some(turn) = state.ready.pop_front() {
+                if matches!(turn, Turn::Root) { state.root_pending = false; }
+                return turn;
+            }
+            drop(state);
+            let advanced = crate::timers::next_deadline();
+            state = self.state.lock().unwrap();
+            if !advanced && state.ready.is_empty() {
+                state = self.changed.wait(state).unwrap();
+            }
+        }
+    }
+}
+
+// Keep the session on this thread. A non-Send main can await ordinary
+// RustV tasks, including those woken by the file worker pool.
+pub(super) fn drive<F: Future>(F main) -> F::Output {
+    let queue = Arc::new(Queue::default());
+    let owner = Arc::downgrade(&queue);
+    let _restore = Restore(CURRENT.replace(Some(owner.clone())));
+    let _clock = crate::timers::pause_clock();
+    let waker = Waker::from(Arc::new(Root(owner)));
+    let mut context = Context::from_waker(&waker);
+    let mut future = std::pin::pin!(main);
+    waker.wake_by_ref();
+    loop {
+        match queue.next() {
+            Turn::Child(work) => work(),
+            Turn::Root => {
+                let result = crate::budget::turn(|| future.as_mut().poll(&mut context));
+                if let Poll::Ready(value) = result { return value; }
+            }
+        }
+    }
+}

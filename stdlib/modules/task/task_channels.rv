@@ -563,7 +563,7 @@ pub async fn rv_select_pair<T, U>(
             ChoiceState::v_Left => "left",
             ChoiceState::v_Right => "right",
         };
-        if let Some(record) = super::RECORD_SELECTION { record(branch); }
+        super::test::selected(branch);
         let status = state::rv__pair_status(choice);
         Poll::Ready(Choice {
             p_left,

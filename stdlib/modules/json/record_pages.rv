@@ -1,10 +1,12 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Share the decoder's current page across the record reader and its
 //! children. No borrow of the decoder survives a call into user code.
 use super::{rv, Reader, Unpack};
 use std::{cell::RefCell, io::BufRead};
 
-pub(crate) fn read_pages<T: Unpack>(input: &mut dyn BufRead) -> Result<T, String> {
+// Decode one complete record across buffered input pages.
+pub(crate) fn read_pages<T: Unpack>(&mut dyn BufRead input) -> result<T, text> {
     let mut pages = super::super::pages::Pages::new(input);
     let first = rv::rv__page_source(rv::rv__source(String::new()), pages.next()?);
     let state = RefCell::new((pages, first.clone()));
@@ -13,30 +15,36 @@ pub(crate) fn read_pages<T: Unpack>(input: &mut dyn BufRead) -> Result<T, String
         let (pages, active) = &mut *state;
         if advance {
             let data = pages.next()?;
-            if data.is_empty() {
-                return Ok(None);
+            if is_empty(data) {
+                return ok(none());
             }
             *active = rv::rv__page_source(active.clone(), data);
         }
-        Ok(Some(active.clone()))
+        ok(some(active.clone()))
     };
-    let mut result = None;
+    let mut result = none();
     rv::rv__bind_document(first, &page, |input| {
         super::complete(Reader(input, false, &page).slot(&mut result))
     })?;
-    Ok(result.expect("successful JSON snapshot read"))
+    ok(result.expect("successful JSON snapshot read"))
 }
 
 use super::{Item, Pack, Row, Visit};
 use rv::rv__PageAtom as Atom;
 use std::io::Write;
 
-fn token(out: &mut dyn Write, text: &str) -> Result<(), String> {
+// Stream a record using its generated Pack implementation.
+pub(crate) fn write_message<T: Pack>(&mut dyn Write target, &T value) -> result<(), text> {
+    value.write(target)
+}
+
+// Write an entire JSON token and propagate any output failure.
+fn token(&mut dyn Write out, &str text) -> result<(), text> {
     crate::io::write_span(out, text.as_bytes())
 }
 
 // Compound types implement write directly and never arrive here.
-pub(super) fn scalar(out: &mut dyn Write, value: Item) -> Result<(), String> {
+pub(super) fn scalar(&mut dyn Write out, Item value) -> result<(), text> {
     let atom = match value {
         Item::v_Unit | Item::v_Absent => Atom::v_Null,
         Item::v_Flag(v) => Atom::v_Flag(v),
@@ -45,61 +53,69 @@ pub(super) fn scalar(out: &mut dyn Write, value: Item) -> Result<(), String> {
         Item::v_Single(v) => Atom::v_Float(v.to_bits().into(), true),
         Item::v_Real(v) => Atom::v_Float(v.to_bits(), false),
         Item::v_String(v) => return string(out, &v),
-        Item::v_Array(_) | Item::v_Table(_) => return Err("expected scalar JSON output".into()),
+        Item::v_Array(_) | Item::v_Table(_) => return err("expected scalar JSON output".into()),
     };
     token(out, &rv::rv__page_atom(atom, false)?)
 }
 
-pub(super) fn string(out: &mut dyn Write, text: &str) -> Result<(), String> {
+// Escape and quote a string for a JSON key or value.
+pub(super) fn string(&mut dyn Write out, &str text) -> result<(), text> {
     super::super::pages::string(out, text)
 }
 
 pub(super) struct Group<'a> {
-    out: &'a mut dyn Write,
-    state: rv::rv__PageGroup,
+    &'a mut dyn Write out,
+    rv::rv__PageGroup state,
 }
 
 impl<'a> Group<'a> {
-    pub(super) fn open(out: &'a mut dyn Write, object: bool) -> Result<Self, String> {
-        let (state, head) = rv::rv__page_begin(object, None, false)?;
+    // Start an array or object and retain its separator state.
+    pub(super) fn open(&'a mut dyn Write out, bool object) -> result<Self, text> {
+        let (state, head) = rv::rv__page_begin(object, none(), false)?;
         token(out, &head)?;
-        Ok(Self { out, state })
+        ok(Self { out, state })
     }
 
-    fn before(&mut self, key: bool) -> Result<(), String> {
+    // Emit the separator required for the next key or value.
+    fn before(&mut self, bool key) -> result<(), text> {
         let (state, prefix) = rv::rv__page_before(self.state, key)?;
         self.state = state;
         token(self.out, &prefix)
     }
 
-    pub(super) fn element(&mut self, item: &dyn Pack) -> Result<(), String> {
+    // Advance the container and write one nested value.
+    pub(super) fn element(&mut self, &dyn Pack item) -> result<(), text> {
         self.before(false)?;
         item.write(self.out)
     }
 
-    pub(super) fn finish(self) -> Result<(), String> {
+    // Validate and close the current container.
+    pub(super) fn finish(self) -> result<(), text> {
         token(self.out, &rv::rv__page_end(self.state)?)
     }
 }
 
 impl Row for Group<'_> {
-    fn field(&mut self, name: &str, value: &dyn Pack) -> Result<(), String> {
+    // Write an escaped object key and its paired value.
+    fn field(&mut self, &str name, &dyn Pack value) -> result<(), text> {
         self.before(true)?;
         string(self.out, name)?;
         self.element(value)
     }
 }
 
-pub(super) fn object(out: &mut dyn Write, fields: &dyn Visit) -> Result<(), String> {
+// Stream the fields of a record into a JSON object.
+pub(super) fn object(&mut dyn Write out, &dyn Visit fields) -> result<(), text> {
     let mut group = Group::open(out, true)?;
     fields.visit(&mut group)?;
     group.finish()
 }
 
+// Stream a sequence into an array in iteration order.
 pub(super) fn array<'a, T: Pack + 'a>(
-    out: &mut dyn Write,
-    items: impl Iterator<Item = &'a T>,
-) -> Result<(), String> {
+    &mut dyn Write out,
+    impl Iterator<Item = &'a T> items,
+) -> result<(), text> {
     let mut group = Group::open(out, false)?;
     for item in items {
         group.element(item)?;

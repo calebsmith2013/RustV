@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Bind the RustV scanner to Serde's record visitors. No object is
 //! collected before its visitor decides how to read each field.
@@ -10,13 +11,14 @@ use std::fmt;
 
 #[derive(Debug)]
 pub(super) struct Error {
-    pub(super) detail: String,
-    pub(super) located: bool,
-    pub(super) at: Option<u64>,
+    pub(super) text detail,
+    pub(super) bool located,
+    pub(super) option<int> at,
 }
 
 impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    // Display the error detail already assembled by the reader.
+    fn fmt(&self, &mut fmt::Formatter<'_> f) -> fmt::Result {
         f.write_str(&self.detail)
     }
 }
@@ -24,23 +26,25 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 impl de::Error for Error {
-    fn custom<T: fmt::Display>(message: T) -> Self {
+    // Wrap a visitor error so the reader can supply its location.
+    fn custom<T: fmt::Display>(T message) -> Self {
         Self {
             detail: message.to_string(),
             located: false,
-            at: None,
+            at: none(),
         }
     }
 }
 
 // Scanner errors already include their line and byte column. A visitor's
 // own error will be located from the cursor by the RustV reader.
-impl From<String> for Error {
-    fn from(detail: String) -> Self {
+impl From<text> for Error {
+    // Preserve the scanner's line and byte column in its error text.
+    fn from(text detail) -> Self {
         Self {
             detail,
             located: true,
-            at: None,
+            at: none(),
         }
     }
 }
@@ -50,58 +54,64 @@ use super::pages;
 use std::io::BufRead;
 
 pub(super) struct Reader<'r> {
-    pages: Option<pages::Pages<'r>>,
-    pub(super) src: rv::rv__Source,
-    pub(super) at: u64,
-    pub(super) depth: u64,
+    option<pages::Pages<'r>> pages,
+    pub(super) rv::rv__Source src,
+    pub(super) int at,
+    pub(super) int depth,
 }
 
 impl Reader<'_> {
-    pub(super) fn new(src: rv::rv__Source, at: u64) -> Self {
+    // Begin a fixed-buffer read at the given source position.
+    pub(super) fn new(rv::rv__Source src, int at) -> Self {
         Self {
             src,
             at,
             depth: 0,
-            pages: None,
+            pages: none(),
         }
     }
 
     // Fixed reads already skip spaces in the typed scanner. For a stream,
     // a separator and the following token may be many reads apart.
-    fn space(&mut self) -> Result<(), Error> {
-        if self.pages.is_some() {
+    fn space(&mut self) -> result<(), Error> {
+        if is_some(self.pages) {
             self.at = rv::rv__skip(self.src.clone(), self.at);
             while self.at == self.src.p_end && self.refill()? {
                 self.at = rv::rv__skip(self.src.clone(), 0);
             }
         }
-        Ok(())
+        ok(())
     }
 
-    fn kind(&self) -> u64 {
+    // Inspect the next token kind at the current cursor.
+    fn kind(&self) -> int {
         rv::rv__typed_kind(self.src.clone(), self.at)
     }
 
-    fn open(&mut self, end: u8) -> Result<(), Error> {
+    // Enter a container while tracking its expected closing delimiter.
+    fn open(&mut self, u8 end) -> result<(), Error> {
         self.at = rv::rv__typed_open(self.src.clone(), self.at, self.depth, end.into())?;
         self.depth += 1;
         self.space()
     }
 
-    fn close(&mut self, end: u8) -> Result<(), Error> {
+    // Consume the requested end delimiter and update the nesting depth.
+    fn close(&mut self, u8 end) -> result<(), Error> {
         self.space()?;
         self.at = rv::rv__typed_close(self.src.clone(), self.at, end.into())?;
         self.depth -= 1;
-        Ok(())
+        ok(())
     }
 
-    fn key(&mut self) -> Result<StringDeserializer<Error>, Error> {
+    // Decode a quoted object key and advance the cursor.
+    fn key(&mut self) -> result<StringDeserializer<Error>, Error> {
         let (next, name) = rv::rv__typed_key(self.src.clone(), self.at)?;
         self.at = next;
-        Ok(StringDeserializer::new(name))
+        ok(StringDeserializer::new(name))
     }
 
-    fn colon(&mut self) -> Result<(), Error> {
+    // Consume the separator between a key and its value.
+    fn colon(&mut self) -> result<(), Error> {
         self.space()?;
         self.at = rv::rv__typed_colon(self.src.clone(), self.at)?;
         self.space()
@@ -109,16 +119,17 @@ impl Reader<'_> {
 }
 
 struct Items<'a, 'r> {
-    reader: &'a mut Reader<'r>,
-    first: bool,
-    ended: bool,
+    &'a mut Reader<'r> reader,
+    bool first,
+    bool ended,
 }
 
 impl Items<'_, '_> {
-    fn more(&mut self, close: u8) -> Result<bool, Error> {
+    // Check for the end delimiter or consume the next item separator.
+    fn more(&mut self, u8 close) -> result<bool, Error> {
         let r = &mut *self.reader;
         r.space()?;
-        let (at, more) = if r.pages.is_some() && !self.first && r.kind() == u64::from(b',') {
+        let (at, more) = if is_some(r.pages) && !self.first && r.kind() == u64::from(b',') {
             r.at += 1;
             r.space()?;
             (
@@ -131,15 +142,16 @@ impl Items<'_, '_> {
         r.at = at;
         self.first = false;
         self.ended = !more;
-        Ok(more)
+        ok(more)
     }
 
-    fn finish<T>(self, opening: u64, result: Result<T, Error>) -> Result<T, Error> {
+    // Reconcile the visitor's result with the final container position.
+    fn finish<T>(self, int opening, result<T, Error> result) -> result<T, Error> {
         // A visitor can reject the shape without asking for any item.
         // Once it asks past the last item (e.g. a missing field), the
         // reported column includes the closing delimiter.
-        if result.is_err() {
-            if self.first && self.reader.pages.is_none() {
+        if is_err(result) {
+            if self.first && is_none(self.reader.pages) {
                 self.reader.at = opening;
             } else if self.ended {
                 self.reader.at += 1;
@@ -152,12 +164,13 @@ impl Items<'_, '_> {
 impl<'de> SeqAccess<'de> for Items<'_, '_> {
     type Error = Error;
 
+    // Decode the next array element unless the array has ended.
     fn next_element_seed<S: DeserializeSeed<'de>>(
         &mut self,
-        seed: S,
-    ) -> Result<Option<S::Value>, Error> {
+        S seed,
+    ) -> result<option<S::Value>, Error> {
         if !self.more(b']')? {
-            return Ok(None);
+            return ok(none());
         }
         seed.deserialize(&mut *self.reader).map(Some)
     }
@@ -166,24 +179,26 @@ impl<'de> SeqAccess<'de> for Items<'_, '_> {
 impl<'de> MapAccess<'de> for Items<'_, '_> {
     type Error = Error;
 
+    // Read the next object key for the requested key type.
     fn next_key_seed<S: DeserializeSeed<'de>>(
         &mut self,
-        seed: S,
-    ) -> Result<Option<S::Value>, Error> {
+        S seed,
+    ) -> result<option<S::Value>, Error> {
         if !self.more(b'}')? {
-            return Ok(None);
+            return ok(none());
         }
         let first = self.reader.at;
         let (next, name) = rv::rv__typed_key(self.reader.src.clone(), first)?;
         self.reader.at = next;
         seed.deserialize(Field {
             name: name.into(),
-            range: Some((&self.reader.src, first + 1, next - 1)),
+            range: some((&self.reader.src, first + 1, next - 1)),
         })
         .map(Some)
     }
 
-    fn next_value_seed<S: DeserializeSeed<'de>>(&mut self, seed: S) -> Result<S::Value, Error> {
+    // Consume the colon and decode the paired value.
+    fn next_value_seed<S: DeserializeSeed<'de>>(&mut self, S seed) -> result<S::Value, Error> {
         self.reader.colon()?;
         seed.deserialize(&mut *self.reader)
     }
@@ -192,48 +207,52 @@ impl<'de> MapAccess<'de> for Items<'_, '_> {
 // Preserve the original decimal spelling for native 128-bit visitors.
 // A dynamic RustV number would first round these through binary64.
 fn wide<T: std::str::FromStr>(
-    src: &rv::rv__Source,
-    start: u64,
-    key_end: Option<u64>,
-) -> Result<(u64, T), Error> {
+    &rv::rv__Source src,
+    int start,
+    option<int> key_end,
+) -> result<(int, T), Error> {
     let end = rv::rv__number_end(src.clone(), start, true)?;
     if key_end.is_some_and(|limit| limit != end) {
-        return Err(rv::rv__problem(src.clone(), end, "invalid numeric key".into()).into());
+        return err(rv::rv__problem(src.clone(), end, "invalid numeric key".into()).into());
     }
     let digits = std::str::from_utf8(&src.p_data[start as usize..end as usize])
         .expect("scanned ASCII digits");
     let value = digits
         .parse()
         .map_err(|_| rv::rv__problem(src.clone(), end, "number out of range".into()))?;
-    Ok((end, value))
+    ok((end, value))
 }
 
 impl Reader<'_> {
-    fn wide<T: std::str::FromStr>(&mut self) -> Result<T, Error> {
-        let (end, value) = wide(&self.src, self.at, None)?;
+    // Parse a wide integer from its original decimal token.
+    fn wide<T: std::str::FromStr>(&mut self) -> result<T, Error> {
+        let (end, value) = wide(&self.src, self.at, none())?;
         self.at = end;
-        Ok(value)
+        ok(value)
     }
 }
 
 impl Field<'_> {
-    fn wide<T: std::str::FromStr>(self) -> Result<T, Error> {
+    // Parse a wide integer from an object key.
+    fn wide<T: std::str::FromStr>(self) -> result<T, Error> {
         let (_, value) = match self.range {
-            Some((src, start, end)) => wide(src, start, Some(end))?,
-            None => {
+            some((src, start, end)) => wide(src, start, some(end))?,
+            none() => {
                 let src = rv::rv__source(self.name.into_owned());
-                wide(&src, 0, Some(src.p_end))?
+                wide(&src, 0, some(src.p_end))?
             }
         };
-        Ok(value)
+        ok(value)
     }
 }
 
 macro_rules! wide_integers {
     () => {
+        // Deliver a signed 128-bit value without conversion through a float.
         fn deserialize_i128<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
             visitor.visit_i128(self.wide()?)
         }
+        // Deliver an unsigned 128-bit value without rounding.
         fn deserialize_u128<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
             visitor.visit_u128(self.wide()?)
         }
@@ -243,7 +262,8 @@ macro_rules! wide_integers {
 impl<'de> Deserializer<'de> for &mut Reader<'_> {
     type Error = Error;
 
-    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+    // Dispatch the current JSON token to the matching visitor method.
+    fn deserialize_any<V: Visitor<'de>>(self, V visitor) -> result<V::Value, Error> {
         match self.kind() {
             kind @ (91 | 123) => {
                 let opening = self.at;
@@ -261,7 +281,7 @@ impl<'de> Deserializer<'de> for &mut Reader<'_> {
                 };
                 let value = items.finish(opening, result)?;
                 self.close(close)?;
-                Ok(value)
+                ok(value)
             }
             _ => {
                 let (end, item) = rv::rv__typed_item(self.src.clone(), self.at)?;
@@ -279,17 +299,19 @@ impl<'de> Deserializer<'de> for &mut Reader<'_> {
         }
     }
 
-    fn deserialize_ignored_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        if self.pages.is_some() {
-            self.walk(None)?;
+    // Validate and skip one value without retaining its tree.
+    fn deserialize_ignored_any<V: Visitor<'de>>(self, V visitor) -> result<V::Value, Error> {
+        if is_some(self.pages) {
+            self.walk(none())?;
             return visitor.visit_unit();
         }
         self.at = rv::rv__typed_ignore(self.src.clone(), self.at)?;
         visitor.visit_unit()
     }
 
-    fn deserialize_f32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        if let Some((end, number)) = rv::rv__json_single(self.src.clone(), self.at)? {
+    // Read a number for a single-precision visitor.
+    fn deserialize_f32<V: Visitor<'de>>(self, V visitor) -> result<V::Value, Error> {
+        if let some((end, number)) = rv::rv__json_single(self.src.clone(), self.at)? {
             self.at = end;
             visitor.visit_f32(number)
         } else {
@@ -297,7 +319,8 @@ impl<'de> Deserializer<'de> for &mut Reader<'_> {
         }
     }
 
-    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+    // Decode null as absence or pass the value to the inner type.
+    fn deserialize_option<V: Visitor<'de>>(self, V visitor) -> result<V::Value, Error> {
         if self.kind() == u64::from(b'n') {
             self.at = rv::rv__typed_item(self.src.clone(), self.at)?.0;
             visitor.visit_none()
@@ -306,16 +329,17 @@ impl<'de> Deserializer<'de> for &mut Reader<'_> {
         }
     }
 
+    // Preserve the original bytes for a raw JSON value.
     fn deserialize_newtype_struct<V: Visitor<'de>>(
         self,
-        name: &'static str,
-        visitor: V,
-    ) -> Result<V::Value, Error> {
+        &'static str name,
+        V visitor,
+    ) -> result<V::Value, Error> {
         // Native callers can request an owned RawValue. Retain the exact
         // source bytes of that field, preserving spaces and numeric text.
-        if self.pages.is_some() && name == "$serde_json::private::RawValue" {
+        if is_some(self.pages) && name == "$serde_json::private::RawValue" {
             let mut raw = Vec::new();
-            self.walk(Some(&mut raw))?;
+            self.walk(some(&mut raw))?;
             let text = String::from_utf8(raw).map_err(|e| e.to_string())?;
             return visitor.visit_map(de::value::MapDeserializer::new(std::iter::once((
                 name, text,
@@ -324,19 +348,20 @@ impl<'de> Deserializer<'de> for &mut Reader<'_> {
         visitor.visit_newtype_struct(self)
     }
 
+    // Accept a bare tag or an object carrying a variant payload.
     fn deserialize_enum<V: Visitor<'de>>(
         self,
-        _: &'static str,
-        _: &'static [&'static str],
-        visitor: V,
-    ) -> Result<V::Value, Error> {
+        &'static str _,
+        &'static [&'static str] _,
+        V visitor,
+    ) -> result<V::Value, Error> {
         if self.kind() == 123 {
             self.open(b'}')?;
             let value = visitor.visit_enum(&mut *self)?;
             self.space()?;
             self.at = rv::rv__typed_variant_end(self.src.clone(), self.at)?;
             self.depth -= 1;
-            Ok(value)
+            ok(value)
         } else {
             rv::rv__typed_variant(self.src.clone(), self.at, false)?;
             visitor.visit_enum(Tag(self.key()?))
@@ -354,30 +379,35 @@ impl<'de> Deserializer<'de> for &mut Reader<'_> {
 impl<'de> EnumAccess<'de> for &mut Reader<'_> {
     type Error = Error;
     type Variant = Self;
-    fn variant_seed<S: DeserializeSeed<'de>>(self, seed: S) -> Result<(S::Value, Self), Error> {
+    // Read the tag and move past the colon to the payload.
+    fn variant_seed<S: DeserializeSeed<'de>>(self, S seed) -> result<(S::Value, Self), Error> {
         rv::rv__typed_variant(self.src.clone(), self.at, true)?;
         let name = seed.deserialize(self.key()?)?;
         self.colon()?;
-        Ok((name, self))
+        ok((name, self))
     }
 }
 
 impl<'de> VariantAccess<'de> for &mut Reader<'_> {
     type Error = Error;
-    fn unit_variant(self) -> Result<(), Error> {
+    // Require a unit payload at the current cursor.
+    fn unit_variant(self) -> result<(), Error> {
         de::Deserialize::deserialize(self)
     }
-    fn newtype_variant_seed<S: DeserializeSeed<'de>>(self, seed: S) -> Result<S::Value, Error> {
+    // Decode the payload using the variant's field seed.
+    fn newtype_variant_seed<S: DeserializeSeed<'de>>(self, S seed) -> result<S::Value, Error> {
         seed.deserialize(self)
     }
-    fn tuple_variant<V: Visitor<'de>>(self, len: usize, visitor: V) -> Result<V::Value, Error> {
+    // Read a positional payload with the requested arity.
+    fn tuple_variant<V: Visitor<'de>>(self, usize len, V visitor) -> result<V::Value, Error> {
         self.deserialize_tuple(len, visitor)
     }
+    // Decode the tagged record using its field visitor.
     fn struct_variant<V: Visitor<'de>>(
         self,
-        fields: &'static [&'static str],
-        visitor: V,
-    ) -> Result<V::Value, Error> {
+        &'static [&'static str] fields,
+        V visitor,
+    ) -> result<V::Value, Error> {
         self.deserialize_struct("", fields, visitor)
     }
 }
@@ -390,32 +420,37 @@ struct Bare;
 impl<'de> EnumAccess<'de> for Tag {
     type Error = Error;
     type Variant = Bare;
-    fn variant_seed<S: DeserializeSeed<'de>>(self, seed: S) -> Result<(S::Value, Bare), Error> {
-        Ok((seed.deserialize(self.0)?, Bare))
+    // Resolve a string tag and expose its lack of a payload.
+    fn variant_seed<S: DeserializeSeed<'de>>(self, S seed) -> result<(S::Value, Bare), Error> {
+        ok((seed.deserialize(self.0)?, Bare))
     }
 }
 
 impl<'de> VariantAccess<'de> for Bare {
     type Error = Error;
-    fn unit_variant(self) -> Result<(), Error> {
-        Ok(())
+    // Accept a bare tag as a unit variant.
+    fn unit_variant(self) -> result<(), Error> {
+        ok(())
     }
-    fn newtype_variant_seed<S: DeserializeSeed<'de>>(self, _: S) -> Result<S::Value, Error> {
-        Err("invalid type: unit variant, expected newtype variant"
+    // Reject a bare tag when a single payload is required.
+    fn newtype_variant_seed<S: DeserializeSeed<'de>>(self, S _) -> result<S::Value, Error> {
+        err("invalid type: unit variant, expected newtype variant"
             .to_owned()
             .into())
     }
-    fn tuple_variant<V: Visitor<'de>>(self, _: usize, _: V) -> Result<V::Value, Error> {
-        Err("invalid type: unit variant, expected tuple variant"
+    // Reject a bare tag when positional members are required.
+    fn tuple_variant<V: Visitor<'de>>(self, usize _, V _) -> result<V::Value, Error> {
+        err("invalid type: unit variant, expected tuple variant"
             .to_owned()
             .into())
     }
+    // Reject a bare tag when a named payload is required.
     fn struct_variant<V: Visitor<'de>>(
         self,
-        _: &'static [&'static str],
-        _: V,
-    ) -> Result<V::Value, Error> {
-        Err("invalid type: unit variant, expected struct variant"
+        &'static [&'static str] _,
+        V _,
+    ) -> result<V::Value, Error> {
+        err("invalid type: unit variant, expected struct variant"
             .to_owned()
             .into())
     }
@@ -424,15 +459,16 @@ impl<'de> VariantAccess<'de> for Bare {
 // Only object keys receive these coercions. A quoted value in a field
 // must still be rejected when a number was requested.
 pub(super) struct Field<'a> {
-    name: std::borrow::Cow<'a, str>,
-    range: Option<(&'a rv::rv__Source, u64, u64)>,
+    std::borrow::Cow<'a, str> name,
+    option<(&'a rv::rv__Source, int, int)> range,
 }
 
 impl Field<'_> {
-    fn number<'de, V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+    // Convert a numeric object key from its source span or tree spelling.
+    fn number<'de, V: Visitor<'de>>(self, V visitor) -> result<V::Value, Error> {
         let node = match self.range {
-            Some((src, start, end)) => rv::rv__key_number(src.clone(), start, end, true)?,
-            None => rv::rv__tree_key_number(self.name.into_owned())?,
+            some((src, start, end)) => rv::rv__key_number(src.clone(), start, end, true)?,
+            none() => rv::rv__tree_key_number(self.name.into_owned())?,
         };
         let value = match node.p_value.p_node {
             Node::v_Unsigned(v) => visitor.visit_u64(v),
@@ -441,13 +477,13 @@ impl Field<'_> {
             _ => unreachable!("numeric object key"),
         };
         let accepted = value.map_err(|mut error: Error| {
-            error.at = Some(node.p_end);
+            error.at = some(node.p_end);
             error
         })?;
-        if let Some(issue) = node.p_trailing {
-            return Err(issue.into());
+        if let some(issue) = node.p_trailing {
+            return err(issue.into());
         }
-        Ok(accepted)
+        ok(accepted)
     }
 }
 
@@ -461,7 +497,8 @@ macro_rules! numeric_keys {
 
 impl<'de> Deserializer<'de> for Field<'_> {
     type Error = Error;
-    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+    // Supply a field name as owned or borrowed text.
+    fn deserialize_any<V: Visitor<'de>>(self, V visitor) -> result<V::Value, Error> {
         match self.name {
             std::borrow::Cow::Owned(name) => visitor.visit_string(name),
             std::borrow::Cow::Borrowed(name) => visitor.visit_str(name),
@@ -481,38 +518,42 @@ impl<'de> Deserializer<'de> for Field<'_> {
         deserialize_f64
     );
 
-    fn deserialize_bool<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+    // Accept a boolean spelling in key position.
+    fn deserialize_bool<V: Visitor<'de>>(self, V visitor) -> result<V::Value, Error> {
         let flag = match self.range {
-            Some((src, first, _)) => rv::rv__key_flag(src.clone(), first)?,
-            None => rv::rv__tree_key_flag(self.name.to_string()),
+            some((src, first, _)) => rv::rv__key_flag(src.clone(), first)?,
+            none() => rv::rv__tree_key_flag(self.name.to_string()),
         };
         match flag {
-            Some(value) => visitor.visit_bool(value),
-            None => Err(de::Error::invalid_type(
+            some(value) => visitor.visit_bool(value),
+            none() => err(de::Error::invalid_type(
                 de::Unexpected::Str(&self.name),
                 &visitor,
             )),
         }
     }
 
-    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+    // Decode an existing map key as a present option.
+    fn deserialize_option<V: Visitor<'de>>(self, V visitor) -> result<V::Value, Error> {
         visitor.visit_some(self)
     }
 
+    // Reuse the key reader for the wrapped type.
     fn deserialize_newtype_struct<V: Visitor<'de>>(
         self,
-        _: &'static str,
-        visitor: V,
-    ) -> Result<V::Value, Error> {
+        &'static str _,
+        V visitor,
+    ) -> result<V::Value, Error> {
         visitor.visit_newtype_struct(self)
     }
 
+    // Treat a field name as a variant identifier.
     fn deserialize_enum<V: Visitor<'de>>(
         self,
-        _: &'static str,
-        _: &'static [&'static str],
-        visitor: V,
-    ) -> Result<V::Value, Error> {
+        &'static str _,
+        &'static [&'static str] _,
+        V visitor,
+    ) -> result<V::Value, Error> {
         visitor.visit_enum(de::value::StrDeserializer::<Error>::new(&self.name))
     }
 
@@ -523,46 +564,50 @@ impl<'de> Deserializer<'de> for Field<'_> {
 }
 
 impl<'a> Field<'a> {
-    pub(super) fn borrowed(name: &'a str) -> Self {
+    // Visit a key from a parsed object without copying it.
+    pub(super) fn borrowed(&'a str name) -> Self {
         Self {
             name: name.into(),
-            range: None,
+            range: none(),
         }
     }
 }
 
 impl<'de> de::IntoDeserializer<'de, Error> for Field<'_> {
     type Deserializer = Self;
+    // Return the field reader for a map entry.
     fn into_deserializer(self) -> Self {
         self
     }
 }
 
 impl Reader<'_> {
-    pub(super) fn refill(&mut self) -> Result<bool, Error> {
-        let Some(pages) = &mut self.pages else {
-            return Ok(false);
+    // Append another buffered input page when available.
+    pub(super) fn refill(&mut self) -> result<bool, Error> {
+        let some(pages) = &mut self.pages else {
+            return ok(false);
         };
         let data = pages.next()?;
-        if data.is_empty() {
-            self.pages = None;
-            return Ok(false);
+        if is_empty(data) {
+            self.pages = none();
+            return ok(false);
         }
         self.src = rv::rv__page_source(self.src.clone(), data);
         self.at = 0;
-        Ok(true)
+        ok(true)
     }
 
-    pub(super) fn walk(&mut self, mut raw: Option<&mut Vec<u8>>) -> Result<(), Error> {
+    // Advance across one value, optionally retaining its original bytes.
+    pub(super) fn walk(&mut self, mut option<&mut list<u8>> raw) -> result<(), Error> {
         let mut state = rv::rv__start_walk();
         loop {
-            let (end, next) = rv::rv__walk(self.src.clone(), self.at, state, self.pages.is_none())?;
-            if let Some(ref mut bytes) = raw {
+            let (end, next) = rv::rv__walk(self.src.clone(), self.at, state, is_none(self.pages))?;
+            if let some(ref mut bytes) = raw {
                 bytes.extend_from_slice(&self.src.p_data[self.at as usize..end as usize]);
             }
             self.at = end;
-            let Some(pending) = next else {
-                return Ok(());
+            let some(pending) = next else {
+                return ok(());
             };
             state = pending;
             self.refill()?;
@@ -570,15 +615,16 @@ impl Reader<'_> {
     }
 }
 
+// Decode one complete value from a paged reader and check trailing input.
 #[cfg(feature = "full")]
 pub(crate) fn read_pages<T: serde::de::DeserializeOwned>(
-    input: &mut dyn BufRead,
-) -> Result<T, String> {
+    &mut dyn BufRead input,
+) -> result<T, text> {
     let mut reader = Reader {
         src: rv::rv__source(String::new()),
         at: 0,
         depth: 0,
-        pages: Some(pages::Pages::new(input)),
+        pages: some(pages::Pages::new(input)),
     };
     reader.space().map_err(|e| e.detail)?;
     let value = T::deserialize(&mut reader).map_err(|error| {
@@ -587,12 +633,12 @@ pub(crate) fn read_pages<T: serde::de::DeserializeOwned>(
         } else {
             rv::rv__problem(
                 reader.src.clone(),
-                error.at.unwrap_or(reader.at),
+                unwrap_or(error.at, reader.at),
                 error.detail,
             )
         }
     })?;
     reader.space().map_err(|e| e.detail)?;
     rv::rv__complete(reader.src, reader.at)?;
-    Ok(value)
+    ok(value)
 }

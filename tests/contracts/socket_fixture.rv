@@ -43,7 +43,100 @@ mod host {
         }
     }
 
+    struct Reader { usize calls, Arc<[u8]> data }
+
+    impl wire::AsyncRead for Reader {
+        // Touch all scratch space. The caller may keep only bytes actually read.
+        fn poll_read(mut self: Pin<&mut Self>, &mut Context<'_> cx,
+                     &mut [u8] target) -> Poll<io::Result<usize>> {
+            self.calls += 1;
+            target.fill(0xcc);
+            match self.calls {
+                1 => { cx.waker().wake_by_ref(); Poll::Pending }
+                2 => Poll::Ready(err(io::ErrorKind::ConnectionReset.into())),
+                _ => {
+                    let n = target.len().min(self.data.len());
+                    target[..n].copy_from_slice(&self.data[..n]);
+                    Poll::Ready(ok(n))
+                }
+            }
+        }
+    }
+
+    #[derive(Default)]
+    struct Scalar { Vec<u8> data, bool flushed, bool closed }
+
+    impl AsyncWrite for Scalar {
+        // Leave the trait's vectored fallback in use.
+        fn poll_write(mut self: Pin<&mut Self>, &mut Context<'_> _cx,
+                      &[u8] bytes) -> Poll<io::Result<usize>> {
+            self.data.extend_from_slice(bytes);
+            Poll::Ready(ok(bytes.len()))
+        }
+
+        // Record the order of the last two operations.
+        fn poll_flush(mut self: Pin<&mut Self>, &mut Context<'_> _cx) -> Poll<io::Result<()>> {
+            self.flushed = true;
+            Poll::Ready(ok(()))
+        }
+
+        // Finishing the writer must leave the reader available.
+        fn poll_shutdown(mut self: Pin<&mut Self>, &mut Context<'_> _cx) -> Poll<io::Result<()>> {
+            self.closed = self.flushed;
+            Poll::Ready(ok(()))
+        }
+    }
+
+    // Combine an owned reader and a borrowed writer. Check cancellation
+    // while the reader has reserved space and a write can still proceed.
+    async fn duplex(&Arc<[u8]> first, &Arc<[u8]> second, usize maximum) -> result<(), text> {
+        use std::future::Future;
+        let source: Box<dyn wire::AsyncRead + Send + Unpin> =
+            Box::new(Reader { calls: 0, data: second.clone() });
+        let mut target = Scalar::default();
+        let mut data = first.to_vec();
+        let (mut reader, mut writer) = wire::split(wire::join(source, &mut target));
+        let mut pending = Box::pin(wire::extend(&mut reader, &mut data, maximum, maximum));
+        let mut cx = Context::from_waker(Waker::noop());
+        if pending.as_mut().poll(&mut cx).is_ready() { return err("expected a pending read".into()); }
+        if writer.is_write_vectored() { return err("unexpected vector support".into()); }
+        let parts = [IoSlice::new(&[]), IoSlice::new(first), IoSlice::new(second)];
+        let expected = if first.is_empty() { &**second } else { &**first };
+        let Poll::Ready(ok(n)) = Pin::new(&mut writer).poll_write_vectored(&mut cx, &parts) else {
+            return err("expected a scalar write".into());
+        };
+        if n != expected.len() { return err("wrong scalar fallback length".into()); }
+        drop(pending);
+        if data != **first { return err("cancelled read changed the prefix".into()); }
+        let failed = await_rust(wire::extend(&mut reader, &mut data, maximum, maximum));
+        if failed.err().map(|e| e.kind()) != some(io::ErrorKind::ConnectionReset) || data != **first {
+            return err("failed read changed the prefix".into());
+        }
+        if await_rust(wire::send(&mut writer, first)).ok() != some(first.len()) ||
+           await_rust(wire::flush(&mut writer)).is_err() ||
+           await_rust(wire::shutdown(&mut writer)).is_err() {
+            return err("writer did not finish".into());
+        }
+        let count = second.len().min(maximum);
+        let read = await_rust(wire::extend(&mut reader, &mut data, maximum, maximum));
+        if read.ok() != some(count) ||
+           data != [&**first, &second[..count]].concat() {
+            return err("prefix changed after write shutdown".into());
+        }
+        let appended = await_rust(wire::append(&mut reader, &mut data));
+        drop(reader);
+        drop(writer);
+        if appended.ok() != some(second.len()) ||
+           data != [&**first, &second[..count], &**second].concat() ||
+           !target.closed || target.data != [expected, &**first].concat() {
+            return err("partial data or shutdown state changed".into());
+        }
+        ok(())
+    }
+
+    // Poll the vectored path after checking the scalar default.
     pub async fn rv_socket_prefix(Arc<[u8]> first, Arc<[u8]> second, int capacity) -> result<Arc<[u8]>, text> {
+        await_rust(duplex(&first, &second, capacity as usize))?;
         let mut sink = Sink { hint: capacity % 2 == 0, limit: capacity as usize, calls: 0, data: Vec::new() };
         let hint = sink.hint;
         let (_, mut writer) = wire::split(wire::join((),&mut sink));

@@ -1,0 +1,328 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Feed snapshots, replays and browser replies to RustV's compact token writer.
+//! No intermediate record tree or complete output string is built.
+use crate::json_scan::rustv::{self as rv, rv__PageAtom as Atom};
+use serde::{
+    de::value::Error,
+    ser::{self, Error as _, Serialize},
+};
+use std::io::Write;
+
+// Serialize directly into the destination with compact JSON tokens.
+pub(super) fn write<T: Serialize>(&mut dyn Write out, &T value) -> result<(), text> {
+    value
+        .serialize(Emit {
+            out,
+            key: false,
+            raw: false,
+        })
+        .map_err(|e| e.to_string())
+}
+
+// Convert a token error or incomplete write into a serializer error.
+fn send(&mut dyn Write out, result<text, text> token) -> result<(), Error> {
+    let text = token.map_err(Error::custom)?;
+    crate::io::write_span(out, text.as_bytes()).map_err(Error::custom)
+}
+
+struct Emit<'a> {
+    &'a mut dyn Write out,
+    bool key,
+    bool raw,
+}
+
+struct Group<'a> {
+    &'a mut dyn Write out,
+    rv::rv__PageGroup state,
+}
+
+impl<'a> Emit<'a> {
+    // Format one primitive according to its key or value position.
+    fn atom(self, Atom value) -> result<(), Error> {
+        if self.raw {
+            return err(Error::custom("expected raw JSON text"));
+        }
+        send(self.out, rv::rv__page_atom(value, self.key))
+    }
+
+    // Begin a container, optionally nested under a variant tag.
+    fn open(self, bool object, option<&str> tag) -> result<Group<'a>, Error> {
+        if self.raw {
+            return err(Error::custom("expected raw JSON text"));
+        }
+        let (state, head) =
+            rv::rv__page_begin(object, tag.map(str::to_owned), self.key).map_err(Error::custom)?;
+        send(self.out, ok(head))?;
+        ok(Group {
+            out: self.out,
+            state,
+        })
+    }
+}
+
+impl Group<'_> {
+    // Write the next separator and serialize the key or element in place.
+    fn put<T: Serialize + ?Sized>(&mut self, &T value, bool key) -> result<(), Error> {
+        let (state, prefix) = rv::rv__page_before(self.state, key).map_err(Error::custom)?;
+        self.state = state;
+        send(self.out, ok(prefix))?;
+        value.serialize(Emit {
+            out: self.out,
+            key,
+            raw: false,
+        })
+    }
+
+    // Validate the final state and write the closing delimiters.
+    fn finish(self) -> result<(), Error> {
+        send(self.out, rv::rv__page_end(self.state))
+    }
+}
+
+macro_rules! scalar {
+    ($($method:ident $ty:ty => $variant:ident),*) => {$(
+        fn $method(self, value: $ty) -> Result<(), Error> {
+            self.atom(Atom::$variant(value.into()))
+        }
+    )*}
+}
+
+impl<'a> ser::Serializer for Emit<'a> {
+    type Ok = ();
+    type Error = Error;
+    type SerializeSeq = Group<'a>;
+    type SerializeTuple = Group<'a>;
+    type SerializeTupleStruct = Group<'a>;
+    type SerializeTupleVariant = Group<'a>;
+    type SerializeMap = Group<'a>;
+    type SerializeStruct = Record<'a>;
+    type SerializeStructVariant = Group<'a>;
+
+    scalar!(
+        serialize_bool bool => v_Flag,
+        serialize_i8 i8 => v_Signed, serialize_i16 i16 => v_Signed,
+        serialize_i32 i32 => v_Signed, serialize_i64 i64 => v_Signed,
+        serialize_u8 u8 => v_Unsigned, serialize_u16 u16 => v_Unsigned,
+        serialize_u32 u32 => v_Unsigned, serialize_u64 u64 => v_Unsigned
+    );
+
+    // Keep the decimal spelling of a signed 128-bit integer.
+    fn serialize_i128(self, i128 v) -> result<(), Error> {
+        self.atom(Atom::v_Wide(v.to_string()))
+    }
+    // Keep the decimal spelling of an unsigned 128-bit integer.
+    fn serialize_u128(self, u128 v) -> result<(), Error> {
+        self.atom(Atom::v_Wide(v.to_string()))
+    }
+    // Pass single-precision bits to the RustV formatter.
+    fn serialize_f32(self, f32 v) -> result<(), Error> {
+        self.atom(Atom::v_Float(v.to_bits().into(), true))
+    }
+    // Pass double-precision bits to the RustV formatter.
+    fn serialize_f64(self, f64 v) -> result<(), Error> {
+        self.atom(Atom::v_Float(v.to_bits(), false))
+    }
+    // Encode the character as a UTF-8 string.
+    fn serialize_char(self, char c) -> result<(), Error> {
+        self.serialize_str(c.encode_utf8(&mut [0; 4]))
+    }
+    // Quote ordinary strings and preserve an explicitly raw JSON payload.
+    fn serialize_str(self, &str text) -> result<(), Error> {
+        if self.raw {
+            return crate::io::write_span(self.out, text.as_bytes()).map_err(Error::custom);
+        }
+        super::pages::string(self.out, text).map_err(Error::custom)
+    }
+    // Write bytes as an array of unsigned numbers.
+    fn serialize_bytes(self, &[u8] value) -> result<(), Error> {
+        self.collect_seq(value)
+    }
+    // Represent an absent option as JSON null.
+    fn serialize_none(self) -> result<(), Error> {
+        self.atom(Atom::v_Null)
+    }
+    // Serialize just the contained value of a present option.
+    fn serialize_some<T: Serialize + ?Sized>(self, &T value) -> result<(), Error> {
+        value.serialize(self)
+    }
+    // Represent unit as JSON null.
+    fn serialize_unit(self) -> result<(), Error> {
+        self.serialize_none()
+    }
+    // Encode an empty unit struct as null.
+    fn serialize_unit_struct(self, &'static str _) -> result<(), Error> {
+        self.serialize_unit()
+    }
+    // Use the name of a unit variant as its JSON string.
+    fn serialize_unit_variant(
+        self,
+        &'static str _,
+        u32 _,
+        &'static str tag,
+    ) -> result<(), Error> {
+        self.serialize_str(tag)
+    }
+    // Serialize the wrapped value without its type name.
+    fn serialize_newtype_struct<T: Serialize + ?Sized>(
+        self,
+        &'static str _,
+        &T value,
+    ) -> result<(), Error> {
+        value.serialize(self)
+    }
+    // Emit a single field mapping the variant name to its payload.
+    fn serialize_newtype_variant<T: Serialize + ?Sized>(
+        self,
+        &'static str _,
+        u32 _,
+        &'static str tag,
+        &T value,
+    ) -> result<(), Error> {
+        let mut group = self.open(true, none())?;
+        group.put(tag, true)?;
+        group.put(value, false)?;
+        group.finish()
+    }
+    // Start an array of items in encounter order.
+    fn serialize_seq(self, option<usize> _) -> result<Group<'a>, Error> {
+        self.open(false, none())
+    }
+    // Start an array for positional tuple members.
+    fn serialize_tuple(self, usize _) -> result<Group<'a>, Error> {
+        self.open(false, none())
+    }
+    // Serialize the tuple struct's fields as an array.
+    fn serialize_tuple_struct(self, &'static str _, usize _) -> result<Group<'a>, Error> {
+        self.open(false, none())
+    }
+    // Begin a tagged array for the variant's positional fields.
+    fn serialize_tuple_variant(
+        self,
+        &'static str _,
+        u32 _,
+        &'static str tag,
+        usize _,
+    ) -> result<Group<'a>, Error> {
+        self.open(false, some(tag))
+    }
+    // Start an object with alternating keys and values.
+    fn serialize_map(self, option<usize> _) -> result<Group<'a>, Error> {
+        self.open(true, none())
+    }
+    // Select ordinary fields or the single raw JSON payload channel.
+    fn serialize_struct(self, &'static str name, usize _) -> result<Record<'a>, Error> {
+        if name == RAW && !self.key && !self.raw {
+            ok(Record::Raw(some(self.out)))
+        } else {
+            self.open(true, none()).map(Record::Fields)
+        }
+    }
+    // Begin an object nested under the variant name.
+    fn serialize_struct_variant(
+        self,
+        &'static str _,
+        u32 _,
+        &'static str tag,
+        usize _,
+    ) -> result<Group<'a>, Error> {
+        self.open(true, some(tag))
+    }
+}
+
+macro_rules! sequence {
+    ($kind:ident, $push:ident) => {
+        impl ser::$kind for Group<'_> {
+            type Ok = ();
+            type Error = Error;
+            fn $push<T: Serialize + ?Sized>(&mut self, item: &T) -> Result<(), Error> {
+                self.put(item, false)
+            }
+            // Close the sequence and any enclosing variant object.
+            fn end(self) -> Result<(), Error> {
+                self.finish()
+            }
+        }
+    };
+}
+sequence!(SerializeSeq, serialize_element);
+sequence!(SerializeTuple, serialize_element);
+sequence!(SerializeTupleStruct, serialize_field);
+sequence!(SerializeTupleVariant, serialize_field);
+
+impl ser::SerializeMap for Group<'_> {
+    type Ok = ();
+    type Error = Error;
+    // Serialize the next map key in key position.
+    fn serialize_key<T: Serialize + ?Sized>(&mut self, &T key) -> result<(), Error> {
+        self.put(key, true)
+    }
+    // Serialize the value paired with the last key.
+    fn serialize_value<T: Serialize + ?Sized>(&mut self, &T value) -> result<(), Error> {
+        self.put(value, false)
+    }
+    // Check that the final map key has a value and close the object.
+    fn end(self) -> result<(), Error> {
+        self.finish()
+    }
+}
+
+impl ser::SerializeStructVariant for Group<'_> {
+    type Ok = ();
+    type Error = Error;
+    // Write a variant field name followed by its value.
+    fn serialize_field<T: Serialize + ?Sized>(
+        &mut self,
+        &'static str name,
+        &T value,
+    ) -> result<(), Error> {
+        self.put(name, true)?;
+        self.put(value, false)
+    }
+    // Close both the variant's field object and its tag.
+    fn end(self) -> result<(), Error> {
+        self.finish()
+    }
+}
+
+// RawValue's Serde representation carries one already encoded string.
+// Preserve its exact spelling for native callers.
+const RAW: &str = "$serde_json::private::RawValue";
+enum Record<'a> {
+    Fields(Group<'a>),
+    Raw(option<&'a mut dyn Write>),
+}
+
+impl ser::SerializeStruct for Record<'_> {
+    type Ok = ();
+    type Error = Error;
+    // Emit a named field or consume the single raw JSON slot.
+    fn serialize_field<T: Serialize + ?Sized>(
+        &mut self,
+        &'static str name,
+        &T value,
+    ) -> result<(), Error> {
+        match self {
+            Self::Fields(group) => ser::SerializeStructVariant::serialize_field(group, name, value),
+            Self::Raw(target) if name == RAW => {
+                let out = target
+                    .take()
+                    .ok_or_else(|| Error::custom("duplicate raw JSON field"))?;
+                value.serialize(Emit {
+                    out,
+                    key: false,
+                    raw: true,
+                })
+            }
+            Self::Raw(_) => err(Error::custom("invalid raw JSON field")),
+        }
+    }
+    // Finish an ordinary object or check that the raw payload was supplied.
+    fn end(self) -> result<(), Error> {
+        match self {
+            Self::Fields(group) => group.finish(),
+            Self::Raw(none()) => ok(()),
+            Self::Raw(some(_)) => err(Error::custom("missing raw JSON field")),
+        }
+    }
+}

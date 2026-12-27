@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 #[allow(unused, nonstandard_style)]
 mod values {
@@ -9,29 +10,33 @@ mod values {
 
     mod host {
         #[cfg(feature = "serde-records")]
-        include!("record_values.rs");
+        include!("json_record_values.rs");
 
+        // Ask a native record to pack its fields in declaration order.
         #[cfg(not(feature = "serde-records"))]
         pub(super) async fn rv_serialized<T: crate::json::record::Pack>(
-            value: T,
-        ) -> Result<super::rv__Record, String> {
+            T value,
+        ) -> result<super::rv__Record, text> {
             value.pack()
         }
 
+        // Convert a packed value to a tree and unpack the requested record.
         #[cfg(not(feature = "serde-records"))]
         pub(super) async fn rv_deserialized<T: crate::json::record::Unpack>(
-            value: super::rv__Record,
-        ) -> Result<T, String> {
-            crate::json::rv_from_value(super::rv__dynamic_value(value, false).await).await
+            super::rv__Record value,
+        ) -> result<T, text> {
+            await_rust(crate::json::rv_from_value(await_rust(super::rv__dynamic_value(value, false))))
         }
 
         include!(concat!(env!("RUSTV_CORE_DIR"), "/record_nodes_host.rs"));
 
-        pub(super) async fn rv_quoted_json(value: String) -> String {
+        // Quote one string using the scanner's JSON escapes.
+        pub(super) async fn rv_quoted_json(text value) -> text {
             crate::json_scan::rustv::rv__json_string(value)
         }
 
-        pub(super) async fn rv_number_text(bits: u64, single: bool) -> String {
+        // Format floating point bits at the selected precision.
+        pub(super) async fn rv_number_text(int bits, bool single) -> text {
             crate::json_scan::rustv::rv__number(bits, single)
         }
     }
@@ -50,6 +55,6 @@ include!("json_serde.rs");
 
 // Synchronous decoder shared with the Parquet worker.
 #[doc(hidden)]
-pub fn parse_row(source: String) -> Result<Value, String> {
+pub fn parse_row(text source) -> result<Value, text> {
     model::rv__parse_row(source)
 }

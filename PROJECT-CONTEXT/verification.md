@@ -172,10 +172,28 @@ toolchain. An earlier native build can hide a missing prerequisite.
 
 Run `make check-standalone-sdk` for native commands with no third-party
 runtime crates. `tests/sdk/standalone.py` starts with just the compiler,
-its two manifests and the four libraries from `mk/standalone.mk`. The
-isolated copy must resolve every public function, compile all imports, run a nested
-callback program and reject programs that require the hosted runtime.
+its two manifests and the four base libraries from `mk/standalone.mk`.
+The isolated copy runs nested callbacks and rejects hosted programs.
+It then adds Parquet with its two codecs, runs `parquet_browser.rv`,
+adds audio with the PCM adapter and runs `tests/contracts/stdlib/audio.rv`.
+The complete kit must resolve every public function and link all imports.
+The same copy runs `tests/programs/runtime/command_{records,media}.rv`,
+saves one synthetic project setting and reads the MCP status through
+`tests/stages/project/replies.rv`. Keep storage in the test directory.
+The relocated runner must also pass ordinary tests, run a library without
+a main, replay its channel selections and reject altered checkpoints. Use
+`python3 tests/stages/task_deadlines.py build/standalone-sdk/rustv` for 100
+replays per case, cancellation and the ready queue under virtual time.
+`python3 tools/contracts.py stdlib.replay_dispatch --stage 2 --cases 512`
+compiles the same timer, budget and replay sources without `shared-runtime`.
+It varies queue depth and deadline length, checks duplicate and stale wakes,
+drops a registered alarm and verifies that nested clocks restore the parent.
 The compiler build still uses the importer. See `docs/toolchain.md`.
+For Win64, set `STANDALONE` to a separate build directory. Run
+`make standalone-libraries` with `--target x86_64-pc-windows-gnu` and
+`-Dwarnings` in `STANDALONE_FLAGS`. The standalone module root sets
+`rustv_command_sdk` to select the named pipe backend. Normal Cargo builds
+keep the socket watcher. Run the native console and pipe checks on Windows.
 
 Run `make check-direct-sdk` to compile the workspace without Serde and run
 typed records and compressed snapshots with `build/direct-sdk/rustv`.
@@ -289,8 +307,8 @@ Run `make bench-native` for the [native kernels](../docs/toolchain.md#native-exe
 
 In `tools/contract_coverage.py`, qualify native trait defaults and
 methods emitted by a forwarding macro with their enclosing name.
-Declaration-only methods have no executable body. Use a single entry
-point for platform branches that perform the same wait. Run
+Declaration-only methods have no executable body. Use one call name for
+platform waits and distinct source names for independent implementations. Run
 `python3 tests/contract_runner.py` to check mapping and instrumentation.
 
 The [contract runner](../tools/contracts.py) maps direct calls in
@@ -2256,7 +2274,7 @@ Run `python3 tools/contracts.py compiler --stage 2 --cases 512 --seed 1254137 --
 then `build/contracts/test-lab --verify-checks compiler build/contracts/literal-review.json`
 to verify the loop, record and collection checks against their own trials.
 
-Run `python3 tools/contracts.py compiler.entrypoints --stage 2 --from-input 0 --cases 4320 --measure-stdlib --timeout 1200`.
+Run `python3 tools/contracts.py compiler.entrypoints --stage 2 --from-input 0 --cases 5280 --measure-stdlib --timeout 1200`.
 In `test_compiler_import_order`, vary the embedded flags independently
 and compare exact prelude imports. Check the SDK helper even after a
 partial module has ruled out the small SDK. Full SDK programs with a
@@ -3161,6 +3179,13 @@ column and arm triples and matching labels. Retain just line totals when
 an outcome cannot be matched. Run `test_lab_source_totals` with the
 Test Lab unit command above. Leave per-target checks independent.
 
+Native record coverage identifies default methods by trait, template
+bodies by macro and conversions by receiver and input type. The same
+method name occurs in both profiles. Keep the direct stream writer in
+`stdlib/modules/json/record_pages.rv` and its Serde counterpart in
+`typed.rv`. `tools/contract_coverage.py` checks names after lowering and
+rejects ambiguous matches. Reproduce with `python3 tests/contract_runner.py`.
+
 `source_coverage` maps file and function pairs to test probe names in
 `sources.targets`. List only translations needed in source review to
 keep partial reports small. A direct copy of a public function uses
@@ -3567,6 +3592,12 @@ Run `python3 tools/contracts.py stdlib.socket_io --stage 2 --from-draw 0 --cases
 portable property to a native RustV sink and the selected stage's
 translation of `stdlib/modules/net/socket_io.rv`. This tests private
 vectored methods even on transports that only write contiguous buffers.
+`tests/contracts/socket_fixture.rv` also exercises owned and borrowed
+streams. Its scalar writer uses the trait default, and its reader touches
+the reserved suffix before returning a pending poll, an error or a short
+success. Only the successful prefix may remain in the caller's buffer.
+Keep `fallback_wait` in `tcp_stream.rv` distinct from `wait_for` so that
+a host readiness notification cannot count for the timed fallback.
 Use the selected SDK's Tokio. Keep adapter hits in `source_hits` so
 `library.source_only` still distinguishes copied and SDK execution.
 `python3 tests/contract_runner.py` checks the separate batch and replay.

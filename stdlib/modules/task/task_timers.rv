@@ -11,6 +11,93 @@ use std::{
     time::{Duration, Instant},
 };
 
+// Standalone virtual tests reuse the ordinary registration, refresh and
+// cancellation rules. Their private queue has no background clock thread.
+#[cfg(not(feature = "shared-runtime"))]
+mod paused {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    struct Session {
+        current: Cell<Instant>,
+        clock: Arc<Clock>,
+    }
+
+    std::thread_local! {
+        static LOCAL: RefCell<Option<Session>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) struct Restore(Option<Session>);
+
+    impl Drop for Restore {
+        // Drop any remaining registrations outside the thread-local borrow.
+        fn drop(&mut self) { drop(LOCAL.replace(self.0.take())); }
+    }
+
+    // The caller is the only poller. Reserve ownership before any alarm
+    // can request the shared clock thread.
+    pub(crate) fn pause_clock() -> Restore {
+        let clock = Clock::new();
+        clock.state.lock().unwrap().running = true;
+        Restore(LOCAL.replace(Some(Session {
+            current: Cell::new(Instant::now()), clock,
+        })))
+    }
+
+    // All readers observe the logical instant until the next explicit or
+    // idle advance, including the clock used by task deadlines.
+    pub(crate) fn paused_now() -> Instant {
+        LOCAL.with_borrow(|slot| slot.as_ref().map(|s| s.current.get()).unwrap_or_else(Instant::now))
+    }
+
+    // Select the active queue once for the entire lifetime of an alarm.
+    pub(super) fn active() -> Option<Arc<Clock>> {
+        LOCAL.with_borrow(|slot| slot.as_ref().map(|s| s.clock.clone()))
+    }
+
+    // Drain each deadline in registration order. Never advance past the
+    // first future deadline unless the caller supplied an explicit step.
+    fn fire(Option<Duration> step) -> bool {
+        let ready = LOCAL.with_borrow(|slot| {
+            let session = slot.as_ref().expect("running virtual clock");
+            let mut state = session.clock.state.lock().unwrap();
+            let mut due = Vec::new();
+            if let Some(duration) = step {
+                session.current.set(session.current.get() + duration);
+            }
+            loop {
+                let (timers, action) = policy::rv__timer_step(
+                    state.timers.take().unwrap(), session.current.get(),
+                );
+                state.timers = Some(timers);
+                match action {
+                    Step::v_Wait(next) if step.is_none() && due.is_empty() => session.current.set(next),
+                    Step::v_Fire(wake) => due.push(wake),
+                    _ => break,
+                }
+            }
+            due
+        });
+        let delivered = !ready.is_empty();
+        for wake in ready { wake.wake_by_ref(); }
+        delivered
+    }
+
+    // Used only after a checkpoint and replay row have been validated.
+    pub(crate) fn advance(Duration amount) { fire(Some(amount)); }
+
+    // Return false when an external event must wake the executor.
+    pub(crate) fn next_deadline() -> bool { fire(None) }
+}
+
+#[cfg(not(feature = "shared-runtime"))]
+pub(super) use paused::{advance, next_deadline, pause_clock, paused_now as now};
+
+#[cfg(feature = "shared-runtime")]
+// The shared alarm thread always keeps wall-clock deadlines. A hosted
+// paused runtime owns a separate timer facility.
+fn now() -> Instant { Instant::now() }
+
 type Schedule = policy::rv__Timers<Instant, Arc<Waker>>;
 
 struct State {
@@ -101,7 +188,7 @@ impl Future for Alarm {
     // took the old handle in the meantime, the deadline has been reached.
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
         let alarm = self.get_mut();
-        if Instant::now() >= alarm.at {
+        if now() >= alarm.at {
             alarm.cancel();
             return Poll::Ready(());
         }
@@ -146,6 +233,8 @@ impl Future for Alarm {
 
 // Avoid even initializing a shared queue on a foreign or paused clock.
 pub(super) fn shared(Instant at) -> Alarm {
+    #[cfg(not(feature = "shared-runtime"))]
+    if let Some(clock) = paused::active() { return Alarm { at, clock, slot: None }; }
     static CLOCK: OnceLock<Arc<Clock>> = OnceLock::new();
     Alarm { at, clock: CLOCK.get_or_init(Clock::new).clone(), slot: None }
 }
@@ -172,7 +261,7 @@ pub(super) async fn standalone(Duration duration) {
             cx.waker().wake_by_ref();
             Poll::Pending
         }));
-    } else if let Some(at) = Instant::now().checked_add(duration) {
+    } else if let Some(at) = now().checked_add(duration) {
         await_rust(shared(at));
     } else {
         await_rust(std::future::pending::<()>());

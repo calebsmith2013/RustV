@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Borrow a RustV value for one Serde visit. A second JSON tree would
 //! copy every field, including the ones a record ignores.
@@ -12,7 +13,8 @@ use serde::de::{
 pub(super) struct Tree<'a>(pub(super) &'a Value);
 
 impl Tree<'_> {
-    fn mismatch(&self, expected: &'static str) -> Error {
+    // Describe the stored node kind and the visitor's expected type.
+    fn mismatch(&self, &'static str expected) -> Error {
         let kind = match &self.0.p_node {
             Node::v_Null => de::Unexpected::Unit,
             Node::v_Flag(v) => de::Unexpected::Bool(*v),
@@ -29,6 +31,7 @@ impl Tree<'_> {
 
 impl<'de> IntoDeserializer<'de, Error> for Tree<'_> {
     type Deserializer = Self;
+    // Reuse the borrowed node reader as its own deserializer.
     fn into_deserializer(self) -> Self {
         self
     }
@@ -37,7 +40,8 @@ impl<'de> IntoDeserializer<'de, Error> for Tree<'_> {
 impl<'de> Deserializer<'de> for Tree<'_> {
     type Error = Error;
 
-    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+    // Dispatch each node kind to the matching visitor method.
+    fn deserialize_any<V: Visitor<'de>>(self, V visitor) -> result<V::Value, Error> {
         match &self.0.p_node {
             Node::v_Null => visitor.visit_unit(),
             Node::v_Flag(v) => visitor.visit_bool(*v),
@@ -48,13 +52,13 @@ impl<'de> Deserializer<'de> for Tree<'_> {
             Node::v_Array(values) => {
                 let mut items = values.as_slice().iter().map(Tree);
                 let result = visitor.visit_seq(SeqDeserializer::new(&mut items))?;
-                if items.len() != 0 {
-                    return Err(de::Error::invalid_length(
-                        values.as_slice().len(),
+                if len(items) != 0 {
+                    return err(de::Error::invalid_length(
+                        len(values.as_slice()),
                         &"fewer elements in array",
                     ));
                 }
-                Ok(result)
+                ok(result)
             }
             Node::v_Object(fields) => {
                 let items = fields
@@ -66,7 +70,8 @@ impl<'de> Deserializer<'de> for Tree<'_> {
         }
     }
 
-    fn deserialize_f32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+    // Decode numeric nodes for a single-precision destination.
+    fn deserialize_f32<V: Visitor<'de>>(self, V visitor) -> result<V::Value, Error> {
         if let Node::v_Real(value) = &self.0.p_node {
             let number =
                 super::model::rv__json_narrow(*value).map_err(<Error as de::Error>::custom)?;
@@ -76,7 +81,8 @@ impl<'de> Deserializer<'de> for Tree<'_> {
         }
     }
 
-    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+    // Treat a null node as an absent option.
+    fn deserialize_option<V: Visitor<'de>>(self, V visitor) -> result<V::Value, Error> {
         if matches!(self.0.p_node, Node::v_Null) {
             visitor.visit_none()
         } else {
@@ -84,35 +90,38 @@ impl<'de> Deserializer<'de> for Tree<'_> {
         }
     }
 
-    fn deserialize_ignored_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+    // Skip the subtree without traversing its children.
+    fn deserialize_ignored_any<V: Visitor<'de>>(self, V visitor) -> result<V::Value, Error> {
         visitor.visit_unit()
     }
 
+    // Pass the existing node to the wrapped type's visitor.
     fn deserialize_newtype_struct<V: Visitor<'de>>(
         self,
-        _: &'static str,
-        visitor: V,
-    ) -> Result<V::Value, Error> {
+        &'static str _,
+        V visitor,
+    ) -> result<V::Value, Error> {
         visitor.visit_newtype_struct(self)
     }
 
+    // Read a variant name from a string or a single-entry object.
     fn deserialize_enum<V: Visitor<'de>>(
         self,
-        _: &'static str,
-        _: &'static [&'static str],
-        visitor: V,
-    ) -> Result<V::Value, Error> {
+        &'static str _,
+        &'static [&'static str] _,
+        V visitor,
+    ) -> result<V::Value, Error> {
         match &self.0.p_node {
             Node::v_String(s) => visitor.visit_enum(StrDeserializer::new(s)),
-            Node::v_Object(fields) if fields.as_map().len() == 1 => {
+            Node::v_Object(fields) if len(fields.as_map()) == 1 => {
                 let (key, item) = fields.as_map().first_key_value().unwrap();
                 visitor.visit_enum(Variant(key, Tree(item)))
             }
-            Node::v_Object(_) => Err(de::Error::invalid_type(
+            Node::v_Object(_) => err(de::Error::invalid_type(
                 de::Unexpected::Map,
                 &"map with a single key",
             )),
-            _ => Err(self.mismatch("string or map")),
+            _ => err(self.mismatch("string or map")),
         }
     }
 
@@ -127,11 +136,12 @@ struct Variant<'a>(&'a str, Tree<'a>);
 impl<'a, 'de> EnumAccess<'de> for Variant<'a> {
     type Error = Error;
     type Variant = Tree<'a>;
+    // Decode the selected name while retaining the borrowed payload.
     fn variant_seed<S: DeserializeSeed<'de>>(
         self,
-        seed: S,
-    ) -> Result<(S::Value, Self::Variant), Error> {
-        Ok((
+        S seed,
+    ) -> result<(S::Value, Self::Variant), Error> {
+        ok((
             seed.deserialize(StrDeserializer::<Error>::new(self.0))?,
             self.1,
         ))
@@ -140,28 +150,32 @@ impl<'a, 'de> EnumAccess<'de> for Variant<'a> {
 
 impl<'de> VariantAccess<'de> for Tree<'_> {
     type Error = Error;
-    fn unit_variant(self) -> Result<(), Error> {
+    // Validate a payload for the unit variant.
+    fn unit_variant(self) -> result<(), Error> {
         de::Deserialize::deserialize(self)
     }
-    fn newtype_variant_seed<S: DeserializeSeed<'de>>(self, seed: S) -> Result<S::Value, Error> {
+    // Decode the single value associated with this variant.
+    fn newtype_variant_seed<S: DeserializeSeed<'de>>(self, S seed) -> result<S::Value, Error> {
         seed.deserialize(self)
     }
-    fn tuple_variant<V: Visitor<'de>>(self, len: usize, visitor: V) -> Result<V::Value, Error> {
+    // Read positional variant members with the given arity.
+    fn tuple_variant<V: Visitor<'de>>(self, usize len, V visitor) -> result<V::Value, Error> {
         let Node::v_Array(items) = &self.0.p_node else {
-            return Err(self.mismatch("tuple variant"));
+            return err(self.mismatch("tuple variant"));
         };
-        if items.as_slice().is_empty() {
+        if is_empty(items.as_slice()) {
             return visitor.visit_unit();
         }
         self.deserialize_tuple(len, visitor)
     }
+    // Decode the variant's named fields with the record visitor.
     fn struct_variant<V: Visitor<'de>>(
         self,
-        fields: &'static [&'static str],
-        visitor: V,
-    ) -> Result<V::Value, Error> {
+        &'static [&'static str] fields,
+        V visitor,
+    ) -> result<V::Value, Error> {
         if !matches!(self.0.p_node, Node::v_Object(_)) {
-            return Err(self.mismatch("struct variant"));
+            return err(self.mismatch("struct variant"));
         }
         self.deserialize_struct("", fields, visitor)
     }

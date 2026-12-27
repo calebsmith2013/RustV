@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Bridge RustV's ordered record values to the compiler's current record
 // derives. Parsing, scalar classification and formatting belong to the caller.
@@ -8,7 +9,8 @@ use serde::de::{
     DeserializeOwned, IntoDeserializer, Visitor,
 };
 
-pub(super) async fn rv_deserialized<T: DeserializeOwned>(value: Value) -> Result<T, String> {
+// Decode an ordered RustV record using a host type's visitor.
+pub(super) async fn rv_deserialized<T: DeserializeOwned>(Value value) -> result<T, text> {
     #[cfg(not(target_family = "wasm"))]
     {
         crate::json::read_record(value)
@@ -20,7 +22,7 @@ pub(super) async fn rv_deserialized<T: DeserializeOwned>(value: Value) -> Result
     }
 }
 
-struct Key(String);
+struct Key(text);
 
 macro_rules! key_number {
     ($($method:ident $visit:ident),*) => {$(
@@ -36,15 +38,17 @@ macro_rules! key_number {
 // Records keep field names as text. A typed map may ask for a numeric key.
 impl<'de> de::Deserializer<'de> for Key {
     type Error = Error;
-    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+    // Deliver a map key as the original field name.
+    fn deserialize_any<V: Visitor<'de>>(self, V visitor) -> result<V::Value, Error> {
         visitor.visit_string(self.0)
     }
+    // Use the key spelling as the variant identifier.
     fn deserialize_enum<V: Visitor<'de>>(
         self,
-        _: &'static str,
-        _: &'static [&'static str],
-        visitor: V,
-    ) -> Result<V::Value, Error> {
+        &'static str _,
+        &'static [&'static str] _,
+        V visitor,
+    ) -> result<V::Value, Error> {
         visitor.visit_enum(self.0.into_deserializer())
     }
     key_number!(
@@ -63,19 +67,22 @@ impl<'de> de::Deserializer<'de> for Key {
 
 impl<'de> IntoDeserializer<'de, Error> for Key {
     type Deserializer = Self;
+    // Use the key reader directly for a map entry.
     fn into_deserializer(self) -> Self {
         self
     }
 }
 impl<'de> IntoDeserializer<'de, Error> for Value {
     type Deserializer = Self;
+    // Pass the packed record to the next visitor without reparsing.
     fn into_deserializer(self) -> Self {
         self
     }
 }
 impl<'de> de::Deserializer<'de> for Value {
     type Error = Error;
-    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+    // Map each wire tag to the corresponding visitor operation.
+    fn deserialize_any<V: Visitor<'de>>(self, V visitor) -> result<V::Value, Error> {
         match self {
             Self::v_Absent => visitor.visit_none(),
             Self::v_Unit => visitor.visit_unit(),
@@ -97,29 +104,32 @@ impl<'de> de::Deserializer<'de> for Value {
             }
         }
     }
-    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+    // Distinguish an absent field from a present payload.
+    fn deserialize_option<V: Visitor<'de>>(self, V visitor) -> result<V::Value, Error> {
         if matches!(self, Self::v_Absent) {
             visitor.visit_none()
         } else {
             visitor.visit_some(self)
         }
     }
+    // Let the wrapped type decode the same record value.
     fn deserialize_newtype_struct<V: Visitor<'de>>(
         self,
-        _: &'static str,
-        visitor: V,
-    ) -> Result<V::Value, Error> {
+        &'static str _,
+        V visitor,
+    ) -> result<V::Value, Error> {
         visitor.visit_newtype_struct(self)
     }
+    // Decode a unit name or a tagged record payload.
     fn deserialize_enum<V: Visitor<'de>>(
         self,
-        name: &'static str,
-        names: &'static [&'static str],
-        visitor: V,
-    ) -> Result<V::Value, Error> {
+        &'static str name,
+        &'static [&'static str] names,
+        V visitor,
+    ) -> result<V::Value, Error> {
         match self {
             Self::v_String(variant) => visitor.visit_enum(variant.into_deserializer()),
-            Self::v_Table(fields) if fields.as_slice().len() == 1 => {
+            Self::v_Table(fields) if len(fields.as_slice()) == 1 => {
                 let map = MapDeserializer::new(fields.into_vec().into_iter());
                 de::value::MapAccessDeserializer::new(map).deserialize_enum(name, names, visitor)
             }
@@ -134,22 +144,24 @@ impl<'de> de::Deserializer<'de> for Value {
 
 use serde::ser::{self, Error as _, Serialize};
 
-pub(super) async fn rv_serialized<T: Serialize>(value: T) -> Result<Value, String> {
+// Collect the fields of a host value into the ordered wire model.
+pub(super) async fn rv_serialized<T: Serialize>(T value) -> result<Value, text> {
     value.serialize(Capture).map_err(|error| error.to_string())
 }
 
 struct Capture;
-struct Sequence(Option<&'static str>, Vec<Value>);
+struct Sequence(option<&'static str>, list<Value>);
 struct Fields {
-    variant: Option<&'static str>,
-    fields: Vec<(String, Value)>,
-    key: Option<String>,
+    option<&'static str> variant,
+    list<(text, Value)> fields,
+    option<text> key,
 }
 
-fn wrap(name: Option<&str>, value: Value) -> Value {
+// Nest a value under its variant name when one is supplied.
+fn wrap(option<&str> name, Value value) -> Value {
     match name {
-        Some(name) => Value::v_Table(super::RvList::from_vec(vec![(name.to_owned(), value)])),
-        None => value,
+        some(name) => Value::v_Table(super::RvList::from_vec(list![(name.to_owned(), value)])),
+        none() => value,
     }
 }
 
@@ -181,85 +193,100 @@ impl ser::Serializer for Capture {
         serialize_f32 f32 => v_Single, serialize_f64 f64 => v_Real,
         serialize_char char => v_String, serialize_str &str => v_String
     );
-    fn serialize_bytes(self, bytes: &[u8]) -> Result<Value, Error> {
+    // Store the bytes as an ordered sequence.
+    fn serialize_bytes(self, &[u8] bytes) -> result<Value, Error> {
         self.collect_seq(bytes)
     }
-    fn serialize_none(self) -> Result<Value, Error> {
-        Ok(Value::v_Absent)
+    // Retain the explicit absence marker.
+    fn serialize_none(self) -> result<Value, Error> {
+        ok(Value::v_Absent)
     }
-    fn serialize_some<T: Serialize + ?Sized>(self, value: &T) -> Result<Value, Error> {
+    // Capture the value in a present option.
+    fn serialize_some<T: Serialize + ?Sized>(self, &T value) -> result<Value, Error> {
         value.serialize(self)
     }
-    fn serialize_unit(self) -> Result<Value, Error> {
-        Ok(Value::v_Unit)
+    // Store the unit tag independently of absence.
+    fn serialize_unit(self) -> result<Value, Error> {
+        ok(Value::v_Unit)
     }
-    fn serialize_unit_struct(self, _: &'static str) -> Result<Value, Error> {
+    // Use the unit representation for a unit struct.
+    fn serialize_unit_struct(self, &'static str _) -> result<Value, Error> {
         self.serialize_unit()
     }
+    // Store a unit variant's name as text.
     fn serialize_unit_variant(
         self,
-        _: &'static str,
-        _: u32,
-        name: &'static str,
-    ) -> Result<Value, Error> {
+        &'static str _,
+        u32 _,
+        &'static str name,
+    ) -> result<Value, Error> {
         self.serialize_str(name)
     }
+    // Capture the wrapped value directly.
     fn serialize_newtype_struct<T: Serialize + ?Sized>(
         self,
-        _: &'static str,
-        value: &T,
-    ) -> Result<Value, Error> {
+        &'static str _,
+        &T value,
+    ) -> result<Value, Error> {
         value.serialize(self)
     }
+    // Associate a single payload with the variant name.
     fn serialize_newtype_variant<T: Serialize + ?Sized>(
         self,
-        _: &'static str,
-        _: u32,
-        name: &'static str,
-        value: &T,
-    ) -> Result<Value, Error> {
-        Ok(wrap(Some(name), value.serialize(self)?))
+        &'static str _,
+        u32 _,
+        &'static str name,
+        &T value,
+    ) -> result<Value, Error> {
+        ok(wrap(some(name), value.serialize(self)?))
     }
-    fn serialize_seq(self, n: Option<usize>) -> Result<Sequence, Error> {
-        Ok(Sequence(None, Vec::with_capacity(n.unwrap_or(0).min(4096))))
+    // Begin a sequence with a bounded initial allocation.
+    fn serialize_seq(self, option<usize> n) -> result<Sequence, Error> {
+        ok(Sequence(none(), Vec::with_capacity(unwrap_or(n, 0).min(4096))))
     }
-    fn serialize_tuple(self, n: usize) -> Result<Sequence, Error> {
-        self.serialize_seq(Some(n))
+    // Prepare a sequence for positional tuple members.
+    fn serialize_tuple(self, usize n) -> result<Sequence, Error> {
+        self.serialize_seq(some(n))
     }
-    fn serialize_tuple_struct(self, _: &'static str, n: usize) -> Result<Sequence, Error> {
+    // Capture the struct's positional fields as a sequence.
+    fn serialize_tuple_struct(self, &'static str _, usize n) -> result<Sequence, Error> {
         self.serialize_tuple(n)
     }
+    // Keep the variant name alongside the tuple elements.
     fn serialize_tuple_variant(
         self,
-        _: &'static str,
-        _: u32,
-        name: &'static str,
-        n: usize,
-    ) -> Result<Sequence, Error> {
+        &'static str _,
+        u32 _,
+        &'static str name,
+        usize n,
+    ) -> result<Sequence, Error> {
         let mut items = self.serialize_tuple(n)?;
-        items.0 = Some(name);
-        Ok(items)
+        items.0 = some(name);
+        ok(items)
     }
-    fn serialize_map(self, n: Option<usize>) -> Result<Fields, Error> {
-        Ok(Fields {
-            variant: None,
-            fields: Vec::with_capacity(n.unwrap_or(0).min(4096)),
-            key: None,
+    // Prepare ordered key and value storage for a map.
+    fn serialize_map(self, option<usize> n) -> result<Fields, Error> {
+        ok(Fields {
+            variant: none(),
+            fields: Vec::with_capacity(unwrap_or(n, 0).min(4096)),
+            key: none(),
         })
     }
-    fn serialize_struct(self, _: &'static str, n: usize) -> Result<Fields, Error> {
-        self.serialize_map(Some(n))
+    // Prepare storage for a record's named fields.
+    fn serialize_struct(self, &'static str _, usize n) -> result<Fields, Error> {
+        self.serialize_map(some(n))
     }
+    // Keep the variant tag alongside the record's fields.
     fn serialize_struct_variant(
         self,
-        _: &'static str,
-        _: u32,
-        name: &'static str,
-        n: usize,
-    ) -> Result<Fields, Error> {
-        let mut fields = self.serialize_map(Some(n))?;
-        fields.variant = Some(name);
-        Ok(fields)
+        &'static str _,
+        u32 _,
+        &'static str name,
+        usize n,
+    ) -> result<Fields, Error> {
+        let mut fields = self.serialize_map(some(n))?;
+        fields.variant = some(name);
+        ok(fields)
     }
 }
 
@@ -272,6 +299,7 @@ macro_rules! sequence {
                 self.1.push(item.serialize(Capture)?);
                 Ok(())
             }
+            // Finish the sequence and apply any enclosing variant name.
             fn end(self) -> Result<Value, Error> {
                 Ok(wrap(
                     self.0,
@@ -289,26 +317,29 @@ sequence!(SerializeTupleVariant, serialize_field);
 impl ser::SerializeMap for Fields {
     type Ok = Value;
     type Error = Error;
-    fn serialize_key<T: Serialize + ?Sized>(&mut self, key: &T) -> Result<(), Error> {
-        self.key = Some(match key.serialize(Capture)? {
+    // Store a textual, integer or boolean key for its paired value.
+    fn serialize_key<T: Serialize + ?Sized>(&mut self, &T key) -> result<(), Error> {
+        self.key = some(match key.serialize(Capture)? {
             Value::v_String(v) => v,
             Value::v_Unsigned(v) => v.to_string(),
             Value::v_Signed(v) => v.to_string(),
             Value::v_Flag(v) => v.to_string(),
-            _ => return Err(Error::custom("unsupported record key")),
+            _ => return err(Error::custom("unsupported record key")),
         });
-        Ok(())
+        ok(())
     }
-    fn serialize_value<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Error> {
+    // Capture the value under the most recent key.
+    fn serialize_value<T: Serialize + ?Sized>(&mut self, &T value) -> result<(), Error> {
         let key = self
             .key
             .take()
             .ok_or_else(|| Error::custom("missing record key"))?;
-        self.fields.push((key, value.serialize(Capture)?));
-        Ok(())
+        push(self.fields, (key, value.serialize(Capture)?));
+        ok(())
     }
-    fn end(self) -> Result<Value, Error> {
-        Ok(wrap(
+    // Turn the collected entries into a table with its optional variant tag.
+    fn end(self) -> result<Value, Error> {
+        ok(wrap(
             self.variant,
             Value::v_Table(super::RvList::from_vec(self.fields)),
         ))
@@ -320,6 +351,7 @@ macro_rules! record {
         impl ser::$kind for Fields {
             type Ok = Value;
             type Error = Error;
+            // Record a named field and its packed value in visit order.
             fn serialize_field<T: Serialize + ?Sized>(
                 &mut self,
                 key: &'static str,
@@ -329,6 +361,7 @@ macro_rules! record {
                     .push((key.to_owned(), value.serialize(Capture)?));
                 Ok(())
             }
+            // Finish the record through the common table writer.
             fn end(self) -> Result<Value, Error> {
                 ser::SerializeMap::end(self)
             }

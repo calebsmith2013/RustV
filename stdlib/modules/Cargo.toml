@@ -7,6 +7,10 @@ license = "GPL-3.0-only"
 [lib]
 path = "lib.rs"
 
+[lints.rust]
+# Only the command SDK sets this flag, directly on its rustc invocation.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(rustv_command_sdk)'] }
+
 [features]
 default = ["full", "serde-records"]
 graphics = []

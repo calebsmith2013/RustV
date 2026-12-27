@@ -257,6 +257,9 @@ build/task_worker.rs: stdlib/modules/task/task_worker.rv
 build/task_clock.rs: stdlib/modules/task/task_clock.rv
 build/task_blocking.rs: stdlib/modules/task/task_blocking.rv
 build/task_timers.rs: stdlib/modules/task/task_timers.rv
+build/task_session.rs: stdlib/modules/task/task_session.rv
+build/task_replay.rs: stdlib/modules/task/task_replay.rv
+build/test_host.rs: stdlib/modules/test/adapter.rv
 build/task_budget.rs: stdlib/modules/task/task_budget.rv
 build/task_children.rs: stdlib/modules/task/task_children.rv
 build/task_serial.rs: stdlib/modules/task/task_serial.rv
@@ -305,6 +308,11 @@ NATIVE_ADAPTERS := $(CODEC_ADAPTERS) build/shared_modules.rs build/hash_compare.
 build/http_listener.rs build/http_server.rs: build/%.rs: stdlib/modules/http/%.rv
 build/hash_compare.rs: stdlib/modules/hash/hash_compare.rv
 build/socket_ready.rs: stdlib/modules/platform/socket_ready.rv
+NATIVE_ADAPTERS += build/task_session.rs build/task_replay.rs build/test_host.rs
+NATIVE_ADAPTERS += build/windows_private.rs build/windows_security.rs
+build/windows_private.rs build/windows_security.rs: build/%.rs: stdlib/modules/platform/%.rv
+NATIVE_ADAPTERS += build/unix_process.rs build/unix_poll.rs build/unix_host.rs build/windows_poll.rs
+build/unix_process.rs build/unix_poll.rs build/unix_host.rs build/windows_poll.rs: build/%.rs: stdlib/modules/platform/%.rv
 build/pipe_jobs.rs: stdlib/modules/platform/pipe_jobs.rv
 build/net_host.rs build/socket_io.rs build/tcp_stream.rs build/tls_client.rs: build/%.rs: stdlib/modules/net/%.rv
 # Keep the synchronous compiler's Series type definitions identical in
@@ -313,6 +321,11 @@ build/stats_types.rs: stdlib/modules/types/stats_types.rs $(GENERATOR_RULES)
 	$(call emit_source,cat $<,,,stdout)
 build/csv_format_host.rs: stdlib/modules/csv/format.rv
 build/csv_stream_host.rs: stdlib/modules/csv/stream.rv
+JSON_BINDINGS := adapter api events input model output record_binding \
+    record_collections record_field record_pages record_values replay serde tree typed value
+JSON_ADAPTERS := $(addprefix build/json_,$(addsuffix .rs,$(JSON_BINDINGS)))
+$(JSON_ADAPTERS): build/json_%.rs: stdlib/modules/json/%.rv
+NATIVE_ADAPTERS += $(JSON_ADAPTERS)
 build/json_source_host.rs: stdlib/modules/json/source.rv
 build/record_nodes_host.rs: stdlib/modules/json/nodes.rv
 build/toml_values.rs: stdlib/modules/toml/values.rv

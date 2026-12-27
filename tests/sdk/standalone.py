@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Link commands with only the standalone kit's four local libraries."""
+"""Link commands with the relocated base kit, then add Parquet and audio."""
 from pathlib import Path
 import os
 import re
@@ -25,21 +25,30 @@ COMMAND = """fn main() -> result<int> {
 
 
 def check(kit, work):
-    # Copy the four libraries by name. Adding another search path to the
+    # Copy the four base libraries by name. Adding another search path to the
     # normal SDK must never hide a transitive dependency in this test.
     sdk = work / "kit"
     (sdk / "stdlib-deps").mkdir(parents=True)
     files = ("rustv", "sdk.version", "standalone.modules", "librustv_std.rlib",
              "librustv_modules.rlib", "stdlib-deps/librustv_temp.rlib",
              "stdlib-deps/librustv_sys.rlib")
-    for name in files:
-        try:
-            os.link(kit / name, sdk / name)
-        except OSError:
-            shutil.copy2(kit / name, sdk / name)
+    def install(paths):
+        for name in paths:
+            try:
+                os.link(kit / name, sdk / name)
+            except OSError:
+                shutil.copy2(kit / name, sdk / name)
 
-    def run(*command, status=0, env=None):
-        result = subprocess.run(command, capture_output=True, text=True, cwd=work, timeout=180, env=env)
+    install(files)
+
+    # Keep the command's persistent test records separate from user saves.
+    isolated = dict(os.environ, RUSTV_STORAGE_DIR=str(work / "settings"))
+    for flag in ("RUSTV_LANTERN_PREVIEW_FILE", "RUSTV_LANTERN_RECORD", "RUSTV_LANTERN_REPLAY"):
+        isolated.pop(flag, None)
+
+    def run(*command, status=0, input_text=None, env=isolated):
+        result = subprocess.run(command, input=input_text, capture_output=True, text=True,
+                                cwd=work, env=env, timeout=180)
         assert result.returncode == status, (command, result.returncode, result.stdout, result.stderr)
         return result
 
@@ -49,22 +58,21 @@ def check(kit, work):
     # every public export, including the compiler's two site-aware calls.
     catalog = stdlib_progress.functions()
     exports = []
+    extra = {"audio", "parquet"}
+    assert extra <= set(modules)
+    base = [name for name in modules if name not in extra]
     for module in modules:
+        root = f"rustv_{module}" if module in extra else f"rustv_modules::{module}"
         for group in catalog[module].values():
             for name in group:
                 function = name.split(".")[1]
                 prefix = "" if name in ("error.here", "error.trace") else "rv_"
-                exports.append(f"use rustv_modules::{module}::{prefix}{function} as _;\n")
-    references = work / "public.rs"
-    references.write_text("".join(exports), encoding="utf-8")
-    run("rustc", "--edition=2021", "--emit=metadata", "--crate-type=lib", "-Aunused_imports",
-        "--extern", f"rustv_modules={sdk / 'librustv_modules.rlib'}",
-        "-L", f"dependency={sdk}", "-L", f"dependency={sdk / 'stdlib-deps'}", references)
+                exports.append(f"use {root}::{prefix}{function} as _;\n")
 
     compiler = sdk / "rustv"
     source = work / "main.rv"
     app = work / "command"
-    source.write_text("".join(f"use std {m};\n" for m in modules) + COMMAND, encoding="utf-8")
+    source.write_text("".join(f"use std {m};\n" for m in base) + COMMAND, encoding="utf-8")
     run(compiler, "build", source, "-o", app)
     assert run(app, status=7).stdout == "RUSTV\n"
     assert (work / "saved.bin").read_bytes() == b"abc"
@@ -80,6 +88,33 @@ def check(kit, work):
     shutil.copyfile(ROOT / "tests/programs/runtime/command_data.rv", source)
     run(compiler, "build", source, "-o", app)
     assert run(app).stdout == "Café / greet\n"
+
+    # Both examples must link without the full runtime, including the
+    # direct record macros and the platform's local message transport.
+    assert {"archive", "cli", "compression", "csv", "docopt", "dotenv", "fs", "io",
+            "json", "process", "qr", "raster", "regex", "sdl", "storage", "streams",
+            "system", "terminal", "toml", "wav"} <= set(modules)
+    for name, output in (("command_records", "records and local streams"),
+                         ("command_media", "image and archive")):
+        shutil.copyfile(ROOT / f"tests/programs/runtime/{name}.rv", source)
+        run(compiler, "build", source, "-o", app)
+        assert run(app).stdout.strip() == output, name
+
+    # Use the same public project commands and response verifier as the
+    # full kit. No project source file should be needed to run these tools.
+    project = work / "demo"
+    run(compiler, "new", project)
+    run(compiler, "env", "--project", project, "--set", "DEMO_KEY", input_text="synthetic_fixture\n")
+    assert run(compiler, "env", "--project", project, "--example").stdout == "DEMO_KEY=\n"
+    fixture = ROOT / "tests/stages/project"
+    requests = (fixture / "requests.jsonl").read_text(encoding="utf-8")
+    report = run(compiler, "mcp", "--stdio", "--project", project, input_text=requests)
+    assert "synthetic_fixture" not in report.stdout and "synthetic_fixture" not in report.stderr
+    replies = work / "replies"
+    replies.write_text(report.stdout, encoding="utf-8")
+    shutil.copyfile(fixture / "replies.rv", source)
+    run(compiler, "build", source, "-o", app)
+    run(app, replies)
 
     for name, expected in (("command_pool", "file 2. 1"), ("task_jobs", "tasks"), ("task_scope", "scoped"),
                            ("task_pools", "pool scopes"), ("task_stats", "ok"),
@@ -125,17 +160,70 @@ fn main() {
     run(compiler, "build", source, "-o", app)
     saves = work / "saves"
     saves.mkdir(mode=0o700)
-    env = dict(os.environ, RUSTV_STORAGE_DIR=str(saves))
-    for flag in ("RUSTV_LANTERN_PREVIEW_FILE", "RUSTV_LANTERN_RECORD", "RUSTV_LANTERN_REPLAY"):
-        env.pop(flag, None)
+    env = dict(isolated, RUSTV_STORAGE_DIR=str(saves))
     assert run(app, env=env).stdout.strip() == "files"
 
-    for module in ("test", "net", "encoding", "hash", "mysql", "postgres", "http"):
+    # Each source is a library with a generated entry point. The isolated
+    # kit must drive the child scheduler and the assertion runtime itself.
+    assert "test" in modules
+    shutil.copyfile(callbacks.with_name("task_clock.rv"), source)
+    schedule = work / "events.txt"
+    result = run(compiler, "test", "--record-time", schedule, source)
+    assert "4 passed" in result.stdout, result
+    events = schedule.read_text(encoding="utf-8")
+    assert events.count("select cancelled") == 2 and events.count("select left") == 1, events
+    assert "30000 event delivering" in events and "advance 29999" in events, events
+    replay = run(compiler, "test", "--replay-time", schedule, "--repeat", "5", source)
+    assert replay.stdout.count(" 5 times") == 4 and "4 passed" in replay.stdout, replay
+    schedule.write_text(events.replace("event delivering", "event different"), encoding="utf-8")
+    mismatch = run(compiler, "test", "--replay-time", schedule, "--filter", "before",
+                   source, status=1)
+    assert "time replay diverged" in mismatch.stderr, mismatch
+    shutil.copyfile(callbacks.with_name("paused_clock.rv"), source)
+    result = run(compiler, "test", "--virtual-time", source)
+    assert "3 passed" in result.stdout, result
+    source.write_text("""use std test;
+fn test_value() { test.equal(3, 3); }
+fn test_inactive() { test.expect(is_err(test.advance(10)), "real clock"); }
+""", encoding="utf-8")
+    result = run(compiler, "test", source)
+    assert "2 passed" in result.stdout, result
+    source.write_text("use std http; fn test_service() {}\n", encoding="utf-8")
+    issue = run(compiler, "test", source, status=1)
+    assert "full RustV SDK" in issue.stderr, issue
+
+    # Exercise page I/O before installing the audio target. Empty WAV
+    # files exercise the reader without opening a physical audio device.
+    install(["librustv_parquet.rlib", "stdlib-deps/libsnap.rlib", "stdlib-deps/libzstd.rlib"])
+    (work / "build").mkdir(exist_ok=True)
+    shutil.copyfile(ROOT / "tests/programs/formats/parquet_browser.rv", source)
+    run(compiler, "build", source, "-o", app)
+    run(app)
+    install(["librustv_audio.rlib", "stdlib-deps/librustv_audio_device.rlib"])
+    shutil.copyfile(ROOT / "tests/contracts/stdlib/audio.rv", source)
+    support = work / "support.rv"
+    shutil.copyfile(ROOT / "tests/contracts/support.rv", support)
+    audio = run(compiler, "test", source, support)
+    assert "2 passed" in audio.stdout, audio
+
+    # Resolve the complete API surface and link all modules together.
+    references = work / "public.rs"
+    references.write_text("".join(exports), encoding="utf-8")
+    run("rustc", "--edition=2021", "--emit=metadata", "--crate-type=lib", "-Aunused_imports",
+        "--extern", f"rustv_modules={sdk / 'librustv_modules.rlib'}",
+        "--extern", f"rustv_audio={sdk / 'librustv_audio.rlib'}",
+        "--extern", f"rustv_parquet={sdk / 'librustv_parquet.rlib'}",
+        "-L", f"dependency={sdk}", "-L", f"dependency={sdk / 'stdlib-deps'}", references)
+    source.write_text("".join(f"use std {m};\n" for m in modules) + COMMAND, encoding="utf-8")
+    run(compiler, "build", source, "-o", app)
+    assert run(app, status=7).stdout == "RUSTV\n"
+
+    for module in ("net", "encoding", "hash", "mysql", "postgres", "http"):
         for body in ("", "spawn sleep(1);"):
             source.write_text(f"use std {module}; fn main() {{ {body} }}", encoding="utf-8")
             issue = run(compiler, "check", source, status=1)
             assert "full RustV SDK" in issue.stderr, (module, body, issue.stderr)
-    print(f"{len(modules)} imports, {len(exports)} exports, four libraries, child tasks and hosted exclusions passed")
+    print(f"{len(modules)} imports, {len(exports)} exports, four base libraries, Parquet, audio, project tools, records, local messages, graphics, child tasks and test replay passed")
 
 
 if __name__ == "__main__":

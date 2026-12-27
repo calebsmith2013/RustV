@@ -35,7 +35,7 @@ WEB_SDK_SOURCES += build/tracing.rs
 WEB_SDK_SOURCES += build/compression_api.rs build/compression_host.rs build/gzip_memory.rs \
     build/compression.rs build/snappy.rs build/zstandard.rs
 WEB_SDK_SOURCES += build/csv_format_host.rs build/json_source_host.rs build/record_nodes_host.rs \
-    build/toml_values.rs stdlib/modules/json/json_model.rs build/playground_json.rs
+    build/toml_values.rs build/json_model.rs build/playground_json.rs
 WEB_SDK_SOURCES += stdlib/modules/regex/regex_text.rs build/regex.rs build/regex_template.rs
 WEB_SDK_SOURCES += stdlib/modules/random/seeded.rs build/random.rs build/seeded.rs
 # The worker has a dynamic value model. Native typed record adapters

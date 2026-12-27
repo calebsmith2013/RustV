@@ -73,10 +73,13 @@ with TemporaryDirectory(prefix="RustV entry ") as tmp:
         other.write_text(CHILD, encoding="utf-8")
         selection(driver, root, main, other, parallel=True)
         selection(driver, root, other, main, parallel=True)
-        for module in ("db", "env", "syntax", "url", "unicode", "parallel", "encoding"):
+        for module in ("db", "env", "syntax", "url", "unicode", "parallel", "encoding",
+                       "archive", "cli", "compression", "csv", "docopt", "dotenv", "fs", "io",
+                       "json", "process", "qr", "raster", "regex", "sdl", "storage", "streams",
+                       "system", "terminal", "test", "toml", "wav"):
             main.write_text(f"use std {module}; fn main() {{}}", encoding="utf-8")
-            selection(driver, root, main, serial=module not in ("parallel", "encoding"),
-                      parallel=module in ("parallel", "encoding"))
+            workers = module in ("parallel", "encoding", "io", "fs")
+            selection(driver, root, main, serial=not workers, parallel=workers)
             selection(driver, root, main, other, parallel=True)
 
         services = ROOT / "tests/programs/concurrency/local_services.rv"
@@ -98,15 +101,11 @@ with TemporaryDirectory(prefix="RustV entry ") as tmp:
         selection(driver, root, main, parallel=True)
         selection(driver, root, ROOT / "tests/programs/runtime/command_data.rv", serial=True)
         selection(driver, root, ROOT / "tests/programs/runtime/command_tools.rv", serial=True)
+        selection(driver, root, ROOT / "tests/programs/formats/parquet_browser.rv", serial=True)
+        main.write_text("use std audio; fn main() {}", encoding="utf-8")
+        selection(driver, root, main, serial=True)
+        selection(driver, root, main, other, parallel=True)
         selection(driver, root, ROOT / "tests/programs/concurrency/command_pool.rv", parallel=True)
-        for module in ("fs", "io"):
-            main.write_text(f"use std {module}; fn main() {{}}", encoding="utf-8")
-            selection(driver, root, main, parallel=True)
-        for module in ("archive", "cli", "compression", "csv", "docopt", "dotenv", "json", "process", "regex",
-                       "storage", "streams", "system", "terminal", "toml", "wav"):
-            main.write_text(f"use std {module}; fn main() {{}}", encoding="utf-8")
-            selection(driver, root, main, serial=True)
-            selection(driver, root, main, other, parallel=True)
         selection(driver, root, ROOT / "tests/programs/storage/standalone_files.rv", parallel=True)
         main.write_text(PARENT, encoding="utf-8")
         other.write_text(CHILD, encoding="utf-8")

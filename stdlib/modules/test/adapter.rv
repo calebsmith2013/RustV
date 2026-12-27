@@ -1,0 +1,130 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The assertion and shrinking rules live in core/test. This binding
+// supplies filesystem evidence and attaches failures to the test process.
+#[allow(unused_parens, unused_braces, non_camel_case_types, non_snake_case)]
+mod cases {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/test.rs"));
+}
+pub use cases::*;
+pub type Counterexample<T> = rv_Counterexample<T>;
+
+use std::any::Any;
+use std::path::{Component, PathBuf};
+use std::sync::Arc;
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/test_checks.rs"));
+
+mod host {
+    use super::*;
+
+    // Permit only ordinary relative components in fixture names.
+    pub(super) fn rv_normal(PathBuf name) -> bool {
+        name.components().all(|p| matches!(p, Component::Normal(_)))
+    }
+
+    // Resolve a checked name relative to the fixture directory.
+    pub(super) fn rv_joined(PathBuf root, PathBuf name) -> PathBuf { root.join(name) }
+
+    // Resolve links before comparing the fixture and its directory.
+    pub(super) fn rv_absolute(PathBuf name) -> Result<PathBuf, String> {
+        name.canonicalize().map_err(|e| e.to_string())
+    }
+
+    // Compare complete path components, including any volume prefix.
+    pub(super) fn rv_within(PathBuf root, PathBuf name) -> bool { name.starts_with(root) }
+
+    // The fixture reader accepts files only.
+    pub(super) fn rv_regular(PathBuf name) -> bool { name.is_file() }
+
+    // Read the bytes once, preserving an operating system error.
+    pub(super) fn rv_read_file(PathBuf name) -> Result<Arc<[u8]>, String> {
+        std::fs::read(name).map(Arc::from).map_err(|e| e.to_string())
+    }
+
+    // Reject invalid UTF-8 before copying a text fixture.
+    pub(super) fn rv_as_text(Arc<[u8]> data) -> Result<String, String> {
+        std::str::from_utf8(&data).map(str::to_owned).map_err(|e| e.to_string())
+    }
+}
+
+// The enclosing test runner associates the panic with its original site.
+fn report(Option<String> failure) {
+    if let Some(message) = failure { panic!("{message}"); }
+}
+
+// Retain the caller's explanation on a failed condition.
+pub async fn rv_expect(bool condition, text message) {
+    report(rustv::rv_expect(condition, message))
+}
+
+// Show scalar values on mismatch without imposing Debug on user records
+// or cloning their fields. The assertion itself compares by reference.
+fn display(&dyn Any value) -> Option<String> {
+    macro_rules! scalar {
+        ($($t:ty),*) => {
+            $(if let Some(v) = value.downcast_ref::<$t>() { return Some(format!("{v:?}")); })*
+        }
+    }
+    scalar!(bool, u64, i64, f32, f64, String);
+    None
+}
+
+// Collect details only when both operands have printable scalar types.
+pub async fn rv_equal<T: PartialEq + 'static>(T actual, T expected) {
+    report(rustv::rv_equal(&actual, &expected, || {
+        Some((display(&actual)?, display(&expected)?))
+    }))
+}
+
+// Report an unexpected equality using the type's comparison operator.
+pub async fn rv_not_equal<T: PartialEq>(T actual, T other) {
+    report(rustv::rv_not_equal(&actual, &other))
+}
+
+// Check an absolute tolerance on single-precision operands.
+pub async fn rv_close(f32 actual, f32 expected, f32 tolerance) {
+    report(rustv::rv_close(actual, expected, tolerance))
+}
+
+// Keep the operands and their tolerance at double precision.
+pub async fn rv_close64(f64 actual, f64 expected, f64 tolerance) {
+    report(rustv::rv_close64(actual, expected, tolerance))
+}
+
+// Resolve and read a binary fixture through the I/O worker.
+pub async fn rv_fixture_bytes(text name) -> Result<Arc<[u8]>, String> {
+    await_rust(rustv_std::worker(move || rustv::rv_fixture_bytes(name)))
+}
+
+// Resolve and read a UTF-8 fixture through the same worker.
+pub async fn rv_fixture(text name) -> Result<String, String> {
+    await_rust(rustv_std::worker(move || rustv::rv_fixture(name)))
+}
+
+// Ask the active clock to validate and optionally record a replay row.
+fn submit(impl Into<String> kind, impl Into<String> value, u64 requested) -> Result<Option<u64>, String> {
+    rustv_std::test_clock::checkpoint(|elapsed, index, expected, written| {
+        rustv::rv__clock_row(
+            elapsed, index, expected, written, kind.into(), value.into(), requested,
+            |s| format!("{s:?}"),
+        )
+    })
+}
+
+// Record the selected branch without persisting a channel payload.
+pub(crate) fn selected(&'static str branch) {
+    if let Err(message) = submit("select", branch, 0) { panic!("{message}"); }
+}
+
+// The replay can supply a different step from the one in the source.
+pub async fn rv_advance(u64 milliseconds) -> Result<(), String> {
+    await_rust(rustv_std::test_clock::advance_with(|step| rustv::rv_advance(milliseconds, submit, step)))
+}
+
+// Emit a named checkpoint and leave logical time unchanged.
+pub async fn rv_event(text name) -> Result<(), String> {
+    rustv::rv_event(name, submit)
+}

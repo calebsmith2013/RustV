@@ -8,6 +8,7 @@ import contract_coverage
 
 BLOCKING = "stdlib.blocking_dispatch"
 TIMERS = "stdlib.timer_dispatch"
+REPLAY = "stdlib.replay_dispatch"
 SERIAL = "stdlib.serial_dispatch"
 CHANNEL = "stdlib.channel_errors"
 PARQUET = "stdlib.parquet_records"
@@ -19,6 +20,7 @@ WEB = "stdlib.web_adapters"
 HOST = {
     BLOCKING: "tests/contracts/blocking_fixture.rv",
     TIMERS: "tests/contracts/timer_fixture.rv",
+    REPLAY: "tests/contracts/replay_fixture.rv",
     SERIAL: "tests/contracts/serial_fixture.rv",
     CHANNEL: "tests/contracts/channel_fixture.rv",
     PCM: "tests/contracts/pcm_fixture.rv",
@@ -63,6 +65,9 @@ SOURCES = {
         "pcm_wave_out.rs": "stdlib/audio_device/wave_out.rv",
     },
     TIMERS: {"timers.rs": "stdlib/modules/task/task_timers.rv"},
+    REPLAY: {"timers.rs": "stdlib/modules/task/task_timers.rv",
+             "budget.rs": "stdlib/modules/task/task_budget.rv",
+             "replay.rs": "stdlib/modules/task/task_replay.rv"},
     BLOCKING: {"blocking.rs": "stdlib/modules/task/task_blocking.rv"},
     # Run the SDK entry point itself. There is no separately lowered copy.
     SERIAL: {},
@@ -83,6 +88,8 @@ SOURCES = {
 
 
 def files(name):
+    if name == REPLAY:
+        return {HOST[name], *SOURCES[name].values(), "core/runtime/ready_tasks.rv", "core/runtime/timer_queue.rv"}
     if name == TIMERS:
         return {HOST[name], *SOURCES[name].values(), "core/runtime/timer_queue.rv"}
     if name == PCM:
@@ -130,7 +137,10 @@ def build(work, root, driver, suite, timeout, env, measured):
     flags = []
     if name in (TIMERS, BLOCKING):
         flags = ["--cfg", 'feature="shared-runtime"']
-    if name == TIMERS:
+    if name == REPLAY:
+        run(driver, "emit-sync", "--inline", root / "core/runtime/ready_tasks.rv",
+            "-o", "ready_policy.rs")
+    if name in (TIMERS, REPLAY):
         run(driver, "emit-sync", "--inline", root / "core/runtime/timer_queue.rv",
             "-o", "timer_policy.rs")
     if name == PARQUET:

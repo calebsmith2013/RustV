@@ -139,6 +139,18 @@ def mask_browser_items(code, masked):
     return masked
 
 
+# A probe has to retain its identity across native lowering. These spellings
+# occur as receivers and in From<T> parameters, independently of any field.
+NATIVE_NAMES = {"Option": "option", "Result": "result", "String": "text", "Vec": "list", "u64": "int"}
+
+
+def native_identity(name):
+    """Make a report-safe type path shared by the source and lowered code."""
+    if name == "()":
+        return "unit"
+    return ".".join(NATIVE_NAMES.get(word, word) for word in re.findall(r"\w+", name))
+
+
 def native_functions(code, *, include_browser=False):
     """Yield qualified method names and original byte-independent character spans."""
     # Keep offsets, including blank lines and multibyte characters, while
@@ -157,12 +169,16 @@ def native_functions(code, *, include_browser=False):
         elif header:
             # A native implementation may put trait bounds after the owner.
             owner_header = re.split(r"\bwhere\b", header, maxsplit=1)[0]
-            receiver = re.search(r"(?:^|\s)(\w+)(?:<[^<>{}]*>)?\s*$", owner_header)
+            receiver = re.search(r"(?:^|\s)([\w:]+|\(\))(?:<[^<>{}]*>)?\s*$", owner_header)
             if not receiver:
                 raise ValueError(f"Cannot identify native adapter implementation {header.strip()}")
-            owner = receiver[1]
-            interface = re.match(r"\s*(?:<.*>\s+)?([\w:]+)(?:\s*<.*>)?\s+for\s+", owner_header, re.S)
+            owner = native_identity(receiver[1])
+            interface = re.match(r"\s*(?:<.*>\s+)?([\w:]+)(?:\s*<(.*)>)?\s+for\s+", owner_header, re.S)
             trait = interface[1].replace("::", ".") if interface else ""
+            # Multiple conversions into the same receiver differ only by
+            # the input type. Never identify a method by declaration order.
+            if interface and interface[2] and trait.split(".")[-1] in {"From", "TryFrom"}:
+                trait += "." + native_identity(interface[2])
         elif end:
             owner = trait = ""
         else:

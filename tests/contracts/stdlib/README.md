@@ -4,6 +4,13 @@ Look up the import in [the API index](../../../docs/api/README.md)
 and find its suite with `python3 tools/contracts.py --list`. A large
 module can have several suites for distinct protocols or input types.
 
+Use `python3 tools/contracts.py stdlib.replay_dispatch --stage 2` to run
+[standalone timer and scheduler checks](replay_dispatch.rv) with generated
+queue lengths and deadlines, including waits spanning days of virtual time.
+
+The [socket tests](socket_io.rv) check that the committed prefix survives
+cancelled and failed reads, partial writes and write shutdown.
+
 For example, `python3 tools/contracts.py stdlib.webapp --stage 2` runs
 the [web application contracts](webapp.rv). The [contract guide](../../../docs/contract-tests.md)
 explains how to capture a failing input and inspect direct references,

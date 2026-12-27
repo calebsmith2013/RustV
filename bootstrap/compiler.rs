@@ -449,14 +449,15 @@ impl Libraries {
     #[cfg(not(rv_scanner))]
     fn native_headers(&self, module_only: bool, shared: bool, visual: bool) -> (String, String, bool) {
         let mut code = String::from("#![forbid(unsafe_code)]\n");
-        let owns_main = !module_only && self.owns_entry();
-        let standalone = owns_main && self.standalone_imports();
+        let eligible = !module_only && self.standalone_entry();
+        let owns_main = eligible && !self.test_harness;
+        let standalone = eligible && self.standalone_imports();
         let parallel = self.has_spawn || self.standard.iter().any(|name| {
             matches!(name.as_str(), "task" | "parallel" | "stats" | "io" | "fs")
         });
         code.push_str(if owns_main && (parallel || !standalone) {
             "use rustv_std::prelude::parallel::*;\n"
-        } else if standalone {
+        } else if owns_main {
             "use rustv_std::prelude::serial::*;\n"
         } else {
             "use rustv_std::prelude::*;\n"
@@ -477,11 +478,10 @@ impl Libraries {
     }
 
     #[cfg(not(rv_scanner))]
-    // The full SDK can run RustV workers even for modules absent from the
-    // standalone kit. Preserve an embedding host's scheduler and clock.
-    fn owns_entry(&self) -> bool {
-        self.complete_types && self.has_main
-            && !self.test_harness && !self.for_cargo && !self.external
+    // A library test receives an entry point from its runner.
+    fn standalone_entry(&self) -> bool {
+        self.complete_types && (self.has_main || self.test_harness)
+            && !self.for_cargo && !self.external
             && !self.lantern && !self.synchronous && !self.compiled_web
             && self.playground.is_none() && self.abi.is_none()
             && !self.host_declarations && !self.has_host_functions
@@ -495,7 +495,7 @@ impl Libraries {
                      "color" | "glob" | "syntax" | "xml" | "uuid" | "ids" | "log" |
                      "db" | "unicode" | "url" |
                      "compression" | "csv" | "storage" | "process" | "io" | "fs" | "json" |
-                     "terminal" | "toml" | "wav" |
+                     "terminal" | "toml" | "wav" | "audio" | "parquet" | "qr" | "raster" | "sdl" | "test" |
                      "archive" | "cli" | "docopt" | "dotenv" | "regex" | "streams" | "system") ||
                 (name != "encoding" && synchronous::supports(name))
         })
@@ -1795,7 +1795,7 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
     // The standalone kit has the workers but only a subset of the modules.
     // Diagnose missing services before passing any input to rustc.
     if !standalone && !native && host.is_none() && lib.join("standalone.modules").is_file() {
-        return Err("this program requires the full RustV SDK. Run make compiler and use build/rustv. The standalone SDK supports native commands without tests, packages or host services.".into());
+        return Err("this program requires the full RustV SDK. Run make compiler and use build/rustv. The standalone SDK supports local commands and tests without packages or host services.".into());
     }
     code.push_str(&items);
     code.push_str(&helper);

@@ -4,6 +4,8 @@ Fixtures for command parsing, terminal streams, structured errors and the Test L
 
 - [`socket_pair_tests.rv`](socket_pair_tests.rv) provides bounded byte streams for HTTP, WebSocket and socket unit tests.
 - [`command_data.rv`](command_data.rv) indexes source files and prepares a parameterized query in the standalone SDK.
+- [`command_media.rv`](command_media.rv) creates a QR image and packs a PNG and empty WAV into an archive.
+- [`command_records.rv`](command_records.rv) checks local messages, a compressed typed snapshot, saved records and stream limits. Run both examples in the fixture created by `make check-standalone-sdk`.
 - [`command_tools.rv`](command_tools.rv) parses arguments and a settings file, filters a name and writes a buffered stream to a compressed archive.
 - [`cli_parser.rv`](cli_parser.rv)
 - [Unix filesystem counter layout](space_layout.c)

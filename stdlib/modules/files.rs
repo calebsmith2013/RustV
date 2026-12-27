@@ -4,22 +4,8 @@
 #[path = "../output_file.rs"]
 mod output_file;
 
-#[forbid(unsafe_code)]
-mod csv_format {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/csv_format_host.rs"));
-}
-#[forbid(unsafe_code)]
-mod csv_stream {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/csv_stream_host.rs"));
-}
 #[path = "csv/csv_typed.rs"]
 mod csv_typed;
-pub mod csv {
-    pub use super::csv_typed::*;
-    pub use super::csv_format::*;
-    pub use super::csv_stream::*;
-}
-
 pub mod io;
 #[cfg(unix)]
 #[path = "net/local_socket.rs"]
@@ -58,72 +44,7 @@ mod file_stamp;
 mod stamped_read;
 #[path = "fs/staged_text.rs"]
 mod staged_text;
-pub mod fs {
-    #[allow(unused, nonstandard_style)]
-    pub(super) mod policy {
-        use crate as rustv_modules;
-        use rustv_std::prelude::*;
-        include!(concat!(env!("RUSTV_CORE_DIR"), "/fs.rs"));
-
-        mod host {
-            pub(super) use crate::watch::rv_install;
-
-            use std::path::PathBuf;
-            pub(super) async fn rv_destination(path: PathBuf) -> Result<PathBuf, String> {
-                rustv_std::worker(move || crate::fs_directory::destination(path))
-                    .await
-                    .map_err(|error| error.to_string())
-            }
-        }
-    }
-    pub use policy::rv_watch_paths;
-    pub use super::fs_write::{
-        rv_lock, rv_lock_dir, Lock,
-        rv_create_text, rv_replace_text, rv_replace_text_exact, rv_replace_text_preserving_mode,
-        rv_replace_text_with_mode,
-    };
-    pub use super::fs_read::{
-        rv_digest, Digest,
-        rv_read_bounded, rv_read_bounded_detailed, rv_read_regular_bounded, rv_read_text_bounded,
-    };
-    pub(super) use super::fs_read::{read_limited, read_limited_vec, regular_reader};
-    pub use super::fs_copy::*;
-    pub use super::fs_directory::*;
-    pub use super::fs_lexical::*;
-    pub use super::fs_paths::{
-        rv_exists, rv_is_directory, rv_canonical, rv_remove_file, rv_create_dirs,
-        rv_application_dir, rv_checked_join, rv_child_directories, rv_directory, rv_link_kind,
-        rv_permissions, rv_sibling,
-    };
-    pub use super::file_stream::*;
-    pub use super::stamped_read::{rv_find_stamped, rv_read_range_stamped, rv_read_stamped, rv_sha256_stamped};
-    pub use super::staged_text::{StagedText, rv_stage_text, rv_publish_staged, rv_update_text};
-    pub use super::file_stamp::{DirectoryEntry, FileStamp, rv_entries, rv_entry_exists, rv_file_stamp, rv_remove_stamped};
-    pub use super::watch::*;
-    pub use super::scoped_fs::*;
-    use super::*;
-    #[derive(Clone)]
-    pub struct Directory {
-        pub p_location: String,
-        pub p_parent: String,
-        pub p_children: RvList<String>,
-    }
-}
-
-#[cfg(unix)]
-#[path = "platform/unix_process.rs"]
-mod unix_process;
-#[cfg(unix)]
-#[path = "platform/unix_poll.rs"]
-mod unix_poll;
-#[cfg(windows)]
-#[path = "platform/windows_poll.rs"]
-mod windows_poll;
-#[cfg(any(unix, windows))]
-mod socket_ready {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/socket_ready.rs"));
-}
-#[cfg(all(test, any(unix, windows)))]
+#[cfg(all(test, any(unix, all(windows, not(rustv_command_sdk)))))]
 #[path = "tests/unit/socket_ready.rs"]
 mod socket_ready_tests;
 #[cfg(unix)]
@@ -134,15 +55,12 @@ mod private_state;
 mod private_state;
 
 #[cfg(windows)]
-#[path = "platform/windows_private.rs"]
-mod windows_private;
+mod windows_private {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/windows_private.rs"));
+}
 #[cfg(windows)]
 #[path = "platform/windows_pipe.rs"]
 mod windows_pipe;
-#[cfg(windows)]
-mod pipe_jobs {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/pipe_jobs.rs"));
-}
 
 // Command-line reporting, compressed archives and streaming replacements
 // operate on the same I/O handles as the file modules above.

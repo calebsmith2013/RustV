@@ -42,6 +42,8 @@ fn hosted() -> bool {
 pub fn workers() -> u64 {
     #[cfg(feature = "shared-runtime")]
     if hosted() { return tokio::runtime::Handle::current().metrics().num_workers() as u64; }
+    #[cfg(not(feature = "shared-runtime"))]
+    if crate::test_clock::local::owner().is_some() { return 1; }
     super::thread_count()
 }
 
@@ -88,7 +90,10 @@ pub async fn unconstrained<F: Future>(F job) -> F::Output {
 pub fn now() -> Instant {
     #[cfg(feature = "shared-runtime")]
     if !hosted() { return Instant::from_std(std::time::Instant::now()); }
-    Instant::now()
+    #[cfg(feature = "shared-runtime")]
+    { Instant::now() }
+    #[cfg(not(feature = "shared-runtime"))]
+    { super::timers::now() }
 }
 
 // Register exactly one deadline with the corresponding clock.

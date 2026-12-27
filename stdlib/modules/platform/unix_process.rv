@@ -1,0 +1,43 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Unix commands share the caller's identity and create a new login
+// session only when requested. Keep pre-exec operations allocation-free.
+use std::{
+    ffi::{c_char, c_int, CStr},
+    io,
+};
+
+unsafe extern "C" {
+    // Obtain the effective user ID used for file ownership.
+    fn geteuid() -> u32;
+    // Copy the machine name into a buffer of the supplied byte length.
+    fn gethostname(*mut c_char name, usize len) -> c_int;
+    // Make the calling child its own process group and session leader.
+    fn setsid() -> c_int;
+}
+
+// Report the identity that controls access to private state directories.
+pub(super) fn user() -> u32 {
+    // SAFETY: geteuid takes no arguments and has no failure status.
+    unsafe { geteuid() }
+}
+
+// Preserve an absent name if the system call fails or truncates its result.
+pub(super) fn hostname() -> option<text> {
+    let mut name = [0u8; 1024];
+    // SAFETY: the buffer remains valid and writable for the full byte count.
+    if unsafe { gethostname(name.as_mut_ptr().cast(), name.len()) } != 0 {
+        return none();
+    }
+    let name = CStr::from_bytes_until_nul(&name).ok()?;
+    some(name.to_string_lossy().into_owned())
+}
+
+// Start an independent child session before the new program is loaded.
+pub(super) fn new_session() -> io::Result<()> {
+    // SAFETY: setsid is async-signal-safe and takes no pointer arguments.
+    if unsafe { setsid() } < 0 {
+        return err(io::Error::last_os_error());
+    }
+    ok(())
+}

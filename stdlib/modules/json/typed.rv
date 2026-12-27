@@ -1,0 +1,162 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Included by api.rv in native and compiled WebAssembly runtimes.
+
+#[cfg(not(feature = "serde-records"))]
+use self::record::{source as typed, tree as typed_tree, Unpack as Decode};
+#[cfg(feature = "serde-records")]
+use serde::de::DeserializeOwned as Decode;
+
+#[cfg(any(feature = "serde-records", feature = "full"))]
+#[forbid(unsafe_code)]
+mod pages {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/json_pages_host.rs"));
+}
+#[cfg(all(feature = "full", not(feature = "serde-records")))]
+pub(crate) use record::{read_pages, write_message};
+
+#[cfg(feature = "serde-records")]
+#[path = "json_input.rs"]
+mod input;
+#[cfg(all(feature = "full", feature = "serde-records"))]
+pub(crate) use input::read_pages;
+
+// Decode a record while preserving the scanner position and failure path.
+#[cfg(feature = "serde-records")]
+fn typed<T: Decode>(&mut option<T> value, syntax::rv__Source src, int at) -> syntax::rv__Read {
+    let mut reader = input::Reader::new(src, at);
+    match events::read(&mut reader) {
+        ok(item) => {
+            *value = some(item);
+            syntax::rv__Read(reader.at, none(), false, syntax::RvList::new(Vec::new()))
+        }
+        err((cause, events)) => syntax::rv__Read(
+            unwrap_or(cause.at, reader.at),
+            some(cause.detail),
+            cause.located,
+            syntax::RvList::new(events),
+        ),
+    }
+}
+
+// The RustV scanner and diagnostic paths are identical for every destination.
+// Pass only the final write through a temporary callback, with no allocation.
+type SourceSlot<'a> = &'a mut dyn FnMut(syntax::rv__Source, int) -> syntax::rv__Read;
+type ValueSlot<'a> = &'a mut dyn FnMut(Value) -> syntax::rv__Read;
+
+// Pass a complete text document to the record reader.
+fn bind_text(text text, SourceSlot<'_> bind) -> result<(), text> {
+    syntax::rv_decode(text, bind)
+}
+
+// Bind a complete shared byte buffer to the requested destination.
+fn bind_bytes(std::sync::Arc<[u8]> bytes, SourceSlot<'_> bind) -> result<(), text> {
+    syntax::rv_decode_bytes(bytes, bind)
+}
+
+// Read a single record from the specified byte interval.
+fn bind_range(
+    std::sync::Arc<[u8]> bytes,
+    int start,
+    int end,
+    SourceSlot<'_> bind,
+) -> result<(), text> {
+    syntax::rv__typed_range(bytes, start, end, bind)
+}
+
+// Pass a parsed value to the destination's tree reader.
+fn bind_value(Value value, ValueSlot<'_> bind) -> result<(), text> {
+    syntax::rv_from_value(value, bind)
+}
+
+// Resolve a JSON pointer before visiting the selected subtree.
+fn bind_at(Value value, text pointer, ValueSlot<'_> bind) -> result<(), text> {
+    syntax::rv_decode_at(value, pointer, bind)
+}
+
+// Decode one typed value from text and report any trailing input.
+pub async fn rv_decode<T: Decode>(text text) -> result<T, text> {
+    let mut item = none();
+    bind_text(text, &mut |src, at| typed(&mut item, src, at))?;
+    ok(item.expect("successful JSON read"))
+}
+
+// Decode a typed value from a UTF-8 byte buffer.
+pub async fn rv_decode_bytes<T: Decode>(std::sync::Arc<[u8]> bytes) -> result<T, text> {
+    read_bytes(bytes)
+}
+
+// Read synchronously for callers that already own a byte buffer.
+fn read_bytes<T: Decode>(std::sync::Arc<[u8]> bytes) -> result<T, text> {
+    let mut item = none();
+    bind_bytes(bytes, &mut |src, at| typed(&mut item, src, at))?;
+    ok(item.expect("successful JSON read"))
+}
+
+// Synchronous entry points for native callers with Serde records.
+#[cfg(feature = "serde-records")]
+#[doc(hidden)]
+pub fn read_message<T: Decode>(&[u8] bytes) -> result<T, text> {
+    read_bytes(std::sync::Arc::from(bytes))
+}
+
+#[cfg(feature = "serde-records")]
+#[path = "json_output.rs"]
+mod output;
+
+// Serialize a compatible host record directly into the output stream.
+#[cfg(feature = "serde-records")]
+#[doc(hidden)]
+pub fn write_message<T: serde::Serialize>(
+    &mut dyn std::io::Write target,
+    &T value,
+) -> result<(), text> {
+    output::write(target, value)
+}
+
+// Escape each field or index and join the parts into a JSON pointer.
+pub async fn rv_pointer_text(super::RvList<text> parts) -> text {
+    syntax::rv_pointer_text(syntax::RvList::from_shared(parts.into_shared()))
+}
+
+// Validate a JSON pointer and return its unescaped components.
+pub async fn rv_pointer_parts(text pointer) -> result<super::RvList<text>, text> {
+    syntax::rv_pointer_parts(pointer).map(|parts| super::RvList::from_shared(parts.into_shared()))
+}
+
+#[cfg(feature = "serde-records")]
+#[path = "json_tree.rs"]
+mod tree;
+
+// Decode an existing node and preserve the field path of any failure.
+#[cfg(feature = "serde-records")]
+fn typed_tree<T: Decode>(&mut option<T> target, Value item) -> syntax::rv__Read {
+    match events::read(tree::Tree(&item)) {
+        ok(value) => {
+            *target = some(value);
+            syntax::rv__Read(0, none(), false, syntax::RvList::new(Vec::new()))
+        }
+        err((cause, events)) => syntax::rv__Read(
+            unwrap_or(cause.at, 0),
+            some(cause.detail),
+            false,
+            syntax::RvList::new(events),
+        ),
+    }
+}
+
+// Build a typed record from a parsed JSON value.
+pub async fn rv_from_value<T: Decode>(Value value) -> result<T, text> {
+    let mut item = none();
+    bind_value(value, &mut |selected| typed_tree(&mut item, selected))?;
+    ok(item.expect("successful JSON conversion"))
+}
+
+// Decode only the subtree selected by the pointer.
+pub async fn rv_decode_at<T: Decode>(Value value, text pointer) -> result<T, text> {
+    let mut item = none();
+    bind_at(value, pointer, &mut |selected| {
+        typed_tree(&mut item, selected)
+    })?;
+    ok(item.expect("successful JSON selection"))
+}

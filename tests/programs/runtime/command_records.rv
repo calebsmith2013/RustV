@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run in the standalone kit's private fixture directory. The test exercises
+// generated field bindings, buffered files and local messages in one process.
+use std bytes;
+use std cli;
+use std compression;
+use std csv;
+use std docopt;
+use std dotenv;
+use std env;
+use std fs;
+use std io;
+use std json;
+use std process;
+use std regex;
+use std storage;
+use std streams;
+use std terminal;
+use std toml;
+
+csv struct Item(text name, int count);
+json struct Order(text name, int count);
+
+// Share one typed schema across the editable settings and the saved snapshot.
+fn records() -> result<unit> {
+    let values = dotenv.parse("LABEL=\"tape\"\n")?;
+    let label = option_ok_or(map_get(values,"LABEL"),"missing label")?;
+    let pattern = regex.compile("^[a-z]+$")?;
+    if !regex.is_match(pattern,label) { return err("label"); }
+    let order: Order = toml.decode("name = 'tape'\ncount = 7\n")?;
+    let items = csv.decode::<Item>("count,name\r\n7,tape\r\n")?;
+    if list_len(items) != 1 || items[0].count != order.count || items[0].name != label {
+        return err("named column order");
+    }
+    let file = path("order.zst");
+    if fs.entry_exists(file)? { return err("snapshot already exists"); }
+    json.store_zstd(file,order,4096,16384)?;
+    let copy: Order = json.read_zstd(file,4096,16384)?;
+    if copy.name != order.name || copy.count != 7 { return err("snapshot"); }
+    if !is_err(json.read_zstd::<Order>(file,1,16384)) { return err("snapshot size limit"); }
+    let stamp = fs.file_stamp(file)?;
+    let wire = fs.read_stamped(file,stamp,4096)?;
+    if bytes.len(wire) == 0 { return err("empty snapshot"); }
+    let body = json.encode(json.value(copy)?);
+    let app = "rustv.command.test";
+    storage.save(app,"latest",body)?;
+    if storage.load(app,"latest")? != some(body) || !storage.remove(app,"latest")? {
+        return err("saved record");
+    }
+    let packed = compression.gzip(b"seven",5)?;
+    if is_ok(compression.gunzip(packed,4)) { return err("gzip size limit"); }
+    let result = streams.transfer(streams.from_bytes(compression.gunzip(packed,5)?),streams.sink())?;
+    if streams.contents(result.output) != b"seven" { return err("stream data"); }
+    ok(())
+}
+
+// The serial command must be woken by both a real timer and a ready peer.
+fn local_messages() -> result<unit> {
+    let address = path("channel/order");
+    let some(listener) = io.local_bind(address)? else { return err("channel already open"); };
+    if is_some(io.local_accept(listener,2)?) { return err("unexpected peer"); }
+    let some(client) = io.local_connect(address,5000)? else { return err("connect"); };
+    let some(peer) = io.local_accept(listener,5000)? else { return err("accept"); };
+    io.local_timeout(peer,5000);
+    io.local_write_line(client,"seven")?;
+    if io.local_read_line(peer,5)? != some("seven") { return err("message"); }
+    ok(())
+}
+
+// The runner redirects both streams and selects an isolated storage root.
+fn main() -> result<unit> {
+    if env.get("RUSTV_STORAGE_DIR") == none() { return err("use the standalone SDK fixture"); }
+    if terminal.with_screen(|| err("unexpected screen"))? { return err("redirected screen"); }
+    let ok(flags) = docopt.parse("Usage: items [-v]\n",["-v"],false,none())
+        else { return err("usage"); };
+    if !docopt.flag(flags,"-v") { return err("short flag"); }
+    let mode = cli.command("items","1","record checks",[]);
+    if !is_ok(cli.parse(mode,[])) { return err("empty command"); }
+    if !fs.exists(process.executable()?)? { return err("executable"); }
+    records()?;
+    local_messages()?;
+    print("records and local streams");
+    ok(())
+}

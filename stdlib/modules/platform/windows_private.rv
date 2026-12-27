@@ -1,7 +1,7 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Windows handles and descriptors for private SDK files and local pipes.
-#[path = "windows_security.rs"]
-mod system;
+// Windows handles and descriptors for private SDK files and local pipes.
+mod system { include!(concat!(env!("RUSTV_CORE_DIR"), "/windows_security.rs")); }
 
 use crate::fs_write::rustv;
 use std::{
@@ -16,6 +16,7 @@ use system::*;
 struct LocalAllocation(Raw);
 
 impl Drop for LocalAllocation {
+    // Release the local allocation exactly once when the descriptor leaves scope.
     fn drop(&mut self) {
         // SAFETY: this guard owns one allocation returned by a Windows API.
         unsafe {
@@ -24,22 +25,24 @@ impl Drop for LocalAllocation {
     }
 }
 
-pub(super) fn wide_path(path: &Path) -> io::Result<Vec<u16>> {
-    let mut name: Vec<_> = path.as_os_str().encode_wide().collect();
+// Convert a native path to UTF-16 and reject embedded terminators.
+pub(super) fn wide_path(&Path path) -> io::Result<list<u16>> {
+    let mut name: list<_> = path.as_os_str().encode_wide().collect();
     if name.contains(&0) {
-        return Err(io::ErrorKind::InvalidInput.into());
+        return err(io::ErrorKind::InvalidInput.into());
     }
-    name.push(0);
-    Ok(name)
+    push(name, 0);
+    ok(name)
 }
 
-pub(crate) fn user_sid() -> io::Result<String> {
+// Read the current process user identifier through its access token.
+pub(crate) fn user_sid() -> io::Result<text> {
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     let mut token = ptr::null_mut();
     // SAFETY: request query access to the current process only. Success
     // transfers a new, closeable handle to the guard.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
-        return Err(io::Error::last_os_error());
+        return err(io::Error::last_os_error());
     }
     let token = unsafe { OwnedHandle::from_raw_handle(token) };
     let mut size = 0;
@@ -54,10 +57,10 @@ pub(crate) fn user_sid() -> io::Result<String> {
         );
     }
     if size < size_of::<TokenUser>() as u32 {
-        return Err(io::Error::last_os_error());
+        return err(io::Error::last_os_error());
     }
     let capacity = size;
-    let mut words = vec![0usize; (capacity as usize).div_ceil(size_of::<usize>())];
+    let mut words = list![0usize; (capacity as usize).div_ceil(size_of::<usize>())];
     // SAFETY: the buffer has pointer alignment and capacity bytes for the
     // TOKEN_USER and the SID. Its contents stay live through conversion.
     unsafe {
@@ -69,23 +72,23 @@ pub(crate) fn user_sid() -> io::Result<String> {
             &mut size,
         ) == 0
         {
-            return Err(io::Error::last_os_error());
+            return err(io::Error::last_os_error());
         }
         if size > capacity || size < size_of::<TokenUser>() as u32 {
-            return Err(io::ErrorKind::InvalidData.into());
+            return err(io::ErrorKind::InvalidData.into());
         }
         sid_text((*words.as_ptr().cast::<TokenUser>()).sid)
     }
 }
 
 // SAFETY: sid must come from a live access token or security descriptor.
-unsafe fn sid_text(sid: Raw) -> io::Result<String> {
+unsafe fn sid_text(Raw sid) -> io::Result<text> {
     if sid.is_null() {
-        return Err(io::ErrorKind::InvalidData.into());
+        return err(io::ErrorKind::InvalidData.into());
     }
     let mut text = ptr::null_mut();
     if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 {
-        return Err(io::Error::last_os_error());
+        return err(io::Error::last_os_error());
     }
     let _allocation = LocalAllocation(text.cast());
     // SAFETY: on success the OS supplies a NUL-terminated wide string.
@@ -100,7 +103,7 @@ unsafe fn sid_text(sid: Raw) -> io::Result<String> {
 
 // SAFETY: the entry and owner must belong to the live descriptor.
 // Only ordinary allowed entries place a SID after the header and mask.
-unsafe fn grant_owner(entry: *const Ace, owner: Raw) -> (bool, bool, bool) {
+unsafe fn grant_owner(*const Ace entry, Raw owner) -> (bool, bool, bool) {
     let size = usize::from(unsafe { (*entry).size });
     if unsafe { (*entry).kind } != 0 || size < 16 {
         return (false, false, false);
@@ -124,7 +127,8 @@ unsafe fn grant_owner(entry: *const Ace, owner: Raw) -> (bool, bool, bool) {
     }
 }
 
-pub fn owner_only(path: &Path) -> io::Result<bool> {
+// Check ownership and the access list on a named private entry.
+pub fn owner_only(&Path path) -> io::Result<bool> {
     let name = wide_path(path)?;
     let current = user_sid()?;
     let (mut owner, mut acl, mut descriptor) = (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
@@ -143,31 +147,32 @@ pub fn owner_only(path: &Path) -> io::Result<bool> {
             &mut descriptor,
         );
         if code != 0 {
-            return Err(io::Error::from_raw_os_error(code as i32));
+            return err(io::Error::from_raw_os_error(code as i32));
         }
         let _descriptor = LocalAllocation(descriptor);
         if owner.is_null() || acl.is_null() || sid_text(owner)? != current {
-            return Ok(false);
+            return ok(false);
         }
         for index in 0..(*acl).count {
             let mut entry = ptr::null_mut();
             if GetAce(acl, u32::from(index), &mut entry) == 0 {
-                return Err(io::Error::last_os_error());
+                return err(io::Error::last_os_error());
             }
             let entry = entry.cast::<Ace>();
             if !rustv::rv__private_grant((*entry).kind.into(), || grant_owner(entry, owner)) {
-                return Ok(false);
+                return ok(false);
             }
         }
     }
-    Ok(true)
+    ok(true)
 }
 
+// Keep the owner-only descriptor alive through the creation callback.
 pub fn with_attributes<T>(
-    operation: impl FnOnce(&mut SecurityAttributes) -> io::Result<T>,
+    impl FnOnce(&mut SecurityAttributes) -> io::Result<T> operation,
 ) -> io::Result<T> {
     let sddl = rustv::rv__private_descriptor(user_sid()?);
-    let encoded: Vec<_> = sddl.encode_utf16().chain([0]).collect();
+    let encoded: list<_> = sddl.encode_utf16().chain([0]).collect();
     let mut descriptor = ptr::null_mut();
     // SAFETY: the text is NUL terminated and the descriptor pointer is
     // writable. The descriptor lives until the synchronous call returns.
@@ -180,7 +185,7 @@ pub fn with_attributes<T>(
         )
     } == 0
     {
-        return Err(io::Error::last_os_error());
+        return err(io::Error::last_os_error());
     }
     let _owned = LocalAllocation(descriptor);
     let mut attributes = SecurityAttributes {
@@ -191,7 +196,8 @@ pub fn with_attributes<T>(
     operation(&mut attributes)
 }
 
-pub fn owned_pipe(handle: Raw) -> io::Result<bool> {
+// Compare the pipe owner with the current process user.
+pub fn owned_pipe(Raw handle) -> io::Result<bool> {
     let current = user_sid()?;
     let (mut owner, mut descriptor) = (ptr::null_mut(), ptr::null_mut());
     // SAFETY: the caller keeps the pipe open through this synchronous
@@ -208,17 +214,18 @@ pub fn owned_pipe(handle: Raw) -> io::Result<bool> {
             &mut descriptor,
         );
         if code != 0 {
-            return Err(io::Error::from_raw_os_error(code as i32));
+            return err(io::Error::from_raw_os_error(code as i32));
         }
         let _owned = LocalAllocation(descriptor);
-        Ok(!owner.is_null() && sid_text(owner)? == current)
+        ok(!owner.is_null() && sid_text(owner)? == current)
     }
 }
 
-#[cfg(feature = "full")]
-pub fn protect(data: &[u8], encrypt: bool) -> io::Result<Vec<u8>> {
+// Use the current user’s data protection service without UI prompts.
+#[cfg(all(feature = "full", not(rustv_command_sdk)))]
+pub fn protect(&[u8] data, bool encrypt) -> io::Result<list<u8>> {
     let input = Blob {
-        size: u32::try_from(data.len()).map_err(io::Error::other)?,
+        size: u32::try_from(len(data)).map_err(io::Error::other)?,
         data: data.as_ptr().cast_mut(),
     };
     let mut output = Blob {
@@ -251,15 +258,15 @@ pub fn protect(data: &[u8], encrypt: bool) -> io::Result<Vec<u8>> {
         }
     };
     if ok == 0 {
-        return Err(io::Error::last_os_error());
+        return err(io::Error::last_os_error());
     }
     let _owned = LocalAllocation(output.data.cast());
     if output.size == 0 {
-        return Ok(Vec::new());
+        return ok(Vec::new());
     }
     if output.data.is_null() || output.size as usize > isize::MAX as usize {
-        return Err(io::ErrorKind::InvalidData.into());
+        return err(io::ErrorKind::InvalidData.into());
     }
     // SAFETY: the nonempty result remains allocated through this copy.
-    Ok(unsafe { std::slice::from_raw_parts(output.data, output.size as usize) }.to_vec())
+    ok(unsafe { std::slice::from_raw_parts(output.data, output.size as usize) }.to_vec())
 }
