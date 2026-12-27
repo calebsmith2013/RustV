@@ -89,6 +89,17 @@ fn test_lab_provenance() -> result<unit> {
     test.expect(a.measured_checks == 1 && a.check_trials == 0, "measured miss");
     test.expect(partial.checks[0].measured && !partial.checks[1].measured, "unrun check");
     test.expect(partial.entries[1].check_trials == 0, "indirect hit cannot support another check");
+    test.equal(partial.checks[0].plan, "unknown");
+    test.equal(partial.checks[1].plan, "unknown");
+    let mut planned = catalog;
+    let mut entry = catalog.suites[0];
+    entry.properties = some(["first"]);
+    planned.suites = [entry];
+    let pending = directory(api, planned, shown, map<text, Suite>(), rules);
+    test.expect(pending.checks[0].plan == "generated" && pending.checks[1].plan == "fixed",
+                "input type comes from the catalog before execution");
+    test.expect(pending.checks[0].status == "pending" && !pending.checks[1].measured,
+                "a plan supplies no execution evidence");
     let html = directory_data(partial);
     test.expect(!text_contains(html, "<script>") && text_contains(html, "&lt;/div&gt;&amp;&lt;script&gt;"), "escape JSON text");
     put(results, "second", Check(false, some("9"), "failure", some(["demo.a"]), some(1), some(["demo.a"]), none()));
@@ -126,7 +137,9 @@ fn test_lab_provenance() -> result<unit> {
     suite.source = catalog.suites[0].source;
     put(reports, suite.name, suite);
     shown.source_id = some("old");
-    let stale = directory(api, catalog, shown, reports, rules);
+    let stale = directory(api, planned, shown, reports, rules);
+    test.expect(stale.checks[0].plan == "generated" && stale.checks[1].plan == "fixed",
+                "stale results cannot change the current plan");
     test.expect(stale.source == "stale" && stale.reached == 0 && stale.totals.passed == 0, "stale results");
     test.expect(stale.entries[0].check_trials == 0 && stale.entries[0].measured_checks == 0,
                 "stale measurements");

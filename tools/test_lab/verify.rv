@@ -34,7 +34,7 @@ fn verify_case(Rule rule, option<Suite> planned, option<Suite> tested) -> result
         return err("no input property");
     }
     let some(results) = run.results else { return err("missing results"); };
-    let evidence = assessment(rule, map_get(results, rule.check));
+    let evidence = assessment(rule, map_get(results, rule.check), expected.properties);
     if evidence.status != "passed" { return err("case did not pass"); }
     if !evidence.measured { return err("no trial measurements"); }
     ok(evidence)

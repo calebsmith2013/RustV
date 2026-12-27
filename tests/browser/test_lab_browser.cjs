@@ -28,6 +28,31 @@ async function saveRun(page, format) {
     return fs.readFileSync(name, "utf8");
 }
 
+async function reviewInputPlans(page) {
+    await page.goto(pathToFileURL("safety-plans.html").href);
+    await page.click('#lab-nav [data-pane="safety"]');
+    const rows = page.locator("#index-items .index-row");
+    await page.selectOption("#index-plan", "fixed");
+    assert.equal(await rows.count(), 1);
+    assert.match(await rows.textContent(), /test_postgres_transactions.*Fixed example/);
+    await page.selectOption("#index-plan", "generated");
+    assert.equal(await rows.count(), 3);
+    await page.selectOption("#index-trial", "unknown");
+    assert.equal(await rows.count(), 2);
+    await page.selectOption("#index-status", "failed");
+    assert.match(await rows.textContent(), /test_postgres_row_bounds.*Generated inputs/);
+    assert.equal(await rows.locator(".inputs").textContent(), "—");
+    await page.selectOption("#index-status", "pending");
+    assert.match(await rows.textContent(), /test_postgres_authentication.*Generated inputs/);
+    await page.selectOption("#index-plan", "fixed");
+    assert.equal(await rows.count(), 0);
+    await page.click("#index-clear");
+    assert.equal(await rows.count(), 4);
+    assert.equal(await page.inputValue("#index-plan"), "all");
+    await page.click('#lab-nav [data-pane="functions"]');
+    assert.equal(await page.isVisible("#index-plan"), false);
+}
+
 async function reviewSafetyTrials(page) {
     await page.goto(pathToFileURL("safety-trials.html").href);
     const tab = key => page.click('#lab-nav [data-pane="' + key + '"]');
@@ -371,6 +396,7 @@ async function test(browser) {
     assert.equal(await page.locator(".inspector:visible li:focus").count(), 1);
     await page.setViewportSize({width: 1280, height: 800});
     await reviewSafetyTrials(page);
+    await reviewInputPlans(page);
     await page.goto(pathToFileURL("legacy.html").href);
     await reviewIndex(page);
     await page.reload();

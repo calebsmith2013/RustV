@@ -134,6 +134,12 @@
                 <option value="unverified">Needs verification</option>
               </optgroup>
             </select>
+            <select id="index-plan" aria-label="Filter safety checks by input type" hidden>
+              <option value="all">All input types</option>
+              <option value="generated">Generated inputs</option>
+              <option value="fixed">Fixed examples</option>
+              <option value="unknown">Unknown type</option>
+            </select>
             <select id="index-trial" aria-label="Filter safety checks by trial hits" hidden>
               <option value="all">All trial evidence</option>
               <option value="full">All functions hit</option>

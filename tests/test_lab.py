@@ -408,6 +408,29 @@ def verify_safety_trials(work, original):
         assert (work / "build/contracts/index.html").read_text(encoding="utf-8") == page
         if "--browser" in sys.argv:
             (work / "safety-trials.html").write_text(page, encoding="utf-8")
+        # A property can fail before its first input or have no result.
+        # Only a catalog with a property list can identify fixed examples.
+        fixed = "test_postgres_transactions"
+        missing = "test_postgres_authentication"
+        early = "test_postgres_row_bounds"
+        mixed = dict(suite, properties=[name for name in cases if name != fixed])
+        partial = dict(results)
+        del partial[missing]
+        partial[early] = dict(passed=False, detail="setup failed")
+        partial[fixed] = dict(passed=True, detail="")
+        path.write_text(json.dumps(dict(catalog, suites=[mixed])), encoding="utf-8")
+        run = dict(shown, suites=[dict(mixed, passed=False, results=partial)])
+        source.write_text(json.dumps(run), encoding="utf-8")
+        subprocess.run([LAB, "--export", source], cwd=work, check=True, capture_output=True, timeout=45)
+        page = (work / "build/contracts/index.html").read_text(encoding="utf-8")
+        data = json.loads(unescape(page.split("<div id='index-data' hidden>", 1)[1].split("</div>", 1)[0]))
+        checks = {item["check"]: item for item in data["checks"]}
+        assert checks[fixed]["plan"] == "fixed" and checks[fixed]["status"] == "passed"
+        assert checks[missing]["plan"] == "generated" and checks[missing]["status"] == "pending"
+        assert checks[early]["plan"] == "generated" and checks[early]["status"] == "failed"
+        assert not any(checks[key]["measured"] for key in (fixed, missing, early))
+        if "--browser" in sys.argv:
+            (work / "safety-plans.html").write_text(page, encoding="utf-8")
     finally:
         path.write_bytes(original)
 

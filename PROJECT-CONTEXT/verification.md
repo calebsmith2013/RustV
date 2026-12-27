@@ -1049,6 +1049,13 @@ or every kernel case. Test Lab accepts older reports without that list.
 Run `python3 tests/contract_runner.py` and `python3 tests/test_lab.py`
 after changing the trial protocol.
 
+In Test Lab, `tools/test_lab/evidence.rv` derives each safety check's
+input type from the current suite's `properties` list. A missing list
+leaves the type unknown. Keep the plan independent of the input count
+because a generated test can fail during setup. Run
+`python3 tests/test_lab.py --browser` after rebuilding Test Lab to
+check the combined filters and the offline report.
+
 The runner records optional `batch_times` in whole milliseconds from the
 monotonic clock around each batch. Keep compilation and fixtures with the
 group because suites share that work. Test Lab accepts older reports and

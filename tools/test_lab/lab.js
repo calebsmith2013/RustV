@@ -206,9 +206,14 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!check.sampled.length) return 'none';
     return check.sampled.length === check.names.length ? 'full' : 'partial';
   }
+  function planLabel(check) {
+    if (check.plan === 'generated') return 'Generated inputs';
+    if (check.plan === 'fixed') return 'Fixed example';
+    return 'Unknown input type';
+  }
   function trialDetail(check, name) {
     if (check.status === 'pending') return 'Not run';
-    if (!check.measured) return check.inputs ? 'No trial data' : 'Fixed example or no input recorded';
+    if (!check.measured) return check.inputs ? 'No trial data' : 'No inputs recorded';
     if (check.sampled.includes(name)) return 'Hit during input trials';
     if (check.observed.includes(name)) return 'Hit only outside input trials';
     return 'No hit in this check';
@@ -260,7 +265,7 @@ document.addEventListener('DOMContentLoaded', () => {
     for (const check of safety) {
       const button = element('button', 'check-link');
       const description = element('span', '', check.title);
-      description.append(element('small', 'index-trials', trialDetail(check, name)));
+      description.append(element('small', 'index-trials', planLabel(check) + ' · ' + trialDetail(check, name)));
       button.append(evidencePill(check.status), description);
       button.title = check.suite + ' · ' + check.check;
       button.onclick = () => visitSafety(check);
@@ -343,7 +348,7 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#view-title').textContent = suites ? 'Test suites' : safety ? 'Safety checks' : 'Function index';
     if (suites || !directory) return;
     $('#function-head').hidden = safety;
-    $('#safety-head').hidden = $('#index-trial').hidden = !safety;
+    $('#safety-head').hidden = $('#index-plan').hidden = $('#index-trial').hidden = !safety;
     $('#index-safety').hidden = $('#index-execution').hidden = $('#index-group').hidden = safety;
     for (const value of ['partial', 'missing']) $('#index-status option[value="' + value + '"]').hidden = safety;
     $('#groups-title').textContent = safety ? 'Categories' : 'Modules';
@@ -403,12 +408,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const state = $('#index-safety').value, execution = $('#index-execution').value;
     const source = safety ? directory.checks : directory.entries;
     paintSummary(safety);
-    const trials = $('#index-trial').value;
+    const plan = $('#index-plan').value, trials = $('#index-trial').value;
     matches = source.filter(item => {
       if (moduleName && moduleName !== (safety ? item.category : item.api.module)) return false;
       if (result !== 'all' && result !== (safety ? item.status : item.result)) return false;
       if (!safety && !inArea(item, area)) return false;
       if (!safety && execution !== 'all' && item.execution !== execution) return false;
+      if (safety && plan !== 'all' && item.plan !== plan) return false;
       if (safety && trials !== 'all' && trialState(item) !== trials) return false;
       if (!safety && !safetyMatch(item, state)) return false;
       return words.every(word => item.search.includes(word));
@@ -438,11 +444,11 @@ document.addEventListener('DOMContentLoaded', () => {
       const line = element('button', 'index-row');
       const first = element('span', 'item-name');
       if (safety) {
-        first.append(element('strong', '', item.title), element('small', '', item.suite + ' · ' + item.check));
+        first.append(element('strong', '', item.title), element('small', '', item.suite + ' · ' + item.check + ' · ' + planLabel(item)));
         const result = element('span', 'check-result');
         result.append(evidencePill(item.status), trialCount(item.measured, item.sampled.length, item.names.length));
         line.append(first, element('span', 'category', item.category),
-          element('span', 'inputs', item.status === 'pending' ? '—' : item.inputs || 'Fixed'), result);
+          element('span', 'inputs', item.inputs || '—'), result);
         line.onclick = () => visitSafety(item);
       } else {
         first.append(element('strong', '', item.api.name), element('small', '', item.api.family + ' · ' + item.api.module));
@@ -483,7 +489,7 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#module-search').oninput = modules;
   $('#call-search').oninput = filterIndex;
   $('#index-group').onchange = () => { moduleName = ''; modules(); filterIndex(); };
-  for (const id of ['status', 'safety', 'trial', 'execution']) $('#index-' + id).onchange = filterIndex;
+  for (const id of ['status', 'safety', 'plan', 'trial', 'execution']) $('#index-' + id).onchange = filterIndex;
   $('#index-clear').onclick = () => { showPane(pane); $('#call-search').focus(); };
   $('#index-prev').onclick = () => { if (page) { page--; renderPage(); } };
   $('#index-next').onclick = () => { if ((page + 1) * pageSize < matches.length) { page++; renderPage(); } };

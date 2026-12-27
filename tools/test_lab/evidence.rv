@@ -6,7 +6,7 @@ use std text;
 
 struct Rule(text category, text suite, text check, list<text> names, text title);
 json struct Assessment(text category, text suite, text check, list<text> names, text title,
-                       text status, int inputs, list<text> observed, list<text> sampled, bool measured);
+                       text plan, text status, int inputs, list<text> observed, list<text> sampled, bool measured);
 json struct ResultCounts(int cases, int passed, int failed);
 struct Evidence(ResultCounts tests, ResultCounts safety, int hits, int trials,
                 int measured_checks, int check_trials);
@@ -82,8 +82,15 @@ fn count_status(ResultCounts counts) -> text {
     "pending"
 }
 
+// The current catalog defines the input plan even for a pending case.
+// A missing property list in an older catalog gives no information.
+fn input_plan(text name, option<list<text>> properties) -> text {
+    let some(names) = properties else { return "unknown"; };
+    if list_contains(names, name) { "generated" } else { "fixed" }
+}
+
 // Restrict execution evidence to the named functions in this exact case.
-fn assessment(Rule rule, option<Check> outcome) -> Assessment {
+fn assessment(Rule rule, option<Check> outcome, option<list<text>> properties) -> Assessment {
     let mut hits = list<text>();
     let mut sampled = list<text>();
     let mut inputs = 0;
@@ -101,7 +108,8 @@ fn assessment(Rule rule, option<Check> outcome) -> Assessment {
         }
     }
     let state = count_status(add_case(empty_counts(), outcome));
-    Assessment(rule.category, rule.suite, rule.check, rule.names, rule.title, state, inputs, hits, sampled, measured_trials)
+    Assessment(rule.category, rule.suite, rule.check, rule.names, rule.title,
+               input_plan(rule.check, properties), state, inputs, hits, sampled, measured_trials)
 }
 
 // Only current cases and their exact references supply test results.
@@ -146,7 +154,7 @@ fn collect_evidence(Report catalog, map<text, Suite> reports, list<Rule> rules)
             // Keep reviewed cases separate from all other hits. A failing
             // trial still reached the target, and a passing example may
             // have no per-trial measurement at all.
-            let reviewed = assessment(rule, outcome);
+            let reviewed = assessment(rule, outcome, suite.properties);
             let sampled = set_from(reviewed.sampled);
             push(assessments, reviewed);
             for target in rule.names {

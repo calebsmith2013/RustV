@@ -84,6 +84,14 @@ WAVE tag. Search for `test_mssql_table_limits` to compare the row and
 cell limits. Open a check to see its test, the functions it covers and
 the result for the selected run.
 
+In **Safety**, use **All input types** to show **Fixed examples**
+or **Generated inputs**. The catalog identifies the type before a run.
+Older catalogs without a list of properties show **Unknown type**.
+To find generated checks that still need measurements, combine
+**Generated inputs** with **No trial data**. Choose **Not run** to
+limit the list to pending checks. A dash in the input column means
+the report has no positive input count.
+
 **Trial hits** counts reviewed cases per function in **Functions** and
 named functions per case in **Safety**. For example, if a case checks two
 functions and only one ran during an input trial, choose **Some functions
