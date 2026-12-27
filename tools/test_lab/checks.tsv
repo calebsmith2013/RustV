@@ -1771,3 +1771,6 @@ Limits	stdlib.raster_svg_geometry	test_svg_mask_regions	raster.decode_svg	Inters
 Limits	stdlib.raster_svg_geometry	test_svg_mask_depth	raster.decode_svg	Preserve the visible area through six nested masks and reject the seventh at the surface limit
 Integrity	kernel.presentation	test_kernel_quarter_turns	kernel.sdl_rotate kernel.sdl_rotation	Check all quarter turns and flips on padded one-byte and four-byte pixels, including short buffers
 Limits	kernel.presentation	test_kernel_nearest_rotation	kernel.sdl_rotate	Compare clipped nearest samples with integer coordinates and reject nonfinite centers and invalid rotations
+Integrity	kernel.scale	test_kernel_nearest_strides	kernel.sdl_nearest	Compare all eight pixel widths on padded rows with exact and one-byte-short spans
+Limits	kernel.scale	test_kernel_nearest_drift	kernel.sdl_nearest	Locate the exact fixed-point transition on both sides of 190-fold enlargement
+Integrity	kernel.scale	test_kernel_bilinear_grid	kernel.sdl_bilinear	Check each channel at exact sample centers with and without vertical rounding and neighbor reuse

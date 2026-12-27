@@ -3997,6 +3997,13 @@ It checks short input and output buffers before comparing the pixels.
 The nearest-sample test rotates a seven-by-seven grid into a larger
 square and checks the untouched corners as well as the sampled colors.
 
+Run `python3 tools/contracts.py kernel.scale --stage 2 --seed 1627137 --cases 512`
+to check [image scaling](../tests/contracts/kernel/scale.rv). The tests
+compare every byte of the scaled pixels and verify that row padding
+stays intact. They also check both input and output sizes one byte
+below the minimum. At 190× zoom, fixed-point rounding delays the first
+color change by one pixel. The tests check 189× and 191× as well.
+
 Run `python3 tools/contracts.py kernel.render --stage 2 --seed 1539137 --cases 1024`.
 The [sprite trials](../tests/contracts/kernel/render.rv) check all seven
 blend modes with the exact visible pixel budget and one pixel less.

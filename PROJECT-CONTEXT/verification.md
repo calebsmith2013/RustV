@@ -3119,6 +3119,15 @@ with the quarter turns this reached all 96 lines and 60 outcomes of
 `python3 tests/sdk/kernel_byte_order.py kernel.presentation --stage 2 --seed 1616137 --cases 512`
 with the PowerPC64 tools to check byte and word copies on big endian.
 
+`python3 tools/contracts.py kernel.scale --stage 2 --seed 1627137 --cases 512 --sdk-coverage --timeout 1200`
+reached the 103 lines and 50 outcomes of all six functions in `scale.rv`.
+The independent checks use row strides with three bytes of padding,
+a two-pixel source at 189× to 191× zoom and a bilinear grid with
+weights in sixteenths. At 190×, the fixed-point step is 344, so
+`190 * 344 + 172` still selects pixel zero. Keep the equal-width case
+to check row copies, and run `python3 tests/sdk/kernel_byte_order.py kernel.scale --stage 2 --seed 1627137 --cases 512`
+to check the same byte sequences on PowerPC64.
+
 Run `python3 tools/contracts.py kernel.video kernel.packed --stage 2 --cases 512 --seed 1468137 --from-draw 0 --sdk-coverage --timeout 1200`.
 In `test_kernel_video_crops`, mark samples by visiting each pixel so
 the reference handles shared chroma independently of the row spans
