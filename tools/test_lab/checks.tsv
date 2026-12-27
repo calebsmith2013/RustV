@@ -1718,3 +1718,5 @@ Limits	stdlib.math	test_math_inverse_series	math.asin64 math.acos64	Compare inve
 Limits	kernel.frames	test_kernel_frame_spans	kernel.sdl_convert_frame kernel.sdl_frame_workspace kernel.sdl_pixel_bytes	Reject wrong frame sizes, transfer names and scratch bounds before writing and check exact RGB rows
 Integrity	kernel.frames	test_kernel_frame_planes	kernel.sdl_convert_frame kernel.sdl_frame_workspace	Check odd chroma edges without scratch and gray samples across full-range video conversions in two strips
 Limits	kernel.frames	test_kernel_frame_hdr	kernel.sdl_convert_frame kernel.sdl_frame_workspace kernel.sdl_pixel_bytes	Keep all ten P010 bits with neutral chroma and ignore the six padding bits in each word
+Integrity	kernel.render	test_kernel_stamp_windows	kernel.stamp_plan	Count clipped pixels and check half-pixel rounding, source offsets, tint and all seven blend modes
+Limits	kernel.render	test_kernel_stamp_limits	kernel.stamp_plan	Check full and empty frames, nonfinite positions and cleared geometry for all six stamp failures

@@ -2926,6 +2926,13 @@ The ink tests use additive blending to count overlapping rectangles.
 Keep the limit large enough for earlier items when testing an invalid
 final dimension. Test a one-pixel budget shortfall separately.
 
+In `test_kernel_stamp_windows`, count visible positions on each axis
+of a 7×6 frame independently of the SDL intersection routine. A source
+crop at (0.5, 1.5) touches the right and bottom after rounding.
+`test_kernel_stamp_limits` distinguishes a fully clipped success from
+each of six errors and checks for a cleared sampling window in both.
+Run `python3 tools/contracts.py kernel.render --stage 2 --cases 1024 --seed 1539137 --from-draw 0 --sdk-coverage --timeout 1200`.
+
 Run `python3 tools/contracts.py kernel.drawing --stage 2 --cases 4096 --seed 1023157 --sdk-coverage --timeout 1200`.
 The drawing suite checks separately rounded channels and compares the line
 stepper with rational interpolation. Replay zero checks every pair of endpoints

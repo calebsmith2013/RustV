@@ -3759,6 +3759,13 @@ samples. Grayscale must survive a change between full-range BT.601 and
 BT.709. The HDR check changes the six padding bits in each P010 word
 and verifies the three ten-bit output channels.
 
+Run `python3 tools/contracts.py kernel.render --stage 2 --seed 1539137 --cases 1024`.
+The [sprite trials](../tests/contracts/kernel/render.rv) check all seven
+blend modes with the exact visible pixel budget and one pixel less.
+Replay `0` for a negative half-pixel position and `12` for the last
+column. A sprite outside the frame should produce an empty plan with
+no error. A rejected sprite must also clear its crop, window and tint.
+
 Run `python3 tools/contracts.py kernel.samples kernel.resampling --stage 2 --cases 512 --seed 312561`.
 The [downmix test](../tests/contracts/kernel/samples.rv) checks each stereo
 channel against a wider calculation. The [resampling test](../tests/contracts/kernel/resampling.rv)
