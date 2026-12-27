@@ -491,6 +491,14 @@ def verify_safety_trials(work, original):
         page = (work / "build/contracts/index.html").read_text(encoding="utf-8")
         data = json.loads(unescape(page.split("<div id='index-data' hidden>", 1)[1].split("</div>", 1)[0]))
         by_key = {entry["key"]: entry for entry in data["entries"]}
+        assert by_key[connect]["topics"] == {
+            "Security": dict(checks=2, generated=2, reached=2, verified=2)}
+        assert by_key[execute]["topics"] == {
+            "Security": dict(checks=1, generated=1, reached=0, verified=0)}
+        assert by_key["postgres.columns"]["topics"] == {
+            "Input": dict(checks=1, generated=1, reached=0, verified=0)}
+        assert by_key["postgres.transaction"]["topics"] == {
+            "Integrity": dict(checks=1, generated=1, reached=0, verified=0)}
         assert by_key[connect]["check_trials"] == 2 and by_key[connect]["measured_checks"] == 2
         assert by_key[execute]["execution"] == "trial" and by_key[execute]["safety"] == "passed"
         assert by_key[execute]["check_trials"] == 0 and by_key[execute]["measured_checks"] == 1

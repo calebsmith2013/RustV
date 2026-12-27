@@ -8,12 +8,16 @@ struct Rule(text category, text suite, text check, list<text> names, text title)
 json struct Assessment(text category, text suite, text check, list<text> names, text title,
                        text plan, text status, int inputs, list<text> observed, list<text> sampled, bool measured);
 json struct ResultCounts(int cases, int passed, int failed);
+// For each function, count only checks that explicitly name it.
+// A hit survives a failed assertion. Verification also needs a generated
+// input plan, a passing result and a trial hit in that same check.
+json struct TopicCounts(int checks, int generated, int reached, int verified);
 struct Evidence(ResultCounts tests, ResultCounts safety, int hits, int trials,
-                int measured_checks, int check_trials);
+                int measured_checks, int check_trials, map<text, TopicCounts> topics);
 json struct FunctionReview(Declaration api, text key, text result, text safety, text execution,
                            ResultCounts tests, ResultCounts checks, int hits, int trials,
                            int measured_checks, int check_trials, list<text> suites,
-                           text area, text review);
+                           text area, text review, map<text, TopicCounts> topics);
 json struct Directory(list<FunctionReview> entries, list<Assessment> checks, bool complete,
                       int api_count, int omitted, text source, int referenced, int reached,
                       int tested, int protected_calls, ResultCounts totals);
@@ -119,7 +123,7 @@ fn collect_evidence(Report catalog, map<text, Suite> reports, list<Rule> rules)
     let mut data = map<text, Evidence>();
     let mut assessments = list<Assessment>();
     let mut summary_counts = empty_counts();
-    let empty = Evidence(empty_counts(), empty_counts(), 0, 0, 0, 0);
+    let empty = Evidence(empty_counts(), empty_counts(), 0, 0, 0, 0, map<text, TopicCounts>());
     let mut indexed = map<text, Rule>();
     for rule in rules { put(indexed, rule.suite + "/" + rule.check, rule); }
     for suite in catalog.suites {
@@ -161,7 +165,17 @@ fn collect_evidence(Report catalog, map<text, Suite> reports, list<Rule> rules)
                 let mut info = option_unwrap_or(map_get(data, target), empty);
                 info.safety = add_case(info.safety, outcome);
                 if reviewed.measured { info.measured_checks += 1; }
-                if set_contains(sampled, target) { info.check_trials += 1; }
+                let mut topics = info.topics;
+                let mut counts = option_unwrap_or(map_get(topics, rule.category), TopicCounts(0, 0, 0, 0));
+                counts.checks += 1;
+                if reviewed.plan == "generated" { counts.generated += 1; }
+                if set_contains(sampled, target) {
+                    info.check_trials += 1;
+                    counts.reached += 1;
+                    if reviewed.plan == "generated" && reviewed.status == "passed" { counts.verified += 1; }
+                }
+                put(topics, rule.category, counts);
+                info.topics = topics;
                 put(data, target, info);
             }
         }
@@ -213,7 +227,7 @@ fn directory(ApiSources api, Report catalog, Report shown, map<text, Suite> repo
     let mut tested = 0;
     let mut protected_calls = 0;
     let mut linked = 0;
-    let empty = Evidence(empty_counts(), empty_counts(), 0, 0, 0, 0);
+    let empty = Evidence(empty_counts(), empty_counts(), 0, 0, 0, 0, map<text, TopicCounts>());
     for key in names {
         let some(item) = map_get(declarations, key) else { continue; };
         let evidence = option_unwrap_or(map_get(data, key), empty);
@@ -228,7 +242,7 @@ fn directory(ApiSources api, Report catalog, Report shown, map<text, Suite> repo
             evidence.measured_checks, evidence.check_trials,
             option_unwrap_or(map_get(direct, key), list<text>()),
             if set_contains(referenced, key) { check_area(key) } else { "" },
-            option_unwrap_or(map_get(progress, key), "missing")));
+            option_unwrap_or(map_get(progress, key), "missing"), evidence.topics));
     }
     Directory(rows, checks, api.complete, map_len(api.calls), list_len(rules) - list_len(checks),
               source, linked, reached, tested, protected_calls, totals)

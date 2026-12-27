@@ -117,6 +117,39 @@ async function reviewSafetyTrials(page) {
     const counters = page.locator("#index-strip .index-tile strong");
     assert.equal(await counters.first().textContent(), "6");
     assert.equal(await counters.last().textContent(), "1");
+    // The selected topic only counts cases that reviewed this function.
+    // A passing call elsewhere cannot supply a trial hit in that category.
+    await page.selectOption("#index-topic", "Security");
+    assert.deepEqual(await counters.allTextContents(), ["6", "2", "2", "1"]);
+    assert.equal(await rows.count(), 1); // still restricted to unverified functions
+    assert.match(await rows.textContent(), /postgres\.execute/);
+    assert.match(await rows.locator(".topic-counts").textContent(), /1 generated · 0 hit · 0 verified/);
+    await page.selectOption("#index-safety", "all");
+    for (const [state, count, name] of [
+        ["all", 2, "connect"], ["verified", 1, "connect"], ["hit", 1, "connect"],
+        ["gaps", 1, "execute"], ["unverified", 1, "execute"], ["missing", 4, "query"],
+        ["examples", 0, ""], ["generated", 2, "execute"]
+    ]) {
+        await page.selectOption("#index-topic-state", state);
+        assert.equal(await rows.count(), count);
+        if (name) assert.ok((await page.textContent("#index-items")).includes("postgres." + name));
+        if (!count) assert.ok(await page.isDisabled("#copy-matches"));
+    }
+    await page.selectOption("#index-topic-state", "verified");
+    assert.match(await rows.locator(".topic-counts").textContent(), /2 generated · 2 hit · 2 verified/);
+    await page.selectOption("#index-topic", "Input");
+    assert.equal(await page.inputValue("#index-topic-state"), "all");
+    assert.equal(await rows.count(), 2);
+    assert.deepEqual(await counters.allTextContents(), ["6", "2", "2", "0"]);
+    await page.selectOption("#index-topic-state", "missing");
+    await page.fill("#call-search", "postgres.execute");
+    assert.equal(await rows.count(), 1);
+    assert.equal(await rows.locator(".topic-counts").textContent(), "No review tagged Input");
+    await page.click("#index-clear");
+    assert.equal(await page.inputValue("#index-topic"), "all");
+    assert.ok(await page.isHidden("#index-topic-state"));
+    assert.ok(await page.isHidden("#topic-note"));
+    await page.selectOption("#index-group", "review:stdlib");
     await page.selectOption("#index-safety", "verified");
     assert.equal(await rows.count(), 1);
     assert.match(await rows.textContent(), /postgres\.connect/);
@@ -156,6 +189,8 @@ async function reviewSafetyTrials(page) {
     assert.match(await page.textContent("#function-profile"), /Hit only outside input trials/);
     await page.keyboard.press("Escape");
     await tab("safety");
+    assert.ok(await page.isHidden("#index-topic"));
+    assert.ok(await page.isHidden("#index-topic-state"));
     for (const [mode, key, note] of [
         ["full", "authentication", "Trial hits · 1/1"], ["partial", "session", "Trial hits · 1/2"],
         ["none", "row_bounds", "Trial hits · 0/2"], ["unknown", "transactions", "No trial data"]

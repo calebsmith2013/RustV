@@ -134,6 +134,19 @@
                 <option value="unverified">Needs verification</option>
               </optgroup>
             </select>
+            <select id="index-topic" aria-label="Filter functions by review category" hidden>
+              <option value="all">All review categories</option>
+            </select>
+            <select id="index-topic-state" aria-label="Filter evidence in this category" hidden>
+              <option value="all">Has a review</option>
+              <option value="missing">No review in category</option>
+              <option value="generated">Has generated inputs</option>
+              <option value="examples">No generated inputs</option>
+              <option value="hit">Has a trial hit</option>
+              <option value="gaps">Missing trial hits</option>
+              <option value="verified">All passed with trial hits</option>
+              <option value="unverified">Needs verification</option>
+            </select>
             <select id="index-plan" aria-label="Filter safety checks by input type" hidden>
               <option value="all">All input types</option>
               <option value="generated">Generated inputs</option>
@@ -154,6 +167,7 @@
               <option value="unknown">No hit recorded</option>
             </select>
           </div>
+          <p id="topic-note" hidden></p>
           <div class="index-heading"><h2 id="results-title">All functions</h2><span id="result-total" role="status"></span><button type="button" id="index-clear">Clear filters</button></div>
           <div id="index-actions" class="review-actions">
             <span id="index-suites" role="status"></span>

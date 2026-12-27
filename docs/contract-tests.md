@@ -82,6 +82,20 @@ Read the three columns separately.
   tested inputs and conditions. It cannot certify arbitrary programs
   or prove the absence of vulnerabilities.
 
+To find bounds checks in **Functions**, choose **Tracked · Standard
+library** and change **All review categories** to **Limits**. Choose
+**No review in category** to see functions without a check tagged
+**Limits**. Some tests check bounds as part of another category. Open a
+row to read the assertions before deciding what to add.
+
+The summary counts functions in the selected area and module. A function
+with three matching checks counts once. Each row shows how many checks
+use generated inputs, reached that function during a trial and passed
+with both kinds of evidence. **All passed with trial hits** requires all
+matching checks to meet those conditions. The **Safety** column still
+covers every category. Use **Add to selection** or **Copy command** to
+run the suites that call the matching functions.
+
 In **Safety**, search for `test_kernel_wave_seek_limits` to inspect
 the signed stream bound. Input 4 leaves only three bytes for the four-byte
 WAVE tag. Search for `test_mssql_table_limits` to compare the row and

@@ -2864,6 +2864,14 @@ one inspector to the shared details region. Look up cases on `row.panel`
 so searches and comparisons include offscreen suites. The browser test
 also checks that selecting a previous suite reuses its original panel.
 
+The **Functions** review category filter counts explicit names in each
+check. In `tools/test_lab/evidence.rv`, a verified count needs a generated
+plan, a passing case and a hit in both probe lists during that case's
+input trials. Ignore stale reports. Older exports without category counts
+hide the filter. Keep per-target and whole-function totals separate.
+Reproduce with `python3 tests/test_lab.py --browser` and the RustV
+assertions in `tests/programs/runtime/test_lab_index.rv`.
+
 The [function index](../tools/test_lab/directory.rv) reads the compiler,
 editor and target catalogs alongside the suite list. After a successful
 refresh, both reflect the current checkout. [Evidence](../tools/test_lab/evidence.rv)

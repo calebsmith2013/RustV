@@ -265,7 +265,7 @@ document.addEventListener('DOMContentLoaded', () => {
     for (const check of safety) {
       const button = element('button', 'check-link');
       const description = element('span', '', check.title);
-      description.append(element('small', 'index-trials', planLabel(check) + ' · ' + trialDetail(check, name)));
+      description.append(element('small', 'index-trials', check.category + ' · ' + planLabel(check) + ' · ' + trialDetail(check, name)));
       button.append(evidencePill(check.status), description);
       button.title = check.suite + ' · ' + check.check;
       button.onclick = () => visitSafety(check);
@@ -302,13 +302,47 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#lab-nav [data-pane="safety"] span').textContent = directory.checks.length;
     showPane(pane, true);
   }
+  function currentTopic() {
+    const value = $('#index-topic').value;
+    return pane === 'functions' && value !== 'all' ? value : '';
+  }
+  function topicCounts(item, topic) {
+    return Object.hasOwn(item.topics, topic) ? item.topics[topic] : null;
+  }
+  function topicMatch(item, topic, state) {
+    const counts = topicCounts(item, topic);
+    if (state === 'missing') return !counts;
+    if (!counts) return false;
+    switch (state) {
+      case 'generated': return counts.generated > 0;
+      case 'examples': return counts.generated === 0;
+      case 'hit': return counts.reached > 0;
+      case 'gaps': return counts.reached < counts.checks;
+      case 'verified': return counts.verified === counts.checks;
+      case 'unverified': return counts.verified < counts.checks;
+      default: return true;
+    }
+  }
+  function topicDetail(item, topic) {
+    const counts = topicCounts(item, topic);
+    if (!counts) return 'No review tagged ' + topic;
+    const n = counts.checks;
+    return topic + ' · ' + n + (n === 1 ? ' check' : ' checks') +
+      ' · ' + counts.generated + ' generated · ' + counts.reached + ' hit · ' + counts.verified + ' verified';
+  }
   function paintSummary(safety) {
     const d = directory;
     const area = $('#index-group').value;
     const tracked = !safety && area.startsWith('review:');
-    const scope = tracked ? d.entries.filter(item =>
+    const topic = currentTopic();
+    const scope = tracked || topic ? d.entries.filter(item =>
       inArea(item, area) && (!moduleName || item.api.module === moduleName)) : [];
-    const tiles = tracked
+    const tiles = topic
+      ? [['Functions in scope', scope.length],
+         ['Tagged ' + topic, scope.filter(item => topicMatch(item, topic, 'all')).length],
+         ['With generated inputs', scope.filter(item => topicMatch(item, topic, 'generated')).length],
+         ['All verified', d.source === 'current' ? scope.filter(item => topicMatch(item, topic, 'verified')).length : '—']]
+      : tracked
       ? [['Tracked functions', scope.length],
          ['Reviewed functions', scope.filter(item => ['fixed', 'generated', 'verified'].includes(item.review)).length],
          ['All checks use inputs', scope.filter(item => safetyMatch(item, 'generated')).length],
@@ -358,6 +392,15 @@ document.addEventListener('DOMContentLoaded', () => {
       $('#call-search').value = $('#module-search').value = moduleName = '';
       for (const select of all('#explorer select')) select.value = 'all';
     }
+    const topics = $('#index-topic'), selected = topics.value;
+    // Older saved reports may have no per-category data. An empty
+    // category cannot stand in for a missing field.
+    const categories = directory.entries.every(item => item.topics)
+      ? [...new Set(directory.checks.map(item => item.category))].sort() : [];
+    topics.replaceChildren(new Option('All review categories', 'all'),
+      ...categories.map(topic => new Option(topic, topic)));
+    topics.hidden = safety || !categories.length;
+    topics.value = categories.includes(selected) ? selected : 'all';
     const group = $('#index-group'), current = group.value;
     const families = [...new Set(directory.entries.map(item => item.api.family))].sort();
     group.replaceChildren(new Option('All SDK areas', 'all'), ...families.map(f => new Option(f, f)));
@@ -407,6 +450,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const area = $('#index-group').value, result = $('#index-status').value;
     const state = $('#index-safety').value, execution = $('#index-execution').value;
     const source = safety ? directory.checks : directory.entries;
+    const topic = currentTopic(), topicState = $('#index-topic-state').value;
+    $('#index-topic-state').hidden = !topic;
+    const note = $('#topic-note');
+    note.hidden = !topic;
+    if (topic) note.textContent = 'Counts for ' + topic + ' cover the selected area and module. Each verified check passed and reached the function during input trials. The safety column includes all categories.';
     paintSummary(safety);
     const plan = $('#index-plan').value, trials = $('#index-trial').value;
     matches = source.filter(item => {
@@ -417,6 +465,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (safety && plan !== 'all' && item.plan !== plan) return false;
       if (safety && trials !== 'all' && trialState(item) !== trials) return false;
       if (!safety && !safetyMatch(item, state)) return false;
+      if (topic && !topicMatch(item, topic, topicState)) return false;
       return words.every(word => item.search.includes(word));
     });
     $('#results-title').textContent = moduleName || (safety ? 'All checks' : 'All functions');
@@ -452,6 +501,8 @@ document.addEventListener('DOMContentLoaded', () => {
         line.onclick = () => visitSafety(item);
       } else {
         first.append(element('strong', '', item.api.name), element('small', '', item.api.family + ' · ' + item.api.module));
+        const topic = currentTopic();
+        if (topic) first.append(element('small', 'topic-counts', topicDetail(item, topic)));
         const checks = element('span', 'check-result');
         checks.append(evidencePill(item.safety, 'No check', item.checks));
         if (item.checks.cases) checks.append(trialCount(item.measured_checks, item.check_trials, item.checks.cases));
@@ -489,7 +540,8 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#module-search').oninput = modules;
   $('#call-search').oninput = filterIndex;
   $('#index-group').onchange = () => { moduleName = ''; modules(); filterIndex(); };
-  for (const id of ['status', 'safety', 'plan', 'trial', 'execution']) $('#index-' + id).onchange = filterIndex;
+  $('#index-topic').onchange = () => { $('#index-topic-state').value = 'all'; filterIndex(); };
+  for (const id of ['status', 'safety', 'plan', 'trial', 'execution', 'topic-state']) $('#index-' + id).onchange = filterIndex;
   $('#index-clear').onclick = () => { showPane(pane); $('#call-search').focus(); };
   $('#index-prev').onclick = () => { if (page) { page--; renderPage(); } };
   $('#index-next').onclick = () => { if ((page + 1) * pageSize < matches.length) { page++; renderPage(); } };

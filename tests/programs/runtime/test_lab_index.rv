@@ -63,6 +63,11 @@ fn test_lab_catalog() -> result<unit> {
 
 // Results from a different case, suite source or source revision must never
 // be promoted to evidence for a current safety check.
+fn topic_counts(FunctionReview item, text topic) -> result<(int,int,int,int)> {
+    let some(n) = map_get(item.topics, topic) else { return err(item.key + " lacks " + topic); };
+    ok((n.checks, n.generated, n.reached, n.verified))
+}
+
 fn test_lab_provenance() -> result<unit> {
     let catalog = json.decode::<Report>("{\"suites\":[{\"name\":\"stdlib.demo\",\"source\":\"tests/contracts/stdlib/demo.rv\",\"cases\":[\"first\",\"second\"],\"calls\":[\"demo.a\",\"demo.b\"],\"references\":{\"first\":[{\"name\":\"demo.a\",\"line\":1}],\"second\":[{\"name\":\"demo.b\",\"line\":2},{\"name\":\"demo.a\",\"line\":3}]}}],\"stdlib\":3,\"compiler\":0,\"missing\":[\"demo.c\"],\"stage\":1,\"seed\":\"42\",\"trials\":1,\"source_id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}")?;
     let mut shown = catalog;
@@ -89,6 +94,10 @@ fn test_lab_provenance() -> result<unit> {
     test.expect(a.measured_checks == 1 && a.check_trials == 0, "measured miss");
     test.expect(partial.checks[0].measured && !partial.checks[1].measured, "unrun check");
     test.expect(partial.entries[1].check_trials == 0, "indirect hit cannot support another check");
+    test.equal(topic_counts(a, "Limits")?, (1, 0, 0, 0));
+    test.equal(topic_counts(a, "Inputs")?, (1, 0, 0, 0));
+    test.expect(!map_contains(partial.entries[1].topics, "Limits"), "indirect hit cannot add a category");
+    test.equal(map_len(partial.entries[2].topics), 0);
     test.equal(partial.checks[0].plan, "unknown");
     test.equal(partial.checks[1].plan, "unknown");
     let mut planned = catalog;
@@ -100,6 +109,8 @@ fn test_lab_provenance() -> result<unit> {
                 "input type comes from the catalog before execution");
     test.expect(pending.checks[0].status == "pending" && !pending.checks[1].measured,
                 "a plan supplies no execution evidence");
+    test.equal(topic_counts(pending.entries[0], "Limits")?, (1, 1, 0, 0));
+    test.equal(topic_counts(pending.entries[0], "Inputs")?, (1, 0, 0, 0));
     let html = directory_data(partial);
     test.expect(!text_contains(html, "<script>") && text_contains(html, "&lt;/div&gt;&amp;&lt;script&gt;"), "escape JSON text");
     put(results, "second", Check(false, some("9"), "failure", some(["demo.a"]), some(1), some(["demo.a"]), none()));
@@ -108,6 +119,8 @@ fn test_lab_provenance() -> result<unit> {
     let failed = directory(api, catalog, shown, reports, rules);
     test.expect(failed.entries[0].result == "failed" && failed.entries[1].safety == "failed", "failure wins");
     test.expect(failed.checks[1].sampled == ["demo.a"] && failed.totals.failed == 1, "failed trial retained");
+    test.equal(topic_counts(failed.entries[0], "Inputs")?, (1, 0, 1, 0));
+    test.equal(topic_counts(failed.entries[1], "Inputs")?, (1, 0, 0, 0));
     test.expect(failed.entries[0].check_trials == 1 && failed.entries[0].measured_checks == 2,
                 "count each reviewed target inside its own case");
     test.expect(failed.entries[1].measured_checks == 1 && failed.entries[1].check_trials == 0,
@@ -126,9 +139,16 @@ fn test_lab_provenance() -> result<unit> {
     put(reports, suite.name, suite);
     let full = directory(api,catalog,shown,reports,rules);
     test.expect(full.entries[0].check_trials == 2 && full.entries[1].check_trials == 1, "all checks measured");
+    let grouped = read_rules("Limits\tstdlib.demo\tfirst\tdemo.a\tBoundary\n" +
+        "Limits\tstdlib.demo\tsecond\tdemo.a demo.b\tOther boundary");
+    let counted = directory(api, planned, shown, reports, grouped);
+    test.equal(topic_counts(counted.entries[0], "Limits")?, (2, 1, 2, 1));
+    test.equal(topic_counts(counted.entries[1], "Limits")?, (1, 0, 1, 0));
     let bad = read_rules("Limits\tstdlib.demo\tfirst\tdemo.b\tWrong test\n" +
         "Inputs\tstdlib.demo\tsecond\tdemo.a demo.a\tInvalid target\nInvalid");
     let unlinked = directory(api, catalog, shown, reports, bad);
+    test.equal(map_len(unlinked.entries[0].topics), 0);
+    test.equal(map_len(unlinked.entries[1].topics), 0);
     test.expect(unlinked.omitted == 1 && unlinked.protected_calls == 0, "another test cannot supply references");
     suite.source = "different.rv";
     put(reports, suite.name, suite);
@@ -140,6 +160,9 @@ fn test_lab_provenance() -> result<unit> {
     let stale = directory(api, planned, shown, reports, rules);
     test.expect(stale.checks[0].plan == "generated" && stale.checks[1].plan == "fixed",
                 "stale results cannot change the current plan");
+    for name in ["Limits", "Inputs"] {
+        test.equal(topic_counts(stale.entries[0], name)?, topic_counts(pending.entries[0], name)?);
+    }
     test.expect(stale.source == "stale" && stale.reached == 0 && stale.totals.passed == 0, "stale results");
     test.expect(stale.entries[0].check_trials == 0 && stale.entries[0].measured_checks == 0,
                 "stale measurements");

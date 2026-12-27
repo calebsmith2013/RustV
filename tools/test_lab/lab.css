@@ -784,6 +784,9 @@ button.index-row:hover, button.index-row:focus-visible {
 .item-name strong { font: 600 13px/1.45 var(--mono); color: #183e61; }
 .item-name small, .inputs, .category, .execution { font-size: 12px; color: var(--muted); }
 .item-name small { font-weight: 450; }
+.item-name .topic-counts { color: #16665a; font-variant-numeric: tabular-nums; line-height: 1.45; }
+#topic-note { margin: 12px 14px 0; padding: 8px 12px; color: #14564f; background: #eef8f5;
+  border-left: 3px solid #328777; font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 [data-pane=safety] .item-name strong { font-family: inherit; font-size: 14px; color: var(--ink); }
 [data-pane=safety] .item-name small { font-family: var(--mono); }
 .index-pill {
@@ -869,6 +872,9 @@ button.index-row:hover, button.index-row:focus-visible {
   [data-pane=safety] .index-row > span:nth-child(3)::before { content: "Inputs"; }
   [data-pane=safety] .index-row > span:nth-child(4)::before { content: "Result"; }
   .index-pages { padding-inline: 10px; }
+}
+@media (max-width: 520px) {
+  .index-controls { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 380px) {
   #lab-nav span { display: none; }
