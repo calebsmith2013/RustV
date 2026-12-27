@@ -618,6 +618,14 @@ levels, = contracts.select(report["suites"], ["stdlib.parquet_levels"])
 metadata, = contracts.select(report["suites"], ["stdlib.parquet_metadata"])
 shards, = contracts.select(report["suites"], ["stdlib.parquet_storage"])
 assert {"test_parquet_storage_schema", "test_parquet_storage_cells"} <= set(shards["properties"])
+# A slow file operation in one suite cannot spend the other suites'
+# deadline. Keep the isolated programs intact across the batch boundary.
+columns = contracts.select(report["suites"], [
+    "stdlib.parquet", "stdlib.parquet_nested", "stdlib.parquet_pages"])
+neighbor, = contracts.select(report["suites"], ["stdlib.bytes"])
+separate = list(contracts.batches([neighbor] * 7 + columns + [neighbor], "stdlib"))
+assert len(columns) == 3 and all([s] in separate for s in columns)
+assert [neighbor] * 8 in separate and len(separate) == 4
 groups = list(contracts.batches([files] * 7 + [retry, digest, metadata, listener, upgrade,
                                               levels, shards, layout, archive], "stdlib"))
 assert [group for group in groups if metadata in group] == [[metadata, levels, shards]]

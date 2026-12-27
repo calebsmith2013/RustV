@@ -1561,6 +1561,15 @@ The standalone client shares `ports/gitbox/storage/shard_api.rs` and
 receives file identities from the worker's checksum pass. Exercise both
 replacement and in-place edits before trusting a cached location.
 
+Use `python3 tools/contracts.py stdlib.parquet stdlib.parquet_nested stdlib.parquet_pages --stage 2 --cases 256 --seed 1643137 --timeout 2400`
+to exercise the three file-heavy suites. Keep them in separate batches in
+`tools/contracts.py` because one slow flush can consume a shared timeout.
+`tests/contract_runner.py` also checks the neighboring batch. The
+`pq_input` helper in `tests/contracts/stdlib/parquet_pages.rv` writes
+synthetic reader inputs with `write_bytes` when the path is text.
+Retain the path-native fallback, the `io.with_writer` file bounds case
+and the real Parquet writer replacement checks.
+
 For reader changes, `test_parquet_encodings` builds V1 and V2 files
 independently of the writer. `test_parquet_timestamp_units` covers UTC
 milliseconds with matching and mismatched Arrow units. Use PyArrow to

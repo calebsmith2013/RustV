@@ -839,6 +839,9 @@ RustV-SDL submodule. Edits during a run take effect on the next run. Rebuild the
 after editing the library. A compile error, failed assertion, panic,
 timeout, duplicate, missing or unexpected result fails the command.
 Use `--timeout 300` for a five-minute budget per compile-and-test batch.
+The `stdlib.parquet`, `stdlib.parquet_nested` and `stdlib.parquet_pages`
+suites each get a separate batch. Repeated file operations in one of
+these suites cannot consume another suite's time budget.
 For kernels the deadline applies separately to emission, compilation and
 each case.
 

@@ -136,6 +136,13 @@ EXTRA_MODULE_SUITES = {
 # On-disk saves and temporary preview sessions exercise the same public
 # module in separate programs. Preview settings are process-wide.
 STORAGE_SUITES = {"stdlib.storage", "stdlib.storage_session"}
+# A timeout applies to the entire linked program. Keep the three
+# file-heavy Parquet suites independent of one another and their
+# neighbors. The metadata suites still share their companion sources.
+ISOLATED_SUITES = STORAGE_SUITES | {
+    "stdlib.env", "stdlib.clock_virtual", "stdlib.task_inspection",
+    "stdlib.parquet", "stdlib.parquet_nested", "stdlib.parquet_pages",
+}
 # The embedded and interpreted targets replace a few native operations.
 # Count these bodies even on a partial run, separately from SDK exports.
 TARGET_SOURCES = {
@@ -1437,7 +1444,7 @@ def batches(group, area):
             yield [suite]
         # Environment trials inherit non-Unicode values. Virtual timers
         # pause the scheduler. The inspector must own a fresh file.
-        elif name in {"stdlib.env", "stdlib.clock_virtual", "stdlib.task_inspection"} or name in STORAGE_SUITES or name in TARGET_SOURCES or any(
+        elif name in ISOLATED_SUITES or name in TARGET_SOURCES or any(
                 module in FRAGMENTS or module in HOST_MODULES for module in modules):
             yield [suite]
         else:

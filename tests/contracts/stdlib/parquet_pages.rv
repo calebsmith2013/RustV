@@ -9,6 +9,17 @@ use std parquet as p;
 use std test;
 use std text as t;
 
+// These files are synthetic reader inputs in a private directory. They
+// only have to be visible to the next read. Retain a path-native writer
+// for temporary directories whose names cannot be represented as text.
+fn pq_input(path file, bytes data) -> result<unit> {
+    if let some(name) = fs.to_text(file) {
+        write_bytes(name,data);
+        return ok(());
+    }
+    io.with_writer(file,|out| io.write(out,data))
+}
+
 // One required column named v, one uncompressed PLAIN value and no
 // dictionary or statistics. Build the page and compact Thrift footer
 // without going through the writer, which has a smaller set of types.
@@ -32,7 +43,7 @@ fn parquet_scalar(int kind, bytes logical, bytes value) -> result<bytes> {
 }
 
 fn parquet_cell(path file, bytes data) -> result<text> {
-    io.with_writer(file, |out| io.write(out,data))?;
+    pq_input(file,data)?;
     let page = p.read_page(file,0,MAX_INT,["v"])?;
     test.equal(page.offset,0);
     test.equal(page.total,1);
@@ -180,7 +191,7 @@ fn test_parquet_catalog() -> result<unit> {
     let tmp = fs.temporary()?;
     let file = fs.join(tmp.path,"metadata.parquet");
     let data = parquet_scalar(2,hex"251c",e.u64_le(MAX_INT))?;
-    io.with_writer(file,|out| io.write(out,data))?;
+    pq_input(file,data)?;
     let info = p.inspect(file)?;
     test.equal(info.columns[0].data_type,"UInt64");
     test.equal(info.rows,1);
@@ -195,7 +206,7 @@ fn test_parquet_catalog() -> result<unit> {
         buf.join([data[..n-11],hex"04",data[n-10..]],b""),
         buf.join([data[..n-27],b"q",data[n-26..]],b"")
     ] {
-        io.with_writer(file,|out| io.write(out,bad))?;
+        pq_input(file,bad)?;
         test.expect(is_err(p.inspect(file)),"inconsistent Parquet metadata");
     }
     ok(())
@@ -229,7 +240,7 @@ fn encoded_values(path file, int kind, int codec, bytes raw, bytes dictionary, b
         hex"000016",length,hex"16060000"
     ],b"");
     let data = buf.join([b"PAR1",body,footer,e.uint_le(buf.len(footer),4)?,b"PAR1"],b"");
-    io.with_writer(file,|out| io.write(out,data))?;
+    pq_input(file,data)?;
     ok(p.read_page(file,0,3,[])?.rows)
 }
 
@@ -285,7 +296,7 @@ fn test_parquet_timestamp_units() -> result<unit> {
         "T1pYZGZXVzl5YXdBQUFBQT0AGCBwYXJxdWV0LWNwcC1hcnJvdyB2ZXJzaW9uIDI2LjAuMRkcHAAAAGUB",
         "AABQQVIx"
     ],""))?;
-    io.with_writer(file,|out| io.write(out,seconds))?;
+    pq_input(file,seconds)?;
     test.equal(p.inspect(file)?.columns[0].data_type,"Timestamp(ms, \"UTC\")");
     test.equal(p.read_page(file,0,4,[])?.rows,[
         "{\"v\":\"2021-03-14T06:59:59Z\"}",
@@ -293,7 +304,7 @@ fn test_parquet_timestamp_units() -> result<unit> {
         "{\"v\":\"2021-11-07T05:59:59Z\"}",
         "{\"v\":\"2021-11-07T06:00:00Z\"}"
     ]);
-    io.with_writer(file,|out| io.write(out,millis))?;
+    pq_input(file,millis)?;
     test.equal(p.inspect(file)?.columns[0].data_type,"Timestamp(ms, \"America/New_York\")");
     test.equal(p.read_page(file,0,4,[])?.rows,[
         "{\"v\":\"2021-03-14T01:59:59-05:00\"}",
@@ -318,7 +329,7 @@ fn test_parquet_dictionary_window() -> result<unit> {
     let tmp = fs.temporary()?;
     let file = fs.join(tmp.path,"run.parquet");
     let value = t.repeat("x",4096);
-    io.with_writer(file,|out| io.write(out,parquet_run(value,hex"00",hex"ae40")))?;
+    pq_input(file,parquet_run(value,hex"00",hex"ae40"))?;
     let row = "{\"v\":\""+value+"\"}";
     trials(|n| {
         let start = if n == 0 { 65536 } else { n%65537 };
@@ -336,7 +347,7 @@ fn test_parquet_dictionary_window() -> result<unit> {
         ok(())
     })?;
     for bad in [parquet_run(value,hex"02",hex"ae40"),parquet_run(value,hex"00",hex"b040")] {
-        io.with_writer(file,|out| io.write(out,bad))?;
+        pq_input(file,bad)?;
         test.expect(is_err(p.read_page(file,0,1,[])),"wrong null count or data offset");
     }
     ok(())
@@ -860,7 +871,7 @@ fn test_parquet_page_sequence() -> result<unit> {
             push(expected,"{\"v\":"+int_text(first+i)+"}");
         }
         let series = page_series(body,0,3,3)?;
-        io.with_writer(file,|out| io.write(out,series))?;
+        pq_input(file,series)?;
         test.equal(p.read_page(file,0,3,[])?.rows,expected);
         for i in 0..3 { test.equal(p.read_page(file,i,1,[])?.rows,[expected[i]]); }
         let dict = pq_dictionary(hex"0100000002000000")?;
@@ -954,7 +965,7 @@ fn test_parquet_column_locations() -> result<unit> {
             _ { (pq_chunk(local,hex"04",names,hex"32",start,hex"2800",b""),"invalid Parquet integer") }
         };
         let invalid = pq_chunk_file(padding,n,columns)?;
-        io.with_writer(file,|out| io.write(out,invalid))?;
+        pq_input(file,invalid)?;
         let err(problem) = p.inspect(file) else { return err("accepted column metadata"); };
         test.expect(t.ends_with(problem,reason),problem);
         let err(message) = p.read_page(file,0,1,["v"]) else { return err("read inconsistent column"); };
@@ -967,7 +978,7 @@ fn test_parquet_column_locations() -> result<unit> {
 // diagnose the same footer before trying to decode a projection.
 fn pq_footer_error(path file, int n, bytes footer, text reason) -> result<unit> {
     let packet = pq_footer_file(b"",n,footer)?;
-    io.with_writer(file,|out| io.write(out,packet))?;
+    pq_input(file,packet)?;
     let err(detail) = p.inspect(file) else { return err("accepted invalid Parquet footer"); };
     test.expect(t.ends_with(detail,reason),detail+" expected "+reason);
     let err(message) = p.read_page(file,0,1,["v"]) else { return err("read invalid Parquet footer"); };
@@ -1050,7 +1061,7 @@ fn test_parquet_schema_fields() -> result<unit> {
         let good = buf.join([hex"1502192c480174150200150e15",packed.pack_varint(2*width),
             hex"1500180176001600190c00"],b"");
         let packet = pq_footer_file(b"",n,good)?;
-        io.with_writer(file,|out| io.write(out,packet))?;
+        pq_input(file,packet)?;
         let info = p.inspect(file)?;
         test.equal((info.rows,list_len(info.groups),list_len(info.columns)),(0,0,1));
         test.equal(info.columns[0].data_type,"FixedSizeBinary("+int_text(width)+")");
