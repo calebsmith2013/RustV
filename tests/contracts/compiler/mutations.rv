@@ -48,17 +48,21 @@ fn test_compiler_mutation_operands() -> result<unit> {
                 _ { "{let args = (value1(),value2()); "+target+"(&mut "+place+",args.0,args.1)}" }
             };
             test.equal(code,if setup == "" { body } else { "{"+setup+body+"}" });
+            // Stop at the first error, even for a two-operand update.
+            for failed in 0..arity {
+                let message = name+" failed at "+int_text(failed);
+                let mut attempts = 0;
+                let emitted = mutation_expression(call,setup,place,local,|append| {
+                    attempts += 1;
+                    if append { return err("unexpected suffix"); }
+                    if attempts==failed+1 { return err(message); }
+                    ok(("arg",none::<text>(),false))
+                });
+                test.equal(emitted,err(message));
+                test.equal(attempts,failed+1);
+            }
         }
         test.equal(mutation_call("unknown"+int_text(n)),none());
-        let some(store) = mutation_call("put") else { return err("map update"); };
-        let mut attempts = 0;
-        let result_code = mutation_expression(store,"",place,false,|append| {
-            attempts += 1;
-            if attempts == 2 { return err("second"); }
-            ok(("arg",none::<text>(),false))
-        });
-        test.equal(result_code,err("second"));
-        test.equal(attempts,2);
         ok(())
     })
 }
@@ -81,6 +85,11 @@ fn test_compiler_text_append() -> result<unit> {
         for (root,start,end) in [(0,2,2),(0,2,MAX_INT),(MAX_INT,1,2),(2,1,3)] {
             test.equal(append_input(indexed,root,start,end,|| { view }),empty);
         }
+        let failed = mutation_expression(call,"","out",false,|append| {
+            if !append { return err("missing suffix request"); }
+            err("suffix "+value)
+        });
+        test.equal(failed,err("suffix "+value));
         for (suffix,has_index,expected) in [
             (view,true,"{let suffix = &suffix; String::push_str(&mut out,suffix)}"),
             (view,false,"String::push_str(&mut out,&suffix)"),

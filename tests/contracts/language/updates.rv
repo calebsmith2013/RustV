@@ -209,3 +209,158 @@ fn test_language_projection_receivers() -> result<unit> {
         ok(())
     })
 }
+
+// Read the right operand from the same nested list. The two indices
+// must be evaluated in source order, before evaluating that operand.
+fn test_language_indexed_assignments() -> result<unit> {
+    trials(|n| {
+        let events: task.Slot<list<int>> = task.slot();
+        let row = draw(n,0)%2;
+        let col = draw(n,1)%2;
+        let base = 64+draw(n,2)%4096;
+        let original = [[base,base+1],[base+2,base+3]];
+        let mut grid = original;
+        let first = base+row*2+col;
+        let step = (base+(1-row)*2+col)%7+1;
+        let op = n%11;
+        let expected = match op {
+            0 { step } 1 { first+step } 2 { first-step }
+            3 { first*step } 4 { first/step } 5 { first%step }
+            6 { first&step } 7 { first|step } 8 { first^step }
+            9 { first<<step } _ { first>>step }
+        };
+        // Keep the divisor nonzero and the shift count below eight.
+        match op {
+            0 { grid[observe_write(events,0,row)][observe_write(events,1,col)] =
+                observe_write(events,2,grid[1-row][col]%7+1); }
+            1 { grid[observe_write(events,0,row)][observe_write(events,1,col)] +=
+                observe_write(events,2,grid[1-row][col]%7+1); }
+            2 { grid[observe_write(events,0,row)][observe_write(events,1,col)] -=
+                observe_write(events,2,grid[1-row][col]%7+1); }
+            3 { grid[observe_write(events,0,row)][observe_write(events,1,col)] *=
+                observe_write(events,2,grid[1-row][col]%7+1); }
+            4 { grid[observe_write(events,0,row)][observe_write(events,1,col)] /=
+                observe_write(events,2,grid[1-row][col]%7+1); }
+            5 { grid[observe_write(events,0,row)][observe_write(events,1,col)] %=
+                observe_write(events,2,grid[1-row][col]%7+1); }
+            6 { grid[observe_write(events,0,row)][observe_write(events,1,col)] &=
+                observe_write(events,2,grid[1-row][col]%7+1); }
+            7 { grid[observe_write(events,0,row)][observe_write(events,1,col)] |=
+                observe_write(events,2,grid[1-row][col]%7+1); }
+            8 { grid[observe_write(events,0,row)][observe_write(events,1,col)] ^=
+                observe_write(events,2,grid[1-row][col]%7+1); }
+            9 { grid[observe_write(events,0,row)][observe_write(events,1,col)] <<=
+                observe_write(events,2,grid[1-row][col]%7+1); }
+            _ { grid[observe_write(events,0,row)][observe_write(events,1,col)] >>=
+                observe_write(events,2,grid[1-row][col]%7+1); }
+        }
+        test.equal(task.slot_read(events).value,some([0,1,2]));
+        for y in 0..2 {
+            for x in 0..2 {
+                let old = base+y*2+x;
+                test.equal(original[y][x],old);
+                test.equal(grid[y][x],if y==row && x==col { expected } else { old });
+            }
+        }
+        let saved = grid;
+        let missing = if n%2==0 { 1 } else { MAX_INT };
+        let attempt: option<int> = try option {
+            grid[observe_write(events,3,row)][list_get([col],observe_write(events,4,missing))?] +=
+                observe_write(events,5,step);
+            grid[row][col]
+        };
+        test.equal(attempt,none::<int>());
+        test.equal(grid,saved);
+        test.equal(task.slot_read(events).value,some([0,1,2,3,4]));
+        ok(())
+    })
+}
+
+// An append or insertion can read the same container it updates. Keep
+// the saved copy intact and distinguish every operand in the trace.
+fn test_language_collection_operands() -> result<unit> {
+    trials(|n| {
+        let trace: task.Slot<list<int>> = task.slot();
+        let row = draw(n,0)%2;
+        let at = draw(n,1)%3;
+        let col = draw(n,2)%2;
+        let original = [[n,n^1],[n^2,n^3]];
+        let mut table = original;
+        list_insert(table[observe_write(trace,0,row)],observe_write(trace,1,at),
+            table[observe_write(trace,2,1-row)][observe_write(trace,3,col)]);
+        let a = n^(2*row);
+        let b = a^1;
+        let item = n^(2*(1-row)+col);
+        let expected = if at==0 { [item,a,b] } else if at==1 { [a,item,b] } else { [a,b,item] };
+        test.equal(table[row],expected);
+        test.equal(table[1-row],original[1-row]);
+        test.equal(original[row],[a,b]);
+        let other = if at==0 { 1 } else { 0 };
+        let old = list_replace(table[observe_write(trace,4,row)],observe_write(trace,5,at),
+            table[observe_write(trace,6,row)][observe_write(trace,7,other)]);
+        test.equal(old,some(item));
+        let replaced = if at==2 { [a,b,a] } else { [a,a,b] };
+        test.equal(table[row],replaced);
+        test.equal(table[1-row],original[1-row]);
+        let saved = table;
+        let skipped: option<int> = try option {
+            list_insert(table[observe_write(trace,8,row)],
+                list_get([at],observe_write(trace,9,MAX_INT))?,observe_write(trace,10,item));
+            0
+        };
+        test.equal(skipped,none::<int>());
+        test.equal(table,saved);
+        test.equal(task.slot_read(trace).value,some([0,1,2,3,4,5,6,7,8,9]));
+        ok(())
+    })
+}
+
+fn append_position(mut fn() -> int evaluate) -> int { evaluate() }
+
+fn test_language_text_appends() -> result<unit> {
+    trials(|n| {
+        let source = ["left\0"+sample_text(n),"右"+sample_text(draw(n,0))];
+        let mut parts = source;
+        let dst = n%2;
+        let src = (n/2)%2;
+        let steps: task.Slot<list<int>> = task.slot();
+        text_append(parts[observe_write(steps,0,dst)],parts[observe_write(steps,1,src)]);
+        test.equal(parts[dst],source[dst]+source[src]);
+        test.equal(parts[1-dst],source[1-dst]);
+        let mut label = "before";
+        text_append(label,source[append_position(|| {
+            text_clear(label);
+            observe_write(steps,2,src)
+        })]);
+        test.equal(label,source[src]);
+        text_append(label,label);
+        text_append(label,"!");
+        test.equal(label,source[src]+source[src]+"!");
+        test.equal(task.slot_read(steps).value,some([0,1,2]));
+        ok(())
+    })
+}
+
+// A skipped update cannot overflow. Each mask contains exactly k ones,
+// so the expected counts do not depend on the loop or the guards.
+fn test_language_conditional_updates() -> result<unit> {
+    trials(|n| {
+        let mut floor = n%2;
+        let mut ceiling = MAX_INT-floor;
+        if floor!=0 { floor -= 1; }
+        if ceiling!=MAX_INT { ceiling += 1; }
+        test.equal((floor,ceiling),(0,MAX_INT));
+        let k = n%17;
+        let mask = (1<<k)-1;
+        let mut low = 0;
+        let mut high = MAX_INT;
+        let mut tally = 16;
+        for i in 0..16 {
+            if (mask&(1<<i))!=0 { low += 1; }
+            if (mask&(1<<i))!=0 { high -= 1; }
+            if (mask&(1<<i))==0 { tally -= 1; } else { tally += 1; }
+        }
+        test.equal((low,high,tally),(k,MAX_INT-k,2*k));
+        ok(())
+    })
+}

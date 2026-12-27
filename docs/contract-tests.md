@@ -1043,6 +1043,15 @@ index and value expressions. Invalid replacements and a failed `?`
 must leave the destination intact. Run all three suites with
 `python3 tools/contracts.py language.integers language.widths language.updates --cases 4096 --seed 1008001`.
 
+Check the compiler's choice of operations alongside their runtime effects
+with `python3 tools/contracts.py compiler.assignments compiler.mutations language.updates --cases 512 --seed 1558137`.
+The runtime cases trace each index and operand for all eleven assignment
+operators. They also check inserts and replacements that read from the
+same list, appending text to itself, and guarded counters at zero and
+`MAX_INT`. A failed lookup in a later operand must skip the write and
+the remaining expressions. The compiler checks inject an error at each operand
+and count how many the compiler requested.
+
 Run `python3 tools/contracts.py language.bits language.guards --stage 2 --seed 748537 --cases 1024`
 to check shifts and bit masks. The [bit tests](../tests/contracts/language/bits.rv)
 use doubling and division to predict the result for all eight integer

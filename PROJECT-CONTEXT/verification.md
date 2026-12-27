@@ -2320,6 +2320,14 @@ with the last write to each key in the input list.
 
 `language.updates` compares nested list, tuple, record and byte edits
 with a flat buffer and checks that propagation skips the write.
+Run `python3 tools/contracts.py compiler.assignments compiler.mutations language.updates --stage 2 --cases 512 --seed 1558137`
+to pair the emitter tests with compiled updates. A task slot records
+each index and operand in order, including failed lookups before a store.
+Keep generated divisors and shift distances in 1 through 7 so those
+checks isolate assignment order. Test skipped increments and decrements
+at the counter limits without triggering an arithmetic trap. In
+`compiler.mutations`, fail every argument position in turn and check
+the first error and callback count.
 `language.widths` uses i64 as a reference for signed operations through
 32 bits, including every signed byte pair. In `language.integers`,
 unsigned products through 32 bits fit an int. Keep the 64-bit
