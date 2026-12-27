@@ -2654,7 +2654,14 @@ compiler and planner diagnostics when PWM competes with either or
 both clock declarations. They compile the suggested fix and check
 its flash and RAM budgets. Bus trials verify which I²C pins also
 serve as analog inputs and when an SPI select pin can be driven
-without a conflict.
+without a conflict. Serial trials check that both pins point to the
+first serial call. They distinguish configuring a pin as an input
+from reading it and verify the last digital pin and the first invalid
+one. A later invalid pin must preserve an earlier Timer1 diagnostic.
+
+Use `python3 tools/contracts.py stdlib.arduino_compile --stage 2 --from-input 0 --cases 60`
+to visit all PWM pins on each board. Check the timer, the remaining
+pins and the suggested alternative for each conflicting use.
 
 Replay `0` for a 128 KiB sketch ending in a UTF-8 comment, `1` for
 32,768 tokens and `2` for 128 functions. Each test also adds one

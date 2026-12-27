@@ -598,6 +598,13 @@ fn test_board_clock_plan() -> result<unit> {
                    else { ". Try PWM on D"+int_text(usable[used]) };
         test.equal(a.plan_pins(target,rejected),err(problem+hint));
         test.equal(a.compile_sources(target,rejected),err(problem+hint));
+        // The clock diagnostic is built before checking the remaining
+        // calls. An invalid later pin must not hide the first error.
+        let outside = if large { 70 } else { 20 };
+        let more = declarations+" host fn analog_read(int channel) -> u16;";
+        let later = prefix+f"analog_write({blocked},{duty}u16); pin_output({outside});"+
+            " analog_read(16);"+suffix;
+        test.equal(a.plan_pins(target,[more,later]),err(problem+hint));
         if used < list_len(usable) {
             let available = usable[used];
             let fixed = [declarations,prefix+f"analog_write({available},{duty}u16);"+suffix];
@@ -663,7 +670,8 @@ fn test_board_bus_plan() -> result<unit> {
             gap+f"analog_read({channel}); analog_read({channel});"+"\n"+
             gap+f"pin_output({number});"+"\n"+
             gap+"spi_begin(125000,0);\n"+
-            gap+f"pin_output({select}); digital_write({select},true);"+"\n} fn cycle() {}";
+            gap+f"pin_output({select}); digital_write({select},true);"+"\n} "+
+            "fn cycle() { spi_begin(125000,0); i2c_begin(100000); }";
         let wires = a.plan_pins(target,[lib,source])?;
         test.equal(list_len(wires.uses),10);
         test.equal((wires.uses[lane].pad,wires.uses[lane].role),(pad,name));
@@ -678,10 +686,89 @@ fn test_board_bus_plan() -> result<unit> {
         push(clashes,f"{pad} shared by {left} and {write}");
         if !large { push(clashes,f"{pad} shared by {read} and {write}"); }
         test.equal(wires.conflicts,clashes);
+        if target==a.Board::Nano {
+            let extra = 6+lane;
+            let analog_only = "fn setup() {} fn cycle() { "+f"analog_read({extra});"+" }";
+            let only = a.plan_pins(target,[lib,analog_only])?;
+            test.equal(list_len(only.uses),1);
+            test.equal(only.uses[0].pad,f"A{extra}");
+        }
         let maximum = if large { 16 } else if target == a.Board::Nano { 8 } else { 6 };
         let invalid = maximum+draw(n,2)%8;
         let bad = "fn setup() { "+f"analog_read({invalid});"+" } fn cycle() {}";
         test.expect(is_err(a.plan_pins(target,[lib,bad])),"ADC channel outside the board");
+        ok(())
+    })
+}
+
+// One serial call reserves both pins. Further calls, including text
+// that looks like board code, must leave the first source site intact.
+fn test_board_serial_plan() -> result<unit> {
+    let lib = "host fn serial_begin(int baud); host fn serial_text(text message);\n"+
+        "host fn pin_input(int pin, bool pullup); host fn digital_read(int pin) -> bool;\n"+
+        "host fn delay_ms(u16 duration);";
+    trials(|n| {
+        let board = board_for(n);
+        let large = board==a.Board::Mega2560;
+        let last = if large { 69 } else { 19 };
+        let alias = if large { "D69/A15" } else { "D19/A5" };
+        let pin = draw(n,0)%2;
+        let col = 1+draw(n,1)%14;
+        let indent = text.repeat(" ",col-1);
+        let setup = "fn setup() {\n"+indent+"serial_begin(9600);\n"+
+            "  serial_text(\"pin_input(3,true);\"); delay_ms(1u16);\n"+
+            "  "+f"pin_input({pin},true);"+"\n} fn cycle() {\n";
+        let cycle = "  "+f"digital_read({pin}); digital_read({last});"+"\n}";
+        let plan = a.plan_pins(board,[lib,setup+cycle])?;
+        test.equal(list_len(plan.uses),5);
+        let roles = ["UART0 RX","UART0 TX"];
+        for i,role in roles {
+            let site = plan.uses[i];
+            test.equal((site.pad,site.role,site.operation),(f"D{i}",role,"serial_begin"));
+            test.equal((site.source,site.line,site.column),(2,2,col));
+        }
+        test.equal((plan.uses[2].pad,plan.uses[2].role),(f"D{pin}","GPIO input"));
+        test.equal((plan.uses[3].pad,plan.uses[3].role),(f"D{pin}","GPIO read"));
+        test.equal((plan.uses[4].pad,plan.uses[4].role),(alias,"GPIO read"));
+        let role = roles[pin];
+        let uart = f"{role} (serial_begin at source 2, 2:{col})";
+        test.equal(plan.conflicts,[f"D{pin} shared by {uart} and GPIO input (pin_input at source 2, 4:3)"]);
+        let outside = last+1;
+        let invalid = "  "+f"pin_input({outside},false);"+"\n}";
+        test.expect(is_err(a.plan_pins(board,[lib,setup+invalid])),"pin beyond the digital bank");
+        ok(())
+    })
+}
+
+// Check the published pin map directly, independent of timer registers.
+// A pull-up and a digital write can share a pin. PWM conflicts with each.
+fn test_board_pwm_ownership() -> result<unit> {
+    let lib = "host fn digital_write(int pin, bool high); host fn pin_input(int pin, bool pullup);\n"+
+        "host fn analog_write(int pin, u16 duty);";
+    trials(|n| {
+        let board = board_for(n);
+        let mega = board==a.Board::Mega2560;
+        let pins = if mega { [2,3,4,5,6,7,8,9,10,11,12,13,44,45,46] } else { [3,5,6,9,10,11] };
+        let timers = if mega { [3,3,0,3,4,4,4,2,2,1,1,0,5,5,5] } else { [2,0,0,1,1,2] };
+        let slot = (n/4)%list_len(pins);
+        let pin = pins[slot];
+        let timer = timers[slot];
+        let duty = draw(n,0)%256;
+        let src = "fn setup() {\n  "+f"digital_write({pin},true);"+"\n  "+
+            f"pin_input({pin},true);"+"\n  "+f"analog_write({pin},{duty}u16);"+"\n} fn cycle() {}";
+        let plan = a.plan_pins(board,[lib,src])?;
+        let mut free = list<int>();
+        for p in pins { if p!=pin { push(free,p); } }
+        test.equal(plan.free_pwm,free);
+        test.equal(list_len(plan.uses),3);
+        test.equal((plan.uses[2].pad,plan.uses[2].timer),(f"D{pin}",f"Timer{timer}"));
+        let first = free[0];
+        let pwm = f" and PWM (analog_write at source 2, 4:3). Try PWM on D{first}";
+        test.equal(plan.conflicts,[
+            f"D{pin} shared by GPIO write (digital_write at source 2, 2:3)"+pwm,
+            f"D{pin} shared by GPIO input (pin_input at source 2, 3:3)"+pwm
+        ]);
+        test.expect(is_err(a.plan_pins(board,[lib,src+"}"])),"unmatched closing brace");
         ok(())
     })
 }

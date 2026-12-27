@@ -789,6 +789,16 @@ The clock trials in `test_board_clock_plan` reserve an increasing prefix
 of PWM pins in statements after the conflict. Recompile with the suggested
 pin and check the exact remaining list. In `test_board_bus_plan`, SDA and
 SCL alias A4 and A5 on the smaller profiles. Keep separate Mega results.
+In `test_board_serial_plan`, the first serial call reserves D0 and D1.
+A GPIO input conflicts with that reservation. A read does not. Check
+the exact source site after a second serial call and the analog alias
+of the last digital pin. The clock test also checks error order when a
+later pin exceeds the board limit. The planner scans those later calls
+to find alternatives before validating their arguments.
+Run `python3 tools/contracts.py stdlib.arduino_compile --stage 2 --from-input 0 --cases 60`
+for every PWM assignment. The low two bits select a board. The quotient
+selects its pin from an independent table. Check both conflicts when a
+pull-up and a digital write are followed by PWM.
 Run `python3 tools/contracts.py stdlib.arduino_compile --stage 2 --cases 128 --seed 1472137 --sdk-coverage --timeout 1200`.
 Use `make check-arduino` for separate QEMU comparisons.
 
