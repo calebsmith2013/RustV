@@ -1530,7 +1530,7 @@ Limits	kernel.video	test_kernel_chroma_planes	kernel.sdl_pixel_bytes kernel.sdl_
 Integrity	kernel.video	test_kernel_video_gray	kernel.sdl_pixel_bytes kernel.sdl_video_decode kernel.sdl_video_encode kernel.sdl_video_format kernel.sdl_video_rgb kernel.sdl_video_space	Check grayscale conversion, luma and neutral chroma against the selected color space
 Security	kernel.video	test_kernel_patch	kernel.sdl_video_format kernel.sdl_video_patch	Reject a short patch and preserve neighboring luma and shared chroma samples
 Limits	kernel.video	test_kernel_video_layout_pairs	kernel.sdl_video_convert kernel.sdl_video_format kernel.sdl_video_layout	Check padded pitch and plane extents across layout conversions and invalid formats
-Integrity	kernel.channels	test_kernel_speaker_matrix	kernel.sdl_convert_audio	Compare speaker conversion and equivalent in-place results at the required frame size
+Integrity	kernel.channels	test_kernel_speaker_matrix	kernel.sdl_convert_audio kernel.sdl_convert_audio_arm64	Check all speaker layouts, in-place and separate buffer limits and which product rounds first on ARM64
 Input	kernel.channels	test_kernel_channel_limits	kernel.sdl_convert_audio	Reject invalid channel layouts, lengths and out-of-range map entries
 Limits	kernel.channels	test_kernel_channel_maps	kernel.sdl_channel_map kernel.sdl_convert_audio kernel.sdl_default_channels	Check default and reordered channel positions and reject a short map
 Integrity	kernel.samples	test_kernel_sample_widths	kernel.sdl_convert_samples kernel.sdl_swap_audio	Check byte order and length for each sample width through conversion and swapping

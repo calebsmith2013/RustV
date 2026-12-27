@@ -42,7 +42,11 @@ export fn test_kernel_speaker_matrix(int n, native.View data, native.Buffer out,
         let input = native.region(work,0,bytes);
         for index in 0..frames * from {
             let frame = index / from;
-            let sample = if frame > from {
+            // On the final two 4.1 frames these weights give adjacent
+            // results depending on which product rounds first.
+            let sample = if from == 5 && frame >= frames-2 && index%from == 1 { 0.75 }
+            else if from == 5 && frame >= frames-2 && index%from == 2 { -0.75 }
+            else if frame > from {
                 (math.from_int(_draw(n,index) % 513) - 256.0) / 256.0
             } else if frame == index % from + 1 { 1.0 } else { 0.0 };
             if !native.put_f32(input,4*index,sample) { return violation(report,b"channel fixture"); }
@@ -70,6 +74,46 @@ export fn test_kernel_speaker_matrix(int n, native.View data, native.Buffer out,
                 !native.equal(native.slice(native.view(shared),0,size),samples) ||
                 !guard(native.region(work,1024,capacity+16),capacity) {
                 return violation(report,b"in-place conversion or stereo rounding");
+            }
+            // Invoke the RustV ARM64 mixer on every host. It can round
+            // differently on the last frame and for overlapping data.
+            for pass in 0..2 {
+                let inplace = pass == 1;
+                native.fill_u8(work,1024,capacity+16,0xa5);
+                if inplace && !native.copy(shared,0,src,0,bytes) {
+                    return violation(report,b"ARM channel fixture");
+                }
+                let source = if inplace { native.slice(native.view(shared),0,bytes) } else { src };
+                let temp = if inplace { shared } else { scratch };
+                let target = native.region(shared,0,size);
+                if !sdl_convert_audio_arm64(target,source,temp,incoming,outgoing,b"",b"",1.0,0,fast) ||
+                   !guard(native.region(work,512,capacity+16),capacity) ||
+                   !guard(native.region(work,1024,capacity+16),if inplace { capacity } else { size }) {
+                    return violation(report,b"ARM speaker conversion size");
+                }
+                let mixed = native.view(target);
+                for index in 0..frames*to {
+                    let got = native.f32(mixed,4*index);
+                    if !math.finite(got) || math.abs(got-native.f32(samples,4*index)) > 0.000001 {
+                        return violation(report,b"ARM speaker mix or frame order");
+                    }
+                }
+                if from == 5 && to == 4 {
+                    // The right front gets 16/17 of itself and 1/17
+                    // of the bass. Round only the non-fused product.
+                    for frame in 0..frames {
+                        let right = native.f32(src,frame*20+4);
+                        let bass = native.f32(src,frame*20+8);
+                        let wanted = if inplace || frame == frames-1 {
+                            math.widen(right)*math.widen(0.941176474) + math.widen(bass*0.058823530)
+                        } else {
+                            math.widen(right*0.941176474) + math.widen(bass)*math.widen(0.058823530)
+                        };
+                        if native.f32(mixed,frame*16+4) != math.narrow(wanted) {
+                            return violation(report,b"ARM quad product rounding");
+                        }
+                    }
+                }
             }
             for lane in 0..to {
                 let mut mask = 0;

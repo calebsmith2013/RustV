@@ -4210,6 +4210,12 @@ the input and output layouts are identical or the requested layout
 has nine channels. The test tries all four settings of the two
 arithmetic flags.
 
+The same frames go through the RustV ARM64 mixer on every host. For
+the 4.1 to quad conversion, the last two frames use 0.75 on the right
+and −0.75 on the bass channel. Rounding the bass product first changes
+the last bit of the result. The test checks that bit for both frames
+with separate buffers and again with a shared buffer.
+
 Separate checks cover exact output lengths, invalid maps, silent speakers
 and a scratch buffer one byte too short. Run
 `python3 tools/contracts.py kernel.channels kernel.samples --stage 2 --seed 317582 --cases 1024`.

@@ -1957,6 +1957,14 @@ PCM rotation and half-gain checks for exact sample values. Run the same
 suites under PowerPC64 for the opposite host byte order. Internal sample
 failures after format validation remain unobserved.
 
+Run `python3 tools/contracts.py kernel.channels kernel.samples --stage 2 --cases 512 --seed 1651137 --sdk-coverage --timeout 1200`
+and `python3 tests/sdk/kernel_byte_order.py kernel.channels kernel.samples --stage 2 --cases 256 --seed 1651137`.
+Keep the direct `sdl_convert_audio_arm64` calls in `test_kernel_speaker_matrix`
+on all hosts. For the front right channel of 4.1 to quad, the mixer
+rounds the right product first in separate buffers except on the last
+frame. Use a widened calculation for the other product and the sum.
+The two fixed input pairs distinguish the orders by one binary32 step.
+
 Run `python3 tools/contracts.py kernel.color kernel.pointer kernel.frames --stage 2 --seed 1177137 --cases 1024 --sdk-coverage --timeout 1200`.
 Keep the 4:2:0 byte model in `tests/contracts/kernel/frames.rv`
 independent of the layout helper. A touched chroma group intersects the
