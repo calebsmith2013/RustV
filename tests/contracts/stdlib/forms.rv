@@ -314,3 +314,65 @@ fn test_forms_invalid_drafts() -> result<unit> {
         ok(())
     })
 }
+
+// Submit every control at an endpoint, then cross each boundary independently.
+// A disabled field keeps its draft but must disappear from submitted pairs.
+fn test_forms_value_limits() -> result<unit> {
+    trials(|n| {
+        let width = 1+n%20;
+        let line = text.repeat("雪",width);
+        let multiline = text.repeat("\r\n",width);
+        let base = f.create([
+            f.hint(f.required(f.input("line","Line","",width)),"Unicode"),
+            f.memo("multi","Lines","",width),
+            f.integer("copies","Copies",0,0,MAX_INT),
+            f.slider("level","Level",MAX_INT-8,MAX_INT-8,MAX_INT,2),
+            f.choice("option","Choice","a",[("a","First"),("z","Last")]),
+            f.toggle("flag","Flag",false)
+        ])?;
+        test.equal(list_len(f.fields(base)),6);
+        let some(item) = f.field(base,"line") else { return err("missing line"); };
+        test.equal(item.hint,"Unicode");
+        test.equal(f.field(base,"missing"),none());
+        let pairs = [("line",line),("multi",multiline),("copies",int_text(MAX_INT)),
+                     ("level",int_text(MAX_INT)),("option","z"),("flag","1")];
+        let full = f.bind(base,pairs)?;
+        let mut expected = pairs;
+        expected[1] = ("multi",text.repeat("\n",width));
+        test.equal(f.pairs(full)?,expected);
+        test.equal(f.changes(full),["line","multi","copies","level","option","flag"]);
+        test.equal(f.number(full,"copies")?,MAX_INT);
+        test.equal(f.number(full,"level")?,MAX_INT);
+        test.equal(f.checked(full,"flag")?,true);
+        test.equal(f.reset(full),base);
+        let saved = f.commit(full)?;
+        test.equal(f.dirty(saved),false);
+        test.equal(f.changes(saved),list<text>());
+        let bad = [("line",line+"a"),("multi",multiline+"a"),("copies","18446744073709551616"),
+                   ("level",int_text(MAX_INT-1)),("option","zz"),("flag","2")];
+        for (name,value) in bad {
+            let edited = f.edit(saved,name,value)?;
+            test.equal(f.changes(edited),[name]);
+            test.expect(f.dirty(edited) && !f.valid(edited),"invalid change");
+            let message = f.local_issue(edited,name)?;
+            test.expect(is_some(message),"local validation");
+            test.equal(f.message(edited,name),none());
+            test.equal(f.message(f.touch(edited,name)?,name),message);
+            test.equal(f.message(f.submit(edited),name),message);
+            test.equal(list_len(f.issues(edited)),1);
+            test.expect(is_err(f.commit(edited)) && is_err(f.pairs(edited)),"published invalid field");
+            test.equal(f.reset(edited),saved);
+            let off = f.enable(edited,name,false)?;
+            test.expect(!f.enabled(off,name) && f.valid(off),"hidden validation");
+            test.equal(f.pairs(off)?,[for pair in expected if pair.0!=name { pair }]);
+            test.expect(is_err(f.bind(off,pairs)) && is_err(f.reject(off,name,"hidden")),"disabled field");
+            test.equal(f.enable(off,name,true)?,edited);
+        }
+        test.equal(list_len(f.issues(f.bind(base,bad)?)),6);
+        test.expect(is_err(f.bind(base,[("line",""),("line",line)])),"repeated name");
+        test.equal(f.number(base,"copies")?,0);
+        test.equal(f.number(base,"level")?,MAX_INT-8);
+        test.equal(f.checked(base,"flag")?,false);
+        ok(())
+    })
+}

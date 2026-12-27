@@ -323,3 +323,57 @@ fn test_page_events() -> result<unit> {
         ok(())
     })
 }
+
+// Split at every legal cut, so a hidden field belongs to exactly one
+// other page. Even the last page must preserve all preceding values.
+fn test_forms_page_limits() -> result<unit> {
+    trials(|n| {
+        let count = 2+n%10;
+        let page = (n/10)%count;
+        let names = [for i in 0..count { "k"+int_text(i) }];
+        let controls = [for name in names { f.input(name,"Field","",3) }];
+        let all = [for i in 1..count { i }];
+        let plan = f.with_page_breaks(f.design("Plan","Save",controls,[])?,all)?;
+        test.equal(f.page_breaks(plan),all);
+        test.equal(f.page_count(plan),count);
+        test.equal(f.page_range(plan,page)?,(page,page+1));
+        test.equal(f.page_for(plan,names[page])?,page);
+        let blank = f.instantiate(plan);
+        let mut data = [("@page",int_text(page))];
+        let mut values = list<(text,text)>();
+        for i,name in names {
+            push(data,(if page==i { name } else { "@keep."+name },int_text(i)));
+            push(values,(name,int_text(i)));
+        }
+        let step = f.bind_page(plan,data)?;
+        test.equal(f.pairs(step.data)?,values);
+        test.equal(step.complete,page==count-1);
+        test.equal(step.page,if page==count-1 { page } else { page+1 });
+        test.equal(step.invalid,none());
+        let hidden = if page==0 { count } else { 1 };
+        let mut short = data;
+        list_remove(short,hidden);
+        test.expect(is_err(f.bind_page(plan,short)),"missing retained value");
+        let mut repeated = data;
+        push(repeated,data[hidden]);
+        test.expect(is_err(f.bind_page(plan,repeated)),"duplicate retained value");
+        push(data,("@back","1"));
+        if page==0 {
+            test.expect(is_err(f.bind_page(plan,data)),"before first page");
+        } else {
+            let back = f.bind_page(plan,data)?;
+            test.equal(back.page,page-1);
+            test.equal(f.pairs(back.data)?,values);
+            test.expect(!back.complete,"back submitted");
+        }
+        for outside in [count,MAX_INT] {
+            let mut cuts = all;
+            push(cuts,outside);
+            test.expect(is_err(f.with_page_breaks(plan,cuts)),"past last field");
+            test.expect(is_err(f.page_range(plan,outside)),"past last page");
+            test.expect(is_err(f.advance_page(plan,blank,outside,false)),"past last page");
+            test.expect(is_err(f.bind_page(plan,[("@page",int_text(outside))])),"past end request");
+        }
+        ok(())
+    })
+}

@@ -182,3 +182,57 @@ fn test_draft_limits() -> result<unit> {
         ok(())
     })
 }
+
+// Fill every retained edit with a different field and change all of them
+// remotely. There must be exactly one answer per field, in schema order.
+fn test_forms_history_limits() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%9;
+        let keys = [for i in 0..count { "key"+int_text(i) }];
+        let base = f.create([for key in keys { f.input(key,"Test","a",1) }])?;
+        let scope = text.repeat("雪",85)+"x";
+        test.expect(is_err(f.start_draft(base,scope+"x",count)),"scope over 256 bytes");
+        let mut draft = f.start_draft(base,scope,count)?;
+        let mut remote = base;
+        let mut pairs = list<(text,text)>();
+        for i,key in keys {
+            let local = draw(n,i)%2==0;
+            push(pairs,(key,if local { "b" } else { "c" }));
+            draft = f.draft_edit(draft,key,"b")?;
+            remote = f.edit(remote,key,"c")?;
+        }
+        remote = f.commit(remote)?;
+        test.equal(f.history_size(draft),(count,0));
+        let conflicts = f.draft_conflicts(draft,remote)?;
+        test.equal(list_len(conflicts),count);
+        for i,conflict in conflicts {
+            test.equal(conflict.name,keys[i]);
+            test.equal((conflict.original,conflict.local,conflict.current),("a","b","c"));
+        }
+        let mut answers = [for i in 0..count { (conflicts[i],draw(n,i)%2==0) }];
+        test.equal(f.pairs(f.merge_draft(draft,remote,answers)?)?,pairs);
+        test.expect(is_err(f.merge_draft(draft,remote,answers[..count-1])),"missing last answer");
+        push(answers,answers[0]);
+        test.expect(is_err(f.merge_draft(draft,remote,answers)),"extra answer");
+        let mut rewound = draft;
+        for i in 0..count { rewound = f.undo(rewound); }
+        test.equal(f.history_size(rewound),(0,count));
+        test.equal(f.undo(rewound),rewound);
+        test.equal(f.draft_form(rewound),base);
+        test.equal(list_len(f.draft_conflicts(rewound,remote)?),0);
+        for i in 0..count { rewound = f.redo(rewound); }
+        test.equal(f.redo(rewound),draft);
+        if n==0 {
+            let mut full = f.start_draft(base,"full",256)?;
+            for i in 0..257 { full = f.draft_edit(full,"key0",int_text(i))?; }
+            test.equal(f.history_size(full),(256,0));
+            for i in 0..256 { full = f.undo(full); }
+            test.equal(f.history_size(full),(0,256));
+            test.equal(f.value(f.draft_form(f.undo(full)),"key0")?,"0");
+            full = f.draft_edit(full,"key0","d")?;
+            test.equal(f.history_size(full),(1,0));
+            test.equal(f.redo(full),full);
+        }
+        ok(())
+    })
+}

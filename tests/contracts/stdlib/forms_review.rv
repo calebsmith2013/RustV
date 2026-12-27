@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std forms as f;
 use std test;
+use std text;
 
 fn booking_form() -> result<f.Form> {
     f.create([
@@ -148,6 +149,52 @@ fn test_forms_reply_integrity() -> result<unit> {
         test.equal(f.ticket(done), none());
         test.equal(f.resolve(done, token, duplicate)?, done);
         test.expect(!f.approved(done, base), "failed review released form");
+        ok(())
+    })
+}
+
+// Exercise both payload limits on a live ticket. A stale reply, even one
+// with too many issues, cannot publish errors or consume the current ticket.
+fn test_forms_reply_limits() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%8;
+        let names = [for i in 0..count { "x"+int_text(i) }];
+        let base = f.create([for name in names { f.input(name,"Field","a",1) }])?;
+        let mut review = f.review(base);
+        let retries = (n/8)%12;
+        for i in 0..retries { review = f.recheck(review,base)?; }
+        let current = retries+1;
+        test.equal(f.ticket(review),some(current));
+        let issues = [for key in names { f.Issue(key,"Check") }];
+        let rejected = f.resolve(review,current,issues)?;
+        test.equal(f.ticket(rejected),none());
+        test.equal(f.issues(f.reviewed(rejected)),issues);
+        test.expect(!f.approved(rejected,base),"accepted rejected draft");
+        let mut extra = issues;
+        push(extra,f.Issue("extra","Check"));
+        test.expect(is_err(f.resolve(review,current,extra)),"more issues than controls");
+        for token in [0,current-1,current+1,MAX_INT] {
+            test.equal(f.resolve(review,token,extra)?,review);
+        }
+        let accepted = f.resolve(review,current,[])?;
+        test.equal(f.resolve(accepted,current,extra)?,accepted);
+        test.equal(f.reviewed(accepted),base);
+        test.expect(f.approved(accepted,base),"lost approval");
+        test.expect(!f.approved(accepted,f.edit(base,"x0","b")?),"approved different value");
+        test.equal(f.ticket(review),some(current));
+        if n==0 {
+            let pair = f.create([f.input("a","Left","x",1),f.input("b","Right","y",1)])?;
+            let rule = f.Rule("a",f.Relation::Equal,"b","Check");
+            let mut rules = [for i in 0..4096 { rule }];
+            test.equal(f.issues(f.apply_rules(pair,rules)?),[f.Issue("b","Check")]);
+            push(rules,rule);
+            test.expect(is_err(f.apply_rules(pair,rules)),"over 4096 rules");
+            let message = text.repeat("雪",1365)+"x";
+            let pending = f.review(pair);
+            let answer = f.resolve(pending,1,[f.Issue("a",message)])?;
+            test.equal(f.message(f.reviewed(answer),"a"),some(message));
+            test.expect(is_err(f.resolve(pending,1,[f.Issue("a",message+"x")])),"over 4096 bytes");
+        }
         ok(())
     })
 }

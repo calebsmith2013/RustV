@@ -3962,6 +3962,10 @@ connection per trial. Keep each reader's expected range independent
 of the bytes it returns, including malformed short and long replies.
 
 Run `python3 tools/contracts.py stdlib.forms --stage 2 --cases 512 --seed 913658 --sdk-coverage`.
+Run `python3 tools/contracts.py stdlib.forms stdlib.forms_design stdlib.forms_pages stdlib.forms_draft stdlib.forms_review --stage 2 --from-input 0 --cases 112 --sdk-coverage --timeout 1200`.
+The first 110 inputs put each page in focus in designs of two through
+eleven pages. Input 0 crosses the 256-step history and 4,096-rule limits.
+Use a three-byte character plus an ASCII remainder for exact byte counts.
 Keep large schema and character limits on input 0. Check both the
 retained draft and the output of `forms.pairs` for disabled fields,
 malformed dates and invalid controls. In `core/forms/forms.rv`, a field can

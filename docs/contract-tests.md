@@ -2017,6 +2017,19 @@ end of a required column.
 
 ## Check form validation
 
+Run all five suites together to verify the named checks for the forms module.
+
+```sh
+python3 tools/contracts.py stdlib.forms stdlib.forms_design stdlib.forms_pages stdlib.forms_draft stdlib.forms_review --stage 2 --from-input 0 --cases 112 --sdk-coverage --timeout 1200 --report build/contracts/forms.json
+build/contracts/test-lab --verify-checks stdlib.forms build/contracts/forms.json
+```
+
+The sweep tests six controls at their limits, disables one at a time
+and checks the exact submitted pairs. It also splits a design at every
+field, checks retained values when navigating back and rejects incomplete
+merge decisions. Replay input 0 for the 257th edit in a 256-step history
+and the first rule and message beyond their 4,096-rule and 4,096-byte limits.
+
 Run `python3 tools/contracts.py stdlib.forms --stage 2 --cases 512 --seed 913658 --sdk-coverage`.
 Use `--replay 0` for the 4,096-field and 4,096-choice limits. The same
 input checks a 262,144-character string of multibyte text, then adds

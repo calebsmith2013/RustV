@@ -133,3 +133,48 @@ fn test_forms_design_invalid() -> result<unit> {
         ok(())
     })
 }
+
+// At the last position insertion is allowed, moving there requires the
+// inserted field, and removing it restores both the order and the rules.
+fn test_forms_design_limits() -> result<unit> {
+    trials(|n| {
+        let count = 2+n%11;
+        let controls = [for i in 0..count { f.input("x"+int_text(i),"Field","",3) }];
+        let title = if n%5==0 { text.repeat("雪",1365)+"x" } else { "Plan" };
+        let plan = f.design(title,"Save",controls,[])?;
+        test.equal(f.headings(plan),(title,"Save"));
+        if n%5==0 {
+            test.expect(is_err(f.design(title+"x","Save",controls,[])),"title over 4096 bytes");
+            test.expect(is_err(f.design("Plan",title+"x",controls,[])),"caption over 4096 bytes");
+        }
+        let last = "x"+int_text(count-1);
+        let rule = f.Rule("x0",f.Relation::Equal,last,"Check last");
+        let checked = f.with_rules(plan,[rule])?;
+        test.equal(f.rules(checked),[rule]);
+        test.equal(f.rules(plan),list<f.Rule>());
+        let submitted = f.bind_design(checked,[("x0","a"),(last,"b")])?;
+        test.equal(f.message(submitted,last),some("Check last"));
+        let item = f.input("end","Extra","",3);
+        for index in [count+1,MAX_INT] {
+            test.expect(is_err(f.insert_field(checked,index,item)),"past end insertion");
+        }
+        for index in [count,MAX_INT] {
+            test.expect(is_err(f.move_field(checked,"x0",index)),"past end move");
+        }
+        let appended = f.insert_field(checked,count,item)?;
+        test.equal(f.fields(f.instantiate(appended))[count],item);
+        let moved = f.move_field(appended,"x0",count)?;
+        test.equal(f.fields(f.instantiate(moved))[count],controls[0]);
+        test.equal(f.remove_field(f.move_field(moved,"x0",0)?,"end")?,checked);
+        let renamed = f.replace_field(checked,last,item)?;
+        test.equal(f.rules(renamed),[f.Rule("x0",f.Relation::Equal,"end","Check last")]);
+        test.expect(is_err(f.remove_field(renamed,"end")),"rule lost its destination");
+        let detached = f.remove_field(f.with_rules(renamed,[])?,"end")?;
+        test.equal(list_len(f.fields(f.instantiate(detached))),count-1);
+        let bytes = f.encode_design(renamed)?;
+        test.equal(f.decode_design(bytes)?,renamed);
+        test.expect(is_err(f.decode_design(bytes+"\nextra")),"trailing design row");
+        test.equal(f.fields(f.instantiate(checked)),controls);
+        ok(())
+    })
+}
