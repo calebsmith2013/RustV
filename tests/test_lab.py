@@ -282,6 +282,7 @@ def verify_review_command(work, original):
         return result.stdout + result.stderr
 
     try:
+        catalog["boundary_inputs"] = []
         frozen.write_text(json.dumps(catalog), encoding="utf-8")
         # This catalog has no kernel inventory. Preflight must name the
         # gap before reading a report, without replacing the saved page.
@@ -297,6 +298,27 @@ def verify_review_command(work, original):
                 for case, names in cases[suite["name"]].items()
             }
         count = len(compiler_names)
+        # An area review can be complete while an outcome ran only in
+        # a fixed example. The focused compiler gate must name the gap.
+        paths = [dict(name=name, source="compiler/demo.rv", start=i, lines=1, hit=1,
+                      branches=2, taken=2, uncovered=[], unobserved=[], trial_lines=1,
+                      trial_taken=2, example_lines=[], example_outcomes=[])
+                 for i, name in enumerate(sorted(compiler_names), 1)]
+        coverage = dict(lines=count, hit=count, branches=2 * count, taken=2 * count,
+                        functions=paths, missed=[], trial_lines=count, trial_taken=2 * count)
+        for gap in (False, True):
+            if gap:
+                paths[0].update(trial_taken=1, example_outcomes=[dict(line=1, block=0, arm=1)])
+                coverage["trial_taken"] -= 1
+            report.write_text(json.dumps(dict(catalog, coverage=coverage)), encoding="utf-8")
+            result = subprocess.run([LAB, "--verify-compiler", report], cwd=work,
+                                    capture_output=True, text=True, timeout=45)
+            assert (result.returncode == 0) != gap, result
+            if gap:
+                assert paths[0]["name"] in result.stderr and "1 missed outcome" in result.stderr
+            else:
+                assert f"Compiler trials  {count}/{count} lines" in result.stdout
+            assert (page.read_bytes() if page.exists() else None) == before
         # JSON permits trailing whitespace. The same valid report must
         # pass at the exact byte limit and fail before decoding one byte over.
         limit = 16 * 1024 * 1024
@@ -791,6 +813,7 @@ def export(work):
     assert "1 partial" in html and "compiler/example.rv:8" in html
     assert "class='trial-summary'" not in html  # No per-trial outcome locations.
     assert "Gap counts use all recorded hits" in html and "value='trial-gaps'" not in html
+    assert "class='review-trial-gaps'" not in html
     assert "Browse 1 source file" in html and "reached across all tests" in html
     assert "1 missed line</span><span>1 missed outcome" in html
     assert "data-lines='1' data-outcomes='1'" in html
@@ -886,6 +909,8 @@ def export(work):
     subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
     html = page.read_text(encoding="utf-8")
     assert "Missed in trials (2)" in html and "Full in trials (1)" in html
+    assert "Compiler coverage by function · 1/3 complete in trials" in html
+    assert "Review trial gaps (2)" in html
     assert "data-lines='3' data-outcomes='0'" in html and "data-lines='1' data-outcomes='2'" in html
     assert "reached during input trials" in html
     assert "1/3 complete</span><span>4 missed lines</span><span>2 missed outcomes" in html

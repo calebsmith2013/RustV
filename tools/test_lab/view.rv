@@ -676,15 +676,22 @@ fn coverage_summary(Coverage cov, text area) -> text {
         else if state == "partial" { push(partial,row); }
         else { push(complete,row); }
     }
-    let tone = if list_len(complete) == list_len(items) { "helpers" } else { "incomplete" };
-    let summary = f"{area} coverage by function · {list_len(complete)} complete";
-    let gaps = if tone == "helpers" { "" } else { f" · {list_len(partial)} partial · {list_len(absent)} untouched" };
+    let tone = if trial_gaps == 0 { "helpers" } else { "incomplete" };
+    let summary = if trials {
+        f"{area} coverage by function · {list_len(items)-trial_gaps}/{list_len(items)} complete in trials"
+    } else { f"{area} coverage by function · {list_len(complete)} complete" };
+    let gaps = if trials || tone == "helpers" { "" }
+        else { f" · {list_len(partial)} partial · {list_len(absent)} untouched" };
     let mut sampled = "";
     if let some(n) = cov.trial_lines {
         let mut detail = f"{n}/{cov.lines} lines";
         if let some(taken) = cov.trial_taken { detail += f" and {taken}/{cov.branches} outcomes"; }
         let note = if outside == 0 { "" } else { " Some hits came only from setup or fixed examples." };
         sampled = f"<p>Input trials reached {detail}.{note}</p>";
+        if trials && trial_gaps>0 {
+            sampled += "<div class='review-actions'><button class='review-trial-gaps' " +
+                f"aria-controls='{prefix}-status {prefix}-count'>Review trial gaps ({trial_gaps})</button></div>";
+        }
     }
     let trial_status = if trials {
         f"<option value='trial-gaps'>Missed in trials ({trial_gaps})</option>" +

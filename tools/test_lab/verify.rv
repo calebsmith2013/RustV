@@ -407,6 +407,47 @@ fn verify_suites(list<text> selected, Report catalog, Report report, text manife
     if failed { err(summary) } else { ok(summary) }
 }
 
+// Compiler-only runs can check all measured paths before a full SDK
+// run. Keep fixed examples, unreviewed cases and private suites in the
+// plan even when every reviewed function already has a passing trial.
+fn verify_compiler(Report catalog, Report report, text manifest) -> result<text> {
+    let width = trial_width(catalog,report)?;
+    let some(cov) = report.coverage else { return err("Missing compiler coverage."); };
+    let some(items) = cov.functions else { return err("Missing compiler function measurements."); };
+    if is_none(cov.trial_lines) || is_none(cov.trial_taken) || cov.lines==0 || cov.branches==0 {
+        return err("Run the compiler suites with --measure-stdlib to record trial coverage.");
+    }
+    let summary = verify_checks(["compiler"],catalog,report,manifest)?;
+    let runs = map[for suite in report.suites if text.starts_with(suite.name,"compiler.") { (suite.name,suite) }];
+    let mut checked = 0;
+    for plan in catalog.suites {
+        if !text.starts_with(plan.name,"compiler.") { continue; }
+        let some(run) = map_get(runs,plan.name) else { return err("Missing suite " + plan.name); };
+        suite_input_counts(plan,run,width)?;
+        checked += 1;
+    }
+    if checked==0 || checked!=map_len(runs) { return err("Compiler suites differ from the catalog."); }
+    let (_,_,required) = check_inventory("compiler",catalog,report)?;
+    if list_len(items)!=set_len(required) || set_from([for item in items { item.name }])!=required {
+        return err("Compiler function measurements differ from the catalog.");
+    }
+    // read_report checks each function's totals and trial locations.
+    let mut gaps = list<text>();
+    for item in items {
+        let lines = item.lines-option_unwrap_or(item.trial_lines,0);
+        let branches = item.branches-option_unwrap_or(item.trial_taken,0);
+        if lines>0 || branches>0 {
+            let line_unit = if lines==1 { "line" } else { "lines" };
+            let outcome_unit = if branches==1 { "outcome" } else { "outcomes" };
+            push(gaps,f"{item.name}  {lines} missed {line_unit}, {branches} missed {outcome_unit}");
+        }
+    }
+    let lines = option_unwrap_or(cov.trial_lines,0);
+    let branches = option_unwrap_or(cov.trial_taken,0);
+    let totals = f"Compiler trials  {lines}/{cov.lines} lines, {branches}/{cov.branches} outcomes";
+    review_summary(summary+"\n"+totals,gaps)
+}
+
 // A coverage report alone cannot tell us if a suite with no public
 // calls was left out. Check every case against the current inventory,
 // including language tests and tests of private helpers. read_report

@@ -2671,6 +2671,16 @@ the same temporary file, never a previous `last.json`. Reproduce with
 A source edit during the run can invalidate this check even when the
 snapshot itself passed.
 
+Use `build/contracts/test-lab --verify-compiler build/contracts/compiler-only.json`
+after `python3 tools/contracts.py compiler --stage 2 --measure-stdlib --timeout 1200 --report build/contracts/compiler-only.json`.
+In `tools/test_lab/verify.rv`, check the suite plans as well as the
+reviewed calls. A helper test can disappear without losing a named
+call. Compare each measured function against its trial totals because
+a fixed example can cover a path no generated input reaches. The
+compiler fixture in `tests/test_lab.py` checks this distinction.
+Keep the function headings and **Review trial gaps** in `view.rv`
+consistent with the trial filters in `lab.js`.
+
 Run `build/contracts/test-lab --verify-full build/contracts/full-2.json`
 on a current `--require-all` report. Passing three paths also requires
 all three stages. In `tools/test_lab/verify.rv`, compare the entire

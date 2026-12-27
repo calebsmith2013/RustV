@@ -811,21 +811,22 @@ document.addEventListener('DOMContentLoaded', () => {
       section.querySelector('output').textContent = matches.length + ' of ' + entries.length;
       show(matches);
     }
-    if (area === 'Compiler' && $('#review-compiler')) {
-      $('#review-compiler').onclick = () => {
-        clearFile();
-        files.open = false;
-        query.value = '';
-        status.value = 'trial-gaps';
-        order.value = 'outcomes';
-        apply();
-        section.open = true;
-        const gap = paths.querySelector('.path-info details');
-        if (gap) gap.open = true;
-        (gap?.querySelector('summary') || status).focus({preventScroll: true});
-        section.scrollIntoView({block: 'start'});
-      };
+    function reviewTrialGaps() {
+      clearFile();
+      files.open = false;
+      query.value = '';
+      status.value = 'trial-gaps';
+      order.value = 'outcomes';
+      apply();
+      section.open = true;
+      const gap = paths.querySelector('.path-info details');
+      if (gap) gap.open = true;
+      (gap?.querySelector('summary') || status).focus({preventScroll: true});
+      section.scrollIntoView({block: 'start'});
     }
+    const review = section.querySelector('.review-trial-gaps');
+    if (review) review.onclick = reviewTrialGaps;
+    if (area === 'Compiler' && $('#review-compiler')) $('#review-compiler').onclick = reviewTrialGaps;
     query.oninput = status.onchange = order.onchange = apply;
     apply();
   }

@@ -274,6 +274,11 @@ more than one branch summary or column labels are unavailable, the report
 shows the line and zero-based LCOV block and arm instead. Locations
 belong to the source snapshot in the report.
 
+The heading of each measured function list counts functions that reached
+every measured line and outcome during input trials. Choose **Review
+trial gaps** beside it to show the remaining functions, starting with
+the ones with the most missed outcomes.
+
 Choose **Missed in trials** to find functions with at least one line or
 outcome missing from input trials, or **Full in trials** to see those
 with every measured line and outcome reached. Sort by **Most missed lines**
@@ -473,6 +478,26 @@ Use `--verify-checks` for an entire module or area and `--verify-full`
 for the complete inventory. These commands read reports without replacing
 the current dashboard. Passing trials show what ran on those inputs.
 They cannot establish safety for every possible input.
+
+### Verify compiler trials
+
+To check the compiler while working on a single stage, run the whole
+`compiler` group with measurement enabled. Use the same checkout for
+both commands.
+
+```sh
+python3 tools/contracts.py compiler --stage 2 --measure-stdlib --timeout 1200 \
+    --report build/contracts/compiler-only.json
+build/contracts/test-lab --verify-compiler build/contracts/compiler-only.json
+```
+
+This also works with a larger report that includes the compiler.
+Test Lab checks every compiler suite, each property's input sequence
+length and the reviewed calls for every listed compiler function. It
+requires input trials to reach all measured compiler lines and branch
+outcomes. It lists functions with gaps even if fixed examples reached
+those paths. Open the same report in Test Lab and choose **Review trial
+gaps** in the compiler section to see the missed locations.
 
 ### Check the standalone Win64 client
 

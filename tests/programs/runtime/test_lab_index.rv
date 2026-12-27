@@ -666,6 +666,53 @@ fn test_lab_full_review() -> result<unit> {
     ok(())
 }
 
+// Use a second, unreviewed suite so a complete list of trial calls
+// alone cannot stand in for running every compiler case.
+fn check_compiler_paths(Report catalog, Report partial, text rules) -> result<unit> {
+    let first = FunctionCoverage("compiler.a","compiler/parse.rv",3,2,2,2,2,[],[],
+                                 some(2),some([]),some(2),some([]));
+    let mut second = first;
+    second.name = "compiler.b";
+    second.start = 9;
+    let mut coverage = Coverage(4,4,4,4,[],some([first,second]),some(4),some(4));
+    let mut run = partial;
+    run.coverage = some(coverage);
+    test.expect(is_err(verify_compiler(catalog,run,rules)),"missing compiler suite");
+    let mut other = partial.suites[0];
+    other.name = "compiler.other";
+    run.suites = [partial.suites[0],other];
+    let summary = verify_compiler(catalog,run,rules)?;
+    test.expect(text_contains(summary,"4/4 lines, 4/4 outcomes"),"missing compiler path totals");
+    let mut stale = run;
+    stale.source_id = none();
+    test.expect(is_err(verify_compiler(catalog,stale,rules)),"unknown compiler version");
+    let mut fixed = second;
+    fixed.trial_lines = some(1);
+    fixed.example_lines = some([10]);
+    coverage.functions = some([first,fixed]);
+    coverage.trial_lines = some(3);
+    run.coverage = some(coverage);
+    let err(lines) = verify_compiler(catalog,run,rules) else { return err("fixed-only line counted"); };
+    test.expect(text_contains(lines,"compiler.b") && text_contains(lines,"3/4 lines"),"line gap not identified");
+    fixed = second;
+    fixed.trial_taken = some(1);
+    fixed.example_outcomes = some([Outcome(10,1,0,some(1),some("match arm 1"))]);
+    coverage.functions = some([first,fixed]);
+    coverage.trial_lines = some(4);
+    coverage.trial_taken = some(3);
+    run.coverage = some(coverage);
+    let err(arms) = verify_compiler(catalog,run,rules) else { return err("fixed-only outcome counted"); };
+    test.expect(text_contains(arms,"compiler.b") && text_contains(arms,"3/4 outcomes"),"missing branch gap");
+    second.name = "compiler.renamed";
+    coverage.functions = some([first,second]);
+    coverage.trial_taken = some(4);
+    run.coverage = some(coverage);
+    test.expect(is_err(verify_compiler(catalog,run,rules)),"different function with identical totals");
+    run.coverage = none();
+    test.expect(is_err(verify_compiler(catalog,run,rules)),"missing path measurements");
+    ok(())
+}
+
 // A focused run may omit other suites, but it must finish every case
 // in a requested suite. Each checked target must appear in that trial.
 fn test_lab_focused_suites() -> result<unit> {
@@ -690,6 +737,7 @@ fn test_lab_focused_suites() -> result<unit> {
     let mut run = catalog;
     run.suites = [suite];
     run.seconds = some(0.1f64);
+    check_compiler_paths(catalog,run,rules)?;
     let want = ok("compiler.pair  1/1 reviewed checks  2 distinct functions reached in verified checks");
     test.equal(verify_suites(selected,catalog,run,rules),want);
     test.expect(is_err(verify_full(catalog,run,rules)),"partial run cannot verify a release");

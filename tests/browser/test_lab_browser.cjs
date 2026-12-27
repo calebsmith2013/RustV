@@ -649,7 +649,13 @@ async function test(browser) {
     await page.selectOption("#path-order", "lines");
     assert.deepEqual(await visibleNames(), [names[1], names[0], names[2]]);
     assert.equal(await page.locator(".path-row:first-child details[open]").count(), 1);
-    await page.selectOption("#path-status", "trial-gaps");
+    await page.fill("#path-search", "compiler.all");
+    await page.click("#path-coverage .review-trial-gaps");
+    assert.equal(await page.inputValue("#path-search"), "");
+    assert.equal(await page.inputValue("#path-order"), "outcomes");
+    assert.equal(await page.inputValue("#path-status"), "trial-gaps");
+    assert.equal(await page.locator(".path-row:first-child details[open]").count(), 1);
+    assert.deepEqual(await visibleNames(), names.slice(0, 2));
     assert.equal(await page.textContent("#path-count"), "2 of 3");
     await page.selectOption("#path-order", "outcomes");
     assert.deepEqual(await visibleNames(), names.slice(0, 2));
@@ -828,6 +834,9 @@ async function test(browser) {
 
     await page.goto(pathToFileURL("kernel.html").href);
     await page.click(".by-function[data-area='Kernel'] > summary");
+    await page.click("#kernel-path-coverage .review-trial-gaps");
+    assert.equal(await page.inputValue("#kernel-path-status"), "trial-gaps");
+    assert.equal(await page.inputValue("#sdk-path-status"), "all");
     await page.fill("#kernel-path-search", "SDL/SRC");
     await page.selectOption("#kernel-path-status", "partial");
     assert.equal(await page.textContent("#kernel-path-count"), "1 of 2");
