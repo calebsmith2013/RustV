@@ -381,6 +381,46 @@ fn compare_stage_trials(Report catalog, list<path> paths, text rules, Report run
     ok(())
 }
 
+fn check_catalog_plans(Report catalog, text rules) -> result<unit> {
+    // Catalog verification requires one property per review, including
+    // a second review of the same name. Unreviewed examples may coexist.
+    let ready = "Catalog  4/4 functions with inputs in every review, 4 checks";
+    test.equal(verify_catalog(catalog,rules),ok(ready));
+    test.expect(is_err(verify_catalog(catalog,rules+rules)), "duplicate review accepted");
+    test.expect(is_err(verify_catalog(catalog,rules+"broken")), "bad review accepted");
+    let mut changed = catalog;
+    let mut extra = catalog.suites[0];
+    let cases = extra.cases;
+    extra.cases = [..cases,"test_again"];
+    extra.references = some(map["test_call" => [CaseSite("demo.lower",3,none())],
+                                "test_again" => [CaseSite("demo.lower",7,none())]]);
+    changed.suites[0] = extra;
+    let again = rules+"Limits\tstdlib.demo\ttest_again\tdemo.lower\tCheck twice\n";
+    let err(fixed_case) = verify_catalog(changed,again) else { return err("second fixed check accepted"); };
+    test.expect(text.starts_with(fixed_case,"Catalog  3/4 "),"do not count a partially covered function");
+    test.expect(text_contains(fixed_case,"stdlib.demo/test_again  no input property for demo.lower"),
+                "identify a fixed review even if another property covers the name");
+    extra.properties = some(extra.cases);
+    changed.suites[0] = extra;
+    test.expect(is_ok(verify_catalog(changed,again)),"second property missing");
+    extra.properties = none();
+    changed.suites[0] = extra;
+    test.expect(is_err(verify_catalog(changed,rules)),"missing input list");
+    extra.properties = some(cases);
+    extra.references = some(map["test_again" => [CaseSite("demo.lower",7,none())]]);
+    changed.suites[0] = extra;
+    test.expect(is_err(verify_catalog(changed,rules)),"borrowed a reference from a different test");
+    changed = catalog;
+    changed.stdlib = 2;
+    changed.missing = ["demo.new"];
+    let err(gap) = verify_catalog(changed,rules) else { return err("unreviewed function accepted"); };
+    test.expect(text_contains(gap,"No reviewed input property for demo.new"),"name the coverage gap");
+    changed = catalog;
+    push(changed.suites,extra);
+    test.equal(verify_catalog(changed,rules),err("Duplicate suite name."));
+    ok(())
+}
+
 // Full verification also includes suites with no public calls. The
 // reader validates the coverage totals before verify_full gets them.
 fn test_lab_full_review() -> result<unit> {
@@ -406,6 +446,7 @@ fn test_lab_full_review() -> result<unit> {
     let mut language = Suite("language.demo","language.rv",["test_lang","test_fixed"],list<text>(),
                              none(),none(),none(),some(["test_lang"]),some(sites),none());
     push(catalog.suites, language);
+    check_catalog_plans(catalog,rules)?;
     let mut row = Check(true,none(),"",some(list<text>()),some(8),some(list<text>()),none());
     let fixed = Check(true,none(),"",some(list<text>()),some(0),some(list<text>()),none());
     language.passed = some(true);

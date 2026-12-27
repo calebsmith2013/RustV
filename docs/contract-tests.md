@@ -373,6 +373,21 @@ build/contracts/test-lab --export build/contracts/math-run.json
 
 ## Verify reviewed checks
 
+Before a full run, check that every listed function has a reviewed test
+with generated inputs. Rebuild Test Lab after editing `checks.tsv`.
+
+```sh
+make build/contracts/test-lab
+build/contracts/test-lab --verify-catalog
+```
+
+The command lists missing reviews and names any reviewed test that
+lacks an input property or a reference to its target. It leaves saved
+reports untouched. Extra fixed examples are welcome. A catalog check
+cannot show which functions actually ran. Use a measured report for that.
+`make check-contracts` runs this check first when `CONTRACT_FLAGS`
+includes `--require-all`.
+
 Save one measured run in a new file and check it against the current
 catalog. Test Lab accepts JSON reports up to 16 MiB.
 

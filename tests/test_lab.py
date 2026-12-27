@@ -282,6 +282,12 @@ def verify_review_command(work, original):
 
     try:
         frozen.write_text(json.dumps(catalog), encoding="utf-8")
+        # This catalog has no kernel inventory. Preflight must name the
+        # gap before reading a report, without replacing the saved page.
+        result = subprocess.run([LAB, "--verify-catalog"], cwd=work, capture_output=True,
+                                text=True, timeout=45)
+        assert result.returncode and "Inconsistent kernel inventory." in result.stderr, result
+        assert (page.read_bytes() if page.exists() else None) == before
         catalog["seconds"] = 0.1
         for suite in suites:
             suite["passed"] = True

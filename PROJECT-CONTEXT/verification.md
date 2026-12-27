@@ -2465,6 +2465,14 @@ and `tests/browser/test_lab_browser.cjs`, check a six-file history,
 incomplete reports and restoring the exact settings and hidden suites
 without submitting a job. The full check keeps the manual selection.
 
+`build/contracts/test-lab --verify-catalog` checks the four inventories
+against the embedded manifest. Require a direct reference and a generated
+input property in each reviewed case, even if another case covers the same
+name. Allow additional fixed examples. Use this early check when
+`check-contracts` receives `--require-all`. Keep `--verify-full` after the
+run to check actual results and trial hits. The RustV fixtures in
+`tests/programs/runtime/test_lab_index.rv` exercise both paths.
+
 The `check-contracts` recipe in `mk/check/contracts.mk` exports a completed
 report before running the independent RustV check. Keep the runner's
 nonzero exit status for failures. On success with `--require-all`, verify

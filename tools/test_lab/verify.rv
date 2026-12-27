@@ -111,6 +111,60 @@ fn checked_rules(text manifest) -> result<list<Rule>> {
     ok(rules)
 }
 
+// Check declarations before a measured run. A second review without a
+// property must still block that function, even if the first one passed.
+fn verify_catalog(Report catalog, text manifest) -> result<text> {
+    let rules = checked_rules(manifest)?;
+    let planned = map[for suite in catalog.suites { (suite.name, suite) }];
+    if map_len(planned) != list_len(catalog.suites) { return err("Duplicate suite name."); }
+    let mut required = set<text>();
+    for scope in ["stdlib", "compiler", "kernel", "lantern"] {
+        let (area, prefix, names) = check_inventory(scope, catalog, catalog)?;
+        for name in set_values(names) { set_insert(required, name); }
+    }
+    let mut reviewed = set<text>();
+    let mut blocked = set<text>();
+    let mut problems = list<text>();
+    for rule in rules {
+        let before = list_len(problems);
+        let label = rule.suite + "/" + rule.check;
+        for name in rule.names {
+            if set_contains(required, name) {
+                set_insert(reviewed, name);
+            } else {
+                push(problems, label + "  unknown function " + name);
+            }
+        }
+        if let some(suite) = map_get(planned, rule.suite) {
+            if !linked_rule(rule, suite) {
+                push(problems, label + "  missing direct reference for " + text_join(rule.names, " "));
+            } else if input_plan(rule.check, suite.properties) != "generated" {
+                push(problems, label + "  no input property for " + text_join(rule.names, " "));
+            }
+        } else {
+            push(problems, label + "  unknown suite");
+        }
+        if list_len(problems) != before {
+            for name in rule.names { set_insert(blocked, name); }
+        }
+    }
+    let mut gaps = set_values(set_difference(required, reviewed));
+    list_sort(gaps);
+    for name in gaps { push(problems, "No reviewed input property for " + name); }
+    let ready = set_len(set_difference(reviewed, blocked));
+    let total = set_len(required);
+    let count = list_len(rules);
+    review_summary(f"Catalog  {ready}/{total} functions with inputs in every review, {count} checks", problems)
+}
+
+fn review_summary(text summary, list<text> problems) -> result<text> {
+    let failures = list_len(problems);
+    if failures == 0 { return ok(summary); }
+    if failures <= 12 { return err(summary + "\n" + text_join(problems, "\n")); }
+    err(summary + "\n" + text_join(problems[..12], "\n") +
+        "\nAnd " + int_text(failures - 12) + " more. Open Functions and Safety in Test Lab.")
+}
+
 // Without a report, show only what the current tests declare. With a
 // report, require the same inventory and source match as verification.
 fn review_progress(text scope, Report catalog, option<Report> source, text manifest) -> result<text> {
@@ -214,15 +268,9 @@ fn verify_scope(text scope, text area, text prefix, set<text> required, list<Rul
     let mut gaps = set_values(set_difference(required, reached));
     let summary = scope + "  " + int_text(set_len(reached)) + "/" + int_text(total) +
         " functions reached in " + int_text(checks) + " reviewed checks";
-    if list_len(gaps) == 0 && list_len(problems) == 0 { return ok(summary); }
     list_sort(gaps);
     for name in gaps { push(problems, "No verified trial for " + name); }
-    let failures = list_len(problems);
-    if failures > 12 {
-        problems = problems[..12];
-        push(problems, "And " + int_text(failures - 12) + " more. Open Functions and Safety in Test Lab.");
-    }
-    err(summary + "\n" + text_join(problems, "\n"))
+    review_summary(summary, problems)
 }
 
 fn same_sites(Suite plan, Suite run) -> bool {

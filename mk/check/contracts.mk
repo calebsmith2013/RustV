@@ -10,6 +10,9 @@ test-lab: compiler build/rustv2 build/contracts/test-lab
 	build/contracts/test-lab
 
 check-contracts: compiler build/rustv2 build/contracts/test-lab
+ifneq ($(filter --require-all,$(CONTRACT_FLAGS)),)
+	build/contracts/test-lab --verify-catalog
+endif
 	rustc --edition=2021 --test bootstrap/compiler.rs -o build/contracts/compiler-seed
 	build/contracts/compiler-seed
 	python3 tests/contract_runner.py
