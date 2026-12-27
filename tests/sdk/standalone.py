@@ -192,6 +192,11 @@ fn test_inactive() { test.expect(is_err(test.advance(10)), "real clock"); }
     issue = run(compiler, "test", source, status=1)
     assert "full RustV SDK" in issue.stderr, issue
 
+    for imports in ("use lantern as art;", "use sdk local_http;"):
+        source.write_text(imports + " fn main() {}", encoding="utf-8")
+        issue = run(compiler, "check", source, status=1)
+        assert "full RustV SDK" in issue.stderr, issue
+
     # Exercise page I/O before installing the audio target. Empty WAV
     # files exercise the reader without opening a physical audio device.
     install(["librustv_parquet.rlib", "stdlib-deps/libsnap.rlib", "stdlib-deps/libzstd.rlib"])

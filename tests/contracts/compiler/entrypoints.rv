@@ -21,19 +21,29 @@ fn test_compiler_program_mode() -> result<unit> {
             let (_,_,hosted) = native_headers(library,[("test",false),("http",false)],false,false);
             test.expect(!hosted,"network test requires hosted SDK");
             library.module_only = true;
-            test.expect(!standalone_program(library),"no standalone entry for module checks");
+            test.expect(!native_program(library),"no standalone entry for module checks");
         }
+    }
+    // The package and Lantern flags rule out the small kit. Neither
+    // may override an embedding host, foreign code or a test runner.
+    for option in 0..17 {
+        let mut combination = program_options(option);
+        combination.packages = true;
+        combination.lantern = true;
+        let (code,_,small) = native_headers(combination,[],false,false);
+        test.expect(!small,"combined imports need the full kit");
+        test.equal(text_contains(code,"parallel::"),option==0 || option==3 || option==8 || option==10);
     }
     trials(|n| {
         let choice = n%17;
         let mode = program_options(choice);
-        test.equal(standalone_program(mode),choice==0 || choice==3 || choice==4);
+        test.equal(native_program(mode),choice==0 || choice==3 || choice==4 || choice==8 || choice==10);
         let shared = draw(n,1)%2==1;
         let visual = choice==10 && draw(n,2)%2==1;
         let (header,helper,standalone) = native_headers(mode,[("math",true),("graph",true)],shared,visual);
         let mut expected = "#![forbid(unsafe_code)]\nuse rustv_std::prelude::";
         if choice==0 { text_append(expected,"serial::"); }
-        if choice==3 { text_append(expected,"parallel::"); }
+        if choice==3 || choice==8 || choice==10 { text_append(expected,"parallel::"); }
         text_append(expected,"*;\n");
         if shared {
             text_append(expected,"use rustv_sdk::{core as rustv_std, modules as rustv_modules, parquet as rustv_parquet, audio as rustv_audio, lantern as rustv_lantern};\n");
@@ -106,8 +116,8 @@ fn test_compiler_native_imports() -> result<unit> {
         let mode = n%17;
         let (service,_,small) = native_headers(program_options(mode),[("net",false),("http",false)],n%2==0,false);
         test.equal(small,false);
-        test.equal(text_contains(service,"parallel::"),mode==0 || mode==3);
-        test.equal(text_contains(service,"prelude::*;"),mode!=0 && mode!=3);
+        test.equal(text_contains(service,"parallel::"),mode==0 || mode==3 || mode==8 || mode==10);
+        test.equal(text_contains(service,"prelude::*;"),mode!=0 && mode!=3 && mode!=8 && mode!=10);
         let sdk = ["desktop","document","lfs","process"][n%4];
         let mut names = [("text",true),("task",false),("io",false)];
         if n%3==0 { push(names,(sdk,false)); }
@@ -191,11 +201,12 @@ fn test_compiler_import_order() -> result<unit> {
             }
         }
         // Keep looking for a path request even if the program mode
-        // already requires the host runtime.
+        // already requires the full SDK.
         let mode = program_options(4+n%6);
         let imports = [partial,adapter,parallel,("process",false)];
         let (code,helper,selected) = native_headers(mode,imports,false,false);
-        test.equal((code,selected),(shared,false));
+        let expected = if mode.packages { child } else { shared };
+        test.equal((code,selected),(expected,false));
         test.expect(text_contains(helper,"RUSTV_SDK") && text_contains(helper,"RUSTV_BUILD_SDK"),
                     "stopped scanning imports early");
         ok(())

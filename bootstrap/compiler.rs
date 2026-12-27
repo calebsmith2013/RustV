@@ -449,9 +449,10 @@ impl Libraries {
     #[cfg(not(rv_scanner))]
     fn native_headers(&self, module_only: bool, shared: bool, visual: bool) -> (String, String, bool) {
         let mut code = String::from("#![forbid(unsafe_code)]\n");
-        let eligible = !module_only && self.standalone_entry();
+        let eligible = !module_only && self.native_entry_mode();
         let owns_main = eligible && !self.test_harness;
-        let standalone = eligible && self.standalone_imports();
+        let standalone = eligible && !self.lantern && self.packages.is_empty()
+            && self.standalone_imports();
         let parallel = self.has_spawn || self.standard.iter().any(|name| {
             matches!(name.as_str(), "task" | "parallel" | "stats" | "io" | "fs")
         });
@@ -479,13 +480,13 @@ impl Libraries {
 
     #[cfg(not(rv_scanner))]
     // A library test receives an entry point from its runner.
-    fn standalone_entry(&self) -> bool {
+    fn native_entry_mode(&self) -> bool {
         self.complete_types && (self.has_main || self.test_harness)
             && !self.for_cargo && !self.external
-            && !self.lantern && !self.synchronous && !self.compiled_web
+            && !self.synchronous && !self.compiled_web
             && self.playground.is_none() && self.abi.is_none()
             && !self.host_declarations && !self.has_host_functions
-            && self.packages.is_empty() && self.cargo_imports.is_empty()
+            && self.cargo_imports.is_empty()
     }
 
     #[cfg(not(rv_scanner))]

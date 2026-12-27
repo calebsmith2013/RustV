@@ -453,7 +453,7 @@ Integrity	compiler.task_report	test_compiler_task_wait	compiler.task_wait	Report
 Limits	compiler.diagnostic_spans	test_compiler_token_bounds	compiler.diagnostic_end compiler.diagnostic_fallback	Keep the end of a diagnostic within the source and respect the next token boundary
 Limits	compiler.diagnostic_spans	test_compiler_cached_positions	compiler.diagnostic_position	Match line and column results across checkpoint boundaries and long input lines
 Integrity	compiler.diagnostic_spans	test_compiler_diagnostic_json	compiler.diagnostic_entry compiler.diagnostic_location compiler.diagnostic_note	Check the exact JSON for a located diagnostic including Unicode paths, byte ranges and notes
-Input	compiler.entrypoints	test_compiler_program_mode	compiler.standalone_program compiler.native_headers	Check command and library test eligibility while preserving hosted entry points
+Input	compiler.entrypoints	test_compiler_program_mode	compiler.native_program compiler.native_headers	Check command and library test eligibility while preserving hosted entry points
 Input	compiler.entrypoints	test_compiler_native_imports	compiler.command_module compiler.native_headers	Check worker selection in both kits, partial imports and SDK path detection
 Input	compiler.entrypoints	test_compiler_native_main	compiler.native_entry	Check module stubs, engine startup, tracing and the application exit status
 Input	compiler.dispatch	test_compiler_call_locations	compiler.invocation_expression	Check argument order, callback and default prefixes, assertion guards and runtime locations for all five entry points

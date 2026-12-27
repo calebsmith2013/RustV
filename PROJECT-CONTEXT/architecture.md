@@ -508,13 +508,15 @@ Standalone imports of `std task`, `std parallel` or `std stats` select the paral
 driver even without `spawn`. `stats.describe` can call `task.map_limit`
 with two or more columns at 1,024 rows. Test this through
 `tests/programs/concurrency/task_stats.rv` with the stage checks and
-`make check-standalone-sdk`. `standalone_program` checks entry eligibility,
+`make check-standalone-sdk`. `native_program` checks entry eligibility,
 including library tests where the runner supplies the entry point.
-Ordinary native programs with full SDK imports use RustV workers. Keep
-the third `native_headers` result false for those imports so the driver can
-diagnose unavailable modules before linking. Test harnesses use the installed
-runtime's default prelude. Lantern programs and hosts also keep their own
-runtime and clock. Both kits include `stdlib/modules/tasks.rs` and record
+Native programs with full SDK services, `use sdk` packages or Lantern use
+RustV workers. These imports clear the third `native_headers` result so the
+driver can diagnose an unavailable dependency before linking. Keep the stage
+zero equivalent in `bootstrap/compiler.rs` in sync. Check the generated
+prelude with `tests/stages/runtime_selection.py` and the kit boundary with
+`tests/sdk/standalone.py`. Test harnesses and embedded applications use
+their host's prelude. Both kits include `stdlib/modules/tasks.rs` and record
 channel selections.
 
 The serial set includes adapters for environment values, time, identifiers,

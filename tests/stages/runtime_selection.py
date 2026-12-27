@@ -129,6 +129,11 @@ with TemporaryDirectory(prefix="RustV entry ") as tmp:
         main.write_text("use std io; fn main() { io.stdin_terminal(); }", encoding="utf-8")
         selection(driver, root, main, parallel=True)
         # Worker scheduling is independent of standalone kit availability.
+        for imports in ("use lantern as art;", "use sdk local_http;",
+                        "use sdk local_http; use lantern as art;"):
+            main.write_text(imports + " fn main() {}", encoding="utf-8")
+            selection(driver, root, main, parallel=True)
+            selection(driver, root, main, other, parallel=True)
         for module in ("net", "http", "hash"):
             main.write_text(f"use std {module}; fn main() {{}}", encoding="utf-8")
             selection(driver, root, main, parallel=True)

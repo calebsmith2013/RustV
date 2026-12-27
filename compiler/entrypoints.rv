@@ -6,11 +6,12 @@ struct ProgramMode(bool complete, bool has_main, bool children, bool tests, bool
                    bool synchronous, bool web, bool playground, bool abi,
                    bool host_declarations, bool host_functions);
 
-fn standalone_program(ProgramMode program) -> bool {
+// SDK packages and Lantern can run under RustV even when they need the full SDK.
+fn native_program(ProgramMode program) -> bool {
     // The test runner supplies its own entry point, even for a library.
     program.complete && (program.has_main || program.tests) &&
         !program.module_only && !program.cargo && !program.external &&
-        !program.packages && !program.imports && !program.lantern &&
+        !program.imports &&
         !program.synchronous && !program.web && !program.playground &&
         !program.abi && !program.host_declarations && !program.host_functions
 }
@@ -35,9 +36,9 @@ fn native_headers(ProgramMode program, list<(text,bool)> modules, bool shared, b
         -> (text,text,bool) {
     // Owning the entry point and fitting in the smaller SDK are separate
     // decisions. A full SDK network program can drive its own workers.
-    let eligible = standalone_program(program);
+    let eligible = native_program(program);
     let owns_main = eligible && !program.tests;
-    let mut standalone = eligible;
+    let mut standalone = eligible && !program.packages && !program.lantern;
     let mut parallel = program.children;
     let mut location = false;
     for (name,embedded) in modules {
