@@ -386,7 +386,7 @@ process.stdout.write(JSON.stringify(libraries));
 def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
     # Use the recording format's ordering for simultaneous keys and buttons.
     # A change to the native input vocabulary must reach the editor as well.
-    bindings = (ROOT / "native/replay_keys.rs").read_text()
+    bindings = (ROOT / "native/visual/replay_keys.rv").read_text()
 
     def controls(table):
         body = re.search(rf"pub const {table}: [^=\n]+ = &?\[(.*?)\];", bindings, re.S)

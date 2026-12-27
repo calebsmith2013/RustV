@@ -1,0 +1,188 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Common clip creation for the native SDK, compiled web player and playground.
+#[cfg(target_arch = "wasm32")]
+use crate::sdl;
+#[cfg(not(target_arch = "wasm32"))]
+use rustv_modules::sdl;
+use std::sync::Arc;
+
+mod generated {
+    include!("../sound.rs");
+}
+
+pub(super) use generated::rustv as sound;
+
+const RATE: u32 = 44_100;
+const MAX_FRAMES: usize = 32 * RATE as usize;
+
+// Validate the number of columns before allocating a waveform.
+pub(super) fn columns(int n) -> result<usize, text> {
+    if !(1..=4096).contains(&n) {
+        return err("Lantern waveform needs 1 to 4096 columns".into());
+    }
+    ok(n as usize)
+}
+
+// Convert a nonempty half-open slice to indices within the clip.
+pub(super) fn range(int first, int end, usize frames) -> result<std::ops::Range<usize>, text> {
+    if first >= end || end > frames as int {
+        return err("Lantern sound slice needs a nonempty frame range within the clip".into());
+    }
+    ok(first as usize..end as usize)
+}
+
+// Check the SDK byte limit for two four-byte channels per frame.
+pub(super) fn check_stereo(usize frames) -> result<(), text> {
+    sdl::wave::check_size(frames as int * 8)
+}
+
+// Encode interleaved stereo samples at the supplied rate as a WAV file.
+pub(super) async fn wav(Arc<[u8]> stereo, u32 rate) -> result<Arc<[u8]>, text> {
+    let native = if cfg!(target_endian = "little") { "f32le" } else { "f32be" };
+    let from = await_rust(sdl::rv_audio_spec(native.into(), 2, rate.into()))?;
+    let to = await_rust(sdl::rv_audio_spec("s16le".into(), 2, rate.into()))?;
+    let samples = await_rust(sdl::rv_convert_audio(stereo, from, to.clone()))?;
+    await_rust(sdl::rv_save_wav(samples, to))
+}
+
+pub(super) struct Clip {
+    pub u32 rate,
+    pub list<u8> stereo,
+}
+
+impl Clip {
+    // Allocate a silent stereo clip within the 32-second synthesis limit.
+    fn empty(usize frames) -> result<Self, text> {
+        if !(1..=MAX_FRAMES).contains(&frames) {
+            return err("Lantern music expects a duration from one sample to 32 seconds".into());
+        }
+        ok(Self {
+            rate: RATE,
+            stereo: list![0; frames * 8],
+        })
+    }
+
+    // Decode a bounded WAV recording to stereo using the shared SDL codec.
+    pub(super) fn wave(&[u8] file, usize limit) -> result<Self, text> {
+        let (rate, stereo) = sdl::wave::stereo(file, limit)?;
+        ok(Self { rate, stereo })
+    }
+
+    // Validate the declared PCM layout and convert it to interleaved stereo.
+    pub(super) async fn pcm(
+        Arc<[u8]> data,
+        text format,
+        int channels,
+        int rate,
+    ) -> result<Self, text> {
+        let from = await_rust(sdl::rv_audio_spec(format, channels, rate))?;
+        let target = if cfg!(target_endian = "little") {
+            "f32le"
+        } else {
+            "f32be"
+        };
+        let to = await_rust(sdl::rv_audio_spec(target.into(), 2, RATE.into()))?;
+        let data = await_rust(sdl::rv_convert_audio(data, from, to))?;
+        if is_empty(data) {
+            return err("Lantern PCM requires at least one complete frame".into());
+        }
+        let mut stereo = data.to_vec();
+        for bytes in stereo.chunks_exact_mut(4) {
+            let sample = f32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+            if !sample.is_finite() {
+                return err("Lantern PCM contains a non-finite sample".into());
+            }
+            bytes.copy_from_slice(&sample.clamp(-1.0, 1.0).to_ne_bytes());
+        }
+        ok(Self { rate: RATE, stereo })
+    }
+
+    // Render one instrument and pitch or chord for a bounded duration.
+    pub(super) fn note(&str voice, &str notes, f32 seconds) -> result<Self, text> {
+        let instrument = timbre(voice)?;
+        if !(0.01..=8.0).contains(&seconds) {
+            return err("Lantern note duration must be from 0.01 to 8 seconds".into());
+        }
+        let mut clip = Self::empty((seconds * RATE as f32).round() as usize)?;
+        chord(&mut clip.stereo, instrument, notes)?;
+        ok(clip)
+    }
+
+    // Render the pattern at a tempo of 30 to 480 beats per minute.
+    pub(super) fn melody(&str voice, &str pattern, int bpm) -> result<Self, text> {
+        let instrument = timbre(voice)?;
+        if !(30..=480).contains(&bpm) {
+            return err("Lantern melody expects 30 to 480 beats per minute".into());
+        }
+        if len(pattern) > 8192 {
+            return err("Lantern melody is limited to 8192 bytes".into());
+        }
+        let steps: list<_> = pattern.split_whitespace().filter(|s| *s != "|").collect();
+        if is_empty(steps) || steps[0] == "~" {
+            return err("Start a melody with a note, chord or rest".into());
+        }
+        // Round each absolute beat boundary once. Rounding the beat length
+        // instead would accumulate an audible drift on repeated loops.
+        let frame = |step: usize| ((step as int * 60 * u64::from(RATE) + bpm / 2) / bpm) as usize;
+        let mut clip = Self::empty(frame(len(steps)))?;
+        let mut at = 0;
+        while at < len(steps) {
+            let mut next = at + 1;
+            while steps.get(next) == some(&"~") {
+                next += 1;
+            }
+            if steps[at] != "." {
+                chord(
+                    &mut clip.stereo[frame(at) * 8..frame(next) * 8],
+                    instrument,
+                    steps[at],
+                )
+                .map_err(|e| format!("Beat {}. {e}", at + 1))?;
+            }
+            at = next;
+        }
+        ok(clip)
+    }
+}
+
+// Look up a note frequency and reject unknown note names.
+pub(super) fn pitch(&str name) -> result<f32, text> {
+    let hz = sound::rv_pitch(name.as_bytes());
+    if hz == 0.0 {
+        err("Expected a pitch such as C4, F#4 or Bb3 with an octave from 0 to 8".into())
+    } else {
+        ok(hz)
+    }
+}
+
+// Map each supported instrument name to its synthesis code.
+fn timbre(&str name) -> result<int, text> {
+    match name {
+        "sine" => ok(1),
+        "triangle" => ok(2),
+        "square" => ok(3),
+        "saw" => ok(4),
+        "bell" => ok(5),
+        "pluck" => ok(6),
+        _ => err("Choose sine, triangle, square, saw, bell or pluck".into()),
+    }
+}
+
+// Parse up to six pitches and mix them into the destination samples.
+fn chord(&mut [u8] out, int instrument, &str notes) -> result<(), text> {
+    if len(notes) > 23 {
+        return err("A Lantern chord holds up to six pitches joined with +".into());
+    }
+    let pitches: list<_> = notes.split('+').map(pitch).collect::<result<_, _>>()?;
+    if len(pitches) > 6 {
+        return err("A Lantern chord holds up to six pitches joined with +".into());
+    }
+    let gain = 0.65 / len(pitches) as f32;
+    for hz in pitches {
+        if !sound::rv_add_note(out, instrument, hz, gain) {
+            return err("Could not synthesize this Lantern note".into());
+        }
+    }
+    ok(())
+}

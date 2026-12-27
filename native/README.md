@@ -3,7 +3,8 @@
 The [engine API](../docs/api/engine.md) enters through the [synchronous
 bindings](synchronous/README.md). They lend the application a frame and
 controller state during a host callback. The [Lantern bindings](lantern/README.md)
-add RustV drawing and input helpers.
+add RustV drawing and input helpers. [Native RustV modules](visual/README.md)
+connect window, controller, audio and drawing calls to the engine.
 
 [The system adapter](sys.rs) reads filesystem counters with statvfs on
 Linux and macOS and GetDiskFreeSpaceExW on Windows. The [RustV mount

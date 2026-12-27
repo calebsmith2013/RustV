@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! A per-pixel integer crossing oracle independent of the span generator.
-#[path = "../../../native/polygons.rs"]
+#[path = "../../../build/visual/polygons.rs"]
 mod polygons;
 use polygons::Point;
 

@@ -1197,7 +1197,7 @@ For the external URL example, one run with cached crate downloads took 15.06 s w
 
 `emit-module` translates one or more RustV sources into an asynchronous module for inclusion in a Rust crate. Each file declares its own imports. The files can call one another's functions. For example, run `build/rustv1 emit-module native/lantern/*.rv -o build/lantern_api.rs` to translate the Lantern helpers.
 
-The host module brings `rustv_std::prelude::*` into scope and provides the selected standard modules under `rustv_modules`. For `use lantern;` it also supplies the `lantern` name. [The native host](../native/lantern.rs) uses its own engine bindings. The playable documentation loads the same [RustV source](../native/lantern/controls.rv) in its interpreter. The bootstrap check compares the generated helpers across compiler stages.
+The host module brings `rustv_std::prelude::*` into scope and provides the selected standard modules under `rustv_modules`. For `use lantern;` it also supplies the `lantern` name. [The native host](../native/visual/lantern.rv) uses its own engine bindings. The playable documentation loads the same [RustV source](../native/lantern/controls.rv) in its interpreter. The bootstrap check compares the generated helpers across compiler stages.
 
 ## Multi-file applications and the Linux SDK
 

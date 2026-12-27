@@ -3,7 +3,7 @@
 use rustv_modules::json::{read_message, write_message};
 
 #[allow(dead_code)]
-#[path = "../../../native/replay_format.rs"]
+#[path = "../../../build/visual/replay_format.rs"]
 mod replay;
 
 #[path = "replay_reference.rs"]

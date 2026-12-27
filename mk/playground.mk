@@ -1,7 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # WebAssembly frontend, shared graphics helpers and Lantern checks.
 
-WEB_SDK_SOURCES := native/polygons.rs native/replay_keys.rs native/clips.rs build/sound.rs $(wildcard \
+# Lower the native RustV implementations once, with the same importer as
+# the SDK adapters. Keep generated sources separate from the public modules.
+VISUAL_MODULES := $(patsubst native/visual/%.rv,build/visual/%.rs,$(wildcard native/visual/*.rv))
+$(VISUAL_MODULES): build/visual/%.rs: native/visual/%.rv build/rustv-import $(GENERATOR_RULES) mk/playground.mk
+	@mkdir -p $(@D)
+	$(call emit_source,build/rustv-import --project lower $<,,,stdout)
+
+WEB_SDK_SOURCES := build/visual/polygons.rs build/visual/replay_keys.rs build/visual/clips.rs build/sound.rs $(wildcard \
     playground/*.rs) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,hash/auth.rs cli.rs \
     color.rs csv/csv_format.rs docopt.rs hash.rs json/record_nodes.rs qr.rs raster.rs \
     raster_filters.rs stats.rs stats/stats_series.rs storage.rs toml_host.rs uuid.rs) \
@@ -9,7 +16,7 @@ WEB_SDK_SOURCES := native/polygons.rs native/replay_keys.rs native/clips.rs buil
 WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs bytes/byte_storage.rs bytes/byte_segments.rs url.rs seq.rs \
     types/seq_types.rs) build/cli.rs build/docopt.rs build/grid.rs build/seq.rs
 WEB_SDK_SOURCES += build/encoding.rs stdlib/modules/encoding.rs build/url.rs build/url_scope.rs build/uuid.rs
-WEB_SDK_SOURCES += native/light_pass.rs build/light_pass.rs build/csv.rs build/unicode_text.rs build/playground_toml.rs \
+WEB_SDK_SOURCES += build/visual/light_pass.rs build/light_pass.rs build/csv.rs build/unicode_text.rs build/playground_toml.rs \
     build/color.rs build/qr.rs build/raster.rs
 WEB_SDK_SOURCES += stdlib/modules/types/stats_types.rs build/stats_series.rs
 WEB_SDK_SOURCES += stdlib/modules/error.rs stdlib/modules/error_host.rs build/error_context.rs build/error.rs
@@ -54,12 +61,12 @@ define compile_visual_check
 	mv -f "$$work/librustv_visual_check.rlib" "$(@D)/"
 endef
 
-build/librustv_visual_check.rmeta build/librustv_visual_check.rlib &: tools/lantern_interface.py $(wildcard \
-    native/*.rs) build/lantern_api.rs build/librustv_lantern.rlib $(GENERATOR_RULES) mk/playground.mk
+build/librustv_visual_check.rmeta build/librustv_visual_check.rlib &: tools/lantern_interface.py $(VISUAL_MODULES) \
+    build/lantern_api.rs build/librustv_lantern.rlib $(GENERATOR_RULES) mk/playground.mk
 	$(call compile_visual_check,$(STD_FLAGS))
 
-$(DIRECT_KIT)/librustv_visual_check.rmeta $(DIRECT_KIT)/librustv_visual_check.rlib &: tools/lantern_interface.py $(wildcard \
-    native/*.rs) build/lantern_api.rs $(DIRECT_KIT)/librustv_lantern.rlib $(GENERATOR_RULES) mk/playground.mk
+$(DIRECT_KIT)/librustv_visual_check.rmeta $(DIRECT_KIT)/librustv_visual_check.rlib &: tools/lantern_interface.py $(VISUAL_MODULES) \
+    build/lantern_api.rs $(DIRECT_KIT)/librustv_lantern.rlib $(GENERATOR_RULES) mk/playground.mk
 	$(call compile_visual_check,$(DIRECT_FLAGS))
 
 build/lantern_art.rs: core/lantern/lantern_art.rv core/lantern/lantern_math.rv core/lantern/lantern_burst.rv \

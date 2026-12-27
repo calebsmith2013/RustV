@@ -1,0 +1,106 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Proportional text on a Lantern frame. A font is an immutable, shared face.
+use super::{color, coordinate, dimensions, rv_Frame, rv_Vec2, RvList};
+use lantern_engine::{TextClip, TrueTypeFont};
+use std::sync::Arc;
+
+#[derive(Clone)]
+pub struct rv_Font(Arc<TrueTypeFont>);
+
+// Parse font bytes into a reusable `lantern.Font`.
+pub async fn rv_font(Arc<[u8]> bytes) -> result<rv_Font, text> {
+    if is_empty(bytes) || len(bytes) > 32 * 1024 * 1024 {
+        return err("Lantern needs a nonempty font up to 32 MiB".into());
+    }
+    rustv_std::worker(move || TrueTypeFont::from_bytes(bytes).map(|face| rv_Font(Arc::new(face))))
+        .await
+}
+
+// Check whether this SDK was built with the LanternEngine fallback font API.
+pub async fn rv_font_stack_supported() -> bool {
+    cfg!(lantern_font_stack)
+}
+
+// Parse an ordered list of one to eight fonts, up to 32 MiB per face and 64 MiB in total.
+pub async fn rv_font_stack(RvList<Arc<[u8]>> faces) -> result<rv_Font, text> {
+    if len(faces) == 1 {
+        return await_rust(rv_font(faces.element(0)));
+    }
+    if !(2..=8).contains(&len(faces)) {
+        return err("Lantern requires one to eight faces per font stack".into());
+    }
+    let mut budget = 64 * 1024 * 1024;
+    for file in faces.elements() {
+        if is_empty(file) || len(file) > 32 * 1024 * 1024 || len(file) > budget {
+            return err("Lantern needs nonempty fonts up to 32 MiB each and 64 MiB total".into());
+        }
+        budget -= len(file);
+    }
+    #[cfg(lantern_font_stack)]
+    return rustv_std::worker(move || {
+        TrueTypeFont::from_faces(faces.elements()).map(|face| rv_Font(Arc::new(face)))
+    })
+    .await;
+    #[cfg(not(lantern_font_stack))]
+    err("this LanternEngine revision supports only a single font face".into())
+}
+
+// Check the font size and text length before measuring or drawing.
+fn check_text(f32 px, &str value) -> result<(), text> {
+    if !(1.0..=256.0).contains(&px) || len(value) > 65536 {
+        return err("Lantern requires a font size of 1..=256 and at most 65536 text bytes".into());
+    }
+    ok(())
+}
+
+// Measure a label using the face and an em size in pixels.
+pub async fn rv_font_measure(rv_Font font, f32 px, text value) -> result<rv_Vec2, text> {
+    check_text(px, &value)?;
+    let metrics = font.0.measure(&value, px);
+    ok(rv_Vec2 {
+        p_x: metrics.width as f32,
+        p_y: metrics.height as f32,
+    })
+}
+
+// Draw antialiased text at a top-left origin, clipped to the supplied width and height.
+pub async fn rv_font_draw(
+    rv_Frame frame,
+    rv_Font font,
+    f32 x,
+    f32 y,
+    int width,
+    int height,
+    f32 px,
+    text value,
+    int rgb,
+) -> result<(), text> {
+    check_text(px, &value)?;
+    let (x, y) = (coordinate(x)?, coordinate(y)?);
+    let (width, height) = dimensions(width, height)?;
+    font.0.draw_clipped(
+        &mut frame.lock(),
+        (x, y),
+        &value,
+        px,
+        color(rgb),
+        TextClip::new(x, y, width as i32, height as i32),
+    );
+    ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_text;
+
+    // Exercise invalid font sizes and oversized labels.
+    #[test]
+    fn bounded_font_inputs() {
+        for px in [f32::NAN, 0.0, f32::INFINITY, 256.1] {
+            assert!(check_text(px, "a").is_err());
+        }
+        assert!(check_text(13.5, &"é".repeat(32_768)).is_ok());
+        assert!(check_text(14.0, &"é".repeat(32_769)).is_err());
+    }
+}

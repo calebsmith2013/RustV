@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! The RustV scanner owns replay records. Only the device contact type
 //! has a distinct representation used by the engine's shared input state.
@@ -9,7 +10,7 @@ pub type Pad = input::Pad;
 
 pub const BYTE_LIMIT: usize = 2 * 1024 * 1024;
 #[cfg(not(target_arch = "wasm32"))]
-pub const TICK_LIMIT: u64 = 36000;
+pub const TICK_LIMIT: int = 36000;
 
 include!("replay_keys.rs");
 
@@ -22,22 +23,23 @@ pub enum Source {
 
 #[derive(Default, Clone, Copy)]
 pub struct Contact {
-    pub id: u32,
-    pub kind: Source,
-    pub x: f32,
-    pub y: f32,
-    pub dx: f32,
-    pub dy: f32,
-    pub pressure: f32,
-    pub tilt_x: f32,
-    pub tilt_y: f32,
-    pub eraser: bool,
-    pub barrel: bool,
-    pub pressed: bool,
-    pub released: bool,
-    pub canceled: bool,
+    pub u32 id,
+    pub Source kind,
+    pub f32 x,
+    pub f32 y,
+    pub f32 dx,
+    pub f32 dy,
+    pub f32 pressure,
+    pub f32 tilt_x,
+    pub f32 tilt_y,
+    pub bool eraser,
+    pub bool barrel,
+    pub bool pressed,
+    pub bool released,
+    pub bool canceled,
 }
 
+// Cache the shared input name index for decoding replay steps.
 pub(super) fn input_index() -> input::Names {
     static INDEX: std::sync::OnceLock<input::Names> = std::sync::OnceLock::new();
     INDEX.get_or_init(|| {
@@ -46,8 +48,9 @@ pub(super) fn input_index() -> input::Names {
     }).clone()
 }
 
-fn input_names() -> (List<String>, List<String>) {
-    static NAMES: std::sync::OnceLock<(List<String>, List<String>)> = std::sync::OnceLock::new();
+// Reuse immutable key and button lists across input messages.
+fn input_names() -> (List<text>, List<text>) {
+    static NAMES: std::sync::OnceLock<(List<text>, List<text>)> = std::sync::OnceLock::new();
     NAMES.get_or_init(|| {
         let names = |values: &[&str]| List::new(values.iter().map(|s| (*s).to_owned()).collect());
         (names(KEY_NAMES), names(&BUTTONS))
@@ -55,7 +58,8 @@ fn input_names() -> (List<String>, List<String>) {
 }
 
 impl From<input::Contact> for Contact {
-    fn from(row: input::Contact) -> Self {
+    // Convert a portable contact record into the native replay representation.
+    fn from(input::Contact row) -> Self {
         Self {
             id: row.p_id as u32,
             kind: if row.p_pen { Source::Pen } else { Source::Touch },
@@ -76,6 +80,7 @@ impl From<input::Contact> for Contact {
 }
 
 impl Contact {
+    // Encode a native contact as the portable input record.
     pub fn sample(&self) -> input::Contact {
         input::Contact {
             p_id: self.id.into(),
@@ -96,21 +101,24 @@ impl Contact {
     }
 }
 
+// Decode a single live input message using the shared name table.
 #[cfg(target_arch = "wasm32")]
-pub fn live(source: &[u8]) -> Result<Step, String> {
+pub fn live(&[u8] source) -> result<Step, text> {
     let (keys, buttons) = input_names();
     input::live(source.into(), keys, buttons)
 }
 
+// Serialize one captured step with the portable recording codec.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn encode(step: Step) -> Result<String, String> {
+pub fn encode(Step step) -> result<text, text> {
     let (keys, buttons) = input_names();
     input::record(step, keys, buttons)
 }
 
-pub fn read(source: &[u8], width: u64, height: u64) -> Result<(Tape, u64), String> {
-    if source.len() > BYTE_LIMIT {
-        return Err("replay exceeds 2 MiB".into());
+// Validate and decode a bounded replay for the given logical frame size.
+pub fn read(&[u8] source, int width, int height) -> result<(Tape, int), text> {
+    if len(source) > BYTE_LIMIT {
+        return err("replay exceeds 2 MiB".into());
     }
     let (keys, buttons) = input_names();
     input::read(source.into(), width, height, keys, buttons)

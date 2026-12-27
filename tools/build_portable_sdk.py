@@ -355,7 +355,10 @@ def generate_graphics(generated, translate):
     items = (generated / "lantern.rs").read_bytes()
     (generated / "lantern.rs").write_bytes(b"use rustv_std::prelude::*;\n" + items)
     translate("lantern_api", sorted((ROOT / "native/lantern").glob("*.rv")), "emit-module")
-    (generated / "interface.rs").write_text("\n".join(lantern_interface.interface(ROOT)), encoding="utf-8")
+    for source in lantern_interface.bindings(ROOT):
+        translate("visual_" + source.stem, [source], "project", "lower")
+    interface = lantern_interface.interface(ROOT, generated)
+    (generated / "interface.rs").write_text("\n".join(interface), encoding="utf-8")
 
 
 def cargo_events(manifest, directory, env, *options):

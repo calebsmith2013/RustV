@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Record the RustV-visible input snapshot. Replays replace only device input.
 // The regular update, drawing, audio and callback error paths stay in charge.
@@ -16,30 +17,31 @@ use std::{
 /// Mouse and window states carried across compressed replay frames and live web updates.
 #[derive(Default)]
 pub(super) struct Previous {
-    left: bool,
-    right: bool,
-    unfocused: bool,
+    bool left,
+    bool right,
+    bool unfocused,
 }
 
 pub(super) enum Stream {
     Live,
     Play {
         tape: Tape,
-        length: u64,
+        length: int,
         row: usize,
-        offset: u64,
+        offset: int,
         dt: f32,
         previous: Previous,
     },
     #[cfg(not(target_arch = "wasm32"))]
     Record {
         path: PathBuf,
-        bytes: Vec<u8>,
+        bytes: list<u8>,
         full: bool,
     },
 }
 
-fn names(bits: u128, available: &[&str]) -> List<String> {
+// Convert set bits to names in the engine’s input order.
+fn names(u128 bits, &[&str] available) -> List<text> {
     List::new(available
         .iter()
         .enumerate()
@@ -48,14 +50,16 @@ fn names(bits: u128, available: &[&str]) -> List<String> {
         .collect())
 }
 
-fn keyboard(low: u64, high: u64) -> u128 {
+// Combine the low and high words of the recorded key set.
+fn keyboard(int low, int high) -> u128 {
     u128::from(low) | (u128::from(high) << 64)
 }
 
-pub(super) fn capture(input: &rv_Input) -> Step {
+// Snapshot the frame’s input fields and duration for recording.
+pub(super) fn capture(&rv_Input input) -> Step {
     let pad = input.pad;
     Step {
-        p_dt: Some(input.p_dt),
+        p_dt: some(input.p_dt),
         p_keys: names(input.down, KEY_NAMES),
         p_pressed: names(input.pressed, KEY_NAMES),
         p_repeated: names(input.repeated, KEY_NAMES),
@@ -86,23 +90,23 @@ pub(super) fn capture(input: &rv_Input) -> Step {
             p_pressed: names(pad.pressed.into(), &BUTTONS),
             p_released: names(pad.released.into(), &BUTTONS),
         }),
-        p_ticks: None,
+        p_ticks: none(),
     }
 }
 
 // Live WebAssembly input and recordings use identical transition rules.
 pub(super) fn apply_step(
-    event: &mut rv_Input,
-    step: &Step,
-    first: bool,
-    default_dt: f32,
-    keys: u128,
-    buttons: u32,
-    previous: &mut Previous,
+    &mut rv_Input event,
+    &Step step,
+    bool first,
+    f32 default_dt,
+    u128 keys,
+    u32 buttons,
+    &mut Previous previous,
 ) {
     let tick = replay_format::input::tick(
         replay_format::input_index(), step.clone(), first, default_dt,
-        (keys as u64, (keys >> 64) as u64), buttons.into(),
+        (keys as int, (keys >> 64) as int), buttons.into(),
         (previous.left, previous.right, previous.unfocused),
     );
     let step = tick.p_sample;
@@ -133,51 +137,53 @@ pub(super) fn apply_step(
     previous.left = step.p_left;
     previous.right = step.p_right;
     previous.unfocused = !tick.p_focused;
-    event.p_gamepad = step.p_pad.is_some();
+    event.p_gamepad = is_some(step.p_pad);
     let mut pad = Gamepad {
         down: tick.p_pad.p_down as u32,
         pressed: tick.p_pad.p_pressed as u32,
         released: tick.p_pad.p_released as u32,
         ..Gamepad::default()
     };
-    if let Some(raw) = step.p_pad {
+    if let some(raw) = step.p_pad {
         let axes = raw.p_axes.as_slice();
-        pad.axes[..axes.len()].copy_from_slice(axes);
+        pad.axes[..len(axes)].copy_from_slice(axes);
     }
     event.pad = pad;
 }
 
 impl Stream {
+    // Choose live input, playback or recording from the launch environment.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn open(window: &rv_Window) -> Result<Self, String> {
+    pub(super) fn open(&rv_Window window) -> result<Self, text> {
         let play = std::env::var_os("RUSTV_LANTERN_REPLAY");
         let record = std::env::var_os("RUSTV_LANTERN_RECORD");
         let (w, h) = (window.p_width, window.p_height);
-        if play.is_some() && record.is_some() {
-            return Err("cannot record live input during replay".into());
+        if is_some(play) && is_some(record) {
+            return err("cannot record live input during replay".into());
         }
-        if let Some(path) = play {
+        if let some(path) = play {
             let mut source = Vec::new();
             File::open(&path)
-                .and_then(|f| f.take((BYTE_LIMIT + 1) as u64).read_to_end(&mut source))
+                .and_then(|f| f.take((BYTE_LIMIT + 1) as int).read_to_end(&mut source))
                 .map_err(|e| format!("cannot read replay {path:?}. {e}"))?;
             return Self::play(&source, window);
         }
-        if let Some(path) = record {
+        if let some(path) = record {
             let bytes =
                 format!(r#"{{"version":1,"width":{w},"height":{h},"frames":["#).into_bytes();
-            return Ok(Self::Record {
+            return ok(Self::Record {
                 path: path.into(),
                 bytes,
                 full: false,
             });
         }
-        Ok(Self::Live)
+        ok(Self::Live)
     }
 
-    pub(super) fn play(source: &[u8], window: &rv_Window) -> Result<Self, String> {
+    // Read a bounded tape and prepare the initial playback state.
+    pub(super) fn play(&[u8] source, &rv_Window window) -> result<Self, text> {
         let (tape, length) = replay_format::read(source, window.p_width, window.p_height)?;
-        if KEYS.len() < KEY_NAMES.len()
+        if len(KEYS) < len(KEY_NAMES)
             && tape.p_frames.as_slice().iter().any(|step| {
                 step.p_keys.as_slice()
                     .iter()
@@ -187,9 +193,9 @@ impl Stream {
                     .any(|key| key == "F6")
             })
         {
-            return Err("this LanternEngine revision cannot replay F6".into());
+            return err("this LanternEngine revision cannot replay F6".into());
         }
-        Ok(Self::Play {
+        ok(Self::Play {
             tape,
             length,
             row: 0,
@@ -199,37 +205,39 @@ impl Stream {
         })
     }
 
-    pub(super) fn length(&self) -> Option<u64> {
+    // Return the number of playback updates when reading a tape.
+    pub(super) fn length(&self) -> option<int> {
         if let Self::Play { length, .. } = self {
-            Some(*length)
+            some(*length)
         } else {
-            None
+            none()
         }
     }
 
+    // Advance replay or recording by a single update, leaving live input alone.
     pub(super) fn tick(
         &mut self,
-        event: &mut rv_Input,
-        keys: u128,
-        buttons: u32,
-    ) -> Result<(), String> {
+        &mut rv_Input event,
+        u128 keys,
+        u32 buttons,
+    ) -> result<(), text> {
         match self {
             Self::Live => {}
             #[cfg(not(target_arch = "wasm32"))]
             Self::Record { bytes, full, .. } => {
                 if *full {
-                    return Ok(());
+                    return ok(());
                 }
                 let raw = replay_format::encode(capture(event))?;
-                if bytes.len() + raw.len() + 5 > BYTE_LIMIT || event.p_frame >= TICK_LIMIT {
+                if len(bytes) + len(raw) + 5 > BYTE_LIMIT || event.p_frame >= TICK_LIMIT {
                     *full = true;
                     eprintln!("Lantern recording limit reached after {} frames. Saving the recorded portion.", event.p_frame);
-                    return Ok(());
+                    return ok(());
                 }
                 if event.p_frame != 0 {
-                    bytes.push(b',');
+                    push(bytes, b',');
                 }
-                bytes.push(b'\n');
+                push(bytes, b'\n');
                 bytes.extend_from_slice(raw.as_bytes());
             }
             Self::Play {
@@ -240,27 +248,28 @@ impl Stream {
                 previous,
                 ..
             } => {
-                let step = tape.p_frames.as_slice().get(*row).ok_or("replay has ended")?;
+                let step = ok_or(tape.p_frames.as_slice().get(*row), "replay has ended")?;
                 let first = *offset == 0;
                 apply_step(event, step, first, *dt, keys, buttons, previous);
                 *offset += 1;
-                if *offset == step.p_ticks.unwrap_or(1) {
+                if *offset == unwrap_or(step.p_ticks, 1) {
                     *offset = 0;
                     *row += 1;
                 }
             }
         }
-        Ok(())
+        ok(())
     }
 
+    // Write a completed recording to its requested destination.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn finish(self) -> Result<(), String> {
+    pub(super) fn finish(self) -> result<(), text> {
         if let Self::Record {
             path, mut bytes, ..
         } = self
         {
-            if bytes.last() == Some(&b'[') {
-                return Err("no input frames were recorded".into());
+            if bytes.last() == some(&b'[') {
+                return err("no input frames were recorded".into());
             }
             bytes.extend_from_slice(b"]}\n");
             let mut output = OpenOptions::new();
@@ -275,16 +284,17 @@ impl Stream {
                 .and_then(|mut f| f.write_all(&bytes))
                 .map_err(|e| format!("cannot write recording {path:?}. {e}"))?;
         }
-        Ok(())
+        ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Keep replay bit positions aligned with the engine’s key table.
     #[test]
     fn recording_uses_the_engine_key_order() {
-        let names: Vec<_> = KEYS.iter().map(|&(name, _)| name).collect();
+        let names: list<_> = KEYS.iter().map(|&(name, _)| name).collect();
         assert_eq!(names, KEY_NAMES[..names.len()]);
         assert!(names.len() >= KEY_NAMES.len() - 1);
     }

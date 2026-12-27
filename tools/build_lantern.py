@@ -128,7 +128,7 @@ def add_input_bridge(entries):
                     crate::rustv_contacts::capture(self.window.cast(), &event.sdk_event);""")
     entries["src/sdl.rs"] = source.encode()
     entries["src/lib.rs"] += b'\n#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]\npub mod rustv_contacts;\n'
-    entries["src/rustv_contacts.rs"] = (ROOT / "native/contact_stream.rs").read_bytes()
+    entries["src/rustv_contacts.rs"] = (BUILD / "visual/contact_stream.rs").read_bytes()
 
 
 def add_clip_bridge(entries):
@@ -411,7 +411,7 @@ def bind_engine(staging, visual, tokio):
         "--extern", f"lantern_engine={visual / 'liblantern_engine.rlib'}",
         "--extern", f"tokio={tokio}",
         "-L", staging, "-L", staging / "stdlib-deps", "-L", visual,
-        ROOT / "native/lantern.rs",
+        BUILD / "visual/lantern.rs",
     ]
     subprocess.run([*binding, "--crate-type=rlib", "-Copt-level=2",
                     "-o", visual / "librustv_visual.rlib"], check=True, cwd=ROOT)

@@ -79,7 +79,7 @@ if (sdk.SOURCE / "src/rustv/pointer.rv").is_file():
         original = subprocess.check_output(["git", "-C", repo, "show", f"{revision}:{name}"])
         assert original == (sdk.SOURCE / name).read_bytes(), name
 else:
-    assert (sdk.SOURCE / "src/rustv_contacts.rs").read_bytes() == (ROOT / "native/contact_stream.rs").read_bytes()
+    assert (sdk.SOURCE / "src/rustv_contacts.rs").read_bytes() == (sdk.BUILD / "visual/contact_stream.rs").read_bytes()
     assert (sdk.SOURCE / "src/sdl.rs").read_bytes().count(b"rustv_contacts::capture(") == 1
 assert sdk.engine_api("audio").count("pub fn stereo_frames(") == 1
 

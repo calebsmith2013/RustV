@@ -8,12 +8,12 @@ extern crate self as rustv_std;
 use std::sync::Arc;
 
 mod bridge;
-#[path = "../native/clips.rs"]
+#[path = "../build/visual/clips.rs"]
 mod clips;
-#[path = "../native/light_pass.rs"]
+#[path = "../build/visual/light_pass.rs"]
 mod light_pass;
 mod frontend;
-#[path = "../native/polygons.rs"]
+#[path = "../build/visual/polygons.rs"]
 mod polygons;
 #[path = "../stdlib/modules/random/seeded.rs"]
 mod seeded;
@@ -24,7 +24,7 @@ mod url;
 mod regex_text;
 #[path = "../stdlib/modules/math_values.rs"]
 mod math;
-#[path = "../native/replay_keys.rs"]
+#[path = "../build/visual/replay_keys.rs"]
 mod replay_keys;
 
 pub mod prelude {

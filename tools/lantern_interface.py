@@ -10,11 +10,11 @@ import re
 
 def bindings(root):
     """Follow the public modules re-exported by the native binding."""
-    entry = root / "native/lantern.rs"
+    entry = root / "native/visual/lantern.rv"
     yield entry
     for module in re.findall(r"^pub use (\w+)::\*;", entry.read_text(), re.M):
         if module not in {"rustv_lantern", "helpers"}:
-            yield entry.with_name(module + ".rs")
+            yield entry.with_name(module + ".rv")
 
 
 def declarations(path):
@@ -49,8 +49,8 @@ def declarations(path):
         raise ValueError(f"missing Lantern declarations in {path}: {sorted(exported)}")
 
 
-def interface(root):
-    yield """// RustV checks and isolated tests only. Generated from native/*.rs.
+def interface(root, generated=None):
+    yield """// RustV checks and isolated tests only. Generated from native/visual/*.rv.
 #![forbid(unsafe_code)]
 #![allow(non_camel_case_types, non_snake_case, unused)]
 pub use rustv_lantern::*;
@@ -65,7 +65,9 @@ fn unavailable(call: &str) -> ! {
 }
 """
     for path in bindings(root):
-        yield from declarations(path)
+        lowered = (generated / f"visual_{path.stem}.rs" if generated is not None
+                   else root / "build/visual" / (path.stem + ".rs"))
+        yield from declarations(lowered)
     # Compile the real helpers so records, aliases and generic callback types
     # stay identical to those used by a game on the engine.
     yield """

@@ -28,18 +28,24 @@ with TemporaryDirectory(dir=wasm.BUILD) as work:
         with checks.assertRaisesRegex(ValueError, "unexpected SDK source file"):
             wasm.worker_provider()
         (source / "unexpected.rs").unlink()
-        # Reject divergent player and console inputs even when the verified
-        # registry source is still intact.
-        for package in ("web", "web/console"):
+        # Vary each browser lock independently with the other two intact.
+        locks = []
+        for package in ("playground", "web", "web/console"):
             (root / package).mkdir(parents=True)
-            lock = (ROOT / package / "Cargo.lock").read_text()
-            (root / package / "Cargo.lock").write_text(lock)
+            lock = root / package / "Cargo.lock"
+            lock.write_bytes((ROOT / package / "Cargo.lock").read_bytes())
+            locks.append(lock)
         with mock.patch.object(wasm, "ROOT", root):
             checks.assertEqual(source, wasm.worker_provider())
-            lock = root / "web/console/Cargo.lock"
-            lock.write_text(lock.read_text().replace('version = "0.6.2"', 'version = "0.6.3"'))
-            with checks.assertRaisesRegex(ValueError, "same locked comparison"):
-                wasm.worker_provider()
+            pin = 'name = "constant_time_eq"\nversion = "0.6.2"'
+            for lock in locks:
+                before = lock.read_text()
+                checks.assertEqual(before.count(pin), 1)
+                lock.write_text(before.replace(pin, pin.replace("0.6.2", "0.6.3")))
+                with checks.assertRaisesRegex(ValueError, "same locked comparison"):
+                    wasm.worker_provider()
+                lock.write_text(before)
+                checks.assertEqual(source, wasm.worker_provider())
         checks.assertEqual(source, wasm.worker_provider())
 
 manifest = tomllib.loads((wasm.BUILD / "lantern-web-src/Cargo.toml").read_text())

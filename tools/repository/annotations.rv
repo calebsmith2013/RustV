@@ -9,6 +9,7 @@ eq struct Declaration(text name, int line, bool documented);
 fn library_source(text file) -> bool {
     text.ends_with(file, ".rv") &&
         (text.starts_with(file, "core/") || text.starts_with(file, "native/lantern/") ||
+         text.starts_with(file, "native/visual/") ||
          text.starts_with(file, "stdlib/modules/sdl/") ||
          text.starts_with(file, "stdlib/windows/") ||
          text.starts_with(file, "native/synchronous/") || text.starts_with(file, "stdlib/sdl/src/"))

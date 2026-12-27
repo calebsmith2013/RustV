@@ -1,9 +1,11 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use super::light_pass::{Pass, LIGHT_ERROR};
 use super::{rv_Frame, rv_Light};
 use rustv_std::RvList;
 
-fn apply(page: rv_Frame, pass: Pass<'_>) -> Result<(), String> {
+// Update the physical pixels while preserving the frame’s logical extent.
+fn apply(rv_Frame page, Pass<'_> pass) -> result<(), text> {
     let mut frame = page.lock();
     let physical = (frame.width(), frame.height());
     let logical = frame.logical_extent();
@@ -14,19 +16,20 @@ fn apply(page: rv_Frame, pass: Pass<'_>) -> Result<(), String> {
     frame.blit_argb_scaled(0, 0, logical, physical, &pixels);
     drop(frame);
     page.select(true);
-    Ok(())
+    ok(())
 }
 
+// Pack up to 64 lights and send the checked parameters to the lighting pass.
 fn lighting(
-    page: rv_Frame,
-    ambient: u64,
-    lights: RvList<rv_Light>,
-    glow: bool,
-) -> Result<(), String> {
-    if lights.len() > 64 {
-        return Err(LIGHT_ERROR.into());
+    rv_Frame page,
+    int ambient,
+    RvList<rv_Light> lights,
+    bool glow,
+) -> result<(), text> {
+    if len(lights) > 64 {
+        return err(LIGHT_ERROR.into());
     }
-    let mut lamps = Vec::with_capacity(lights.len() * 20);
+    let mut lamps = Vec::with_capacity(len(lights) * 20);
     for light in lights.as_slice() {
         let color = u32::try_from(light.p_color).map_err(|_| LIGHT_ERROR)?;
         lamps.extend_from_slice(&light.p_center.p_x.to_ne_bytes());
@@ -45,24 +48,27 @@ fn lighting(
     )
 }
 
+// Multiply each pixel by the sum of the ambient RGB and the lights at its.
 pub async fn rv_illuminate(
-    page: rv_Frame,
-    ambient: u64,
-    lights: RvList<rv_Light>,
-) -> Result<(), String> {
+    rv_Frame page,
+    int ambient,
+    RvList<rv_Light> lights,
+) -> result<(), text> {
     lighting(page, ambient, lights, false)
 }
 
-pub async fn rv_glow(page: rv_Frame, lights: RvList<rv_Light>) -> Result<(), String> {
+// Add light to the existing colors, including black.
+pub async fn rv_glow(rv_Frame page, RvList<rv_Light> lights) -> result<(), text> {
     lighting(page, 0, lights, true)
 }
 
+// Set saturation from 0 (grayscale) through 1 (original) to 2 (extra vivid).
 pub async fn rv_grade(
-    page: rv_Frame,
-    saturation: f32,
-    vignette: f32,
-    scanlines: f32,
-) -> Result<(), String> {
+    rv_Frame page,
+    f32 saturation,
+    f32 vignette,
+    f32 scanlines,
+) -> result<(), text> {
     apply(
         page,
         Pass::Grade {

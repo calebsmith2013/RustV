@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Snapshot per-tick state instead of lending an engine device to an async task.
 use super::{key_is_set, rv_Input, rv_Vec2};
@@ -17,15 +18,16 @@ const AXES: [&str; 6] = [
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Gamepad {
-    pub(super) down: u32,
-    pub(super) pressed: u32,
-    pub(super) released: u32,
-    pub(super) axes: [f32; 6],
+    pub(super) u32 down,
+    pub(super) u32 pressed,
+    pub(super) u32 released,
+    pub(super) [f32; 6] axes,
 }
 
 impl Gamepad {
+    // Sample the engine axes and button transitions for this update.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn snapshot(input: &Input, previous: u32) -> Self {
+    pub(super) fn snapshot(&Input input, u32 previous) -> Self {
         let mut pad = Gamepad::default();
         for axis in GamepadAxis::ALL {
             let value = input.gamepad_axis(axis);
@@ -52,8 +54,9 @@ impl Gamepad {
         pad.finish(previous)
     }
 
+    // Resolve physical button edges and axis controls against the previous mask.
     #[cfg(not(target_arch = "wasm32"))]
-    fn finish(mut self, previous: u32) -> Self {
+    fn finish(mut self, u32 previous) -> Self {
         let [x, y, _, _, left, right] = self.axes;
         let edges = super::replay_format::input::pad_edges(
             previous.into(), self.down.into(), self.pressed.into(), self.released.into(),
@@ -65,14 +68,16 @@ impl Gamepad {
         self
     }
 
-    fn button(bits: u32, name: &str) -> bool {
+    // Look up a button by its public replay name.
+    fn button(u32 bits, &str name) -> bool {
         BUTTONS
             .iter()
             .position(|&button| button == name)
             .is_some_and(|bit| bits & (1 << bit) != 0)
     }
 
-    fn stick(&self, index: usize) -> rv_Vec2 {
+    // Read the adjacent horizontal and vertical axes of one stick.
+    fn stick(&self, usize index) -> rv_Vec2 {
         rv_Vec2 {
             p_x: self.axes[index],
             p_y: self.axes[index + 1],
@@ -80,35 +85,41 @@ impl Gamepad {
     }
 }
 
-pub async fn rv_gamepad_down(input: rv_Input, name: String) -> bool {
+// Test a held gamepad button by physical name such as `South`.
+pub async fn rv_gamepad_down(rv_Input input, text name) -> bool {
     Gamepad::button(input.pad.down, &name)
 }
 
-pub async fn rv_gamepad_pressed(input: rv_Input, name: String) -> bool {
+// Detect a gamepad button press during this update.
+pub async fn rv_gamepad_pressed(rv_Input input, text name) -> bool {
     Gamepad::button(input.pad.pressed, &name)
 }
 
-pub async fn rv_gamepad_released(input: rv_Input, name: String) -> bool {
+// Detect a gamepad button release during this update.
+pub async fn rv_gamepad_released(rv_Input input, text name) -> bool {
     Gamepad::button(input.pad.released, &name)
 }
 
-pub async fn rv_gamepad_axis(input: rv_Input, name: String) -> f32 {
+// Read a named control such as `LeftX`, `RightY` or `RightTrigger`.
+pub async fn rv_gamepad_axis(rv_Input input, text name) -> f32 {
     AXES.iter()
         .position(|&axis| axis == name)
         .map_or(0.0, |i| input.pad.axes[i])
 }
 
-pub async fn rv_left_stick(input: rv_Input, dead_zone: f32) -> rv_Vec2 {
-    super::rv_dead_zone(input.pad.stick(0), dead_zone).await
+// Return the left joystick vector after applying a radial dead zone.
+pub async fn rv_left_stick(rv_Input input, f32 dead_zone) -> rv_Vec2 {
+    await_rust(super::rv_dead_zone(input.pad.stick(0), dead_zone))
 }
 
-pub async fn rv_right_stick(input: rv_Input, dead_zone: f32) -> rv_Vec2 {
-    super::rv_dead_zone(input.pad.stick(2), dead_zone).await
+// Return a filtered two-axis vector for the right joystick.
+pub async fn rv_right_stick(rv_Input input, f32 dead_zone) -> rv_Vec2 {
+    await_rust(super::rv_dead_zone(input.pad.stick(2), dead_zone))
 }
 
 /// Give digital input priority and normalize diagonals. A centered stick
 /// must not move the character when a player releases the keyboard.
-pub async fn rv_movement(input: rv_Input) -> rv_Vec2 {
+pub async fn rv_movement(rv_Input input) -> rv_Vec2 {
     let held = |arrow: &str, letter: &str, button: GamepadButton| {
         (key_is_set(input.down, arrow)
             || key_is_set(input.down, letter)
@@ -125,7 +136,7 @@ pub async fn rv_movement(input: rv_Input) -> rv_Vec2 {
         })
         .await
     } else {
-        rv_left_stick(input, 0.18).await
+        await_rust(rv_left_stick(input, 0.18))
     }
 }
 
@@ -135,22 +146,25 @@ mod tests {
     use crate::{rv_Frame, rv_frame, rv_released, App};
     use lantern_engine::{Audio, EngineControl, Game, Key};
 
+    // Make a fresh input snapshot for the configured engine revision.
     fn device() -> Input {
         let mut input = Input::default();
         #[cfg(lantern_gamepad_edges)]
-        input.set_gamepad_connected(true, Some("test pad"));
+        input.set_gamepad_connected(true, some("test pad"));
         #[cfg(not(lantern_gamepad_edges))]
         input.set_gamepad_connected(true);
         input
     }
 
-    fn hold(input: &mut Input, button: GamepadButton) {
+    // Set a button on the test input through the available engine API.
+    fn hold(&mut Input input, GamepadButton button) {
         #[cfg(lantern_gamepad_edges)]
         input.set_gamepad_button_down(button, true);
         #[cfg(not(lantern_gamepad_edges))]
         input.set_gamepad_button(button, true);
     }
 
+    // Check that each engine button and axis has a public name.
     #[test]
     fn maps_all_buttons_and_axis_names() {
         for button in GamepadButton::ALL.into_iter().take(26) {
@@ -171,6 +185,7 @@ mod tests {
         }
     }
 
+    // Verify edge visibility and stick values at the application callback.
     #[test]
     fn preserves_edges_and_scales_sticks_in_the_callback() {
         let mut controls = EngineControl::default();
@@ -179,10 +194,10 @@ mod tests {
             adaptive: false,
             input: crate::replay::Stream::Live,
             elapsed: 0.0,
-            state: Some(0u64),
-            callback: |_: rv_Frame, event: rv_Input, step: u64| async move {
+            state: some(0u64),
+            callback: |_: rv_Frame, event: rv_Input, step: int| async move {
                 assert_eq!(step, event.p_frame);
-                let motion = rv_movement(event.clone()).await;
+                let motion = await_rust(rv_movement(event.clone()));
                 let held = |name: &str| Gamepad::button(event.pad.down, name);
                 match step {
                     0 => {
@@ -211,7 +226,7 @@ mod tests {
                     }
                     _ => unreachable!(),
                 }
-                Ok(Some(step + 1))
+                ok(some(step + 1))
             },
             frame: rustv_std::block_on(rv_frame(32, 32)).unwrap(),
             number: 0,
@@ -220,7 +235,7 @@ mod tests {
             keys: 0,
             buttons: 0,
             voices: Vec::new(),
-            failure: None,
+            failure: none(),
         };
         let mut first = device();
         hold(&mut first, GamepadButton::South);

@@ -15,6 +15,12 @@ from sdk_component import dependency, distribute
 
 
 def generate(kit):
+    # Both the native binding and the web crate include these modules.
+    visual = BUILD / "visual"
+    visual.mkdir(exist_ok=True)
+    for source in sorted((ROOT / "native/visual").glob("*.rv")):
+        lowered = subprocess.check_output([kit / ("rustv0" + SUFFIX), "project", "lower", source], cwd=ROOT)
+        (visual / (source.stem + ".rs")).write_bytes(lowered)
     for name, inputs, mode in (
         ("lantern_api", sorted((ROOT / "native/lantern").glob("*.rv")), ["emit-module"]),
         ("sound", [ROOT / "core/audio/sound.rv", ROOT / "core/music/notes.rv"], ["emit-sync", "--slices"]),

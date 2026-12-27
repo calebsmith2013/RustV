@@ -50,6 +50,18 @@ fn test_source_comments() -> result<unit> {
     ok(())
 }
 
+// Keep notes attached across visibility groups and conditional compilation.
+fn test_visual_comments() -> result<unit> {
+    let code = "use rust native;\n// Look up the pointer.\n#[cfg(unix)]\n#[inline]\n" +
+        "pub(crate) unsafe fn get(*mut Point p) {}\n" +
+        "// Start playback.\npub(super) async fn play() {}\n" +
+        "#[test]\nfn missing() {}\n// Empty gap.\n\npub async fn other() {}\n";
+    test.expect(library_source("native/visual/lantern.rv"),"native visual checks");
+    test.equal(declarations(code)?,[Declaration("get",5,true),Declaration("play",7,true),
+        Declaration("missing",9,false),Declaration("other",12,false)]);
+    ok(())
+}
+
 // A method declaration needs its own note, distinct from the container
 // introduction and from other declarations on the same line.
 fn test_method_comments() -> result<unit> {

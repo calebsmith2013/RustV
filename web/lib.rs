@@ -93,7 +93,7 @@ mod portable {
 }
 
 #[cfg(not(feature = "console-only"))]
-#[path = "../native/lantern.rs"]
+#[path = "../build/visual/lantern.rs"]
 pub mod lantern;
 
 #[cfg(not(feature = "console-only"))]

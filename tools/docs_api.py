@@ -84,6 +84,8 @@ def rust_exports(text, prefix="rv_", selected=None, *, top_level=False, native=F
         for part in split_args(args):
             if native:
                 typ, sep, raw = part.rpartition(" ")
+                # A mutable native parameter is still passed by value.
+                typ = typ.removeprefix("mut ")
             else:
                 raw, sep, typ = part.partition(":")
             arg = raw.strip().removeprefix("mut ").removeprefix("p_")
@@ -712,7 +714,10 @@ def collect(*, records=None, rustv_functions=None):
     for source in lantern_sources():
         add("lantern", rustv_exports(source), "core")
     for source in bindings(ROOT):
-        add_rust("lantern", source.read_text(), "engine")
+        code = source.read_text()
+        add("lantern", rust_exports(code, native=True), "engine")
+        if records is not None:
+            records.update(rust_records("lantern", code, None, native=True))
     for source in sorted((ROOT / "native/lantern").glob("*.rv")):
         add("lantern", rustv_exports(source), "engine")
     for path in sorted((ROOT / "native/synchronous").glob("*.rv")):

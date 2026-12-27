@@ -334,7 +334,7 @@ make sdk-linux-lantern
 build/lantern-local/rustv1 --lantern
 ```
 
-For older engine revisions without per-window contacts, the SDK adds a Linux [input observer](../native/contact_stream.rs) to the staged event loop. The observer reads window focus, touch and pen events after the [RustV-SDL coordinate transform](sdl.md#follow-a-tap-into-a-game). The builder checks the location of this hook and fails on an unfamiliar event loop. Your checkout stays unchanged.
+For older engine revisions without per-window contacts, the SDK adds a Linux [input observer](../native/visual/contact_stream.rv) to the staged event loop. The observer reads window focus, touch and pen events after the [RustV-SDL coordinate transform](sdl.md#follow-a-tap-into-a-game). The builder checks the location of this hook and fails on an unfamiliar event loop. Your checkout stays unchanged.
 
 The selected engine must provide the SDK's API and use the same locked graphics dependencies. The builder checks the lock before compiling the engine. Use `unset LANTERN_ENGINE_REVISION` to restore the default on the next build.
 
@@ -659,7 +659,7 @@ The callback takes a `lantern.Frame`, a `lantern.Input` and a value of the initi
 
 * `event.frame` starts at zero. `event.dt` measures the update interval in seconds.
 * `event.mouse_x`, `event.mouse_y`, `event.mouse_dx`, `event.mouse_dy` and `event.wheel` are floating point values. `event.left` and `event.right` report held buttons. `event.clicked` reports a left click. Use `left_pressed`, `left_released`, `right_pressed` and `right_released` for the button transitions.
-* `lantern.down(event, "Left")` reports a held key. `lantern.pressed(event, "Escape")` reports the transition. `lantern.released(event, "Space")` reports when a previously held key is up. Key names are case sensitive. The Enter key is named `Return` in both programs and replays. Use `A` through `Z`, `Num0` through `Num9`, arrow names, `Space`, `Return`, `Tab`, `Backspace` or other [supported key names](../native/lantern.rs). Unknown names yield false. Read typed characters in `event.text` with text input enabled.
+* `lantern.down(event, "Left")` reports a held key. `lantern.pressed(event, "Escape")` reports the transition. `lantern.released(event, "Space")` reports when a previously held key is up. Key names are case sensitive. The Enter key is named `Return` in both programs and replays. Use `A` through `Z`, `Num0` through `Num9`, arrow names, `Space`, `Return`, `Tab`, `Backspace` or other [supported key names](../native/visual/lantern.rv). Unknown names yield false. Read typed characters in `event.text` with text input enabled.
 
 For a display-free smoke test run `SDL_VIDEO_DRIVER=dummy build/window --smoke`. The callback completes four frames and exits. This binding targets the Linux software presenter. The native callback receives a snapshot of this update. If you store a copy, its buttons and coordinates stay readable. Sending commands through an old snapshot returns an error. A callback can request up to 64 effects per update.
 
@@ -926,7 +926,7 @@ let right = lantern.action(event, ["Right", "D", "DpadRight"])?;
 let dx = lantern.axis(left, right) * 120.0 * event.dt;
 ```
 
-Use the exact [key and pad names](../native/replay_keys.rs) in a nonempty list. `Tap` covers a primary click or touch. `MouseRight` covers a secondary click. A misspelling returns an error. `lantern.control_kind(name)?` gives `"key"`, `"pad"` or `"pointer"`. The [model](sdl.md#map-a-controller) changes the labels of the four face buttons.
+Use the exact [key and pad names](../native/visual/replay_keys.rv) in a nonempty list. `Tap` covers a primary click or touch. `MouseRight` covers a secondary click. A misspelling returns an error. `lantern.control_kind(name)?` gives `"key"`, `"pad"` or `"pointer"`. The [model](sdl.md#map-a-controller) changes the labels of the four face buttons.
 
 For a settings screen, start listening on the tick after the player selects a binding. Save the next value from `if let some(name) = lantern.first_pressed(event)`. Simultaneous presses use a stable order, with keys first, then controller buttons, then pointer buttons. Store the name itself and generate the displayed prompt from it.
 
@@ -940,7 +940,7 @@ let travel = lantern.scale(direction, 140.0 * event.dt);
 let next = lantern.add(position, travel);
 ```
 
-`event.gamepad` tells you whether a controller is connected. Use `lantern.gamepad_down(event, "South")` for held buttons, `lantern.gamepad_pressed` for a press and `lantern.gamepad_released` for a release. Face buttons use physical positions. On a controller with an Xbox layout the bottom button is `South`. The [name list](../native/gamepad.rs) includes all 26 physical buttons plus `LeftTrigger`, `RightTrigger` and four left stick directions such as `LeftStickUp`.
+`event.gamepad` tells you whether a controller is connected. Use `lantern.gamepad_down(event, "South")` for held buttons, `lantern.gamepad_pressed` for a press and `lantern.gamepad_released` for a release. Face buttons use physical positions. On a controller with an Xbox layout the bottom button is `South`. The [name list](../native/visual/gamepad.rv) includes all 26 physical buttons plus `LeftTrigger`, `RightTrigger` and four left stick directions such as `LeftStickUp`.
 
 Choose a face button by position, then [get its printed label](sdl.md#map-a-controller) for the layout the player selected. For instance, `sdl.gamepad_label("switchpro", "South")?` returns `"B"`. Keep listening for `"South"` regardless of the label.
 

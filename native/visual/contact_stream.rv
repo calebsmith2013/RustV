@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Desktop extension compiled into the staged engine by build_lantern.py.
 //! Observe the events the game actually polled, after logical presentation.
@@ -15,41 +16,42 @@ const MAX: usize = 16;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Sample {
-    pub id: u32,
-    pub pen: bool,
-    pub x: f32,
-    pub y: f32,
-    pub dx: f32,
-    pub dy: f32,
-    pub pressure: f32,
-    pub tilt_x: f32,
-    pub tilt_y: f32,
-    pub eraser: bool,
-    pub barrel: bool,
-    pub pressed: bool,
-    pub released: bool,
-    pub canceled: bool,
+    pub u32 id,
+    pub bool pen,
+    pub f32 x,
+    pub f32 y,
+    pub f32 dx,
+    pub f32 dy,
+    pub f32 pressure,
+    pub f32 tilt_x,
+    pub f32 tilt_y,
+    pub bool eraser,
+    pub bool barrel,
+    pub bool pressed,
+    pub bool released,
+    pub bool canceled,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Device {
     Pen(SDL_PenID),
-    Finger(u64, u64),
+    Finger(int, int),
 }
 
 #[derive(Default)]
 struct Stream {
-    serial: u32,
-    unfocused: bool,
-    lost_focus: bool,
-    gained_focus: bool,
-    active: Vec<(Device, Sample)>,
+    u32 serial,
+    bool unfocused,
+    bool lost_focus,
+    bool gained_focus,
+    list<(Device, Sample)> active,
     // Some tablets report pressure and tilt before the tip touches.
-    axes: Vec<(SDL_PenID, [f32; 3])>,
+    list<(SDL_PenID, [f32; 3])> axes,
 }
 
 impl Stream {
-    fn point(&mut self, device: Device) -> Option<&mut Sample> {
+    // Find the most recent live contact for this device.
+    fn point(&mut self, Device device) -> option<&mut Sample> {
         self.active
             .iter_mut()
             .rev()
@@ -57,12 +59,13 @@ impl Stream {
             .map(|(_, s)| s)
     }
 
-    fn begin(&mut self, device: Device, x: f32, y: f32) {
-        if let Some(old) = self.point(device) {
+    // Release a reused device identity before starting a fresh contact.
+    fn begin(&mut self, Device device, f32 x, f32 y) {
+        if let some(old) = self.point(device) {
             old.canceled = true;
             old.released = true;
         }
-        if self.active.len() >= MAX {
+        if len(self.active) >= MAX {
             return;
         }
         loop {
@@ -71,7 +74,7 @@ impl Stream {
                 break;
             }
         }
-        self.active.push((
+        push(self.active, (
             device,
             Sample {
                 id: self.serial,
@@ -84,7 +87,8 @@ impl Stream {
         ));
     }
 
-    fn cancel(&mut self, device: Option<Device>) {
+    // Mark one device or every active contact as canceled and released.
+    fn cancel(&mut self, option<Device> device) {
         for (key, sample) in &mut self.active {
             if !sample.released && device.is_none_or(|d| d == *key) {
                 sample.canceled = true;
@@ -94,7 +98,8 @@ impl Stream {
         }
     }
 
-    fn read(&mut self) -> Vec<Sample> {
+    // Copy this update’s contacts, clear their edges and retire releases.
+    fn read(&mut self) -> list<Sample> {
         let result = self.active.iter().map(|(_, s)| *s).collect();
         self.active.retain_mut(|(_, sample)| {
             sample.pressed = false;
@@ -105,14 +110,15 @@ impl Stream {
         result
     }
 
+    // Update a pen contact’s position, buttons and optional axis sample.
     fn pen(
         &mut self,
-        which: SDL_PenID,
-        x: f32,
-        y: f32,
-        state: SDL_PenInputFlags,
-        axis: Option<(SDL_PenAxis, f32)>,
-        kind: SDL_EventType,
+        SDL_PenID which,
+        f32 x,
+        f32 y,
+        SDL_PenInputFlags state,
+        option<(SDL_PenAxis, f32)> axis,
+        SDL_EventType kind,
     ) {
         let id = Device::Pen(which);
         if kind == SDL_EVENT_PEN_DOWN {
@@ -120,7 +126,7 @@ impl Stream {
         }
         let slot = self.axes.iter().position(|(pen, _)| *pen == which);
         let mut axes = slot.map(|i| self.axes[i].1).unwrap_or_default();
-        if let Some((axis, value)) = axis {
+        if let some((axis, value)) = axis {
             if !value.is_finite() {
                 return;
             }
@@ -130,15 +136,15 @@ impl Stream {
                 SDL_PEN_AXIS_YTILT => axes[2] = value.clamp(-90.0, 90.0),
                 _ => return,
             }
-            if let Some(i) = slot {
+            if let some(i) = slot {
                 self.axes.remove(i);
             }
-            if self.axes.len() == MAX {
+            if len(self.axes) == MAX {
                 self.axes.remove(0);
             }
-            self.axes.push((which, axes));
+            push(self.axes, (which, axes));
         }
-        if let Some(s) = self.point(id) {
+        if let some(s) = self.point(id) {
             s.move_to(x, y);
             [s.pressure, s.tilt_x, s.tilt_y] = axes;
             s.eraser = state.0 & SDL_PEN_INPUT_ERASER_TIP.0 != 0;
@@ -149,7 +155,7 @@ impl Stream {
 
     // SAFETY: a polled SDL event's type determines its initialized union member.
     // No pointers or borrowed event data escape this call.
-    unsafe fn event(&mut self, event: &SDL_Event, kind: SDL_EventType, window: SDL_WindowID) {
+    unsafe fn event(&mut self, &SDL_Event event, SDL_EventType kind, SDL_WindowID window) {
         match kind {
             SDL_EVENT_FINGER_DOWN
             | SDL_EVENT_FINGER_UP
@@ -164,7 +170,7 @@ impl Stream {
                 if kind == SDL_EVENT_FINGER_DOWN {
                     self.begin(device, e.x, e.y);
                 }
-                if let Some(s) = self.point(device) {
+                if let some(s) = self.point(device) {
                     s.move_to(e.x, e.y);
                     s.pressure = e.pressure.clamp(0.0, 1.0);
                     s.canceled = kind == SDL_EVENT_FINGER_CANCELED;
@@ -174,8 +180,8 @@ impl Stream {
             SDL_EVENT_PEN_DOWN | SDL_EVENT_PEN_UP => {
                 let e = unsafe { event.ptouch };
                 if e.windowID == window {
-                    self.pen(e.which, e.x, e.y, e.pen_state, None, kind);
-                    if let Some((_, s)) = self
+                    self.pen(e.which, e.x, e.y, e.pen_state, none(), kind);
+                    if let some((_, s)) = self
                         .active
                         .iter_mut()
                         .rev()
@@ -188,13 +194,13 @@ impl Stream {
             SDL_EVENT_PEN_MOTION => {
                 let e = unsafe { event.pmotion };
                 if e.windowID == window {
-                    self.pen(e.which, e.x, e.y, e.pen_state, None, kind);
+                    self.pen(e.which, e.x, e.y, e.pen_state, none(), kind);
                 }
             }
             SDL_EVENT_PEN_BUTTON_DOWN | SDL_EVENT_PEN_BUTTON_UP => {
                 let e = unsafe { event.pbutton };
                 if e.windowID == window {
-                    self.pen(e.which, e.x, e.y, e.pen_state, None, kind);
+                    self.pen(e.which, e.x, e.y, e.pen_state, none(), kind);
                 }
             }
             SDL_EVENT_PEN_AXIS => {
@@ -205,7 +211,7 @@ impl Stream {
                         e.x,
                         e.y,
                         e.pen_state,
-                        Some((e.axis, e.value)),
+                        some((e.axis, e.value)),
                         kind,
                     );
                 }
@@ -213,15 +219,15 @@ impl Stream {
             SDL_EVENT_PEN_PROXIMITY_OUT => {
                 let e = unsafe { event.pproximity };
                 if e.windowID == window || e.windowID.0 == 0 {
-                    self.cancel(Some(Device::Pen(e.which)));
+                    self.cancel(some(Device::Pen(e.which)));
                     self.axes.retain(|(pen, _)| *pen != e.which);
                 }
             }
             SDL_EVENT_WINDOW_FOCUS_LOST if unsafe { event.window.windowID } == window => {
                 self.lost_focus |= !self.unfocused;
                 self.unfocused = true;
-                self.cancel(None);
-                self.axes.clear();
+                self.cancel(none());
+                clear(self.axes);
             }
             SDL_EVENT_WINDOW_FOCUS_GAINED if unsafe { event.window.windowID } == window => {
                 self.gained_focus |= self.unfocused;
@@ -233,7 +239,8 @@ impl Stream {
 }
 
 impl Sample {
-    fn move_to(&mut self, x: f32, y: f32) {
+    // Accumulate movement since the previous read and update the position.
+    fn move_to(&mut self, f32 x, f32 y) {
         self.dx += x - self.x;
         self.dy += y - self.y;
         self.x = x;
@@ -250,7 +257,8 @@ pub fn reset() {
     CONTACTS.with_borrow_mut(|s| *s = Stream::default());
 }
 
-pub fn read() -> Vec<Sample> {
+// Drain one update of this thread’s contact stream.
+pub fn read() -> list<Sample> {
     CONTACTS.with_borrow_mut(Stream::read)
 }
 
@@ -268,7 +276,7 @@ pub fn read_focus() -> (bool, bool, bool) {
 
 /// Called exclusively inside the staged engine's SDL_PollEvent loop.
 /// SAFETY: window belongs to this loop and event is a valid SDL event.
-pub(crate) unsafe fn capture(window: *mut SDL_Window, event: &SDL_Event) {
+pub(crate) unsafe fn capture(*mut SDL_Window window, &SDL_Event event) {
     let kind = SDL_EventType(unsafe { event.r#type });
     if matches!(
         kind,

@@ -1,0 +1,401 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Callback-local commands. Device handles stay on the engine's main thread.
+use super::{clips, rv_Input};
+use rustv_std::RvList;
+use lantern_engine::{Audio, AudioClip, AudioClipCursor, AudioClipPlayback};
+#[cfg(not(target_arch = "wasm32"))]
+use lantern_engine::EngineControl;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Duration;
+
+const MAX_EFFECTS: usize = 64;
+const MAX_VOICES: usize = 32;
+
+#[derive(Clone)]
+pub struct rv_Sound {
+    pub f32 p_gain,
+    pub f32 p_pan,
+    pub f32 p_rate,
+    pub bool p_looping,
+    Arc<AudioClip> clip,
+}
+
+#[derive(Clone)]
+pub struct rv_Voice(Arc<AtomicBool>);
+
+pub(super) struct Playback {
+    rv_Sound sound,
+    AudioClipCursor cursor,
+    rv_Voice active,
+}
+
+impl Drop for Playback {
+    // Clear the shared playing flag when the mixer releases this voice.
+    fn drop(&mut self) {
+        self.active.0.store(false, Ordering::Relaxed);
+    }
+}
+
+impl Playback {
+    // Read the playback flag shared with the application handle.
+    fn playing(&self) -> bool {
+        self.active.0.load(Ordering::Relaxed)
+    }
+
+    // Advance playback and report whether the mixer should retain the voice.
+    fn mix(&mut self, &mut Audio audio, f32 dt) -> bool {
+        let sound = &self.sound;
+        self.playing()
+            && audio.mix_clip(
+                &sound.clip,
+                &mut self.cursor,
+                dt,
+                AudioClipPlayback {
+                    gain: sound.p_gain,
+                    pan: sound.p_pan,
+                    rate: sound.p_rate,
+                    looping: sound.p_looping,
+                },
+            )
+    }
+}
+
+enum Effect {
+    Tone(f32, f32, f32),
+    Noise(f32, f32, u32),
+    Play(Playback),
+    #[cfg(not(target_arch = "wasm32"))]
+    Rumble(f32, f32, int),
+    #[cfg(not(target_arch = "wasm32"))]
+    Fullscreen(bool),
+    #[cfg(not(target_arch = "wasm32"))]
+    Maximized(bool),
+    #[cfg(not(target_arch = "wasm32"))]
+    Minimize,
+    #[cfg(not(target_arch = "wasm32"))]
+    Capture(bool),
+    #[cfg(all(not(target_arch = "wasm32"), lantern_clipboard))]
+    Copy(text),
+    TextInput(bool),
+}
+
+struct Batch {
+    bool audio,
+    usize voices,
+    list<Effect> effects,
+}
+
+#[derive(Clone)]
+pub(super) struct Commands(Arc<Mutex<option<Batch>>>);
+
+impl Commands {
+    // Start a pending batch of effects for a single frame callback.
+    pub(super) fn new(bool audio, &[Playback] voices) -> Self {
+        Self(Arc::new(Mutex::new(some(Batch {
+            audio,
+            voices: voices.iter().filter(|voice| voice.playing()).count(),
+            effects: Vec::new(),
+        }))))
+    }
+
+    // Queue an effect only while the callback still owns its batch.
+    fn push(&self, Effect effect) -> result<(), text> {
+        let mut lock = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let batch = lock
+            .as_mut()
+            .ok_or("Lantern input belongs to a finished frame")?;
+        if len(batch.effects) >= MAX_EFFECTS {
+            return err("Lantern allows at most 64 effects per frame".into());
+        }
+        if !batch.audio
+            && matches!(
+                effect,
+                Effect::Tone(..) | Effect::Noise(..) | Effect::Play(_)
+            )
+        {
+            return err("Set window.audio = true to enable Lantern sound".into());
+        }
+        if matches!(effect, Effect::Play(_)) {
+            if batch.voices >= MAX_VOICES {
+                return err("Lantern allows at most 32 simultaneous voices".into());
+            }
+            batch.voices += 1;
+        }
+        push(batch.effects, effect);
+        ok(())
+    }
+
+    // Close the batch and apply queued effects only after a successful update.
+    pub(super) fn finish(
+        &self,
+        bool success,
+        &mut Audio audio,
+        #[cfg(not(target_arch = "wasm32"))] &mut EngineControl control,
+        #[cfg(target_arch = "wasm32")] &mut bool text_input,
+        &mut list<Playback> voices,
+        f32 dt,
+    ) {
+        let batch = self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let some(batch) = batch.filter(|_| success) else {
+            return;
+        };
+        for effect in batch.effects {
+            match effect {
+                Effect::Tone(hz, seconds, gain) => audio.tone(hz, seconds, gain),
+                Effect::Noise(seconds, gain, seed) => audio.noise_burst(seconds, gain, seed),
+                Effect::Play(voice) => push(voices, voice),
+                #[cfg(not(target_arch = "wasm32"))]
+                Effect::Rumble(left, right, ms) => {
+                    control.rumble_gamepad(left, right, Duration::from_millis(ms))
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                Effect::Fullscreen(enabled) => control.set_fullscreen(enabled),
+                #[cfg(not(target_arch = "wasm32"))]
+                Effect::Maximized(enabled) => control.set_maximized(enabled),
+                #[cfg(not(target_arch = "wasm32"))]
+                Effect::Minimize => control.minimize_window(),
+                #[cfg(not(target_arch = "wasm32"))]
+                Effect::Capture(enabled) => control.set_mouse_capture(enabled),
+                #[cfg(all(not(target_arch = "wasm32"), lantern_clipboard))]
+                Effect::Copy(text) => control.set_clipboard_text(text),
+                #[cfg(not(target_arch = "wasm32"))]
+                Effect::TextInput(enabled) => control.set_text_input(enabled),
+                #[cfg(target_arch = "wasm32")]
+                Effect::TextInput(enabled) => *text_input = enabled,
+            }
+        }
+        voices.retain_mut(|voice| voice.mix(audio, dt));
+    }
+}
+
+// Check duration and gain before queuing a short sound.
+fn check_burst(f32 seconds, f32 gain) -> result<(), text> {
+    if !(0.0..=2.0).contains(&seconds) || !(0.0..=1.0).contains(&gain) {
+        return err("Lantern sound expects 0 to 2 seconds and gain from 0 to 1".into());
+    }
+    ok(())
+}
+
+// Queue a fading tone in the current audio-enabled update.
+pub async fn rv_tone(rv_Input input, f32 hz, f32 seconds, f32 gain) -> result<(), text> {
+    if !(20.0..=20000.0).contains(&hz) {
+        return err("Lantern tone expects a frequency from 20 to 20000 Hz".into());
+    }
+    check_burst(seconds, gain)?;
+    push(input.commands, Effect::Tone(hz, seconds, gain))
+}
+
+// Queue a seeded noise burst for up to two seconds with gain between zero and one.
+pub async fn rv_noise(rv_Input input, f32 seconds, f32 gain, int seed) -> result<(), text> {
+    check_burst(seconds, gain)?;
+    input
+        .commands
+        .push(Effect::Noise(seconds, gain, seed as u32))
+}
+
+// Decode a mono or stereo WAV into a reusable sound.
+pub async fn rv_sound(Arc<[u8]> wav) -> result<rv_Sound, text> {
+    // A 32 MiB mono PCM16 master can need 128 MiB as stereo floats.
+    await_rust(rustv_std::worker(move || from_samples(clips::Clip::wave(&wav, 128 * 1024 * 1024)?)))
+}
+
+// Wrap decoded audio with neutral gain, pan and playback speed.
+fn sound(AudioClip clip) -> rv_Sound {
+    rv_Sound {
+        p_gain: 1.0,
+        p_pan: 0.0,
+        p_rate: 1.0,
+        p_looping: false,
+        clip: Arc::new(clip),
+    }
+}
+
+// Convert interleaved sample bytes to a sound the engine can play.
+fn from_samples(clips::Clip clip) -> result<rv_Sound, text> {
+    let samples = clip.stereo.chunks_exact(4)
+        .map(|b| f32::from_ne_bytes([b[0], b[1], b[2], b[3]])).collect();
+    ok(sound(AudioClip::from_stereo_samples(clip.rate, samples)?))
+}
+
+// Prepare a sound from complete interleaved sample frames of the given format, channel
+// count and sample rate.
+pub async fn rv_pcm(Arc<[u8]> data, text format, int channels, int rate) -> result<rv_Sound, text> {
+    from_samples(await_rust(clips::Clip::pcm(data, format, channels, rate))?)
+}
+
+// Convert a note name into hertz.
+pub async fn rv_pitch(text note) -> result<f32, text> {
+    clips::pitch(&note)
+}
+
+// Synthesize one pitch or up to six pitches joined by plus signs for 0.01 through 8
+// seconds.
+pub async fn rv_note(text voice, text notes, f32 seconds) -> result<rv_Sound, text> {
+    await_rust(rustv_std::worker(move || from_samples(clips::Clip::note(&voice, &notes, seconds)?)))
+}
+
+// Synthesize a space-separated score at 30 through 480 beats per minute.
+pub async fn rv_melody(text voice, text pattern, int bpm) -> result<rv_Sound, text> {
+    await_rust(rustv_std::worker(move || from_samples(clips::Clip::melody(&voice, &pattern, bpm)?)))
+}
+
+// Return the duration of a prepared clip in seconds at its original playback rate.
+pub async fn rv_sound_seconds(rv_Sound sound) -> f32 {
+    sound.clip.duration_seconds()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct rv_SoundInfo {
+    pub int p_sample_rate,
+    pub int p_frames,
+    pub f32 p_seconds,
+    pub f32 p_peak,
+    pub f32 p_rms,
+}
+
+// Return the sample rate, number of frames, duration, peak amplitude and root mean square
+// of the unmodified stereo samples.
+pub async fn rv_sound_info(rv_Sound sound) -> rv_SoundInfo {
+    await_rust(rustv_std::worker(move || rv_SoundInfo {
+        p_sample_rate: sound.clip.sample_rate().into(),
+        p_frames: sound.clip.frame_count() as int,
+        p_seconds: sound.clip.duration_seconds(),
+        p_peak: sound.clip.peak_amplitude(),
+        p_rms: sound.clip.rms_amplitude(),
+    }))
+}
+
+// Return the largest absolute sample across both channels in each column.
+pub async fn rv_waveform(rv_Sound sound, int columns) -> result<RvList<f32>, text> {
+    let count = clips::columns(columns)?;
+    await_rust(rustv_std::worker(move || {
+        let samples = sound.clip.stereo_frames();
+        let frames = sound.clip.frame_count();
+        let boundary = |i: usize| (i as int * frames as int / count as int) as usize;
+        let mut peaks = Vec::with_capacity(count);
+        for column in 0..count {
+            let first = boundary(column);
+            let end = boundary(column + 1).max(first + 1);
+            let peak = samples[first..end].as_flattened().iter().fold(0.0f32, |v, s| v.max(s.abs()));
+            push(peaks, peak);
+        }
+        ok(RvList::from_vec(peaks))
+    }))
+}
+
+// Select a nonempty range of sample frames.
+pub async fn rv_sound_slice(mut rv_Sound sound, int first, int end) -> result<rv_Sound, text> {
+    let range = clips::range(first, end, sound.clip.frame_count())?;
+    await_rust(rustv_std::worker(move || {
+        let samples = sound.clip.stereo_frames()[range].as_flattened();
+        let clip = AudioClip::from_stereo_samples(sound.clip.sample_rate(), samples.to_vec())?;
+        sound.clip = Arc::new(clip);
+        ok(sound)
+    }))
+}
+
+// Encode the original samples as stereo PCM16 WAV bytes.
+pub async fn rv_sound_wav(rv_Sound sound) -> result<Arc<[u8]>, text> {
+    let rate = sound.clip.sample_rate();
+    // Reject large masters before making an interleaved byte copy.
+    clips::check_stereo(sound.clip.frame_count())?;
+    let samples = await_rust(rustv_std::worker(move || {
+        sound.clip.stereo_frames().as_flattened().iter().flat_map(|sample| sample.to_ne_bytes()).collect::<list<_>>()
+    }));
+    await_rust(clips::wav(samples.into(), rate))
+}
+
+// Start an independent voice for a prepared sound using the current input.
+pub async fn rv_play(rv_Input input, rv_Sound sound) -> result<rv_Voice, text> {
+    if !(0.0..=1.0).contains(&sound.p_gain)
+        || !(-1.0..=1.0).contains(&sound.p_pan)
+        || !(0.25..=4.0).contains(&sound.p_rate)
+    {
+        return err("Lantern sound expects gain 0..1, pan -1..1 and rate 0.25..4".into());
+    }
+    let voice = rv_Voice(Arc::new(AtomicBool::new(true)));
+    push(input.commands, Effect::Play(Playback {
+        sound,
+        cursor: AudioClipCursor::default(),
+        active: voice.clone(),
+    }))?;
+    ok(voice)
+}
+
+// Test whether a particular voice is still active.
+pub async fn rv_playing(rv_Voice voice) -> bool {
+    voice.0.load(Ordering::Relaxed)
+}
+
+// Stop the selected voice, including a looping voice.
+pub async fn rv_stop(rv_Voice voice) {
+    voice.0.store(false, Ordering::Relaxed);
+}
+
+// Queue a native controller vibration using low and high motor strengths between zero and
+// one.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn rv_rumble(rv_Input input, f32 low, f32 high, int ms) -> result<(), text> {
+    if !(0.0..=1.0).contains(&low) || !(0.0..=1.0).contains(&high) || ms > 5000 {
+        return err("Lantern rumble expects strengths from 0 to 1 and up to 5000 ms".into());
+    }
+    push(input.commands, Effect::Rumble(low, high, ms))
+}
+
+// Request fullscreen or windowed presentation for the native window.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn rv_set_fullscreen(rv_Input input, bool enabled) -> result<(), text> {
+    push(input.commands, Effect::Fullscreen(enabled))
+}
+
+// Request a maximized desktop window or restore its previous size.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn rv_set_maximized(rv_Input input, bool enabled) -> result<(), text> {
+    push(input.commands, Effect::Maximized(enabled))
+}
+
+// Ask the desktop to minimize the current window.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn rv_minimize(rv_Input input) -> result<(), text> {
+    push(input.commands, Effect::Minimize)
+}
+
+// Request relative mouse capture on the native window.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn rv_capture_mouse(rv_Input input, bool enabled) -> result<(), text> {
+    push(input.commands, Effect::Capture(enabled))
+}
+
+// Enable or disable committed text input for the window.
+pub async fn rv_set_text_input(rv_Input input, bool enabled) -> result<(), text> {
+    push(input.commands, Effect::TextInput(enabled))
+}
+
+/// Queue a clipboard write only during the user's copy or cut command.
+/// Browser and older engine builds leave the selection untouched.
+pub async fn rv_copy_selection(rv_Input input, text value) -> result<bool, text> {
+    #[cfg(all(not(target_arch = "wasm32"), lantern_clipboard))]
+    {
+        let down = |key| super::key_is_set(input.down, key);
+        let command = down("LeftCtrl") || down("RightCtrl") || down("LeftGui") || down("RightGui");
+        let copy = super::key_is_set(input.pressed, "C") || super::key_is_set(input.pressed, "X");
+        if !command || !copy || down("LeftAlt") || down("RightAlt") || is_empty(value) {
+            return ok(false);
+        }
+        if value.contains('\0') {
+            return err("a clipboard selection cannot contain NUL".into());
+        }
+        push(input.commands, Effect::Copy(value))?;
+        ok(true)
+    }
+    #[cfg(any(target_arch = "wasm32", not(lantern_clipboard)))]
+    {
+        let _ = (input, value);
+        ok(false)
+    }
+}

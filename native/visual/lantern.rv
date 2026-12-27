@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! RustV SDK binding to LanternEngine. Portable Lantern records
 //! and asset functions keep the same types in both SDK configurations.
@@ -29,7 +30,7 @@ mod sprites;
 mod typeface;
 mod widgets;
 #[cfg(target_arch = "wasm32")]
-#[path = "../web/game.rs"]
+#[path = "../../web/game.rs"]
 pub mod web;
 #[cfg(target_arch = "wasm32")]
 pub use web::rv_run;
@@ -48,34 +49,38 @@ mod helpers {
     use rustv_std::prelude::*;
     #[cfg(target_arch = "wasm32")]
     use crate as rustv_modules;
-    include!("../build/lantern_api.rs");
+    include!("../lantern_api.rs");
 }
 pub use helpers::*;
 
-const EDGE: u64 = 8192;
-const PIXELS: u64 = 16 * 1024 * 1024;
+const EDGE: int = 8192;
+const PIXELS: int = 16 * 1024 * 1024;
 
-fn dimensions(width: u64, height: u64) -> Result<(usize, usize), String> {
+// Validate nonzero frame dimensions before converting to host sizes.
+fn dimensions(int width, int height) -> result<(usize, usize), text> {
     if !(1..=EDGE).contains(&width) || !(1..=EDGE).contains(&height) || width * height > PIXELS {
-        return Err(format!(
+        return err(format!(
             "Lantern requires sides of 1..={EDGE} and at most {PIXELS} pixels"
         ));
     }
-    Ok((width as usize, height as usize))
+    ok((width as usize, height as usize))
 }
 
-fn coordinate(value: f32) -> Result<i32, String> {
+// Reject nonfinite or out-of-range coordinates and round to a pixel.
+fn coordinate(f32 value) -> result<i32, text> {
     if !(-16384.0..=16384.0).contains(&value) {
-        return Err("Lantern coordinates must be finite and within ±16384 pixels".into());
+        return err("Lantern coordinates must be finite and within ±16384 pixels".into());
     }
-    Ok(value.round() as i32)
+    ok(value.round() as i32)
 }
 
-fn color(rgb: u64) -> Color {
+// Extract the low three channels of a packed RGB value.
+fn color(int rgb) -> Color {
     Color::rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 
-pub async fn rv_rgb(red: u64, green: u64, blue: u64) -> u64 {
+// Pack three unsigned channels as `0xRRGGBB`, capping each channel at 255.
+pub async fn rv_rgb(int red, int green, int blue) -> int {
     (red.min(255) << 16) | (green.min(255) << 8) | blue.min(255)
 }
 
@@ -85,77 +90,87 @@ pub struct rv_Frame(Arc<Mutex<Frame>>);
 impl rv_Frame {
     // Only a successful drawing operation changes the selected canvas.
     // Remember the first empty frame as a fallback for a blank picture.
-    fn select(&self, drawn: bool) {
+    fn select(&self, bool drawn) {
         #[cfg(not(target_arch = "wasm32"))]
         still::remember(self, drawn);
         #[cfg(target_arch = "wasm32")]
         web::remember(self, drawn);
     }
 
+    // Borrow the shared frame, recovering its contents after a poisoned lock.
     fn lock(&self) -> MutexGuard<'_, Frame> {
         self.0.lock().unwrap_or_else(|err| err.into_inner())
     }
 }
 
-pub async fn rv_frame(width: u64, height: u64) -> Result<rv_Frame, String> {
+// Allocate an offscreen drawing surface.
+pub async fn rv_frame(int width, int height) -> result<rv_Frame, text> {
     let (w, h) = dimensions(width, height)?;
     let frame = rv_Frame(Arc::new(Mutex::new(Frame::new(w, h))));
     frame.select(false);
-    Ok(frame)
+    ok(frame)
 }
 
-pub async fn rv_width(frame: rv_Frame) -> u64 {
-    frame.lock().logical_extent().0 as u64
+// Read the frame’s logical width in pixels before any window scaling.
+pub async fn rv_width(rv_Frame frame) -> int {
+    frame.lock().logical_extent().0 as int
 }
 
-pub async fn rv_height(frame: rv_Frame) -> u64 {
-    frame.lock().logical_extent().1 as u64
+// Read the logical frame height.
+pub async fn rv_height(rv_Frame frame) -> int {
+    frame.lock().logical_extent().1 as int
 }
 
-pub async fn rv_clear(frame: rv_Frame, rgb: u64) {
+// Fill the whole frame with an opaque `0xRRGGBB` color.
+pub async fn rv_clear(rv_Frame frame, int rgb) {
     frame.lock().clear(color(rgb));
     frame.select(true);
 }
 
-pub async fn rv_fade(frame: rv_Frame, rgb: u64, amount: f32) -> Result<(), String> {
+// Mix each pixel toward a supplied `0xRRGGBB` color and make the result opaque.
+pub async fn rv_fade(rv_Frame frame, int rgb, f32 amount) -> result<(), text> {
     if !(0.0..=1.0).contains(&amount) {
-        return Err("Lantern fade amount must be within 0..=1".into());
+        return err("Lantern fade amount must be within 0..=1".into());
     }
     frame.lock().fade(color(rgb), amount);
     frame.select(true);
-    Ok(())
+    ok(())
 }
 
-pub async fn rv_transparent(frame: rv_Frame) {
+// Clear every channel to zero, including alpha.
+pub async fn rv_transparent(rv_Frame frame) {
     frame.lock().clear_transparent();
     frame.select(true);
 }
 
-pub async fn rv_pixel(frame: rv_Frame, x: u64, y: u64) -> Option<u64> {
+// Read one frame pixel at unsigned column `x` and row `y` as `0xRRGGBBAA`.
+pub async fn rv_pixel(rv_Frame frame, int x, int y) -> option<int> {
     let frame = frame.lock();
     let (width, height) = frame.logical_extent();
-    if x >= width as u64 || y >= height as u64 {
-        return None;
+    if x >= width as int || y >= height as int {
+        return none();
     }
     let (x, y) = frame.logical_to_physical(x as i32, y as i32);
     let argb = frame.pixels()[y as usize * frame.width() + x as usize];
-    Some(u64::from(argb.rotate_left(8)))
+    some(u64::from(argb.rotate_left(8)))
 }
 
-pub async fn rv_set(frame: rv_Frame, x: f32, y: f32, rgb: u64) -> Result<(), String> {
+// Draw one opaque pixel at rounded coordinates.
+pub async fn rv_set(rv_Frame frame, f32 x, f32 y, int rgb) -> result<(), text> {
     frame.lock().set(coordinate(x)?, coordinate(y)?, color(rgb));
     frame.select(true);
-    Ok(())
+    ok(())
 }
 
+// Fill an axis-aligned rectangle from its upper-left corner.
 pub async fn rv_rect(
-    frame: rv_Frame,
-    x: f32,
-    y: f32,
-    width: u64,
-    height: u64,
-    rgb: u64,
-) -> Result<(), String> {
+    rv_Frame frame,
+    f32 x,
+    f32 y,
+    int width,
+    int height,
+    int rgb,
+) -> result<(), text> {
     let (w, h) = dimensions(width, height)?;
     frame.lock().rect(
         coordinate(x)?,
@@ -165,17 +180,18 @@ pub async fn rv_rect(
         color(rgb),
     );
     frame.select(true);
-    Ok(())
+    ok(())
 }
 
+// Draw the border of a rectangle without filling its interior.
 pub async fn rv_outline(
-    frame: rv_Frame,
-    x: f32,
-    y: f32,
-    width: u64,
-    height: u64,
-    rgb: u64,
-) -> Result<(), String> {
+    rv_Frame frame,
+    f32 x,
+    f32 y,
+    int width,
+    int height,
+    int rgb,
+) -> result<(), text> {
     let (w, h) = dimensions(width, height)?;
     frame.lock().rect_outline(
         coordinate(x)?,
@@ -185,18 +201,19 @@ pub async fn rv_outline(
         color(rgb),
     );
     frame.select(true);
-    Ok(())
+    ok(())
 }
 
+// Composite an RGB rectangle over the frame with an alpha byte.
 pub async fn rv_blend_rect(
-    frame: rv_Frame,
-    x: f32,
-    y: f32,
-    width: u64,
-    height: u64,
-    rgb: u64,
-    alpha: u64,
-) -> Result<(), String> {
+    rv_Frame frame,
+    f32 x,
+    f32 y,
+    int width,
+    int height,
+    int rgb,
+    int alpha,
+) -> result<(), text> {
     let (w, h) = dimensions(width, height)?;
     let alpha = u8::try_from(alpha).map_err(|_| "Lantern alpha exceeds 255")?;
     frame.lock().blend_rect(
@@ -207,18 +224,19 @@ pub async fn rv_blend_rect(
         FrameBlend::new(color(rgb), alpha),
     );
     frame.select(true);
-    Ok(())
+    ok(())
 }
 
+// Fill a rectangle with rounded corners.
 pub async fn rv_rounded_rect(
-    frame: rv_Frame,
-    x: f32,
-    y: f32,
-    width: u64,
-    height: u64,
-    radius: u64,
-    rgb: u64,
-) -> Result<(), String> {
+    rv_Frame frame,
+    f32 x,
+    f32 y,
+    int width,
+    int height,
+    int radius,
+    int rgb,
+) -> result<(), text> {
     let (w, h) = dimensions(width, height)?;
     let radius = radius.min(width.min(height) / 2) as i32;
     frame.lock().rounded_rect(
@@ -230,18 +248,19 @@ pub async fn rv_rounded_rect(
         color(rgb),
     );
     frame.select(true);
-    Ok(())
+    ok(())
 }
 
+// Fill a rectangle with vertically interpolated RGB colors from top to bottom.
 pub async fn rv_gradient(
-    frame: rv_Frame,
-    x: f32,
-    y: f32,
-    width: u64,
-    height: u64,
-    top: u64,
-    bottom: u64,
-) -> Result<(), String> {
+    rv_Frame frame,
+    f32 x,
+    f32 y,
+    int width,
+    int height,
+    int top,
+    int bottom,
+) -> result<(), text> {
     let (w, h) = dimensions(width, height)?;
     frame.lock().vertical_gradient_rect(
         coordinate(x)?,
@@ -252,17 +271,18 @@ pub async fn rv_gradient(
         color(bottom),
     );
     frame.select(true);
-    Ok(())
+    ok(())
 }
 
+// Draw a one-pixel line between the rounded endpoints.
 pub async fn rv_line(
-    frame: rv_Frame,
-    x0: f32,
-    y0: f32,
-    x1: f32,
-    y1: f32,
-    rgb: u64,
-) -> Result<(), String> {
+    rv_Frame frame,
+    f32 x0,
+    f32 y0,
+    f32 x1,
+    f32 y1,
+    int rgb,
+) -> result<(), text> {
     frame.lock().line(
         coordinate(x0)?,
         coordinate(y0)?,
@@ -271,66 +291,70 @@ pub async fn rv_line(
         color(rgb),
     );
     frame.select(true);
-    Ok(())
+    ok(())
 }
 
+// Draw an antialiased stroke with round caps.
 pub async fn rv_line_thick(
-    frame: rv_Frame,
-    x0: f32,
-    y0: f32,
-    x1: f32,
-    y1: f32,
-    thickness: f32,
-    rgb: u64,
-) -> Result<(), String> {
+    rv_Frame frame,
+    f32 x0,
+    f32 y0,
+    f32 x1,
+    f32 y1,
+    f32 thickness,
+    int rgb,
+) -> result<(), text> {
     if !(0.0..=4096.0).contains(&thickness) {
-        return Err("Lantern line thickness must be within 0..=4096 pixels".into());
+        return err("Lantern line thickness must be within 0..=4096 pixels".into());
     }
     let start = (coordinate(x0)?, coordinate(y0)?);
     let end = (coordinate(x1)?, coordinate(y1)?);
     frame.lock().line_thick(start.0, start.1, end.0, end.1, thickness, color(rgb));
     frame.select(true);
-    Ok(())
+    ok(())
 }
 
+// Draw a filled circle around a floating-point center.
 pub async fn rv_circle(
-    frame: rv_Frame,
-    x: f32,
-    y: f32,
-    radius: f32,
-    rgb: u64,
-) -> Result<(), String> {
+    rv_Frame frame,
+    f32 x,
+    f32 y,
+    f32 radius,
+    int rgb,
+) -> result<(), text> {
     if !(0.0..=4096.0).contains(&radius) {
-        return Err("Lantern circle radius must be within 0..=4096 pixels".into());
+        return err("Lantern circle radius must be within 0..=4096 pixels".into());
     }
     frame
         .lock()
         .filled_circle(coordinate(x)?, coordinate(y)?, radius, color(rgb));
     frame.select(true);
-    Ok(())
+    ok(())
 }
 
+// Fill the area between three `lantern.Vec2` vertices.
 pub async fn rv_triangle(
-    frame: rv_Frame,
-    a: rv_Vec2,
-    b: rv_Vec2,
-    c: rv_Vec2,
-    rgb: u64,
-) -> Result<(), String> {
-    let positions = [a, b, c].map(|p| Ok::<_, String>((coordinate(p.p_x)?, coordinate(p.p_y)?)));
+    rv_Frame frame,
+    rv_Vec2 a,
+    rv_Vec2 b,
+    rv_Vec2 c,
+    int rgb,
+) -> result<(), text> {
+    let positions = [a, b, c].map(|p| Ok::<_, text>((coordinate(p.p_x)?, coordinate(p.p_y)?)));
     let [a, b, c] = positions;
     let (a, b, c) = (a?, b?, c?);
-    let area = (a.0.max(b.0).max(c.0) - a.0.min(b.0).min(c.0)) as u64
-        * (a.1.max(b.1).max(c.1) - a.1.min(b.1).min(c.1)) as u64;
+    let area = (a.0.max(b.0).max(c.0) - a.0.min(b.0).min(c.0)) as int
+        * (a.1.max(b.1).max(c.1) - a.1.min(b.1).min(c.1)) as int;
     if area > PIXELS {
-        return Err("Lantern triangle bounds exceed 16 megapixels".into());
+        return err("Lantern triangle bounds exceed 16 megapixels".into());
     }
     frame.lock().filled_triangle(a, b, c, color(rgb));
     frame.select(true);
-    Ok(())
+    ok(())
 }
 
-fn fill_shape(frame: rv_Frame, vertices: &[polygons::Point], rgb: u64) -> Result<(), String> {
+// Fill one polygon through the common scanline rasterizer.
+fn fill_shape(rv_Frame frame, &[polygons::Point] vertices, int rgb) -> result<(), text> {
     let mut surface = frame.lock();
     let ink = color(rgb);
     polygons::fill(
@@ -340,60 +364,65 @@ fn fill_shape(frame: rv_Frame, vertices: &[polygons::Point], rgb: u64) -> Result
         |x, y, width| surface.rect(x, y, width, 1, ink),
     )?;
     frame.select(true);
-    Ok(())
+    ok(())
 }
 
+// Fill a closed outline of 3 to 128 vertices with an opaque color.
 pub async fn rv_fill_polygon(
-    frame: rv_Frame,
-    points: RvList<rv_Vec2>,
-    rgb: u64,
-) -> Result<(), String> {
-    if points.len() > 128 {
-        return Err("a filled outline needs 3 to 128 vertices".into());
+    rv_Frame frame,
+    RvList<rv_Vec2> points,
+    int rgb,
+) -> result<(), text> {
+    if len(points) > 128 {
+        return err("a filled outline needs 3 to 128 vertices".into());
     }
-    let points: Vec<_> = points.elements().map(|p| [p.p_x, p.p_y]).collect();
+    let points: list<_> = points.elements().map(|p| [p.p_x, p.p_y]).collect();
     fill_shape(frame, &points, rgb)
 }
 
+// Fill a regular polygon with 3 to 128 sides.
 pub async fn rv_polygon(
-    frame: rv_Frame,
-    center: rv_Vec2,
-    sides: u64,
-    radius: f32,
-    angle: f32,
-    rgb: u64,
-) -> Result<(), String> {
+    rv_Frame frame,
+    rv_Vec2 center,
+    int sides,
+    f32 radius,
+    f32 angle,
+    int rgb,
+) -> result<(), text> {
     let shape = polygons::radial([center.p_x, center.p_y], sides, radius, angle, false)?;
     fill_shape(frame, &shape, rgb)
 }
 
+// Fill a star with 3 to 64 tips.
 pub async fn rv_star(
-    frame: rv_Frame,
-    center: rv_Vec2,
-    tips: u64,
-    radius: f32,
-    angle: f32,
-    rgb: u64,
-) -> Result<(), String> {
+    rv_Frame frame,
+    rv_Vec2 center,
+    int tips,
+    f32 radius,
+    f32 angle,
+    int rgb,
+) -> result<(), text> {
     let shape = polygons::radial([center.p_x, center.p_y], tips, radius, angle, true)?;
     fill_shape(frame, &shape, rgb)
 }
 
-fn label(value: &str, scale: u64) -> Result<i32, String> {
-    if !(1..=32).contains(&scale) || value.len() > 65536 {
-        return Err("Lantern text requires scale 1..=32 and at most 65536 bytes".into());
+// Check the label size and scale before asking the engine to lay it out.
+fn label(&str value, int scale) -> result<i32, text> {
+    if !(1..=32).contains(&scale) || len(value) > 65536 {
+        return err("Lantern text requires scale 1..=32 and at most 65536 bytes".into());
     }
-    Ok(scale as i32)
+    ok(scale as i32)
 }
 
+// Draw a string with the built-in pixel font at an integer scale.
 pub async fn rv_text(
-    frame: rv_Frame,
-    x: f32,
-    y: f32,
-    scale: u64,
-    value: String,
-    rgb: u64,
-) -> Result<(), String> {
+    rv_Frame frame,
+    f32 x,
+    f32 y,
+    int scale,
+    text value,
+    int rgb,
+) -> result<(), text> {
     let scale = label(&value, scale)?;
     text::draw_text_scaled(
         &mut frame.lock(),
@@ -404,12 +433,13 @@ pub async fn rv_text(
         color(rgb),
     );
     frame.select(true);
-    Ok(())
+    ok(())
 }
 
-pub async fn rv_measure(value: String, scale: u64) -> Result<rv_Vec2, String> {
+// Return a pixel-font string’s dimensions as a vector with width `x` and height `y`.
+pub async fn rv_measure(text value, int scale) -> result<rv_Vec2, text> {
     let (width, height) = text::measure_text(&value, label(&value, scale)?);
-    Ok(rv_Vec2 {
+    ok(rv_Vec2 {
         p_x: width as f32,
         p_y: height as f32,
     })
@@ -417,32 +447,34 @@ pub async fn rv_measure(value: String, scale: u64) -> Result<rv_Vec2, String> {
 
 #[derive(Clone)]
 pub struct rv_TextStyle {
-    pub p_font: String,
-    pub p_scale: u64,
-    pub p_letter_spacing: u64,
-    pub p_line_spacing: u64,
-    pub p_align: String,
-    pub p_shadow: Option<u64>,
-    pub p_width: u64,
+    pub text p_font,
+    pub int p_scale,
+    pub int p_letter_spacing,
+    pub int p_line_spacing,
+    pub text p_align,
+    pub option<int> p_shadow,
+    pub int p_width,
 }
 
-pub async fn rv_typeface(font: String, scale: u64) -> rv_TextStyle {
+// Create editable text settings for `pixel`, `ui`, `readable` or `comfortable`.
+pub async fn rv_typeface(text font, int scale) -> rv_TextStyle {
     rv_TextStyle {
         p_letter_spacing: u64::from(font == "pixel"),
         p_font: font,
         p_scale: scale,
         p_line_spacing: 1,
         p_align: "left".into(),
-        p_shadow: None,
+        p_shadow: none(),
         p_width: 0,
     }
 }
 
 impl rv_TextStyle {
-    fn settings(&self, value: &str) -> Result<text::TextStyle, String> {
+    // Validate the style and convert the label options to an engine text layout.
+    fn settings(&self, &str value) -> result<text::TextStyle, text> {
         let scale = label(value, self.p_scale)?;
         if self.p_width > EDGE || self.p_letter_spacing > 64 || self.p_line_spacing > 64 {
-            return Err(
+            return err(
                 "Lantern text requires a width of at most 8192 and spacing of at most 64".into(),
             );
         }
@@ -451,37 +483,39 @@ impl rv_TextStyle {
             "ui" => text::TextStyle::ui(scale),
             "readable" => text::TextStyle::ui_readable(scale),
             "comfortable" => text::TextStyle::ui_comfortable(scale),
-            name => return Err(format!("unknown Lantern font '{name}'")),
+            name => return err(format!("unknown Lantern font '{name}'")),
         };
         style.align = match self.p_align.as_str() {
             "left" => text::TextAlign::Left,
             "center" => text::TextAlign::Center,
             "right" => text::TextAlign::Right,
-            name => return Err(format!("unknown Lantern text alignment '{name}'")),
+            name => return err(format!("unknown Lantern text alignment '{name}'")),
         };
         style.shadow = self.p_shadow.map(color);
         style.char_spacing = self.p_letter_spacing as i32;
         style.line_spacing = self.p_line_spacing as i32;
-        Ok(style)
+        ok(style)
     }
 }
 
-pub async fn rv_measure_label(value: String, style: rv_TextStyle) -> Result<rv_Vec2, String> {
+// Compute the bounds of a styled label using its font, scale, wrapping and spacing.
+pub async fn rv_measure_label(text value, rv_TextStyle style) -> result<rv_Vec2, text> {
     let metrics = text::measure_text_wrapped(&value, style.p_width as i32, style.settings(&value)?);
-    Ok(rv_Vec2 {
+    ok(rv_Vec2 {
         p_x: metrics.width as f32,
         p_y: metrics.height as f32,
     })
 }
 
+// Paint a string with the specified style, position and RGB color.
 pub async fn rv_label(
-    frame: rv_Frame,
-    x: f32,
-    y: f32,
-    value: String,
-    rgb: u64,
-    style: rv_TextStyle,
-) -> Result<(), String> {
+    rv_Frame frame,
+    f32 x,
+    f32 y,
+    text value,
+    int rgb,
+    rv_TextStyle style,
+) -> result<(), text> {
     let settings = style.settings(&value)?;
     text::draw_text_wrapped(
         &mut frame.lock(),
@@ -493,15 +527,16 @@ pub async fn rv_label(
         settings,
     );
     frame.select(true);
-    Ok(())
+    ok(())
 }
 
-pub async fn rv_snapshot(frame: rv_Frame) -> Result<Image, String> {
+// Copy the current pixels into an immutable RustV image.
+pub async fn rv_snapshot(rv_Frame frame) -> result<Image, text> {
     rustv_std::worker(move || {
         let capture = FrameCapture::from_frame(&frame.lock());
         Image::from_rgba(
-            capture.width() as u64,
-            capture.height() as u64,
+            capture.width() as int,
+            capture.height() as int,
             capture.rgba(),
         )
     })
@@ -515,31 +550,35 @@ pub struct rv_Sprite(usize, usize, Arc<[u32]>);
 // provide the same blending primitives at the individual pixel level.
 #[allow(dead_code)]
 trait FrameCompatibility {
-    fn blend_rect(&mut self, x: i32, y: i32, w: i32, h: i32, blend: FrameBlend);
+    // Specify the rectangular blend operation for older engine revisions.
+    fn blend_rect(&mut self, i32 x, i32 y, i32 w, i32 h, FrameBlend blend);
+    // Specify a scaled alpha blit for engines without the native method.
     fn blit_argb_alpha_scaled(
         &mut self,
-        x: i32,
-        y: i32,
-        target: (usize, usize),
-        source: (usize, usize),
-        pixels: &[u32],
+        i32 x,
+        i32 y,
+        (usize, usize) target,
+        (usize, usize) source,
+        &[u32] pixels,
     );
 }
 
 impl FrameCompatibility for Frame {
-    fn blend_rect(&mut self, x: i32, y: i32, w: i32, h: i32, blend: FrameBlend) {
+    // Blend a rectangle using a rounded fill with zero corner radius.
+    fn blend_rect(&mut self, i32 x, i32 y, i32 w, i32 h, FrameBlend blend) {
         self.blend_rounded_rect(x, y, w, h, 0, blend);
     }
 
+    // Validate the source size before scaling and blending its ARGB pixels.
     fn blit_argb_alpha_scaled(
         &mut self,
-        x: i32,
-        y: i32,
+        i32 x,
+        i32 y,
         (w, h): (usize, usize),
         (sw, sh): (usize, usize),
-        pixels: &[u32],
+        &[u32] pixels,
     ) {
-        if sw == 0 || sh == 0 || sw.saturating_mul(sh) > pixels.len() {
+        if sw == 0 || sh == 0 || sw.saturating_mul(sh) > len(pixels) {
             return;
         }
         // RustV surfaces always use their native logical extent. Keep
@@ -556,7 +595,8 @@ impl FrameCompatibility for Frame {
     }
 }
 
-pub async fn rv_sprite(image: Image) -> rv_Sprite {
+// Prepare an immutable image for repeated alpha-aware drawing.
+pub async fn rv_sprite(Image image) -> rv_Sprite {
     rustv_std::worker(move || {
         let (w, h, pixels) = image.argb_pixels();
         rv_Sprite(w, h, pixels.into())
@@ -566,22 +606,23 @@ pub async fn rv_sprite(image: Image) -> rv_Sprite {
 
 /// Frames and sprites both store ARGB pixels. Copy once while the source
 /// is locked, without converting to an RGBA image and back.
-pub async fn rv_freeze(page: rv_Frame) -> Result<rv_Sprite, String> {
+pub async fn rv_freeze(rv_Frame page) -> result<rv_Sprite, text> {
     rustv_std::worker(move || {
         let frame = page.lock();
-        Ok(rv_Sprite(frame.width(), frame.height(), frame.pixels().into()))
+        ok(rv_Sprite(frame.width(), frame.height(), frame.pixels().into()))
     })
     .await
 }
 
+// Draw a sprite at an upper-left position scaled to the specified pixel dimensions.
 pub async fn rv_blit(
-    frame: rv_Frame,
-    sprite: rv_Sprite,
-    x: f32,
-    y: f32,
-    width: u64,
-    height: u64,
-) -> Result<(), String> {
+    rv_Frame frame,
+    rv_Sprite sprite,
+    f32 x,
+    f32 y,
+    int width,
+    int height,
+) -> result<(), text> {
     let target = dimensions(width, height)?;
     frame.lock().blit_argb_alpha_scaled(
         coordinate(x)?,
@@ -591,32 +632,33 @@ pub async fn rv_blit(
         &sprite.2,
     );
     frame.select(true);
-    Ok(())
+    ok(())
 }
 
 #[derive(Clone)]
 pub struct rv_Window {
-    pub p_title: String,
-    pub p_width: u64,
-    pub p_height: u64,
-    pub p_scale: u64,
-    pub p_fps: u64,
-    pub p_fullscreen: bool,
-    pub p_text_input: bool,
-    pub p_capture_mouse: bool,
-    pub p_audio: bool,
-    pub p_volume: f32,
-    pub p_adaptive: bool,
-    pub p_borderless: bool,
-    pub p_min_width: u64,
-    pub p_min_height: u64,
-    pub p_drag_width: u64,
-    pub p_drag_height: u64,
-    pub p_resize_border: u64,
-    icon: Option<(u32, u32, Arc<[u8]>)>,
+    pub text p_title,
+    pub int p_width,
+    pub int p_height,
+    pub int p_scale,
+    pub int p_fps,
+    pub bool p_fullscreen,
+    pub bool p_text_input,
+    pub bool p_capture_mouse,
+    pub bool p_audio,
+    pub f32 p_volume,
+    pub bool p_adaptive,
+    pub bool p_borderless,
+    pub int p_min_width,
+    pub int p_min_height,
+    pub int p_drag_width,
+    pub int p_drag_height,
+    pub int p_resize_border,
+    option<(u32, u32, Arc<[u8]>)> icon,
 }
 
-pub async fn rv_window(title: String, width: u64, height: u64) -> rv_Window {
+// Construct settings for a window with a logical width and height.
+pub async fn rv_window(text title, int width, int height) -> rv_Window {
     rv_Window {
         p_title: title,
         p_width: width,
@@ -635,70 +677,71 @@ pub async fn rv_window(title: String, width: u64, height: u64) -> rv_Window {
         p_drag_width: 0,
         p_drag_height: 0,
         p_resize_border: 0,
-        icon: None,
+        icon: none(),
     }
 }
 
 #[derive(Clone)]
 pub struct rv_Input {
-    pub p_frame: u64,
-    pub p_dt: f32,
-    pub p_elapsed: f32,
-    pub p_mouse_x: f32,
-    pub p_mouse_y: f32,
-    pub p_mouse_dx: f32,
-    pub p_mouse_dy: f32,
-    pub p_wheel: f32,
-    pub p_left: bool,
-    pub p_right: bool,
-    pub p_clicked: bool,
-    pub p_click_x: f32,
-    pub p_click_y: f32,
-    pub p_left_pressed: bool,
-    pub p_left_released: bool,
-    pub p_right_pressed: bool,
-    pub p_right_released: bool,
-    pub p_gamepad: bool,
-    pub p_focused: bool,
-    pub p_focus_lost: bool,
-    pub p_focus_gained: bool,
-    pub p_audio: bool,
-    pub p_fullscreen: bool,
-    pub p_captured: bool,
-    pub p_maximized: bool,
-    pub p_minimized: bool,
-    pub p_resized: bool,
-    pub p_text: String,
-    down: u128,
-    pressed: u128,
-    repeated: u128,
-    released: u128,
-    contacts: Arc<[replay_format::Contact]>,
-    pad: gamepad::Gamepad,
-    commands: effects::Commands,
+    pub int p_frame,
+    pub f32 p_dt,
+    pub f32 p_elapsed,
+    pub f32 p_mouse_x,
+    pub f32 p_mouse_y,
+    pub f32 p_mouse_dx,
+    pub f32 p_mouse_dy,
+    pub f32 p_wheel,
+    pub bool p_left,
+    pub bool p_right,
+    pub bool p_clicked,
+    pub f32 p_click_x,
+    pub f32 p_click_y,
+    pub bool p_left_pressed,
+    pub bool p_left_released,
+    pub bool p_right_pressed,
+    pub bool p_right_released,
+    pub bool p_gamepad,
+    pub bool p_focused,
+    pub bool p_focus_lost,
+    pub bool p_focus_gained,
+    pub bool p_audio,
+    pub bool p_fullscreen,
+    pub bool p_captured,
+    pub bool p_maximized,
+    pub bool p_minimized,
+    pub bool p_resized,
+    pub text p_text,
+    u128 down,
+    u128 pressed,
+    u128 repeated,
+    u128 released,
+    Arc<[replay_format::Contact]> contacts,
+    gamepad::Gamepad pad,
+    effects::Commands commands,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct rv_Contact {
-    pub p_id: u64,
-    pub p_kind: String,
-    pub p_x: f32,
-    pub p_y: f32,
-    pub p_dx: f32,
-    pub p_dy: f32,
-    pub p_pressure: f32,
-    pub p_tilt_x: f32,
-    pub p_tilt_y: f32,
-    pub p_eraser: bool,
-    pub p_barrel: bool,
-    pub p_down: bool,
-    pub p_pressed: bool,
-    pub p_released: bool,
-    pub p_canceled: bool,
+    pub int p_id,
+    pub text p_kind,
+    pub f32 p_x,
+    pub f32 p_y,
+    pub f32 p_dx,
+    pub f32 p_dy,
+    pub f32 p_pressure,
+    pub f32 p_tilt_x,
+    pub f32 p_tilt_y,
+    pub bool p_eraser,
+    pub bool p_barrel,
+    pub bool p_down,
+    pub bool p_pressed,
+    pub bool p_released,
+    pub bool p_canceled,
 }
 
+// Collect contact samples for this frame using the selected engine API.
 #[cfg(not(target_arch = "wasm32"))]
-fn contact_snapshot(input: &Input) -> Arc<[replay_format::Contact]> {
+fn contact_snapshot(&Input input) -> Arc<[replay_format::Contact]> {
     use replay_format::{Contact, Source};
     #[cfg(lantern_native_contacts)]
     let samples = input.contacts();
@@ -707,7 +750,7 @@ fn contact_snapshot(input: &Input) -> Arc<[replay_format::Contact]> {
         let _ = input;
         lantern_engine::rustv_contacts::read().into_iter()
     };
-    if samples.len() == 0 {
+    if len(samples) == 0 {
         return Arc::default();
     }
     samples
@@ -732,10 +775,10 @@ fn contact_snapshot(input: &Input) -> Arc<[replay_format::Contact]> {
 
 /// Use the primary button as a single contact only in the absence of real
 /// contacts. SDL's synthetic click stream must never double a stroke.
-pub async fn rv_contacts(input: rv_Input) -> RvList<rv_Contact> {
-    if input.contacts.is_empty() && (input.p_left || input.p_left_pressed || input.p_left_released)
+pub async fn rv_contacts(rv_Input input) -> RvList<rv_Contact> {
+    if is_empty(input.contacts) && (input.p_left || input.p_left_pressed || input.p_left_released)
     {
-        return RvList::from_vec(vec![rv_Contact {
+        return RvList::from_vec(list![rv_Contact {
             p_id: 0,
             p_kind: "mouse".into(),
             p_x: input.p_mouse_x,
@@ -867,8 +910,9 @@ keyboard!(
 );
 const _: () = assert!(KEYS.len() <= u128::BITS as usize);
 
+// Pack held, pressed and repeated keys in replay order.
 #[cfg(not(target_arch = "wasm32"))]
-fn keyboard_state(input: &Input) -> (u128, u128, u128) {
+fn keyboard_state(&Input input) -> (u128, u128, u128) {
     let mut down = 0;
     let mut pressed = 0;
     let mut repeated = 0;
@@ -880,81 +924,88 @@ fn keyboard_state(input: &Input) -> (u128, u128, u128) {
     (down, pressed, repeated)
 }
 
-fn key_is_set(bits: u128, name: &str) -> bool {
+// Check the named key’s bit and return false for unknown names.
+fn key_is_set(u128 bits, &str name) -> bool {
     KEYS.iter()
         .position(|&(key, _)| key == name)
         .is_some_and(|bit| bits & (1 << bit) != 0)
 }
 
-pub async fn rv_down(input: rv_Input, name: String) -> bool {
+// Test whether a named keyboard key is held during this update.
+pub async fn rv_down(rv_Input input, text name) -> bool {
     key_is_set(input.down, &name)
 }
 
-pub async fn rv_pressed(input: rv_Input, name: String) -> bool {
+// Detect a key press on the current update.
+pub async fn rv_pressed(rv_Input input, text name) -> bool {
     key_is_set(input.pressed, &name)
 }
 
-pub async fn rv_repeated(input: rv_Input, name: String) -> bool {
+// Detect a keyboard repeat event from the platform during this update.
+pub async fn rv_repeated(rv_Input input, text name) -> bool {
     key_is_set(input.repeated, &name)
 }
 
-pub async fn rv_released(input: rv_Input, name: String) -> bool {
+// Detect a key’s transition to the released state on this update.
+pub async fn rv_released(rv_Input input, text name) -> bool {
     key_is_set(input.released, &name)
 }
 
-pub async fn rv_control_kind(name: String) -> Result<String, String> {
+// Identify a control as `"key"`, `"pad"` or `"pointer"`.
+pub async fn rv_control_kind(text name) -> result<text, text> {
     if replay_format::KEY_NAMES.contains(&name.as_str()) {
-        Ok("key".into())
+        ok("key".into())
     } else if replay_format::BUTTONS.contains(&name.as_str()) {
-        Ok("pad".into())
+        ok("pad".into())
     } else if matches!(name.as_str(), "Tap" | "MouseRight") {
-        Ok("pointer".into())
+        ok("pointer".into())
     } else {
-        Err(format!("unknown Lantern control '{name}'"))
+        err(format!("unknown Lantern control '{name}'"))
     }
 }
 
 /// In a rebind screen use a stable order if several devices trigger together.
-pub async fn rv_first_pressed(input: rv_Input) -> Option<String> {
-    if let Some(&key) = replay_format::KEY_NAMES.get(input.pressed.trailing_zeros() as usize) {
-        return Some(key.into());
+pub async fn rv_first_pressed(rv_Input input) -> option<text> {
+    if let some(&key) = replay_format::KEY_NAMES.get(input.pressed.trailing_zeros() as usize) {
+        return some(key.into());
     }
-    if let Some(&button) = replay_format::BUTTONS.get(input.pad.pressed.trailing_zeros() as usize) {
-        return Some(button.into());
+    if let some(&button) = replay_format::BUTTONS.get(input.pad.pressed.trailing_zeros() as usize) {
+        return some(button.into());
     }
     if input.p_left_pressed {
-        Some("Tap".into())
+        some("Tap".into())
     } else if input.p_right_pressed {
-        Some("MouseRight".into())
+        some("MouseRight".into())
     } else {
-        None
+        none()
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 struct App<S, F> {
-    state: Option<S>,
-    callback: F,
-    frame: rv_Frame,
-    number: u64,
-    elapsed: f64,
-    text_input: bool,
-    audio: bool,
-    adaptive: bool,
-    keys: u128,
-    buttons: u32,
-    input: replay::Stream,
-    voices: Vec<effects::Playback>,
-    failure: Option<String>,
+    option<S> state,
+    F callback,
+    rv_Frame frame,
+    int number,
+    f64 elapsed,
+    bool text_input,
+    bool audio,
+    bool adaptive,
+    u128 keys,
+    u32 buttons,
+    replay::Stream input,
+    list<effects::Playback> voices,
+    option<text> failure,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl<S, F> Game for App<S, F>
 where
-    F: AsyncFnMut(rv_Frame, rv_Input, S) -> Result<Option<S>, String>,
+    F: AsyncFnMut(rv_Frame, rv_Input, S) -> result<option<S>, text>,
 {
-    fn update(&mut self, input: &Input, audio: &mut Audio, control: &mut EngineControl, dt: f32) {
-        let Some(state) = self.state.take() else {
+    // Deliver one input frame to the game, retaining its next state or quitting.
+    fn update(&mut self, &Input input, &mut Audio audio, &mut EngineControl control, f32 dt) {
+        let some(state) = self.state.take() else {
             control.quit();
             return;
         };
@@ -966,9 +1017,9 @@ where
             let logical = control.window_extent();
             let pixels = control.diagnostics().drawable_extent;
             match widgets::resize(&self.frame, (logical.width, logical.height), (pixels.width, pixels.height)) {
-                Ok(changed) => resized |= changed,
-                Err(error) => {
-                    self.failure = Some(error);
+                ok(changed) => resized |= changed,
+                err(error) => {
+                    self.failure = some(error);
                     control.quit();
                     return;
                 }
@@ -1024,8 +1075,8 @@ where
             pad,
             commands: commands.clone(),
         };
-        if let Err(error) = self.input.tick(&mut event, self.keys, self.buttons) {
-            self.failure = Some(error);
+        if let err(error) = self.input.tick(&mut event, self.keys, self.buttons) {
+            self.failure = some(error);
             control.quit();
             return;
         }
@@ -1036,20 +1087,21 @@ where
         self.elapsed += f64::from(dt);
         self.number = self.number.saturating_add(1);
         let result = rustv_std::block_on((self.callback)(self.frame.clone(), event, state));
-        commands.finish(result.is_ok(), audio, control, &mut self.voices, dt);
+        commands.finish(is_ok(result), audio, control, &mut self.voices, dt);
         match result {
-            Ok(next) => self.state = next,
-            Err(error) => self.failure = Some(error),
+            ok(next) => self.state = next,
+            err(error) => self.failure = some(error),
         }
-        if self.state.is_none() || self.input.length() == Some(self.number) {
+        if is_none(self.state) || self.input.length() == some(self.number) {
             control.quit();
         }
     }
 
-    fn render(&mut self, target: &mut Frame) {
+    // Copy the game’s completed frame to the engine’s presentation target.
+    fn render(&mut self, &mut Frame target) {
         if !target.copy_pixels_from(&self.frame.lock()) {
-            self.failure = Some("Lantern render target changed dimensions".into());
-            self.state = None;
+            self.failure = some("Lantern render target changed dimensions".into());
+            self.state = none();
         }
     }
 }
@@ -1071,7 +1123,8 @@ mod still {
         static CAPTURE: RefCell<Capture> = const { RefCell::new(Capture::Off) };
     }
 
-    pub(super) fn remember(frame: &rv_Frame, drawn: bool) {
+    // Keep the most recently drawn canvas for a possible still preview.
+    pub(super) fn remember(&rv_Frame frame, bool drawn) {
         CAPTURE.with_borrow_mut(|slot| {
             match slot {
                 Capture::Off => return,
@@ -1087,28 +1140,29 @@ mod still {
         CAPTURE.set(Capture::Off);
     }
 
+    // Run the entry future and save a still preview only on successful exit.
     #[doc(hidden)]
-    pub async fn run_lantern_main<T: rustv_std::RvExitStatus>(main: impl Future<Output = T>) -> ExitCode {
+    pub async fn run_lantern_main<T: rustv_std::RvExitStatus>(impl Future<Output = T> main) -> ExitCode {
         use rustv_std::RvExitStatus;
-        let Some(path) = std::env::var_os("RUSTV_LANTERN_PREVIEW_FILE") else {
-            return main.await.exit_status();
+        let some(path) = std::env::var_os("RUSTV_LANTERN_PREVIEW_FILE") else {
+            return await_rust(main).exit_status();
         };
         CAPTURE.set(Capture::Waiting);
-        let status = main.await.exit_status();
+        let status = await_rust(main).exit_status();
         let capture = CAPTURE.replace(Capture::Off);
         if status != ExitCode::SUCCESS || matches!(capture, Capture::Off) {
             return status;
         }
         let result = match capture {
-            Capture::Drawn(_) if std::env::var_os("RUSTV_LANTERN_REPLAY").is_some() => {
-                Err("a still drawing has no input to replay".into())
+            Capture::Drawn(_) if is_some(std::env::var_os("RUSTV_LANTERN_REPLAY")) => {
+                err("a still drawing has no input to replay".into())
             }
             Capture::Drawn(frame) => match preview_index(0) {
-                Ok(0) => save_preview(frame, path).await,
-                Ok(n) => Err(format!("a still drawing has only frame 0, requested frame {n}")),
-                Err(error) => Err(error),
+                ok(0) => await_rust(save_preview(frame, path)),
+                ok(n) => err(format!("a still drawing has only frame 0, requested frame {n}")),
+                err(error) => err(error),
             },
-            _ => Err("no frame was drawn. Create a canvas with lantern.frame or start a game".into()),
+            _ => err("no frame was drawn. Create a canvas with lantern.frame or start a game".into()),
         };
         result.exit_status()
     }
@@ -1117,19 +1171,21 @@ mod still {
 #[cfg(not(target_arch = "wasm32"))]
 pub use still::run_lantern_main;
 
+// Parse the requested preview frame from the environment.
 #[cfg(not(target_arch = "wasm32"))]
-fn preview_index(default: u64) -> Result<u64, String> {
+fn preview_index(int default) -> result<int, text> {
     match std::env::var("RUSTV_LANTERN_PREVIEW_FRAME") {
-        Ok(value) => value.parse().map_err(|_| "preview needs a non-negative frame number".into()),
-        Err(_) => Ok(default),
+        ok(value) => value.parse().map_err(|_| "preview needs a non-negative frame number".into()),
+        err(_) => ok(default),
     }
 }
 
+// Snapshot the selected frame and write the encoded preview to disk.
 #[cfg(not(target_arch = "wasm32"))]
-async fn save_preview(frame: rv_Frame, path: std::ffi::OsString) -> Result<(), String> {
+async fn save_preview(rv_Frame frame, std::ffi::OsString path) -> result<(), text> {
     use std::io::Write;
-    let image = rv_snapshot(frame).await?;
-    let png = rv_texture_encode_png(image).await;
+    let image = await_rust(rv_snapshot(frame))?;
+    let png = await_rust(rv_texture_encode_png(image));
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -1142,24 +1198,24 @@ async fn save_preview(frame: rv_Frame, path: std::ffi::OsString) -> Result<(), S
 // A fixed interval makes it possible to compare frames across compiler builds.
 #[cfg(not(target_arch = "wasm32"))]
 fn preview<S, F>(
-    mut app: App<S, F>,
-    config: EngineConfig,
-    path: std::ffi::OsString,
-) -> Result<(), String>
+    mut App<S, F> app,
+    EngineConfig config,
+    std::ffi::OsString path,
+) -> result<(), text>
 where
     App<S, F>: Game,
 {
     let length = app.input.length();
-    let frame = preview_index(length.unwrap_or(1) - 1)?;
-    if let Some(n) = length {
+    let frame = preview_index(unwrap_or(length, 1) - 1)?;
+    if let some(n) = length {
         if frame >= n {
-            return Err(format!(
+            return err(format!(
                 "replay ends at frame {}, requested frame {frame}",
                 n - 1
             ));
         }
     }
-    let dt = 1.0 / config.target_fps.unwrap_or(60) as f32;
+    let dt = 1.0 / unwrap_or(config.target_fps, 60) as f32;
     let mut control = EngineControl::default();
     control.set_fullscreen(config.fullscreen);
     control.set_mouse_capture(config.capture_mouse);
@@ -1168,11 +1224,11 @@ where
         // The engine normally drains the audio queue after each presentation.
         let mut audio = Audio::new(44100, config.audio_volume);
         app.update(&input, &mut audio, &mut control, dt);
-        if let Some(error) = app.failure.take() {
-            return Err(error);
+        if let some(error) = app.failure.take() {
+            return err(error);
         }
-        if app.state.is_none() && index != frame {
-            return Err(format!(
+        if is_none(app.state) && index != frame {
+            return err(format!(
                 "Lantern stopped at frame {index} before frame {frame}"
             ));
         }
@@ -1180,43 +1236,44 @@ where
     rustv_std::block_on(save_preview(app.frame, path))
 }
 
-fn check_window(window: &rv_Window) -> Result<(usize, usize), String> {
+// Validate window dimensions and options before creating the engine.
+fn check_window(&rv_Window window) -> result<(usize, usize), text> {
     let (w, h) = dimensions(window.p_width, window.p_height)?;
     if !(1..=16).contains(&window.p_scale)
         || window.p_scale * window.p_width.max(window.p_height) > 16384
         || !(1..=1000).contains(&window.p_fps)
     {
-        return Err(
+        return err(
             "Lantern requires scale 1..=16, scaled sides up to 16384 and fps 1..=1000".into(),
         );
     }
     if window.p_title.contains('\0') {
-        return Err("Lantern window title contains a NUL".into());
+        return err("Lantern window title contains a NUL".into());
     }
     if !(0.0..=1.0).contains(&window.p_volume) {
-        return Err("Lantern volume must be between 0 and 1".into());
+        return err("Lantern volume must be between 0 and 1".into());
     }
     widgets::check(window)?;
-    Ok((w, h))
+    ok((w, h))
 }
 
 /// Run a drawing callback through the game loop. A sketch can keep its
 /// state in captured locals as well as leave pixels on the frame.
 pub async fn rv_sketch(
-    title: String,
-    width: u64,
-    height: u64,
-    draw: impl AsyncFnMut(rv_Frame, rv_Input) -> Result<(), String>,
-) -> Result<(), String> {
-    let mut window = rv_window(title, width, height).await;
+    text title,
+    int width,
+    int height,
+    impl AsyncFnMut(rv_Frame, rv_Input) -> result<(), text> draw,
+) -> result<(), text> {
+    let mut window = await_rust(rv_window(title, width, height));
     window.p_scale = (960 / width.max(1)).min(540 / height.max(1)).clamp(1, 8);
     let mut draw = draw;
     rv_run(window, (), async move |page, event: rv_Input, ()| {
         if key_is_set(event.pressed, "Escape") {
-            return Ok(None);
+            return ok(none());
         }
-        draw(page, event).await?;
-        Ok(Some(()))
+        await_rust(draw(page, event))?;
+        ok(some(()))
     })
     .await
 }
@@ -1224,16 +1281,16 @@ pub async fn rv_sketch(
 /// Keep SDL on the program's main thread. Yield the executor context to the
 /// engine for the duration of the loop so callbacks can await RustV futures.
 #[cfg(not(target_arch = "wasm32"))]
-pub async fn rv_run<S, F>(window: rv_Window, state: S, callback: F) -> Result<(), String>
+pub async fn rv_run<S, F>(rv_Window window, S state, F callback) -> result<(), text>
 where
-    F: AsyncFnMut(rv_Frame, rv_Input, S) -> Result<Option<S>, String>,
+    F: AsyncFnMut(rv_Frame, rv_Input, S) -> result<option<S>, text>,
 {
     thread_local! {
         static RUNNING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
     let (w, h) = check_window(&window)?;
-    if std::thread::current().name() != Some("main") || RUNNING.get() {
-        return Err("call lantern.run once at a time from the main thread".into());
+    if std::thread::current().name() != some("main") || RUNNING.get() {
+        return err("call lantern.run once at a time from the main thread".into());
     }
     let input = replay::Stream::open(&window)?;
     still::game_started();
@@ -1242,7 +1299,7 @@ where
     config.graphics_backend = GraphicsBackendKind::Software;
     config.scale = window.p_scale as i32;
     config.fullscreen = window.p_fullscreen;
-    config.target_fps = Some(window.p_fps as u32);
+    config.target_fps = some(window.p_fps as u32);
     config.capture_mouse = window.p_capture_mouse;
     config.audio_enabled = window.p_audio;
     config.audio_volume = window.p_volume;
@@ -1254,9 +1311,9 @@ where
         config.high_pixel_density = true;
     }
     let mut app = App {
-        state: Some(state),
+        state: some(state),
         callback,
-        frame: rv_frame(window.p_width, window.p_height).await?,
+        frame: await_rust(rv_frame(window.p_width, window.p_height))?,
         number: 0,
         elapsed: 0.0,
         text_input: window.p_text_input,
@@ -1266,13 +1323,13 @@ where
         buttons: 0,
         input,
         voices: Vec::new(),
-        failure: None,
+        failure: none(),
     };
     RUNNING.set(true);
     #[cfg(not(lantern_native_contacts))]
     lantern_engine::rustv_contacts::reset();
     let result = tokio::task::block_in_place(move || {
-        if let Some(path) = std::env::var_os("RUSTV_LANTERN_PREVIEW_FILE") {
+        if let some(path) = std::env::var_os("RUSTV_LANTERN_PREVIEW_FILE") {
             return preview(app, config, path);
         }
         let mut engine = Engine::from_config(config)?;
@@ -1280,8 +1337,8 @@ where
             widgets::configure(&mut engine, &window)?;
         }
         engine.run(&mut app)?;
-        if let Some(error) = app.failure {
-            return Err(error);
+        if let some(error) = app.failure {
+            return err(error);
         }
         app.input.finish()
     });

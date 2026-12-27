@@ -31,6 +31,11 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	python3 tests/sdk/release_consistency.py
 	build/rustv2 emit-module $(LANTERN_API) -o build/lantern_api-stage2.rs
 	cmp build/lantern_api.rs build/lantern_api-stage2.rs
+	@set -eu; for source in native/visual/*.rv; do \
+		name=$$(basename "$$source" .rv); \
+		build/rustv2 project lower "$$source" > "build/visual/$$name-stage2.rs"; \
+		cmp "build/visual/$$name.rs" "build/visual/$$name-stage2.rs"; \
+	done
 	@set -e; for module in $(GITBOX_STORAGE_MODULES); do \
 		build/rustv2 emit-module ports/gitbox/storage/$$module.rv -o build/gitbox_$$module-stage2.rs; \
 		cmp build/gitbox_$$module.rs build/gitbox_$$module-stage2.rs; \

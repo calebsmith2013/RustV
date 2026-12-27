@@ -4,15 +4,16 @@
 # The ordinary compiler stays offline and needs neither native submodule.
 # Restrict the default to Lantern targets so docs-only builds stay independent.
 LANTERN_SOURCE = $(or $(strip $(LANTERN_ENGINE_DIR)),$(CURDIR)/stdlib/lantern)
-.PHONY: compiler-lantern compiler-lantern-direct sdk-linux-lantern check-lantern check-lantern-direct
+.PHONY: lantern-bindings compiler-lantern compiler-lantern-direct sdk-linux-lantern check-lantern check-lantern-direct
 # Keep the native record ABI paired with its visual binding. Both profiles
 # use the same locked engine and SDL source tree.
 compiler-lantern: compiler
 compiler-lantern-direct: direct-sdk
-compiler-lantern compiler-lantern-direct: build/sound.rs build/light_pass.rs build/lantern_api.rs native/lighting.rs \
-    native/light_pass.rs native/clips.rs native/lantern.rs native/contact_stream.rs native/gamepad.rs \
-    native/effects.rs native/sprites.rs native/typeface.rs native/widgets.rs native/polygons.rs native/replay.rs \
-    native/replay_format.rs native/replay_keys.rs tools/build_lantern.py tools/rustv_sdl.py tools/game_sources.py stdlib/lantern.lock \
+# A verified SDK refresh only needs the generated engine inputs. Keep
+# that list here so every installer follows additions to native/visual.
+lantern-bindings: build/sound.rs build/light_pass.rs build/lantern_api.rs $(VISUAL_MODULES)
+compiler-lantern compiler-lantern-direct: lantern-bindings \
+    tools/build_lantern.py tools/rustv_sdl.py tools/game_sources.py stdlib/lantern.lock \
     stdlib/sdl.lock
 	python3 tools/build_lantern.py "$(LANTERN_SOURCE)" $(if $(filter compiler-lantern-direct,$@),--direct-records) $(LANTERN_BINDING_TESTS)
 
