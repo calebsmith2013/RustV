@@ -45,7 +45,9 @@ for running and saving a suitable report.
 Run `build/contracts/test-lab --verify-compiler REPORT.json` for a
 [measured compiler run](../../docs/contract-tests.md#verify-compiler-trials).
 Choose **Review trial gaps** in the report to see which lines and
-outcomes the input trials missed.
+outcomes the input trials missed. **Add to selection** includes suites
+for matching functions on all pages. **Copy command** uses the saved
+input settings for those suites.
 
 To check one or more functions in a saved report, run
 `build/contracts/test-lab --verify-coverage AREA FUNCTION... REPORT.json`.

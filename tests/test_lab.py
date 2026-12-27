@@ -971,7 +971,16 @@ def export(work):
         rows[-1]["source"] = "compiler/<nested>/compiler/example.rv"
         large = dict(coverage, lines=303, hit=302, trial_lines=302, branches=202,
                      taken=201, trial_taken=200, functions=[partial, *rows])
-        source.write_text(json.dumps(dict(focused, compiler=101, coverage=large)), encoding="utf-8")
+        # Put the only link to a runnable suite on the third page.
+        # Searching must consult the filtered set across every page.
+        paged = json.loads(json.dumps(dict(focused, compiler=101, coverage=large)))
+        recorded = next(result for group in paged["suites"] for result in group["results"].values()
+                        if "bytes.len" in result.get("trial_hits", []))
+        recorded["hits"].append("compiler.fn099")
+        recorded["trial_hits"].append("compiler.fn099")
+        if "first_inputs" in recorded:
+            recorded["first_inputs"].append(None)
+        source.write_text(json.dumps(paged), encoding="utf-8")
         subprocess.run([LAB, "--export", source], cwd=work, capture_output=True, check=True, timeout=45)
         (work / "pages.html").write_bytes(page.read_bytes())
         assert b"Browse 2 source files" in page.read_bytes()

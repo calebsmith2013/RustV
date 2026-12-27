@@ -662,9 +662,10 @@ fn file_list(map<text,FileCounts> files, bool trials, text area, text prefix) ->
         f"<input id='{prefix}-file-search' type='search' placeholder='Find a source file' aria-label='Find {area} source file'>" +
         f"<ul aria-label='{area} source files'>"+text_join(rows,"")+"</ul>" +
         "<p class='file-empty' hidden>No matching files</p></details>" +
-        "<div class='file-scope' hidden><div><code></code>" +
+        f"<div class='file-scope' hidden role='group' aria-label='{area} suites for matching functions'>" +
+        "<div class='file-name'><code></code>" +
         "<button class='clear-file' type='button'>All files</button></div>" +
-        "<span class='file-links'></span><div class='review-actions' hidden>" +
+        "<span class='file-links' aria-live='polite'></span><div class='review-actions' hidden>" +
         f"<button id='{prefix}-file-add'>Add to selection</button>" +
         f"<button id='{prefix}-file-copy'>Copy command</button></div></div>"
 }

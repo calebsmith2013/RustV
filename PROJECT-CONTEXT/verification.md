@@ -2791,6 +2791,13 @@ compiler fixture in `tests/test_lab.py` checks this distinction.
 Keep the function headings and **Review trial gaps** in `view.rv`
 consistent with the trial filters in `lab.js`.
 
+`prepareCoverage` derives suite links from all matches before paging.
+Keep selection and command copying on the same list of runnable suites.
+An empty selection runs everything, so clear both actions on a search
+with no related suite. In `tests/test_lab.py` the only link on the
+101-function page belongs to the last function. Run
+`python3 tests/test_lab.py --browser` to check it after filtering.
+
 Use `build/contracts/test-lab --verify-coverage compiler compiler.loop_target build/contracts/compiler-only.json`
 for a single implementation. `verify_coverage` and stage comparisons
 share `measured_selection` in `tools/test_lab/verify.rv`. Keep SDK,

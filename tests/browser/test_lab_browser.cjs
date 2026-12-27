@@ -725,6 +725,26 @@ async function test(browser) {
     assert.equal(await page.textContent("#path-count"), "100 of 101");
     assert.equal(await page.locator("#path-page option").count(), 2);
     assert.ok(await previous.isDisabled());
+    // The only related hit in all 100 matches is on the second page.
+    assert.ok(!((await visibleNames()).includes("compiler.fn099")));
+    assert.equal(await page.textContent(".file-links"), "1 related suite for filtered functions");
+    assert.ok(await page.isHidden(".clear-file"));
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+        value: {writeText: async command => { window.copied = command; }}
+    }));
+    await page.click("#path-file-copy");
+    assert.match(await page.evaluate(() => window.copied), /^python3 tools\/contracts\.py stdlib\.bytes --/);
+    await page.click("#path-file-add");
+    assert.equal(await page.textContent("#start span"), "Run selected (1)");
+    await page.click("#deselect");
+    await page.fill("#path-search", "fn001");
+    assert.equal(await page.textContent(".file-links"), "No related suites available for filtered functions");
+    assert.ok(await page.isHidden("#path-file-add"));
+    assert.ok(await page.isHidden("#path-file-copy"));
+    await page.fill("#path-search", "absent");
+    assert.ok(await page.isHidden(".file-scope"));
+    await page.fill("#path-search", "");
+    assert.ok(await page.isVisible("#path-file-add"));
     await page.selectOption("#path-status", "trial-gaps");
     assert.deepEqual(await visibleNames(), ["compiler.branch"]);
 
@@ -826,6 +846,12 @@ async function test(browser) {
     assert.equal(await page.textContent("#path-count"), "0 of 1");
     assert.equal(await page.inputValue("#sdk-path-search"), "");
     assert.equal(await page.textContent("#sdk-path-coverage .file-links"), "1 related suite");
+    await page.fill("#sdk-path-search", "missing");
+    assert.ok(await page.isHidden("#sdk-path-file-copy"));
+    assert.ok(await page.isVisible("#sdk-path-coverage .clear-file"));
+    assert.ok(await page.isHidden("#path-file-copy"));
+    await page.fill("#sdk-path-search", "bytes.len");
+    assert.equal(await page.textContent("#sdk-path-coverage .file-links"), "1 related suite for filtered functions");
     await page.evaluate(() => { window.copied = ""; });
     await page.click("#sdk-path-file-copy");
     const fileCommand = await page.evaluate(() => window.copied);

@@ -761,13 +761,32 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       files.querySelector('.file-empty').hidden = any;
     };
-    function clearFile() {
-      source = undefined;
-      scope.hidden = true;
+    function related(matches, filtered) {
+      // A search or status narrows the current file, including rows
+      // outside this page. Cache suite links for successive keystrokes.
+      scope.hidden = !source && (!filtered || !matches.length);
       actions.hidden = true;
+      for (const button of actions.querySelectorAll('button')) button.onclick = null;
+      if (scope.hidden) return;
+      const names = new Set(matches.map(entry => entry.name));
+      const suites = rows.filter(row => {
+        if (!row.box) return false;
+        if (!row.related) {
+          const sites = row.panel.querySelectorAll('.chips:not([data-phase=review]) .lookup, .case-site');
+          row.related = Array.from(new Set(Array.from(sites, node => node.dataset.entry || node.textContent)));
+        }
+        return row.related.some(name => names.has(name));
+      }).map(row => row.name).sort();
+      scope.querySelector('.file-name').hidden = !source;
+      scope.querySelector('code').textContent = source || '';
+      const label = suites.length
+        ? suites.length + (suites.length === 1 ? ' related suite' : ' related suites')
+        : 'No related suites available';
+      scope.querySelector('.file-links').textContent = filtered ? label + ' for filtered functions' : label;
+      enableGroup(actions, filePrefix + 'add', filePrefix + 'copy', suites);
     }
     scope.querySelector('.clear-file').onclick = () => {
-      clearFile();
+      source = undefined;
       apply();
       query.focus();
     };
@@ -775,19 +794,6 @@ document.addEventListener('DOMContentLoaded', () => {
       const button = event.target.closest('.visit-file');
       if (!button) return;
       source = button.querySelector('code').textContent;
-      const names = new Set(entries.filter(entry => entry.source === source).map(entry => entry.name));
-      // Include all pages and both direct references and recorded hits.
-      // A suite may reach many functions in this file, or be archived.
-      const related = rows.filter(row => row.box &&
-        Array.from(row.panel.querySelectorAll('.chips:not([data-phase=review]) .lookup, .case-site')).some(node =>
-          names.has(node.dataset.entry || node.textContent))).map(row => row.name).sort();
-      scope.querySelector('code').textContent = source;
-      scope.querySelector('.file-links').textContent = related.length
-        ? related.length + (related.length === 1 ? ' related suite' : ' related suites')
-        : 'No related suites available';
-      actions.hidden = true;
-      enableGroup(actions, filePrefix + 'add', filePrefix + 'copy', related);
-      scope.hidden = false;
       files.open = false;
       query.value = '';
       status.value = 'all';
@@ -805,6 +811,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (filter === 'trial-full') return lines === 0 && outcomes === 0;
         return filter === 'all' || row.dataset.state === filter;
       });
+      related(matches, term || filter !== 'all');
       const key = order.value;
       if (key === 'name') matches.sort((a, b) => a.name.localeCompare(b.name));
       if (key === 'lines' || key === 'outcomes') matches.sort((a, b) => b[key] - a[key]);
@@ -812,7 +819,7 @@ document.addEventListener('DOMContentLoaded', () => {
       show(matches);
     }
     function reviewTrialGaps() {
-      clearFile();
+      source = undefined;
       files.open = false;
       query.value = '';
       status.value = 'trial-gaps';

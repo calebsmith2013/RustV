@@ -300,10 +300,15 @@ was reached. It uses input trials when both measurements are available.
 The same file can appear separately under SDK and Direct source.
 
 Choose a file to see its functions across all pages. This clears the
-section’s function search and status filter. **Add to selection** and
-**Copy command** include all available suites that name or reached a
-function in the file, even on another page. Use **All files** to leave
-the file while keeping the current search and filter.
+section’s function search and status filter. Use **All files** to
+leave the file while keeping the current search and filter.
+
+To choose suites for a group of functions, search by name or choose a
+status such as **Missed in trials**. You can also narrow a selected file
+this way. **Add to selection** includes all runnable suites that name
+or reached a matching function on any page. **Copy command** uses those
+same suites and the recorded input settings. If no suite applies, the
+buttons disappear. Changing a filter leaves earlier selections intact.
 
 Each section shows up to 50 functions at a time. Choose a range or use
 the arrows beside it to turn the page. Changing the search, filter or
