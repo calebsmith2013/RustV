@@ -501,8 +501,9 @@ build/sdk.version: $(GENERATOR_RULES) $(SDK_PACKAGES) $(HOST_MANIFEST) $(addpref
     build/toolchain.id
 	$(call sdk_identity,$(SDK_PACKAGES),$(HOST_MANIFEST),build)
 
-# The native RustV kit shares generated sources with the host-compatible
-# kit. Keep both library sets, Cargo caches and fingerprints separate.
+# The native RustV kit shares generated sources and matching dependency
+# builds with the host-compatible kit. Its installed libraries, Cargo
+# final outputs, dependency list and SDK fingerprint stay separate.
 DIRECT_KIT := build/direct-sdk
 DIRECT_OUTPUTS := $(patsubst build/%,$(DIRECT_KIT)/%,$(SDK_ARTIFACTS))
 DIRECT_PACKAGES := $(patsubst build/%,$(DIRECT_KIT)/%,$(SDK_PACKAGES))
@@ -524,6 +525,13 @@ $(DIRECT_HELPERS): $(DIRECT_KIT)/%: build/%
 	mkdir -p $(@D)
 	cp $< $@.new && mv -f $@.new $@
 
+# Cargo fingerprints each intermediate by features and locks the build
+# directory while writing it. Keep the direct --target-dir private so
+# staging one profile cannot replace the other's final library names.
+# Do not pass this setting down to the compiler or importer prerequisites.
+ifeq ($(origin CARGO_BUILD_BUILD_DIR),undefined)
+$(DIRECT_OUTPUTS): private export CARGO_BUILD_BUILD_DIR := $(abspath build/cargo)
+endif
 $(DIRECT_OUTPUTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
 	$(call collect_sdk,--direct-records,$(DIRECT_OUTPUTS))
 

@@ -180,7 +180,16 @@ Check `python3 tools/contracts.py compiler.dispatch` and compare the
 `synchronous::host_tests` seed in `bootstrap/synchronous.rs`. Build the normal
 profile with `make compiler` and check `python3 tests/library/json_snapshots.py`
 for Rust host interoperability. The targets share generated sources and
-keep separate library identities and search paths.
+keep separate library identities and search paths. When building both,
+Cargo can reuse compatible intermediates in `build/cargo` via
+[build.build-dir](https://doc.rust-lang.org/cargo/reference/config.html#buildbuild-dir).
+The direct profile still uses `build/direct-sdk/cargo` as its target
+directory. Keep that distinction when collecting top-level libraries
+after Cargo releases its lock. `python3 tests/compiler/generated_sources.py`
+checks that an explicitly selected cache survives and that the default
+setting stays local to the direct library recipe. To check reuse, run
+`make compiler` then `make check-direct-sdk`. Cargo's second build should
+skip matching packages such as the native crypto provider.
 
 `tools/package_native_sdk.py` also defaults to direct records for target-native
 Gitbox builds. Use `--serde-records` for Rust hosts that import Serde. The

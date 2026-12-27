@@ -85,7 +85,8 @@ For the pinned Linux engine `tools/build_lantern.py` uses `src/sdk_build.rv` wit
 library set and installs `build/lantern-direct`. `tools/build_lantern.py`
 checks the direct manifest, translates the paths in the library digests
 to their installed locations and binds the visual library to that exact
-set. Only the engine and SDL archives are shared with the Serde profile.
+set. The two profiles reuse engine and SDL archives and compatible Cargo
+intermediates. The installed adapters have separate identities.
 Keep the SDK directories separate. `make check-lantern-direct` checks
 the relocated compiler, record codecs, demo startup, saved tables, SDL
 and renderer. `tests/sdk/lantern_host.py` feeds both host profiles the

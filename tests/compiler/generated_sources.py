@@ -202,6 +202,38 @@ def visual_interface(root):
     assert all(b".rustv-interface." not in blob for blob in first)
 
 
+def profile_outputs(root):
+    """The direct SDK can reuse Cargo intermediates without sharing final outputs."""
+    copy_rules(root)
+    (root / "tools").mkdir()
+    (root / "build/direct-sdk").mkdir(parents=True)
+    (root / "tools/build_std.py").write_text("""from pathlib import Path
+import os
+import sys
+base = Path("build/direct-sdk") if "--direct-records" in sys.argv else Path("build")
+for name in ("libcore.rlib", "sdk-deps.list"):
+    (base / name).write_text(os.environ.get("CARGO_BUILD_BUILD_DIR", "default"))
+""")
+    # Check that a prerequisite builds under its own environment even
+    # when it is first reached through the direct SDK.
+    shared = root / "probe.mk"
+    shared.write_text('runtime.rs:\n\t@printf "%s" "$$CARGO_BUILD_BUILD_DIR" > $@\n')
+    command = ["make", "-s", "-B", "-j2", "-f", "Makefile", "-f", "probe.mk",
+               "build/direct-sdk/sdk-deps.list", "build/libcore.rlib",
+               "RUST_HOST=test", "COMPILER_SOURCES=", "SDK_INPUTS=runtime.rs", "CORE_MODULES=",
+               "SDK_ARTIFACTS=build/libcore.rlib build/sdk-deps.list", "SDK_SUPPORT="]
+    env = {k: v for k, v in ENV.items() if k != "CARGO_BUILD_BUILD_DIR"}
+    for external in ("", str(root / "existing cache")):
+        if external:
+            env["CARGO_BUILD_BUILD_DIR"] = external
+        subprocess.run(command, cwd=root, env=env, check=True, timeout=30)
+        assert (root / "runtime.rs").read_text() == external
+        for name in ("libcore.rlib", "sdk-deps.list"):
+            assert (root / "build" / name).read_text() == (external or "default")
+            expected = external or str(root.resolve() / "build/cargo")
+            assert (root / "build/direct-sdk" / name).read_text() == expected
+
+
 def exercise(root):
     for folder in ("build", "core", "tools"):
         (root / folder).mkdir()
@@ -297,6 +329,8 @@ for name in ("libcore.rlib", "sdk-deps.list"):
 source_inputs()
 with tempfile.TemporaryDirectory(prefix="RustV visual interface ") as work:
     visual_interface(Path(work))
+with tempfile.TemporaryDirectory(prefix="RustV record profiles ") as work:
+    profile_outputs(Path(work))
 with tempfile.TemporaryDirectory(prefix="RustV generated sources ") as work:
     exercise(Path(work))
 print("Generated sources retain timestamps and recover from failures, concurrent edits and missing outputs")

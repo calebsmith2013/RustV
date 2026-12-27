@@ -212,6 +212,7 @@
 
 ### Changed
 
+- Switching between `make compiler` and `make direct-sdk` reuses matching dependency builds. Each SDK keeps its own libraries and record format.
 - The [Playground WebAssembly bindings](playground/wasm/README.md) now build from RustV. Once the importer is available, the RustV builder links the browser compiler without invoking Cargo. The browser loads the same compiler entry points, numeric operations, media tools and SDK request protocol.
 - [Compiled browser programs](docs/cli.md#export-a-console-program) share a RustV worker runtime for text and games. A download with a missing or unusable filename now uses `rustv-output.bin`. An oversized file clears the pending offer.
 - The [Lantern visual bindings](native/visual/README.md) now build from native RustV for desktop games, compiled browser apps and the shared Playground helpers. The repository checks include comments on these declarations. The worker packaging check now verifies all three browser lockfiles independently.
