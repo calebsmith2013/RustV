@@ -1751,3 +1751,5 @@ Limits	kernel.frames	test_kernel_rgb_repack	kernel.sdl_convert_pixels	Check exac
 Integrity	kernel.frames	test_kernel_pixel_identity	kernel.sdl_convert_pixels	Preserve NaN payloads, signed zero, infinities and spare bits on identical formats
 Integrity	kernel.frames	test_kernel_pixel_transfer_alpha	kernel.sdl_convert_pixels	Carry alpha unchanged through sRGB and HDR10 conversions of black pixels
 Limits	stdlib.structured_text	test_mutated_toml_records	toml.document toml.get_json toml.get_text toml.key toml.parse toml.query toml.render toml.set_text	Bound Unicode error positions and preserve neighboring values across edits to byte-mutated documents
+Integrity	stdlib.raster_svg_geometry	test_svg_viewbox_grid	raster.decode_svg	Compare every output pixel against aligned, cropped and stretched viewBox cells
+Limits	stdlib.raster_svg_geometry	test_svg_dash_limits	raster.decode_svg	Check odd dash patterns and offsets, malformed lengths and 1024 or 1025 entries

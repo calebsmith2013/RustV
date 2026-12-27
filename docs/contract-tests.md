@@ -3410,7 +3410,15 @@ names, invalid suffixes and same-length misses. The same input tests 8 MiB
 documents and a single extra byte in both raw and compressed form.
 The [geometry tests](../tests/contracts/stdlib/raster_svg_geometry.rv)
 compare transformed coordinates, gradient colors, reflected control
-points and repeated references. In `test_svg_paint_order_and_alpha`, compare
+points and repeated references. Run
+`python3 tools/contracts.py stdlib.raster_svg_geometry --stage 2 --from-input 0 --cases 108`
+for all nine alignments on wide and tall grids, with `meet`, `slice` and
+`none`, each with and without `defer`. Eight distinct colors reveal which
+cell covers each output pixel. The dash test checks the offset through
+an odd pattern, then checks solid strokes for invalid lengths, all-zero
+lists and the first entry beyond the 1,024-length limit.
+
+In `test_svg_paint_order_and_alpha`, compare
 both sides of a rectangle edge. The other trials check marker positions,
 scaled strokes, clipping rules and the difference between luminance
 and alpha masks. Each generated `switch` should render only the first

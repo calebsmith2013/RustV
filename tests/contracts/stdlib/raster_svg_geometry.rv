@@ -436,3 +436,92 @@ fn test_svg_pattern_limits() -> result<unit> {
         ok(())
     })
 }
+
+// The viewBox contains eight distinct unit squares. Look up each
+// destination pixel by cell number, without using a transform matrix.
+fn test_svg_viewbox_grid() -> result<unit> {
+    trials(|n| {
+        let wide = n%2==0;
+        let w = if wide { 4 } else { 2 };
+        let h = 8/w;
+        let ax = (n/2)%3;
+        let ay = (n/6)%3;
+        let mode = (n/18)%3;
+        let horizontal = ["xMin","xMid","xMax"][ax];
+        let vertical = ["YMin","YMid","YMax"][ay];
+        let suffix = if mode==0 { " meet" } else { " slice" };
+        let aspect = if mode==2 { "none" } else { horizontal+vertical+suffix };
+        let prefix = if (n/54)%2==0 { "" } else { "defer " };
+        let left = draw(n,0)%5;
+        let top = draw(n,1)%5;
+        let origin = f"{left} {top} {w} {h}";
+        let root = "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'"+
+            f" viewBox='{origin}' preserveAspectRatio='{prefix}{aspect}'>";
+        let colors = ["red","lime","blue","white","black","yellow","aqua","fuchsia"];
+        let pixels = [0xff0000ff,0x00ff00ff,0x0000ffff,0xffffffff,0x000000ff,0xffff00ff,0x00ffffff,0xff00ffff];
+        let mut cells = list<text>();
+        for i in 0..8 {
+            let x = left+i%w;
+            let y = top+i/w;
+            let color = colors[i];
+            push(cells,f"<rect x='{x}' y='{y}' width='1' height='1' fill='{color}'/>");
+        }
+        let source = root+text_join(cells,"")+"</svg>";
+        let frame = raster.decode_svg(encoding.bytes(source))?;
+        test.equal((image_width(frame),image_height(frame)),(8,8));
+        // Meet leaves two spare cells. Slice crops two cells.
+        let pad_x = if mode==0 && !wide { ax } else { 0 };
+        let pad_y = if mode==0 && wide { ay } else { 0 };
+        let crop_x = if mode==1 && wide { ax } else { 0 };
+        let crop_y = if mode==1 && !wide { ay } else { 0 };
+        for y in 0..8 {
+            for x in 0..8 {
+                let col = if mode==0 { x/2 } else if mode==1 { x/4 } else { x*w/8 };
+                let row = if mode==0 { y/2 } else if mode==1 { y/4 } else { y*h/8 };
+                let outside = col<pad_x || col>=pad_x+w || row<pad_y || row>=pad_y+h;
+                let expected = if outside { 0 } else {
+                    pixels[(row-pad_y+crop_y)*w+col-pad_x+crop_x]
+                };
+                test.equal(image_pixel(frame,x,y),expected);
+            }
+        }
+        ok(())
+    })
+}
+
+// An odd list repeats once before cycling. A malformed or overlong
+// list falls back to a solid stroke, including after a valid prefix.
+fn test_svg_dash_limits() -> result<unit> {
+    trials(|n| {
+        let step = 1+draw(n,0)%3;
+        let gap = step+1;
+        let half = step+gap+1;
+        let origin = draw(n,1)%(2*half);
+        let input = match n%8 {
+            0 { f"{step}px" }
+            1 { f"{step}, {gap}px, 1" }
+            2 { text.repeat(f"{step} ",1024) }
+            3 { text.repeat(f"{step} ",1025) }
+            4 { f"{step}, -1" }
+            5 { f"{step}, 2unknown" }
+            6 { f"{step}, ?" }
+            _ { "0, 0, 0" }
+        };
+        let path = "<path d='M0 3H16' stroke='blue' fill='none' stroke-width='2'"+
+            f" stroke-dasharray='{input}' stroke-dashoffset='{origin}'/>";
+        let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='6'>"+path+"</svg>";
+        let frame = raster.decode_svg(encoding.bytes(svg))?;
+        test.equal((image_width(frame),image_height(frame)),(16,6));
+        for i in 0..16 {
+            let pos = (i+origin)%half;
+            let first = pos<step || pos==half-1;
+            let on = if n%8==1 { first==(((i+origin)/half)%2==0) }
+                else { n%8>=3 || ((i+origin)/step)%2==0 };
+            for j in 0..6 {
+                let ink = on && (j==2 || j==3);
+                test.equal(image_pixel(frame,i,j),if ink { 0x0000ffff } else { 0 });
+            }
+        }
+        ok(())
+    })
+}

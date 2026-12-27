@@ -762,6 +762,15 @@ eight tile shapes agreed. In `test_svg_pattern_limits`, keep all
 intermediate tiles at one pixel. At layer 11, 753 by 8,102 exceeds the
 remaining share of the 256 MiB surface budget by one pixel.
 
+Run `python3 tools/contracts.py stdlib.raster_svg_geometry --stage 2 --from-input 0 --cases 216 --sdk-coverage --timeout 1200`
+for `test_svg_viewbox_grid` and `test_svg_dash_limits`. This reaches
+every line and outcome in `_sv_fit` and `_sv_dashes`. The cell and
+stroke expectations also agreed with a Chromium canvas on 950 grids
+without `defer` and 252 strokes. For the grids use both orientations,
+each origin from 0 to 4 on each axis, nine alignments for each of
+`meet` and `slice`, and one `none` per origin. Try every offset for
+steps 1 to 3. Treat the 1,025-entry fallback as a RustV limit.
+
 Run `python3 tools/contracts.py stdlib.raster_svg stdlib.raster_svg_input stdlib.raster_svg_geometry stdlib.raster_svg_filters stdlib.raster_svg_pixels --stage 2 --seed 734515 --cases 256 --sdk-coverage --timeout 1200`.
 Run `python3 tools/contracts.py stdlib.raster_svg_filters stdlib.raster_svg_geometry stdlib.raster_jpeg stdlib.raster_webp stdlib.raster_vp8 --stage 2 --seed 1335137 --cases 256 --sdk-coverage --timeout 1200`.
 In `test_svg_filter_color_matrix`, compare scaled integer channel values,
