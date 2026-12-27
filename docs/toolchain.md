@@ -812,11 +812,11 @@ build/joined
 ```
 
 You can move the whole `build/standalone-sdk` directory. Its module list
-covers imports available to commands, including `std math` and `std seq`.
+covers imports available to commands, including `std math`, `std seq`, `std task` and `std stats`.
 Tasks launched with `spawn` can call these modules too. See
 [how the compiler chooses a runtime](#startup-for-short-commands).
 
-For tests, SDK packages, native extensions, `std stats` and other services
+For tests, SDK packages, native extensions and services
 outside that list, run `make compiler` and use `build/rustv`. Both kits
 can coexist in the same checkout.
 
@@ -1101,10 +1101,14 @@ The compiler chooses the runtime for the whole program. Adding `spawn`
 anywhere in those sources starts workers on demand for child tasks.
 The main function stays on the calling thread. Other workers handle
 blocking operations while RustV schedules timers and runnable children.
-Imports of `std task`, `std stats`, `std url`, `std unicode` or `std encoding`
-keep the shared runtime, as do Lantern programs and applications embedded
-in a host. Large table summaries can schedule parallel work even without
-an explicit `spawn`.
+Importing `std task` or `std stats` selects the parallel driver even
+without `spawn`. Groups, channels and table summaries can start work
+while the main function waits. For example, run
+`build/standalone-sdk/rustv run tests/programs/concurrency/task_stats.rv`
+to summarize two columns in parallel.
+Imports of `std url`, `std unicode`, `std encoding` or a shared service
+such as `std io` keep the shared runtime, as do Lantern programs and
+applications embedded in a host.
 
 Run `make bench-startup` to time short commands in fresh processes. The
 four cases read an empty argument list, print a line, print 200 lines or

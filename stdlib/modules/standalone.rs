@@ -23,8 +23,17 @@ mod random_stream;
 mod seeded;
 pub mod random;
 pub mod seq;
+#[path = "statistics.rs"]
+pub mod stats;
+const RECORD_SELECTION: Option<fn(&'static str)> = None;
+include!("tasks.rs");
 #[path = "text_values.rs"]
 pub mod text;
+
+// Tables accept byte-preserving CSV rows without exposing file streams.
+#[allow(dead_code)]
+#[path = "csv/csv_format.rs"]
+mod csv_format;
 
 // Internal helpers for RustV protocols and text. These modules expose
 // more operations in the full SDK, including authenticated decryption.

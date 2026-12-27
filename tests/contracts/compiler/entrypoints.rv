@@ -33,22 +33,34 @@ fn test_compiler_program_mode() -> result<unit> {
 }
 
 fn test_compiler_native_imports() -> result<unit> {
-    for partial in ["url","unicode","encoding","stats"] {
+    for name in ["task","stats"] {
+        for embedded in [false,true] {
+            let feature = (name,embedded);
+            let (code,_,ok) = native_headers(program_options(0),[feature],false,false);
+            test.expect(ok && text_contains(code,"parallel::"),"standalone parallel import");
+            let net = ("net",false);
+            for combo in [[feature,net],[net,feature]] {
+                let (mixed,_,standalone) = native_headers(program_options(0),combo,false,false);
+                test.expect(!standalone && !text_contains(mixed,"parallel::"),"host service in either order");
+            }
+        }
+    }
+    for partial in ["url","unicode","encoding"] {
         let (header,_,standalone) = native_headers(program_options(0),[(partial,true)],false,false);
         test.equal(standalone,false);
         test.expect(!text_contains(header,"serial::"),"incomplete embedded module");
     }
     trials(|n| {
-        let excluded = ["url","unicode","encoding","stats"][n%4];
+        let excluded = ["url","unicode","encoding"][n%3];
         for child in [0,3] {
-            for extra in [[(excluded,true)],[("task",false)],[("math",true),("net",false)]] {
+            for extra in [[(excluded,true)],[("io",false)],[("math",true),("net",false)]] {
                 let (plain,_,selected) = native_headers(program_options(child),extra,false,false);
                 test.equal(selected,false);
                 test.equal(plain,"#![forbid(unsafe_code)]\nuse rustv_std::prelude::*;\n");
             }
         }
         let sdk = ["desktop","document","lfs","process"][n%4];
-        let mut names = [("text",true),("task",false)];
+        let mut names = [("text",true),("task",false),("io",false)];
         if n%3==0 { push(names,(sdk,false)); }
         if n%2==0 { push(names,("math",true)); }
         let (header,helper,standalone) = native_headers(program_options(0),names,false,false);

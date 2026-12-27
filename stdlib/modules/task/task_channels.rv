@@ -539,14 +539,15 @@ pub async fn rv_select_pair<T, U>(
                 Interest::v_Right => poll_slot(&mut b, cx, &mut p_right),
             },
         );
-        crate::test::selected(match choice {
+        let branch = match choice {
             ChoiceState::v_Pending => return Poll::Pending,
             ChoiceState::v_Cancelled => "cancelled",
             ChoiceState::v_TimedOut => "timer",
             ChoiceState::v_Closed => "closed",
             ChoiceState::v_Left => "left",
             ChoiceState::v_Right => "right",
-        });
+        };
+        if let Some(record) = super::RECORD_SELECTION { record(branch); }
         let status = state::rv__pair_status(choice);
         Poll::Ready(Choice {
             p_left,

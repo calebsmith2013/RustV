@@ -24,21 +24,7 @@ fn main() -> result<int> {
 CHILD = """fn child() { sleep(3); print("child"); }
 fn launch() { spawn child(); }
 """
-TABLE = """use std stats;
-fn measure() -> result<unit> {
-    let t = stats.table([0, 1], false, false, false)?;
-    let mut rows = list<list<bytes>>();
-    for i in 0..1024 { push(rows, [b"1", b"2"]); }
-    stats.accumulate(t, rows)?;
-    let columns = stats.describe(t, 2)?;
-    if list_len(columns)!=2 || columns[0].count!=1024 || columns[1].sum!=some("2048") {
-        return err("column summaries");
-    }
-    print("ok");
-    ok(())
-}
-fn main() -> result<unit> { measure() }
-"""
+TABLE = (ROOT / "tests/programs/concurrency/task_stats.rv").read_text(encoding="utf-8")
 PARENT = 'fn main() { launch(); print("joined"); }\n'
 
 
@@ -100,14 +86,16 @@ with TemporaryDirectory(prefix="RustV entry ") as tmp:
         # The table implementation can start parallel jobs at 1,024 rows
         # even when the program has no explicit task import or spawn.
         main.write_text(TABLE, encoding="utf-8")
-        selection(driver, root, main)
-        selection(driver, root, main, other)
+        selection(driver, root, main, parallel=True)
+        selection(driver, root, main, other, parallel=True)
         subprocess.run([driver, "build", main, "-o", app], check=True, timeout=120)
         assert run(app) == (0, b"ok\n", b"")
         main.write_text("use std task; "+PARENT, encoding="utf-8")
-        selection(driver, root, main, other, serial=False)
+        selection(driver, root, main, other, parallel=True)
         main.write_text("use std task; fn main() { let jobs: task.Group<int> = task.group(); }", encoding="utf-8")
-        selection(driver, root, main, serial=False)
+        selection(driver, root, main, parallel=True)
+        main.write_text("use std io; use std task; fn main() {}", encoding="utf-8")
+        selection(driver, root, main)
         main.write_text("use std io; fn main() { io.stdin_terminal(); }", encoding="utf-8")
         selection(driver, root, main, serial=False)
         main.write_text('fn main() { print("spawn is just text"); }', encoding="utf-8")

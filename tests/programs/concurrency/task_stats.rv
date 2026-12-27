@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std stats;
+fn measure() -> result<unit> {
+    let t = stats.table([0, 1], false, false, false)?;
+    let mut rows = list<list<bytes>>();
+    for i in 0..1024 { push(rows, [b"1", b"2"]); }
+    stats.accumulate(t, rows)?;
+    let columns = stats.describe(t, 2)?;
+    if list_len(columns)!=2 || columns[0].count!=1024 || columns[1].sum!=some("2048") {
+        return err("column summaries");
+    }
+    print("ok");
+    ok(())
+}
+fn main() -> result<unit> { measure() }

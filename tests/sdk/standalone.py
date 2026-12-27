@@ -73,7 +73,13 @@ def check(kit, work):
     run(compiler, "build", source, "-o", app)
     assert run(app).stdout.splitlines() == [f"joined {n}" for n in (3, 0, 1, 2)] + ["done"]
 
-    for module in ("task", "stats", "net", "encoding", "url", "unicode", "io"):
+    for name, expected in (("task_jobs", "tasks"), ("task_scope", "scoped"),
+                           ("task_pools", "pool scopes"), ("task_stats", "ok")):
+        shutil.copyfile(callbacks.with_name(name + ".rv"), source)
+        run(compiler, "build", source, "-o", app)
+        assert run(app).stdout.strip() == expected, name
+
+    for module in ("test", "net", "encoding", "url", "unicode", "io"):
         for body in ("", "spawn sleep(1);"):
             source.write_text(f"use std {module}; fn main() {{ {body} }}", encoding="utf-8")
             issue = run(compiler, "check", source, status=1)

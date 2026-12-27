@@ -577,7 +577,7 @@ NATIVE_INTERFACES = {
 def collect(*, records=None, rustv_functions=None):
     """Collect signatures, optionally recording fields and std functions defined in RustV."""
     index = {}
-    lib = (STDLIB / "lib.rs").read_text()
+    lib = with_includes((STDLIB / "lib.rs").read_text(), STDLIB)
     parent_paths = module_paths(lib)
     inline = dict(re.findall(r"^pub mod (\w+) \{(.*?)^\}", lib, re.MULTILINE | re.DOTALL))
 

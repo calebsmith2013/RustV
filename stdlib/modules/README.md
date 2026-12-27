@@ -11,6 +11,10 @@ Each `shared_module!(name);` loads the generated body for `name`. Register
 these modules here in alphabetical order. Put platform-specific wrappers
 beside this file and declare them in the host that needs them.
 
+[tasks.rs](tasks.rs) shares task groups, channels, deadlines and worker
+pools with both runtimes. The full SDK also records selection events
+for controlled-clock tests.
+
 [standalone.rs](standalone.rs) connects the same generated bodies to the
 standalone runtime. It uses [encoding_values.rs](encoding_values.rs) for
 scalar operations needed inside protocols. The full [encoding.rs](encoding.rs)

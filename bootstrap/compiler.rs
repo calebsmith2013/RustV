@@ -449,7 +449,8 @@ impl Libraries {
     fn native_headers(&self, module_only: bool, shared: bool, visual: bool) -> (String, String, bool) {
         let mut code = String::from("#![forbid(unsafe_code)]\n");
         let standalone = !module_only && self.standalone_entry();
-        code.push_str(if standalone && self.has_spawn {
+        let parallel = self.has_spawn || self.standard.contains("task") || self.standard.contains("stats");
+        code.push_str(if standalone && parallel {
             "use rustv_std::prelude::parallel::*;\n"
         } else if standalone {
             "use rustv_std::prelude::serial::*;\n"
@@ -473,8 +474,8 @@ impl Libraries {
 
     #[cfg(not(rv_scanner))]
     // A standalone program can drive its own main and child futures.
-    // Imported code must not depend on a background scheduler. Use the same
-    // conservative module set we can already embed in synchronous hosts.
+    // Tasks and table summaries use the standalone scheduler. Other
+    // modules must be entirely available to the synchronous host.
     fn standalone_entry(&self) -> bool {
         self.complete_types && self.has_main
             && !self.test_harness && !self.for_cargo && !self.external
@@ -485,7 +486,8 @@ impl Libraries {
             // A normal program may need the rest of a partially embedded
             // module. Keep the native executor available for those imports.
             && self.standard.iter().all(|name| {
-                !matches!(name.as_str(), "url" | "unicode" | "encoding" | "stats") && synchronous::supports(name)
+                matches!(name.as_str(), "task" | "stats") ||
+                    (!matches!(name.as_str(), "url" | "unicode" | "encoding") && synchronous::supports(name))
             })
     }
 

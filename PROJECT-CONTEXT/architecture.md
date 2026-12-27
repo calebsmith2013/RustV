@@ -475,10 +475,13 @@ imports for `rv_sdk_path` even when the scheduler choice is known. Run
 
 Import either `serial` or `parallel` from `stdlib/prelude.rs` by glob
 to preserve shadowing. The parent in both modes stays on the caller.
-Keep `std stats` on the shared scheduler. Its native `stats.describe`
-can run `task.map_limit` for two or more columns at 1,024 rows even
-without a task import. `tests/stages/runtime_selection.py` checks this
-boundary with a table populated from literal bytes.
+Standalone imports of `std task` or `std stats` select the parallel
+driver even without `spawn`. `stats.describe` can call `task.map_limit`
+with two or more columns at 1,024 rows. Test this through
+`tests/programs/concurrency/task_stats.rv` with the stage checks and
+`make check-standalone-sdk`. A service import anywhere in the source
+still selects the shared runtime. Only the full kit records test clock
+selections. Both libraries include `stdlib/modules/tasks.rs`.
 The RustV loop in `core/runtime/blocking_jobs.rv` polls one future. The
 adapter in `stdlib/modules/task/task_serial.rv` keeps a private pending bit
 and condition variable. A wake before the wait is retained, duplicate wakes

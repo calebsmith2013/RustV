@@ -20,13 +20,17 @@ fn standalone_program(ProgramMode program) -> bool {
 fn native_headers(ProgramMode program, list<(text,bool)> modules, bool shared, bool visual)
         -> (text,text,bool) {
     let mut standalone = standalone_program(program);
+    let mut parallel = program.children;
     let mut location = false;
     for (name,embedded) in modules {
-        if !embedded || name=="url" || name=="unicode" || name=="encoding" || name=="stats" { standalone = false; }
+        // Task and statistics operations can launch work without a spawn
+        // expression. Poll the parent on the same clock as its children.
+        if name=="task" || name=="stats" { parallel = true; }
+        else if !embedded || name=="url" || name=="unicode" || name=="encoding" { standalone = false; }
         if name=="desktop" || name=="document" || name=="lfs" || name=="process" { location = true; }
     }
     let mut header = "#![forbid(unsafe_code)]\n";
-    if standalone && program.children { text_append(header,"use rustv_std::prelude::parallel::*;\n"); }
+    if standalone && parallel { text_append(header,"use rustv_std::prelude::parallel::*;\n"); }
     else if standalone { text_append(header,"use rustv_std::prelude::serial::*;\n"); }
     else { text_append(header,"use rustv_std::prelude::*;\n"); }
     if shared {
