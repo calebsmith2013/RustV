@@ -986,9 +986,11 @@ description once. Nested traces check the exact line and Unicode column
 of each call and leave the original cause unchanged.
 
 The [task inspector test](../tests/contracts/stdlib/task_inspection.rv)
-runs alone with a new snapshot file. It checks the reported length and
-capacity during a blocked send and receive, then verifies delivery after
-both resume. Run `python3 tools/contracts.py stdlib.task_inspection --stage 2`.
+runs alone with a new snapshot file. It fills one queue with `try_send`
+and checks that one more value would not fit. It checks both queue lengths
+and capacities while one worker waits to send and another waits to receive,
+then verifies delivery in order after both resume. Run
+`python3 tools/contracts.py stdlib.task_inspection --stage 2`.
 
 The [environment tests](../tests/contracts/stdlib/env.rv) run in a separate
 process with known missing, empty and multiline values. They insert NUL

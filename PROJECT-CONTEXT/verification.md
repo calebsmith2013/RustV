@@ -2877,6 +2877,13 @@ not guarantee that it has begun. In `test_git_local_transport`, wait for
 the initial discovery response before counting calls. Otherwise the
 server may start just inside or outside the first trial.
 
+Run `python3 tools/contracts.py stdlib.task_inspection --stage 2 --replay 16676212159154118799 --sdk-coverage --timeout 1200`.
+`stdlib/modules/task/task_channels.rs` registers `task.send` before it
+checks for free space. `stdlib/trace.rs` can sample that wait during
+setup. In `tests/contracts/stdlib/task_inspection.rv`, prefill with
+`try_send`, check that one more send would block and inspect only the
+first trial. Keep the length and capacity assertions for both workers.
+
 Run `python3 tools/contracts.py stdlib.task --stage 2 --cases 128 --seed 934100 --sdk-coverage`
 for `task.select_pair` and `task.send_timeout`. Start with a new pair
 per draw so that the first ready side is deterministic. Use an already

@@ -38,18 +38,26 @@ fn test_inspected_channels() -> result<unit> {
     let some(snapshot) = env.path("RUSTV_TASK_SNAPSHOT") else {
         return err("use tools/contracts.py stdlib.task_inspection for the inspector");
     };
-    let first = trial_inputs()?[0];
-    trials(|n| {
+    let mut inspect = true;
+    trial_group(trial_inputs()?, |n| {
         let size = 1+draw(n,0)%9;
         let full: task.Channel<int> = task.channel_of(size)?;
         let empty: task.Channel<int> = task.channel_of(size+1)?;
-        for i in 0..size { task.send(full.sender,i)?; }
+        // A blocking send registers its wait before checking for space.
+        // Keep setup out of the snapshot, even if sampled mid-fill.
+        for i in 0..size {
+            test.expect(task.try_send(full.sender,i)?,"channel filled too early");
+        }
+        test.expect(!task.try_send(full.sender,n)?,"channel accepted an extra value");
         let jobs: task.Group<bool> = task.group();
         task.submit(jobs,n,|value| is_ok(task.send(full.sender,value)));
         task.submit(jobs,n,|value| task.receive(empty.receiver)==some(value));
         // Observe both waits before releasing either. Later inputs exercise
         // the same deliveries without paying a sampling interval per trial.
-        if n==first { check_waiting_queues(snapshot,size)?; }
+        if inspect {
+            check_waiting_queues(snapshot,size)?;
+            inspect = false;
+        }
         task.send(empty.sender,n)?;
         for i in 0..size { test.equal(task.receive(full.receiver),some(i)); }
         test.equal(task.receive(full.receiver),some(n));
