@@ -294,18 +294,27 @@ impl<T> Job<T> {
     }
 }
 
-impl<T> Future for Job<T> {
+impl<T> Future for Handle<T> {
     type Output = Result<T, JobError>;
 
     // A consumer can be a parent or a task group's completion queue.
     fn poll(self: Pin<&mut Self>, &mut Context<'_> cx) -> Poll<Self::Output> {
-        match &mut self.get_mut().0 {
+        match self.get_mut() {
             Handle::Native(task) => task.poll_join(cx),
             #[cfg(feature = "shared-runtime")]
             Handle::Hosted(task) => Pin::new(task).poll(cx).map(|value| value.map_err(|err| {
                 if err.is_cancelled() { JobError::Cancelled } else { JobError::Panic(err.to_string()) }
             })),
         }
+    }
+}
+
+impl<T> Future for Job<T> {
+    type Output = Result<T, JobError>;
+
+    // Keep the abort guard active throughout the wait.
+    fn poll(self: Pin<&mut Self>, &mut Context<'_> cx) -> Poll<Self::Output> {
+        Pin::new(&mut self.get_mut().0).poll(cx)
     }
 }
 
@@ -325,6 +334,29 @@ pub fn launch_job<T: Send + 'static>(TaskFuture<T> work) -> Job<T> {
     let guard = Job(Handle::Native(task.clone()));
     task.notify();
     guard
+}
+
+// A listener owns its stop signal separately from the right to observe
+// its result. Only use this for services with a bounded shutdown on drop.
+pub fn launch_service<T: Send + 'static>(TaskFuture<T> work) -> TaskFuture<Result<T, JobError>> {
+    #[cfg(feature = "shared-runtime")]
+    if !active() && !super::serial_driver::active() {
+        return Box::pin(Handle::Hosted(tokio::spawn(work)));
+    }
+
+    // A dormant native task normally depends on its parent. Retain this
+    // one only for the lifetime of its work. Completion, panic or a
+    // failed dispatch drops the future and releases the reference.
+    let keep = Arc::new(OnceLock::new());
+    let lease = keep.clone();
+    let task = Child::new(Box::pin(async move {
+        let _lease = lease;
+        await_rust(work)
+    }));
+    let _ = keep.set(task.clone());
+    let join = Handle::Native(task.clone());
+    task.notify();
+    Box::pin(join)
 }
 
 // Attach the spawn site before handing the future to the executor.

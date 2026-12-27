@@ -10,10 +10,7 @@ use std::{
     time::Duration,
 };
 use rustv_modules::task_clock::timeout;
-use tokio::{
-    net::{TcpListener, TcpStream},
-    task::JoinHandle,
-};
+use tokio::net::{TcpListener, TcpStream};
 
 #[allow(unused, nonstandard_style)]
 mod policy {
@@ -143,7 +140,7 @@ impl rustv_std::RvAction<(int,), result<option<int>, text>> for Serving {
         let _listening = self.active.listening();
         let mut stop = std::pin::pin!(self.stop.recv());
         await_rust(poll_fn(|cx| {
-            if !tokio::task::coop::has_budget_remaining() {
+            if !rustv_std::budget::has_budget_remaining() {
                 cx.waker().wake_by_ref();
                 return Poll::Pending;
             }
@@ -185,7 +182,7 @@ async fn serve(mut Serving serving, int capacity) -> result<(), text> {
 
 struct Worker {
     option<task_buffer::Sender<()>> stop,
-    JoinHandle<result<(), text>> task,
+    TaskFuture<result<result<(), text>, rustv_std::JobError>> task,
 }
 
 struct State {
@@ -210,7 +207,7 @@ pub fn listen(int port) -> TaskFuture<result<Listener, text>> {
         let (queue, requests) = task_buffer::channel(capacity as usize);
         let (tx, rx) = task_buffer::channel(1);
         let serving = Serving { listener: socket, port, queue, stop: rx, active: Jobs::new() };
-        let task = tokio::spawn(serve(serving, capacity));
+        let task = rustv_std::launch_service(Box::pin(serve(serving, capacity)));
         ok(Listener {
             p_port: port.into(),
             state: Arc::new(State {

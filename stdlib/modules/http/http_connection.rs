@@ -3,7 +3,7 @@
 //! the pool after consuming exactly one complete, reusable response.
 use super::requests::{rv__BodyStep as BodyStep, rv__BodyState as BodyState, rv__response_chunk};
 use super::requests::{rv__Exchange as Exchange, rv__initial_response};
-use rustv_std::RvAction;
+use rustv_std::{budget::{now, Instant}, RvAction};
 use super::{policy, rv__Wire as Wire, CLOSED, TIMEOUT};
 use crate::http_stream as codec;
 use rustls::pki_types::ServerName;
@@ -18,7 +18,6 @@ use crate::task_clock::timeout;
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     net::TcpStream,
-    time::Instant,
 };
 
 trait Socket: AsyncRead + AsyncWrite + Send + Unpin {}
@@ -102,7 +101,7 @@ impl Pool {
 
     fn take(&self, peer: &Peer) -> Option<Connection> {
         let mut idle = self.idle.lock().ok()?;
-        let now = Instant::now();
+        let now = now();
         let (expired, slot) = policy::rv__idle_slot(
             idle.len() as u64,
             |i| now.saturating_duration_since(idle[i as usize].since).as_secs(),
@@ -123,7 +122,7 @@ impl Pool {
         idle.push_back(Idle {
             peer,
             socket,
-            since: Instant::now(),
+            since: now(),
         });
     }
 
@@ -430,6 +429,26 @@ mod tests {
                 assert_eq!(protected.read_u8().await.unwrap(), b'c');
             }).await.unwrap()
         });
+    }
+
+    #[test]
+    fn idle_sockets_expire_at_ninety_seconds_on_the_runtime_clock() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .unwrap()
+            .block_on(async {
+                let pool = Pool::new(Some(2));
+                let peer = Peer { host: "local".into(), tls: false, port: 80 };
+                for _ in 0..2 {
+                    pool.put(peer.clone(), Box::new(duplex(8).0));
+                }
+                tokio::time::advance(Duration::from_millis(89_999)).await;
+                assert!(pool.take(&peer).is_some());
+                tokio::time::advance(Duration::from_millis(1)).await;
+                assert!(pool.take(&peer).is_none());
+            });
     }
 
     #[test]

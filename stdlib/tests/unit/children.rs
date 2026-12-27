@@ -361,3 +361,38 @@ fn diagnostic_numbers_follow_child_polls_and_restore_their_parent() {
     .unwrap();
     assert_eq!(task_id(), None);
 }
+
+#[test]
+fn a_service_releases_its_result_after_the_last_listener_leaves() {
+    use std::{future::poll_fn, sync::mpsc, task::Poll, time::Duration};
+
+    struct Flushed(mpsc::Sender<()>);
+    impl Drop for Flushed {
+        fn drop(&mut self) {
+            self.0.send(()).unwrap();
+        }
+    }
+    let (park, parked) = mpsc::channel();
+    let (finish, flushed) = mpsc::channel();
+    super::drive(async {
+        let job = super::launch_service(Box::pin(async move {
+            let mut park = Some(park);
+            poll_fn(|cx| match park.take() {
+                Some(tx) => {
+                    tx.send(cx.waker().clone()).unwrap();
+                    Poll::Pending
+                }
+                None => Poll::Ready(()),
+            })
+            .await;
+            Flushed(finish)
+        }));
+        let stop = parked.recv_timeout(Duration::from_secs(10)).unwrap();
+        drop(job);
+        // This is the only wake after dropping the listener. A stale
+        // copy of the signal must not keep the completed result alive.
+        stop.wake_by_ref();
+        flushed.recv_timeout(Duration::from_secs(10)).unwrap();
+        stop.wake();
+    });
+}

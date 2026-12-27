@@ -11,7 +11,7 @@ fn run(impl std::future::Future<Output = ()> job) {
         .block_on(job);
 }
 
-fn exchange(int port, text request) -> JoinHandle<text> {
+fn exchange(int port, text request) -> tokio::task::JoinHandle<text> {
     tokio::task::spawn_blocking(move || {
         let mut stream = std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port as u16)).unwrap();
         stream
@@ -213,10 +213,10 @@ fn interrupted_shutdown_leaves_the_worker_joinable() {
         let (_sender, requests) = task_buffer::channel(1);
         let (stop, mut stopped) = task_buffer::channel(1);
         let (finish, mut finishing) = task_buffer::channel(1);
-        let task = tokio::spawn(async move {
+        let task = rustv_std::launch_service(Box::pin(async move {
             await_rust(finishing.recv()).unwrap();
             err("drain failed".into())
-        });
+        }));
         let site = Listener {
             p_port: 0,
             state: Arc::new(State {
@@ -240,5 +240,24 @@ fn interrupted_shutdown_leaves_the_worker_joinable() {
         finish.try_send(()).unwrap();
         assert_eq!(retry.await.unwrap_err(), "drain failed");
         await_rust(shutdown(site)).unwrap();
+    });
+}
+
+#[test]
+// A delivered request retains its chance to reply during the grace period.
+fn last_listener_can_leave_before_its_request_is_answered() {
+    run(async {
+        let site = await_rust(listen(0)).unwrap();
+        let port = site.p_port;
+        let client = exchange(
+            port,
+            format!("GET /last HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"),
+        );
+        let req = await_rust(next(site.clone(), 2000)).unwrap().unwrap();
+        drop(site);
+        reply(req, plain(200, "sent")).unwrap();
+        let answer = await_rust(client).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200"));
+        assert_eq!(answer.split_once("\r\n\r\n").unwrap().1, "sent");
     });
 }

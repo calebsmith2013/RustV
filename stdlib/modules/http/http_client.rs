@@ -6,7 +6,7 @@ use rustv_std::{prelude::TaskFuture, RvList};
 use std::{sync::Arc, time::Duration};
 use crate::task_gate::{Mutex, MutexGuard, Permit, Semaphore};
 use crate::task_clock::timeout_at;
-use tokio::time::Instant;
+use rustv_std::budget::{now, Instant};
 
 #[derive(Clone)]
 pub struct Client {
@@ -22,7 +22,7 @@ pub fn rv_client(maximum_active: u64, timeout_ms: u64) -> TaskFuture<Result<Clie
             timeout_ms,
             usize::MAX as u64,
             Semaphore::MAX_PERMITS as u64,
-            |ms| Instant::now().checked_add(Duration::from_millis(ms)).is_some(),
+            |ms| now().checked_add(Duration::from_millis(ms)).is_some(),
         )? as usize;
         let timeout = Duration::from_millis(timeout_ms);
         Ok(Client {
@@ -49,7 +49,7 @@ mod requests {
         use rustv_std::{prelude::TaskFuture, RvList};
         use std::{sync::Arc, time::Duration};
         use crate::task_clock::timeout_at;
-        use tokio::time::Instant;
+        use rustv_std::budget::now;
 
         pub(super) async fn rv_valid_name(name: String) -> bool {
             crate::http_stream::rv__name(name).await
@@ -130,7 +130,7 @@ mod requests {
             maximum: u64,
         ) -> TaskFuture<Result<Stream, String>> {
             Box::pin(async move {
-                let deadline = Instant::now()
+                let deadline = now()
                     .checked_add(client.timeout)
                     .ok_or("invalid HTTP timeout")?;
                 let slot = timeout_at(deadline, client.slots.acquire_owned())
@@ -149,7 +149,7 @@ mod requests {
             timeout_ms: u64,
         ) -> TaskFuture<Result<Stream, (String, bool)>> {
             Box::pin(async move {
-                let deadline = Instant::now()
+                let deadline = now()
                     .checked_add(Duration::from_millis(timeout_ms))
                     .ok_or_else(|| ("request timeout is too large".into(), false))?;
                 super::super::open(Pool::shared(), wire, maximum, deadline, None).await
@@ -204,7 +204,7 @@ async fn open(
     deadline: Instant,
     slot: Option<Permit>,
 ) -> Result<Stream, (String, bool)> {
-    if Instant::now() >= deadline {
+    if now() >= deadline {
         return Err((TIMEOUT.to_owned(), true));
     }
     let response = timeout_at(deadline, Incoming::start(pool, wire))
@@ -253,7 +253,7 @@ impl Cursor {
         let Some(job) = self.live.as_mut() else {
             return Ok(false);
         };
-        if Instant::now() >= job.deadline {
+        if now() >= job.deadline {
             return Err(self.fail(TIMEOUT.into()));
         }
         let frame = until(stop, timeout_at(job.deadline, job.response.chunk(job.remaining))).await;
