@@ -1,0 +1,41 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// File and allocation boundaries for RustV-SDL's slice-based WAVE codec.
+use super::{
+    policy::{
+        self as port,
+        native::{Buffer, View},
+    },
+    AUDIO_MIB,
+};
+
+// Translate the reader's numeric failure into the public WAVE diagnostic.
+fn message(int code) -> text {
+    port::rv__wave_error(code)
+}
+
+// Check the byte budget before allocating or loading a complete WAVE file.
+pub fn check_size(int size) -> result<(), text> {
+    port::rv__audio_limit(size, AUDIO_MIB)
+}
+
+// Return stereo f32 bytes at the original rate. The game mixer advances
+// through a clip in source frames, even when the output device differs.
+pub fn stereo(&[u8] file, usize max_stereo) -> result<(u32, list<u8>), text> {
+    if len(file) > 32 * 1024 * 1024 {
+        return err("Lantern sound expects at most 32 MiB of WAV data".into());
+    }
+    let info = port::rv_sdl_wave_clip(View::Read(file));
+    if info.p_error != 0 {
+        return err(message(info.p_error));
+    }
+    if info.p_frames > (max_stereo / 8) as int {
+        return err("Decoded WAVE clip exceeds the available sound storage".into());
+    }
+    let mut stereo = list![0; info.p_frames as usize * 8];
+    let code = port::rv_sdl_wave_stereo(Buffer::new(&mut stereo), View::Read(file));
+    if code != 0 {
+        return err(message(code));
+    }
+    ok((info.p_rate as u32, stereo))
+}

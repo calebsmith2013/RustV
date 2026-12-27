@@ -183,6 +183,14 @@ See `stdlib/modules/bytes/byte_search.rs` and `tests/sdk/shared_sync.py`.
 
 ### SDL calls
 
+The native SDK, compiled worker and Playground use [one set of RustV
+adapters](../stdlib/modules/sdl/README.md) with unsafe code forbidden
+by each host. `SDL_ADAPTERS` in `mk/library.mk` and
+`tools/build_portable_sdk.py` generate `sdl_host_*.rs` via the importer.
+`make check-bootstrap` compares all adapters with the stage-two compiler.
+The contract runner tracks adapter bodies separately from the portable
+policy functions. Check `python3 tools/contracts.py stdlib.sdl --stage 2`.
+
 All 73 public functions in `sdl` have bodies in `core/sdl/sdl_*.rv`.
 `build/sdl_api.rs` includes them and the pinned RustV-SDL kernels once.
 Keep `SDL_API` in sync with `tools/build_portable_sdk.py`. The separate

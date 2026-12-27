@@ -348,6 +348,8 @@ def generate_graphics(generated, translate):
         "time", "controls", "stream", "audio", "audio_stream", "audio_frames",
         "draw", "index", "pixels", "image", "blit")]
     translate("sdl_api", [*api, *kernels], "emit-sync", "--inline")
+    for source in sorted((ROOT / "stdlib/modules/sdl").glob("*.rv")):
+        translate("sdl_host_" + source.stem, [source], "project", "lower")
     translate("lantern", list(sdk_packages.lantern_sources()), "emit-module")
     items = (generated / "lantern.rs").read_bytes()
     (generated / "lantern.rs").write_bytes(b"use rustv_std::prelude::*;\n" + items)

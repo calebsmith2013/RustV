@@ -1,0 +1,14 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Shared by native raster, the playground and compiled Lantern Web.
+use super::{policy, Arc, Image};
+
+// Borrow the complete file for the portable bitmap reader.
+pub(crate) fn decode(&[u8] data) -> result<Image, text> {
+    policy::rv__bmp_decode(policy::native::View::Read(data))
+}
+
+// Pass the image to the same bitmap writer used by the other hosts.
+pub(crate) fn encode(Image image) -> result<Arc<[u8]>, text> {
+    policy::rv__bmp_encode(image)
+}

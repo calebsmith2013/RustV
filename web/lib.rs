@@ -158,8 +158,10 @@ pub mod raster;
 #[path = "../stdlib/modules/storage.rs"]
 pub mod storage;
 #[cfg(not(feature = "console-only"))]
-#[path = "../stdlib/modules/sdl.rs"]
-pub mod sdl;
+#[forbid(unsafe_code)]
+pub mod sdl {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/sdl_host_adapter.rs"));
+}
 #[path = "../stdlib/modules/seq.rs"]
 pub mod seq;
 #[path = "../stdlib/modules/statistics.rs"]

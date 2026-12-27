@@ -1,0 +1,812 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Portable RustV-SDL operations shared by the SDK and the playground.
+// The included functions come from the same pinned RustV sources that
+// implement the native SDL entry points in the Linux Lantern SDK.
+use rustv_std::{worker, Image, RvList};
+use std::sync::Arc;
+
+// The same RustV sources implement the optional SDL C bindings. Borrow
+// byte slices only for the duration of one synchronous call.
+#[allow(non_snake_case)]
+mod host {
+    use super::{
+        policy::native::{Buffer, View},
+        Image,
+    };
+    // Borrow both names and both text arguments for one synchronous call.
+    pub(super) fn rv__names<T>(
+        text from,
+        text input,
+        text to,
+        text output,
+        impl Fn(View, View, View, View) -> T call,
+    ) -> T {
+        call(
+            View::Read(from.as_bytes()),
+            View::Read(input.as_bytes()),
+            View::Read(to.as_bytes()),
+            View::Read(output.as_bytes()),
+        )
+    }
+
+    // Return the target's scratch-space ceiling for raster operations.
+    pub(super) fn rv__draw_limit() -> int {
+        super::DRAW_LIMIT
+    }
+
+    // Apply the host raster dimensions and allocation limits to this plane.
+    pub(super) fn rv__sized(int w, int h) -> result<(), text> {
+        super::super::raster::size(w, h).map(|_| ())
+    }
+
+    // Read both image dimensions after checking that the raster fits the host.
+    pub(super) fn rv__shape(Image source) -> result<(int, int), text> {
+        let (w, h) = source.dimensions();
+        rv__sized(w as int, h as int)?;
+        ok((w as int, h as int))
+    }
+
+    // Construct an image from checked rows of red, green, blue and alpha bytes.
+    pub(super) fn rv__from_rgba(int w, int h, Arc<[u8]> data) -> result<Image, text> {
+        Image::from_rgba(w, h, &data)
+    }
+
+    // Release the image handle before lending the copied pixels and dimensions.
+    pub(super) fn rv__rgba<T>(
+        Image source,
+        impl Fn(View, int, int) -> result<T, text> read,
+    ) -> result<T, text> {
+        let (w, h, data) = source.rgba_pixels();
+        drop(source);
+        rv__sized(w as int, h as int)?;
+        read(View::Read(&data), w as int, h as int)
+    }
+
+    // Allocate a zeroed RGBA plane and scratch buffer for one drawing pass.
+    pub(super) fn rv__canvas(
+        int w,
+        int h,
+        int work,
+        impl Fn(Buffer, Buffer) -> result<(), text> draw,
+    ) -> result<Image, text> {
+        rv__sized(w, h)?;
+        let mut out = list![0; (w * h * 4) as usize];
+        let mut scratch = list![0; work as usize];
+        draw(Buffer::new(&mut out), Buffer::new(&mut scratch))?;
+        Image::from_rgba(w, h, &out)
+    }
+
+    // Edit an owned pixel copy so a failed draw preserves the original image.
+    pub(super) fn rv__edit(
+        Image source,
+        int work,
+        impl Fn(Buffer, int, int, Buffer) -> result<(), text> draw,
+    ) -> result<Image, text> {
+        let (w, h, mut data) = source.rgba_pixels();
+        drop(source);
+        let (w, h) = (w as int, h as int);
+        rv__sized(w, h)?;
+        let mut scratch = list![0; work as usize];
+        draw(Buffer::new(&mut data), w, h, Buffer::new(&mut scratch))?;
+        Image::from_rgba(w, h, &data)
+    }
+
+    // Copy only the source crop and visible destination region for one tiled draw.
+    pub(super) fn rv__tiles(
+        Image canvas,
+        Image source,
+        super::policy::rv_StampPlan plan,
+        impl Fn(View, Buffer) -> result<(), text> draw,
+    ) -> result<Image, text> {
+        let [from, visible] = super::stamp::rects(plan);
+        let sprite = source.rgba_region(from)?;
+        let mut dest = canvas.rgba_region(visible)?;
+        draw(View::Read(&sprite), Buffer::new(&mut dest))?;
+        canvas.with_rgba_region(visible, &dest)
+    }
+
+    use std::sync::Arc;
+
+    // Borrow the UTF-8 representation until the callback returns.
+    pub(super) fn rv__string_view<T>(text text, impl Fn(View) -> T read) -> T {
+        read(View::Read(text.as_bytes()))
+    }
+
+    // Keep the shared allocation alive for one synchronous read.
+    pub(super) fn rv__byte_view<T>(Arc<[u8]> data, impl Fn(View) -> T read) -> T {
+        read(View::Read(&data))
+    }
+
+    // Fill a fresh byte buffer and scratch area before sharing the completed result.
+    pub(super) fn rv__render(
+        int size,
+        int work,
+        impl Fn(Buffer, Buffer) -> result<(), text> fill,
+    ) -> result<Arc<[u8]>, text> {
+        let mut out = list![0; size as usize];
+        let mut scratch = list![0; work as usize];
+        fill(Buffer::new(&mut out), Buffer::new(&mut scratch))?;
+        ok(out.into())
+    }
+
+    // Convert a borrowed diagnostic to owned text and replace invalid UTF-8.
+    pub(super) fn rv__message(View<'_> data) -> text {
+        String::from_utf8_lossy(&rv__copied(data)).into_owned()
+    }
+
+    // Borrow either input alone if possible. The allocation is temporary
+    // and the retained suffix never holds the full recording alive.
+    pub(super) fn rv__audio_window<T>(
+        Arc<[u8]> prefix,
+        Arc<[u8]> input,
+        impl Fn(View) -> T read,
+    ) -> T {
+        if is_empty(prefix) {
+            read(View::Read(&input))
+        } else if is_empty(input) {
+            read(View::Read(&prefix))
+        } else {
+            read(View::Read(&[&prefix[..], &input[..]].concat()))
+        }
+    }
+
+    // Initialize the shared filter coefficients once and remember an initialization
+    // failure.
+    pub(super) fn rv__audio_table(impl Fn(Buffer) -> bool init) -> result<Arc<[u8]>, text> {
+        static TABLE: std::sync::OnceLock<option<Arc<[u8]>>> = std::sync::OnceLock::new();
+        TABLE
+            .get_or_init(|| {
+                let mut data = [0; 1536];
+                init(Buffer::new(&mut data)).then(|| Arc::from(data))
+            })
+            .clone()
+            .ok_or_else(|| "SDL audio filter initialization failed".into())
+    }
+
+    // Own a snapshot of either borrowed bytes or mutable buffer cells.
+    pub(super) fn rv__copied(View<'_> input) -> Arc<[u8]> {
+        match input {
+            View::Read(data) => data.into(),
+            View::Cells(data) => data.iter().map(std::cell::Cell::get).collect(),
+        }
+    }
+}
+#[allow(unused, nonstandard_style)]
+mod policy {
+    use super::Image;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/sdl_api.rs"));
+}
+pub use policy::{rv_DateTime as DateTime, rv_DayInfo as DayInfo, rv_Roll as Roll};
+impl Eq for DateTime {}
+impl Eq for DayInfo {}
+
+mod audio_stream {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/sdl_host_audio_stream.rs"));
+}
+pub use audio_stream::AudioStream;
+pub(super) mod bitmap {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/sdl_host_bitmap.rs"));
+}
+pub mod index {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/sdl_host_index.rs"));
+}
+pub mod mesh {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/sdl_host_mesh.rs"));
+}
+pub mod stamp {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/sdl_host_stamp.rs"));
+}
+mod stream {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/sdl_host_stream.rs"));
+}
+#[doc(hidden)]
+pub mod wave {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/sdl_host_wave.rs"));
+}
+pub use stream::Stream;
+
+/// Open an independent copy of the bytes at position zero.
+pub async fn rv_memory(Arc<[u8]> data, text mode) -> result<Stream, text> {
+    Stream::open(&data, &mode, stream::LIMIT)
+}
+
+/// Start with an empty growable file.
+pub async fn rv_writer() -> Stream {
+    Stream::writer(stream::LIMIT)
+}
+
+// Read the zero-based position of the next byte.
+pub async fn rv_tell(Stream stream) -> int {
+    stream.tell()
+}
+
+// Return the length in bytes.
+pub async fn rv_stream_size(Stream stream) -> int {
+    stream.size()
+}
+
+// Move by a signed byte offset from `"start"`, `"current"` or `"end"`.
+pub async fn rv_seek(Stream stream, i64 offset, text origin) -> result<int, text> {
+    stream.seek(offset, origin)
+}
+
+/// Return a snapshot without changing the cursor.
+pub async fn rv_contents(Stream stream) -> Arc<[u8]> {
+    stream.contents()
+}
+
+// Consume up to the requested number of bytes.
+pub async fn rv_read_bytes(Stream stream, int count) -> Arc<[u8]> {
+    stream.read(count)
+}
+
+// Consume exactly the requested number of bytes or return an error without moving the
+// cursor.
+pub async fn rv_read_exact(Stream stream, int count) -> result<Arc<[u8]>, text> {
+    stream.read_exact(count)
+}
+
+// Write bytes from the current position.
+pub async fn rv_write_bytes(Stream stream, Arc<[u8]> data) -> result<int, text> {
+    stream.write(&data)
+}
+
+// Read an unsigned integer.
+pub async fn rv_read_uint(Stream stream, text format) -> result<int, text> {
+    stream.read_uint(format)
+}
+
+// Read a signed, two’s complement word and sign-extend it to `i64`.
+pub async fn rv_read_int(Stream stream, text format) -> result<i64, text> {
+    stream.read_int(format)
+}
+
+// Write an unsigned value with a specified byte order.
+pub async fn rv_write_uint(Stream stream, text format, int value) -> result<(), text> {
+    stream.write_uint(format, value)
+}
+
+// Write an `i64` in a signed format.
+pub async fn rv_write_int(Stream stream, text format, i64 value) -> result<(), text> {
+    stream.write_int(format, value)
+}
+
+const DRAW_LIMIT: int = if cfg!(target_family = "wasm") {
+    2 * 1024 * 1024
+} else {
+    64 * 1024 * 1024
+};
+
+pub use policy::{
+    rv_IndexSpec as IndexSpec, rv_PixelSpec as PixelSpec, rv_Point as Point, rv_Rect as Rect,
+    rv_Vertex as Vertex,
+};
+
+// Build a pixel position.
+pub async fn rv_point(f32 x, f32 y) -> Point {
+    policy::rv_point(x, y)
+}
+
+// Build a box from a position and the number of pixels across and down.
+pub async fn rv_rect(f32 x, f32 y, int width, int height) -> Rect {
+    policy::rv_rect(x, y, width, height)
+}
+
+// Create a solid image with positive pixel dimensions.
+pub async fn rv_surface(int width, int height, int rgba) -> result<Image, text> {
+    await_rust(worker(move || policy::rv_surface(width, height, rgba)))
+}
+
+// Scale an entire source image into the target box using nearest-neighbor sampling.
+pub async fn rv_blit(
+    Image canvas,
+    Image source,
+    Rect target,
+    int tint,
+    text mode,
+) -> result<Image, text> {
+    await_rust(worker(move || policy::rv_blit(canvas, source, target, tint, mode)))
+}
+
+// Copy a box from a sprite sheet into a box on the canvas.
+pub async fn rv_blit_region(
+    Image canvas,
+    Image source,
+    Rect crop,
+    Rect target,
+    int tint,
+    text mode,
+) -> result<Image, text> {
+    await_rust(worker(move || policy::rv_blit_region(canvas, source, crop, target, tint, mode)))
+}
+
+// Plot up to 4096 positions on a copy of the input image.
+pub async fn rv_draw_points(
+    Image canvas,
+    RvList<Point> points,
+    int rgba,
+    text mode,
+) -> result<Image, text> {
+    worker(move || {
+        policy::rv_draw_points(
+            canvas,
+            policy::RvList::from_shared(points.into_shared()),
+            rgba,
+            mode,
+        )
+    })
+    .await
+}
+
+// Connect two to 4096 points in order.
+pub async fn rv_draw_lines(
+    Image canvas,
+    RvList<Point> points,
+    int rgba,
+    text mode,
+) -> result<Image, text> {
+    worker(move || {
+        policy::rv_draw_lines(
+            canvas,
+            policy::RvList::from_shared(points.into_shared()),
+            rgba,
+            mode,
+        )
+    })
+    .await
+}
+
+// Paint a list of up to 4096 boxes in order.
+pub async fn rv_fill_rects(
+    Image canvas,
+    RvList<Rect> rects,
+    int rgba,
+    text mode,
+) -> result<Image, text> {
+    worker(move || {
+        policy::rv_fill_rects(
+            canvas,
+            policy::RvList::from_shared(rects.into_shared()),
+            rgba,
+            mode,
+        )
+    })
+    .await
+}
+
+// Create a vertex at a canvas position in pixels.
+pub async fn rv_vertex(f32 x, f32 y, f32 u, f32 v, int rgba) -> Vertex {
+    policy::rv_vertex(x, y, u, v, rgba)
+}
+
+// Draw groups of three indices into a copy of the canvas and return the new image.
+pub async fn rv_geometry(
+    Image canvas,
+    Image source,
+    RvList<Vertex> vertices,
+    RvList<int> indices,
+) -> result<Image, text> {
+    worker(move || {
+        policy::rv_geometry(
+            canvas,
+            source,
+            policy::RvList::from_shared(vertices.into_shared()),
+            policy::RvList::from_shared(indices.into_shared()),
+        )
+    })
+    .await
+}
+
+// Get the label printed at a face position on a controller model.
+pub async fn rv_gamepad_label(text model, text button) -> result<text, text> {
+    policy::rv_gamepad_label(model, button)
+}
+
+// Convert one signed raw sample into a button or axis value using SDL's polling rules.
+pub async fn rv_gamepad_value(text control, text element, i64 raw) -> result<i64, text> {
+    policy::rv_gamepad_value(control, element, raw)
+}
+
+// Draw a reproducible integer in the half-open range from zero to `limit` and return
+// `value` with the next `state`.
+pub async fn rv_roll(int state, int limit) -> result<Roll, text> {
+    policy::rv_roll(state, limit)
+}
+
+// Compute a 16-bit cyclic redundancy check for the bytes.
+pub async fn rv_crc16(int seed, Arc<[u8]> data) -> int {
+    await_rust(worker(move || policy::rv_crc16(seed, data)))
+}
+
+// Compute a 32-bit cyclic redundancy check.
+pub async fn rv_crc32(int seed, Arc<[u8]> data) -> int {
+    await_rust(worker(move || policy::rv_crc32(seed, data)))
+}
+
+// Compute a seeded Murmur3 hash of one byte buffer.
+pub async fn rv_murmur3(Arc<[u8]> data, int seed) -> int {
+    await_rust(worker(move || policy::rv_murmur3(data, seed)))
+}
+
+// Resize a panel without distorting its corners.
+pub async fn rv_nine_slice(
+    Image source,
+    int width,
+    int height,
+    int left,
+    int top,
+    int right,
+    int bottom,
+) -> result<Image, text> {
+    await_rust(worker(move || policy::rv_nine_slice(source, width, height, left, top, right, bottom)))
+}
+
+// Scale an image to an exact width and height with `nearest` or `linear` sampling.
+pub async fn rv_resize(
+    Image source,
+    int width,
+    int height,
+    text filter,
+) -> result<Image, text> {
+    await_rust(worker(move || policy::rv_resize(source, width, height, filter)))
+}
+
+// Rotation samples all four channels independently. Lantern can pass its
+// packed ARGB pixels directly in native byte order. The playground uses RGBA.
+pub fn rotate_pixels(
+    &[u8] bytes,
+    usize w,
+    usize h,
+    f32 degrees,
+    &str filter,
+) -> result<(usize, usize, list<u8>), text> {
+    rotate_checked(bytes, w, h, degrees, filter, |w, h| {
+        is_ok(super::raster::size(w, h))
+    })
+}
+
+// A frozen playground frame can be wider than a standard image. Check
+// both the original and the rotated bounding box against the caller's cap.
+pub(crate) fn rotate_checked(
+    &[u8] bytes,
+    usize w,
+    usize h,
+    f32 degrees,
+    &str filter,
+    impl Fn(int, int) -> bool fits,
+) -> result<(usize, usize, list<u8>), text> {
+    use policy::native::{Buffer, View};
+    let (w, h) = (w as int, h as int);
+    if !fits(w, h) {
+        return err("invalid image dimensions".into());
+    }
+    let src = View::Read(bytes);
+    let turn = policy::rv__turn(src, w, h, degrees, filter.into())?;
+    let (width, height) = (turn.p_width, turn.p_height);
+    if !fits(width, height) {
+        return err("invalid image dimensions".into());
+    }
+    let mut out = list![0; (width * height * 4) as usize];
+    policy::rv__rotate_into(src, w, h, turn, Buffer::new(&mut out))?;
+    ok((width as usize, height as usize, out))
+}
+
+// Turn an image about its center by a finite angle in degrees.
+pub async fn rv_rotate(Image source, f32 degrees, text filter) -> result<Image, text> {
+    await_rust(worker(move || policy::rv_rotate(source, degrees, filter)))
+}
+
+// Reflect a copy horizontally, vertically or on both axes according to the two flags.
+pub async fn rv_flip(Image source, bool horizontal, bool vertical) -> result<Image, text> {
+    await_rust(worker(move || policy::rv_flip(source, horizontal, vertical)))
+}
+
+// Return the zero-based index of the closest RGBA color in a palette of 1 through 256
+// entries.
+pub async fn rv_closest(RvList<int> palette, int rgba) -> result<int, text> {
+    policy::rv_closest(policy::RvList::from_shared(palette.into_shared()), rgba)
+}
+
+// Replace every pixel with its nearest RGBA palette entry.
+pub async fn rv_quantize(Image source, RvList<int> palette) -> result<Image, text> {
+    worker(move || policy::rv_quantize(source, policy::RvList::from_shared(palette.into_shared())))
+        .await
+}
+
+// Choose 1, 2, 4 or 8 bits per pixel and an order of `"msb"` or `"lsb"`.
+pub async fn rv_index_spec(int bits, text order) -> result<IndexSpec, text> {
+    policy::rv_index_spec(bits, order)
+}
+
+// Count the bytes in the tile.
+pub async fn rv_index_bytes(int width, int height, IndexSpec spec) -> result<int, text> {
+    policy::rv_index_bytes(width, height, spec)
+}
+
+// Pack one byte per pixel into the selected bit depth.
+pub async fn rv_pack_indices(
+    Arc<[u8]> indices,
+    int width,
+    int height,
+    IndexSpec spec,
+) -> result<Arc<[u8]>, text> {
+    await_rust(worker(move || policy::rv_pack_indices(indices, width, height, spec)))
+}
+
+// Expand the packed rows to one byte per index, ignoring row padding.
+pub async fn rv_unpack_indices(
+    Arc<[u8]> data,
+    int width,
+    int height,
+    IndexSpec spec,
+) -> result<Arc<[u8]>, text> {
+    await_rust(worker(move || policy::rv_unpack_indices(data, width, height, spec)))
+}
+
+// Pick each pixel’s closest color by squared RGBA distance.
+pub async fn rv_encode_indexed(
+    Image source,
+    IndexSpec spec,
+    RvList<int> palette,
+) -> result<Arc<[u8]>, text> {
+    worker(move || {
+        policy::rv_encode_indexed(
+            source,
+            spec,
+            policy::RvList::from_shared(palette.into_shared()),
+        )
+    })
+    .await
+}
+
+// Replace each index with its `0xRRGGBBAA` color.
+pub async fn rv_indexed_image(
+    Arc<[u8]> data,
+    int width,
+    int height,
+    IndexSpec spec,
+    RvList<int> palette,
+) -> result<Image, text> {
+    worker(move || {
+        policy::rv_indexed_image(
+            data,
+            width,
+            height,
+            spec,
+            policy::RvList::from_shared(palette.into_shared()),
+        )
+    })
+    .await
+}
+
+// Describe the order of the channels and how to interpret their brightness.
+pub async fn rv_pixel_spec(text format, text space) -> result<PixelSpec, text> {
+    policy::rv_pixel_spec(format, space)
+}
+
+// Get the exact number of bytes in a tightly packed image.
+pub async fn rv_pixel_bytes(int width, int height, PixelSpec spec) -> result<int, text> {
+    policy::rv_pixel_bytes(width, height, spec)
+}
+
+// Find the minimum distance in bytes between rows.
+pub async fn rv_pixel_pitch(int width, PixelSpec spec) -> result<int, text> {
+    policy::rv_pixel_pitch(width, spec)
+}
+
+// Copy active pixels to a tightly packed buffer.
+pub async fn rv_pack_rows(
+    Arc<[u8]> data,
+    int width,
+    int height,
+    int pitch,
+    PixelSpec spec,
+) -> result<Arc<[u8]>, text> {
+    await_rust(worker(move || policy::rv_pack_rows(data, width, height, pitch, spec)))
+}
+
+// Replace a rectangle in a tightly packed image.
+pub async fn rv_update_pixels(
+    Arc<[u8]> data,
+    int width,
+    int height,
+    PixelSpec spec,
+    Rect area,
+    Arc<[u8]> patch,
+    int pitch,
+) -> result<Arc<[u8]>, text> {
+    await_rust(worker(move || policy::rv_update_pixels(data, width, height, spec, area, patch, pitch)))
+}
+
+// Write an sRGB image as raw bytes in the requested format and space.
+pub async fn rv_encode_pixels(Image source, PixelSpec to) -> result<Arc<[u8]>, text> {
+    await_rust(worker(move || policy::rv_encode_pixels(source, to)))
+}
+
+// Read a raw buffer into a fresh 8-bit sRGB image.
+pub async fn rv_decode_pixels(
+    Arc<[u8]> data,
+    int width,
+    int height,
+    PixelSpec from,
+) -> result<Image, text> {
+    await_rust(worker(move || policy::rv_decode_pixels(data, width, height, from)))
+}
+
+// Convert rows directly from one pixel specification to another.
+pub async fn rv_convert_pixels(
+    Arc<[u8]> data,
+    int width,
+    int height,
+    PixelSpec from,
+    PixelSpec to,
+) -> result<Arc<[u8]>, text> {
+    await_rust(worker(move || policy::rv_convert_pixels(data, width, height, from, to)))
+}
+
+// Convert a 32-bit RGBA value into a named packed format such as `rgb565` or `argb8888`.
+pub async fn rv_pack(text format, int rgba) -> result<int, text> {
+    policy::rv_pack(format, rgba)
+}
+
+// Decode a pixel into `0xRRGGBBAA` using the same format as the encoder.
+pub async fn rv_unpack(text format, int pixel) -> result<int, text> {
+    policy::rv_unpack(format, pixel)
+}
+
+const AUDIO_MIB: int = if cfg!(target_arch = "wasm32") { 8 } else { 32 };
+
+pub use policy::{rv_AudioSpec as AudioSpec, rv_Wave as Wave};
+
+// The old host records implemented Debug. RustV derives equality
+// independently of Debug for records containing owned strings.
+macro_rules! debug_record {
+    ($name:ident, $($field:ident),+) => {
+        impl std::fmt::Debug for $name {
+            // Display the public fields of each generated SDL record for diagnostics.
+            fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                out.debug_struct(stringify!($name))
+                    $(.field(stringify!($field), &self.$field))+
+                    .finish()
+            }
+        }
+    };
+}
+
+debug_record!(AudioSpec, p_format, p_channels, p_rate);
+debug_record!(Wave, p_spec, p_frames, p_encoding, p_bits, p_samples);
+debug_record!(PixelSpec, p_format, p_space);
+debug_record!(IndexSpec, p_bits, p_order);
+
+// Read a WAV file into an `sdl.Wave`.
+pub async fn rv_load_wav(Arc<[u8]> data) -> result<Wave, text> {
+    await_rust(worker(move || policy::rv_load_wav(data, AUDIO_MIB)))
+}
+
+// Write complete interleaved sample frames into a WAV byte buffer.
+pub async fn rv_save_wav(Arc<[u8]> samples, AudioSpec spec) -> result<Arc<[u8]>, text> {
+    await_rust(worker(move || policy::rv_save_wav(samples, spec, AUDIO_MIB)))
+}
+
+// Validate a raw audio layout and return its `format`, `channels` and `rate`.
+pub async fn rv_audio_spec(text format, int channels, int rate) -> result<AudioSpec, text> {
+    policy::rv_audio_spec(format, channels, rate)
+}
+
+// Count complete interleaved frames using the specified format and channel count.
+pub async fn rv_audio_frames(Arc<[u8]> data, AudioSpec spec) -> result<int, text> {
+    policy::rv__count_frames(data, spec)
+}
+
+/// Start a reusable converter for interleaved PCM sample frames.
+pub async fn rv_audio_stream(AudioSpec from, AudioSpec to) -> result<AudioStream, text> {
+    AudioStream::open(from, to, AUDIO_MIB * 1024 * 1024)
+}
+
+/// Return all complete output available without padding the recording.
+pub async fn rv_push_audio(AudioStream stream, Arc<[u8]> data) -> result<Arc<[u8]>, text> {
+    await_rust(worker(move || push(stream, some(data))))
+}
+
+/// Drain the filter and reset the stream for the next recording.
+pub async fn rv_finish_audio(AudioStream stream) -> result<Arc<[u8]>, text> {
+    await_rust(worker(move || push(stream, none())))
+}
+
+/// Each output lane selects a zero-based input channel or -1 for silence.
+pub async fn rv_remap_audio(
+    Arc<[u8]> data,
+    AudioSpec spec,
+    RvList<i64> channels,
+) -> result<Arc<[u8]>, text> {
+    worker(move || {
+        policy::rv_remap_audio(
+            data,
+            spec,
+            policy::RvList::from_shared(channels.into_shared()),
+            AUDIO_MIB,
+        )
+    })
+    .await
+}
+
+// Convert a complete interleaved clip between sample types, channel counts and rates.
+pub async fn rv_convert_audio(
+    Arc<[u8]> data,
+    AudioSpec from,
+    AudioSpec to,
+) -> result<Arc<[u8]>, text> {
+    await_rust(worker(move || policy::rv_convert_audio(data, from, to, AUDIO_MIB)))
+}
+
+// Add the source samples to a copy of the base at a gain from zero through one.
+pub async fn rv_mix(
+    Arc<[u8]> base,
+    Arc<[u8]> source,
+    text format,
+    f32 volume,
+) -> result<Arc<[u8]>, text> {
+    await_rust(worker(move || policy::rv_mix(base, source, format, volume)))
+}
+
+// Decode a normalized sRGB channel into linear light.
+pub async fn rv_srgb_to_linear(f32 value) -> f32 {
+    policy::rv_srgb_to_linear(value)
+}
+
+// Encode a linear-light channel with the sRGB transfer curve for display.
+pub async fn rv_srgb_from_linear(f32 value) -> f32 {
+    policy::rv_srgb_from_linear(value)
+}
+
+// Decode a normalized PQ signal to brightness in nits.
+pub async fn rv_pq_to_nits(f32 value) -> f32 {
+    policy::rv_pq_to_nits(value)
+}
+
+// Convert brightness in nits to a normalized perceptual quantizer signal.
+pub async fn rv_pq_from_nits(f32 value) -> f32 {
+    policy::rv_pq_from_nits(value)
+}
+
+// Create midnight UTC for a Gregorian year, month and day.
+pub async fn rv_date(i64 year, int month, int day) -> result<DateTime, text> {
+    policy::rv_date(year, month, day)
+}
+
+// Read the written date’s weekday, day of year, month length and signed day count since
+// January 1, 1970.
+pub async fn rv_day_info(DateTime date) -> result<DayInfo, text> {
+    policy::rv_day_info(date)
+}
+
+// Split signed nanoseconds since the Unix epoch into UTC fields.
+pub async fn rv_utc(i64 nanos) -> DateTime {
+    policy::rv_utc(nanos)
+}
+
+// Convert a date and time to signed nanoseconds since the Unix epoch.
+pub async fn rv_timestamp(DateTime date) -> result<i64, text> {
+    policy::rv_timestamp(date)
+}
+
+// Convert signed Unix nanoseconds into Windows ticks of 100 nanoseconds since 1601.
+pub async fn rv_to_filetime(i64 nanos) -> int {
+    policy::rv_to_filetime(nanos)
+}
+
+// Convert a Windows tick count to Unix nanoseconds.
+pub async fn rv_from_filetime(int ticks) -> i64 {
+    policy::rv_from_filetime(ticks)
+}
+
+// Scale the unsigned difference between two counter readings to whole nanoseconds.
+pub async fn rv_ticks_ns(int start, int now, int frequency) -> result<int, text> {
+    policy::rv_ticks_ns(start, now, frequency)
+}
+
+// Measure the same interval in whole milliseconds.
+pub async fn rv_ticks_ms(int start, int now, int frequency) -> result<int, text> {
+    policy::rv_ticks_ms(start, now, frequency)
+}

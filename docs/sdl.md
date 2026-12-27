@@ -669,7 +669,7 @@ Use `sdl.convert_audio` or `sdl.audio_stream` to change the number of channels b
 - `sdl.crc16(seed, data)` and `sdl.crc32(seed, data)` accept a previous checksum. Start with zero. `sdl.murmur3(data, seed)` hashes a single byte buffer. These are suitable for repeatable tests and asset checksums.
 - `sdl.srgb_to_linear(channel)` and `sdl.srgb_from_linear(channel)` convert one `f32` color channel. `sdl.pq_to_nits(signal)` and `sdl.pq_from_nits(brightness)` convert the normalized PQ signal and brightness between 0 and 10,000 nits.
 
-See [the standard module](../stdlib/modules/sdl.rs) and [the cross-platform tests](../tests/programs/media/sdl.rv) for working examples.
+See [the standard module](../stdlib/modules/sdl/adapter.rv) and [the cross-platform tests](../tests/programs/media/sdl.rv) for working examples.
 
 ## See what you have
 

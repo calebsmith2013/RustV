@@ -30,7 +30,7 @@ Use `use std sdl;` for pixel transforms, input, audio and byte buffers. This dir
 
 [`ink.rv`](ink.rv) [`mesh.rv`](mesh.rv) [`sdl_audio.rv`](sdl_audio.rv) [`sdl_audio_frames.rv`](sdl_audio_frames.rv) [`sdl_audio_stream.rv`](sdl_audio_stream.rv) [View all sources](.)
 
-The [SDK adapter](../../stdlib/modules/sdl.rs) links the implementation to the native runtime.
+The [RustV adapters](../../stdlib/modules/sdl/README.md) link the same implementation to native programs, compiled games and the Playground.
 
 ## Tests
 

@@ -1,6 +1,7 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Bridge the standard image and Lantern frame layouts to the same
-//! validated RustV-SDL nearest-neighbor copy.
+// Bridge the standard image and Lantern frame layouts to the same
+// validated RustV-SDL nearest-neighbor copy.
 use super::policy::{
     self as port,
     native::{Buffer, View},
@@ -10,7 +11,8 @@ use super::{
     Rect,
 };
 
-pub(super) fn rects(plan: port::rv_StampPlan) -> [[usize; 4]; 2] {
+// Convert the planned crop and visible target to native buffer coordinates.
+pub(super) fn rects(port::rv_StampPlan plan) -> [[usize; 4]; 2] {
     [plan.p_crop, plan.p_visible].map(|r| {
         [
             r.p_x as usize,
@@ -27,32 +29,35 @@ pub(super) fn rects(plan: port::rv_StampPlan) -> [[usize; 4]; 2] {
 pub struct Region(port::rv_StampPlan);
 
 impl Region {
+    // Build the stamp once so planning and painting share the same clipping decisions.
     pub fn new(
-        source: (usize, usize),
-        target: (usize, usize),
-        crop: Rect,
-        to: Rect,
-        tint: u64,
-        mode: &str,
-    ) -> Result<Option<Self>, String> {
+        (usize, usize) source,
+        (usize, usize) target,
+        Rect crop,
+        Rect to,
+        int tint,
+        &str mode,
+    ) -> result<option<Self>, text> {
         let p = port::rv__stamp(
-            source.0 as u64,
-            source.1 as u64,
-            target.0 as u64,
-            target.1 as u64,
+            source.0 as int,
+            source.1 as int,
+            target.0 as int,
+            target.1 as int,
             crop,
             to,
             tint,
             View::Read(mode.as_bytes()),
         )?;
-        Ok((p.p_visible.p_w > 0).then_some(Self(p)))
+        ok((p.p_visible.p_w > 0).then_some(Self(p)))
     }
 
+    // Return the source and target rectangles for this checked stamp.
     pub fn rects(&self) -> [[usize; 4]; 2] {
         rects(self.0)
     }
 
-    pub fn paint(&self, src: &[u8], dst: &mut [u8]) -> Result<(), String> {
+    // Draw into a borrowed destination using the validated stamp plan.
+    pub fn paint(&self, &[u8] src, &mut [u8] dst) -> result<(), text> {
         port::rv__paint_stamp(self.0, View::Read(src), Buffer::new(dst))
     }
 }
@@ -62,19 +67,19 @@ impl Region {
 pub fn argb(
     (sprite, sw, sh): (&[u32], usize, usize),
     (canvas, w, h): (&[u32], usize, usize),
-    crop: Rect,
-    to: Rect,
-    tint: u64,
-    mode: &str,
-) -> Result<Option<Tile>, String> {
-    let Some(region) = Region::new((sw, sh), (w, h), crop, to, tint, mode)? else {
-        return Ok(None);
+    Rect crop,
+    Rect to,
+    int tint,
+    &str mode,
+) -> result<option<Tile>, text> {
+    let some(region) = Region::new((sw, sh), (w, h), crop, to, tint, mode)? else {
+        return ok(none());
     };
-    if sw * sh != sprite.len() || w * h != canvas.len() {
-        return Err("invalid SDL sprite surface".into());
+    if sw * sh != len(sprite) || w * h != len(canvas) {
+        return err("invalid SDL sprite surface".into());
     }
     let source = mesh::read_rect(sprite, sw, region.0.p_crop);
     let mut tile = mesh::read_rect(canvas, w, region.0.p_visible);
     region.paint(&source, &mut tile)?;
-    Ok(Some(Tile::from_rgba(region.0.p_visible, &tile)))
+    ok(some(Tile::from_rgba(region.0.p_visible, &tile)))
 }

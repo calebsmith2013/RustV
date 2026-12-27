@@ -509,7 +509,7 @@ def type_name(group, raw):
         parts = [type_name(group, part) for part in split_args(inner)]
         if base == "TaskFuture":
             return parts[0]
-        if base == "Result" and parts[-1] == "text":
+        if base in ("Result", "result") and len(parts) == 2 and parts[-1] == "text":
             parts.pop()
         prefix = CONTAINERS[base] if base in CONTAINERS else type_name(group, base)
         return f"{prefix}<{', '.join(parts)}>"
@@ -620,6 +620,13 @@ def collect(*, records=None, rustv_functions=None):
         else:
             source = (STDLIB / f"{group}.rs").read_text()
         add_rust(group, source, "standard", directory)
+        if group == "sdl":
+            # Read the type-first bridge before applying the public RustV
+            # declarations and re-exports from the portable SDL kernels.
+            adapter = (STDLIB / "sdl/adapter.rv").read_text()
+            add(group, rust_exports(adapter, native=True))
+            if records is not None:
+                records.update(rust_records(group, adapter, None, native=True))
         if group == "http":
             # Native RustV wraps the generic policy callbacks and owns the
             # public listener address. Read its type-first declarations.

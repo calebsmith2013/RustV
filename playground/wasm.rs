@@ -112,8 +112,10 @@ mod hash;
 mod qr;
 #[path = "../stdlib/modules/raster.rs"]
 mod raster;
-#[path = "../stdlib/modules/sdl.rs"]
-mod sdl;
+#[forbid(unsafe_code)]
+mod sdl {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/sdl_host_adapter.rs"));
+}
 mod json_scan {
     include!("../stdlib/modules/json/json_source.rs");
     include!(concat!(env!("RUSTV_CORE_DIR"), "/playground_json.rs"));

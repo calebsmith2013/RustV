@@ -1,6 +1,7 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Ownership for RustV-SDL byte cursors. The RustV implementation
-//! handles position arithmetic, capacity growth and byte order on every target.
+// Ownership for RustV-SDL byte cursors. The RustV implementation
+// handles position arithmetic, capacity growth and byte order on every target.
 use super::{policy as rv, Arc};
 use rv::native::{Buffer, View};
 use std::sync::{Mutex, MutexGuard};
@@ -20,29 +21,32 @@ mod budget {
     static USED: Mutex<usize> = Mutex::new(0);
     const LIMIT: usize = 24 * 1024 * 1024;
 
-    pub(super) fn reserve(bytes: usize) -> Result<(), String> {
+    // Charge a cursor allocation to the worker's shared byte limit.
+    pub(super) fn reserve(usize bytes) -> result<(), text> {
         let mut used = USED.lock().unwrap_or_else(|poison| poison.into_inner());
         if bytes > LIMIT - *used {
-            return Err("memory streams exceed the 24 MiB web storage limit".into());
+            return err("memory streams exceed the 24 MiB web storage limit".into());
         }
         *used += bytes;
-        Ok(())
+        ok(())
     }
 
-    pub(super) fn release(bytes: usize) {
+    // Return a released allocation to the shared byte budget.
+    pub(super) fn release(usize bytes) {
         *USED.lock().unwrap_or_else(|poison| poison.into_inner()) -= bytes;
     }
 }
 
 struct Memory {
-    data: Vec<u8>,
-    cursor: rv::rv__Cursor,
+    list<u8> data,
+    rv::rv__Cursor cursor,
 }
 
 #[cfg(target_family = "wasm")]
 impl Drop for Memory {
+    // Release the backing store's budget when the last cursor owner leaves.
     fn drop(&mut self) {
-        budget::release(self.data.len());
+        budget::release(len(self.data));
     }
 }
 
@@ -51,27 +55,29 @@ impl Drop for Memory {
 pub struct Stream(Arc<Mutex<Memory>>);
 
 impl Memory {
-    fn allocate(&mut self, size: usize) -> Result<(), String> {
-        let extra = size - self.data.len();
+    // Grow the backing bytes after checking the worker's remaining allocation budget.
+    fn allocate(&mut self, usize size) -> result<(), text> {
+        let extra = size - len(self.data);
         if extra == 0 {
-            return Ok(());
+            return ok(());
         }
         #[cfg(target_family = "wasm")]
         budget::reserve(extra)?;
-        if self.data.try_reserve_exact(extra).is_err() {
+        if is_err(self.data.try_reserve_exact(extra)) {
             #[cfg(target_family = "wasm")]
             budget::release(extra);
-            return Err("could not allocate memory stream".into());
+            return err("could not allocate memory stream".into());
         }
         self.data.resize(size, 0);
-        Ok(())
+        ok(())
     }
 
-    fn write(&mut self, data: &[u8], exact: bool) -> Result<u64, String> {
+    // Compute the permitted write and storage growth before moving the cursor.
+    fn write(&mut self, &[u8] data, bool exact) -> result<int, text> {
         let size = rv::rv__space_for(
             self.cursor,
-            self.data.len() as u64,
-            data.len() as u64,
+            len(self.data) as int,
+            len(data) as int,
             exact,
         )?;
         self.allocate(size as usize)?;
@@ -83,97 +89,112 @@ impl Memory {
         )?;
         self.cursor.p_position = step.p_position;
         self.cursor.p_length = step.p_length;
-        Ok(step.p_count)
+        ok(step.p_count)
     }
 }
 
 impl Stream {
-    pub(crate) fn writer(limit: usize) -> Self {
-        let cursor = rv::rv_writer(limit.min(LIMIT) as u64);
+    // Start an empty, growable `sdl.Stream`.
+    pub(crate) fn writer(usize limit) -> Self {
+        let cursor = rv::rv_writer(limit.min(LIMIT) as int);
         Self(Arc::new(Mutex::new(Memory {
             data: Vec::new(),
             cursor,
         })))
     }
 
-    pub(crate) fn open(data: &[u8], mode: &str, limit: usize) -> Result<Self, String> {
-        let cursor = rv::rv_memory(data.len() as u64, mode.to_owned(), limit.min(LIMIT) as u64)?;
+    // Validate the mode and copy the initial bytes into an independently owned file.
+    pub(crate) fn open(&[u8] data, &str mode, usize limit) -> result<Self, text> {
+        let cursor = rv::rv_memory(len(data) as int, mode.to_owned(), limit.min(LIMIT) as int)?;
         let mut file = Memory {
             data: Vec::new(),
             cursor,
         };
-        file.allocate(data.len())?;
+        file.allocate(len(data))?;
         file.data.copy_from_slice(data);
-        Ok(Self(Arc::new(Mutex::new(file))))
+        ok(Self(Arc::new(Mutex::new(file))))
     }
 
+    // Recover ownership of the cursor even if a previous lock holder panicked.
     fn lock(&self) -> MutexGuard<'_, Memory> {
         self.0.lock().unwrap_or_else(|poison| poison.into_inner())
     }
 
-    pub(super) fn tell(&self) -> u64 {
+    // Read the zero-based position of the next byte.
+    pub(super) fn tell(&self) -> int {
         rv::rv_tell(self.lock().cursor)
     }
 
-    pub(super) fn size(&self) -> u64 {
+    // Report the logical file length independently of the current cursor.
+    pub(super) fn size(&self) -> int {
         rv::rv_stream_size(self.lock().cursor)
     }
 
-    pub(super) fn seek(&self, offset: i64, origin: String) -> Result<u64, String> {
+    // Move by a signed byte offset from `"start"`, `"current"` or `"end"`.
+    pub(super) fn seek(&self, i64 offset, text origin) -> result<int, text> {
         let mut file = self.lock();
         let next = rv::rv_seek(file.cursor, offset, origin)?;
         file.cursor.p_position = next;
-        Ok(next)
+        ok(next)
     }
 
+    // Take a snapshot of the entire file.
     pub(super) fn contents(&self) -> Arc<[u8]> {
         let file = self.lock();
         rv::rv_contents(file.cursor, View::Read(&file.data))
     }
 
-    pub(super) fn read(&self, count: u64) -> Arc<[u8]> {
+    // Read up to the requested count and advance only by the number of bytes returned.
+    pub(super) fn read(&self, int count) -> Arc<[u8]> {
         let mut file = self.lock();
         let (data, next) = rv::rv_read_bytes(file.cursor, View::Read(&file.data), count);
         file.cursor.p_position = next;
         data
     }
 
-    pub(super) fn read_exact(&self, count: u64) -> Result<Arc<[u8]>, String> {
+    // Consume exactly the requested number of bytes or return an error without moving the
+    // cursor.
+    pub(super) fn read_exact(&self, int count) -> result<Arc<[u8]>, text> {
         let mut file = self.lock();
         let (data, next) = rv::rv_read_exact(file.cursor, View::Read(&file.data), count)?;
         file.cursor.p_position = next;
-        Ok(data)
+        ok(data)
     }
 
-    pub(super) fn write(&self, data: &[u8]) -> Result<u64, String> {
+    // Serialize a byte write and allow the cursor to report a partial write.
+    pub(super) fn write(&self, &[u8] data) -> result<int, text> {
         self.lock().write(data, false)
     }
 
-    pub(super) fn read_uint(&self, format: String) -> Result<u64, String> {
+    // Read an unsigned integer.
+    pub(super) fn read_uint(&self, text format) -> result<int, text> {
         let mut file = self.lock();
         let (value, next) = rv::rv_read_uint(file.cursor, View::Read(&file.data), format)?;
         file.cursor.p_position = next;
-        Ok(value)
+        ok(value)
     }
 
-    pub(super) fn read_int(&self, format: String) -> Result<i64, String> {
+    // Read a signed, two’s complement word and sign-extend it to `i64`.
+    pub(super) fn read_int(&self, text format) -> result<i64, text> {
         let mut file = self.lock();
         let (value, next) = rv::rv_read_int(file.cursor, View::Read(&file.data), format)?;
         file.cursor.p_position = next;
-        Ok(value)
+        ok(value)
     }
 
-    pub(super) fn write_uint(&self, format: String, value: u64) -> Result<(), String> {
+    // Write an unsigned value with a specified byte order.
+    pub(super) fn write_uint(&self, text format, int value) -> result<(), text> {
         let mut word = [0; 8];
         let size = rv::rv_write_uint(format, value, Buffer::new(&mut word))?;
         self.lock().write(&word[..size as usize], true)?;
-        Ok(())
+        ok(())
     }
 
-    pub(super) fn write_int(&self, format: String, value: i64) -> Result<(), String> {
+    // Write an `i64` in a signed format.
+    pub(super) fn write_int(&self, text format, i64 value) -> result<(), text> {
         let mut word = [0; 8];
         let size = rv::rv_write_int(format, value, Buffer::new(&mut word))?;
         self.lock().write(&word[..size as usize], true)?;
-        Ok(())
+        ok(())
     }
 }

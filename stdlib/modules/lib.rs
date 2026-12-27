@@ -72,7 +72,10 @@ pub mod qr;
 pub mod raster;
 pub mod resample;
 #[cfg(feature = "graphics")]
-pub mod sdl;
+#[forbid(unsafe_code)]
+pub mod sdl {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/sdl_host_adapter.rs"));
+}
 pub mod seq;
 pub mod option;
 pub mod result;

@@ -14,7 +14,8 @@ in the index, including files under hidden, tracked directories.
 - [annotations.rv](annotations.rv) uses [the RustV scanner](../../docs/api/source.md)
   to find named functions, methods, trait declarations and host calls in
   [core](../../core/), [Lantern adapters](../../native/lantern/),
-  [engine callbacks](../../native/synchronous/) and the [portable SDL sources](../../stdlib/sdl/src/). Put a `//` description
+  [engine callbacks](../../native/synchronous/), [SDL adapters](../../stdlib/modules/sdl/README.md)
+  and [portable SDL sources](../../stdlib/sdl/src/). Put a `//` description
   immediately above the declaration, including its modifiers. Single-line
   native attributes may appear between the note and the signature. A callback
   type, quoted example or commented-out declaration adds no requirement.

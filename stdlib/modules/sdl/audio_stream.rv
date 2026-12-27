@@ -1,0 +1,28 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// A single writer owns each RustV recording for the duration of one push.
+use super::{policy, Arc, AudioSpec, AUDIO_MIB};
+use std::sync::Mutex;
+
+#[derive(Clone)]
+pub struct AudioStream(Arc<Mutex<policy::rv__Recording>>);
+
+impl AudioStream {
+    // Prepare a streaming conversion with the caller's frame limit and the host memory
+    // budget.
+    pub(crate) fn open(AudioSpec from, AudioSpec to, int limit) -> result<Self, text> {
+        let state = policy::rv_audio_stream(from, to, limit, AUDIO_MIB)?;
+        ok(Self(Arc::new(Mutex::new(state))))
+    }
+
+    // Hold one writer while converting a block and committing its new stream state.
+    pub(super) fn push(&self, option<Arc<[u8]>> data) -> result<Arc<[u8]>, text> {
+        let mut state = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        let (samples, next) = match data {
+            some(data) => policy::rv_push_audio(state.clone(), data),
+            none() => policy::rv_finish_audio(state.clone()),
+        }?;
+        *state = next;
+        ok(samples)
+    }
+}

@@ -410,6 +410,11 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/sdl_slices.rs build/sdl_slices-stage2.rs
 	build/rustv2 emit-sync --inline $(SDL_API) -o build/sdl_api-stage2.rs
 	cmp build/sdl_api.rs build/sdl_api-stage2.rs
+	@set -eu; for source in stdlib/modules/sdl/*.rv; do \
+	    name=sdl_host_$$(basename "$$source" .rv); \
+	    build/rustv2 project lower "$$source" >"build/$$name-stage2.rs"; \
+	    cmp "build/$$name.rs" "build/$$name-stage2.rs"; \
+	done
 	build/rustv2 emit-sync --slices core/audio/sound.rv core/music/notes.rv -o build/sound-stage2.rs
 	cmp build/sound.rs build/sound-stage2.rs
 	build/rustv2 emit-sync --slices core/lantern/light_pass.rv -o build/light_pass-stage2.rs

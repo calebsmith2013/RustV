@@ -236,6 +236,10 @@ NATIVE_ADAPTERS := build/hash_compare.rs build/task_buffer.rs build/task_set.rs 
 build/http_listener.rs build/http_server.rs: build/%.rs: stdlib/modules/http/%.rv
 build/hash_compare.rs: stdlib/modules/hash/hash_compare.rv
 build/net_host.rs build/socket_io.rs build/tls_client.rs: build/%.rs: stdlib/modules/net/%.rv
+# Shared between native programs, compiled games and the Playground.
+SDL_ADAPTERS := $(patsubst stdlib/modules/sdl/%.rv,build/sdl_host_%.rs,$(sort $(wildcard stdlib/modules/sdl/*.rv)))
+$(SDL_ADAPTERS): build/sdl_host_%.rs: stdlib/modules/sdl/%.rv
+NATIVE_ADAPTERS += $(SDL_ADAPTERS)
 $(NATIVE_ADAPTERS): build/rustv-import $(GENERATOR_RULES)
 	$(call emit_source,build/rustv-import --project lower $(filter %.rv,$^),,,stdout)
 
