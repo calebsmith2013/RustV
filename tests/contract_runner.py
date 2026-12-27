@@ -232,6 +232,7 @@ assert outputs["task_worker.rs"] == ["stdlib/modules/task/task_worker.rv"]
 assert outputs["task_clock.rs"] == ["stdlib/modules/task/task_clock.rv"]
 assert outputs["task_blocking.rs"] == ["stdlib/modules/task/task_blocking.rv"]
 assert outputs["task_children.rs"] == ["stdlib/modules/task/task_children.rv"]
+assert outputs["task_serial.rs"] == ["stdlib/modules/task/task_serial.rv"]
 assert outputs["blocking_jobs.rs"] == ["core/runtime/blocking_jobs.rv"]
 assert outputs["child_jobs.rs"] == ["core/runtime/child_jobs.rv"]
 assert outputs["task_error.rs"] == ["stdlib/modules/task/task_error.rv"]
@@ -1576,11 +1577,13 @@ impl<T: Writer> Writer for Buffer<T> {
     assert adapters["timeout"] == native.timeout
     # The private writer links to the same support.rv as other suites,
     # even without SDK probes. Give it its own build and replay process.
-    chosen = contracts.select(report["suites"], ["stdlib.blocking_dispatch", "stdlib.channel_errors", "stdlib.socket_io", "stdlib.web_adapters", "stdlib.bytes"])
+    chosen = contracts.select(report["suites"], ["stdlib.blocking_dispatch", "stdlib.serial_dispatch", "stdlib.channel_errors", "stdlib.socket_io", "stdlib.web_adapters", "stdlib.bytes"])
     batches = list(contracts.batches(chosen, "stdlib"))
-    assert all(len(group) == 1 for group in batches) and len(batches) == 5
+    assert all(len(group) == 1 for group in batches) and len(batches) == 6
     jobs, = [s for s in chosen if s["name"] == "stdlib.blocking_dispatch"]
     assert jobs["properties"] == ["test_blocking_queue_order"]
+    serial, = [s for s in chosen if s["name"] == "stdlib.serial_dispatch"]
+    assert serial["properties"] == ["test_serial_driver"]
     errors, = [s for s in chosen if s["name"] == "stdlib.channel_errors"]
     assert errors["properties"] == ["test_channel_error_ownership"]
     web, = [s for s in chosen if s["name"] == "stdlib.web_adapters"]
@@ -1591,6 +1594,9 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([wire], replay, None, frozen)
     assert wire["passed"], wire["error"]
     assert wire["results"]["test_socket_vector_prefix"]["inputs"] == 1
+    contracts.run_batch([serial], replay, None, frozen)
+    assert serial["passed"], serial["error"]
+    assert serial["results"]["test_serial_driver"]["inputs"] == 1
     assert adapters["library"]["executed"] == 0
     assert adapters["library"]["source_only"] == [
         "core/bytes/encoding_sync.rv/bytes", "core/bytes/encoding_sync.rv/text",

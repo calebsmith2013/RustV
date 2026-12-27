@@ -15,6 +15,15 @@ mod blocking {
     }
 }
 
+mod serial_driver {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/task_serial.rs"));
+
+    #[cfg(test)]
+    mod tests {
+        include!("tests/unit/serial.rs");
+    }
+}
+
 static EXECUTOR: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
 pub fn block_on<F: Future>(future: F) -> F::Output {
@@ -32,6 +41,9 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
 }
 
 pub async fn worker<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    if serial_driver::active() {
+        return work();
+    }
     blocking::execute(blocking::shared(), work).await
 }
 
@@ -54,7 +66,12 @@ pub use children::{join_tasks, ChildTask};
 
 pub async fn rv_sleep(ms: u64) {
     let _wait = trace::waiting("sleep", || None);
-    tokio::time::sleep(Duration::from_millis(ms)).await;
+    let duration = Duration::from_millis(ms);
+    if serial_driver::active() {
+        thread::sleep(duration);
+    } else {
+        tokio::time::sleep(duration).await;
+    }
 }
 pub async fn rv_print(text: String) {
     worker(move || println!("{text}")).await;

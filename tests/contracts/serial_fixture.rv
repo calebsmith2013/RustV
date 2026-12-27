@@ -1,0 +1,56 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+
+mod host {
+    use super::*;
+
+    // Drive a real standalone program on a fresh thread. Its timer and
+    // worker both have to succeed without an enclosing runtime.
+    pub async fn rv_serial_turns(int turns) -> result<int, text> {
+        std::thread::spawn(move || {
+            use std::{
+                process::ExitCode, sync::{Arc, atomic::{AtomicU64, Ordering}},
+                task::Poll, thread,
+            };
+            let completed = Arc::new(AtomicU64::new(0));
+            let count = completed.clone();
+            let status = rustv_std::prelude::serial::run_app(Box::pin(async move {
+                if tokio::runtime::Handle::try_current().is_ok() { return ExitCode::FAILURE; }
+                let worker = await_rust(rustv_std::worker(|| thread::current().id()));
+                if worker != thread::current().id() { return ExitCode::FAILURE; }
+                await_rust(rustv_std::rv_sleep(0));
+                let mut sender = None;
+                await_rust(std::future::poll_fn(|cx| {
+                    let index = count.fetch_add(1, Ordering::SeqCst);
+                    if index == turns { return Poll::Ready(()); }
+                    if index == 0 {
+                        let wake = cx.waker().clone();
+                        sender = Some(thread::spawn(move || wake.wake()));
+                    } else {
+                        cx.waker().wake_by_ref();
+                        cx.waker().wake_by_ref();
+                    }
+                    Poll::Pending
+                }));
+                if let Some(job) = sender { job.join().unwrap(); }
+                ExitCode::SUCCESS
+            }));
+            if status != ExitCode::SUCCESS { return err("serial execution left the caller".into()); }
+            ok(completed.load(Ordering::SeqCst))
+        }).join().map_err(|_| String::from("serial driver panicked"))?
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    if let err(issue) = runtime.block_on(rv_test_serial_driver()) {
+        eprintln!("{issue}");
+        eprintln!("FAILED  test_serial_driver");
+        return std::process::ExitCode::FAILURE;
+    }
+    eprintln!("ok  test_serial_driver");
+    std::process::ExitCode::SUCCESS
+}

@@ -1151,3 +1151,22 @@ fn test_child_joins_drain_failures() -> result<unit> {
         ok(())
     })
 }
+
+fn test_single_future_waits() -> result<unit> {
+    trials(|n| {
+        let turns = n%32;
+        let wakes = 1+draw(n,0)%11;
+        let mut polls = 0;
+        let mut waits = 0;
+        _drive_serial(|| {
+            polls += 1;
+            polls>turns
+        },|| {
+            waits += 1;
+            waits%wakes==0
+        });
+        test.equal(polls,turns+1);
+        test.equal(waits,turns*wakes);
+        ok(())
+    })
+}

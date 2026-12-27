@@ -40,20 +40,15 @@ pub fn rv_stderr(text: String) -> TaskFuture<()> {
 pub use super::children::schedule;
 
 // Selected only for standalone programs with one application future.
-// Timers and blocking operations still use Tokio. With no other runnable
-// RustV task, a console write can finish here without a worker handoff.
+// No other RustV task can run while this application sleeps or performs
+// a blocking operation. Drive it directly on the calling thread.
 pub mod serial {
     pub use super::*;
 
     pub fn run_app(
         main: std::pin::Pin<Box<dyn Future<Output = std::process::ExitCode>>>,
     ) -> std::process::ExitCode {
-        tokio::runtime::Builder::new_current_thread()
-            .max_blocking_threads(crate::blocking_policy::rv__blocking_limit() as usize)
-            .enable_all()
-            .build()
-            .expect("create RustV runtime")
-            .block_on(main)
+        crate::serial_driver::drive(main)
     }
 
     pub async fn rv_print(text: String) {

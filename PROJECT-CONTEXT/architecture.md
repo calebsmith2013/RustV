@@ -460,8 +460,14 @@ set and a file-wide `has_spawn` flag. Keep that flag separate from the
 per-function join list, which resets after each body. Include unused
 functions, nested callbacks and every source file. The standalone path
 imports `stdlib/prelude.rs`'s `serial` module by glob to preserve shadowing.
-It enters a current-thread Tokio runtime and writes to the console directly.
-Keep timers and the blocking pool available. Keep hosts, packages, tests,
+The RustV loop in `core/runtime/blocking_jobs.rv` polls one future. The
+adapter in `stdlib/modules/task/task_serial.rv` keeps a private pending bit
+and condition variable. A wake before the wait is retained, duplicate wakes
+coalesce, and a spurious return cannot poll the application. A thread-local
+guard restores the calling thread on unwind. The single future sleeps and
+does blocking work inline, including calls through stored functions. Run
+`python3 tests/stages/runtime_selection.py` and `python3 tools/contracts.py stdlib.serial_dispatch stdlib.task_policy`.
+Keep hosts, packages, tests,
 external dependencies, Lantern and modules outside the synchronous set on
 the shared scheduler. Check any new synchronous module for work that must
 run independently before adding it to that set.

@@ -1,0 +1,71 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Only the selected application drives this future. Other threads can
+// wake it but never poll it or inherit its synchronous worker policy.
+use std::{
+    cell::Cell, future::Future, sync::{Arc, Condvar, Mutex},
+    task::{Context, Poll, Wake, Waker},
+};
+
+std::thread_local! {
+    static RUNNING: Cell<bool> = const { Cell::new(false) };
+}
+
+struct Restore(bool);
+impl Drop for Restore {
+    // Restore the enclosing thread's policy even if the application panics.
+    fn drop(&mut self) { RUNNING.with(|flag| flag.set(self.0)); }
+}
+
+// Inline blocking calls only while driving the single application future.
+pub(super) fn active() -> bool { RUNNING.with(Cell::get) }
+
+#[derive(Default)]
+struct Signal {
+    pending: Mutex<bool>,
+    changed: Condvar,
+}
+
+impl Wake for Signal {
+    // Owned and borrowed wakers share one pending notification.
+    fn wake(self: Arc<Self>) { self.wake_by_ref(); }
+
+    // Remember a wake during a poll, before the driver starts its wait.
+    fn wake_by_ref(self: &Arc<Self>) {
+        let mut pending = self.pending.lock().unwrap();
+        if !*pending {
+            *pending = true;
+            self.changed.notify_one();
+        }
+    }
+}
+
+impl Signal {
+    // Check and suspend under the same lock. Never call application code
+    // under this lock, including a poll that wakes itself immediately.
+    fn wait(&self) -> bool {
+        let mut pending = self.pending.lock().unwrap();
+        if !*pending { pending = self.changed.wait(pending).unwrap(); }
+        std::mem::take(&mut *pending)
+    }
+}
+
+// Keep non-Send futures pinned on the caller and return their output by move.
+pub(super) fn drive<F: Future>(F main) -> F::Output {
+    let _restore = Restore(RUNNING.with(|flag| flag.replace(true)));
+    let signal = Arc::new(Signal::default());
+    let waker = Waker::from(signal.clone());
+    let mut context = Context::from_waker(&waker);
+    let mut future = std::pin::pin!(main);
+    let mut result = None;
+    super::blocking_policy::rv__drive_serial(|| {
+        match future.as_mut().poll(&mut context) {
+            Poll::Pending => false,
+            Poll::Ready(value) => {
+                result = Some(value);
+                true
+            }
+        }
+    }, || signal.wait());
+    result.expect("finished serial application")
+}

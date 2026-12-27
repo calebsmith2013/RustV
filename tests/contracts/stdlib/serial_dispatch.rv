@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// A single future may wake itself or wait for another thread.
+host fn serial_turns(int turns) -> result<int>;
+
+fn test_serial_driver() -> result<unit> {
+    trials(|n| {
+        let turns = n%23;
+        test.equal(serial_turns(turns)?,turns+1);
+        ok(())
+    })
+}

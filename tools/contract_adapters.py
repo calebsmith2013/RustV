@@ -7,11 +7,13 @@ import subprocess
 import contract_coverage
 
 BLOCKING = "stdlib.blocking_dispatch"
+SERIAL = "stdlib.serial_dispatch"
 CHANNEL = "stdlib.channel_errors"
 SOCKET = "stdlib.socket_io"
 WEB = "stdlib.web_adapters"
 HOST = {
     BLOCKING: "tests/contracts/blocking_fixture.rv",
+    SERIAL: "tests/contracts/serial_fixture.rv",
     CHANNEL: "tests/contracts/channel_fixture.rv",
     SOCKET: "tests/contracts/socket_fixture.rv",
     WEB: "tests/contracts/web_fixture.rv",
@@ -20,6 +22,8 @@ STREAM = "tests/contracts/web_stream.rv"
 MEDIA = "tests/contracts/web_media.rv"
 SOURCES = {
     BLOCKING: {"blocking.rs": "stdlib/modules/task/task_blocking.rv"},
+    # Run the SDK entry point itself. There is no separately lowered copy.
+    SERIAL: {},
     CHANNEL: {"errors.rs": "stdlib/modules/task/task_error.rv"},
     SOCKET: {"wire.rs": "stdlib/modules/net/socket_io.rv"},
     WEB: {

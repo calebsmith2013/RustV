@@ -27,3 +27,12 @@ fn _next_blocking_job(int busy, bool pending, bool interrupted) -> _Delivery {
     let remaining = if busy > 0 { busy - 1 } else { 0 };
     _Delivery::Retire(remaining, pending && remaining == 0)
 }
+
+// A standalone application has exactly one future. Poll it immediately,
+// then only after a notification. A spurious return from the host's wait
+// is not permission to advance the program.
+fn _drive_serial(mut fn() -> bool poll, mut fn() -> bool wait) {
+    while !poll() {
+        while !wait() {}
+    }
+}

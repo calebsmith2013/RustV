@@ -1071,8 +1071,9 @@ memory in KiB (largest individual process on Linux and macOS, otherwise
 A standalone native program can run on the calling thread if all its source
 files are RustV, it uses no `spawn` and it imports only
 [modules available to synchronous hosts](cli.md#list-available-imports).
-It can still suspend. Timers use the runtime and blocking operations can
-start a worker when needed. In this mode `print` and `stderr` write directly.
+It can still suspend. RustV waits for a wakeup on the calling thread.
+In this mode `sleep` pauses that thread, file operations run there and
+`print` and `stderr` write directly. The entry point starts no scheduler.
 The compiler makes the choice for the whole program. A child task in
 another file, a `std task` import, Lantern or a host integration keeps
 the shared scheduler.
