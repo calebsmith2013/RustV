@@ -1131,9 +1131,15 @@ Run `python3 tests/compiler/test_runner.py` and, after
 
 [The package](../stdlib/packages/volume_metrics/lib.rs) returns native paths
 for the existing `space_with_timeout` call. Enumeration runs on the SDK worker
-pool and never probes capacity. `native/sys.rs` reads the seven Unix
-capacity counters using `rustix::fs::statvfs`. Keep free and available
-counters distinct. `make check-system` links the SDK copy of `rustv_sys`
+pool and never probes capacity. Keep `mount_table.rs` in `bootstrap/system.rs` so coverage probes can
+use `rustv_std`. The dependency-free `rustv_sys` returns raw fields to
+the generated policy. `native/space.rs` reads the
+`statvfs` prefix directly. The six counters are 32 bits on macOS and 64
+bits on Linux. Use the large-file symbol on 32-bit GNU hosts. Check with
+`cc -std=c11 -fsyntax-only tests/programs/runtime/space_layout.c`.
+RustV preserves total free and caller-available counts, falls back to
+the block size for a missing fragment size and maps Windows byte counts
+to unit one. `make check-system` links the SDK copy of `rustv_sys`
 using `build/sdk-deps.list` so the probe harness runs the installed binding.
 Linux shares the RustV parser in
 [`core/system/mount_table.rv`](../core/system/mount_table.rv) with `mounts()`.

@@ -79,8 +79,21 @@ pub async fn rv_mounts() -> Result<RvList<RvMount>, String> {
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn query_space(path: &std::path::Path) -> Result<RvSpace, String> {
-    let [p_unit, p_blocks, p_free, p_available, p_files, p_files_free, p_files_available] =
-        rustv_sys::statvfs(path).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    let counts = {
+        let (block, fragment, [blocks, free, available, files, unused, usable]) =
+            rustv_sys::statvfs(path).map_err(|e| e.to_string())?;
+        mount_table::rustv::rv__space_unix(
+            block, fragment, blocks, free, available, files, unused, usable,
+        )
+    };
+    #[cfg(windows)]
+    let counts = {
+        let (available, total, free) =
+            rustv_sys::disk_free_space(path).map_err(|e| e.to_string())?;
+        mount_table::rustv::rv__space_windows(available, total, free)
+    };
+    let (p_unit, p_blocks, p_free, p_available, p_files, p_files_free, p_files_available) = counts;
     Ok(RvSpace {
         p_unit,
         p_blocks,

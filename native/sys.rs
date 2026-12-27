@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#[cfg(windows)]
 use std::{io, path::Path};
 
 #[cfg(target_os = "linux")]
@@ -6,20 +7,10 @@ mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::{filesystem_type, open_at};
 
-#[cfg(unix)]
-use std::{ffi::CString, os::unix::ffi::OsStrExt};
-
-// Use the SDK's existing Unix ABI binding. Preserve the path bytes and
-// the distinction between free counters and those available to this user.
-#[cfg(unix)]
-pub fn statvfs(path: &Path) -> io::Result<[u64; 7]> {
-    let name = CString::new(path.as_os_str().as_bytes())?;
-    let stats = rustix::fs::statvfs(name.as_c_str())?;
-    Ok([
-        stats.f_frsize, stats.f_blocks, stats.f_bfree, stats.f_bavail,
-        stats.f_files, stats.f_ffree, stats.f_favail,
-    ])
-}
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod space;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use space::query as statvfs;
 
 #[cfg(windows)]
 #[link(name = "kernel32")]
@@ -33,7 +24,7 @@ unsafe extern "system" {
 }
 
 #[cfg(windows)]
-pub fn statvfs(path: &Path) -> io::Result<[u64; 7]> {
+pub fn disk_free_space(path: &Path) -> io::Result<(u64, u64, u64)> {
     use std::os::windows::ffi::OsStrExt;
 
     // The Win32 call accepts directories. Resolve file symlinks before
@@ -53,5 +44,5 @@ pub fn statvfs(path: &Path) -> io::Result<[u64; 7]> {
     if ok == 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok([1, total, free, available, 0, 0, 0])
+    Ok((available, total, free))
 }

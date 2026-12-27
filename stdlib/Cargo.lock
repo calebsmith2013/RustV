@@ -792,9 +792,6 @@ dependencies = [
 [[package]]
 name = "rustv_sys"
 version = "0.1.0"
-dependencies = [
- "rustix",
-]
 
 [[package]]
 name = "rustv_temp"

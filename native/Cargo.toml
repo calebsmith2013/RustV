@@ -6,6 +6,3 @@ license = "GPL-3.0-only"
 
 [lib]
 path = "sys.rs"
-
-[target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["fs"] }

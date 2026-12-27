@@ -82,3 +82,23 @@ fn test_space_admission() -> result<unit> {
         ok(())
     })
 }
+
+fn test_space_units_and_quotas() -> result<unit> {
+    trials(|n| {
+        let size = 1+draw(n,0)%32768;
+        let total = draw(n,1);
+        let free = draw(n,2);
+        let quota = draw(n,3);
+        let files = draw(n,4);
+        let unused = draw(n,5);
+        let usable = draw(n,6);
+        test.equal(_space_unix(size,0,total,free,quota,files,unused,usable),
+                   (size,total,free,quota,files,unused,usable));
+        test.equal(_space_unix(size,size+1,total,free,quota,files,unused,usable),
+                   (size+1,total,free,quota,files,unused,usable));
+        test.equal(_space_windows(quota,total,free),(1,total,free,quota,0,0,0));
+        test.equal(_space_windows(0,18446744073709551615,1),
+                   (1,18446744073709551615,1,0,0,0,0));
+        ok(())
+    })
+}

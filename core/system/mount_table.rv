@@ -115,3 +115,17 @@ fn _reserve_probe(int milliseconds, fn() -> int current,
         active = next;
     }
 }
+
+// Unix counts are expressed in fragment units. A Linux filesystem can
+// omit that unit, in which case the ordinary block size applies.
+fn _space_unix(int block, int fragment, int blocks, int free, int available,
+               int files, int unused, int usable) -> (int,int,int,int,int,int,int) {
+    let unit = if fragment==0 { block } else { fragment };
+    (unit,blocks,free,available,files,unused,usable)
+}
+
+// GetDiskFreeSpaceExW reports bytes, in caller-available, total, free
+// order. No inode counters are supplied on this path.
+fn _space_windows(int available, int total, int free) -> (int,int,int,int,int,int,int) {
+    (1,total,free,available,0,0,0)
+}
