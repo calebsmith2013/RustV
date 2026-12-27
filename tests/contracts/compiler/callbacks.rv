@@ -191,6 +191,13 @@ fn test_callback_emission_ranges() -> result<unit> {
         let tuple = if arity == 0 { "()" } else { "("+args+",)" };
         let call = "async |"+args+"| "+p+".rv_invoke("+tuple+").await";
         let no_scan = || { test.expect(false,"scanned a callback without forwarding it"); false };
+        // A draw-only run can miss both special tuple spellings.
+        // Use the generated handler name in each boundary call.
+        for (count,want) in [(0,"async || "+p+".rv_invoke(()).await"),
+                             (1,"async |arg0| "+p+".rv_invoke((arg0,)).await")] {
+            test.equal(native_callback(name,count),want);
+            test.equal(callback_pass(name,count,true,false,false,false,no_scan),(want,false));
+        }
         test.equal(_callback_names(arity),args);
         // Assemble the comma list independently of the emitter's join.
         let slots = if arity == 0 { "" } else { "_" + text.repeat(",_",arity-1) };

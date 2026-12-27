@@ -2250,7 +2250,11 @@ decision is correct. The emitted code checks live in `tests/stages/decimal_text.
 For `compiler/callbacks.rv` and `compiler/catalog.rv`, run
 `python3 tools/contracts.py compiler.callbacks compiler.catalog --stage 2 --cases 256 --seed 1113271 --measure-stdlib`.
 `test_callback_emission_ranges` checks native tuple punctuation in the
-trial body. `test_catalog_callback_bounds` keeps the constructor's
+trial body. Always pass the generated name with zero and one argument
+as well as the sampled arity. Before this change the empty tuple branch
+in `native_callback` ran only in a fixed example with
+`python3 tools/contracts.py compiler.callbacks --stage 2 --seed 1528137 --from-draw 0 --cases 128 --measure-stdlib`.
+`test_catalog_callback_bounds` keeps the constructor's
 field callbacks unreachable and checks subtraction on synthetic slot
 counts without building a list of that length. Check the trial line and
 branch totals separately from the fixed examples.

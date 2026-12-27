@@ -4599,8 +4599,10 @@ module that imports both and still uses text. The compiler should skip
 the fixed-point scan once it finds a text reference.
 
 `test_callback_emission_ranges` compares the emitted argument list for
-native, borrowed and forwarded callbacks. Replay `0` for an empty tuple
-or `1` for the required comma after a single argument.
+native, borrowed and forwarded callbacks. Each trial checks the empty
+tuple and the required comma after a single argument, even when the
+generated arity is larger. Replay `18446744073709551615` to check a
+256-argument callback in the same trial.
 `test_catalog_callback_bounds` checks the first and last uppercase ASCII
 letters, nonletters, empty names and a signature whose part count equals
 the largest `int`. The compiler should skip all constructor fields.
