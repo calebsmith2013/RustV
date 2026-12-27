@@ -1,0 +1,57 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The per-user shortcut for timers installed with login activation.
+use super::*;
+use std::os::windows::ffi::OsStrExt;
+
+mod shell {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_service_shell.rs"));
+}
+
+// Resolve the current user's Startup shortcut for this timer.
+pub(super) fn login_path(&str name) -> io::Result<PathBuf> {
+    let appdata = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or_else(|| io::Error::other("Startup activation requires an absolute APPDATA"))?;
+    ok(appdata
+        .join("Microsoft/Windows/Start Menu/Programs/Startup")
+        .join(format!("RustV {name}.lnk")))
+}
+
+// Create the parent directory for a login shortcut.
+pub(super) fn prepare_login(&Path file) -> io::Result<()> {
+    fs::create_dir_all(ok_or(file.parent(), io::ErrorKind::InvalidInput)?)
+}
+
+// Read an existing shortcut after checking its file type and identity.
+pub(super) fn login_file(&Path file, &str name) -> io::Result<option<list<u8>>> {
+    let metadata = match fs::symlink_metadata(file) {
+        err(e) if e.kind() == io::ErrorKind::NotFound => return ok(none()),
+        result => result?,
+    };
+    rustv::rv__shortcut_check(metadata.is_file(), len(metadata), name.to_owned(), || {
+        shell::description(file).ok()
+    })
+    .map_err(|message| io::Error::new(io::ErrorKind::AlreadyExists, message))?;
+    fs::read(file).map(Some)
+}
+
+// Create a shortcut in a temporary directory and return the serialized bytes.
+pub(super) fn login_contents(
+    &Path root,
+    &Path exe,
+    &str name,
+    RvList<PathBuf> args,
+) -> io::Result<list<u8>> {
+    let temp = rustv_temp::Entry::directory(root, ".tmp")?;
+    let file = temp.path().join("startup.lnk");
+    let description = rustv::rv__shortcut_description(name.to_owned());
+    let units = args
+        .elements()
+        .map(|arg| rustv::RvList::new(arg.as_os_str().encode_wide().collect()));
+    let argv = rustv::rv__shortcut_args(rustv::RvList::new(units.collect()))
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    shell::save(&file, exe, &description, argv.as_slice())?;
+    fs::read(file)
+}

@@ -12,7 +12,7 @@
 #include <wincrypt.h>
 #include <stddef.h>
 
-// platform/tcp_open.rs passes either of these records to connect.
+// platform/tcp_open.rv passes either of these records to connect.
 _Static_assert(AF_INET == 2 && SOCK_STREAM == 1, "TCP stream kind");
 _Static_assert(sizeof(struct sockaddr_in) == 16 && sizeof(struct sockaddr_in6) == 28, "TCP addresses");
 _Static_assert(offsetof(struct sockaddr_in, sin_port) == 2 && offsetof(struct sockaddr_in, sin_addr) == 4, "IPv4 address");

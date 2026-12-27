@@ -12,6 +12,6 @@ their owning modules gives them access to private state.
 | [Queue](task_queue.rv), [set](task_set.rv) and [jobs](task_jobs.rv) | Pending work, completion and result ownership |
 | [Worker](task_worker.rv) | Worker identity, wakeups and shutdown |
 
-See the [native test guide](../../../../stdlib/modules/tests/unit/README.md)
+See the [native test guide](../modules/README.md)
 for the module test command and the [verification guide](../../../../PROJECT-CONTEXT/verification.md)
 for replay checks.

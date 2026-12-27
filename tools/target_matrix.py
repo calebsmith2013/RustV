@@ -88,7 +88,7 @@ def generate(api, worker):
     add("module", "host", "--S--", "host")
 
     # These modules expose a strict subset of their native exports.
-    client = exports("stdlib/modules/http.rs") | exports("stdlib/modules/http/http_client.rs")
+    client = exports("stdlib/modules/http/http.rv") | exports("stdlib/modules/http/http_client.rv")
     client.update(name for name, *_ in rustv_exports(ROOT / "core/http/http_client.rv"))
     seeded = {name for source in ("random", "seeded")
               for name, *_ in rustv_exports(core_source(source))}

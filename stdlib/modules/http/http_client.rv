@@ -1,0 +1,467 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Reusable outbound requests and a shared, bounded response cursor.
+use super::{byte, policy::rustv as policy};
+use crate::task_channels::{rv_cancel, rv_cancellation, until, Cancellation};
+use rustv_std::{prelude::TaskFuture, RvList};
+use std::{sync::Arc, time::Duration};
+use crate::task_gate::{Mutex, MutexGuard, Permit, Semaphore};
+use crate::task_clock::timeout_at;
+use rustv_std::budget::{now, Instant};
+
+#[derive(Clone)]
+pub struct Client {
+    Pool transport,
+    Arc<Semaphore> slots,
+    Duration timeout,
+}
+
+// Create a client after validating the active request limit and timeout.
+pub fn rv_client(int maximum_active, int timeout_ms) -> TaskFuture<result<Client, text>> {
+    Box::pin(async move {
+        let limit = policy::rv_client(
+            maximum_active,
+            timeout_ms,
+            usize::MAX as int,
+            Semaphore::MAX_PERMITS as int,
+            |ms| is_some(now().checked_add(Duration::from_millis(ms))),
+        )? as usize;
+        let timeout = Duration::from_millis(timeout_ms);
+        ok(Client {
+            transport: Pool::new(some(maximum_active)),
+            slots: Arc::new(Semaphore::new(limit)),
+            timeout,
+        })
+    })
+}
+
+mod connection {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_http_connection.rs"));
+}
+use connection::{Incoming, Pool};
+
+#[allow(unused, nonstandard_style)]
+mod requests {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+
+    mod host {
+        use super::super::{byte, policy, Client, Pool, Stream};
+        use super::rv__Wire as Wire;
+        use crate::url::{rustv::rv__url_peer, Value};
+        use rustv_std::{prelude::TaskFuture, RvList};
+        use std::{sync::Arc, time::Duration};
+        use crate::task_clock::timeout_at;
+        use rustv_std::budget::now;
+
+        // Check an HTTP field name against the shared stream grammar.
+        pub(super) async fn rv_valid_name(text name) -> bool {
+            await_rust(crate::http_stream::rv__name(name))
+        }
+
+        // Apply the policy for caller-supplied sensitive headers.
+        pub(super) async fn rv_allowed_header(text name) -> result<bool, text> {
+            policy::rv__sensitive_header(name)
+        }
+
+        // Check the target scheme, host and user information against request restrictions.
+        pub(super) async fn rv_check_target(
+            Value value,
+            bool anonymous,
+            bool secure,
+        ) -> result<(), text> {
+            let (scheme, host, credentials) = crate::url::rustv::rv__url_request(value);
+            if anonymous {
+                policy::rv__public_target(scheme, host, credentials, secure)
+            } else {
+                policy::rv__request_target(scheme, host, credentials)
+            }
+        }
+
+        // Extract the authority, request path and connection parameters for a URL.
+        pub(super) async fn rv_peer(Value value) -> (text, text, text, int, bool) {
+            let peer = rv__url_peer(value);
+            (
+                peer.p_authority,
+                peer.p_target,
+                peer.p_hostname,
+                peer.p_port,
+                peer.p_tls,
+            )
+        }
+
+        // Append the supplied query entries to the existing target.
+        pub(super) async fn rv_with_query(Value value, text name, text data) -> Value {
+            let query = policy::rv__append_query(
+                crate::url::rustv::rv__url_query(value.clone()),
+                |i| byte(&name, i),
+                |i| byte(&data, i),
+            );
+            crate::url::rustv::rv__url_queried(value, query)
+        }
+
+        // Encode a list of fields as form data.
+        pub(super) async fn rv_form_data(RvList<(text, text)> entries) -> text {
+            let fields = entries.as_slice();
+            policy::rv__form_body(len(fields) as int, |i, value, j| {
+                let pair = &fields[i as usize];
+                byte(if value { &pair.1 } else { &pair.0 }, j)
+            })
+        }
+
+        // Look up the target for a relation in a Link field.
+        pub(super) async fn rv_link_target(text value, text relation) -> option<text> {
+            policy::rv__link_target(|i| byte(&value, i), |i| byte(&relation, i))
+        }
+
+        // Return the response headers retained by the stream.
+        pub(super) async fn rv_fields(Stream stream) -> RvList<(text, text)> {
+            stream.headers
+        }
+
+        // Decode response bytes as UTF-8 with replacement for invalid sequences.
+        pub(super) async fn rv_read_lossy(Arc<[u8]> data) -> text {
+            String::from_utf8_lossy(&data).into_owned()
+        }
+
+        // Evaluate the retry policy against response headers and the current time.
+        pub(super) async fn rv_retry_delay(
+            int status,
+            bool all,
+            int delay,
+            option<int> now,
+            option<text> after,
+            option<text> remaining,
+            option<text> reset,
+        ) -> option<int> {
+            policy::rv__retry_delay(status, all, delay, now, after, remaining, reset)
+        }
+
+        // Start a client request under one deadline for admission and exchange.
+        pub(super) fn rv_open_request(
+            Client client,
+            Wire wire,
+            int maximum,
+        ) -> TaskFuture<result<Stream, text>> {
+            Box::pin(async move {
+                let deadline = now()
+                    .checked_add(client.timeout)
+                    .ok_or("invalid HTTP timeout")?;
+                let slot = timeout_at(deadline, client.slots.acquire_owned())
+                    .await
+                    .map_err(|_| super::super::TIMEOUT)?
+                    .ok_or("HTTP client unavailable")?;
+                super::super::open(client.transport, wire, maximum, deadline, some(slot))
+                    .await
+                    .map_err(|e| e.0)
+            })
+        }
+
+        // Open a bounded GET using the shared connection pool.
+        pub(super) fn rv_start_get(
+            Wire wire,
+            int maximum,
+            int timeout_ms,
+        ) -> TaskFuture<result<Stream, (text, bool)>> {
+            Box::pin(async move {
+                let deadline = now()
+                    .checked_add(Duration::from_millis(timeout_ms))
+                    .ok_or_else(|| ("request timeout is too large".into(), false))?;
+                await_rust(super::super::open(Pool::shared(), wire, maximum, deadline, none()))
+            })
+        }
+    }
+
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/http_client.rs"));
+}
+
+pub use requests::{
+    rv_bytes_body, rv_form_body, rv_get, rv_get_public_bytes, rv_get_retry, rv_get_retry_all,
+    rv_get_text, rv_header, rv_header_values, rv_json_body, rv_link, rv_open, rv_query,
+    rv_read_json, rv_request, rv_send, rv_set_header, rv_stream_header, rv_text_body,
+};
+pub type Call = requests::rv_Call;
+pub type Response = requests::rv_Response;
+use requests::rv__Wire;
+
+struct Download {
+    Incoming response,
+    Instant deadline,
+    int remaining,
+    option<Permit> _slot,
+}
+
+struct Cursor {
+    option<Download> live,
+    // Received chunks stay here until a read returns successfully. Dropping
+    // a pending reader must not consume bytes on behalf of the next one.
+    list<u8> buffered,
+    usize start,
+    option<text> failure,
+}
+
+#[derive(Clone)]
+pub struct Stream {
+    pub int p_status,
+    pub option<int> p_length,
+    RvList<(text, text)> headers,
+    Arc<Mutex<Cursor>> cursor,
+    Cancellation stop,
+}
+
+const TIMEOUT: &str = "HTTP request timed out";
+const CLOSED: &str = "HTTP response closed";
+
+// Exchange the request and attach the live response to its stream state.
+async fn open(
+    Pool pool,
+    rv__Wire wire,
+    int maximum,
+    Instant deadline,
+    option<Permit> slot,
+) -> result<Stream, (text, bool)> {
+    if now() >= deadline {
+        return err((TIMEOUT.to_owned(), true));
+    }
+    let response = timeout_at(deadline, Incoming::start(pool, wire))
+        .await
+        .map_err(|_| (TIMEOUT.to_owned(), true))??;
+    // A retryable status can take precedence over a large declared body.
+    // For a streaming call, reject the length before returning the cursor.
+    let length = response.length;
+    policy::rv__response_limit(is_some(slot), length, maximum)
+        .map_err(|error| (error, false))?;
+    let status = response.head.p_status;
+    let headers = response.head.p_fields.clone();
+    let live = (!response.complete()).then_some(Download {
+        response,
+        deadline,
+        remaining: maximum,
+        _slot: slot,
+    });
+    ok(Stream {
+        p_status: status,
+        p_length: length,
+        headers,
+        cursor: Arc::new(Mutex::new(Cursor {
+            live,
+            buffered: Vec::new(),
+            start: 0,
+            failure: none(),
+        })),
+        stop: await_rust(rv_cancellation()),
+    })
+}
+
+impl Cursor {
+    // Discard the live response and buffered bytes while retaining the reason for failure.
+    fn fail(&mut self, text error) -> text {
+        self.live = none();
+        self.buffered = Vec::new();
+        self.start = 0;
+        self.failure = some(error.clone());
+        error
+    }
+
+    // Retrieve another body segment unless the stream failed or was cancelled.
+    async fn pull(&mut self, &Cancellation stop) -> result<bool, text> {
+        if let some(reason) = &self.failure {
+            return err(reason.clone());
+        }
+        let some(job) = self.live.as_mut() else {
+            return ok(false);
+        };
+        if now() >= job.deadline {
+            return err(self.fail(TIMEOUT.into()));
+        }
+        let frame = await_rust(until(stop, timeout_at(job.deadline, job.response.chunk(job.remaining))));
+        let (bytes, remaining) = match frame {
+            none() => return err(self.fail(CLOSED.into())),
+            some(err(_)) => return err(self.fail(TIMEOUT.into())),
+            some(ok(err(e))) => return err(self.fail(e)),
+            some(ok(ok(none()))) => {
+                self.live = none();
+                return ok(false);
+            }
+            some(ok(ok(some(chunk)))) => chunk,
+        };
+        if is_err(self.buffered.try_reserve(len(bytes))) {
+            return err(self.fail("response too large for memory".into()));
+        }
+        self.buffered.extend_from_slice(&bytes);
+        match remaining {
+            some(left) => job.remaining = left,
+            none() => self.live = none(),
+        }
+        ok(true)
+    }
+}
+
+use requests::{rv__ChunkStep as ChunkStep, rv__Release as Release};
+use rustv_std::RvAction;
+
+struct Chunks<'a> {
+    &'a Stream stream,
+    option<MutexGuard<'a, Cursor>> cursor,
+}
+
+impl RvAction<(ChunkStep,), result<int, text>> for Chunks<'_> {
+    // Perform one cursor operation requested by the chunk reader.
+    async fn rv_invoke(&mut self, (step,): (ChunkStep,)) -> result<int, text> {
+        match step {
+            ChunkStep::v_Inspect => self.cursor = some(await_rust(self.stream.cursor.lock())),
+            ChunkStep::v_Pull => {
+                await_rust(self.cursor.as_mut().expect("locked cursor").pull(&self.stream.stop))?;
+            }
+        }
+        let cursor = self.cursor.as_ref().expect("locked cursor");
+        ok((len(cursor.buffered) - cursor.start) as int)
+    }
+}
+
+// Consume at most the requested number of body bytes.
+pub fn rv_read_chunk(
+    Stream stream,
+    int maximum,
+) -> TaskFuture<result<option<Arc<[u8]>>, text>> {
+    Box::pin(async move {
+        let mut read = Chunks { stream: &stream, cursor: none() };
+        let some((size, drained)) = await_rust(requests::rv_read_chunk(maximum, &mut read))? else {
+            return ok(none());
+        };
+        let mut cursor = read.cursor.expect("locked cursor");
+        let end = cursor.start + size as usize;
+        let data = Arc::from(&cursor.buffered[cursor.start..end]);
+        if drained {
+            clear(cursor.buffered);
+            cursor.start = 0;
+        } else {
+            cursor.start = end;
+        }
+        ok(some(data))
+    })
+}
+
+struct Body<'a, T> {
+    MutexGuard<'a, Cursor> cursor,
+    &'a Cancellation stop,
+    fn(list<u8>) -> result<T, text> finish,
+}
+
+impl<T> RvAction<(bool,), result<option<T>, text>> for Body<'_, T> {
+    // Compact the consumed prefix when requested and advance the body reader.
+    async fn rv_invoke(&mut self, (compact,): (bool,)) -> result<option<T>, text> {
+        if compact {
+            let start = std::mem::take(&mut self.cursor.start);
+            self.cursor.buffered.drain(..start);
+        }
+        if await_rust(self.cursor.pull(self.stop))? {
+            return ok(none());
+        }
+        (self.finish)(std::mem::take(&mut self.cursor.buffered)).map(Some)
+    }
+}
+
+// Collect the remaining body as bytes.
+pub fn rv_read_bytes(Stream stream) -> TaskFuture<result<Arc<[u8]>, text>> {
+    Box::pin(async move {
+        let mut body = Body {
+            cursor: await_rust(stream.cursor.lock()),
+            stop: &stream.stop,
+            finish: |data| ok(Arc::from(data)),
+        };
+        await_rust(requests::rv_read_bytes(&mut body))
+    })
+}
+
+// Read the remaining body through the text decoder.
+pub fn rv_read_text(Stream stream) -> TaskFuture<result<text, text>> {
+    Box::pin(async move {
+        let mut body = Body {
+            cursor: await_rust(stream.cursor.lock()),
+            stop: &stream.stop,
+            finish: |data| String::from_utf8(data).map_err(|e| e.to_string()),
+        };
+        await_rust(requests::rv_read_text(&mut body))
+    })
+}
+
+impl RvAction<(Release,), ()> for Stream {
+    // Wake a pending read or discard the remaining stream state during close.
+    async fn rv_invoke(&mut self, (step,): (Release,)) {
+        match step {
+            Release::v_Wake => { await_rust(rv_cancel(self.stop.clone())); }
+            Release::v_Discard(reason) => {
+                await_rust(self.cursor.lock()).fail(reason);
+            }
+        }
+    }
+}
+
+// Release the response stream and signal waiting readers.
+pub fn rv_close(Stream stream) -> TaskFuture<()> {
+    Box::pin(async move {
+        let mut stream = stream;
+        await_rust(requests::rv_close(&mut stream))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use rustv_std::{block_on, RvList};
+    // Evaluate a retry response against the fixed test clock.
+    fn retry(int status, &[(&str, &str)] headers, bool all) -> option<int> {
+        let fields = RvList::new(
+            headers
+                .iter()
+                .map(|&(key, value)| (key.to_owned(), value.to_owned()))
+                .collect(),
+        );
+        block_on(super::requests::rv__retry(
+            status,
+            fields,
+            all,
+            2,
+            some(784111687),
+        ))
+    }
+
+    // Check numeric and date-based retry delays without relying on wall time.
+    #[test]
+    fn retry_waits_at_a_fixed_clock() {
+        for (value, expected) in [
+            ("90", 90),
+            ("90xyz", 90),
+            ("21601", 21600),
+            ("9223372036854775808", 2),
+            ("Sun, 06 Nov 1994 08:49:37 GMT", 90),
+            ("Sunday, 06-Nov-94 08:49:37 GMT", 90),
+            ("Sun Nov  6 08:49:37 1994", 90),
+            ("Sun, 06 Nov 1994 08:46:37 GMT", 2),
+            ("0", 2),
+            ("1", 2),
+            ("bad", 2),
+            ("-1", 2),
+            ("18446744073709551616", 2),
+        ] {
+            let headers = [("retry-after", value)];
+            assert_eq!(retry(429, &headers, true), Some(expected), "{value}");
+            assert_eq!(retry(403, &headers, true), Some(2));
+            assert_eq!(retry(302, &headers, true), None);
+        }
+        let mut headers = list![
+            ("x-ratelimit-remaining", "0"),
+            ("x-ratelimit-reset", "784111697"),
+        ];
+        assert_eq!(retry(403, &headers, false), Some(10));
+        push(headers, ("retry-after", "31"));
+        assert_eq!(retry(429, &headers, false), None);
+        push(headers, ("retry-after", " 12extra "));
+        assert_eq!(retry(429, &headers, false), None);
+        assert_eq!(retry(429, &headers, true), Some(12));
+        headers.truncate(2);
+        push(headers, ("retry-after", "�"));
+        assert_eq!(retry(429, &headers, false), None);
+        assert_eq!(retry(429, &headers, true), Some(2));
+    }
+}

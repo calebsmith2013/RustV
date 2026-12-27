@@ -5,7 +5,11 @@ edition = "2021"
 license = "GPL-3.0-only"
 
 [lib]
-path = "lib.rs"
+path = "../../bootstrap/native_library.rs"
+
+[[test]]
+name = "portable"
+path = "../../bootstrap/native_test.rs"
 
 # Integration with a caller-owned executor is a separate test target.
 [[test]]

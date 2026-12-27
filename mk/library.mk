@@ -323,10 +323,15 @@ MODULE_INPUTS := $(addprefix stdlib/modules/,$(file <$(MODULE_LIST)))
 MODULE_HOSTS := $(addprefix host_,$(basename $(notdir $(MODULE_INPUTS))))
 MODULE_BINDINGS := $(addprefix build/,$(addsuffix .rs,$(MODULE_HOSTS)))
 $(foreach src,$(MODULE_INPUTS),$(eval build/host_$(notdir $(basename $(src))).rs: $(src) $(MODULE_LIST)))
-MODULE_FIXTURES := $(sort $(wildcard tests/programs/runtime/adapters/*.rv tests/programs/runtime/tasks/*.rv))
+MODULE_FIXTURES := $(sort $(wildcard tests/programs/runtime/adapters/*.rv tests/programs/runtime/tasks/*.rv) \
+    tests/programs/runtime/modules/tcp_stream.rv tests/programs/runtime/modules/socket_io.rv)
 MODULE_TESTS := $(addprefix build/host_,$(addsuffix .rs,$(basename $(notdir $(MODULE_FIXTURES)))))
 $(foreach src,$(MODULE_FIXTURES),$(eval build/host_$(notdir $(basename $(src))).rs: $(src)))
-NATIVE_ADAPTERS += $(MODULE_BINDINGS) $(MODULE_TESTS)
+build/http_component.rs: stdlib/http_component.rv
+build/rustv_modules.rs: stdlib/modules/lib.rv
+build/standalone.rs: stdlib/modules/standalone.rv
+build/rustv_modules_test_portable.rs: tests/programs/runtime/modules/portable.rv
+NATIVE_ADAPTERS += $(MODULE_BINDINGS) $(MODULE_TESTS) build/http_component.rs build/rustv_modules.rs build/rustv_modules_test_portable.rs build/standalone.rs
 
 # Native, standalone and browser programs share the value adapters.
 VALUE_HOSTS := bounds_host error_host host_sha256_stream byte_host byte_pairs byte_search_host byte_storage byte_segments text_values text_storage \

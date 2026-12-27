@@ -17,7 +17,7 @@ from package_portable_release import archive_kit, sha256
 
 fixture = {"bin/rustv": b"#!/bin/sh\n", "bin/rustv.exe": b"MZ" + bytes(range(256)) * 500,
            "files/" + "long " * 29 + "name": b"hello\n", "notes/\u2600.txt": b"",
-           "modules/lib.rs": b"fn main() {}\n"}
+           "modules/lib.rv": b"fn main() {}\n"}
 
 
 def create(work, stamp, names):

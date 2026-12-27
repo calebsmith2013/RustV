@@ -1,0 +1,72 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Windows stream creation and nonblocking TCP connect calls.
+use super::*;
+use std::os::windows::io::{AsRawSocket, FromRawSocket, RawSocket};
+
+#[link(name = "ws2_32")]
+unsafe extern "system" {
+    // Allocate a Winsock socket with the requested protocol and flags.
+    fn WSASocketW(
+        c_int family,
+        c_int kind,
+        c_int protocol,
+        *mut c_void info,
+        u32 group,
+        u32 flags,
+    ) -> RawSocket;
+    // Start a Winsock connection to a native socket address.
+    fn connect(RawSocket socket, *const c_void address, c_int length) -> c_int;
+    // Read the last Winsock error for this thread.
+    fn WSAGetLastError() -> c_int;
+}
+
+// Wrap the most recent Winsock error as an I/O error.
+fn last_error() -> io::Error {
+    // SAFETY: call immediately after the failing Winsock operation.
+    io::Error::from_raw_os_error(unsafe { WSAGetLastError() })
+}
+
+// Initialize Winsock and allocate a TCP socket for the selected address family.
+pub(super) fn open(c_int family) -> io::Result<TcpStream> {
+    // Establish the standard library's Winsock session and the
+    // poll control pair even on a program's first numeric dial.
+    crate::socket_ready::initialize()?;
+    const OVERLAPPED: u32 = 1;
+    const NO_HANDLE_INHERIT: u32 = 0x80;
+    // SAFETY: no provider info or socket group is passed.
+    let raw = unsafe {
+        WSASocketW(
+            family,
+            STREAM,
+            0,
+            std::ptr::null_mut(),
+            0,
+            OVERLAPPED | NO_HANDLE_INHERIT,
+        )
+    };
+    if raw == !0 {
+        return err(last_error());
+    }
+    // SAFETY: Winsock returned a fresh stream owned by this call.
+    ok(unsafe { TcpStream::from_raw_socket(raw) })
+}
+
+// Start connecting and translate in-progress status into a pending result.
+pub(super) fn begin(
+    &TcpStream stream,
+    *const c_void data,
+    usize len,
+) -> io::Result<bool> {
+    // SAFETY: data and length refer to the complete local address
+    // value. Winsock does not retain the pointer.
+    if unsafe { connect(stream.as_raw_socket(), data, len as c_int) } == 0 {
+        return ok(false);
+    }
+    let issue = last_error();
+    if issue.kind() == io::ErrorKind::WouldBlock {
+        ok(true)
+    } else {
+        err(issue)
+    }
+}

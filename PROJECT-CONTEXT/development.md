@@ -104,7 +104,7 @@ requiring either browser.
 The full Linux SDK packager excludes `usr/bin/pdfdetach` and its `bin` alias
 because the 0.0.9 Debian bundle includes a version affected by
 [CVE-2026-131842](https://security-tracker.debian.org/tracker/CVE-2026-131842).
-`stdlib/modules/document.rs` uses `pdftotext`. The bundled Poppler
+`stdlib/modules/document/document.rv` uses `pdftotext`. The bundled Poppler
 libraries and previous archives are unchanged. Run `python3 tests/sdk/package_engines.py` for the archive filter and
 `make check-sdk-linux-full` for the distributed archive and PDF conversion.
 

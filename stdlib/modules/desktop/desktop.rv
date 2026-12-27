@@ -1,0 +1,310 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Single-application display owned by the SDK. Qt LinuxFB drives a selected
+// console framebuffer directly. Offscreen snapshots use the same form renderer.
+use rustv_std::{prelude::TaskFuture, worker};
+use std::{
+    fs,
+    io::{self, BufRead, BufReader},
+    path::{Path, PathBuf},
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    sync::{Arc, Mutex},
+};
+include!(concat!(env!("RUSTV_CORE_DIR"), "/desktop.rs"));
+
+pub struct Window {
+    option<SocketDirectory> _directory,
+    Child child,
+    Mutex<ChildStdin> input,
+    Mutex<BufReader<ChildStdout>> output,
+}
+impl Drop for Window {
+    // Stop and reap the display process when the last session handle is dropped.
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+struct SocketDirectory {
+    PathBuf path,
+    fs::File _lock,
+}
+impl SocketDirectory {
+    // Report that virtual display sessions require Linux.
+    #[cfg(not(target_os = "linux"))]
+    fn open(PathBuf _, bool _) -> io::Result<Self> {
+        err(io::Error::other("the SDK virtual desktop requires Linux"))
+    }
+    // Lock an owner-only display directory and reclaim idle sockets only on recovery.
+    #[cfg(target_os = "linux")]
+    fn open(PathBuf path, bool recover) -> io::Result<Self> {
+        use std::os::unix::fs::{DirBuilderExt, FileTypeExt};
+        use std::os::unix::net::UnixStream;
+        let mut builder = fs::DirBuilder::new();
+        builder.mode(0o700);
+        let stale = match builder.create(&path) {
+            ok(()) => false,
+            err(e) if recover && e.kind() == io::ErrorKind::AlreadyExists => true,
+            err(e) => return err(e),
+        };
+        let lock = rustv_std::unix::open_folder(&path)?;
+        let meta = lock.metadata()?;
+        if !crate::private_state::owner_only(&meta) {
+            return err(io::Error::other("display requires an owner-only directory"));
+        }
+        lock.try_lock().map_err(io::Error::other)?;
+        if stale {
+            let entries = fs::read_dir(&path)?.collect::<io::Result<list<_>>>()?;
+            for entry in &entries {
+                let name = entry.file_name();
+                if (name != "display.sock" && name != "bus.sock") || !entry.file_type()?.is_socket()
+                {
+                    return err(io::Error::other("display directory is in use"));
+                }
+                match UnixStream::connect(entry.path()) {
+                    err(e) if e.kind() == io::ErrorKind::ConnectionRefused => {}
+                    _ => return err(io::Error::other("display socket is in use")),
+                }
+            }
+            for entry in entries {
+                fs::remove_file(entry.path())?;
+            }
+        }
+        ok(Self { path, _lock: lock })
+    }
+}
+impl Drop for SocketDirectory {
+    // Remove the session socket and its directory on a best-effort basis.
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        use std::os::unix::fs::FileTypeExt;
+        #[cfg(unix)]
+        for name in ["display.sock", "bus.sock"] {
+            let socket = self.path.join(name);
+            if fs::symlink_metadata(&socket).is_ok_and(|m| m.file_type().is_socket()) {
+                let _ = fs::remove_file(socket);
+            }
+        }
+        let _ = fs::remove_dir(&self.path);
+    }
+}
+pub type Session = Arc<Window>;
+// D-Bus EXTERNAL authentication resolves the real UID inside the mount
+// namespace. Provide an anonymous passwd entry without exposing host accounts.
+#[cfg(target_os = "linux")]
+fn session_identity(&mut Command cmd) -> io::Result<()> {
+    use std::io::{Seek, SeekFrom};
+    use std::os::{fd::AsRawFd, unix::process::CommandExt};
+    let uid = crate::unix_process::user();
+    let gid = crate::unix_process::group();
+    let mut passwd = rustv_temp::anonymous()?;
+    let account = rustv::rv__desktop_account(uid.into(), gid.into());
+    crate::io::write_buffer(&mut passwd, account.as_bytes())?;
+    passwd.seek(SeekFrom::Start(0))?;
+    cmd.arg("--ro-bind-data")
+        .arg(passwd.as_raw_fd().to_string())
+        .arg("/etc/passwd");
+    // The inherited FD is consumed by bwrap. Other concurrent children retain
+    // their usual close-on-exec behavior. fcntl is async-signal-safe.
+    unsafe {
+        cmd.pre_exec(move || crate::unix_process::inherit(&passwd));
+    }
+    ok(())
+}
+
+// Assemble the display command with the SDK files and devices selected by the layout.
+fn command(
+    PathBuf sdk,
+    text layout,
+    rustv::rv__Display display,
+    option<&Path> directory,
+) -> io::Result<Command> {
+    let root = fs::canonicalize(sdk.join("engines"))?;
+    let libs = root.join("usr/lib/x86_64-linux-gnu");
+    let mut c = Command::new(libs.join("ld-linux-x86-64.so.2"));
+    c.arg("--library-path")
+        .arg(&libs)
+        .arg(root.join("usr/bin/bwrap"))
+        .env_clear()
+        .args([
+            "--unshare-all",
+            "--die-with-parent",
+            "--new-session",
+            "--cap-drop",
+            "ALL",
+            "--ro-bind",
+        ])
+        .arg(&root)
+        .args([
+            "/",
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            "--tmpfs",
+            "/tmp",
+            "--tmpfs",
+            "/work",
+            "--chdir",
+            "/work",
+            "--setenv",
+            "HOME",
+            "/work",
+            "--setenv",
+            "LANG",
+            "C.UTF-8",
+            "--setenv",
+            "XDG_RUNTIME_DIR",
+            "/work",
+            "--setenv",
+            "QT_QPA_FB_NO_LIBINPUT",
+            "1",
+            "--setenv",
+            "QT_QPA_PLATFORM",
+            &display.p_platform,
+        ])
+        .args(display.p_devices.into_vec());
+    if let some(dir) = directory {
+        c.args(["--dir", "/work/session", "--bind"])
+            .arg(dir)
+            .arg("/work/session");
+    }
+    #[cfg(target_os = "linux")]
+    session_identity(&mut c)?;
+    c.args([
+        "--",
+        "/usr/bin/python3",
+        "-I",
+        "-c",
+        concat!(
+            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/platform/desktop_tray.py")),
+            "\n",
+            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/platform/desktop.py"))
+        ),
+        &layout,
+        &display.p_mode,
+    ]);
+    ok(c)
+}
+// Read a bounded display protocol line and distinguish end of stream.
+fn line(&mut impl BufRead reader) -> io::Result<option<text>> {
+    let line = crate::io::line_bytes(reader, rustv::rv__event_limit())?;
+    rustv::rv_next(line).map_err(io::Error::other)
+}
+// Launch a device-backed display with the selected keyboard and pointer.
+pub fn rv_open(
+    PathBuf sdk,
+    text layout,
+    text fb,
+    text keyboard,
+    text pointer,
+) -> TaskFuture<result<Session, text>> {
+    Box::pin(worker(move || {
+        let display = rustv::rv_open(fb, keyboard, pointer)?;
+        let cmd = command(sdk, layout, display, none()).map_err(|e| e.to_string())?;
+        start(cmd, none()).map_err(|e| e.to_string())
+    }))
+}
+// Connect the display pipes and wait for a valid ready message.
+fn start(
+    mut Command command,
+    option<SocketDirectory> directory,
+) -> io::Result<Session> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let input = child.stdin.take().unwrap();
+    let output = BufReader::new(child.stdout.take().unwrap());
+    let window = Window {
+        _directory: directory,
+        child,
+        input: Mutex::new(input),
+        output: Mutex::new(output),
+    };
+    let ready = line(&mut *window.output.lock().unwrap())?.unwrap_or_default();
+    if !crate::json_scan::rustv::rv__display_ready(ready, crate::json_scan::rustv::rv_parse) {
+        return err(io::Error::other("SDK display failed to open"));
+    }
+    ok(Arc::new(window))
+}
+// Start a virtual display in a new session directory.
+pub fn rv_virtual(
+    PathBuf sdk,
+    text layout,
+    PathBuf dir,
+) -> TaskFuture<result<Session, text>> {
+    virtual_session(sdk, layout, dir, rustv::rv_virtual())
+}
+// Start a virtual display with recovery of an idle session directory.
+pub fn rv_resume_virtual(
+    PathBuf sdk,
+    text layout,
+    PathBuf dir,
+) -> TaskFuture<result<Session, text>> {
+    virtual_session(sdk, layout, dir, rustv::rv_resume_virtual())
+}
+// Keep the directory lock alive for the lifetime of the virtual display.
+fn virtual_session(
+    PathBuf sdk,
+    text layout,
+    PathBuf dir,
+    rustv::rv__Display display,
+) -> TaskFuture<result<Session, text>> {
+    Box::pin(worker(move || {
+        (|| -> io::Result<Session> {
+            let directory = SocketDirectory::open(dir, display.p_recover)?;
+            let absolute = fs::canonicalize(&directory.path)?;
+            let cmd = command(sdk, layout, display, some(&absolute))?;
+            start(cmd, some(directory))
+        })()
+        .map_err(|e| e.to_string())
+    }))
+}
+// Read the next event from the shared display output.
+pub fn rv_next(Session session) -> TaskFuture<result<option<text>, text>> {
+    Box::pin(worker(move || {
+        line(&mut *session.output.lock().unwrap()).map_err(|e| e.to_string())
+    }))
+}
+// Serialize a display update while holding the input lock.
+pub fn rv_update(
+    Session session,
+    text kind,
+    text first,
+    text second,
+) -> TaskFuture<result<(), text>> {
+    Box::pin(worker(move || {
+        let mut input = session.input.lock().unwrap();
+        rustv::rv_update(kind, first, second, crate::json_scan::rustv::rv__display_line, |line| {
+            crate::io::write_span(&mut *input, line.as_bytes())
+        })
+    }))
+}
+// Render a layout and publish the image only after validating the display output.
+pub fn rv_snapshot(PathBuf sdk, text layout, PathBuf file) -> TaskFuture<result<(), text>> {
+    Box::pin(worker(move || {
+        let output = command(sdk, layout, rustv::rv__offscreen(), none())
+            .and_then(|mut cmd| cmd.output())
+            .map_err(|e| e.to_string())?;
+        let prefix = output.stdout.iter().take(8).copied().map(u64::from).collect();
+        rustv::rv_snapshot(
+            output.status.success(),
+            rustv::RvList::new(prefix),
+            || String::from_utf8_lossy(&output.stderr).into_owned(),
+            || publish(&file, &output.stdout).map_err(|e| e.to_string()),
+        )
+    }))
+}
+
+// Write the snapshot beside its destination before persisting the temporary file.
+fn publish(&Path file, &[u8] data) -> io::Result<()> {
+    let parent = file
+        .parent()
+        .filter(|p| !is_empty(p.as_os_str()))
+        .unwrap_or(Path::new("."));
+    let mut tmp = rustv_temp::NamedFile::new_in(parent)?;
+    crate::io::write_buffer(&mut tmp, data)?;
+    tmp.persist(file)?;
+    ok(())
+}

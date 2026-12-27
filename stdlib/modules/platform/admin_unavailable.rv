@@ -1,0 +1,57 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep portable applications buildable when the platform backend is unavailable.
+use rustv_std::{prelude::TaskFuture, RvList};
+use std::path::PathBuf;
+// Return the shared platform diagnostic as a failed asynchronous operation.
+fn unavailable<T: Send + 'static>() -> TaskFuture<result<T, text>> {
+    Box::pin(async { err("this SDK service currently requires Linux".into()) })
+}
+pub mod service {
+    use super::*;
+    // Report that service installation is unavailable on this target.
+    pub fn rv_install(
+        text _,
+        text _,
+        RvList<PathBuf> _,
+        int _,
+        int _,
+    ) -> TaskFuture<result<(), text>> {
+        unavailable()
+    }
+    // Report that this target cannot start a managed service.
+    pub fn rv_start(text _, text _) -> TaskFuture<result<(), text>> {
+        unavailable()
+    }
+    // Report that service status is unavailable on this target.
+    pub fn rv_status(text _) -> TaskFuture<result<text, text>> {
+        unavailable()
+    }
+    // Report that service removal is unavailable on this target.
+    pub fn rv_remove(text _) -> TaskFuture<result<(), text>> {
+        unavailable()
+    }
+    // Report that the service host is unavailable on this target.
+    pub fn rv_serve(text _) -> TaskFuture<result<(), text>> {
+        unavailable()
+    }
+}
+pub mod vault {
+    use super::*;
+    // Report that the platform vault cannot store an entry here.
+    pub fn rv_set(PathBuf _, text _, text _) -> TaskFuture<result<(), text>> {
+        unavailable()
+    }
+    // Report that the platform vault cannot retrieve an entry here.
+    pub fn rv_get(PathBuf _, text _) -> TaskFuture<result<option<text>, text>> {
+        unavailable()
+    }
+    // Report that the platform vault cannot remove an entry here.
+    pub fn rv_delete(PathBuf _, text _) -> TaskFuture<result<bool, text>> {
+        unavailable()
+    }
+    // Report that the platform vault cannot list its entries here.
+    pub fn rv_names(PathBuf _) -> TaskFuture<result<RvList<text>, text>> {
+        unavailable()
+    }
+}

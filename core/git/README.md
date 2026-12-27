@@ -28,7 +28,7 @@ Inspect and synchronize Git repositories. Import with `use std git;`.
 
 [`git_history.rv`](git_history.rv) [`git_records.rv`](git_records.rv) [`git_status.rv`](git_status.rv) [`git_transport.rv`](git_transport.rv) [`git_tree.rv`](git_tree.rv) [View all sources](.)
 
-The [SDK adapter](../../stdlib/modules/git.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/git/git.rv) links the implementation to the native runtime.
 
 ## Tests
 

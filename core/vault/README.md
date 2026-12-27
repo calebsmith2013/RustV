@@ -13,7 +13,7 @@ Manage named values in a private vault. Import with `use std vault;`.
 
 [`vault.rv`](vault.rv)
 
-The [SDK adapter](../../stdlib/modules/vault.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/vault/vault.rv) links the implementation to the native runtime.
 
 ## Tests
 

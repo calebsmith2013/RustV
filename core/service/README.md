@@ -13,7 +13,7 @@ Manage a Linux user timer. Import with `use std service;`.
 
 [`service.rv`](service.rv)
 
-The [SDK adapter](../../stdlib/modules/service.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/service/service.rv) links the implementation to the native runtime.
 
 ## Tests
 

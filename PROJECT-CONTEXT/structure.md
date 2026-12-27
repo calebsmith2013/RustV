@@ -39,7 +39,7 @@ Run `make -j2 check-contracts` and check for jobserver warnings even when Make s
 ## Library sources
 
 The [shared module list](../stdlib/modules/shared_modules.rv) binds core
-implementations directly in both `stdlib/modules/lib.rs` and `web/runtime/lib.rv`.
+implementations directly in both `stdlib/modules/lib.rv` and `web/runtime/lib.rv`.
 Use `shared_module!(name);` only when the generated module needs the common
 prelude and no host adapter or extra aliases. `mk/library.mk` and
 `tools/build_portable_sdk.py` lower the list after building the importer.
@@ -78,7 +78,7 @@ make check-bootstrap check-contracts
 
 ## Native adapters
 
-The [SDK source index](../stdlib/README.md) covers the host workspace. Keep the public adapter declarations in [modules/lib.rs](../stdlib/modules/lib.rs) and their root files discoverable by module name. Companion implementations share family folders. [Types](../stdlib/modules/types/) can also be included by the synchronous compiler and WebAssembly builds.
+The [SDK source index](../stdlib/README.md) covers the host workspace. Keep the public adapter declarations in [modules/lib.rv](../stdlib/modules/lib.rv) and list generated adapters in [bindings.list](../stdlib/modules/bindings.list). Companion implementations share family folders. [Types](../stdlib/modules/types/) can also be included by the synchronous compiler and WebAssembly builds.
 
 The [API collector](../tools/docs_api.py) expands a literal Rust include relative to the file that contains it. It resolves `pub use super::` against the crate root and local re-exports against their module. Check both [the compiler's embedded paths](../bootstrap/synchronous.rs) and [the playground](../playground/wasm/wasm.rv) after a move. In particular the compiler replaces the embedded byte and text module declarations verbatim.
 

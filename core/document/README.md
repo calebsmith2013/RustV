@@ -13,7 +13,7 @@ Extract text from documents. Import with `use std document;`.
 
 [`document.rv`](document.rv)
 
-The [SDK adapter](../../stdlib/modules/document.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/document/document.rv) links the implementation to the native runtime.
 
 ## Tests
 

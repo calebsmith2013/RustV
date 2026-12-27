@@ -1,0 +1,24 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+mod outbound {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_http_client.rs"));
+}
+pub use outbound::*;
+#[cfg(feature = "full")]
+mod server {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/http_server.rs"));
+}
+#[cfg(feature = "full")]
+pub use server::*;
+
+mod policy {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/http_policy.rs"));
+}
+
+// Return the byte at the requested index or 256 for end of input.
+fn byte(&str value, int index) -> int {
+    value
+        .as_bytes()
+        .get(index as usize)
+        .map_or(256, |&c| u64::from(c))
+}

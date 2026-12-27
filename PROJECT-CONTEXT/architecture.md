@@ -755,7 +755,7 @@ the writer lock and returns a receipt only after commit. The application
 supplies trusted SQL and a private directory. Keep untrusted input in
 parameters. See the [guide](../docs/api/sqlite_store.md) for the limits.
 
-The two packages use `stdlib/sqlite_driver/lib.rv` for SQLite's C interface.
+The two packages use the [SQLite driver](../stdlib/sqlite_driver/) for SQLite's C interface.
 Only that library owns database and statement handles. Each cursor lends
 the current row until its next step. Copy bound text with `SQLITE_TRANSIENT`
 and pass its byte length so an embedded NUL remains data. Check the data

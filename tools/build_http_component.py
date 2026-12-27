@@ -72,7 +72,7 @@ def assemble(kit, host, stage, work):
     args = [arg for name, library in sorted(externs.items()) for arg in ("--extern", f"{name}={library}")]
     subprocess.run(["rustc", "--edition=2021", "--crate-type=rlib", "--crate-name=rustv_http",
                     "--target", host, "-Copt-level=2", "-L", kit, "-L", kit / "stdlib-deps",
-                    "-L", stage / "deps", *args, ROOT / "stdlib/http_component.rs",
+                    "-L", stage / "deps", *args, BUILD / "portable-generated" / host / "http_component.rs",
                     "-o", stage / "librustv_http.rlib"], check=True, cwd=ROOT,
                    env=dict(os.environ, RUSTV_CORE_DIR=str(BUILD / "portable-generated" / host)))
     add_notices(stage, ("stdlib",))

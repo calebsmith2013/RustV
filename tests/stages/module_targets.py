@@ -98,7 +98,7 @@ web = (ROOT / "web/runtime/lib.rv").read_text(encoding="utf-8")
 shared = (ROOT / "stdlib/modules/shared_modules.rv").read_text(encoding="utf-8")
 bindings = re.findall(r"^shared_module!\((\w+)\);$", shared, re.M)
 assert bindings == sorted(set(bindings)) and bindings
-for host in (web, (ROOT / "stdlib/modules/lib.rs").read_text(encoding="utf-8")):
+for host in (web, (ROOT / "stdlib/modules/lib.rv").read_text(encoding="utf-8")):
     assert host.count('include!(concat!(env!("RUSTV_CORE_DIR"), "/shared_modules.rs"));') == 1
     assert not set(bindings).intersection(re.findall(r"^pub mod (\w+)", host, re.M))
 # The runner routes console or Lantern entry points outside use std.

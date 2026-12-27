@@ -97,7 +97,7 @@ def source_inputs():
             "source-inputs:\n"
             "\t$(info $(RUNTIME_SOURCES))\n"
             "\t$(info $(CORE_FILES))\n"
-            "\t$(info $(filter stdlib/modules/%.rs,$(SDK_INPUTS)))\n"
+            "\t$(info $(MODULE_INPUTS))\n"
             "\t$(info $(CORE_MODULES))\n"
             "\t$(info $(SDK_SUPPORT))\n")).splitlines()
     assert set(runtime.split()) == expected, set(runtime.split()) ^ expected
@@ -163,6 +163,8 @@ def source_inputs():
                      "pcm_wave_out", "pcm_unavailable"}
         required.update(sdk_packages.VALUE_HOST)
         required.update(sdk_packages.MODULE_HOST)
+        required.update(("rustv_modules", "standalone", "host_socket_io", "host_tcp_stream",
+                         "rustv_modules_test_portable", "http_component"))
         assert required <= generated, required - generated
         assert "rustv-import" in generated
         generated.clear()
@@ -189,9 +191,11 @@ def source_inputs():
     files = {p.relative_to(ROOT).as_posix() for p in (ROOT / "core").rglob("*.rv")}
     assert set(core.split()) == files, set(core.split()) ^ files
     modules = ROOT / "stdlib/modules"
-    sources = {p.relative_to(ROOT).as_posix() for p in modules.rglob("*.rs")
-               if not p.is_relative_to(modules / "tests")}
-    assert sources <= set(adapters.split()), sources - set(adapters.split())
+    assert not list(modules.rglob("*.rs")), "module sources must be RustV"
+    sources = {p.relative_to(ROOT).as_posix() for p in sdk_packages.MODULE_HOST.values()}
+    assert sources == set(adapters.split()), sources ^ set(adapters.split())
+    for name in ("rustv_modules", "rustv_modules_test_portable", "standalone"):
+        assert f"build/{name}.rs" in support.split()
 
 
 def copy_rules(root):

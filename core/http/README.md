@@ -28,7 +28,7 @@ HTTP clients and local servers. Import with `use std http;`.
 
 [`http.rv`](http.rv) [`http_client.rv`](http_client.rv) [`http_content.rv`](http_content.rv) [`http_cursor.rv`](http_cursor.rv) [`http_date.rv`](http_date.rv) [View all sources](.)
 
-The [SDK adapter](../../stdlib/modules/http.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/http/http.rv) links the implementation to the native runtime.
 
 ## Tests
 

@@ -14,7 +14,7 @@ Update a Git LFS checkout. Import with `use std lfs;`.
 
 [`lfs_checkout.rv`](lfs_checkout.rv)
 
-The [SDK adapter](../../stdlib/modules/lfs.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/git/lfs.rv) links the implementation to the native runtime.
 
 ## Tests
 

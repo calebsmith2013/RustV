@@ -14,7 +14,7 @@ Render and control a desktop form. Import with `use std desktop;`.
 
 [`desktop.rv`](desktop.rv) [`desktop_messages.rv`](desktop_messages.rv)
 
-The [SDK adapter](../../stdlib/modules/desktop.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/desktop/desktop.rv) links the implementation to the native runtime.
 
 ## Tests
 

@@ -1,0 +1,98 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Unix stream creation and nonblocking TCP connect calls.
+use super::*;
+use std::os::fd::{AsRawFd, FromRawFd};
+
+#[cfg(target_vendor = "apple")]
+const FLAGS: c_int = 0;
+#[cfg(target_os = "freebsd")]
+const FLAGS: c_int = 0x10000000; // SOCK_CLOEXEC
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const FLAGS: c_int = 0o2000000; // SOCK_CLOEXEC
+
+#[cfg(any(target_vendor = "apple", target_os = "freebsd"))]
+const IN_PROGRESS: c_int = 36;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const IN_PROGRESS: c_int = 115;
+
+unsafe extern "C" {
+    // Request a socket descriptor from the Unix socket API.
+    fn socket(c_int family, c_int kind, c_int protocol) -> c_int;
+    // Initiate a connection with the supplied native socket address.
+    fn connect(c_int fd, *const c_void address, u32 length) -> c_int;
+    // Read or update descriptor flags for a socket.
+    #[cfg(target_vendor = "apple")]
+    fn fcntl(c_int fd, c_int op, ...) -> c_int;
+    // Set a native socket option from the supplied value and length.
+    #[cfg(any(target_vendor = "apple", target_os = "freebsd"))]
+    fn setsockopt(
+        c_int fd,
+        c_int level,
+        c_int option,
+        *const c_void value,
+        u32 length,
+    ) -> c_int;
+}
+
+// Allocate a TCP socket with the descriptor flags needed by the runtime.
+pub(super) fn open(c_int family) -> io::Result<TcpStream> {
+    // SAFETY: this is a stream socket in the IPv4 or IPv6 domain.
+    let fd = unsafe { socket(family, STREAM | FLAGS, 0) };
+    if fd < 0 {
+        return err(io::Error::last_os_error());
+    }
+    // SAFETY: socket returned a fresh, owned descriptor. Drop
+    // closes it on every subsequent error, including cancellation.
+    let stream = unsafe { TcpStream::from_raw_fd(fd) };
+    #[cfg(target_vendor = "apple")]
+    {
+        // SAFETY: F_SETFD takes an int. Use FD_CLOEXEC on Darwin.
+        if unsafe { fcntl(fd, 2, 1 as c_int) } < 0 {
+            return err(io::Error::last_os_error());
+        }
+    }
+    #[cfg(any(target_vendor = "apple", target_os = "freebsd"))]
+    {
+        #[cfg(target_vendor = "apple")]
+        const NO_SIGPIPE: c_int = 0x1022;
+        #[cfg(target_os = "freebsd")]
+        const NO_SIGPIPE: c_int = 0x0800;
+        let on: c_int = 1;
+        // SAFETY: SOL_SOCKET/SO_NOSIGPIPE copies one int.
+        if unsafe {
+            setsockopt(
+                fd,
+                0xffff,
+                NO_SIGPIPE,
+                (&on as *const c_int).cast(),
+                size_of::<c_int>() as u32,
+            )
+        } != 0
+        {
+            return err(io::Error::last_os_error());
+        }
+    }
+    ok(stream)
+}
+
+// Start connecting the socket and distinguish a pending operation from a failure.
+pub(super) fn begin(
+    &TcpStream stream,
+    *const c_void data,
+    usize len,
+) -> io::Result<bool> {
+    // SAFETY: start supplies a live sockaddr_in or sockaddr_in6
+    // and its exact size. The OS copies it before returning.
+    if unsafe { connect(stream.as_raw_fd(), data, len as u32) } == 0 {
+        return ok(false);
+    }
+    let issue = io::Error::last_os_error();
+    if issue.raw_os_error() == some(IN_PROGRESS)
+        || issue.kind() == io::ErrorKind::Interrupted
+    {
+        ok(true)
+    } else {
+        err(issue)
+    }
+}

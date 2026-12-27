@@ -322,6 +322,7 @@ Run `make bench-native` for the [native kernels](../docs/toolchain.md#native-exe
 ## Native coverage
 
 - For file adapters run `python3 tests/compiler/generated_sources.py`, `python3 tests/contract_runner.py` and `make check-standard`. The last command exercises the generated event queue and polling watcher with the SDK. For Windows, also run the named pipe tests on a Windows host or in Wine.
+- `python3 tests/compiler/generated_sources.py` checks the native module manifest against the build and keeps Rust files out of `stdlib/modules/`. Run `make check-standalone-sdk` for the relocated kit and the [module tests](../tests/programs/runtime/modules/) for the full library.
 - Freeze `stdlib/modules/bindings.list` with the sources when capturing contract runs. Production coverage excludes inline test modules and test functions. The independent HTTP fixtures request `include_tests=True` when reading and instrumenting their private support tests. Conditional implementations with matching names have separate source keys, so check each platform's report before drawing conclusions about overall coverage.
 
 In `tools/contract_coverage.py`, qualify native trait defaults and
@@ -3323,7 +3324,7 @@ Run `python3 tools/contracts.py stdlib.lfs --stage 2 --cases 256 --seed 1102139 
 to check the five LFS entry points alongside their RustV plans. In
 `test_lfs_checkout_validation_order`, keep the temporary directory as
 both checkout and SDK root. Its `.git` file stops valid plans in
-`stdlib/modules/lfs.rs` before any engine lookup or network access.
+`stdlib/modules/git/lfs.rv` before any engine lookup or network access.
 
 In the measured SDK, write property and trial markers directly in
 `stdlib/prelude.rs`. Otherwise logging an input can wake a blocking

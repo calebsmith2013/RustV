@@ -1,0 +1,167 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Start one TCP connection. The RustV caller owns the wait, checks
+// SO_ERROR on readiness and decides whether to try another address.
+use std::{
+    io,
+    net::{SocketAddr, TcpStream},
+};
+
+pub(super) struct Opening {
+    pub TcpStream stream,
+    pub bool pending,
+}
+
+// Other socket ABIs use the system connector on a worker.
+#[cfg(not(any(
+    windows,
+    target_vendor = "apple",
+    target_os = "freebsd",
+    all(
+        any(target_os = "linux", target_os = "android"),
+        any(
+            target_arch = "x86",
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "riscv64",
+            target_arch = "riscv32"
+        )
+    )
+)))]
+include!(concat!(env!("RUSTV_CORE_DIR"), "/host_tcp_connect_worker.rs"));
+
+#[cfg(any(
+    windows,
+    target_vendor = "apple",
+    target_os = "freebsd",
+    all(
+        any(target_os = "linux", target_os = "android"),
+        any(
+            target_arch = "x86",
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "riscv64",
+            target_arch = "riscv32"
+        )
+    )
+))]
+// Begin a connection through the platform socket adapter.
+pub(super) fn start(SocketAddr endpoint) -> option<io::Result<Opening>> {
+    some(native::open_endpoint(endpoint))
+}
+
+#[cfg(any(
+    windows,
+    target_vendor = "apple",
+    target_os = "freebsd",
+    all(
+        any(target_os = "linux", target_os = "android"),
+        any(
+            target_arch = "x86",
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "riscv64",
+            target_arch = "riscv32"
+        )
+    )
+))]
+mod native {
+    use super::*;
+    use std::ffi::{c_int, c_void};
+
+    const INET: c_int = 2;
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    const INET6: c_int = 10;
+    #[cfg(target_vendor = "apple")]
+    const INET6: c_int = 30;
+    #[cfg(target_os = "freebsd")]
+    const INET6: c_int = 28;
+    #[cfg(windows)]
+    const INET6: c_int = 23;
+    const STREAM: c_int = 1;
+
+    #[repr(C)]
+    struct Header {
+        #[cfg(any(target_vendor = "apple", target_os = "freebsd"))]
+        u8 size,
+        #[cfg(any(target_vendor = "apple", target_os = "freebsd"))]
+        u8 family,
+        #[cfg(not(any(target_vendor = "apple", target_os = "freebsd")))]
+        u16 family,
+        u16 port,
+    }
+
+    impl Header {
+        // Construct the address header with the platform family and network-order port.
+        fn new<T>(c_int family, u16 port) -> Self {
+            Self {
+                #[cfg(any(target_vendor = "apple", target_os = "freebsd"))]
+                size: size_of::<T>() as u8,
+                family: family as _,
+                port: port.to_be(),
+            }
+        }
+    }
+
+    #[repr(C)]
+    struct V4 {
+        Header header,
+        u32 address,
+        [u8; 8] padding,
+    }
+
+    #[repr(C)]
+    struct V6 {
+        Header header,
+        u32 flow,
+        [u8; 16] address,
+        u32 scope,
+    }
+
+    const _: () = {
+        assert!(size_of::<V4>() == 16);
+        assert!(size_of::<V6>() == 28);
+        assert!(std::mem::offset_of!(V4, address) == 4);
+        assert!(std::mem::offset_of!(V6, address) == 8);
+        assert!(std::mem::offset_of!(V6, scope) == 24);
+    };
+
+    #[cfg(unix)]
+    mod system {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/host_tcp_open_unix.rs"));
+    }
+
+    #[cfg(windows)]
+    mod system {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/host_tcp_open_windows.rs"));
+    }
+
+    // Start a nonblocking connection using the address layout for this IP version.
+    pub(super) fn open_endpoint(SocketAddr endpoint) -> io::Result<Opening> {
+        let stream = system::open(if endpoint.is_ipv4() { INET } else { INET6 })?;
+        stream.set_nonblocking(true)?;
+        let pending = match endpoint {
+            SocketAddr::V4(value) => {
+                let address = V4 {
+                    header: Header::new::<V4>(INET, value.port()),
+                    address: u32::from_ne_bytes(value.ip().octets()),
+                    padding: [0; 8],
+                };
+                system::begin(&stream, (&address as *const V4).cast(), size_of::<V4>())?
+            }
+            SocketAddr::V6(value) => {
+                let address = V6 {
+                    header: Header::new::<V6>(INET6, value.port()),
+                    flow: value.flowinfo().to_be(),
+                    address: value.ip().octets(),
+                    scope: value.scope_id(),
+                };
+                system::begin(&stream, (&address as *const V6).cast(), size_of::<V6>())?
+            }
+        };
+        ok(Opening { stream, pending })
+    }
+}

@@ -1,0 +1,327 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Native, asynchronous networking. Handles share their lifetime, including
+// explicit close, and never hold a standard mutex across a suspension.
+use crate::error::Error;
+use rustv_std::RvList;
+use std::{future::Future, net::{SocketAddr, TcpListener, UdpSocket}, sync::Arc, time::Duration};
+use crate::task_gate::Mutex;
+use crate::task_clock::timeout;
+mod tcp_open {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_tcp_open.rs"));
+}
+
+#[doc(hidden)]
+#[forbid(unsafe_code)]
+pub mod tcp_stream {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/tcp_stream.rs"));
+}
+use tcp_stream::TcpStream;
+
+#[cfg(test)]
+mod tcp_stream_tests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_tcp_stream.rs"));
+}
+
+#[doc(hidden)]
+#[forbid(unsafe_code)]
+pub mod socket_io {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/socket_io.rs"));
+}
+
+#[cfg(test)]
+mod socket_io_tests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_socket_io.rs"));
+}
+
+mod output {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_net_output.rs"));
+}
+pub(crate) use output::{write_parts, End as WriteEnd};
+
+mod websocket {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_net_websocket.rs"));
+}
+pub use websocket::*;
+
+// Format a host socket error as a RustV diagnostic.
+fn error(impl std::fmt::Display e) -> text {
+    e.to_string()
+}
+
+mod host {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/net_host.rs"));
+}
+
+#[allow(unused, nonstandard_style)]
+mod protocol {
+    use super::host;
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/net.rs"));
+}
+pub use host::ServerTls;
+#[doc(hidden)]
+pub use host::{bind_listener, incoming};
+pub use protocol::{
+    rv_replace_tls, rv_server_tls, rv_tcp_server_tls,
+    rv_resolve, rv_tcp_connect, rv_tcp_connect_detailed, rv_tcp_finish, rv_tcp_listen, rv_tcp_read,
+    rv_tcp_read_detailed, rv_tcp_read_exact, rv_tcp_receive_frame, rv_tcp_send_frame,
+    rv_tcp_start_tds_tls, rv_tcp_start_tls, rv_tcp_write,
+    rv_udp_bind, rv_udp_receive, rv_udp_send, rv_ws_binary, rv_ws_close, rv_ws_receive, rv_ws_text,
+};
+// Convert a literal bind host and port into a native socket address.
+#[cfg(feature = "full")]
+pub(crate) async fn bind_address(text value) -> option<SocketAddr> {
+    host::address(await_rust(protocol::rv__literal(value))?).ok()
+}
+
+pub type Datagram = protocol::rv_Datagram;
+// Wait for the operation within the specified millisecond budget.
+async fn deadline<T>(
+    int ms,
+    impl Future<Output = result<T, text>> future,
+) -> result<T, text> {
+    timeout(Duration::from_millis(ms), future)
+        .await
+        .map_err(|_| "network operation timed out".to_string())?
+}
+
+// RustV owns the live reference and stop signal. Keep only an operation's
+// temporary Arc across a suspension, including while acquiring a lock.
+struct Shared<T> {
+    protocol::rv__Socket<Arc<T>> state,
+}
+
+impl<T> Clone for Shared<T> {
+    // Share the socket state so closing one handle interrupts the others.
+    fn clone(&self) -> Self {
+        Self {
+            state: self.state.clone(),
+        }
+    }
+}
+
+impl<T> Shared<T> {
+    // Wrap a socket in the shared lifecycle and cancellation state.
+    async fn new(T socket) -> Self {
+        Self {
+            state: await_rust(protocol::rv__socket(Arc::new(socket))),
+        }
+    }
+
+    // Run a timed socket operation using the standard close diagnostic.
+    async fn wait<R, F: Future<Output = result<R, text>>>(
+        &self,
+        int ms,
+        impl FnOnce(Arc<T>) -> F operation,
+    ) -> result<option<R>, text> {
+        self.wait_with(ms, operation, || "socket closed".to_string())
+            .await
+    }
+
+    // Run an interruptible operation with a caller-supplied close error.
+    async fn wait_with<R, E, F: Future<Output = result<R, E>>>(
+        &self,
+        int ms,
+        impl FnOnce(Arc<T>) -> F operation,
+        impl Fn() -> E closed,
+    ) -> result<option<R>, E> {
+        let socket = protocol::rv__current(self.state.clone())
+            .await
+            .ok_or_else(&closed)?;
+        await_rust(interruptible(&self.state.p_stop, ms, operation(socket), closed))
+    }
+}
+
+// Race the socket operation against the shared cancellation signal.
+async fn interruptible<R, E>(
+    &crate::task::Cancellation stop,
+    int ms,
+    impl Future<Output = result<R, E>> operation,
+    impl Fn() -> E closed,
+) -> result<option<R>, E> {
+    crate::task_channels::until(stop, timeout(Duration::from_millis(ms), operation))
+        .await
+        .ok_or_else(closed)?
+        .map(|item| item.map(Some))
+        .unwrap_or(ok(none()))
+}
+
+#[derive(Clone)]
+pub struct Listener {
+    pub text p_address,
+    pub int p_port,
+    Shared<TcpListener> inner,
+}
+
+// Close a listener and interrupt outstanding accepts.
+pub async fn rv_listener_close(Listener listener) {
+    await_rust(protocol::rv_listener_close(listener.inner.state));
+}
+
+// Hold incomplete messages on the connection. A timeout can cancel a future
+// during any read, so only drain after receiving the complete message.
+struct Input {
+    Box<dyn socket_io::AsyncRead + Unpin + Send> half,
+    std::collections::VecDeque<u8> pending,
+}
+
+// Name the two lending callbacks so the generated RustV reads can be
+// awaited by Send worker tasks. The scratch area is local to one fill.
+struct Fill<'a> {
+    &'a mut Input input,
+    list<u8> buffer,
+}
+
+impl rustv_std::RvAction<(int,), result<int, text>> for Fill<'_> {
+    // Read up to the requested byte limit into the reusable input buffer.
+    async fn rv_invoke(&mut self, (limit,): (int,)) -> result<int, text> {
+        let limit = limit as usize;
+        if len(self.buffer) < limit {
+            self.buffer.resize(limit, 0);
+        }
+        let count = socket_io::receive(&mut self.input.half, &mut self.buffer[..limit])
+            .await.map_err(error)?;
+        self.input.pending.extend(&self.buffer[..count]);
+        ok(count as int)
+    }
+}
+
+impl Input {
+    // Buffer enough bytes for a pending read while retaining unread data.
+    async fn fill(&mut self, int needed) -> result<(), text> {
+        let pending = len(self.pending) as int;
+        let read = Fill { input: self, buffer: Vec::new() };
+        await_rust(protocol::rv__tcp_fill(pending, needed, read))
+    }
+
+    // Drain the requested prefix from the pending input.
+    fn take(&mut self, usize count) -> Arc<[u8]> {
+        self.pending.drain(..count).collect()
+    }
+}
+
+struct Duplex {
+    Mutex<Input> input,
+    Mutex<Box<dyn socket_io::AsyncWrite + Unpin + Send>> output,
+    bool secure,
+}
+
+#[derive(Clone)]
+pub struct Connection {
+    pub text p_address,
+    pub text p_peer,
+    Shared<Duplex> inner,
+}
+
+// Record the stream endpoints and initialize the shared connection state.
+async fn connection(TcpStream socket) -> std::io::Result<Connection> {
+    let local = socket.local_addr()?;
+    let peer = socket.peer_addr()?;
+    let (input, output) = socket_io::split(socket);
+    ok(Connection {
+        p_address: local.to_string(),
+        p_peer: peer.to_string(),
+        inner: Shared::new(Duplex {
+            input: Mutex::new(Input {
+                half: Box::new(input),
+                pending: Default::default(),
+            }),
+            output: Mutex::new(Box::new(output)),
+            secure: false,
+        })
+        .await,
+    })
+}
+
+// Wait for a connection within the deadline unless the listener closes.
+async fn accept(
+    Arc<TcpListener> socket,
+    crate::task::Cancellation stop,
+    int ms,
+) -> result<option<Connection>, text> {
+    let incoming = async move {
+        let stream = await_rust(incoming(&socket)).map_err(error)?;
+        await_rust(connection(stream)).map_err(error)
+    };
+    await_rust(interruptible(&stop, ms, incoming, || "socket closed".to_string()))
+}
+
+// Accept a connection through the listener lifecycle policy.
+pub async fn rv_tcp_accept(
+    Listener listener,
+    int milliseconds,
+) -> result<option<Connection>, text> {
+    await_rust(protocol::rv_tcp_accept(listener.inner.state, milliseconds, accept))
+}
+
+// Close the TCP stream for every handle sharing its state.
+pub async fn rv_tcp_close(Connection stream) {
+    await_rust(protocol::rv_tcp_close(stream.inner.state));
+}
+
+#[derive(Clone)]
+pub struct DatagramSocket {
+    pub text p_address,
+    pub int p_port,
+    Shared<UdpSocket> inner,
+}
+
+// Close the datagram socket and interrupt pending operations.
+pub async fn rv_udp_close(DatagramSocket socket) {
+    await_rust(protocol::rv_udp_close(socket.inner.state));
+}
+
+// Run an asynchronous socket fixture on the native runtime.
+#[cfg(test)]
+fn run_socket_test(impl Future<Output = ()> job) {
+    rustv_std::block_on_native(job);
+}
+
+#[cfg(test)]
+mod lifetime_tests {
+    use super::*;
+    use std::future::pending;
+
+    // Check that closure wakes both the active operation and waiting callers.
+    #[test]
+    fn close_interrupts_active_and_queued_operations() {
+        super::run_socket_test(async {
+            let shared = await_rust(Shared::new(Mutex::new(())));
+            let copy = shared.clone();
+            let first = shared.wait(60_000, |state| async move {
+                let _held = await_rust(state.lock());
+                await_rust(pending::<result<(), text>>())
+            });
+            let queued = copy.wait(60_000, |state| async move {
+                let _held = await_rust(state.lock());
+                ok(())
+            });
+            let mut first = std::pin::pin!(first);
+            let mut queued = std::pin::pin!(queued);
+            // Poll each waiter once before the close and once afterwards.
+            await_rust(std::future::poll_fn(|cx| {
+                assert!(first.as_mut().poll(cx).is_pending(), "active read completed");
+                assert!(queued.as_mut().poll(cx).is_pending(), "queued read acquired the lock");
+                std::task::Poll::Ready(())
+            }));
+            await_rust(protocol::rv__disconnect(shared.state.clone()));
+            await_rust(std::future::poll_fn(|cx| {
+                for outcome in [first.as_mut().poll(cx), queued.as_mut().poll(cx)] {
+                    let std::task::Poll::Ready(result) = outcome else {
+                        panic!("close failed to wake a waiter");
+                    };
+                    assert_eq!(result.unwrap_err(), "socket closed");
+                }
+                std::task::Poll::Ready(())
+            }));
+            let result = copy
+                .wait(0, |_| -> std::future::Ready<result<(), text>> {
+                    panic!("dispatched after close")
+                })
+                .await;
+            assert_eq!(result.unwrap_err(), "socket closed");
+        });
+    }
+}

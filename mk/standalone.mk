@@ -64,14 +64,14 @@ $(STANDALONE)/librustv_std.rlib: $(STANDALONE_DEPS)/librustv_sys.rlib $(RUNTIME_
 # and the software image adapters. This crate has a separate module root
 # and links only the local runtime and temporary-file libraries.
 $(STANDALONE)/librustv_modules.rlib: $(STANDALONE)/librustv_std.rlib $(STANDALONE_DEPS)/librustv_temp.rlib \
-    $(wildcard stdlib/modules/*.rs $(addsuffix /*.rs,$(addprefix stdlib/modules/,bytes csv fs hash io json net platform random regex stats text types))) \
+    build/standalone.rs \
     $(addprefix build/,$(addsuffix .rs,$(STANDALONE_GENERATED)))
 	$(call compile_staged,RUSTV_CORE_DIR="$(abspath build)" RUSTV_GLOB_RS="$(abspath build/glob.rs)" \
 	    RUSTV_TIME_RS="$(abspath build/time.rs)" rustc $(STANDALONE_FLAGS) \
 	    --crate-name rustv_modules --cfg rustv_command_sdk --cfg 'feature="full"' --cfg 'feature="graphics"' \
 	    --extern rustv_std=$(STANDALONE)/librustv_std.rlib \
 	    --extern rustv_temp=$(STANDALONE_DEPS)/librustv_temp.rlib \
-	    -L dependency=$(STANDALONE_DEPS) stdlib/modules/standalone.rs)
+	    -L dependency=$(STANDALONE_DEPS) build/standalone.rs)
 
 # Build the same RustV adapters as the hosted SDK. These libraries stay
 # separate so a command using neither audio nor Parquet needs only the

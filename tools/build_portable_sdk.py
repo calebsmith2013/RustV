@@ -313,6 +313,12 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     for folder in ("adapters", "tasks"):
         for test in sorted((ROOT / "tests/programs/runtime" / folder).glob("*.rv")):
             translate("host_" + test.stem, [test], "project", "lower")
+    for test in ("socket_io", "tcp_stream"):
+        translate("host_" + test, [ROOT / "tests/programs/runtime/modules" / (test + ".rv")], "project", "lower")
+    translate("rustv_modules_test_portable", [ROOT / "tests/programs/runtime/modules/portable.rv"], "project", "lower")
+    translate("rustv_modules", [ROOT / "stdlib/modules/lib.rv"], "project", "lower")
+    translate("http_component", [ROOT / "stdlib/http_component.rv"], "project", "lower")
+    translate("standalone", [ROOT / "stdlib/modules/standalone.rv"], "project", "lower")
     for name, source in sdk_packages.MODULE_HOST.items():
         translate(name, [source], "project", "lower")
     for name, source in sdk_packages.VALUE_HOST.items():

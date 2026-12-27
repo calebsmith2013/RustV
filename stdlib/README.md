@@ -10,7 +10,7 @@ how to measure the remaining native code and dependencies.
 ## Follow an import
 
 1. Look up the name in [the API reference](../docs/api/). For example, [`std http`](../docs/api/http.md) starts in [http.rv](../core/http/http.rv) with [protocol helpers](../core/http/).
-2. [modules/lib.rs](modules/lib.rs) declares the native adapters. For HTTP, follow [http.rs](modules/http.rs) into the [client and server transports](modules/http/). [modules/types/](modules/types/) contains shared type declarations for adapters and compiler targets.
+2. [modules/lib.rv](modules/lib.rv) declares the native adapters. For HTTP, follow [http.rv](modules/http/http.rv) into the [client and server transports](modules/http/). [modules/types/](modules/types/) contains shared type declarations for adapters and compiler targets.
 3. Find [the RustV contracts](../tests/contracts/stdlib/) and the appropriate [integration suite](../tests/README.md). See the [development notes](../PROJECT-CONTEXT/library.md) for the signature and target checks.
 
 ## Where to work
@@ -18,8 +18,8 @@ how to measure the remaining native code and dependencies.
 | Location | Contents |
 | --- | --- |
 | [lib.rs](lib.rs), [prelude.rs](prelude.rs), [executor.rs](executor.rs) | Runtime entry point, prelude and asynchronous execution |
-| [modules/](modules/) | Standard module entry files and [portable checks](modules/tests/) |
-| [Runtime tests](tests/) and [private module tests](modules/tests/unit/) | Worker lifetimes, cancellation, storage and socket progress |
+| [modules/](modules/) | Standard module entry files and [portable checks](../tests/programs/runtime/modules/) |
+| [Runtime tests](tests/) and [private module tests](../tests/programs/runtime/modules/) | Worker lifetimes, cancellation, storage and socket progress |
 | [fs](modules/fs/), [io](modules/io/), [net](modules/net/), [http](modules/http/) | Filesystem operations, watchers, streams, sockets and HTTP transports |
 | [bytes](modules/bytes/), [text](modules/text/), [regex](modules/regex/), [csv](modules/csv/), [json](modules/json/) | Byte and text storage, matching, record adapters and streaming data |
 | [hash](modules/hash/), [random](modules/random/), [stats](modules/stats/) | Digest streams, entropy and table adapters |
@@ -29,6 +29,7 @@ how to measure the remaining native code and dependencies.
 | [Android client](android/) | Bounded HTTP requests through the device's Java runtime in RustV-SDL applications |
 | [Windows client](windows/) | Native GET and JSON POST requests in standalone Win64 source builds |
 | [Temporary files](temporary/) | Entry guards, named publication, anonymous files and platform identity checks |
+| [SQLite driver](sqlite_driver/) | Shared connection, statement and row handling for the snapshot reader and transaction writer |
 | [packages/](packages/) | Individually selectable SDK packages, each with its own manifest |
 | [Cargo.toml](Cargo.toml), [vendor/](vendor/) | Workspace membership and inputs for offline builds |
 

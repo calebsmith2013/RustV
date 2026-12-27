@@ -1,0 +1,7 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Fallback for targets without a direct nonblocking TCP address adapter.
+// Leave the connection to the worker when the native address layout is unavailable.
+pub(super) fn start(SocketAddr _) -> option<io::Result<Opening>> {
+    none()
+}

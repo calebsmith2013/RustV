@@ -3,12 +3,13 @@
 Outgoing requests, connection state, listening sockets and server execution connect
 [the RustV http sources](../../../core/http/README.md) to the native SDK.
 
-- [`http_client.rs`](http_client.rs)
-- [`http_connection.rs`](http_connection.rs)
+- [http.rv](http.rv) binds the public HTTP interface to the selected host transports.
+- [http_client.rv](http_client.rv) manages request deadlines, response cursors, cancellation and retry timing.
+- [http_connection.rv](http_connection.rv) keeps idle sockets separate by peer and drives partial response reads.
 - [`http_listener.rv`](http_listener.rv) reads and writes bounded messages on either transport.
 - [`http_server.rv`](http_server.rv) runs each plain or TLS connection inside the worker limit.
 
-Build the two native RustV adapters with `make build/http_listener.rs build/http_server.rs`.
+Build the native RustV adapters with `make build/host_http_client.rs build/host_http_connection.rs build/http_listener.rs build/http_server.rs`.
 Check both transports with `python3 tools/contracts.py stdlib.http stdlib.https`.
 
 See [the http API](../../../docs/api/http.md) for caller-visible

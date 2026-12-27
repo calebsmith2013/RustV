@@ -1,0 +1,545 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Native transport for the RustV WebSocket codec. Keep the read buffer,
+// partial messages, and the write cursor with the shared connection.
+use super::{deadline, error, socket_io, Listener, Shared};
+use super::protocol::{
+    self as session, rv__WsEvent as Step, rv__WsRead as Input, rv__WsWrite as Output,
+};
+use std::sync::Arc;
+use crate::task_gate::Mutex;
+use super::TcpStream;
+use crate::net::socket_io::{AsyncRead, AsyncWrite};
+use socket_io::{ReadHalf, WriteHalf};
+use rustls::pki_types::ServerName;
+
+mod codec {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/websocket.rs"));
+}
+use codec::rustv::{
+    self as protocol,
+    native::{Buffer, View},
+};
+
+trait Transport: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Transport for T {}
+type Wire = Box<dyn Transport>;
+
+// Append more wire bytes to the current frame buffer.
+async fn read_more(
+    &mut (impl AsyncRead + Unpin) stream,
+    &mut list<u8> data,
+) -> result<(), text> {
+    if await_rust(socket_io::append(stream, data)).map_err(error)? == 0 {
+        return err("WebSocket connection ended without a close frame".into());
+    }
+    ok(())
+}
+
+// Preserve bytes after CRLF CRLF. The opening frame may already be in
+// the same TCP segment as the upgrade response.
+async fn headers(
+    &mut (impl AsyncRead + Unpin) stream,
+    &mut list<u8> data,
+) -> result<text, text> {
+    loop {
+        let previous = len(data) as int;
+        await_rust(read_more(stream, data))?;
+        if let some(end) = protocol::rv_handshake_end(View::Read(data), previous)? {
+            let text = String::from_utf8_lossy(&data[..end as usize]).into_owned();
+            data.drain(..end as usize);
+            return ok(text);
+        }
+    }
+}
+
+// Obtain random bytes for WebSocket keys and client masking.
+fn random<const N: usize>() -> result<Arc<[u8]>, text> {
+    let mut bytes = [0; N];
+    aws_lc_rs::rand::fill(&mut bytes).map_err(|_| "random source unavailable")?;
+    ok(bytes.into())
+}
+
+// Encode a frame with masking selected by the endpoint role.
+fn packet(bool server, int kind, &[u8] data) -> result<list<u8>, text> {
+    let size = len(data) as int;
+    let header = protocol::rv_outgoing(server, kind, size, random::<4>)?;
+    let mut frame = Vec::with_capacity(len(header) + len(data));
+    frame.extend_from_slice(&header);
+    frame.extend_from_slice(data);
+    protocol::rv_apply_mask(Buffer::new(&mut frame), len(header) as int, size);
+    ok(frame)
+}
+
+struct Writer {
+    WriteHalf<Wire> stream,
+    list<u8> pending,
+    usize sent,
+    bool closing,
+}
+
+impl Writer {
+    // Keep all progress on the socket, including the handoff from the
+    // reader's reply slot. A cancelled caller may never be polled again.
+    async fn send(&mut self, &mut option<list<u8>> item, bool closing) -> result<(), text> {
+        let (pending, sent) = (len(self.pending) as int, self.sent as int);
+        let (closed, queued) = (self.closing, is_some(item));
+        let perform = rustv_std::rv_borrow!(
+            socket [mut] = self, item [mut] = item,
+            => Self::perform
+        );
+        await_rust(session::rv__ws_output(pending, sent, closed, queued, closing, perform))
+    }
+
+    // Execute one output operation from the WebSocket send policy.
+    async fn perform(
+        &mut self,
+        &mut option<list<u8>> item,
+        (step,): (Output,),
+    ) -> result<int, text> {
+        match step {
+            Output::v_Write(offset) => {
+                let n = await_rust(socket_io::send(&mut self.stream, &self.pending[offset as usize..])).map_err(error)?;
+                self.sent += n;
+                ok(n as int)
+            }
+            Output::v_Flush => {
+                await_rust(socket_io::flush(&mut self.stream)).map_err(error)?;
+                self.pending = Vec::new();
+                self.sent = 0;
+                ok(0)
+            }
+            Output::v_Begin(close) => {
+                self.pending = ok_or(item.take(), "missing WebSocket packet")?;
+                self.closing = close;
+                ok(len(self.pending) as int)
+            }
+        }
+    }
+}
+
+struct Reply {
+    option<list<u8>> packet,
+    option<Message> close,
+}
+
+struct Reader {
+    ReadHalf<Wire> stream,
+    bool server,
+    list<u8> data,
+    usize start,
+    int active,
+    list<u8> fragments,
+    option<Reply> reply,
+}
+
+impl Reader {
+    // Write part of the pending frame and retain the unsent suffix.
+    fn advance(&mut self) -> result<Step<Message>, text> {
+        let remaining = &mut self.data[self.start..];
+        let some(frame) = protocol::rv_next_frame(
+            Buffer::new(remaining),
+            self.server,
+            self.active,
+            len(self.fragments) as int,
+        )?
+        else {
+            return ok(Step::v_NeedBytes);
+        };
+        let end = (frame.p_header + frame.p_size) as usize;
+        let payload = &remaining[frame.p_header as usize..end];
+        self.start += end;
+        self.active = frame.p_active;
+        if frame.p_append {
+            self.fragments.extend_from_slice(payload);
+        }
+        let (reply, message) = protocol::rv_dispatch(
+            frame,
+            || Arc::from(std::mem::take(&mut self.fragments)),
+            || Arc::from(payload),
+            |kind| packet(self.server, kind, payload),
+        )?;
+        if let some(packet) = reply {
+            self.reply = some(Reply {
+                packet: some(packet),
+                close: message,
+            });
+            return ok(Step::v_Reply);
+        }
+        ok(message.map_or(Step::v_Continue, Step::v_Deliver))
+    }
+
+    // Advance the message reader while coordinating control replies with the writer.
+    async fn receive(&mut self, &Mutex<Writer> output) -> result<Message, text> {
+        let pending = is_some(self.reply);
+        let perform = rustv_std::rv_borrow!(
+            socket [mut] = self, output [] = output,
+            => Self::perform
+        );
+        await_rust(session::rv__ws_input(pending, perform))
+    }
+
+    // Execute one input operation from the WebSocket receive policy.
+    async fn perform(
+        &mut self,
+        &Mutex<Writer> output,
+        (step,): (Input,),
+    ) -> result<Step<Message>, text> {
+        match step {
+            Input::v_Advance => self.advance(),
+            Input::v_Reply => {
+                let reply = ok_or(self.reply.as_mut(), "missing WebSocket reply")?;
+                let mut writer = await_rust(output.lock());
+                let sent = await_rust(writer.send(&mut reply.packet, is_some(reply.close)));
+                let close = reply.close.take();
+                self.reply = none();
+                ok(Step::v_Replied(sent, close))
+            }
+            Input::v_Read => {
+                // Compact between reads, even if hundreds of short
+                // frames arrived in the same read.
+                if self.start != 0 {
+                    self.data.drain(..self.start);
+                    self.start = 0;
+                }
+                await_rust(read_more(&mut self.stream, &mut self.data))?;
+                ok(Step::v_Continue)
+            }
+        }
+    }
+}
+
+struct Duplex {
+    Mutex<Reader> input,
+    Mutex<Writer> output,
+}
+
+#[derive(Clone)]
+pub struct WebSocket(Shared<Duplex>, bool);
+
+impl WebSocket {
+    // Split a WebSocket transport into shared input and output state.
+    async fn new(Wire socket, bool server, list<u8> data) -> Self {
+        let (input, output) = socket_io::split(socket);
+        Self(
+            Shared::new(Duplex {
+                input: Mutex::new(Reader {
+                    stream: input,
+                    server,
+                    data,
+                    start: 0,
+                    active: 0,
+                    fragments: Vec::new(),
+                    reply: none(),
+                }),
+                output: Mutex::new(Writer {
+                    stream: output,
+                    pending: Vec::new(),
+                    sent: 0,
+                    closing: false,
+                }),
+            })
+            .await,
+            server,
+        )
+    }
+
+    // Only the opening protocol has a reference to the socket here.
+    // The outer listener or connect deadline covers every await.
+    async fn opening(&self) -> result<Arc<Duplex>, text> {
+        super::protocol::rv__current(self.0.state.clone())
+            .await
+            .ok_or_else(|| "socket closed".to_string())
+    }
+}
+
+pub type Message = protocol::rv_Decoded;
+
+// Configure the TLS provider and trust roots for secure connections.
+pub(super) fn tls(option<Arc<[u8]>> authority) -> result<Arc<rustls::ClientConfig>, text> {
+    // The full SDK can link multiple rustls providers. Choose one explicitly
+    // here without changing the process default for the application's clients.
+    let roots = if let some(der) = authority {
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(rustls::pki_types::CertificateDer::from(der.as_ref()))
+            .map_err(|_| "invalid TLS root certificate")?;
+        roots
+    } else {
+        crate::tls_client::web_roots()?
+    };
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
+    let client = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .map_err(error)?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    ok(Arc::new(client))
+}
+
+// Parse the target and initiate a client WebSocket handshake.
+pub async fn rv_ws_connect(text address, int milliseconds) -> result<WebSocket, text> {
+    let url = crate::url::rustv::rv__url_socket(address)?;
+    deadline(
+        milliseconds,
+        super::protocol::rv_ws_connect(
+            url.p_hostname,
+            url.p_port,
+            url.p_tls,
+            url.p_authority,
+            url.p_target,
+        ),
+    )
+    .await
+}
+
+// Wait on the listener for a server-side WebSocket handshake.
+pub async fn rv_ws_accept(
+    Listener listener,
+    int milliseconds,
+) -> result<option<WebSocket>, text> {
+    listener
+        .inner
+        .wait(milliseconds, |inner| async move {
+            let tcp = await_rust(super::incoming(&inner)).map_err(error)?;
+            let socket = await_rust(WebSocket::new(Box::new(tcp), true, Vec::new()));
+            await_rust(super::protocol::rv_ws_accept(socket))
+        })
+        .await
+}
+
+// Build the opening request and retain its expected response information.
+pub(super) async fn rv_ws_request(
+    text authority,
+    text path,
+) -> result<(text, text), text> {
+    let request = protocol::rv_request(authority, path, random::<16>()?)?;
+    ok((request.p_data, request.p_accept))
+}
+
+// Open the underlying TCP or TLS connection for a client handshake.
+pub(super) async fn rv_ws_open(
+    text hostname,
+    int port,
+    bool secure,
+) -> result<WebSocket, text> {
+    let host = hostname.trim_matches(['[', ']']);
+    let port = u16::try_from(port).map_err(error)?;
+    let tcp = await_rust(TcpStream::connect_host(host, port)).map_err(error)?;
+    let socket: Wire = if secure {
+        let name = ServerName::try_from(host.to_owned()).map_err(error)?;
+        Box::new(await_rust(crate::tls_client::connect(tls(none())?, name, tcp)).map_err(error)?)
+    } else {
+        Box::new(tcp)
+    };
+    ok(await_rust(WebSocket::new(socket, false, Vec::new())))
+}
+
+// Read the opening HTTP fields while retaining any following frame data.
+pub(super) async fn rv_ws_headers(WebSocket socket) -> result<text, text> {
+    let opening = await_rust(socket.opening())?;
+    let mut reader = await_rust(opening.input.lock());
+    let Reader { stream, data, .. } = &mut *reader;
+    await_rust(headers(stream, data))
+}
+
+// Write and flush the opening handshake over the selected transport.
+pub(super) async fn rv_ws_handshake(WebSocket socket, text data) -> result<(), text> {
+    let opening = await_rust(socket.opening())?;
+    let mut writer = await_rust(opening.output.lock());
+    super::write_parts(&mut writer.stream, data.as_bytes(), &[], super::WriteEnd::v_Flush)
+        .await.map_err(error)
+}
+
+// Validate the peer response against the opening request.
+pub(super) async fn rv_ws_validate(text response, text expected) -> result<(), text> {
+    protocol::rv_check_response(response, expected)
+}
+
+// Build a server response for a valid upgrade request.
+pub(super) async fn rv_ws_response(text request) -> result<text, text> {
+    protocol::rv_response(request)
+}
+
+// Format the HTTP response for a rejected upgrade.
+pub(super) async fn rv_ws_rejection(text reason) -> text {
+    protocol::rv_rejection(reason)
+}
+
+// Send the selected text or binary payload within the write deadline.
+pub(super) async fn rv_ws_send(
+    WebSocket socket,
+    int kind,
+    option<text> words,
+    Arc<[u8]> data,
+    int ms,
+) -> result<result<bool, text>, text> {
+    let body = unwrap_or(words.as_deref().map(str::as_bytes), &data);
+    let mut frame = some(packet(socket.1, kind, body)?);
+    let written = socket
+        .0
+        .wait(ms, |stream| async move {
+            await_rust(await_rust(stream.output.lock()).send(&mut frame, kind == 8))
+        })
+        .await;
+    ok(written.map(|value| is_some(value)))
+}
+
+// Wait for the next message on the shared WebSocket connection.
+pub(super) async fn rv_ws_next(WebSocket socket, int ms) -> result<option<Message>, text> {
+    socket
+        .0
+        .wait(ms, |stream| async move {
+            await_rust(await_rust(stream.input.lock()).receive(&stream.output))
+        })
+        .await
+}
+
+// Initiate shutdown through the shared WebSocket policy.
+pub(super) async fn rv_ws_disconnect(WebSocket socket) {
+    await_rust(super::protocol::rv__disconnect(socket.0.state));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{rv_ws_binary, rv_ws_receive, rv_ws_text};
+    use super::*;
+    use crate::socket_pair::{duplex, TestRead};
+
+    // Verify decoding across both split and adjacent WebSocket frames.
+    #[test]
+    fn incomplete_and_coalesced_frames_share_one_buffer() {
+        let first = b"\x81\x85\x37\xfa\x21\x3d\x7f\x9f\x4d\x51\x58";
+        let second = b"\x89\x80\x01\x02\x03\x04";
+        let mut input = [first.as_slice(), second.as_slice()].concat();
+        for n in 0..len(first) {
+            let part = Buffer::new(&mut input[..n]);
+            assert!(protocol::rv_next_frame(part, true, 0, 0).unwrap().is_none());
+            assert_eq!(&input[..first.len()], first);
+        }
+        let action = protocol::rv_next_frame(Buffer::new(&mut input), true, 0, 0)
+            .unwrap()
+            .unwrap();
+        assert_eq!((action.p_header, action.p_size, action.p_kind), (6, 5, 1));
+        assert_eq!(&input[..6], &first[..6]);
+        assert_eq!(&input[6..11], b"Hello");
+        assert_eq!(&input[11..], second);
+        let ping = protocol::rv_next_frame(Buffer::new(&mut input[11..]), true, 0, 0)
+            .unwrap()
+            .unwrap();
+        assert_eq!((ping.p_reply, ping.p_size), (10, 0));
+    }
+
+    // Check that size rejection leaves the connection ready for a valid write.
+    #[test]
+    fn invalid_size_does_not_poison_the_writer() {
+        super::super::run_socket_test(async {
+            let (wire, mut remote) = duplex(16);
+            let socket = await_rust(WebSocket::new(Box::new(wire), true, Vec::new()));
+            let invalid: Arc<[u8]> = list![0; 4 * 1024 * 1024 + 1].into();
+            assert_eq!(
+                rv_ws_binary(socket.clone(), invalid, 100)
+                    .await
+                    .unwrap_err(),
+                "WebSocket message exceeds 4 MiB"
+            );
+            await_rust(rv_ws_text(socket, "ok".into(), 100)).unwrap();
+            let mut frame = [0; 4];
+            await_rust(remote.read_exact(&mut frame)).unwrap();
+            assert_eq!(&frame, b"\x81\x02ok");
+        });
+    }
+
+    // A three-byte queue stops in the middle of the pong. The next
+    // receive must finish that frame before handling the text message.
+    #[test]
+    fn partial_pong_survives_timeout() {
+        super::super::run_socket_test(async {
+            let (wire, mut remote) = duplex(3);
+            let mut input = packet(false, 9, b"abcdef").unwrap();
+            input.extend(packet(false, 1, b"ok").unwrap());
+            let socket = await_rust(WebSocket::new(Box::new(wire), true, input));
+            assert!(rv_ws_receive(socket.clone(), 10).await.unwrap().is_none());
+            let mut reply = [0; 8];
+            let pending = rustv_std::launch_job(Box::pin(rv_ws_receive(socket, 1000)));
+            let bytes = await_rust(crate::task_clock::timeout(
+                std::time::Duration::from_secs(1),
+                remote.read_exact(&mut reply),
+            ));
+            let item = await_rust(pending).unwrap();
+            assert_eq!(bytes.unwrap().unwrap(), reply.len());
+            assert_eq!(reply, *b"\x8a\x06abcdef");
+            assert_eq!(item.unwrap().unwrap().p_text, "ok");
+        });
+    }
+
+    // A worker can suspend in either direction and resume on another thread.
+    #[allow(dead_code)]
+    fn check_worker_futures(&mut Reader reader, &mut Writer writer, &Mutex<Writer> output) {
+        // Require the test value to be transferable between threads.
+        fn transferable(impl Send _) {}
+        transferable(reader.receive(output));
+        transferable(writer.send(&mut none(), false));
+    }
+
+    // Sending a data frame between two receives must finish the old pong
+    // once, including when the reply has left the reader's packet slot.
+    #[test]
+    fn data_send_resumes_a_partial_pong_once() {
+        super::super::run_socket_test(async {
+            let (wire, mut remote) = duplex(3);
+            let mut input = packet(false, 9, b"abcdef").unwrap();
+            input.extend(packet(false, 1, b"next").unwrap());
+            let socket = await_rust(WebSocket::new(Box::new(wire), true, input));
+            assert!(rv_ws_receive(socket.clone(), 10).await.unwrap().is_none());
+            let sending = rustv_std::launch_job(Box::pin(rv_ws_text(socket.clone(), "ok".into(), 2000)));
+            let mut frames = [0; 12];
+            await_rust(crate::task_clock::timeout(
+                std::time::Duration::from_secs(2),
+                remote.read_exact(&mut frames),
+            )).unwrap().unwrap();
+            await_rust(sending).unwrap().unwrap();
+            assert_eq!(frames, *b"\x8a\x06abcdef\x81\x02ok");
+            let item = await_rust(rv_ws_receive(socket, 1000)).unwrap().unwrap();
+            assert_eq!(item.p_text, "next");
+        });
+    }
+
+    // Verify which peer message survives a failed automatic reply.
+    #[test]
+    fn failed_control_reply_only_preserves_a_peer_close() {
+        super::super::run_socket_test(async {
+            for kind in [8, 9] {
+                let (wire, remote) = duplex(32);
+                let input = packet(false, kind, b"").unwrap();
+                let socket = await_rust(WebSocket::new(Box::new(wire), true, input));
+                drop(remote);
+                let result = await_rust(rv_ws_receive(socket.clone(), 1000));
+                if kind == 8 {
+                    assert_eq!(result.unwrap().unwrap().p_kind, "close");
+                } else {
+                    assert!(result.is_err());
+                }
+                assert_eq!(rv_ws_text(socket, "x".into(), 1000).await.unwrap_err(), "socket closed");
+            }
+        });
+    }
+
+    // Check that a partial write failure closes all handles for that connection.
+    #[test]
+    fn partial_data_send_closes_every_handle() {
+        super::super::run_socket_test(async {
+            let (wire, _remote) = duplex(3);
+            let socket = await_rust(WebSocket::new(Box::new(wire), true, list![]));
+            assert_eq!(
+                rv_ws_text(socket.clone(), "abcdef".into(), 10)
+                    .await
+                    .unwrap_err(),
+                "network write timed out"
+            );
+            assert_eq!(
+                rv_ws_binary(socket, Arc::from([]), 10).await.unwrap_err(),
+                "socket closed"
+            );
+        });
+    }
+}

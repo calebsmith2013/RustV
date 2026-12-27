@@ -622,7 +622,7 @@ NATIVE_INTERFACES = {
 def collect(*, records=None, rustv_functions=None):
     """Collect signatures, optionally recording fields and std functions defined in RustV."""
     index = {}
-    lib = host_source(with_includes((STDLIB / "lib.rs").read_text(), STDLIB))
+    lib = host_source(with_includes((STDLIB / "lib.rv").read_text(), STDLIB))
     # Command adapters are shared by the standalone and full native libraries.
     commands = (STDLIB / "command_modules.rv").read_text() + "\n" + sdk_packages.MODULE_HOST["host_files"].read_text()
     parent_paths = module_paths(lib + "\n" + commands)

@@ -1,0 +1,646 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Bounded Git history queries using the SDK's read-only Git engine.
+use super::{open_repository, worker, RvList, TaskFuture};
+use std::{
+    io::{self, Read},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/git_history.rs"));
+pub type HistoryEntry = rustv::rv_HistoryEntry;
+pub type GitText = rustv::rv_GitText;
+pub type GrepLine = rustv::rv_GrepLine;
+
+#[derive(Clone)]
+pub struct HistoryPaths {
+    pub RvList<option<text>> p_names,
+    pub bool p_truncated,
+}
+impl From<rustv::rv_HistoryPaths> for HistoryPaths {
+    // Adapt a history path list to the SDK record with its truncation flag.
+    fn from(rustv::rv_HistoryPaths value) -> Self {
+        Self {
+            p_names: RvList::from_shared(value.p_names.into_shared()),
+            p_truncated: value.p_truncated,
+        }
+    }
+}
+#[derive(Clone)]
+pub struct HistoryCommits {
+    pub RvList<HistoryEntry> p_entries,
+    pub bool p_truncated,
+}
+impl From<rustv::rv_HistoryCommits> for HistoryCommits {
+    // Convert a commit list to the SDK history record.
+    fn from(rustv::rv_HistoryCommits value) -> Self {
+        Self {
+            p_entries: RvList::from_shared(value.p_entries.into_shared()),
+            p_truncated: value.p_truncated,
+        }
+    }
+}
+#[derive(Clone)]
+pub struct GrepResult {
+    pub RvList<GrepLine> p_entries,
+    pub bool p_truncated,
+}
+impl From<rustv::rv_GrepResult> for GrepResult {
+    // Return the search entries and their metadata in the SDK result type.
+    fn from(rustv::rv_GrepResult value) -> Self {
+        Self {
+            p_entries: RvList::from_shared(value.p_entries.into_shared()),
+            p_truncated: value.p_truncated,
+        }
+    }
+}
+#[derive(Clone)]
+pub struct VersionRefs {
+    pub option<text> p_description,
+    pub RvList<text> p_tags,
+}
+impl From<rustv::rv_VersionRefs> for VersionRefs {
+    // Convert version tags and related references to the SDK record.
+    fn from(rustv::rv_VersionRefs value) -> Self {
+        Self {
+            p_tags: RvList::from_shared(value.p_tags.into_shared()),
+            p_description: value.p_description,
+        }
+    }
+}
+
+mod host {
+    use super::*;
+    use std::sync::Arc;
+
+    // Run a bounded Git query and record whether the output was clipped.
+    pub(super) fn rv_query(
+        PathBuf sdk,
+        PathBuf root,
+        rustv::RvList<text> argv,
+        bool literal,
+        int size,
+        int delay,
+    ) -> result<(Arc<[u8]>, bool), text> {
+        let (data, clipped) = timed(
+            &sdk,
+            &root,
+            argv.as_slice(),
+            literal,
+            size as usize,
+            Duration::from_millis(delay),
+        )?;
+        ok((data.into(), clipped))
+    }
+
+    // Verify that the requested revision resolves to a commit.
+    pub(super) fn rv_check_commit(PathBuf root, text revision) -> result<(), text> {
+        let repo = open_repository(&root).map_err(|e| e.to_string())?;
+        if let ok(object) = repo.revparse_single(&revision) {
+            object
+                .peel_to_commit()
+                .map_err(|_| "revision must refer to a commit")?;
+        }
+        ok(())
+    }
+
+    // Ask the SDK Git engine for its version.
+    pub(super) fn rv_version(PathBuf sdk) -> result<(bool, Arc<[u8]>, Arc<[u8]>), text> {
+        let engine = sdk.join("engines");
+        let lib = engine.join("usr/lib/x86_64-linux-gnu");
+        let output = Command::new(lib.join("ld-linux-x86-64.so.2"))
+            .env_clear()
+            .arg("--library-path")
+            .arg(lib)
+            .arg(engine.join("usr/bin/git"))
+            .arg("--version")
+            .output()
+            .map_err(|e| e.to_string())?;
+        ok((
+            output.status.success(),
+            output.stdout.into(),
+            output.stderr.into(),
+        ))
+    }
+}
+
+// Quote a path for literal matching by the Git search engine.
+pub async fn rv_literal_file_pattern(text path) -> text {
+    rustv::rv_literal_file_pattern(path)
+}
+
+// Check whether the supplied bytes describe a Git LFS pointer.
+pub async fn rv_is_lfs_pointer(std::sync::Arc<[u8]> content) -> bool {
+    rustv::rv_is_lfs_pointer(content)
+}
+
+// Collect repository references used for version discovery.
+pub fn rv_version_refs(PathBuf sdk, PathBuf root) -> TaskFuture<VersionRefs> {
+    Box::pin(worker(move || rustv::rv_version_refs(sdk, root).into()))
+}
+
+// Read a process stream up to the requested output budget.
+fn read_bounded(impl Read pipe, usize limit) -> io::Result<list<u8>> {
+    let mut bytes = Vec::new();
+    crate::io::read_prefix(pipe, limit.saturating_add(1) as int, &mut bytes)?;
+    ok(bytes)
+}
+
+// Convert borrowed command arguments into an owned argument list.
+fn words(&[&str] values) -> list<text> {
+    values.iter().map(|s| (*s).to_owned()).collect()
+}
+
+// Apply a wall-clock budget to a Git query and bound its output.
+fn timed(
+    &Path sdk,
+    &Path root,
+    &[text] args,
+    bool literal,
+    usize limit,
+    Duration timeout,
+) -> result<(list<u8>, bool), text> {
+    let deadline = Instant::now() + timeout;
+    let mut overrides = Vec::new();
+    if matches!(
+        args.first().map(String::as_str),
+        Some("status" | "show" | "diff" | "blame" | "grep")
+    ) {
+        let query = words(&[
+            "config",
+            "--null",
+            "--name-only",
+            "--get-regexp",
+            r"^filter\..*\.(clean|smudge|process|required)$",
+        ]);
+        let result = invoke(sdk, root, &query, true, &[], 64 * 1024, deadline);
+        match result {
+            ok((_, true)) => return err("Git filter configuration exceeds the safety limit".into()),
+            ok((names, false)) => {
+                for name in names.split(|c| *c == 0).filter(|name| !is_empty(name)) {
+                    let name = std::str::from_utf8(name)
+                        .map_err(|_| "cannot safely disable a non-UTF-8 Git filter name")?;
+                    let value = if name.ends_with(".required") {
+                        "false"
+                    } else {
+                        ""
+                    };
+                    push(overrides, format!("{name}={value}"));
+                }
+            }
+            err(e) if e == "no diagnostic output" => {}
+            err(e) => return err(e),
+        }
+    }
+    invoke(sdk, root, args, literal, &overrides, limit, deadline)
+}
+
+// Prepare the checkout and start a Git query using the SDK engine.
+fn invoke(
+    &Path sdk,
+    &Path root,
+    &[text] args,
+    bool literal,
+    &[text] overrides,
+    usize limit,
+    Instant deadline,
+) -> result<(list<u8>, bool), text> {
+    let repo = open_repository(root).map_err(|e| e.to_string())?;
+    // Linked worktrees resolve their private refs relative to the shared Git
+    // directory. Preserve that layout inside the read-only engine mount.
+    let metadata = repo.path().canonicalize().map_err(|e| e.to_string())?;
+    let common = repo.commondir().canonicalize().map_err(|e| e.to_string())?;
+    let git_dir = metadata
+        .strip_prefix(&common)
+        .map(|relative| Path::new("/work/common").join(relative))
+        .unwrap_or_else(|_| PathBuf::from("/work/meta"));
+    let engine = sdk.join("engines");
+    let lib = engine.join("usr/lib/x86_64-linux-gnu");
+    let mut command = Command::new(lib.join("ld-linux-x86-64.so.2"));
+    command
+        .env_clear()
+        .arg("--library-path")
+        .arg(&lib)
+        .arg(engine.join("usr/bin/bwrap"))
+        .args([
+            "--unshare-all",
+            "--die-with-parent",
+            "--new-session",
+            "--cap-drop",
+            "ALL",
+            "--ro-bind",
+        ])
+        .arg(&engine)
+        .arg("/")
+        .args([
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            "--tmpfs",
+            "/tmp",
+            "--tmpfs",
+            "/work",
+            "--ro-bind",
+        ])
+        .arg(root)
+        .arg("/work/tree")
+        .arg("--ro-bind")
+        .arg(repo.path())
+        .arg("/work/meta")
+        .arg("--ro-bind")
+        .arg(repo.commondir())
+        .arg("/work/common")
+        .args([
+            "--chdir",
+            "/work/tree",
+            "--setenv",
+            "HOME",
+            "/tmp",
+            "--setenv",
+            "LANG",
+            "C",
+            "--setenv",
+            "GIT_OPTIONAL_LOCKS",
+            "0",
+            "--setenv",
+            "GIT_NO_LAZY_FETCH",
+            "1",
+            "--setenv",
+            "GIT_ALLOW_PROTOCOL",
+            "",
+            "--setenv",
+            "GIT_TERMINAL_PROMPT",
+            "0",
+            "--setenv",
+            "GIT_ATTR_NOSYSTEM",
+            "1",
+            "--setenv",
+            "GIT_CONFIG_NOSYSTEM",
+            "1",
+            "--setenv",
+            "GIT_COMMON_DIR",
+            "/work/common",
+            "/usr/bin/git",
+        ])
+        .arg(format!("--git-dir={}", git_dir.display()))
+        .args(["--work-tree=/work/tree", "--no-pager"])
+        .arg(if literal {
+            "--literal-pathspecs"
+        } else {
+            "--no-literal-pathspecs"
+        })
+        .args([
+            "-c",
+            "safe.directory=/work/tree",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "protocol.allow=never",
+            "-c",
+            "log.showSignature=false",
+            "-c",
+            "color.ui=false",
+        ]);
+    for setting in overrides {
+        command.arg("-c").arg(setting);
+    }
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("cannot run SDK Git engine: {e}"))?;
+    let out = child.stdout.take().expect("piped stdout");
+    let err = child.stderr.take().expect("piped stderr");
+    let (status, timed_out, mut stdout, stderr) = thread::scope(|scope| -> result<_, text> {
+        let output = scope.spawn(move || read_bounded(out, limit));
+        let diagnostic = scope.spawn(move || {
+            let mut data = Vec::new();
+            let mut pipe = err;
+            crate::io::read_prefix(&mut pipe, 16384, &mut data)?;
+            crate::io::drain_input(&mut pipe, u64::MAX)?;
+            Ok::<_, io::Error>(data)
+        });
+        let (status, timed_out) = loop {
+            if let some(status) = child.try_wait().map_err(|e| e.to_string())? {
+                break (status, false);
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                break (child.wait().map_err(|e| e.to_string())?, true);
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
+        let bytes = output
+            .join()
+            .map_err(|_| "Git stdout reader failed")?
+            .map_err(|e| e.to_string())?;
+        let errs = diagnostic
+            .join()
+            .map_err(|_| "Git stderr reader failed")?
+            .map_err(|e| e.to_string())?;
+        ok((status, timed_out, bytes, errs))
+    })?;
+    if timed_out {
+        return err("git command timed out after 20000 milliseconds".into());
+    }
+    let truncated = len(stdout) > limit;
+    if truncated {
+        stdout.truncate(limit);
+    }
+    if !status.success() && !truncated {
+        let raw = if is_empty(stderr) { &stdout } else { &stderr };
+        let text = String::from_utf8_lossy(raw).trim().to_owned();
+        return err(if is_empty(text) {
+            "no diagnostic output".into()
+        } else {
+            text
+        });
+    }
+    ok((stdout, truncated))
+}
+
+// List paths touched by the selected history.
+pub fn rv_history_paths(
+    PathBuf sdk,
+    PathBuf root,
+    text revision,
+    option<text> path,
+) -> TaskFuture<result<HistoryPaths, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_history_paths(sdk, root, revision, path).map(Into::into)
+    }))
+}
+
+// Read a bounded sequence of commit records from history.
+pub fn rv_history_commits(
+    PathBuf sdk,
+    PathBuf root,
+    text revision,
+    RvList<text> paths,
+    option<text> query,
+    int limit,
+) -> TaskFuture<result<HistoryCommits, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_history_commits(
+            sdk,
+            root,
+            revision,
+            rustv::RvList::from_shared(paths.into_shared()),
+            query,
+            limit,
+        )
+        .map(Into::into)
+    }))
+}
+
+// List the paths changed by the selected revision.
+pub fn rv_changed_paths(
+    PathBuf sdk,
+    PathBuf root,
+    text revision,
+) -> TaskFuture<result<HistoryPaths, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_changed_paths(sdk, root, revision).map(Into::into)
+    }))
+}
+
+// Render the requested commit for inspection.
+pub fn rv_show_commit(
+    PathBuf sdk,
+    PathBuf root,
+    text revision,
+    RvList<text> paths,
+) -> TaskFuture<result<GitText, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_show_commit(
+            sdk,
+            root,
+            revision,
+            rustv::RvList::from_shared(paths.into_shared()),
+        )
+    }))
+}
+
+// Read a file as it appeared at the requested revision.
+pub fn rv_show_file(
+    PathBuf sdk,
+    PathBuf root,
+    text revision,
+    text path,
+) -> TaskFuture<result<GitText, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_show_file(sdk, root, revision, path)
+    }))
+}
+
+// Inspect line attribution for a file at the requested revision.
+pub fn rv_blame_file(
+    PathBuf sdk,
+    PathBuf root,
+    text revision,
+    text path,
+    int start,
+    int end,
+) -> TaskFuture<result<GitText, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_blame_file(sdk, root, revision, path, start, end)
+    }))
+}
+
+// Find commits that change occurrences of the requested text.
+pub fn rv_pickaxe(
+    PathBuf sdk,
+    PathBuf root,
+    text revision,
+    text query,
+    int limit,
+    RvList<text> paths,
+) -> TaskFuture<result<GitText, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_pickaxe(
+            sdk,
+            root,
+            revision,
+            query,
+            limit,
+            rustv::RvList::from_shared(paths.into_shared()),
+        )
+    }))
+}
+
+// Return the paths affected by the selected comparison.
+pub fn rv_diff_paths(
+    PathBuf sdk,
+    PathBuf root,
+    text scope,
+    option<text> base,
+    option<text> head,
+    option<text> path,
+) -> TaskFuture<result<HistoryPaths, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_diff_paths(sdk, root, scope, base, head, path).map(Into::into)
+    }))
+}
+
+// Render a patch for the selected comparison.
+pub fn rv_diff_patch(
+    PathBuf sdk,
+    PathBuf root,
+    text scope,
+    option<text> base,
+    option<text> head,
+    int context,
+    RvList<text> paths,
+) -> TaskFuture<result<GitText, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_diff_patch(
+            sdk,
+            root,
+            scope,
+            base,
+            head,
+            context,
+            rustv::RvList::from_shared(paths.into_shared()),
+        )
+    }))
+}
+
+// List paths in a committed tree.
+pub fn rv_tree_paths(
+    PathBuf sdk,
+    PathBuf root,
+    text revision,
+    option<text> path,
+) -> TaskFuture<result<HistoryPaths, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_tree_paths(sdk, root, revision, path).map(Into::into)
+    }))
+}
+
+// Search the contents of a committed tree.
+pub fn rv_grep_tree(
+    PathBuf sdk,
+    PathBuf root,
+    text revision,
+    text query,
+    RvList<text> paths,
+) -> TaskFuture<result<GrepResult, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_grep_tree(
+            sdk,
+            root,
+            revision,
+            query,
+            rustv::RvList::from_shared(paths.into_shared()),
+        )
+        .map(Into::into)
+    }))
+}
+
+// Read the version of the Git engine installed in this SDK.
+pub fn rv_engine_version(PathBuf sdk) -> TaskFuture<result<text, text>> {
+    Box::pin(worker(move || rustv::rv_engine_version(sdk)))
+}
+
+// Request machine-readable status in Git porcelain format version two.
+pub fn rv_status_v2(
+    PathBuf sdk,
+    PathBuf root,
+    int timeout_ms,
+) -> TaskFuture<result<text, text>> {
+    Box::pin(worker(move || rustv::rv_status_v2(sdk, root, timeout_ms)))
+}
+
+// Read per-file line addition and deletion counts from history.
+pub fn rv_numstat_history(
+    PathBuf sdk,
+    PathBuf root,
+    text revision,
+    RvList<text> paths,
+    int limit,
+) -> TaskFuture<result<HistoryPaths, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_numstat_history(
+            sdk,
+            root,
+            revision,
+            rustv::RvList::from_shared(paths.into_shared()),
+            limit,
+        )
+        .map(Into::into)
+    }))
+}
+
+// List commits affecting a selected path.
+pub fn rv_path_commits(
+    PathBuf sdk,
+    PathBuf root,
+    text revision,
+    text path,
+    int limit,
+) -> TaskFuture<result<GitText, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_path_commits(sdk, root, revision, path, limit)
+    }))
+}
+
+// List files affected by a single commit.
+pub fn rv_commit_files(
+    PathBuf sdk,
+    PathBuf root,
+    text revision,
+) -> TaskFuture<result<GitText, text>> {
+    Box::pin(worker(move || rustv::rv_commit_files(sdk, root, revision)))
+}
+
+// Compare file changes between two revisions.
+pub fn rv_files_between(
+    PathBuf sdk,
+    PathBuf root,
+    text base,
+    text head,
+) -> TaskFuture<result<GitText, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_files_between(sdk, root, base, head)
+    }))
+}
+
+// Enumerate paths tracked by the checkout.
+pub fn rv_tracked_paths(
+    PathBuf sdk,
+    PathBuf root,
+    int timeout_ms,
+) -> TaskFuture<result<HistoryPaths, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_tracked_paths(sdk, root, timeout_ms).map(Into::into)
+    }))
+}
+
+// Search tracked working tree contents.
+pub fn rv_grep_worktree(
+    PathBuf sdk,
+    PathBuf root,
+    RvList<text> terms,
+    RvList<text> paths,
+    int timeout_ms,
+) -> TaskFuture<result<GrepResult, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_grep_worktree(
+            sdk,
+            root,
+            rustv::RvList::from_shared(terms.into_shared()),
+            rustv::RvList::from_shared(paths.into_shared()),
+            timeout_ms,
+        )
+        .map(Into::into)
+    }))
+}

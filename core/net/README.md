@@ -18,7 +18,7 @@ Connect with TCP, UDP and WebSockets. Import with `use std net;`.
 
 [`net.rv`](net.rv) [`net_lifetime.rv`](net_lifetime.rv) [`net_socket.rv`](net_socket.rv) [`net_tds.rv`](net_tds.rv) [`tls_io.rv`](tls_io.rv) [`websocket_frame.rv`](websocket_frame.rv) [`websocket_io.rv`](websocket_io.rv) [View all sources](.)
 
-The [SDK adapter](../../stdlib/modules/net.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/net/net.rv) links the implementation to the native runtime.
 
 ## Tests
 

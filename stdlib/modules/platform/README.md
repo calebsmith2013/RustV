@@ -1,7 +1,7 @@
 # Operating system integration
 
 The platform adapters cover [desktop helpers](desktop.py),
-[tray actions](desktop_tray.py), [service integration](service_shell.rs)
+[tray actions](desktop_tray.py), [service integration](service_shell.rv)
 and [private state](private_state.rv). Windows uses separate
 [argument](windows_arguments.rv) and [state](private_state_windows.rv)
 handling. [File and pipe ownership checks](windows_private.rv) share
@@ -34,8 +34,11 @@ See [CancelIoEx](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf
 and [GetQueuedCompletionStatus](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueuedcompletionstatus).
 Check the layouts and mode flags against Windows headers in [private_layout.c](../../../tests/programs/runtime/private_layout.c).
 
-The [outbound TCP adapter](tcp_open.rs) opens a nonblocking stream and
-starts a single connection attempt. [Unix headers](../../../tests/programs/runtime/unix_process.c)
+The [outbound TCP adapter](tcp_open.rv) opens a nonblocking stream and
+starts a single connection attempt. Separate [Unix](tcp_open_unix.rv) and
+[Windows](tcp_open_windows.rv) implementations expose completion to the
+runtime. Other targets use the [worker fallback](tcp_connect_worker.rv).
+[Unix headers](../../../tests/programs/runtime/unix_process.c)
 and [Windows headers](../../../tests/programs/runtime/private_layout.c)
 check the address layouts and selectors. The [stream](../net/tcp_stream.rv)
 owns cancellation and checks the result before sending application bytes.

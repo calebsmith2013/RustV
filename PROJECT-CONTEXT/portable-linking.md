@@ -139,7 +139,7 @@ the destination platform before shipping.
 
 ## Standalone console WebAssembly
 
-Register `http_listener` in `stdlib/modules/lib.rs`. Keep the shared
+Register `http_listener` in `stdlib/modules/lib.rv`. Keep the shared
 `http_stream.rs` independent of the socket adapter. Both WebAssembly
 targets include that codec directly through `web/runtime/lib.rv` without Tokio.
 
@@ -213,7 +213,7 @@ both installer suites. Linux also checks a local HTTPS server with a
 process-local CA and verifies rejection without that CA.
 
 `stdlib/http_component.rs` re-exports the kit's modules and compiles only
-the client side of `stdlib/modules/http.rs`. This keeps task and JSON type
+the client side of `stdlib/modules/http/http.rv`. This keeps task and JSON type
 identity and the kit's scheduler. Build the kit and the component
 from the same sources. The separate rustc invocation needs `RUSTV_CORE_DIR`
 for [request checks, encoding, Link parsing and retry policy](migration.md#request-retries)

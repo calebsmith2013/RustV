@@ -1,0 +1,535 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// SDK-owned per-user timer. Each installation owns one worker and preserves its original argv and cwd.
+use super::private_state::{data_home, directory, lockfile, publish};
+use crate::json_scan::rustv as json;
+use rustv_std::{prelude::TaskFuture, worker, RvList};
+use std::{
+    fs::{self, File},
+    io::{self, Read},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/service.rs"));
+use rustv::rv__Job as Job;
+
+// Return a UTF-8 representation of the path or a diagnostic.
+fn native(&Path path) -> io::Result<text> {
+    path.to_str()
+        .map(String::from)
+        .ok_or_else(|| io::Error::other("timer paths must be UTF-8"))
+}
+
+// Read the saved timer schedule when the service directory contains one.
+fn load(&Path root) -> io::Result<option<Job>> {
+    let bytes = match fs::read(root.join("schedule.json")) {
+        ok(data) => data,
+        err(e) if e.kind() == io::ErrorKind::NotFound => return ok(none()),
+        err(e) => return err(e),
+    };
+    let schedule = json::rv__timer_decode(bytes.into()).map_err(io::Error::other)?;
+    rustv::rv__validate(schedule.p_first, schedule.p_interval).map_err(io::Error::other)?;
+    ok(some(Job {
+        p_executable: schedule.p_executable,
+        p_cwd: schedule.p_cwd,
+        p_args: rustv::RvList::from_shared(schedule.p_args.into_shared()),
+        p_first: schedule.p_first,
+        p_interval: schedule.p_interval,
+        p_login: schedule.p_login,
+    }))
+}
+
+// Convert a host filesystem or process error into a service diagnostic.
+fn problem(io::Error error) -> text {
+    error.to_string()
+}
+
+mod host {
+    use super::*;
+    use std::sync::{Arc, OnceLock};
+
+    // Locate the user's data directory for this timer.
+    pub(super) fn rv_directory(text name) -> result<PathBuf, text> {
+        let root = data_home()
+            .map_err(problem)?
+            .join("rustv/services")
+            .join(name);
+        directory(&root).map_err(problem)?;
+        ok(root)
+    }
+
+    // Hold the control lock while performing the requested service operation.
+    pub(super) fn rv_exclusive<T>(
+        PathBuf root,
+        impl Fn() -> result<T, text> operation,
+    ) -> result<T, text> {
+        let _guard = exclusive(&root).map_err(problem)?;
+        operation()
+    }
+
+    // Read the current job through the timer storage adapter.
+    pub(super) fn rv_current(PathBuf root) -> result<option<Job>, text> {
+        load(&root).map_err(problem)
+    }
+
+    // Convert the requested executable and arguments to a job record.
+    pub(super) fn rv_prepare(
+        text name,
+        rustv::RvList<PathBuf> args,
+        int first,
+        int interval,
+        bool login,
+    ) -> result<Job, text> {
+        (|| -> io::Result<Job> {
+            let args = args
+                .elements()
+                .map(|arg| native(&arg))
+                .collect::<io::Result<list<_>>>()?;
+            ok(Job {
+                p_executable: native(&std::env::current_exe()?)?,
+                p_cwd: native(&std::env::current_dir()?)?,
+                p_args: rustv::RvList::new(args),
+                p_first: first,
+                p_interval: interval,
+                p_login: if login {
+                    some(native(&login_path(&name)?)?)
+                } else {
+                    none()
+                },
+            })
+        })()
+        .map_err(problem)
+    }
+
+    // Encode the schedule and persist it in the timer directory.
+    pub(super) fn rv_save(PathBuf root, Job job) -> result<(), text> {
+        let data = json::rv__timer_encode(json::rv__Schedule {
+            p_executable: job.p_executable,
+            p_cwd: job.p_cwd,
+            p_args: json::RvList::from_shared(job.p_args.into_shared()),
+            p_first: job.p_first,
+            p_interval: job.p_interval,
+            p_login: job.p_login,
+        });
+        publish(&root.join("schedule.json"), data.as_bytes()).map_err(problem)
+    }
+
+    // Remove a stored schedule, tolerating an already absent file.
+    pub(super) fn rv_erase(PathBuf root) -> result<(), text> {
+        match fs::remove_file(root.join("schedule.json")) {
+            err(e) if e.kind() == io::ErrorKind::NotFound => ok(()),
+            #[cfg(unix)]
+            ok(()) => File::open(root).and_then(|file| file.sync_all()),
+            #[cfg(windows)]
+            ok(()) => ok(()),
+            err(e) => err(e),
+        }
+        .map_err(problem)
+    }
+
+    // Check the worker lock for a running service.
+    pub(super) fn rv_running(PathBuf root) -> result<bool, text> {
+        running(&root).map_err(problem)
+    }
+
+    // Start the timer worker and wait for its startup result.
+    pub(super) fn rv_launch(text name, text entry, text executable) -> result<(), text> {
+        start(&executable, &name, &entry).map_err(problem)
+    }
+
+    // Publish a login entry and return its previous bytes for rollback.
+    pub(super) fn rv_add_login(
+        PathBuf root,
+        text name,
+        text executable,
+        text file,
+        rustv::RvList<PathBuf> args,
+    ) -> result<option<Arc<[u8]>>, text> {
+        let path = Path::new(&file);
+        prepare_login(path).map_err(problem)?;
+        let saved = login_file(path, &name).map_err(problem)?;
+        let data = login_contents(
+            &root,
+            Path::new(&executable),
+            &name,
+            RvList::from_shared(args.into_shared()),
+        )
+        .map_err(problem)?;
+        publish(path, &data).map_err(problem)?;
+        ok(saved.map(Arc::from))
+    }
+
+    // Remove a login entry owned by this timer.
+    pub(super) fn rv_remove_login(text name, text file) -> result<(), text> {
+        remove_login(Path::new(&file), &name).map_err(problem)
+    }
+
+    // Restore the previously saved login entry.
+    pub(super) fn rv_restore_login(text file, Arc<[u8]> data) -> result<(), text> {
+        publish(Path::new(&file), &data).map_err(problem)
+    }
+
+    // Reconcile the Unix login program link with the saved executable.
+    pub(super) fn rv_reset_link(PathBuf root, option<text> executable) -> result<(), text> {
+        if let some(_path) = executable {
+            #[cfg(not(any(windows, target_os = "macos")))]
+            login_program(&root, Path::new(&_path)).map_err(problem)?;
+        } else {
+            let link = root.join("login-program");
+            if link.is_symlink() {
+                fs::remove_file(link).map_err(problem)?;
+            }
+        }
+        ok(())
+    }
+
+    // Run the worker operation while holding the timer's single-worker lock.
+    pub(super) fn rv_lease(
+        PathBuf root,
+        impl Fn() -> result<(), text> operation,
+    ) -> result<(), text> {
+        let lock = lockfile(root.join("worker.lock")).map_err(problem)?;
+        lock.try_lock().map_err(|e| e.to_string())?;
+        operation()
+    }
+
+    // Complete worker startup and send the ready message to the parent.
+    pub(super) fn rv_ready() -> result<(), text> {
+        #[cfg(unix)]
+        crate::unix_process::new_session().map_err(|e| e.to_string())?;
+        crate::io::write_message(&mut io::stdout().lock(), &rustv::rv__worker_ready())
+    }
+
+    // Return elapsed nanoseconds relative to a monotonic process clock.
+    pub(super) fn rv_clock() -> int {
+        static ORIGIN: OnceLock<Instant> = OnceLock::new();
+        ORIGIN.get_or_init(Instant::now).elapsed().as_nanos() as int
+    }
+
+    // Pause the worker thread for the requested number of nanoseconds.
+    pub(super) fn rv_pause(int nanos) {
+        thread::sleep(Duration::from_nanos(nanos));
+    }
+
+    // Perform a timer step with access to the current schedule under the control lock.
+    pub(super) fn rv_step(
+        PathBuf root,
+        Job job,
+        int due,
+    ) -> result<option<rustv::rv__Step>, text> {
+        let guard = exclusive(&root).map_err(problem)?;
+        let some(next) = load(&root).map_err(problem)? else {
+            return ok(none());
+        };
+        let step = rustv::rv__plan(job, due, next, rv_clock());
+        if step.p_launch {
+            // Removing the schedule cannot race this spawn. Waiting for
+            // a running child must never delay a remove or reinstall.
+            let job = &step.p_job;
+            let child = Command::new(&job.p_executable)
+                .args(job.p_args.elements())
+                .current_dir(&job.p_cwd)
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .stdout(Stdio::null())
+                .spawn();
+            drop(guard);
+            let status = match child.and_then(|mut child| child.wait()) {
+                ok(status) => status.to_string(),
+                err(error) => error.to_string(),
+            };
+            publish(&root.join("last-run"), status.as_bytes()).map_err(problem)?;
+        }
+        ok(some(step))
+    }
+}
+
+// Test whether another process holds the worker lease.
+fn running(&Path root) -> io::Result<bool> {
+    match lockfile(root.join("worker.lock"))?.try_lock() {
+        ok(()) => ok(false),
+        err(fs::TryLockError::WouldBlock) => ok(true),
+        err(fs::TryLockError::Error(e)) => err(e),
+    }
+}
+use rustv::rv__WorkerByte as WorkerByte;
+
+// Read one byte of the worker startup response.
+fn worker_byte(&mut std::process::ChildStdout pipe) -> result<WorkerByte, text> {
+    let mut byte = [0];
+    pipe.read_exact(&mut byte).map_err(problem)?;
+    ok(WorkerByte::v_Received(byte[0].into()))
+}
+
+// Wait for worker output through the Unix readiness interface.
+#[cfg(unix)]
+fn worker_input(mut std::process::ChildStdout pipe) -> impl FnMut(int) -> result<WorkerByte, text> {
+    move |nanos| {
+        match crate::unix_poll::wait_readable(&pipe, rustv::rv__worker_poll(nanos)) {
+            ok(false) => ok(WorkerByte::v_Timeout),
+            ok(true) => worker_byte(&mut pipe),
+            err(e) if e.kind() == io::ErrorKind::Interrupted => ok(WorkerByte::v_Interrupted),
+            err(e) => err(problem(e)),
+        }
+    }
+}
+
+// Forward worker output through a bounded channel for timed reads on Windows.
+#[cfg(windows)]
+fn worker_input(mut std::process::ChildStdout pipe) -> impl FnMut(int) -> result<WorkerByte, text> {
+    use std::sync::mpsc::{sync_channel, RecvTimeoutError};
+    let (sender, receiver) = sync_channel(1);
+    thread::spawn(move || {
+        for _ in rustv::rv__worker_ready().bytes() {
+            let input = worker_byte(&mut pipe);
+            let failed = is_err(input);
+            if is_err(sender.send(input)) || failed {
+                break;
+            }
+        }
+    });
+    move |nanos| match receiver.recv_timeout(Duration::from_nanos(nanos)) {
+        ok(input) => input,
+        err(RecvTimeoutError::Timeout) => ok(WorkerByte::v_Timeout),
+        err(error) => err(error.to_string()),
+    }
+}
+
+// Wait for the startup protocol within its time budget.
+fn await_worker(std::process::ChildStdout pipe) -> result<(), text> {
+    let start = Instant::now();
+    rustv::rv__worker_handshake(|| start.elapsed().as_nanos() as int, worker_input(pipe))
+}
+
+// Spawn the service executable with the selected timer entry.
+fn start(&str executable, &str name, &str entry) -> io::Result<()> {
+    let mut command = Command::new(executable);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command
+        .arg(entry)
+        .arg(name)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    if let err(e) = await_worker(child.stdout.take().unwrap()) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return err(io::Error::other(format!(
+            "SDK timer worker failed to start: {e}"
+        )));
+    }
+    ok(())
+}
+// Acquire the timer directory's control lock.
+fn exclusive(&Path root) -> io::Result<File> {
+    let lock = lockfile(root.join("control.lock"))?;
+    lock.lock()?;
+    ok(lock)
+}
+// Resolve the autostart file under the user's desktop configuration directory.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn login_path(&str name) -> io::Result<PathBuf> {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(|home| PathBuf::from(home).join(".config"))
+                .filter(|p| p.is_absolute())
+        })
+        .ok_or_else(|| {
+            io::Error::other("desktop login startup requires an absolute config directory")
+        })?;
+    ok(config
+        .join("autostart")
+        .join(format!("rustv-{name}.desktop")))
+}
+// Check the owner and identity of an existing Unix login entry before reading it.
+#[cfg(unix)]
+fn login_file(&Path path, &str name) -> io::Result<option<list<u8>>> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = match fs::symlink_metadata(path) {
+        err(e) if e.kind() == io::ErrorKind::NotFound => return ok(none()),
+        other => other?,
+    };
+    if !rustv::rv__login_entry(
+        meta.is_file(),
+        meta.uid().into(),
+        crate::unix_process::user().into(),
+        len(meta),
+    ) {
+        return err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "invalid existing login entry",
+        ));
+    }
+    let data = fs::read(path)?;
+    let marker = rustv::rv__marker(name.to_owned(), cfg!(target_os = "macos"));
+    if !data.starts_with(marker.as_bytes()) {
+        return err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "an unrelated desktop login entry already exists",
+        ));
+    }
+    ok(some(data))
+}
+// Delete the login file only if it belongs to this timer.
+fn remove_login(&Path path, &str name) -> io::Result<()> {
+    let owned = match login_file(path, name) {
+        err(e) if e.kind() == io::ErrorKind::AlreadyExists => return ok(()),
+        result => result?,
+    };
+    if is_some(owned) {
+        fs::remove_file(path)?;
+        #[cfg(unix)]
+        File::open(path.parent().unwrap())?.sync_all()?;
+    }
+    ok(())
+}
+// Provide a stable path for executable names that desktop entries cannot encode.
+#[cfg(not(any(target_os = "macos", windows)))]
+fn login_program(&Path root, &Path executable) -> io::Result<PathBuf> {
+    // Desktop-entry implementations resolve the executable before expanding
+    // percent escapes. Keep a stable path for names the format cannot encode.
+    if executable
+        .to_str()
+        .is_some_and(|name| rustv::rv__direct(name.to_owned()))
+    {
+        return ok(executable.to_owned());
+    }
+    let link = root.join("login-program");
+    let temp = rustv_temp::Entry::directory(root, ".tmp")?;
+    let new = temp.path().join("link");
+    std::os::unix::fs::symlink(executable, &new)?;
+    fs::rename(new, &link)?;
+    ok(link)
+}
+// Prepare the Unix login entry directory for publication.
+#[cfg(unix)]
+fn prepare_login(&Path path) -> io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    let parent = ok_or(path.parent(), io::ErrorKind::InvalidInput)?;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(parent)?;
+    let meta = fs::symlink_metadata(parent)?;
+    if !meta.is_dir() || meta.uid() != crate::unix_process::user() {
+        return err(io::Error::other(
+            "login directory must belong to the current user",
+        ));
+    }
+    ok(())
+}
+// Resolve the login entry in the user's macOS LaunchAgents directory.
+#[cfg(target_os = "macos")]
+fn login_path(&str name) -> io::Result<PathBuf> {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or_else(|| io::Error::other("LaunchAgent installation requires an absolute HOME"))?;
+    ok(home
+        .join("Library/LaunchAgents")
+        .join(format!("org.rustv.{name}.plist")))
+}
+// Encode the executable and arguments in the platform's login entry format.
+#[cfg(unix)]
+fn login_contents(
+    &Path _root,
+    &Path executable,
+    &str name,
+    RvList<PathBuf> args,
+) -> io::Result<list<u8>> {
+    let args = args
+        .elements()
+        .map(|arg| native(&arg))
+        .collect::<io::Result<list<_>>>()?;
+    #[cfg(not(target_os = "macos"))]
+    let program = login_program(_root, executable)?;
+    #[cfg(target_os = "macos")]
+    let program = executable.to_path_buf();
+    let mut argv = list![native(&program)?];
+    argv.extend(args);
+    let file = rustv::rv__login_file(
+        name.to_owned(),
+        rustv::RvList::new(argv),
+        cfg!(target_os = "macos"),
+    )
+    .map_err(io::Error::other)?;
+    ok(file.into_bytes())
+}
+#[cfg(windows)]
+mod windows_login {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_service_windows_login.rs"));
+}
+#[cfg(windows)]
+use windows_login::{login_contents, login_file, login_path, prepare_login};
+
+// Register a timer with the specified entry point and schedule.
+pub fn rv_install(
+    text name,
+    text entry,
+    RvList<PathBuf> args,
+    int first,
+    int interval,
+) -> TaskFuture<result<(), text>> {
+    Box::pin(worker(move || {
+        rustv::rv_install(
+            name,
+            entry,
+            rustv::RvList::from_shared(args.into_shared()),
+            first,
+            interval,
+        )
+    }))
+}
+
+// Register a timer and configure it to start at login.
+pub fn rv_install_on_login(
+    text name,
+    text entry,
+    RvList<PathBuf> args,
+    int first,
+    int interval,
+    RvList<PathBuf> login_args,
+) -> TaskFuture<result<(), text>> {
+    Box::pin(worker(move || {
+        rustv::rv_install_on_login(
+            name,
+            entry,
+            rustv::RvList::from_shared(args.into_shared()),
+            first,
+            interval,
+            rustv::RvList::from_shared(login_args.into_shared()),
+        )
+    }))
+}
+
+// Launch the named timer for the selected entry point.
+pub fn rv_start(text name, text entry) -> TaskFuture<result<(), text>> {
+    Box::pin(worker(move || rustv::rv_start(name, entry)))
+}
+
+// Query the named timer's saved and running state.
+pub fn rv_status(text name) -> TaskFuture<result<text, text>> {
+    Box::pin(worker(move || rustv::rv_status(name)))
+}
+
+// Remove the named timer and its owned configuration.
+pub fn rv_remove(text name) -> TaskFuture<result<(), text>> {
+    Box::pin(worker(move || rustv::rv_remove(name)))
+}
+
+// Run the worker loop for a named timer.
+pub fn rv_serve(text name) -> TaskFuture<result<(), text>> {
+    Box::pin(worker(move || rustv::rv_serve(name)))
+}

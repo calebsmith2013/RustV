@@ -2,6 +2,7 @@
 
 Fixtures for command parsing, terminal streams, structured errors and the Test Lab index. The contract recipe supplies the dashboard sources for the index test.
 
+- [Module checks](modules/) cover the portable SDK, TCP, socket I/O and private adapter fixtures.
 - [`socket_pair_tests.rv`](socket_pair_tests.rv) provides bounded byte streams for HTTP, WebSocket and socket unit tests.
 - [`command_data.rv`](command_data.rv) indexes source files and prepares a parameterized query in the standalone SDK.
 - [`command_media.rv`](command_media.rv) creates a QR image and packs a PNG and empty WAV into an archive.

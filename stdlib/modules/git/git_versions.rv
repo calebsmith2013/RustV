@@ -1,0 +1,43 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{rustv, worker, ObjectType, Oid, TaskFuture};
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+
+/// Read an indexed blob or the blob at a committed revision, up to the caller's bound.
+pub fn rv_snapshot_text(
+    PathBuf root,
+    option<text> revision,
+    text path,
+    int limit,
+) -> TaskFuture<option<text>> {
+    Box::pin(worker(move || {
+        let path = Path::new(&path);
+        if is_empty(path.as_os_str()) || !path.components().all(|c| matches!(c, Component::Normal(_))) {
+            return none();
+        }
+        let repo = super::open_repository(&root).ok()?;
+        rustv::rv_snapshot_text(
+            revision,
+            limit,
+            |name| {
+                let tree = repo.revparse_single(&name).ok()?.peel_to_tree().ok()?;
+                let id = tree.get_path(path).ok()?.id();
+                some(Arc::from(id.as_bytes()))
+            },
+            || {
+                let id = repo.index().ok()?.get_path(path, 0)?.id;
+                some(Arc::from(id.as_bytes()))
+            },
+            |key| {
+                let id = Oid::from_bytes(&key).ok()?;
+                let (size, kind) = repo.odb().ok()?.read_header(id).ok()?;
+                some((size as int, kind == ObjectType::Blob))
+            },
+            |key| {
+                let blob = repo.find_blob(Oid::from_bytes(&key).ok()?).ok()?;
+                some(String::from_utf8_lossy(blob.content()).into_owned())
+            },
+        )
+    }))
+}

@@ -1,0 +1,108 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the original I/O error and both borrowed slices across partial writes.
+use super::protocol::{rv__tcp_output, rv__TcpWrite as Step, rv__WriteIssue as Issue};
+pub(crate) use super::protocol::rv__TcpEnd as End;
+use std::io;
+use super::socket_io;
+use crate::net::socket_io::AsyncWrite;
+
+struct Writer<'a, W: ?Sized> {
+    &'a mut W stream,
+    &'a [u8] prefix,
+    &'a [u8] payload,
+    option<io::Error> failure,
+}
+
+impl<W: AsyncWrite + Unpin + Send + ?Sized> rustv_std::RvAction<(Step,), option<int>> for Writer<'_, W> {
+    // Advance one step of the segmented socket writer.
+    async fn rv_invoke(&mut self, (step,): (Step,)) -> option<int> {
+        let result = match step {
+            Step::v_Prefix(at) => await_rust(socket_io::send(self.stream, &self.prefix[at as usize..])),
+            Step::v_Payload(at) => await_rust(socket_io::send(self.stream, &self.payload[at as usize..])),
+            Step::v_Flush => await_rust(socket_io::flush(self.stream)).map(|_| 0),
+            Step::v_Shutdown => await_rust(socket_io::shutdown(self.stream)).map(|_| 0),
+        };
+        match result {
+            ok(count) => some(count as int),
+            err(error) => {
+                self.failure = some(error);
+                none()
+            }
+        }
+    }
+}
+
+// Write the two byte slices in order and perform the requested final operation.
+pub(crate) async fn write_parts<W: AsyncWrite + Unpin + Send + ?Sized>(
+    &mut W stream, &[u8] prefix, &[u8] payload, End end,
+) -> io::Result<()> {
+    let mut writer = Writer { stream, prefix, payload, failure: none() };
+    let status = await_rust(rv__tcp_output(len(prefix) as int, len(payload) as int, end, &mut writer));
+    match status {
+        ok(()) => ok(()),
+        err(Issue::v_Transport) => err(writer.failure.expect("write failed without a transport error")),
+        err(Issue::v_Stalled) => err(io::ErrorKind::WriteZero.into()),
+        err(Issue::v_Overshoot) => err(io::Error::other("socket write exceeded the buffer size")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{pin::Pin, task::{Context, Poll}};
+
+    #[derive(Default)]
+    struct Short {
+        list<u8> data,
+        option<usize> stop,
+        bool stalled,
+        usize flushes,
+        usize shutdowns,
+    }
+
+    impl AsyncWrite for Short {
+        // Simulate a short write and record the byte accepted by the test writer.
+        fn poll_write(mut self: Pin<&mut Self>, &mut Context<'_> _, &[u8] bytes) -> Poll<io::Result<usize>> {
+            assert!(!bytes.is_empty());
+            if self.stalled { return Poll::Ready(ok(0)); }
+            if self.stop == some(len(self.data)) {
+                return Poll::Ready(err(io::Error::from_raw_os_error(123)));
+            }
+            push(self.data, bytes[0]);
+            Poll::Ready(ok(1))
+        }
+        // Count flush calls made by the output adapter.
+        fn poll_flush(mut self: Pin<&mut Self>, &mut Context<'_> _) -> Poll<io::Result<()>> {
+            self.flushes += 1;
+            Poll::Ready(ok(()))
+        }
+        // Count shutdown requests made by the output adapter.
+        fn poll_shutdown(mut self: Pin<&mut Self>, &mut Context<'_> _) -> Poll<io::Result<()>> {
+            self.shutdowns += 1;
+            Poll::Ready(err(io::Error::from_raw_os_error(124)))
+        }
+    }
+
+    // Verify byte order and error propagation when the socket accepts one byte per write.
+    #[test]
+    fn one_byte_writes_keep_order_and_preserve_native_errors() {
+        rustv_std::block_on_native(async {
+            let mut out = Short::default();
+            await_rust(crate::http_listener::write_request(&mut out, b"ab", b"cde")).unwrap();
+            assert_eq!(out.data, b"abcde");
+            assert_eq!(out.flushes, 1);
+            out.stop = some(8);
+            let failed = await_rust(write_parts(&mut out, b"12", b"345", End::v_Flush)).unwrap_err();
+            assert_eq!(failed.raw_os_error(), Some(123));
+            assert_eq!(out.data, b"abcde123");
+            assert_eq!(out.flushes, 1);
+            let failed = await_rust(write_parts(&mut out, &[], &[], End::v_Shutdown)).unwrap_err();
+            assert_eq!(failed.raw_os_error(), Some(124));
+            assert_eq!(out.shutdowns, 1);
+            out.stalled = true;
+            let failed = await_rust(write_parts(&mut out, &[], b"x", End::v_Keep)).unwrap_err();
+            assert_eq!(failed.kind(), io::ErrorKind::WriteZero);
+        });
+    }
+}

@@ -1,0 +1,167 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The worker holds the directory lock through the RustV transaction.
+#[cfg(unix)]
+use super::private_state::data_home;
+use super::private_state::{directory, lockfile, publish, read_regular};
+use crate::json_scan::rustv as json;
+use rustv_std::{prelude::TaskFuture, worker, RvList, RvMap};
+#[cfg(unix)]
+use std::fs::File;
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/vault.rs"));
+use rustv::rv__Secrets as Secrets;
+
+mod host {
+    use super::*;
+
+    // Run a vault operation under an exclusive transaction.
+    pub(super) fn rv_locked<T>(
+        PathBuf dir,
+        impl Fn(Secrets) -> result<(T, option<Secrets>), text> operation,
+    ) -> result<T, text> {
+        transaction(&dir, operation).map_err(|e| e.to_string())
+    }
+}
+
+// Read the per-user vault key or initialize it when creation is permitted.
+#[cfg(unix)]
+fn key(bool create) -> io::Result<[u8; 32]> {
+    let root = data_home()?.join("rustv/vault");
+    directory(&root)?;
+    let path = root.join("master.key");
+    match read_regular(&path, 32) {
+        ok(bytes) => bytes
+            .try_into()
+            .map_err(|_| io::Error::other("invalid vault key")),
+        err(e) if e.kind() == io::ErrorKind::NotFound && create => {
+            let mut bytes = [0; 32];
+            aws_lc_rs::rand::fill(&mut bytes)
+                .map_err(|_| io::Error::other("random source unavailable"))?;
+            let mut file = rustv_temp::NamedFile::new_in(&root)?;
+            crate::io::write_buffer(&mut file, &bytes)?;
+            file.as_file().sync_all()?;
+            match file.persist_noclobber(&path) {
+                ok(_) => {
+                    File::open(root)?.sync_all()?;
+                    ok(bytes)
+                }
+                err(e) if e.kind() == io::ErrorKind::AlreadyExists => key(false),
+                err(e) => err(e),
+            }
+        }
+        err(e) => err(e),
+    }
+}
+
+#[cfg(unix)]
+type Master = [u8; 32];
+#[cfg(windows)]
+type Master = ();
+
+// Load a Unix vault and retain its key for the current transaction.
+#[cfg(unix)]
+fn restore(&Path path) -> io::Result<option<(list<u8>, Master)>> {
+    let data = match read_regular(path, rustv::rv__sealed_limit() as usize) {
+        ok(data) => data,
+        err(e) if e.kind() == io::ErrorKind::NotFound => return ok(none()),
+        err(e) => return err(e),
+    };
+    let (nonce, sealed) = rustv::rv__split(data.into()).map_err(io::Error::other)?;
+    let master = key(false)?;
+    let plain = crate::crypto::open_bytes(&master, &nonce, sealed.to_vec(), &rustv::rv__magic())
+        .map_err(|_| io::Error::other("vault authentication failed"))?;
+    ok(some((plain, master)))
+}
+
+// Protect and publish the updated Unix vault contents.
+#[cfg(unix)]
+fn persist(&Path path, list<u8> data, option<Master> master) -> io::Result<()> {
+    let key = match master {
+        some(k) => k,
+        none() => key(true)?,
+    };
+    let (nonce, sealed) =
+        crate::crypto::seal_bytes(&key, data, &rustv::rv__magic()).map_err(io::Error::other)?;
+    let frame = rustv::rv__join(nonce.into(), sealed.into()).map_err(io::Error::other)?;
+    publish(path, &frame)
+}
+
+// Load an existing vault using Windows data protection.
+#[cfg(windows)]
+fn restore(&Path path) -> io::Result<option<(list<u8>, Master)>> {
+    match read_regular(path, rustv::rv__budget() as usize + 65_536) {
+        ok(data) => super::windows_private::protect(&data, false).map(|bytes| some((bytes, ()))),
+        err(e) if e.kind() == io::ErrorKind::NotFound => ok(none()),
+        err(e) => err(e),
+    }
+}
+
+// Protect and publish the updated Windows vault contents.
+#[cfg(windows)]
+fn persist(&Path path, list<u8> data, option<Master> _) -> io::Result<()> {
+    publish(path, &super::windows_private::protect(&data, true)?)
+}
+
+// Lock the vault directory and persist changes made by the supplied operation.
+fn transaction<T>(
+    &Path dir,
+    impl FnOnce(Secrets) -> result<(T, option<Secrets>), text> operation,
+) -> io::Result<T> {
+    directory(dir)?;
+    let lock = lockfile(dir.join("vault.lock"))?;
+    lock.lock()?;
+    let path = dir.join("entries");
+    let (store, master) = match restore(&path)? {
+        some((bytes, key)) => {
+            if len(bytes) as int > rustv::rv__budget() {
+                return err(io::Error::other("vault size limit exceeded"));
+            }
+            let values = json::rv__vault_decode(bytes.into())
+                .map_err(|_| io::Error::other("invalid vault contents"))?;
+            (Secrets::from(values.into_map()), some(key))
+        }
+        none() => (Secrets::new(), none()),
+    };
+    let (result, next) = operation(store).map_err(io::Error::other)?;
+    if let some(entries) = next {
+        let plain =
+            json::rv__vault_encode(json::RvMap::from(entries.into_map()), rustv::rv__budget())
+                .map_err(io::Error::other)?;
+        persist(&path, plain.into_bytes(), master)?;
+    }
+    ok(result)
+}
+
+// Merge a set of entries into the vault in one operation.
+pub fn rv_merge(PathBuf dir, RvMap<text, text> entries) -> TaskFuture<result<int, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_merge(dir, Secrets::from(entries.into_map()))
+    }))
+}
+
+// Store or replace a named value in the selected vault.
+pub fn rv_set(PathBuf dir, text name, text value) -> TaskFuture<result<(), text>> {
+    Box::pin(worker(move || rustv::rv_set(dir, name, value)))
+}
+
+// Return the value of a named entry when present.
+pub fn rv_get(PathBuf dir, text name) -> TaskFuture<result<option<text>, text>> {
+    Box::pin(worker(move || rustv::rv_get(dir, name)))
+}
+
+// List the stored entry names without returning their values.
+pub fn rv_names(PathBuf dir) -> TaskFuture<result<RvList<text>, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_names(dir).map(|names| RvList::from_shared(names.into_shared()))
+    }))
+}
+
+// Remove a named entry and report whether it existed.
+pub fn rv_delete(PathBuf dir, text name) -> TaskFuture<result<bool, text>> {
+    Box::pin(worker(move || rustv::rv_delete(dir, name)))
+}

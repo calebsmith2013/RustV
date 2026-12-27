@@ -16,8 +16,13 @@ def main():
     with tempfile.TemporaryDirectory(prefix="shell-", dir=BUILD) as tmp:
         work = Path(tmp)
 
-        (work / "check.rs").write_text("#[path = r\"" + str(ROOT / "stdlib/modules/platform/service_shell.rs") +
-                                       "\"]\nmod shell;\n", encoding="utf-8")
+        driver = BUILD / "kit" / "rustv1.exe"
+        if not driver.is_file():
+            driver = BUILD / "rustv1.exe"
+        source = ROOT / "stdlib/modules/platform/service_shell.rv"
+        with (work / "shell.rs").open("xb") as output:
+            subprocess.run([driver, "project", "lower", source], stdout=output, check=True, timeout=120)
+        (work / "check.rs").write_text("mod shell;\n", encoding="utf-8")
         subprocess.run(["rustc", "--edition=2021", "--test", "check.rs", "-o", "check.exe"],
                        cwd=work, check=True, timeout=120)
         subprocess.run([work / "check.exe"], cwd=work, check=True, timeout=30)
