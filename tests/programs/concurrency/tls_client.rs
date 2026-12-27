@@ -22,11 +22,14 @@ use std::{
     task::{Context, Poll},
     time::Duration,
 };
-use tokio::io::{AsyncRead as _, AsyncWrite as _, ReadBuf};
+use rustv_modules::net::{
+    socket_io::{AsyncRead as _, AsyncWrite as _},
+    tcp_stream::TcpStream,
+};
 use wire::{AsyncRead, AsyncWrite};
 
 struct Fragmented {
-    stream: tokio::net::TcpStream,
+    stream: TcpStream,
     reads: usize,
     writes: usize,
     zero: bool,
@@ -52,9 +55,7 @@ impl AsyncRead for Fragmented {
     ) -> Poll<io::Result<usize>> {
         std::task::ready!(pause(&mut self.reads, cx))?;
         let size = 211.min(target.len());
-        let mut fragment = ReadBuf::new(&mut target[..size]);
-        std::task::ready!(Pin::new(&mut self.stream).poll_read(cx, &mut fragment))?;
-        Poll::Ready(Ok(fragment.filled().len()))
+        Pin::new(&mut self.stream).poll_read(cx, &mut target[..size])
     }
 }
 
@@ -100,7 +101,7 @@ async fn run() {
         "127.0.0.1"
     };
     let server = ServerName::try_from(host).unwrap();
-    let stream = tokio::net::TcpStream::connect(&args[3]).await.unwrap();
+    let stream = TcpStream::connect(args[3].clone()).await.unwrap();
     stream.set_nodelay(true).unwrap();
     let socket = Fragmented {
         stream,

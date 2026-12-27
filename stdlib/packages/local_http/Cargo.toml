@@ -18,4 +18,3 @@ unsafe_code = "forbid"
 [dependencies]
 rustv_std = { path = "../.." }
 rustv_modules = { path = "../../modules", default-features = false }
-tokio = { version = "1", features = ["net", "rt", "time"] }

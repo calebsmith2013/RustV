@@ -95,6 +95,7 @@ with tempfile.TemporaryDirectory() as td:
     assert "image-webp" not in resolved
     assert resolved.isdisjoint({"tokio-tungstenite", "tungstenite", "data-encoding", "rand_chacha", "ppv-lite86"})
     assert "tokio-rustls" not in resolved
+    assert resolved.isdisjoint({"mio", "socket2"}), resolved
     assert {"rustls", "rustls-platform-verifier"} <= resolved
     assert "webpki-roots" not in resolved
     assert resolved.isdisjoint({"rustix", "errno", "linux-raw-sys"})
@@ -185,7 +186,9 @@ with tempfile.TemporaryDirectory() as td:
             assert kit == http, (target, kit, http)
             tested = runtime_graph(target, data_libs, tests=True)
             assert kit == tested, (target, kit, tested)
-            assert ("io-util" in kit[0][1].split()[-1].split(",")) == data_libs, kit
+            features = kit[0][1].split()[-1].split(",")
+            assert "net" not in features, kit
+            assert ("io-util" in features) == data_libs, kit
             assert any(name.startswith("bytes v") for _, name in kit) == data_libs, kit
 
     # The mirror covers all targets, including BSD.

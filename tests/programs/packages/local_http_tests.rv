@@ -4,15 +4,11 @@ use super::*;
 use std::io::{Read, Write};
 
 fn run(impl std::future::Future<Output = ()> job) {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(job);
+    rustv_std::block_on(job);
 }
 
-fn exchange(int port, text request) -> tokio::task::JoinHandle<text> {
-    tokio::task::spawn_blocking(move || {
+fn exchange(int port, text request) -> rustv_std::Job<text> {
+    rustv_std::launch_job(Box::pin(rustv_std::worker(move || {
         let mut stream = std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port as u16)).unwrap();
         stream
             .set_read_timeout(some(Duration::from_secs(4)))
@@ -21,7 +17,7 @@ fn exchange(int port, text request) -> tokio::task::JoinHandle<text> {
         let mut reply = String::new();
         stream.read_to_string(&mut reply).unwrap();
         reply
-    })
+    })))
 }
 
 #[test]

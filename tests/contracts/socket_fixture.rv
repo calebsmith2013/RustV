@@ -70,8 +70,7 @@ mod host {
 include!("contract.rs");
 
 fn main() -> std::process::ExitCode {
-    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-    let status = runtime.block_on(rv_test_socket_vector_prefix());
+    let status = rustv_std::block_on(rv_test_socket_vector_prefix());
     if let err(issue) = status {
         eprintln!("{issue}");
         eprintln!("FAILED  test_socket_vector_prefix");

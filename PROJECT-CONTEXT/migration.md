@@ -524,7 +524,11 @@ Apple platforms, FreeBSD and common Linux and Android targets. Start the
 Windows control pair first to initialize Winsock. In `net/tcp_stream.rv`
 check `take_error` and `peer_addr` after write readiness. Dropping a
 pending future unregisters that attempt. Unrecognized ABIs use a blocking
-worker for the OS connect. Cover address order, refusal and IPv6 in
+worker for the OS connect. This removes the last use of Tokio networking
+from the workspace. `tests/library/tls_client.py` wraps the installed
+TCP adapter with a fragmented I/O fixture. The local HTTP tests use
+RustV jobs and blocking workers. Verify the locked SDK and mirror with
+`python3 tests/sdk/vendor_sources.py` before adding network dependencies. Cover address order, refusal and IPv6 in
 `tests/unit/tcp_stream.rs`. Other
 targets without a polling adapter retry nonblocking operations on a timer.
 Exercise `stdlib/modules/tests/unit/socket_ready.rs` and

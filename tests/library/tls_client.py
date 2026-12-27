@@ -19,7 +19,8 @@ def build(app):
     directory = ROOT / "build"
     deps = (directory / "sdk-deps.list").read_text().splitlines()
     command = ["rustc", "--edition=2021", ROOT / "tests/programs/concurrency/tls_client.rs",
-               "-L", f"dependency={directory / 'stdlib-deps'}", "-o", app]
+               "-L", f"dependency={directory}", "-L", f"dependency={directory / 'stdlib-deps'}",
+               "--extern", f"rustv_modules={directory / 'librustv_modules.rlib'}", "-o", app]
     for name in ("tokio", "rustls"):
         item, = [line for line in deps if line.startswith(f"stdlib-deps/lib{name}-")
                  and line.endswith(".rlib")]
