@@ -116,13 +116,16 @@ mod unix_process;
 #[cfg(unix)]
 #[path = "platform/unix_poll.rs"]
 mod unix_poll;
-#[cfg(unix)]
-mod unix_ready {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/unix_ready.rs"));
+#[cfg(windows)]
+#[path = "platform/windows_poll.rs"]
+mod windows_poll;
+#[cfg(any(unix, windows))]
+mod socket_ready {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/socket_ready.rs"));
 }
-#[cfg(all(test, unix))]
-#[path = "tests/unit/unix_ready.rs"]
-mod unix_ready_tests;
+#[cfg(all(test, any(unix, windows)))]
+#[path = "tests/unit/socket_ready.rs"]
+mod socket_ready_tests;
 #[cfg(unix)]
 #[path = "platform/private_state.rs"]
 mod private_state;

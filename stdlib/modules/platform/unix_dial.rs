@@ -129,7 +129,7 @@ mod native {
             Opening::Connected(stream) => Ok(Some(Arc::new(stream))),
             Opening::Waiting(stream) => {
                 let stream = Arc::new(stream);
-                crate::unix_ready::wait(&stream, true).await?;
+                crate::socket_ready::wait(&stream, true).await?;
                 if let Some(error) = stream.take_error()? {
                     return Err(error);
                 }

@@ -274,7 +274,7 @@ assert outputs["child_jobs.rs"] == ["core/runtime/child_jobs.rv"]
 assert outputs["task_error.rs"] == ["stdlib/modules/task/task_error.rv"]
 assert outputs["net_host.rs"] == ["stdlib/modules/net/net_host.rv"]
 assert outputs["socket_io.rs"] == ["stdlib/modules/net/socket_io.rv"]
-assert outputs["unix_ready.rs"] == ["stdlib/modules/platform/unix_ready.rv"]
+assert outputs["socket_ready.rs"] == ["stdlib/modules/platform/socket_ready.rv"]
 assert outputs["pipe_jobs.rs"] == ["stdlib/modules/platform/pipe_jobs.rv"]
 assert outputs["tls_client.rs"] == ["stdlib/modules/net/tls_client.rv"]
 # One receiver can implement two traits with the same method name.

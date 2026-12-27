@@ -301,7 +301,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
         translate(name, [ROOT / "stdlib/modules" / adapter], "project", "lower")
     shutil.copyfile(ROOT / "stdlib/modules/types/stats_types.rs", generated / "stats_types.rs")
     translate("hash_compare", [ROOT / "stdlib/modules/hash/hash_compare.rv"], "project", "lower")
-    translate("unix_ready", [ROOT / "stdlib/modules/platform/unix_ready.rv"], "project", "lower")
+    translate("socket_ready", [ROOT / "stdlib/modules/platform/socket_ready.rv"], "project", "lower")
     translate("pipe_jobs", [ROOT / "stdlib/modules/platform/pipe_jobs.rv"], "project", "lower")
     for module, names in (("net", ("net_host", "socket_io", "tls_client")), ("http", ("http_listener", "http_server"))):
         for name in names:

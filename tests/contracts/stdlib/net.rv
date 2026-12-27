@@ -85,6 +85,11 @@ fn test_net_tcp_frames() -> result<unit> {
 fn test_net_datagrams() -> result<unit> {
     let left = net.udp_bind("127.0.0.1:0")?;
     let right = net.udp_bind("127.0.0.1:0")?;
+    test.expect(!is_some(net.udp_receive(right, 5)?), "empty inbox timed out");
+    net.udp_send(left, right.address, b"", SOCKET_MS)?;
+    let some(empty) = net.udp_receive(right, SOCKET_MS)? else { return err("lost empty packet"); };
+    test.equal(empty.peer, left.address);
+    test.equal(empty.data, b"");
     let checked = trials(|n| {
         let payload = sample_bytes(n, n % 257);
         net.udp_send(left, right.address, payload, SOCKET_MS)?;

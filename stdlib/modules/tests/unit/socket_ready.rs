@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use super::unix_ready::wait;
+#[cfg(unix)]
+use super::unix_poll::control_pair;
+#[cfg(windows)]
+use super::windows_poll::control_pair;
+use super::socket_ready::wait;
 use std::{
     future::Future,
     io::{Read, Write},
-    os::unix::net::UnixStream,
     sync::{
         mpsc::{self, Sender},
         Arc,
@@ -21,7 +24,7 @@ impl Wake for Notify {
 
 #[test]
 fn a_pending_read_moves_to_the_new_waker_without_consuming_data() {
-    let (reader, mut writer) = UnixStream::pair().unwrap();
+    let (reader, mut writer) = control_pair().unwrap();
     reader.set_nonblocking(true).unwrap();
     let reader = Arc::new(reader);
     let mut future = Box::pin(wait(&reader, false));
@@ -49,7 +52,7 @@ fn a_pending_read_moves_to_the_new_waker_without_consuming_data() {
 
 #[test]
 fn abandoned_interests_release_the_caller_and_do_not_steal_a_wakeup() {
-    let (reader, writer) = UnixStream::pair().unwrap();
+    let (reader, writer) = control_pair().unwrap();
     let reader = Arc::new(reader);
     for _ in 0..512 {
         let (send, closed) = mpsc::channel();
@@ -85,4 +88,39 @@ fn abandoned_interests_release_the_caller_and_do_not_steal_a_wakeup() {
         reading.as_mut().poll(&mut cx),
         std::task::Poll::Ready(Ok(()))
     ));
+}
+
+#[test]
+fn abandoning_a_datagram_read_preserves_the_next_packet() {
+    use super::socket_ready::perform;
+    use std::{net::UdpSocket, task::Poll};
+    let listener = Arc::new(UdpSocket::bind("127.0.0.1:0").unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let peer = sender.local_addr().unwrap();
+    let mut packet = [0; 3];
+    let (pending, stale) = mpsc::channel();
+    let prior = Waker::from(Arc::new(Notify(pending)));
+    let mut read = Box::pin(perform(&listener, false, |s| s.recv_from(&mut packet)));
+    assert!(read.as_mut().poll(&mut Context::from_waker(&prior)).is_pending());
+    drop(read);
+    drop(prior);
+    assert_eq!(stale.recv_timeout(Duration::from_secs(10)), Err(mpsc::RecvTimeoutError::Disconnected));
+
+    let (signal, ready) = mpsc::channel();
+    let wake = Waker::from(Arc::new(Notify(signal)));
+    let mut cx = Context::from_waker(&wake);
+    for bytes in [b"one".as_slice(), b"", b"two"] {
+        let mut next = Box::pin(perform(&listener, false, |s| s.recv_from(&mut packet)));
+        assert!(next.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(sender.send_to(bytes, address).unwrap(), bytes.len());
+        let read = loop {
+            ready.recv_timeout(Duration::from_secs(10)).unwrap();
+            if let Poll::Ready(value) = next.as_mut().poll(&mut cx) { break value.unwrap(); }
+        };
+        drop(next);
+        assert_eq!(read, (bytes.len(), peer));
+        assert_eq!(&packet[..read.0], bytes);
+    }
 }

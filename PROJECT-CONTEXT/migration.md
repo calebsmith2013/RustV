@@ -503,11 +503,16 @@ uses a single poll for zero, even when another Windows caller holds
 the listener mutex. Put that lock inside the timed future. A timeout
 returns `none()` from accept and an error from a message operation.
 On Unix, try the nonblocking listener before registering with
-`stdlib/modules/platform/unix_ready.rv`. A single thread polls a snapshot
-of owned descriptors through `unix_poll.rs`. Readiness can race another
+`stdlib/modules/platform/socket_ready.rv`. A single thread polls a snapshot
+of owned descriptors through `unix_poll.rs`. UDP uses the same queue on
+Unix and `windows_poll.rs` on Windows. A connected loopback control pair
+interrupts `WSAPoll`. The watcher never reads application packets. Other
+targets without a polling adapter retry nonblocking operations on a timer.
+Exercise `stdlib/modules/tests/unit/socket_ready.rs` and
+`python3 tools/contracts.py stdlib.net stdlib.net_lifetime`. Readiness can race another
 caller. Always retry the operation in the task. Dropping a wait unregisters
 its ticket and interrupts the watcher, without accepting a peer. The same queue wakes local stream reads and
-writes. `unix_ready.rv` charges a turn for each syscall. Append to the
+writes. `socket_ready.rv` charges a turn for each syscall. Append to the
 partial frame only while the read itself runs. The RustV `_local_output`
 loop in `core/io/io.rv` advances only by the number of bytes written.
 Keep a single deadline and writer guard around the entire line. The

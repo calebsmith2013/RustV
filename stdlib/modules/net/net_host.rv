@@ -326,9 +326,30 @@ pub(super) async fn rv_transmit(
     ok(is_some(result))
 }
 
+#[cfg(any(unix, windows))]
+use crate::socket_ready::perform as datagram;
+
+#[cfg(not(any(unix, windows)))]
+// Other socket targets have no poll adapter. Keep each attempt
+// nonblocking and sleep between retries under the same deadline.
+async fn datagram<U, F>(&Arc<UdpSocket> socket, bool _output, mut F operation) -> std::io::Result<U>
+where F: FnMut(&UdpSocket) -> std::io::Result<U> {
+    use std::io::ErrorKind;
+    loop {
+        match operation(socket) {
+            err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            err(e) if e.kind() == ErrorKind::WouldBlock => {
+                await_rust(rustv_std::budget::pause(Duration::from_millis(1)));
+            }
+            result => return result,
+        }
+    }
+}
+
 // Bind the UDP endpoint and share its lifetime across copies of the handle.
 pub(super) async fn rv_bind_datagram(Endpoint bind) -> result<DatagramSocket, text> {
-    let socket = await_rust(UdpSocket::bind(address(bind)?)).map_err(error)?;
+    let socket = UdpSocket::bind(address(bind)?).map_err(error)?;
+    socket.set_nonblocking(true).map_err(error)?;
     let local = socket.local_addr().map_err(error)?;
     ok(DatagramSocket {
         p_address: local.to_string(),
@@ -347,7 +368,8 @@ pub(super) async fn rv_send_datagram(
     socket
         .inner
         .wait(ms, |udp| async move {
-            let count = await_rust(udp.send_to(&data, address(peer?)?)).map_err(error)?;
+            let destination = address(peer?)?;
+            let count = await_rust(datagram(&udp, true, |s| s.send_to(&data, destination))).map_err(error)?;
             ok(count as int)
         })
         .await
@@ -363,7 +385,7 @@ pub(super) async fn rv_read_datagram(
         .inner
         .wait(ms, |udp| async move {
             let mut buffer = list![0; size as usize];
-            let (count, peer) = await_rust(udp.recv_from(&mut buffer)).map_err(error)?;
+            let (count, peer) = await_rust(datagram(&udp, false, |s| s.recv_from(&mut buffer))).map_err(error)?;
             ok((peer.to_string(), Arc::from(&buffer[..count])))
         })
         .await

@@ -3,12 +3,10 @@
 //! explicit close, and never hold a standard mutex across a suspension.
 use crate::error::Error;
 use rustv_std::RvList;
-use std::{future::Future, net::SocketAddr, sync::Arc, time::Duration};
+use std::{future::Future, net::{SocketAddr, UdpSocket}, sync::Arc, time::Duration};
 use crate::task_gate::Mutex;
 use crate::task_clock::timeout;
-use tokio::{
-    net::{TcpListener, TcpStream, UdpSocket},
-};
+use tokio::net::{TcpListener, TcpStream};
 
 pub(crate) mod socket_io {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/socket_io.rs"));

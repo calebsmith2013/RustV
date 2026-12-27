@@ -60,7 +60,7 @@ impl LocalBytes for Socket {
         use std::io::Read;
         // Only expose spare bytes while the syscall runs. Cancellation
         // during the wait leaves exactly the partial frame we had read.
-        crate::unix_ready::perform(&self.0, false, |mut socket| {
+        crate::socket_ready::perform(&self.0, false, |mut socket| {
             let size = data.len();
             data.resize(size + maximum, 0);
             let result = socket.read(&mut data[size..]);
@@ -79,7 +79,7 @@ impl rustv_std::RvAction<(u64,), Result<u64, String>> for Packet<'_> {
     async fn rv_invoke(&mut self, (offset,): (u64,)) -> Result<u64, String> {
         use std::io::Write;
         let part = &self.data[offset as usize..];
-        crate::unix_ready::perform(self.stream, true, |mut socket| socket.write(part))
+        crate::socket_ready::perform(self.stream, true, |mut socket| socket.write(part))
             .await
             .map(|written| written as u64)
             .map_err(|error| error.to_string())
@@ -202,7 +202,7 @@ pub async fn rv_local_accept(
                     if timeout_ms == 0 {
                         return std::future::pending().await;
                     }
-                    crate::unix_ready::wait(&listener.listener, false).await?;
+                    crate::socket_ready::wait(&listener.listener, false).await?;
                 }
                 Err(error) => return Err(error),
             }

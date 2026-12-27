@@ -88,8 +88,8 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/net_host.rs build/net_host-stage2.rs
 	build/rustv2 project lower stdlib/modules/net/socket_io.rv >build/socket_io-stage2.rs
 	cmp build/socket_io.rs build/socket_io-stage2.rs
-	build/rustv2 project lower stdlib/modules/platform/unix_ready.rv >build/unix_ready-stage2.rs
-	cmp build/unix_ready.rs build/unix_ready-stage2.rs
+	build/rustv2 project lower stdlib/modules/platform/socket_ready.rv >build/socket_ready-stage2.rs
+	cmp build/socket_ready.rs build/socket_ready-stage2.rs
 	build/rustv2 project lower stdlib/modules/platform/pipe_jobs.rv >build/pipe_jobs-stage2.rs
 	cmp build/pipe_jobs.rs build/pipe_jobs-stage2.rs
 	build/rustv2 project lower stdlib/modules/net/tls_client.rv >build/tls_client-stage2.rs

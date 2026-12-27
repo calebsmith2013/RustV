@@ -6,6 +6,13 @@ use std::{
     os::fd::{AsFd, BorrowedFd},
 };
 
+pub(super) use std::os::fd::AsFd as Descriptor;
+pub(super) type Control = std::os::unix::net::UnixStream;
+
+pub(super) fn control_pair() -> io::Result<(Control, Control)> {
+    Control::pair()
+}
+
 const POLLIN: i16 = 1;
 const POLLOUT: i16 = 4;
 
@@ -58,7 +65,7 @@ pub(super) type Source = std::sync::Arc<dyn AsFd + Send + Sync>;
 
 // Wait for reads, writes, hangups or errors without holding the queue
 // lock. Only drain the internal wake socket. The task owns all user I/O.
-pub(super) fn ready(control: &std::os::unix::net::UnixStream, files: &[(Source, bool)]) -> io::Result<Vec<bool>> {
+pub(super) fn ready(control: &Control, files: &[(Source, bool)]) -> io::Result<Vec<bool>> {
     use io::Read;
     let mut slots = Vec::with_capacity(files.len() + 1);
     slots.push(input(control));
