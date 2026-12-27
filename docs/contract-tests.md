@@ -274,6 +274,13 @@ more than one branch summary or column labels are unavailable, the report
 shows the line and zero-based LCOV block and arm instead. Locations
 belong to the source snapshot in the report.
 
+Open **Named functions** when a report lists missing calls or hits.
+Functions without a direct test in the catalog need a new check. A
+function named by a selected suite can still lack a measured hit, for
+example when a condition skips the call. A focused run can also leave
+functions outside its selection untested. Use the search box to narrow
+these groups by name, then choose a function to see its tests.
+
 The heading of each measured function list counts functions that reached
 every measured line and outcome during input trials. Choose **Review
 trial gaps** beside it to show the remaining functions, starting with

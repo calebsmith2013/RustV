@@ -2699,6 +2699,13 @@ compiler fixture in `tests/test_lab.py` checks this distinction.
 Keep the function headings and **Review trial gaps** in `view.rv`
 consistent with the trial filters in `lab.js`.
 
+`view.rv` groups missing entries in **Named functions** by the union of
+`suite.calls` in the displayed report. A focused run can miss many SDK
+entries outside its scope. Keep those separate from missing calls in
+the full catalog and from missing hits in the selected suites. The
+entry search and source search use separate controls and page counts.
+Run `python3 tests/test_lab.py --browser` to exercise both searches.
+
 Run `build/contracts/test-lab --verify-full build/contracts/full-2.json`
 on a current `--require-all` report. Passing three paths also requires
 all three stages. In `tools/test_lab/verify.rv`, compare the entire

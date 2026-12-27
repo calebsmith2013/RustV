@@ -395,6 +395,36 @@ fn summary(Report report) -> text {
     f"<span class='stamp {tone}'><i></i>{title}</span> · {trials}{start} · {when}{duration:.2}s"
 }
 
+// A focused run may still measure every named entry in a library.
+// Separate entries the chosen suites reference from the rest of the SDK.
+fn entry_summary(Report shown, list<text> missing) -> text {
+    if list_len(missing)==0 && list_len(shown.missing)==0 { return ""; }
+    let mut calls = set<text>();
+    for suite in shown.suites {
+        for name in suite.calls { set_insert(calls,name); }
+    }
+    let mut selected = list<text>();
+    let mut outside = list<text>();
+    for name in missing {
+        if set_contains(calls,name) { push(selected,name); }
+        else { push(outside,name); }
+    }
+    let tone = if list_len(selected)==0 && list_len(shown.missing)==0 { "helpers" } else { "incomplete" };
+    let mut labels = list<text>();
+    if list_len(shown.missing)>0 { push(labels,f"{list_len(shown.missing)} without a direct test"); }
+    if list_len(selected)>0 { push(labels,f"{list_len(selected)} without a hit in selected suites"); }
+    if list_len(outside)>0 { push(labels,f"{list_len(outside)} outside the selection with no hit"); }
+    let summary = text_join(labels," · ");
+    "<details class='gaps sources "+tone+"' id='entry-coverage'><summary>Named functions · "+summary+"</summary>" +
+        "<p>Selection follows the calls listed by the suites in this report. A focused run can leave other functions untested. Choose a function to find its tests.</p>" +
+        "<div class='source-filter'><input id='entry-search' type='search' placeholder='Find a function' aria-label='Find a named function without a direct test or hit'>" +
+        "<button id='entry-clear'>Clear</button><output for='entry-search'></output></div>" +
+        source_group("No direct call in the catalog",shown.missing) +
+        source_group("No measured hit · named by selected suites",selected) +
+        source_group("No measured hit · outside the selection",outside) +
+        "</details>"
+}
+
 fn source_group(text heading, list<text> names) -> text {
     source_targets(heading,names,map<text,list<text>>())
 }
@@ -975,7 +1005,7 @@ fn render(Report catalog, list<Report> history, int index, option<Report> baseli
     push(out,"<div id='changes'>");
     if let some(earlier) = baseline { push(out,comparison(shown,earlier)); }
     push(out,"</div>");
-    let mut missing = shown.missing;
+    let mut missing = list<text>();
     let mut untouched = list<text>();
     if let some(paths) = shown.sdk_coverage { push(out,coverage_summary(paths,"SDK")); }
     if let some(direct) = shown.direct_coverage { push(out,coverage_summary(direct,"Direct source")); }
@@ -983,25 +1013,21 @@ fn render(Report catalog, list<Report> history, int index, option<Report> baseli
     if let some(cov) = shown.coverage {
         push(out,coverage_summary(cov,"Compiler"));
         if is_none(cov.functions) {
-            for name in cov.missed { push(missing,"No measured hit in compiler."+name); }
+            for name in cov.missed { push(missing,"compiler."+name); }
         }
     }
     if let some(lib) = shown.library {
-        for name in lib.missing { push(missing,"No measured hit in stdlib."+name); }
+        for name in lib.missing { push(missing,name); }
         for name in lib.untouched { push(untouched,name); }
     }
     if let some(kernel) = shown.kernel {
-        for name in kernel.missing { push(missing,"No measured hit in "+name); }
+        for name in kernel.missing { push(missing,name); }
         for name in kernel.untouched { push(untouched,name); }
     }
     if let some(light) = shown.lantern {
-        for name in light.missing { push(missing,"No measured hit in "+name); }
+        for name in light.missing { push(missing,name); }
     }
-    if list_len(missing) > 0 {
-        push(out,f"<details class='gaps'><summary>{list_len(missing)} coverage gaps</summary><div class='chips'>");
-        for name in missing { push(out,f"<code>{escape(name)}</code>"); }
-        push(out,"</div></details>");
-    }
+    push(out,entry_summary(shown,missing));
     if is_none(shown.sources) && list_len(untouched) > 0 {
         push(out,f"<details class='gaps helpers'><summary>{list_len(untouched)} additional bodies without a hit</summary><div class='chips'>");
         for name in untouched { push(out,f"<code>{escape(name)}</code>"); }

@@ -723,7 +723,7 @@ document.addEventListener('DOMContentLoaded', () => {
     query.oninput = apply;
     clear.onclick = () => { reset(); query.focus(); };
     reset();
-    const review = $('#review-sources');
+    const review = section.id === 'source-coverage' && $('#review-sources');
     if (review) review.onclick = () => {
       reset();
       section.open = true;
@@ -929,8 +929,7 @@ document.addEventListener('DOMContentLoaded', () => {
     locations.clear();
     prepareInputs();
     for (const section of all('.by-function')) prepareCoverage(section);
-    const sources = $('#source-coverage');
-    if (sources) prepareSources(sources);
+    for (const section of all('#source-coverage, #entry-coverage')) prepareSources(section);
     const available = new Set(rows.filter(r => r.box).map(r => r.name));
     for (const name of selected) if (!available.has(name)) selected.delete(name);
     const baseline = $('#baseline');

@@ -590,8 +590,9 @@ def export(work):
     # Give this synthetic run one fixed example and some unrun properties.
     suite["properties"] = [suite["cases"][0], *suite["cases"][2:]]
     fixture["seconds"] = 0.01
-    fixture["library"] = dict(public=fixture["stdlib"], executed=fixture["stdlib"] - 1,
-                              helpers=2, observed=1, missing=["example.size"],
+    assert "bytes.concat" in suite["calls"]
+    fixture["library"] = dict(public=fixture["stdlib"], executed=fixture["stdlib"] - 2,
+                              helpers=2, observed=1, missing=["bytes.concat", "example.size"],
                               source_only=["core/example.rv/source_only"],
                               untouched=["core/example.rv/<b>hidden</b>"])
     fixture["kernel"] = dict(public=fixture["kernels"], executed=fixture["kernels"] - 1,
@@ -657,11 +658,15 @@ def export(work):
     assert "86 property inputs" in html and "1 property input" in html and "Fixed example" in html
     assert "Reached only by fixed examples" in html and "core/fixture.rv/&lt;only&gt;" in html
     assert "class='entries'" in html and "core/example.rv/<tag>" not in html
-    assert "No measured hit in stdlib.example.size" in html
-    assert "No measured hit in kernel.example" in html and "kernel._fixture" in html
+    entries = html.split("id='entry-coverage'>", 1)[1].split("</details>", 1)[0]
+    assert "1 without a hit in selected suites · 3 outside the selection with no hit" in entries
+    selected, outside = entries.split("<h3>No measured hit · outside the selection")
+    assert ">bytes.concat</button>" in selected and ">example.size</button>" not in selected
+    assert ">example.size</button>" in outside and ">bytes.concat</button>" not in outside
+    assert ">kernel.example</button>" in outside and "kernel._fixture" in html
     assert "Kernel entries" in html and "data-area='kernel'" in html
     assert 'data-group="kernel"' in html
-    assert "Lantern entries" in html and "No measured hit in lantern.example" in html
+    assert "Lantern entries" in html and ">lantern.example</button>" in outside
     assert 'data-group="lantern"' in html and "data-area='lantern'" in html
     assert "data-timeout='180'" in html
     assert "data-trial='" + LIMIT + "'" in html and "data-state='failed'" in html

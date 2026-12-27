@@ -509,6 +509,23 @@ async function test(browser) {
     await page.setViewportSize({width: 1280, height: 800});
 
     await page.goto(pathToFileURL("source-pages.html").href);
+    await page.click("#entry-coverage > summary");
+    await page.fill("#entry-search", "  BYTES.CONCAT ");
+    const namedMisses = page.locator("#entry-coverage .source-group:visible");
+    assert.equal(await namedMisses.count(), 1);
+    assert.match(await namedMisses.locator("h3").textContent(), /named by selected suites/);
+    await namedMisses.locator(".lookup").click();
+    assert.equal(await page.textContent("#function-name"), "bytes.concat");
+    await page.keyboard.press("Escape");
+    await page.fill("#entry-search", "kernel.example");
+    assert.match(await namedMisses.locator("h3").textContent(), /outside the selection/);
+    assert.equal(await namedMisses.locator(".lookup").textContent(), "kernel.example");
+    assert.equal(await page.textContent("#entry-coverage .source-filter output"), "1 matching entry");
+    assert.equal(await page.textContent("#source-coverage .source-filter output"), "");
+    await page.click("#entry-clear");
+    assert.ok(await page.locator("#entry-search:focus").count());
+    assert.equal(await namedMisses.count(), 2);
+    await page.click("#entry-coverage > summary");
     await page.click("#source-coverage > summary");
     const missing = page.locator(".source-group").filter({hasText: "No test reached these functions"});
     const ranges = missing.locator("select");
@@ -542,7 +559,8 @@ async function test(browser) {
     assert.equal(await page.textContent("#function-name"), "bytes.len");
     await page.keyboard.press("Escape");
     await page.fill("#source-search", "<not present>");
-    assert.equal(await page.textContent(".source-filter output"), "No matching entries");
+    assert.equal(await page.textContent("#source-coverage .source-filter output"), "No matching entries");
+    assert.equal(await page.textContent("#entry-coverage .source-filter output"), "");
     assert.equal(await page.locator(".source-group:visible").count(), 0);
     await page.click("#source-clear");
     assert.equal(await page.inputValue("#source-search"), "");
