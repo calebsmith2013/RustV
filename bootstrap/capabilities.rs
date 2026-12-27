@@ -47,6 +47,15 @@ fn inventory() -> &'static Inventory {
     })
 }
 
+// Pack contents vary by target. Query the same standard module entries
+// used by check --for portable with the chosen pack's optional components.
+#[cfg(all(portable_sdk, rv_scanner))]
+pub(super) fn portable_standard(name: &str, graphics: bool, http: bool) -> bool {
+    let target = Target { column: 1, graphics, lantern: true, http, installed: false, bundle: false };
+    inventory().get("std").and_then(|rules| rules.get(name))
+        .is_some_and(|&rule| target.issue(rule, name).is_empty())
+}
+
 #[cfg(rv_scanner)]
 fn access(rule: Rule, target: Target, installed: bool) -> String {
     super::scanner::rv_target_access(

@@ -1768,7 +1768,7 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
             return Err("use rust requires Cargo interop, unavailable in the portable SDK".into());
         }
         for (module, _) in STANDARD_MODULES {
-            if !targets::supports(module) && libraries.standard.contains(*module) {
+            if libraries.standard.contains(*module) && !targets::supports(module) {
                 return Err(format!("std {module} is unavailable in the portable SDK"));
             }
         }

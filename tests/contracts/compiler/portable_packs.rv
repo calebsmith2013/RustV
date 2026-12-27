@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_pack_order_and_host() -> result<unit> {
+    trials(|n| {
+        let host = "host-"+int_text(n);
+        let other = "target-"+int_text(n);
+        let mut calls = 0;
+        test.equal(sdk_target_order([],false,"kit",host,|| err("unexpected enumeration")),ok([host]));
+        test.equal(sdk_target_order([other,host],false,"kit",host,|| err("unexpected enumeration")),ok([other,host]));
+        test.equal(calls,0);
+        test.equal(sdk_target_order([],true,"kit",host,|| { calls+=1; ok([other,host]) }),ok([host,other]));
+        test.equal(calls,1);
+        test.equal(sdk_target_order([],true,"kit",host,|| ok([])),err("no target SDKs in kit"));
+        test.equal(sdk_target_order([],true,"kit",host,|| err("directory")),err("directory"));
+        test.equal(sdk_local_engine(false,false,host,host,[]),true);
+        test.equal(sdk_local_engine(false,false,host,host,[host]),true);
+        test.equal(sdk_local_engine(false,false,host,host,[host,other]),false);
+        test.equal(sdk_local_engine(false,false,host,other,[host]),false);
+        test.equal(sdk_local_engine(true,false,host,host,[host]),false);
+        test.equal(sdk_local_engine(false,true,host,host,[]),false);
+        ok(())
+    })
+}
+
+fn test_pack_file_order() -> result<unit> {
+    trials(|n| {
+        let files = ["components/http/librustv_http.rlib","librustv_lantern.rlib",
+                     "libvisual.rlib","packages/liba.rlib","packages/libb.rlib"];
+        let plan = PackLink("x","x",false,true,some("libvisual.rlib"),
+                            ["qr","raster","sdl"],["http","qr"],["a","b"]);
+        let at = n%6;
+        let mut found = list<text>();
+        let checked = sdk_check_link(plan,|file| {
+            let rejected = list_len(found)==at;
+            push(found,file);
+            if rejected { return err("missing: "+file); }
+            ok(())
+        });
+        let end = if at==5 { 5 } else { at+1 };
+        test.equal(list_len(found),end);
+        for i in 0..end { test.equal(found[i],files[i]); }
+        if at<3 { test.equal(checked,err("missing: "+files[at])); }
+        else if at<5 {
+            let name = if at==3 { "a" } else { "b" };
+            test.equal(checked,err("x: package "+name+" is missing from the installed SDK"));
+        } else { test.equal(checked,ok(())); }
+        let mut optional = plan;
+        optional.interface = none();
+        optional.packages = [];
+        optional.modules = [];
+        let mut plain = list<text>();
+        sdk_check_link(optional,|f| { push(plain,f); ok(()) })?;
+        test.equal(plain,["librustv_lantern.rlib"]);
+        ok(())
+    })
+}
+
+fn test_headless_link_requirements() -> result<unit> {
+    trials(|n| {
+        let mut plan = PackLink("arm","x",true,true,none(),
+                                ["qr","raster","sdl"],["sdl","raster","qr","http"],[]);
+        let mut calls = 0;
+        let checked = sdk_check_link(plan,|file| { calls+=1; ok(()) });
+        test.equal(checked,err("arm: the portable HTTP client requires a matching native-host kit"));
+        test.equal(calls,0);
+        plan.host = "arm";
+        test.equal(sdk_check_link(plan,|file| err("client")),err("client"));
+        let name = ["qr","raster","sdl","lantern"][n%4];
+        plan.modules = if n%4==0 { ["sdl","raster","qr"] } else if n%4==1 { ["sdl","raster"] }
+                       else if n%4==2 { ["sdl"] } else { [] };
+        let message = "arm: "+name+" is unavailable in a headless SDK. Prepare the pack without --headless";
+        test.equal(sdk_check_link(plan,|file| err(file)),err(message));
+        plan.modules = ["text","io"];
+        plan.lantern = false;
+        test.equal(sdk_check_link(plan,|file| err(file)),ok(()));
+        ok(())
+    })
+}
+
+fn test_pack_outputs_and_jobs() -> result<unit> {
+    trials(|n| {
+        let name = "my file 雪 "+int_text(n);
+        for suffix in [".EXE",".exe",".eXe",".ExE"] {
+            test.equal(sdk_exe_suffix("x-windows-gnu",name+suffix),false);
+        }
+        test.equal(sdk_exe_suffix("x-windows-msvc",name),true);
+        test.equal(sdk_exe_suffix("x-windows-gnu",name+".exe."),true);
+        test.equal(sdk_exe_suffix("x-windows",name),false);
+        test.equal(sdk_exe_suffix("x-linux-gnu",name),false);
+        let requested = n%64+1;
+        let available = n%5+1;
+        let files = n%9;
+        let mut calls = 0;
+        let explicit = sdk_link_jobs(some(requested),files,|| { calls+=1; available });
+        test.equal(calls,0);
+        test.equal(explicit,if files<requested { files } else { requested });
+        let automatic = sdk_link_jobs(none(),files,|| { calls+=1; available });
+        let cap = if files<available { files } else { available };
+        test.equal(automatic,if cap>3 { 3 } else { cap });
+        test.equal(calls,1);
+        ok(())
+    })
+}

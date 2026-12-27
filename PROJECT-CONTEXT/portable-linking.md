@@ -283,6 +283,14 @@ under `target-std/lib/rustlib/<target>/lib` and adds the `target-std`
 manifest line. Keep the full target directory, including self-contained
 runtime objects. The compiler, LLD and input importer stay in the host kit.
 
+`compiler/portable_packs.rv` preserves the order of explicit targets and
+sorts discovered packs. It validates HTTP, graphics, Lantern and package
+requirements in order before staging a link. Preserve original OS names
+when adding a Windows suffix. Later drivers use `bootstrap/capabilities.api`
+for installed module listings. `tools/target_matrix.py` still reads the
+independent seed lists in `bootstrap/targets.rs`. Check `compiler.portable_packs`
+with `python3 tools/contracts.py compiler.portable_packs --stage 2`.
+
 `compiler/portable_options.rv` parses portable build, target and crate
 options after the seed. Keep paths and forwarded arguments as indices
 into the original OS strings. Only target, program and crate names need

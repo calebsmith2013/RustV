@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The driver keeps paths and open handles. A target pack supplies the SDK
+// archives used for one output of a portable or multi-target build.
+use std text as utf8;
+
+struct PackLink(text target, text host, bool headless, bool lantern, option<text> interface,
+                list<text> graphics, list<text> modules, list<text> packages);
+
+// A native engine only works with the original host and its built-in pack.
+fn sdk_local_engine(bool all, bool custom, text host, text fallback, list<text> targets) -> bool {
+    if all || custom || fallback != host { return false; }
+    for target in targets {
+        if target != fallback { return false; }
+    }
+    true
+}
+
+// Preserve explicit request order. Only enumerate the filesystem when
+// listing targets or building all packs. Validate a name just before opening
+// it, so a missing first pack takes priority over a later invalid name.
+fn sdk_target_order(mut list<text> names, bool enumerate, text root, text fallback,
+                    mut fn() -> result<list<text>> discover) -> result<list<text>> {
+    if enumerate {
+        for target in discover()? { push(names,target); }
+        if list_len(names)==0 { return err("no target SDKs in "+root); }
+        list_sort_unstable(names);
+    } else if list_len(names)==0 { push(names,fallback); }
+    ok(names)
+}
+
+// Check libraries in link order. Host restrictions precede file checks,
+// and a missing package is reported by its public import name.
+fn sdk_check_link(PackLink plan, mut fn(text) -> result<unit> require) -> result<unit> {
+    let prefix = plan.target+": ";
+    if list_contains(plan.modules,"http") {
+        if plan.target != plan.host {
+            return err(prefix+"the portable HTTP client requires a matching native-host kit");
+        }
+        require("components/http/librustv_http.rlib")?;
+    }
+    if plan.headless {
+        let detail = " is unavailable in a headless SDK. Prepare the pack without --headless";
+        for module in plan.graphics {
+            if list_contains(plan.modules,module) { return err(prefix+module+detail); }
+        }
+        if plan.lantern { return err(prefix+"lantern"+detail); }
+    }
+    if plan.lantern {
+        require("librustv_lantern.rlib")?;
+        if let some(name) = plan.interface { require(name)?; }
+    }
+    for package in plan.packages {
+        if let err(problem) = require("packages/lib"+package+".rlib") {
+            return err(prefix+"package "+package+" is missing from the installed SDK");
+        }
+    }
+    ok(())
+}
+
+// Only --out-dir appends a platform extension. The host appends to the
+// original OS string so arbitrary non-UTF-8 stem bytes survive.
+fn sdk_exe_suffix(text target, text name) -> bool {
+    text_contains(target,"-windows-") && !utf8.ends_with(utf8.ascii_lower(name),".exe")
+}
+
+// An explicit --jobs limit is already checked by the option parser.
+fn sdk_link_jobs(option<int> requested, int count, mut fn() -> int available) -> int {
+    let limit = if let some(n) = requested { n } else {
+        let total = available();
+        if total>3 { 3 } else { total }
+    };
+    if count<limit { count } else { limit }
+}

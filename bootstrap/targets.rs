@@ -45,12 +45,18 @@ Use --out-dir with multiple targets. List standard modules with rustv1 --modules
     )
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn supports(module: &str) -> bool {
     !matches!(
         module,
         "archive" | "audio" | "desktop" | "document" | "git" | "lfs" | "mssql" |
         "parquet" | "service" | "syntax" | "vault"
     )
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn supports(module: &str) -> bool {
+    super::capabilities::portable_standard(module, true, true)
 }
 
 const GRAPHICS: [&str; 3] = ["qr", "raster", "sdl"];
@@ -75,7 +81,11 @@ pub(super) fn installed_modules() -> Result<Vec<&'static str>> {
     Ok(super::STANDARD_MODULES
         .iter()
         .filter_map(|&(name, _)| {
-            (supports(name) && (name != "http" || http) && !(headless && GRAPHICS.contains(&name))).then_some(name)
+            #[cfg(rv_scanner)]
+            let allowed = super::capabilities::portable_standard(name, !headless, http);
+            #[cfg(not(rv_scanner))]
+            let allowed = supports(name) && (name != "http" || http) && !(headless && GRAPHICS.contains(&name));
+            allowed.then_some(name)
         })
         .collect())
 }
@@ -179,8 +189,18 @@ pub struct Options {
 impl Options {
     // Lantern's native libraries are compiled against the host kit only.
     pub(super) fn local_engine(&self) -> bool {
-        !self.all && self.root.is_none() && DEFAULT == env!("RUSTV_PORTABLE_HOST")
-            && self.requested.iter().all(|target| target == DEFAULT)
+        #[cfg(rv_scanner)]
+        {
+            super::scanner::rv_sdk_local_engine(
+                self.all, self.root.is_some(), env!("RUSTV_PORTABLE_HOST").into(),
+                DEFAULT.into(), super::scanner::RvList::new(self.requested.clone()),
+            )
+        }
+        #[cfg(not(rv_scanner))]
+        {
+            !self.all && self.root.is_none() && DEFAULT == env!("RUSTV_PORTABLE_HOST")
+                && self.requested.iter().all(|target| target == DEFAULT)
+        }
     }
 
     #[cfg(rv_scanner)]
@@ -394,8 +414,8 @@ impl Options {
     fn packs(&self, lib: &Path, list: bool) -> Result<Vec<Pack>> {
         let root = self.root(lib);
         let standalone = root.join("sdk.version").is_file();
-        let mut names = self.requested.clone();
-        if list || self.all {
+        let discover = || -> Result<Vec<String>> {
+            let mut names = Vec::new();
             if standalone {
                 let manifest = read(&root.join("sdk.version"))?;
                 names.push(field(&manifest, "target: ")?.to_owned());
@@ -411,13 +431,30 @@ impl Options {
                     }
                 }
             }
-            names.sort();
-            if names.is_empty() {
-                return Err(format!("no target SDKs in {}", root.display()));
+            Ok(names)
+        };
+        #[cfg(rv_scanner)]
+        let names = {
+            use super::scanner::{rv_sdk_target_order, RvList};
+            rv_sdk_target_order(
+                RvList::new(self.requested.clone()), list || self.all,
+                root.display().to_string(), DEFAULT.into(), || discover().map(RvList::new),
+            )?.into_vec()
+        };
+        #[cfg(not(rv_scanner))]
+        let names = {
+            let mut names = self.requested.clone();
+            if list || self.all {
+                names.extend(discover()?);
+                names.sort();
+                if names.is_empty() {
+                    return Err(format!("no target SDKs in {}", root.display()));
+                }
+            } else if names.is_empty() {
+                names.push(DEFAULT.to_owned());
             }
-        } else if names.is_empty() {
-            names.push(DEFAULT.to_owned());
-        }
+            names
+        };
         names
             .into_iter()
             .map(|target| {
@@ -490,36 +527,54 @@ impl Options {
         let mut jobs = Vec::new();
         let mut outputs = BTreeSet::new();
         for pack in packs {
-            if imports.standard.contains("http") {
-                if pack.target != env!("RUSTV_PORTABLE_HOST") {
-                    return Err(format!("{}: the portable HTTP client requires a matching native-host kit", pack.target));
-                }
-                pack.require("components/http/librustv_http.rlib")?;
+            #[cfg(rv_scanner)]
+            {
+                use super::scanner::{rv_sdk_check_link, rv_PackLink, RvList};
+                let request = rv_PackLink {
+                    p_target: pack.target.clone(),
+                    p_host: env!("RUSTV_PORTABLE_HOST").into(),
+                    p_headless: pack.headless,
+                    p_lantern: imports.lantern,
+                    p_interface: plan.interface.map(str::to_owned),
+                    p_graphics: RvList::new(GRAPHICS.into_iter().map(str::to_owned).collect()),
+                    p_modules: RvList::new(imports.standard.iter().cloned().collect()),
+                    p_packages: RvList::new(imports.packages.iter().cloned().collect()),
+                };
+                rv_sdk_check_link(request, |name| pack.require(&name))?;
             }
-            if pack.headless {
-                let missing = GRAPHICS.into_iter().find(|name| imports.standard.contains(*name))
-                    .or_else(|| imports.lantern.then_some("lantern"));
-                if let Some(module) = missing {
-                    return Err(format!(
-                        "{}: {module} is unavailable in a headless SDK. Prepare the pack without --headless",
-                        pack.target
-                    ));
+            #[cfg(not(rv_scanner))]
+            {
+                if imports.standard.contains("http") {
+                    if pack.target != env!("RUSTV_PORTABLE_HOST") {
+                        return Err(format!("{}: the portable HTTP client requires a matching native-host kit", pack.target));
+                    }
+                    pack.require("components/http/librustv_http.rlib")?;
                 }
-            }
-            if imports.lantern {
-                pack.require("librustv_lantern.rlib")?;
-                if let Some(interface) = plan.interface {
-                    pack.require(interface)?;
-                }
-            }
-            for package in &imports.packages {
-                pack.require(&format!("packages/lib{package}.rlib"))
-                    .map_err(|_| {
-                        format!(
-                            "{}: package {package} is missing from the installed SDK",
+                if pack.headless {
+                    let missing = GRAPHICS.into_iter().find(|name| imports.standard.contains(*name))
+                        .or_else(|| imports.lantern.then_some("lantern"));
+                    if let Some(module) = missing {
+                        return Err(format!(
+                            "{}: {module} is unavailable in a headless SDK. Prepare the pack without --headless",
                             pack.target
-                        )
-                    })?;
+                        ));
+                    }
+                }
+                if imports.lantern {
+                    pack.require("librustv_lantern.rlib")?;
+                    if let Some(interface) = plan.interface {
+                        pack.require(interface)?;
+                    }
+                }
+                for package in &imports.packages {
+                    pack.require(&format!("packages/lib{package}.rlib"))
+                        .map_err(|_| {
+                            format!(
+                                "{}: package {package} is missing from the installed SDK",
+                                pack.target
+                            )
+                        })?;
+                }
             }
             let path = if let Some(dir) = &self.dir {
                 let name = output
@@ -529,12 +584,14 @@ impl Options {
                 let parent = dir.join(&pack.target);
                 fs::create_dir_all(&parent).map_err(|e| format!("{}: {e}", parent.display()))?;
                 let mut path = parent.join(name);
-                if pack.target.contains("-windows-")
-                    && !name
-                        .to_string_lossy()
-                        .to_ascii_lowercase()
-                        .ends_with(".exe")
-                {
+                #[cfg(rv_scanner)]
+                let append_exe = super::scanner::rv_sdk_exe_suffix(
+                    pack.target.clone(), name.to_string_lossy().into_owned(),
+                );
+                #[cfg(not(rv_scanner))]
+                let append_exe = pack.target.contains("-windows-")
+                    && !name.to_string_lossy().to_ascii_lowercase().ends_with(".exe");
+                if append_exe {
                     path.as_mut_os_string().push(".exe");
                 }
                 path
@@ -551,11 +608,13 @@ impl Options {
             }
             jobs.push(job);
         }
-        let count = self.jobs.unwrap_or_else(|| {
-            thread::available_parallelism()
-                .map_or(1, usize::from)
-                .min(3)
-        });
+        let available = || thread::available_parallelism().map_or(1, usize::from);
+        #[cfg(rv_scanner)]
+        let count = super::scanner::rv_sdk_link_jobs(
+            self.jobs.map(|n| n as u64), jobs.len() as u64, || available() as u64,
+        ) as usize;
+        #[cfg(not(rv_scanner))]
+        let count = self.jobs.unwrap_or_else(|| available().min(3)).min(jobs.len());
         let next = AtomicUsize::new(0);
         let cache = self
             .cache
@@ -595,7 +654,7 @@ impl Options {
             worker()?;
         } else {
             thread::scope(|scope| {
-                let threads: Vec<_> = (0..count.min(jobs.len()))
+                let threads: Vec<_> = (0..count)
                     .map(|_| scope.spawn(worker))
                     .collect();
                 let mut errors = Vec::new();
