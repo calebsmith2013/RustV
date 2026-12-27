@@ -1774,6 +1774,13 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
         }
     }
     let bundled = lib.join("backend");
+    #[cfg(rv_scanner)]
+    let shared = scanner::rv_shared_sdk(
+        cfg!(target_os = "linux"), cfg!(portable_sdk), libraries.external,
+        libraries.uses_standard_library(StandardLibrary::Parquet),
+        || bundled.join("lib/librustv_sdk.so").is_file(),
+    );
+    #[cfg(not(rv_scanner))]
     let shared = cfg!(target_os = "linux") && !cfg!(portable_sdk) && !libraries.external
         && libraries.uses_standard_library(StandardLibrary::Parquet)
         && bundled.join("lib/librustv_sdk.so").is_file();
@@ -1948,37 +1955,57 @@ fn link(
             backend.arg("-C").arg(option);
         }
     }
-    #[cfg(portable_sdk)]
-    if host && fs::read_to_string(lib.join("sdk.version"))
-        .is_ok_and(|version| version.lines().any(|line| line == "data-libs"))
+    #[cfg(rv_scanner)]
     {
-        backend.args(["--cfg", "rustv_data"]);
-    }
-    if optimize || native {
-        // Keep integer overflow behavior independent of the optimizer.
-        backend.args(["-Copt-level=3", "-Coverflow-checks=yes"]);
-    }
-    if optimize && !native && !host && !libraries.external {
-        // An SDK can bring in large debug sections from its host standard
-        // library. Keep symbols for backtraces in optimized applications.
-        backend.arg("-Cstrip=debuginfo");
         #[cfg(portable_sdk)]
         let msvc = target.ends_with("-windows-msvc");
         #[cfg(not(portable_sdk))]
         let msvc = cfg!(target_env = "msvc");
-        if msvc {
-            // Replace the PE linker timestamp with a content-based value.
-            backend.arg("-Clink-arg=/Brepro");
-        }
+        let mode = scanner::rv_BackendMode {
+            p_optimize: optimize, p_native: native, p_host: host, p_external: libraries.external,
+            p_msvc: msvc, p_portable: cfg!(portable_sdk), p_partition: partition,
+        };
+        let flags = scanner::rv_backend_flags(
+            mode,
+            || std::thread::available_parallelism().map_or(1, |n| n.get() as u64),
+            || fs::read_to_string(lib.join("sdk.version")).unwrap_or_default(),
+        );
+        backend.args(flags.into_vec());
     }
-    // Multi-file applications have independent modules for rustc to check.
-    // The SDK records support for parallel frontend queries when it is built.
-    if partition && !libraries.external {
-        let workers = std::thread::available_parallelism().map_or(1, usize::from).min(8);
-        if workers > 1 && fs::read_to_string(lib.join("sdk.version"))
-            .is_ok_and(|version| version.lines().any(|line| line == "parallel-frontend"))
+    #[cfg(not(rv_scanner))]
+    {
+        #[cfg(portable_sdk)]
+        if host && fs::read_to_string(lib.join("sdk.version"))
+            .is_ok_and(|version| version.lines().any(|line| line == "data-libs"))
         {
-            backend.arg(format!("-Zthreads={workers}"));
+            backend.args(["--cfg", "rustv_data"]);
+        }
+        if optimize || native {
+            // Keep integer overflow behavior independent of the optimizer.
+            backend.args(["-Copt-level=3", "-Coverflow-checks=yes"]);
+        }
+        if optimize && !native && !host && !libraries.external {
+            // An SDK can bring in large debug sections from its host standard
+            // library. Keep symbols for backtraces in optimized applications.
+            backend.arg("-Cstrip=debuginfo");
+            #[cfg(portable_sdk)]
+            let msvc = target.ends_with("-windows-msvc");
+            #[cfg(not(portable_sdk))]
+            let msvc = cfg!(target_env = "msvc");
+            if msvc {
+                // Replace the PE linker timestamp with a content-based value.
+                backend.arg("-Clink-arg=/Brepro");
+            }
+        }
+        // Multi-file applications have independent modules for rustc to check.
+        // The SDK records support for parallel frontend queries when it is built.
+        if partition && !libraries.external {
+            let workers = std::thread::available_parallelism().map_or(1, usize::from).min(8);
+            if workers > 1 && fs::read_to_string(lib.join("sdk.version"))
+                .is_ok_and(|version| version.lines().any(|line| line == "parallel-frontend"))
+            {
+                backend.arg(format!("-Zthreads={workers}"));
+            }
         }
     }
     #[cfg(portable_sdk)]
@@ -2005,6 +2032,21 @@ fn link(
             }
         }
     } else {
+        #[cfg(rv_scanner)]
+        for (name, file, deps) in scanner::rv_native_archives(
+            libraries.uses_standard_library(StandardLibrary::Modules),
+            libraries.uses_standard_library(StandardLibrary::Audio),
+            libraries.uses_standard_library(StandardLibrary::Parquet),
+            libraries.lantern, cfg!(portable_sdk), libraries.standard.contains("http"),
+        ).into_vec() {
+            let mut arg = std::ffi::OsString::from(format!("{name}="));
+            arg.push(lib.join(file));
+            backend.arg("--extern").arg(arg);
+            if let Some(directory) = deps {
+                backend.arg("-L").arg(lib.join(directory));
+            }
+        }
+        #[cfg(not(rv_scanner))]
         for name in [
             "rustv_std",
             "rustv_modules",

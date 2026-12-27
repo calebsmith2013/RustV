@@ -28,21 +28,46 @@ TABLE = (ROOT / "tests/programs/concurrency/task_stats.rv").read_text(encoding="
 PARENT = 'fn main() { launch(); print("joined"); }\n'
 
 
-def selection(driver, root, *sources, serial=False, parallel=False):
-    # Source-built drivers send a complete translation to rustc. Inspect that
-    # choice without depending on OS thread names or a timing threshold.
+def probe(driver, root, *command):
+    # Inspect both the complete translation and the exact argument boundaries.
     if os.name != "posix" or driver.parent != ROOT / "build" or (driver.parent / "backend").exists():
-        return
+        return None
     shim = root / "rustc"
-    shim.write_text('#!/bin/sh\ncat > "$RUSTV_PROBE_INPUT"\n', encoding="utf-8")
+    shim.write_text('#!/bin/sh\nprintf "%s\\000" "$@" > "$RUSTV_PROBE_FLAGS"\n'
+                    'cat > "$RUSTV_PROBE_INPUT"\n', encoding="utf-8")
     shim.chmod(0o755)
-    target = root / "application.rs"
-    target.unlink(missing_ok=True)
-    env = dict(os.environ, RUSTV_PROBE_INPUT=str(target),
+    target, flags = root / "application.rs", root / "backend.flags"
+    for path in (target, flags):
+        path.unlink(missing_ok=True)
+    env = dict(os.environ, RUSTV_PROBE_INPUT=str(target), RUSTV_PROBE_FLAGS=str(flags),
                PATH=os.pathsep.join([str(root), os.environ["PATH"]]))
     env.pop("RUSTV_INCREMENTAL_DIR", None)
-    subprocess.run([driver, "check", *sources], check=True, cwd=root, env=env, timeout=30)
-    code = target.read_text(encoding="utf-8")
+    subprocess.run([driver, *command], check=True, cwd=root, env=env, timeout=30)
+    return target.read_text(encoding="utf-8"), os.fsdecode(flags.read_bytes()).rstrip("\0").split("\0")
+
+
+def archives(driver, root):
+    # Imported libraries follow the SDK order even when the file lists them in reverse.
+    source = root / "libraries.rv"
+    source.write_text("use std parquet; use std audio; use std math; fn main() {}\n", encoding="utf-8")
+    result = probe(driver, root, "build", "-O", source, "-o", root / "optimized")
+    if result is None:
+        return
+    _, flags = result
+    expected = ["rustv_std", "rustv_modules", "rustv_audio", "rustv_parquet"]
+    names = [flags[i + 1] for i, value in enumerate(flags) if value == "--extern"]
+    assert names == [f"{name}={driver.parent / f'lib{name}.rlib'}" for name in expected], (driver, names)
+    start = flags.index("-Copt-level=3")
+    assert flags[start:start + 3] == ["-Copt-level=3", "-Coverflow-checks=yes", "-Cstrip=debuginfo"]
+    assert not any(value.startswith("-Zthreads=") for value in flags)
+
+
+def selection(driver, root, *sources, serial=False, parallel=False):
+    result = probe(driver, root, "check", *sources)
+    if result is None:
+        return
+    code, flags = result
+    assert "-Copt-level=3" not in flags and "-Cstrip=debuginfo" not in flags
     expected = "use rustv_std::prelude::" + ("serial::" if serial else "parallel::" if parallel else "") + "*;"
     assert expected in code, (driver, sources, code[:200])
 
@@ -57,6 +82,7 @@ with TemporaryDirectory(prefix="RustV entry ") as tmp:
     main, other = root / "main.rv", root / "jobs.rv"
     app = root / ("app" + SUFFIX)
     for driver in STAGES:
+        archives(driver, root)
         main.write_text(SIMPLE, encoding="utf-8")
         selection(driver, root, main, serial=True)
         subprocess.run([driver, "build", main, "-o", app], check=True, timeout=120)

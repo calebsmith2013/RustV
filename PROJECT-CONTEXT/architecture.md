@@ -499,6 +499,17 @@ Run `python3 tools/contracts.py compiler.entrypoints --stage 2 --from-input 0 --
 for every flag combination and `python3 tests/sdk/lantern_tests.py build/rustv2`
 in a kit with the interface and without the engine.
 
+`shared_sdk` and `native_archives` choose the Linux Parquet shared
+library or the ordered SDK archives. Portable HTTP uses the modules
+import name and its own dependency directory. The driver joins these
+relative names to the SDK as OS paths. `backend_flags` reads `sdk.version`
+at most once when a portable host or a parallel frontend needs it.
+The Rust seed makes these choices independently. Run the 256 entry
+point inputs above to cover library combinations, metadata line endings,
+optimization, checked arithmetic and worker counts on either side of eight.
+`python3 tests/stages/runtime_selection.py` checks the actual backend
+arguments and archive paths through a local compiler shim.
+
 `std io` and `std fs` select the parallel driver because file producers and
 local streams can need a second task. The standalone and full module
 roots share `stdlib/modules/command/files.rv`. Build the direct JSON record path

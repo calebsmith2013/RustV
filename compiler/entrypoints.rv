@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
 // These flags describe the entire build, including unused functions and
 // every source file. One spawn anywhere selects child scheduling.
 struct ProgramMode(bool complete, bool has_main, bool children, bool tests, bool module_only,
@@ -102,4 +104,65 @@ fn check_native_kit(bool standalone, bool native, bool host, mut fn() -> bool co
         return err("this program requires the full RustV SDK. Run make compiler and use build/rustv. The standalone SDK supports local commands and tests without packages or host services.");
     }
     ok(())
+}
+
+// Probe the bundled SDK only for Linux Parquet applications that can use it.
+fn shared_sdk(bool linux, bool portable, bool external, bool parquet,
+              mut fn() -> bool installed) -> bool {
+    linux && !portable && !external && parquet && installed()
+}
+
+// Preserve the SDK's extern order. The HTTP component replaces the portable
+// modules archive under the same import name and supplies a dependency path.
+fn native_archives(bool modules, bool audio, bool parquet, bool lantern,
+                   bool portable, bool http) -> list<(text,text,option<text>)> {
+    let mut archives = list<(text,text,option<text>)>();
+    push(archives,("rustv_std","librustv_std.rlib",none::<text>()));
+    if modules {
+        if portable && http {
+            push(archives,("rustv_modules","components/http/librustv_http.rlib",some("components/http/deps")));
+        } else {
+            push(archives,("rustv_modules","librustv_modules.rlib",none::<text>()));
+        }
+    }
+    if audio { push(archives,("rustv_audio","librustv_audio.rlib",none::<text>())); }
+    if parquet { push(archives,("rustv_parquet","librustv_parquet.rlib",none::<text>())); }
+    if lantern { push(archives,("rustv_lantern","librustv_lantern.rlib",none::<text>())); }
+    archives
+}
+
+struct BackendMode(bool optimize, bool native, bool host, bool external,
+                   bool msvc, bool portable, bool partition);
+
+// Read the SDK flags once, only when a host or a partitioned application
+// can use them. Keep checked arithmetic independent of optimization.
+fn backend_flags(BackendMode mode, mut fn() -> int parallelism, mut fn() -> text version)
+        -> list<text> {
+    let mut workers = 1;
+    if mode.partition && !mode.external {
+        let available = parallelism();
+        workers = if available > 8 { 8 } else { available };
+    }
+    let data = mode.portable && mode.host;
+    let mut options = list<text>();
+    let mut threaded = false;
+    if data || workers > 1 {
+        let features = utf8.lines(version());
+        if data && list_contains(features,"data-libs") {
+            push(options,"--cfg");
+            push(options,"rustv_data");
+        }
+        threaded = workers > 1 && list_contains(features,"parallel-frontend");
+    }
+    if mode.optimize || mode.native {
+        push(options,"-Copt-level=3");
+        push(options,"-Coverflow-checks=yes");
+    }
+    if mode.optimize && !mode.native && !mode.host && !mode.external {
+        // Keep symbols for backtraces and make MSVC linker timestamps reproducible.
+        push(options,"-Cstrip=debuginfo");
+        if mode.msvc { push(options,"-Clink-arg=/Brepro"); }
+    }
+    if threaded { push(options,"-Zthreads=" + int_text(workers)); }
+    options
 }
