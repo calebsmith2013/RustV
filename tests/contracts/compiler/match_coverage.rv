@@ -5,6 +5,9 @@ fn test_coverage_integers() -> result<unit> {
     trials(|n| {
         let a = int_text(n);
         let b = int_text(n/10);
+        // Equal endpoints require a complete scan, including the last digit.
+        test.expect(coverage_le(a,a),"inclusive unsigned endpoint");
+        if n != 0 { test.expect(coverage_le("-"+a,"-"+a),"inclusive negative endpoint"); }
         test.expect(coverage_le("-1",a) && !coverage_le(a,"-1"),"bounds cross zero");
         test.expect(coverage_le(b,a),"unsigned order");
         test.equal(coverage_le(a,b),n==0);

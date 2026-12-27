@@ -25,6 +25,15 @@ fn test_compiler_symbols() -> result<unit> {
     test.equal((body[0].opening, body[0].closing, body[0].external_input), (0, 4, true));
     test.equal(list_len(function_bodies(["{", "{" , "}"], [0])), 0);
     trials(|n| {
+        // A type argument list without its receiver must leave the
+        // next top-level declaration unowned.
+        let tag = if n % 2 == 0 { "impl" } else { "trait" };
+        let name = "T" + int_text(n);
+        let bare = [tag, "<", name, ">", "{", "}", "fn", "next", "(", ")", "{", "}"];
+        test.equal(implementation_owner(bare, 1, 4), 0);
+        let after = source_symbols(bare);
+        test.equal(list_len(after), 1);
+        test.equal((after[0].first, after[0].owner, after[0].end), (6, 0, 10));
         let count = n % (list_len(words) + 1);
         for input in [words[..count], header_noise(n)] {
             let end = list_len(input);

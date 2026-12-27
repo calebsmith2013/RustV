@@ -983,6 +983,13 @@ short-circuit a division by zero. Keep a live division in the negative
 cases and check the exact failing token after the multibyte label.
 Reproduce any fixed combination with `--replay` and its index from 0 to 159.
 
+Run `python3 tools/contracts.py compiler.operators compiler.headers compiler.inference compiler.match_coverage --stage 2 --cases 96 --seed 1393137 --from-draw 0`.
+In `compiler/expressions.rv`, one step uses `binary_pair`. Keep the second
+step in the option trials so the same comparisons reach the loop in
+`binary_expression`. Include equal positive and negative range endpoints and an
+argument index of `MAX_INT`. The displayed argument number needs one
+more than the largest representable index.
+
 Run `python3 tools/contracts.py compiler.operators --stage 2 --cases 2048 --seed 1389137 --timeout 2400`.
 In `test_compiler_folded_product_limits`, use division to find the last
 factor that fits. Check the result and width before trying the next

@@ -360,6 +360,11 @@ fn test_compiler_inference_budget() -> result<unit> {
         let unused = |id: int| { test.expect(false,"described type argument"); "" };
         test.equal(inference_message(reference,some(variable),unused),use_ref);
         test.equal(inference_message(call,some(variable),unused),use_call+" or "+name);
+        // At the last slot the display number is wider than an int.
+        // Keep the binding hint tied to the generated variable.
+        let final_slot = TypeOrigin::Argument(MAX_INT,true);
+        test.equal(inference_message(final_slot,some(variable),unused),
+                   "cannot infer type argument 18446744073709551616 for this function value\n  = "+name);
 
         // Request the same root from a call and a value. The value
         // takes priority even when it arrives last. Equal positions

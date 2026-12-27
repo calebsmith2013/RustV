@@ -4221,6 +4221,25 @@ happens when a local has the name of a collection constructor. For example,
 The tests also compare the emitted text of byte literals in native
 and hosted code, including empty literals and incomplete hex pairs.
 
+## Check comparisons and compiler limits
+
+```sh
+python3 tools/contracts.py compiler.operators compiler.headers compiler.inference compiler.match_coverage \
+    --stage 2 --cases 96 --seed 1393137 --from-draw 0
+```
+
+The [operator tests](../tests/contracts/compiler/operators.rv) check
+equality and inequality with an empty option on either side. They repeat
+each comparison inside `&&` and check where the closing parenthesis goes.
+The [range tests](../tests/contracts/compiler/match_coverage.rv) include
+identical endpoints on both sides of zero.
+
+The [header tests](../tests/contracts/compiler/headers.rv) leave out the
+name before a type parameter list. The following function must still
+belong to the module. The [inference tests](../tests/contracts/compiler/inference.rv)
+use the last possible zero-based argument index. The diagnostic must
+print `18446744073709551616` and keep the suggested binding.
+
 ## Check folded constants
 
 ```sh

@@ -102,6 +102,18 @@ fn test_compiler_option_rendering() -> result<unit> {
         test.equal(binary_pair(missing, op, item, 0), expected);
         test.equal(binary_expression([item, missing], [BinaryStep(op, 0, 1, 0)]), expected);
         test.equal(binary_expression([missing, item], [BinaryStep(op, 0, 1, 0)]), expected);
+
+        // A single comparison takes the binary_pair shortcut. Joining
+        // it to a condition forces the iterative renderer to close the
+        // comparison before emitting the right operand.
+        let gate = "ready" + int_text(n);
+        let joined = [BinaryStep(op, 0, 1, 0), BinaryStep(Opcode::And, 3, 2, 0)];
+        let literal = if op == eq { "true" } else { "false" };
+        let plain = if op == eq { "(left == right)" } else { "(left != right)" };
+        for (left, right, part) in [(missing, missing, literal), (missing, item, expected),
+                                    (item, missing, expected), ("left", "right", plain)] {
+            test.equal(binary_expression([left, right, gate], joined), "(" + part + " && " + gate + ")");
+        }
         let update = n % 3 == 1;
         let scalar = n % 2 == 0;
         let planned = plan_operation(Opcode::Add, update, false, scalar);
