@@ -6,6 +6,7 @@ Programs that import SDK packages to inspect directories, files and system metri
 - [`directory_reader.rv`](directory_reader.rv)
 - [`file_metadata.rv`](file_metadata.rv)
 - [`host_metrics.rv`](host_metrics.rv)
+- [`volume_metrics.rv`](volume_metrics.rv) and the [macOS mount layout check](mount_layout.c)
 - [`gzip.rv`](gzip.rv)
 
 [Program index](../README.md) · [Test drivers](../../README.md)

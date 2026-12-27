@@ -23,7 +23,7 @@ fn listing((kept, filtered): (rustv::RvList<rustv::rv__VolumeRoot>, bool)) -> Li
 
 #[cfg(any(target_os = "linux", test))]
 mod linux;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(test, unix)))]
 mod macos;
 #[cfg(any(windows, test))]
 mod windows;

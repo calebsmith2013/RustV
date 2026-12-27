@@ -1110,7 +1110,7 @@ native path conversion with `cargo test --manifest-path stdlib/Cargo.toml --targ
 Use `make check-local-http-package` for the loopback server, which also
 needs the generated time and glob modules.
 
-macOS uses the cached local mount table. `_volume_table` requests one spare row, rejects growth before decoding and visits only the rows returned by the second query. `_volume_field` finds a nonempty NUL-terminated prefix without converting native path bytes. Run `python3 tools/contracts.py stdlib.volume_roots`. Windows
+macOS reads cached `getfsstat` rows through a direct system binding. Preserve the 64-bit inode symbol on Intel. `make check-standard` checks the target header layout with `tests/programs/packages/mount_layout.c`. The Rust representation checks the same offsets and stride. `cargo test -p volume_metrics` in the SDK workspace also checks a pair of records on Unix. `_volume_darwin` validates both fields and handles `MNT_LOCAL`. `_volume_table` requests one spare row, rejects growth before decoding and visits only the rows returned by the second query. `_volume_field` finds a nonempty NUL-terminated prefix without converting native path bytes. Run `python3 tools/contracts.py stdlib.volume_roots`. Windows
 selects fixed and RAM drives without opening removable media. Keep the
 filter flag when excluding paths so callers can distinguish a subset from
 the full table. See [the public contract](../docs/api/volume_metrics.md).

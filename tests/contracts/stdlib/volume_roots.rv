@@ -109,3 +109,25 @@ fn test_volume_table_changes() -> result<unit> {
         ok(())
     })
 }
+
+fn test_darwin_mount_record() -> result<unit> {
+    trials(|n| {
+        let end = 1+draw(n,0)%1023;
+        let label = draw(n,1)%17;
+        let bits = draw(n,2);
+        let (length,kind,local) = _volume_darwin(bits,1024,16,|path_field,i| {
+            if path_field {
+                if i==end { 0 } else { 255 }
+            } else {
+                if i==label { 0 } else { 65 }
+            }
+        })?;
+        test.equal(length,end);
+        test.equal(kind,if label==0 || label==16 { none() } else { some(label) });
+        test.equal(local,bits/4096%2==1);
+        for byte in [0,1,255] {
+            test.equal(_volume_darwin(bits,end,16,|path_field,i| byte),err("invalid mount path"));
+        }
+        ok(())
+    })
+}

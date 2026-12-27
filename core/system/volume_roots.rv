@@ -83,3 +83,15 @@ fn _volume_table<T>(int count, fn(int) -> result<(T,int)> fill,
     for i in 0..used { push(roots,row(table,i)?); }
     _volume_candidates(roots,true)
 }
+
+// Locate both cached Darwin names before constructing native paths.
+// A filesystem label is optional, but a missing mount path invalidates
+// the table. MNT_LOCAL is independent of the other mount flags.
+fn _volume_darwin(int flags, int paths, int labels, fn(bool,int) -> int read)
+        -> result<(int,option<int>,bool)> {
+    let some(end) = _volume_field(paths,|i| read(true,i)) else {
+        return err("invalid mount path");
+    };
+    let label = _volume_field(labels,|i| read(false,i));
+    ok((end,label,(flags & 0x1000)!=0))
+}
