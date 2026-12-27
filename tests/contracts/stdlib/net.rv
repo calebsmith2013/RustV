@@ -17,6 +17,10 @@ fn test_net_addresses() -> result<unit> {
     }
     test.expect(is_err(net.resolve("127.0.0.1", 65536, SOCKET_MS)), "invalid port");
     test.equal(net.resolve("127.0.0.1", 0, SOCKET_MS)?, ["127.0.0.1:0"]);
+    test.equal(net.resolve("0.0.0.0", 65535, 0)?, ["0.0.0.0:65535"]);
+    test.equal(net.resolve("2001:0db8:0:0:0:0:0:7", 42, 0)?, ["[2001:db8::7]:42"]);
+    test.equal(net.resolve("::ffff:7f00:1", 0, 0)?, ["[::ffff:127.0.0.1]:0"]);
+    test.expect(is_err(net.resolve("bad\0name", 80, SOCKET_MS)), "invalid system name");
     let room = net.tcp_listen("127.0.0.1:0")?;
     let client = net.tcp_connect(room.address, SOCKET_MS)?;
     let some(server) = net.tcp_accept(room, SOCKET_MS)? else { return err("accept"); };

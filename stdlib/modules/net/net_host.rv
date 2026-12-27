@@ -10,7 +10,7 @@ use super::{
     protocol::{rv__Endpoint as Endpoint, rv__Handshake as Operation, rv__TcpPart as Part},
     *,
 };
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV6};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV6, ToSocketAddrs};
 
 // Convert validated IPv4 or IPv6 octets, port and scope to the host socket type.
 pub(super) fn address(Endpoint value) -> result<SocketAddr, text> {
@@ -32,19 +32,16 @@ pub(super) async fn rv_lookup(
     int ms,
 ) -> result<option<RvList<text>>, text> {
     let port = u16::try_from(port).map_err(error)?;
-    let ok(result) = timeout(
-        Duration::from_millis(ms),
-        lookup_host((name.as_str(), port)),
-    )
-    .await
-    else {
+    // System name resolution can block. A timeout drops only the wait,
+    // so keep the name and all result storage on the worker.
+    let lookup = rustv_std::worker(move || {
+        (name.as_str(), port).to_socket_addrs()
+            .map(|addresses| addresses.map(|address| address.to_string()).collect::<Vec<_>>())
+    });
+    let ok(result) = await_rust(timeout(Duration::from_millis(ms), lookup)) else {
         return ok(none());
     };
-    let addresses = result
-        .map_err(error)?
-        .map(|addr| addr.to_string())
-        .collect();
-    ok(some(RvList::from_vec(addresses)))
+    ok(some(RvList::from_vec(result.map_err(error)?)))
 }
 
 // Bind a TCP listener and report the actual port, including an ephemeral one.

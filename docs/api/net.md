@@ -29,7 +29,7 @@ fn main() -> result<unit> {
 
 ### `net.resolve`
 
-Resolve a host and port using the system resolver. Returns unique socket addresses in resolver order. Pass a host name or a numeric IP without a scheme or port. The port must fit in 0 through 65535. The last argument sets a millisecond timeout.
+Numeric IPv4 and IPv6 addresses are formatted directly, even at a zero timeout. Host names use the system resolver on a worker. The timeout bounds the wait and the resolver may finish later. Results are unique socket addresses in resolver order. Pass a host name or a numeric IP without a scheme or port. The port must fit in 0 through 65535. The last argument sets a millisecond timeout.
 
 ### `net.tcp_listen`
 

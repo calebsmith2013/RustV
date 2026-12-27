@@ -78,9 +78,13 @@ fn _endpoint(text name) -> result<_Endpoint> {
     option_ok_or(_literal(name), ADDRESS_ERROR)
 }
 
-// Resolve a host and port using the system resolver.
+// Format numeric endpoints directly and retain the system order for host names.
 fn resolve(text host, int port, int milliseconds) -> result<list<text>> {
     if port > 65535 { return err("port must be in 0..=65535"); }
+    if let some(ip) = url.ip(host) {
+        let address = if ip.version == 6 { "[" + ip.text + "]" } else { ip.text };
+        return ok([f"{address}:{port}"]);
+    }
     let some(found) = lookup(host, port, milliseconds)? else { return err("network operation timed out"); };
     let mut seen = set<text>();
     let mut addresses = list<text>();
