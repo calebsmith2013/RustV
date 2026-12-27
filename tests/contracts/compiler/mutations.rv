@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_mutation_operands() -> result<unit> {
+    trials(|n| {
+        let place = "p_"+int_text(n);
+        let local = n%2 == 0;
+        let setup = if n%3==0 { "let index = i(); " } else { "" };
+        for (name,method,arity) in [
+            ("push","RvList::append",1),
+            ("put","RvMap::insert",2),
+            ("map_set","RvMap::set",2),
+            ("map_clear","RvMap::clear",0),
+            ("map_take","RvMap::take_key",1),
+            ("set_insert","RvSet::insert",1),
+            ("set_remove","RvSet::remove",1),
+            ("set_clear","RvSet::clear",0),
+            ("byte_replace","try_replace_byte",2),
+            ("list_replace","RvList::replace_at",2),
+            ("list_pop","RvList::pop",0),
+            ("list_extend","RvList::extend_list",1),
+            ("list_truncate","RvList::truncate",1),
+            ("list_swap","RvList::swap",2),
+            ("list_reverse","RvList::reverse",0),
+            ("list_dedup","RvList::dedup",0),
+            ("list_sort_unstable","RvList::sort_unstable",0),
+            ("list_sort","RvList::sort",0),
+            ("list_insert","RvList::insert_at",2),
+            ("list_remove","RvList::remove_at",1),
+            ("list_swap_remove","RvList::swap_remove",1),
+            ("list_split_off","RvList::split_off",1),
+            ("text_push_codepoint","try_push_codepoint",1),
+            ("text_clear","String::clear",0)
+        ] {
+            let some(call) = mutation_call(name) else { return err("unknown update"); };
+            test.equal(call,MutationCall(method,arity,false));
+            let mut count = 0;
+            let code = mutation_expression(call,setup,place,local,|append| {
+                if append { return err("unexpected suffix"); }
+                count += 1;
+                ok(("value"+int_text(count)+"()",none::<text>(),false))
+            })?;
+            test.equal(count,arity);
+            let target = if local && name=="push" { "Vec::push" } else { method };
+            let body = match arity {
+                0 { target+"(&mut "+place+")" }
+                1 { "{let arg = value1(); "+target+"(&mut "+place+",arg)}" }
+                _ { "{let args = (value1(),value2()); "+target+"(&mut "+place+",args.0,args.1)}" }
+            };
+            test.equal(code,if setup == "" { body } else { "{"+setup+body+"}" });
+        }
+        test.equal(mutation_call("unknown"+int_text(n)),none());
+        let some(store) = mutation_call("put") else { return err("map update"); };
+        let mut attempts = 0;
+        let result_code = mutation_expression(store,"",place,false,|append| {
+            attempts += 1;
+            if attempts == 2 { return err("second"); }
+            ok(("arg",none::<text>(),false))
+        });
+        test.equal(result_code,err("second"));
+        test.equal(attempts,2);
+        ok(())
+    })
+}
+
+fn test_compiler_text_append() -> result<unit> {
+    trials(|n| {
+        let value = "item_"+int_text(n);
+        let quoted = "\""+value+"\"";
+        let some(call) = mutation_call("text_append") else { return err("text append"); };
+        test.equal(call,MutationCall("String::push_str",1,true));
+        let view = some("&suffix");
+        let empty = (none::<text>(),false);
+        let indexed = ["dest",",",value,"[","i","]",";"];
+        test.equal(append_input(indexed,0,2,6,|| { view }),(view,true));
+        test.equal(append_input(indexed,0,2,6,|| { none::<text>() }),empty);
+        test.equal(append_input(["dest",",",value],0,2,3,|| { view }),(view,false));
+        test.equal(append_input(["dest",",",quoted],0,2,3,|| { view }),(some(quoted),false));
+        test.equal(append_input(["dest",",","dest"],0,2,3,|| { view }),empty);
+        test.equal(append_input(["dest",",",value,"[","dest","]"],0,2,6,|| { view }),empty);
+        for (root,start,end) in [(0,2,2),(0,2,MAX_INT),(MAX_INT,1,2),(2,1,3)] {
+            test.equal(append_input(indexed,root,start,end,|| { view }),empty);
+        }
+        for (suffix,has_index,expected) in [
+            (view,true,"{let suffix = &suffix; String::push_str(&mut out,suffix)}"),
+            (view,false,"String::push_str(&mut out,&suffix)"),
+            (none::<text>(),false,"{let text = "+value+"; String::push_str(&mut out,&text)}")
+        ] {
+            test.equal(append_expression("out",value,suffix,has_index),expected);
+            let result_code = mutation_expression(call,"","out",false,|append| {
+                if !append { return err("missing suffix request"); }
+                ok((value,suffix,has_index))
+            })?;
+            test.equal(result_code,expected);
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_counter_update() -> result<unit> {
+    trials(|n| {
+        let number = int_text(n);
+        for op in ["+=","-=","*=","=","/="] {
+            let words = ["if","ready","{","count",op,number,";","}"];
+            let valid = op=="+=" || op=="-=";
+            test.equal(counter_update(words,2,false,|name,value| { name=="count" && value==number }),valid);
+            test.equal(counter_update(words,2,true,|name,value| { true }),false);
+            test.equal(counter_update(words,2,false,|name,value| { false }),false);
+            test.equal(counter_update(words,MAX_INT,false,|name,value| { true }),false);
+            test.equal(counter_update(words,3,false,|name,value| { true }),false);
+            let branches = ["{","count",op,number,";","}","else"];
+            test.equal(counter_update(branches,0,false,|name,value| { true }),false);
+        }
+        ok(())
+    })
+}

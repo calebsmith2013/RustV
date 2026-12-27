@@ -328,6 +328,9 @@ Integrity	compiler.subscripts	test_compiler_subscript_fields	compiler.finish_pro
 Integrity	compiler.subscripts	test_compiler_slice_bounds	compiler.subscript_end compiler.subscript_slice	Require an upper bound for inclusive slices and retain read order when using a text view
 Integrity	compiler.assignments	test_compiler_nested_assignment	compiler.assignment_index compiler.assignment_code	Evaluate nested indices and the right side once in order before mutating the destination
 Integrity	compiler.assignments	test_compiler_assignment_methods	compiler.assignment_method	Select the checked assignment operation and retain counter guards and source locations
+Integrity	compiler.mutations	test_compiler_mutation_operands	compiler.mutation_call compiler.mutation_expression	Preserve every collection method, argument count, evaluation order and failure
+Integrity	compiler.mutations	test_compiler_text_append	compiler.append_input compiler.append_expression	Snapshot same-root reads and resolve independent indexed text before borrowing a destination
+Integrity	compiler.mutations	test_compiler_counter_update	compiler.counter_update	Preserve explicit branches when instrumented, using a computed target or carrying an else arm
 Integrity	compiler.call_values	test_compiler_sort_calls	compiler.sort_callback compiler.sort_expression	Order stored keys before limits and delay inline key borrows until after the limit expression
 Integrity	compiler.call_values	test_compiler_value_constructors	compiler.value_constructor compiler.value_expression	Place generic constructor inputs in the correct type slot and preserve the default text error
 Integrity	compiler.call_values	test_compiler_record_calls	compiler.record_expression	Keep every argument on an arity mismatch and use named fields only for complete asynchronous record constructors

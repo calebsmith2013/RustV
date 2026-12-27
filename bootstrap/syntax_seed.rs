@@ -1137,3 +1137,95 @@ pub(super) fn rv_assignment_code(
     };
     Ok(format!("{{{setup}let rhs = {value}; {update};}}\n"))
 }
+
+// Seed-only checks and emission for updates to collection arguments.
+pub(super) struct rv_MutationCall {
+    method: &'static str,
+    arity: usize,
+    append: bool,
+}
+
+pub(super) fn rv_mutation_call(name: String) -> Option<rv_MutationCall> {
+    let (method, arity, append) = match name.as_str() {
+        "push" => ("RvList::append", 1, false),
+        "put" => ("RvMap::insert", 2, false),
+        "map_set" => ("RvMap::set", 2, false),
+        "map_clear" => ("RvMap::clear", 0, false),
+        "map_take" => ("RvMap::take_key", 1, false),
+        "set_insert" => ("RvSet::insert", 1, false),
+        "set_remove" => ("RvSet::remove", 1, false),
+        "set_clear" => ("RvSet::clear", 0, false),
+        "byte_replace" => ("try_replace_byte", 2, false),
+        "list_replace" => ("RvList::replace_at", 2, false),
+        "list_pop" => ("RvList::pop", 0, false),
+        "list_extend" => ("RvList::extend_list", 1, false),
+        "list_truncate" => ("RvList::truncate", 1, false),
+        "list_swap" => ("RvList::swap", 2, false),
+        "list_reverse" => ("RvList::reverse", 0, false),
+        "list_dedup" => ("RvList::dedup", 0, false),
+        "list_sort_unstable" => ("RvList::sort_unstable", 0, false),
+        "list_sort" => ("RvList::sort", 0, false),
+        "list_insert" => ("RvList::insert_at", 2, false),
+        "list_remove" => ("RvList::remove_at", 1, false),
+        "list_swap_remove" => ("RvList::swap_remove", 1, false),
+        "list_split_off" => ("RvList::split_off", 1, false),
+        "text_append" => ("String::push_str", 1, true),
+        "text_push_codepoint" => ("try_push_codepoint", 1, false),
+        "text_clear" => ("String::clear", 0, false),
+        _ => return None,
+    };
+    Some(rv_MutationCall { method, arity, append })
+}
+
+pub(super) fn append_input(
+    words: Arc<Vec<String>>, root: usize, start: usize, end: usize,
+    read: impl Fn() -> Option<String>,
+) -> (Option<String>, bool) {
+    if root >= start || start >= end || end > words.len() { return (None, false); }
+    let suffix = &words[start..end];
+    if let [word] = suffix {
+        if word.starts_with('"') { return (Some(word.clone()), false); }
+    }
+    if suffix.contains(&words[root]) { return (None, false); }
+    let Some(view) = read() else { return (None, false) };
+    (Some(view), suffix.iter().any(|word| word == "["))
+}
+
+pub(super) fn counter_update(
+    words: Arc<Vec<String>>, first: usize, instrumented: bool,
+    same_integer: impl Fn(String, String) -> bool,
+) -> bool {
+    let Some([open, name, op, literal, semi, close, tail @ ..]) = words.get(first..) else {
+        return false;
+    };
+    !instrumented && open == "{" && semi == ";" && close == "}"
+        && matches!(op.as_str(), "+=" | "-=")
+        && tail.first().is_none_or(|word| word != "else")
+        && same_integer(name.clone(), literal.clone())
+}
+
+pub(super) fn rv_mutation_expression(
+    call: rv_MutationCall, setup: String, place: String, local: bool,
+    mut argument: impl FnMut(bool) -> Result<(String, Option<String>, bool), String>,
+) -> Result<String, String> {
+    let rv_MutationCall { method, arity, append } = call;
+    let code = if arity == 0 {
+        format!("{method}(&mut {place})")
+    } else {
+        let (arg, view, indexed) = argument(append)?;
+        if append {
+            match view {
+                Some(read) if indexed => format!("{{let suffix = {read}; String::push_str(&mut {place},suffix)}}"),
+                Some(read) => format!("String::push_str(&mut {place},{read})"),
+                None => format!("{{let text = {arg}; String::push_str(&mut {place},&text)}}"),
+            }
+        } else if arity == 2 {
+            let (second, _, _) = argument(false)?;
+            format!("{{let args = ({arg},{second}); {method}(&mut {place},args.0,args.1)}}")
+        } else {
+            let method = if local && method == "RvList::append" { "Vec::push" } else { method };
+            format!("{{let arg = {arg}; {method}(&mut {place},arg)}}")
+        }
+    };
+    Ok(if setup.is_empty() { code } else { format!("{{{setup}{code}}}") })
+}

@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The destination is always first. Arity counts the remaining operands.
+// Only a text append can borrow a suffix instead of taking a snapshot.
+eq struct MutationCall(text method, int arity, bool append);
+
+fn mutation_call(text name) -> option<MutationCall> {
+    match name {
+        "push" { some(MutationCall("RvList::append",1,false)) }
+        "put" { some(MutationCall("RvMap::insert",2,false)) }
+        "map_set" { some(MutationCall("RvMap::set",2,false)) }
+        "map_clear" { some(MutationCall("RvMap::clear",0,false)) }
+        "map_take" { some(MutationCall("RvMap::take_key",1,false)) }
+        "set_insert" { some(MutationCall("RvSet::insert",1,false)) }
+        "set_remove" { some(MutationCall("RvSet::remove",1,false)) }
+        "set_clear" { some(MutationCall("RvSet::clear",0,false)) }
+        "byte_replace" { some(MutationCall("try_replace_byte",2,false)) }
+        "list_replace" { some(MutationCall("RvList::replace_at",2,false)) }
+        "list_pop" { some(MutationCall("RvList::pop",0,false)) }
+        "list_extend" { some(MutationCall("RvList::extend_list",1,false)) }
+        "list_truncate" { some(MutationCall("RvList::truncate",1,false)) }
+        "list_swap" { some(MutationCall("RvList::swap",2,false)) }
+        "list_reverse" { some(MutationCall("RvList::reverse",0,false)) }
+        "list_dedup" { some(MutationCall("RvList::dedup",0,false)) }
+        "list_sort_unstable" { some(MutationCall("RvList::sort_unstable",0,false)) }
+        "list_sort" { some(MutationCall("RvList::sort",0,false)) }
+        "list_insert" { some(MutationCall("RvList::insert_at",2,false)) }
+        "list_remove" { some(MutationCall("RvList::remove_at",1,false)) }
+        "list_swap_remove" { some(MutationCall("RvList::swap_remove",1,false)) }
+        "list_split_off" { some(MutationCall("RvList::split_off",1,false)) }
+        "text_append" { some(MutationCall("String::push_str",1,true)) }
+        "text_push_codepoint" { some(MutationCall("try_push_codepoint",1,false)) }
+        "text_clear" { some(MutationCall("String::clear",0,false)) }
+        _ { none() }
+    }
+}
+
+// An indexed suffix has to be read before the destination. Never share
+// a source rooted in the destination or indexed through that binding.
+fn append_input(list<text> words, int root, int start, int end,
+                fn() -> option<text> read) -> (option<text>,bool) {
+    if root >= start || start >= end || end > list_len(words) { return (none(),false); }
+    if end-start == 1 && text_byte_at(words[start],0) == 34 { return (some(words[start]),false); }
+    let mut indexed = false;
+    let destination = words[root];
+    for i in start..end {
+        if words[i] == destination { return (none(),false); }
+        if words[i] == "[" { indexed = true; }
+    }
+    let some(view) = read() else { return (none(),false); };
+    (some(view),indexed)
+}
+
+// A false counter guard can contribute zero only for one matching
+// integer literal. Instrumented and interactive code retains both branches.
+fn counter_update(list<text> words, int first, bool instrumented,
+                  fn(text,text) -> bool same_integer) -> bool {
+    let count = list_len(words);
+    if instrumented || first >= count || count-first < 6 { return false; }
+    if words[first] != "{" || words[first+4] != ";" || words[first+5] != "}" ||
+        (count-first > 6 && words[first+6] == "else") { return false; }
+    let op = words[first+2];
+    (op == "+=" || op == "-=") && same_integer(words[first+1],words[first+3])
+}
+
+// Preserving the first failing index requires a temporary only when
+// the borrowed suffix itself contains a subscript.
+fn append_expression(text place, text snapshot, option<text> view, bool indexed) -> text {
+    let some(read) = view else {
+        return text_join(["{let text = ",snapshot,"; String::push_str(&mut ",place,",&text)}"],"");
+    };
+    if indexed {
+        return text_join(["{let suffix = ",read,"; String::push_str(&mut ",place,",suffix)}"],"");
+    }
+    text_join(["String::push_str(&mut ",place,",",read,")"],"")
+}
+
+// The parser supplies one typed operand at a time. Read every operand
+// before borrowing the target, including a second argument that changes it.
+fn mutation_expression(MutationCall call, text setup, text place, bool local,
+                       mut fn(bool) -> result<(text,option<text>,bool)> argument) -> result<text> {
+    let mut code = "";
+    if call.arity == 0 {
+        code = text_join([call.method,"(&mut ",place,")"],"");
+    } else {
+        let (value,view,indexed) = argument(call.append)?;
+        if call.append {
+            code = append_expression(place,value,view,indexed);
+        } else if call.arity == 2 {
+            let second = argument(false)?;
+            code = text_join(["{let args = (",value,",",second.0,"); ",call.method,
+                              "(&mut ",place,",args.0,args.1)}"],"");
+        } else {
+            let method = if local && call.method == "RvList::append" { "Vec::push" } else { call.method };
+            code = text_join(["{let arg = ",value,"; ",method,"(&mut ",place,",arg)}"],"");
+        }
+    }
+    if setup == "" { return ok(code); }
+    ok(text_join(["{",setup,code,"}"],""))
+}

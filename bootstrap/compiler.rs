@@ -2441,6 +2441,19 @@ mod scanner {
         rv_index_receiver(RvList(words), first as u64)
     }
 
+    pub fn append_input(
+        words: Arc<Vec<String>>, root: usize, start: usize, end: usize, read: impl Fn() -> Option<String>,
+    ) -> (Option<String>, bool) {
+        rv_append_input(RvList(words), root as u64, start as u64, end as u64, read)
+    }
+
+    pub fn counter_update(
+        words: Arc<Vec<String>>, first: usize, instrumented: bool,
+        same_integer: impl Fn(String, String) -> bool,
+    ) -> bool {
+        rv_counter_update(RvList(words), first as u64, instrumented, same_integer)
+    }
+
     pub fn subscript_value(
         words: Arc<Vec<String>>, first: usize, open: usize, close: usize, input: rv_IndexInput,
         comparison: impl Fn() -> bool, stable: impl Fn() -> Option<String>,

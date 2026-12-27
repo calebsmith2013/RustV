@@ -34,3 +34,7 @@ input, offset effects, local lists and inclusive bounds.
 [Assignments](assignments.rv) evaluates indices and right-hand sides before
 borrowing destinations. [Assignment checks](../tests/contracts/compiler/assignments.rv)
 cover nested targets, checked operations, guards and source locations.
+
+[Collection updates](mutations.rv) preserves argument order and text aliases.
+[Mutation checks](../tests/contracts/compiler/mutations.rv) exercise every
+built-in update and guard the conditional counter optimization.
