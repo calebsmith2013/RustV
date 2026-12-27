@@ -2784,6 +2784,14 @@ compiler fixture in `tests/test_lab.py` checks this distinction.
 Keep the function headings and **Review trial gaps** in `view.rv`
 consistent with the trial filters in `lab.js`.
 
+Use `build/contracts/test-lab --verify-coverage compiler compiler.loop_target build/contracts/compiler-only.json`
+for a single implementation. `verify_coverage` and stage comparisons
+share `measured_selection` in `tools/test_lab/verify.rv`. Keep SDK,
+direct, kernel and compiler totals separate. The same source can run
+with different host callbacks. The unit fixture in
+`tests/programs/runtime/test_lab_index.rv` and the saved reports in
+`tests/test_lab.py` exercise the trial-only requirement.
+
 `view.rv` groups missing entries in **Named functions** by the union of
 `suite.calls` in the displayed report. A focused run can miss many SDK
 entries outside its scope. Keep those separate from missing calls in

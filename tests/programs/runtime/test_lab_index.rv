@@ -727,6 +727,53 @@ fn test_lab_full_review() -> result<unit> {
 
 // Use a second, unreviewed suite so a complete list of trial calls
 // alone cannot stand in for running every compiler case.
+// A complete aggregate can hide a missing trial call or a fixed-only
+// branch. A coverage request names exactly which implementation to test.
+fn check_target_coverage(Report catalog, Report run, Coverage coverage) -> result<unit> {
+    let pair = ["compiler.a","compiler.b"];
+    let summary = verify_coverage("compiler",pair,catalog,run)?;
+    test.expect(text_contains(summary,"2/2 functions") &&
+                text_contains(summary,"compiler.b  2/2 lines, 2/2 outcomes"),"target totals");
+    for area in ["sdk","kernel","direct","wrong"] {
+        test.expect(is_err(verify_coverage(area,pair,catalog,run)),"borrowed counts from compiler");
+    }
+    for names in [list<text>(),[""],["compiler.a","compiler.a"],["compiler.missing"]] {
+        test.expect(is_err(verify_coverage("compiler",names,catalog,run)),"invalid targets");
+    }
+    let mut changed = run;
+    changed.source_id = none();
+    test.expect(is_err(verify_coverage("compiler",pair,catalog,changed)),"unknown source");
+    changed = run;
+    changed.full_check = some(FullCheck(false,["gap"],some(true),some(true)));
+    test.expect(is_err(verify_coverage("compiler",pair,catalog,changed)),"failed full check");
+    let fixed = Check(true,none(),"",some(pair),some(0),some(list<text>()),none());
+    let mut row = Check(true,none(),"",some(pair),some(4),some(["compiler.a"]),none());
+    changed = run;
+    changed.suites[0].results = some(map["both" => row,"fixed" => fixed]);
+    let err(no_call) = verify_coverage("compiler",pair,catalog,changed) else {
+        return err("counted a fixed call");
+    };
+    test.expect(text_contains(no_call,"no trial call"),"missing call reason");
+    row.trial_hits = none();
+    changed.suites[0].results = some(map["both" => row,"fixed" => fixed]);
+    test.expect(is_err(verify_coverage("compiler",pair,catalog,changed)),"missing hit list");
+    row.trial_hits = some(pair);
+    row.inputs = some(3);
+    changed.suites[0].results = some(map["both" => row,"fixed" => fixed]);
+    test.expect(is_err(verify_coverage("compiler",pair,catalog,changed)),"partial sequence");
+    row.inputs = some(4);
+    let mut failed = fixed;
+    failed.passed = false;
+    changed.suites[0].results = some(map["both" => row,"fixed" => failed]);
+    test.expect(is_err(verify_coverage("compiler",pair,catalog,changed)),"failed fixed case");
+    let mut old = coverage;
+    old.trial_taken = none();
+    changed = run;
+    changed.coverage = some(old);
+    test.expect(is_err(verify_coverage("compiler",pair,catalog,changed)),"missing outcome evidence");
+    ok(())
+}
+
 fn check_compiler_paths(Report catalog, Report partial, text rules) -> result<unit> {
     let first = FunctionCoverage("compiler.a","compiler/parse.rv",3,2,2,2,2,[],[],
                                  some(2),some([]),some(2),some([]));
@@ -737,6 +784,7 @@ fn check_compiler_paths(Report catalog, Report partial, text rules) -> result<un
     let mut run = partial;
     run.coverage = some(coverage);
     test.expect(is_err(verify_compiler(catalog,run,rules)),"missing compiler suite");
+    check_target_coverage(catalog,run,coverage)?;
     let mut other = partial.suites[0];
     other.name = "compiler.other";
     run.suites = [partial.suites[0],other];
@@ -751,6 +799,11 @@ fn check_compiler_paths(Report catalog, Report partial, text rules) -> result<un
     coverage.functions = some([first,fixed]);
     coverage.trial_lines = some(3);
     run.coverage = some(coverage);
+    let err(missing) = verify_coverage("compiler",["compiler.a","compiler.b"],catalog,run)
+        else { return err("target gap counted as complete"); };
+    test.expect(text_contains(missing,"compiler.b  1/2 lines") &&
+                !text_contains(missing,"compiler.a"),"target gap list");
+    test.expect(is_ok(verify_coverage("compiler",["compiler.a"],catalog,run)),"unselected gap");
     let err(lines) = verify_compiler(catalog,run,rules) else { return err("fixed-only line counted"); };
     test.expect(text_contains(lines,"compiler.b") && text_contains(lines,"3/4 lines"),"line gap not identified");
     fixed = second;
@@ -760,6 +813,7 @@ fn check_compiler_paths(Report catalog, Report partial, text rules) -> result<un
     coverage.trial_lines = some(4);
     coverage.trial_taken = some(3);
     run.coverage = some(coverage);
+    test.expect(is_err(verify_coverage("compiler",["compiler.b"],catalog,run)),"fixed-only branch");
     let err(arms) = verify_compiler(catalog,run,rules) else { return err("fixed-only outcome counted"); };
     test.expect(text_contains(arms,"compiler.b") && text_contains(arms,"3/4 outcomes"),"missing branch gap");
     second.name = "compiler.renamed";

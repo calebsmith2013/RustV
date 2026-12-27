@@ -318,6 +318,23 @@ def verify_review_command(work, original):
                 assert paths[0]["name"] in result.stderr and "1 missed outcome" in result.stderr
             else:
                 assert f"Compiler trials  {count}/{count} lines" in result.stdout
+            targets = [paths[0]["name"], paths[1]["name"]]
+            measured = subprocess.run([LAB, "--verify-coverage", "compiler", *targets, report], cwd=work,
+                                      capture_output=True, text=True, timeout=45)
+            assert (measured.returncode == 0) != gap, measured
+            if gap:
+                assert targets[0] in measured.stderr and "1/2 outcomes" in measured.stderr
+                assert targets[1] not in measured.stderr
+            else:
+                assert "2/2 functions" in measured.stdout and targets[1] in measured.stdout
+            assert (page.read_bytes() if page.exists() else None) == before
+        for args, message in [(["sdk", targets[0]], "Missing sdk coverage"),
+                              (["compiler", targets[1], targets[1]], "distinct"),
+                              (["compiler", "compiler.unknown"], "no measurement"),
+                              (["unknown", targets[0]], "Choose compiler")]:
+            result = subprocess.run([LAB, "--verify-coverage", *args, report], cwd=work,
+                                    capture_output=True, text=True, timeout=45)
+            assert result.returncode and message in result.stderr, result
             assert (page.read_bytes() if page.exists() else None) == before
         # JSON permits trailing whitespace. The same valid report must
         # pass at the exact byte limit and fail before decoding one byte over.

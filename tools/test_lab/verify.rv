@@ -667,6 +667,91 @@ fn suite_count_label(int suites) -> text {
     f"{suites} suites"
 }
 
+// Validate the entire selection, including fixed cases. Keep counts
+// in catalog order even when two stages list the suites differently.
+fn measured_selection(Report catalog, Report report, list<Suite> expected) -> result<(list<Suite>,list<int>)> {
+    let stage = report.stage;
+    let width = trial_width(catalog,report)?;
+    let selected = map[for suite in report.suites { (suite.name,suite) }];
+    if map_len(selected)==0 || map_len(selected)!=list_len(report.suites) {
+        return err(f"Stage {stage} requires a nonempty set of distinct suites.");
+    }
+    let plan = if list_len(expected)>0 { expected }
+        else { [for suite in catalog.suites if map_contains(selected,suite.name) { suite }] };
+    if map_len(selected)!=list_len(plan) {
+        return err(f"Stage {stage} has a different or unknown suite selection.");
+    }
+    let mut counts = list<int>();
+    for suite in plan {
+        let some(run) = map_get(selected,suite.name) else {
+            return err(f"Stage {stage} is missing suite {suite.name}.");
+        };
+        list_extend(counts,suite_input_counts(suite,run,width)?);
+    }
+    ok((plan,counts))
+}
+
+// Measure each implementation separately. A direct test and the SDK
+// may compile the same source with different host callbacks.
+fn verify_coverage(text area, list<text> names, Report catalog, Report report) -> result<text> {
+    if list_len(names)==0 { return err("Choose at least one function."); }
+    let wanted = set_from(names);
+    if set_len(wanted)!=list_len(names) || set_contains(wanted,"") {
+        return err("Use distinct, nonempty function names.");
+    }
+    let route = match area {
+        "compiler" { report.coverage }
+        "sdk" { report.sdk_coverage }
+        "direct" { report.direct_coverage }
+        "kernel" { report.kernel_coverage }
+        _ { return err("Choose compiler, sdk, direct or kernel."); }
+    };
+    let some(cov) = route else { return err(f"Missing {area} coverage. Run with --sdk-coverage."); };
+    let some(items) = cov.functions else { return err(f"Missing {area} function measurements."); };
+    if is_none(cov.trial_lines) || is_none(cov.trial_taken) {
+        return err(f"Missing {area} trial measurements. Run with --sdk-coverage.");
+    }
+    if let some(check) = report.full_check {
+        if !check.passed { return err("The full check did not pass."); }
+    }
+    measured_selection(catalog,report,list<Suite>())?;
+    let mut reached = set<text>();
+    for suite in report.suites {
+        let some(rows) = suite.results else { return err("Missing results for "+suite.name); };
+        for name in option_unwrap_or(suite.properties,list<text>()) {
+            let some(row) = map_get(rows,name) else { return err("Missing result for "+suite.name+"/"+name); };
+            let some(hits) = row.trial_hits else { return err("Missing trial hits for "+suite.name+"/"+name); };
+            for hit in hits {
+                if set_contains(wanted,hit) { set_insert(reached,hit); }
+            }
+        }
+    }
+    let found = map[for item in items if set_contains(wanted,item.name) { (item.name,item) }];
+    let mut details = list<text>();
+    let mut gaps = list<text>();
+    for name in names {
+        let some(item) = map_get(found,name) else {
+            push(gaps,name+"  no measurement in "+area);
+            continue;
+        };
+        let lines = option_unwrap_or(item.trial_lines,0);
+        let branches = option_unwrap_or(item.trial_taken,0);
+        let counts = f"{name}  {lines}/{item.lines} lines, {branches}/{item.branches} outcomes";
+        if !set_contains(reached,name) {
+            push(gaps,counts+"  no trial call");
+        } else if item.lines==0 || lines!=item.lines || branches!=item.branches {
+            push(gaps,counts);
+        } else {
+            push(details,counts);
+        }
+    }
+    let complete = list_len(details);
+    let total = list_len(names);
+    let summary = f"Stage {report.stage}  {area} trials  {complete}/{total} functions with all lines and outcomes";
+    if list_len(gaps)>0 { return review_summary(summary,gaps); }
+    ok(summary+"\n"+text_join(details,"\n"))
+}
+
 // A focused comparison uses the same input and case checks as a full
 // run. Match the selected suites by name and compare their counts in
 // catalog order. Keep full verification on its existing path.
@@ -686,28 +771,12 @@ fn stage_comparison(Report catalog, list<path> files, text manifest, bool focuse
     }
     let mut reports = list<Report>();
     let mut plan = catalog;
+    plan.suites = list<Suite>();
     let mut first = list<int>();
     for stage in 0..3 {
         let some(report) = map_get(by_stage,stage) else { return err(f"Missing stage {stage}."); };
-        let width = trial_width(catalog,report)?;
-        let selected = map[for suite in report.suites { (suite.name,suite) }];
-        if map_len(selected)==0 || map_len(selected)!=list_len(report.suites) {
-            return err(f"Stage {stage} requires a nonempty set of distinct suites.");
-        }
-        if stage==0 {
-            plan.suites = [for suite in catalog.suites if map_contains(selected,suite.name) { suite }];
-        }
-        if map_len(selected)!=list_len(plan.suites) {
-            return err(f"Stage {stage} has a different or unknown suite selection.");
-        }
-        let mut counts = list<int>();
-        for suite in plan.suites {
-            let some(run) = map_get(selected,suite.name) else {
-                return err(f"Stage {stage} is missing suite {suite.name}.");
-            };
-            list_extend(counts,suite_input_counts(suite,run,width)?);
-        }
-        if stage==0 { first = counts; }
+        let (suites,counts) = measured_selection(catalog,report,plan.suites)?;
+        if stage==0 { plan.suites = suites; first = counts; }
         else if !same_inputs(report,reports[0]) || counts!=first {
             return err(f"Stage {stage} used different input settings or counts.");
         }

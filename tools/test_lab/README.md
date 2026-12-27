@@ -47,6 +47,11 @@ Run `build/contracts/test-lab --verify-compiler REPORT.json` for a
 Choose **Review trial gaps** in the report to see which lines and
 outcomes the input trials missed.
 
+To check one or more functions in a saved report, run
+`build/contracts/test-lab --verify-coverage AREA FUNCTION... REPORT.json`.
+[Choose the measurement](../../docs/contract-tests.md#verify-individual-functions)
+that matches the implementation you exercised.
+
 Use `build/contracts/test-lab --verify-full REPORT.json` for a complete
 run. Supply three report paths to check stages 0, 1 and 2 together with
 matching input settings and per-case counts. The [full run guide](../../docs/contract-tests.md#verify-a-full-run-or-compare-three-stages)

@@ -486,6 +486,35 @@ for the complete inventory. These commands read reports without replacing
 the current dashboard. Passing trials show what ran on those inputs.
 They cannot establish safety for every possible input.
 
+### Verify individual functions
+
+Use `--verify-coverage` to check the paths through a function as you
+add input trials. Measure the run and read the report from the same
+checkout. For example, check the SDK implementation of a display
+capture and the separately compiled implementation in the same run.
+
+```sh
+python3 tools/contracts.py stdlib.desktop --stage 2 --sdk-coverage \
+    --cases 256 --timeout 1200 --report build/contracts/display.json
+build/contracts/test-lab --verify-coverage sdk desktop.virtual desktop.snapshot \
+    build/contracts/display.json
+build/contracts/test-lab --verify-coverage direct core/desktop/desktop.rv/snapshot \
+    build/contracts/display.json
+```
+
+Choose `compiler`, `sdk`, `direct` or `kernel` and copy one or more
+exact function names from that section of the report. Each function
+must have a recorded call during an input trial. The trials together
+must reach every measured line and take every branch outcome in that
+implementation. An example alone cannot close a gap. Test Lab prints
+the counts and returns a failure status if a function is missing or a
+path remains untested.
+
+The command checks the saved suite selection and its expected inputs.
+Use `--verify-suites` as well to check which tests made the calls
+promised by the reviewed assertions. Neither command replaces the
+release check.
+
 ### Verify compiler trials
 
 To check the compiler while working on a single stage, run the whole
