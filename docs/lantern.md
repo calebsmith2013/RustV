@@ -236,6 +236,26 @@ build/lantern-local/rustv1 --lantern
 build/lantern-local/rustv1 --sdl
 ```
 
+### Build Lantern without Serde
+
+For desktop games using RustV records, build a [direct record
+SDK](portable-sdk.md#build-a-local-native-sdk-without-serde) with the
+same pinned engine and SDL implementation.
+
+```sh
+make compiler-lantern-direct
+build/lantern-direct/rustv1 run examples/lantern/tern_atlas.rv
+make check-lantern-direct
+```
+
+The output sits alongside `build/lantern-local`. Choose one complete
+SDK for the entire build so the engine binding and record implementation
+match. Use `make compiler-lantern` for a Rust host importing Serde or
+`serde_json`. Both profiles support RustV JSON, typed saves, the native
+engine modules and the SDL host. The direct profile still builds the
+native SDK dependencies once. A game can then use the installed tools
+without a Cargo project.
+
 ### Build with the RustV engine modules
 
 The [LanternEngine source](https://github.com/ktheindifferent/LanternEngine) uses RustV native modules and portable RustV calculations. The SDK supplies the same compiler and importer to the desktop and Web builds. The compiled Web worker selects `rustv-worker` to drain the mixer without dropping the tail of a voice. It has no browser window. Desktop games take input from the engine’s per-window state.

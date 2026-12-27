@@ -9,10 +9,7 @@ HOST = r"""
 #[cfg(not(rustv_host))]
 compile_error!("missing RustV host cfg");
 mod host {
-    use serde::{Serialize, Deserialize};
     pub fn rv_ground(height: f32, _pos: crate::rustv::lantern::rv_Vec3) -> f32 { height }
-    #[derive(Deserialize, Serialize)]
-    struct Config { value: u64 }
     pub fn rv_setting() -> u64 {
         assert_eq!(env!("RUSTV_LANTERN_REVISION"), "__ENGINE__");
         assert!(cfg!(rustv_lantern_revision = "__ENGINE__"));
@@ -29,11 +26,7 @@ mod host {
         assert_eq!((image.width, image.height), (1, 1));
         assert_eq!(image.pixels, [lantern_engine::Color::rgb(7, 9, 11)]);
         assert_eq!(image.alpha, [13]);
-        let raw: &serde_json::value::RawValue =
-            serde_json::from_str(include_str!("settings.json")).unwrap();
-        let config: Config = serde_json::from_str(raw.get()).unwrap();
-        assert!(serde_json::to_string(&config).unwrap().contains("value"));
-        config.value
+        __READ_SETTING__
     }
 }
 #[test]
@@ -254,8 +247,29 @@ fn main() -> result<int> {
 }
 """
 
+# Exercise the same host boundary, drawing and source invalidation in
+# both kits. Only the compatibility build exports the Serde crates.
+SERDE_SETTING = r"""
+        use serde::{Serialize, Deserialize};
+        #[derive(Deserialize, Serialize)]
+        struct Config { value: u64 }
+        let raw: &serde_json::value::RawValue =
+            serde_json::from_str(include_str!("settings.json")).unwrap();
+        let config: Config = serde_json::from_str(raw.get()).unwrap();
+        assert!(serde_json::to_string(&config).unwrap().contains("value"));
+        config.value
+"""
+ENGINE_SETTING = r"""
+        use lantern_engine::json;
+        let config: json::Value = json::from_str(include_str!("settings.json")).unwrap();
+        assert!(json::to_string(&config).unwrap().contains("value"));
+        config.get("value").unwrap().as_u64().unwrap()
+"""
 sdk = Path(sys.argv[1]).resolve()
 driver = sdk / "rustv1"
+manifest = sdk / "packages/host-libraries.txt"
+direct = manifest.is_file() and manifest.read_text().splitlines()[0] == "records direct"
+HOST = HOST.replace("__READ_SETTING__", ENGINE_SETTING if direct else SERDE_SETTING)
 with tempfile.TemporaryDirectory(prefix="Lantern host ") as temp:
     work = Path(temp)
     isolated = {"HOME": temp, "PATH": "", "CARGO_HOME": temp, "CARGO_NET_OFFLINE": "true"}

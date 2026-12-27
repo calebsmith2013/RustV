@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Check a relocated Lantern kit. The installed driver must see both
+// record and visual libraries under one root after staging is gone.
+use std fs;
+use std text;
+
+// Accept only the paths written by the two SDK manifest generators.
+fn sdk_name(text item) -> result<text> {
+    let parts = text_split(item,"/");
+    if list_len(parts) < 2 || list_len(parts) > 3 { return err("invalid SDK path"); }
+    for part in parts {
+        if part == "" || part == "." || part == ".." || text_contains(part,"\\") ||
+            text_contains(part,":") { return err("invalid SDK component"); }
+    }
+    if parts[0] == "lantern-engine" && list_len(parts) == 2 { return ok(item); }
+    if parts[0] != "build" { return err("unexpected SDK prefix"); }
+    if list_len(parts) == 2 { return ok(parts[1]); }
+    if parts[1] != "packages" && parts[1] != "stdlib-deps" { return err("unrelocated SDK path"); }
+    ok(parts[1]+"/"+parts[2])
+}
+
+// Stream each library through the installed SDK, including the engine,
+// its visual adapter and the content-addressed SDL archive.
+fn check_libraries(path root) -> result<int> {
+    let version = fs.read_text_bounded(fs.join(root,"sdk.version"),1048576)?;
+    let mut files = set<text>();
+    let mut count = 0;
+    let mut sdl = false;
+    for line in text.lines(version) {
+        let fields = text_split(line,"  ");
+        if list_len(fields) == 1 { continue; }
+        if list_len(fields) != 2 || text.byte_len(fields[0]) != 64 {
+            return err("invalid SDK checksum row");
+        }
+        let name = sdk_name(fields[1])?;
+        if set_contains(files,name) { return err(f"repeated library {name}"); }
+        let file = fs.join(root,name);
+        let digest = fs.sha256_stamped(file,fs.file_stamp(file)?)?;
+        if fields[0] != digest { return err(f"changed library {name}"); }
+        if text.starts_with(name,"lantern-engine/libsdl3_sys-") {
+            if sdl || !text.ends_with(name,".rlib") { return err("invalid SDL binding"); }
+            sdl = true;
+        }
+        set_insert(files,name);
+        count += 1;
+    }
+    for required in ["packages/host-libraries.txt","librustv_modules.rlib","librustv_lantern.rlib",
+            "librustv_std.rlib","lantern-engine/liblantern_engine.rlib","lantern-engine/librustv_visual.rlib"] {
+        if !set_contains(files,required) { return err(f"missing library {required}"); }
+    }
+    if !sdl { return err("missing RustV-SDL library"); }
+    ok(count)
+}
+
+// Check the host declaration separately from the library contents.
+fn main() -> result<unit> {
+    let options = args();
+    if list_len(options) != 2 { return err("expected SDK and direct or serde"); }
+    let root = fs.canonical(options[0])?;
+    let mode = path_text(options[1])?;
+    if !list_contains(["direct","serde"],mode) { return err("unknown record mode"); }
+    let host = fs.read_text_bounded(fs.join(root,"packages/host-libraries.txt"),65536)?;
+    let direct = text.starts_with(host,"records direct\n");
+    if direct != (mode == "direct") || text_contains(host,"serde ") != !direct ||
+        text_contains(host,"serde_json ") != !direct { return err("wrong host library profile"); }
+    let count = check_libraries(root)?;
+    print(f"Verified {count} installed Lantern SDK files with {mode} records");
+    ok(())
+}

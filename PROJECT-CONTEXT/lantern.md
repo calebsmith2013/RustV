@@ -81,6 +81,16 @@ The Linux SDK uses the full glibc profile. `tools/rustv_sdl.py` compares each em
 
 For the pinned Linux engine `tools/build_lantern.py` uses `src/sdk_build.rv` with RustV-SDL's `SDL3-rustv`. It builds the engine with `rustv` and `gltf-import` without invoking Cargo. Keep the library cache keyed by the engine source manifest, compiler, importer, backend version, binding digest and SDL sources. `python3 tests/sdk/sdl_cache.py` checks two source changes and restoration with Cargo disabled. The Emscripten game renderer uses the engine's GLES interface.
 
+`make compiler-lantern-direct` uses the distinct `build/direct-sdk`
+library set and installs `build/lantern-direct`. `tools/build_lantern.py`
+checks the direct manifest, translates the paths in the library digests
+to their installed locations and binds the visual library to that exact
+set. Only the engine and SDL archives are shared with the Serde profile.
+Keep the SDK directories separate. `make check-lantern-direct` checks
+the relocated compiler, record codecs, demo startup, saved tables, SDL
+and renderer. `tests/sdk/lantern_host.py` feeds both host profiles the
+same settings edits, input and drawing operations.
+
 Both engine profiles include the bounded RustV JSON codec. `make check-lantern` builds `tests/programs/lantern/checkpoint.rv` with the installed engine and tests a reopen, integer precision and rejected saves. `FileStorage` assumes a trusted directory. The engine's separate `--emscripten --player` build needs an Emscripten SDK and the wasm RustV-SDL archive. It provides the localStorage callback as an addressable data segment. A custom WebAssembly section with the same name cannot supply the pointer used at runtime.
 
 For browser targets, `web/sdk_build.rv` compiles the runtime and the locked `constant_time_eq` sources. Version 0.6.2 has no build-script cfg for wasm32. Review the dependency, its build script and both web locks together before updating the version. `tools/build_web_frontend.py` verifies the unpacked files against the archive before and after compilation. Pass the provider to `tools/docs_licenses.py` so the downloadable license list describes the build and retains the RustV-SDL declaration license.

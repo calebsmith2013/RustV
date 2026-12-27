@@ -363,6 +363,11 @@ Rust modules and libraries from the same profile together. Both kits can
 coexist. They share source generation and the offline mirror, with separate
 library directories and Cargo build caches.
 
+For games and windowed apps, [build Lantern with direct records](lantern.md#build-lantern-without-serde)
+with `make compiler-lantern-direct`. Its driver and visual binding live in
+`build/lantern-direct/`. Run `make check-lantern-direct` to exercise the
+same profile with the pinned engine and RustV-SDL.
+
 ## Prepare the host SDK
 
 Install Python 3.11 or newer, rustc and Cargo from one toolchain and the

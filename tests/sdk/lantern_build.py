@@ -13,12 +13,13 @@ import build_lantern as sdk
 
 checks = TestCase()
 repo = Path(sys.argv[1]).resolve()
-revision = (sdk.LOCAL / "lantern-engine/REVISION").read_text().strip()
-notice = (sdk.LOCAL / "lantern-engine/NOTICE").read_text()
+local = Path(sys.argv[2]).resolve() if len(sys.argv) == 3 else sdk.LOCAL
+revision = (local / "lantern-engine/REVISION").read_text().strip()
+notice = (local / "lantern-engine/NOTICE").read_text()
 assert revision == sdk.REVISION and revision in notice
 for helper in ("cargo_build.py", "native_pack.py", "native_pack.rv", "native_libraries.py", "native_test.rv"):
-    assert (sdk.LOCAL / helper).read_bytes() == (ROOT / "tools" / helper).read_bytes(), helper
-licensed = sdk.lantern_package.verify(sdk.LOCAL / "lantern-engine", sdk.SOURCE)
+    assert (local / helper).read_bytes() == (ROOT / "tools" / helper).read_bytes(), helper
+licensed = sdk.lantern_package.verify(local / "lantern-engine", sdk.SOURCE)
 if revision == sdk.DEFAULT_REVISION:
     assert licensed and (sdk.SOURCE / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes()
     for name in ("NotoSansMono-LICENSE.txt", "LICENSE-fontdue"):
@@ -30,7 +31,7 @@ if revision == sdk.DEFAULT_REVISION:
     lock = subprocess.check_output(["git", "-C", repo, "show", f"{revision}:Cargo.lock"])
     assert (sdk.SOURCE / "Cargo.lock").read_bytes() == lock
     assert (sdk.SOURCE / "src/sdk_build.rv").is_file()
-    native_folder = sdk.LOCAL / "lantern-engine"
+    native_folder = local / "lantern-engine"
     binding, = native_folder.glob("libsdl3_sys-*.rlib")
     assert set(native_folder.glob("*.rlib")) == {
         native_folder / "liblantern_engine.rlib", native_folder / "librustv_visual.rlib", binding,
@@ -41,7 +42,7 @@ if revision == sdk.DEFAULT_REVISION:
     # tree so an uncommitted change in an engine checkout cannot affect it.
     with TemporaryDirectory(prefix="Lantern Ink ", dir=sdk.BUILD) as name:
         work = Path(name).resolve()
-        driver = sdk.LOCAL / "rustv1"
+        driver = local / "rustv1"
         ink = sdk.SOURCE / "src/native/examples/rustv_ink.rv"
         check = ROOT / "tests/programs/lantern/ink_capture.rv"
         env = dict(os.environ, SDL_VIDEO_DRIVER="dummy", SDL_AUDIO_DRIVER="dummy",
@@ -57,13 +58,13 @@ if revision == sdk.DEFAULT_REVISION:
 assert ("compiled with the rustv feature" in notice) == sdk.rustv_engine()
 # A desktop-only build may precede make docs. Once it exists, the same
 # manual must be available to the two local compilers without an override.
-site = sdk.LOCAL / "site"
+site = local / "site"
 assert site.readlink() == Path("../site")
 index = sdk.BUILD / "site/index.html"
 if index.is_file():
     env = os.environ.copy()
     env.pop("RUSTV_DOCS", None)
-    url = subprocess.check_output([sdk.LOCAL / "rustv", "docs", "--gallery", "--print"],
+    url = subprocess.check_output([local / "rustv", "docs", "--gallery", "--print"],
                                   env=env, text=True, timeout=10).strip()
     assert url == index.resolve().as_uri() + "#gallery", url
 
@@ -89,7 +90,7 @@ with TemporaryDirectory(prefix="signal-desk-") as work:
         environment.pop(name, None)
     desk = ROOT / "examples/lantern/signal_desk.rv"
     assert desk.stat().st_size <= 32768, "keep the app within the Playground file limit"
-    subprocess.run([sdk.LOCAL / "rustv1", "test", desk,
+    subprocess.run([local / "rustv1", "test", desk,
                     ROOT / "tests/programs/lantern/signal_desk_save.rv"],
                    env=environment, check=True, timeout=180)
 
