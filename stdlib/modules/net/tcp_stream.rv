@@ -49,16 +49,18 @@ impl Interest {
 }
 
 // No transfer runs in the watcher. Only this stream's owner may do I/O.
-#[cfg(any(unix, windows))]
 async fn wait_for(Arc<Socket> socket, bool output) -> io::Result<()> {
-    await_rust(crate::socket_ready::wait(&socket, output))
-}
-
-// Keep nonblocking semantics on targets without a readiness adapter.
-#[cfg(not(any(unix, windows)))]
-async fn wait_for(Arc<Socket> _socket, bool _output) -> io::Result<()> {
-    await_rust(rustv_std::budget::pause(std::time::Duration::from_millis(1)));
-    ok(())
+    #[cfg(any(unix, windows))]
+    {
+        await_rust(crate::socket_ready::wait(&socket, output))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        // Keep nonblocking semantics without a native readiness adapter.
+        let _ = (socket, output);
+        await_rust(rustv_std::budget::pause(std::time::Duration::from_millis(1)));
+        ok(())
+    }
 }
 
 pub struct TcpStream {

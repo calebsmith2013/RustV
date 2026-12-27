@@ -107,7 +107,9 @@ def trial_environment(args):
 NATIVE_ADAPTER = ("stdlib/modules/", "stdlib/audio/", "stdlib/audio_device/", "stdlib/packages/",
                   "stdlib/parquet/", "stdlib/snap/", "stdlib/zstd/")
 NATIVE_ITEM = re.compile(
-    r"^impl(?=[\s<])([^{;]*)\{|^(\})|"
+    r"^impl(?=[\s<])([^{;]*)\{|"
+    r"^(?:(?:pub(?:\([^)]+\))?[ \t]+)?trait[ \t]+|macro_rules![ \t]*)(\w+)[^{;]*\{|"
+    r"^(\})|"
     r"^[ \t]*(?:pub(?:\([^)]+\))?[ \t]+)?(?:(?:async|unsafe|const|extern)[ \t]+)*"
     r"fn[ \t]+(\w+)\b(?:[^{;\[]|\[[^\]]*\])*\{", re.M)
 
@@ -149,8 +151,10 @@ def native_functions(code, *, include_browser=False):
     spans = []
     counts = Counter()
     for item in NATIVE_ITEM.finditer(masked):
-        header, end, name = item.groups("")
-        if header:
+        header, definition, end, name = item.groups("")
+        if definition:
+            owner, trait = definition, ""
+        elif header:
             # A native implementation may put trait bounds after the owner.
             owner_header = re.split(r"\bwhere\b", header, maxsplit=1)[0]
             receiver = re.search(r"(?:^|\s)(\w+)(?:<[^<>{}]*>)?\s*$", owner_header)

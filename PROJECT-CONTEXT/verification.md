@@ -287,6 +287,12 @@ Run `make bench-native` for the [native kernels](../docs/toolchain.md#native-exe
 
 ## Native coverage
 
+In `tools/contract_coverage.py`, qualify native trait defaults and
+methods emitted by a forwarding macro with their enclosing name.
+Declaration-only methods have no executable body. Use a single entry
+point for platform branches that perform the same wait. Run
+`python3 tests/contract_runner.py` to check mapping and instrumentation.
+
 The [contract runner](../tools/contracts.py) maps direct calls in
 `tests/contracts/stdlib/MODULE.rv` to `contract_coverage.standard_functions()`.
 Add assertions for successful results, rejection or safe boundary behavior

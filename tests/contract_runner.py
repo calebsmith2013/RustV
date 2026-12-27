@@ -335,6 +335,33 @@ assert [name for name, _, _ in contract_coverage.native_functions(native)] == li
 probed = contract_coverage.instrument_native(lowered, native_names)
 assert all(probed.count(contract_coverage.MARK + key + '"') == 1 for key in native_names.values())
 
+# Trait defaults and forwarding macros may implement the same operation.
+# A declaration without a body must not be counted as an implementation.
+delegation = """pub(crate) trait Port<T>: Send {
+    fn take(&self) -> T;
+    fn ready(&self) -> bool { true }
+}
+macro_rules! forward {
+    ($item:ty) => {
+        impl Port<u8> for $item {
+            fn ready(&self) -> bool { other() }
+        }
+    };
+}
+fn ready() -> bool { false }
+"""
+owners = {"Port.ready": "default", "forward.ready": "wrapper", "ready": "function"}
+assert [key for key, _, _ in contract_coverage.native_functions(delegation)] == list(owners)
+instrumented = contract_coverage.instrument_native(delegation, owners)
+assert all(instrumented.count(contract_coverage.MARK + key + '"') == 1 for key in owners.values())
+for file in ("socket_io", "tcp_stream"):
+    source = (ROOT / f"stdlib/modules/net/{file}.rv").read_text()
+    methods = {key for key, _, _ in contract_coverage.native_functions(source)}
+    if file == "socket_io":
+        assert {"AsyncWrite.is_write_vectored", "forward_io.is_write_vectored"} <= methods
+    else:
+        assert "wait_for" in methods
+
 # Distinguish the two formatting traits and the browser fallback even
 # when the declaration order differs. Never assign a probe by position.
 traits = """impl std::fmt::Debug for Value {
