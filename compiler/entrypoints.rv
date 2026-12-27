@@ -29,7 +29,9 @@ fn native_headers(ProgramMode program, list<(text,bool)> modules, bool shared, b
             name=="uuid" || name=="ids" || name=="syntax" || name=="xml" || name=="log" ||
             name=="db" || name=="unicode" || name=="url" ||
             name=="compression" || name=="csv" || name=="storage" || name=="process" || name=="json" ||
-            name=="terminal" || name=="toml" || name=="wav";
+            name=="terminal" || name=="toml" || name=="wav" ||
+            name=="archive" || name=="cli" || name=="docopt" || name=="dotenv" ||
+            name=="regex" || name=="streams" || name=="system";
         // File streams and local sockets can depend on background work.
         if name=="task" || name=="stats" || name=="parallel" || name=="io" || name=="fs" { parallel = true; }
         else if name=="encoding" || !local && !embedded { standalone = false; }

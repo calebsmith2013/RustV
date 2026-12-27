@@ -817,6 +817,11 @@ covers imports available to commands, including `std task`, `std stats`,
 Run `build/standalone-sdk/rustv run tests/programs/concurrency/local_services.rv`
 to check clocks, identifiers, colors, file patterns and XML. The separate
 `tests/programs/concurrency/standalone_syntax.rv` example exercises syntax trees.
+The [command example](../tests/programs/runtime/command_tools.rv) uses
+`std cli`, `std docopt` and `std dotenv` to parse arguments and local
+settings, then uses `std regex`, `std streams` and `std archive` to archive
+the result. Clipboard and notification calls in `std system` need a supported
+desktop session.
 Use `std fs`, `std io` and `std process` for files, local connections and
 child processes. The kit also provides `std terminal`, `std wav`, `std toml`, `std compression`, `std csv`, `std storage`
 and `std json`, including typed CSV, JSON lines and Zstandard snapshots.

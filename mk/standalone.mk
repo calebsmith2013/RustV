@@ -5,8 +5,9 @@ STANDALONE := build/standalone-sdk
 STANDALONE_DEPS := $(STANDALONE)/stdlib-deps
 STANDALONE_FLAGS := --edition=2021 --crate-type=rlib -Cdebuginfo=0 -Copt-level=1
 STANDALONE_SHARED := $(patsubst shared_module!(%);,%,$(filter shared_module!%,$(file <stdlib/modules/shared_modules.rv)))
-STANDALONE_MODULES := $(sort $(STANDALONE_SHARED) bytes color compression csv db env error fs glob ids io iter json log math parallel \
-    process random seq stats storage syntax task terminal text time toml unicode url uuid wav xml)
+STANDALONE_MODULES := $(sort $(STANDALONE_SHARED) archive bytes cli color compression csv db docopt dotenv env error fs glob \
+    ids io iter json log math parallel process random regex seq stats storage streams syntax system task terminal \
+    text time toml unicode url uuid wav xml)
 STANDALONE_GENERATED := shared_modules $(STANDALONE_SHARED) bytes error error_context iter math \
     seeded random random_native random_stream seq unicode unicode_host unicode_text encoding url url_scope native_core \
     task task_state task_cache task_buffer task_error task_gate task_worker task_clock task_signal \
@@ -21,6 +22,8 @@ STANDALONE_GENERATED := shared_modules $(STANDALONE_SHARED) bytes error error_co
     io io_frame io_input_blocks io_output_blocks io_read io_write read_prefix socket_ready pipe_jobs \
     watch_queue watch_windows watch_snapshot inotify fsevents terminal terminal_session terminal_unix terminal_windows toml wav wav_host
 STANDALONE_GENERATED += command_modules db env_host syntax_host url_host
+STANDALONE_GENERATED += archive archive_host cli windows_arguments docopt docopt_host dotenv \
+    regex regex_template streams system
 STANDALONE_RUNTIME := blocking_jobs child_jobs ready_tasks timer_queue task_blocking task_children \
     task_budget task_serial task_timers mount_table unix_open
 STANDALONE_LIBS := $(STANDALONE_DEPS)/librustv_sys.rlib $(STANDALONE_DEPS)/librustv_temp.rlib \
@@ -52,7 +55,7 @@ $(STANDALONE)/librustv_std.rlib: $(STANDALONE_DEPS)/librustv_sys.rlib $(RUNTIME_
 	    --extern rustv_sys=$(STANDALONE_DEPS)/librustv_sys.rlib stdlib/lib.rs)
 
 $(STANDALONE)/librustv_modules.rlib: $(STANDALONE)/librustv_std.rlib $(STANDALONE_DEPS)/librustv_temp.rlib \
-    $(wildcard stdlib/modules/*.rs $(addsuffix /*.rs,$(addprefix stdlib/modules/,bytes csv fs hash io json net platform random stats text types))) \
+    $(wildcard stdlib/modules/*.rs $(addsuffix /*.rs,$(addprefix stdlib/modules/,bytes csv fs hash io json net platform random regex stats text types))) \
     stdlib/output_file.rs stdlib/tree_walk.rs \
     $(addprefix build/,$(addsuffix .rs,$(STANDALONE_GENERATED)))
 	$(call compile_staged,RUSTV_CORE_DIR="$(abspath build)" RUSTV_GLOB_RS="$(abspath build/glob.rs)" \

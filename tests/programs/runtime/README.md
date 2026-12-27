@@ -4,6 +4,7 @@ Fixtures for command parsing, terminal streams, structured errors and the Test L
 
 - [`socket_pair_tests.rv`](socket_pair_tests.rv) provides bounded byte streams for HTTP, WebSocket and socket unit tests.
 - [`command_data.rv`](command_data.rv) indexes source files and prepares a parameterized query in the standalone SDK.
+- [`command_tools.rv`](command_tools.rv) parses arguments and a settings file, filters a name and writes a buffered stream to a compressed archive.
 - [`cli_parser.rv`](cli_parser.rv)
 - [Unix filesystem counter layout](space_layout.c)
 - [Windows private file layout](private_layout.c)

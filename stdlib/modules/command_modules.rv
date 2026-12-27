@@ -1,7 +1,7 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-// Commands and hosted programs use the same query builder, OS-dependent
-// values, bounded iterators and URL parser. No service libraries here.
+// Commands and hosted programs share these generated adapters. Keep
+// module declarations that load sibling files in files.rs.
 #[forbid(unsafe_code)]
 #[allow(unused, nonstandard_style)]
 pub mod db {
@@ -13,6 +13,19 @@ pub mod db {
     pub type Remote = rv_Remote;
     pub type Statement = rv_Statement;
     pub type Table = rv_Table;
+}
+
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+pub mod docopt {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/docopt_host.rs"));
+}
+
+#[allow(unused, nonstandard_style)]
+pub mod dotenv {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/dotenv.rs"));
 }
 
 #[forbid(unsafe_code)]

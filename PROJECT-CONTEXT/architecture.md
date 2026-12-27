@@ -477,6 +477,12 @@ local streams can need a second task. The standalone and full module
 roots share `stdlib/modules/files.rs`. Build the direct JSON record path
 with snapshot support and include `zstd.rs` and its stream implementation in the module library.
 `make check-standalone-sdk` must pass without external data libraries.
+Generated command adapters belong in `command_modules.rv`. Keep relative
+module paths in `files.rs`, since generated code lives under `build/`.
+Exercise argument parsing, literal settings and streaming with
+`tests/programs/runtime/command_tools.rv`. The system example validates a
+request before any desktop action. Keep `std hash` on the hosted path
+while its comparison API uses the native constant-time provider.
 
 Import either `serial` or `parallel` from `stdlib/prelude.rs` by glob
 to preserve shadowing. The parent in both modes stays on the caller.

@@ -33,7 +33,8 @@ fn test_compiler_program_mode() -> result<unit> {
 }
 
 fn test_compiler_native_imports() -> result<unit> {
-    for name in ["time","color","glob","xml","uuid","ids","log","compression","csv","storage","process","json","terminal","toml","wav"] {
+    for name in ["time","color","glob","xml","uuid","ids","log","compression","csv","storage","process","json","terminal","toml","wav",
+                 "archive","cli","docopt","dotenv","regex","streams","system"] {
         for embedded in [true,false] {
             let (code,_,allowed) = native_headers(program_options(0),[(name,embedded)],false,false);
             test.expect(allowed && text_contains(code,"serial::"),"standalone adapter");

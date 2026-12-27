@@ -115,6 +115,12 @@ fn main() {
     assert len(jobs) == 2, jobs
     assert all(events == [("INFO", "start"), ("WARN", "end")] for events in jobs.values()), jobs
 
+    shutil.copyfile(ROOT / "tests/programs/runtime/command_tools.rv", source)
+    run(compiler, "build", source, "-o", app)
+    archive = work / "sample.tar.zst"
+    assert run(app, archive).stdout.strip() == "commands"
+    assert archive.read_bytes().startswith(bytes.fromhex("28b52ffd"))
+
     shutil.copyfile(ROOT / "tests/programs/storage/standalone_files.rv", source)
     run(compiler, "build", source, "-o", app)
     saves = work / "saves"
@@ -124,7 +130,7 @@ fn main() {
         env.pop(flag, None)
     assert run(app, env=env).stdout.strip() == "files"
 
-    for module in ("test", "net", "encoding", "mysql", "postgres", "http"):
+    for module in ("test", "net", "encoding", "hash", "mysql", "postgres", "http"):
         for body in ("", "spawn sleep(1);"):
             source.write_text(f"use std {module}; fn main() {{ {body} }}", encoding="utf-8")
             issue = run(compiler, "check", source, status=1)

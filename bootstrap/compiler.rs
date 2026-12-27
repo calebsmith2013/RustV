@@ -493,7 +493,8 @@ impl Libraries {
                          "color" | "glob" | "syntax" | "xml" | "uuid" | "ids" | "log" |
                          "db" | "unicode" | "url" |
                          "compression" | "csv" | "storage" | "process" | "io" | "fs" | "json" |
-                         "terminal" | "toml" | "wav") ||
+                         "terminal" | "toml" | "wav" |
+                         "archive" | "cli" | "docopt" | "dotenv" | "regex" | "streams" | "system") ||
                     (name != "encoding" && synchronous::supports(name))
             })
     }

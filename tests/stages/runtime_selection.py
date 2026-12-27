@@ -97,11 +97,13 @@ with TemporaryDirectory(prefix="RustV entry ") as tmp:
         main.write_text("use std parallel; fn main() {}", encoding="utf-8")
         selection(driver, root, main, parallel=True)
         selection(driver, root, ROOT / "tests/programs/runtime/command_data.rv", serial=True)
+        selection(driver, root, ROOT / "tests/programs/runtime/command_tools.rv", serial=True)
         selection(driver, root, ROOT / "tests/programs/concurrency/command_pool.rv", parallel=True)
         for module in ("fs", "io"):
             main.write_text(f"use std {module}; fn main() {{}}", encoding="utf-8")
             selection(driver, root, main, parallel=True)
-        for module in ("compression", "csv", "json", "process", "storage", "terminal", "toml", "wav"):
+        for module in ("archive", "cli", "compression", "csv", "docopt", "dotenv", "json", "process", "regex",
+                       "storage", "streams", "system", "terminal", "toml", "wav"):
             main.write_text(f"use std {module}; fn main() {{}}", encoding="utf-8")
             selection(driver, root, main, serial=True)
             selection(driver, root, main, other, parallel=True)

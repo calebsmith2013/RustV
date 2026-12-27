@@ -12,7 +12,6 @@ mod native_core {
 
 #[cfg(feature = "serde-records")]
 pub use serde;
-pub mod cli;
 include!(concat!(env!("RUSTV_CORE_DIR"), "/shared_modules.rs"));
 #[forbid(unsafe_code)]
 pub mod color {
@@ -47,17 +46,6 @@ pub mod postgres {
     use rustv_std::prelude::*;
     include!(concat!(env!("RUSTV_CORE_DIR"), "/postgres.rs"));
 }
-#[allow(unused, nonstandard_style)]
-#[forbid(unsafe_code)]
-pub mod docopt {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/docopt_host.rs"));
-}
-#[allow(unused, nonstandard_style)]
-pub mod dotenv {
-    use crate as rustv_modules;
-    use rustv_std::prelude::*;
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/dotenv.rs"));
-}
 pub mod glob;
 pub mod hash;
 pub mod ids;
@@ -90,8 +78,6 @@ pub mod stats {
 pub mod storage {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/storage_host.rs"));
 }
-pub mod streams;
-pub mod system;
 pub mod terminal;
 pub mod test;
 pub mod toml;
@@ -117,15 +103,6 @@ pub mod http_listener {
 pub mod syntax {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/syntax_host.rs"));
 }
-#[path = "regex/regex_text.rs"]
-mod regex_text;
-#[path = "regex/replace.rs"]
-mod replace;
-pub mod regex {
-    pub use super::regex_text::rv_escape;
-    pub use super::replace::*;
-}
-
 #[cfg(feature = "full")]
 #[forbid(unsafe_code)]
 mod json_snapshot {
@@ -169,12 +146,6 @@ pub mod unicode {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/unicode_host.rs"));
 }
 
-#[cfg(feature = "full")]
-#[allow(unused, nonstandard_style)]
-#[forbid(unsafe_code)]
-pub mod archive {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/archive_host.rs"));
-}
 #[cfg(feature = "full")]
 pub mod document;
 #[cfg(feature = "full")]

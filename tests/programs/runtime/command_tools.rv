@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std archive;
+use std cli;
+use std docopt;
+use std dotenv;
+use std regex;
+use std streams;
+use std system;
+
+fn main() -> result<unit> {
+    let count = cli.range(cli.number("jobs", "j", "N", "Workers"), 1, 4);
+    let spec = cli.command("scan", "", "", [count]);
+    let ok(opts) = cli.parse(spec, [path("-j2")]) else { return err("option"); };
+    if cli.get_int(opts, "jobs") != some(2) { return err("count"); }
+    if let ok(bad) = cli.parse(spec, [path("-j0")]) { return err("range"); }
+    let usage = "Usage: scan [-v...] FILE\n\nOptions:\n  -v    Verbose.\n";
+    let ok(parsed) = docopt.parse(usage, ["-vv", "index"], false, none()) else { return err("usage"); };
+    if docopt.count(parsed, "-v") != 2 || docopt.value(parsed, "FILE") != some("index") {
+        return err("arguments");
+    }
+
+    let settings = dotenv.parse("NAME='tea #7'\nROOT='$HOME'\n")?;
+    if map_get(settings, "ROOT") != some("$HOME") { return err("literal"); }
+    let some(name) = map_get(settings, "NAME") else { return err("name"); };
+    if !regex.is_match(regex.compile("^tea #[0-9]+$")?, name) { return err("match"); }
+    let input = streams.buffer_reader(streams.from_bytes(b"v1:tea"), 2)?;
+    let (version, body) = streams.read_exact(input, 3)?;
+    let transfer = streams.transfer(body, streams.sink())?;
+    let contents = streams.contents(transfer.output);
+    if version != b"v1:" || contents != b"tea" { return err("stream"); }
+    if list_len(args()) != 1 { return err("expected a new archive path"); }
+    let bundle = archive.create(args()[0])?;
+    archive.file(bundle, "sample.txt", contents, 0o644)?;
+    archive.link(bundle, "current", "sample.txt")?;
+    archive.finish(bundle)?;
+
+    // Validate locally without sending a desktop notification.
+    if !is_err(system.notify("  ", "body")) { return err("blank title"); }
+    print("commands");
+    ok(())
+}
