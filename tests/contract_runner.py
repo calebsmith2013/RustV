@@ -203,6 +203,8 @@ assert outputs["task_buffer.rs"] == ["stdlib/modules/task/task_buffer.rv"]
 assert outputs["task_gate.rs"] == ["stdlib/modules/task/task_gate.rv"]
 assert outputs["task_worker.rs"] == ["stdlib/modules/task/task_worker.rv"]
 assert outputs["task_clock.rs"] == ["stdlib/modules/task/task_clock.rv"]
+assert outputs["task_blocking.rs"] == ["stdlib/modules/task/task_blocking.rv"]
+assert outputs["blocking_jobs.rs"] == ["core/runtime/blocking_jobs.rv"]
 assert outputs["task_error.rs"] == ["stdlib/modules/task/task_error.rv"]
 assert outputs["net_host.rs"] == ["stdlib/modules/net/net_host.rv"]
 assert outputs["socket_io.rs"] == ["stdlib/modules/net/socket_io.rv"]
@@ -463,7 +465,7 @@ assert [inspected] in list(contracts.batches([calendar, inspected, listener], "s
 tasks, = contracts.select(report["suites"], ["stdlib.task_policy"])
 assert {"test_worker_and_channel_limits", "test_cache_slot_ownership", "test_capped_delays",
         "test_collector_drains_after_failure", "test_queue_rotation_and_revisions"} <= set(tasks["properties"])
-assert contracts.COMPANIONS[tasks["name"]] == ("task", "task_state", "task_schedule", "task_queue")
+assert contracts.COMPANIONS[tasks["name"]] == ("task", "task_state", "task_schedule", "task_queue", "blocking_jobs")
 urls, = contracts.select(report["suites"], ["stdlib.url_policy"])
 assert {"test_socket_records", "test_origin_and_user_fields", "test_punycode_scalar_limits"} <= set(urls["properties"])
 assert "test_url_invalid_blocks" in urls["properties"]
@@ -1539,9 +1541,11 @@ impl<T: Writer> Writer for Buffer<T> {
     assert adapters["timeout"] == native.timeout
     # The private writer links to the same support.rv as other suites,
     # even without SDK probes. Give it its own build and replay process.
-    chosen = contracts.select(report["suites"], ["stdlib.channel_errors", "stdlib.socket_io", "stdlib.web_adapters", "stdlib.bytes"])
+    chosen = contracts.select(report["suites"], ["stdlib.blocking_dispatch", "stdlib.channel_errors", "stdlib.socket_io", "stdlib.web_adapters", "stdlib.bytes"])
     batches = list(contracts.batches(chosen, "stdlib"))
-    assert all(len(group) == 1 for group in batches) and len(batches) == 4
+    assert all(len(group) == 1 for group in batches) and len(batches) == 5
+    jobs, = [s for s in chosen if s["name"] == "stdlib.blocking_dispatch"]
+    assert jobs["properties"] == ["test_blocking_queue_order"]
     errors, = [s for s in chosen if s["name"] == "stdlib.channel_errors"]
     assert errors["properties"] == ["test_channel_error_ownership"]
     web, = [s for s in chosen if s["name"] == "stdlib.web_adapters"]

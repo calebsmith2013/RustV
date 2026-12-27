@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// Fill a one-thread queue before releasing its first reservation.
+host fn blocking_burst(list<int> values, int salt) -> result<list<int>>;
+
+fn test_blocking_queue_order() -> result<unit> {
+    trials(|n| {
+        let mut input = list<int>();
+        let mut expected = list<int>();
+        let salt = draw(n,0);
+        for i in 0..(1+n%24) {
+            let value = draw(n,i+1);
+            push(input,value);
+            push(expected,value^salt);
+        }
+        test.equal(blocking_burst(input,salt)?,expected);
+        ok(())
+    })
+}

@@ -1,17 +1,30 @@
 use std::sync::OnceLock;
 use tokio::task::JoinHandle;
 
+#[allow(unused, nonstandard_style)]
+mod blocking_policy {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/blocking_jobs.rs"));
+}
+
+mod blocking {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/task_blocking.rs"));
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        include!("tests/unit/blocking.rs");
+    }
+}
+
+static EXECUTOR: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+
 pub fn block_on<F: Future>(future: F) -> F::Output {
-    static EXECUTOR: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     EXECUTOR
         .get_or_init(|| {
+            let available = thread::available_parallelism().ok().map(|n| n.get() as u64);
             tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(
-                    thread::available_parallelism()
-                        .map_or(2, usize::from)
-                        .min(8),
-                )
-                .max_blocking_threads(32)
+                .worker_threads(blocking_policy::rv__execution_threads(available) as usize)
+                .max_blocking_threads(blocking_policy::rv__blocking_limit() as usize)
                 .enable_all()
                 .build()
                 .expect("create RustV runtime")
@@ -20,9 +33,7 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
 }
 
 pub async fn worker<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
-    tokio::task::spawn_blocking(work)
-        .await
-        .expect("blocking task failed")
+    blocking::execute(blocking::shared(), work).await
 }
 
 /// A plain Tokio handle detaches its task on drop. Keep the guard alive

@@ -1,0 +1,151 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The runtime provides physical threads and the poll budget. Queue order,
+// handoff and completion live here, shared by every blocking SDK operation.
+use super::blocking_policy::{self as policy, rv__Delivery as Next, rv__Dispatch as Start};
+use std::{
+    collections::VecDeque,
+    future::poll_fn,
+    panic::{catch_unwind, AssertUnwindSafe},
+    sync::{Arc, Mutex, OnceLock},
+    task::{Poll, Waker},
+};
+
+type Job = Box<dyn FnOnce() + Send>;
+struct Queue {
+    busy: u64,
+    waiting: VecDeque<Job>,
+}
+pub(super) struct Pool {
+    limit: u64,
+    queue: Mutex<Queue>,
+}
+
+struct Driver(Option<Arc<Pool>>);
+
+impl Pool {
+    // Count a thread reservation before leaving the lock to launch it.
+    pub(super) fn new(u64 limit) -> Arc<Self> {
+        Arc::new(Self { limit, queue: Mutex::new(Queue { busy: 0, waiting: VecDeque::new() }) })
+    }
+
+    // Each additional job beyond the bound waits in arrival order. In
+    // the usual case there is no queued job and no queue allocation.
+    fn submit(self: &Arc<Self>, Job job) {
+        let mut queue = self.queue.lock().unwrap();
+        match policy::rv__dispatch_job(queue.busy, self.limit) {
+            Start::v_Queue => queue.waiting.push_back(job),
+            Start::v_Launch(count) => {
+                queue.busy = count;
+                drop(queue);
+                let driver = Driver(Some(self.clone()));
+                drop(tokio::task::spawn_blocking(move || driver.run(job)));
+            }
+        }
+    }
+}
+
+impl Driver {
+    // Retirement and the empty check are atomic with respect to submit.
+    // The last interrupted worker hands off every undeliverable response
+    // by dropping the pending jobs after releasing the lock.
+    fn next(&mut self, bool interrupted) -> Option<Job> {
+        let pool = self.0.as_ref()?;
+        let mut queue = pool.queue.lock().unwrap();
+        match policy::rv__next_blocking_job(queue.busy, !queue.waiting.is_empty(), interrupted) {
+            Next::v_Take => queue.waiting.pop_front(),
+            Next::v_Retire(count, cancel) => {
+                queue.busy = count;
+                let pending = cancel.then(|| std::mem::take(&mut queue.waiting));
+                drop(queue);
+                self.0 = None;
+                drop(pending);
+                None
+            }
+        }
+    }
+
+    // Run the first reservation and then take from the head of the queue.
+    fn run(mut self, Job first) {
+        first();
+        while let Some(job) = self.next(false) { job(); }
+    }
+}
+
+impl Drop for Driver {
+    // The host can discard a reserved launch without calling its body.
+    fn drop(&mut self) {
+        self.next(true);
+    }
+}
+
+enum Reply<T> {
+    Pending(Option<Waker>),
+    Complete(Option<std::thread::Result<T>>),
+}
+struct Return<T> {
+    reply: Arc<Mutex<Reply<T>>>,
+    output: Option<std::thread::Result<T>>,
+}
+
+impl<T> Drop for Return<T> {
+    // Even a launch discarded by the host must wake its caller. The
+    // result (or a caught panic) moves once, without cloning T.
+    fn drop(&mut self) {
+        let ready = Reply::Complete(self.output.take());
+        let old = std::mem::replace(&mut *self.reply.lock().unwrap(), ready);
+        if let Reply::Pending(Some(task)) = old { task.wake(); }
+    }
+}
+
+// Register the latest caller and deliver once. Waker clones, drops and
+// panics must never run under the lock, even with a custom executor.
+async fn receive<T>(Arc<Mutex<Reply<T>>> reply) -> T {
+    let output = await_rust(poll_fn(|cx| {
+        let budget = std::task::ready!(tokio::task::coop::poll_proceed(cx));
+        let task = cx.waker().clone();
+        let mut state = reply.lock().unwrap();
+        match &mut *state {
+            Reply::Pending(slot) => {
+                let old = slot.replace(task);
+                drop(state);
+                drop(old);
+                Poll::Pending
+            }
+            Reply::Complete(value) => {
+                budget.made_progress();
+                Poll::Ready(value.take())
+            }
+        }
+    }));
+    match output {
+        Some(Ok(value)) => value,
+        Some(Err(error)) => std::panic::resume_unwind(error),
+        None => panic!("blocking task failed: runtime stopped"),
+    }
+}
+
+// Dropping an awaiting task detaches the operation. The guard still owns
+// its non-cloneable inputs until they are run or the host shuts down.
+pub(super) async fn execute<T: Send + 'static>(Option<Arc<Pool>> pool, impl FnOnce() -> T + Send + 'static work) -> T {
+    let reply = Arc::new(Mutex::new(Reply::Pending(None)));
+    let mut delivery = Return { reply: reply.clone(), output: None };
+    let job = move || {
+        delivery.output = Some(catch_unwind(AssertUnwindSafe(work)));
+        drop(delivery);
+    };
+    match pool {
+        Some(pool) => pool.submit(Box::new(job)),
+        None => drop(tokio::task::spawn_blocking(job)),
+    }
+    await_rust(receive(reply))
+}
+
+// Never dispatch foreign-runtime work through a different runtime. An
+// embedder controls its own blocking limit, shutdown and virtual clock.
+pub(super) fn shared() -> Option<Arc<Pool>> {
+    static POOL: OnceLock<Arc<Pool>> = OnceLock::new();
+    let runtime = super::EXECUTOR.get()?;
+    if runtime.handle().id() != tokio::runtime::Handle::current().id() { return None; }
+    Some(POOL.get_or_init(|| Pool::new(policy::rv__blocking_limit())).clone())
+}

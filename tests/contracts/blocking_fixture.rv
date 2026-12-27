@@ -1,0 +1,60 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+use std::sync::OnceLock;
+static EXECUTOR: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+
+#[allow(unused, nonstandard_style)]
+mod blocking_policy;
+mod blocking;
+
+mod host {
+    use super::*;
+    use std::{future::Future, sync::mpsc, task::{Context, Waker}, time::Duration};
+
+    // Reserve the only worker before submitting any payload. A manual
+    // poll proves every request joined the queue before release, without
+    // relying on how the host schedules two threads.
+    pub async fn rv_blocking_burst(RvList<u64> values, u64 salt) -> result<RvList<u64>, text> {
+        if blocking::shared().is_none() { return err("wrong executor".into()); }
+        let pool = blocking::Pool::new(1);
+        let (release,wait) = mpsc::channel();
+        let mut first = Box::pin(blocking::execute(Some(pool.clone()), move || {
+            wait.recv_timeout(Duration::from_secs(30))
+        }));
+        let mut context = Context::from_waker(Waker::noop());
+        if first.as_mut().poll(&mut context).is_ready() { return err("lost reservation".into()); }
+        let (sent,received) = mpsc::channel();
+        let mut results = Vec::new();
+        for value in values.into_vec() {
+            let tx = sent.clone();
+            let mut request = Box::pin(blocking::execute(Some(pool.clone()), move || {
+                tx.send(value).unwrap();
+                value ^ salt
+            }));
+            if request.as_mut().poll(&mut context).is_ready() { return err("bypassed queue".into()); }
+            results.push((value,request));
+        }
+        release.send(()).map_err(|e| e.to_string())?;
+        await_rust(first).map_err(|e| e.to_string())?;
+        let mut output = Vec::new();
+        for (value,request) in results {
+            output.push(await_rust(request));
+            if received.try_recv() != ok(value) { return err("out of order".into()); }
+        }
+        ok(RvList::from_vec(output))
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    let runtime = EXECUTOR.get_or_init(|| tokio::runtime::Builder::new_current_thread().build().unwrap());
+    if let err(issue) = runtime.block_on(rv_test_blocking_queue_order()) {
+        eprintln!("{issue}");
+        eprintln!("FAILED  test_blocking_queue_order");
+        return std::process::ExitCode::FAILURE;
+    }
+    eprintln!("ok  test_blocking_queue_order");
+    std::process::ExitCode::SUCCESS
+}

@@ -51,7 +51,7 @@ pub mod serial {
         main: std::pin::Pin<Box<dyn Future<Output = std::process::ExitCode>>>,
     ) -> std::process::ExitCode {
         tokio::runtime::Builder::new_current_thread()
-            .max_blocking_threads(32)
+            .max_blocking_threads(crate::blocking_policy::rv__blocking_limit() as usize)
             .enable_all()
             .build()
             .expect("create RustV runtime")

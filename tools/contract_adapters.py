@@ -6,10 +6,12 @@ import subprocess
 
 import contract_coverage
 
+BLOCKING = "stdlib.blocking_dispatch"
 CHANNEL = "stdlib.channel_errors"
 SOCKET = "stdlib.socket_io"
 WEB = "stdlib.web_adapters"
 HOST = {
+    BLOCKING: "tests/contracts/blocking_fixture.rv",
     CHANNEL: "tests/contracts/channel_fixture.rv",
     SOCKET: "tests/contracts/socket_fixture.rv",
     WEB: "tests/contracts/web_fixture.rv",
@@ -17,6 +19,7 @@ HOST = {
 STREAM = "tests/contracts/web_stream.rv"
 MEDIA = "tests/contracts/web_media.rv"
 SOURCES = {
+    BLOCKING: {"blocking.rs": "stdlib/modules/task/task_blocking.rv"},
     CHANNEL: {"errors.rs": "stdlib/modules/task/task_error.rv"},
     SOCKET: {"wire.rs": "stdlib/modules/net/socket_io.rv"},
     WEB: {
@@ -30,6 +33,8 @@ SOURCES = {
 
 
 def files(name):
+    if name == BLOCKING:
+        return {HOST[name], *SOURCES[name].values(), "core/runtime/blocking_jobs.rv"}
     return {HOST[name], *SOURCES[name].values()} | ({STREAM, MEDIA} if name == WEB else set())
 
 
@@ -61,6 +66,9 @@ def build(work, root, driver, suite, timeout, env, measured):
     (work / "main.rs").write_text(lower(HOST[name]), encoding="utf-8")
     output = work
     flags = []
+    if name == BLOCKING:
+        run(driver, "emit-sync", "--inline", root / "core/runtime/blocking_jobs.rv",
+            "-o", "blocking_policy.rs")
     if name == WEB:
         # Re-emit plain cores so this separately linked test never claims
         # SDK lines. Only select the browser conditions in the adapters.

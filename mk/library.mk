@@ -239,9 +239,10 @@ build/task_buffer.rs: stdlib/modules/task/task_buffer.rv
 build/task_gate.rs: stdlib/modules/task/task_gate.rv
 build/task_worker.rs: stdlib/modules/task/task_worker.rv
 build/task_clock.rs: stdlib/modules/task/task_clock.rv
+build/task_blocking.rs: stdlib/modules/task/task_blocking.rv
 build/task_error.rs: stdlib/modules/task/task_error.rv
 build/shared_modules.rs: stdlib/modules/shared_modules.rv
-NATIVE_ADAPTERS := build/shared_modules.rs build/hash_compare.rs build/task_buffer.rs build/task_clock.rs build/task_worker.rs build/task_gate.rs build/task_error.rs build/task_set.rs build/task_signal.rs build/net_host.rs build/socket_io.rs build/tls_client.rs \
+NATIVE_ADAPTERS := build/shared_modules.rs build/hash_compare.rs build/task_buffer.rs build/task_blocking.rs build/task_clock.rs build/task_worker.rs build/task_gate.rs build/task_error.rs build/task_set.rs build/task_signal.rs build/net_host.rs build/socket_io.rs build/tls_client.rs \
     build/http_listener.rs build/http_server.rs
 build/http_listener.rs build/http_server.rs: build/%.rs: stdlib/modules/http/%.rv
 build/hash_compare.rs: stdlib/modules/hash/hash_compare.rv
@@ -266,6 +267,9 @@ WEBSOCKET_SOURCES := core/hash/digest_blocks.rv core/hash/sha1.rv core/net/webso
     core/net/websocket_frame.rv
 build/websocket.rs: $(WEBSOCKET_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(WEBSOCKET_SOURCES))
+
+build/blocking_jobs.rs: core/runtime/blocking_jobs.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $<)
 
 TASK_STATE := core/runtime/task_state.rv core/runtime/task_schedule.rv core/runtime/task_queue.rv
 build/task_state.rs: $(TASK_STATE) build/rustv0 $(GENERATOR_RULES)
@@ -448,7 +452,7 @@ SDK_SUPPORT += build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs b
     build/zstandard.rs build/block_io.rs build/snappy.rs build/digests.rs build/native_core.rs
 SDK_SUPPORT += $(NATIVE_ADAPTERS)
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/local_listener.rs build/websocket.rs build/tls_io.rs \
-    build/url_scope.rs build/task_state.rs build/host_counters.rs build/volume_roots.rs build/windows_counters.rs build/clock_state.rs build/mount_table.rs build/unix_open.rs build/pressure_scope.rs build/sqlite_policy.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs \
+    build/blocking_jobs.rs build/url_scope.rs build/task_state.rs build/host_counters.rs build/volume_roots.rs build/windows_counters.rs build/clock_state.rs build/mount_table.rs build/unix_open.rs build/pressure_scope.rs build/sqlite_policy.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs \
     $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
 define collect_sdk
 @set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
