@@ -85,15 +85,10 @@ mod host {
         int size,
         int delay,
     ) -> result<(Arc<[u8]>, bool), text> {
-        let (data, clipped) = timed(
-            &sdk,
-            &root,
-            argv.as_slice(),
-            literal,
-            size as usize,
-            Duration::from_millis(delay),
-        )?;
-        ok((data.into(), clipped))
+        let deadline = Instant::now() + Duration::from_millis(delay);
+        rustv::rv__history_query(argv, literal, size, |args, literal, overrides, limit| {
+            invoke(&sdk, &root, args, literal, overrides, limit as usize, deadline)
+        })
     }
 
     // Verify that the requested revision resolves to a commit.
@@ -149,65 +144,16 @@ fn read_bounded(impl Read pipe, usize limit) -> io::Result<list<u8>> {
     ok(bytes)
 }
 
-// Convert borrowed command arguments into an owned argument list.
-fn words(&[&str] values) -> list<text> {
-    values.iter().map(|s| (*s).to_owned()).collect()
-}
-
-// Apply a wall-clock budget to a Git query and bound its output.
-fn timed(
-    &Path sdk,
-    &Path root,
-    &[text] args,
-    bool literal,
-    usize limit,
-    Duration timeout,
-) -> result<(list<u8>, bool), text> {
-    let deadline = Instant::now() + timeout;
-    let mut overrides = Vec::new();
-    if matches!(
-        args.first().map(String::as_str),
-        Some("status" | "show" | "diff" | "blame" | "grep")
-    ) {
-        let query = words(&[
-            "config",
-            "--null",
-            "--name-only",
-            "--get-regexp",
-            r"^filter\..*\.(clean|smudge|process|required)$",
-        ]);
-        let result = invoke(sdk, root, &query, true, &[], 64 * 1024, deadline);
-        match result {
-            ok((_, true)) => return err("Git filter configuration exceeds the safety limit".into()),
-            ok((names, false)) => {
-                for name in names.split(|c| *c == 0).filter(|name| !is_empty(name)) {
-                    let name = std::str::from_utf8(name)
-                        .map_err(|_| "cannot safely disable a non-UTF-8 Git filter name")?;
-                    let value = if name.ends_with(".required") {
-                        "false"
-                    } else {
-                        ""
-                    };
-                    push(overrides, format!("{name}={value}"));
-                }
-            }
-            err(e) if e == "no diagnostic output" => {}
-            err(e) => return err(e),
-        }
-    }
-    invoke(sdk, root, args, literal, &overrides, limit, deadline)
-}
-
 // Prepare the checkout and start a Git query using the SDK engine.
 fn invoke(
     &Path sdk,
     &Path root,
-    &[text] args,
+    rustv::RvList<text> args,
     bool literal,
-    &[text] overrides,
+    rustv::RvList<text> overrides,
     usize limit,
     Instant deadline,
-) -> result<(list<u8>, bool), text> {
+) -> result<(std::sync::Arc<[u8]>, bool), text> {
     let repo = open_repository(root).map_err(|e| e.to_string())?;
     // Linked worktrees resolve their private refs relative to the shared Git
     // directory. Preserve that layout inside the read-only engine mount.
@@ -254,64 +200,12 @@ fn invoke(
         .arg("--ro-bind")
         .arg(repo.commondir())
         .arg("/work/common")
-        .args([
-            "--chdir",
-            "/work/tree",
-            "--setenv",
-            "HOME",
-            "/tmp",
-            "--setenv",
-            "LANG",
-            "C",
-            "--setenv",
-            "GIT_OPTIONAL_LOCKS",
-            "0",
-            "--setenv",
-            "GIT_NO_LAZY_FETCH",
-            "1",
-            "--setenv",
-            "GIT_ALLOW_PROTOCOL",
-            "",
-            "--setenv",
-            "GIT_TERMINAL_PROMPT",
-            "0",
-            "--setenv",
-            "GIT_ATTR_NOSYSTEM",
-            "1",
-            "--setenv",
-            "GIT_CONFIG_NOSYSTEM",
-            "1",
-            "--setenv",
-            "GIT_COMMON_DIR",
-            "/work/common",
-            "/usr/bin/git",
-        ])
-        .arg(format!("--git-dir={}", git_dir.display()))
-        .args(["--work-tree=/work/tree", "--no-pager"])
-        .arg(if literal {
-            "--literal-pathspecs"
-        } else {
-            "--no-literal-pathspecs"
-        })
-        .args([
-            "-c",
-            "safe.directory=/work/tree",
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "protocol.allow=never",
-            "-c",
-            "log.showSignature=false",
-            "-c",
-            "color.ui=false",
-        ]);
-    for setting in overrides {
-        command.arg("-c").arg(setting);
-    }
-    command
-        .args(args)
+        .args(rustv::rv__history_command(
+            git_dir.display().to_string(),
+            literal,
+            overrides,
+            args,
+        ).into_vec())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -349,23 +243,16 @@ fn invoke(
             .map_err(|e| e.to_string())?;
         ok((status, timed_out, bytes, errs))
     })?;
-    if timed_out {
-        return err("git command timed out after 20000 milliseconds".into());
-    }
-    let truncated = len(stdout) > limit;
-    if truncated {
-        stdout.truncate(limit);
-    }
-    if !status.success() && !truncated {
-        let raw = if is_empty(stderr) { &stdout } else { &stderr };
-        let text = String::from_utf8_lossy(raw).trim().to_owned();
-        return err(if is_empty(text) {
-            "no diagnostic output".into()
-        } else {
-            text
-        });
-    }
-    ok((stdout, truncated))
+    let truncated = rustv::rv__history_result(
+        timed_out,
+        status.success(),
+        len(stdout) as int,
+        limit as int,
+        stderr.into(),
+        || std::sync::Arc::from(stdout.as_slice()),
+    )?;
+    stdout.truncate(limit);
+    ok((stdout.into(), truncated))
 }
 
 // List paths touched by the selected history.

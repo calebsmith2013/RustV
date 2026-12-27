@@ -209,6 +209,84 @@ fn test_git_generated_budgets() -> result<unit> {
     })
 }
 
+fn test_git_engine_arguments() -> result<unit> {
+    let filters = _history_filters(ok((b"filter.a.clean\0\0filter.a.smudge\0filter.a.process\0filter.a.required",false)))?;
+    test.equal(filters,["filter.a.clean=","filter.a.smudge=","filter.a.process=","filter.a.required=false"]);
+    test.equal(_history_filters(err("no diagnostic output"))?,list<text>());
+    test.expect(failed_with(_history_filters(err("read failed")),"read failed"),"filter query failure");
+    test.expect(failed_with(_history_filters(ok((hex"ff",false))),
+        "cannot safely disable a non-UTF-8 Git filter name"),"invalid filter encoding");
+
+    trials(|n| {
+        let literal = n%2 == 1;
+        let limit = draw(n,0)%1048576;
+        let operand = f"two lines\n--file {n} *";
+        let directory = f"/work/common/worktrees/a {n}";
+        for command in ["log","config","diff-tree","status","show","diff","blame","grep"] {
+            let checked = command != "log" && command != "config" && command != "diff-tree";
+            let mut runs = 0;
+            let output = _history_query([command,operand],literal,limit,|args,mode,settings,cap| {
+                runs += 1;
+                if checked && runs == 1 {
+                    test.equal(args,["config","--null","--name-only","--get-regexp",
+                        "^filter\\..*\\.(clean|smudge|process|required)$"]);
+                    test.expect(mode && cap == 65536 && list_len(settings) == 0,"config invocation");
+                    return ok((b"filter.x.clean\0filter.x.required\0",false));
+                }
+                test.equal(args,[command,operand]);
+                test.equal((mode,cap),(literal,limit));
+                let mut expected = list<text>();
+                if checked { expected = ["filter.x.clean=","filter.x.required=false"]; }
+                test.equal(settings,expected);
+                let call = _history_command(directory,mode,settings,args);
+                let flag = if mode { "--literal-pathspecs" } else { "--no-literal-pathspecs" };
+                test.equal(call[29..34],["/usr/bin/git","--git-dir="+directory,
+                    "--work-tree=/work/tree","--no-pager",flag]);
+                test.equal(call[34..46],["-c","safe.directory=/work/tree","-c","core.fsmonitor=false",
+                    "-c","core.hooksPath=/dev/null","-c","protocol.allow=never",
+                    "-c","log.showSignature=false","-c","color.ui=false"]);
+                if checked {
+                    test.equal(call[46..],["-c","filter.x.clean=","-c","filter.x.required=false",command,operand]);
+                } else { test.equal(call[46..],[command,operand]); }
+                ok((b"result",literal))
+            })?;
+            test.equal(output,(b"result",literal));
+            test.equal(runs,if checked { 2 } else { 1 });
+        }
+        let mut calls = 0;
+        let failure = _history_query(["status"],literal,limit,|args,mode,settings,cap| {
+            calls += 1;
+            ok((b"filter.x",true))
+        });
+        test.expect(failed_with(failure,"Git filter configuration exceeds the safety limit"),
+                    "partial filter list");
+        test.equal(calls,1);
+        ok(())
+    })
+}
+
+fn test_git_engine_outcome() -> result<unit> {
+    trials(|n| {
+        let limit = draw(n,0)%98304;
+        let mut reads = 0;
+        let timeout = _history_result(true,true,limit+1,limit,b"",|| { reads += 1; b"timeout" });
+        test.expect(failed_with(timeout,"git command timed out after 20000 milliseconds"),
+                    "timeout precedes truncation");
+        let clipped = _history_result(false,false,limit+1,limit,b"exit",|| { reads += 1; b"error" })?;
+        let exact = _history_result(false,true,limit,limit,b"",|| { reads += 1; b"exact" })?;
+        test.expect(clipped && !exact,"accepted output boundary");
+        let failed = _history_result(false,false,limit,limit,b"  error\r\n",|| { reads += 1; b"ignored" });
+        test.expect(failed_with(failed,"error"),"prefer stderr");
+        test.equal(reads,0);
+        let fallback = _history_result(false,false,limit,limit,b"",|| { reads += 1; b"\tfailure \n" });
+        test.expect(failed_with(fallback,"failure"),"use stdout as fallback");
+        test.equal(reads,1);
+        let silent = _history_result(false,false,0,limit,b"",|| b" \n");
+        test.expect(failed_with(silent,"no diagnostic output"),"empty diagnostic");
+        ok(())
+    })
+}
+
 // No Git process is started here. The suite supplies the three host
 // operations to the actual history functions and checks their limits
 // before returning a byte stream. The SDK argument carries the draw.

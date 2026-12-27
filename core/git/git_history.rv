@@ -18,6 +18,78 @@ host fn version(path sdk) -> result<(bool,bytes,bytes)>;
 // Cap a requested history query delay at the shared deadline.
 fn _deadline(int delay) -> int { if delay < QUERY_MS { delay } else { QUERY_MS } }
 
+// A checkout can name filters that affect a read. Disable every configured
+// handler and its required flag before asking Git to inspect file contents.
+fn _history_filters(result<(bytes,bool)> names) -> result<list<text>> {
+    let records = match names {
+        ok(pair) { pair }
+        err(message) {
+            if message == "no diagnostic output" { return ok(list<text>()); }
+            return err(message);
+        }
+    };
+    if records.1 { return err("Git filter configuration exceeds the safety limit"); }
+    let mut overrides = list<text>();
+    for key in _listing(records, false).names {
+        let some(name) = key else { return err("cannot safely disable a non-UTF-8 Git filter name"); };
+        let value = if utf8.ends_with(name, ".required") { "false" } else { "" };
+        push(overrides, name + "=" + value);
+    }
+    ok(overrides)
+}
+
+// Both commands use the same deadline. Query filter names only for commands
+// that can consult worktree attributes. A failed check stops the read.
+fn _history_query(list<text> argv, bool literal, int limit,
+    mut fn(list<text>, bool, list<text>, int) -> result<(bytes,bool)> invoke)
+    -> result<(bytes,bool)> {
+    let kind = if list_len(argv) == 0 { "" } else { argv[0] };
+    let mut overrides = list<text>();
+    if kind == "status" || kind == "show" || kind == "diff" || kind == "blame" || kind == "grep" {
+        let query = ["config", "--null", "--name-only", "--get-regexp",
+                     "^filter\\..*\\.(clean|smudge|process|required)$"];
+        overrides = _history_filters(invoke(query, true, list<text>(), 65536))?;
+    }
+    invoke(argv, literal, overrides, limit)
+}
+
+// Keep the fixed environment, repository selection, config overrides and
+// user operands in separate argument slots. The worker supplies mount paths.
+fn _history_command(text metadata, bool literal, list<text> overrides,
+                    list<text> argv) -> list<text> {
+    let mut args = ["--chdir", "/work/tree", "--setenv", "HOME", "/tmp", "--setenv", "LANG", "C",
+                    "--setenv", "GIT_OPTIONAL_LOCKS", "0", "--setenv", "GIT_NO_LAZY_FETCH", "1",
+                    "--setenv", "GIT_ALLOW_PROTOCOL", "", "--setenv", "GIT_TERMINAL_PROMPT", "0",
+                    "--setenv", "GIT_ATTR_NOSYSTEM", "1", "--setenv", "GIT_CONFIG_NOSYSTEM", "1",
+                    "--setenv", "GIT_COMMON_DIR", "/work/common", "/usr/bin/git",
+                    "--git-dir=" + metadata, "--work-tree=/work/tree", "--no-pager"];
+    push(args, if literal { "--literal-pathspecs" } else { "--no-literal-pathspecs" });
+    for setting in ["safe.directory=/work/tree", "core.fsmonitor=false", "core.hooksPath=/dev/null",
+                    "protocol.allow=never", "log.showSignature=false", "color.ui=false"] {
+        push(args, "-c");
+        push(args, setting);
+    }
+    for setting in overrides {
+        push(args, "-c");
+        push(args, setting);
+    }
+    for value in argv { push(args, value); }
+    args
+}
+
+// An overfull pipe can make Git exit early. Return the prefix in that case.
+// Read stdout as a diagnostic only on a failure with an empty error stream.
+fn _history_result(bool timed_out, bool success, int length, int limit,
+                   bytes diagnostic, mut fn() -> bytes output) -> result<bool> {
+    if timed_out { return err("git command timed out after 20000 milliseconds"); }
+    if length > limit { return ok(true); }
+    if success { return ok(false); }
+    let raw = if buf.len(diagnostic) == 0 { output() } else { diagnostic };
+    let message = utf8.trim(buf.utf8_lossy(raw));
+    if message == "" { return err("no diagnostic output"); }
+    err(message)
+}
+
 // Run a history query with the common output and time limits.
 fn _run(path sdk, path root, list<text> argv, bool literal) -> result<(bytes,bool)> {
     query(sdk, root, argv, literal, HISTORY_LIMIT, QUERY_MS)

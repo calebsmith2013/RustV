@@ -32,6 +32,10 @@ def check(driver, sdk):
         git("commit", "-qm", "Change one file")
         git("tag", "v2")
         file.write_text("third\n")
+        # An undefined required filter must be disabled for the read-only
+        # engine to compare worktree bytes with the committed version.
+        (repo / ".git/info/attributes").write_text("sub/* filter=fixture\n")
+        git("config", "filter.fixture.required", "true")
         binary = work / "history"
         source = Path(__file__).resolve().parents[1] / "programs/gitbox/git_history.rv"
         subprocess.run([driver, "build", source, "-o", binary], check=True, timeout=120)
