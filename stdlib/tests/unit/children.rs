@@ -396,3 +396,36 @@ fn a_service_releases_its_result_after_the_last_listener_leaves() {
         stop.wake();
     });
 }
+
+#[test]
+fn native_callback_borrows_main_thread_state_and_restores_its_caller() {
+    use std::{cell::Cell, rc::Rc, thread};
+
+    crate::block_on(async {
+        let outer = super::active();
+        let owner = thread::current().id();
+        let local = Rc::new(Cell::new(0));
+        for i in 1..=4 {
+            let result = crate::block_on_native(async {
+                assert!(super::active());
+                let worker = crate::worker(|| thread::current().id()).await;
+                assert_ne!(worker, owner);
+                crate::rv_sleep(1).await;
+                assert_eq!(thread::current().id(), owner);
+                local.set(local.get() + 1);
+                &local
+            });
+            assert!(Rc::ptr_eq(result, &local));
+            assert_eq!(result.get(), i);
+            assert_eq!(super::active(), outer);
+        }
+        #[cfg(panic = "unwind")]
+        {
+            let failed = std::panic::catch_unwind(|| {
+                crate::block_on_native(async { panic!("aborted callback") })
+            });
+            assert!(failed.is_err());
+            assert_eq!(super::active(), outer);
+        }
+    });
+}

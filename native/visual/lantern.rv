@@ -1086,7 +1086,7 @@ where
         // Accumulate the final interval after playback has supplied its dt.
         self.elapsed += f64::from(dt);
         self.number = self.number.saturating_add(1);
-        let result = rustv_std::block_on((self.callback)(self.frame.clone(), event, state));
+        let result = rustv_std::block_on_native((self.callback)(self.frame.clone(), event, state));
         commands.finish(is_ok(result), audio, control, &mut self.voices, dt);
         match result {
             ok(next) => self.state = next,
@@ -1233,7 +1233,7 @@ where
             ));
         }
     }
-    rustv_std::block_on(save_preview(app.frame, path))
+    rustv_std::block_on_native(save_preview(app.frame, path))
 }
 
 // Validate window dimensions and options before creating the engine.
@@ -1278,8 +1278,8 @@ pub async fn rv_sketch(
     .await
 }
 
-/// Keep SDL on the program's main thread. Yield the executor context to the
-/// engine for the duration of the loop so callbacks can await RustV futures.
+/// SDL and the borrowed frame callback stay on the main thread. RustV
+/// polls each callback there while workers handle child tasks and I/O.
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn rv_run<S, F>(rv_Window window, S state, F callback) -> result<(), text>
 where
@@ -1325,23 +1325,25 @@ where
         voices: Vec::new(),
         failure: none(),
     };
+    struct Running;
+    impl Drop for Running {
+        // A failed window or unwinding callback must not lock out the next run.
+        fn drop(&mut self) { RUNNING.set(false); }
+    }
     RUNNING.set(true);
+    let _running = Running;
     #[cfg(not(lantern_native_contacts))]
     lantern_engine::rustv_contacts::reset();
-    let result = tokio::task::block_in_place(move || {
-        if let some(path) = std::env::var_os("RUSTV_LANTERN_PREVIEW_FILE") {
-            return preview(app, config, path);
-        }
-        let mut engine = Engine::from_config(config)?;
-        if live {
-            widgets::configure(&mut engine, &window)?;
-        }
-        engine.run(&mut app)?;
-        if let some(error) = app.failure {
-            return err(error);
-        }
-        app.input.finish()
-    });
-    RUNNING.set(false);
-    result
+    if let some(path) = std::env::var_os("RUSTV_LANTERN_PREVIEW_FILE") {
+        return preview(app, config, path);
+    }
+    let mut engine = Engine::from_config(config)?;
+    if live {
+        widgets::configure(&mut engine, &window)?;
+    }
+    engine.run(&mut app)?;
+    if let some(error) = app.failure {
+        return err(error);
+    }
+    app.input.finish()
 }

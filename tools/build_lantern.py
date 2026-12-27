@@ -367,8 +367,7 @@ def snapshot_sdk(staging, *, direct=False):
             raise RuntimeError(f"unlisted SDK library: {name}")
         if sep and hashlib.sha256((staging / name).read_bytes()).hexdigest() != digest:
             raise RuntimeError(f"SDK library changed during Lantern build: {name}")
-    tokio, = [staging / p for p in libraries if Path(p).match("libtokio-*.rlib")]
-    return version, tokio
+    return version
 
 
 def test_contacts(sdk, visual, work):
@@ -390,7 +389,7 @@ def test_contacts(sdk, visual, work):
         raise RuntimeError("recording leaked a hardware identifier")
 
 
-def bind_engine(staging, visual, tokio):
+def bind_engine(staging, visual):
     # Older compatible engines have no F6 variant in their key enum.
     input_api = engine_api("input")
     key_flags = ["--cfg", "lantern_key_f6"] if re.search(r"^\s*F6\s*=", input_api, re.M) else []
@@ -409,7 +408,6 @@ def bind_engine(staging, visual, tokio):
         "--extern", f"rustv_modules={staging / 'librustv_modules.rlib'}",
         "--extern", f"rustv_lantern={staging / 'librustv_lantern.rlib'}",
         "--extern", f"lantern_engine={visual / 'liblantern_engine.rlib'}",
-        "--extern", f"tokio={tokio}",
         "-L", staging, "-L", staging / "stdlib-deps", "-L", visual,
         BUILD / "visual/lantern.rs",
     ]
@@ -430,8 +428,8 @@ def build(repository, test=False, *, direct=False):
         # Cargo and cross builds can use the staged SDK after it moves.
         rustv_sdl.include_sources(staging / "sources/rustv-sdl")
         lantern_package.platform_http_sources(staging / "sources/winhttp", stage=True)
-        base_version, tokio = snapshot_sdk(staging, direct=direct)
-        binding = bind_engine(staging, visual, tokio)
+        base_version = snapshot_sdk(staging, direct=direct)
+        binding = bind_engine(staging, visual)
         if test:
             probe = Path(directory) / "test-visual"
             subprocess.run([*binding, "--test", "-o", probe], check=True, cwd=ROOT)

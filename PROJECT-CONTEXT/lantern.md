@@ -8,6 +8,16 @@ compare all decoded RGBA bytes using `tests/programs/lantern/lantern_rgba.rv`. T
 writer can change row filters without changing a single pixel. Keep the
 independent scanline hash for the unfiltered postcard.
 
+## Main-thread callbacks
+
+`native/visual/lantern.rv` keeps the SDL event loop on the calling thread.
+Poll the frame future and save previews with `rustv_std::block_on_native`.
+Callbacks may borrow the game state and need to run inside another
+executor. The nested RustV driver restores its caller after each frame.
+`tools/build_lantern.py` and `tools/build_lantern_component.py` link the
+same binding without looking up a Tokio library. Run `make check-lantern`
+and the callback test in `stdlib/tests/unit/children.rs`.
+
 ## Checking native rendering and sound
 
 `make check-lantern` builds the exported Lantern Ink program and its pressure

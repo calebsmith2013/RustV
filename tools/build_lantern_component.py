@@ -11,7 +11,7 @@ from build_portable_sdk import BUILD, ROOT, SUFFIX
 import lantern_package
 import rustv_sdl
 from package_portable_release import HOSTS, add_notices
-from sdk_component import dependency, distribute
+from sdk_component import distribute
 
 
 def generate(kit):
@@ -42,7 +42,7 @@ def assemble(kit, host, repository, stage, work):
     native = stage / "lantern-engine"
     native.mkdir()
     desktop.compile_engine(native, compiler=kit / ("rustv1" + SUFFIX), upstream_sdl=upstream)
-    desktop.bind_engine(kit, native, dependency(kit, "tokio"))
+    desktop.bind_engine(kit, native)
 
     web.web_engine(kit / ("rustv1" + SUFFIX))
     before = lantern_package.source_manifest(web.WEB_ENGINE)
