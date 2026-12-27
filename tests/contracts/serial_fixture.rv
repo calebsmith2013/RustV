@@ -40,6 +40,33 @@ mod host {
         assert_eq!(JobError::Stopped.to_string(), "child worker stopped");
     }
 
+    // Give a running poll its own abort handle. Its worker has to
+    // release either the suspended future or its freshly returned value,
+    // even if a wake requested another poll before cancellation.
+    async fn check_running_abort(int turns) {
+        use std::sync::{Arc, mpsc, atomic::{AtomicUsize, Ordering}};
+        let releases = Arc::new(AtomicUsize::new(0));
+        let guard = Capture(releases.clone());
+        let (deliver, receive) = mpsc::channel::<rustv_std::JobAbort<Capture>>();
+        let (save, late) = mpsc::channel();
+        let child = rustv_std::launch_job(Box::pin(async move {
+            let abort = receive.recv().unwrap();
+            let wake = await_rust(std::future::poll_fn(|cx| std::task::Poll::Ready(cx.waker().clone())));
+            if turns % 2 != 0 { wake.wake_by_ref(); }
+            abort.abort();
+            wake.wake_by_ref();
+            save.send(wake).unwrap();
+            if turns % 4 < 2 { await_rust(std::future::pending::<()>()); }
+            guard
+        }));
+        assert!(deliver.send(child.abort_handle()).is_ok());
+        let err(issue) = await_rust(child) else { panic!("cancelled result escaped"); };
+        assert!(issue.is_cancelled());
+        assert_eq!(releases.load(Ordering::SeqCst), 1);
+        late.try_recv().expect("missing poll").wake();
+        assert_eq!(Arc::strong_count(&releases), 1);
+    }
+
     // Exercise the selected scheduler through the same public entry the
     // compiler imports. A parent must join nested children before returning.
     pub async fn rv_parallel_turns(int turns) -> result<int, text> {
@@ -50,6 +77,7 @@ mod host {
             let status = rustv_std::prelude::parallel::run_app(Box::pin(async move {
                 if tokio::runtime::Handle::try_current().is_ok() { return ExitCode::FAILURE; }
                 await_rust(check_abort(turns));
+                await_rust(check_running_abort(turns));
                 let child = schedule(Box::pin(async move {
                     assert!(tokio::runtime::Handle::try_current().is_err());
                     let inner = schedule(Box::pin(async move {

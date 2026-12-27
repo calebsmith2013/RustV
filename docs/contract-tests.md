@@ -2838,6 +2838,13 @@ Every input also generates 100 events. When the parent drops a running
 child, its polling worker must release it once. A late wake or poll
 start must leave a finished child alone.
 
+Run `python3 tools/contracts.py stdlib.serial_dispatch --stage 2 --from-input 0 --cases 4 --sdk-coverage`
+to exercise the [worker](../tests/contracts/serial_fixture.rv) in each
+of four states. The child cancels itself during a poll, with and without
+a wake request. It then either suspends or returns a value. In every
+case the parent must observe one release, receive a cancellation and
+be able to invoke the saved waker after joining.
+
 ## Check hash snapshots and file ranges
 
 ```sh

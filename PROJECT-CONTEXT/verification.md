@@ -2666,6 +2666,13 @@ reports cancellation. Compare that outcome with panic and dispatch
 failure diagnostics in `tests/contracts/serial_fixture.rv`. No wall
 clock delay or assumption about the first poll is needed.
 
+Run `python3 tools/contracts.py stdlib.serial_dispatch --stage 2 --from-input 0 --cases 4 --sdk-coverage`
+for all combinations of a running or notified poll and a ready or
+pending result. `check_running_abort` passes the child its own abort
+handle so the worker must take the `Child.release` path after polling.
+The parent checks the destructor count at join and wakes the retained
+waker after cancellation. The two abort tests cover different timings.
+
 Use `python3 tools/contracts.py stdlib.task stdlib.task_policy --stage 2 --from-input 0 --cases 49 --sdk-coverage --timeout 1200`
 for all pairs of closed queue lengths from zero to six. The public
 `test_pair_closed_buffers` interleaves ready reads with cancellation
