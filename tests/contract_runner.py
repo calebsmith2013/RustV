@@ -189,6 +189,12 @@ for suite_name, required in {
                             "tests/contracts/socket_ready_fixture.rv"},
     "stdlib.csv_columns": {"stdlib/modules/csv/csv_typed.rv", "tests/contracts/csv_columns_fixture.rv"},
     "stdlib.pipe_jobs": {"stdlib/modules/platform/pipe_jobs.rv", "tests/contracts/pipe_fixture.rv"},
+    "stdlib.local_frames": {
+        "tests/contracts/local_fixture.rv", "tests/contracts/local_completion.rv",
+        "stdlib/modules/net/local_frames.rv", "stdlib/modules/net/local_socket_windows.rv",
+        "stdlib/modules/net/local_socket_unavailable.rv", "core/io/io_frame.rv", "core/io/io.rv",
+        "stdlib/modules/task/task_gate.rv", "stdlib/modules/task/task_clock.rv",
+        "core/runtime/task_state.rv", "core/runtime/task_schedule.rv", "core/runtime/task_queue.rv"},
     "stdlib.temporary_handles": {
         "tests/contracts/temporary_fixture.rv", "tests/contracts/temporary_devices.rv",
         "tests/contracts/temporary_platform.rv", "core/fs/file_identity.rv",
@@ -661,6 +667,7 @@ for stem, targets in {
     "socket_ready": {"bytes.concat"},
     "csv_columns": {"csv.columns"},
     "pipe_jobs": {"bytes.concat"},
+    "local_frames": {"bytes.concat", "encoding.bytes"},
     "temporary_handles": {"bytes.concat"},
     "env_default": {"env.get", "env.path", "env.temp_dir"},
     "codec_streams": {"bytes.concat"},
@@ -1918,7 +1925,8 @@ impl<T: Writer> Writer for Buffer<T> {
         "stdlib.blocking_dispatch", "stdlib.serial_dispatch", "stdlib.timer_dispatch",
         "stdlib.replay_dispatch", "stdlib.channel_errors",
         "stdlib.pcm_output", "stdlib.socket_io", "stdlib.socket_retry", "stdlib.socket_ready",
-        "stdlib.csv_columns", "stdlib.pipe_jobs", "stdlib.temporary_handles", "stdlib.web_adapters", "stdlib.web_auth", "stdlib.bytes"])
+        "stdlib.csv_columns", "stdlib.pipe_jobs", "stdlib.local_frames", "stdlib.temporary_handles",
+        "stdlib.web_adapters", "stdlib.web_auth", "stdlib.bytes"])
     batches = list(contracts.batches(chosen, "stdlib"))
     assert all(len(group) == 1 for group in batches) and len(batches) == len(chosen)
     jobs, = [s for s in chosen if s["name"] == "stdlib.blocking_dispatch"]
@@ -1973,6 +1981,11 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([pipes], replay, None, frozen)
     assert pipes["passed"], pipes["error"]
     assert pipes["results"]["test_pipe_jobs"]["inputs"] == 1
+    local, = [s for s in chosen if s["name"] == "stdlib.local_frames"]
+    assert local["properties"] == ["test_local_frames"]
+    contracts.run_batch([local], replay, None, frozen)
+    assert local["passed"], local["error"]
+    assert local["results"]["test_local_frames"]["inputs"] == 1
     temporary, = [s for s in chosen if s["name"] == "stdlib.temporary_handles"]
     assert temporary["properties"] == ["test_temporary_bytes"]
     contracts.run_batch([temporary], replay, None, frozen)

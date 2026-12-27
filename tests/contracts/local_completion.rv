@@ -1,0 +1,132 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Script the transport below local_socket_windows. The pipe_jobs suite
+// tests the completion queue itself. This fixture never opens a pipe.
+use std::{
+    collections::VecDeque,
+    io::{self, ErrorKind},
+    sync::{Arc, Condvar, Mutex},
+    task::Poll,
+    time::Duration,
+};
+
+pub struct Script {
+    pub option<ErrorKind> server,
+    pub bool pending,
+    pub bool fail,
+    pub option<ErrorKind> client,
+    pub bool busy,
+}
+
+pub static PLAN: Mutex<Script> = Mutex::new(Script {
+    server: None, pending: false, fail: false, client: None, busy: false,
+});
+pub static INPUT: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+pub struct Operation {
+    bool pause,
+    option<io::Result<(Vec<u8>,usize)>> result,
+}
+
+impl Operation {
+    // The first poll can be dropped. A second wait must still receive
+    // the original completion, including the bytes already taken.
+    pub async fn wait(&mut self) -> io::Result<(Vec<u8>,usize)> {
+        std::future::poll_fn(|cx| {
+            if std::mem::take(&mut self.pause) {
+                cx.waker().wake_by_ref();
+                return Poll::Pending;
+            }
+            Poll::Ready(self.result.take().expect("duplicate completion"))
+        }).await
+    }
+}
+
+#[derive(Default)]
+pub struct Data {
+    pub VecDeque<u8> incoming,
+    pub Vec<u8> output,
+    pub usize fragment,
+    pub usize reads,
+    pub bool pause,
+    pub option<i32> error,
+    pub bool closed,
+}
+
+pub struct Pipe {
+    pub bool first,
+    pub Mutex<Data> data,
+    Condvar finished,
+}
+
+impl Pipe {
+    fn new(bool first) -> Arc<Self> {
+        Arc::new(Self {
+            first,
+            data: Mutex::new(Data { fragment: 8192, ..Default::default() }),
+            finished: Condvar::new(),
+        })
+    }
+
+    pub fn server(&str name, bool first) -> io::Result<Arc<Self>> {
+        assert!(name.starts_with(r"\\.\pipe\RustV-"));
+        if let some(kind) = PLAN.lock().unwrap().server.take() { return err(kind.into()); }
+        ok(Self::new(first))
+    }
+
+    pub fn connect(&self) -> io::Result<Operation> {
+        let mut plan = PLAN.lock().unwrap();
+        let value = if std::mem::take(&mut plan.fail) {
+            err(ErrorKind::ConnectionReset.into())
+        } else {
+            ok((Vec::new(),0))
+        };
+        ok(Operation { pause: std::mem::take(&mut plan.pending), result: some(value) })
+    }
+
+    pub fn client(&str name) -> io::Result<Arc<Self>> {
+        assert!(name.starts_with(r"\\.\pipe\RustV-"));
+        let mut plan = PLAN.lock().unwrap();
+        if std::mem::take(&mut plan.busy) { return err(io::Error::from_raw_os_error(231)); }
+        if let some(kind) = plan.client.take() { return err(kind.into()); }
+        ok(Self::new(false))
+    }
+
+    pub fn read(&self, usize maximum) -> io::Result<Operation> {
+        assert!((1..=8192).contains(&maximum));
+        let mut data = self.data.lock().unwrap();
+        data.reads += 1;
+        let result = if let some(code) = data.error.take() {
+            err(io::Error::from_raw_os_error(code))
+        } else {
+            let n = maximum.min(data.fragment).min(len(data.incoming));
+            let mut page = vec![0xacu8;maximum];
+            for byte in &mut page[..n] { *byte = data.incoming.pop_front().unwrap(); }
+            ok((page,n))
+        };
+        ok(Operation { pause: std::mem::take(&mut data.pause), result: some(result) })
+    }
+
+    pub async fn write(&self, &[u8] part) -> io::Result<usize> {
+        let mut data = self.data.lock().unwrap();
+        assert!(!data.closed);
+        let count = len(part).min(data.fragment);
+        data.output.extend_from_slice(&part[..count]);
+        ok(count)
+    }
+
+    pub fn close(&self) {
+        let mut data = self.data.lock().unwrap();
+        assert!(!data.closed);
+        data.closed = true;
+        self.finished.notify_one();
+    }
+
+    pub fn relayed(&self) -> Vec<u8> {
+        let (mut data,_) = self.finished.wait_timeout_while(
+            self.data.lock().unwrap(),Duration::from_secs(10),|state| !state.closed,
+        ).unwrap();
+        assert!(data.closed,"stdin relay did not finish");
+        std::mem::take(&mut data.output)
+    }
+}

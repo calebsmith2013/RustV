@@ -3756,6 +3756,14 @@ A held completion permits cancellation and waker replacement without
 a scheduling race. Require the new waker before polling for the result.
 Check direct source hits for the operation and subscription drop paths.
 
+Run `python3 tools/contracts.py stdlib.local_frames --stage 2 --from-input 0 --cases 162 --sdk-coverage`.
+The [local fixture](../tests/contracts/local_fixture.rv) compiles the
+Windows and unavailable implementations alongside the policies in
+`core/io/io.rv` and `core/io/io_frame.rv`. Its scripted completions make
+a pending accept and a cancelled read reproducible. Keep the input relay
+on its own cursor and wait for it to finish before inspecting output.
+Only the three adapter files in `stdlib/modules/net` receive these probes.
+
 Run `python3 tools/contracts.py stdlib.net stdlib.websocket --stage 2 --cases 256 --seed 182713 --sdk-coverage --timeout 1200`.
 Keep `tcp_connect_detailed` and both directions of `tcp_finish` inside
 `trials` so the case trace includes these calls. Use loopback only.

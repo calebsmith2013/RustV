@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std encoding;
+use std test;
+use std text;
+
+// The host routes both the framed message and the stdin relay through
+// the selected stage's local connection code. No real input is read.
+host fn local_transfer(text line, bytes input, int part, int mode) -> result<(bytes,bytes)>;
+
+fn test_local_frames() -> result<unit> {
+    trials(|n| {
+        let sizes = [0,1,2,7,31,127,8191,8192,8193];
+        let size = if n%32==31 { 65537 } else { sizes[n%list_len(sizes)] };
+        let input = sample_bytes(draw(n,0),sizes[(n/list_len(sizes))%list_len(sizes)]);
+        let marks = ["","🙂","a\0b","日","µ"];
+        let suffix = marks[draw(n,1)%list_len(marks)];
+        let line = text.repeat("f",size)+suffix;
+        let part = if size>8193 { 8192 } else { 1+draw(n,2)%257 };
+        let (frame,relayed) = local_transfer(line,input,part,n%32)?;
+        test.equal(frame,bytes.concat(encoding.bytes(line),b"\n"));
+        test.equal(relayed,input);
+        ok(())
+    })
+}

@@ -1,0 +1,196 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+use std::{path::PathBuf, sync::Arc};
+
+mod encoding { pub use rustv_modules::encoding::Sha256; }
+mod task_cache { pub mod state { include!("task_state.rs"); } }
+mod task_clock { include!("task_clock.rs"); }
+mod task_gate { include!("task_gate.rs"); }
+mod io { pub mod pipelines {
+    use rustv_std::prelude::*;
+    include!("pipelines.rs");
+} }
+mod pipe_jobs { include!("local_completion.rs"); }
+mod windows_private {
+    pub fn user_sid() -> std::io::Result<text> { ok("test-user".into()) }
+}
+
+mod unavailable {
+    include!("host_local_socket_unavailable.rs");
+
+    pub async fn check(PathBuf path, text line, int limit) {
+        let message = "Unix-domain sockets are unavailable";
+        assert_eq!(rv_local_bind(path.clone()).await.unwrap_err(),message);
+        assert_eq!(rv_local_accept((),limit).await.unwrap_err(),message);
+        assert_eq!(rv_local_connect(path,limit).await.unwrap_err(),message);
+        await_rust(rv_local_timeout((),limit));
+        assert_eq!(rv_local_write_line((),line).await.unwrap_err(),message);
+        assert_eq!(rv_local_read_line((),limit).await.unwrap_err(),message);
+        assert_eq!(rv_local_forward_stdin(()).await.unwrap_err(),message);
+    }
+}
+
+mod local {
+    // The adapter consumes valid RustV text paths. Keep the extension
+    // trait and the controlled stdin local to this copy of the transport.
+    mod std {
+        pub use ::std::{fmt, future, path, pin, sync, task, thread, time};
+        pub mod io {
+            pub use ::std::io::{Error, ErrorKind, Read, Result};
+            pub struct Terminal;
+            pub fn stdin() -> Terminal { Terminal }
+            impl Terminal {
+                pub fn lock(self) -> ::std::io::Cursor<Vec<u8>> {
+                    let mut input = crate::pipe_jobs::INPUT.lock().unwrap();
+                    ::std::io::Cursor::new(::std::mem::take(&mut *input))
+                }
+            }
+        }
+        pub mod os { pub mod windows { pub mod ffi {
+            pub trait OsStrExt {
+                fn encode_wide(&self) -> ::std::str::EncodeUtf16<'_>;
+            }
+            impl OsStrExt for ::std::ffi::OsStr {
+                fn encode_wide(&self) -> ::std::str::EncodeUtf16<'_> {
+                    self.to_str().unwrap().encode_utf16()
+                }
+            }
+        } } }
+        pub use ::std::{mem, str};
+    }
+
+    include!("host_local_socket_windows.rs");
+    use crate::pipe_jobs::{INPUT, PLAN};
+
+    // Reject a failed accept, but keep a connected client if allocating
+    // the replacement listener fails. The next call must get that client.
+    async fn accepting(PathBuf path) -> result<LocalStream,text> {
+        PLAN.lock().unwrap().pending = true;
+        let listener = rv_local_bind(path).await?.unwrap();
+        let original = listener.server.lock().await.pipe.clone();
+        assert!(original.first);
+        assert!(rv_local_accept(listener.clone(),0).await.unwrap().is_none());
+        PLAN.lock().unwrap().server = some(io::ErrorKind::OutOfMemory);
+        assert!(rv_local_accept(listener.clone(),5000).await.is_err());
+        PLAN.lock().unwrap().fail = true;
+        let stream = rv_local_accept(listener.clone(),5000).await?.unwrap();
+        let accepted = stream.writer.lock().await.clone();
+        assert!(Arc::ptr_eq(&accepted,&original));
+        let failed = listener.server.lock().await.pipe.clone();
+        assert!(!failed.first);
+        assert!(rv_local_accept(listener.clone(),5000).await.is_err());
+        let fresh = rv_local_accept(listener,5000).await?.unwrap();
+        let next = fresh.writer.lock().await.clone();
+        assert!(!Arc::ptr_eq(&next,&original) && !Arc::ptr_eq(&next,&failed));
+        ok(stream)
+    }
+
+    async fn dialing(PathBuf path, int mode) -> result<LocalStream,text> {
+        PLAN.lock().unwrap().server = some(io::ErrorKind::InvalidInput);
+        assert!(rv_local_bind(path.clone()).await.is_err());
+        PLAN.lock().unwrap().server = some(io::ErrorKind::PermissionDenied);
+        assert!(rv_local_bind(path.clone()).await.unwrap().is_none());
+        PLAN.lock().unwrap().server = some(io::ErrorKind::PermissionDenied);
+        PLAN.lock().unwrap().client = some(io::ErrorKind::NotFound);
+        assert!(rv_local_bind(path.clone()).await.is_err());
+        PLAN.lock().unwrap().client = some(io::ErrorKind::NotFound);
+        assert!(rv_local_connect(path.clone(),0).await.unwrap().is_none());
+        PLAN.lock().unwrap().client = some(io::ErrorKind::InvalidInput);
+        assert!(rv_local_connect(path.clone(),0).await.is_err());
+        PLAN.lock().unwrap().busy = mode==0;
+        ok(rv_local_connect(path,5000).await?.unwrap())
+    }
+
+    async fn resume(&Arc<Pipe> pipe) {
+        use ::std::task::{Context,Waker};
+        let mut source = Input { pipe: pipe.clone(), read: none() };
+        {
+            let mut data = pipe.data.lock().unwrap();
+            data.incoming.extend([4,5,6]);
+            data.pause = true;
+        }
+        {
+            let mut pending = Box::pin(source.page(8));
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(pending.as_mut().poll(&mut cx).is_pending());
+        }
+        assert_eq!(pipe.data.lock().unwrap().reads,1);
+        assert!(source.read.is_some());
+        let (page,n) = source.page(8).await.unwrap();
+        assert_eq!(n,3);
+        assert_eq!(&page[..n],&[4,5,6]);
+        assert_eq!(pipe.data.lock().unwrap().reads,1);
+        assert!(source.read.is_none());
+    }
+
+    async fn readback(LocalStream stream, &Arc<Pipe> pipe, &str line, usize part, int mode)
+        -> result<(),text> {
+        await_rust(resume(pipe));
+        {
+            let mut data = pipe.data.lock().unwrap();
+            data.fragment = part;
+            data.incoming.extend(line.as_bytes());
+            data.incoming.extend(b"\r\nnext\n\xff\ntail");
+        }
+        let size = len(line) as int;
+        let issue = rv_local_read_line(stream.clone(),size).await.unwrap_err();
+        assert_eq!(issue,"local socket frame exceeds size limit");
+        assert_eq!(rv_local_read_line(stream.clone(),size+1).await.unwrap().as_deref(),Some(line));
+        if size>65536 {
+            let reader = stream.reader.lock().await;
+            assert_eq!(reader.offset,0);
+            assert!(reader.pending.capacity()<=65536);
+        }
+        assert_eq!(rv_local_read_line(stream.clone(),4).await.unwrap().as_deref(),Some("next"));
+        assert!(rv_local_read_line(stream.clone(),4).await.is_err());
+        assert_eq!(rv_local_read_line(stream.clone(),4).await.unwrap().as_deref(),Some("tail"));
+        assert!(rv_local_read_line(stream.clone(),0).await.unwrap().is_none());
+        pipe.data.lock().unwrap().error = some([109,232,233,995][mode as usize%4]);
+        assert!(rv_local_read_line(stream.clone(),0).await.unwrap().is_none());
+        pipe.data.lock().unwrap().error = some(5);
+        assert!(rv_local_read_line(stream,0).await.is_err());
+        ok(())
+    }
+
+    pub async fn transfer(text line, Arc<[u8]> input, usize part, int mode)
+        -> result<(Arc<[u8]>,Arc<[u8]>),text> {
+        let path = PathBuf::from(format!("pipe-{mode}-文"));
+        await_rust(crate::unavailable::check(path.clone(),line.clone(),mode));
+        let stream = if mode%2==0 { dialing(path,mode).await? } else { accepting(path).await? };
+        let pipe = stream.writer.lock().await.clone();
+        await_rust(rv_local_timeout(stream.clone(),0));
+        readback(stream.clone(),&pipe,&line,part,mode).await?;
+        pipe.data.lock().unwrap().fragment = 0;
+        assert_eq!(rv_local_write_line(stream.clone(),line.clone()).await.unwrap_err(),"write zero");
+        pipe.data.lock().unwrap().fragment = part;
+        await_rust(rv_local_timeout(stream.clone(),5000));
+        rv_local_write_line(stream.clone(),line).await?;
+        let packet = ::std::mem::take(&mut pipe.data.lock().unwrap().output);
+        *INPUT.lock().unwrap() = input.to_vec();
+        rv_local_forward_stdin(stream).await?;
+        ok((packet.into(),pipe.relayed().into()))
+    }
+}
+
+mod host {
+    use super::*;
+    pub async fn rv_local_transfer(text line, Arc<[u8]> input, int part, int mode)
+        -> result<(Arc<[u8]>,Arc<[u8]>),text> {
+        await_rust(local::transfer(line,input,part as usize,mode))
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_local_frames()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_local_frames");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_local_frames");
+        std::process::ExitCode::SUCCESS
+    }))
+}

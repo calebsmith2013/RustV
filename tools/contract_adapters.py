@@ -23,6 +23,13 @@ TEMPORARY_FIXTURES = {
     "temporary_platform.rs": "tests/contracts/temporary_platform.rv",
 }
 PIPES = "stdlib.pipe_jobs"
+LOCAL = "stdlib.local_frames"
+LOCAL_SUPPORT = {
+    "local_completion.rs": "tests/contracts/local_completion.rv",
+    "task_clock.rs": "stdlib/modules/task/task_clock.rv",
+    "task_gate.rs": "stdlib/modules/task/task_gate.rv",
+}
+LOCAL_STATE = ("core/runtime/task_state.rv", "core/runtime/task_schedule.rv", "core/runtime/task_queue.rv")
 COLUMNS = "stdlib.csv_columns"
 PCM = "stdlib.pcm_output"
 WEB = "stdlib.web_adapters"
@@ -41,6 +48,7 @@ HOST = {
     READY: "tests/contracts/socket_ready_fixture.rv",
     TEMPORARY: "tests/contracts/temporary_fixture.rv",
     PIPES: "tests/contracts/pipe_fixture.rv",
+    LOCAL: "tests/contracts/local_fixture.rv",
     COLUMNS: "tests/contracts/csv_columns_fixture.rv",
     CODECS: "tests/contracts/codec_fixture.rv",
     METRICS: "tests/contracts/metric_fixture.rv",
@@ -93,6 +101,8 @@ SOURCES = {
     PARQUET: {},
     SOCKET: {"wire.rs": "stdlib/modules/net/socket_io.rv"},
     PIPES: {"pipe_jobs.rs": "stdlib/modules/platform/pipe_jobs.rv"},
+    LOCAL: {f"host_{stem}.rs": f"stdlib/modules/net/{stem}.rv" for stem in
+            ("local_socket_windows", "local_socket_unavailable", "local_frames")},
     COLUMNS: {"csv_column.rs": "stdlib/modules/csv/csv_typed.rv"},
     RETRY: {"fallback.rs": "stdlib/modules/net/net_host.rv"},
     READY: {"socket_ready.rs": "stdlib/modules/platform/socket_ready.rv",
@@ -116,6 +126,9 @@ SOURCES = {
 
 
 def files(name):
+    if name == LOCAL:
+        return {HOST[name], *SOURCES[name].values(), *LOCAL_SUPPORT.values(), *LOCAL_STATE,
+                "core/io/io_frame.rv", "core/io/io.rv"}
     if name == TEMPORARY:
         return {HOST[name], *SOURCES[name].values(), *TEMPORARY_FIXTURES.values(),
                 "core/fs/file_identity.rv", "core/fs/temporary_unix.rv", "core/fs/unix_open.rv"}
@@ -235,6 +248,17 @@ def build(work, root, driver, suite, timeout, env, measured):
     if name in (TIMERS, REPLAY):
         run(driver, "emit-sync", "--inline", root / "core/runtime/timer_queue.rv",
             "-o", "timer_policy.rs")
+    if name == LOCAL:
+        # Use the shared policies for waits, frame lengths and short writes.
+        # Only the three host adapters contribute direct source probes.
+        child["RUSTV_CORE_DIR"] = str(work)
+        run(driver, "emit-sync", "--inline", *(root / path for path in LOCAL_STATE), "-o", "task_state.rs")
+        run(driver, "emit-sync", root / "core/io/io_frame.rv", "-o", "io_frame.rs")
+        policy = (root / "core/io/io.rv").read_text(encoding="utf-8")
+        (work / "local.rv").write_text(policy[policy.index("enum _Peer<T>"):], encoding="utf-8")
+        run(driver, "emit-module", "local.rv", "-o", "pipelines.rs")
+        for file, source in LOCAL_SUPPORT.items():
+            (work / file).write_text(lower(source), encoding="utf-8")
     if name == TEMPORARY:
         output = work / "build"
         output.mkdir()
