@@ -132,3 +132,112 @@ fn test_tensor_quantized_chunks() -> result<unit> {
     }
     ok(())
 }
+
+// One row spans just under, exactly or just over a packed 8192-byte
+// chunk. Unit scales give a byte oracle independent of dequantization.
+fn test_tensor_chunk_edges() -> result<unit> {
+    trials(|n| {
+        let stride = 8191+n%3;
+        let bits = if (n/3)%2==0 { 4 } else { 8 };
+        let odd = bits==4 && (n/6)%2==1;
+        let width = if bits==8 { stride } else if odd { stride*2-1 } else { stride*2 };
+        let positive = (n/12)%2==0;
+        let level = if bits==8 { 127f64 } else { 7f64 };
+        let value = if positive { level } else { -level };
+        let row = t.filled([1,width],value)?;
+        let group = 16777216;
+        let matrix = t.quantize(row,bits,group)?;
+        let scales = t.quantized_scales(matrix);
+        let packed = t.quantized_codes(matrix);
+        if t.quantized_shape(matrix)!=[1,width] || t.quantized_bits(matrix)!=bits ||
+           t.quantized_group(matrix)!=group || t.quantized_rows(matrix,[0])?!=t.gather(row,0,[0])? ||
+           is_ok(t.quantized_rows(matrix,[1])) {
+            return err("packed row metadata or selection changed");
+        }
+        if scales!=t.from_rows([[1f64]])? || buf.len(packed)!=stride ||
+           t.dequantize(matrix)!=row || t.from_quantized(packed,scales,width,bits,group)?!=matrix {
+            return err("wrong packed length, scale or round trip at chunk edge");
+        }
+        let expected = if bits==8 { if positive { 0x7f } else { 0x81 } }
+            else if positive { 0x77 } else { 0x99 };
+        for i in 0..stride {
+            let byte = if odd && i+1==stride { expected&15 } else { expected };
+            if packed[i]!=byte { return err("packed weight or final nibble changed"); }
+        }
+        let short = packed[..stride-1];
+        let invalid = if bits==8 { hex"80" } else if odd { hex"10" } else { hex"87" };
+        if is_ok(t.from_quantized(short,scales,width,bits,group)) ||
+           is_ok(t.from_quantized(buf.concat(packed,b"\0"),scales,width,bits,group)) ||
+           is_ok(t.from_quantized(buf.concat(short,invalid),scales,width,bits,group)) ||
+           is_ok(t.quantize(row,bits,group+1)) {
+            return err("invalid packed size, last byte or group accepted");
+        }
+        ok(())
+    })
+}
+
+// Both extreme finite binary32 scales survive serialization exactly.
+// A quarter of the smallest and twice the largest must fail on narrowing.
+fn test_tensor_scale_edges() -> result<unit> {
+    trials(|n| {
+        let bits = if n%2==0 { 4 } else { 8 };
+        let level = if bits==4 { 7f64 } else { 127f64 };
+        let min_scale = math.widen(math.from_bits(1));
+        let max_scale = math.widen(math.from_bits(0x7f7fffff));
+        let sampled = math.widen(math.from_bits(1+draw(n,0)%0x7f7fffff));
+        for scale in [min_scale,max_scale,sampled] {
+            let peak = level*scale;
+            let row = t.from_rows([[-peak,0f64,peak]])?;
+            let packed = t.quantize(row,bits,3)?;
+            let expected = if bits==4 { hex"0907" } else { hex"81007f" };
+            if t.quantized_codes(packed)!=expected || t.data(t.quantized_scales(packed))!=[scale] ||
+               t.dequantize(packed)!=row {
+                return err("positive F32 scale changed");
+            }
+        }
+        for scale in [min_scale/4f64,max_scale*2f64] {
+            let weight = t.from_rows([[level*scale]])?;
+            let err(reason) = t.quantize(weight,bits,1) else { return err("unrepresentable scale accepted"); };
+            if reason!="weight scale outside the positive F32 range" {
+                return err("wrong out-of-range scale error");
+            }
+        }
+        let vector = t.filled([1+n%7],level)?;
+        if is_ok(t.quantize(vector,bits,1)) { return err("rank-one weights accepted"); }
+        ok(())
+    })
+}
+
+// The inputs fit separately. Multiplying their leading dimensions
+// would need more than the tensor element budget.
+fn test_tensor_packed_shape_limits() -> result<unit> {
+    trials(|n| {
+        let bits = if n%2==0 { 4 } else { 8 };
+        let codes = if bits==4 { hex"01" } else { hex"7f" };
+        let scale = t.filled([1,1],1f64)?;
+        let flat = t.filled([1],1f64)?;
+        let signed = if n%3==0 { 0f64 } else { -math.real(1+draw(n,0)%97) };
+        let invalid = t.filled([1,1],signed)?;
+        let width = if n%2==0 { 0 } else { MAX_INT };
+        let block = if n%3==0 { 0 } else { 16777217+draw(n,1)%65536 };
+        if is_ok(t.from_quantized(codes,flat,1,bits,1)) ||
+           is_ok(t.from_quantized(codes,invalid,1,bits,1)) ||
+           is_ok(t.from_quantized(codes,scale,width,bits,1)) ||
+           is_ok(t.from_quantized(codes,scale,1,bits,block)) {
+            return err("invalid scale, width or group size accepted");
+        }
+        let rows = 4096+draw(n,2)%257;
+        let batches = 16777216/rows+1;
+        let weights = t.quantize(t.filled([rows,1],0f64)?,bits,1)?;
+        let input = t.filled([batches,1],1f64)?;
+        if is_ok(t.quantized_rows(weights,[])) ||
+           is_ok(t.quantized_linear(t.filled([1,2],0f64)?,weights)) {
+            return err("empty selection or wrong input width accepted");
+        }
+        let err(reason) = t.quantized_linear(input,weights) else { return err("oversize linear result"); };
+        if reason!="tensor exceeds 16777216 elements" { return err("wrong linear output limit"); }
+        let selected = t.quantized_rows(weights,[rows-1,0])?;
+        if selected!=t.filled([2,1],0f64)? { return err("failed projection changed weights"); }
+        ok(())
+    })
+}

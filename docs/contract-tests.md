@@ -1422,7 +1422,14 @@ The [quantization trials](../tests/contracts/stdlib/quantized.rv) read
 four-bit and eight-bit weights from individual samples and reject
 reserved codes, invalid padding and extra bytes. They check the shape
 and size of archived projections, compare packed and dense output scores
-and fill the token cache to its limit. Run
+and fill the token cache to its limit. The
+[packed tensor tests](../tests/contracts/stdlib/tensor_quantized.rv)
+check each byte of a row with 8,191, 8,192 or 8,193 bytes. A final
+partial byte must have a zero high nibble. The tests also check that
+binary32 scale conversion rejects overflow and underflow to zero. Two
+small tensors can require more than 16,777,216 output elements. When
+that happens, the projection must fail and leave the original weights
+usable. Run
 `python3 tools/contracts.py stdlib.quantized stdlib.tensor_quantized stdlib.transformer --stage 2 --seed 72334 --cases 256`.
 
 The [physics checks](../tests/contracts/stdlib/physics.rv) compare elapsed
