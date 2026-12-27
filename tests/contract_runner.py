@@ -187,6 +187,7 @@ for suite_name, required in {
     "stdlib.socket_retry": {"stdlib/modules/net/net_host.rv", "tests/contracts/socket_retry_fixture.rv"},
     "stdlib.socket_ready": {"stdlib/modules/platform/socket_ready.rv", "stdlib/modules/net/tcp_stream.rv",
                             "tests/contracts/socket_ready_fixture.rv"},
+    "stdlib.csv_columns": {"stdlib/modules/csv/csv_typed.rv", "tests/contracts/csv_columns_fixture.rv"},
     "stdlib.pipe_jobs": {"stdlib/modules/platform/pipe_jobs.rv", "tests/contracts/pipe_fixture.rv"},
     "stdlib.temporary_handles": {
         "tests/contracts/temporary_fixture.rv", "tests/contracts/temporary_devices.rv",
@@ -406,6 +407,28 @@ support = {key: key for key, _, _ in contract_coverage.native_functions(conditio
 assert support.keys() == choices.keys() | {"setup", "hidden", "example"}
 with_tests = contract_coverage.instrument_native(conditional, support, include_tests=True)
 assert with_tests.count(contract_coverage.MARK) == len(support)
+
+# A runtime marker in a const function breaks schema constants. The
+# isolated runtime copy changes only the qualifier and gets its own probe.
+shape = "pub struct Column { name: &'static str }\n"
+constructor = "pub const fn column<T: Cell>(name: &'static str) -> Column { Column { name } }\n"
+generic = "fn count<const N: usize>() -> usize { N }\n"
+source = shape + constructor + generic
+marked = contract_coverage.instrument_native(source, {"column": "schema", "count": "ordinary"})
+assert marked.startswith(shape + constructor)
+assert marked.count(contract_coverage.MARK) == 1 and contract_coverage.MARK + "ordinary" in marked
+runtime = contracts.contract_adapters.runtime_column
+copy = runtime(source)
+assert copy == shape + constructor.replace("const ", "", 1)
+assert contract_coverage.MARK + "schema" in contract_coverage.instrument_native(copy, {"column": "schema"})
+for invalid in (source.replace("const ", "", 1), shape + source, source + constructor, shape + generic):
+    try:
+        runtime(invalid)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("expected one const column constructor and one record")
+
 
 
 native = """use rust native;
@@ -636,6 +659,7 @@ for stem, targets in {
     "pcm_output": {"wav.encode_pcm16"},
     "socket_io": {"bytes.concat"},
     "socket_ready": {"bytes.concat"},
+    "csv_columns": {"csv.columns"},
     "pipe_jobs": {"bytes.concat"},
     "temporary_handles": {"bytes.concat"},
     "env_default": {"env.get", "env.path", "env.temp_dir"},
@@ -1894,7 +1918,7 @@ impl<T: Writer> Writer for Buffer<T> {
         "stdlib.blocking_dispatch", "stdlib.serial_dispatch", "stdlib.timer_dispatch",
         "stdlib.replay_dispatch", "stdlib.channel_errors",
         "stdlib.pcm_output", "stdlib.socket_io", "stdlib.socket_retry", "stdlib.socket_ready",
-        "stdlib.pipe_jobs", "stdlib.temporary_handles", "stdlib.web_adapters", "stdlib.web_auth", "stdlib.bytes"])
+        "stdlib.csv_columns", "stdlib.pipe_jobs", "stdlib.temporary_handles", "stdlib.web_adapters", "stdlib.web_auth", "stdlib.bytes"])
     batches = list(contracts.batches(chosen, "stdlib"))
     assert all(len(group) == 1 for group in batches) and len(batches) == len(chosen)
     jobs, = [s for s in chosen if s["name"] == "stdlib.blocking_dispatch"]
@@ -1939,6 +1963,11 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([ready], replay, None, frozen)
     assert ready["passed"], ready["error"]
     assert ready["results"]["test_socket_ready"]["inputs"] == 1
+    columns, = [s for s in chosen if s["name"] == "stdlib.csv_columns"]
+    assert columns["properties"] == ["test_csv_column_metadata"]
+    contracts.run_batch([columns], replay, None, frozen)
+    assert columns["passed"], columns["error"]
+    assert columns["results"]["test_csv_column_metadata"]["inputs"] == 1
     pipes, = [s for s in chosen if s["name"] == "stdlib.pipe_jobs"]
     assert pipes["properties"] == ["test_pipe_jobs"]
     contracts.run_batch([pipes], replay, None, frozen)

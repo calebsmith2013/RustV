@@ -23,6 +23,7 @@ TEMPORARY_FIXTURES = {
     "temporary_platform.rs": "tests/contracts/temporary_platform.rv",
 }
 PIPES = "stdlib.pipe_jobs"
+COLUMNS = "stdlib.csv_columns"
 PCM = "stdlib.pcm_output"
 WEB = "stdlib.web_adapters"
 WEB_AUTH = "stdlib.web_auth"
@@ -40,6 +41,7 @@ HOST = {
     READY: "tests/contracts/socket_ready_fixture.rv",
     TEMPORARY: "tests/contracts/temporary_fixture.rv",
     PIPES: "tests/contracts/pipe_fixture.rv",
+    COLUMNS: "tests/contracts/csv_columns_fixture.rv",
     CODECS: "tests/contracts/codec_fixture.rv",
     METRICS: "tests/contracts/metric_fixture.rv",
     WEB: "tests/contracts/web_fixture.rv",
@@ -91,6 +93,7 @@ SOURCES = {
     PARQUET: {},
     SOCKET: {"wire.rs": "stdlib/modules/net/socket_io.rv"},
     PIPES: {"pipe_jobs.rs": "stdlib/modules/platform/pipe_jobs.rv"},
+    COLUMNS: {"csv_column.rs": "stdlib/modules/csv/csv_typed.rv"},
     RETRY: {"fallback.rs": "stdlib/modules/net/net_host.rv"},
     READY: {"socket_ready.rs": "stdlib/modules/platform/socket_ready.rv",
             "tcp_wait.rs": "stdlib/modules/net/tcp_stream.rv"},
@@ -156,6 +159,17 @@ def native_body(code, function, guard=None):
             if not depth:
                 return code[start:i + 1] + "\n"
     raise ValueError(f"unclosed function {function}")
+
+
+def runtime_column(code):
+    """Run the same constructor with runtime arguments in the standalone fixture."""
+    # Keep the installed SDK const for Record::COLUMNS. Only the separate
+    # copy takes a probe. Extract the actual record and function body.
+    shape, = re.findall(r"(?m)^pub struct Column\s*\{[^{}]*\}", code)
+    constructor = native_body(code, "column")
+    if not constructor.startswith("pub const fn column<"):
+        raise ValueError("unexpected CSV column declaration")
+    return shape + "\n" + constructor.replace("pub const fn ", "pub fn ", 1)
 
 
 def temporary_variants(output, file, code):
@@ -284,9 +298,12 @@ def build(work, root, driver, suite, timeout, env, measured):
             (work / file).write_text(lower(source), encoding="utf-8")
     for file, source in SOURCES[name].items():
         code = lower(source)
+        if name == COLUMNS:
+            code = runtime_column(code)
         if measured:
             browser = name in BROWSER
-            symbols = contract_coverage.definitions(root / source, include_browser=browser)
+            symbols = (["column"] if name == COLUMNS else
+                       contract_coverage.definitions(root / source, include_browser=browser))
             keys = {key: source + "/" + key for key in symbols}
             code = contract_coverage.instrument_native(code, keys, include_browser=browser)
         if name == TEMPORARY:

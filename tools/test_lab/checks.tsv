@@ -1851,3 +1851,4 @@ Limits	stdlib.seq	test_sequence_transform_sizes	seq.enumerate seq.map seq.map_in
 Limits	stdlib.seq	test_sequence_accumulator_limits	seq.fold seq.scan seq.reduce	Compare every accumulator state and require exactly one reduction per element after the first.
 Limits	stdlib.seq	test_sequence_group_limits	seq.unique seq.unique_by seq.group_by seq.count_by seq.chunk_by seq.min_by seq.max_by	At zero, one and the maximum possible number of groups, compare each bucket, count and run. Retain the first tied minimum and maximum.
 Limits	stdlib.seq	test_sequence_size_errors	seq.generate seq.chunks seq.windows seq.step_by seq.rotated	Reject zero widths, impossible byte sizes and out-of-range indices before callbacks. Check every position after the minimum signed rotation.
+Integrity	stdlib.csv_columns	test_csv_column_metadata	csv.columns	Keep the declared field order and check names, scalar widths, signs, optional and default flags across all twelve CSV types.

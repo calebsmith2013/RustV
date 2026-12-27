@@ -3905,6 +3905,13 @@ python3 tools/contracts.py stdlib.csv stdlib.csv_records --stage 2 --seed 48167 
 python3 tools/contracts.py stdlib.csv_records --stage 2 --replay 0
 ```
 
+Run `python3 tools/contracts.py stdlib.csv_columns --stage 2 --from-input 0 --cases 192 --sdk-coverage`
+to check all 192 combinations of four field names, twelve scalar types
+and the optional and default flags. The [column test](../tests/contracts/stdlib/csv_columns.rv)
+reads the field order from a compiled CSV record. It also runs the
+constructor separately to check each field’s name, kind, integer width,
+sign and flags. Only this second call counts toward trial coverage.
+
 The [record tests](../tests/contracts/stdlib/csv_records.rv) check all
 eight integer widths at their limits and one value beyond, including
 the exact record and field reported on failure. They vary column order,

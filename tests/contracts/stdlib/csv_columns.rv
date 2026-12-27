@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std csv;
+use std test;
+
+// Build a real constant schema as well as the runtime metadata below.
+csv struct FixtureColumns(text label, option<bool> active, int amount, f64 scale);
+host fn column_metadata(int field, int kind, bool optional, bool defaulted) -> result<(text,text,bool,bool)>;
+
+fn test_csv_column_metadata() -> result<unit> {
+    trials(|n| {
+        let names = csv.columns::<FixtureColumns>();
+        test.equal(names,["label","active","amount","scale"]);
+        let kinds = ["text","bool","f32","f64","i8","i16","i32","i64","u8","u16","u32","u64"];
+        let kind = n%list_len(kinds);
+        let flags = n/list_len(kinds);
+        let optional = flags&1!=0;
+        let defaulted = flags&2!=0;
+        let field = (flags/4)%list_len(names);
+        let actual = column_metadata(field,kind,optional,defaulted)?;
+        test.equal(actual,(names[field],kinds[kind],optional,defaulted));
+        ok(())
+    })
+}

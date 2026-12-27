@@ -1029,6 +1029,14 @@ actual readings on each side and check the missing value separately.
 Keep the independent linear calibration and recompute the scratchpad
 CRC before testing a bad DS18B20 configuration or temperature.
 
+Run `python3 tools/contracts.py stdlib.csv_columns --stage 2 --from-input 0 --cases 192 --sdk-coverage`.
+`instrument_native` keeps const functions in the inventory and leaves
+them usable in constant expressions. In `tools/contract_adapters.py`,
+`runtime_column` extracts the lowered record and constructor from
+`stdlib/modules/csv/csv_typed.rv`. Only the isolated runtime copy loses
+the const qualifier and receives an entry probe. Keep the static schema
+in the same test to catch regressions during compilation.
+
 Run `python3 tools/contracts.py stdlib.csv_cursor stdlib.csv_records --stage 2 --cases 256 --seed 1395137 --sdk-coverage --timeout 2400`.
 The `csv_cursor` suite links the parser, controls and cursor fragments
 from `core/csv` to supply failed refills deterministically. Keep the file

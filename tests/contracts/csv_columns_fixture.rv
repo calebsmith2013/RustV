@@ -1,0 +1,56 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+
+mod host {
+    use rustv_modules::csv::{Cell, Kind};
+    include!("csv_column.rs");
+
+    fn inspect<T: Cell>(&'static str name, bool optional, bool defaulted) -> Column
+    where Option<T>: Cell {
+        if optional { column::<Option<T>>(name,defaulted) }
+        else { column::<T>(name,defaulted) }
+    }
+
+    pub async fn rv_column_metadata(int field, int kind, bool optional, bool defaulted)
+        -> result<(text,text,bool,bool),text> {
+        let names = ["label","active","amount","scale"];
+        let name = names[field as usize];
+        let item = match kind {
+            0 => inspect::<String>(name,optional,defaulted),
+            1 => inspect::<bool>(name,optional,defaulted),
+            2 => inspect::<f32>(name,optional,defaulted),
+            3 => inspect::<f64>(name,optional,defaulted),
+            4 => inspect::<i8>(name,optional,defaulted),
+            5 => inspect::<i16>(name,optional,defaulted),
+            6 => inspect::<i32>(name,optional,defaulted),
+            7 => inspect::<i64>(name,optional,defaulted),
+            8 => inspect::<u8>(name,optional,defaulted),
+            9 => inspect::<u16>(name,optional,defaulted),
+            10 => inspect::<u32>(name,optional,defaulted),
+            11 => inspect::<u64>(name,optional,defaulted),
+            _ => return err("unknown column kind".into()),
+        };
+        let info = match item.kind {
+            Kind::v_Text => "text".to_owned(),
+            Kind::v_Boolean => "bool".to_owned(),
+            Kind::v_Decimal(small) => if small { "f32".to_owned() } else { "f64".to_owned() },
+            Kind::v_Integer(width,signed) => format!("{}{width}",if signed { "i" } else { "u" }),
+        };
+        ok((item.name.to_owned(),info,item.optional,item.defaulted))
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_csv_column_metadata()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_csv_column_metadata");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_csv_column_metadata");
+        std::process::ExitCode::SUCCESS
+    }))
+}

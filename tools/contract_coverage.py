@@ -329,7 +329,13 @@ def instrument_native(generated, names, probe=entry_probe, *, include_browser=Fa
         raise ValueError("Native adapter declarations and lowered methods differ")
     parts = []
     pos = 0
-    for name, _, end in spans:
+    for name, start, end in spans:
+        # A const constructor can run while rustc builds a static schema.
+        # Keep it in the inventory. A runtime probe here would break
+        # constant evaluation, and compiling a schema is not a trial hit.
+        header = NON_CODE.sub(" ", generated[start:end])
+        if re.search(r"\bconst\b", header.split("fn", 1)[0]):
+            continue
         parts.extend((generated[pos:end], probe(names[name])))
         pos = end
     return "".join([*parts, generated[pos:]])
