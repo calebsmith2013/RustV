@@ -28,6 +28,9 @@ with tempfile.TemporaryDirectory(prefix="rustv-sdk-release-") as temp:
     sdk = Path(temp)
     subprocess.run(["tar", "-xzf", archive, "-C", sdk], check=True)
     assert (sdk / "engines/usr/bin/pdftotext").is_file()
+    helper = sdk / "engines/usr/bin/rustv-lfs"
+    assert helper.is_file() and os.access(helper, os.X_OK)
+    assert helper.read_bytes() == (tests.parent / "build/rustv-lfs").read_bytes()
     assert not (sdk / "engines/usr/bin/pdfdetach").exists()
     assert not (sdk / "engines/bin/pdfdetach").exists()
     # Long paths and non-ASCII names from the image must also stay under engines/.

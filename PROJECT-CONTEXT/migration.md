@@ -714,6 +714,19 @@ Run `python3 tests/stages/file_ops.py` after building all three stages and
 The portable workflow sets `RUSTV_CORE_DIR` to the host's generated
 sources for the package tests.
 
+### Git LFS checkout
+
+`stdlib/modules/git/lfs.rv` supplies the Linux sandbox and runs
+`tools/document-engines/checkout.rv` as `/usr/bin/rustv-lfs`. Package
+the program with the engines after building the standard SDK. Keeping
+the executable in that tree avoids giving Git access to the host's
+compiler directory. `core/lfs/lfs_checkout.rv` defines the phase and
+status protocol. Keep it in sync with the helper and the full SDK.
+Run `make check-lfs-checkout` for local refs, dirty states and stale
+fast-forward plans, `python3 tests/sdk/package_engines.py` for archive
+placement and `make check-sdk-linux-full` for installed checks. Git,
+Git LFS and Bubblewrap remain external programs in the full image.
+
 ### Walking directory trees
 
 `core/fs/tree_walk.rv` replaces direct uses of `walkdir` in `directory_tree`

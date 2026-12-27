@@ -25,11 +25,19 @@ sdk-linux-playground: $(LINUX_SDK_INPUTS) docs
 .PHONY: sdk-linux-full
 sdk-linux-full: build/rustv-linux-full-sdk.tar.gz
 
-build/rustv-linux-full-sdk.tar.gz: build/rustv-linux-sdk.tar.gz tools/package_engines.py \
+build/rustv-lfs: tools/document-engines/checkout.rv build/rustv1 build/sdk.version
+	build/rustv1 build $< -o $@
+
+.PHONY: check-lfs-checkout
+check-lfs-checkout: build/rustv-lfs
+	GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
+	    build/rustv1 test tools/document-engines/checkout.rv tests/programs/gitbox/lfs_checkout.rv
+
+build/rustv-linux-full-sdk.tar.gz: build/rustv-linux-sdk.tar.gz build/rustv-lfs tools/package_engines.py \
     tools/document-engines/Dockerfile
 	python3 tools/package_engines.py
 
 .PHONY: check-sdk-linux-full
-check-sdk-linux-full: sdk-linux-full
+check-sdk-linux-full: sdk-linux-full check-lfs-checkout
 	python3 tests/sdk/package_engines.py
 	python3 tests/sdk/full_sdk.py build/rustv-linux-full-sdk.tar.gz

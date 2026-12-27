@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Runs inside the full Linux SDK's Git sandbox. Keep stdout reserved for
+// the single checkout status consumed by core/lfs/lfs_checkout.rv.
+use std fs;
+use std process;
+use std text;
+
+// Read one bounded Git record. Preserve leading and trailing spaces in a
+// remote URL. Embedded newlines cannot represent one checkout identity.
+fn record(path root, list<text> words) -> result<text> {
+    let mut arguments = ["-C", fs.display(root)];
+    for word in words { push(arguments,word); }
+    let line = process.read_text(path("git"),arguments,65536)?;
+    let value = option_unwrap_or(text.strip_suffix(line,"\n"),line);
+    if text_contains(value,"\n") || text_contains(value,"\r") || text_contains(value,"\0") {
+        return err("expected one Git record");
+    }
+    ok(value)
+}
+
+// Drain the process even after the first line. This bounds retained
+// diagnostics for a large checkout and prevents a blocked child on exit.
+fn run_git(path root, list<text> words) -> result<bool> {
+    let mut arguments = [path("-C"),root];
+    for word in words { push(arguments,path(word)); }
+    let job = process.start_program(path("git"),arguments)?;
+    let mut output = false;
+    while let some(line) = process.next_line(job)? { output = true; }
+    if process.finish(job)? != 0 { return err("Git operation failed"); }
+    ok(output)
+}
+
+// An unfinished Git operation must not be advanced by a background update.
+fn busy(path root) -> result<bool> {
+    for marker in ["MERGE_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD","BISECT_LOG",
+                   "rebase-apply","rebase-merge","sequencer"] {
+        if fs.exists(fs.join(root,".git/"+marker))? { return ok(true); }
+    }
+    run_git(root,["status","--porcelain=v1","-z","--untracked-files=all"])
+}
+
+// Keep the two object IDs in the token. A branch or remote ref that
+// moves after fetch must be checked again before changing any files.
+fn update(path root, text phase, text branch) -> result<text> {
+    let head = if let ok(id) = record(root,["rev-parse","--verify","HEAD"]) {
+        id
+    } else { "unborn" };
+    let upstream = if let ok(name) = record(root,["rev-parse","--abbrev-ref",
+                                                    "--symbolic-full-name","@{upstream}"]) {
+        name
+    } else if head == "unborn" { "origin/"+branch } else { "" };
+    if upstream == "" { return ok("no_upstream "+branch); }
+    let ok(tip) = record(root,["rev-parse","--verify","refs/remotes/"+upstream+"^{commit}"])
+        else { return ok("no_upstream "+branch); };
+    let token = f"behind {branch} {head} {upstream} {tip}";
+    if phase != "fetch" && phase != token { return err("checkout changed after Git LFS fetch"); }
+    if head != "unborn" {
+        let counts = record(root,["rev-list","--left-right","--count",head+"..."+tip])?;
+        let pair = text_split(counts,"\t");
+        if list_len(pair) != 2 { return err("invalid Git revision counts"); }
+        let left = parse_int(pair[0])?;
+        let right = parse_int(pair[1])?;
+        if left != 0 {
+            if right != 0 { return ok("diverged "+upstream); }
+            return ok("ahead "+upstream);
+        }
+        if right == 0 { return ok("up_to_date"); }
+    }
+    if phase == "fetch" { return ok(token); }
+    if head == "unborn" {
+        run_git(root,["checkout","-B",branch,"--track",upstream])?;
+    } else {
+        run_git(root,["merge","--ff-only","--no-edit",tip])?;
+    }
+    ok("pulled")
+}
+
+// Re-read the selected remote on each invocation. Fetch and hydration
+// are the only phases that may need the sandbox's network transport.
+fn checkout(path root, text phase, text expected, text transport) -> result<text> {
+    if phase != "check" && phase != "fetch" && phase != "pull" && !text.starts_with(phase,"behind ") {
+        return err("unknown Git LFS checkout phase");
+    }
+    let branch = if let ok(value) = record(root,["symbolic-ref","--quiet","--short","HEAD"]) {
+        value
+    } else { "" };
+    let mut remote = "origin";
+    if branch != "" {
+        if let ok(value) = record(root,["config","--get","branch."+branch+".remote"]) {
+            remote = value;
+        }
+    }
+    if remote == "" || text.starts_with(remote,"-") { return err("invalid Git remote name"); }
+    let address = record(root,["remote","get-url","--",remote])?;
+    if expected != "" && (remote != "origin" || address != expected) { return ok("origin_mismatch"); }
+    if transport == "ssh" {
+        if expected == "" || address != expected { return err("missing expected SSH origin"); }
+    } else if transport != "http" || !(text.starts_with(address,"http://") || text.starts_with(address,"https://")) {
+        return err("unexpected Git LFS transport");
+    }
+    if phase == "pull" {
+        run_git(root,["lfs","pull",remote])?;
+        return ok("lfs_pulled");
+    }
+    if busy(root)? { return ok("dirty"); }
+    if branch == "" { return ok("detached"); }
+    if phase == "check" { return ok("ready"); }
+    if phase == "fetch" { run_git(root,["fetch","--",remote])?; }
+    update(root,phase,branch)
+}
+
+// The parent passes three independent arguments and accepts one status.
+fn main() -> result<unit> {
+    let input = args();
+    if list_len(input) != 3 { return err("expected phase, origin and transport"); }
+    print(checkout(path("."),fs.display(input[0]),fs.display(input[1]),fs.display(input[2]))?);
+    ok(())
+}

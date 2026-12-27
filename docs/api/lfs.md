@@ -2,6 +2,8 @@
 
 Use the full Linux SDK and an existing checkout with its own `.git` directory. Supply the exact expected origin URL. A status such as `dirty` or `origin_mismatch` is a successful inspection that prevented an update. See [Git operations](git.md) for repository access.
 
+When upgrading, use the `engines/` directory from the same full Linux SDK as your compiler. The sandbox runs the included `usr/bin/rustv-lfs` helper. An older directory without that program produces an error before updating the checkout.
+
 ## Check a checkout before updating
 
 Point `assets` and the example URL at a disposable public checkout. With no arguments this program only checks its state. Passing `sync` allows the SDK to fetch, fast-forward and download LFS content. Print the returned status even when the operation succeeds.

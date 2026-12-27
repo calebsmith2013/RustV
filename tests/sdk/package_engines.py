@@ -1,4 +1,4 @@
-"""Check the full SDK packager excludes the unused vulnerable executable."""
+"""Check the full SDK's executable exclusions and compiled checkout helper."""
 import io
 from pathlib import Path
 import runpy
@@ -20,6 +20,7 @@ with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     (root / "tools").mkdir()
     (root / "build").mkdir()
+    (root / "build/rustv-lfs").write_bytes(b"compiled fixture")
     script = root / "tools/package_engines.py"
     shutil.copyfile(source, script)
     with tarfile.open(root / "build/rustv-linux-sdk.tar.gz", "w:gz") as archive:
@@ -30,6 +31,7 @@ with tempfile.TemporaryDirectory() as temp:
         destination = command[command.index("--output") + 1].removeprefix("type=tar,dest=")
         with tarfile.open(destination, "w") as archive:
             for name in ("./usr/bin/pdfdetach", "./bin/pdfdetach",
+                         "./usr/bin/rustv-lfs", "./bin/rustv-lfs",
                          "./usr/bin/pdftotext", "./usr/share/doc/pdfdetach"):
                 add_file(archive, name, name.encode())
 
@@ -39,6 +41,10 @@ with tempfile.TemporaryDirectory() as temp:
     with tarfile.open(root / "build/rustv-linux-full-sdk.tar.gz", "r:gz") as archive:
         names = set(archive.getnames())
         assert "VERSION" in names
+        helper = "engines/usr/bin/rustv-lfs"
+        assert archive.getnames().count(helper) == 1 and "engines/bin/rustv-lfs" not in names
+        assert archive.getmember(helper).mode == 0o755
+        assert archive.extractfile(helper).read() == b"compiled fixture"
         assert "engines/usr/bin/pdfdetach" not in names
         assert "engines/bin/pdfdetach" not in names
         assert archive.extractfile("engines/usr/bin/pdftotext").read() == b"./usr/bin/pdftotext"

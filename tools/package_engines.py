@@ -15,7 +15,9 @@ private_state = {
 
 # pdfdetach is not used by RustV's PDF conversion and is affected by
 # CVE-2026-131842 in the Debian version shipped by the 0.0.9 full SDK.
-excluded_engine_files = {"usr/bin/pdfdetach", "bin/pdfdetach"}
+# The checkout program comes from our compiler, even if a future image
+# includes a file under that name.
+excluded_engine_files = {"usr/bin/pdfdetach", "bin/pdfdetach", "usr/bin/rustv-lfs", "bin/rustv-lfs"}
 
 root = Path(__file__).resolve().parents[1]
 build = root / "build"
@@ -50,6 +52,12 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
                 # SDK installs are unprivileged and mounted read-only inside the sandbox.
                 member.mode &= 0o1777
                 out.addfile(member, data)
+        helper = build / "rustv-lfs"
+        entry = tarfile.TarInfo("engines/usr/bin/rustv-lfs")
+        entry.size = helper.stat().st_size
+        entry.mode = 0o755
+        with helper.open("rb") as program:
+            out.addfile(entry, program)
         # Leave empty mount points for the networked Git client. No build-host
         # names or resolver configuration enter the installed runtime.
         for path in ("etc/hosts", "etc/resolv.conf"):

@@ -264,6 +264,9 @@ fn run(
     if !root.join("usr/bin/git-lfs").is_file() {
         return err("installed SDK does not include git-lfs".into());
     }
+    if !root.join("usr/bin/rustv-lfs").is_file() {
+        return err("Git LFS needs the matching full Linux SDK with rustv-lfs".into());
+    }
     let mut cmd = engine_sandbox(&root);
     cmd.args(["--dir", "/work", "--bind"])
         .arg(&checkout)
@@ -324,10 +327,7 @@ fn run(
             "/usr/bin/timeout",
             "--kill-after=5",
             "900",
-            "/bin/sh",
-            "-ec",
-            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/git/lfs_sync.sh")),
-            "rustv-lfs",
+            "/usr/bin/rustv-lfs",
             phase,
             expected,
             kind,

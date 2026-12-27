@@ -7,7 +7,7 @@ Public Git calls, history and working tree status connect
 - [git_public.rv](git_public.rv) selects the public transport and handles unsupported formats.
 - [git_history.rv](git_history.rv) bounds the time and output of history and search queries.
 - [git_status.rv](git_status.rv) reports branch, index and worktree changes.
-- [lfs.rv](lfs.rv) runs large-file phases using the available SDK helpers. See the [LFS API](../../../docs/api/lfs.md).
+- [lfs.rv](lfs.rv) starts the [RustV checkout helper](../../../tools/document-engines/checkout.rv) inside the full Linux SDK's Git sandbox. See the [LFS API](../../../docs/api/lfs.md).
 
 Run `python3 tools/contracts.py stdlib.git` to check repository operations.
 

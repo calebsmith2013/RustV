@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// All refs and objects live under a fresh temporary root. No phase here
+// opens a network connection or consults a user's checkout.
+use std fs;
+use std test;
+
+// Pick an explicit initial branch even on older Git configurations.
+fn init_checkout() -> result<fs.TempDir> {
+    let folder = fs.temporary()?;
+    run_git(folder.path,["init","-q","-b","main"])?;
+    run_git(folder.path,["remote","add","origin","https://example.invalid/project"])?;
+    ok(folder)
+}
+
+// Keep the author, signing policy and hook directory local to the fixture.
+fn commit_id(path root, text title) -> result<text> {
+    run_git(root,["-c","user.name=Fixture","-c","user.email=fixture@example.invalid",
+                  "-c","core.hooksPath=/dev/null","commit","-q","--no-gpg-sign",
+                  "--allow-empty","-m",title])?;
+    record(root,["rev-parse","--verify","HEAD"])
+}
+
+// Inspection never advances an unfinished or detached checkout.
+fn test_inspection() -> result<unit> {
+    let temp = init_checkout()?;
+    let root = temp.path;
+    let url = "https://example.invalid/project";
+    test.equal(checkout(root,"check",url,"http")?,"ready");
+    test.equal(checkout(root,"check",url+"/other","http")?,"origin_mismatch");
+    test.expect(is_err(checkout(root,"check","","ssh")),"SSH needs an expected origin");
+    test.expect(is_err(checkout(root,"check",url,"unknown")),"unknown transport");
+    test.expect(is_err(checkout(root,"reset",url,"http")),"unknown phase");
+    for name in ["MERGE_HEAD","REVERT_HEAD","CHERRY_PICK_HEAD","BISECT_LOG",
+                 "rebase-apply","rebase-merge","sequencer"] {
+        let marker = fs.join(root,".git/"+name);
+        test.expect(fs.create_text(marker,"")?,"new marker");
+        test.equal(checkout(root,"check",url,"http")?,"dirty");
+        fs.remove_file(marker)?;
+    }
+    let note = fs.join(root,"unfinished work");
+    test.expect(fs.create_text(note,"draft")?,"new file");
+    test.equal(checkout(root,"check",url,"http")?,"dirty");
+    fs.remove_file(note)?;
+    commit_id(root,"start")?;
+    run_git(root,["checkout","-q","--detach"])?;
+    test.equal(checkout(root,"check",url,"http")?,"detached");
+    ok(())
+}
+
+// Move refs locally in place of fetching from an external repository.
+fn test_checkout_progress() -> result<unit> {
+    let temp = init_checkout()?;
+    let root = temp.path;
+    let remote = "refs/remotes/origin/main";
+    test.equal(update(root,"fetch","main")?,"no_upstream main");
+    let first = commit_id(root,"first")?;
+    let second = commit_id(root,"second")?;
+    let third = commit_id(root,"third")?;
+    run_git(root,["update-ref",remote,first])?;
+    run_git(root,["update-ref","-d","refs/heads/main"])?;
+    let initial = "behind main unborn origin/main "+first;
+    test.equal(update(root,"fetch","main")?,initial);
+    test.equal(checkout(root,initial,"","http")?,"pulled");
+    test.equal(update(root,"fetch","main")?,"up_to_date");
+    run_git(root,["update-ref",remote,second])?;
+    let stale = update(root,"fetch","main")?;
+    test.equal(stale,"behind main "+first+" origin/main "+second);
+    run_git(root,["update-ref",remote,third])?;
+    test.expect(is_err(checkout(root,stale,"","http")),"tip moved");
+    test.equal(record(root,["rev-parse","HEAD"])?,first);
+    let token = update(root,"fetch","main")?;
+    test.equal(checkout(root,token,"","http")?,"pulled");
+    test.equal(record(root,["rev-parse","HEAD"])?,third);
+    test.expect(is_err(checkout(root,token,"","http")),"head moved");
+    run_git(root,["update-ref",remote,first])?;
+    test.equal(update(root,"fetch","main")?,"ahead origin/main");
+    run_git(root,["checkout","-q","-b","side",first])?;
+    let other = commit_id(root,"other")?;
+    test.equal(update(root,"fetch","side")?,"no_upstream side");
+    run_git(root,["update-ref",remote,other])?;
+    run_git(root,["checkout","-q","main"])?;
+    test.equal(update(root,"fetch","main")?,"diverged origin/main");
+    test.equal(record(root,["rev-parse","HEAD"])?,third);
+    ok(())
+}
