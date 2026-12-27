@@ -36,6 +36,24 @@ def lantern_sources(root=ROOT):
 
 FILE_TIME_SOURCES = [core_source(name) for name in ("calendar", "utc", "entry_times")]
 IDENTITY_SOURCES = [core_source(name) for name in ("file_identity", "temporary_unix", "unix_open")]
+def file_hosts():
+    """Return the exact source map shared with the native and command SDKs."""
+    base = ROOT / "stdlib/modules"
+    sources = (base / "command/bindings.list").read_text(encoding="utf-8").splitlines()
+    hosts = {}
+    for relative in sources:
+        if not re.fullmatch(r"(?:[a-z_]+/)+[a-z_]+\.rv", relative):
+            raise ValueError(f"invalid command adapter path {relative!r}")
+        path = base / relative
+        name = "host_" + path.stem
+        if name in hosts:
+            raise ValueError(f"duplicate command adapter {name}")
+        hosts[name] = path
+    return hosts
+
+
+FILE_HOST = file_hosts()
+
 # The synchronous seed contains only the adapters needed before the importer exists.
 VALUE_SEEDS = frozenset(("byte_storage", "byte_segments", "byte_pairs", "text_storage", "text_segments",
                          "iter_types", "seq_types", "stats_types", "text_types"))

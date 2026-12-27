@@ -1,0 +1,83 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// File handles share an open state. Callback handles are weak so returning a
+// copy or cancelling the callback cannot keep the file or staged output alive.
+use std::sync::{Arc, Mutex, Weak};
+
+type Shared<T> = Arc<Mutex<option<T>>>;
+
+pub(crate) enum Handle<T> {
+    Owner(Shared<T>),
+    Scoped(Weak<Mutex<option<T>>>, Weak<()>),
+}
+
+impl<T> Clone for Handle<T> {
+    // Share an owner or copy the weak references of a scoped handle.
+    fn clone(&self) -> Self {
+        match self {
+            Self::Owner(state) => Self::Owner(state.clone()),
+            Self::Scoped(state, lifetime) => Self::Scoped(state.clone(), lifetime.clone()),
+        }
+    }
+}
+
+impl<T> Handle<T> {
+    // Place an open resource in shared state owned by the handle.
+    pub(super) fn new(T value) -> Self {
+        Self::Owner(Arc::new(Mutex::new(some(value))))
+    }
+
+    // Lend weak access tied to both the resource and the callback lifetime.
+    pub(super) fn scoped(&self, &Arc<()> lifetime) -> Self {
+        let Self::Owner(state) = self else {
+            unreachable!("scope starts with a fresh owner")
+        };
+        Self::Scoped(Arc::downgrade(state), Arc::downgrade(lifetime))
+    }
+
+    // Resolve a live owner or loan and report a closed handle if either has expired.
+    pub(super) fn state(&self, &str closed) -> result<Shared<T>, text> {
+        match self {
+            Self::Owner(state) => ok(state.clone()),
+            // An in-flight operation may still hold the state after the
+            // scope ends. The separate token prevents starting another.
+            Self::Scoped(state, lifetime) => {
+                let state = ok_or(state.upgrade(), closed)?;
+                ok_or(lifetime.upgrade(), closed)?;
+                ok(state)
+            }
+        }
+    }
+
+    // Remove the resource from an owning handle for a terminal operation.
+    pub(super) fn take(&self) -> result<option<T>, text> {
+        let Self::Owner(state) = self else {
+            return err("only the enclosing I/O scope can close this handle".into());
+        };
+        ok(state.lock().map_err(|e| e.to_string())?.take())
+    }
+}
+
+// A callback can consume its captures and return a value that is not Clone.
+// RustV selects the lifetime of the scope and its final operation. Keep the
+// Rust result here until cleanup has succeeded. A named action lets the
+// compiler prove Send for a sendable callback suspended inside the scope.
+pub(super) struct Loan<F, T, H> {
+    pub option<F> run,
+    pub option<T> result,
+    pub fn(H, &Arc<()>) -> H lend,
+}
+
+impl<F, T, H> rustv_std::RvAction<(H,), result<(), text>> for Loan<F, T, H>
+where
+    F: AsyncFnOnce(H) -> result<T, text>,
+{
+    // Lend the handle to the callback and preserve its returned value until cleanup.
+    async fn rv_invoke(&mut self, (owner,): (H,)) -> result<(), text> {
+        let lifetime = Arc::new(());
+        let handle = (self.lend)(owner, &lifetime);
+        let run = self.run.take().expect("one I/O callback");
+        self.result = some(await_rust(run(handle))?);
+        ok(())
+    }
+}

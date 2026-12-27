@@ -1,0 +1,258 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Linux descriptor ownership and blocking I/O for core/fs/inotify.rv.
+use super::{Change, Events};
+mod inotify {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_inotify.rs"));
+}
+use std::{
+    collections::BTreeMap,
+    net::Shutdown,
+    fs::File,
+    os::unix::net::UnixStream,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    thread,
+};
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/inotify.rs"));
+
+// Create the Linux watcher source and initialize its stopping state.
+fn open() -> result<File, text> {
+    inotify::open().map_err(|e| e.to_string())
+}
+
+struct Listener {
+    UnixStream stop,
+    host::Source source,
+    thread::JoinHandle<()> handle,
+}
+
+impl Listener {
+    // Signal shutdown and finish the reader associated with this source.
+    fn stop(self) {
+        self.source.stopping.store(true, Ordering::Release);
+        let _ = self.stop.shutdown(Shutdown::Both);
+        let _ = self.handle.join();
+    }
+}
+
+pub(super) struct State {
+    option<File> initial,
+    map<PathBuf, bool> paths,
+    option<Listener> reader,
+    Arc<Events> events,
+}
+
+impl State {
+    // Reserve an initial inotify source for the watcher's first installation.
+    pub(super) fn new(Arc<Events> events) -> result<Self, text> {
+        ok(Self {
+            initial: some(open()?),
+            paths: BTreeMap::new(),
+            reader: none(),
+            events,
+        })
+    }
+
+    // Reconcile the selected roots or stop the reader when no paths remain.
+    pub(super) fn install(&mut self, map<PathBuf, bool> paths) -> result<bool, text> {
+        if is_empty(paths) {
+            if let some(reader) = self.reader.take() {
+                reader.stop();
+            }
+            clear(self.paths);
+            return ok(false);
+        }
+        if let some(reader) = &self.reader {
+            if self.paths == paths
+                && !reader.source.stale.load(Ordering::Acquire)
+                && !reader.handle.is_finished()
+            {
+                return ok(true);
+            }
+        }
+
+        // Prepare a complete replacement before switching readers. A missing
+        // root or a descriptor limit leaves the previous subscription intact.
+        let fd = match self.initial.take() {
+            some(fd) => fd,
+            none() => open()?,
+        };
+        let (stop, wake) = UnixStream::pair().map_err(|e| e.to_string())?;
+        let source = Arc::new(host::Input {
+            fd,
+            wake,
+            events: self.events.clone(),
+            stale: AtomicBool::new(false),
+            stopping: AtomicBool::new(false),
+        });
+        let nodes = rustv::rv_register(source.clone(), paths.clone().into())?;
+        let input = source.clone();
+        let handle = thread::Builder::new()
+            .name("rustv-watch".into())
+            .spawn(move || {
+                if let err(reason) = rustv::rv_listen(input.clone(), nodes) {
+                    if !input.stopping.load(Ordering::Acquire) {
+                        input.stale.store(true, Ordering::Release);
+                        push(input.events, Change::rescan(reason));
+                    }
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        if let some(old) = self.reader.replace(Listener {
+            stop,
+            source,
+            handle,
+        }) {
+            old.stop();
+        }
+        self.paths = paths;
+        ok(true)
+    }
+}
+
+impl Drop for State {
+    // Stop the active Linux reader when the watcher state is released.
+    fn drop(&mut self) {
+        if let some(reader) = self.reader.take() {
+            reader.stop();
+        }
+    }
+}
+
+mod host {
+    use super::rustv::{rv_Event, RvList};
+    use super::*;
+    use std::{ffi::OsStr, fs, io::{self, Read}, os::unix::ffi::OsStrExt};
+
+    pub(crate) type Source = Arc<Input>;
+
+    pub(crate) struct Input {
+        pub(super) File fd,
+        pub(super) UnixStream wake,
+        pub(super) Arc<Events> events,
+        pub(super) AtomicBool stale,
+        pub(super) AtomicBool stopping,
+    }
+
+    // Register a path for notifications while the reader is still running.
+    pub(super) fn rv_attach(
+        Source source,
+        PathBuf name,
+        bool root,
+    ) -> result<option<(int, bool)>, text> {
+        if source.stopping.load(Ordering::Acquire) {
+            return err("watch closed".into());
+        }
+        let mask = rustv::rv__inotify_mask(root) as u32;
+        match inotify::attach(&source.fd, &name, mask) {
+            ok(id) => ok(some((id, !root || name.is_dir()))),
+            err(error) => {
+                let code = error.raw_os_error().unwrap_or_default();
+                if rustv::rv__inotify_skip(root, std::env::consts::ARCH.into(), code as int) {
+                    return ok(none());
+                }
+                err(format!("{}: {error}", name.display()))
+            }
+        }
+    }
+
+    // Release the specified native watch through the inotify adapter.
+    pub(super) fn rv_detach(Source source, int id) {
+        inotify::detach(&source.fd, id);
+    }
+
+    // Enumerate child directories for recursive watch registration.
+    pub(super) fn rv_folders(PathBuf name) -> result<RvList<PathBuf>, text> {
+        let mut children = Vec::new();
+        let stream = match fs::read_dir(&name) {
+            ok(stream) => stream,
+            err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return ok(RvList::new(children));
+            }
+            err(e) => return err(format!("{}: {e}", name.display())),
+        };
+        for item in stream {
+            let item = item.map_err(|e| e.to_string())?;
+            match item.file_type() {
+                ok(kind) if kind.is_dir() => push(children, item.path()),
+                ok(_) => {}
+                err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                err(e) => return err(format!("{}: {e}", item.path().display())),
+            }
+        }
+        ok(RvList::new(children))
+    }
+
+    // Check whether a path is equal to or beneath the selected base.
+    pub(super) fn rv_under(PathBuf name, PathBuf base) -> bool {
+        name.starts_with(base)
+    }
+
+    // Append the event's optional entry name to the watched directory.
+    pub(super) fn rv_joined(mut PathBuf base, PathBuf name) -> PathBuf {
+        if !is_empty(name.as_os_str()) {
+            push(base, name);
+        }
+        base
+    }
+
+    // Forward a classified change or a rescan request to the shared event queue.
+    pub(super) fn rv_deliver(
+        Source source,
+        text kind,
+        RvList<PathBuf> names,
+        text message,
+    ) {
+        if kind == "rescan" {
+            source.stale.store(true, Ordering::Release);
+        }
+        push(source.events, Change {
+            p_kind: kind,
+            p_paths: rustv_std::RvList::from_shared(names.into_shared()),
+            p_message: message,
+        });
+    }
+
+    // Poll the cancellation socket alongside inotify. A single bounded
+    // kernel read per turn keeps shutdown responsive during event floods.
+    pub(super) fn rv_receive(Source source) -> result<option<RvList<rv_Event>>, text> {
+        rustv::rv__inotify_receive(
+            || {
+                match crate::unix_poll::watch(&source.wake, &source.fd) {
+                    err(e) if e.kind() == io::ErrorKind::Interrupted => ok(none()),
+                    err(e) => err(e.to_string()),
+                    ok((stop, ready)) => ok(some((
+                        stop || source.stopping.load(Ordering::Acquire),
+                        ready,
+                    ))),
+                }
+            },
+            || {
+                let mut bytes = [0u8; 32 * 1024];
+                let data = match (&source.fd).read(&mut bytes) {
+                    ok(n) => &bytes[..n],
+                    err(e) if matches!(e.kind(), io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock) => {
+                        return ok(none());
+                    }
+                    err(e) => return err(e.to_string()),
+                };
+                rustv::rv__inotify_batch(
+                    len(data) as int,
+                    cfg!(target_endian = "little"),
+                    |i| u64::from(data[i as usize]),
+                    |start, end| PathBuf::from(OsStr::from_bytes(&data[start as usize..end as usize])),
+                ).map(Some)
+            },
+        )
+    }
+}

@@ -29,7 +29,7 @@ Stream files, terminal input and local messages. Import with `use std io;`.
 
 [`io.rv`](io.rv) [`io_frame.rv`](io_frame.rv) [`io_read.rv`](io_read.rv) [`io_write.rv`](io_write.rv)
 
-The [SDK adapter](../../stdlib/modules/io.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/io/io_adapter.rv) links the implementation to the native runtime.
 
 ## Tests
 

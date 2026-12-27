@@ -7,7 +7,7 @@ byte slices until the caller asks for text.
 [Streaming I/O](stream.rv) connects a blocking reader or staged writer to
 the parser. Copies of a handle share a cursor or encoder. Finishing
 takes the encoder once, flushes its output and returns the writer for
-publication. A failed batch closes every copy. The [typed binding](csv_typed.rs)
+publication. A failed batch closes every copy. The [typed binding](csv_typed.rv)
 connects generated record fields to column positions and defaults.
 
 Read [the CSV guide](../../../docs/api/csv.md) or run

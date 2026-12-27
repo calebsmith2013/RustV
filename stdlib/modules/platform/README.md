@@ -2,8 +2,8 @@
 
 The platform adapters cover [desktop helpers](desktop.py),
 [tray actions](desktop_tray.py), [service integration](service_shell.rs)
-and [private state](private_state.rs). Windows uses separate
-[argument](windows_arguments.rs) and [state](private_state_windows.rs)
+and [private state](private_state.rv). Windows uses separate
+[argument](windows_arguments.rv) and [state](private_state_windows.rv)
 handling. [File and pipe ownership checks](windows_private.rv) share
 [native declarations](windows_security.rv) across Windows profiles.
 The standalone kit uses named pipes for local messages. Hosted builds
@@ -23,12 +23,12 @@ cancellation socket and the inotify descriptor, even during event floods.
 The [socket readiness queue](socket_ready.rv) watches pending operations
 through [Unix poll](unix_poll.rv) or [Windows WSAPoll](windows_poll.rv).
 A control stream interrupts the wait when registrations change. Rebuild
-with `make build/socket_ready.rs`. The [unit tests](../tests/unit/socket_ready.rs)
+with `make build/socket_ready.rs`. The [unit tests](../../../tests/programs/runtime/adapters/socket_ready.rv)
 exercise cancellation, hangups, TCP listeners and UDP on both systems.
 
-[Local connections](unix_dial.rs) open Unix streams without blocking a task. Check the address layout and flags with `cc -fsyntax-only tests/programs/runtime/unix_process.c`.
+[Local connections](unix_dial.rv) open Unix streams without blocking a task. Check the address layout and flags with `cc -fsyntax-only tests/programs/runtime/unix_process.c`.
 
-[Named pipe operations](pipe_jobs.rv) use the [Windows completion port](windows_pipe.rs).
+[Named pipe operations](pipe_jobs.rv) use the [Windows completion port](windows_pipe.rv).
 Keep pending buffers until the system returns their completion packet.
 See [CancelIoEx](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-cancelioex)
 and [GetQueuedCompletionStatus](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueuedcompletionstatus).

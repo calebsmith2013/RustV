@@ -58,6 +58,8 @@ entries are ready.
 
 ## Standard library ports
 
+- File, stream, process, typed CSV and local transport adapters now live in [native RustV sources](../stdlib/modules/command/bindings.list). Both hosted and standalone builds use those files. The Unix connection worker is a distinct source for targets without a native nonblocking address layout. Keep the four private transport fixtures under `tests/programs/runtime/adapters/`. The bootstrap still translates native sources for the backend and the adapters still invoke platform services.
+
 - `core/runtime/service_policy.rv` quotes Windows timer arguments as UTF-16, including unpaired surrogates. Keep trailing backslashes and embedded quotes round-trippable through `core/cli/windows_arguments.rv`. Run `python3 tools/contracts.py stdlib.windows_arguments`. `stdlib/modules/platform/service_shell.rs` uses the Windows SDK layout of [IShellLinkW](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nn-shobjidl_core-ishelllinkw) and [IPersistFile](https://learn.microsoft.com/en-us/windows/win32/api/objidl/nn-objidl-ipersistfile). Release both interfaces before [balancing COM initialization](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-coinitializeex). Use the SDK GUIDs from `uuid` and the apartment routines from `ole32`. `_shortcut_check` rejects non-files and entries above 64 KiB before invoking the Shell. On Windows run `python tests/library/service_shell.py` without a vendor mirror. It reads and writes a temporary file without installing a shortcut.
 
 - `core/service/service.rv` owns timer management and rollback. `core/runtime/service_policy.rv` compares jobs, computes monotonic deadlines and escapes desktop and LaunchAgent arguments. `core/runtime/service_json.rv` reads and writes the existing UTF-8 schedule format. The worker in `stdlib/modules/service.rs` acknowledges startup before taking the control lock. `_worker_handshake` checks the shared newline-terminated message against a single ten-second monotonic budget. Unix supplies polling and Windows supplies a timed channel. Test interrupted waits with a simulated clock in `tests/contracts/stdlib/service.rv`. Keep the check and spawn together under that lock, then release it before waiting. Run `python3 tools/contracts.py stdlib.service --stage 2` and `python3 tests/library/service_schedule.py`.
@@ -154,15 +156,15 @@ See `stdlib/modules/bytes/byte_search.rv` and `tests/sdk/shared_sync.py`.
 
 - `core/fs/fs_read.rv` drives streaming digests with bounded reads. `none()` retries an interruption and `some(0)` ends the stream. Keep the little-endian scoped stamp format compatible with `tests/stages/digests.py`. Run `python3 tests/stages/digests.py` to check both algorithms and the platform-specific metadata layout.
 
-- `core/fs/fs_write.rv` verifies a newly reserved workspace against its live handle before returning it or starting a tree copy. `core/fs/file_identity.rv` owns the exclusive-create loop, random suffix formatting and cleanup decision. The write module also checks the descriptor type before requesting a file or directory lock. The host opens once and both steps refer to that handle. Keep the Linux no-follow flags and non-truncating file open in `stdlib/modules/fs/fs_write.rs`. Run `python3 tools/contracts.py stdlib.fs_policy stdlib.fs` for failure ordering, release and reacquisition.
+- `core/fs/fs_write.rv` verifies a newly reserved workspace against its live handle before returning it or starting a tree copy. `core/fs/file_identity.rv` owns the exclusive-create loop, random suffix formatting and cleanup decision. The write module also checks the descriptor type before requesting a file or directory lock. The host opens once and both steps refer to that handle. Keep the Linux no-follow flags and non-truncating file open in `stdlib/modules/fs/fs_write.rv`. Run `python3 tools/contracts.py stdlib.fs_policy stdlib.fs` for failure ordering, release and reacquisition.
 
-- `core/fs/watch_queue.rv` owns the bounded notification queue for every watcher backend. Move the two stacks through the synchronous RustV calls under the same mutex so pending edits need no deep copy. `stdlib/modules/fs/watch_events.rs` wakes another waiter only when a single-event read leaves work. Check both consumption modes with `python3 tools/contracts.py stdlib.watch_queue`. `tests/programs/storage/watch_events.rs` also checks the native stream and the portable snapshot backend.
+- `core/fs/watch_queue.rv` owns the bounded notification queue for every watcher backend. Move the two stacks through the synchronous RustV calls under the same mutex so pending edits need no deep copy. `stdlib/modules/fs/watch_events.rv` wakes another waiter only when a single-event read leaves work. Check both consumption modes with `python3 tools/contracts.py stdlib.watch_queue`. `tests/programs/storage/watch_events.rs` also checks the native stream and the portable snapshot backend.
 
-- `core/fs/fs_lexical.rv` reads native units through a bounded callback. Return offsets into the original spelling. Only `display` and `to_text` decode names. Both use the shared byte decoder on Unix and `_wide_point` for Windows wide names. Run `python3 tools/contracts.py stdlib.fs_lexical stdlib.hash --stage 2` together. A bare callback named `read` would resolve to `hash_files.rv`'s declaration in that batch. `relative_to` compares components, whereas `os_equal` compares raw units. An empty prefix leaves even a leading dot unchanged. For joins, distinguish bare drives, rooted children without a drive, replacement prefixes and verbatim Windows paths. `append_os` keeps even an absolute suffix literal. `tests/programs/storage/native_paths.rs` compares the actual native spellings with the platform library, including raw OS names. `stdlib/modules/fs/fs_lexical.rs` supplies Unix bytes or Windows wide units, including isolated surrogates, and recognizes platform prefixes. Exercise the offset rules and the public adapters with `python3 tools/contracts.py stdlib.fs_lexical`. Register new fragments in both `mk/library.mk` and `tools/build_portable_sdk.py`.
+- `core/fs/fs_lexical.rv` reads native units through a bounded callback. Return offsets into the original spelling. Only `display` and `to_text` decode names. Both use the shared byte decoder on Unix and `_wide_point` for Windows wide names. Run `python3 tools/contracts.py stdlib.fs_lexical stdlib.hash --stage 2` together. A bare callback named `read` would resolve to `hash_files.rv`'s declaration in that batch. `relative_to` compares components, whereas `os_equal` compares raw units. An empty prefix leaves even a leading dot unchanged. For joins, distinguish bare drives, rooted children without a drive, replacement prefixes and verbatim Windows paths. `append_os` keeps even an absolute suffix literal. `tests/programs/storage/native_paths.rs` compares the actual native spellings with the platform library, including raw OS names. `stdlib/modules/fs/fs_lexical.rv` supplies Unix bytes or Windows wide units, including isolated surrogates, and recognizes platform prefixes. Exercise the offset rules and the public adapters with `python3 tools/contracts.py stdlib.fs_lexical`. Register new fragments in both `mk/library.mk` and `tools/build_portable_sdk.py`.
 
 - `core/fs/fs_paths.rv` retries interrupted read-only lookups. Map missing targets to `false` only for `exists` and leave Windows sharing checks to the OS adapter. Run deletion once even on an interruption. `create_dirs` walks missing ancestors by offsets from `fs_lexical` and retries them from the top down. Treat a collision as success only after confirming the entry is a directory. `tests/contracts/stdlib/fs_policy.rv` injects these failures and `tests/contracts/stdlib/fs.rv` exercises real entries.
 
-- `core/fs/fs_paths.rv` checks relative paths, builds sibling names, classifies entries, masks Unix modes and sorts both directory views. `walk_regular` keeps one native directory cursor and uses a RustV stack for pending folders. Skip keys apply to folder names only. `core/fs/fs_read.rv` checks bounded, scoped and stamped reads and advances the block search. Native workers open handles, check identities and retain OS errors. `core/fs/fs_paths.rv` keeps native paths when sorting entries and classifies links first. `core/fs/fs_write.rv` orders staging, mode selection, stamped removal, publication and directory sync. For `update_text`, compare the old bytes even when the stamp matches. Keep the publication lock through the final verification and rename, outside user callbacks. Keep its temporary directory checks under the same worker lock through the rename or disposal. `core/fs/fs.rv` checks the destination before running a builder and publishes only on success. Use the same bounded copy and source checks for a single file and each file in a tree. Require both descriptor and pathname to match before setting the mode. Check `python3 tests/stages/file_ops.py` and `python3 tools/contracts.py stdlib.fs_policy stdlib.filesystem`. `core/fs/fs.rv` selects watch roots. On Linux and Android, `core/fs/inotify.rv` tracks recursive directories and classifies kernel events. `stdlib/modules/fs/watch_linux.rs` owns descriptors, directory reads and thread lifetime. On Windows, `core/fs/watch_windows.rv` decodes names and pairs renames. `stdlib/modules/fs/watch_windows.rs` manages the completion port and directory handles. On macOS, `core/fs/fsevents.rv` filters event paths and maps combined changes. `stdlib/modules/fs/watch_apple.rs` owns the FSEvents stream. On other targets, `core/fs/watch_snapshot.rv` walks and compares metadata. `watch_bsd.rs` wakes it on vnode changes. The SDK retired `notify` and 30 other archives. `python3 tests/sdk/vendor_sources.py` checks target-specific resolution before `make compiler` checks the actual artifacts. See [file notifications](library.md#file-notifications).
+- `core/fs/fs_paths.rv` checks relative paths, builds sibling names, classifies entries, masks Unix modes and sorts both directory views. `walk_regular` keeps one native directory cursor and uses a RustV stack for pending folders. Skip keys apply to folder names only. `core/fs/fs_read.rv` checks bounded, scoped and stamped reads and advances the block search. Native workers open handles, check identities and retain OS errors. `core/fs/fs_paths.rv` keeps native paths when sorting entries and classifies links first. `core/fs/fs_write.rv` orders staging, mode selection, stamped removal, publication and directory sync. For `update_text`, compare the old bytes even when the stamp matches. Keep the publication lock through the final verification and rename, outside user callbacks. Keep its temporary directory checks under the same worker lock through the rename or disposal. `core/fs/fs.rv` checks the destination before running a builder and publishes only on success. Use the same bounded copy and source checks for a single file and each file in a tree. Require both descriptor and pathname to match before setting the mode. Check `python3 tests/stages/file_ops.py` and `python3 tools/contracts.py stdlib.fs_policy stdlib.filesystem`. `core/fs/fs.rv` selects watch roots. On Linux and Android, `core/fs/inotify.rv` tracks recursive directories and classifies kernel events. `stdlib/modules/fs/watch_linux.rv` owns descriptors, directory reads and thread lifetime. On Windows, `core/fs/watch_windows.rv` decodes names and pairs renames. `stdlib/modules/fs/watch_windows.rv` manages the completion port and directory handles. On macOS, `core/fs/fsevents.rv` filters event paths and maps combined changes. `stdlib/modules/fs/watch_apple.rv` owns the FSEvents stream. On other targets, `core/fs/watch_snapshot.rv` walks and compares metadata. `watch_bsd.rs` wakes it on vnode changes. The SDK retired `notify` and 30 other archives. `python3 tests/sdk/vendor_sources.py` checks target-specific resolution before `make compiler` checks the actual artifacts. See [file notifications](library.md#file-notifications).
 
 - `core/regex/regex_*.rv` implements all 11 regex calls. `stdlib/modules/regex/replace.rv` lends the RustV record loop two callbacks under the native stream locks. Call the synchronous I/O helpers on these borrowed buffers. Re-entering the public worker could lock the same handle twice. Check byte delimiters, split matches and unterminated records with `python3 tests/library/streams.py`. The SDK and playground no longer resolve `regex`. Removing the audio build dependencies retired `bindgen` and the remaining regex archives. See [regular expressions](library.md#regular-expressions).
 
@@ -425,7 +427,7 @@ staged comparisons and hash workers. `stdlib/modules/io/input_blocks.rv` preserv
 the native error and drains WAV metadata or a child diagnostic without
 allocating the skipped bytes. Only an optional block may be absent at EOF.
 Check `stdlib.io_policy` and the `input_tests` module of `rustv_modules`.
-`stdlib/modules/io/io_stream.rs` lends one buffered slice at a time,
+`stdlib/modules/io/io_stream.rv` lends one buffered slice at a time,
 optionally copies it and consumes just that prefix under the same lock.
 For lines, prompts and delimited records, `_collect_parts` also stops
 on a delimiter. `core/bytes/bytes.rv` searches the borrowed prefix with
@@ -449,7 +451,7 @@ a prefix limit. Keep one byte buffer until EOF, then validate UTF-8
 once. The release of the cursor lock need not wait for decoding.
 `seek` rejects offsets above the signed range before any OS call.
 Check `python3 tools/contracts.py stdlib.io stdlib.io_policy`. The adapter
-in `stdlib/modules/io/io_stream.rs` holds the cursor lock across retries and
+in `stdlib/modules/io/io_stream.rv` holds the cursor lock across retries and
 seek fallback and keeps native errors intact. RustV uses the last two
 bytes to remove LF or CRLF without a second allocation. Passing `none()`
 to the record callback discards through the next delimiter. A background
@@ -465,7 +467,7 @@ can return non-Clone types. Check `python3 tests/stages/io_scopes.py`
 including callback cancellation.
 
 `core/io/io_write.rv` checks staged destinations, masks modes and orders each
-operation through directory sync. `stdlib/modules/io/io_writer.rs` takes the
+operation through directory sync. `stdlib/modules/io/io_writer.rv` takes the
 owner once and holds the temporary handle until the rename. Take it before
 the first cancellation check to invalidate every copy. Check again after
 file sync. Never report cancellation after publication. Native errors
@@ -479,8 +481,8 @@ Run
 `python3 tools/contracts.py stdlib.io stdlib.output_steps` and `python3 tests/library/streams.py`.
 
 `core/io/io_frame.rv` advances a local stream by one buffered slice at a time.
-The reader in `stdlib/modules/net/local_frames.rs` lends access to its bytes,
-retains data after LF and holds the lock and timeout for one message. `_local_page` commits a complete line only. A timeout or small limit keeps the prefix for another attempt. An invalid UTF-8 line is consumed once. Exercise a split character in `stdlib/modules/tests/unit/local_input.rs`.
+The reader in `stdlib/modules/net/local_frames.rv` lends access to its bytes,
+retains data after LF and holds the lock and timeout for one message. `_local_page` commits a complete line only. A timeout or small limit keeps the prefix for another attempt. An invalid UTF-8 line is consumed once. Exercise a split character in `tests/programs/runtime/adapters/local_input.rv`.
 The same RustV source drives the stdin relay on Unix and Windows. A
 short write advances only the sent prefix. `none()` retries the current
 window. Hold the pipe writer across a partial block, then release it
@@ -495,7 +497,7 @@ distinguishes absent and refused addresses from a busy pipe or Unix
 listener. Use `rustv_std::budget::pause` for the retry delay so both
 standalone and hosted callers use their own clock. On the Linux and Android architectures checked in
 `tests/programs/runtime/unix_process.c` and on Apple targets, use
-`stdlib/modules/platform/unix_dial.rs` for nonblocking opens and live
+`stdlib/modules/platform/unix_dial.rv` for nonblocking opens and live
 listener probes. Wait for writability and check the socket error after
 an in-progress connect. Other Unix ABIs open a native stream on a RustV worker and set it nonblocking before use. The OS can finish the initial connection after the caller times out. The
 adapter wraps one timer around the entire `local_connect` retry
@@ -534,7 +536,7 @@ RustV jobs and blocking workers. Verify the locked SDK and mirror with
 `python3 tests/sdk/vendor_sources.py` before adding network dependencies. Cover address order, refusal and IPv6 in
 `tests/unit/tcp_stream.rs`. Other
 targets without a polling adapter retry nonblocking operations on a timer.
-Exercise `stdlib/modules/tests/unit/socket_ready.rs` and
+Exercise `tests/programs/runtime/adapters/socket_ready.rv` and
 `python3 tools/contracts.py stdlib.net stdlib.net_lifetime`. Readiness can race another
 caller. Always retry the operation in the task. Dropping a wait unregisters
 its ticket and interrupts the watcher, without accepting a peer. The same queue wakes local stream reads and
@@ -553,7 +555,7 @@ the completion packet arrives, including on synchronous success. Only a
 failed submission or `ERROR_PIPE_CONNECTED` bypasses the queue. Keep the
 per-user descriptor and owner check in `windows_private.rv`. Verify the
 ABI with `tests/programs/runtime/private_layout.c` and exercise the
-completion and disconnect races in `stdlib/modules/tests/unit/local_pipe.rs`.
+completion and disconnect races in `tests/programs/runtime/adapters/local_pipe.rv`.
 
 Run `python3 tests/stages/io_scopes.py` and `python3 tests/library/streams.py`.
 `local_frames.rs` lends the pinned operation to each policy through
@@ -567,7 +569,7 @@ a connected pair and split frames with
 Validate size, allocate the channel and open the input before launch so
 setup errors reach the caller. Check closure before each read, release
 the worker before each send and stop after one terminal error. The host
-in `stdlib/modules/fs/file_stream.rs` supplies a bounded line reader and
+in `stdlib/modules/fs/file_stream.rv` supplies a bounded line reader and
 attaches the scheduled job to the receiver in `task/task_channels.rv`.
 Only share the job with reader clones so that dropping the last one
 aborts it. Explicit close seals the queue before cancellation to preserve
@@ -659,7 +661,7 @@ Keep the production targets in `mk/library.mk` and
 `tools/sdk_packages.py:TEMPORARY_HOST` together. A 0.0.2 kit needs
 these same handles when installing SQLite storage for the first time.
 Keep `fs.build_dir` in `ADAPTER_SIGNATURES`. Its public single-use
-callback in `stdlib/modules/fs/fs_directory.rs` wraps the stateful
+callback in `stdlib/modules/fs/fs_directory.rv` wraps the stateful
 callback in `core/fs/fs.rv`. Check the labels with `python3 tools/standard_signatures.py`
 and `python3 tests/stages/standard_labels.py`.
 The same guard covers the Git clone, LFS, document and service scratch
@@ -673,7 +675,7 @@ to the live handle and resolve both sides of `rustv_temp::publish_new`
 from that parent through `/proc/self/fd`. A failed recovery must leave
 the quarantine intact. Check `stdlib.directory_batch` and the Linux
 `prune_handles` and `receipt_files` tests in `gitbox_storage`.
-Scoped Unix reads in `stdlib/modules/fs/scoped_fs.rs` share `open_at`
+Scoped Unix reads in `stdlib/modules/fs/scoped_fs.rv` share `open_at`
 with the pressure reader. `open_under` first validates every native
 component, then `_scoped_walk` requires intermediate directories and
 stops on the first failed open. Check `tests/programs/storage/native_paths.rs`
@@ -816,7 +818,7 @@ functions with the host across all scalars and malformed inputs.
 `core/bytes/bytes.rv` and `core/text/text.rv` with constant extra space.
 It checks eight possible end bytes per word and falls back to the linear
 matcher for frequent candidates. Keep the high-bit tests independent
-across lanes and never load an incomplete word. `stdlib/modules/fs/stamped_read.rs`
+across lanes and never load an incomplete word. `stdlib/modules/fs/stamped_read.rv`
 prepares a pattern once per file and carries enough bytes across reads.
 The reversed readers handle the last match without reversing either buffer.
 Transitive dependencies still use the mirrored `memchr` package.

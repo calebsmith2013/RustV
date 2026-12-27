@@ -44,6 +44,9 @@ def main():
     assert not functions["encoding"]["other"]
     assert len(functions["crypto"]["rustv"]) == 11 and not functions["crypto"]["other"]
     assert not {"crypto.SigningKey", "crypto.Sealed"} & {item["name"] for item in api}
+    # fs re-exports watch, which forwards only Change from its private queue.
+    assert records["fs.Change"] == ["text kind", "list<path> paths", "text message"]
+    assert "fs.Events" not in records
     assert records["task.ReadSlot"] == ["int revision", "option<T> value"]
     cache = next(item for item in api if item["name"] == "task.cache_get")
     assert cache["types"] == ["task.Cache<T>", "text"] and cache["returns"] == "option<T>", cache

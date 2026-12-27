@@ -1,0 +1,326 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// FSEvents owns the native event source and dispatches onto a serial queue.
+use super::{Change, Events};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::{c_char, c_void, CStr, CString, OsStr},
+    os::unix::ffi::OsStrExt,
+    path::PathBuf,
+    ptr,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/fsevents.rs"));
+
+mod host {
+    use super::PathBuf;
+    // Remove one path component and return none at the root.
+    pub(super) fn rv_parent(mut PathBuf path) -> option<PathBuf> {
+        pop(path).then_some(path)
+    }
+}
+
+type Ref = *const c_void;
+type Handle = *mut c_void;
+#[repr(C)]
+struct Context {
+    isize version,
+    Handle info,
+    unsafe extern "C" fn(Ref) -> Ref retain,
+    unsafe extern "C" fn(Ref) release,
+    option<unsafe extern "C" fn(Ref) -> Ref> description,
+}
+type Callback =
+    unsafe extern "C" fn(Ref, Handle, usize, *const *const c_char, *const u32, *const int);
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    static kCFTypeArrayCallBacks: c_void;
+    // Allocate the mutable Core Foundation array of watch roots.
+    fn CFArrayCreateMutable(Ref allocator, isize capacity, Ref callbacks) -> Handle;
+    // Append a retained path object to the watch array.
+    fn CFArrayAppendValue(Handle array, Ref value);
+    // Convert a native file name to a Core Foundation string.
+    fn CFStringCreateWithFileSystemRepresentation(Ref allocator, *const c_char name) -> Ref;
+    // Release an owned Core Foundation reference.
+    fn CFRelease(Ref object);
+}
+
+#[link(name = "CoreServices", kind = "framework")]
+extern "C" {
+    // Create an event stream with the selected paths, callback and delivery context.
+    fn FSEventStreamCreate(
+        Ref allocator,
+        Callback callback,
+        *const Context context,
+        Ref paths,
+        int since,
+        f64 latency,
+        u32 flags,
+    ) -> Handle;
+    // Assign the dispatch queue used to deliver events.
+    fn FSEventStreamSetDispatchQueue(Handle stream, Handle queue);
+    // Request delivery of filesystem changes.
+    fn FSEventStreamStart(Handle stream) -> u8;
+    // Stop delivery on the active event stream.
+    fn FSEventStreamStop(Handle stream);
+    // Detach an event stream from its scheduling resources.
+    fn FSEventStreamInvalidate(Handle stream);
+    // Release the caller's event stream reference.
+    fn FSEventStreamRelease(Handle stream);
+}
+
+#[link(name = "System")]
+extern "C" {
+    // Create the dispatch queue used by the watcher callback.
+    fn dispatch_queue_create(*const c_char label, Ref attributes) -> Handle;
+    // Release the watcher's dispatch queue reference.
+    fn dispatch_release(Handle queue);
+}
+
+struct Delivery {
+    rustv::RvMap<PathBuf, bool> roots,
+    Arc<Events> events,
+    AtomicBool active,
+    AtomicBool stale,
+}
+
+// Retain the shared delivery state for the framework's callback context.
+unsafe extern "C" fn retain(Ref info) -> Ref {
+    // SAFETY: info identifies the Arc passed to FSEventStreamCreate.
+    unsafe {
+        Arc::increment_strong_count(info.cast::<Delivery>());
+    }
+    info
+}
+
+// Balance a retained delivery reference when the framework releases the context.
+unsafe extern "C" fn release(Ref info) {
+    // SAFETY: balances the matching retain by the framework.
+    unsafe {
+        Arc::decrement_strong_count(info.cast::<Delivery>());
+    }
+}
+
+// Translate a batch of native notifications into changes for the active roots.
+unsafe extern "C" fn receive(
+    Ref _stream,
+    Handle info,
+    usize count,
+    *const *const c_char names,
+    *const u32 flags,
+    *const int _ids,
+) {
+    // SAFETY: FSEvents retains the context for the lifetime of this call.
+    let delivery = unsafe { &*info.cast::<Delivery>() };
+    let result = std::panic::catch_unwind(|| {
+        rustv::rv__deliver_changes(
+            delivery.roots.clone(),
+            count as int,
+            || delivery.active.load(Ordering::Acquire),
+            |index| {
+                let i = usize::try_from(index).expect("file event index");
+                assert!(i < count);
+                // SAFETY: without UseCFTypes, names contains count NUL-terminated
+                // filesystem paths. The corresponding flags have the same length.
+                let (raw, bits) = unsafe { (CStr::from_ptr(*names.add(i)), *flags.add(i)) };
+                (PathBuf::from(OsStr::from_bytes(raw.to_bytes())), u64::from(bits))
+            },
+            |stale, kind, paths, message| {
+                if stale {
+                    delivery.stale.store(true, Ordering::Release);
+                }
+                push(delivery.events, Change {
+                    p_kind: kind,
+                    p_paths: rustv_std::RvList::from_shared(paths.into_shared()),
+                    p_message: message,
+                });
+            },
+        );
+    });
+    if is_err(result) {
+        delivery.stale.store(true, Ordering::Release);
+    }
+}
+
+struct Paths(Handle);
+impl Paths {
+    // Create a retained array of watch roots from the selected native paths.
+    fn new(set<PathBuf> names) -> result<Self, text> {
+        // SAFETY: the standard CF callbacks retain each string in the array.
+        let array =
+            unsafe { CFArrayCreateMutable(ptr::null(), 0, ptr::addr_of!(kCFTypeArrayCallBacks)) };
+        if array.is_null() {
+            return err("could not allocate directory paths".into());
+        }
+        let paths = Self(array);
+        for name in names {
+            let bytes = CString::new(name.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+            // SAFETY: bytes lives through string creation. On success, the
+            // array takes its own reference before we release the original.
+            unsafe {
+                let string =
+                    CFStringCreateWithFileSystemRepresentation(ptr::null(), bytes.as_ptr());
+                if string.is_null() {
+                    return err(format!("cannot watch {}", name.display()));
+                }
+                CFArrayAppendValue(paths.0, string);
+                CFRelease(string);
+            }
+        }
+        ok(paths)
+    }
+}
+impl Drop for Paths {
+    // Release the path array and its retained strings.
+    fn drop(&mut self) {
+        // SAFETY: new acquired this non-null array exactly once.
+        unsafe {
+            CFRelease(self.0);
+        }
+    }
+}
+
+struct Stream {
+    Handle stream,
+    Handle queue,
+    Arc<Delivery> delivery,
+}
+
+// SAFETY: only the mutex-protected owner manipulates these handles.
+// Dispatch receives the retained Delivery, never a pointer to Stream.
+unsafe impl Send for Stream {}
+
+impl Stream {
+    // Schedule and start an FSEvents stream for the requested paths.
+    fn start(&map<PathBuf, bool> paths, Arc<Events> events) -> result<Self, text> {
+        let mut roots = BTreeMap::new();
+        let mut directories = BTreeSet::new();
+        for (name, tree) in paths {
+            let path = name
+                .canonicalize()
+                .map_err(|e| format!("{}: {e}", name.display()))?;
+            let directory = path.is_dir();
+            let base = if directory {
+                path.as_path()
+            } else {
+                ok_or(path.parent(), "missing watch directory")?
+            };
+            directories.insert(base.to_owned());
+            *roots.entry(path).or_insert(false) |= directory && *tree;
+        }
+        let names = Paths::new(directories)?;
+        let delivery = Arc::new(Delivery {
+            roots: roots.into(),
+            events,
+            active: AtomicBool::new(true),
+            stale: AtomicBool::new(false),
+        });
+        let info = Arc::into_raw(delivery.clone());
+        let context = Context {
+            version: 0,
+            info: info.cast_mut().cast(),
+            retain,
+            release,
+            description: none(),
+        };
+        const NO_DEFER: u32 = 0x02;
+        const WATCH_ROOT: u32 = 0x04;
+        const FILE_EVENTS: u32 = 0x10;
+        // SAFETY: the stream copies the context and retains its own reference
+        // to Delivery. Release our temporary reference even if creation failed.
+        let stream = unsafe {
+            let stream = FSEventStreamCreate(
+                ptr::null(),
+                receive,
+                &context,
+                names.0,
+                u64::MAX,
+                0.03,
+                FILE_EVENTS | NO_DEFER | WATCH_ROOT,
+            );
+            drop(Arc::from_raw(info));
+            stream
+        };
+        if stream.is_null() {
+            return err("could not create file event stream".into());
+        }
+        // SAFETY: the queue label has static storage. Null attributes request
+        // serial delivery. Only a scheduled stream needs invalidation.
+        let queue = unsafe {
+            let queue = dispatch_queue_create(c"rustv.fs.watch".as_ptr(), ptr::null());
+            if queue.is_null() {
+                FSEventStreamRelease(stream);
+                return err("could not create file event queue".into());
+            }
+            FSEventStreamSetDispatchQueue(stream, queue);
+            if FSEventStreamStart(stream) == 0 {
+                FSEventStreamInvalidate(stream);
+                FSEventStreamRelease(stream);
+                dispatch_release(queue);
+                return err("could not start file event stream".into());
+            }
+            queue
+        };
+        ok(Self {
+            stream,
+            queue,
+            delivery,
+        })
+    }
+}
+
+impl Drop for Stream {
+    // Disable delivery before stopping and releasing the stream and its queue.
+    fn drop(&mut self) {
+        self.delivery.active.store(false, Ordering::Release);
+        // SAFETY: start returned a scheduled, running stream and an owned
+        // dispatch queue. Stop delivery before releasing either reference.
+        unsafe {
+            FSEventStreamStop(self.stream);
+            FSEventStreamInvalidate(self.stream);
+            FSEventStreamRelease(self.stream);
+            dispatch_release(self.queue);
+        }
+    }
+}
+
+pub(super) struct State {
+    map<PathBuf, bool> paths,
+    option<Stream> stream,
+    Arc<Events> events,
+}
+impl State {
+    // Initialize a watcher with no installed paths or active stream.
+    pub(super) fn new(Arc<Events> events) -> result<Self, text> {
+        ok(Self {
+            paths: BTreeMap::new(),
+            stream: none(),
+            events,
+        })
+    }
+
+    // Update the monitored paths and stop streaming when the selection becomes empty.
+    pub(super) fn install(&mut self, map<PathBuf, bool> paths) -> result<bool, text> {
+        if is_empty(paths) {
+            self.stream = none();
+            clear(self.paths);
+            return ok(false);
+        }
+        if self.paths == paths
+            && self
+                .stream
+                .as_ref()
+                .is_some_and(|s| !s.delivery.stale.load(Ordering::Acquire))
+        {
+            return ok(true);
+        }
+        self.stream = some(Stream::start(&paths, self.events.clone())?);
+        self.paths = paths;
+        ok(true)
+    }
+}

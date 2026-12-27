@@ -310,6 +310,10 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
             ("xml_host", "xml/adapter.rv"),
     ):
         translate(name, [ROOT / "stdlib/modules" / adapter], "project", "lower")
+    for test in sorted((ROOT / "tests/programs/runtime/adapters").glob("*.rv")):
+        translate("host_" + test.stem, [test], "project", "lower")
+    for name, source in sdk_packages.FILE_HOST.items():
+        translate(name, [source], "project", "lower")
     for name, source in sdk_packages.VALUE_HOST.items():
         translate(name, [source], "project", "lower")
         if name in sdk_packages.VALUE_SEEDS:

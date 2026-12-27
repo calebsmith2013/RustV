@@ -1,0 +1,301 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// File metadata and worker lifetime for core/fs/watch_snapshot.rv.
+use super::{Change, Events};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    thread,
+    time::Duration,
+};
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/watch_snapshot.rs"));
+
+type Snapshot = rustv::RvMap<PathBuf, rustv::rv_Stamp>;
+
+mod host {
+    use super::{
+        rustv::{rv_Stamp, RvList},
+        PathBuf,
+    };
+    use std::{fs, io};
+    // Read the metadata used by the snapshot comparison policy.
+    pub(super) fn rv_observe(PathBuf name, bool selected) -> result<option<rv_Stamp>, text> {
+        let result = if selected {
+            fs::metadata(&name)
+        } else {
+            fs::symlink_metadata(&name)
+        };
+        let info = match result {
+            ok(info) => info,
+            err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return ok(none())
+            }
+            err(e) => return err(format!("{}: {e}", name.display())),
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            ok(some(rv_Stamp(
+                info.dev(),
+                info.ino(),
+                info.nlink(),
+                len(info),
+                info.mtime() as int,
+                info.mtime_nsec() as int,
+                info.ctime() as int,
+                info.ctime_nsec() as int,
+                info.mode().into(),
+                info.is_dir(),
+            )))
+        }
+        #[cfg(not(unix))]
+        {
+            let modified = info
+                .modified()
+                .ok()
+                .map(|t| {
+                    t.duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_else(|e| e.duration())
+                })
+                .unwrap_or_default();
+            ok(some(rv_Stamp(
+                0,
+                0,
+                0,
+                len(info),
+                modified.as_secs(),
+                modified.subsec_nanos().into(),
+                0,
+                0,
+                info.permissions().readonly().into(),
+                info.is_dir(),
+            )))
+        }
+    }
+    // Enumerate child paths for a watched directory snapshot.
+    pub(super) fn rv_children(PathBuf name) -> result<RvList<PathBuf>, text> {
+        let reader = match fs::read_dir(&name) {
+            ok(items) => items,
+            err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return ok(RvList::new(list![]))
+            }
+            err(e) => return err(format!("{}: {e}", name.display())),
+        };
+        let items = reader
+            .map(|entry| entry.map(|e| e.path()))
+            .collect::<io::Result<list<_>>>()
+            .map_err(|e| format!("{}: {e}", name.display()))?;
+        ok(RvList::new(items))
+    }
+}
+
+#[cfg(any(
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly"
+))]
+mod native {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_watch_bsd.rs"));
+}
+#[cfg(not(any(
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly"
+)))]
+mod native {
+    use super::*;
+    pub(super) struct Wake;
+    impl Wake {
+        // Prepare a timed wakeup when no native event queue is available.
+        pub(super) fn arm(&Snapshot _seen) -> Self {
+            Self
+        }
+        // Park between snapshot checks and return without a specific changed path.
+        pub(super) fn wait(&mut self, &AtomicBool _stop) -> option<PathBuf> {
+            thread::park_timeout(Duration::from_millis(200));
+            none()
+        }
+    }
+}
+
+struct Reader {
+    Arc<AtomicBool> stop,
+    thread::JoinHandle<()> worker,
+}
+impl Reader {
+    // Signal the polling thread to stop and release its resources.
+    fn close(self) {
+        self.stop.store(true, Ordering::Release);
+        self.worker.thread().unpark();
+        let _ = self.worker.join();
+    }
+}
+
+pub(super) struct State {
+    rustv::RvMap<PathBuf, bool> roots,
+    Arc<Events> events,
+    option<Reader> reader,
+}
+impl State {
+    // Create the initial empty root selection for the snapshot worker.
+    pub(super) fn new(Arc<Events> events) -> result<Self, text> {
+        ok(Self {
+            roots: BTreeMap::new().into(),
+            events,
+            reader: none(),
+        })
+    }
+    // Update the roots observed by the worker or stop it for an empty selection.
+    pub(super) fn install(&mut self, map<PathBuf, bool> paths) -> result<bool, text> {
+        if is_empty(paths) {
+            if let some(reader) = self.reader.take() {
+                reader.close();
+            }
+            self.roots = paths.into();
+            return ok(false);
+        }
+        if self.roots.as_map() == &paths
+            && self
+                .reader
+                .as_ref()
+                .is_some_and(|r| !r.stop.load(Ordering::Acquire) && !r.worker.is_finished())
+        {
+            return ok(true);
+        }
+        let roots = rustv::RvMap::from(paths);
+        let before = rustv::rv_snapshot(roots.clone(), true)?;
+        let mut wake = some(native::Wake::arm(&before));
+        let stop = Arc::new(AtomicBool::new(false));
+        let closing = stop.clone();
+        let events = self.events.clone();
+        let desired = roots.clone();
+        let worker = thread::Builder::new()
+            .name("rustv-watch".into())
+            .spawn(move || {
+                let result = rustv::rv__watch_snapshots(
+                    before,
+                    || closing.load(Ordering::Acquire),
+                    |command| match command {
+                        rustv::rv__WatchCommand::v_Wait => {
+                            wake.as_mut().expect("watch armed").wait(&closing)
+                        }
+                        rustv::rv__WatchCommand::v_Replace(seen) => {
+                            drop(wake.take());
+                            wake = some(native::Wake::arm(&seen));
+                            none()
+                        }
+                    },
+                    || rustv::rv_snapshot(desired.clone(), false),
+                    |kind, paths, message| {
+                        push(events, Change {
+                            p_kind: kind,
+                            p_paths: rustv_std::RvList::from_shared(paths.into_shared()),
+                            p_message: message,
+                        });
+                    },
+                );
+                if let err(reason) = result {
+                    closing.store(true, Ordering::Release);
+                    push(events, Change::rescan(reason));
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        if let some(old) = self.reader.replace(Reader { stop, worker }) {
+            old.close();
+        }
+        self.roots = roots;
+        ok(true)
+    }
+}
+
+impl Drop for State {
+    // Shut down any active snapshot worker when the watcher is dropped.
+    fn drop(&mut self) {
+        if let some(reader) = self.reader.take() {
+            reader.close();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, path::Path};
+
+    // Wait for the next event related to a test path within the test deadline.
+    async fn next(&Events events, &Path name) -> Change {
+        crate::task_clock::timeout(Duration::from_secs(5), async {
+            loop {
+                let item = await_rust(events.take(false));
+                assert_ne!(item.p_kind, "rescan", "{}", item.p_message);
+                if item.p_paths.as_slice().iter().any(|p| p == name) {
+                    return item;
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no event for {name:?}"))
+    }
+
+    // Check that edits continue to arrive when watched roots change.
+    #[test]
+    fn observe_edits_across_root_changes() {
+        rustv_std::block_on(async {
+            let tmp = await_rust(crate::fs::rv_temporary()).unwrap();
+            let top = tmp.p_path.join("tree");
+            let nested = top.join("sub");
+            fs::create_dir_all(&nested).unwrap();
+            #[cfg(unix)]
+            let file = {
+                use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+                std::os::unix::fs::symlink(&top, nested.join("up")).unwrap();
+                nested.join(OsStr::from_bytes(b"name-\xff"))
+            };
+            #[cfg(not(unix))]
+            let file = nested.join("name");
+            let events = Arc::new(Events::default());
+            let mut state = State::new(events.clone()).unwrap();
+            let roots = BTreeMap::from([(top.clone(), true)]);
+            assert!(state.install(roots.clone()).unwrap());
+            fs::write(&file, "first").unwrap();
+            assert!(state.install(roots).unwrap());
+            assert_eq!(next(&events, &file).await.p_kind, "create");
+            let invalid = BTreeMap::from([(top.join("absent"), true)]);
+            assert!(state.install(invalid).is_err());
+            fs::write(&file, "longer text").unwrap();
+            assert_eq!(next(&events, &file).await.p_kind, "modify");
+            let to = nested.join("renamed");
+            fs::rename(&file, &to).unwrap();
+            let changed = await_rust(next(&events, &to));
+            #[cfg(unix)]
+            {
+                assert_eq!(changed.p_kind, "rename");
+                assert_eq!(changed.p_paths.as_slice(), &[file, to.clone()]);
+            }
+            #[cfg(not(unix))]
+            assert_eq!(changed.p_kind, "create");
+            let roots = BTreeMap::from([(to.clone(), false)]);
+            assert!(state.install(roots).unwrap());
+            fs::remove_file(&to).unwrap();
+            assert_eq!(next(&events, &to).await.p_kind, "remove");
+            assert!(!state.install(BTreeMap::new()).unwrap());
+        });
+    }
+}

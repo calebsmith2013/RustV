@@ -35,7 +35,7 @@ pub mod xml {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/xml_host.rs"));
 }
 
-include!("files.rs");
+include!(concat!(env!("RUSTV_CORE_DIR"), "/host_files.rs"));
 #[cfg(unix)]
 mod unix_process {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/unix_process.rs"));

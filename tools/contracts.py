@@ -378,6 +378,7 @@ def snapshot_files(root):
     # in the source fingerprint as well as the isolated build directory.
     yield from (root / "core").rglob("*.bin")
     yield from (root / "tests/contracts").rglob("*.rv")
+    yield root / "stdlib/modules/command/bindings.list"
     yield root / "tests/contracts/kernel_host.rs"
 
 

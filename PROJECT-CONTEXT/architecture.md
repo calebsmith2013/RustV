@@ -492,7 +492,7 @@ imports for `rv_sdk_path` even when the scheduler choice is known. Run
 `python3 tests/stages/runtime_selection.py` on all three stages.
 `std io` and `std fs` select the parallel driver because file producers and
 local streams can need a second task. The standalone and full module
-roots share `stdlib/modules/files.rs`. Build the direct JSON record path
+roots share `stdlib/modules/command/files.rv`. Build the direct JSON record path
 with snapshot support and include `zstd.rs` and its stream implementation in the module library.
 `make check-standalone-sdk` must pass without external data libraries.
 Generated command adapters belong in `command_modules.rv`. Keep relative

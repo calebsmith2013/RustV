@@ -1,0 +1,106 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Files, local streams and processes share both their handle types and
+// their platform adapters in the full and standalone libraries.
+mod output_file {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_output_file.rs"));
+}
+
+mod csv_typed {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_csv_typed.rs"));
+}
+pub mod io {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_io_adapter.rs"));
+}
+#[cfg(unix)]
+mod local_socket {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_local_socket.rs"));
+}
+#[cfg(windows)]
+mod local_socket_windows {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_local_socket_windows.rs"));
+}
+#[cfg(not(any(unix, windows)))]
+mod local_socket_unavailable {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_local_socket_unavailable.rs"));
+}
+pub mod process {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_process.rs"));
+}
+
+mod tree_walk {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_tree_walk.rs"));
+}
+mod fs_copy {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_fs_copy.rs"));
+}
+mod fs_directory {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_fs_directory.rs"));
+}
+mod fs_lexical {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_fs_lexical.rs"));
+}
+mod fs_paths {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_fs_paths.rs"));
+}
+mod fs_read {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_fs_read.rs"));
+}
+mod fs_write {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_fs_write.rs"));
+}
+mod scoped_fs {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_scoped_fs.rs"));
+}
+mod file_stream {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_file_stream.rs"));
+}
+mod watch {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_watch.rs"));
+}
+mod file_stamp {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_file_stamp.rs"));
+}
+mod stamped_read {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_stamped_read.rs"));
+}
+mod staged_text {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_staged_text.rs"));
+}
+#[cfg(all(test, any(unix, all(windows, not(rustv_command_sdk)))))]
+mod socket_ready_tests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_socket_ready.rs"));
+}
+#[cfg(unix)]
+mod private_state {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_private_state.rs"));
+}
+#[cfg(windows)]
+mod private_state {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_private_state_windows.rs"));
+}
+
+#[cfg(windows)]
+mod windows_private {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/windows_private.rs"));
+}
+#[cfg(windows)]
+mod windows_pipe {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_windows_pipe.rs"));
+}
+
+// Command-line reporting, compressed archives and streaming replacements
+// operate on the same I/O handles as the file modules above.
+pub mod cli {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_cli.rs"));
+}
+pub mod system {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_system.rs"));
+}
+
+#[cfg(feature = "full")]
+#[allow(unused, nonstandard_style)]
+#[forbid(unsafe_code)]
+pub mod archive {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/archive_host.rs"));
+}

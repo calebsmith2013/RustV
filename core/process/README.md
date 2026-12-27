@@ -16,7 +16,7 @@ Run programs and communicate with children. Import with `use std process;`.
 
 [`process.rv`](process.rv)
 
-The [SDK adapter](../../stdlib/modules/process.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/command/process.rv) links the implementation to the native runtime.
 
 ## Tests
 

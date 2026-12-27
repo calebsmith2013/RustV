@@ -5,9 +5,9 @@ These tests use private state in their owning modules. Keep the public
 
 | Checks | What they exercise |
 | --- | --- |
-| [Input blocks](input_blocks.rs) and [local input](local_input.rs) | Buffer boundaries, partial reads and message framing |
-| [Socket readiness](socket_ready.rs) | Waker replacement, cancellation, simultaneous interests and hangup |
-| [Windows local pipes](local_pipe.rs) | Interrupted accepts and reads, UTF-8 boundaries, short writes and disconnects |
+| [Input blocks](../../../../tests/programs/runtime/adapters/input_blocks.rv) and [local input](../../../../tests/programs/runtime/adapters/local_input.rv) | Buffer boundaries, partial reads and message framing |
+| [Socket readiness](../../../../tests/programs/runtime/adapters/socket_ready.rv) | Waker replacement, cancellation, simultaneous interests and hangup |
+| [Windows local pipes](../../../../tests/programs/runtime/adapters/local_pipe.rv) | Interrupted accepts and reads, UTF-8 boundaries, short writes and disconnects |
 | [TCP transfers](tcp_stream.rs) | Independent pending operations and write shutdown |
 | [Socket I/O](socket_io.rs) | Vectored operations and transfer progress |
 | [Buffers](task_buffer.rs) and [cache](task_cache.rs) | Task storage, replacement and value lifetimes |

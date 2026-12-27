@@ -1,0 +1,19 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Unix targets without a native nonblocking address binding.
+use super::*;
+// Keep the platform's native address layout on other Unix ABIs.
+// Only the worker can block while establishing the connection.
+pub(crate) async fn open(&Path path) -> io::Result<option<Arc<UnixStream>>> {
+    let address = path.to_owned();
+    await_rust(rustv_std::worker(move || {
+        let stream = UnixStream::connect(address)?;
+        stream.set_nonblocking(true)?;
+        ok(some(Arc::new(stream)))
+    }))
+}
+
+// Check for a listener with a short-lived Unix stream using the system address format.
+pub(crate) fn probe(&Path path) -> io::Result<()> {
+    UnixStream::connect(path).map(|_| ())
+}

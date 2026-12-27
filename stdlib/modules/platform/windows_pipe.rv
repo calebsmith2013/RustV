@@ -1,0 +1,345 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The Windows calls used by the local byte stream. All handles have
+// normal IOCP notification modes, including synchronous successes.
+use super::windows_private::{self, SecurityAttributes};
+use std::{
+    io,
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
+    ptr,
+};
+
+const OVERLAPPED: u32 = 0x4000_0000;
+const FIRST_INSTANCE: u32 = 0x0008_0000;
+const DUPLEX: u32 = 3;
+const REJECT_REMOTE: u32 = 8;
+const GENERIC_READ_WRITE: u32 = 0xc000_0000;
+const OPEN_EXISTING: u32 = 3;
+const SQOS_IDENTIFICATION: u32 = 0x0011_0000;
+const CONNECTED: i32 = 535;
+const PENDING: i32 = 997;
+const INVALID: RawHandle = -1isize as RawHandle;
+
+#[repr(C)]
+#[derive(Default)]
+struct Control {
+    usize internal,
+    usize high,
+    [u32; 2] offset,
+    usize event,
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Create a named pipe instance with the supplied modes and access descriptor.
+    fn CreateNamedPipeW(
+        *const u16 name,
+        u32 open,
+        u32 mode,
+        u32 instances,
+        u32 output,
+        u32 input,
+        u32 timeout,
+        *mut SecurityAttributes security,
+    ) -> RawHandle;
+    // Open the client end of a named pipe using its UTF-16 name.
+    fn CreateFileW(
+        *const u16 name,
+        u32 access,
+        u32 share,
+        *const SecurityAttributes security,
+        u32 create,
+        u32 flags,
+        RawHandle template,
+    ) -> RawHandle;
+    // Create a completion port or associate a handle with an existing port.
+    fn CreateIoCompletionPort(
+        RawHandle file,
+        RawHandle port,
+        usize key,
+        u32 threads,
+    ) -> RawHandle;
+    // Dequeue a completed request and its byte count from a Windows completion port.
+    fn GetQueuedCompletionStatus(
+        RawHandle port,
+        *mut u32 count,
+        *mut usize key,
+        *mut *mut Control control,
+        u32 wait,
+    ) -> i32;
+    // Begin waiting for a client on the server end of a pipe.
+    fn ConnectNamedPipe(RawHandle file, *mut Control control) -> i32;
+    // Start an overlapped transfer into the provided read buffer.
+    fn ReadFile(
+        RawHandle file,
+        *mut u8 data,
+        u32 size,
+        *mut u32 count,
+        *mut Control control,
+    ) -> i32;
+    // Start an overlapped transfer from the provided write buffer.
+    fn WriteFile(
+        RawHandle file,
+        *const u8 data,
+        u32 size,
+        *mut u32 count,
+        *mut Control control,
+    ) -> i32;
+    // Request cancellation of the selected pending operations on a handle.
+    fn CancelIoEx(RawHandle file, *const Control control) -> i32;
+}
+
+// Reject embedded NULs and terminate the UTF-16 pipe name.
+fn name(&str value) -> io::Result<list<u16>> {
+    if value.contains('\0') {
+        return err(io::ErrorKind::InvalidInput.into());
+    }
+    ok(value.encode_utf16().chain([0]).collect())
+}
+
+// Create a private pipe server with optional first-instance enforcement.
+pub(super) fn server(&str value, bool first) -> io::Result<OwnedHandle> {
+    let path = name(value)?;
+    let mode = DUPLEX | OVERLAPPED | if first { FIRST_INSTANCE } else { 0 };
+    windows_private::with_attributes(|security| {
+        // SAFETY: both the name and the private descriptor stay alive
+        // through creation. Only a new, valid handle is transferred.
+        unsafe {
+            let raw = CreateNamedPipeW(
+                path.as_ptr(),
+                mode,
+                REJECT_REMOTE,
+                255,
+                65536,
+                65536,
+                0,
+                security,
+            );
+            if raw == INVALID {
+                return err(io::Error::last_os_error());
+            }
+            ok(OwnedHandle::from_raw_handle(raw))
+        }
+    })
+}
+
+// Open an existing named pipe for overlapped client operations.
+pub(super) fn client(&str value) -> io::Result<OwnedHandle> {
+    let path = name(value)?;
+    // SAFETY: path is terminated and the optional pointer arguments
+    // are null. A successful call transfers exactly one handle.
+    let file = unsafe {
+        let raw = CreateFileW(
+            path.as_ptr(),
+            GENERIC_READ_WRITE,
+            0,
+            ptr::null(),
+            OPEN_EXISTING,
+            OVERLAPPED | SQOS_IDENTIFICATION,
+            ptr::null_mut(),
+        );
+        if raw == INVALID {
+            return err(io::Error::last_os_error());
+        }
+        OwnedHandle::from_raw_handle(raw)
+    };
+    if !windows_private::owned_pipe(file.as_raw_handle())? {
+        return err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "local pipe belongs to another user",
+        ));
+    }
+    ok(file)
+}
+
+// Allocate an empty completion port owned by the caller.
+fn port() -> io::Result<OwnedHandle> {
+    // SAFETY: INVALID and null request a new port with no files yet.
+    unsafe {
+        let raw = CreateIoCompletionPort(INVALID, ptr::null_mut(), 0, 1);
+        if raw.is_null() {
+            return err(io::Error::last_os_error());
+        }
+        ok(OwnedHandle::from_raw_handle(raw))
+    }
+}
+
+// Associate a pipe with the given completion port.
+fn attach(&OwnedHandle port, &OwnedHandle file) -> io::Result<()> {
+    // SAFETY: both handles remain live. The returned port is borrowed.
+    let raw = unsafe { CreateIoCompletionPort(file.as_raw_handle(), port.as_raw_handle(), 0, 0) };
+    if raw.is_null() {
+        return err(io::Error::last_os_error());
+    }
+    ok(())
+}
+
+// Wait for a completion packet and pair the request address with its transfer result.
+fn next(&OwnedHandle port) -> option<(usize, io::Result<usize>)> {
+    let (mut size, mut key, mut request) = (0, 0, ptr::null_mut());
+    // SAFETY: the output slots are valid. Use the completed address
+    // only as an identifier, even for a failed or cancelled transfer.
+    let ok = unsafe {
+        GetQueuedCompletionStatus(
+            port.as_raw_handle(),
+            &mut size,
+            &mut key,
+            &mut request,
+            u32::MAX,
+        )
+    };
+    if request.is_null() {
+        return none();
+    }
+    let result = if ok == 0 {
+        err(io::Error::last_os_error())
+    } else {
+        ok(size as usize)
+    };
+    some((request as usize, result))
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Kind {
+    Connect,
+    Read,
+    Write,
+}
+
+// SAFETY: the caller keeps the file and the two stable allocations
+// alive and exclusively available to the OS until next dequeues this
+// request. An immediate failure never queues a completion packet.
+unsafe fn start(
+    &OwnedHandle file,
+    Kind kind,
+    *mut Control control,
+    *mut u8 data,
+    u32 len,
+) -> io::Result<bool> {
+    let handle = file.as_raw_handle();
+    let mut ignored = 0;
+    // SAFETY: the driver meets the lifetime requirements above.
+    let status = unsafe {
+        match kind {
+            Kind::Connect => ConnectNamedPipe(handle, control),
+            Kind::Read => ReadFile(handle, data, len, &mut ignored, control),
+            Kind::Write => WriteFile(handle, data, len, &mut ignored, control),
+        }
+    };
+    if status != 0 {
+        return ok(true);
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error() {
+        some(PENDING) => ok(true),
+        some(CONNECTED) if matches!(kind, Kind::Connect) => ok(false),
+        _ => err(error),
+    }
+}
+
+// Request cancellation while the registered operation still owns its buffers.
+fn cancel(&OwnedHandle file, *const Control control) {
+    // SAFETY: the driver serializes cancellation with removal from its
+    // registry. A null address selects the entire pipe during shutdown.
+    // The request still owns both allocations until completion.
+    unsafe {
+        CancelIoEx(file.as_raw_handle(), control);
+    }
+}
+
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
+
+// Keep the raw memory contract entirely on this side of the boundary.
+// Pushing requires a permanent queue. No path can clear an in-flight
+// entry, even if its RustV task is cancelled or the service stops.
+struct Entry<T> {
+    Arc<OwnedHandle> file,
+    list<Control> control,
+    list<u8> buffer,
+    Arc<T> ticket,
+}
+
+pub(super) struct Queue<T> {
+    OwnedHandle port,
+    Mutex<map<usize, Entry<T>>> entries,
+}
+
+impl<T> Queue<T> {
+    // Create the completion port and an empty registry of in-flight requests.
+    pub(super) fn new() -> io::Result<Self> {
+        ok(Self {
+            port: port()?,
+            entries: Mutex::new(BTreeMap::new()),
+        })
+    }
+
+    // Direct completions from the supplied file to this driver's port.
+    pub(super) fn attach(&self, &OwnedHandle file) -> io::Result<()> {
+        attach(&self.port, file)
+    }
+
+    // Retain the control block and data buffer while starting a transfer under the registry lock.
+    pub(super) fn submit(
+        &'static self,
+        Arc<OwnedHandle> file,
+        Kind kind,
+        mut list<u8> buffer,
+        Arc<T> ticket,
+    ) -> io::Result<option<usize>> {
+        let len = buffer
+            .len()
+            .try_into()
+            .map_err(|_| io::ErrorKind::InvalidInput)?;
+        let data = buffer.as_mut_ptr();
+        let mut control = list![Control::default()];
+        let address = control.as_mut_ptr();
+        let id = address as usize;
+        let mut entries = self.entries.lock().unwrap();
+        entries.insert(
+            id,
+            Entry {
+                file: file.clone(),
+                control,
+                buffer,
+                ticket,
+            },
+        );
+        // SAFETY: each request owns a fresh control block and buffer;
+        // neither allocation moves, shrinks or aliases another request.
+        // Hold the lock across submission so even an immediate completion
+        // cannot release them before the kernel call returns.
+        match unsafe { start(&file, kind, address, data, len) } {
+            ok(true) => ok(some(id)),
+            result => {
+                entries.remove(&id);
+                result.map(|_| none())
+            }
+        }
+    }
+
+    // Retire a completed operation and recover its ticket and transfer result.
+    pub(super) fn receive(&self) -> option<(Arc<T>, io::Result<(list<u8>, usize)>)> {
+        let (id, result) = next(&self.port)?;
+        let entry = self.entries.lock().unwrap().remove(&id)?;
+        some((entry.ticket, result.map(|n| (entry.buffer, n))))
+    }
+
+    // Cancel only if the active entry at this address still belongs to the supplied ticket.
+    pub(super) fn cancel(&self, usize id, &Arc<T> ticket) {
+        let entries = self.entries.lock().unwrap();
+        if let some(entry) = entries.get(&id) {
+            // A later operation could reuse this control block address.
+            if Arc::ptr_eq(ticket, &entry.ticket) {
+                cancel(&entry.file, entry.control.as_ptr());
+            }
+        }
+    }
+}
+
+// Request cancellation of all outstanding transfers on this pipe.
+pub(super) fn close(&OwnedHandle file) {
+    cancel(file, ptr::null());
+}

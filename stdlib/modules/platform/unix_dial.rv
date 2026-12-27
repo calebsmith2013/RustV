@@ -1,0 +1,173 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Nonblocking Unix domain connects. Keep the address, constants and
+// descriptor flags checked against tests/programs/runtime/unix_process.c.
+use std::{io, os::unix::net::UnixStream, path::Path, sync::Arc};
+
+#[cfg(any(
+    target_vendor = "apple",
+    all(
+        any(target_os = "linux", target_os = "android"),
+        any(
+            target_arch = "x86",
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "riscv64",
+            target_arch = "riscv32"
+        )
+    )
+))]
+mod native {
+    use super::*;
+    use std::{
+        ffi::{c_int, c_void},
+        os::fd::{AsRawFd, FromRawFd},
+        os::unix::ffi::OsStrExt,
+    };
+
+    #[cfg(target_vendor = "apple")]
+    const WIDTH: usize = 104;
+    #[cfg(not(target_vendor = "apple"))]
+    const WIDTH: usize = 108;
+    #[cfg(target_vendor = "apple")]
+    const IN_PROGRESS: c_int = 36;
+    #[cfg(not(target_vendor = "apple"))]
+    const IN_PROGRESS: c_int = 115;
+
+    const UNIX: c_int = 1;
+    const STREAM: c_int = 1;
+
+    #[repr(C)]
+    struct Address {
+        #[cfg(target_vendor = "apple")]
+        u8 length,
+        #[cfg(target_vendor = "apple")]
+        u8 family,
+        #[cfg(not(target_vendor = "apple"))]
+        u16 family,
+        [u8; WIDTH] path,
+    }
+
+    unsafe extern "C" {
+        // Allocate a socket descriptor for the given domain and stream flags.
+        fn socket(c_int family, c_int kind, c_int protocol) -> c_int;
+        // Start a connection using the platform socket address and its byte length.
+        fn connect(c_int fd, *const c_void address, u32 length) -> c_int;
+        // Apply descriptor flags on platforms that set close-on-exec separately.
+        #[cfg(target_vendor = "apple")]
+        fn fcntl(c_int fd, c_int op, ...) -> c_int;
+    }
+
+    // Create an owned nonblocking Unix stream and arrange close-on-exec.
+    fn stream() -> io::Result<UnixStream> {
+        #[cfg(not(target_vendor = "apple"))]
+        const FLAGS: c_int = 0o2000000; // SOCK_CLOEXEC
+        #[cfg(target_vendor = "apple")]
+        const FLAGS: c_int = 0;
+        // SAFETY: a stream in the local domain takes no protocol argument.
+        let fd = unsafe { socket(UNIX, STREAM | FLAGS, 0) };
+        if fd < 0 {
+            return err(io::Error::last_os_error());
+        }
+        // SAFETY: socket returned a new owned stream. Every later error
+        // closes its descriptor through this owner.
+        let owner = unsafe { UnixStream::from_raw_fd(fd) };
+        #[cfg(target_vendor = "apple")]
+        {
+            const SET_FD: c_int = 2;
+            const CLOSE_ON_EXEC: c_int = 1;
+            // SAFETY: F_SETFD takes an int. The stream still owns fd.
+            if unsafe { fcntl(fd, SET_FD, CLOSE_ON_EXEC) } < 0 {
+                return err(io::Error::last_os_error());
+            }
+        }
+        owner.set_nonblocking(true)?;
+        ok(owner)
+    }
+
+    enum Opening {
+        Connected(UnixStream),
+        Waiting(UnixStream),
+        Busy,
+    }
+
+    // Encode a local address and distinguish an immediate connection, a full queue and a pending attempt.
+    fn start(&Path path) -> io::Result<Opening> {
+        // Use the standard path checks, including embedded NUL bytes.
+        std::os::unix::net::SocketAddr::from_pathname(path)?;
+        let bytes = path.as_os_str().as_bytes();
+        if len(bytes) >= WIDTH {
+            return err(io::ErrorKind::InvalidInput.into());
+        }
+        let length = 2 + len(bytes) + usize::from(!is_empty(bytes));
+        let mut address = Address {
+            #[cfg(target_vendor = "apple")]
+            length: length as u8,
+            family: UNIX as _,
+            path: [0; WIDTH],
+        };
+        address.path[..len(bytes)].copy_from_slice(bytes);
+        let stream = stream()?;
+        // SAFETY: the address has the platform's sockaddr_un layout, all
+        // bytes are initialized, and length includes space for the NUL.
+        let rc = unsafe {
+            connect(
+                stream.as_raw_fd(),
+                std::ptr::from_ref(&address).cast(),
+                length as u32,
+            )
+        };
+        if rc == 0 {
+            return ok(Opening::Connected(stream));
+        }
+        let error = io::Error::last_os_error();
+        match error.kind() {
+            io::ErrorKind::WouldBlock => ok(Opening::Busy),
+            _ if error.raw_os_error() == some(IN_PROGRESS) => ok(Opening::Waiting(stream)),
+            _ => err(error),
+        }
+    }
+
+    // Wait for an in-progress connect to finish and surface any deferred socket error.
+    pub(crate) async fn open(&Path path) -> io::Result<option<Arc<UnixStream>>> {
+        match start(path)? {
+            Opening::Busy => ok(none()),
+            Opening::Connected(stream) => ok(some(Arc::new(stream))),
+            Opening::Waiting(stream) => {
+                let stream = Arc::new(stream);
+                await_rust(crate::socket_ready::wait(&stream, true))?;
+                if let some(error) = stream.take_error()? {
+                    return err(error);
+                }
+                ok(some(stream))
+            }
+        }
+    }
+
+    // A full queue is evidence of an active listener. A bind probe must
+    // never wait for capacity while holding the directory lock.
+    pub(crate) fn probe(&Path path) -> io::Result<()> {
+        start(path).map(|_| ())
+    }
+}
+
+#[cfg(not(any(
+    target_vendor = "apple",
+    all(
+        any(target_os = "linux", target_os = "android"),
+        any(
+            target_arch = "x86",
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "riscv64",
+            target_arch = "riscv32"
+        )
+    )
+)))]
+mod native {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_unix_connect_worker.rs"));
+}
+
+pub(super) use native::{open, probe};

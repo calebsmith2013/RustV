@@ -1,0 +1,103 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::{prelude::TaskFuture, worker};
+use std::{fs, path::PathBuf};
+use super::fs_write::rustv;
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct FileStamp {
+    pub int p_size,
+    #[cfg(unix)]
+    (int, int, i64, i64, i64, i64) identity,
+    #[cfg(not(unix))]
+    std::time::SystemTime modified,
+}
+
+// Read a file's metadata on a worker and return the resulting stamp.
+pub fn rv_file_stamp(PathBuf path) -> TaskFuture<result<FileStamp, text>> {
+    Box::pin(worker(move || {
+        let metadata = fs::symlink_metadata(&path)
+            .map_err(|e| format!("cannot inspect {}: {e}", path.display()))?;
+        rustv::rv_file_stamp(path, metadata.is_file(), || metadata_stamp(&metadata))
+    }))
+}
+
+// Convert a native metadata snapshot to the size, time and identity fields of a stamp.
+pub(super) fn metadata_stamp(&fs::Metadata metadata) -> result<FileStamp, text> {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    ok(FileStamp {
+        p_size: len(metadata),
+        #[cfg(unix)]
+        identity: (
+            metadata.dev(),
+            metadata.ino(),
+            metadata.mtime(),
+            metadata.mtime_nsec(),
+            metadata.ctime(),
+            metadata.ctime_nsec(),
+        ),
+        #[cfg(not(unix))]
+        modified: metadata.modified().map_err(|e| e.to_string())?,
+    })
+}
+
+// Check for the directory entry itself, including a dangling symbolic link.
+pub fn rv_entry_exists(PathBuf path) -> TaskFuture<result<bool, text>> {
+    Box::pin(worker(move || super::fs_paths::rustv::rv_entry_exists(path)))
+}
+
+#[derive(Clone)]
+pub struct DirectoryEntry {
+    pub PathBuf p_path,
+    pub text p_kind,
+}
+
+// Read child paths and classify their file types for the directory listing.
+pub fn rv_entries(
+    PathBuf directory,
+) -> TaskFuture<result<rustv_std::RvList<DirectoryEntry>, text>> {
+    Box::pin(worker(move || {
+        let failed = |e| format!("cannot read {}: {e}", directory.display());
+        let mut entries = fs::read_dir(&directory).map_err(failed)?;
+        let items = super::fs_paths::rustv::rv_entries(|| {
+            let some(entry) = entries.next().transpose().map_err(failed)? else {
+                return ok(none());
+            };
+            let path = entry.path();
+            let ty = entry
+                .file_type()
+                .map_err(|e| format!("cannot inspect {}: {e}", path.display()))?;
+            ok(some((path, ty.is_symlink(), ty.is_dir(), ty.is_file())))
+        })?;
+        ok(rustv_std::RvList::new(
+            items
+                .into_vec()
+                .into_iter()
+                .map(|(p_path, p_kind)| DirectoryEntry { p_path, p_kind })
+                .collect(),
+        ))
+    }))
+}
+
+/// Stamp inspection and removal share a blocking worker. Other writers
+/// still need external coordination between these filesystem operations.
+pub fn rv_remove_stamped(PathBuf path, FileStamp stamp) -> TaskFuture<result<(), text>> {
+    Box::pin(worker(move || {
+        let folder = std::cell::Cell::new(none());
+        rustv::rv_remove_stamped(
+            path.clone(),
+            |parent| {
+                folder.set(some(fs::File::open(parent).map_err(|e| e.to_string())?));
+                ok(())
+            },
+            || {
+                let metadata = fs::symlink_metadata(&path)
+                    .map_err(|e| format!("cannot inspect {}: {e}", path.display()))?;
+                ok(metadata.is_file() && metadata_stamp(&metadata)? == stamp)
+            },
+            || fs::remove_file(&path).map_err(|e| e.to_string()),
+            || folder.take().expect("open parent").sync_all().map_err(|e| e.to_string()),
+        )
+    }))
+}

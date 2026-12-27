@@ -1,0 +1,219 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Native path operations and filesystem handles used by core/fs/fs_paths.rv.
+// Run a full traversal on one worker, including any metadata queries.
+
+use rustv_std::{prelude::TaskFuture, worker, RvList};
+use std::path::PathBuf;
+
+use super::fs::Directory;
+
+mod host {
+    use super::rustv::rv__Status;
+    use std::{io::ErrorKind, path::PathBuf};
+
+    // Report whether native Unix permission bits are available.
+    pub(super) fn rv_unix_modes() -> bool {
+        cfg!(unix)
+    }
+
+    // Return the requested directory entry's file kind and host permission bits when present.
+    pub(super) fn rv_inspect(PathBuf name) -> result<option<rv__Status>, text> {
+        let meta = match std::fs::symlink_metadata(name) {
+            ok(meta) => meta,
+            err(e) if e.kind() == ErrorKind::NotFound => return ok(none()),
+            err(e) => return err(e.to_string()),
+        };
+        #[cfg(unix)]
+        let mode = {
+            use std::os::unix::fs::PermissionsExt;
+            u64::from(meta.permissions().mode())
+        };
+        #[cfg(not(unix))]
+        let mode = 0;
+        ok(some(rv__Status(
+            meta.is_symlink(),
+            meta.is_dir(),
+            meta.is_file(),
+            mode,
+        )))
+    }
+
+    // Resolve the current program through the process adapter.
+    pub(super) fn rv_executable() -> result<PathBuf, text> {
+        crate::process::current_program()
+    }
+
+    // Return the native path's parent when one exists.
+    pub(super) fn rv_parent(PathBuf name) -> option<PathBuf> {
+        name.parent().map(PathBuf::from)
+    }
+
+    // Select the last file name without a text conversion.
+    pub(super) fn rv_leaf(PathBuf name) -> option<PathBuf> {
+        name.file_name().map(PathBuf::from)
+    }
+
+    // Construct a sibling name around the original native file name.
+    pub(super) fn rv_affix(
+        PathBuf original,
+        text prefix,
+        PathBuf name,
+        text suffix,
+    ) -> PathBuf {
+        let mut label = std::ffi::OsString::from(prefix);
+        push(label, name.as_os_str());
+        push(label, suffix);
+        original.with_file_name(label)
+    }
+
+    // Check whether every parsed path component is an ordinary name.
+    pub(super) fn rv_normal(text name) -> bool {
+        std::path::Path::new(&name)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+    }
+
+    // Append a native child path to the supplied base.
+    pub(super) fn rv_joined(mut PathBuf base, PathBuf child) -> PathBuf {
+        push(base, child);
+        base
+    }
+
+    // Render the path for a user-facing diagnostic.
+    pub(super) fn rv_shown(PathBuf name) -> text {
+        name.display().to_string()
+    }
+
+    // Resolve the path through the platform's canonicalization operation.
+    pub(super) fn rv_resolve(PathBuf name) -> result<PathBuf, super::rustv::rv__PathIssue> {
+        name.canonicalize().map_err(super::issue)
+    }
+
+    // Enumerate directory children for the path selection policy.
+    pub(super) fn rv_subdirs(
+        PathBuf folder,
+        bool full,
+        mut impl FnMut(PathBuf) -> result<(), text> visit,
+    ) -> result<(), text> {
+        for entry in std::fs::read_dir(folder).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            if entry.file_type().map_err(|e| e.to_string())?.is_dir() {
+                visit(if full {
+                    entry.path()
+                } else {
+                    entry.file_name().into()
+                })?;
+            }
+        }
+        ok(())
+    }
+}
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/fs_paths.rs"));
+
+// Return the directory containing the running application.
+pub async fn rv_application_dir() -> result<PathBuf, text> {
+    rustv::rv_application_dir()
+}
+
+// Apply the requested affixes to produce a sibling path.
+pub async fn rv_sibling(PathBuf path, text prefix, text suffix) -> result<PathBuf, text> {
+    rustv::rv_sibling(path, prefix, suffix)
+}
+
+// Read the permission bits exposed by this platform.
+pub fn rv_permissions(PathBuf path) -> TaskFuture<result<option<int>, text>> {
+    Box::pin(worker(move || rustv::rv_permissions(path)))
+}
+
+// Classify the directory entry without following its final symbolic link.
+pub fn rv_link_kind(PathBuf path) -> TaskFuture<result<text, text>> {
+    Box::pin(worker(move || rustv::rv_link_kind(path)))
+}
+
+// Validate the supplied text components before joining them to the base.
+pub fn rv_checked_join(PathBuf base, text relative) -> TaskFuture<result<PathBuf, text>> {
+    Box::pin(worker(move || rustv::rv_checked_join(base, relative)))
+}
+
+// Collect child directories on a worker and return them as an SDK list.
+pub fn rv_child_directories(PathBuf path) -> TaskFuture<result<RvList<PathBuf>, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_child_directories(path)
+            .map(|children| RvList::from_shared(children.into_shared()))
+    }))
+}
+
+// Read a directory's location, optional parent and child paths in one worker.
+pub fn rv_directory(PathBuf path) -> TaskFuture<result<Directory, text>> {
+    Box::pin(worker(move || {
+        let (p_location, p_parent, children) = rustv::rv_directory(path)?;
+        ok(Directory {
+            p_location,
+            p_parent,
+            p_children: RvList::from_shared(children.into_shared()),
+        })
+    }))
+}
+
+// Translate a native filesystem error into the file policy's error form.
+fn issue(std::io::Error error) -> rustv::rv__PathIssue {
+    use std::io::ErrorKind;
+    rustv::rv__PathIssue(
+        error.to_string(),
+        error.kind() == ErrorKind::Interrupted,
+        error.kind() == ErrorKind::NotFound,
+        error.kind() == ErrorKind::AlreadyExists,
+    )
+}
+
+// Query path existence on a worker and preserve lookup failures.
+pub fn rv_exists(PathBuf path) -> TaskFuture<result<bool, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_exists(|| {
+            // A Windows sharing violation or an inaccessible reparse
+            // point can still establish that the name exists.
+            #[cfg(windows)]
+            let present = path.try_exists();
+            #[cfg(not(windows))]
+            let present = std::fs::metadata(&path).map(|_| true);
+            present.map_err(issue)
+        })
+    }))
+}
+
+// Check for a directory through the shared filesystem policy.
+pub fn rv_is_directory(PathBuf path) -> TaskFuture<result<bool, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_is_directory(|| std::fs::metadata(&path).map(|m| m.is_dir()).map_err(issue))
+    }))
+}
+
+// Resolve a path to its canonical form on a worker.
+pub fn rv_canonical(PathBuf path) -> TaskFuture<result<PathBuf, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_canonical(|| path.canonicalize().map_err(issue))
+    }))
+}
+
+// Remove the selected file through the worker pool.
+pub fn rv_remove_file(PathBuf path) -> TaskFuture<result<(), text>> {
+    Box::pin(worker(move || {
+        rustv::rv_remove_file(|| std::fs::remove_file(&path).map_err(issue))
+    }))
+}
+
+// Create the requested directory and missing parents on a worker.
+pub fn rv_create_dirs(PathBuf path) -> TaskFuture<result<(), text>> {
+    Box::pin(worker(move || {
+        let name = super::fs_lexical::Native::new(&path);
+        let prefix = |end| name.part((0, end)).expect("native directory prefix");
+        rustv::rv_create_dirs(
+            len(name),
+            |end| name.parent_at(end),
+            |end| std::fs::create_dir(prefix(end)).map_err(issue),
+            |end| prefix(end).is_dir(),
+        )
+    }))
+}

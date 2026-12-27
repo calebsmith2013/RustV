@@ -315,6 +315,18 @@ NATIVE_ADAPTERS += build/unix_process.rs build/unix_poll.rs build/unix_host.rs b
 build/unix_process.rs build/unix_poll.rs build/unix_host.rs build/windows_poll.rs: build/%.rs: stdlib/modules/platform/%.rv
 build/pipe_jobs.rs: stdlib/modules/platform/pipe_jobs.rv
 build/net_host.rs build/socket_io.rs build/tcp_stream.rs build/tls_client.rs: build/%.rs: stdlib/modules/net/%.rv
+# Nested host adapters retain the same output names on all SDK targets.
+# The file list is also read by tools/sdk_packages.py for portable kits.
+FILE_LIST := stdlib/modules/command/bindings.list
+FILE_INPUTS := $(addprefix stdlib/modules/,$(file <$(FILE_LIST)))
+FILE_HOSTS := $(addprefix host_,$(basename $(notdir $(FILE_INPUTS))))
+FILE_BINDINGS := $(addprefix build/,$(addsuffix .rs,$(FILE_HOSTS)))
+$(foreach src,$(FILE_INPUTS),$(eval build/host_$(notdir $(basename $(src))).rs: $(src) $(FILE_LIST)))
+FILE_TESTS := $(patsubst tests/programs/runtime/adapters/%.rv,build/host_%.rs,\
+    $(sort $(wildcard tests/programs/runtime/adapters/*.rv)))
+$(FILE_TESTS): build/host_%.rs: tests/programs/runtime/adapters/%.rv
+NATIVE_ADAPTERS += $(FILE_BINDINGS) $(FILE_TESTS)
+
 # Native, standalone and browser programs share the value adapters.
 VALUE_HOSTS := byte_host byte_pairs byte_search_host byte_storage byte_segments text_values text_storage \
     text_segments iter_host seq_host streams_host iter_types seq_types streams_types text_types stats_types \

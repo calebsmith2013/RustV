@@ -1,0 +1,186 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Framed transport shared by Unix sockets and Windows named pipes.
+use crate::io::pipelines::{self, rv__LocalWait as Wait};
+use std::future::{poll_fn, Future};
+
+// Lend the pinned operation to RustV for one wait. A single poll can
+// never be queued behind an earlier accept or wait for a timer tick.
+struct Request<F>(F);
+
+impl<T, E, F> rustv_std::RvAction<(Wait,), option<result<T, text>>> for Request<F>
+where
+    E: std::fmt::Display,
+    F: Future<Output = result<T, E>> + Unpin,
+{
+    // Poll once or wait for completion, returning no value when the selected wait expires.
+    async fn rv_invoke(&mut self, (wait,): (Wait,)) -> option<result<T, text>> {
+        let result = match wait {
+            Wait::v_Poll => {
+                use std::task::Poll;
+                await_rust(poll_fn(|cx| Poll::Ready(match std::pin::Pin::new(&mut self.0).poll(cx) {
+                    Poll::Ready(output) => some(output),
+                    Poll::Pending => none(),
+                })))?
+            }
+            Wait::v_Unlimited => await_rust((&mut self.0)),
+            Wait::v_Timed(ms) => {
+                await_rust(crate::task_clock::timeout(Duration::from_millis(ms), &mut self.0)).ok()?
+            }
+        };
+        some(result.map_err(|error| error.to_string()))
+    }
+}
+
+// Apply the message timeout policy to one pinned stream operation.
+async fn bounded<T: Clone, E: std::fmt::Display>(
+    Wait interval,
+    impl Future<Output = result<T, E>> operation,
+) -> result<T, text> {
+    await_rust(pipelines::rv__local_message(interval, Request(std::pin::pin!(operation))))
+}
+
+// Run the listener operation with the caller's accept timeout.
+async fn accept_with(
+    int ms,
+    impl Future<Output = io::Result<LocalStream>> operation,
+) -> result<option<LocalStream>, text> {
+    await_rust(pipelines::rv_local_accept(ms, Request(std::pin::pin!(operation))))
+}
+
+use crate::io::pipelines::rv__Peer as Peer;
+
+// Keep the address and timer in one concrete operation. Nesting two
+// lending AsyncFn callbacks here prevents the backend from proving
+// that a submitted job can move between executor threads.
+impl rustv_std::RvAction<(int,), result<Peer<LocalStream>, text>> for Dial {
+    // Wait for the requested retry delay before attempting to open the peer.
+    async fn rv_invoke(&mut self, (delay,): (int,)) -> result<Peer<LocalStream>, text> {
+        if delay != 0 {
+            await_rust(rustv_std::budget::pause(Duration::from_millis(delay)));
+        }
+        await_rust(self.open())
+    }
+}
+
+// Drive connection attempts through the shared retry policy.
+async fn connect_with(Dial operation) -> result<option<LocalStream>, text> {
+    await_rust(bounded(operation.interval.clone(), pipelines::rv_local_connect(operation)))
+}
+
+impl LocalConnection {
+    // Keep the guard out of the future. A caller can change the next
+    // interval while this operation is waiting for a reader or writer.
+    fn interval(&self) -> Wait {
+        self.interval.read().unwrap().clone()
+    }
+}
+
+// Replace the wait interval used by subsequent stream operations.
+pub async fn rv_local_timeout(LocalStream stream, int timeout_ms) {
+    let interval = await_rust(pipelines::rv_local_timeout(timeout_ms));
+    *stream.interval.write().unwrap() = interval;
+}
+
+mod frames {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/io_frame.rs"));
+}
+
+// Frame a line and write it under the current stream deadline.
+pub async fn rv_local_write_line(LocalStream stream, text line) -> result<(), text> {
+    await_rust(bounded(stream.interval(), async {
+        let packet = frames::rustv::rv_local_write_line(line);
+        let writer = await_rust(stream.writer.lock());
+        let write = Packet { stream: &writer, data: packet.as_bytes() };
+        await_rust(pipelines::rv__local_output(len(packet) as int, write))
+    }))
+}
+
+struct LocalInput<R> {
+    R stream,
+    list<u8> pending,
+    usize offset,
+}
+
+trait LocalBytes {
+    // Append at most the requested number of transport bytes and report how many arrived.
+    async fn append(&mut self, &mut list<u8> data, usize maximum) -> io::Result<usize>;
+}
+
+impl<R: LocalBytes> LocalInput<R> {
+    // Start a reader with no buffered bytes or consumed prefix.
+    fn new(R stream) -> Self {
+        Self { stream, pending: Vec::new(), offset: 0 }
+    }
+
+    // Decode the next bounded line and retain any unread suffix for the following call.
+    async fn next(&mut self, int maximum) -> io::Result<option<text>> {
+        use frames::rustv::{rv__local_page, rv__LocalPage as Page};
+        let mut checked = 0;
+        let mut eof = false;
+        loop {
+            let bytes = &self.pending[self.offset..];
+            let plan = rv__local_page(maximum, checked, len(bytes) as int, eof,
+                                      |i| bytes[i as usize].into()).map_err(io::Error::other)?;
+            match plan {
+                Page::v_Closed => return ok(none()),
+                Page::v_Take(size, consumed) => {
+                    let text = std::str::from_utf8(&bytes[..size as usize]).map(str::to_owned);
+                    self.offset += consumed as usize;
+                    if self.pending.capacity() > 65536 {
+                        self.pending = self.pending[self.offset..].to_vec();
+                        self.offset = 0;
+                    }
+                    return text.map(Some).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e));
+                }
+                Page::v_More(limit) => {
+                    checked = len(bytes) as int;
+                    if self.offset != 0 {
+                        self.pending.drain(..self.offset);
+                        self.offset = 0;
+                    }
+                    let n = limit as usize;
+                    eof = await_rust(self.stream.append(&mut self.pending, n))? == 0;
+                }
+            }
+        }
+    }
+}
+
+// Read one bounded frame using the connection's buffered reader and timeout.
+pub async fn rv_local_read_line(
+    LocalStream stream,
+    int max_bytes,
+) -> result<option<text>, text> {
+    bounded(stream.interval(), async {
+        await_rust(await_rust(stream.reader.lock()).next(max_bytes))
+    })
+    .await
+}
+
+#[cfg(all(test, windows))]
+mod local_pipe_tests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_local_pipe.rs"));
+}
+#[cfg(all(test, unix))]
+mod local_input_tests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_local_input.rs"));
+}
+
+// The thread can outlive the socket when standard input is blocked.
+// Its owner closes the transport on EOF or on the first terminal error.
+fn pump_stdin(mut impl FnMut(&[u8]) -> io::Result<usize> write) {
+    use io::Read;
+    let mut input = io::stdin().lock();
+    let mut block = [0u8; 8192];
+    let _ = frames::rustv::rv_local_forward_stdin(len(block) as int, |step| {
+        let start = step.p_start as usize;
+        let part = &mut block[start..start + step.p_count as usize];
+        let result = if step.p_reading { input.read(part) } else { write(part) };
+        match result {
+            ok(n) => ok(some(n as int)),
+            err(error) if error.kind() == io::ErrorKind::Interrupted => ok(none()),
+            err(error) => err(error.to_string()),
+        }
+    });
+}

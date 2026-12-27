@@ -5,10 +5,10 @@ Handle ownership, local I/O and read and write operations connect
 
 - [Bounded reads and early stops](read_prefix.rv)
 - [First lines and bounded UTF-8 samples](sample_text.rv) for host and pressure reports
-- [`io_handle.rs`](io_handle.rs)
-- [`io_local.rs`](io_local.rs)
-- [`io_read.rs`](io_read.rs)
-- [`io_write.rs`](io_write.rs)
+- [`io_handle.rv`](io_handle.rv)
+- [`io_local.rv`](io_local.rv)
+- [`io_read.rv`](io_read.rv)
+- [`io_write.rv`](io_write.rv)
 
 [Input blocks](input_blocks.rv) and [output blocks](output_blocks.rv)
 lend slices to the RustV stream loops and preserve the original system

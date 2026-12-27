@@ -1,0 +1,257 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Supply native units and preserve their spelling when returning a path.
+// No conversion through lossy UTF-8, even for a single file name.
+use std::path::{Path, PathBuf};
+#[cfg(windows)]
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/fs_lexical.rs"));
+
+pub(super) struct Native<'a> {
+    &'a Path path,
+    #[cfg(windows)]
+    list<u16> units,
+}
+
+impl<'a> Native<'a> {
+    // Retain a native path and prepare the platform representation used for scanning.
+    pub(super) fn new(&'a Path path) -> Self {
+        Self {
+            path,
+            #[cfg(windows)]
+            units: path.as_os_str().encode_wide().collect(),
+        }
+    }
+
+    // Count the native units used by lexical path operations.
+    pub(super) fn len(&self) -> int {
+        #[cfg(windows)]
+        let size = len(self.units);
+        #[cfg(not(windows))]
+        let size = len(self.path.as_os_str());
+        size as int
+    }
+
+    // Read a single native path unit for the shared path scanner.
+    fn at(&self, int i) -> int {
+        #[cfg(windows)]
+        let units = &self.units;
+        #[cfg(not(windows))]
+        let units = self.path.as_os_str().as_encoded_bytes();
+        units[i as usize].into()
+    }
+
+    // Describe the path's prefix, root and platform separator rules.
+    fn layout(&self) -> rustv::rv__Layout {
+        #[cfg(windows)]
+        let (prefix, literal) = match self.path.components().next() {
+            some(std::path::Component::Prefix(p)) => {
+                (p.as_os_str().encode_wide().count() as int, p.kind().is_verbatim())
+            }
+            _ => (0, false),
+        };
+        #[cfg(not(windows))]
+        let (prefix, literal) = (0, false);
+        rustv::rv__layout(len(self), prefix, cfg!(windows), literal, self.path.has_root(), |i| self.at(i))
+    }
+
+    // Find the parent boundary at the supplied position in this path.
+    pub(super) fn parent_at(&self, int end) -> option<int> {
+        let mut layout = self.layout();
+        layout.p_size = end;
+        rustv::rv_parent(layout, |i| self.at(i))
+    }
+
+    // Extract a range without converting its native representation to text.
+    pub(super) fn part(&self, (start, end): (int, int)) -> option<PathBuf> {
+        let span = start as usize..end as usize;
+        #[cfg(windows)]
+        let name = std::ffi::OsString::from_wide(&self.units[span]);
+        #[cfg(unix)]
+        let name = std::ffi::OsStr::from_bytes(&self.path.as_os_str().as_bytes()[span]);
+        #[cfg(not(any(unix, windows)))]
+        let name = self.path.to_str()?.get(span)?;
+        some(PathBuf::from(name))
+    }
+}
+
+// Select the lexical parent using the host path layout.
+pub async fn rv_parent(PathBuf path) -> option<PathBuf> {
+    let value = Native::new(&path);
+    let end = value.parent_at(len(value))?;
+    value.part((0, end))
+}
+
+// Return the final file name component when present.
+pub async fn rv_file_name(PathBuf path) -> option<PathBuf> {
+    let value = Native::new(&path);
+    value.part(rustv::rv_file_name(value.layout(), |i| value.at(i))?)
+}
+
+// Remove the final extension from the selected file name.
+pub async fn rv_file_stem(PathBuf path) -> option<PathBuf> {
+    let value = Native::new(&path);
+    value.part(rustv::rv_file_stem(value.layout(), |i| value.at(i))?)
+}
+
+// Select the final extension when the file name has one.
+pub async fn rv_extension(PathBuf path) -> option<PathBuf> {
+    let value = Native::new(&path);
+    value.part(rustv::rv_extension(value.layout(), |i| value.at(i))?)
+}
+
+// Read the native path prefix for cross-path comparisons.
+#[cfg(windows)]
+fn prefix(&Path path) -> option<std::path::Prefix<'_>> {
+    match path.components().next() {
+        some(std::path::Component::Prefix(p)) => some(p.kind()),
+        _ => none(),
+    }
+}
+
+// Strip a matching lexical base while preserving the remaining native path.
+pub async fn rv_relative_to(PathBuf path, PathBuf base) -> option<PathBuf> {
+    let name = Native::new(&path);
+    let root = Native::new(&base);
+    #[cfg(windows)]
+    let same_prefix = prefix(&path) == prefix(&base);
+    #[cfg(not(windows))]
+    let same_prefix = true;
+    let bounds = rustv::rv_relative_to(
+        name.layout(), root.layout(), same_prefix, |i| name.at(i), |i| root.at(i),
+    )?;
+    name.part(bounds)
+}
+
+// Check whether the native path representation has any units.
+pub async fn rv_empty(PathBuf path) -> bool {
+    rustv::rv_empty(len(path.as_os_str()) as int)
+}
+
+// Compare native path spellings without filesystem resolution.
+pub async fn rv_os_equal(PathBuf left, PathBuf right) -> bool {
+    let a = left.as_os_str().as_encoded_bytes();
+    let b = right.as_os_str().as_encoded_bytes();
+    rustv::rv_os_equal(
+        len(a) as int,
+        len(b) as int,
+        |i| a[i as usize].into(),
+        |i| b[i as usize].into(),
+    )
+}
+
+// Apply a merge plan using native path units.
+fn combine(PathBuf base, PathBuf child, bool replace) -> PathBuf {
+    use rustv::rv__Merge as Merge;
+    let a = Native::new(&base);
+    let b = Native::new(&child);
+    #[cfg(windows)]
+    let drive = matches!(prefix(&base), Some(std::path::Prefix::Disk(_)));
+    #[cfg(not(windows))]
+    let drive = false;
+    let edit = if replace {
+        rustv::rv_with_file_name(a.layout(), b.layout(), drive, |i| a.at(i), |i| b.at(i))
+    } else {
+        rustv::rv_join_path(a.layout(), b.layout(), drive, |i| a.at(i), |i| b.at(i))
+    };
+    match edit {
+        Merge::v_Keep => base,
+        Merge::v_Replace => child,
+        Merge::v_Append(end, slash) => {
+            let mut value = if end == len(a) {
+                base.into_os_string()
+            } else {
+                a.part((0, end)).expect("native prefix").into_os_string()
+            };
+            if slash {
+                push(value, std::path::MAIN_SEPARATOR_STR);
+            }
+            push(value, child);
+            value.into()
+        }
+        Merge::v_Verbatim(end, root, parts) => {
+            let mut value = a.part((0, end)).expect("verbatim prefix").into_os_string();
+            if root && is_empty(parts.as_slice()) {
+                push(value, "\\");
+            }
+            for part in parts.as_slice() {
+                let source = if part.p_child { &b } else { &a };
+                let name = source.part((part.p_start, part.p_end)).expect("native component");
+                push(value, "\\");
+                push(value, name);
+            }
+            value.into()
+        }
+    }
+}
+
+// Join two native paths using the platform's prefix and root rules.
+pub async fn rv_join_path(PathBuf base, PathBuf child) -> PathBuf {
+    combine(base, child, false)
+}
+
+// Join a text child name to the native base path.
+pub async fn rv_join(PathBuf base, text child) -> PathBuf {
+    rustv::rv_join(base, child, |a, b| combine(a, b, false))
+}
+
+// Replace the final component with the supplied native name.
+pub async fn rv_with_file_name(PathBuf path, PathBuf name) -> PathBuf {
+    combine(path, name, true)
+}
+
+// Append a native suffix directly without inserting a separator.
+pub async fn rv_append_os(PathBuf value, PathBuf suffix) -> PathBuf {
+    use rustv::rv__Merge as Merge;
+    match rustv::rv_append_os(len(value.as_os_str()) as int, len(suffix.as_os_str()) as int) {
+        Merge::v_Keep => value,
+        Merge::v_Replace => suffix,
+        Merge::v_Append(_, _) => {
+            let mut joined = value.into_os_string();
+            push(joined, suffix);
+            joined.into()
+        }
+        Merge::v_Verbatim(..) => unreachable!("raw append has no components"),
+    }
+}
+
+// Keep the native representation up to the final rendering step. ASCII
+// bytes can be read directly. Share one allocation for multibyte reads.
+#[cfg(not(windows))]
+fn decode(&Path path) -> (int, impl Fn(int) -> (option<int>, int) + '_) {
+    use crate::native_core::rustv::rustv_modules::bytes::rv__utf8_point;
+    let raw = path.as_os_str().as_encoded_bytes();
+    let end = len(raw) as int;
+    let shared = std::cell::OnceCell::<std::sync::Arc<[u8]>>::new();
+    (end, move |i| {
+        let first = raw[i as usize];
+        if first.is_ascii() {
+            (some(first.into()), i + 1)
+        } else {
+            rv__utf8_point(shared.get_or_init(|| raw.into()).clone(), i, end)
+        }
+    })
+}
+
+// Decode Windows wide path units into scalar values and their next offsets.
+#[cfg(windows)]
+fn decode(&Path path) -> (int, impl Fn(int) -> (option<int>, int) + '_) {
+    let native = Native::new(path);
+    let end = len(native);
+    (end, move |i| rustv::rv__wide_point(i, end, |index| native.at(index)))
+}
+
+// Render a native path as display text, replacing undecodable units.
+pub async fn rv_display(PathBuf path) -> text {
+    let (end, point) = decode(&path);
+    rustv::rv_display(end, point)
+}
+
+// Convert a path to text only if all native units decode successfully.
+pub async fn rv_to_text(PathBuf path) -> option<text> {
+    let (end, point) = decode(&path);
+    rustv::rv_to_text(end, point)
+}

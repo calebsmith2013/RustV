@@ -1,0 +1,114 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Bounded, line-oriented terminal input. Prompts are flushed before reading.
+use rustv_std::{prelude::TaskFuture, worker};
+use std::io;
+
+#[cfg(unix)]
+pub(crate) mod terminal {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/terminal_unix.rs"));
+}
+#[cfg(windows)]
+pub(crate) mod terminal {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/terminal_windows.rs"));
+}
+pub(crate) mod session {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/terminal_session.rs"));
+}
+mod handle {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_io_handle.rs"));
+}
+mod read {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_io_read.rs"));
+}
+#[cfg(windows)]
+pub(crate) use read::rustv::rv__console_window;
+mod publish {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_io_write.rs"));
+}
+mod stream {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_io_stream.rs"));
+}
+pub use stream::*;
+mod writer {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_io_writer.rs"));
+}
+pub use writer::*;
+
+// Keep the one-shot native callback signatures, including non-Clone results.
+pub use stream::rv_with_reader;
+pub use writer::rv_with_writer;
+
+// Flush the prompt before reading a line under the selected input policy.
+fn prompted(&mut dyn io::BufRead input, &str prompt, bool secret) -> result<option<text>, text> {
+    let mut line = String::new();
+    let ask = |newline, budget| {
+        {
+            let mut out = io::stdout().lock();
+            if newline {
+                write_span(&mut out, prompt.as_bytes())?;
+                write_message(&mut out, "\n")?;
+            } else {
+                write_message(&mut out, prompt)?;
+            }
+        }
+        line = stream::line_bytes(input, budget).map_err(|e| e.to_string())?;
+        ok(len(line) as int)
+    };
+    let present = if secret {
+        read::rustv::rv_secret_line(ask)?
+    } else {
+        read::rustv::rv_prompt_line(ask)?
+    };
+    ok(present.then(|| {
+        let end = read::rustv::rv__ending(len(line) as int, |i| line.as_bytes()[i as usize].into());
+        line.truncate(end as usize);
+        line
+    }))
+}
+
+// Schedule a prompt and bounded terminal read on a worker.
+pub fn rv_prompt_line(text prompt) -> TaskFuture<result<option<text>, text>> {
+    Box::pin(worker(move || prompted(&mut io::stdin().lock(), &prompt, false)))
+}
+
+// Ask the platform terminal adapter to read a line without echo.
+#[cfg(any(unix, windows))]
+pub fn rv_secret_line(text prompt) -> TaskFuture<result<option<text>, text>> {
+    Box::pin(worker(move || terminal::secret(prompt)))
+}
+
+// Report that the target lacks a supported terminal for private input.
+#[cfg(not(any(unix, windows)))]
+pub fn rv_secret_line(text _) -> TaskFuture<result<option<text>, text>> {
+    Box::pin(async { err("private terminal input is unavailable on this target".into()) })
+}
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/host_io_local.rs"));
+
+// Record literals inline the two private constructor calls.
+#[allow(dead_code, unused_parens, unused_braces, unused_variables, non_camel_case_types, non_snake_case)]
+pub(super) mod pipelines {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    // These opaque types only occur in the private fields of generated records.
+    pub(crate) type rv_InputHandle = super::handle::Handle<std::io::BufReader<std::fs::File>>;
+    pub(crate) type rv_OutputHandle = super::handle::Handle<super::writer::Staged>;
+
+    mod host {
+        use super::rv__Channel as Channel;
+        use std::io::{self, IsTerminal};
+
+        // Test whether the selected standard stream is attached to a terminal.
+        pub(super) async fn rv_terminal(Channel channel) -> bool {
+            match channel {
+                Channel::v_Input => io::stdin().is_terminal(),
+                Channel::v_Output => io::stdout().is_terminal(),
+                Channel::v_Diagnostic => io::stderr().is_terminal(),
+            }
+        }
+    }
+
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/io.rs"));
+}
+pub use pipelines::*;

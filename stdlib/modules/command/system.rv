@@ -1,0 +1,239 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Explicit desktop requests on a blocking worker. Programs supply text,
+// never the command or script that handles it.
+use rustv_std::worker;
+use std::{
+    io,
+    process::{Command, Stdio},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+
+const TIMEOUT: Duration = Duration::from_secs(8);
+
+// Use only one pipe at a time. Do not wait for a background clipboard
+// owner to close inherited stdout after the foreground writer exits.
+fn helper(
+    mut Command command,
+    option<text> input,
+    int budget,
+    impl FnOnce(std::sync::Arc<[u8]>) -> result<text, text> decode,
+) -> io::Result<text> {
+    let mut child = command
+        .stdin(if is_some(input) {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(if budget != 0 { Stdio::piped() } else { Stdio::null() })
+        .stderr(Stdio::null())
+        .spawn()?;
+    let deadline = Instant::now() + TIMEOUT;
+    let operation = || -> io::Result<text> {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let mut stdin = child.stdin.take();
+        let stdout = child.stdout.take();
+        thread::Builder::new()
+            .name("rustv-desktop".into())
+            .spawn(move || {
+                let io = || -> io::Result<list<u8>> {
+                    if let (some(mut stream), some(bytes)) = (stdin.take(), input) {
+                        crate::io::write_buffer(&mut stream, bytes.as_bytes())?;
+                    }
+                    let mut bytes = Vec::new();
+                    if let some(out) = stdout {
+                        crate::io::read_prefix(out, budget, &mut bytes)?;
+                    }
+                    ok(bytes)
+                };
+                let _ = sender.send(io());
+            })?;
+        let output = receiver
+            .recv_timeout(TIMEOUT)
+            .map_err(|_| io::ErrorKind::TimedOut)??;
+        // Decode before waiting. Oversized output can leave the child
+        // blocked on the pipe. An error follows the same reap path as a timeout.
+        let output = if budget == 0 {
+            String::new()
+        } else {
+            decode(output.into()).map_err(io::Error::other)?
+        };
+        loop {
+            if let some(result) = child.try_wait()? {
+                return if result.success() {
+                    ok(output)
+                } else {
+                    err(io::Error::other(format!(
+                        "desktop helper exited with {result}"
+                    )))
+                };
+            }
+            if Instant::now() >= deadline {
+                return err(io::ErrorKind::TimedOut.into());
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let result = operation();
+    if is_err(result) {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    result
+}
+
+// Run a write-only helper and discard its response after checking completion.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn send(Command command, option<text> input) -> io::Result<()> {
+    helper(command, input, 0, |_| ok(String::new())).map(drop)
+}
+
+// Pass the title and plain notification body to notify-send as separate arguments.
+#[cfg(target_os = "linux")]
+fn notify(text title, text body) -> result<(), text> {
+    let plain = crate::json_scan::rustv::rv__notice_text(body);
+    let mut command = Command::new("notify-send");
+    command.args(["--app-name=RustV", "--", &title, &plain]);
+    send(command, none())
+        .map_err(|e| format!("notification via notify-send: {e}"))
+}
+
+// Display a macOS notification with the title and body supplied as script arguments.
+#[cfg(target_os = "macos")]
+fn notify(text title, text body) -> result<(), text> {
+    let mut command = Command::new("/usr/bin/osascript");
+    command.args([
+        "-e",
+        "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run",
+        "--",
+        &title,
+        &body,
+    ]);
+    send(command, none())
+        .map_err(|e| format!("notification: {e}"))
+}
+
+// Prepare the system PowerShell executable for a noninteractive desktop operation.
+#[cfg(windows)]
+fn windows_helper(&str script) -> result<Command, text> {
+    use std::os::windows::process::CommandExt;
+    let root = ok_or(std::env::var_os("SystemRoot"), "missing Windows SystemRoot")?;
+    let mut command = Command::new(
+        std::path::PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+    );
+    command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    command.args(["-NoProfile", "-NonInteractive", "-STA", "-Command"]);
+    command.arg(format!(
+        "$ErrorActionPreference='Stop'\n[Console]::InputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)\nAdd-Type -AssemblyName System.Windows.Forms\n{script}"
+    ));
+    ok(command)
+}
+
+// Feed the Windows notification helper a JSON payload on standard input.
+#[cfg(windows)]
+fn notify(text title, text body) -> result<(), text> {
+    let command = windows_helper(
+        concat!(
+            "\n",
+            "Add-Type -AssemblyName System.Drawing\n",
+            "$note=[Console]::In.ReadToEnd() | ConvertFrom-Json\n",
+            "$icon=[Windows.Forms.NotifyIcon]::new()\n",
+            "try {\n",
+            "    $icon.Icon=[Drawing.SystemIcons]::Information\n",
+            "    $icon.Visible=$true\n",
+            "    $icon.ShowBalloonTip(2500,$note.title,$note.body,[Windows.Forms.ToolTipIcon]::Info)\n",
+            "    Start-Sleep -Milliseconds 2700\n",
+            "} finally { $icon.Dispose() }",
+        ),
+    )?;
+    let data = crate::json_scan::rustv::rv__notice_json(title, body);
+    send(command, some(data))
+        .map_err(|e| format!("notification: {e}"))
+}
+
+// Report that notifications are unavailable on this target.
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn notify(text _, text _) -> result<(), text> {
+    err("notifications unavailable on this target".into())
+}
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/system.rs"));
+
+mod host {
+    use super::*;
+    use rustv::rv__Session as Session;
+
+    // Identify the desktop backend, including active Linux display protocols.
+    pub(super) fn rv_session() -> Session {
+        #[cfg(target_os = "linux")]
+        {
+            let active = |name: &str| std::env::var_os(name).is_some_and(|v| !is_empty(v));
+            Session::v_Linux(active("WAYLAND_DISPLAY"), active("DISPLAY"))
+        }
+        #[cfg(target_os = "macos")]
+        { Session::v_Mac }
+        #[cfg(windows)]
+        { Session::v_Windows }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+        { Session::v_Other }
+    }
+
+    // Try one clipboard helper and distinguish a missing Linux program from a failed command.
+    pub(super) fn rv_attempt(
+        rustv::rv__Helper tool,
+        option<text> input,
+        int budget,
+        impl Fn(std::sync::Arc<[u8]>) -> result<text, text> decode,
+    ) -> result<option<result<text, text>>, text> {
+        #[cfg(not(windows))]
+        let command = {
+            let mut command = Command::new(tool.p_program);
+            command.args(tool.p_args.elements());
+            #[cfg(target_os = "macos")]
+            command.env("LC_ALL", "en_US.UTF-8");
+            command
+        };
+        #[cfg(windows)]
+        let command = {
+            let _ = tool;
+            windows_helper(if is_some(input) {
+                concat!(
+                    "$value=[Console]::In.ReadToEnd()\n",
+                    "if ($value.Length) { [Windows.Forms.Clipboard]::SetText($value) }\n",
+                    "else { [Windows.Forms.Clipboard]::Clear() }",
+                )
+            } else {
+                "[Console]::Write([Windows.Forms.Clipboard]::GetText())"
+            })?
+        };
+
+        let output = helper(command, input, budget, decode);
+        #[cfg(target_os = "linux")]
+        if matches!(&output, Err(e) if e.kind() == io::ErrorKind::NotFound) {
+            return ok(none());
+        }
+        ok(some(output.map_err(|e| e.to_string())))
+    }
+
+    // Dispatch a formatted title and body to the current desktop's notification backend.
+    pub(super) fn rv_send_notice(text title, text body) -> result<(), text> {
+        notify(title, body)
+    }
+}
+
+// Read the clipboard on a worker so the calling task can yield.
+pub async fn rv_clipboard_text() -> result<text, text> {
+    await_rust(worker(rustv::rv_clipboard_text))
+}
+
+// Send text to the clipboard from a worker.
+pub async fn rv_copy_text(text value) -> result<(), text> {
+    await_rust(worker(move || rustv::rv_copy_text(value)))
+}
+
+// Deliver the notification through the desktop worker.
+pub async fn rv_notify(text title, text body) -> result<(), text> {
+    await_rust(worker(move || rustv::rv_notify(title, body)))
+}

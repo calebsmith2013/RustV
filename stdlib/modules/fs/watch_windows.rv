@@ -1,0 +1,444 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// A single completion port serves all the roots of one Windows watcher.
+use super::{Change, Events};
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fs::{self, File, OpenOptions},
+    io,
+    os::windows::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::OpenOptionsExt,
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    },
+    path::{Path, PathBuf},
+    ptr,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
+    thread,
+};
+
+// See tests/programs/runtime/watch_layout.c for native layout and flags.
+type Handle = *mut std::ffi::c_void;
+const INVALID_HANDLE_VALUE: Handle = -1isize as Handle;
+const CSTR_EQUAL: i32 = 2;
+const FILE_LIST_DIRECTORY: u32 = 1;
+const FILE_SHARE_READ: u32 = 1;
+const FILE_SHARE_WRITE: u32 = 2;
+const FILE_SHARE_DELETE: u32 = 4;
+const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
+// File and directory names, attributes, size, last write, creation and security.
+const CHANGES: u32 = 0x15f;
+
+#[repr(C)]
+#[derive(Default)]
+struct Overlapped {
+    usize internal,
+    usize internal_high,
+    [u32; 2] offset,
+    usize event,
+}
+
+type CompletionRoutine = unsafe extern "system" fn(u32, u32, *mut Overlapped);
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    // Compare UTF-16 file names with Windows ordinal comparison rules.
+    fn CompareStringOrdinal(
+        *const u16 left,
+        i32 left_size,
+        *const u16 right,
+        i32 right_size,
+        i32 ignore_case,
+    ) -> i32;
+    // Create a private completion port or associate a directory handle with it.
+    fn CreateIoCompletionPort(Handle file, Handle port, usize key, u32 workers) -> Handle;
+    // Wait for a queued operation and return its status and completion key.
+    fn GetQueuedCompletionStatus(
+        Handle port,
+        *mut u32 count,
+        *mut usize key,
+        *mut *mut Overlapped operation,
+        u32 milliseconds,
+    ) -> i32;
+    // Post a control packet to wake the completion thread.
+    fn PostQueuedCompletionStatus(
+        Handle port,
+        u32 count,
+        usize key,
+        *const Overlapped operation,
+    ) -> i32;
+    // Queue a directory change read into caller-owned storage.
+    fn ReadDirectoryChangesW(
+        Handle directory,
+        Handle data,
+        u32 capacity,
+        i32 subtree,
+        u32 mask,
+        *mut u32 returned,
+        *mut Overlapped operation,
+        option<CompletionRoutine> callback,
+    ) -> i32;
+    // Request cancellation of pending operations for a directory handle.
+    fn CancelIoEx(Handle file, *const Overlapped operation) -> i32;
+}
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/watch_windows.rs"));
+
+struct Control {
+    OwnedHandle handle,
+    AtomicBool closed,
+}
+type Port = Arc<Control>;
+
+// Create the completion port shared by one watcher listener.
+fn create_port() -> io::Result<Port> {
+    // SAFETY: INVALID_HANDLE_VALUE requests a new, unassociated port.
+    let port = unsafe { CreateIoCompletionPort(INVALID_HANDLE_VALUE, ptr::null_mut(), 0, 1) };
+    if port.is_null() {
+        return err(io::Error::last_os_error());
+    }
+    // SAFETY: the successful call returned a new handle owned by this port.
+    ok(Arc::new(Control {
+        handle: unsafe { OwnedHandle::from_raw_handle(port) },
+        closed: AtomicBool::new(false),
+    }))
+}
+
+struct Directory {
+    File file,
+    PathBuf base,
+    option<list<u16>> filter,
+    bool recursive,
+    option<rustv::RvList<u16>> previous,
+}
+
+impl Directory {
+    // Open a directory handle for notifications and retain any file name filter.
+    fn open(&Path path, bool tree) -> io::Result<Self> {
+        let directory = fs::metadata(path)?.is_dir();
+        let (base, filter) = if directory {
+            (path, none())
+        } else {
+            let name = path
+                .file_name()
+                .ok_or_else(|| io::Error::other("missing file name"))?;
+            (
+                unwrap_or(path.parent(), Path::new("")),
+                some(name.encode_wide().collect()),
+            )
+        };
+        let folder = if is_empty(base.as_os_str()) {
+            Path::new(".")
+        } else {
+            base
+        };
+        let file = OpenOptions::new()
+            .access_mode(FILE_LIST_DIRECTORY)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED)
+            .open(folder)?;
+        ok(Self {
+            file,
+            base: base.into(),
+            filter,
+            recursive: tree && directory,
+            previous: none(),
+        })
+    }
+
+    // Test a reported name against the optional directory entry filter.
+    fn matches(&self, &[u16] name) -> bool {
+        let some(filter) = &self.filter else {
+            return true;
+        };
+        // SAFETY: these counted UTF-16 strings are bounded by the Windows path
+        // limit and the notification buffer. Neither needs a terminating NUL.
+        unsafe {
+            CompareStringOrdinal(
+                filter.as_ptr(),
+                len(filter) as i32,
+                name.as_ptr(),
+                len(name) as i32,
+                1,
+            ) == CSTR_EQUAL
+        }
+    }
+
+    // Interpret completed notifications while retaining rename state across buffers.
+    fn deliver(&mut self, Arc<[u8]> data, &Events events) -> result<(), text> {
+        let previous = self.previous.take();
+        self.previous = rustv::rv__deliver_notices(
+            data,
+            previous,
+            |units| self.matches(units.as_slice()),
+            |units| self.base.join(OsString::from_wide(units.as_slice())),
+            |kind, paths, message| {
+                push(events, Change {
+                    p_kind: kind,
+                    p_paths: rustv_std::RvList::from_shared(paths.into_shared()),
+                    p_message: message,
+                });
+            },
+        )?;
+        ok(())
+    }
+}
+
+// The first field identifies the allocation in a completion packet.
+// OVERLAPPED has a DWORD-aligned size, as required for the byte buffer.
+#[repr(C)]
+struct Read {
+    Overlapped operation,
+    [u8; 32 * 1024] bytes,
+}
+
+struct Requests {
+    Port port,
+    list<Directory> directories,
+    usize pending,
+}
+
+impl Requests {
+    // Submit a read whose buffer stays owned until its completion arrives.
+    fn start(&mut self, usize index, mut Box<Read> read) -> io::Result<()> {
+        let folder = &self.directories[index];
+        read.operation = Overlapped::default();
+        let size = len(read.bytes) as u32;
+        let data = Box::into_raw(read);
+        // SAFETY: one operation per file. Transfer the stable allocation to the
+        // port until its packet arrives, including after cancellation.
+        let queued = unsafe {
+            ReadDirectoryChangesW(
+                folder.file.as_raw_handle(),
+                ptr::addr_of_mut!((*data).bytes).cast(),
+                size,
+                folder.recursive.into(),
+                CHANGES,
+                ptr::null_mut(),
+                data.cast(),
+                none(),
+            )
+        };
+        if queued == 0 {
+            let error = io::Error::last_os_error();
+            // SAFETY: the operation failed before being queued.
+            unsafe {
+                drop(Box::from_raw(data));
+            }
+            return err(error);
+        }
+        self.pending += 1;
+        ok(())
+    }
+
+    // Associate the selected directories with a port and prepare the outstanding reads.
+    fn open(Port port, &map<PathBuf, bool> paths) -> result<Self, text> {
+        let mut requests = Self {
+            port,
+            directories: Vec::new(),
+            pending: 0,
+        };
+        for (path, tree) in paths {
+            let folder =
+                Directory::open(path, *tree).map_err(|e| format!("{}: {e}", path.display()))?;
+            let index = len(requests.directories);
+            // SAFETY: both handles remain owned by requests. Each association
+            // uses the stable index of its directory.
+            if unsafe {
+                CreateIoCompletionPort(
+                    folder.file.as_raw_handle(),
+                    requests.port.handle.as_raw_handle(),
+                    index,
+                    0,
+                )
+            }
+            .is_null()
+            {
+                return err(io::Error::last_os_error().to_string());
+            }
+            push(requests.directories, folder);
+            requests
+                .start(
+                    index,
+                    Box::new(Read {
+                        operation: Overlapped::default(),
+                        bytes: [0; 32 * 1024],
+                    }),
+                )
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        ok(requests)
+    }
+
+    // Recover the completed request and its result, recognizing the shutdown packet.
+    fn receive(&mut self) -> io::Result<option<(usize, Box<Read>, io::Result<usize>)>> {
+        let mut count = 0;
+        let mut index = 0;
+        let mut operation = ptr::null_mut();
+        // SAFETY: the port stays open and this thread is its only consumer.
+        let ok = unsafe {
+            GetQueuedCompletionStatus(
+                self.port.handle.as_raw_handle(),
+                &mut count,
+                &mut index,
+                &mut operation,
+                // A finite wait also bounds shutdown if posting a wakeup fails.
+                2000,
+            )
+        };
+        if operation.is_null() {
+            let error = io::Error::last_os_error();
+            let code = error.raw_os_error().unwrap_or_default() as u32;
+            if !rustv::rv__notice_wake(ok != 0, code.into()) {
+                return err(error);
+            }
+            return ok(none());
+        }
+        let result = if ok == 0 {
+            err(io::Error::last_os_error())
+        } else {
+            ok(count as usize)
+        };
+        // SAFETY: only start queues non-null packets. A success or failure
+        // packet returns ownership of exactly one allocation to this thread.
+        let read = unsafe { Box::from_raw(operation.cast::<Read>()) };
+        self.pending -= 1;
+        ok(some((index, read, result)))
+    }
+
+    // Process directory completions and submit replacement reads while the listener is active.
+    fn listen(&mut self, &Events events) -> result<(), text> {
+        while !self.port.closed.load(Ordering::Acquire) {
+            let some((index, read, result)) = self.receive().map_err(|e| e.to_string())? else {
+                continue;
+            };
+            let (count, failure) = match result {
+                ok(count) => (count, none()),
+                err(error) => {
+                    let code = error.raw_os_error().unwrap_or_default() as u32;
+                    (0, some((u64::from(code), error.to_string())))
+                }
+            };
+            let n = rustv::rv__notice_size(len(read.bytes) as int, count as int, failure)?;
+            let data: Arc<[u8]> = Arc::from(&read.bytes[..n as usize]);
+            self.start(index, read).map_err(|e| e.to_string())?;
+            self.directories[index].deliver(data, events)?;
+        }
+        ok(())
+    }
+}
+
+impl Drop for Requests {
+    // Cancel pending reads and drain completions before releasing their storage.
+    fn drop(&mut self) {
+        for folder in &self.directories {
+            // SAFETY: these file handles are dedicated to this thread.
+            unsafe {
+                CancelIoEx(folder.file.as_raw_handle(), ptr::null());
+            }
+        }
+        // Cancellation is asynchronous. Wait for every queued allocation,
+        // including on partial setup, before closing directory handles.
+        while self.pending != 0 {
+            if is_err(self.receive()) {
+                break;
+            }
+        }
+    }
+}
+
+struct Listener {
+    Port port,
+    option<thread::JoinHandle<()>> handle,
+}
+
+impl Drop for Listener {
+    // Mark the listener closed and wake its completion thread for shutdown.
+    fn drop(&mut self) {
+        self.port.closed.store(true, Ordering::Release);
+        // SAFETY: a null packet requests shutdown on this private port.
+        unsafe {
+            PostQueuedCompletionStatus(self.port.handle.as_raw_handle(), 0, 0, ptr::null());
+        }
+        if let some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+pub(super) struct State {
+    option<Port> initial,
+    option<Listener> listener,
+    Arc<map<PathBuf, bool>> paths,
+    Arc<Events> events,
+}
+
+impl State {
+    // Reserve the first completion port for an initially empty watcher.
+    pub(super) fn new(Arc<Events> events) -> result<Self, text> {
+        ok(Self {
+            initial: some(create_port().map_err(|e| e.to_string())?),
+            listener: none(),
+            paths: Arc::default(),
+            events,
+        })
+    }
+
+    // Update the watched paths or release the active listener when no paths remain.
+    pub(super) fn install(&mut self, map<PathBuf, bool> paths) -> result<bool, text> {
+        if is_empty(paths) {
+            self.listener = none();
+            self.paths = Arc::default();
+            return ok(false);
+        }
+        if *self.paths == paths
+            && self
+                .listener
+                .as_ref()
+                .filter(|l| !l.port.closed.load(Ordering::Acquire))
+                .and_then(|l| l.handle.as_ref())
+                .is_some_and(|h| !h.is_finished())
+        {
+            return ok(true);
+        }
+        let port = match self.initial.take() {
+            some(port) => port,
+            none() => create_port().map_err(|e| e.to_string())?,
+        };
+        let worker = port.clone();
+        let paths = Arc::new(paths);
+        let roots = paths.clone();
+        let events = self.events.clone();
+        let (signal, ready) = mpsc::sync_channel(0);
+        let handle = thread::Builder::new()
+            .name("rustv-watch".into())
+            .spawn(move || match Requests::open(worker, &roots) {
+                err(error) => {
+                    let _ = signal.send(err(error));
+                }
+                ok(mut requests) => {
+                    if is_ok(signal.send(ok(()))) {
+                        if let err(message) = requests.listen(&events) {
+                            if !requests.port.closed.swap(true, Ordering::AcqRel) {
+                                push(events, Change::rescan(message));
+                            }
+                        }
+                    }
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        let reader = Listener {
+            port,
+            handle: some(handle),
+        };
+        ready.recv().map_err(|e| e.to_string())??;
+        self.listener = some(reader);
+        self.paths = paths;
+        ok(true)
+    }
+}

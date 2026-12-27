@@ -109,23 +109,58 @@ def with_includes(source, directory):
     return "\n".join(text for text, _ in parts)
 
 
+# Command modules include the lowered adapter by its generated name. Use
+# the same map as the SDK so a clean checkout needs no generated sources.
+HOST_INCLUDE = r'include!\(concat!\(env!\("RUSTV_CORE_DIR"\), "/(\w+)\.rs"\)\);'
+
+
+def host_source(source):
+    """Expand direct native includes while retaining nested module boundaries."""
+    def replace(match):
+        path = sdk_packages.FILE_HOST.get(match[1])
+        return path.read_text() if path else match[0]
+    return re.sub("^" + HOST_INCLUDE, replace, source, flags=re.M)
+
+
 def module_paths(source):
-    return {name: filename for filename, name in re.findall(
+    paths = {name: filename for filename, name in re.findall(
         r'#\[path\s*=\s*"((?:\w+/)*\w+\.rs)"\]\s*(?:pub )?mod (\w+);', source)}
+    for name, host in re.findall(r"\bmod (\w+) \{\s*" + HOST_INCLUDE + r"\s*\}", source):
+        if host in sdk_packages.FILE_HOST:
+            paths[name] = sdk_packages.FILE_HOST[host]
+    return paths
 
 
 def module_sources(source, directory, parent_paths):
-    """Resolve local re-exports here and super:: re-exports in the crate root."""
-    source = with_includes(source, directory)
-    yield source, None
-    paths = module_paths(source)
-    for parent, part, names in re.findall(r"pub use (super::)?(\w+)::([^;]+);", source):
-        files = parent_paths if parent else paths
-        path = directory / files.get(part, part + ".rs")
-        if not path.exists() or part.endswith("_unavailable"):
-            continue  # External dependencies, generated RustV and platform stubs.
-        selected = None if "*" in names else set(re.findall(r"\b\w+\b", names))
-        yield with_includes(path.read_text(), path.parent), selected
+    """Follow public re-exports, preserving restrictions at every adapter boundary."""
+    parts = [(with_includes(host_source(source), directory), directory, None, False)]
+    seen = set()
+    for text, folder, exported, native in parts:
+        yield text, exported, native
+        paths = module_paths(text)
+        for parent, part, names in re.findall(r"pub use (super::)?(\w+)::([^;]+);", text):
+            files = parent_paths if parent else paths
+            # Nested adapters can forward types from a generated module.
+            # Do not mistake external crate names for sibling source files.
+            if native and part not in files:
+                continue
+            path = folder / files.get(part, part + ".rs")
+            if not path.is_file() or part.endswith("_unavailable"):
+                continue
+            selected = exported
+            if "*" not in names:
+                direct = frozenset(re.findall(r"\b\w+\b", names))
+                selected = direct if exported is None else exported & direct
+                if not selected:
+                    continue
+            if (path, selected) in seen:
+                continue
+            seen.add((path, selected))
+            target = with_includes(host_source(path.read_text()), path.parent)
+            if path.suffix == ".rv":
+                parts.append((target, path.parent, selected, True))
+            else:
+                yield target, selected, False
 
 
 RUSTV_MODULES = ("algorithms", "archive", "arduino", "atlas", "audio", "autodiff", "binary", "buffer", "bytes", "cli", "collections", "color", "compression", "crypto", "csv", "datagrid", "db", "decimal", "devices", "disk", "docopt", "dotenv", "dsp", "editing", "elf", "encoding", "env", "fat", "firmware", "forms", "fs", "geo", "glob", "graph", "grid", "hash", "history", "html", "http", "http_stream", "ids", "initrd", "io", "iter", "json", "layout", "log", "math", "matrix", "modbus", "mqtt", "mssql", "multipart", "music", "mysql", "navigation", "net", "neural", "numeric", "option", "packed", "parallel", "parquet", "pcm", "pe", "physics", "plot", "postgres", "qr", "random", "ranges", "raster", "regex", "resample", "result", "safetensors", "sensors", "seq", "source", "sse", "stats", "streams", "strokes", "task", "tensor", "terminal", "test", "time", "tokenizer", "toml", "text", "tracing", "transformer", "tween", "uefi", "ui", "unicode", "url", "uuid", "vision", "wav", "webapp", "wire", "xml")
@@ -589,10 +624,14 @@ def collect(*, records=None, rustv_functions=None):
     index = {}
     lib = with_includes((STDLIB / "lib.rs").read_text(), STDLIB)
     # Command adapters are shared by the standalone and full native libraries.
-    commands = (STDLIB / "command_modules.rv").read_text()
+    commands = (STDLIB / "command_modules.rv").read_text() + "\n" + sdk_packages.FILE_HOST["host_files"].read_text()
     parent_paths = module_paths(lib + "\n" + commands)
     module = re.compile(r"^pub mod (\w+) \{(.*?)^\}", re.MULTILINE | re.DOTALL)
     native_modules = dict(module.findall(commands))
+    for name, body in native_modules.items():
+        host = re.fullmatch(HOST_INCLUDE, body.strip())
+        if host and host[1] in sdk_packages.FILE_HOST:
+            native_modules[name] = sdk_packages.FILE_HOST[host[1]].read_text()
     inline = {**dict(module.findall(lib)), **native_modules}
 
     def add(group, entries, platform="standard"):
@@ -613,11 +652,10 @@ def collect(*, records=None, rustv_functions=None):
 
     def add_rust(group, source, platform, directory=None, prefix="rv_"):
         paths = parent_paths if directory == STDLIB else {}
-        parts = module_sources(source, directory, paths) if directory else [(source, None)]
-        for position, (text, selected) in enumerate(parts):
-            # Only the inline RustV module uses type-first fields. Its
-            # re-exports can still refer to Rust compatibility sources.
-            native = position == 0 and group in native_modules and directory == STDLIB
+        parts = module_sources(source, directory, paths) if directory else [(source, None, False)]
+        for position, (text, selected, adapter) in enumerate(parts):
+            # A re-export can use a different field syntax from its parent.
+            native = adapter or (position == 0 and group in native_modules and directory == STDLIB)
             add(group, rust_exports(text, prefix, selected, top_level=group == "core", native=native), platform)
             if records is not None:
                 records.update(rust_records(group, text, selected, native=native))

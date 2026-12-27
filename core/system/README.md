@@ -30,7 +30,7 @@ topology for [host metrics](../../stdlib/packages/host_metrics/).
 [`pressure_scope.rv`](pressure_scope.rv) resolves the process's cgroup for
 the [pressure metrics SDK package](../../stdlib/packages/pressure_metrics/).
 
-The [SDK adapter](../../stdlib/modules/system.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/command/system.rv) links the implementation to the native runtime.
 
 ## Tests
 

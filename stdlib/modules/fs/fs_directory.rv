@@ -1,0 +1,186 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Temporary ownership and single-step publication of complete directories.
+use rustv_std::{prelude::TaskFuture, worker};
+use rustv_temp::Entry;
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+
+pub(super) use rustv_temp::publish_new;
+
+// Resolve the publication path to an absolute destination.
+pub(super) fn destination(PathBuf path) -> io::Result<PathBuf> {
+    let path = std::path::absolute(path)?;
+    if is_none(path.file_name()) {
+        return err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "missing destination name",
+        ));
+    }
+    match fs::symlink_metadata(&path) {
+        ok(_) => err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{} already exists", path.display()),
+        )),
+        err(e) if e.kind() == io::ErrorKind::NotFound => ok(path),
+        err(e) => err(e),
+    }
+}
+
+// Detect symbolic links and platform directory redirection points.
+pub(super) fn link(&fs::Metadata metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    metadata.is_symlink()
+}
+
+pub(super) struct Workspace {
+    option<Entry> owned,
+}
+
+impl Workspace {
+    // Create a guarded workspace in the selected parent directory.
+    pub(super) fn new(PathBuf parent) -> result<Self, text> {
+        let guard = std::cell::OnceCell::new();
+        rustv::rv_temporary_in(
+            parent,
+            |parent, prefix| {
+                let entry = Entry::directory(&parent, &prefix).map_err(|e| e.to_string())?;
+                let name = entry.path().to_owned();
+                guard.set(entry).map_err(|_| "directory already reserved")?;
+                ok(name)
+            },
+            |name| {
+                guard
+                    .get()
+                    .expect("directory reserved")
+                    .matches(&name)
+                    .map_err(|e| e.to_string())
+            },
+        )?;
+        ok(Self { owned: guard.into_inner() })
+    }
+
+    // Borrow the path of the currently owned directory.
+    pub(super) fn path(&self) -> &Path {
+        self.owned.as_ref().unwrap().path()
+    }
+
+    // Compare the live directory with the workspace's original identity.
+    pub(super) fn is_same_directory(&self, &Path path) -> io::Result<bool> {
+        self.owned.as_ref().unwrap().matches(path)
+    }
+
+    // Require the name to still identify the directory owned by this workspace.
+    fn verify(&self) -> io::Result<()> {
+        self.owned.as_ref().unwrap().verify()
+    }
+
+    // Verify the workspace before moving it to a new destination.
+    pub(super) fn publish(&mut self, &Path to) -> io::Result<()> {
+        self.verify()?;
+        publish_new(self.path(), to)?;
+        // Never let the original name clean up a replacement after the move.
+        let _ = self.owned.take().unwrap().keep();
+        ok(())
+    }
+}
+
+#[derive(Clone)]
+pub struct TempDir {
+    pub PathBuf p_path,
+    Arc<Mutex<Workspace>> workspace,
+}
+
+// Create a temporary directory in the selected parent on a worker.
+pub fn rv_temporary_in(PathBuf parent) -> TaskFuture<result<TempDir, text>> {
+    Box::pin(worker(move || {
+        let dir = Workspace::new(parent)?;
+        ok(TempDir {
+            p_path: dir.path().to_owned(),
+            workspace: Arc::new(Mutex::new(dir)),
+        })
+    }))
+}
+
+// Ask the filesystem policy to create a directory in the system temporary location.
+pub fn rv_temporary() -> TaskFuture<result<TempDir, text>> {
+    Box::pin(crate::fs::policy::rv_temporary())
+}
+
+use crate::fs_write::rustv::{self, rv__DirStep as Step};
+
+impl Workspace {
+    // Convert a failed workspace transition to the SDK error representation.
+    fn step(&mut self, Step action) -> result<option<PathBuf>, text> {
+        self.apply(action).map_err(|error| error.to_string())
+    }
+
+    // Perform the requested verify, keep, discard or publish operation.
+    fn apply(&mut self, Step action) -> io::Result<option<PathBuf>> {
+        match action {
+            Step::v_Verify => self.verify()?,
+            Step::v_Keep => return ok(some(self.owned.take().unwrap().keep())),
+            Step::v_Discard => self.owned.take().unwrap().close()?,
+            Step::v_Publish(path) => self.publish(&destination(path)?)?,
+        }
+        ok(none())
+    }
+}
+
+impl TempDir {
+    // Run one operation under the shared directory guard and track whether it stays live.
+    fn locked<T: Send + 'static>(
+        self,
+        impl FnOnce(bool, &mut Workspace) -> result<T, text> + Send + 'static action,
+    ) -> TaskFuture<result<T, text>> {
+        Box::pin(worker(move || {
+            let mut dir = self
+                .workspace
+                .lock()
+                .map_err(|_| "temporary directory unavailable")?;
+            action(is_some(dir.owned), &mut dir)
+        }))
+    }
+}
+
+// Release automatic cleanup and return the directory path.
+pub fn rv_keep_dir(TempDir dir) -> TaskFuture<result<PathBuf, text>> {
+    dir.locked(|live, dir| rustv::rv_keep_dir(live, |step| dir.step(step)))
+}
+
+// Remove the workspace and end its guarded lifetime.
+pub fn rv_discard_dir(TempDir dir) -> TaskFuture<result<(), text>> {
+    dir.locked(|live, dir| rustv::rv_discard_dir(live, |step| dir.step(step)))
+}
+
+// Publish the owned directory at the selected destination.
+pub fn rv_publish_dir(TempDir dir, PathBuf path) -> TaskFuture<result<(), text>> {
+    dir.locked(move |live, dir| rustv::rv_publish_dir(live, path, |step| dir.step(step)))
+}
+
+// Preserve the single-use callback ABI for native callers.
+struct Build<F>(option<F>);
+
+impl<F: AsyncFnOnce(PathBuf) -> result<(), text>> rustv_std::RvAction<(PathBuf,), result<(), text>> for Build<F> {
+    // Consume the directory construction callback once and invoke it with the workspace path.
+    async fn rv_invoke(&mut self, (path,): (PathBuf,)) -> result<(), text> {
+        await_rust(self.0.take().expect("one directory callback")(path))
+    }
+}
+
+// Populate a workspace through the caller's callback before publishing it.
+pub async fn rv_build_dir(
+    PathBuf path,
+    impl AsyncFnOnce(PathBuf) -> result<(), text> build,
+) -> result<(), text> {
+    await_rust(crate::fs::policy::rv_build_dir(path, Build(some(build))))
+}

@@ -1,0 +1,173 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the open file, vector and native errors local to the worker.
+// RustV controls the read limits, regular-file checks and decoding order.
+
+use super::error::Error;
+use crate::native_core::rustv::__rustv_prelude;
+use rustv_std::{prelude::TaskFuture, worker};
+use std::{
+    cell::Cell,
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+mod rustv_modules {
+    pub(crate) use crate::error;
+    pub(crate) use crate::native_core::rustv::rustv_modules::bytes;
+}
+
+mod host {
+    use super::Error;
+
+    // Construct a structured failure for a read that exceeds its byte budget.
+    pub(super) fn rv_limit_issue(text message) -> Error {
+        Error::failure("read file", "limit_exceeded", message)
+    }
+
+    // Render a structured error for callers that receive text diagnostics.
+    pub(super) fn rv_plain(Error issue) -> text {
+        issue.plain()
+    }
+}
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/fs_read.rs"));
+
+// Open a checked regular file for bounded reading.
+pub(super) fn regular_reader(&Path path) -> result<File, text> {
+    let regular = std::fs::symlink_metadata(path)
+        .map_err(|e| e.to_string())?
+        .is_file();
+    let mut result = none();
+    rustv::rv__regular(regular, || {
+        #[cfg(target_os = "linux")]
+        let file = rustv_std::unix::open_sample(path).map_err(|e| e.to_string())?;
+        #[cfg(not(target_os = "linux"))]
+        let file = File::open(path).map_err(|e| e.to_string())?;
+        let is_file = file.metadata().map_err(|e| e.to_string())?.is_file();
+        result = some(file);
+        ok(is_file)
+    })?;
+    ok(result.expect("regular file opened"))
+}
+
+// Collect up to the assigned byte budget and report how many bytes were read.
+fn receive(impl Read file, int limit, &mut list<u8> output) -> result<int, Error> {
+    crate::io::read_prefix(file, limit, output)
+        .map_err(|e| Error::native("read file", e))
+}
+
+// Read within the supplied limit and return a shared byte buffer.
+pub(super) fn read_limited(impl Read file, int maximum) -> result<Arc<[u8]>, text> {
+    read_limited_vec(file, maximum).map(Arc::from)
+}
+
+// Read a bounded byte vector, using an extra probe to detect excess data.
+pub(super) fn read_limited_vec(mut impl Read file, int maximum) -> result<list<u8>, text> {
+    let mut data = Vec::new();
+    rustv::rv_read_bounded(maximum, |limit| receive(&mut file, limit, &mut data))?;
+    ok(data)
+}
+
+// Apply the regular-file check and bounded read to the selected path.
+fn ordinary(&Path path, int limit, &mut list<u8> output) -> result<int, Error> {
+    let file = File::open(path).map_err(|e| Error::native("open file", e))?;
+    receive(file, limit, output)
+}
+
+// Run a bounded read on a worker and preserve structured errors.
+pub fn rv_read_bounded_detailed(
+    PathBuf path,
+    int maximum,
+) -> TaskFuture<result<Arc<[u8]>, Error>> {
+    Box::pin(worker(move || {
+        let mut data = Vec::new();
+        rustv::rv_read_bounded_detailed(maximum, |limit| ordinary(&path, limit, &mut data))?;
+        ok(data.into())
+    }))
+}
+
+// Run a bounded read and render failures as text.
+pub fn rv_read_bounded(PathBuf path, int maximum) -> TaskFuture<result<Arc<[u8]>, text>> {
+    Box::pin(worker(move || {
+        let mut data = Vec::new();
+        rustv::rv_read_bounded(maximum, |limit| ordinary(&path, limit, &mut data))?;
+        ok(data.into())
+    }))
+}
+
+// Read a regular file while enforcing the supplied byte limit.
+pub fn rv_read_regular_bounded(
+    PathBuf path,
+    int maximum,
+) -> TaskFuture<result<Arc<[u8]>, text>> {
+    Box::pin(worker(move || {
+        let mut data = Vec::new();
+        rustv::rv_read_regular_bounded(maximum, |limit| {
+            receive(regular_reader(&path)?, limit, &mut data).map_err(Error::plain)
+        })?;
+        ok(data.into())
+    }))
+}
+
+// Enforce the byte limit before converting the file contents to text.
+pub fn rv_read_text_bounded(PathBuf path, int maximum) -> TaskFuture<result<text, text>> {
+    Box::pin(worker(move || {
+        let bytes = Cell::new(Vec::new());
+        rustv::rv_read_text_bounded(
+            maximum,
+            |limit| {
+                let mut data = Vec::new();
+                let count =
+                    receive(regular_reader(&path)?, limit, &mut data).map_err(Error::plain)?;
+                bytes.set(data);
+                ok(count)
+            },
+            || String::from_utf8(bytes.take()).map_err(|e| e.to_string()),
+        )
+    }))
+}
+
+// The generated reader decides the read size, retries and EOF checks.
+// Borrow one reusable block for the synchronous RustV digest.
+pub(super) fn blocks<'a>(
+    mut impl Read + 'a file,
+    mut impl std::io::Write + 'a digest,
+) -> impl FnMut(int) -> result<option<int>, text> + 'a {
+    let mut buffer = Vec::new();
+    move |limit| {
+        let n = limit as usize;
+        if n > len(buffer) {
+            buffer.resize(n, 0);
+        }
+        match file.read(&mut buffer[..n]) {
+            ok(count) => {
+                crate::io::write_span(&mut digest, &buffer[..count])?;
+                ok(some(count as int))
+            }
+            err(error) if error.kind() == std::io::ErrorKind::Interrupted => ok(none()),
+            err(error) => err(error.to_string()),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Digest {
+    pub int p_size,
+    pub text p_sha1,
+}
+
+// Stream regular file blocks through SHA-1 and return the digest and byte count.
+pub fn rv_digest(PathBuf path) -> TaskFuture<result<Digest, text>> {
+    Box::pin(worker(move || {
+        let file = regular_reader(&path)?;
+        let mut hash = crate::encoding::Sha1::new();
+        let size = rustv::rv_digest(blocks(file, &mut hash))?;
+        ok(Digest {
+            p_size: size,
+            p_sha1: hash.finish(),
+        })
+    }))
+}

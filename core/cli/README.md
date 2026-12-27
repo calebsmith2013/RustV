@@ -24,7 +24,7 @@ Build and test a command-line interface. Import with `use std cli;`.
 
 [`cli.rv`](cli.rv) [`cli_bourne.rv`](cli_bourne.rv) [`cli_completion.rv`](cli_completion.rv) [`cli_elvish.rv`](cli_elvish.rv) [`cli_fish.rv`](cli_fish.rv) [View all sources](.)
 
-The [SDK adapter](../../stdlib/modules/cli.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/command/cli.rv) links the implementation to the native runtime.
 
 ## Tests
 

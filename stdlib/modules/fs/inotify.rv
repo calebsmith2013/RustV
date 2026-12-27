@@ -1,0 +1,58 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// File descriptor operations for Linux and Android. The watch mask and
+// classification of installation errors live in core/fs/inotify.rv.
+use std::{
+    ffi::{c_char, c_int, CString},
+    fs::File,
+    io,
+    os::{
+        fd::{AsRawFd, FromRawFd},
+        unix::ffi::OsStrExt,
+    },
+    path::Path,
+};
+
+unsafe extern "C" {
+    // Open an inotify descriptor with the requested Linux status flags.
+    fn inotify_init1(c_int flags) -> c_int;
+    // Register a native path and event mask with an inotify instance.
+    fn inotify_add_watch(c_int fd, *const c_char name, u32 mask) -> c_int;
+    // Remove the specified watch from an inotify descriptor.
+    fn inotify_rm_watch(c_int fd, c_int id) -> c_int;
+}
+
+// Create an owned inotify descriptor using the runtime's platform flags.
+pub(super) fn open() -> io::Result<File> {
+    let flags = rustv_std::unix::event_flags()?;
+    // SAFETY: inotify_init1 takes only the two descriptor flags.
+    let fd = unsafe { inotify_init1(flags) };
+    if fd < 0 {
+        return err(io::Error::last_os_error());
+    }
+    // SAFETY: a successful call transfers a fresh descriptor to the caller.
+    ok(unsafe { File::from_raw_fd(fd) })
+}
+
+// Convert a native path to a C string and register interest in its events.
+pub(super) fn attach(&File file, &Path path, u32 mask) -> io::Result<int> {
+    let name = CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: both the inotify descriptor and the native NUL-terminated
+    // path are live for the call. The kernel does not retain the pointer.
+    let id = unsafe { inotify_add_watch(file.as_raw_fd(), name.as_ptr(), mask) };
+    if id < 0 {
+        return err(io::Error::last_os_error());
+    }
+    ok(id as int)
+}
+
+// Remove a watch from a live inotify instance by its watch identifier.
+pub(super) fn detach(&File file, int id) {
+    // SAFETY: the file remains open, and the kernel may have already
+    // detached the watch when the watched object disappeared.
+    if let ok(id) = c_int::try_from(id) {
+        unsafe {
+            inotify_rm_watch(file.as_raw_fd(), id);
+        }
+    }
+}

@@ -14,7 +14,7 @@ STANDALONE_GENERATED := shared_modules $(STANDALONE_SHARED) bytes error error_co
     task_channels task_set task_jobs task_pool csv csv_format_host stats stats_series stats_columns stats_table \
     stats_host stats_population series_host table_host \
     color color_host env glob glob_walk ids object_id cuid parallel syntax_tree syntax_machine time uuid_native digests xml log xml_host
-STANDALONE_GENERATED += $(VALUE_HOSTS)
+STANDALONE_GENERATED += $(VALUE_HOSTS) $(FILE_HOSTS)
 STANDALONE_GENERATED += command_modules db env_host syntax_host test test_checks test_host url_host
 # File and record adapters use the same codecs as the full target.
 STANDALONE_GENERATED += io io_read io_write io_frame io_input_blocks io_output_blocks read_prefix fs_write \
@@ -65,7 +65,7 @@ $(STANDALONE)/librustv_std.rlib: $(STANDALONE_DEPS)/librustv_sys.rlib $(RUNTIME_
 # and links only the local runtime and temporary-file libraries.
 $(STANDALONE)/librustv_modules.rlib: $(STANDALONE)/librustv_std.rlib $(STANDALONE_DEPS)/librustv_temp.rlib \
     $(wildcard stdlib/modules/*.rs $(addsuffix /*.rs,$(addprefix stdlib/modules/,bytes csv fs hash io json net platform random regex stats text types))) \
-    stdlib/output_file.rs stdlib/tree_walk.rs $(addprefix build/,$(addsuffix .rs,$(STANDALONE_GENERATED)))
+    $(addprefix build/,$(addsuffix .rs,$(STANDALONE_GENERATED)))
 	$(call compile_staged,RUSTV_CORE_DIR="$(abspath build)" RUSTV_GLOB_RS="$(abspath build/glob.rs)" \
 	    RUSTV_TIME_RS="$(abspath build/time.rs)" rustc $(STANDALONE_FLAGS) \
 	    --crate-name rustv_modules --cfg rustv_command_sdk --cfg 'feature="full"' --cfg 'feature="graphics"' \

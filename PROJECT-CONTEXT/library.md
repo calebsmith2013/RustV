@@ -9,6 +9,11 @@
 - After changing an export run `python3 tools/standard_signatures.py --write`. Commit `bootstrap/standard.api`, `bootstrap/records.api`, `bootstrap/library_types.api` and `bootstrap/lsp/catalog.api` with the source. All four use `tools/docs_api.py`. The compiler and editor share generic signatures and field layouts. The editor table adds parameter names and full signatures for native ABI calls. Public SDK package signatures live alongside the standard signatures under `sdk/`. `check-bootstrap` runs `python3 tools/standard_signatures.py` to check all four tables and `python3 tests/compiler/lsp.py --catalog` to verify completions.
 - Rebuild the API index and manual with `make docs`. The same metadata feeds the language server. Run `node tests/browser/docs_api.cjs` and `python3 tests/sdk/docs_read.py`. Add native execution checks to `check-standard` and cover browser behavior in the playground tests.
 
+## Host operations for command applications
+
+- [Command and file adapters](../stdlib/modules/command/) share `command/bindings.list` between the two SDKs and the portable builder. A filename maps to one `host_<stem>` regardless of directory. Keep the import graph in `command/files.rv` and platform guards in sync with the manifest. `mk/playground.mk` selects only the browser adapters.
+- `tools/docs_api.py` follows native adapter paths and nested record exports. `python3 tests/compiler/stdlib_sources.py` checks attribution including `fs.Change`.
+
 ## Command definitions
 
 `core/cli/cli.rv` supplies the 42 argument and command builders. The public
@@ -36,7 +41,7 @@ argument's own implicit requirement for a conflict or override. Otherwise
 Check only switches still present after overrides. Reproduce both argument
 orders and a removed requirement with `build/rustv1 run tests/programs/runtime/cli_parser.rv`.
 
-`stdlib/modules/cli.rs` adapts process arguments, output, non-Unicode
+`stdlib/modules/command/cli.rv` adapts process arguments, output, non-Unicode
 paths and terminal dimensions. For attached file options, strip the
 recognized prefix from the original native argument so a lossy display
 string never replaces path data. Run `python3 tests/sdk/sdk_cli.py` to
@@ -388,7 +393,7 @@ In `core/graph/graph.rv`, `reachable` includes zero steps. Transitive `closure` 
 
 The module runs native line, JSON Lines and chunk folds. Count lines from one and byte offsets from zero at the current cursor. Stop on an error before requesting another value. Reuse `io_stream.rs::bounded_line` for `fs.lines` and direct reads. A retained reader discards an oversized record through its delimiter to allow recovery. A producer that ends on error can stop immediately.
 
-`stdlib/modules/io/io_handle.rs` separates owners from weak scoped copies. The lifetime token prevents starting more operations during cleanup. Only the owner can close or publish. Keep locks on workers, outside callbacks. See `tests/stages/io_scopes.py` for escaped handles, cancellation from Rust, copy boundaries and the native reference programs. Also run `tests/library/streams.py` and `tests/library/file_streams.py`. File APIs remain native.
+`stdlib/modules/io/io_handle.rv` separates owners from weak scoped copies. The lifetime token prevents starting more operations during cleanup. Only the owner can close or publish. Keep locks on workers, outside callbacks. See `tests/stages/io_scopes.py` for escaped handles, cancellation from Rust, copy boundaries and the native reference programs. Also run `tests/library/streams.py` and `tests/library/file_streams.py`. File APIs remain native.
 
 ## GNU tar output
 
@@ -486,7 +491,7 @@ transitions against the in-memory codec.
 
 `compiler/records.rv` and the seed in `bootstrap/parser.rs` generate
 `Record::COLUMNS` and `Record::csv_record` alongside the JSON derives.
-`stdlib/modules/csv/csv_typed.rs` restricts each cell to one scalar or optional
+`stdlib/modules/csv/csv_typed.rv` restricts each cell to one scalar or optional
 scalar and passes bits and text between RustV and generated records.
 `core/csv/csv_columns.rv` checks names and values in input order, calls
 the constructor in declaration order and collects the results. Transfer
@@ -1349,7 +1354,7 @@ unified into the hosted build. Windows local messages use named pipes,
 so that build has no Winsock polling module. In
 `io_writer.rs` only Unix syncs the destination directory after publishing.
 
-`core/system/system.rv` enforces the clipboard and notification input limits before `stdlib/modules/system.rs` starts a helper. `core/desktop/desktop_messages.rv` runs with the synchronous JSON scanner for Windows notifications, Linux markup escaping and the SDK display protocol. Compare decoded values for display readiness to accept insignificant spaces and escaped names. `python3 tools/contracts.py stdlib.system --measure-stdlib` checks rejected requests and message formatting without accessing a desktop. `python3 tests/stages/desktop_actions.py` passes invalid input before invoking a desktop helper and tests Linux calls with a temporary PATH. Keep automated tests isolated from the user's clipboard and notifications.
+`core/system/system.rv` enforces the clipboard and notification input limits before `stdlib/modules/command/system.rv` starts a helper. `core/desktop/desktop_messages.rv` runs with the synchronous JSON scanner for Windows notifications, Linux markup escaping and the SDK display protocol. Compare decoded values for display readiness to accept insignificant spaces and escaped names. `python3 tools/contracts.py stdlib.system --measure-stdlib` checks rejected requests and message formatting without accessing a desktop. `python3 tests/stages/desktop_actions.py` passes invalid input before invoking a desktop helper and tests Linux calls with a temporary PATH. Keep automated tests isolated from the user's clipboard and notifications.
 
 ## Sound and images
 
@@ -1772,14 +1777,14 @@ The TCP read half owns a queue of incomplete bytes. `core/net/net_lifetime.rv` r
 ## Files
 
 `core/fs/fs_paths.rv` checks path components and affixes, interprets metadata and
-bounds the directory display as each entry arrives. `stdlib/modules/fs/fs_paths.rs`
+bounds the directory display as each entry arrives. `stdlib/modules/fs/fs_paths.rv`
 keeps the native names and open directory iterator on one worker. Leave full
 paths intact for `child_directories` and only convert leaf names for `directory`.
 Use `python3 tools/contracts.py stdlib.fs` to exercise both views.
 
 `core/fs/fs_read.rv` caps reads at one extra byte unless the limit is already
 the maximum integer. A worker owns the vector through the size check, then
-converts it into a string or shared bytes. `stdlib/modules/fs/stamped_read.rs`
+converts it into a string or shared bytes. `stdlib/modules/fs/stamped_read.rv`
 checks identity on both sides of an operation. Keep the short-read check
 inside that interval. `find_stamped` reuses a single block and a compiled
 byte search, carrying one fewer byte than the needle length. Check the
@@ -1792,7 +1797,7 @@ The native slice length cannot represent every synthetic width supplied in
 `core/fs/fs_write.rv` stages output before publishing it. Replacement syncs the
 parent on Unix, so a sync error can describe a file already visible to readers.
 Permission-preserving writes inspect links before accepting an exact mode.
-`stdlib/modules/fs/fs_write.rs` holds the native temporary file and non-Unix
+`stdlib/modules/fs/fs_write.rv` holds the native temporary file and non-Unix
 permissions in the worker. Run `python3 tools/contracts.py stdlib.fs`.
 
 `stdlib/temporary/named.rv` supplies file handles and the no-overwrite
@@ -1824,13 +1829,13 @@ Run `python3 tools/contracts.py stdlib.identity`.
 Run the `rustv_temp` tests for racing writers, substituted files and
 fallback publication.
 
-`stdlib/modules/fs/fs_directory.rs` manages directory workspaces. A temporary handle checks directory identity before cleanup. Keep the handle alive for as long as its path is in use. `fs_copy.rs` rejects links, streams regular files with a stamp check and counts every descendant and byte before publishing. Use the original workspace handle when comparing each source directory with the destination. Source trees need to stay stable for a consistent snapshot.
+`stdlib/modules/fs/fs_directory.rv` manages directory workspaces. A temporary handle checks directory identity before cleanup. Keep the handle alive for as long as its path is in use. `fs_copy.rs` rejects links, streams regular files with a stamp check and counts every descendant and byte before publishing. Use the original workspace handle when comparing each source directory with the destination. Source trees need to stay stable for a consistent snapshot.
 
 `staged_text.rs` takes an optimistic snapshot before invoking the `fs.update_text` callback. A process-local commit lock covers the final check and publication for staged writes. Use external coordination for other writers. The callback must run outside that lock. `AsyncFnOnce` also permits captured closures inside submitted jobs. The operation checks both the original stamp and its bytes. On Unix a directory sync can fail after publication.
 
 Run `python3 tests/stages/file_ops.py` for competing edits, native names, exchanged temporary directories, bounds, link and special file rejection, and reference examples. `python3 tests/library/standard.py` exercises the original staged publication API.
 
-`fs.read_text_bounded` decodes the owned buffer from a regular file after the same one-byte limit probe as `read_regular_bounded`. `stdlib/modules/fs/file_stream.rs` uses the shared `io.Reader` and a bounded task queue. The producer waits for space outside the blocking worker. Bad input sends a final error before closing.
+`fs.read_text_bounded` decodes the owned buffer from a regular file after the same one-byte limit probe as `read_regular_bounded`. `stdlib/modules/fs/file_stream.rv` uses the shared `io.Reader` and a bounded task queue. The producer waits for space outside the blocking worker. Bad input sends a final error before closing.
 
 ### File notifications
 
@@ -1838,7 +1843,7 @@ Run `python3 tests/stages/file_ops.py` for competing edits, native names, exchan
 by a recursive ancestor. Native path keys sort by component, so a tree
 and its descendants occupy a single run. Use `fs.relative_to` for the
 prefix check to preserve non-UTF-8 paths and component boundaries. Keep
-both shallow roots when one contains the other. `stdlib/modules/fs/watch_events.rs` shares one notification queue between `watch_change` (coalesced) and `watch_next` (one event). If detail is lost the consumer gets a rescan request. Run `python3 tests/library/file_streams.py` and `python3 tests/library/streams.py`.
+both shallow roots when one contains the other. `stdlib/modules/fs/watch_events.rv` shares one notification queue between `watch_change` (coalesced) and `watch_next` (one event). If detail is lost the consumer gets a rescan request. Run `python3 tests/library/file_streams.py` and `python3 tests/library/streams.py`.
 
 On Linux and Android, `core/fs/inotify.rv` registers each directory before
 enumerating children, retires moved subtrees and matches rename cookies
@@ -1851,7 +1856,7 @@ after interruptions and gives shutdown priority over a ready descriptor.
 `core/fs/inotify.rv` selects a mask for explicit roots or descendants
 and classifies missing children. Check masks and field offsets with
 `cc -std=c11 -fsyntax-only tests/programs/runtime/inotify_layout.c`.
-`stdlib/modules/fs/inotify.rs` owns the three Linux calls. The shared
+`stdlib/modules/fs/inotify.rv` owns the three Linux calls. The shared
 `unix_poll.rv` preserves both readiness results. `watch_linux.rs` polls
 a shutdown socket with the inotify descriptor and installs a replacement
 only after all its roots register. Mark a lost watch stale so the next

@@ -130,7 +130,11 @@ def source_inputs():
                 assert source.is_file(), source
             generated.add(name)
             output = work / (name + ".rs")
-            if name in sdk_packages.VALUE_HOST:
+            if name in sdk_packages.FILE_HOST:
+                assert options == ("project", "lower")
+                assert sources == [sdk_packages.FILE_HOST[name]]
+                output.touch()
+            elif name in sdk_packages.VALUE_HOST:
                 assert options == ("project", "lower")
                 assert sources == [sdk_packages.VALUE_HOST[name]]
                 if name in sdk_packages.VALUE_SEEDS:
@@ -158,6 +162,7 @@ def source_inputs():
         required |= {"rustv_audio", "rustv_audio_device", "pcm_alsa", "pcm_audio_queue",
                      "pcm_wave_out", "pcm_unavailable"}
         required.update(sdk_packages.VALUE_HOST)
+        required.update(sdk_packages.FILE_HOST)
         assert required <= generated, required - generated
         assert "rustv-import" in generated
         generated.clear()
@@ -165,6 +170,7 @@ def source_inputs():
                                            headless=True)
         assert {"net_host", "tls_client", "hash_compare", "rustv-import"} | callbacks <= generated
         assert sdk_packages.VALUE_HOST.keys() <= generated
+        assert sdk_packages.FILE_HOST.keys() <= generated
         assert "color_host" in generated
         assert not {"qr_host", "raster_host", "raster_filters"} & generated
         for stale in sorted(callbacks | sdk_packages.VALUE_SEEDS):

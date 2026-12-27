@@ -1,0 +1,245 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Filesystem primitives for core/fs/fs_write.rv. A single worker owns each
+// temporary file for the entire write, sync and atomic rename.
+
+use rustv_std::{prelude::TaskFuture, worker};
+use std::{
+    cell::Cell,
+    fs,
+    io,
+    path::{Path, PathBuf},
+};
+
+mod host {
+    use super::*;
+
+    // Report whether the file writer can apply Unix mode bits.
+    pub(super) fn rv_unix_modes() -> bool {
+        cfg!(unix)
+    }
+
+    // Choose the staging directory for a destination path.
+    pub(super) fn rv_parent(PathBuf name) -> option<PathBuf> {
+        name.parent()
+            .filter(|p| !is_empty(p.as_os_str()))
+            .map(PathBuf::from)
+    }
+
+    // Render the destination for file update diagnostics.
+    pub(super) fn rv_show(PathBuf name) -> text {
+        name.display().to_string()
+    }
+
+    // Open and synchronize the parent directory after publication.
+    pub(super) fn rv_sync_directory(PathBuf folder) -> result<(), text> {
+        fs::File::open(folder)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|e| e.to_string())
+    }
+}
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/fs_write.rs"));
+
+#[derive(Default)]
+struct Output {
+    Cell<option<rustv_temp::NamedFile>> temporary,
+    #[cfg(not(unix))]
+    Cell<option<fs::Permissions>> prior,
+}
+
+impl Output {
+    // Inspect the destination's current type and permissions for the replacement policy.
+    fn inspect(&self, &Path file) -> result<option<rustv::rv__Prior>, text> {
+        let metadata = match fs::symlink_metadata(file) {
+            ok(metadata) => metadata,
+            err(e) if e.kind() == io::ErrorKind::NotFound => return ok(none()),
+            err(e) => return err(e.to_string()),
+        };
+        #[cfg(unix)]
+        let mode = {
+            use std::os::unix::fs::PermissionsExt;
+            u64::from(metadata.permissions().mode())
+        };
+        #[cfg(not(unix))]
+        let mode = {
+            self.prior.set(some(metadata.permissions()));
+            0
+        };
+        ok(some(rustv::rv__Prior(metadata.is_symlink(), mode)))
+    }
+
+    // Create and populate a temporary file with the requested mode settings.
+    fn stage(
+        &self,
+        &Path folder,
+        &str data,
+        int initial,
+        option<int> mode,
+    ) -> result<(), text> {
+        let mut tmp = super::output_file::temporary(folder, initial).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        let permissions = {
+            use std::os::unix::fs::PermissionsExt;
+            mode.map(|bits| fs::Permissions::from_mode(bits as u32))
+        };
+        #[cfg(not(unix))]
+        let permissions = mode.and_then(|_| self.prior.take());
+        if let some(permissions) = permissions {
+            tmp.as_file()
+                .set_permissions(permissions)
+                .map_err(|e| e.to_string())?;
+        }
+        crate::io::write_buffer(&mut tmp, data.as_bytes())
+            .and_then(|_| tmp.as_file().sync_all())
+            .map_err(|e| e.to_string())?;
+        self.temporary.set(some(tmp));
+        ok(())
+    }
+
+    // Take the prepared temporary file for a single publication attempt.
+    fn staged(&self) -> rustv_temp::NamedFile {
+        self.temporary
+            .take()
+            .expect("file staged before publication")
+    }
+
+    // Replace the destination with the prepared file.
+    fn publish(&self, &Path file) -> result<(), text> {
+        self.staged()
+            .persist(file)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    // Try to publish the staged file while preserving an existing destination.
+    fn create(&self, &Path file) -> result<bool, text> {
+        match self.staged().persist_noclobber(file) {
+            ok(_) => ok(true),
+            err(e) if e.kind() == io::ErrorKind::AlreadyExists => ok(false),
+            err(e) => err(e.to_string()),
+        }
+    }
+}
+
+// Create a new text file without overwriting an existing entry.
+pub fn rv_create_text(PathBuf path, text text) -> TaskFuture<result<bool, text>> {
+    Box::pin(worker(move || {
+        let out = Output::default();
+        rustv::rv_create_text(
+            path.clone(),
+            |dir, mode| out.stage(&dir, &text, mode, none()),
+            || out.create(&path),
+        )
+    }))
+}
+
+// Stage and publish a text replacement on a worker.
+pub fn rv_replace_text(PathBuf path, text text) -> TaskFuture<result<(), text>> {
+    Box::pin(worker(move || {
+        let out = Output::default();
+        rustv::rv_replace_text(
+            path.clone(),
+            |dir, initial, mode| out.stage(&dir, &text, initial, mode),
+            || out.publish(&path),
+        )
+    }))
+}
+
+// Publish text with the supplied Unix permission mode.
+pub fn rv_replace_text_with_mode(
+    PathBuf path,
+    text text,
+    int mode,
+) -> TaskFuture<result<(), text>> {
+    Box::pin(worker(move || {
+        let out = Output::default();
+        rustv::rv_replace_text_with_mode(
+            path.clone(),
+            mode,
+            |dir, initial, bits| out.stage(&dir, &text, initial, bits),
+            || out.publish(&path),
+        )
+    }))
+}
+
+// Inspect and preserve the destination mode during text replacement.
+pub fn rv_replace_text_preserving_mode(
+    PathBuf path,
+    text text,
+) -> TaskFuture<result<(), text>> {
+    Box::pin(worker(move || {
+        let out = Output::default();
+        rustv::rv_replace_text_preserving_mode(
+            path.clone(),
+            || out.inspect(&path),
+            |dir, initial, mode| out.stage(&dir, &text, initial, mode),
+            || out.publish(&path),
+        )
+    }))
+}
+
+// Apply the exact replacement policy with an optional mode.
+pub fn rv_replace_text_exact(
+    PathBuf path,
+    text text,
+    option<int> mode,
+) -> TaskFuture<result<(), text>> {
+    Box::pin(worker(move || {
+        let out = Output::default();
+        rustv::rv_replace_text_exact(
+            path.clone(),
+            mode,
+            || out.inspect(&path),
+            |dir, initial, bits| out.stage(&dir, &text, initial, bits),
+            || out.publish(&path),
+        )
+    }))
+}
+
+pub type Lock = std::sync::Arc<fs::File>;
+
+// Acquire the filesystem lock associated with the open handle.
+fn acquire(Lock handle) -> result<(), text> {
+    handle.lock().map_err(|e| e.to_string())
+}
+
+// Open a file lock on a worker and return its lifetime guard.
+pub fn rv_lock(PathBuf path) -> TaskFuture<result<Lock, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_lock(
+            |_mode| {
+                let mut options = fs::OpenOptions::new();
+                options.read(true).write(true).create(true).truncate(false);
+                #[cfg(target_os = "linux")]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options
+                        .custom_flags(rustv_std::unix::nofollow().map_err(|e| e.to_string())?)
+                        .mode(_mode as u32);
+                }
+                let file = options.open(&path).map_err(|e| e.to_string())?;
+                let regular = file.metadata().map_err(|e| e.to_string())?.is_file();
+                ok((Lock::new(file), regular))
+            },
+            acquire,
+        )
+    }))
+}
+
+// Acquire and retain a lock for the selected directory.
+pub fn rv_lock_dir(PathBuf path) -> TaskFuture<result<Lock, text>> {
+    Box::pin(worker(move || {
+        rustv::rv_lock_dir(
+            || {
+                #[cfg(target_os = "linux")]
+                let directory = rustv_std::unix::open_folder(&path).map_err(|e| e.to_string())?;
+                #[cfg(not(target_os = "linux"))]
+                let directory = fs::File::open(&path).map_err(|e| e.to_string())?;
+                let folder = directory.metadata().map_err(|e| e.to_string())?.is_dir();
+                ok((Lock::new(directory), folder))
+            },
+            acquire,
+        )
+    }))
+}

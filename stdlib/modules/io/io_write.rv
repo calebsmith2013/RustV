@@ -1,0 +1,31 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep native error causes intact while the RustV program chooses the next operation.
+use crate::error::Error;
+use crate::native_core::rustv::__rustv_prelude;
+use std::path::PathBuf;
+
+mod rustv_modules {
+    pub(crate) use crate::error;
+}
+
+mod host {
+    use super::{Error, PathBuf};
+
+    // Construct a structured write error with the operation and context.
+    pub(super) fn rv_problem(text operation, text kind, text message) -> Error {
+        Error::failure(&operation, &kind, message)
+    }
+
+    // Format the native output path for diagnostics.
+    pub(super) fn rv_shown(PathBuf name) -> text {
+        name.display().to_string()
+    }
+
+    // Render a structured write error as plain text.
+    pub(super) fn rv_plain(Error issue) -> text {
+        issue.plain()
+    }
+}
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/io_write.rs"));

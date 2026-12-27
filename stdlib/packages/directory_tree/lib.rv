@@ -3,7 +3,7 @@ use rust native;
 // Traverse directory trees in bounded batches without following symbolic links.
 
 mod tree_walk {
-    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tree_walk.rs"));
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_tree_walk.rs"));
 }
 use rustv_std::{prelude::TaskFuture, RvList};
 use std::{

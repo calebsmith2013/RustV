@@ -1,0 +1,234 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Prepare a private replacement before doing other work that depends on it.
+use super::{
+    file_stamp::{metadata_stamp, FileStamp},
+    fs::read_limited_vec,
+    fs_directory::link,
+    fs_write::rustv,
+    output_file,
+    stamped_read::with_file,
+};
+use rustv_std::{prelude::TaskFuture, worker};
+use std::{
+    fs,
+    io,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+
+struct Pending {
+    rustv_temp::NamedFile file,
+    FileStamp staged,
+    PathBuf destination,
+    option<FileStamp> expected,
+}
+
+/// Copies share a single pending publication. Dropping the last unpublished
+/// handle cleans up the temporary file.
+#[derive(Clone)]
+pub struct StagedText(Arc<Mutex<option<Pending>>>);
+
+// Compare the current destination with the expected presence and stamp.
+fn verify(&Path path, option<&FileStamp> expected) -> result<(), text> {
+    let observed = match fs::symlink_metadata(path) {
+        ok(meta) => ok(some(
+            meta.is_file() && !link(&meta) && some(&metadata_stamp(&meta)?) == expected,
+        )),
+        err(e) if e.kind() == io::ErrorKind::NotFound => ok(none()),
+        err(e) => err(e.to_string()),
+    };
+    rustv::rv__version(path.to_owned(), is_some(expected), observed)
+}
+
+// Build a pending text replacement after validating the destination.
+fn prepare(
+    PathBuf destination,
+    &str text,
+    option<FileStamp> expected,
+    option<int> mode,
+) -> result<Pending, text> {
+    let mut output = none();
+    rustv::rv_stage_text(
+        destination.clone(),
+        mode,
+        || verify(&destination, expected.as_ref()),
+        |parent, initial, _retained| {
+            let mut file = output_file::temporary(&parent, initial).map_err(|e| e.to_string())?;
+            crate::io::write_buffer(&mut file, text.as_bytes())
+                .map_err(|e| format!("cannot stage {}: {e}", destination.display()))?;
+            #[cfg(unix)]
+            if let some(bits) = _retained {
+                use std::os::unix::fs::PermissionsExt;
+                file.as_file()
+                    .set_permissions(fs::Permissions::from_mode(bits as u32))
+                    .map_err(|e| e.to_string())?;
+            }
+            file.as_file().sync_all().map_err(|e| e.to_string())?;
+            output = some(file);
+            ok(())
+        },
+    )?;
+    let file = output.expect("staged output");
+    let staged = metadata_stamp(&file.as_file().metadata().map_err(|e| e.to_string())?)?;
+    ok(Pending {
+        file,
+        staged,
+        destination,
+        expected,
+    })
+}
+
+// Prepare an unpublished text change on a worker and return its handle.
+pub fn rv_stage_text(
+    PathBuf destination,
+    text text,
+    option<FileStamp> expected,
+) -> TaskFuture<result<StagedText, text>> {
+    Box::pin(worker(move || {
+        let path = std::path::absolute(destination).map_err(|e| e.to_string())?;
+        let pending = prepare(path, &text, expected, none())?;
+        ok(StagedText(Arc::new(Mutex::new(some(pending)))))
+    }))
+}
+
+// Hold this only across the final check and rename, never across a callback,
+// an await or a blocking lock owned by the caller. Other processes and
+// writers outside this API still need their own coordination.
+static COMMIT: Mutex<()> = Mutex::new(());
+
+// Recheck the destination before publishing the pending text.
+fn commit(Pending pending, option<&str> original) -> result<(), text> {
+    let Pending {
+        file,
+        staged,
+        destination,
+        expected,
+    } = pending;
+    #[cfg(unix)]
+    let directory = fs::File::open(ok_or(destination.parent(), "missing output directory")?)
+        .map_err(|e| e.to_string())?;
+    {
+        let _guard = COMMIT.lock().map_err(|_| "file publication unavailable")?;
+        let staged_path = file.path().to_owned();
+        let mut output = some(file);
+        rustv::rv_publish_staged(
+            is_some(expected),
+            is_some(original),
+            || verify(&staged_path, some(&staged)),
+            || verify(&destination, expected.as_ref()),
+            || verify_text(&destination, expected.as_ref().unwrap(), original.unwrap()),
+            |replace| {
+                let file = output.take().expect("single staged publication");
+                if replace {
+                    file.persist(&destination)
+                } else {
+                    file.persist_noclobber(&destination)
+                }
+                .map_err(|e| format!("cannot publish {}: {e}", destination.display()))?;
+                ok(())
+            },
+        )?;
+    }
+    #[cfg(unix)]
+    directory.sync_all().map_err(|e| e.to_string())?;
+    ok(())
+}
+
+// Consume a staged handle for one attempt to publish its text.
+pub fn rv_publish_staged(StagedText handle) -> TaskFuture<result<(), text>> {
+    Box::pin(worker(move || {
+        let pending = handle
+            .0
+            .lock()
+            .map_err(|_| "staged output unavailable")?
+            .take()
+            .ok_or("staged output already consumed")?;
+        commit(pending, none())
+    }))
+}
+
+struct Snapshot {
+    option<FileStamp> stamp,
+    option<text> text,
+    option<int> mode,
+}
+
+// Read a bounded snapshot of the current file, preserving an absent destination.
+fn snapshot(&Path path, int maximum) -> result<Snapshot, text> {
+    let metadata = match fs::symlink_metadata(path) {
+        ok(meta) if meta.is_file() && !link(&meta) => meta,
+        ok(_) => return err(format!("{} is not a regular file", path.display())),
+        err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return ok(Snapshot {
+                stamp: none(),
+                text: none(),
+                mode: none(),
+            })
+        }
+        err(e) => return err(e.to_string()),
+    };
+    let stamp = metadata_stamp(&metadata)?;
+    if stamp.p_size > maximum {
+        return err("file exceeds size limit".into());
+    }
+    let bytes = with_file(path, &stamp, |file| read_limited_vec(file, maximum))?;
+    let text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    let mode = {
+        use std::os::unix::fs::PermissionsExt;
+        some(u64::from(metadata.permissions().mode()))
+    };
+    #[cfg(not(unix))]
+    let mode = none();
+    ok(Snapshot {
+        stamp: some(stamp),
+        text: some(text),
+        mode,
+    })
+}
+
+// Compare both the file stamp and its contents with the original snapshot.
+fn verify_text(&Path path, &FileStamp stamp, &str text) -> result<(), text> {
+    // Equal sizes and coarse timestamps can still hide different bytes.
+    with_file(path, stamp, |file| {
+        let mut buffer = [0; 8192];
+        for chunk in text.as_bytes().chunks(len(buffer)) {
+            let part = &mut buffer[..len(chunk)];
+            if is_err(crate::io::fill_input(file, part, false)) || part != chunk {
+                return err(format!("{} changed before publication", path.display()));
+            }
+        }
+        ok(())
+    })
+}
+
+// Run the update callback and publish only against the original file state.
+pub async fn rv_update_text(
+    PathBuf path,
+    int maximum,
+    impl AsyncFnOnce(option<text>) -> result<text, text> transform,
+) -> result<bool, text> {
+    let path = std::path::absolute(path).map_err(|e| e.to_string())?;
+    let source = path.clone();
+    let initial = await_rust(worker(move || snapshot(&source, maximum)))?;
+    let replacement = await_rust(transform(initial.text.clone()))?;
+    worker(move || {
+        rustv::rv_update_text(
+            len(replacement) as int,
+            maximum,
+            initial.text.as_ref() == some(&replacement),
+            || {
+                let _guard = COMMIT.lock().map_err(|_| "file publication unavailable")?;
+                let stamp = initial.stamp.as_ref().expect("existing text");
+                verify(&path, some(stamp))?;
+                verify_text(&path, stamp, &replacement)
+            },
+            || {
+                let pending = prepare(path.clone(), &replacement, initial.stamp.clone(), initial.mode)?;
+                commit(pending, initial.text.as_deref())
+            },
+        )
+    })
+    .await
+}

@@ -1,0 +1,8 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+pub use rustv_temp::NamedFile;
+
+/// Create an exclusive temporary file using the requested mode and the caller's umask.
+pub fn temporary(&std::path::Path directory, int mode) -> std::io::Result<NamedFile> {
+    NamedFile::with_mode(directory, mode)
+}

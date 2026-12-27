@@ -2,8 +2,9 @@
 //! Exercise every part of the watcher that can run on the build host.
 #[path = "watch_linux.rs"]
 mod linux;
-#[path = "../../../stdlib/modules/fs/watch_events.rs"]
-mod queue;
+mod queue {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_watch_events.rs"));
+}
 
 // Run the snapshot worker on every host, including the BSD kqueue backend.
 use queue::{Change, Events};
@@ -22,8 +23,9 @@ mod task_gate {
 mod native_core {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/native_core.rs"));
 }
-#[path = "../../../stdlib/modules/fs/watch_poll.rs"]
-mod snapshot;
+mod snapshot {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_watch_poll.rs"));
+}
 
 // Model a watch timeout on either side of delivery. Check the actual
 // wakeup before polling the next reader, which could otherwise find an

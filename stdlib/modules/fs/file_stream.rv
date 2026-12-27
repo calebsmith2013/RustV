@@ -1,0 +1,53 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Launch a background producer on the runtime. RustV owns its loop,
+// message ordering, buffer limits and termination conditions.
+#[allow(unused, nonstandard_style)]
+mod stream {
+    use super::host;
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/fs_stream.rs"));
+}
+
+pub use stream::{rv_chunks, rv_lines};
+
+mod host {
+    use super::stream;
+    use crate::{io, task::{Channel, Receiver, Sender}};
+    use std::sync::Arc;
+
+    // Report whether a receiver remains available for streamed file data.
+    pub(super) async fn rv_closed<T>(Sender<T> sender) -> bool {
+        sender.is_closed()
+    }
+
+    // There is no reader to resume after a terminal error. Return as soon
+    // as the bound is exceeded, even on a pipe with no line ending yet.
+    pub(super) async fn rv_line(io::Reader input, int limit) -> result<option<text>, text> {
+        rustv_std::worker(move || {
+            input.with_reader(|file| io::bounded_line(file, limit as usize, false))
+        })
+        .await
+    }
+
+    // Start the background reader that sends text lines to a bounded channel.
+    pub(super) async fn rv_start_lines(
+        io::Reader input,
+        int limit,
+        Channel<result<text, text>> queue,
+    ) -> Receiver<result<text, text>> {
+        let work = stream::rv__lines(input, limit, queue.p_sender);
+        queue.p_receiver.producing(Box::pin(work))
+    }
+
+    // Start the background reader that sends blocks of file bytes.
+    pub(super) async fn rv_start_chunks(
+        io::Reader input,
+        int limit,
+        Channel<result<Arc<[u8]>, text>> queue,
+    ) -> Receiver<result<Arc<[u8]>, text>> {
+        let work = stream::rv__chunks(input, limit, queue.p_sender);
+        queue.p_receiver.producing(Box::pin(work))
+    }
+}

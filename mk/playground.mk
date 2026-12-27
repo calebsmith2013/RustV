@@ -19,8 +19,8 @@ build/browser_saves.rs: web/runtime/saves.rv build/rustv-import $(GENERATOR_RULE
 	$(call emit_source,build/rustv-import --project lower $<,,,stdout)
 
 WEB_SDK_SOURCES := build/storage_host.rs build/browser_saves.rs build/visual/polygons.rs build/visual/replay_keys.rs build/visual/clips.rs build/sound.rs \
-    $(PLAYGROUND_BINDINGS) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,hash/auth.rs cli.rs \
-    hash.rs uuid.rs) \
+    $(PLAYGROUND_BINDINGS) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,hash/auth.rs hash.rs uuid.rs) \
+    build/host_cli.rs build/host_windows_arguments.rs build/host_csv_typed.rs \
     bootstrap/texture.rs $(SDL_ADAPTERS) $(IMAGE_ADAPTERS)
 WEB_SDK_SOURCES += $(VALUE_BINDINGS) build/cli.rs build/docopt.rs build/grid.rs build/seq.rs
 WEB_SDK_SOURCES += build/encoding.rs stdlib/modules/encoding.rs build/url.rs build/url_host.rs build/url_scope.rs build/uuid.rs

@@ -1,0 +1,194 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Adapt compiler-generated records to the synchronous RustV codec.
+use crate::csv_format::{codec, Dialect};
+use rustv_std::RvList;
+use std::sync::Arc;
+
+pub use codec::{rv__Kind as Kind, rv__Value as Value};
+pub type Encoded = list<Arc<[u8]>>;
+pub struct Decoded(std::vec::IntoIter<Value>);
+
+pub struct Column {
+    &'static str name,
+    Kind kind,
+    bool optional,
+    bool defaulted,
+}
+
+// Capture a column's name and the scalar type and optionality declared by its field.
+pub const fn column<T: Cell>(&'static str name, bool defaulted) -> Column {
+    Column {
+        name,
+        kind: T::KIND,
+        optional: T::OPTIONAL,
+        defaulted,
+    }
+}
+
+pub trait Record: Sized {
+    const COLUMNS: &'static [Column];
+    const ALIASES: &'static [(&'static str, &'static str)] = &[];
+    const STRICT: bool = false;
+    // Encode the record in the same order as its column declarations.
+    fn csv_fields(&self) -> Encoded;
+    // Construct a record from a row of decoded column values.
+    fn csv_record(Decoded row) -> result<Self, text>;
+}
+
+impl Decoded {
+    // Consume one column and decode it as the requested field type.
+    pub fn read<T: Cell>(&mut self) -> result<T, text> {
+        T::decode(ok_or(self.0.next(), "CSV schema has too few columns")?)
+    }
+
+    // Use the supplied default only when the column is absent.
+    pub fn read_or<T: Cell>(&mut self, fn() -> T default) -> result<T, text> {
+        match ok_or(self.0.next(), "CSV schema has too few columns")? {
+            Value::v_Missing => ok(default()),
+            value => T::decode(value),
+        }
+    }
+}
+
+// Only a scalar or one layer of Option may occupy a column. The codec
+// checks each value against the declared width before narrowing its bits.
+pub trait Cell: Sized {
+    const KIND: Kind;
+    const OPTIONAL: bool;
+    // Convert a field to the byte representation used by the CSV writer.
+    fn encode(&self) -> Arc<[u8]>;
+    // Interpret one parsed value as this field type or return a schema error.
+    fn decode(Value value) -> result<Self, text>;
+}
+
+// A missing optional column has a different decode path from its scalar.
+// Keep the two implementations separate for tests and source reports.
+macro_rules! optional_cell {
+    ($scalar:ty, $kind:expr) => {
+        impl Cell for Option<$scalar> {
+            const KIND: Kind = $kind;
+            const OPTIONAL: bool = true;
+            // Encode a present value through its scalar type and an absent value as empty bytes.
+            fn encode(&self) -> Arc<[u8]> {
+                self.as_ref().map_or_else(Arc::default, Cell::encode)
+            }
+            // Accept missing and empty fields as none, otherwise decode the scalar value.
+            fn decode(value: Value) -> Result<Self, String> {
+                match value {
+                    Value::v_Missing | Value::v_Empty => Ok(None),
+                    other => <$scalar>::decode(other).map(Some),
+                }
+            }
+        }
+    };
+}
+
+macro_rules! cell {
+    ($scalar:ty, $kind:expr, |$value:ident| $encode:expr, $pattern:pat => $decode:expr) => {
+        impl Cell for $scalar {
+            const KIND: Kind = $kind;
+            const OPTIONAL: bool = false;
+            // Format a required scalar field and copy its representation into shared bytes.
+            fn encode(&self) -> Arc<[u8]> {
+                let $value = self;
+                Arc::from($encode.as_bytes())
+            }
+            // Match a required field against its declared CSV value variant.
+            fn decode(value: Value) -> Result<Self, String> {
+                match value {
+                    $pattern => Ok($decode),
+                    _ => Err("CSV value does not match the declared column".into()),
+                }
+            }
+        }
+        optional_cell!($scalar, $kind);
+    };
+}
+
+cell!(String, Kind::v_Text, |v| v, Value::v_String(s) => s);
+cell!(bool, Kind::v_Boolean, |v| if *v { "true" } else { "false" }, Value::v_Flag(b) => b);
+cell!(f32, Kind::v_Decimal(true), |v| codec::rv__float(v.to_bits() as u64, true),
+      Value::v_Bits(bits) => f32::from_bits(bits as u32));
+cell!(f64, Kind::v_Decimal(false), |v| codec::rv__float(v.to_bits(), false),
+      Value::v_Bits(bits) => f64::from_bits(bits));
+
+macro_rules! integers {
+    ($signed:literal, $($t:ty),*) => {$(
+        cell!($t, Kind::v_Integer(<$t>::BITS as u64, $signed),
+              |v| codec::rv__integer(*v as u64, $signed), Value::v_Bits(bits) => bits as $t);
+    )*};
+}
+integers!(true, i8, i16, i32, i64);
+integers!(false, u8, u16, u32, u64);
+
+// Collect the declared names in record order for the shared codec.
+pub(crate) fn column_names<T: Record>() -> codec::RvList<text> {
+    codec::rv_columns(len(T::COLUMNS) as int, |i| {
+        T::COLUMNS[i as usize].name.to_owned()
+    })
+}
+
+// Expose the ordered names of a typed CSV record as an SDK list.
+pub async fn rv_columns<T: Record>() -> RvList<text> {
+    RvList::from_shared(column_names::<T>().into_shared())
+}
+
+// Translate the column metadata into the shared reader's field schema.
+pub(crate) fn schema<T: Record>() -> codec::rv__Schema {
+    let fields = T::COLUMNS
+        .iter()
+        .map(|c| codec::rv__Field(c.name.to_owned(), c.kind, c.optional, c.defaulted))
+        .collect();
+    let aliases = T::ALIASES
+        .iter()
+        .map(|&(a, b)| (a.to_owned(), b.to_owned()))
+        .collect();
+    codec::rv__Schema(
+        codec::RvList::new(fields),
+        codec::RvList::new(aliases),
+        T::STRICT,
+    )
+}
+
+// Turn an ordered codec row into the requested RustV record.
+pub(crate) fn decode_record<T: Record>(codec::RvList<Value> values) -> result<T, text> {
+    T::csv_record(Decoded(values.into_vec().into_iter()))
+}
+
+// Read typed records from CSV text with the default dialect.
+pub async fn rv_decode<T: Record + Clone>(text text) -> result<RvList<T>, text> {
+    let rows = codec::rv_decode(text, schema::<T>(), decode_record::<T>)?;
+    ok(RvList::from_shared(rows.into_shared()))
+}
+
+// Decode a byte buffer with the supplied dialect and record schema.
+pub async fn rv_decode_with<T: Record + Clone>(
+    Arc<[u8]> data,
+    Dialect dialect,
+) -> result<RvList<T>, text> {
+    let rows = codec::rv_decode_with(data, dialect, schema::<T>(), decode_record::<T>)?;
+    ok(RvList::from_shared(rows.into_shared()))
+}
+
+// Serialize typed records to CSV text using the default dialect.
+pub async fn rv_encode<T: Record>(RvList<T> records) -> result<text, text> {
+    let rows = records.as_slice();
+    codec::rv_encode(column_names::<T>(), len(rows) as int, |i| {
+        codec::RvList::new(rows[i as usize].csv_fields())
+    })
+}
+
+// Serialize records with explicit CSV formatting options.
+pub async fn rv_encode_with<T: Record>(
+    RvList<T> records,
+    Dialect dialect,
+) -> result<Arc<[u8]>, text> {
+    let rows = records.as_slice();
+    codec::rv_encode_with(
+        column_names::<T>(),
+        len(rows) as int,
+        |i| codec::RvList::new(rows[i as usize].csv_fields()),
+        dialect,
+    )
+}

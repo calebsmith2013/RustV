@@ -1,0 +1,137 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Bounded event delivery shared by individual and coalescing readers.
+use rustv_std::RvList;
+use std::{path::PathBuf, sync::Mutex};
+use crate::task_gate::Semaphore;
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/watch_queue.rs"));
+
+#[derive(Clone)]
+pub struct Change {
+    pub text p_kind,
+    pub RvList<PathBuf> p_paths,
+    pub text p_message,
+}
+
+impl Change {
+    // Create a rescan request with an explanation and no individual path list.
+    pub(crate) fn rescan(text message) -> Self {
+        Self {
+            p_kind: "rescan".into(),
+            p_paths: RvList::from_vec(Vec::new()),
+            p_message: message,
+        }
+    }
+}
+
+pub(crate) struct Events {
+    // Allocate the two stacks on the first edit. Move the queue into
+    // RustV while holding the lock so unique lists can reuse their storage.
+    Mutex<option<rustv::rv__Events<Change>>> queue,
+    Semaphore ready,
+}
+
+impl Default for Events {
+    // Initialize the bounded event queue and its notification state.
+    fn default() -> Self {
+        Self { queue: Mutex::default(), ready: Semaphore::empty(1) }
+    }
+}
+
+impl Events {
+    // Queue a change and signal a reader, retaining the overflow notice when full.
+    pub(crate) fn push(&self, Change event) {
+        let mut queue = self.queue.lock().unwrap();
+        let pending = queue.take().unwrap_or_else(rustv::rv_watcher);
+        let mut change = some(event);
+        *queue = some(rustv::rv__enqueue(
+            pending,
+            || change.take().expect("a single new event"),
+            Change::rescan,
+        ));
+        drop(queue);
+        self.ready.release();
+    }
+
+    // Wait for a change and either return one entry or coalesce the pending queue.
+    pub(crate) async fn take(&self, bool coalesce) -> Change {
+        loop {
+            {
+                let mut queue = self.queue.lock().unwrap();
+                if let some(pending) = queue.take() {
+                    let (first, rest, more) = if coalesce {
+                        rustv::rv_watch_change(pending)
+                    } else {
+                        rustv::rv_watch_next(pending)
+                    };
+                    if more {
+                        *queue = some(rest);
+                    }
+                    drop(queue);
+                    if more {
+                        self.ready.release();
+                    }
+                    if let some(first) = first {
+                        return first;
+                    }
+                }
+            }
+            await_rust(self.ready.enter());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Check that advancing the event queue transfers ownership of the remaining items.
+    #[test]
+    fn moving_a_queue_does_not_clone_the_unread_events() {
+        struct Item(usize);
+        impl Clone for Item {
+            // Fail the test if the queue tries to clone a pending item.
+            fn clone(&self) -> Self {
+                panic!("cloned a pending notification")
+            }
+        }
+        let mut items = rustv::rv_watcher();
+        for n in 0..256 {
+            items = rustv::rv__enqueue(items, || Item(n), |_| unreachable!());
+        }
+        for n in 0..256 {
+            let (event, rest, more) = rustv::rv_watch_next(items);
+            assert_eq!(event.unwrap().0, n);
+            assert_eq!(more, n < 255);
+            items = rest;
+        }
+    }
+
+    // Verify that a reader falling behind observes a rescan before subsequent edits.
+    #[test]
+    fn a_slow_consumer_gets_a_rescan_before_subsequent_edits() {
+        let events = Events::default();
+        let edited = || Change {
+            p_kind: "create".into(),
+            p_paths: RvList::from_vec(list!["app.rv".into()]),
+            p_message: String::new(),
+        };
+        for _ in 0..258 {
+            push(events, edited());
+        }
+        rustv_std::block_on(async {
+            let first = await_rust(events.take(false));
+            assert_eq!(first.p_kind, "rescan");
+            assert!(first.p_message.contains("overflow"));
+            let second = await_rust(events.take(false));
+            assert_eq!(second.p_kind, "create");
+            assert_eq!(second.p_paths.len(), 1);
+            assert!(events.queue.lock().unwrap().is_none());
+            push(events, edited());
+            push(events, edited());
+            await_rust(events.take(true));
+            assert!(events.queue.lock().unwrap().is_none());
+        });
+    }
+}

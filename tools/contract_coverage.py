@@ -119,13 +119,19 @@ NATIVE_ITEM = re.compile(
 
 WASM_ITEM = re.compile(
     r'^[ \t]*#\[cfg\(\s*target_family\s*=\s*"wasm"\s*\)\][ \t]*\n\s*'
-    r'(?:pub(?:\([^)]+\))?\s+)?(?:mod|impl|(?:async\s+)?fn)\b', re.M)
+    r'(?:pub(?:\([^)]+\))?\s+)?(?:mod(?=\s+\w+\s*\{)|impl|(?:async\s+)?fn)\b', re.M)
 
 
-def mask_browser_items(code, masked):
-    """Skip browser functions, modules and implementations in the native SDK."""
-    for item in WASM_ITEM.finditer(code):
-        if not masked[item.start():item.end()].strip().startswith("#[cfg("):
+TEST_ITEM = re.compile(
+    r'^[ \t]*#\[(?:test|cfg\(\s*(?:test|all\(\s*test\s*,[^]]*\))\s*\))\]\s*'
+    r'(?:#\[[^\]]+\]\s*)*(?:pub(?:\([^)]+\))?\s+)?(?:mod(?=\s+\w+\s*\{)|impl|(?:async\s+)?fn)\b', re.M)
+CONDITIONAL = re.compile(r'^[ \t]*#\[cfg\(([^\]\n]+)\)\]\s*\Z', re.M)
+
+
+def mask_native_items(code, masked, pattern):
+    """Preserve the spans of production code without test or browser bodies."""
+    for item in pattern.finditer(code):
+        if not masked[item.start():item.end()].strip().startswith("#["):
             continue
         depth = 0
         for i in range(item.end(), len(masked)):
@@ -138,7 +144,7 @@ def mask_browser_items(code, masked):
                     masked = masked[:item.start()] + part + masked[i + 1:]
                     break
         else:
-            raise ValueError("Unclosed browser-only native adapter item")
+            raise ValueError("Unclosed conditional native adapter item")
     return masked
 
 
@@ -154,12 +160,16 @@ def native_identity(name):
     return ".".join(NATIVE_NAMES.get(word, word) for word in re.findall(r"\w+", name))
 
 
-def native_functions(code, *, include_browser=False):
+def native_functions(code, *, include_browser=False, include_tests=False):
     """Yield qualified method names and original byte-independent character spans."""
     # Keep offsets, including blank lines and multibyte characters, while
     # shielding braces and illustrative snippets in strings and comments.
     masked = NON_CODE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), code)
-    native = mask_browser_items(code, masked)
+    # Platform reports also measure private layout and framing tests as
+    # support code. Keep those probes out of the production SDK inventory.
+    if not include_tests:
+        masked = mask_native_items(code, masked, TEST_ITEM)
+    native = mask_native_items(code, masked, WASM_ITEM)
     if not include_browser:
         masked = native
     owner = trait = ""
@@ -195,10 +205,25 @@ def native_functions(code, *, include_browser=False):
 
     # Keep existing report keys for unambiguous methods. Use the trait path
     # when one receiver implements e.g. both Debug::fmt and Display::fmt.
+    # Only qualify a group by cfg when every non-trait variant has its
+    # own guard. An unguarded duplicate must still fail the inventory.
+    guards = {}
+    unguarded = set()
+    for owner, trait, name, start, _ in spans:
+        if not trait and counts[owner, name] > 1:
+            guard = CONDITIONAL.search(code, 0, start)
+            if guard and masked[guard.start():start].strip().startswith("#[cfg("):
+                guards[start] = "cfg." + native_identity(guard[1])
+            else:
+                unguarded.add((owner, name))
     seen = set()
     for owner, trait, name, start, end in spans:
-        if trait and counts[owner, name] > 1:
-            owner = f"{owner}.{trait}"
+        if counts[owner, name] > 1:
+            if trait:
+                owner = f"{owner}.{trait}"
+            elif (owner, name) not in unguarded:
+                label = guards[start]
+                owner = f"{label}.{owner}" if owner else label
         symbol = f"{owner}.{name}" if owner else name
         if symbol in seen:
             raise ValueError(f"Duplicate native adapter body {symbol}")
@@ -206,12 +231,12 @@ def native_functions(code, *, include_browser=False):
         yield symbol, start, end
 
 
-def declaration_lines(path, *, include_browser=False):
+def declaration_lines(path, *, include_browser=False, include_tests=False):
     """Keep methods distinct and preserve line numbers through quoted text."""
     owner = ""
     raw = path.read_text(encoding="utf-8")
     if raw.startswith("use rust native;"):
-        for name, start, _ in native_functions(raw, include_browser=include_browser):
+        for name, start, _ in native_functions(raw, include_browser=include_browser, include_tests=include_tests):
             yield name, raw.count("\n", 0, start) + 1
         return
     code = NON_CODE.sub(lambda m: '""' + "\n" * m[0].count("\n"), raw)
@@ -226,9 +251,9 @@ def declaration_lines(path, *, include_browser=False):
             owner = trait or impl
 
 
-def definitions(path, *, include_browser=False):
+def definitions(path, *, include_browser=False, include_tests=False):
     """List source bodies, including distinct read, write and flush methods."""
-    for name, _ in declaration_lines(path, include_browser=include_browser):
+    for name, _ in declaration_lines(path, include_browser=include_browser, include_tests=include_tests):
         yield name
 
 
@@ -297,9 +322,9 @@ def entry_probe(key):
         f' ::rustv_std::prelude::contract_probes::body(&SEEN, "{MARK}{key}"); }}\n')
 
 
-def instrument_native(generated, names, probe=entry_probe, *, include_browser=False):
+def instrument_native(generated, names, probe=entry_probe, *, include_browser=False, include_tests=False):
     """Fail closed if native lowering adds, removes or changes any body."""
-    spans = list(native_functions(generated, include_browser=include_browser))
+    spans = list(native_functions(generated, include_browser=include_browser, include_tests=include_tests))
     if {name for name, _, _ in spans} != names.keys():
         raise ValueError("Native adapter declarations and lowered methods differ")
     parts = []

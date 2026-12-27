@@ -1,0 +1,61 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+pub type TextReader = Arc<Mutex<io::BufReader<std::fs::File>>>;
+
+// Open a buffered text reader with shared access to its current position.
+pub fn rv_open_text_file(PathBuf path) -> TaskFuture<result<TextReader, text>> {
+    Box::pin(worker(move || {
+        read::rustv::rv_open_text_file(|| {
+            stream::open_input(&path, |input| Arc::new(Mutex::new(input)))
+        })
+    }))
+}
+
+// Read the requested trailing lines through the text reader policy.
+pub fn rv_tail_lines(
+    TextReader reader,
+    int count,
+) -> TaskFuture<result<rustv_std::RvList<text>, text>> {
+    Box::pin(worker(move || {
+        let mut input = reader.lock().map_err(|e| e.to_string())?;
+        read::rustv::rv_tail_lines(count, || {
+            stream::read_line(&mut *input).map_err(|e| e.to_string())
+        })
+        .map(|lines| rustv_std::RvList::new(lines.into_vec()))
+    }))
+}
+
+// Collect the reader's remaining text from its current position.
+pub fn rv_read_remaining(TextReader reader) -> TaskFuture<result<text, text>> {
+    Box::pin(worker(move || {
+        let mut input = reader.lock().map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        read::rustv::rv_read_remaining(input.capacity() as int, |size| {
+            stream::next_part(&mut *input, size, some(&mut bytes))
+        })?;
+        drop(input);
+        String::from_utf8(bytes).map_err(|_| "stream did not contain valid UTF-8".to_owned())
+    }))
+}
+
+#[cfg(unix)]
+pub use super::local_socket::{rv_local_accept, rv_local_connect, rv_local_timeout, *};
+#[cfg(windows)]
+pub use super::local_socket_windows::{rv_local_accept, rv_local_connect, rv_local_timeout, *};
+#[cfg(not(any(unix, windows)))]
+pub use super::local_socket_unavailable::{rv_local_accept, rv_local_connect, rv_local_timeout, *};
+
+// Collect bytes from standard input under the requested read limit.
+pub fn rv_read_stdin(int limit) -> TaskFuture<result<Arc<[u8]>, text>> {
+    Box::pin(worker(move || {
+        let mut bytes = Vec::new();
+        let mut input = io::stdin().lock();
+        read::rustv::rv_read_stdin(limit, 16384, |size| {
+            stream::next_part(&mut input, size, some(&mut bytes))
+        })?;
+        ok(Arc::from(bytes))
+    }))
+}

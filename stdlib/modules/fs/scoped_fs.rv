@@ -1,0 +1,134 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::{prelude::TaskFuture, worker, RvList};
+use std::{
+    fs::{self, File},
+    io,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::UNIX_EPOCH,
+};
+
+// Open a regular file beneath a scope using the platform's traversal rules.
+pub(super) fn confined_file(&Path root, &Path path) -> io::Result<File> {
+    #[cfg(unix)]
+    {
+        rustv_std::unix::open_under(root, path)
+    }
+    #[cfg(not(unix))]
+    {
+        use std::path::Component;
+        if is_empty(path.as_os_str()) || !path.components().all(|c| matches!(c, Component::Normal(_))) {
+            return err(io::Error::other("expected a repository-relative path"));
+        }
+        let root = root.canonicalize()?;
+        let expected = root.join(path);
+        if expected.canonicalize()? != expected || !fs::symlink_metadata(&expected)?.is_file() {
+            return err(io::Error::other(
+                "expected a regular file under the selected directory",
+            ));
+        }
+        File::open(expected)
+    }
+}
+
+#[derive(Clone)]
+pub struct ScopedFileInfo {
+    pub int p_size,
+    pub text p_stamp,
+    pub int p_change_stamp,
+}
+// Inspect a relative file against the selected root.
+pub fn rv_scoped_file_info(
+    PathBuf root,
+    text relative,
+) -> TaskFuture<result<ScopedFileInfo, text>> {
+    Box::pin(worker(move || {
+        use crate::encoding::Sha1;
+        use super::fs_read::rustv;
+        let file = confined_file(&root, Path::new(&relative)).map_err(|e| e.to_string())?;
+        let m = file.metadata().map_err(|e| e.to_string())?;
+        let modified = m
+            .modified()
+            .map_err(|e| e.to_string())?
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        #[cfg(unix)]
+        let identity = {
+            use std::os::unix::fs::MetadataExt;
+            some(rustv::rv__FileIdentity(
+                m.dev(), m.ino(), m.ctime() as int, m.ctime_nsec() as int,
+            ))
+        };
+        #[cfg(not(unix))]
+        let identity = none();
+        let (words, content) = rustv::rv_scoped_file_info(
+            len(m), modified as int, (modified >> 64) as int, identity,
+        );
+        let mut digest = Sha1::new();
+        for word in words.as_slice() {
+            digest.update(word.to_le_bytes());
+        }
+        if content {
+            rustv::rv_digest(super::fs_read::blocks(&file, &mut digest))?;
+        }
+        let (p_stamp, p_change_stamp) = digest.stamp();
+        ok(ScopedFileInfo {
+            p_size: len(m),
+            p_stamp,
+            p_change_stamp,
+        })
+    }))
+}
+// Read a checked file beneath the root within a byte budget.
+pub fn rv_read_scoped_regular(
+    PathBuf root,
+    text relative,
+    int maximum,
+) -> TaskFuture<result<Arc<[u8]>, text>> {
+    Box::pin(worker(move || {
+        let file = confined_file(&root, Path::new(&relative)).map_err(|e| e.to_string())?;
+        let size = len(file.metadata().map_err(|e| e.to_string())?);
+        let mut data = Vec::new();
+        super::fs_read::rustv::rv_read_scoped_regular(size, maximum, |limit| {
+            crate::io::read_prefix(&file, limit, &mut data)
+                .map_err(|e| e.to_string())
+        })?;
+        ok(Arc::from(data))
+    }))
+}
+
+// Walk regular files under the given root while applying the selected limits.
+pub fn rv_walk_regular(
+    PathBuf root,
+    RvList<text> skip,
+    int depth,
+) -> TaskFuture<result<RvList<text>, text>> {
+    Box::pin(worker(move || {
+        use super::fs_paths::rustv::{self, rv__Listed as Listed};
+        let mut entries = none();
+        let next = |folder: option<PathBuf>| -> result<option<Listed>, text> {
+            if let some(dir) = folder {
+                entries = some(fs::read_dir(dir).map_err(|e| e.to_string())?);
+            }
+            let some(entry) = entries.as_mut().expect("open directory").next() else {
+                entries = none();
+                return ok(none());
+            };
+            let entry = entry.map_err(|e| e.to_string())?;
+            let kind = entry.file_type().map_err(|e| e.to_string())?;
+            let item = if kind.is_dir() {
+                Listed::v_Folder(entry.path(), entry.file_name().into_string().ok())
+            } else if kind.is_file() {
+                entry.path().strip_prefix(&root).ok().and_then(Path::to_str)
+                    .map_or(Listed::v_Other, |name| Listed::v_File(name.into()))
+            } else {
+                Listed::v_Other
+            };
+            ok(some(item))
+        };
+        let skip = rustv::RvList::from_shared(skip.into_shared());
+        let files = rustv::rv_walk_regular(root.clone(), skip, depth, cfg!(windows), next)?;
+        ok(RvList::from_shared(files.into_shared()))
+    }))
+}

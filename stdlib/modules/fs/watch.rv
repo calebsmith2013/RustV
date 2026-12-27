@@ -1,0 +1,87 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Native filesystem notifications for dynamically reconciled watch roots.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod backend {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_watch_linux.rs"));
+}
+#[cfg(windows)]
+mod backend {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_watch_windows.rs"));
+}
+#[cfg(target_os = "macos")]
+mod backend {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_watch_apple.rs"));
+}
+#[cfg(not(any(
+    windows,
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "android"
+)))]
+mod backend {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_watch_poll.rs"));
+}
+
+// Exercise the portable backend on hosts that normally use a native stream.
+#[cfg(all(
+    test,
+    any(
+        windows,
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "android"
+    )
+))]
+mod poll_test {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_watch_poll.rs"));
+}
+
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+mod queue {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_watch_events.rs"));
+}
+pub use queue::Change;
+use queue::Events;
+
+#[derive(Clone)]
+pub struct Watcher {
+    Arc<Mutex<backend::State>> state,
+    Arc<Events> events,
+}
+// Create a shared event queue and a watcher for the current platform.
+pub async fn rv_watcher() -> result<Watcher, text> {
+    let events = Arc::new(Events::default());
+    let state = backend::State::new(events.clone())?;
+    ok(Watcher {
+        state: Arc::new(Mutex::new(state)),
+        events,
+    })
+}
+
+// Install the selected paths under the watcher lock on a worker.
+pub(super) async fn rv_install(
+    Watcher w,
+    rustv_std::RvMap<PathBuf, bool> roots,
+) -> result<bool, text> {
+    await_rust(rustv_std::worker(move || w.state.lock().unwrap().install(roots.into_map())))
+}
+
+// Coalesce queued changes into a boolean result within the requested timeout.
+pub async fn rv_watch_change(Watcher w, int milliseconds) -> bool {
+    crate::task_clock::timeout(Duration::from_millis(milliseconds), w.events.take(true))
+        .await
+        .is_ok()
+}
+
+// Return one pending event or none if the deadline passes.
+pub async fn rv_watch_next(Watcher w, int milliseconds) -> option<Change> {
+    crate::task_clock::timeout(Duration::from_millis(milliseconds), w.events.take(false))
+        .await
+        .ok()
+}

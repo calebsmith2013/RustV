@@ -1,0 +1,80 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Private per-user state shared by the SDK timer, vault and game saves.
+use std::{
+    fs::{self, DirBuilder, File, OpenOptions},
+    io,
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+};
+
+// Choose an absolute per-user data directory from the environment.
+pub fn data_home() -> io::Result<PathBuf> {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(|p| PathBuf::from(p).join(".local/share"))
+                .filter(|p| p.is_absolute())
+        })
+        .ok_or_else(|| io::Error::other("an absolute HOME or XDG_DATA_HOME is required"))
+}
+
+// Check the file owner's identity and access bits against the private state policy.
+pub(crate) fn owner_only(&fs::Metadata metadata) -> bool {
+    crate::fs_write::rustv::rv__private_unix(
+        metadata.uid().into(),
+        crate::unix_process::user().into(),
+        metadata.mode().into(),
+    )
+}
+
+// Create the directory tree and verify that the requested directory is private.
+pub fn directory(&Path path) -> io::Result<()> {
+    DirBuilder::new().recursive(true).mode(0o700).create(path)?;
+    let m = fs::symlink_metadata(path)?;
+    if !m.is_dir() || !owner_only(&m) {
+        return err(io::Error::other(format!(
+            "private state requires an owner-only directory: {}",
+            path.display()
+        )));
+    }
+    ok(())
+}
+
+// Open or create the lock file without truncating it or following its final symlink.
+pub fn lockfile(PathBuf path) -> io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(rustv_std::unix::nofollow()?)
+        .open(path)
+}
+// Sync a temporary file, replace the target and sync the containing directory.
+pub fn publish(&Path path, &[u8] data) -> io::Result<()> {
+    let parent = ok_or(path.parent(), io::ErrorKind::InvalidInput)?;
+    let mut file = rustv_temp::NamedFile::new_in(parent)?;
+    crate::io::write_buffer(&mut file, data)?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    File::open(parent)?.sync_all()
+}
+
+// Check file type and permissions before reading at most one byte beyond the limit.
+pub fn read_regular(&Path path, usize max) -> io::Result<list<u8>> {
+    let file = rustv_std::unix::open_sample(path)?;
+    let m = file.metadata()?;
+    if !m.is_file() || !owner_only(&m) {
+        return err(io::Error::other("invalid private data file"));
+    }
+    let mut bytes = Vec::new();
+    crate::io::read_prefix(file, (max + 1) as int, &mut bytes)?;
+    if len(bytes) > max {
+        return err(io::Error::other("private file exceeds size limit"));
+    }
+    ok(bytes)
+}

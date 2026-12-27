@@ -311,6 +311,24 @@ for name in ("is_write_vectored", "poll_write_vectored"):
     assert "forward_io." + name in wire_bodies
 tcp_bodies = set(contract_coverage.definitions(contracts.ROOT / outputs["tcp_stream.rs"][0]))
 assert {"wait_for", "fallback_wait"} <= tcp_bodies
+# Platform-specific alternatives must never share a hit. Test helpers
+# are compiled separately, even when the test is inline in its adapter.
+for stem in ("local_input", "local_pipe", "socket_ready", "input_blocks"):
+    assert outputs["host_" + stem + ".rs"] == []
+assert outputs["host_fs_paths.rs"] == ["stdlib/modules/fs/fs_paths.rv"]
+
+
+def adapter_bodies(name):
+    source, = outputs["host_" + name + ".rs"]
+    return set(contract_coverage.definitions(contracts.ROOT / source))
+
+
+assert {"cell.encode", "cell.decode", "optional_cell.encode", "optional_cell.decode"} <= adapter_bodies("csv_typed")
+assert {"cfg.windows.decode", "cfg.not.windows.decode"} <= adapter_bodies("fs_lexical")
+assert {key for key in adapter_bodies("system") if key.endswith(".notify")} == {
+    "cfg.target_os.linux.notify", "cfg.target_os.macos.notify", "cfg.windows.notify",
+    "cfg.not.any.target_os.linux.target_os.macos.windows.notify"}
+assert {"open", "probe"} <= adapter_bodies("unix_dial") & adapter_bodies("unix_connect_worker")
 assert outputs["socket_ready.rs"] == ["stdlib/modules/platform/socket_ready.rv"]
 assert outputs["unix_process.rs"] == ["stdlib/modules/platform/unix_process.rv"]
 assert outputs["unix_poll.rs"] == ["stdlib/modules/platform/unix_poll.rv"]
@@ -356,6 +374,36 @@ else:
 
 # Method names repeat across callback implementations. Lowering changes
 # parameter order but must preserve each qualified method and its body.
+conditional = """use rust native;
+#[cfg(test)]
+mod tests {
+    fn setup() { let sample = "}"; }
+    #[test]
+    fn hidden() { setup(); }
+}
+#[test]
+fn example() {}
+#[cfg(test)]
+#[path = "external.rs"]
+mod external;
+#[cfg(windows)]
+fn read() {}
+#[cfg(not(windows))]
+fn read() {}
+fn live() {}
+"""
+choices = {"cfg.windows.read": "win", "cfg.not.windows.read": "other", "live": "live"}
+assert [key for key, _, _ in contract_coverage.native_functions(conditional)] == list(choices)
+marked = contract_coverage.instrument_native(conditional, choices)
+assert marked.count(contract_coverage.MARK) == 3
+assert contract_coverage.MARK not in marked[:marked.index("#[cfg(windows)]")]
+# The independent platform report retains its fixed support cases.
+support = {key: key for key, _, _ in contract_coverage.native_functions(conditional, include_tests=True)}
+assert support.keys() == choices.keys() | {"setup", "hidden", "example"}
+with_tests = contract_coverage.instrument_native(conditional, support, include_tests=True)
+assert with_tests.count(contract_coverage.MARK) == len(support)
+
+
 native = """use rust native;
 // fn misleading() { }
 impl<T: Read> Action<(u8,), T>
@@ -527,7 +575,8 @@ for wrong in (lowered_records.replace("BTreeMap", "DifferentMap"),
     else:
         raise AssertionError("accepted missing or duplicate conversion probes")
 
-for duplicate in (traits.replace("Display", "Debug"), traits.replace('#[cfg(target_family = "wasm")]', "")):
+for duplicate in (traits.replace("Display", "Debug"), traits.replace('#[cfg(target_family = "wasm")]', ""),
+                  conditional.replace("#[cfg(windows)]", ""), conditional.replace("not(windows)", "windows")):
     try:
         list(contract_coverage.native_functions(duplicate, include_browser=True))
     except ValueError as error:
@@ -1685,6 +1734,7 @@ fn test_fixed() -> bool { "trials(" != "" }
     # Check content, including the local bindings and compiled SDL code.
     for relative in ("core/bytes/bytes.rv", "core/unicode/unicode_forms.bin", "core/url/url_idna.bin", "core/url/url_mappings.bin",
                      "core/lantern/lantern_grid.rv", "stdlib/sdl/src/unicode.rv",
+                     "stdlib/modules/command/bindings.list",
                      "tests/contracts/kernel_host.rs", suite["source"]):
         file = first / relative
         original = file.read_bytes()

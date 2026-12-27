@@ -27,7 +27,7 @@ packs still discard the setup tools. Check both layouts with
 handles bounded and separate output. `process.executable`, the self-launch helpers and `fs.application_dir` all use `_program_path` from `core/runtime/process_io.rv`. Retry only interrupted lookups. The worker preserves non-Unicode paths. Check with `python3 tools/contracts.py stdlib.process --stage 2`. `core/runtime/process_io.rv` selects stdin,
 stdout and stderr for merged diagnostics and two-way pipes. It also decides
 line framing, truncation, log rotation and exit handling. `_finish_capture` requests termination and reaping on a rejected read. On success wait for the exit status before decoding UTF-8. A cleanup error must not mask the original output limit. Keep blocking I/O on
-workers with one lock per child. `write_message` in `stdlib/modules/io/io_writer.rs` uses the RustV byte loop for child pipes, terminal prompts and the timer acknowledgement. Flush under the same lock, even for an empty prompt. For detached jobs, hold the directory
+workers with one lock per child. `write_message` in `stdlib/modules/io/io_writer.rv` uses the RustV byte loop for child pipes, terminal prompts and the timer acknowledgement. Flush under the same lock, even for an empty prompt. For detached jobs, hold the directory
 lock across inspection, optional rotation and launch. Metadata failures other
 than a missing entry stop the launch. Check the opened log again before use.
 The read limit includes one probe byte, saturating at the largest integer. Rejected children must be killed

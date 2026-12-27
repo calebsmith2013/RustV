@@ -1,0 +1,91 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Host directory streams for the shared RustV tree cursor.
+mod host {
+    use super::rustv::rv_Node;
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+        sync::{Arc, Mutex},
+    };
+
+    pub(crate) type Reader = Arc<Mutex<fs::ReadDir>>;
+
+    // Convert the current native entry name to display text.
+    pub(super) fn rv_label(PathBuf name) -> text {
+        name.to_string_lossy().into_owned()
+    }
+
+    // Detect symbolic links and native directory redirection points.
+    fn link(&fs::Metadata info) -> bool {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+            info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        }
+        #[cfg(not(windows))]
+        info.is_symlink()
+    }
+
+    // Attach the path of the failing traversal step to a filesystem error.
+    fn failure(&Path path, std::io::Error error) -> text {
+        format!("IO error for operation on {}: {error}", path.display())
+    }
+
+    // Read entry metadata and classify the node for the tree cursor.
+    pub(super) fn rv_status(PathBuf name) -> result<rv_Node, text> {
+        let info = fs::symlink_metadata(&name).map_err(|e| failure(&name, e))?;
+        ok(rv_Node(name, info.is_dir(), info.is_file(), link(&info)))
+    }
+
+    // Open a directory stream and retain it for the cursor's next step.
+    pub(super) fn rv_open_folder(PathBuf name) -> result<Reader, text> {
+        // Buffered entries may be stale by the time we need their stream.
+        let info = fs::symlink_metadata(&name).map_err(|e| failure(&name, e))?;
+        if !info.is_dir() || link(&info) {
+            return err(format!("directory changed: {}", name.display()));
+        }
+        let entries = fs::read_dir(&name).map_err(|e| failure(&name, e))?;
+        ok(Arc::new(Mutex::new(entries)))
+    }
+
+    // Advance the shared directory stream by one entry.
+    pub(super) fn rv_child(Reader reader) -> result<option<rv_Node>, text> {
+        let mut stream = reader.lock().map_err(|_| "directory stream unavailable")?;
+        let some(item) = stream.next() else {
+            return ok(none());
+        };
+        let entry = item.map_err(|e| e.to_string())?;
+        let name = entry.path();
+        #[cfg(windows)]
+        let (kind, is_link) = {
+            let info = entry.metadata().map_err(|e| failure(&name, e))?;
+            (info.file_type(), link(&info))
+        };
+        #[cfg(not(windows))]
+        let (kind, is_link) = {
+            let kind = entry.file_type().map_err(|e| failure(&name, e))?;
+            (kind, kind.is_symlink())
+        };
+        ok(some(rv_Node(name, kind.is_dir(), kind.is_file(), is_link)))
+    }
+}
+
+// A trailing slash on Unix causes the metadata query to resolve the
+// last component. Remove it before checking for a final symbolic link.
+pub(crate) fn root_name(std::path::PathBuf name) -> std::path::PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        let mut bytes = name.into_os_string().into_vec();
+        if let some(end) = bytes.iter().rposition(|&byte| byte != b'/') {
+            bytes.truncate(end + 1);
+        }
+        std::ffi::OsString::from_vec(bytes).into()
+    }
+    #[cfg(not(unix))]
+    name
+}
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/tree_walk.rs"));

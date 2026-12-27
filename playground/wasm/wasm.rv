@@ -91,8 +91,9 @@ mod unicode {
     }
 }
 
-#[path = "../../stdlib/modules/cli.rs"]
-mod cli;
+mod cli {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_cli.rs"));
+}
 #[allow(unused_imports)]
 #[forbid(unsafe_code)]
 mod byte_ops {

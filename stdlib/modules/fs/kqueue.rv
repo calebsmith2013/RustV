@@ -1,0 +1,137 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// BSD kqueue calls. A vnode registration keeps no userspace pointers.
+use std::{
+    ffi::{c_int, c_long},
+    io,
+    os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
+    ptr,
+};
+
+#[cfg(target_os = "netbsd")]
+type Count = usize;
+#[cfg(not(target_os = "netbsd"))]
+type Count = c_int;
+
+#[cfg(all(target_os = "freebsd", target_arch = "x86"))]
+type Seconds = i32;
+#[cfg(not(all(target_os = "freebsd", target_arch = "x86")))]
+type Seconds = i64;
+
+#[repr(C)]
+struct Timeout {
+    Seconds seconds,
+    c_long nanos,
+}
+
+// Only the common prefix is needed. Submit or read one record at a time
+// so a FreeBSD extension or an older data field never changes our stride.
+// kqueue_layout.c checks all prefix offsets and the backing space.
+#[repr(C, align(16))]
+#[derive(Default)]
+struct Event {
+    usize ident,
+    #[cfg(target_os = "netbsd")]
+    u32 filter,
+    #[cfg(not(target_os = "netbsd"))]
+    u16 filter,
+    #[cfg(target_os = "netbsd")]
+    u32 flags,
+    #[cfg(not(target_os = "netbsd"))]
+    u16 flags,
+    u32 notes,
+    // Include any padding before data. Clear data, udata and ext on input.
+    [[u8; 32]; 2] tail,
+}
+
+extern "C" {
+    // Create a kernel event queue and return its file descriptor.
+    fn kqueue() -> c_int;
+    // Update the descriptor flags on the event queue.
+    fn fcntl(c_int fd, c_int op, ...) -> c_int;
+    // Submit kernel event changes or read available events with a timeout.
+    #[cfg_attr(target_os = "netbsd", link_name = "__kevent50")]
+    fn kevent(
+        c_int fd,
+        *const Event changes,
+        Count change_count,
+        *mut Event events,
+        Count event_count,
+        *const Timeout timeout,
+    ) -> c_int;
+}
+
+pub(super) struct Queue(OwnedFd);
+
+impl Queue {
+    // Create an owned queue and arrange for it to close on execution.
+    pub(super) fn open() -> io::Result<Self> {
+        // SAFETY: kqueue takes no pointers. A successful call transfers one descriptor.
+        let fd = unsafe { kqueue() };
+        if fd < 0 {
+            return err(io::Error::last_os_error());
+        }
+        // SAFETY: the descriptor is new and has no other owner.
+        let queue = Self(unsafe { OwnedFd::from_raw_fd(fd) });
+        const F_SETFD: c_int = 2;
+        const FD_CLOEXEC: c_int = 1;
+        // SAFETY: F_SETFD takes an integer. The queue owns fd through this call.
+        if unsafe { fcntl(fd, F_SETFD, FD_CLOEXEC) } < 0 {
+            return err(io::Error::last_os_error());
+        }
+        ok(queue)
+    }
+
+    // Register vnode changes for an open descriptor with the supplied event token.
+    pub(super) fn add(
+        &self,
+        BorrowedFd<'_> file,
+        int filter,
+        int changes,
+        int notes,
+    ) -> io::Result<()> {
+        let record = Event {
+            ident: file.as_raw_fd() as usize,
+            filter: filter as _,
+            flags: changes as _,
+            notes: notes as _,
+            ..Event::default()
+        };
+        // SAFETY: one fully initialized input record, no output or timeout.
+        // The kernel copies the record. The monitor owns each watched file.
+        if unsafe {
+            kevent(
+                self.0.as_raw_fd(),
+                &record,
+                1,
+                ptr::null_mut(),
+                0,
+                ptr::null(),
+            )
+        } < 0
+        {
+            return err(io::Error::last_os_error());
+        }
+        ok(())
+    }
+
+    // Wait for a vnode event up to the requested timeout.
+    pub(super) fn read(&self, int millis) -> io::Result<option<(usize, int, int)>> {
+        let timeout = Timeout {
+            seconds: (millis / 1000) as _,
+            nanos: ((millis % 1000) * 1_000_000) as _,
+        };
+        let mut record = Event::default();
+        // SAFETY: the descriptor, timeout and one aligned output buffer
+        // are live for the call. No input records or pointers are retained.
+        match unsafe { kevent(self.0.as_raw_fd(), ptr::null(), 0, &mut record, 1, &timeout) } {
+            -1 => err(io::Error::last_os_error()),
+            0 => ok(none()),
+            _ => ok(some((
+                record.ident,
+                record.filter.into(),
+                record.flags.into(),
+            ))),
+        }
+    }
+}

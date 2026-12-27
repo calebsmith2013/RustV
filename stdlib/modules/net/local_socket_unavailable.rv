@@ -1,0 +1,32 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use std::path::PathBuf;
+pub type LocalStream = ();
+pub type LocalListener = ();
+const MESSAGE: &str = "Unix-domain sockets are unavailable";
+// Report that this target cannot create local listeners.
+pub async fn rv_local_bind(PathBuf _) -> result<option<LocalListener>, text> {
+    err(MESSAGE.into())
+}
+// Report that this target cannot accept local connections.
+pub async fn rv_local_accept(LocalListener _, int _) -> result<option<LocalStream>, text> {
+    err(MESSAGE.into())
+}
+// Report that this target cannot open local connections.
+pub async fn rv_local_connect(PathBuf _, int _) -> result<option<LocalStream>, text> {
+    err(MESSAGE.into())
+}
+// Accept the timeout setting as a no-op on targets without local streams.
+pub async fn rv_local_timeout(LocalStream _, int _) {}
+// Report that this target cannot send local frames.
+pub async fn rv_local_write_line(LocalStream _, text _) -> result<(), text> {
+    err(MESSAGE.into())
+}
+// Report that this target cannot read local frames.
+pub async fn rv_local_read_line(LocalStream _, int _) -> result<option<text>, text> {
+    err(MESSAGE.into())
+}
+// Report that this target cannot forward input to a local stream.
+pub async fn rv_local_forward_stdin(LocalStream _) -> result<(), text> {
+    err(MESSAGE.into())
+}

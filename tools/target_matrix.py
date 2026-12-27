@@ -95,7 +95,7 @@ def generate(api, worker):
     auth = exports("stdlib/modules/hash/auth.rs")
     encodings = {name for source in ("encoding", "encoding_sync")
                  for name, *_ in rustv_exports(core_source(source))}
-    csv = exports("stdlib/modules/csv/format.rv") | exports("stdlib/modules/csv/csv_typed.rs")
+    csv = exports("stdlib/modules/csv/format.rv") | exports("stdlib/modules/csv/csv_typed.rv")
     csv.update(name for name, *_ in rustv_exports(ROOT / "core/csv/csv.rv"))
     console = {"read_line", "write_text", "write_line", "stdin_terminal", "stdout_terminal", "stderr_terminal"}
     table = {"table", "accumulate", "merge", "describe", "histograms", "ranked"}

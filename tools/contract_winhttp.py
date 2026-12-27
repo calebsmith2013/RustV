@@ -43,7 +43,7 @@ MAX_INT = (1 << 64) - 1
 
 def functions(root, files):
     return {f"{source_path(file)}/{name}" for file in files
-            for name in coverage.definitions(root / source_path(file))}
+            for name in coverage.definitions(root / source_path(file), include_tests=True)}
 
 
 def fingerprint(root=ROOT):
@@ -64,8 +64,8 @@ def probe(key):
 
 
 def marked(source, raw):
-    keys = {name: f"{source_path(source.name)}/{name}" for name in coverage.definitions(source)}
-    return coverage.instrument_native(raw.decode("utf-8"), keys, probe)
+    keys = {name: f"{source_path(source.name)}/{name}" for name in coverage.definitions(source, include_tests=True)}
+    return coverage.instrument_native(raw.decode("utf-8"), keys, probe, include_tests=True)
 
 
 def events(log, inputs=()):

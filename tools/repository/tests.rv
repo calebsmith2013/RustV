@@ -92,6 +92,15 @@ fn test_attribute_comments() -> result<unit> {
     ok(())
 }
 
+// A constant constructor keeps its own note across visibility and const qualifiers.
+fn test_constant_function_comments() -> result<unit> {
+    let code = "use rust native;\n// Describe this column.\npub const fn column() {}\n" +
+        "pub(crate) const fn missing() {}\n// Check the size.\nconst unsafe fn size() {}";
+    test.equal(declarations(code)?,[Declaration("column",3,true),Declaration("missing",4,false),
+        Declaration("size",6,true)]);
+    ok(())
+}
+
 // Keep notes attached across visibility groups and conditional compilation.
 fn test_visual_comments() -> result<unit> {
     let code = "use rust native;\n// Look up the pointer.\n#[cfg(unix)]\n#[inline]\n" +

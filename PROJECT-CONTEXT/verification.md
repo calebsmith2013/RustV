@@ -314,6 +314,9 @@ Run `make bench-native` for the [native kernels](../docs/toolchain.md#native-exe
 
 ## Native coverage
 
+- For file adapters run `python3 tests/compiler/generated_sources.py`, `python3 tests/contract_runner.py` and `make check-standard`. The last command exercises the generated event queue and polling watcher with the SDK. For Windows, also run the named pipe tests on a Windows host or in Wine.
+- Freeze `stdlib/modules/command/bindings.list` with the sources when capturing contract runs. Production coverage excludes inline test modules and test functions. The independent HTTP fixtures request `include_tests=True` when reading and instrumenting their private support tests. Conditional implementations with matching names have separate source keys, so check each platform's report before drawing conclusions about overall coverage.
+
 In `tools/contract_coverage.py`, qualify native trait defaults and
 methods emitted by a forwarding macro with their enclosing name.
 Declaration-only methods have no executable body. Use one call name for
@@ -1900,7 +1903,7 @@ Run `make check-watch-events` for the native queue, snapshot and
 platform checks. The standalone crate in `tests/programs/storage/watch_events.rs`
 includes the generated task cache and gate because the semaphore's
 `enter` and `release` methods are private to their parent module. Keep
-`stdlib/modules/fs/watch_poll.rs` on the same `task_clock::timeout`
+`stdlib/modules/fs/watch_poll.rv` on the same `task_clock::timeout`
 as the watcher. The cancellation test counts wakeups before polling
 the successor. A manual poll alone can hide a lost notification.
 

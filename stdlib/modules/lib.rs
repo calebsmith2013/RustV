@@ -104,7 +104,7 @@ pub mod document;
 pub mod git;
 #[cfg(feature = "full")]
 pub mod lfs;
-include!("files.rs");
+include!(concat!(env!("RUSTV_CORE_DIR"), "/host_files.rs"));
 #[cfg(unix)]
 include!(concat!(env!("RUSTV_CORE_DIR"), "/unix_host.rs"));
 
