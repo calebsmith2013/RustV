@@ -123,8 +123,11 @@ for target, group in contract_coverage.CODEC_MODULES.items():
               contract_kernels.DECLARATION.findall(contracts.core_source(stem).read_text()) if exported}
     assert public and public <= set(suite["calls"]), public - set(suite["calls"])
 board, = contracts.select(report["suites"], ["stdlib.arduino_compile"])
-assert set(board["calls"]) == {"arduino.compile", "arduino.compile_sources", "arduino.profile",
-                               "arduino.settings_source"}
+assert set(board["calls"]) == {"arduino.compile", "arduino.compile_sources", "arduino.plan_pins",
+                               "arduino.profile", "arduino.settings_source"}
+for case in ("test_board_pin_plan", "test_board_clock_plan", "test_board_bus_plan"):
+    assert case in board["properties"]
+    assert "arduino.plan_pins" in {site["name"] for site in board["references"][case]}
 firmware, = contracts.select(report["suites"], ["stdlib.arduino_settings"])
 assert not firmware["calls"] and set(firmware["properties"]) == set(firmware["cases"])
 assert contracts.COMPANIONS[firmware["name"]] == ("avr_settings",)
@@ -907,9 +910,25 @@ fn main() {
             pass
         else:
             raise AssertionError(f"accepted inconsistent trial outcomes {inconsistent}")
-    notes.misses[example.name].pop()
+    # A test file and a direct source can share a filename and line
+    # numbers. Keep each resolved path's labels in its own LCOV order.
+    same_leaf = work / "harness" / example.name
+    other_log = [f"  {same_leaf}  2/3".encode(), b"    2:9  missed if true",
+                 b"    4:2  missed match arm 3", b"    4:2  missed match arm 4"]
+    notes.locations(other_log)
+    distinct = contracts.read_coverage(lcov, functions, notes, rows, True)
+    assert distinct["functions"] == stats["functions"]
+    # Matching filenames alone are never sufficient to label a branch.
+    foreign = contracts.CoverageTrace()
+    foreign.extend(trace)
+    foreign.locations(other_log)
+    unlabeled = contracts.read_coverage(lcov, functions, foreign, rows, True)
+    assert unlabeled["functions"][0]["unobserved"] == [dict(line=2, block=0, arm=1)]
+    notes.misses[example.resolve()].pop()
     stale = contracts.read_coverage(lcov, functions, notes, rows, True)
     assert stale["functions"][0]["unobserved"] == [dict(line=2, block=0, arm=1)]
+    notes.locations([f"  {example.parent}/./{example.name}  2/3".encode()])
+    assert notes.misses[example.resolve()] is None
     for extra in ["DA:3,0", "BRDA:4,1,0,1", "BRDA:2,0,bad,-", "BRDA:50,7,0,0", "DA:5,0"]:
         lcov.write_text(lcov_text.replace("end_of_record", extra + "\nend_of_record"), encoding="utf-8")
         try:

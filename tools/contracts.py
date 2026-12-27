@@ -621,8 +621,9 @@ class CoverageTrace(list):
             header = re.fullmatch(r"  (.+)  \d+/\d+(?:  missed .*)?", row)
             if header:
                 source = Path(header[1]).resolve()
-                name = source.name
-                current = self.misses[name] = [] if name not in self.misses else None
+                # A test can have the same basename as its linked source.
+                # Resolve both paths as for LCOV and the trial records.
+                current = self.misses[source] = [] if source not in self.misses else None
             if source and (row.startswith("    trial outcomes") or re.match(r"    \d+:\d+  example only ", row)):
                 self.outcomes.setdefault(source, []).append(row)
             match = re.fullmatch(r"    (\d+):(\d+)  missed " + self.LABEL, row)
@@ -711,7 +712,7 @@ def function_coverage(functions, owners, sampled, traces, contents, compiler):
                 site = dict(line=line, block=block, arm=arm)
                 item["unobserved"].append(site)
                 missing.append(site)
-        labels = getattr(traces, "misses", {}).get(path.name)
+        labels = getattr(traces, "misses", {}).get(path)
         if labels and [m[0] for m in labels] == [m["line"] for m in missing]:
             for site, (_, column, label) in zip(missing, labels):
                 site.update(column=column, label=label)

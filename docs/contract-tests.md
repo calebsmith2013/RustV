@@ -264,7 +264,9 @@ The list shows partial coverage first, then untouched and complete functions.
 A complete function has hits on every measured line and branch outcome in
 this run. Choose **Show coverage gaps** for the uncovered lines and
 outcomes. For example, `12:5 if false` means the false branch at line 12,
-column 5 was never taken. If column labels are unavailable, the report
+column 5 was never taken. Test Lab matches labels by the full source path,
+so a test and implementation may have the same filename. If a source has
+more than one branch summary or column labels are unavailable, the report
 shows the line and zero-based LCOV block and arm instead. Locations
 belong to the source snapshot in the report.
 

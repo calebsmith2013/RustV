@@ -2614,6 +2614,13 @@ order. Attach them only for an unambiguous file with the same missed line
 sequence. The RustV report reader checks the rows against the aggregate
 counts. Older reports omit these rows or the optional trial line counts.
 
+Use the resolved LCOV source path for `CoverageTrace.misses`. Four direct
+sources including `core/fs/fs_lexical.rv` have the same basename as a test.
+A second summary for the same path, or a different missed line sequence,
+must still fall back to block and arm. `python3 tests/contract_runner.py`
+checks both cases and requires a generated property that names
+`arduino.plan_pins` in the pin, clock and bus tests.
+
 The function view indexes the RustV-rendered names in `tools/test_lab/view.rv`
 by exact spelling. Search stays case-insensitive. Keep trial hits separate
 from other hits and from unmeasured source references. After changing the
