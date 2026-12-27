@@ -562,3 +562,54 @@ fn test_webapp_wide_ranges() -> result<unit> {
         ok(())
     })
 }
+
+// A missing field permits all codings. An empty value requests plain
+// bytes. Quality values use integers so the same ties hold on every target.
+fn test_webapp_coding_weights() -> result<unit> {
+    let offers = ["br","gzip","identity"];
+    test.equal(w.negotiate_encoding(none(),offers)?,some("br"));
+    test.equal(w.negotiate_encoding(some(""),offers)?,some("identity"));
+    test.equal(w.negotiate_encoding(some(" \t, "),["br"])?,none());
+    test.equal(w.negotiate_encoding(some("gzip"),list<text>())?,none());
+    test.equal(w.negotiate_encoding(some("x-GZip, br;Q=1.000"),offers)?,some("br"));
+    test.equal(w.negotiate_encoding(some("gzip, x-gzip;q=1"),offers)?,some("gzip"));
+    test.equal(w.negotiate_encoding(some("X-COMPRESS"),["Compress"])?,some("Compress"));
+    test.equal(w.negotiate_encoding(some("*;q=0,gzip;q=0.001"),offers)?,some("gzip"));
+    test.equal(w.negotiate_encoding(some("br;q=0,*;q=0.01"),offers)?,some("gzip"));
+    test.equal(w.negotiate_encoding(some("gzip;q=0,br;q=0,*"),offers)?,some("identity"));
+    test.equal(w.negotiate_encoding(some("*;q=0,identity;q=0.100"),offers)?,some("identity"));
+    test.equal(w.negotiate_encoding(some("identity;q=0,deflate"),offers)?,none());
+    test.equal(w.negotiate_encoding(some("*;q=0"),offers)?,none());
+    test.equal(w.negotiate_encoding(some("gzip" + text.repeat(" ",8188)),offers)?,some("gzip"));
+    test.equal(w.negotiate_encoding(some(text.repeat(",",255)),offers)?,some("identity"));
+    for bad in ["gzip;q=1.001","gzip;q=0.1234","gzip;q=.5","gzip;q=01","br;q=-1",
+                "br;q","gzip;q=0.2;q=1","gzip,X-GZip;q=0","br;level=2","gzip;q=\"1\"",
+                "*;q=0,*","gzip\r\n","gzip ","g zip","gzip/1",";q=0",
+                text.repeat(",",256),text.repeat(" ",8193),text.repeat("a",129)] {
+        test.expect(is_err(w.negotiate_encoding(some(bad),offers)),bad);
+    }
+    for values in [["gzip",""],["gzip","*"],["gzip","x-gzip"],["br","Br"],
+                   ["", "identity"],["foo";257]] {
+        test.expect(is_err(w.negotiate_encoding(none(),values)),"invalid offer");
+    }
+    trials(|n| {
+        let br = draw(n,0)%1001;
+        let gzip = draw(n,1)%1001;
+        let plain = draw(n,2)%1001;
+        let mut q = list<text>();
+        for value in [br,gzip,plain] {
+            if value == 1000 { push(q,"1"); continue; }
+            let part = int_text(value);
+            push(q,"0." + text.repeat("0",3-text.byte_len(part)) + part);
+        }
+        let header = " \tIdentity;Q=" + q[2] + ", *;q=" + q[0] + ", X-GZIP; q=" + q[1];
+        let expected = if br == 0 && gzip == 0 && plain == 0 { none() }
+            else if br >= gzip && br >= plain { some("br") }
+            else if gzip >= plain { some("gzip") } else { some("identity") };
+        test.equal(w.negotiate_encoding(some(header),offers)?,expected);
+        // An unsupported coding cannot resurrect a zero-quality member.
+        test.equal(w.negotiate_encoding(some(header+",deflate"),offers)?,expected);
+        test.expect(is_err(w.negotiate_encoding(some(header+"0!"),offers)), "bad weight");
+        ok(())
+    })
+}

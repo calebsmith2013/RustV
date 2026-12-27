@@ -11,7 +11,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | Module | Public operations and behavior |
 | --- | --- |
 | [`cli`](api/cli.md) | Declare arguments, parse native paths, inspect diagnostics and generate [completion scripts](cli.md#declare-the-interface). |
-| [`webapp`](api/webapp.md) | Route by method and path, bind URL-encoded forms, choose media types and parse byte ranges. |
+| [`webapp`](api/webapp.md) | Route by method and path, bind URL-encoded forms, choose media types and content encodings and parse byte ranges. |
 | [`html`](api/html.md) | Combine escaped text, structured elements, local links, [audio and video controls](api/html.md#play-a-recording), forms and SVG charts into a page. |
 | [`multipart`](api/multipart.md) | Encode file uploads, read complete or chunked forms and bind text controls. |
 | [`http_stream`](api/http_stream.md) | Decode HTTP requests and [responses](api/http_stream.md#read-a-response) in pieces, frame fixed and chunked replies, and [resume a download](api/http_stream.md#resume-a-download) with validators and byte ranges. |
@@ -90,7 +90,7 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`url`](api/url.md) | `parse(text)` and `resolve(base, relative)` return results. `host(url)` returns optional text. `text(url)` serializes the parsed address. |
 | [`http`](api/http.md) | `get_text(url)` performs an async GET using a shared client, checks HTTP error status and returns `result<text>`. HTTPS uses platform TLS. |
 | [`http`](api/http.md#reuse-a-client) | Reuse `client(maximum_active, timeout_ms)` across native requests. Add headers and query pairs or a text, binary, JSON or form body. Use `send` for a bounded text response, or `open` to read headers and stream bytes. |
-| [`http`](api/http.md) | `listen(address, max_bytes)` binds an HTTP/1 listener. `serve(listener, max_connections, handler)` accepts requests and calls a named RustV handler. [Build a local service](api/http.md#serve-a-local-route). |
+| [`http`](api/http.md) | `listen(address, max_bytes)` binds an HTTP/1 listener. `serve(listener, max_connections, handler)` accepts a named function, a stored function or an inline handler. [Serve compressed assets](api/http.md#serve-precompressed-content) with separate validators for each encoding. [Build a local service](api/http.md#serve-a-local-route). |
 | [`http`](api/http.md#stream-a-response) | `serve_streams` writes live responses over a TCP listener with concurrency limits, deadlines, cancellation and per-connection outcomes. |
 | [`parallel`](api/parallel.md) | Map, filter or reduce iterators with a reusable worker pool. Use `iter.try_collect` to collect ordered values and propagate errors. |
 | [`task`](api/task.md) | `channel(capacity)` queues text. `channel_of(capacity)` queues any one message type. Use `select` to wait on several queues and `cancellation` to wake waiting tasks. `parallel_map(list, function)` schedules bounded concurrent calls and preserves input order. |

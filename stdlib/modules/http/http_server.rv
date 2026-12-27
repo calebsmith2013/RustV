@@ -23,6 +23,7 @@ mod application {
 pub use application::*;
 pub type Request = rv_Request;
 pub type Reply = rv_Reply;
+pub type CachedAsset = rv_CachedAsset;
 
 #[derive(Clone)]
 pub struct Listener {

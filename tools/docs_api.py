@@ -352,6 +352,7 @@ def rustv_sources():
     yield "forms", ROOT / "core/forms/forms_pages.rv"
     yield "datagrid", ROOT / "core/datagrid/datagrid_edits.rv"
     yield "webapp", ROOT / "core/webapp/webapp_service.rv"
+    yield "webapp", ROOT / "core/webapp/webapp_coding.rv"
     yield "math", ROOT / "core/math/elementary.rv"
     yield "math", ROOT / "core/math/angles.rv"
     yield "math", ROOT / "core/text/math_text.rv"

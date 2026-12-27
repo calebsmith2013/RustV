@@ -101,6 +101,10 @@ def guide(module, entries, manual):
                                            for data in (filename.encode(), asset.read_bytes())])
             topics.append(topic)
         elif tag == "h3" and topics:
+            # Only a topic's lead example reaches the download, call index
+            # and Playground. Keep the printable manual in sync with them.
+            if any(block.type in ("fence", "code_block") for block in blocks):
+                raise ValueError(f"{path}: put the example for {heading} under its own level-two heading")
             name = heading.strip("`")
             if name not in calls:
                 raise ValueError(f"{path}: duplicate or unknown call {heading}")

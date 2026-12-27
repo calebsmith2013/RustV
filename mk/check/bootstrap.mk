@@ -226,7 +226,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/devices.rs build/devices-stage2.rs
 	build/rustv2 emit-module --sdk-module html core/html/html.rv -o build/html-stage2.rs
 	cmp build/html.rs build/html-stage2.rs
-	build/rustv2 emit-module --sdk-module webapp core/webapp/webapp.rv core/webapp/webapp_service.rv core/json/json_string.rv -o build/webapp-stage2.rs
+	build/rustv2 emit-module --sdk-module webapp core/webapp/webapp.rv core/webapp/webapp_service.rv core/webapp/webapp_coding.rv core/json/json_string.rv -o build/webapp-stage2.rs
 	cmp build/webapp.rs build/webapp-stage2.rs
 	build/rustv2 emit-module --sdk-module ui core/ui/ui.rv core/ui/ui_view.rv core/ui/ui_overlay.rv core/ui/ui_canvas.rv core/ui/ui_input.rv -o build/ui-stage2.rs
 	cmp build/ui.rs build/ui-stage2.rs

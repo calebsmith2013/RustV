@@ -474,7 +474,7 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                  "plot": [(ROOT / "core/plot/plot.rv").read_text()],
                  "dsp": [(ROOT / "core/dsp/dsp.rv").read_text()],
                  "html": [(ROOT / "core/html/html.rv").read_text()],
-                 "webapp": [(ROOT / "core/webapp/webapp.rv").read_text(), (ROOT / "core/webapp/webapp_service.rv").read_text(), (ROOT / "core/json/json_string.rv").read_text()],
+                 "webapp": [(ROOT / "core/webapp/webapp.rv").read_text(), (ROOT / "core/webapp/webapp_service.rv").read_text(), (ROOT / "core/webapp/webapp_coding.rv").read_text(), (ROOT / "core/json/json_string.rv").read_text()],
                  "ui": [(ROOT / "core/ui/ui.rv").read_text(), (ROOT / "core/ui/ui_view.rv").read_text(), (ROOT / "core/ui/ui_overlay.rv").read_text(), (ROOT / "core/ui/ui_canvas.rv").read_text(), (ROOT / "core/ui/ui_input.rv").read_text()],
                  "decimal": [(ROOT / "core/decimal/decimal.rv").read_text()],
                  "datagrid": [(ROOT / "core/datagrid/datagrid.rv").read_text(), (ROOT / "core/datagrid/datagrid_edits.rv").read_text()],

@@ -490,6 +490,7 @@ fn compile_imports(
             }
             if name == "webapp" {
                 inputs.push((Path::new("core/webapp/webapp_service.rv"), include_str!("../core/webapp/webapp_service.rv")));
+                inputs.push((Path::new("core/webapp/webapp_coding.rv"), include_str!("../core/webapp/webapp_coding.rv")));
                 inputs.push((Path::new("core/json/json_string.rv"), include_str!("../core/json/json_string.rv")));
             }
             if name == "ui" {

@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compare the exact bytes on a real socket, including repeated field lines.
+use std bytes as buf;
+use std encoding;
+use std http;
+use std http_stream as wire;
+use std net;
+use std task;
+use std test;
+use std text;
+use std webapp;
+use sdk gzip;
+
+// The buffered server closes each connection after its response.
+fn cached_request(text address, text method, text fields) -> result<wire.Response> {
+    let peer = net.tcp_connect(address,10000)?;
+    let request = method + " / HTTP/1.1\r\nHost: localhost\r\n" + fields + "\r\n";
+    net.tcp_write(peer,encoding.bytes(request),10000)?;
+    let mut parts = list<bytes>();
+    let mut limit = 8192;
+    loop {
+        let some(part) = net.tcp_read(peer,8192,10000)? else { return err("cache response stalled"); };
+        if buf.len(part) == 0 { break; }
+        if buf.len(part) > limit { return err("cache response exceeded the fixture limit"); }
+        limit -= buf.len(part);
+        push(parts,part);
+    }
+    net.tcp_close(peer);
+    let response = wire.response(buf.join(parts,b""),method,4096)?;
+    test.equal(wire.response_headers(response.head,"Vary"),["Accept-Encoding"]);
+    let cache = if response.head.status >= 400 { "no-store" } else { "private, no-cache" };
+    test.equal(wire.response_headers(response.head,"Cache-Control"),[cache]);
+    ok(response)
+}
+
+// Each server uses one immutable snapshot. Revalidate and resume against
+// both representations after learning their strong tags from the wire.
+fn test_http_cached_variants() -> result<unit> {
+    let media = "text/plain; charset=utf-8";
+    for bad in ["","bad\r\nfield",text.repeat("m",1025)] {
+        test.expect(is_err(http.prepare_asset(bad,b"x",[])), "invalid media");
+    }
+    for bad in ["","identity","*","bad value","gzip;level=2","gzip\n"] {
+        test.expect(is_err(http.prepare_asset(media,b"x",[(bad,b"")])), "invalid variant");
+    }
+    test.expect(is_err(http.prepare_asset(media,b"x",[("gzip",b"y"),("X-GZip",b"z")])), "alias repeated");
+    test.expect(is_err(http.prepare_asset(media,b"x",[("br",b"");256])), "variant count");
+    trials(|n| {
+        let original = encoding.bytes(text.repeat("workshop λ ",1+draw(n,0)%48) + int_text(n));
+        let compressed = await_rust(gzip.compress(original,draw(n,1)%10))?;
+        let page = http.prepare_asset(media,original,[("X-GZip",compressed)])?;
+        let site = http.listen("127.0.0.1:0",0)?;
+        let jobs: task.Group<result<unit>> = task.group();
+        task.submit(jobs,site,|listener| http.serve(listener,3,|req| http.cached_reply(req,page)));
+
+        let plain = cached_request(site.address,"GET","")?;
+        test.equal(plain.head.status,200);
+        test.equal(plain.body,original);
+        test.equal(wire.response_header(plain.head,"Content-Encoding"),none());
+        let raw = option_ok_or(wire.response_header(plain.head,"ETag"),"missing plain tag")?;
+
+        let choose = "Accept-Encoding: br;q=0.9\r\nAccept-Encoding: gzip\r\n";
+        let packed = cached_request(site.address,"GET",choose)?;
+        test.equal(packed.head.status,200);
+        test.equal(wire.response_headers(packed.head,"Content-Encoding"),["gzip"]);
+        test.equal(packed.body,compressed);
+        test.equal(await_rust(gzip.decompress(packed.body,buf.len(original)))?,original);
+        let zip = option_ok_or(wire.response_header(packed.head,"ETag"),"missing gzip tag")?;
+        test.expect(raw != zip && webapp.etag_matches(raw,raw,true) && webapp.etag_matches(zip,zip,true),
+            "expected distinct strong tags");
+
+        let size = buf.len(compressed);
+        let begin = draw(n,2)%size;
+        let end = begin + draw(n,3)%(size-begin);
+        let span = f"Range: bytes={begin}-{end}\r\n";
+        let mode = n%18;
+        let method = if mode == 0 { "HEAD" } else if mode == 1 { "POST" } else { "GET" };
+        let fields = match mode {
+            0 | 1 { choose + span }
+            2 { "Accept-Encoding: *;q=0\r\n" }
+            3 { "Accept-Encoding: gzip, x-gzip;q=0\r\n" }
+            4 { choose + "If-None-Match: W/" + zip + "\r\n" + span }
+            5 { choose + "If-Match: " + raw + "\r\nIf-None-Match: *\r\n" }
+            6 { choose + f"Range: bytes={size}-\r\n" }
+            7 { choose + "If-Range: " + raw + "\r\n" + span }
+            8 { choose + "If-Range: W/" + zip + "\r\n" + span }
+            9 { choose + "If-Range: " + zip + "\r\n" + span }
+            10 { choose + "If-None-Match: " + raw + "\r\n" + span }
+            11 { choose + "If-None-Match: " + raw + "\r\nIf-None-Match: " + zip + "\r\n" }
+            12 { choose + "If-Range: " + zip + "\r\nIf-Range: " + raw + "\r\n" + span }
+            13 { choose + span + "Range: bytes=0-0\r\n" }
+            14 { choose + "If-Range: *\r\n" + span }
+            15 { "Accept-Encoding:\r\nIf-None-Match: " + zip + "\r\n" }
+            16 { "Accept-Encoding: gzip;q=0,*;q=1\r\nIf-None-Match: " + raw + "\r\n" }
+            _ { "Accept-Encoding: identity\r\nRange: bytes=-1\r\nIf-Range: " + raw + "\r\n" }
+        };
+        let answer = cached_request(site.address,method,fields)?;
+        let status = [200,405,406,400,304,412,416,200,200,206,206,304,200,200,200,200,304,206][mode];
+        test.equal(answer.head.status,status);
+        let coding = if mode < 15 && status < 400 { some("gzip") } else { none() };
+        test.equal(wire.response_header(answer.head,"Content-Encoding"),coding);
+        if status < 400 || status == 412 || status == 416 {
+            test.equal(wire.response_header(answer.head,"ETag"),some(if mode < 15 { zip } else { raw }));
+        } else {
+            test.equal(wire.response_header(answer.head,"ETag"),none());
+        }
+        let full = buf.len(original);
+        let last = full - 1;
+        let bounds = if status == 416 { some(f"bytes */{size}") }
+            else if mode == 17 { some(f"bytes {last}-{last}/{full}") }
+            else if status == 206 { some(f"bytes {begin}-{end}/{size}") } else { none() };
+        test.equal(wire.response_header(answer.head,"Content-Range"),bounds);
+        if method == "HEAD" { test.equal(wire.response_header(answer.head,"Content-Length"),some(int_text(size))); }
+        if status == 406 { test.equal(answer.head.reason,"Not Acceptable"); }
+        let body = match mode {
+            1 { b"Method not allowed" }
+            3 { b"Invalid Accept-Encoding" }
+            7 | 8 | 12 | 13 | 14 { compressed }
+            9 | 10 { compressed[begin..end+1] }
+            15 { original }
+            17 { original[last..] }
+            _ { b"" }
+        };
+        test.equal(answer.body,body);
+        let some(done) = task.next(jobs)? else { return err("missing server completion"); };
+        done?;
+        ok(())
+    })
+}

@@ -178,6 +178,7 @@ record	host_metrics.Ticks	int total	int idle	option<int> iowait	option<int> stea
 record	host_metrics.Topology	option<text> model	option<int> physical_cores	option<int> logical_processors
 record	html.Captions	text language	text label	text address	bool selected
 record	html.Markup
+record	http.CachedAsset
 record	http.Call
 record	http.Listener	text address
 record	http.Reply

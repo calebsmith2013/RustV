@@ -122,45 +122,133 @@ fn json_reply(int status, json.Value data) -> result<http.Reply> {
     http.reply(status, "application/json", encoding.bytes(json.encode(data)))
 }
 
+// Keep each coding paired with the bytes and validator computed at setup.
+// Clients can request a variant but cannot supply its validator or offsets.
+struct CachedAsset(private text media, private list<text> codings,
+    private list<bytes> bodies, private list<text> tags);
+
+// Prepare an identity representation and pre-encoded copies of the same
+// resource, in server preference order. The application owns the encoders.
+// Validate every coding before hashing any of the bodies.
+fn prepare_asset(text media_type, bytes original, list<(text,bytes)> variants) -> result<CachedAsset> {
+    if media_type == "" || text.byte_len(media_type) > 1024 || !_response_value(media_type) {
+        return err("invalid asset content type");
+    }
+    if list_len(variants) > 255 { return err("too many asset variants"); }
+    let mut codings = list<text>();
+    let mut bodies = list<bytes>();
+    for (name,body) in variants {
+        let mut key = text.ascii_lower(name);
+        if key == "x-gzip" { key = "gzip"; }
+        if key == "x-compress" { key = "compress"; }
+        push(codings,key);
+        push(bodies,body);
+    }
+    push(codings,"identity");
+    push(bodies,original);
+    // An absent field still checks all offers, including aliases and the
+    // reserved identity slot, even after a preferred offer has been found.
+    let _ = webapp.negotiate_encoding(none(),codings)?;
+    let mut tags = list<text>();
+    for i, key in codings {
+        let digest = encoding.sha256_parts([encoding.bytes(media_type),hex"00",bodies[i]]);
+        push(tags,"\"" + key + "-" + digest + "\"");
+    }
+    ok(CachedAsset(media_type,codings,bodies,tags))
+}
+
+// Join repeated list fields in arrival order. Preserve a present but
+// empty field, which is significant for content coding negotiation.
+fn _asset_header(Request request, text key) -> option<text> {
+    let mut values = list<text>();
+    for (name,value) in request.fields {
+        if name == key { push(values,value); }
+    }
+    if list_len(values) == 0 { return none(); }
+    some(text_join(values,","))
+}
+
+// Single-valued If-Range permits one strong entity tag. This helper
+// has no modification date, so date conditions always send a full body.
+fn _range_validator(Request request, text tag) -> bool {
+    let mut found = false;
+    for (key,value) in request.fields {
+        if key == "if-range" {
+            if found || value != tag { return false; }
+            found = true;
+        }
+    }
+    true
+}
+
+// Use the same variation key for a cache hit, a range and a full response.
+// Do not store error replies. Applications can set their own freshness
+// policy with with_header after choosing a representation.
+fn _varied(Reply response) -> result<Reply> {
+    let cache = if response.status >= 400 { "no-store" } else { "private, no-cache" };
+    with_header(with_header(response,"Vary","Accept-Encoding")?,"Cache-Control",cache)
+}
+
+// Negotiate first so preconditions, ranges and lengths all use the same
+// bytes. Prefer identity for a client that sent no Accept-Encoding field.
+fn cached_reply(Request request, CachedAsset page) -> result<Reply> {
+    if request.method != "GET" && request.method != "HEAD" {
+        return _varied(with_header(plain(405,"Method not allowed")?,"Allow","GET, HEAD")?);
+    }
+    let field = option_unwrap_or(_asset_header(request,"accept-encoding"),"");
+    let ok(selected) = webapp.negotiate_encoding(some(field),page.codings) else {
+        return _varied(plain(400,"Invalid Accept-Encoding")?);
+    };
+    let some(coding) = selected else {
+        return _varied(plain(406,"")?);
+    };
+    for i, key in page.codings {
+        if key != coding { continue; }
+        let response = asset(request,page.media,page.bodies[i],page.tags[i])?;
+        if key == "identity" || response.status >= 400 { return _varied(response); }
+        return _varied(with_header(response,"Content-Encoding",key)?);
+    }
+    err("missing asset representation")
+}
+
 // Build an asset response with its entity tag and support for byte ranges.
-fn _asset_reply(int status, text media_type, bytes data, text tag) -> result<http.Reply> {
-    let response = http.with_header(http.reply(status, media_type, data)?, "ETag", tag)?;
-    http.with_header(response, "Accept-Ranges", "bytes")
+fn _asset_reply(int status, text media_type, bytes data, text tag) -> result<Reply> {
+    let response = with_header(reply(status, media_type, data)?, "ETag", tag)?;
+    with_header(response, "Accept-Ranges", "bytes")
 }
 
 // Serve a single in-memory representation. The caller supplies a stable,
 // quoted strong validator. The HTTP transport suppresses the body on HEAD.
-fn asset(http.Request request, text media_type, bytes data, text tag) -> result<http.Reply> {
+fn asset(Request request, text media_type, bytes data, text tag) -> result<Reply> {
     if request.method != "GET" && request.method != "HEAD" {
-        return http.with_header(http.plain(405, "Method not allowed")?, "Allow", "GET, HEAD");
+        return with_header(plain(405, "Method not allowed")?, "Allow", "GET, HEAD");
     }
     if !webapp.etag_matches(tag, tag, true) || text.char_count(tag) != text.byte_len(tag) {
         return err("expected one strong quoted ASCII entity tag");
     }
-    if let some(needed) = http.request_header(request, "If-Match") {
+    if let some(needed) = _asset_header(request, "if-match") {
         if !webapp.etag_matches(needed, tag, true) {
             return _asset_reply(412, media_type, b"", tag);
         }
     }
-    if let some(known) = http.request_header(request, "If-None-Match") {
+    if let some(known) = _asset_header(request, "if-none-match") {
         if webapp.etag_matches(known, tag, false) {
             return _asset_reply(304, media_type, b"", tag);
         }
     }
     let length = buf.len(data);
     if request.method == "GET" {
-        let validator = option_unwrap_or(http.request_header(request, "If-Range"), tag);
-        if text.trim(validator) == tag {
-            let raw = option_unwrap_or(http.request_header(request, "Range"), "");
+        if _range_validator(request, tag) {
+            let raw = option_unwrap_or(_asset_header(request, "range"), "");
             let part = webapp.byte_range(raw, length);
             if part.kind == webapp.RangeKind::Unsatisfiable {
                 let response = _asset_reply(416, media_type, b"", tag)?;
-                return http.with_header(response, "Content-Range", f"bytes */{length}");
+                return with_header(response, "Content-Range", f"bytes */{length}");
             }
             if part.kind == webapp.RangeKind::Partial {
                 let response = _asset_reply(206, media_type, data[part.start..part.end], tag)?;
                 let last = part.end - 1;
-                return http.with_header(response, "Content-Range", f"bytes {part.start}-{last}/{length}");
+                return with_header(response, "Content-Range", f"bytes {part.start}-{last}/{length}");
             }
         }
     }

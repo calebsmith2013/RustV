@@ -1155,6 +1155,7 @@ args	http.accepts	request	offers
 args	http.asset	request	media_type	data	tag
 args	http.bind_service	api	request
 args	http.bytes_body	call	body
+args	http.cached_reply	request	page
 args	http.client	maximum_active	timeout_ms
 args	http.close	stream
 args	http.dispatch	request	table
@@ -1179,6 +1180,7 @@ args	http.listen_tls	address	max_bytes	identity
 args	http.multipart_body	call	boundary	parts
 args	http.open	client	call	maximum_bytes
 args	http.plain	status	body
+args	http.prepare_asset	media_type	original	variants
 args	http.query	call	name	value
 args	http.query_pairs	request
 args	http.read_bytes	stream
@@ -3485,6 +3487,7 @@ args	webapp.encode_form	form
 args	webapp.encode_query	pairs
 args	webapp.etag_matches	header	tag	strong
 args	webapp.negotiate	header	offers
+args	webapp.negotiate_encoding	header	offers
 args	webapp.openapi	api	title	version
 args	webapp.parameter	route	name
 args	webapp.query	input

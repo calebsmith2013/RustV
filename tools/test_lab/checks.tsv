@@ -24,6 +24,7 @@ Limits	stdlib.url_inputs	test_url_prefix_limits	url.network url.contains_network
 Security	stdlib.html	test_html_generated_contexts	html.escape html.page html.form html.block html.image html.join html.link html.plain html.render	Check escaped text in joined blocks, image and link attributes, page titles and forms
 Input	stdlib.html	test_html_name_boundaries	html.element html.field html.file_input	Reject invalid names, oversized identifiers and duplicate attributes
 Input	stdlib.webapp	test_webapp_query_limits	webapp.query webapp.bind_form	Reject malformed URL encoding and over-budget form inputs
+Input	stdlib.webapp	test_webapp_coding_weights	webapp.negotiate_encoding	Rank coding weights independently and check aliases, exclusions, conflicting fields and invalid names
 Limits	stdlib.webapp	test_webapp_header_limits	webapp.byte_range webapp.content_type webapp.negotiate	Enforce range, parameter, offer and header size limits
 Limits	stdlib.webapp	test_webapp_path_budgets	webapp.build_path webapp.segments	Constrain route expansion and path segments
 Input	stdlib.forms	test_forms_schema_limits	forms.create forms.choice	Reject duplicate fields and overlong field or option lists
@@ -717,6 +718,7 @@ Integrity	stdlib.ui	test_ui_modal_stack	ui.cancel ui.close_dialog ui.closed ui.d
 Integrity	stdlib.ui_canvas	test_canvas_pixels	ui.canvas_box ui.canvas_move	Compare projected source rectangles and individual visible pixels after moving the canvas
 Limits	stdlib.ui_canvas	test_divider_geometry	ui.split_move	Check splitter positions at both clamped ends of the legal travel range
 Integrity	stdlib.http	test_http_generated_boundaries	http.accepts http.dispatch http.form http.form_body http.header http.html_reply http.json_body http.json_reply http.query_pairs http.request_json http.route_reply	Compare route status, negotiated JSON, escaped queries and form values with the requested method and input
+Integrity	stdlib.http_cache	test_http_cached_variants	http.prepare_asset http.cached_reply	Verify distinct plain and gzip validators, repeated fields, conditional requests, ranges and cache metadata over loopback
 Integrity	stdlib.http	test_http_asset_preconditions	http.asset http.open http.set_header http.stream_header	Compare response bytes, status and range headers under conditional GET, HEAD and invalid routes
 Limits	stdlib.http	test_http_form_limits	http.form http.send http.text_body	Separate form size, transport limits and unsupported content encodings at one MiB
 Integrity	stdlib.http	test_http_generated_uploads_and_events	http.multipart_body http.upload http.event_reply http.event_stream http.read_events http.request_header	Round trip binary parts and repeat SSE reads across varying chunk sizes with the last event identifier

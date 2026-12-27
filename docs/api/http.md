@@ -312,11 +312,27 @@ and upgrades. A valid `Expect: 100-continue` can receive an interim reply
 once the server accepts the headers and size. HTTP/1.0 requests can omit
 `Host` and must use a fixed body length.
 
-### `http.serve`
+### `http.request_header`
 
-Pass a listener, a connection count and a handler taking one `http.Request` and returning `result<http.Reply>`. You can pass a named function, an inline handler or a stored function value. Each connection serves one request. With a positive count, the server waits for all accepted connections to finish before returning. A count of zero keeps the listener running. At most 32 connections run concurrently. Each has a 30-second deadline covering input, handler and output.
+Look up one request header by case-insensitive name. A missing value or a value that cannot be read as header text gives `none()`.
 
-The request exposes `method`, the escaped `path`, the raw `query` without its question mark and `body` as bytes. Use `url.decode_segment` after splitting paths into [individual segments](url.md#build-a-url-from-a-path-segment). A handler returning `err(message)` sends an empty 500 response without exposing the message to the client.
+### `http.plain`
+
+Build a UTF-8 plain text response from a status and a string. Final status codes range from 200 to 599. Codes 204, 205 and 304 require an empty body.
+
+### `http.reply`
+
+Construct a response from a status, a content type and bytes. For example, `http.reply(200, "application/octet-stream", request.body)` returns a binary upload unchanged.
+
+### `http.with_header`
+
+Return an updated response with a header added or replaced. The library checks the name and value and reserves headers that control connection handling or body framing.
+
+### `http.redirect`
+
+Return an empty response with a Location header. Choose status 301, 302, 303, 307 or 308 and supply a nonempty destination such as `"/hello"`.
+
+## Share data with an inline handler
 
 Prepare data once before listening. Each invocation of an inline handler
 sees the values captured when you passed it to `serve`. Captured bindings
@@ -341,25 +357,11 @@ fn main() -> result<unit> {
 Run the program and visit the printed address twice with `curl`.
 The server waits for both handlers to finish before returning.
 
-### `http.request_header`
+### `http.serve`
 
-Look up one request header by case-insensitive name. A missing value or a value that cannot be read as header text gives `none()`.
+Pass a listener, a connection count and a handler taking one `http.Request` and returning `result<http.Reply>`. You can pass a named function, an inline handler or a stored function value. Each connection serves one request. With a positive count, the server waits for all accepted connections to finish before returning. A count of zero keeps the listener running. At most 32 connections run concurrently. Each has a 30-second deadline covering input, handler and output.
 
-### `http.plain`
-
-Build a UTF-8 plain text response from a status and a string. Final status codes range from 200 to 599. Codes 204, 205 and 304 require an empty body.
-
-### `http.reply`
-
-Construct a response from a status, a content type and bytes. For example, `http.reply(200, "application/octet-stream", request.body)` returns a binary upload unchanged.
-
-### `http.with_header`
-
-Return an updated response with a header added or replaced. The library checks the name and value and reserves headers that control connection handling or body framing.
-
-### `http.redirect`
-
-Return an empty response with a Location header. Choose status 301, 302, 303, 307 or 308 and supply a nonempty destination such as `"/hello"`.
+The request exposes `method`, the escaped `path`, the raw `query` without its question mark and `body` as bytes. Use `url.decode_segment` after splitting paths into [individual segments](url.md#build-a-url-from-a-path-segment). A handler returning `err(message)` sends an empty 500 response without exposing the message to the client.
 
 ## Dispatch a request
 
@@ -458,7 +460,73 @@ Serialize a `json.Value` to an `application/json` response. Use `json.value` to 
 
 ### `http.asset`
 
-Serve a byte string for GET or HEAD. Supply a media type and a quoted, strong ASCII entity tag such as `"\"logo-v2\""`. Change the tag when the representation changes. A failed `If-Match` produces 412. A matching `If-None-Match` gives 304. A GET with a [single byte range](webapp.md#choose-a-representation) can return 206 with a slice or 416 with the full length. Only an exact strong tag satisfies `If-Range`. Date validators are unsupported. HEAD returns the full representation's headers without a body. The server buffers the representation and reads one value per request header.
+Serve a byte string for GET or HEAD. Supply a media type and a quoted, strong ASCII entity tag such as `"\"logo-v2\""`. Change the tag when the representation changes. A failed `If-Match` produces 412. A matching `If-None-Match` gives 304. A GET with a [single byte range](webapp.md#choose-a-representation) can return 206 with a slice or 416 with the full length. Only an exact strong tag satisfies `If-Range`. Date validators are unsupported. HEAD returns the full representation's headers without a body. The server combines repeated list fields. Repeated `If-Range` conditions and multiple byte ranges select the full representation.
+
+## Serve precompressed content
+
+Prepare a page once and keep it in a handler. The server can reuse the
+same buffers for plain and compressed requests. Run the
+[workshop schedule](../../examples/web/cached_page.rv) with
+`build/rustv1 run examples/web/cached_page.rv` and copy its printed
+address into `url`. With the server running, try these commands.
+
+- `curl -sSI -H 'Accept-Encoding: identity' "$url"`
+- `curl -sSI -H 'Accept-Encoding: gzip' "$url"`
+- `curl -sS --compressed -H 'Accept-Encoding: gzip' "$url"`
+- `curl -sS -D - -o /dev/null -H 'Accept-Encoding: gzip' -r 0-9 "$url"`
+
+Compare the two `ETag` and `Content-Length` fields. The last request
+returns 206 and describes the first ten bytes of the compressed stream.
+To check a cached copy, send its quoted tag in `If-None-Match` with the
+same `Accept-Encoding` field. A match returns 304 with an empty body.
+
+```rustv
+use std http;
+use sdk gzip;
+
+fn main() -> result<unit> {
+    let bytes = b"Schedule for the workshop\n";
+    let packed = await_rust(gzip.compress(bytes,6))?;
+    let page = http.prepare_asset("text/plain",bytes,[("gzip",packed)])?;
+    let site = http.listen("127.0.0.1:0",0)?;
+    print("http://" + site.address + "/");
+    http.serve(site,1,|request| http.cached_reply(request,page))
+}
+```
+
+### `http.prepare_asset`
+
+Supply a media type, the original bytes and up to 255 pairs of coding
+names and encoded bytes in server preference order. Use an empty list to
+serve only the original. Each copy must encode the same content. The
+server trusts the supplied bytes and does not run a decoder. Prepare fixed
+content separate from personalized responses.
+
+The resulting `http.CachedAsset` owns the buffers and a strong quoted tag
+for each representation. A tag includes the coding and a digest of the
+media type and actual bytes. Rebuild it when the content changes.
+Duplicate, wildcard, reserved `identity` and malformed coding names are
+errors. Use a nonempty media type up to 1,024 bytes.
+
+### `http.cached_reply`
+
+For GET and HEAD, [select a coding](webapp.md#choose-a-content-coding)
+before comparing tags. The server chooses the original bytes when the
+request omits `Accept-Encoding`. It joins repeated field lines in order.
+An invalid preference returns 400. If the client declines every offer,
+the result is 406. Other methods receive 405.
+
+Each reply includes `Vary: Accept-Encoding`. The default policy is
+`Cache-Control: private, no-cache` for successful responses and 304,
+and `no-store` for errors. Use `http.with_header` to set freshness for
+a public asset. Preserve the existing variation key if you vary the
+response by another request header.
+
+The [asset conditions](#dispatch-a-request) apply to the selected representation.
+GET ranges use the encoded bytes. A tag from a different coding, a weak
+tag or a repeated `If-Range` sends the complete selected representation.
+HEAD advertises its full length. A range beyond a nonempty representation
+gets 416 and its length in `Content-Range`.
 
 ## Connect a service
 

@@ -209,6 +209,7 @@ host_metrics	Ticks	-
 host_metrics	Topology	-
 html	Captions	-	eq
 html	Markup	-	eq
+http	CachedAsset	-	none
 http	Call	-	none
 http	Client	-
 http	Listener	-

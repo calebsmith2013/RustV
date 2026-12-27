@@ -4,6 +4,8 @@ Import `use sdk gzip;` with the standard SDK or a [portable SDK](../portable-sdk
 prepared with `--package gzip`. Compression and decompression run on the
 SDK's blocking pool. Use `await_rust` for both operations.
 
+For reusable HTTP responses, [prepare both representations once](http.md#serve-precompressed-content) and let the handler select one for each client.
+
 ## Prepare a compressed representation
 
 Compress UTF-8 data and verify that it expands to the original bytes.

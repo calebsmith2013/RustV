@@ -9,8 +9,9 @@
 
 ### Added
 
+- [Serve precompressed pages](docs/api/http.md#serve-precompressed-content) with `http.prepare_asset` and `http.cached_reply`. Each encoding has a strong validator, byte ranges and conditional requests. [`webapp.negotiate_encoding`](docs/api/webapp.md#choose-a-content-coding) selects an offer on all five targets.
 - [Train an image transform](docs/api/autodiff.md#learn-an-image-transform) with per-channel convolution, affine grids and bilinear sampling in `std tensor` and `std autodiff`. Gradients reach image pixels, sample coordinates, filters and transform coefficients. [Align a chart](examples/ai/align_chart.rv) shows all three operations together.
-- [`http.serve`](docs/api/http.md#httpserve) now accepts inline handlers that capture application data. The compiler checks handler ownership and rejects writes to captured bindings before building the program.
+- [`http.serve`](docs/api/http.md#share-data-with-an-inline-handler) now accepts inline handlers that capture application data. The compiler checks handler ownership and rejects writes to captured bindings before building the program.
 - [Read UTF-8 JSON without a heap](docs/api/native.md#read-json-without-a-heap) in a kernel or embedded library. Measure the caller-owned index before filling it, skip nested values, reject ambiguous object lookups and decode strings into bounded buffers.
 
 - [`bit_cast::<T>(value)`](docs/api/core.md#read-the-same-bits-as-another-numeric-type) preserves the bit pattern between equal-width integers and floats, including signed zero and NaN payloads. The playground keeps these payloads across direct bit casts. [`std math`](docs/api/math.md) uses the same operation for integer and floating-point words. `math.from_bits` still reads only the low 32 bits. Tests check that casts evaluate their operand once, reject malformed type names and preserve signed and floating-point words.

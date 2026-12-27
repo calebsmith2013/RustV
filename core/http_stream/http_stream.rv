@@ -595,6 +595,7 @@ fn _reason(int code) -> text {
     if code == 400 { return "Bad Request"; }
     if code == 404 { return "Not Found"; }
     if code == 405 { return "Method Not Allowed"; }
+    if code == 406 { return "Not Acceptable"; }
     if code == 408 { return "Request Timeout"; }
     if code == 409 { return "Conflict"; }
     if code == 412 { return "Precondition Failed"; }

@@ -1512,6 +1512,19 @@ Run `python3 tools/contracts.py stdlib.webapp_service stdlib.http_service --stag
 and `build/rustv1 run examples/web/room_desk.rv`. Exercise the browser
 form with [Room Desk](../docs/web-forms.md#try-a-typed-booking-form).
 
+`core/webapp/webapp_coding.rv` shares the token, weight and whitespace
+rules with media negotiation. Keep absent and empty Accept-Encoding
+distinct. The chooser accepts any server preference for an absent field.
+`http.cached_reply` chooses identity in that case. `http.prepare_asset` in
+`core/http/http.rv` validates the whole offer list before deriving quoted
+tags from the coding, media type and exact bytes. Apply `asset` only after
+selection, including on HEAD. Preserve Vary on 304, 406 and 416.
+`tests/contracts/stdlib/http_cache.rv` opens three loopback connections
+per draw to compare validators and replay conditions. Run
+`python3 tools/contracts.py stdlib.http_cache stdlib.webapp --stage 2 --cases 128`.
+`tools/build_docs.py`, the portable builder and the synchronous SDK each
+assemble `webapp_coding.rv` after `webapp_service.rv`.
+
 Use `_ows` at HTTP token boundaries. `text.trim` removed line breaks
 and Unicode spaces, so a malformed condition could match an entity tag.
 Keep quoted parameter values intact and check byte limits before trimming.

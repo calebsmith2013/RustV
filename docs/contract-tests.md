@@ -1961,6 +1961,16 @@ weights and quoted separators. They insert control characters and
 Unicode whitespace at token boundaries. A malformed tag must never
 match. A malformed byte range requests the whole representation.
 
+Run `python3 tools/contracts.py stdlib.webapp stdlib.http_cache --stage 2 --cases 128 --sdk-coverage --timeout 3600`
+to check the [precompressed schedule](api/http.md#serve-precompressed-content).
+The [header tests](../tests/contracts/stdlib/webapp.rv) compare integer
+weights against the chooser, including aliases, wildcards and rejected
+offers. The [server tests](../tests/contracts/stdlib/http_cache.rv) collect
+plain and gzip bytes over two connections and issue a third request with
+a generated condition. They compare strong tags, ranges, lengths, error
+responses and `Vary`, including repeated header lines. Use `--from-input 0
+--cases 18` to replay every request shape in order.
+
 Run `python3 tools/contracts.py stdlib.http stdlib.http_cursor stdlib.http_request stdlib.http_serve --stage 2 --cases 128 --seed 948181 --sdk-coverage --timeout 1200`
 to test a three-connection server. The first request fills the byte
 limit exactly and must return its original bytes and the captured label,

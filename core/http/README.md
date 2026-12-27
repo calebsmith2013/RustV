@@ -20,6 +20,7 @@ HTTP clients and local servers. Import with `use std http;`.
 | Stream a response | `http.serve_streams` |
 | Stream an upload | `http.serve_uploads` |
 | Store resumable uploads | `http.serve_uploads_with`, `http.tus_store` |
+| [Negotiate encoded pages](../../docs/api/http.md#serve-precompressed-content) | `http.prepare_asset`, `http.cached_reply` |
 | Serve a file | `http.file_content`, `http.serve_content` |
 | Connect a service | `http.service_call`, `http.bind_service`, `http.service_description` |
 
@@ -31,7 +32,7 @@ The [SDK adapter](../../stdlib/modules/http.rs) links the implementation to the 
 
 ## Tests
 
-[`stdlib.http`](../../tests/contracts/stdlib/http.rv) · [`stdlib.http_fetch`](../../tests/contracts/stdlib/http_fetch.rv) · [`stdlib.http_content`](../../tests/contracts/stdlib/http_content.rv) · [`stdlib.http_service`](../../tests/contracts/stdlib/http_service.rv)
+[`stdlib.http`](../../tests/contracts/stdlib/http.rv) · [`stdlib.http_cache`](../../tests/contracts/stdlib/http_cache.rv) · [`stdlib.http_fetch`](../../tests/contracts/stdlib/http_fetch.rv) · [`stdlib.http_content`](../../tests/contracts/stdlib/http_content.rv) · [`stdlib.http_service`](../../tests/contracts/stdlib/http_service.rv)
 
 Run from the repository root after building stage 2.
 

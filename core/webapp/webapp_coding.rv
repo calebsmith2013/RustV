@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Accept-Encoding negotiation is independent of transport and compression.
+// Preserve the difference between an absent header and an empty value.
+use std text;
+
+// Normalize the historical spellings before comparing names. A server
+// must never send a wildcard as the selected representation.
+fn _coding(text name, bool wildcard) -> result<text> {
+    if text.byte_len(name) > 128 { return err("content coding too long"); }
+    let key = text.ascii_lower(name);
+    if !_token(key) || key == "*" && !wildcard { return err("invalid content coding"); }
+    if key == "x-gzip" { return ok("gzip"); }
+    if key == "x-compress" { return ok("compress"); }
+    ok(key)
+}
+
+// Parse one optional weight per coding. Reject conflicting duplicates,
+// including case and alias variants, before making a selection.
+fn _coding_weights(text header) -> result<map<text,int>> {
+    if text.byte_len(header) > 8192 { return err("Accept-Encoding too long"); }
+    let mut weights = map<text,int>();
+    for field in _header_parts(header, 44, 256)? {
+        if field == "" { continue; }
+        let parts = _header_parts(field, 59, 2)?;
+        let key = _coding(parts[0], true)?;
+        let mut weight = 1000;
+        if list_len(parts) == 2 {
+            let ok(pair) = text.split_once(parts[1], "=") else {
+                return err("expected a content coding weight");
+            };
+            if text.ascii_lower(_ows(pair[0])) != "q" {
+                return err("expected a content coding weight");
+            }
+            weight = option_ok_or(_quality(_ows(pair[1])), "invalid content coding weight")?;
+        }
+        if let some(previous) = map_get(weights, key) {
+            if previous != weight { return err("conflicting content coding weights"); }
+        }
+        put(weights, key, weight);
+    }
+    ok(weights)
+}
+
+// Return the offered spelling with the highest acceptable weight, breaking
+// ties in server order. An unlisted identity is a fallback unless excluded
+// by *;q=0. An explicit coding always takes precedence over the wildcard.
+fn negotiate_encoding(option<text> header, list<text> offers) -> result<option<text>> {
+    if list_len(offers) > 256 { return err("too many content codings"); }
+    let weights = _coding_weights(option_unwrap_or(header, ""))?;
+    let wildcard = map_get(weights, "*");
+    let mut seen = set<text>();
+    let mut selected: option<text> = none();
+    let mut fallback: option<text> = none();
+    let mut best = 0;
+    for offer in offers {
+        let key = _coding(offer, false)?;
+        if set_contains(seen, key) { return err("duplicate content coding offer"); }
+        set_insert(seen, key);
+        let mut weight = 1000;
+        if is_some(header) {
+            if let some(explicit) = map_get(weights, key) {
+                weight = explicit;
+            } else if key == "identity" {
+                if wildcard != some(0) { fallback = some(offer); }
+                continue;
+            } else {
+                weight = option_unwrap_or(wildcard, 0);
+            }
+        }
+        if weight > best {
+            best = weight;
+            selected = some(offer);
+        }
+    }
+    if is_some(selected) { return ok(selected); }
+    ok(fallback)
+}

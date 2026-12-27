@@ -124,6 +124,8 @@ fn main() -> result<unit> {
     let offers = ["text/html","application/json"];
     let chosen = w.negotiate("text/*;q=0.3, application/json",offers)?;
     print(option_unwrap_or(chosen,"unavailable"));
+    let coding = w.negotiate_encoding(some("gzip, identity;q=0.2"),["identity","gzip"])?;
+    print(option_unwrap_or(coding,"unavailable"));
     print(w.content_type("TEXT/plain; charset=UTF-8")?);
     let part = w.byte_range("bytes=-3",10);
     print(f"{part.start}..{part.end}");
@@ -134,6 +136,7 @@ fn main() -> result<unit> {
 
 ```text
 application/json
+gzip
 text/plain
 7..10
 cached
@@ -154,6 +157,52 @@ Parse a [single byte range](https://www.rfc-editor.org/rfc/rfc9110.html#section-
 ### `webapp.etag_matches`
 
 Compare a list of entity tags with a single quoted tag. Set `strong` to reject matches involving weak tags. A wildcard matches an existing representation. Invalid input gives `false`.
+
+## Choose a content coding
+
+Check an absent field, an empty value, a preference and a request that excludes every offer.
+
+```rustv playground
+use std webapp as w;
+
+fn main() -> result<unit> {
+    let available = ["gzip", "br", "identity"];
+    for header in [none(), some(""), some("br, gzip;q=0.2"), some("*;q=0")] {
+        let choice = w.negotiate_encoding(header,available)?;
+        print(option_unwrap_or(choice,"declined"));
+    }
+    ok(())
+}
+```
+
+```text
+gzip
+identity
+br
+declined
+```
+
+### `webapp.negotiate_encoding`
+
+Choose a representation from an [Accept-Encoding field](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.3).
+List the available codings in server preference order. Include `identity`
+when the original bytes are available. The result preserves the spelling
+of the selected offer.
+
+An absent field (`none()`) permits any coding. An empty field permits only
+the original bytes. An explicit weight takes precedence over `*`. Zero
+excludes an offer. An implicit `identity` is the fallback unless `*;q=0`
+excludes it. The highest positive weight wins, with ties in server order.
+A valid request with no acceptable offer returns `ok(none())`.
+
+Names are ASCII tokens of up to 128 bytes. Comparisons ignore case and
+recognize `x-gzip` and `x-compress` as aliases. The field can contain up
+to 8,192 bytes and 256 comma-separated items including empty ones. List
+at most 256 distinct offers. An invalid weight, conflicting duplicate,
+wildcard offer or malformed name returns an error.
+
+The [HTTP server](http.md#serve-precompressed-content) can select the
+bytes and handle conditional requests for you.
 
 ## Share a typed endpoint with a client
 

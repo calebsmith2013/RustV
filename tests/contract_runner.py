@@ -475,6 +475,13 @@ assert {"core/ids/ids.rv", "core/ids/object_id.rv"} <= set(ids_sequence["input_f
 qr_payload, = contracts.select(report["suites"], ["stdlib.qr_payload"])
 assert {"test_qr_bit_ranges", "test_qr_mixed_payload"} <= set(qr_payload["properties"])
 assert {"core/qr/qr_data.rv", "core/qr/qr_decode.rv"} <= set(qr_payload["input_files"])
+assets, = contracts.select(report["suites"], ["stdlib.http_cache"])
+assert assets["properties"] == ["test_http_cached_variants"]
+assert {"http.prepare_asset", "http.cached_reply"} <= set(assets["calls"])
+web, = contracts.select(report["suites"], ["stdlib.webapp"])
+assert "test_webapp_coding_weights" in web["properties"]
+assert "webapp.negotiate_encoding" in web["calls"]
+assert "core/webapp/webapp_coding.rv" in web["input_files"]
 listener, = contracts.select(report["suites"], ["stdlib.http_listener"])
 assert {"test_listener_limits", "test_local_listener_authority", "test_local_page_bounds",
         "test_buffered_protocol_flags", "test_loopback_queue", "test_loopback_serve",

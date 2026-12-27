@@ -8,12 +8,12 @@ Route requests and decode form data. Import with `use std webapp;`.
 | --- | --- |
 | Match a path and build a link | `webapp.router`, `webapp.segments`, `webapp.dispatch` |
 | Keep repeated query values | `webapp.query`, `webapp.values`, `webapp.single` |
-| Choose a representation | `webapp.content_type`, `webapp.negotiate`, `webapp.byte_range` |
+| Choose a representation | `webapp.content_type`, `webapp.negotiate`, `webapp.negotiate_encoding`, `webapp.byte_range` |
 | Share a typed endpoint with a client | `webapp.service`, `webapp.client`, `webapp.receive` |
 
 ## Source files
 
-[`webapp.rv`](webapp.rv) [`webapp_service.rv`](webapp_service.rv) [`json_string.rv`](../json/json_string.rv)
+[`webapp.rv`](webapp.rv) [`webapp_service.rv`](webapp_service.rv) [`webapp_coding.rv`](webapp_coding.rv) [`json_string.rv`](../json/json_string.rv)
 
 The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 

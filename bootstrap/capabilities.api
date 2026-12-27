@@ -1155,6 +1155,7 @@ call	http.accepts	F----	-
 call	http.asset	F----	-
 call	http.bind_service	F----	-
 call	http.bytes_body	FP---	http
+call	http.cached_reply	F----	-
 call	http.client	FP---	http
 call	http.close	FP---	http
 call	http.dispatch	F----	-
@@ -1179,6 +1180,7 @@ call	http.listen_tls	F----	-
 call	http.multipart_body	F----	-
 call	http.open	FP---	http
 call	http.plain	F----	-
+call	http.prepare_asset	F----	-
 call	http.query	FP---	http
 call	http.query_pairs	F----	-
 call	http.read_bytes	FP---	http
@@ -3861,6 +3863,7 @@ call	webapp.encode_form	FPSWB	-
 call	webapp.encode_query	FPSWB	-
 call	webapp.etag_matches	FPSWB	-
 call	webapp.negotiate	FPSWB	-
+call	webapp.negotiate_encoding	FPSWB	-
 call	webapp.openapi	FPSWB	-
 call	webapp.parameter	FPSWB	-
 call	webapp.query	FPSWB	-

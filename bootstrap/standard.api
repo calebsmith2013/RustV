@@ -1252,6 +1252,7 @@ http	accepts	result<option<text>>	http.Request	list<text>
 http	asset	result<http.Reply>	http.Request	text	bytes	text
 http	bind_service	result<webapp.Call>	webapp.Service	http.Request
 http	bytes_body	http.Call	http.Call	bytes
+http	cached_reply	result<http.Reply>	http.Request	http.CachedAsset
 http	client	result<http.Client>	int	int
 http	close	unit	http.Stream
 http	dispatch	result<webapp.Match>	http.Request	webapp.Router
@@ -1276,6 +1277,7 @@ http	listen_tls	result<http.Listener>	text	int	net.ServerTls
 http	multipart_body	result<http.Call>	http.Call	text	list<multipart.Part>
 http	open	result<http.Stream>	http.Client	http.Call	int
 http	plain	result<http.Reply>	int	text
+http	prepare_asset	result<http.CachedAsset>	text	bytes	list<(text, bytes)>
 http	query	http.Call	http.Call	text	text
 http	query_pairs	result<list<(text, text)>>	http.Request
 http	read_bytes	result<bytes>	http.Stream
@@ -3491,6 +3493,7 @@ webapp	encode_form	result<text>	forms.Form
 webapp	encode_query	result<text>	list<(text, text)>
 webapp	etag_matches	bool	text	text	bool
 webapp	negotiate	result<option<text>>	text	list<text>
+webapp	negotiate_encoding	result<option<text>>	option<text>	list<text>
 webapp	openapi	result<text>	webapp.Service	text	text
 webapp	parameter	result<text>	webapp.Match	text
 webapp	query	result<list<(text, text)>>	text

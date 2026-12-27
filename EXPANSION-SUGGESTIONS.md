@@ -46,7 +46,6 @@ Start with the [UI model](docs/api/ui.md), [form validation](docs/api/forms.md),
 | Live event streams with bounded history | Connect two browsers to a running sensor. Stall one, resume it by event ID and show a clear reset if its cursor has fallen out of history. |
 | WebSocket rooms with bounded subscriber queues | Disconnect a slow consumer while another receives sequenced updates. Reconnect and reconstruct the same shared document from a snapshot and later events. |
 | HTTPS services with multiple identities | Select certificates by server name, replace one identity independently and support optional client authentication with an explicit trust bundle. |
-| Compressed response negotiation and caching | Request the same page as plain text and gzip. Check independent validators, cache selection, conditional requests and byte ranges. |
 | Offline web projects with a durable outbox | Submit forms offline, restart the browser and reconnect twice. Deliver each edit once and expose conflicting versions for review. |
 
 ## Lantern and game tools

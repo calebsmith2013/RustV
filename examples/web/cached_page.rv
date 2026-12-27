@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compress static content once. Each request selects its bytes before
+// comparing validators or choosing a byte range.
+use std encoding;
+use std http;
+use std io;
+use sdk gzip;
+
+// Publish an immutable workshop schedule in two transfer sizes.
+fn schedule() -> result<http.CachedAsset> {
+    let mut rows = list<text>();
+    for day in 1..15 {
+        push(rows, f"Day {day}  10:00  Workshop opens\n");
+        push(rows, f"Day {day}  14:00  Open studio\n");
+    }
+    let original = encoding.bytes("Workshop schedule\n\n" + text_join(rows,""));
+    let packed = await_rust(gzip.compress(original,6))?;
+    http.prepare_asset("text/plain; charset=utf-8",original,[("gzip",packed)])
+}
+
+// Bind only to loopback. The caller can interrupt the example with Ctrl+C.
+fn main() -> result<unit> {
+    let page = schedule()?;
+    let site = http.listen("127.0.0.1:0",0)?;
+    io.write_line("http://" + site.address + "/schedule")?;
+    http.serve(site,0,|request| {
+        if request.path != "/schedule" { return http.plain(404,"Missing schedule"); }
+        http.cached_reply(request,page)
+    })
+}

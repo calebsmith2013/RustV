@@ -185,6 +185,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
             sources.append(ROOT / "core/datagrid/datagrid_edits.rv")
         if name == "webapp":
             sources.append(ROOT / "core/webapp/webapp_service.rv")
+            sources.append(ROOT / "core/webapp/webapp_coding.rv")
             sources.append(ROOT / "core/json/json_string.rv")
         if name == "ui":
             sources.append(ROOT / "core/ui/ui_view.rv")

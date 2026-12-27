@@ -2182,6 +2182,14 @@ One incoming HTTP request. A request for `/hello?name=Sam` has the path `/hello`
 
 `text method` · `text path` · `text query` · `bytes body`
 
+### `http.CachedAsset`
+
+Prepare one asset with [`http.prepare_asset`](api/http.md#serve-precompressed-content).
+Its private fields hold a media type, an original byte string, any supplied
+encoded copies and a separate strong entity tag for each representation.
+Reuse the value across requests with `http.cached_reply`. Replace it when
+the content or encoding changes.
+
 ### `http.Reply`
 
 The outgoing message a request handler returns to `http.serve`. Use `http.plain` for text, `http.reply` for bytes or `http.redirect` to send the client elsewhere. To add a header, return the updated message from `http.with_header`.
