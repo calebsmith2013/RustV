@@ -1294,6 +1294,13 @@ the bytes just consumed. Use `test_python_escape_boundaries` in
 `tests/contracts/stdlib/syntax_inputs.rv` with `--replay 0` to check
 the exact body and end tokens separately.
 
+Run `python3 tools/contracts.py stdlib.syntax_inputs --stage 2 --cases 128 --seed 1485137 --sdk-coverage --timeout 1200`.
+In `test_python_continued_rows`, LF and CRLF after a backslash move the
+row without closing an assignment. Check the dedent against the next
+call. In `test_cpp_raw_edges` the scanner counts up to 16 characters,
+then matches the closing delimiter by byte length. Test multibyte spans
+and a false closing sequence before the real one.
+
 Run `python3 tools/contracts.py stdlib.syntax_inputs --stage 2 --cases 256 --seed 939369 --sdk-coverage`.
 The Rust scanner in `core/syntax/syntax_rust.rv` uses the lexer's
 current state for a non-ASCII byte after a decimal point. Pass only the

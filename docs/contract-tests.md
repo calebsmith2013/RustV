@@ -1401,6 +1401,11 @@ in `r'\\'` form the body and that only the final quote belongs to
 expressions, escaped braces, byte strings and line endings. They check
 the following call and its line number after a damaged string.
 
+Run `python3 tools/contracts.py stdlib.syntax_inputs --stage 2 --from-input 0 --cases 68`
+to exercise each C++ raw delimiter length up to 16 characters. Longer
+delimiters should produce an error node. Python trials check the line
+numbers of continued assignments and the first call outside the block.
+
 Run `python3 tools/contracts.py stdlib.syntax_inputs --stage 2 --cases 256 --seed 939369 --sdk-coverage`.
 The Rust scanner must keep the dot in `1._next()` or `9.追加()`
 with the method name. The same test checks ranges and decimal values,

@@ -646,3 +646,70 @@ fn test_python_string_recovery() -> result<unit> {
         ok(())
     })
 }
+
+// A continuation changes the row without starting a new statement.
+// The comment before the first statement does not open the block.
+fn test_python_continued_rows() -> result<unit> {
+    trials(|n| {
+        let indent = if n%2 == 0 { "\t" } else { txt.repeat(" ",1+draw(n,1)%8) };
+        let escaped = if (n&2) == 0 { "\\\n" } else { "\\\r\n" };
+        let gap = txt.repeat(" ",draw(n,2)%14);
+        let name = "arg"+int_text(n);
+        let expression = name+" + "+escaped+gap+"value";
+        let body = "answer = "+expression+"\n"+indent+"inside()";
+        let source = "if ready:\n"+indent+"# wait 雪\n"+indent+body+"\nafter()\n";
+        let tree = sx.parse("python",source)?;
+        test.equal(list_len(sx.nodes(tree,["ERROR"],1)),0);
+        let blocks = sx.nodes(tree,["block"],MAX_INT);
+        test.equal(list_len(blocks),1);
+        let block = blocks[0];
+        test.equal((block.start_line,block.end_line),(3,5));
+        test.equal(sx.text(block,MAX_INT),body);
+        let parts = sx.children(block);
+        test.equal([for part in parts { (part.start_line,part.end_line) }],[(3,4),(5,5)]);
+        let operators = sx.within(block,["binary_operator","line_continuation"],MAX_INT);
+        test.equal([for op in operators { sx.text(op,MAX_INT) }],[expression,escaped]);
+        test.equal([for op in operators { (op.start_line,op.end_line) }],[(3,4),(3,4)]);
+        let calls = sx.nodes(tree,["call"],MAX_INT);
+        test.equal([for call in calls { (sx.text(call,MAX_INT),call.start_line) }],
+                   [("inside()",5),("after()",6)]);
+        test.expect(calls[0].after<=block.after && block.after<=calls[1].index,"dedent crossed the outer call");
+        ok(())
+    })
+}
+
+// The scanner counts delimiter characters, then compares the exact
+// bytes on both sides. A partial match inside the body cannot close it.
+fn test_cpp_raw_edges() -> result<unit> {
+    trials(|n| {
+        let unit = ["a","雪","🌱"][draw(n,0)%3];
+        let count = n%17;
+        let tag = txt.repeat(unit,count);
+        let head = ["R\"","u8R\"","LR\""][draw(n,1)%3];
+        let body = "雪)"+tag+"x\"\n"+int_text(n)+"\\";
+        let literal = head+tag+"("+body+")"+tag+"\"";
+        let tree = sx.parse("cpp","auto s = "+literal+";\nafter();")?;
+        test.equal(list_len(sx.nodes(tree,["ERROR"],1)),0);
+        let raw = sx.nodes(tree,["raw_string_literal"],MAX_INT);
+        test.equal(list_len(raw),1);
+        test.equal((raw[0].start_line,raw[0].end_line),(1,2));
+        test.equal(sx.text(raw[0],MAX_INT),literal);
+        let delimiters = sx.within(raw[0],["raw_string_delimiter"],MAX_INT);
+        let expected = if count==0 { list<text>() } else { [tag,tag] };
+        test.equal([for part in delimiters { sx.text(part,MAX_INT) }],expected);
+        let content = sx.within(raw[0],["raw_string_content"],MAX_INT);
+        test.equal(list_len(content),1);
+        test.equal(sx.text(content[0],MAX_INT),body);
+        test.equal(sx.text(content[0],2),"");
+        test.equal(sx.text(content[0],3),"雪");
+        let calls = sx.nodes(tree,["call_expression"],MAX_INT);
+        test.equal([for call in calls { sx.text(call,MAX_INT) }],["after()"]);
+        test.expect(raw[0].after<=calls[0].index,"raw string swallowed the following statement");
+
+        let long = txt.repeat("a",17+draw(n,2)%8);
+        let bad = sx.parse("cpp","auto s = R\""+long+"(x)"+long+"\";\nafter();")?;
+        test.equal(list_len(sx.nodes(bad,["raw_string_literal"],1)),0);
+        test.equal(list_len(sx.nodes(bad,["ERROR"],1)),1);
+        ok(())
+    })
+}
