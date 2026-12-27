@@ -496,6 +496,11 @@ WINHTTP_MODE=win64 python3 tools/contract_winhttp.py --stage 2 --seed 1519137 --
   length header must fit exactly at four bytes and fail at three.
   Open **Win64 source kit** in Test Lab to copy a replay command.
 
+Test Lab shows **Verification pending** when a catalog or an incomplete
+run lists the kit without a result. Exporting a full pass with a pending
+kit fails and leaves the previous review page intact. You can still open
+older reports that predate the kit.
+
 To reuse a platform run, save a new file with
 `python3 tools/contract_winhttp.py --stage 2 --report build/contracts/windows.json`
 and pass `--winhttp-report build/contracts/windows.json` to

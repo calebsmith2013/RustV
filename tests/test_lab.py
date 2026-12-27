@@ -1096,6 +1096,24 @@ def verify_full_trial_gate(work, source, page):
     assert "Full check passed" in html and "matched function references and trial hits by suite" not in html
     assert "id='next-draws' data-first='1' data-count='1'" in html
     assert "id='review-compiler'" not in html and "id='review-sources'" not in html
+    # An inventory can be pending in a catalog or a failed run. It
+    # cannot be pending alongside a successful full check.
+    client = "stdlib/windows/lib.rv/request"
+    transport = "stdlib/windows/winhttp.rv/exchange"
+    support = "stdlib/windows/build.rv/main"
+    kit = dict(source_id="a"*64, client=[client, transport], support=[support])
+    report["winhttp"] = kit
+    render(2, 2, False)
+    check.update(passed=False, gaps=["Missing Win64 check or host simulation"])
+    assert "Win64 source kit · Verification pending" in render(2, 2, True)
+    check.update(passed=True, gaps=[])
+    for mode in ("host", "win64"):
+        clients = [client] if mode == "host" else kit["client"]
+        kit["proof"] = dict(mode=mode, stage=1, source_id=kit["source_id"], seed=LIMIT, trials=1,
+                            replay="0", from_input=None, from_draw=None, count=1,
+                            hits=clients+[support], first_inputs=dict.fromkeys(clients,"0"))
+        assert "Full check passed" in render(2, 2, True)
+    del report["winhttp"]
     # Both failures can occur with every test passing. Navigation is
     # derived from validated counts, even if diagnostic text changes.
     check.update(passed=False, gaps=["Compiler coverage", "Missing call"])

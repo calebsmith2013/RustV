@@ -167,6 +167,11 @@ fn valid_trial_calls(TrialCalls calls, list<Suite> suites) -> bool {
 // A saved full check needs evidence from all four targets and input
 // trials. A passing set of case results alone is insufficient.
 fn complete_measurement(Report report, FullCheck check) -> bool {
+    // Reports saved before the separate kit have no inventory. When
+    // present, the kit needs the same evidence as a live full run.
+    if let some(kit) = report.winhttp {
+        if is_none(kit.proof) { return false; }
+    }
     let some(cov) = report.coverage else { return false; };
     if check.require_case_references == some(true) && check.require_compiler_trials != some(true) { return false; }
     if check.require_compiler_trials == some(true) && (cov.trial_lines != some(cov.lines) ||

@@ -2515,6 +2515,13 @@ host simulator can claim only client functions from `lib.rv`.
 `--verify-full` checks the recorded kit against the current inventory.
 `--verify-release` also checks SDK instrumentation, both input plans
 and agreement on the platform mode across stages.
+Keep `complete_measurement` in `tools/test_lab/model.rv` consistent with
+`coverage_gaps` in `tools/contracts.py`. A catalog or failed run can have
+a pending kit. A full pass with an inventory needs a validated result
+even in a standalone export. Older reports without an inventory stay
+readable. Run `make build/contracts/test-lab && python3 tests/test_lab.py`
+for both modes and for preservation of the previous review page after
+a rejected export.
 Reproduce with `make check-winhttp-contracts WINHTTP_MODE=host`,
 `python3 tests/contract_runner.py` and `make check-release-contracts`.
 See [platform checks](../docs/contract-tests.md#check-the-standalone-win64-client).

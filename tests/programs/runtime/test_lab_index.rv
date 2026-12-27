@@ -429,7 +429,15 @@ fn check_kit_release(Report catalog, list<path> paths, text rules,
     let mut plan = catalog;
     plan.winhttp = some(WinKit(id,[client],[helper],none()));
     test.expect(is_err(verify_release(plan,paths,rules,load)),"accepted an SDK-only release");
-    let template = load(path("one"))?;
+    // The CLI validates these totals before passing a report to the
+    // release verifier. Supply all four areas to check that gate here.
+    let mut template = load(path("one"))?;
+    template.coverage = some(Coverage(2,2,2,2,[],none(),some(2),some(2)));
+    template.trial_calls = some(TrialCalls(4,4,[]));
+    template.library = some(Library(1,1,0,0,[],[],none()));
+    template.kernel = template.library;
+    template.lantern = some(Entries(1,1,[]));
+    template.sources = some(Sources(4,4,[],[],[],some([]),some(4),none()));
     let evidence: fn(path) -> result<Report> = |file| {
         let mut report = template;
         report.stage = if file == path("zero") { 0 } else if file == path("two") { 2 } else { 1 };
@@ -461,6 +469,11 @@ fn check_kit_release(Report catalog, list<path> paths, text rules,
         ok(report)
     };
     test.equal(verify_release(plan,paths,rules,pending),err("Win64 verification pending."));
+    let some(check) = template.full_check else { return err("Missing full check fixture"); };
+    test.expect(complete_measurement(template,check),"legacy report before the Win64 inventory");
+    test.equal(complete_measurement(pending(path("one"))?,check),false);
+    test.expect(complete_measurement(evidence(path("one"))?,check),"complete Win64 run");
+    test.expect(complete_measurement(simulated_report(path("one"))?,check),"complete host simulation");
     let changed: fn(path) -> result<Report> = |file| {
         let mut report = evidence(file)?;
         if report.stage == 1 {
