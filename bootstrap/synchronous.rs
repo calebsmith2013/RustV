@@ -482,6 +482,7 @@ fn compile_imports(
             if name == "forms" {
                 inputs.push((Path::new("core/forms/forms_review.rv"), include_str!("../core/forms/forms_review.rv")));
                 inputs.push((Path::new("core/forms/forms_design.rv"), include_str!("../core/forms/forms_design.rv")));
+                inputs.push((Path::new("core/forms/forms_pages.rv"), include_str!("../core/forms/forms_pages.rv")));
             }
             if name == "datagrid" {
                 inputs.push((Path::new("core/datagrid/datagrid_edits.rv"), include_str!("../core/datagrid/datagrid_edits.rv")));

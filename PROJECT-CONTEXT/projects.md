@@ -4,6 +4,13 @@ See [RustV projects](../docs/toolchain.md#rustv-projects) for user-facing syntax
 
 ## Form Studio projects
 
+For paged layouts, `tools/form_studio/designer/controls.rv` records a
+boundary change as one history entry. Keep preview and desktop on
+`ui.form_view`. The web template posts `html.form_page` to `forms.bind_page`
+and distinguishes malformed input (400), field errors (422) and a
+successful step (200). Only completion reaches the callback. Exercise
+both versions using `make check-form-studio`.
+
 `rustv new --form [--web] DIRECTORY` goes through
 [the project launcher](../bootstrap/launch.rs) and the existing
 create-new and rollback logic in [starters.rs](../bootstrap/starters.rs).

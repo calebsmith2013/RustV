@@ -394,6 +394,43 @@ fn form(forms.Form data, text id, text action, text submit_label) -> result<Mark
     ok(Markup(out))
 }
 
+// Render a page for forms.bind_page. Hidden fields are visible to the
+// visitor and may be edited. Retain public drafts only. The @keep. prefix
+// avoids browser special cases for names such as _charset_.
+fn form_page(forms.Design plan, forms.Form data, int page, text id, text action) -> result<Markup> {
+    let (first,end) = forms.page_range(plan,page)?;
+    let fields = forms.fields(data);
+    if fields != forms.fields(forms.instantiate(plan)) { return err("form does not match the design"); }
+    let (_,caption) = forms.headings(plan);
+    let count = forms.page_count(plan);
+    for item in fields {
+        if !forms.enabled(data,item.name) { return err("page submissions require enabled fields"); }
+    }
+    if count == 1 { return form(data,id,action,caption); }
+    if !_name(id) { return err("invalid form id"); }
+    let mut out = "<form method=\"post\"" + _attr("id",id) + " action=\"" + _local(action)? + "\">";
+    text_append(out,"<p>Step " + int_text(page + 1) + " of " + int_text(count) + "</p>");
+    text_append(out,"<input type=\"hidden\" name=\"@page\"" + _attr("value",int_text(page)) + ">");
+    for i,item in fields {
+        if i >= first && i < end {
+            let part = field(data,item.name,id)?;
+            text_append(out,part.source);
+        } else {
+            let keep = _attr("name","@keep." + item.name);
+            let value = _attr("value",forms.value(data,item.name)?);
+            text_append(out,"<input type=\"hidden\"" + keep + value + ">");
+        }
+    }
+    // Put the forward action first so Enter cannot select Back.
+    let label = if page + 1 == count { caption } else { "Continue" };
+    text_append(out,"<button type=\"submit\">" + escape(label) + "</button>");
+    if page > 0 {
+        text_append(out,"<button type=\"submit\" name=\"@back\" value=\"1\" formnovalidate>Back</button>");
+    }
+    text_append(out,"</form>");
+    ok(Markup(out))
+}
+
 // Check whether a media type or supported wildcard can appear in a file input's accept list.
 fn _accept(text spec) -> bool {
     if spec == "image/*" || spec == "video/*" || spec == "audio/*" { return true; }

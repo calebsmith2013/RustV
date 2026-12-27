@@ -11,11 +11,11 @@ use std task;
 use std webapp;
 
 // Render text and inputs through std html, including values from a failed POST.
-fn page(forms.Design plan, forms.Form data, int status, text message) -> result<wire.Content> {
-    let (title,caption) = forms.headings(plan);
+fn page(forms.Design plan, forms.Form data, int index, int status, text message) -> result<wire.Content> {
+    let (title,_) = forms.headings(plan);
     let notice = h.element("p",[("role","status")],[h.plain(message)])?;
     let sheet = h.element("main",[],[h.block("h1",title)?,notice,
-        h.form(data,"signup","/",caption)?])?;
+        h.form_page(plan,data,index,"signup","/")?])?;
     let html = h.page("en",title,[sheet],some("/app.css"))?;
     let reply = wire.reply(status,"text/html; charset=utf-8",encoding.bytes(h.render(html)))?;
     let guarded = wire.with_header(reply,"Content-Security-Policy",
@@ -41,19 +41,20 @@ fn stylesheet() -> bytes {
         ".field small{display:block;margin-top:.25rem;grid-column:1/-1}",
         "input[type=range]{padding:0}label{font-weight:600}button{background:#086960;color:white;",
         "border:0;font-weight:650;cursor:pointer;padding:.8rem}button:hover{background:#074f4a}",
+        "button[name='@back']{background:#e3edf1;color:#162d48}button[name='@back']:hover{background:#d1e2e7}",
         "[aria-invalid=true]{border:2px solid #a12827}[role=alert],.error{color:#a12827}",
         ":focus-visible{outline:3px solid #3270c2;outline-offset:3px}"
     ],"\n"))
 }
 
 // Require a single URL-encoded form. Unknown and duplicate keys are errors.
-fn submission(wire.Request request, forms.Design plan) -> result<forms.Form> {
+fn submission(wire.Request request, forms.Design plan) -> result<forms.PageStep> {
     let media = wire.headers(request,"content-type");
     if list_len(media) != 1 || list_len(wire.headers(request,"content-encoding")) != 0 ||
         webapp.content_type(media[0])? != "application/x-www-form-urlencoded" {
         return err("expected one URL-encoded form");
     }
-    forms.bind_design(plan,webapp.query(encoding.text(request.body)?)?)
+    forms.bind_page(plan,webapp.query(encoding.text(request.body)?)?)
 }
 
 // Keep the example on one loopback origin. Successful requests reach
@@ -65,19 +66,20 @@ fn answer(wire.Request req, text host, forms.Design plan, bytes css) -> result<w
     let read = req.method == "GET" || req.method == "HEAD";
     if read && req.path == "/app.css" { return wire.fixed(wire.reply(200,"text/css; charset=utf-8",css)?); }
     if req.path != "/" { return wire.fixed(wire.reply(404,"text/plain",b"Not found")?); }
-    if read { return page(plan,forms.instantiate(plan),200,""); }
+    if read { return page(plan,forms.instantiate(plan),0,200,""); }
     if req.method != "POST" {
         return wire.fixed(wire.with_header(wire.reply(405,"text/plain",b"")?,"Allow","GET, HEAD, POST")?);
     }
     if wire.headers(req,"origin") != ["http://"+host] {
         return wire.fixed(wire.reply(403,"text/plain",b"Use the local form.")?);
     }
-    let ok(form) = submission(req,plan) else {
-        return page(plan,forms.instantiate(plan),400,"Check the submitted fields.");
+    let ok(step) = submission(req,plan) else {
+        return page(plan,forms.instantiate(plan),0,400,"Check the submitted fields.");
     };
-    if !forms.valid(form) { return page(plan,form,422,"Check the highlighted fields."); }
-    let message = on_submit(form)?;
-    page(plan,forms.instantiate(plan),200,message)
+    if is_some(step.invalid) { return page(plan,step.data,step.page,422,"Check the highlighted fields."); }
+    if !step.complete { return page(plan,step.data,step.page,200,""); }
+    let message = on_submit(step.data)?;
+    page(plan,forms.instantiate(plan),0,200,message)
 }
 
 fn main() -> result<unit> {

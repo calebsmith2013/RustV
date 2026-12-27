@@ -456,6 +456,7 @@ fn view_step_inset(mut View v, mut Event input, int inset) -> result<View> {
     v.panel.action = "";
     if let some(d) = v.drag { return ok(_drag_bar(v, d, input)); }
     let old = v.panel.focus;
+    let page = _page_index(v.panel);
     let screen = input;
     if input.pointer {
         if input.pressed && input.inside {
@@ -476,11 +477,14 @@ fn view_step_inset(mut View v, mut Event input, int inset) -> result<View> {
             }
         }
         v.panel = _point(v.panel, input, hover)?;
+        // Consume a page change before processing a simultaneous key.
+        if _page_index(v.panel) != page { return _page_view(v.panel); }
     }
     // Clicking a partly visible field leaves its position stable. Tab,
     // keyboard traversal and validation failures reveal the new target.
     let clicked = input.pointer && input.pressed && v.panel.focus == v.panel.hover;
     v.panel = _keyboard(v.panel, input)?;
+    if _page_index(v.panel) != page { return _page_view(v.panel); }
     let keyboard = input.key != Key::Idle || input.committed != "";
     if v.panel.capture == "" && (keyboard || (!clicked && v.panel.focus != old)) {
         v = _reveal(v);
@@ -495,33 +499,114 @@ fn view_step(View v, Event input) -> result<View> {
     view_step_inset(v, input, 0)
 }
 
-// Lay out a design in one scrollable column with a fixed action row.
-// The reserved names contain @, which cannot occur in a form field key.
-// The submit action is emitted only when local and cross-field checks pass.
+// Lay out a design in a scrollable column with a fixed action row. Multiple
+// pages share one draft. Only the last page can produce a submit action.
 fn form_view(forms.Design plan, layout.Rect bounds) -> result<View> {
     if !layout.valid(bounds) || bounds.width < 240 || bounds.height < 168 ||
         bounds.width > 8192 || bounds.height > 8192 ||
         bounds.x + bounds.width > 16384 || bounds.y + bounds.height > 16384 {
         return err("expected form bounds between 240 by 168 and 8192 by 8192 inside 16384 by 16384");
     }
-    let (_,caption) = forms.headings(plan);
-    let data = forms.instantiate(plan);
-    let body = bounds.height - 52;
+    let p = _form_controls(_Pages(plan,bounds,0),forms.instantiate(plan))?;
+    _form_column(p,bounds)
+}
+
+// Ordinary panels have one page. The first tuple member is zero-based.
+fn form_position(Panel p) -> (int,int) {
+    let some(state) = p.pages else { return (0,1); };
+    (state.index,forms.page_count(state.plan))
+}
+
+// Compare page numbers around an input event without walking the controls.
+fn _page_index(Panel p) -> int {
+    let some(state) = p.pages else { return 0; };
+    state.index
+}
+
+// Button keys start with @, outside the field name grammar. The forward
+// action stays the default for keyboard users on every page.
+fn _form_controls(_Pages state, forms.Form data) -> result<Panel> {
+    let (first,end) = forms.page_range(state.plan,state.index)?;
+    let (_,caption) = forms.headings(state.plan);
+    let count = forms.page_count(state.plan);
+    let bounds = state.bounds;
     let mut controls = list<Control>();
-    let mut keys = list<text>();
+    let fields = forms.fields(data);
     let mut top = 0;
-    for item in forms.fields(data) {
+    for i in first..end {
+        let item = fields[i];
         let height = if item.kind == forms.Kind::Memo { 112 } else { 68 };
         push(controls,control(item.name,layout.Rect(0,top,bounds.width - 12,height)));
-        push(keys,item.name);
         top += height + 8;
     }
-    let extent = if top > body { top - 8 } else { body };
-    let width = bounds.width - 12;
+    let y = bounds.y + bounds.height - 40;
+    let forward = state.index + 1 < count;
+    let left = if state.index == 0 { 0 } else { 72 };
+    let reset_width = if state.index == 0 { 88 } else { 68 };
+    let area = layout.Rect(bounds.x + left,y,bounds.width - left - reset_width - 12,40);
+    let key = if forward { "@next" } else { "@submit" };
+    push(controls,submit(key,if forward { "Continue" } else { caption },area));
+    if state.index > 0 { push(controls,button("@back","Back",layout.Rect(bounds.x,y,60,40))); }
+    push(controls,reset("@reset","Reset",layout.Rect(bounds.x + bounds.width - reset_width,y,reset_width,40)));
+    let mut p = _range_panel(data,controls,first,end)?;
+    if count > 1 { p.pages = some(state); }
+    else { p.rules = forms.rules(state.plan); }
+    ok(p)
+}
+
+// Fit only this page's fields into the scrolling pane. Keep all three
+// actions outside it and reveal the focus after a failed final check.
+fn _form_column(Panel p, layout.Rect bounds) -> result<View> {
+    let body = bounds.height - 52;
+    let mut keys = list<text>();
+    let mut extent = body;
+    for item in p.items {
+        if item.role != Role::Field { continue; }
+        push(keys,item.name);
+        let bottom = item.bounds.y + item.bounds.height;
+        if bottom > extent { extent = bottom; }
+    }
     let fields = Pane("@fields","",layout.Rect(bounds.x,bounds.y,bounds.width,body),
-        layout.Size(width,extent),keys);
-    let y = bounds.y + body + 12;
-    push(controls,submit("@submit",caption,layout.Rect(bounds.x,y,bounds.width - 100,40)));
-    push(controls,reset("@reset","Reset",layout.Rect(bounds.x + bounds.width - 88,y,88,40)));
-    view(design_panel(plan,controls)?,[fields])
+        layout.Size(bounds.width - 12,extent),keys);
+    let mut v = view(p,[fields])?;
+    v.panel.action = p.action;
+    ok(_reveal(v))
+}
+
+// Recreate hit testing and scroll limits after moving between pages.
+fn _page_view(Panel p) -> result<View> {
+    let state = option_ok_or(p.pages,"missing form page")?;
+    _form_column(p,state.bounds)
+}
+
+// Preserve enabled states across pages. Focus the first problem, or
+// the first available field after moving to a different page.
+fn _turn_page(mut Panel p, mut _Pages state, Control item) -> result<Panel> {
+    let resetting = item.role == Role::Reset;
+    let mut target = none::<text>();
+    if resetting {
+        p.data = forms.reset(p.data);
+        state.index = 0;
+    } else {
+        let next = forms.advance_page(state.plan,p.data,state.index,item.name == "@back")?;
+        p.data = next.data;
+        if next.complete {
+            p.action = "@submit";
+            return ok(p);
+        }
+        if next.page == state.index {
+            let bad = option_ok_or(next.invalid,"missing validation target")?;
+            return _focus(p,bad);
+        }
+        state.index = next.page;
+        target = next.invalid;
+    }
+    let mut changed = _form_controls(state,p.data)?;
+    changed.inactive = p.inactive;
+    if resetting { changed.action = "@reset"; }
+    if let some(name) = target { return _focus(changed,name); }
+    for control in changed.items {
+        if _active(changed,control) { return _focus(changed,control.name); }
+    }
+    ok(changed)
 }

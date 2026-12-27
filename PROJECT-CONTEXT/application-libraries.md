@@ -197,14 +197,22 @@ ordered list of rules. Imported designs pass the same checks as new ones.
 Use `source.quote` and `source.unquote` for the string columns. The synchronous
 compiler embeds `source` and `forms` but cannot import the whole JSON module.
 The header includes both counts so a truncated design cannot silently lose
-a validation rule. The format excludes interactive drafts.
+a validation rule. The format excludes interactive drafts. Layouts with
+breaks use version two with a trailing header count and a counted tail of
+`page` rows. A single page preserves version one byte for byte. Keep
+`core/forms/forms_pages.rv` in the generated library, synchronous compiler
+and documentation source lists. Both desktop and web use `advance_page`.
+The final submit must recheck the full schema and relations because all
+hidden values posted by a browser are editable.
 
 `ui.design_panel` installs the rules in the panel itself. Both Enter and
 pointer release use `_activate` in `core/ui/ui.rv`. A model replacement
 checks that the rule endpoints are still valid. `ui.form_view` in
 `core/ui/ui_view.rv` reserves `@fields` for the scrolling pane and
-`@submit` and `@reset` for fixed actions. The field name grammar excludes
-`@`. Run `python3 tools/contracts.py --stage 2 stdlib.forms_design stdlib.ui_input`.
+`@submit`, `@reset`, `@next` and `@back` for fixed actions. The field name
+grammar excludes `@`. Rebuild the pane after a page change to reset
+capture and reveal the focus. Run
+`python3 tools/contracts.py --stage 2 stdlib.forms_design stdlib.forms_pages stdlib.ui_input`.
 
 ## Image editors and split panes
 

@@ -156,6 +156,7 @@ forms	Field	-	eq
 forms	Form	-	eq
 forms	Issue	-	eq
 forms	Kind	-
+forms	PageStep	-	eq
 forms	Relation	-
 forms	Review	-	eq
 forms	Rule	-	eq

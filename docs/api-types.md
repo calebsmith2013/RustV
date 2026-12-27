@@ -332,7 +332,15 @@ The source `text first`, `forms.Relation relation`, destination `text second` an
 
 ### `forms.Design`
 
-A [form definition](api/forms.md#design-a-reusable-form) with a title, submit label, ordered fields, defaults and validation rules. Use `forms.instantiate` for each new draft. Only defaults appear in a saved design.
+A [form definition](api/forms.md#design-a-reusable-form) with a title, submit label, ordered fields, defaults, page breaks and validation rules. Use `forms.instantiate` for each new draft. Only defaults appear in a saved design.
+
+### `forms.PageStep`
+
+The result of [navigating a form](api/forms.md#split-a-form-into-steps).
+Read `forms.Form data` for the whole draft, `int page` for the zero-based
+page to display, `option<text> invalid` for the first failing field key
+and `bool complete` for a successful final submission. An intermediate
+step and Back both return `complete` set to false.
 
 ### `forms.Review`
 

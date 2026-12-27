@@ -410,9 +410,12 @@ and rule violations stay on the returned draft. Check `forms.valid` or use
 
 ### `forms.encode_design`
 
-Write the version-one definition as UTF-8 text. The header holds the version,
+Write a UTF-8 definition. The header holds the version,
 field and rule counts, title and submit label. Each field row includes its
-choice count and precedes its choice rows. Rules come last. Rows use tabs
+choice count and precedes its choice rows. Rules follow the fields. A single
+page keeps the original version-one format. A paged design uses version
+two, adds a break count at the end of the header and appends one `page`
+row per break with its zero-based field index. Rows use tabs
 between columns and LF after each row. String columns use [RustV string
 literals](source.md#read-and-generate-literals), so a newline inside a memo occupies two
 escaped characters. Keep defaults suitable for distribution. Anyone with
@@ -420,8 +423,111 @@ the file can read them.
 
 ### `forms.decode_design`
 
-Read a version-one definition with LF or CRLF line endings. Both directions
+Read a version-one or version-two definition with LF or CRLF line endings. Both directions
 limit the file to 1 MiB and 65,536 rows. A design can contain up to 4,096
 fields and 4,096 rules, with at most 4,096 choices per field. The reader
 checks all counts, rejects unknown kinds, relations and trailing rows, and
-checks the field defaults and rule references. It treats strings as data.
+checks the field defaults, rule references and page boundaries. It treats strings as data.
+
+## Split a form into steps
+
+Put the break before the first field on the next page. Use the same
+[design](#design-a-reusable-form) on desktop and web. This booking asks
+for a name before showing the dates. The first date can be empty until
+the second page.
+
+```rustv playground
+use std forms as f;
+
+fn main() -> result<unit> {
+    let booking = f.design("Visit","Confirm",[
+        f.required(f.input("guest","Name","",48)),
+        f.required(f.date("start","Arrival","")),
+        f.required(f.date("end","Departure",""))
+    ],[f.Rule("start",f.Relation::Before,"end","Pick a later day")])?;
+    let plan = f.with_page_breaks(booking,[1])?;
+    let position = f.page_breaks(plan)[0];
+    print(f.fields(f.instantiate(plan))[position].label);
+    let draft = f.edit(f.instantiate(plan),"guest","Aiko")?;
+    let next = f.advance_page(plan,draft,0,false)?;
+    let (begin,limit) = f.page_range(plan,next.page)?;
+    print(f"Step {next.page + 1} of {f.page_count(plan)}");
+    if f.page_for(plan,"end")? == next.page {
+        print(f.fields(next.data)[limit - 1].label);
+    }
+    print(int_text(limit - begin) + " dates");
+    let posted = f.bind_page(plan,[("@page","1"),("@keep.guest","Aiko"),
+        ("start","2032-05-08"),("end","2032-05-09")])?;
+    if posted.complete { print(f.value(posted.data,"guest")?); }
+    ok(())
+}
+```
+
+```text
+Arrival
+Step 2 of 2
+Departure
+2 dates
+Aiko
+```
+
+### `forms.with_page_breaks`
+
+Replace the entire list of page starts after the first. Positions count from
+zero. For six fields, `[2,5]` puts two on the first page, three on the next
+and one on the last. Each position must exceed the previous one and precede
+the field count. The first page always starts at zero. Pass `[]` to join all
+the pages.
+
+### `forms.page_breaks`
+
+Read those positions in order. Inserting before an existing field puts the
+new field on the same page. Appending extends the final page. Moving a
+field preserves page sizes and can change which fields appear together.
+Removing the last field of a page removes that page. Replacing or renaming a
+field keeps its page.
+
+### `forms.page_count`
+
+Count the pages, including the first. An empty design has one page.
+
+### `forms.page_range`
+
+Return the first index and exclusive end of a zero-based page. Use the pair
+as the bounds of a loop over `forms.fields`. An unknown page returns an error.
+
+### `forms.page_for`
+
+Look up a field by key and return its zero-based page. Unknown keys return
+an error.
+
+### `forms.advance_page`
+
+Pass the design, current form, zero-based page and a Back flag. Keep the
+returned [step](../api-types.md#formspagestep) as your new state. With
+`true`, return to the preceding page, retaining even invalid edits. Going
+back from the first page is an error. With `false`, check the enabled
+fields on this page against their field definitions. At the last step,
+check all enabled fields and apply the design's rules. A failure selects
+the page containing the first invalid field in declaration order.
+
+Use `step.invalid` to focus the field, `step.data` to display messages and
+`step.page` for the next render. Only act on a booking when `step.complete`
+is true. A different field schema or out-of-range page returns an error.
+The [desktop view](ui.md#open-a-saved-form) handles these transitions for you.
+
+### `forms.bind_page`
+
+Read a decoded POST from [`html.form_page`](html.md#publish-a-form).
+Pass the original ordered name-value pairs so duplicate fields can be
+detected. A single-page form submits the field names directly. With
+multiple pages, `@page` holds the current zero-based decimal index and
+`@keep.key` carries each field outside the current page. Only the Back
+button sends `@back=1`. An omitted visible checkbox becomes unchecked.
+Unknown, repeated or misplaced fields and missing retained values return
+an error. Invalid field values stay in the returned draft for correction.
+
+All posted values, including the page index and hidden inputs, come from
+the browser. Recheck permissions, prices and availability in the application.
+Use server-side state with `forms.advance_page` when answers are sensitive
+or the order of steps is significant.

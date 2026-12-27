@@ -60,7 +60,12 @@ fn heading(art.Frame p, Editor s) -> result<unit> {
         else if changed { "Unsaved changes" } else { "layout.form" };
     let color = if changed || pending(s) { 0xffd38f } else { SEA };
     plate(p,342,31,8,8,4,color)?;
-    label(p,362,27,status,color)
+    label(p,362,27,status,color)?;
+    if let some(view) = s.preview {
+        let (number,total) = ui.form_position(ui.view_panel(view));
+        if total > 1 { label(p,584,27,f"Step {number+1} of {total}",SEA)?; }
+    }
+    ok(())
 }
 
 fn rows(art.Frame p, Editor s, int x, int y) -> result<unit> {
@@ -69,13 +74,16 @@ fn rows(art.Frame p, Editor s, int x, int y) -> result<unit> {
     let fields = fields_of(page.plan);
     let count = list_len(fields);
     let rules = list_len(forms.rules(page.plan));
+    let total = forms.page_count(page.plan);
+    let cuts = forms.page_breaks(page.plan);
     let hover = row_at(s,x,y);
     plate(p,224,90,480,572,14,0xffffff)?;
     label(p,246,107,short_label(title,31),NAVY)?;
     let last = if count > s.top + 8 { s.top+8 } else { count };
     let range = if count == 0 { "No fields" } else { f"{s.top+1}-{last} of {count}" };
     let detail = if rules == 1 { "1 rule" } else { f"{rules} rules" };
-    label(p,246,130,f"{range}  /  {detail}",SLATE)?;
+    let pages = if total > 1 { f"  /  {total} pages" } else { "" };
+    label(p,246,130,f"{range}  /  {detail}" + pages,SLATE)?;
     if count == 0 { label(p,246,196,"Add a control from the left.",TEAL)?; }
     for i in s.top..last {
         let field = fields[i];
@@ -87,7 +95,12 @@ fn rows(art.Frame p, Editor s, int x, int y) -> result<unit> {
         for dy in 0..3 { art.rect(p,260.0,math.from_int(top+17+dy*6),12,2,0x7c91a6)?; }
         let mark = if field.required { " *" } else { "" };
         label(p,288,top+6,short_label(field.label,23)+mark,NAVY)?;
-        label(p,288,top+26,short_label(field.name,25),SLATE)?;
+        if total > 1 {
+            let number = forms.page_for(page.plan,field.name)? + 1;
+            label(p,288,top+26,short_label(field.name,17),SLATE)?;
+            label(p,470,top+26,f"Page {number}",TEAL)?;
+            if list_contains(cuts,i) { plate(p,254,top,420,2,1,TEAL)?; }
+        } else { label(p,288,top+26,short_label(field.name,25),SLATE)?; }
         let kind = kind_label(field.kind);
         label(p,566,top+16,kind,if chosen { TEAL } else { SLATE })?;
         if s.target == some(i) {
@@ -101,10 +114,9 @@ fn rows(art.Frame p, Editor s, int x, int y) -> result<unit> {
 fn sidebar(art.Frame p, Editor s) -> result<unit> {
     art.rect(p,0.0,70.0,204,604,0xffffff)?;
     label(p,20,100,"ADD A FIELD",TEAL)?;
-    label(p,20,534,"Click to append",SLATE)?;
-    label(p,20,560,"or drag onto",SLATE)?;
-    label(p,20,582,"a field.",SLATE)?;
-    label(p,20,626,"* Required",SLATE)?;
+    label(p,20,524,"Drag to insert",SLATE)?;
+    label(p,20,548,"or click to add.",SLATE)?;
+    label(p,20,580,"* Required",SLATE)?;
     art.rect(p,724.0,70.0,376,604,0xffffff)?;
     let page = s.book.current;
     let count = list_len(forms.rules(page.plan));

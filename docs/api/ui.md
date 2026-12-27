@@ -33,6 +33,10 @@ fn main() -> result<unit> {
         ui.submit("go","Book",l.Rect(8,92,416,40))
     ])?;
     print(int_text(list_len(ui.controls(custom))));
+    let split = f.with_page_breaks(plan,[1])?;
+    let start = ui.form_view(split,l.Rect(12,56,420,264))?;
+    let (current,total) = ui.form_position(ui.view_panel(start));
+    print(f"Step {current + 1} of {total}");
     ok(())
 }
 ```
@@ -41,6 +45,7 @@ fn main() -> result<unit> {
 departure
 Choose a later day
 3
+Step 1 of 2
 ```
 
 ### `ui.form_view`
@@ -56,6 +61,19 @@ Give the view at least 240 by 168 logical pixels. Each dimension is limited
 to 8,192, and the right and bottom edges to 16,384. The field column reserves
 12 pixels for a scrollbar. Use [Lantern's view helpers](lantern.md#scroll-in-a-window)
 to connect pointer, keyboard and wheel input.
+
+With [page breaks](forms.md#split-a-form-into-steps), Continue and Back
+change the visible rows in place. They preserve the draft without
+emitting a submit action. Enter activates the forward action. A failed
+final check reveals the first invalid field, even on an earlier page.
+Reset restores every page and returns to the first. Use a fresh
+`ui.form_view` to change the design. `ui.replace` and `ui.view_replace`
+reject replacements of a paged panel.
+
+### `ui.form_position`
+
+Read `(page,count)` from a panel. For a view, pass `ui.view_panel(view)`.
+Use `page + 1` in a visible label. Ordinary panels return `(0,1)`.
 
 ### `ui.design_panel`
 

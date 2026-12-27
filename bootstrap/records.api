@@ -136,6 +136,7 @@ record	forms.Design
 record	forms.Field	text name	text label	forms.Kind kind	text initial	bool required	int minimum	int maximum	int step	list<(text, text)> choices	text hint
 record	forms.Form
 record	forms.Issue	text name	text message
+record	forms.PageStep	forms.Form data	int page	option<text> invalid	bool complete
 record	forms.Review
 record	forms.Rule	text first	forms.Relation relation	text second	text message
 record	fs.Change	text kind	list<path> paths	text message

@@ -15,6 +15,10 @@ const BOOKING = "name=Alex&workshop=print&from=2032-06-21&until=2032-06-22&kit=1
 
 fn exchange(text host, text method, text route, text extra, text body) -> result<wire.Response> {
     let plan = forms.decode_design(fs.read_text_bounded(path("tools/form_studio/layout.form"),1048576)?)?;
+    exchange_plan(plan,host,method,route,extra,body)
+}
+
+fn exchange_plan(forms.Design plan, text host, text method, text route, text extra, text body) -> result<wire.Response> {
     let bytes = encoding.bytes(body);
     let head = f"{method} {route} HTTP/1.1\r\nHost: {host}\r\n"+extra+
         f"Content-Length: {buf.len(bytes)}\r\n\r\n";
@@ -71,5 +75,49 @@ fn test_studio_post() -> result<unit> {
     for extra in ["&name=Bob","&anything=yes","&%="] {
         test.equal(exchange(HOST,"POST","/",headers,BOOKING+extra)?.head.status,400);
     }
+    ok(())
+}
+
+// Follow the browser's hidden input convention through the exact request
+// parser and check when the application callback becomes reachable.
+fn test_studio_web_steps() -> result<unit> {
+    let source = fs.read_text_bounded(path("tools/form_studio/layout.form"),1048576)?;
+    let plan = forms.with_page_breaks(forms.decode_design(source)?,[2])?;
+    let headers = ORIGIN + MEDIA;
+    let first = exchange_plan(plan,HOST,"GET","/","","")?;
+    test.equal(first.head.status,200);
+    test.expect(text_contains(encoding.text(first.body)?,"Step 1 of 2"),"first page");
+    let later = "%40keep.from=2032-06-21&%40keep.until=2032-06-22&%40keep.kit=0";
+    let start = "%40page=0&name=%3CSam%3E&workshop=print&"+later;
+    let sent = exchange_plan(plan,HOST,"POST","/",headers,start)?;
+    test.equal(sent.head.status,200);
+    let next = encoding.text(sent.body)?;
+    test.expect(text_contains(next,"Step 2 of 2") && text_contains(next,"&lt;Sam&gt;"),"retain escaped name");
+    test.expect(!text_contains(next,"No data saved."),"defer the handler");
+    let past = "%40page=1&%40keep.name=Sam&%40keep.workshop=print";
+    let partial = past + "&from=2032-06-21&until=";
+    let back = exchange_plan(plan,HOST,"POST","/",headers,partial+"&%40back=1")?;
+    test.equal(back.head.status,200);
+    let earlier = encoding.text(back.body)?;
+    test.expect(text_contains(earlier,"Step 1 of 2") && !text_contains(earlier,"No data saved."),"edit earlier answers");
+    let bad = exchange_plan(plan,HOST,"POST","/",headers,partial+"2032-06-20")?;
+    test.equal(bad.head.status,422);
+    test.expect(text_contains(encoding.text(bad.body)?,"Choose a day after the first day."),"cross-field check");
+    let dates = "&from=2032-06-21&until=2032-06-22";
+    let missing = "%40page=1&%40keep.workshop=print";
+    for input in [missing+dates,past+dates+"&%40page=1",start+"&from=2032-06-24"] {
+        test.equal(exchange_plan(plan,HOST,"POST","/",headers,input)?.head.status,400);
+    }
+    let invalid = exchange_plan(plan,HOST,"POST","/",headers,missing+"&%40keep.name="+dates)?;
+    test.equal(invalid.head.status,422);
+    test.expect(text_contains(encoding.text(invalid.body)?,"Step 1 of 2"),"return to the invalid field");
+    let valid = exchange_plan(plan,HOST,"POST","/",headers,past+dates)?;
+    test.equal(valid.head.status,200);
+    let body = encoding.text(valid.body)?;
+    // The unchecked kit is absent from forms.pairs, just as it is in the POST body.
+    test.expect(text_contains(body,"Checked 4 values. No data saved.") && text_contains(body,"Step 1 of 2"),"submit then reset");
+    let included = exchange_plan(plan,HOST,"POST","/",headers,past+dates+"&kit=1")?;
+    test.equal(included.head.status,200);
+    test.expect(text_contains(encoding.text(included.body)?,"Checked 5 values. No data saved."),"include the checked kit");
     ok(())
 }

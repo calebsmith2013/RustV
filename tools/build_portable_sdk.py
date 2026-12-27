@@ -175,6 +175,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
         if name == "forms":
             sources.append(ROOT / "core/forms/forms_review.rv")
             sources.append(ROOT / "core/forms/forms_design.rv")
+            sources.append(ROOT / "core/forms/forms_pages.rv")
         if name == "datagrid":
             sources.append(ROOT / "core/datagrid/datagrid_edits.rv")
         if name == "webapp":

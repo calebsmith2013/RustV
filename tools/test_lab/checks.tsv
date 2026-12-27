@@ -241,6 +241,13 @@ Integrity	stdlib.forms_design	test_forms_design_edits	forms.insert_field forms.m
 Integrity	stdlib.forms_design	test_forms_design_rules	forms.replace_field forms.rules forms.with_rules forms.bind_design	Retarget validation on rename and reject submissions with a stale or repeated key
 Integrity	stdlib.forms_design	test_forms_design_roundtrip	forms.design forms.headings forms.instantiate forms.encode_design forms.decode_design	Round-trip seven control kinds and four comparisons without persisting draft values
 Input	stdlib.forms_design	test_forms_design_invalid	forms.decode_design forms.encode_design	Reject truncation, unknown rules, invalid defaults and oversized design documents
+Integrity	stdlib.forms_pages	test_page_boundaries	forms.with_page_breaks forms.page_breaks forms.page_count forms.page_range forms.page_for	Preserve ordered page membership across editing, empty pages and invalid boundary proposals
+Integrity	stdlib.forms_pages	test_page_format	forms.encode_design forms.decode_design	Round-trip paged documents and reject missing, extra and malformed boundary rows
+Integrity	stdlib.forms_pages	test_page_navigation	forms.advance_page forms.page_for	Check only visible controls before the final step, revisit failed rules and preserve later drafts on Back
+Input	stdlib.forms_pages	test_page_html	html.form_page forms.bind_page	Escape all retained values, account for omitted checkboxes and normalize posted line endings
+Input	stdlib.forms_pages	test_page_input	forms.bind_page	Reject missing, misplaced and duplicate drafts and check earlier required fields again on the final page
+Integrity	stdlib.forms_pages	test_page_desktop	ui.form_position ui.form_view ui.view_step ui.view_hit	Use keyboard and pointer actions to reveal early errors, submit once and reset every page
+Integrity	stdlib.forms_pages	test_page_events	ui.form_position ui.view_step ui.view_captured ui.replace ui.view_replace	Consume a combined pointer and Enter event on one page, preserve inactive controls and clear completed actions
 Integrity	stdlib.ui_input	test_ui_candidate	ui.select_range ui.compose ui.preedit ui.composition_line ui.composition_span ui.commit_composition	Preserve reversed Unicode selections and reject commits after a focus, drag or model change
 Limits	stdlib.ui_input	test_ui_composition_bounds	ui.select_range ui.preedit ui.commit_composition	Keep scalar positions in range and reject oversized or truncated conversions
 Integrity	stdlib.ui_input	test_ui_enabled_controls	ui.enable ui.enabled ui.captured ui.focused ui.action ui.accessibility	Cancel focus and held clicks when a control becomes unavailable and skip disabled default actions

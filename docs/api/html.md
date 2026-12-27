@@ -71,6 +71,13 @@ fn main() -> result<unit> {
     print(f"correction requested {ready}");
     let field = h.field(model,"title","draft")?;
     print(h.render(field));
+    let basic = f.design("Notebook","Save",[
+        f.input("title","Title","",30),f.memo("notes","Notes","",600)
+    ],[])?;
+    let plan = f.with_page_breaks(basic,[1])?;
+    let step = h.form_page(plan,f.instantiate(plan),0,"notes","/save")?;
+    let first = text_contains(h.render(step),"Step 1 of 2");
+    print(f"first page {first}");
     ok(())
 }
 ```
@@ -78,6 +85,7 @@ fn main() -> result<unit> {
 ```text
 correction requested true
 <div class="field"><label for="draft-field-title">Title <span aria-hidden="true">*</span></label><input type="text" id="draft-field-title" name="title" required value=""></div>
+first page true
 ```
 
 ### `html.page`
@@ -95,6 +103,21 @@ Build a labeled input, textarea, number, range, checkbox, date or select control
 ### `html.form`
 
 Generate a URL-encoded POST form with the specified ID, local action and submit caption. Fields appear in declaration order. Choose different IDs for multiple forms on a page. Use [http.form](http.md#dispatch-a-request) to validate the submitted data on the server.
+
+### `html.form_page`
+
+Render one [step of a form](forms.md#split-a-form-into-steps). Pass the
+design, its current draft, a zero-based page, a form ID and a local POST
+path. Use `forms.instantiate(plan)` and page zero to begin. All controls
+must be enabled and the schema must match the design.
+
+A single page gives the same output as `html.form`. Multiple pages show
+the step number, render the current controls and keep every other draft
+value in an escaped hidden input. Enter activates Continue or the final
+submit action. Back allows an incomplete draft. Decode the submitted pairs
+with [`forms.bind_page`](forms.md#split-a-form-into-steps) and render the returned
+page and data until the submission completes. Anyone using the browser
+can read or change hidden values. Keep private data on the server.
 
 ## Upload files and plot readings
 

@@ -19,11 +19,13 @@ fn open_form() -> result<Session> {
 // and leave the failed draft in place for the visitor to correct.
 fn frame(art.Frame page, art.Input event, mut Session s) -> result<option<Session>> {
     if art.pressed(event,"Escape") { return ok(none()); }
-    let old = ui.model(ui.view_panel(s.body));
+    let before = ui.view_panel(s.body);
+    let old = ui.model(before);
     s.body = art.view_input(s.body,event)?;
     let panel = ui.view_panel(s.body);
     let data = ui.model(panel);
-    if old != data || ui.action(panel) == some("@reset") { s.status = ""; }
+    if old != data || ui.form_position(before) != ui.form_position(panel) ||
+        ui.action(panel) == some("@reset") { s.status = ""; }
     if ui.action(panel) == some("@submit") { s.status = on_submit(data)?; }
     art.clear(page,0xf5f7fa);
     art.rect(page,0.0,0.0,560,70,0x162d48)?;
@@ -31,6 +33,10 @@ fn frame(art.Frame page, art.Input event, mut Session s) -> result<option<Sessio
     art.rect(page,41.0,30.0,10,2,0x162d48)?;
     art.rect(page,41.0,36.0,7,2,0x162d48)?;
     art.label(page,72.0,20.0,text.take_chars(s.title,21),0xffffff,art.typeface("comfortable",2))?;
+    let (number,total) = ui.form_position(panel);
+    if total > 1 {
+        art.label(page,36.0,74.0,f"Step {number+1} of {total}",0x086960,art.typeface("comfortable",1))?;
+    }
     let style = art.PanelStyle(0xffffff,0x142b44,0x40566b,0xb4c2cf,0xe3eef1,
         0x086960,0xffffff,0xa12827,0xbbeee1);
     art.draw_view(page,s.body,style)?;

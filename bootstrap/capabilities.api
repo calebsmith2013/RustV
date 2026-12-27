@@ -796,10 +796,12 @@ call	firmware.size	FPSWB	-
 call	firmware.uf2	FPSWB	-
 call	forms.Issue	FPSWB	-
 call	forms.Rule	FPSWB	-
+call	forms.advance_page	FPSWB	-
 call	forms.apply_rules	FPSWB	-
 call	forms.approved	FPSWB	-
 call	forms.bind	FPSWB	-
 call	forms.bind_design	FPSWB	-
+call	forms.bind_page	FPSWB	-
 call	forms.changes	FPSWB	-
 call	forms.checked	FPSWB	-
 call	forms.choice	FPSWB	-
@@ -827,6 +829,10 @@ call	forms.memo	FPSWB	-
 call	forms.message	FPSWB	-
 call	forms.move_field	FPSWB	-
 call	forms.number	FPSWB	-
+call	forms.page_breaks	FPSWB	-
+call	forms.page_count	FPSWB	-
+call	forms.page_for	FPSWB	-
+call	forms.page_range	FPSWB	-
 call	forms.pairs	FPSWB	-
 call	forms.recheck	FPSWB	-
 call	forms.reject	FPSWB	-
@@ -845,6 +851,7 @@ call	forms.toggle	FPSWB	-
 call	forms.touch	FPSWB	-
 call	forms.valid	FPSWB	-
 call	forms.value	FPSWB	-
+call	forms.with_page_breaks	FPSWB	-
 call	forms.with_rules	FPSWB	-
 call	fs.append_os	FP---	-
 call	fs.application_dir	FP---	-
@@ -1109,6 +1116,7 @@ call	html.escape	FPSWB	-
 call	html.field	FPSWB	-
 call	html.file_input	FPSWB	-
 call	html.form	FPSWB	-
+call	html.form_page	FPSWB	-
 call	html.image	FPSWB	-
 call	html.join	FPSWB	-
 call	html.link	FPSWB	-
@@ -3659,6 +3667,7 @@ call	ui.fit_canvas	FPSWB	-
 call	ui.focus	FPSWB	-
 call	ui.focus_issue	FPSWB	-
 call	ui.focused	FPSWB	-
+call	ui.form_position	FPSWB	-
 call	ui.form_view	FPSWB	-
 call	ui.front	FPSWB	-
 call	ui.hit	FPSWB	-

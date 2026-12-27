@@ -113,6 +113,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.ui_input": ("ui",),
     "stdlib.forms_review": ("forms",),
     "stdlib.forms_design": ("forms",),
+    "stdlib.forms_pages": ("forms", "html", "ui"),
     "stdlib.datagrid_edits": ("datagrid",),
     "stdlib.webapp_service": ("webapp",),
     "stdlib.ui_canvas": ("ui",),

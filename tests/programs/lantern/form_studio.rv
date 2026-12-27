@@ -134,7 +134,8 @@ fn test_studio_save() -> result<unit> {
     test.expect(fs.create_text(shape,original.original)?,"create fixture");
     test.expect(fs.create_text(source,"// keep this callback\n")?,"create callback");
     let second = open_project(root.path)?;
-    let first = command(original,"add.slider")?;
+    let first = command(command(original,"add.slider")?,"break")?;
+    test.equal(forms.page_breaks(first.book.current.plan),[2]);
     test.expect(is_err(save_layout(studio_type(first,"key","pending")?,root.path)),"unapplied draft");
     let saved = save_layout(first,root.path)?;
     test.equal(open_project(root.path)?.saved,first.book.current.plan);
@@ -145,9 +146,53 @@ fn test_studio_save() -> result<unit> {
     let reordered = relocate(renamed,2,0)?;
     let next = save_layout(reordered,root.path)?;
     test.equal(fields_of(open_project(root.path)?.saved)[0].name,"slider1");
+    test.equal(forms.page_breaks(open_project(root.path)?.saved),[2]);
     test.equal(fs.read_text_bounded(source,256)?,"// keep this callback\n");
     fs.remove_file(shape)?;
     test.expect(is_err(save_layout(next,root.path)),"never recreate a missing document");
     test.expect(!fs.entry_exists(shape)?,"still absent");
+    ok(())
+}
+
+// A single file drives the editor, the desktop client and the web app.
+fn test_studio_steps() -> result<unit> {
+    let base = studio_seed()?;
+    test.expect(is_err(command(base,"break")),"cannot split before field zero");
+    let selected = choose_row(base,1)?;
+    let split = command(selected,"break")?;
+    let plan = split.book.current.plan;
+    test.equal(forms.page_breaks(plan),[1]);
+    test.equal(forms.rules(plan),forms.rules(base.saved));
+    let previous = command(split,"undo")?;
+    test.equal(previous.book.current.plan,base.saved);
+    test.equal(command(previous,"redo")?.book.current.plan,plan);
+    test.equal(command(split,"break")?.book.current.plan,base.saved);
+    let last = command(command(split,"add.toggle")?,"break")?;
+    test.equal(forms.page_breaks(last.book.current.plan),[1,2]);
+    let joined = command(choose_row(last,1)?,"break")?;
+    test.equal(forms.page_breaks(joined.book.current.plan),[2]);
+    let again = command(joined,"break")?;
+    test.equal(again.book.current.plan,last.book.current.plan);
+    test.expect(is_err(command(again,"remove")),"keep fields referenced by rules");
+    let fewer = command(choose_row(again,2)?,"remove")?;
+    test.equal(fewer.book.current.plan,plan);
+    ok(())
+}
+
+// An earlier page should never display a successful final submission.
+fn test_studio_preview_navigation() -> result<unit> {
+    let plan = command(choose_row(studio_seed()?,1)?,"break")?;
+    let preview = command(plan,"preview")?;
+    let some(first) = preview.preview else { return err("missing preview"); };
+    let next = ui.view_step(first,ui.pointer(330,620,true,false,true))?;
+    test.equal(ui.form_position(ui.view_panel(next)),(1,2));
+    let ready = ui.view_step(next,ui.pointer(440,620,true,false,true))?;
+    let complete = preview_status(preview,next,ready);
+    test.equal(complete.message,"All checks passed. Preview did not submit any data.");
+    let earlier = ui.view_step(ready,ui.pointer(330,620,true,false,true))?;
+    test.equal(ui.form_position(ui.view_panel(earlier)),(0,2));
+    let back = preview_status(complete,ready,earlier);
+    test.equal(back.message,"Preview changes are temporary.");
+    test.equal(back.book.current,plan.book.current);
     ok(())
 }

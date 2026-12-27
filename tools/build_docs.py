@@ -474,7 +474,7 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                  "ui": [(ROOT / "core/ui/ui.rv").read_text(), (ROOT / "core/ui/ui_view.rv").read_text(), (ROOT / "core/ui/ui_overlay.rv").read_text(), (ROOT / "core/ui/ui_canvas.rv").read_text(), (ROOT / "core/ui/ui_input.rv").read_text()],
                  "datagrid": [(ROOT / "core/datagrid/datagrid.rv").read_text(), (ROOT / "core/datagrid/datagrid_edits.rv").read_text()],
                  "layout": [(ROOT / "core/layout/layout.rv").read_text()],
-                 "forms": [(ROOT / "core/forms/forms.rv").read_text(), (ROOT / "core/forms/forms_review.rv").read_text(), (ROOT / "core/forms/forms_design.rv").read_text()],
+                 "forms": [(ROOT / "core/forms/forms.rv").read_text(), (ROOT / "core/forms/forms_review.rv").read_text(), (ROOT / "core/forms/forms_design.rv").read_text(), (ROOT / "core/forms/forms_pages.rv").read_text()],
                  "navigation": [(ROOT / "core/navigation/navigation.rv").read_text()],
                  "autodiff": [core_source(part).read_text()
                               for part in ("autodiff", "autodiff_ops", "autodiff_recurrent", "autodiff_lora")],

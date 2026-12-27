@@ -133,7 +133,9 @@ fn apply_sheet(Editor s) -> result<Editor> {
     }
     let items = fields_of(page.plan);
     let next = if s.sheet == Sheet::Form {
-        forms.design(forms.value(data,"title")?,forms.value(data,"button")?,items,forms.rules(page.plan))?
+        let header = forms.design(forms.value(data,"title")?,forms.value(data,"button")?,
+            items,forms.rules(page.plan))?;
+        forms.with_page_breaks(header,forms.page_breaks(page.plan))?
     } else {
         let item = items[page.field];
         forms.replace_field(page.plan,item.name,read_field(item,data)?)?

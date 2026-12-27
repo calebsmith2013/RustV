@@ -6,7 +6,7 @@ Build a point-and-click panel. Import with `use std ui;`.
 
 | Task | Start with |
 | --- | --- |
-| Open a saved form | `ui.form_view`, `ui.design_panel` |
+| Open a saved form | `ui.form_view`, `ui.form_position`, `ui.design_panel` |
 | Validate before saving | `ui.control`, `ui.submit`, `ui.panel` |
 | Capture the pointer | `ui.fields`, `ui.button`, `ui.pointer` |
 | Disable a control during a save | `ui.enabled`, `ui.enable`, `ui.view_enable` |
@@ -28,6 +28,8 @@ Build a point-and-click panel. Import with `use std ui;`.
 The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
+
+[Keyboard and pointer navigation on paged forms](../../tests/contracts/stdlib/forms_pages.rv) runs in `stdlib.forms_pages`.
 
 [`stdlib.ui`](../../tests/contracts/stdlib/ui.rv) · [`stdlib.ui_view`](../../tests/contracts/stdlib/ui_view.rv) · [`stdlib.ui_canvas`](../../tests/contracts/stdlib/ui_canvas.rv) · [`stdlib.ui_input`](../../tests/contracts/stdlib/ui_input.rv)
 

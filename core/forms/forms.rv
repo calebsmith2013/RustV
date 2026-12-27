@@ -477,7 +477,12 @@ fn pairs(Form form) -> result<list<(text, text)>> {
 }
 
 // Apply a complete list of pairs and show all validation messages.
-fn bind(mut Form form, list<(text, text)> values) -> result<Form> {
+fn bind(Form form, list<(text, text)> values) -> result<Form> {
+    ok(submit(_bind_values(form,values)?))
+}
+
+// Bind without revealing validation messages on pages still to come.
+fn _bind_values(mut Form form, list<(text, text)> values) -> result<Form> {
     let mut seen = set<text>();
     form.faults = map<text, text>();
     for i, f in form.fields {
@@ -500,5 +505,5 @@ fn bind(mut Form form, list<(text, text)> values) -> result<Form> {
         set_insert(seen, name);
         form.draft[i] = _normalize(form.fields[i], value);
     }
-    ok(submit(form))
+    ok(form)
 }

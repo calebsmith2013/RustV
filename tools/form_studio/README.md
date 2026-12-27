@@ -13,6 +13,11 @@ Each project gets one application entry point and an independent
 | [events.rv](events.rv) | The application's `on_submit` function receives validated values. |
 | [layout.form](layout.form) | The ordered fields, labels, defaults and rules for the workshop example. |
 
+Select a field after the first and choose **Start page**. Use **Preview**
+to move between steps. The desktop app keeps a draft in memory. The web
+app sends the other pages' values back as hidden fields. Use public
+sample data. Only a successful final check calls `on_submit`.
+
 The app embeds its layout. Rebuild it after edits. The editor starts
 from the file on disk and never rewrites the callback. Run
 `make check-form-studio` from the repository root with both engine

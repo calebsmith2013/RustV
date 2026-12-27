@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A page is a half-open range of the design's ordered fields. Navigation
+// never discards another page's values or treats a hidden field as trusted.
+use std text;
+
+eq struct PageStep(Form data, int page, option<text> invalid, bool complete);
+
+// Set all page boundaries at once. Each index starts a new page before
+// that field. Page zero always starts at field zero.
+fn with_page_breaks(mut Design plan, list<int> starts) -> result<Design> {
+    let count = list_len(plan.blank.fields);
+    if list_len(starts) > count { return err("too many page breaks"); }
+    let mut previous = 0;
+    for at in starts {
+        if at <= previous || at >= count { return err("expected increasing page breaks between fields"); }
+        previous = at;
+    }
+    plan.breaks = starts;
+    ok(plan)
+}
+
+// Read the zero-based field positions that start pages after the first.
+fn page_breaks(Design plan) -> list<int> { plan.breaks }
+
+// Empty designs and designs without a break each have one page.
+fn page_count(Design plan) -> int { list_len(plan.breaks) + 1 }
+
+// Return the first field index and exclusive end index of a zero-based page.
+fn page_range(Design plan, int page) -> result<(int,int)> {
+    let n = list_len(plan.breaks);
+    if page > n { return err("unknown form page"); }
+    let first = if page == 0 { 0 } else { plan.breaks[page - 1] };
+    let end = if page == n { list_len(plan.blank.fields) } else { plan.breaks[page] };
+    ok((first,end))
+}
+
+// Locate a field after reorder, insertion or deletion.
+fn page_for(Design plan, text name) -> result<int> {
+    let at = _index(plan.blank,name)?;
+    let mut page = 0;
+    for start in plan.breaks {
+        if at < start { break; }
+        page += 1;
+    }
+    ok(page)
+}
+
+// Keep inserted fields with the item they precede. A deletion can empty
+// a page, including the first or last. Coalesce its adjacent boundaries.
+fn _adjust_breaks(list<int> starts, int at, int count, bool adding) -> list<int> {
+    let mut out = list<int>();
+    let mut previous = 0;
+    for cut in starts {
+        let next = if cut <= at { cut } else if adding { cut + 1 } else { cut - 1 };
+        if next > previous && next < count {
+            push(out,next);
+            previous = next;
+        }
+    }
+    out
+}
+
+// Going back retains even invalid drafts. Continue checks only the
+// visible controls. Final submission checks every field and relation,
+// then routes a failure to its field's page in declaration order.
+fn advance_page(Design plan, mut Form data, int page, bool back) -> result<PageStep> {
+    if data.fields != plan.blank.fields { return err("form does not match the design"); }
+    let (first,end) = page_range(plan,page)?;
+    if back {
+        if page == 0 { return err("already at the first page"); }
+        return ok(PageStep(data,page - 1,none(),false));
+    }
+    if page + 1 < page_count(plan) {
+        let mut invalid = none::<text>();
+        for i in first..end {
+            let item = data.fields[i];
+            if !set_contains(data.inactive,item.name) {
+                set_insert(data.visited,item.name);
+                if invalid == none() && _problem(item,data.draft[i]) != "" { invalid = some(item.name); }
+            }
+        }
+        let next = if invalid == none() { page + 1 } else { page };
+        return ok(PageStep(data,next,invalid,false));
+    }
+    data = apply_rules(submit(data),plan.rules)?;
+    if let some(issue) = list_first(issues(data)) {
+        return ok(PageStep(data,page_for(plan,issue.name)?,some(issue.name),false));
+    }
+    ok(PageStep(data,page,none(),true))
+}
+
+// Read one submission from html.form_page. The page index and all
+// retained drafts are untrusted input. Require one value per hidden field
+// so a truncated request cannot silently clear earlier or later answers.
+fn bind_page(Design plan, list<(text,text)> values) -> result<PageStep> {
+    if page_count(plan) == 1 {
+        return advance_page(plan,_bind_values(plan.blank,values)?,0,false);
+    }
+    let mut page = none::<int>();
+    let mut back = false;
+    let mut pairs = list<(text,text)>();
+    let mut retained = set<text>();
+    for (name,value) in values {
+        if name == "@page" {
+            if page != none() || text.byte_len(value) > 4 { return err("invalid page index"); }
+            let index = _design_count(value)?;
+            if int_text(index) != value { return err("invalid page index"); }
+            page = some(index);
+        } else if name == "@back" {
+            if back || value != "1" { return err("invalid back button"); }
+            back = true;
+        } else if let some(key) = text.strip_prefix(name,"@keep.") {
+            if !set_insert(retained,key) { return err("duplicate retained field"); }
+            push(pairs,(key,value));
+        } else {
+            push(pairs,(name,value));
+        }
+    }
+    let index = option_ok_or(page,"missing page index")?;
+    let (first,end) = page_range(plan,index)?;
+    for i,item in plan.blank.fields {
+        if (i < first || i >= end) != set_contains(retained,item.name) {
+            return err("wrong retained form fields");
+        }
+    }
+    advance_page(plan,_bind_values(plan.blank,pairs)?,index,back)
+}

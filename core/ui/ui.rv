@@ -18,10 +18,11 @@ copy enum Key {
 eq struct Control(text name, Role role, text caption, layout.Rect bounds);
 eq struct Event(bool pointer, bool inside, int x, int y, bool pressed, bool down,
     bool released, option<int> caret, Key key, bool shift, bool word, text committed);
+eq struct _Pages(forms.Design plan, layout.Rect bounds, int index);
 eq struct Panel(private forms.Form data, private list<Control> items,
     private map<text, int> index, private set<text> inactive, private text focus, private text hover,
     private text capture, private int anchor, private int caret, private text action,
-    private list<forms.Rule> rules);
+    private list<forms.Rule> rules, private option<_Pages> pages);
 eq struct Line(text value, int start, int left, int right, option<int> caret);
 
 // Place a named form field in a rectangle. The field supplies the type, label, hint and
@@ -58,6 +59,12 @@ fn reset(text name, text caption, layout.Rect bounds) -> Control {
 
 // Validate a panel with unique control names, nonempty bounds and one control per form field.
 fn panel(forms.Form data, list<Control> items) -> result<Panel> {
+    _range_panel(data,items,0,list_len(forms.fields(data)))
+}
+
+// A built-in form page displays one contiguous range but owns the full
+// model. Ordinary panels continue to require a control for every field.
+fn _range_panel(forms.Form data, list<Control> items, int first, int end) -> result<Panel> {
     let mut index = map<text, int>();
     let mut default_button = false;
     for i, item in items {
@@ -82,12 +89,14 @@ fn panel(forms.Form data, list<Control> items) -> result<Panel> {
         }
         put(index, item.name, i);
     }
-    for f in forms.fields(data) {
-        if !map_contains(index, f.name) {
-            return err(f"missing control for {f.name}");
+    for i,f in forms.fields(data) {
+        if i >= first && i < end {
+            if !map_contains(index, f.name) { return err(f"missing control for {f.name}"); }
+        } else if map_contains(index, f.name) {
+            return err(f"unexpected control for {f.name}");
         }
     }
-    ok(Panel(data, items, index, set<text>(), "", "", "", 0, 0, "", []))
+    ok(Panel(data, items, index, set<text>(), "", "", "", 0, 0, "", [],none()))
 }
 
 // Start a form at its saved defaults and check its relations on every
@@ -240,6 +249,7 @@ fn focus(mut Panel p, option<text> target) -> result<Panel> {
 
 // Validate a replacement form and control list.
 fn replace(Panel previous, forms.Form data, list<Control> items) -> result<Panel> {
+    if is_some(previous.pages) { return err("rebuild a paged form from its design"); }
     let mut p = panel(data, items)?;
     // A replacement cannot silently drop a validation rule. A renamed
     // or removed endpoint needs a new design panel.
@@ -437,6 +447,7 @@ fn _activate(mut Panel p, Control item, bool backwards) -> result<Panel> {
             return _move_choice(p, f, backwards, false);
         }
     } else {
+        if let some(pages) = p.pages { return _turn_page(p,pages,item); }
         if item.role == Role::Submit {
             p.data = forms.submit(p.data);
             if list_len(p.rules) != 0 { p.data = forms.apply_rules(p.data,p.rules)?; }

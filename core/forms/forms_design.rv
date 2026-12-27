@@ -4,7 +4,8 @@
 use std source as literal;
 use std text;
 
-eq struct Design(private text title, private text caption, private Form blank, private list<Rule> rules);
+eq struct Design(private text title, private text caption, private Form blank, private list<Rule> rules,
+    private list<int> breaks);
 
 // Check headings, field defaults and rule destinations. A required control
 // may start out empty and a rule may still need input to become true.
@@ -14,7 +15,7 @@ fn design(text title, text caption, list<Field> controls, list<Rule> rules) -> r
     }
     let blank = create(controls)?;
     apply_rules(blank,rules)?;
-    ok(Design(title,caption,blank,rules))
+    ok(Design(title,caption,blank,rules,[]))
 }
 
 // Read the title and the default submit button caption, in that order.
@@ -52,15 +53,16 @@ fn _splice(list<Field> source, option<int> omit, int at, Field item) -> list<Fie
     out
 }
 
-// Insert before the zero-based position, or append at the field count.
+// Insert on the following field's page, or append to the last page.
 fn insert_field(mut Design plan, int at, Field item) -> result<Design> {
     let source = plan.blank.fields;
     if at > list_len(source) { return err("invalid insertion position"); }
     plan.blank = create(_splice(source,none(),at,item))?;
+    plan.breaks = _adjust_breaks(plan.breaks,at,list_len(plan.blank.fields),true);
     ok(plan)
 }
 
-// Move a field to a zero-based final position and preserve rule order.
+// Move a field to a zero-based final position and preserve page sizes and rule order.
 fn move_field(mut Design plan, text name, int at) -> result<Design> {
     let old = _index(plan.blank,name)?;
     let source = plan.blank.fields;
@@ -83,10 +85,11 @@ fn replace_field(Design plan, text name, Field item) -> result<Design> {
         let second = if rule.second == name { item.name } else { rule.second };
         push(rules,Rule(first,rule.relation,second,rule.message));
     }
-    design(plan.title,plan.caption,source,rules)
+    with_page_breaks(design(plan.title,plan.caption,source,rules)?,plan.breaks)
 }
 
 // Remove a field only after its dependent rules have been removed.
+// Drop the page as well when that was its only field.
 fn remove_field(mut Design plan, text name) -> result<Design> {
     let at = _index(plan.blank,name)?;
     for rule in plan.rules {
@@ -99,6 +102,7 @@ fn remove_field(mut Design plan, text name) -> result<Design> {
         if i != at { push(keep,control); }
     }
     plan.blank = create(keep)?;
+    plan.breaks = _adjust_breaks(plan.breaks,at,list_len(keep),false);
     ok(plan)
 }
 
@@ -145,13 +149,17 @@ fn _shape_limit(text raw) -> result<unit> {
     ok(())
 }
 
+// Keep the version-one encoding unless a page boundary needs version two.
 // Store ordered tab-separated rows with RustV string literals for every
 // free-text value. The header counts guard against truncation. Neither
 // reading nor writing a definition compiles the contents as program code.
 fn encode_design(Design plan) -> result<text> {
     let fields = plan.blank.fields;
-    let mut rows = [text_join(["form","1",int_text(list_len(fields)),int_text(list_len(plan.rules)),
-        literal.quote(plan.title),literal.quote(plan.caption)],"\t")];
+    let split = list_len(plan.breaks) != 0;
+    let mut header = ["form",if split { "2" } else { "1" },int_text(list_len(fields)),
+        int_text(list_len(plan.rules)),literal.quote(plan.title),literal.quote(plan.caption)];
+    if split { push(header,int_text(list_len(plan.breaks))); }
+    let mut rows = [text_join(header,"\t")];
     let mut size = text.byte_len(rows[0]) + 1;
     for item in fields {
         if text.byte_len(item.label) > 1048576 || text.byte_len(item.hint) > 1048576 ||
@@ -176,6 +184,12 @@ fn encode_design(Design plan) -> result<text> {
     for rule in plan.rules {
         let row = text_join(["rule",_relation_token(rule.relation),literal.quote(rule.first),
             literal.quote(rule.second),literal.quote(rule.message)],"\t");
+        size += text.byte_len(row) + 1;
+        if size > 1048576 { return err("form design exceeds 1 MiB"); }
+        push(rows,row);
+    }
+    for cut in plan.breaks {
+        let row = "page\t" + int_text(cut);
         size += text.byte_len(row) + 1;
         if size > 1048576 { return err("form design exceeds 1 MiB"); }
         push(rows,row);
@@ -243,14 +257,18 @@ fn _design_field(list<text> rows, int at) -> result<(Field,int)> {
     ok((item,at + 1 + count))
 }
 
-// Load at most 1 MiB of version-one text and revalidate the whole definition.
+// Load at most 1 MiB of single-page or paged text and validate the whole definition.
 // No draft values, interaction state or application code are read from it.
 fn decode_design(text raw) -> result<Design> {
     _shape_limit(raw)?;
     let rows = text.lines(raw);
     if list_len(rows) > 65536 { return err("too many form design rows"); }
-    let header = _design_row(rows,0,"form",6)?;
-    if header[1] != "1" { return err("unsupported form design version"); }
+    if list_len(rows) == 0 { return err("missing form header"); }
+    let split = text.starts_with(rows[0],"form\t2\t");
+    let header = _design_row(rows,0,"form",if split { 7 } else { 6 })?;
+    if !split && header[1] != "1" { return err("unsupported form design version"); }
+    let cuts = if split { _design_count(header[6])? } else { 0 };
+    if split && cuts == 0 { return err("missing form page breaks"); }
     let field_count = _design_count(header[2])?;
     let rule_count = _design_count(header[3])?;
     let title = literal.unquote(header[4])?;
@@ -269,6 +287,12 @@ fn decode_design(text raw) -> result<Design> {
             literal.unquote(row[3])?,literal.unquote(row[4])?));
         at += 1;
     }
+    let mut starts = list<int>();
+    for _ in 0..cuts {
+        let row = _design_row(rows,at,"page",2)?;
+        push(starts,_design_count(row[1])?);
+        at += 1;
+    }
     if at != list_len(rows) { return err("trailing form design rows"); }
-    design(title,caption,controls,rules)
+    with_page_breaks(design(title,caption,controls,rules)?,starts)
 }

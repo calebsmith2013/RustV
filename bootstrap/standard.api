@@ -904,10 +904,12 @@ firmware	size	int	firmware.Memory
 firmware	uf2	result<bytes>	firmware.Memory	option<int>	int
 forms	Issue	forms.Issue	text	text
 forms	Rule	forms.Rule	text	forms.Relation	text	text
+forms	advance_page	result<forms.PageStep>	forms.Design	forms.Form	int	bool
 forms	apply_rules	result<forms.Form>	forms.Form	list<forms.Rule>
 forms	approved	bool	forms.Review	forms.Form
 forms	bind	result<forms.Form>	forms.Form	list<(text, text)>
 forms	bind_design	result<forms.Form>	forms.Design	list<(text, text)>
+forms	bind_page	result<forms.PageStep>	forms.Design	list<(text, text)>
 forms	changes	list<text>	forms.Form
 forms	checked	result<bool>	forms.Form	text
 forms	choice	forms.Field	text	text	text	list<(text, text)>
@@ -935,6 +937,10 @@ forms	memo	forms.Field	text	text	text	int
 forms	message	option<text>	forms.Form	text
 forms	move_field	result<forms.Design>	forms.Design	text	int
 forms	number	result<int>	forms.Form	text
+forms	page_breaks	list<int>	forms.Design
+forms	page_count	int	forms.Design
+forms	page_for	result<int>	forms.Design	text
+forms	page_range	result<(int, int)>	forms.Design	int
 forms	pairs	result<list<(text, text)>>	forms.Form
 forms	recheck	result<forms.Review>	forms.Review	forms.Form
 forms	reject	result<forms.Form>	forms.Form	text	text
@@ -953,6 +959,7 @@ forms	toggle	forms.Field	text	text	bool
 forms	touch	result<forms.Form>	forms.Form	text
 forms	valid	bool	forms.Form
 forms	value	result<text>	forms.Form	text
+forms	with_page_breaks	result<forms.Design>	forms.Design	list<int>
 forms	with_rules	result<forms.Design>	forms.Design	list<forms.Rule>
 fs	append_os	path	path	path
 fs	application_dir	result<path>
@@ -1206,6 +1213,7 @@ html	escape	text	text
 html	field	result<html.Markup>	forms.Form	text	text
 html	file_input	result<html.Markup>	text	text	text	list<text>	bool	bool
 html	form	result<html.Markup>	forms.Form	text	text	text
+html	form_page	result<html.Markup>	forms.Design	forms.Form	int	text	text
 html	image	result<html.Markup>	text	text	int	int
 html	join	html.Markup	list<html.Markup>
 html	link	result<html.Markup>	text	text
@@ -3294,6 +3302,7 @@ ui	fit_canvas	result<ui.Canvas>	layout.Rect	layout.Size
 ui	focus	result<ui.Panel>	ui.Panel	option<text>
 ui	focus_issue	result<ui.Panel>	ui.Panel
 ui	focused	option<text>	ui.Panel
+ui	form_position	(int, int)	ui.Panel
 ui	form_view	result<ui.View>	forms.Design	layout.Rect
 ui	front	ui.Layer	ui.Desktop
 ui	hit	option<text>	ui.Panel	int	int

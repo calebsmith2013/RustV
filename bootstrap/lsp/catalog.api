@@ -796,10 +796,12 @@ args	firmware.size	data
 args	firmware.uf2	data	family	payload
 args	forms.Issue	name	message
 args	forms.Rule	first	relation	second	message
+args	forms.advance_page	plan	data	page	back
 args	forms.apply_rules	form	rules
 args	forms.approved	current	draft
 args	forms.bind	form	values
 args	forms.bind_design	plan	values
+args	forms.bind_page	plan	values
 args	forms.changes	form
 args	forms.checked	form	name
 args	forms.choice	name	label	initial	choices
@@ -827,6 +829,10 @@ args	forms.memo	name	label	initial	limit
 args	forms.message	form	name
 args	forms.move_field	plan	name	at
 args	forms.number	form	name
+args	forms.page_breaks	plan
+args	forms.page_count	plan
+args	forms.page_for	plan	name
+args	forms.page_range	plan	page
 args	forms.pairs	form
 args	forms.recheck	previous	form
 args	forms.reject	form	name	message
@@ -845,6 +851,7 @@ args	forms.toggle	name	label	initial
 args	forms.touch	form	name
 args	forms.valid	form
 args	forms.value	form	name
+args	forms.with_page_breaks	plan	starts
 args	forms.with_rules	plan	rules
 args	fs.append_os	value	suffix
 args	fs.application_dir
@@ -1109,6 +1116,7 @@ args	html.escape	value
 args	html.field	data	name	prefix
 args	html.file_input	id	name	label	accept	multiple	required
 args	html.form	data	id	action	submit_label
+args	html.form_page	plan	data	page	id	action
 args	html.image	address	alternative	width	height
 args	html.join	children
 args	html.link	address	caption
@@ -3283,6 +3291,7 @@ args	ui.fit_canvas	window	source
 args	ui.focus	p	target
 args	ui.focus_issue	p
 args	ui.focused	p
+args	ui.form_position	p
 args	ui.form_view	plan	bounds
 args	ui.front	d
 args	ui.hit	p	x	y

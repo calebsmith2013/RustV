@@ -730,6 +730,14 @@ date. Preview runs validation without calling your application. Return
 to the editor with **Back to design**. **Undo** and **Redo** cover the last
 32 applied changes. Use **Reset** for unapplied properties.
 
+To ask for dates on a second page, select **First day** in the field
+list and choose **Start page**. Try **Preview** again. Enter a name,
+choose **Continue**, change a date and go **Back**. Both pages keep your
+changes. To merge the pages, select **First day** and choose **Join pages**.
+A layout with page breaks needs a compiler and designer that support the
+[version-two format](api/forms.md#design-a-reusable-form). Joining every page
+restores version one.
+
 Choose **Save** or press Ctrl+S before closing. Run `rustv run` from the
 same directory to start the app. Open `rustv run designer` again to keep
 editing. Only `layout.form` changes on save. If another window saved a
@@ -752,6 +760,9 @@ Open the exact address printed by the program. It listens on a random
 loopback port and accepts submissions from that origin. The server
 renders [HTML controls](api/html.md) and rechecks every submission.
 A failed rule returns HTTP 422 with the draft values and field messages.
+For a [multi-page signup](api/forms.md#split-a-form-into-steps), the browser
+sends earlier answers back as editable hidden fields. Keep private values on
+the server. Both apps check every page before calling `on_submit`.
 Stop the local server with Ctrl+C. Rebuild or restart either app after
 changing an embedded layout.
 

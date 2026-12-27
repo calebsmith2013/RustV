@@ -31,6 +31,9 @@ fn toolbar(Editor s) -> list<Tool> {
     for i,(kind,caption) in palette() {
         push(items,tool("add."+kind,"+  "+caption,20,140+i*54,164,n < 4096));
     }
+    let split = list_contains(forms.page_breaks(page.plan),page.field);
+    push(items,tool("break",if split { "Join pages" } else { "Start page" },
+        20,612,164,field && page.field > 0 && page.field < n));
     if rule {
         push(items,tool("prev","Previous",246,604,108,page.rule > 0));
         push(items,tool("next","Next",362,604,80,page.rule < count));
@@ -72,12 +75,32 @@ fn scroll_rows(mut Editor s, bool back) -> Editor {
     s
 }
 
+// Split before the selected field, or remove its existing page break.
+// Store a single edit so Undo restores the entire layout.
+fn toggle_page(Editor s) -> result<Editor> {
+    let mut page = s.book.current;
+    let at = page.field;
+    if s.sheet != Sheet::Field || at == 0 || at >= list_len(fields_of(page.plan)) {
+        return err("Select a field after the first one.");
+    }
+    let mut starts = list<int>();
+    let mut handled = false;
+    for cut in forms.page_breaks(page.plan) {
+        if !handled && at < cut { push(starts,at); handled = true; }
+        if cut == at { handled = true; } else { push(starts,cut); }
+    }
+    if !handled { push(starts,at); }
+    page.plan = forms.with_page_breaks(page.plan,starts)?;
+    commit_page(s,page,Sheet::Field)
+}
+
 fn command(mut Editor s, text key) -> result<Editor> {
     if key == "close" { return inspect(s,s.sheet); }
     if key == "earlier" || key == "later" { return ok(scroll_rows(s,key == "earlier")); }
     if key == "apply" { return apply_sheet(s); }
     if pending(s) { return err("Apply the properties or press Reset before changing the design."); }
     let mut page = s.book.current;
+    if key == "break" { return toggle_page(s); }
     if key == "save" { return save_layout(s,path(".")); }
     if key == "undo" || key == "redo" {
         s.book = if key == "undo" { history.undo(s.book) } else { history.redo(s.book) };
@@ -132,17 +155,25 @@ fn recover(Editor last, result<Editor> change) -> Editor {
 
 // Run validation in a fresh draft. The project callback is deliberately
 // outside this directory and can only be invoked by the finished app.
-fn preview_event(mut Editor s, ui.View view, art.Input e) -> result<Editor> {
+fn preview_event(Editor s, ui.View view, art.Input e) -> result<Editor> {
     let after = art.view_input(view,e)?;
+    ok(preview_status(s,view,after))
+}
+
+// Leaving the final page also clears the previous success message when
+// the visitor navigates without changing any of the field values.
+fn preview_status(mut Editor s, ui.View view, ui.View after) -> Editor {
+    let before = ui.view_panel(view);
     let panel = ui.view_panel(after);
-    if ui.model(panel) != ui.model(ui.view_panel(view)) || ui.action(panel) == some("@reset") {
+    if ui.model(panel) != ui.model(before) || ui.form_position(panel) != ui.form_position(before) ||
+        ui.action(panel) == some("@reset") {
         s = note(s,"Preview changes are temporary.",false);
     }
     if ui.action(panel) == some("@submit") {
         s = note(s,"All checks passed. Preview did not submit any data.",false);
     }
     s.preview = some(after);
-    ok(s)
+    s
 }
 
 fn interact(mut Editor s, art.Input e) -> result<Editor> {

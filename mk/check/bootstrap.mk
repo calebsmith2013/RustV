@@ -217,7 +217,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/ui.rs build/ui-stage2.rs
 	build/rustv2 emit-module --sdk-module layout core/layout/layout.rv -o build/layout-stage2.rs
 	cmp build/layout.rs build/layout-stage2.rs
-	build/rustv2 emit-module --sdk-module forms core/forms/forms.rv core/forms/forms_review.rv core/forms/forms_design.rv -o build/forms-stage2.rs
+	build/rustv2 emit-module --sdk-module forms core/forms/forms.rv core/forms/forms_review.rv core/forms/forms_design.rv core/forms/forms_pages.rv -o build/forms-stage2.rs
 	cmp build/forms.rs build/forms-stage2.rs
 	build/rustv2 emit-module --sdk-module navigation core/navigation/navigation.rv -o build/navigation-stage2.rs
 	cmp build/navigation.rs build/navigation-stage2.rs
