@@ -220,3 +220,33 @@ fn constrain_read(int pos, int source, OperandRead access,
         }
     }
 }
+
+copy enum ConstraintSlot { Ignore, Fill(int), Append }
+
+// Constructors, closures and branches reserve a position before their
+// contents. Only the original expression may fill it, and only once.
+// A later read of the same result must get its own diagnostic position.
+fn constraint_slot(int pos, int expected, int actual,
+                   mut fn(int) -> option<(int,int)> reserved,
+                   mut fn(int) -> int previous) -> ConstraintSlot {
+    if expected==actual || expected==0 || actual==0 { return ConstraintSlot::Ignore; }
+    if let some((start,edge)) = reserved(actual) {
+        if pos==start && previous(edge)==0 { return ConstraintSlot::Fill(edge); }
+    }
+    ConstraintSlot::Append
+}
+
+// Count all supplied arguments, including opaque inputs. A single input
+// to a later named parameter cannot specialize a unary conversion. Record
+// a declaration only if the argument introduced a constraint.
+fn constrain_argument(int supplied, int parameter, int pos,
+                      int expected, int actual, bool declared,
+                      mut fn(int,int,int) -> option<int> constrain)
+                      -> (int,bool,option<int>) {
+    let count = supplied+1;
+    let unary = count==1 && parameter==0;
+    if expected==0 { return (count,unary,none()); }
+    let edge = constrain(pos,expected,actual);
+    if declared { return (count,unary,edge); }
+    (count,unary,none())
+}

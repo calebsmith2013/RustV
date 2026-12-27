@@ -805,9 +805,27 @@ impl Graph {
     }
 
     fn constrain(&mut self, pos: usize, expected: Id, actual: Id) -> Option<usize> {
+        #[cfg(rv_scanner)]
+        {
+            use super::scanner::{rv_constraint_slot, rv_ConstraintSlot::*};
+            match rv_constraint_slot(
+                pos as u64, expected, actual,
+                |id| self.initializers.get(&id).map(|&(at, edge)| (at as u64, edge as u64)),
+                |edge| self.edges[edge as usize].expected,
+            ) {
+                v_Ignore => return None,
+                v_Fill(edge) => {
+                    self.edges[edge as usize].expected = expected;
+                    return Some(edge as usize);
+                }
+                v_Append => {}
+            }
+        }
+        #[cfg(not(rv_scanner))]
         if expected == actual || expected == UNKNOWN || actual == UNKNOWN {
             return None;
         }
+        #[cfg(not(rv_scanner))]
         if let Some((start, edge)) = self.initializers.get(&actual) {
             if pos == *start && self.edges[*edge].expected == UNKNOWN {
                 self.edges[*edge].expected = expected;
@@ -835,6 +853,22 @@ impl Graph {
         }
     }
 
+    #[cfg(rv_scanner)]
+    pub fn argument(&mut self, call: &mut Call, input: Argument, definition: Option<Definition>) {
+        let actual = input.actual;
+        let (count, unary, link) = super::scanner::rv_constrain_argument(
+            call.count as u64, input.parameter as u64, actual.token as u64,
+            input.expected, actual.ty, definition.is_some(),
+            |at, expected, ty| self.constrain(at as usize, expected, ty).map(|edge| edge as u64),
+        );
+        call.count = count as usize;
+        call.unary = unary.then_some(actual);
+        if let (Some(edge), Some(declaration)) = (link, definition) {
+            self.calls.insert(edge as usize, (call.site, declaration));
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn argument(&mut self, call: &mut Call, input: Argument, definition: Option<Definition>) {
         let actual = input.actual;
         call.count += 1;

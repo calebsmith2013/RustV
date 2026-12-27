@@ -569,3 +569,71 @@ fn test_compiler_read_types() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_constraint_order() -> result<unit> {
+    trials(|n| {
+        let pos = 1+draw(n,0)%500;
+        let id = 2+draw(n,1)%100;
+        let edge = draw(n,2)%100;
+        for (expected,actual) in [(id,id),(0,id),(id,0),(0,0),(1,id)] {
+            for present in [true,false] {
+                for start in [pos,pos+1] {
+                    for old in [0,id] {
+                        let mut queries = list<int>();
+                        let mut reads = list<int>();
+                        let target = constraint_slot(pos,expected,actual,|value| {
+                            push(queries,value);
+                            if present { some((start,edge)) } else { none() }
+                        },|slot| { push(reads,slot); old });
+                        if expected!=1 {
+                            test.equal(target,ConstraintSlot::Ignore);
+                            test.equal(list_len(queries),0);
+                            test.equal(list_len(reads),0);
+                        } else {
+                            test.equal(queries,[actual]);
+                            if present && start==pos {
+                                test.equal(reads,[edge]);
+                                let want = if old==0 { ConstraintSlot::Fill(edge) }
+                                           else { ConstraintSlot::Append };
+                                test.equal(target,want);
+                            } else {
+                                test.equal(list_len(reads),0);
+                                test.equal(target,ConstraintSlot::Append);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_argument_edges() -> result<unit> {
+    trials(|n| {
+        let pos = 1+draw(n,0)%500;
+        let id = 2+draw(n,1)%100;
+        let edge = draw(n,2)%100;
+        for supplied in [0,1+draw(n,3)%50] {
+            for parameter in [0,1+draw(n,4)%50] {
+                for declared in [true,false] {
+                    for expected in [0,1,id] {
+                        let mut seen = list<(int,int,int)>();
+                        let (count,unary,link) = constrain_argument(
+                            supplied,parameter,pos,expected,id,declared,|at,left,right| {
+                                push(seen,(at,left,right));
+                                if left==right { none() } else { some(edge) }
+                            });
+                        test.equal(count,supplied+1);
+                        test.equal(unary,parameter==0 && supplied==0);
+                        if expected==0 { test.equal(list_len(seen),0); }
+                        else { test.equal(seen,[(pos,expected,id)]); }
+                        let want = if declared && expected==1 { some(edge) } else { none() };
+                        test.equal(link,want);
+                    }
+                }
+            }
+        }
+        ok(())
+    })
+}
