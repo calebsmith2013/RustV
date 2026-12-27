@@ -359,7 +359,7 @@ FRAGMENTS = {
                         ("struct Decoded(", None)),
     "xml": (("use std bytes ", "host fn text_data("), ("struct Item(", "fn elements(")),
     "zip_reader": (("use std bytes ", "host fn expand_file("), ("struct _Directory(", None)),
-    "zip_writer": (("use std bytes ", "host fn zip_name("), ("struct ZipFile(", None)),
+    "zip_writer": (("use std bytes ", "host fn compress_file("), ("struct ZipFile(", None)),
 }
 
 

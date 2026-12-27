@@ -13,6 +13,21 @@ struct _Sizes(int size, int stored, int offset, int disk);
 struct _Member(bytes name, int flags, int method, int check, _Sizes sizes);
 struct _Body(_Member member, int start, int end);
 
+// The kernel counts output beyond its scratch buffer. Trust the full
+// allocation only after the input and output extents both match.
+fn _zip_expand(int stored, int size,
+                mut fn(int) -> result<(int, int, int)> inflate) -> result<unit> {
+    let mut capacity = if size < 65536 { size } else { 65536 };
+    loop {
+        let (status, end, written) = inflate(capacity)?;
+        if status != 0 || end != stored || written != size {
+            return err("invalid ZIP DEFLATE payload");
+        }
+        if capacity == size { return ok(()); }
+        capacity = size;
+    }
+}
+
 // Callers have already checked the size of the enclosing record.
 fn _le16(bytes data, int at) -> int {
     byte_at(data, at) | (byte_at(data, at + 1) << 8)

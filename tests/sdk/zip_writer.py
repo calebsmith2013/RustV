@@ -60,6 +60,16 @@ def check_reader(program):
                ("note", b"an example" * 18000)]
     limit = sum(len(n.encode()) + len(d) for n, d in entries)
     verify_reader(program, fixture([]), [], limit=22)
+    for size in (65535, 65536, 65537):
+        sample = [("bytes", b"z" * size)]
+        packed = fixture(sample, method=ZIP_DEFLATED)
+        verify_reader(program, packed, sample, limit=size + 5)
+        # Change both headers so only decoding reveals the false length.
+        directory = packed.index(b"PK\x01\x02")
+        for declared in (size - 1, size + 1):
+            value = declared.to_bytes(4, "little")
+            changed = replace(replace(packed, 22, value), directory + 24, value)
+            verify_reader(program, changed, None, limit=declared + 5)
     for method in (ZIP_STORED, ZIP_DEFLATED):
         for stream in (True, False):
             for wide in (True, False):

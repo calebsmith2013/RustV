@@ -1309,9 +1309,12 @@ package needs only `rustv_std`.
 Traversal by increasing local offset detects duplicate and overlapping
 records and gaps. A separate index preserves directory order in the result.
 The checks bound both compressed and uncompressed bytes. `stdlib/packages/zip_writer/member.rv`
-adapts the borrowed RustV kernels. Its first inflation pass counts output
-even if the short buffer fills. Only a matching end position and exact
-decoded length permit a second pass with a larger allocation.
+adapts the borrowed RustV kernels. `_zip_expand` in the reader limits the
+first pass to 64 KiB. The kernel counts output even after that buffer fills.
+Only a matching end position and exact decoded length permit the second
+pass. It checks both counts again and propagates allocation errors. Run
+`python3 tools/contracts.py stdlib.library_archive --stage 2 --cases 256`
+to exercise this rule with simulated lengths up to the maximum integer.
 `test_zip_member_offsets` and `tests/sdk/zip_writer.py` cover round trips,
 streaming descriptors, ZIP64 fields and invalid archives.
 

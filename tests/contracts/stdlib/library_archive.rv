@@ -8,10 +8,10 @@ use sdk zip_writer;
 
 // Use a single stored DEFLATE block so the archive tests can inspect all
 // headers and payloads directly. The SDK tests also run the native codec.
-fn zip_name(text name) -> bytes { e.bytes(name) }
 fn check_file(bytes data) -> int { hash.crc32(data) }
 
-fn compress_file(bytes data) -> result<bytes> {
+fn compress_file(bytes data, int level) -> result<bytes> {
+    test.equal(level,6);
     let size = buf.len(data);
     if size > 65535 { return err("fixture needs multiple blocks"); }
     ok(buf.join([hex"01",e.uint_le(size,2)?,e.uint_le(65535-size,2)?,data],b""))
@@ -20,8 +20,48 @@ fn compress_file(bytes data) -> result<bytes> {
 fn expand_file(bytes data, int size) -> result<bytes> {
     if size > 65535 || buf.len(data) != size+5 { return err("stored block length"); }
     let raw = data[5..];
-    if compress_file(raw)? != data { return err("stored block header"); }
+    if compress_file(raw,6)? != data { return err("stored block header"); }
     ok(raw)
+}
+
+fn test_zip_expansion_budget() -> result<unit> {
+    trials(|n| {
+        let stored = draw(n,0)%4096;
+        for size in [0,1,65535,65536,65537,65537+draw(n,1)%1048576] {
+            let mut passes = list<int>();
+            _zip_expand(stored,size,|capacity| {
+                push(passes,capacity);
+                ok((0,stored,size))
+            })?;
+            let expected = if size > 65536 { [65536,size] } else { [size] };
+            test.equal(passes,expected);
+        }
+
+        // A false size in an untrusted header must not cause a large allocation.
+        let huge = 18446744073709551615;
+        for invalid in [(1,stored,huge),(0,stored+1,huge),(0,stored,huge-1)] {
+            let mut count = 0;
+            let failure = _zip_expand(stored,huge,|capacity| {
+                test.equal(capacity,65536);
+                count += 1;
+                ok(invalid)
+            });
+            test.expect(is_err(failure),"accepted mismatched inflation counts");
+            test.equal(count,1);
+        }
+        let second = _zip_expand(stored,65537,|capacity| {
+            if capacity == 65536 { return ok((0,stored,65537)); }
+            ok((0,stored,65536))
+        });
+        test.expect(is_err(second),"ignored a changed second pass");
+        let failed = _zip_expand(stored,65537,|capacity| {
+            if capacity == 65536 { return ok((0,stored,65537)); }
+            err("allocation failed")
+        });
+        let err(message) = failed else { return err("lost allocation failure"); };
+        test.equal(message,"allocation failed");
+        ok(())
+    })
 }
 
 fn library_sample(text name, bytes data) -> list<ZipFile> {

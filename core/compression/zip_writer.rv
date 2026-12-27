@@ -3,11 +3,10 @@
 // compression and checksum kernels and supplies the destination buffers.
 use host;
 use std bytes as buf;
+use std encoding;
 
-// Encode a text member name for the ZIP header.
-host fn zip_name(text name) -> bytes;
 // Compress an individual file payload for use in a ZIP entry.
-host fn compress_file(bytes data) -> result<bytes>;
+host fn compress_file(bytes data, int level) -> result<bytes>;
 // Compute the member data checksum stored in its ZIP header.
 host fn check_file(bytes data) -> int;
 
@@ -15,7 +14,7 @@ struct ZipFile(bytes name, bytes data);
 
 // Construct an archive entry from a text name and its original bytes.
 fn entry(text name, bytes data) -> ZipFile {
-    ZipFile(zip_name(name), data)
+    ZipFile(encoding.bytes(name), data)
 }
 
 // Check whether a byte name is usable as a relative ZIP member path.
@@ -85,7 +84,7 @@ fn _zip_parts(list<ZipFile> entries, int limit, bytes comment, int suffix) -> re
     let mut index_size = 0;
     let mut large = false;
     for file in entries {
-        let body = compress_file(file.data)?;
+        let body = compress_file(file.data, 6)?;
         let info = ZipEntry(file.name, 8, check_file(file.data), buf.len(body),
                             buf.len(file.data), offset, false);
         let header = zip_header(info, false)?;
