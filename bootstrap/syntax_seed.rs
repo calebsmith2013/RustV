@@ -1025,3 +1025,64 @@ pub(super) fn rv_value_expression(form: rv_ValueConstructor, types: String, valu
     let path = format!("{owner}::<{types}>::{}", form.variant);
     if form.p_input.is_none() { path } else { format!("{path}({value})") }
 }
+
+// The seed uses the same source positions and delayed scope queries as
+// compiler/subscripts.rv without embedding any generated scanner code.
+pub(super) struct rv_IndexInput {
+    pub p_value: String,
+    pub p_offset: String,
+    pub p_sequence: bool,
+    pub p_local: bool,
+    pub p_external: bool,
+}
+
+pub(super) fn subscript_value(
+    words: Arc<Vec<String>>, first: usize, open: usize, close: usize, input: rv_IndexInput,
+    comparison: impl Fn() -> bool, stable: impl Fn() -> Option<String>,
+) -> (String, bool) {
+    let rv_IndexInput { p_value: value, p_offset: offset, p_sequence: list,
+                        p_local: local, p_external: external } = input;
+    let read = || {
+        let method = if local { "slice_ref" } else { "element_ref" };
+        format!("RvList::{method}(&{value},{offset})")
+    };
+    if list && first < open && open < close && words.get(close).is_some_and(|s| s == "]") {
+        let suffix = &words[close..];
+        let project = !external && suffix.get(1).is_some_and(|s| s == ".")
+            && suffix.get(3).is_some_and(|s| s != "(" && s != ":");
+        let compare = comparison();
+        let binding = !external && !project && !compare && field_binding(words, first, close);
+        if project || compare || binding {
+            if let Some(place) = stable() {
+                if compare { return (format!("(*{})", read()), project); }
+                if project || place == value { return (read(), project); }
+            }
+        }
+    }
+    if local && first < open && open - first == 1 {
+        (format!("Clone::clone({})", read()), false)
+    } else {
+        (format!("({value}).element({offset})"), false)
+    }
+}
+
+pub(super) fn rv_finish_projection(value: String, scalar: bool) -> String {
+    if scalar { value } else { format!("Clone::clone(&{value})") }
+}
+
+pub(super) fn rv_subscript_end(inclusive: bool, end: Option<String>) -> Result<String, String> {
+    match end {
+        Some(value) => Ok(format!("Some({value})")),
+        None if inclusive => Err("inclusive slice requires an end index".into()),
+        None => Ok("None".into()),
+    }
+}
+
+pub(super) fn rv_subscript_slice(
+    value: String, start: String, end: String, inclusive: bool, borrowed: Option<String>,
+) -> String {
+    match borrowed {
+        Some(text) => format!("RvRead::rv_text_slice({text},{start},{end},{inclusive})"),
+        None => format!("RvSlice::slice({value},{start},{end},{inclusive})"),
+    }
+}

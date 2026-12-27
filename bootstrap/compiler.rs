@@ -2441,8 +2441,11 @@ mod scanner {
         rv_index_receiver(RvList(words), first as u64)
     }
 
-    pub fn field_binding(words: Arc<Vec<String>>, first: usize, end: usize) -> bool {
-        rv_field_binding(RvList(words), first as u64, end as u64)
+    pub fn subscript_value(
+        words: Arc<Vec<String>>, first: usize, open: usize, close: usize, input: rv_IndexInput,
+        comparison: impl Fn() -> bool, stable: impl Fn() -> Option<String>,
+    ) -> (String, bool) {
+        rv_subscript_value(RvList(words), first as u64, open as u64, close as u64, input, comparison, stable)
     }
 
     pub fn final_input(words: Arc<Vec<String>>, first: usize, block: usize) -> Option<usize> {

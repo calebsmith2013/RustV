@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_subscript_borrows() -> result<unit> {
+    trials(|n| {
+        let suffix = [";","(",":","+"][n%4];
+        let tokens = ["items","[","i","]",".","name",suffix];
+        let field = suffix != "(" && suffix != ":";
+        test.equal(projects_field(tokens,3),field);
+        for pos in [0,1,4,6,7,MAX_INT] { test.expect(!projects_field(tokens,pos),"invalid suffix"); }
+        let index = text_join(["at(",int_text(n),")"],"");
+        let item = text_join(["(items).element(",index,")"],"");
+        for local in [true,false] {
+            let read = if local { text_join(["RvList::slice_ref(&items,",index,")"],"") }
+                       else { text_join(["RvList::element_ref(&items,",index,")"],"") };
+            let owned = if local { text_join(["Clone::clone(",read,")"],"") } else { item };
+            let input = IndexInput("items",index,true,local,false);
+            test.equal(subscript_value(tokens,0,1,3,input,|| { false },|| { some("items") }),
+                       (if field { read } else { owned },field));
+            test.equal(subscript_value(tokens,0,1,3,input,|| { true },|| { some("items") }),
+                       (text_join(["(*",read,")"],""),field));
+            test.equal(subscript_value(tokens,0,1,3,input,|| { true },|| { none::<text>() }),
+                       (owned,false));
+            let native = IndexInput("items",index,true,local,true);
+            test.equal(subscript_value(tokens,0,1,3,native,|| { false },|| { some("items") }),
+                       (owned,false));
+            let array = IndexInput("items",index,false,local,false);
+            test.equal(subscript_value(tokens,0,1,3,array,|| { true },|| { some("items") }),
+                       (owned,false));
+            test.equal(subscript_value(tokens,MAX_INT,1,MAX_INT,input,|| { true },|| { some("items") }),
+                       (item,false));
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_subscript_fields() -> result<unit> {
+    trials(|n| {
+        let word = text_join(["name",int_text(n)],"");
+        let tokens = ["let","row","=","items","[","i","]",";","row",".",word,";","}"];
+        let input = IndexInput("items","i",true,false,false);
+        test.equal(subscript_value(tokens,3,4,6,input,|| { false },|| { some("items") }),
+                   ("RvList::element_ref(&items,i)",false));
+        test.equal(subscript_value(tokens,3,4,6,input,|| { false },|| { some("other") }),
+                   ("(items).element(i)",false));
+        let member = text_join(["row.p_",word],"");
+        test.equal(finish_projection(member,true),member);
+        test.equal(finish_projection(member,false),text_join(["Clone::clone(&",member,")"],""));
+        ok(())
+    })
+}
+
+fn test_compiler_slice_bounds() -> result<unit> {
+    trials(|n| {
+        let end = text_join(["upper(",int_text(n),")"],"");
+        test.equal(subscript_end(false,none()),ok("None"));
+        test.equal(subscript_end(true,none()),err("inclusive slice requires an end index"));
+        for inclusive in [false,true] {
+            let bound = subscript_end(inclusive,some(end))?;
+            let expected = text_join(["Some(",end,")"],"");
+            test.equal(bound,expected);
+            let tail = text_join([",start(),",expected,if inclusive { ",true)" } else { ",false)" }],"");
+            test.equal(subscript_slice("snapshot()","start()",bound,inclusive,none()),
+                       text_join(["RvSlice::slice(snapshot()",tail],""));
+            test.equal(subscript_slice("snapshot()","start()",bound,inclusive,some("&view")),
+                       text_join(["RvRead::rv_text_slice(&view",tail],""));
+        }
+        ok(())
+    })
+}

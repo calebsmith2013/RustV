@@ -294,11 +294,6 @@ impl Scope {
         super::scanner::rv_read_place(reads::tokens(self, None, words), 0, words.len() as u64)
     }
 
-    #[cfg(rv_scanner)]
-    fn list_read(&self, name: &str, place: &str, index: &str) -> String {
-        super::scanner::rv_read_list(self.local_list(name), place.to_owned(), index.to_owned())
-    }
-
     // Computing this offset cannot modify the receiver. Include the
     // common case of a cursor plus or minus a constant.
     #[cfg(not(rv_scanner))]
@@ -2279,14 +2274,6 @@ impl Parser {
         Ok(value)
     }
 
-    fn field_read_binding(&self, first: usize, pos: usize, scope: &Scope, value: &str) -> bool {
-        let words = &self.words.all;
-        self.external.is_empty()
-            && syntax::field_binding(words.clone(), first, self.words.pos)
-            && scope.pure_offset(&words[pos + 1..self.words.pos])
-            && scope.simple_place(&words[first..pos]).as_deref() == Some(value)
-    }
-
     fn subscript(&mut self, first: usize, value: &str, scope: &Scope) -> Result<String> {
         let pos = self.words.pos;
         let receiver = self.expression_type(scope, first);
@@ -2295,29 +2282,11 @@ impl Parser {
         let slice = self.at_range();
         self.check_fixed_index(pos, receiver, scope);
         let start = self.located(pos, start);
-        // Project a field through a checked reference to the element.
-        // Keep methods, computed receivers and effectful indices on the
-        // ordinary value path. No reference can escape this expression.
-        let project = self.at("]")
-            && self.words.as_slice().get(1).is_some_and(|word| word == ".")
-            && self.words.as_slice().get(3).is_some_and(|word| word != "(" && word != ":")
-            && self.external.is_empty()
-            && matches!(self.declarations.typing.graph.parts(receiver), Some(("list", _)))
-            && scope.pure_offset(&self.words.all[pos + 1..self.words.pos])
-            && scope.simple_place(&self.words.all[first..pos]).is_some();
-        let name = &self.words.all[first];
-        let local = first + 1 == pos && scope.local_list(name);
-        let mut indexed = if slice {
+        let (mut indexed, project) = if slice {
             let range = self.words.pos;
             let inclusive = self.take()? == "..=";
-            let end = if self.at("]") {
-                if inclusive {
-                    return Err("inclusive slice requires an end index".into());
-                }
-                "None".into()
-            } else {
-                format!("Some({})", self.index_expression(scope)?)
-            };
+            let end = if self.at("]") { None } else { Some(self.index_expression(scope)?) };
+            let end = syntax::rv_subscript_end(inclusive, end)?;
             let graph = &self.declarations.typing.graph;
             let input = if self.external.is_empty() && matches!(graph.parts(receiver), Some(("text", _))) {
                 let words = &self.words.all;
@@ -2326,28 +2295,24 @@ impl Parser {
             } else {
                 None
             };
-            match input {
-                Some(text) => format!("RvRead::rv_text_slice({text},{start},{end},{inclusive})"),
-                None => format!("RvSlice::slice({value},{start},{end},{inclusive})"),
-            }
-        } else if self.at("]")
-            && matches!(self.declarations.typing.graph.parts(receiver), Some(("list", _)))
-            && scope.comparison_operand(&self.words.all, first, self.words.pos + 1)
-            && scope.pure_offset(&self.words.all[pos + 1..self.words.pos])
-            && scope.simple_place(&self.words.all[first..pos]).is_some()
-        {
-            // Comparison borrows both operands. Keep the ordinary owned
-            // read if the index or the other operand can change the list.
-            format!("(*{})", scope.list_read(name, value, &start))
-        } else if project || (self.at("]")
-            && matches!(self.declarations.typing.graph.parts(receiver), Some(("list", _)))
-            && self.field_read_binding(first, pos, scope, value))
-        {
-            scope.list_read(name, value, &start)
-        } else if local {
-            format!("Clone::clone({})", scope.list_read(name, value, &start))
+            (syntax::rv_subscript_slice(value.to_owned(), start, end, inclusive, input), false)
         } else {
-            format!("({value}).element({start})")
+            let words = &self.words.all;
+            let close = self.words.pos;
+            let input = syntax::rv_IndexInput {
+                p_value: value.to_owned(), p_offset: start,
+                p_sequence: matches!(self.declarations.typing.graph.parts(receiver), Some(("list", _))),
+                p_local: scope.local_list(&words[first]), p_external: !self.external.is_empty(),
+            };
+            // Ask the scope for binding information only on candidate reads.
+            syntax::subscript_value(
+                words.clone(), first, pos, close, input,
+                || scope.comparison_operand(words, first, close + 1),
+                || {
+                    if !scope.pure_offset(&words[pos + 1..close]) { return None; }
+                    scope.simple_place(&words[first..pos])
+                },
+            )
         };
         self.expect("]")?;
         let mut result = self.declarations.typing.graph.subscript(pos, receiver, slice);
@@ -2358,9 +2323,9 @@ impl Parser {
                 self.discard()?;
                 result = self.append_field(&mut indexed, result)?;
             }
-            if !self.declarations.typing.graph.is_copy_scalar(result) {
-                indexed = format!("Clone::clone(&{indexed})");
-            }
+            indexed = syntax::rv_finish_projection(
+                indexed, self.declarations.typing.graph.is_copy_scalar(result),
+            );
         }
         self.declarations.typing.graph.remember(first, self.words.pos, result);
         Ok(indexed)

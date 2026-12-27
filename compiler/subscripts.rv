@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// List storage and type come from the current scope. Only a direct use
+// of a local list has the slice representation on an ordinary value read.
+struct IndexInput(text value, text offset, bool sequence, bool local, bool external);
+
+// A following method or explicit type argument needs an owned receiver.
+// The close position can come from an incomplete editor buffer.
+fn projects_field(list<text> tokens, int close) -> bool {
+    let count = list_len(tokens);
+    if close >= count || count-close < 4 { return false; }
+    tokens[close] == "]" && tokens[close+1] == "." &&
+        tokens[close+3] != "(" && tokens[close+3] != ":"
+}
+
+// The scope checks the other comparison operand and any writes hidden
+// in the offset. Resolve the receiver only for a possible borrow. A
+// field-only local must name exactly the original place.
+fn subscript_value(list<text> tokens, int first, int open, int close, IndexInput input,
+                   fn() -> bool comparison, fn() -> option<text> stable) -> (text,bool) {
+    let direct = first < open && open-first == 1;
+    if input.sequence && first < open && open < close && close < list_len(tokens) &&
+       tokens[close] == "]" {
+        let project = !input.external && projects_field(tokens,close);
+        let compare = comparison();
+        let binding = !input.external && !project && !compare && field_binding(tokens,first,close);
+        if project || compare || binding {
+            if let some(place) = stable() {
+                let read = read_list(input.local,input.value,input.offset);
+                if compare { return (text_join(["(*",read,")"],""),project); }
+                if project || place == input.value { return (read,project); }
+            }
+        }
+    }
+    if direct && input.local {
+        let read = read_list(true,input.value,input.offset);
+        return (text_join(["Clone::clone(",read,")"],""),false);
+    }
+    (text_join(["(",input.value,").element(",input.offset,")"],""),false)
+}
+
+// No borrowed field can escape a projection chain. Keep a scalar as a
+// plain read and copy only the final value of a non-scalar chain.
+fn finish_projection(text value, bool scalar) -> text {
+    if scalar { value } else { text_join(["Clone::clone(&",value,")"],"") }
+}
+
+// Check an omitted inclusive end before asking for a borrowed text view.
+fn subscript_end(bool inclusive, option<text> end) -> result<text> {
+    if let some(value) = end { return ok(text_join(["Some(",value,")"],"")); }
+    if inclusive { return err("inclusive slice requires an end index"); }
+    ok("None")
+}
+
+// A borrowed UTF-8 input already has both bounds checked for side
+// effects. All other slices use their ordinary snapshot.
+fn subscript_slice(text value, text start, text end, bool inclusive, option<text> borrowed) -> text {
+    let head = match borrowed {
+        some(view) { text_join(["RvRead::rv_text_slice(",view],"") }
+        none() { text_join(["RvSlice::slice(",value],"") }
+    };
+    let flag = if inclusive { "true" } else { "false" };
+    text_join([head,",",start,",",end,",",flag,")"],"")
+}
