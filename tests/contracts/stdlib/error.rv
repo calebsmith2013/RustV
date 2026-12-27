@@ -231,3 +231,86 @@ fn test_error_nested_sites() -> result<unit> {
         ok(())
     })
 }
+
+// Keep the root as the only coded layer. An empty code must remain
+// distinguishable from an absent code all the way through empty causes.
+fn test_error_chain_limits() -> result<unit> {
+    trials(|n| {
+        let depths = [1,2,3,15,16,17,31,32,33,63,64,65,127,128,129];
+        let count = depths[n%list_len(depths)];
+        let name = "雪\0" + sample_text(n);
+        let message = sample_text(draw(n,0));
+        let plain = error.new(message);
+        let site = error.position(name,MAX_INT,MAX_INT);
+        let root = error.at(error.with_code(plain,""),site);
+        let label = "[] "+message+" at "+name+":"+int_text(MAX_INT)+":"+int_text(MAX_INT);
+        let mut current = root;
+        for i in 1..count { current = error.context(current,""); }
+        let items = error.chain(current);
+        test.equal(list_len(items),count);
+        test.equal(error.depth(current),count);
+        test.expect(is_none(list_get(items,count)) && is_none(list_get(items,MAX_INT)),
+                    "unexpected error after root");
+        test.expect(is_none(error.kind(current)) && is_none(error.os_code(current)),
+                    "text failure acquired a system cause");
+        test.expect(is_none(error.find_code(current,"\0")),"matched missing code");
+        let found = option_ok_or(error.find_code(current,""),"lost last code")?;
+        test.equal(error.depth(found),1);
+        test.equal(error.report(found),label);
+        test.equal(error.report(error.root(current)),label);
+        test.equal(error.location(error.root(current)),some(site));
+        test.expect(is_none(error.code(plain)) && is_none(error.location(plain)),"mutated base error");
+        for i,item in items {
+            let last = i==count-1;
+            test.equal(error.message(item),if last { message } else { "" });
+            test.equal(error.code(item),if last { some("") } else { none() });
+            test.equal(is_none(error.cause(item)),last);
+        }
+        let one = error.report(current);
+        let many = error.render(current);
+        test.equal(one,text.repeat(": ",count-1)+label);
+        test.equal(many,text.repeat("\n  caused by ",count-1)+label);
+        test.equal(text.byte_len(one),2*(count-1)+text.byte_len(label));
+        test.equal(text.byte_len(many),13*(count-1)+text.byte_len(label));
+        ok(())
+    })
+}
+
+fn test_error_conversion_limits() -> result<unit> {
+    trials(|n| {
+        let sizes = [0,1,2,7,8,15,16,17,255,256,257,4095,4096,4097];
+        let size = sizes[n%list_len(sizes)];
+        let raw = text.repeat("雪\0",size/4)+text.repeat("!",size%4);
+        let label = sample_text(n);
+        test.equal(text.byte_len(raw),size);
+        let source: result<int> = err(raw);
+        let passed: result<int> = ok(n);
+        let captured = error.capture(source);
+        test.equal(error.into_text(captured),source);
+        test.equal(error.into_text(error.explain(source,label)),err(label+": "+raw));
+        let calls: task.Slot<int> = task.slot();
+        let describe = || {
+            test.expect(task.slot_publish(calls,0,size),"unexpected description");
+            label
+        };
+        let success = error.with_context(error.capture(passed),describe);
+        test.equal(error.into_text(success),passed);
+        test.equal(task.slot_read(calls).revision,0);
+        let detailed = error.with_context(captured,describe);
+        test.equal(task.slot_read(calls).value,some(size));
+        let anchor = error.here();
+        let traced = error.trace(detailed,"");
+        let err(issue) = traced else { return err("failure became success"); };
+        let place = option_ok_or(error.location(issue),"missing site")?;
+        test.equal(place.source,"error.rv");
+        test.equal((place.line,place.column),(anchor.line+1,anchor.column));
+        let prefix = " at error.rv:"+int_text(place.line)+":"+int_text(place.column)+": ";
+        let expected = prefix+label+": "+raw;
+        test.equal(error.into_text(traced),err(expected));
+        test.equal(text.byte_len(error.report(issue)),text.byte_len(prefix)+text.byte_len(label)+2+size);
+        test.equal(error.depth(issue),3);
+        test.equal(error.message(error.root(issue)),raw);
+        test.equal(error.into_text(error.trace(success,raw)),passed);
+        ok(())
+    })
+}

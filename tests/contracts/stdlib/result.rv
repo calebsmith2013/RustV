@@ -214,3 +214,139 @@ fn test_result_nested_values() -> result<unit> {
         ok(())
     })
 }
+
+// Keep failed positions as the error payload. A fallback is not allowed
+// to turn an out-of-bounds index into a successful read of the last row.
+fn test_result_index_limits() -> result<unit> {
+    trials(|n| {
+        let count = n%34;
+        let data = [for i in 0..count { i^n }];
+        let positions = [for i in 0..count { i }];
+        let last = if count==0 { 0 } else { count-1 };
+        for i in [0,last,count,count+1,draw(n,1)%(count+2),MAX_INT] {
+            let valid = i<count;
+            let source = option_ok_or(list_get(positions,i),i);
+            let log: task.Slot<int> = task.slot();
+            let read = r.map(source,|j| { result_step(log,0); data[j] });
+            let retagged = r.map_err(source,|j| { result_step(log,0); j^MAX_INT });
+            test.equal(read,if valid { ok(n^i) } else { err(i) });
+            test.equal(retagged,if valid { ok(i) } else { err(i^MAX_INT) });
+            test.equal(r.ok(read),if valid { some(n^i) } else { none() });
+            test.equal(r.err(read),if valid { none() } else { some(i) });
+            test.equal(r.contains(source,i),valid);
+            test.equal(r.contains_err(source,i),!valid);
+            test.equal(r.is_ok_and(source,|j| j+1<count),i<last);
+            test.equal(r.is_err_and(source,|j| j>=count),!valid);
+            test.equal(r.inspect(source,|j| {
+                result_step(log,1);
+                test.expect(j<count,"read beyond end");
+            }),source);
+            test.equal(r.inspect_err(source,|j| {
+                result_step(log,1);
+                test.expect(j>=count,"lost valid read");
+            }),source);
+            let changed = r.map_both(source,
+                |j| { result_step(log,2); data[j] },
+                |j| { result_step(log,2); j-count });
+            test.equal(changed,if valid { ok(n^i) } else { err(i-count) });
+            let distance = r.fold(source,
+                |j| { result_step(log,3); count-j },
+                |j| { result_step(log,3); j-count });
+            test.equal(distance,if valid { count-i } else { i-count });
+            test.equal(task.slot_read(log).revision,4);
+            test.equal(r.map_or(source,0,|j| count-j),if valid { count-i } else { 0 });
+            let end = r.or_else(source,|j| if j==count { ok(count) } else { err(j) });
+            test.equal(end,if i<=count { ok(i) } else { err(i) });
+            test.equal(r.unwrap_or_else(source,|j| count),if valid { i } else { count });
+
+            let tail = r.and_then(source,|j| option_ok_or(list_get(data,j+1),j+1));
+            let nested = r.map(source,|j| option_ok_or(list_get(data,j+1),j+1));
+            test.equal(r.flatten(nested),tail);
+            test.equal(tail,if !valid { err(i) }
+                       else if i==last { err(count) } else { ok(n^(i+1)) });
+            let optional = r.transpose(r.map(source,|j| list_get(data,j+1)));
+            test.equal(optional,if !valid { some(err(i)) }
+                       else if i==last { none() } else { some(ok(n^(i+1))) });
+        }
+        ok(())
+    })
+}
+
+// Both endpoints are exclusive of anything above the list length. A
+// reversed span with valid endpoints fails inside the body, so cleanup
+// must still run. Invalid endpoints prevent acquisition entirely.
+fn test_result_window_limits() -> result<unit> {
+    trials(|n| {
+        let count = n%34;
+        let ends = [for i in 0..count+1 { i }];
+        let data = [for i in 0..count { n^i }];
+        for (start,end) in [(0,0),(0,count),(count,0),(count,count),
+                            (count+1,count),(count,MAX_INT),(MAX_INT,count+1),
+                            (draw(n,1)%(count+2),draw(n,2)%(count+2))] {
+            let left = option_ok_or(list_get(ends,start),start);
+            let right = option_ok_or(list_get(ends,end),end);
+            let valid = start<=count && end<=count;
+            let first = if start>count { start } else { end };
+            let pair = r.zip(left,right);
+            test.equal(pair,if valid { ok((start,end)) } else { err(first) });
+            test.equal(r.unzip(pair),if valid { (left,right) } else { (err(first),err(first)) });
+            let middle = option_ok_or(list_get(ends,count),count);
+            test.equal(r.zip3(left,middle,right),
+                       if valid { ok((start,count,end)) } else { err(first) });
+            let seen: task.Slot<int> = task.slot();
+            let reversed = r.zip_with(left,right,|a,b| { result_step(seen,0); (b,a) });
+            test.equal(reversed,if valid { ok((end,start)) } else { err(first) });
+            let window = r.try_zip_with(left,right,|a,b| {
+                result_step(seen,1);
+                if a>b { err(a) } else { ok(data[a..b]) }
+            });
+            let closed = r.using(pair,|bounds| {
+                result_step(seen,2);
+                let (a,b) = bounds;
+                if a>b { err(a) } else { ok(b-a) }
+            },|bounds| {
+                result_step(seen,3);
+                test.equal(bounds,(start,end));
+                if end==count { err(count) } else { ok(()) }
+            });
+            test.equal(task.slot_read(seen).revision,if valid { 4 } else { 0 });
+            if !valid {
+                test.equal(window,err(first));
+                test.equal(closed,err([first]));
+            } else if start>end {
+                test.equal(window,err(start));
+                test.equal(closed,err([start]));
+            } else {
+                test.equal(window,ok([for i in start..end { i^n }]));
+                test.equal(closed,if end==count { err([count]) } else { ok(end-start) });
+            }
+        }
+        ok(())
+    })
+}
+
+// Move the first rejected position from the very beginning to one past
+// the end. Repeated values make indexed results independently observable.
+fn test_result_partition_limits() -> result<unit> {
+    trials(|n| {
+        let sizes = [0,1,2,15,16,17,31,32,33,64,65];
+        let count = sizes[n%list_len(sizes)];
+        let last = if count==0 { 0 } else { count-1 };
+        for limit in [0,1,count/2,last,count,count+1,MAX_INT] {
+            let split = if limit<count { limit } else { count };
+            let rows = [for i in 0..count { if i<limit { ok(n^(i%3)) } else { err(MAX_INT-i) } }];
+            let values = [for i in 0..split { n^(i%3) }];
+            let errors = [for i in split..count { MAX_INT-i }];
+            let good = [for i in 0..split { (i,n^(i%3)) }];
+            let bad = [for i in split..count { (i,MAX_INT-i) }];
+            let (kept,rejected) = r.partition_indexed(rows);
+            test.equal((kept,rejected),(good,bad));
+            test.equal(list_len(kept)+list_len(rejected),count);
+            test.equal(r.partition(rows),(values,errors));
+            test.equal(r.collect(rows),if split==count { ok(values) } else { err(MAX_INT-split) });
+            test.equal(r.collect_all(rows),if split==count { ok(values) } else { err(errors) });
+            test.equal(r.first_ok(rows),if split==0 { err(errors) } else { ok(n) });
+        }
+        ok(())
+    })
+}

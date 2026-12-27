@@ -2807,6 +2807,14 @@ maximum wait uses already closed inputs so it needs no timed wakeup.
 The policy case `test_pair_priority` covers pending polls and checks
 the three status flags for each choice.
 
+Run `python3 tools/contracts.py stdlib.option stdlib.result stdlib.error --stage 2 --from-input 0 --cases 140`
+for index, span and error limits. An element index must be less than the
+length. The end of an empty range can equal it. Count callbacks with slot
+revisions and check that a reversed range with two valid endpoints still
+runs cleanup. In `test_error_conversion_limits`, align `error.here` and
+`error.trace` on neighboring lines to check the reported column. Include
+the byte on either side of 4096, and embedded zeros in UTF-8 input.
+
 Run `python3 tools/contracts.py stdlib.option stdlib.result --seed 1223605 --cases 4096`
 to check which callbacks run and in what order. Include all five outcomes
 of `result.using` when changing cleanup. Acquisition failure skips both

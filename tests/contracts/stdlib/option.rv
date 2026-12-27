@@ -163,3 +163,101 @@ fn test_option_nested_values() -> result<unit> {
         ok(())
     })
 }
+
+// A position can identify an element without identifying a pair of
+// neighbors. Missing positions must never reach an indexing callback.
+fn test_option_index_limits() -> result<unit> {
+    trials(|n| {
+        let sizes = [0,1,2,3,15,16,17,31,32,33];
+        let count = sizes[n%list_len(sizes)];
+        let positions = [for i in 0..count { i }];
+        let data = [for i in positions { i^n }];
+        let last = if count==0 { 0 } else { count-1 };
+        for i in [0,last,count,count+1,draw(n,1)%(count+2),MAX_INT] {
+            let index = list_get(positions,i);
+            let valid = i<count;
+            let next = i<last;
+            let expected = if valid { some(n^i) } else { none() };
+            let following = if next { some(n^(i+1)) } else { none() };
+            let log: task.Slot<int> = task.slot();
+            test.equal(o.inspect(index,|j| {
+                option_step(log,0);
+                test.expect(j<count && j==i,"inspect position outside input");
+            }),index);
+            test.equal(o.map(index,|j| { option_step(log,1); data[j] }),expected);
+            test.equal(o.filter(index,|j| { option_step(log,2); j+1<count }),
+                       if next { index } else { none() });
+            test.equal(o.and_then(index,|j| {
+                option_step(log,3);
+                list_get(data,j+1)
+            }),following);
+            test.equal(o.flatten(o.map(index,|j| list_get(data,j+1))),following);
+            test.equal(o.contains(index,i),valid);
+            test.equal(o.is_some_and(index,|j| j+1<count),next);
+            test.equal(o.is_none_or(index,|j| j+1<count),!valid || next);
+            test.equal(o.map_or(index,MAX_INT,|j| j+1),if valid { i+1 } else { MAX_INT });
+            let offset = o.fold(index,|| { option_step(log,0); count },|j| j);
+            test.equal(offset,if valid { i } else { count });
+            test.equal(o.unwrap_or_else(index,|| { option_step(log,1); count }),offset);
+            test.equal(o.or_else(index,|| { option_step(log,2); some(count) }),some(offset));
+            test.equal(o.ok_or_else(index,|| { option_step(log,3); i }),
+                       if valid { ok(i) } else { err(i) });
+            test.equal(task.slot_read(log).revision,4);
+
+            // Compare fallible traversal with transposition. An absent
+            // position skips the work, a last element fails the request.
+            let converted = o.try_map(index,|j| option_ok_or(list_get(data,j+1),j));
+            let nested = o.map(index,|j| option_ok_or(list_get(data,j+1),j));
+            test.equal(converted,o.transpose(nested));
+            test.equal(converted,if valid && !next { err(i) } else { ok(following) });
+            let checked = o.try_filter(index,|j| {
+                if j+1==count { err(j) } else { ok(j==0) }
+            });
+            test.equal(checked,if valid && !next { err(i) }
+                else if next && i==0 { ok(index) } else { ok(none()) });
+        }
+        ok(())
+    })
+}
+
+fn test_option_window_limits() -> result<unit> {
+    trials(|n| {
+        let count = n%34;
+        let ends = [for i in 0..count+1 { i }];
+        let data = [for i in 0..count { i^n }];
+        let middle = list_get(ends,draw(n,0)%(count+2));
+        let empty = none::<int>();
+        for (start,end) in [(0,0),(0,count),(count,0),(count,count),
+                            (count+1,count),(count,MAX_INT),(MAX_INT,MAX_INT),
+                            (draw(n,1)%(count+2),draw(n,2)%(count+2))] {
+            let left = list_get(ends,start);
+            let right = list_get(ends,end);
+            let both = start<=count && end<=count;
+            let pair = o.zip(left,right);
+            test.equal(pair,if both { some((start,end)) } else { none() });
+            test.equal(o.unzip(pair),if both { (left,right) } else { (empty,empty) });
+            let triple = o.zip3(left,middle,right);
+            test.equal(o.unzip3(triple),if both && is_some(middle) { (left,middle,right) }
+                       else { (empty,empty,empty) });
+            let single = if start<=count { left } else { right };
+            test.equal(o.xor(left,right),if both { empty } else { single });
+            let log: task.Slot<int> = task.slot();
+            let merged = o.merge_with(left,right,|a,b| { option_step(log,0); a+b });
+            test.equal(merged,if both { some(start+end) } else { single });
+            let bounds = o.zip_with(left,right,|a,b| { option_step(log,1); (b,a) });
+            test.equal(bounds,if both { some((end,start)) } else { none() });
+            let window = o.try_zip_with(left,right,|a,b| {
+                option_step(log,2);
+                if a>b { err((a,b)) } else { ok(data[a..b]) }
+            });
+            if !both { test.equal(window,ok(none())); }
+            else if start>end { test.equal(window,err((start,end))); }
+            else {
+                let expected = [for i in start..end { n^i }];
+                test.equal(window,ok(some(expected)));
+            }
+            test.equal(task.slot_read(log).revision,if both { 3 } else { 0 });
+        }
+        ok(())
+    })
+}

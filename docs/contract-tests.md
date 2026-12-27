@@ -2880,6 +2880,13 @@ check that the opposite callback stays unused when mapping or inspecting
 a result. The cleanup tests count acquisitions, uses and releases, including
 a failed operation followed by a failed release.
 
+Use `python3 tools/contracts.py stdlib.option stdlib.result stdlib.error --stage 2 --from-input 0 --cases 140`
+to replay the index and range limits. The tests use the final valid
+position, one past it and `MAX_INT`. An absent endpoint skips a slice.
+A reversed range with valid endpoints must still release the resource.
+The [error tests](../tests/contracts/stdlib/error.rv) check the exact
+output length for up to 129 causes and messages up to 4,097 bytes long.
+
 ## Check task limits and cleanup
 
 ```sh
