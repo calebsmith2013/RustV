@@ -1,0 +1,67 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The playground calls the scalar functions directly. Native and
+// compiled web programs also have a shared-list API for user types.
+mod arithmetic {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/seeded.rs"));
+}
+pub(crate) use arithmetic::rustv as draws;
+
+#[allow(non_camel_case_types, non_snake_case, unused_parens, unused_braces)]
+mod choices {
+    use crate as rustv_modules;
+    #[cfg(target_family = "wasm")]
+    use crate::*;
+    #[cfg(not(target_family = "wasm"))]
+    use rustv_std::prelude::*;
+
+    mod host {
+        use rustv_std::RvList;
+
+        // Share the requested prefix of the seeded index order with the SDK.
+        pub(super) async fn rv__order(int size, int count, int seed) -> RvList<int> {
+            RvList::from_shared(super::super::draws::rv__order(size, count, seed).into_shared())
+        }
+    }
+
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/random.rs"));
+}
+
+#[allow(unused_imports)] // The playground shuffles its own values by the indices above.
+pub use choices::{rv_pick, rv_sample, rv_shuffled, rv_weighted_index};
+
+// Read an indexed draw without advancing shared state.
+pub async fn rv_int_at(int seed, int index) -> int {
+    draws::rv_int_at(seed, index)
+}
+
+// Map an indexed draw to a float in the half-open unit interval.
+pub async fn rv_unit_at(int seed, int index) -> f32 {
+    draws::rv_unit_at(seed, index)
+}
+
+// Return a deterministic value below the limit, or none for a zero limit.
+pub async fn rv_below_at(int seed, int index, int limit) -> option<int> {
+    draws::rv_below_at(seed, index, limit)
+}
+
+// Evaluate the seeded two-dimensional noise field at a point.
+pub async fn rv_noise(int seed, f32 x, f32 y) -> f32 {
+    draws::rv_noise(seed, x, y)
+}
+
+// Evaluate repeating noise with checked horizontal and vertical periods.
+pub async fn rv_tile_noise(
+    int seed,
+    f32 x,
+    f32 y,
+    int columns,
+    int rows,
+) -> result<f32, text> {
+    draws::rv_tile_noise(seed, x, y, columns, rows)
+}
+
+// Combine the requested number of seeded noise layers, reporting invalid inputs.
+pub async fn rv_fractal_noise(int seed, f32 x, f32 y, int layers) -> result<f32, text> {
+    draws::rv_fractal_noise(seed, x, y, layers)
+}

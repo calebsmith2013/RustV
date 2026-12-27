@@ -130,7 +130,7 @@ positions for scalar windows and keep simple slice bounds so
 
 `bootstrap/synchronous.rs` compiles text once per standalone module.
 The SDK reuses that implementation through the Unicode runtime and
-`stdlib/modules/text_values.rs`. `core/text/text_storage.rv` computes `byte_len` through a full view, including for callbacks. The backing store supplies both bounds from one string. Direct length reads in `compiler/reads.rv` borrow stable values or evaluate a temporary once. Run `python3 tests/stages/buffer_reads.py` and `python3 tools/contracts.py stdlib.text compiler.reads --stage 2`. Convert lists at the boundary. Keep
+`stdlib/modules/text/values.rv`. `core/text/text_storage.rv` computes `byte_len` through a full view, including for callbacks. The backing store supplies both bounds from one string. Direct length reads in `compiler/reads.rv` borrow stable values or evaluate a temporary once. Run `python3 tests/stages/buffer_reads.py` and `python3 tools/contracts.py stdlib.text compiler.reads --stage 2`. Convert lists at the boundary. Keep
 the `SplitPair` type and its Rust traits in `text_types.rs` and
 expose only its fields to RustV. The playground calls the same code
 through `playground/wasm/strings.rv`. Preserve the early-exit loop paths
@@ -175,8 +175,8 @@ and `build/contracts/test-lab --verify-catalog` before editing the review list.
 
 ## Shared text storage
 
-`stdlib/modules/types/text_types.rs` defines the shared `text.View` representation.
-`core/text/text_storage.rv` owns builder edits and view offsets. `stdlib/modules/text/text_storage.rs` provides allocation, byte loads and copy-on-write primitives. Forward the capacity query in tail position so a temporary clone does not force a copy. `tests/stages/text_storage.py` checks the allocation through 120 appends. Only make a subview after checking both UTF-8 boundaries relative to the current view. Keep the entire backing buffer alive while any view references it. Unique builders update in place. Preserve snapshots by copying on a later edit. Inline the exact same storage implementation in `bootstrap/synchronous.rs`.
+`stdlib/modules/types/text_types.rv` defines the shared `text.View` representation.
+`core/text/text_storage.rv` owns builder edits and view offsets. `stdlib/modules/text/text_storage.rv` provides allocation, byte loads and copy-on-write primitives. Forward the capacity query in tail position so a temporary clone does not force a copy. `tests/stages/text_storage.py` checks the allocation through 120 appends. Only make a subview after checking both UTF-8 boundaries relative to the current view. Keep the entire backing buffer alive while any view references it. Unique builders update in place. Preserve snapshots by copying on a later edit. Inline the exact same storage implementation in `bootstrap/synchronous.rs`.
 
 `core/unicode/unicode.rv` converts typed UTF-16 units and rejects positions inside scalars and surrogate pairs. `core/unicode/unicode_views.rv` returns grapheme and word subviews. The SDK reexports the embedded view type so it can move whole vectors at the boundary.
 In `core/text/text_views.rv`, reuse the prepared byte matcher for every field
@@ -197,7 +197,7 @@ order for explicit calls and stored references. `seq.merge_by` computes every
 left key before any right key and takes the left item first on ties.
 `seq.group_by` takes a group out of the map during an append to keep the list
 uniquely owned. `seq.generate` obtains an empty list from the private
-`reserve` host in `stdlib/modules/types/seq_types.rs`. A second live copy would
+`reserve` host in `stdlib/modules/types/seq_types.rv`. A second live copy would
 lose the reservation on the first append. Keep the target index limit even
 for zero-sized elements. `seq.Partition` is read-only in `tools/docs_api.py`.
 
@@ -362,7 +362,7 @@ The fallible transformations in `core/iter/iter.rv` return streams of results. E
 
 `core/iter/iter.rv` implements lazy sources and transformations with stored function values. The item and tail travel together. Do not prefetch past a loop exit. Each traversal starts at the original snapshot and can repeat effects. `fold` and `try_fold` borrow their callbacks. The other callbacks can outlive a call.
 
-When `std iter` is imported, `bootstrap/parser.rs` emits loops over `Advance` from `stdlib/modules/types/iter_types.rs`. Both the ordinary iterator adapter and the lazy cursor preserve labelled exits through `try`. Keep native, synchronous and compiled WebAssembly forms in step. Run `python3 tests/stages/iter.py` for observable pull counts, references, ordinary collections and independent slice comparisons. `tests/sdk/lantern_component.py` runs the same fixture in WebAssembly.
+When `std iter` is imported, `bootstrap/parser.rs` emits loops over `Advance` from `stdlib/modules/types/iter_types.rv`. Both the ordinary iterator adapter and the lazy cursor preserve labelled exits through `try`. Keep native, synchronous and compiled WebAssembly forms in step. Run `python3 tests/stages/iter.py` for observable pull counts, references, ordinary collections and independent slice comparisons. `tests/sdk/lantern_component.py` runs the same fixture in WebAssembly.
 
 ## Bounded collections
 
@@ -527,7 +527,7 @@ has 54 bits and the largest power of five is 1075, so 780 digits suffice.
 `core/text/text_decimal.rv` formats fixed and scientific fields from the
 exact coefficient, rounding the final digit to nearest with ties to
 even. A carry past the first digit increments the scientific exponent.
-`tests/programs/text/decimal_text.rs` checks text against native conversions, including
+`tests/programs/text/decimal_text.rv` checks text against native conversions, including
 subnormals, negative zero, each precision from 0 through 20 and a
 nonzero digit beyond the retained input prefix.
 
@@ -846,14 +846,14 @@ for imported methods. Use
 [The synchronous backend](../bootstrap/synchronous.rs) compiles
 [`core/bytes/bytes.rv`](../core/bytes/bytes.rv), `core/bytes/byte_runs.rv`,
 `core/bytes/byte_segments.rv` and the shared `core/bytes/utf8_decode.rv` when a
-program or library imports `bytes`. `stdlib/modules/bytes/byte_storage.rs`
+program or library imports `bytes`. `stdlib/modules/bytes/byte_storage.rv`
 supplies buffer allocation, bulk copies, length and panic boundaries.
-`stdlib/modules/bytes/byte_segments.rs` adapts each RustV reader to
-`RvSequence`. Keep these files and `stdlib/modules/bytes.rs` in
+`stdlib/modules/bytes/byte_segments.rv` adapts each RustV reader to
+`RvSequence`. Keep these files and `stdlib/modules/bytes/adapter.rv` in
 `COMPILER_SOURCES`. The inline module aliases the generated result
 types. `SplitPair` retains value equality. The records remain read-only.
 
-[Native and browser adapters](../stdlib/modules/bytes/byte_search.rs) include
+[Native and browser adapters](../stdlib/modules/bytes/byte_search.rv) include
 the same RustV operations from `build/bytes.rs`. Keep empty-needle
 offsets, overlapping matches and linear work for long delimiters.
 See [the migration notes](migration.md#byte-search) for file reads.
@@ -1298,7 +1298,7 @@ In `core/collections/collections.rv` update the owned deque fields directly. Cop
 
 The map operations in `core/collections/collections.rv` use RustV comprehensions, typed callbacks and local propagation. `bootstrap/operations.rs` registers every public constructor and function in this module. Calls with callbacks keep boxed futures so a callback can recurse. Keep the list in sync with the RustV declarations. The browser executes the same code through the helper library. `python3 tests/stages/queue_values.py` checks all stages, synchronous hosts, reference dictionaries and API output. Run `node tests/browser/map_operations.cjs` for callback scope and failure cases. `tests/compiler/value_calls.py` checks the lowering of callback and value-only calls.
 
-`core/collections/collections.rv` also defines `entries`, `from_entries` and `try_from_entries`. Key order follows the map's total ordering. The checked constructor reports the index of the first duplicate. `stdlib/modules/seq.rs` and `playground/seq.js` implement the list operations (`zip`, `zip_exact`, `unzip` and `enumerate`). The API index converts native tuple types in `tools/docs_api.py`. Verify nested tuple keys, unequal lengths, empty lists and snapshot isolation with `python3 tests/stages/queue_values.py` and `node tests/browser/tuples.cjs` after `make compiler build/rustv2 docs`.
+`core/collections/collections.rv` also defines `entries`, `from_entries` and `try_from_entries`. Key order follows the map's total ordering. The checked constructor reports the index of the first duplicate. `stdlib/modules/types/seq.rv` and `playground/seq.js` implement the list operations (`zip`, `zip_exact`, `unzip` and `enumerate`). The API index converts native tuple types in `tools/docs_api.py`. Verify nested tuple keys, unequal lengths, empty lists and snapshot isolation with `python3 tests/stages/queue_values.py` and `node tests/browser/tuples.cjs` after `make compiler build/rustv2 docs`.
 
 `core/collections/collections.rv` implements deques and priority queues for native, synchronous and browser programs. The front stack is reversed. Rebalance when a requested end is empty. Priority groups use an ordered map with one deque per priority so ties stay in arrival order. Run `python3 tests/stages/queue_values.py` to compare with Python's deque and stable sort and compile a synchronous Rust host. Keep the map key operations in `bootstrap/maps.rs` and `playground/standard.js` in sync.
 

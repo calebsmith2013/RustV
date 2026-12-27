@@ -1,0 +1,16 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+mod host {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/byte_storage.rs"));
+}
+mod segments {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/byte_segments.rs"));
+}
+pub use segments::{Chunks, Lines, Windows};
+
+mod search {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/byte_search_host.rs"));
+}
+pub use search::*;
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/byte_pairs.rs"));

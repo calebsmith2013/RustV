@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import build_portable_sdk
 import package_native_sdk
+import sdk_packages
 
 ENV = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")}
 
@@ -129,7 +130,16 @@ def source_inputs():
                 assert source.is_file(), source
             generated.add(name)
             output = work / (name + ".rs")
-            if name in callbacks:
+            if name in sdk_packages.VALUE_HOST:
+                assert options == ("project", "lower")
+                assert sources == [sdk_packages.VALUE_HOST[name]]
+                if name in sdk_packages.VALUE_SEEDS:
+                    shutil.copyfile(ROOT / "bootstrap/values" / output.name, output)
+                    if stale == name:
+                        output.write_bytes(b"stale")
+                else:
+                    output.touch()
+            elif name in callbacks:
                 assert options == ("project", "lower")
                 base = name.removeprefix("host_")
                 assert sources == [ROOT / "native/synchronous" / (base + ".rv")]
@@ -147,23 +157,23 @@ def source_inputs():
         required |= callbacks
         required |= {"rustv_audio", "rustv_audio_device", "pcm_alsa", "pcm_audio_queue",
                      "pcm_wave_out", "pcm_unavailable"}
-        # The stats adapter shares the exact template embedded by rustv0.
-        required.remove("stats_types")
-        assert (work / "stats_types.rs").read_bytes() == (ROOT / "stdlib/modules/types/stats_types.rs").read_bytes()
+        required.update(sdk_packages.VALUE_HOST)
         assert required <= generated, required - generated
         assert "rustv-import" in generated
         generated.clear()
         build_portable_sdk.generate_library(work, record, prepare_importer=prepare_importer,
                                            headless=True)
         assert {"net_host", "tls_client", "hash_compare", "rustv-import"} | callbacks <= generated
+        assert sdk_packages.VALUE_HOST.keys() <= generated
         assert "color_host" in generated
         assert not {"qr_host", "raster_host", "raster_filters"} & generated
-        for stale in sorted(callbacks):
+        for stale in sorted(callbacks | sdk_packages.VALUE_SEEDS):
             generated.clear()
             try:
                 build_portable_sdk.generate_library(work, record, prepare_importer=prepare_importer)
             except RuntimeError as error:
-                assert f"stale engine seed {stale.removeprefix('host_')}.rs" in str(error), error
+                kind = "engine" if stale in callbacks else "value"
+                assert f"stale {kind} seed {stale.removeprefix('host_')}.rs" in str(error), error
             else:
                 raise AssertionError(f"accepted stale {stale}")
         native_records(work)

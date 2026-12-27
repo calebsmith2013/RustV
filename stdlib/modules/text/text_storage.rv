@@ -1,0 +1,96 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Native storage for RustV views and builders. All offsets passed to
+// this adapter have already been checked against a live UTF-8 string.
+use super::{rv__Capacity, Builder, View};
+use std::convert::TryFrom as _;
+use std::sync::Arc;
+
+// Wrap an owned string in a view spanning all of its UTF-8 bytes.
+pub(super) fn rv_share_text(text source) -> View {
+    let end = len(source);
+    View { backing: Arc::new(source), start: 0, end }
+}
+
+// Select validated absolute byte bounds while retaining the backing text.
+pub(super) fn rv_region(mut View value, int first, int last) -> View {
+    debug_assert!(value.backing.get(first as usize..last as usize).is_some());
+    value.start = first as usize;
+    value.end = last as usize;
+    value
+}
+
+// Return the view's start and end offsets and the full storage length.
+pub(super) fn rv_offsets(View value) -> (int, int, int) {
+    (value.start as int, value.end as int, len(value.backing) as int)
+}
+
+// Read a byte at an absolute position previously checked by the caller.
+pub(super) fn rv_load_byte(View value, int position) -> u8 {
+    value.backing.as_bytes()[position as usize]
+}
+
+// Take the entire backing string, cloning it if other views still refer to it.
+pub(super) fn rv_take_text(View value) -> text {
+    Arc::unwrap_or_clone(value.backing)
+}
+
+// Copy only the selected region into an owned string.
+pub(super) fn rv_copy_text(View value) -> text {
+    value.as_str().to_owned()
+}
+
+// Report the stored length, allocation and sharing state alongside the builder.
+pub(super) fn rv_capacity(Builder output) -> rv__Capacity {
+    let storage = &output.p_value.backing;
+    let used = len(storage) as int;
+    let allocated = storage.capacity() as int;
+    let shared = Arc::strong_count(storage) > 1;
+    rv__Capacity { p_output: output, p_used: used, p_allocated: allocated, p_shared: shared }
+}
+
+// Apply an update to private storage and refresh the end of the builder view.
+fn edit(mut Builder output, impl FnOnce(&mut text) update) -> Builder {
+    let text = Arc::make_mut(&mut output.p_value.backing);
+    update(text);
+    output.p_value.end = len(text);
+    output
+}
+
+// Try to reserve additional bytes, returning none on conversion or allocation failure.
+pub(super) fn rv_reserve_text(mut Builder output, int additional) -> option<Builder> {
+    let count = usize::try_from(additional).ok()?;
+    Arc::make_mut(&mut output.p_value.backing).try_reserve(count).ok()?;
+    some(output)
+}
+
+// Append an owned string to the builder.
+pub(super) fn rv_append_text(Builder output, text value) -> Builder {
+    edit(output, |text| text.push_str(&value))
+}
+
+// Append the visible text of a view without copying its surrounding bytes.
+pub(super) fn rv_append_view(Builder output, View value) -> Builder {
+    edit(output, |text| text.push_str(value.as_str()))
+}
+
+// Append a previously validated Unicode scalar.
+pub(super) fn rv_append_point(Builder output, u32 point) -> Builder {
+    edit(output, |text| push(text, char::from_u32(point).expect("validated scalar")))
+}
+
+// Truncate the builder at a checked UTF-8 byte boundary.
+pub(super) fn rv_shorten(Builder output, int end) -> Builder {
+    edit(output, |text| text.truncate(end as usize))
+}
+
+// Perform the platform-sized allocation once before copying any text.
+pub(super) fn rv_repeated_space(int width, int count) -> text {
+    let size = width.checked_mul(count).and_then(|n| usize::try_from(n).ok());
+    String::with_capacity(size.expect("repeat count exceeds platform size"))
+}
+
+// Check for a scalar represented by one character in debug escaping.
+pub(super) fn rv_printable_scalar(int point) -> bool {
+    char::from_u32(point as u32).is_some_and(|ch| ch.escape_debug().count() == 1)
+}

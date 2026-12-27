@@ -19,7 +19,7 @@ Inspect and slice binary data. Import with `use std bytes;`.
 
 [`bytes.rv`](bytes.rv) [`byte_integer.rv`](byte_integer.rv) [`byte_runs.rv`](byte_runs.rv) [`byte_search.rv`](byte_search.rv) [`byte_segments.rv`](byte_segments.rv) [View all sources](.)
 
-The [SDK adapter](../../stdlib/modules/bytes.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/bytes/adapter.rv) links the implementation to the native runtime.
 
 ## Tests
 

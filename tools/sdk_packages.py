@@ -36,6 +36,35 @@ def lantern_sources(root=ROOT):
 
 FILE_TIME_SOURCES = [core_source(name) for name in ("calendar", "utc", "entry_times")]
 IDENTITY_SOURCES = [core_source(name) for name in ("file_identity", "temporary_unix", "unix_open")]
+# The synchronous seed contains only the adapters needed before the importer exists.
+VALUE_SEEDS = frozenset(("byte_storage", "byte_segments", "byte_pairs", "text_storage", "text_segments",
+                         "iter_types", "seq_types", "stats_types", "text_types"))
+VALUE_HOST = {
+    name: ROOT / "stdlib/modules" / (path + ".rv")
+    for name, path in (
+        ("byte_host", "bytes/adapter"),
+        ("byte_pairs", "bytes/byte_pairs"),
+        ("byte_search_host", "bytes/byte_search"),
+        ("byte_storage", "bytes/byte_storage"),
+        ("byte_segments", "bytes/byte_segments"),
+        ("text_values", "text/values"),
+        ("text_storage", "text/text_storage"),
+        ("text_segments", "text/text_segments"),
+        ("iter_host", "types/iter"),
+        ("seq_host", "types/seq"),
+        ("streams_host", "types/streams"),
+        ("iter_types", "types/iter_types"),
+        ("seq_types", "types/seq_types"),
+        ("streams_types", "types/streams_types"),
+        ("text_types", "types/text_types"),
+        ("stats_types", "types/stats_types"),
+        ("random_adapter", "random/adapter"),
+        ("seeded_host", "random/seeded"),
+        ("random_stream_host", "random/random_stream"),
+        ("regex_text", "regex/regex_text"),
+        ("regex_replace", "regex/replace"),
+    )
+}
 TEMPORARY_HOST = {
     "rustv_temp": ROOT / "stdlib/temporary/lib.rv",
     **{f"rustv_temp_{name}": ROOT / f"stdlib/temporary/{name}.rv"

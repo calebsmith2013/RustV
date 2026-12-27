@@ -22,22 +22,20 @@ WEB_SDK_SOURCES := build/storage_host.rs build/browser_saves.rs build/visual/pol
     $(PLAYGROUND_BINDINGS) playground/Cargo.toml playground/Cargo.lock $(addprefix stdlib/modules/,hash/auth.rs cli.rs \
     hash.rs uuid.rs) \
     bootstrap/texture.rs $(SDL_ADAPTERS) $(IMAGE_ADAPTERS)
-WEB_SDK_SOURCES += $(addprefix stdlib/modules/,bytes.rs bytes/byte_storage.rs bytes/byte_segments.rs seq.rs \
-    types/seq_types.rs) build/cli.rs build/docopt.rs build/grid.rs build/seq.rs
+WEB_SDK_SOURCES += $(VALUE_BINDINGS) build/cli.rs build/docopt.rs build/grid.rs build/seq.rs
 WEB_SDK_SOURCES += build/encoding.rs stdlib/modules/encoding.rs build/url.rs build/url_host.rs build/url_scope.rs build/uuid.rs
 WEB_SDK_SOURCES += build/visual/light_pass.rs build/light_pass.rs build/csv.rs build/unicode_text.rs build/playground_toml.rs \
     build/color.rs build/qr.rs build/raster.rs
 WEB_SDK_SOURCES += build/docopt_host.rs build/stats_population.rs build/series_host.rs build/stats_types.rs build/stats_series.rs
 WEB_SDK_SOURCES += stdlib/modules/error.rs stdlib/modules/error_host.rs build/error_context.rs build/error.rs
-WEB_SDK_SOURCES += stdlib/modules/text_values.rs
 WEB_SDK_SOURCES += stdlib/modules/math_values.rs build/math.rs
 WEB_SDK_SOURCES += build/tracing.rs
 WEB_SDK_SOURCES += build/compression_api.rs build/compression_host.rs build/gzip_memory.rs \
     build/compression.rs build/snappy.rs build/zstandard.rs
 WEB_SDK_SOURCES += build/csv_format_host.rs build/json_source_host.rs build/record_nodes_host.rs \
     build/toml_values.rs build/json_model.rs build/playground_json.rs
-WEB_SDK_SOURCES += stdlib/modules/regex/regex_text.rs build/regex.rs build/regex_template.rs
-WEB_SDK_SOURCES += stdlib/modules/random/seeded.rs build/random.rs build/seeded.rs
+WEB_SDK_SOURCES += build/regex.rs build/regex_template.rs
+WEB_SDK_SOURCES += build/random.rs build/seeded.rs
 # The worker has a dynamic value model. Native typed record adapters
 # belong to the normal SDK and compiled web programs.
 build/playground_toml.rs: core/toml/toml.rv $(TOML_TREE_SOURCES) build/rustv0 $(GENERATOR_RULES) mk/playground.mk

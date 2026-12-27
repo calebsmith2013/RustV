@@ -65,7 +65,6 @@ mod windows_pipe;
 // Command-line reporting, compressed archives and streaming replacements
 // operate on the same I/O handles as the file modules above.
 pub mod cli;
-pub mod streams;
 pub mod system;
 
 #[cfg(feature = "full")]
@@ -73,13 +72,4 @@ pub mod system;
 #[forbid(unsafe_code)]
 pub mod archive {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/archive_host.rs"));
-}
-
-#[path = "regex/regex_text.rs"]
-mod regex_text;
-#[path = "regex/replace.rs"]
-mod replace;
-pub mod regex {
-    pub use super::regex_text::rv_escape;
-    pub use super::replace::*;
 }

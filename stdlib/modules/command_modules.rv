@@ -175,3 +175,56 @@ pub mod raster {
 pub mod sdl {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/sdl_host_adapter.rs"));
 }
+
+// Shared value types and adapters use identical bindings for commands and hosted programs.
+#[allow(dead_code)] // The full file adapters also use private search helpers.
+#[forbid(unsafe_code)]
+pub mod bytes {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/byte_host.rs"));
+}
+#[forbid(unsafe_code)]
+pub mod text {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/text_values.rs"));
+}
+#[allow(unused_parens, unused_braces, non_camel_case_types, non_snake_case)]
+#[forbid(unsafe_code)]
+pub mod iter {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/iter_host.rs"));
+}
+#[allow(unused_parens, unused_braces, non_camel_case_types, non_snake_case)]
+#[forbid(unsafe_code)]
+pub mod seq {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/seq_host.rs"));
+}
+#[allow(unused_parens, unused_braces, non_camel_case_types, non_snake_case)]
+#[forbid(unsafe_code)]
+pub mod streams {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/streams_host.rs"));
+}
+#[forbid(unsafe_code)]
+mod regex_text {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/regex_text.rs"));
+}
+#[forbid(unsafe_code)]
+mod replace {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/regex_replace.rs"));
+}
+#[forbid(unsafe_code)]
+pub mod regex {
+    pub use super::regex_text::rv_escape;
+    pub use super::replace::*;
+}
+
+use rustv_temp::entropy;
+#[forbid(unsafe_code)]
+mod random_stream {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/random_stream_host.rs"));
+}
+#[forbid(unsafe_code)]
+mod seeded {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/seeded_host.rs"));
+}
+#[forbid(unsafe_code)]
+pub mod random {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/random_adapter.rs"));
+}

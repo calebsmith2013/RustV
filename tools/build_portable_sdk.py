@@ -310,7 +310,12 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
             ("xml_host", "xml/adapter.rv"),
     ):
         translate(name, [ROOT / "stdlib/modules" / adapter], "project", "lower")
-    shutil.copyfile(ROOT / "stdlib/modules/types/stats_types.rs", generated / "stats_types.rs")
+    for name, source in sdk_packages.VALUE_HOST.items():
+        translate(name, [source], "project", "lower")
+        if name in sdk_packages.VALUE_SEEDS:
+            seed = ROOT / "bootstrap/values" / (name + ".rs")
+            if seed.read_bytes() != (generated / seed.name).read_bytes():
+                raise RuntimeError(f"stale value seed {seed.name}, see bootstrap/values/README.md")
     translate("hash_compare", [ROOT / "stdlib/modules/hash/hash_compare.rv"], "project", "lower")
     translate("socket_ready", [ROOT / "stdlib/modules/platform/socket_ready.rv"], "project", "lower")
     translate("unix_process", [ROOT / "stdlib/modules/platform/unix_process.rv"], "project", "lower")

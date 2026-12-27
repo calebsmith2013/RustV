@@ -24,7 +24,7 @@ Read values on demand. Import with `use std iter;`.
 
 [`iter.rv`](iter.rv)
 
-The [SDK adapter](../../stdlib/modules/iter.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/types/iter.rv) links the implementation to the native runtime.
 
 ## Tests
 

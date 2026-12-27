@@ -32,8 +32,10 @@ include!("../../bootstrap/sorting.rs");
 include!("../../bootstrap/texture.rs");
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/shared_modules.rs"));
-#[path = "../../stdlib/modules/bytes.rs"]
-pub mod bytes;
+#[forbid(unsafe_code)]
+pub mod bytes {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/byte_host.rs"));
+}
 #[forbid(unsafe_code)]
 mod csv_format {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/csv_format_host.rs"));
@@ -68,8 +70,10 @@ include!(concat!(env!("RUSTV_CORE_DIR"), "/json_adapter.rs"));
 pub mod math;
 #[path = "../../stdlib/modules/hash.rs"]
 pub mod hash;
-#[path = "../../stdlib/modules/random/seeded.rs"]
-pub mod random;
+#[forbid(unsafe_code)]
+pub mod random {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/seeded_host.rs"));
+}
 #[cfg(not(feature = "console-only"))]
 #[forbid(unsafe_code)]
 pub mod raster {
@@ -85,8 +89,11 @@ pub mod storage {
 pub mod sdl {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/sdl_host_adapter.rs"));
 }
-#[path = "../../stdlib/modules/seq.rs"]
-pub mod seq;
+#[allow(unused_parens, unused_braces, non_camel_case_types, non_snake_case)]
+#[forbid(unsafe_code)]
+pub mod seq {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/seq_host.rs"));
+}
 #[allow(unused, nonstandard_style)]
 #[forbid(unsafe_code)]
 pub mod stats {
@@ -94,15 +101,20 @@ pub mod stats {
 }
 #[path = "../../stdlib/modules/error.rs"]
 pub mod error;
-#[path = "../../stdlib/modules/text_values.rs"]
-pub mod text;
+#[forbid(unsafe_code)]
+pub mod text {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/text_values.rs"));
+}
 #[allow(unused, nonstandard_style)]
 #[forbid(unsafe_code)]
 pub mod unicode {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/unicode_host.rs"));
 }
-#[path = "../../stdlib/modules/iter.rs"]
-pub mod iter;
+#[allow(unused_parens, unused_braces, non_camel_case_types, non_snake_case)]
+#[forbid(unsafe_code)]
+pub mod iter {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/iter_host.rs"));
+}
 
 #[cfg(not(feature = "console-only"))]
 #[allow(non_camel_case_types, non_snake_case, unused_parens, unused_braces)]

@@ -1,0 +1,241 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Asynchronous SDK entry points for the shared synchronous implementation.
+use super::{Chunks, Lines, Windows};
+use rustv_std::RvList;
+use std::sync::Arc;
+
+mod generated {
+    use super::super::host;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/bytes.rs"));
+}
+pub(crate) use generated::rustv;
+
+pub type AsciiRun = rustv::rv_AsciiRun;
+
+#[derive(Clone)]
+pub struct AsciiRuns {
+    pub int p_total,
+    pub RvList<AsciiRun> p_entries,
+}
+
+// Scan the selected encoding and return the total plus the bounded preview list.
+pub async fn rv_ascii_runs(
+    Arc<[u8]> data,
+    text encoding,
+    int minimum,
+    int min_alnum,
+    int preview,
+    int limit,
+    bool require_nonblank_preview,
+) -> result<AsciiRuns, text> {
+    let report = rustv::rv_ascii_runs(
+        data, encoding, minimum, min_alnum, preview, limit, require_nonblank_preview,
+    )?;
+    ok(AsciiRuns {
+        p_total: report.p_total,
+        p_entries: RvList::from_shared(report.p_entries.into_shared()),
+    })
+}
+
+// Convert a shared integer list to bytes, rejecting values outside 0 through 255.
+pub async fn rv_from_octets(RvList<int> values) -> option<Arc<[u8]>> {
+    rustv::rv_from_octets(rustv::RvList::from_shared(values.into_shared()))
+}
+
+// Append the second byte buffer to the first.
+pub async fn rv_concat(Arc<[u8]> a, Arc<[u8]> b) -> Arc<[u8]> {
+    rustv::rv_concat(a, b)
+}
+
+// Join the shared list of buffers with a separator between adjacent parts.
+pub async fn rv_join(RvList<Arc<[u8]>> parts, Arc<[u8]> separator) -> Arc<[u8]> {
+    rustv::rv_join(rustv::RvList::from_shared(parts.into_shared()), separator)
+}
+
+// Traverse disjoint blocks including any short final block.
+pub async fn rv_chunks(Arc<[u8]> data, int width) -> Chunks {
+    rustv::rv_chunks(data, width)
+}
+
+// Traverse only complete disjoint blocks of the requested width.
+pub async fn rv_chunks_exact(Arc<[u8]> data, int width) -> Chunks {
+    rustv::rv_chunks_exact(data, width)
+}
+
+// Traverse complete overlapping windows one byte apart.
+pub async fn rv_windows(Arc<[u8]> data, int width) -> Windows {
+    rustv::rv_windows(data, width)
+}
+
+// Create a lazy view over at most the requested number of leading lines.
+pub async fn rv_iter_first_lines(Arc<[u8]> data, int count) -> Lines {
+    rustv::rv_iter_first_lines(data, count)
+}
+
+// Create a lazy view over a one-based inclusive line range.
+pub async fn rv_iter_line_range(Arc<[u8]> data, int first, int last) -> Lines {
+    rustv::rv_iter_line_range(data, first, last)
+}
+
+// Collect the leading lines into a shared SDK list.
+pub async fn rv_first_lines(Arc<[u8]> data, int count) -> RvList<Arc<[u8]>> {
+    RvList::from_shared(rustv::rv_first_lines(data, count).into_shared())
+}
+
+// Collect the selected lines, treating CRLF as a single line ending.
+pub async fn rv_line_range(Arc<[u8]> data, int first, int last) -> RvList<Arc<[u8]>> {
+    RvList::from_shared(rustv::rv_line_range(data, first, last).into_shared())
+}
+
+pub type SplitPair = rustv::rv_SplitPair;
+
+// Count the octets in the buffer.
+pub async fn rv_len(Arc<[u8]> value) -> int {
+    rustv::rv_len(value)
+}
+
+// Require valid UTF-8 without bytes 0 through 8, 14 through 31 or 127.
+pub async fn rv_plain_utf8(Arc<[u8]> value) -> bool {
+    rustv::rv_plain_utf8(value)
+}
+
+// Check every byte sequence for valid UTF-8.
+pub async fn rv_valid_utf8(Arc<[u8]> value) -> bool {
+    rustv::rv_valid_utf8(value)
+}
+
+// Decode the buffer with replacement characters for malformed UTF-8.
+pub async fn rv_utf8_lossy(Arc<[u8]> value) -> text {
+    rustv::rv_utf8_lossy(value)
+}
+
+// Read one octet or return none for an index outside the buffer.
+pub async fn rv_get(Arc<[u8]> value, int index) -> option<int> {
+    rustv::rv_get(value, index)
+}
+
+// Read one octet using the language's bounds-checked indexing operation.
+pub async fn rv_index(Arc<[u8]> value, int index) -> int {
+    rustv::rv_index(value, index)
+}
+
+// Select a byte range with an optional end, returning none for invalid bounds.
+pub async fn rv_get_range(
+    Arc<[u8]> data,
+    int start,
+    option<int> end,
+    bool inclusive,
+) -> option<Arc<[u8]>> {
+    rustv::rv_get_range(data, start, end, inclusive)
+}
+
+// Select a byte range using the language's indexing failure behavior.
+pub async fn rv_index_range(
+    Arc<[u8]> data,
+    int start,
+    option<int> end,
+    bool inclusive,
+) -> Arc<[u8]> {
+    rustv::rv_index_range(data, start, end, inclusive)
+}
+
+// Return all 256 byte counts in an SDK list indexed by octet.
+pub async fn rv_histogram(Arc<[u8]> value) -> rustv_std::RvList<int> {
+    rustv_std::RvList::from_shared(rustv::rv_histogram(value).into_shared())
+}
+
+// Find the first matching octet at or after the starting offset.
+pub async fn rv_find_byte(Arc<[u8]> data, int start, int byte) -> option<int> {
+    rustv::rv_find_byte(data, start, byte)
+}
+
+// Find the first differing octet at or after the starting offset.
+pub async fn rv_find_not(Arc<[u8]> data, int start, int byte) -> option<int> {
+    rustv::rv_find_not(data, start, byte)
+}
+
+// Check for a single octet anywhere in the buffer.
+pub async fn rv_contains(Arc<[u8]> value, int byte) -> bool {
+    rustv::rv_contains(value, byte)
+}
+
+// Compare the leading bytes with the requested prefix.
+pub async fn rv_starts_with(Arc<[u8]> value, Arc<[u8]> prefix) -> bool {
+    rustv::rv_starts_with(value, prefix)
+}
+
+// Compare the trailing bytes with the requested suffix.
+pub async fn rv_ends_with(Arc<[u8]> value, Arc<[u8]> suffix) -> bool {
+    rustv::rv_ends_with(value, suffix)
+}
+
+// Find the first occurrence of the needle and return its byte offset.
+pub async fn rv_find(Arc<[u8]> value, Arc<[u8]> needle) -> option<int> {
+    rustv::rv_find(value, needle)
+}
+
+// Find the last occurrence of the needle and return its byte offset.
+pub async fn rv_rfind(Arc<[u8]> value, Arc<[u8]> needle) -> option<int> {
+    rustv::rv_rfind(value, needle)
+}
+
+// Return the two buffers surrounding the first matching separator.
+pub async fn rv_split_once(Arc<[u8]> value, Arc<[u8]> separator) -> option<SplitPair> {
+    rustv::rv_split_once(value, separator)
+}
+
+// Return the two buffers surrounding the last matching separator.
+pub async fn rv_rsplit_once(Arc<[u8]> value, Arc<[u8]> separator) -> option<SplitPair> {
+    rustv::rv_rsplit_once(value, separator)
+}
+
+// Remove a matching leading byte sequence or return none.
+pub async fn rv_strip_prefix(Arc<[u8]> value, Arc<[u8]> prefix) -> option<Arc<[u8]>> {
+    rustv::rv_strip_prefix(value, prefix)
+}
+
+// Remove a matching trailing byte sequence or return none.
+pub async fn rv_strip_suffix(Arc<[u8]> value, Arc<[u8]> suffix) -> option<Arc<[u8]>> {
+    rustv::rv_strip_suffix(value, suffix)
+}
+
+// Check whether a full window of the specified width equals the needle.
+pub async fn rv_contains_window(Arc<[u8]> value, int width, Arc<[u8]> needle) -> bool {
+    rustv::rv_contains_window(value, width, needle)
+}
+
+// Check whether an input octet appears in the supplied set.
+pub async fn rv_contains_any(Arc<[u8]> value, Arc<[u8]> set) -> bool {
+    rustv::rv_contains_any(value, set)
+}
+
+// Check whether every input octet belongs to the supplied set.
+pub async fn rv_all_in_set(Arc<[u8]> value, Arc<[u8]> set) -> bool {
+    rustv::rv_all_in_set(value, set)
+}
+
+// Check for a present octet that belongs to the supplied set.
+pub async fn rv_option_in_set(option<int> value, Arc<[u8]> set) -> bool {
+    rustv::rv_option_in_set(value, set)
+}
+
+// A file may occupy many overlapping blocks. Prepare its delimiter once.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn finder(&[u8] needle) -> impl Fn(&[u8]) -> option<int> + '_ {
+    let letter = |i: int| u64::from(needle[i as usize]);
+    let plan = rustv::rv__prepare(len(needle) as int, letter);
+    move |data| {
+        rustv::rv__scan(
+            plan.clone(),
+            len(data) as int,
+            |i| u64::from(data[i as usize]),
+            |i| {
+                // The scanner requests a word only for a complete group.
+                let start = i as usize;
+                u64::from_le_bytes(data[start..start + 8].try_into().unwrap())
+            },
+            letter,
+        )
+    }
+}

@@ -72,6 +72,15 @@ controls the read-only attribute. In `tests/sdk/release_archives.py` compare
 the SDK tar mode to the source mode on Windows. ZIP execute bits depend
 on the name and the Lantern archive always uses regular data files.
 
+## Byte and text bindings
+
+`make check-value-seeds` compares the projections used before the importer
+is built. After `make compiler build/rustv2`, run `python3 tests/stages/decimal_text.py`,
+`python3 tests/stages/literals.py` and `python3 tests/stages/text_storage.py`.
+`make check-bootstrap` also lowers `tests/programs/text/byte_oracles.rv`
+and checks matching against slice iterators. `python3 tests/compiler/generated_sources.py`
+checks the portable adapter list and rejects each stale projection.
+
 ## 0.0.7 development checks
 
 On 2026-12-16 the three stages built from [`0cef5dd`](https://github.com/ktheindifferent/RustV/commit/0cef5dd) agreed on acceptance, diagnostics and UTF-8 locations for 200,000 generated cases. Of those, 21,391 passed the frontend and 178,609 were rejected. After removing duplicate accepted inputs, the native checker verified 107 declarations and 319 programs without executing them.

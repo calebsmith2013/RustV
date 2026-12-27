@@ -1,0 +1,7 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Byte streams and buffering, defined in RustV.
+use crate as rustv_modules;
+use rustv_std::prelude::*;
+include!(concat!(env!("RUSTV_CORE_DIR"), "/streams.rs"));
+include!(concat!(env!("RUSTV_CORE_DIR"), "/streams_types.rs"));

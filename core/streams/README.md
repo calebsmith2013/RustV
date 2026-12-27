@@ -15,7 +15,7 @@ Compose byte readers and writers. Import with `use std streams;`.
 
 [`streams.rv`](streams.rv)
 
-The [SDK adapter](../../stdlib/modules/streams.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/types/streams.rv) links the implementation to the native runtime.
 
 ## Tests
 

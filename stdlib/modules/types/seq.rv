@@ -1,0 +1,8 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Ordered list operations shared with synchronous RustV and WebAssembly.
+use crate as rustv_modules;
+use rustv_std::prelude::*;
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/seq.rs"));
+include!(concat!(env!("RUSTV_CORE_DIR"), "/seq_types.rs"));

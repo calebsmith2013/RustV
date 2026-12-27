@@ -478,7 +478,7 @@ class Measurement:
 
         modules = list(inputs(self.root))
         lantern = self.root / "build/lantern.rs"
-        # stdlib/modules/text_values.rs calls the text module embedded in
+        # stdlib/modules/text/values.rv calls the text module embedded in
         # unicode_text.rs. It also includes the shared decimal helpers.
         inputs_text = [path for path, mod in public_sources.items() if mod == "text"]
         inputs_text.extend(["core/bytes/byte_search.rv", "core/text/decimal_parse.rv", "core/text/decimal_shortest.rv"])

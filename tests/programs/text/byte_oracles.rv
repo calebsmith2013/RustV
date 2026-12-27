@@ -1,27 +1,32 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Independent byte and window oracles for the generated scanner.
 use std::{cell::Cell, sync::Arc};
 
-#[path = "../../../stdlib/modules/bytes/byte_storage.rs"]
-mod host;
+#[forbid(unsafe_code)]
+mod host {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/byte_storage.rs"));
+}
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/bytes.rs"));
 
-fn check_utf8(input: &[u8]) {
+// Check byte validation and lossy decoding against the host conversions.
+fn check_utf8(&[u8] input) {
     let data: Arc<[u8]> = input.into();
-    if let Ok(text) = std::str::from_utf8(input) {
+    if let ok(text) = std::str::from_utf8(input) {
         assert_eq!(&*rustv::rv_bytes(text.to_owned()), input);
     }
     let expected = std::str::from_utf8(input).map(str::to_owned).map_err(|error| error.to_string());
     assert_eq!(rustv::rv_text(data.clone()), expected, "{input:?}");
     assert_eq!(rustv::rv__utf8_text(data.clone(), 0, input.len() as u64), expected, "{input:?}");
-    let valid = std::str::from_utf8(input).is_ok();
+    let valid = is_ok(std::str::from_utf8(input));
     let plain = valid && !input.iter().any(|b| matches!(b, 0..=8 | 14..=31 | 127));
     assert_eq!(rustv::rv_valid_utf8(data.clone()), valid, "{input:?}");
     assert_eq!(rustv::rv_plain_utf8(data.clone()), plain, "{input:?}");
     assert_eq!(rustv::rv_utf8_lossy(data), String::from_utf8_lossy(input), "{input:?}");
 }
 
+// Cover truncated sequences, invalid continuations and scalar boundaries.
 #[test]
 fn utf8_boundaries_and_errors() {
     check_utf8(b"");
@@ -37,17 +42,19 @@ fn utf8_boundaries_and_errors() {
     }
 }
 
+// Ensure an invalid inclusive range fails at the byte indexing boundary.
 #[test]
 #[should_panic(expected = "byte range out of bounds")]
 fn bad_inclusive_range() {
-    rustv::rv_index_range(b"a".as_slice().into(), 0, None, true);
+    rustv::rv_index_range(b"a".as_slice().into(), 0, none(), true);
 }
 
-fn compare(input: &[u8], delimiter: &[u8]) {
-    let (front, back) = if delimiter.is_empty() {
-        (Some(0), Some(input.len()))
+// Compare the scanner with slice iterators for a single input and delimiter.
+fn compare(&[u8] input, &[u8] delimiter) {
+    let (front, back) = if is_empty(delimiter) {
+        (some(0), some(len(input)))
     } else {
-        let mut spans = input.windows(delimiter.len());
+        let mut spans = input.windows(len(delimiter));
         (
             spans.clone().position(|w| w == delimiter),
             spans.rposition(|w| w == delimiter),
@@ -61,10 +68,11 @@ fn compare(input: &[u8], delimiter: &[u8]) {
     assert_eq!(right, back.map(|i| i as u64), "{input:?} {delimiter:?}");
 }
 
+// Enumerate pairs of short patterns and buffers including empty inputs.
 #[test]
 fn all_short_pairs() {
     // 0 and 64 deliberately collide in the skip mask.
-    let strings: Vec<Vec<u8>> = (1u32..1024)
+    let strings: list<list<u8>> = (1u32..1024)
         .map(|n| (0..n.ilog2()).map(|i| ((n >> i) & 1) as u8 * 64).collect())
         .collect();
     for data in &strings {
@@ -74,14 +82,15 @@ fn all_short_pairs() {
     }
 }
 
+// Check matches at word boundaries and in incomplete final groups.
 #[test]
 fn word_boundaries() {
     for byte in 0..=255u8 {
         let mut data = [byte.wrapping_add(1); 72];
-        for pos in 0..data.len() {
+        for pos in 0..len(data) {
             data[pos] = byte;
             let buf = Arc::<[u8]>::from(&data[..]);
-            let offset = Some(pos as u64);
+            let offset = some(pos as int);
             assert_eq!(rustv::rv_find_byte(buf.clone(), 0, byte.into()), offset);
             assert_eq!(
                 rustv::rv_find_not(buf.clone(), 0, byte.wrapping_add(1).into()),
@@ -89,16 +98,17 @@ fn word_boundaries() {
             );
             assert_eq!(rustv::rv_find_byte(buf, pos as u64 + 1, byte.into()), None);
             compare(&data, &[byte]);
-            compare(&data, &data[pos..(pos + 9).min(data.len())]);
+            compare(&data, &data[pos..(pos + 9).min(len(data))]);
             data[pos] = byte.wrapping_add(1);
         }
     }
 }
 
+// Exercise overlapping periodic patterns and long unsuccessful searches.
 #[test]
 fn long_periodic_and_missing_patterns() {
     for period in [1, 2, 3, 13, 32, 53, 129] {
-        let input: Vec<_> = (0..2055).map(|i| (i % period) as u8).collect();
+        let input: list<_> = (0..2055).map(|i| (i % period) as u8).collect();
         for width in [2, 7, 8, 9, 15, 16, 31, 32, 33, 127, 513, 1024] {
             let mut pattern = input[517..][..width].to_vec();
             compare(&input, &pattern);
@@ -108,6 +118,7 @@ fn long_periodic_and_missing_patterns() {
     }
 }
 
+// Count input reads on repeated bytes to enforce the linear work bound.
 #[test]
 fn repetitive_input_has_linear_work() {
     let width = 32768;
@@ -129,6 +140,7 @@ fn repetitive_input_has_linear_work() {
     }
 }
 
+// Verify final partial chunks, overlapping windows and line boundaries.
 #[test]
 fn segment_edges() {
     let alphabet = [b'\n', b'\r', 0xff];
@@ -139,14 +151,14 @@ fn segment_edges() {
                 pattern /= 3;
                 value
             }).collect();
-            let lines: Vec<_> = input.split_inclusive(|&b| b == b'\n').collect();
+            let lines: list<_> = input.split_inclusive(|&b| b == b'\n').collect();
             for (first, last) in [(1, 1), (1, 4), (2, 2), (2, 8), (4, 6)] {
                 let expected = lines.iter().skip(first - 1).take(last - first + 1)
                     .map(|line| match line.strip_suffix(b"\n") {
-                        Some(part) => part.strip_suffix(b"\r").unwrap_or(part),
-                        None => *line,
-                    }).collect::<Vec<_>>();
-                let actual = rustv::rv_line_range(input.clone(), first as u64, last as u64);
+                        some(part) => unwrap_or(part.strip_suffix(b"\r"), part),
+                        none() => *line,
+                    }).collect::<list<_>>();
+                let actual = rustv::rv_line_range(input.clone(), first as int, last as int);
                 assert_eq!(actual.as_slice().iter().map(AsRef::as_ref).collect::<Vec<_>>(), expected);
             }
             let all = rustv::rv_first_lines(input.clone(), u64::MAX);
@@ -160,11 +172,11 @@ fn segment_edges() {
                     std::iter::from_fn(move || {
                         let (part, next) = rustv::rv__next_chunk(plan.clone(), pos)?;
                         pos = next;
-                        Some(part)
+                        some(part)
                     })
                 };
-                let taken: Vec<_> = read(chunks).collect();
-                let full: Vec<_> = read(exact).collect();
+                let taken: list<_> = read(chunks).collect();
+                let full: list<_> = read(exact).collect();
                 assert!(taken.iter().map(AsRef::as_ref).eq(input.chunks(width as usize)));
                 assert!(full.iter().map(AsRef::as_ref).eq(input.chunks_exact(width as usize)));
                 let mut pos = 0;
@@ -179,14 +191,15 @@ fn segment_edges() {
     }
 }
 
+// Check octet conversion, byte joining and buffer construction.
 #[test]
 fn buffer_assembly() {
-    let all: Vec<u64> = (0..=255).collect();
+    let all: list<int> = (0..=255).collect();
     let raw = rustv::rv_from_octets(rustv::RvList::new(all)).unwrap();
     assert!(raw.iter().copied().eq(0..=255));
     assert!(rustv::rv_from_octets(rustv::RvList::new(vec![255, 256])).is_none());
     for width in 1..=258 {
-        let parts: Vec<Arc<[u8]>> = raw.chunks(width).map(Arc::from).collect();
+        let parts: list<Arc<[u8]>> = raw.chunks(width).map(Arc::from).collect();
         let expected = parts.join(b"\n\0".as_slice());
         let joined = rustv::rv_join(rustv::RvList::new(parts), b"\n\0".as_slice().into());
         assert_eq!(joined.as_ref(), expected);

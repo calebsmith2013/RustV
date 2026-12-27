@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 pub use rv_Reader as Reader;
 pub use rv_Writer as Writer;

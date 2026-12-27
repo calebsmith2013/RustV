@@ -567,14 +567,18 @@ def rust_records(group, source, selected, *, native=False):
 
 
 NATIVE_INTERFACES = {
+    "bytes": ("byte_search.rv",),
     "color": ("adapter.rv",),
     "csv": ("format.rv", "stream.rv"),
     "json": ("model.rv", "typed.rv", "stream.rv", "snapshot.rv"),
     "http": ("http_server.rv",),
     "qr": ("adapter.rv",),
+    "random": ("adapter.rv", "seeded.rv"),
     "raster": ("adapter.rv", "filters.rv"),
+    "regex": ("replace.rv",),
     "sdl": ("adapter.rv",),
     "test": ("adapter.rv",),
+    "text": ("values.rv",),
     "url": ("adapter.rv",),
     "task": ("task_cache.rv", "task_pool.rv", "task_jobs.rv", "task_channels.rv"),
 }

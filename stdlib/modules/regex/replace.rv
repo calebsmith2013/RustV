@@ -1,6 +1,7 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Convert between the standard runtime and the shared RustV matcher.
-//! A streaming replacement keeps both handles locked for the whole call.
+// Convert between the standard runtime and the shared RustV matcher.
+// A streaming replacement keeps both handles locked for the whole call.
 use super::io::{flush_stream, through, write_span, Reader, Writer};
 use super::regex_text::engine;
 use rustv_std::{prelude::TaskFuture, worker, RvList};
@@ -10,55 +11,64 @@ pub type Pattern = engine::rv_Pattern;
 pub type BytePattern = engine::rv_BytePattern;
 pub type Match = engine::rv_Match;
 
-pub async fn rv_compile(pattern: String) -> Result<Pattern, String> {
+// Compile a text pattern or report the parsing error.
+pub async fn rv_compile(text pattern) -> result<Pattern, text> {
     engine::rv_compile(pattern)
 }
 
-pub async fn rv_is_match(pattern: Pattern, text: String) -> bool {
+// Test whether the pattern matches anywhere in the text.
+pub async fn rv_is_match(Pattern pattern, text text) -> bool {
     engine::rv_is_match(pattern, text)
 }
 
-pub async fn rv_find(pattern: Pattern, text: String) -> Option<String> {
+// Return the first matching text, or none if there is no match.
+pub async fn rv_find(Pattern pattern, text text) -> option<text> {
     engine::rv_find(pattern, text)
 }
 
-pub async fn rv_find_all(pattern: Pattern, text: String) -> RvList<Match> {
+// Collect the pattern's matches into the SDK list representation.
+pub async fn rv_find_all(Pattern pattern, text text) -> RvList<Match> {
     RvList::from_shared(engine::rv_find_all(pattern, text).into_shared())
 }
 
-pub async fn rv_captures(pattern: Pattern, text: String) -> Option<RvList<Option<String>>> {
+// Return the first match's captures, preserving absent groups.
+pub async fn rv_captures(Pattern pattern, text text) -> option<RvList<option<text>>> {
     engine::rv_captures(pattern, text).map(|groups| RvList::from_shared(groups.into_shared()))
 }
 
-pub async fn rv_matches_bytes(pattern: BytePattern, input: Arc<[u8]>) -> bool {
+// Test a shared byte buffer without converting it to text.
+pub async fn rv_matches_bytes(BytePattern pattern, Arc<[u8]> input) -> bool {
     engine::rv_matches_bytes(pattern, input)
 }
 
+// Compile a byte pattern with explicit case, multiline and dot options.
 pub async fn rv_compile_bytes(
-    pattern: String,
-    ignore_case: bool,
-    multiline: bool,
-    dot_all: bool,
-) -> Result<BytePattern, String> {
+    text pattern,
+    bool ignore_case,
+    bool multiline,
+    bool dot_all,
+) -> result<BytePattern, text> {
     engine::rv_compile_bytes(pattern, ignore_case, multiline, dot_all)
 }
 
+// Apply the text replacement limit and literal or expansion mode.
 pub async fn rv_replace(
-    pattern: Pattern,
-    input: String,
-    replacement: String,
-    limit: u64,
-    literal: bool,
-) -> String {
+    Pattern pattern,
+    text input,
+    text replacement,
+    int limit,
+    bool literal,
+) -> text {
     engine::rv_replace(pattern, input, replacement, limit, literal)
 }
 
+// Run byte replacement on a worker and return the resulting shared buffer.
 pub fn rv_replace_bytes(
-    pattern: BytePattern,
-    input: Arc<[u8]>,
-    replacement: Arc<[u8]>,
-    limit: u64,
-    literal: bool,
+    BytePattern pattern,
+    Arc<[u8]> input,
+    Arc<[u8]> replacement,
+    int limit,
+    bool literal,
 ) -> TaskFuture<Arc<[u8]>> {
     Box::pin(worker(move || {
         engine::rv_replace_bytes(pattern, input, replacement, limit, literal)
@@ -68,14 +78,14 @@ pub fn rv_replace_bytes(
 /// Preserve every delimiter and a final unterminated record. There is no
 /// extra empty record after a trailing delimiter. The limit is per record.
 pub fn rv_replace_records(
-    pattern: BytePattern,
-    input: Reader,
-    output: Writer,
-    separator: u64,
-    replacement: Arc<[u8]>,
-    limit: u64,
-    literal: bool,
-) -> TaskFuture<Result<u64, String>> {
+    BytePattern pattern,
+    Reader input,
+    Writer output,
+    int separator,
+    Arc<[u8]> replacement,
+    int limit,
+    bool literal,
+) -> TaskFuture<result<int, text>> {
     Box::pin(worker(move || {
         output.with_writer(|sink| {
             // Validate after acquiring the staged writer so every alias is
@@ -87,19 +97,19 @@ pub fn rv_replace_records(
                 let records = engine::rv_replace_records(
                     pattern,
                     |end| {
-                        record.clear();
-                        if through(source, u64::MAX, end, Some(&mut record))? == 0 {
-                            return Ok(None);
+                        clear(record);
+                        if through(source, u64::MAX, end, some(&mut record))? == 0 {
+                            return ok(none());
                         }
                         let data = record.strip_suffix(&[end]);
-                        Ok(Some((Arc::from(data.unwrap_or(&record)), data.is_some())))
+                        ok(some((Arc::from(unwrap_or(data, &record)), is_some(data))))
                     },
                     |data, end| {
                         write_span(&mut writer, &data)?;
-                        if let Some(byte) = end {
+                        if let some(byte) = end {
                             write_span(&mut writer, &[byte])?;
                         }
-                        Ok(())
+                        ok(())
                     },
                     separator,
                     replacement,
@@ -108,7 +118,7 @@ pub fn rv_replace_records(
                 )
                 .map_err(std::io::Error::other)?;
                 flush_stream(&mut writer).map_err(std::io::Error::other)?;
-                Ok(records)
+                ok(records)
             })
         })
     }))

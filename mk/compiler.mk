@@ -41,6 +41,13 @@ bootstrap compiler direct-sdk build/rustv-linux-driver: | check-web-seed
 check-web-seed: build/host_web_entry.rs
 	cmp bootstrap/web_entry.rs build/host_web_entry.rs
 
+.PHONY: check-value-seeds
+bootstrap compiler direct-sdk build/rustv-linux-driver: | check-value-seeds
+check-value-seeds: $(addprefix build/,$(addsuffix .rs,$(VALUE_SEEDS)))
+	@set -eu; for name in $(VALUE_SEEDS); do \
+	    cmp "bootstrap/values/$$name.rs" "build/$$name.rs"; \
+	done
+
 build/rustv: build/rustv1
 	ln -sfn rustv1 "$@"
 

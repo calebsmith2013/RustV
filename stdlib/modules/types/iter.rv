@@ -1,0 +1,6 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Lazy iterators implemented in RustV.
+use rustv_std::prelude::*;
+include!(concat!(env!("RUSTV_CORE_DIR"), "/iter.rs"));
+include!(concat!(env!("RUSTV_CORE_DIR"), "/iter_types.rs"));

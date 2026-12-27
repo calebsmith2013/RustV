@@ -8,9 +8,6 @@ mod native_core {
 }
 include!(concat!(env!("RUSTV_CORE_DIR"), "/shared_modules.rs"));
 
-// Full file adapters also use private search and OS error helpers here.
-#[allow(dead_code)]
-pub mod bytes;
 #[forbid(unsafe_code)]
 pub mod color {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/color_host.rs"));
@@ -19,25 +16,15 @@ pub mod color {
 pub mod error;
 pub mod glob;
 pub mod ids;
-pub mod iter;
 pub mod log;
 #[path = "math_values.rs"]
 pub mod math;
-use rustv_temp::entropy;
-#[path = "random/random_stream.rs"]
-mod random_stream;
-#[path = "random/seeded.rs"]
-mod seeded;
-pub mod random;
-pub mod seq;
 #[allow(unused, nonstandard_style)]
 #[forbid(unsafe_code)]
 pub mod stats {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/stats_host.rs"));
 }
 include!("tasks.rs");
-#[path = "text_values.rs"]
-pub mod text;
 pub mod terminal;
 pub mod toml;
 pub mod time;

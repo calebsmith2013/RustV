@@ -16,7 +16,7 @@ Draw random values. Import with `use std random;`.
 
 [`random.rv`](random.rv) [`random_draw.rv`](random_draw.rv) [`random_host.rv`](random_host.rv) [`random_native.rv`](random_native.rv) [`random_stream.rv`](random_stream.rv) [View all sources](.)
 
-The [SDK adapter](../../stdlib/modules/random.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/random/adapter.rv) links the implementation to the native runtime.
 
 ## Tests
 

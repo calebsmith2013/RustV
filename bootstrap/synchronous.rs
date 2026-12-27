@@ -83,34 +83,28 @@ fn support(export: bool) -> String {
 // library. Generated modules also build outside an SDK tree, where relative
 // #[path] imports and the runtime crate would be unavailable.
 fn text_module() -> String {
-    let segments = include_str!("../stdlib/modules/text/text_segments.rs")
+    let segments = include_str!("values/text_segments.rs")
         .replace("super::values::", "super::")
         .replace("use rustv_std::", "use super::super::super::");
-    let storage = include_str!("../stdlib/modules/text/text_storage.rs");
-    let api = include_str!("../stdlib/modules/text.rs")
-        .replace("\r\n", "\n")
-        .replace(
-            "#[path = \"text/text_segments.rs\"]\nmod segments;",
-            &format!("mod segments {{\n{segments}\n}}"),
-        );
-    format!("{api}\nmod host {{\n{storage}\n}}\n")
+    let storage = include_str!("values/text_storage.rs");
+    format!("mod segments {{\n{segments}\n}}\nmod host {{\n{storage}\n}}\n")
 }
 
 // Share the SDK byte operations, including lazy iterators. Standalone
 // callers have no package dependencies or relative source files.
 fn bytes_module() -> String {
-    let storage = include_str!("../stdlib/modules/bytes/byte_storage.rs");
-    let segments = include_str!("../stdlib/modules/bytes/byte_segments.rs")
+    let storage = include_str!("values/byte_storage.rs");
+    let segments = include_str!("values/byte_segments.rs")
         .replace("rustv_std::", "super::super::super::")
         .replace("super::search::rustv::", "super::");
-    include_str!("../stdlib/modules/bytes.rs")
-        .replace("\r\n", "\n")
-        .replace("#[path = \"bytes/byte_storage.rs\"]\nmod host;", &format!("mod host {{\n{storage}\n}}"))
-        .replace("#[path = \"bytes/byte_segments.rs\"]\nmod segments;", &format!("mod segments {{\n{segments}\n}}"))
-        .replace(
-            "#[path = \"bytes/byte_search.rs\"]\nmod search;\npub use search::*;",
-            "pub type SplitPair = rv_SplitPair;\npub type AsciiRun = rv_AsciiRun;\npub type AsciiRuns = rv_AsciiRuns;",
-        )
+    let pairs = include_str!("values/byte_pairs.rs");
+    format!(
+        "mod host {{\n{storage}\n}}\nmod segments {{\n{segments}\n}}\n\
+         pub use segments::{{Chunks, Lines, Windows}};\n\
+         pub type SplitPair = rv_SplitPair;\n\
+         pub type AsciiRun = rv_AsciiRun;\n\
+         pub type AsciiRuns = rv_AsciiRuns;\n{pairs}"
+    )
 }
 
 // Shared by standalone, C and borrowed-slice backends. These algorithms
@@ -335,7 +329,7 @@ embedded_modules! {
     "binary",
     "collections",
     "history",
-    "iter" => include_str!("../stdlib/modules/types/iter_types.rs"),
+    "iter" => include_str!("values/iter_types.rs"),
     "matrix",
     "initrd",
     "physics",
@@ -384,9 +378,9 @@ embedded_modules! {
     "ranges",
     "resample",
     "result" => "",
-    "seq" => include_str!("../stdlib/modules/types/seq_types.rs"),
-    "stats" => include_str!("../stdlib/modules/types/stats_types.rs"),
-    "text" => include_str!("../stdlib/modules/types/text_types.rs"),
+    "seq" => include_str!("values/seq_types.rs"),
+    "stats" => include_str!("values/stats_types.rs"),
+    "text" => include_str!("values/text_types.rs"),
     "tracing",
     "tween" => "",
     "unicode" => "",

@@ -1,13 +1,16 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! The shared Unicode runtime already embeds the RustV text module.
-//! Use its synchronous functions for the SDK too.
+// The shared Unicode runtime already embeds the RustV text module.
+// Use its synchronous functions for the SDK too.
 use crate::unicode::shared::{self, text_values as values};
 use rustv_std::RvList;
 pub use values::{
     Builder, Codepoints, Lines, Lowercase, Split, SplitPair, TrimmedLines, Uppercase, View, Words,
 };
 
-include!("text.rs");
+mod segments {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/text_segments.rs"));
+}
 
 macro_rules! forward {
     ($($name:ident($($arg:ident: $ty:ty),*) -> $out:ty;)*) => {$(
@@ -105,48 +108,58 @@ forward! {
 
 // The standalone runtime and the SDK use separate list types.
 // Move their vectors between the wrappers without copying elements.
-pub async fn rv_view_split(value: View, separator: String) -> RvList<View> {
+pub async fn rv_view_split(View value, text separator) -> RvList<View> {
     RvList::from_shared(values::rv_view_split(value, separator).into_shared())
 }
 
-pub async fn rv_view_join(parts: RvList<View>, separator: String) -> Result<String, String> {
+// Join the selected text regions with the requested separator.
+pub async fn rv_view_join(RvList<View> parts, text separator) -> result<text, text> {
     values::rv_view_join(shared::RvList::from_shared(parts.into_shared()), separator)
 }
 
-pub async fn rv_codepoints(value: String) -> RvList<u64> {
+// Collect Unicode scalar values into an SDK list.
+pub async fn rv_codepoints(text value) -> RvList<int> {
     RvList::from_shared(values::rv_codepoints(value).into_shared())
 }
 
-pub async fn rv_from_codepoints(values: RvList<u64>) -> Option<String> {
+// Decode an SDK list of scalar values or return none for invalid input.
+pub async fn rv_from_codepoints(RvList<int> values) -> option<text> {
     values::rv_from_codepoints(shared::RvList::from_shared(values.into_shared()))
 }
 
-pub async fn rv_contains_any(value: String, codepoints: RvList<u64>) -> bool {
+// Test whether any supplied scalar occurs in the text.
+pub async fn rv_contains_any(text value, RvList<int> codepoints) -> bool {
     values::rv_contains_any(value, shared::RvList::from_shared(codepoints.into_shared()))
 }
 
-pub async fn rv_char_windows(value: String, width: u64, limit: u64) -> RvList<String> {
+// Collect character windows up to the requested limit.
+pub async fn rv_char_windows(text value, int width, int limit) -> RvList<text> {
     RvList::from_shared(values::rv_char_windows(value, width, limit).into_shared())
 }
 
-pub async fn rv_identifier_words(value: String) -> RvList<String> {
+// Split an identifier at word boundaries using the shared case rules.
+pub async fn rv_identifier_words(text value) -> RvList<text> {
     RvList::from_shared(values::rv_identifier_words(value).into_shared())
 }
 
-pub async fn rv_lines(source: String) -> RvList<String> {
+// Collect the lines selected by the text runtime into an SDK list.
+pub async fn rv_lines(text source) -> RvList<text> {
     RvList::from_shared(values::rv_lines(source).into_shared())
 }
 
-pub async fn rv_split_delimiters(value: String, delimiters: String) -> RvList<String> {
+// Split on Unicode whitespace or any of the delimiter characters.
+pub async fn rv_split_delimiters(text value, text delimiters) -> RvList<text> {
     RvList::from_shared(values::rv_split_delimiters(value, delimiters).into_shared())
 }
 
-pub async fn rv_wrap(value: String, width: u64) -> Result<RvList<String>, String> {
-    Ok(RvList::from_shared(values::rv_wrap(value, width)?.into_shared()))
+// Wrap text to the requested width and propagate any invalid width error.
+pub async fn rv_wrap(text value, int width) -> result<RvList<text>, text> {
+    ok(RvList::from_shared(values::rv_wrap(value, width)?.into_shared()))
 }
 
-pub async fn rv_split_once(value: String, separator: String) -> Result<RvList<String>, String> {
-    Ok(RvList::new(
+// Return both sides of the first exact separator or report the split error.
+pub async fn rv_split_once(text value, text separator) -> result<RvList<text>, text> {
+    ok(RvList::new(
         values::rv_split_once(value, separator)?.into_vec(),
     ))
 }

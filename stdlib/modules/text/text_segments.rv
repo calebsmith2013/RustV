@@ -1,0 +1,114 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Adapt RustV byte cursors to the host's borrowed iterator interface.
+use super::values::{
+    rv__case_step, rv__line_step, rv__read_point, rv__split_step, rv__word_step, Codepoints,
+    Lines, Lowercase, Split, TrimmedLines, Uppercase, View, Words,
+};
+use rustv_std::RvSequence;
+
+// Provide byte reads over borrowed UTF-8 for the synchronous scanners.
+fn reader(&str input) -> impl Fn(int) -> int + Copy + '_ {
+    move |at| u64::from(input.as_bytes()[at as usize])
+}
+
+impl RvSequence for Codepoints {
+    type Item = int;
+
+    // Decode successive Unicode scalars from the start of the selected view.
+    fn elements(&self) -> impl Iterator<Item = int> + '_ {
+        let input = self.p_source.as_str();
+        let mut pos = 0;
+        std::iter::from_fn(move || {
+            let (point, next) = rv__read_point(len(input) as int, pos, reader(input))?;
+            pos = next;
+            some(point)
+        })
+    }
+}
+
+// Iterate over a case mapping, including expansions to multiple scalars.
+fn mapped(&View source, bool upper) -> impl Iterator<Item = int> + '_ {
+    let input = source.as_str();
+    let mut pos = 0;
+    std::iter::from_fn(move || {
+        let ((a, b, c), next) = rv__case_step(len(input) as int, pos, upper, reader(input))?;
+        pos = next;
+        some(IntoIterator::into_iter([a, b, c]).take_while(|&point| point < 0x110000))
+    })
+    .flatten()
+}
+
+impl RvSequence for Lowercase {
+    type Item = int;
+
+    // Traverse the lowercase mapping with its own cursor.
+    fn elements(&self) -> impl Iterator<Item = int> + '_ {
+        mapped(&self.p_source, false)
+    }
+}
+
+impl RvSequence for Uppercase {
+    type Item = int;
+
+    // Traverse the uppercase mapping with its own cursor.
+    fn elements(&self) -> impl Iterator<Item = int> + '_ {
+        mapped(&self.p_source, true)
+    }
+}
+
+// Collect one owned text fragment at a time from the scanner's byte ranges.
+fn slices<'a>(
+    &'a str input,
+    impl Fn(int) -> option<(int, int, int)> + 'a advance,
+) -> impl Iterator<Item = text> + 'a {
+    let mut pos = 0;
+    std::iter::from_fn(move || {
+        let (first, end, next) = advance(pos)?;
+        pos = next;
+        some(input[first as usize..end as usize].to_owned())
+    })
+}
+
+impl RvSequence for Lines {
+    type Item = text;
+
+    // Yield the lines selected by the shared line scanner.
+    fn elements(&self) -> impl Iterator<Item = text> + '_ {
+        let input = self.p_source.as_str();
+        slices(input, move |pos| rv__line_step(len(input) as int, pos, reader(input)))
+    }
+}
+
+impl RvSequence for Words {
+    type Item = text;
+
+    // Read successive words from the view.
+    fn elements(&self) -> impl Iterator<Item = text> + '_ {
+        let input = self.p_source.as_str();
+        slices(input, move |pos| rv__word_step(len(input) as int, pos, false, reader(input)))
+    }
+}
+
+impl RvSequence for TrimmedLines {
+    type Item = text;
+
+    // Return the trimmed line ranges selected by the shared scanner.
+    fn elements(&self) -> impl Iterator<Item = text> + '_ {
+        let input = self.p_source.as_str();
+        slices(input, move |pos| rv__word_step(len(input) as int, pos, true, reader(input)))
+    }
+}
+
+impl RvSequence for Split {
+    type Item = text;
+
+    // Reuse the separator plan with a new position for each split traversal.
+    fn elements(&self) -> impl Iterator<Item = text> + '_ {
+        let input = self.p_source.as_str();
+        let separator = self.p_separator.as_str();
+        slices(input, move |pos| {
+            rv__split_step(self.p_plan.clone(), len(input) as int, pos, reader(input), reader(separator))
+        })
+    }
+}

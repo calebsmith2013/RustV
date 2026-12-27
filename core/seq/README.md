@@ -28,7 +28,7 @@ Transform lists in order. Import with `use std seq;`.
 
 [`seq.rv`](seq.rv)
 
-The [SDK adapter](../../stdlib/modules/seq.rs) links the implementation to the native runtime.
+The [SDK adapter](../../stdlib/modules/types/seq.rv) links the implementation to the native runtime.
 
 ## Tests
 

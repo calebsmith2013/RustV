@@ -1,6 +1,7 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Shared cursors live on the host. RustV selects bounds, prepares the
-//! seed and generates both indexed and sequential draws.
+// Shared cursors live on the host. RustV selects bounds, prepares the
+// seed and generates both indexed and sequential draws.
 pub use super::random_stream::Generator;
 pub use super::seeded::*;
 
@@ -15,20 +16,22 @@ mod native {
         use rustv_std::{worker, RvArray};
         use std::sync::Arc;
 
-        pub(super) async fn rv_word() -> Result<RvArray<u8, 8>, String> {
+        // Read eight bytes of OS entropy and report provider failures.
+        pub(super) async fn rv_word() -> result<RvArray<u8, 8>, text> {
             let mut word = [0; 8];
             entropy::fill(&mut word)
                 .map_err(|error| format!("operating system random source failed: {error}"))?;
-            Ok(RvArray(word))
+            ok(RvArray(word))
         }
 
         // random.int has always been infallible at the language boundary.
         // A provider failure must never yield a predictable replacement.
         pub(super) async fn rv_required_word() -> RvArray<u8, 8> {
-            rv_word().await.expect("random.int requires OS entropy")
+            await_rust(rv_word()).expect("random.int requires OS entropy")
         }
 
-        pub(super) async fn rv_fill(size: u64) -> Result<Arc<[u8]>, String> {
+        // Allocate a checked buffer and fill it from the operating system on a worker.
+        pub(super) async fn rv_fill(int size) -> result<Arc<[u8]>, text> {
             let count = usize::try_from(size).map_err(|_| "random byte count is too large")?;
             worker(move || {
                 let mut bytes = Vec::new();
@@ -38,7 +41,7 @@ mod native {
                 bytes.resize(count, 0);
                 entropy::fill(&mut bytes)
                     .map_err(|error| format!("operating system random source failed: {error}"))?;
-                Ok(Arc::from(bytes))
+                ok(Arc::from(bytes))
             })
             .await
         }

@@ -315,10 +315,34 @@ NATIVE_ADAPTERS += build/unix_process.rs build/unix_poll.rs build/unix_host.rs b
 build/unix_process.rs build/unix_poll.rs build/unix_host.rs build/windows_poll.rs: build/%.rs: stdlib/modules/platform/%.rv
 build/pipe_jobs.rs: stdlib/modules/platform/pipe_jobs.rv
 build/net_host.rs build/socket_io.rs build/tcp_stream.rs build/tls_client.rs: build/%.rs: stdlib/modules/net/%.rv
-# Keep the synchronous compiler's Series type definitions identical in
-# the SDK. The generated series adapter and its types live side by side.
-build/stats_types.rs: stdlib/modules/types/stats_types.rs $(GENERATOR_RULES)
-	$(call emit_source,cat $<,,,stdout)
+# Native, standalone and browser programs share the value adapters.
+VALUE_HOSTS := byte_host byte_pairs byte_search_host byte_storage byte_segments text_values text_storage \
+    text_segments iter_host seq_host streams_host iter_types seq_types streams_types text_types stats_types \
+    random_adapter seeded_host random_stream_host regex_text regex_replace
+VALUE_BINDINGS := $(addprefix build/,$(addsuffix .rs,$(VALUE_HOSTS)))
+NATIVE_ADAPTERS += $(VALUE_BINDINGS)
+build/byte_host.rs: stdlib/modules/bytes/adapter.rv
+build/byte_pairs.rs: stdlib/modules/bytes/byte_pairs.rv
+build/byte_search_host.rs: stdlib/modules/bytes/byte_search.rv
+build/byte_storage.rs: stdlib/modules/bytes/byte_storage.rv
+build/byte_segments.rs: stdlib/modules/bytes/byte_segments.rv
+build/text_values.rs: stdlib/modules/text/values.rv
+build/text_storage.rs: stdlib/modules/text/text_storage.rv
+build/text_segments.rs: stdlib/modules/text/text_segments.rv
+build/iter_host.rs: stdlib/modules/types/iter.rv
+build/seq_host.rs: stdlib/modules/types/seq.rv
+build/streams_host.rs: stdlib/modules/types/streams.rv
+build/iter_types.rs: stdlib/modules/types/iter_types.rv
+build/seq_types.rs: stdlib/modules/types/seq_types.rv
+build/streams_types.rs: stdlib/modules/types/streams_types.rv
+build/text_types.rs: stdlib/modules/types/text_types.rv
+build/stats_types.rs: stdlib/modules/types/stats_types.rv
+build/random_adapter.rs: stdlib/modules/random/adapter.rv
+build/seeded_host.rs: stdlib/modules/random/seeded.rv
+build/random_stream_host.rs: stdlib/modules/random/random_stream.rv
+build/regex_text.rs: stdlib/modules/regex/regex_text.rv
+build/regex_replace.rs: stdlib/modules/regex/replace.rv
+
 build/csv_format_host.rs: stdlib/modules/csv/format.rv
 build/csv_stream_host.rs: stdlib/modules/csv/stream.rv
 JSON_BINDINGS := adapter api events input model output record_binding \
@@ -595,7 +619,7 @@ SDK_SUPPORT := build/git_tree.rs build/git_history.rs build/lfs_checkout.rs buil
     build/file_identity.rs build/tree_walk.rs build/directory_batch.rs build/http_policy.rs
 SDK_SUPPORT += build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs \
     build/zstandard.rs build/block_io.rs build/snappy.rs build/digests.rs build/native_core.rs
-SDK_SUPPORT += build/compression_api.rs $(NATIVE_ADAPTERS) build/stats_types.rs
+SDK_SUPPORT += build/compression_api.rs $(NATIVE_ADAPTERS)
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/local_listener.rs build/websocket.rs build/tls_io.rs \
     build/blocking_jobs.rs build/ready_tasks.rs build/timer_queue.rs build/clock_session.rs build/child_jobs.rs build/url_scope.rs build/task_state.rs build/host_counters.rs build/volume_roots.rs build/windows_counters.rs build/clock_state.rs build/mount_table.rs build/unix_open.rs build/pressure_scope.rs build/sqlite_policy.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs \
     $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs

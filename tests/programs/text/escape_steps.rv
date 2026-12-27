@@ -1,25 +1,28 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Feed the RustV decoder and the independent seed the same iterator.
 //! The next source scalar must agree even after an invalid escape.
 #[allow(dead_code)]
-#[path = "../../../bootstrap/literals.rs"]
+#[path = "seed.rs"]
 mod seed;
-type Result<T> = std::result::Result<T, String>;
+type Result<T> = std::result::Result<T, text>;
 include!(env!("RUSTV_ESCAPES"));
 
-fn decoded(input: &mut std::str::Chars<'_>) -> Result<char> {
+// Advance the RustV state machine until it decodes or rejects an escape.
+fn decoded(&mut std::str::Chars<'_> input) -> result<char> {
     use rustv::{rv_Escape, rv_escape_step};
     let mut state = rv_Escape::v_Start;
     loop {
         let ch = input.next().map_or(0x110000, u64::from);
         state = rv_escape_step(state, ch)?;
         if let rv_Escape::v_Value(code) = state {
-            return Ok(char::from_u32(u32::try_from(code).unwrap()).unwrap());
+            return ok(char::from_u32(u32::try_from(code).unwrap()).unwrap());
         }
     }
 }
 
-fn check(source: &str) {
+// Compare the result and the next unread scalar with the seed decoder.
+fn check(&str source) {
     let mut first = source.chars();
     let mut second = source.chars();
     let expected = seed::escape(&mut first);
@@ -31,6 +34,7 @@ fn check(source: &str) {
     );
 }
 
+// Run the escape corpus against both decoders.
 fn main() {
     for scalar in 0..=0x110000 {
         check(&format!("u{{{scalar:x}}}x"));

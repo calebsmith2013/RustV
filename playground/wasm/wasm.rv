@@ -16,16 +16,20 @@ mod light_pass;
 mod frontend;
 #[path = "../visual/polygons.rs"]
 mod polygons;
-#[path = "../../stdlib/modules/random/seeded.rs"]
-mod seeded;
+#[forbid(unsafe_code)]
+mod seeded {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/seeded_host.rs"));
+}
 use seeded as random;
 #[allow(unused, nonstandard_style)]
 #[forbid(unsafe_code)]
 mod url {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/url_host.rs"));
 }
-#[path = "../../stdlib/modules/regex/regex_text.rs"]
-mod regex_text;
+#[forbid(unsafe_code)]
+mod regex_text {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/regex_text.rs"));
+}
 #[path = "../../stdlib/modules/math_values.rs"]
 mod math;
 #[path = "../visual/replay_keys.rs"]
@@ -52,8 +56,11 @@ include!("../../bootstrap/pure.rs");
 include!("../../bootstrap/slices.rs");
 include!("../../bootstrap/texture.rs");
 
-#[path = "../../stdlib/modules/seq.rs"]
-mod seq;
+#[allow(unused_parens, unused_braces, non_camel_case_types, non_snake_case)]
+#[forbid(unsafe_code)]
+mod seq {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/seq_host.rs"));
+}
 #[allow(non_camel_case_types, non_snake_case, unused_imports, unused_parens, unused_braces)]
 mod grid {
     use super::*;
@@ -87,8 +94,10 @@ mod unicode {
 #[path = "../../stdlib/modules/cli.rs"]
 mod cli;
 #[allow(unused_imports)]
-#[path = "../../stdlib/modules/bytes.rs"]
-mod byte_ops;
+#[forbid(unsafe_code)]
+mod byte_ops {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/byte_host.rs"));
+}
 use byte_ops as bytes;
 
 #[allow(unused_imports)]
@@ -126,8 +135,10 @@ mod storage {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/browser_saves.rs"));
 }
 #[allow(unused_imports)]
-#[path = "../../stdlib/modules/text_values.rs"]
-mod text_ops;
+#[forbid(unsafe_code)]
+mod text_ops {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/text_values.rs"));
+}
 use text_ops as text;
 #[path = "../../stdlib/modules/hash.rs"]
 mod hash;

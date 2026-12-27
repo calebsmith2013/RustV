@@ -1028,7 +1028,7 @@ the final check of a native application.
 
 To trace a complete example, compare the [station report](../examples/station_report.rv)
 with its [ordered set operations](../bootstrap/sets.rs) and
-[sequence callbacks](../stdlib/modules/seq.rs). From the repository root,
+[sequence callbacks](../stdlib/modules/types/seq.rv). From the repository root,
 run the following commands to inspect its generated Rust.
 
 ```sh

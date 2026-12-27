@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Independent native reference for RustV decimal conversions.
 #[allow(unused, nonstandard_style)]
@@ -6,7 +7,8 @@ mod converted {
 }
 use converted::*;
 
-fn check(field: &str) {
+// Compare the parsed values with both native floating-point parsers.
+fn check(&str field) {
     let single = field.parse::<f32>().ok().filter(|n| n.is_finite());
     let double = field.parse::<f64>().ok().filter(|n| n.is_finite());
     assert_eq!(
@@ -21,7 +23,8 @@ fn check(field: &str) {
     );
 }
 
-fn precision32(n: f32) {
+// Compare single-precision output and the bits of its round trip.
+fn precision32(f32 n) {
     let text = rv_decimal32(n);
     assert_eq!(text, n.to_string(), "decimal32 {n:?}");
     if n.is_finite() {
@@ -29,7 +32,8 @@ fn precision32(n: f32) {
     }
 }
 
-fn precision(n: f64, p: usize) {
+// Check double-precision output, precision limits and fixed and scientific rounding.
+fn precision(f64 n, usize p) {
     let text = rv_decimal(n);
     assert_eq!(text, n.to_string(), "decimal {n:?}");
     if n.is_finite() {
@@ -41,8 +45,8 @@ fn precision(n: f64, p: usize) {
         (p <= 18 && n.is_finite()).then(|| format!("{n:.p$}")),
         "fixed64 {n:e} precision {p}"
     );
-    let fixed = rv_fixed(n, p as u64);
-    let scientific = rv_scientific(n, p as u64);
+    let fixed = rv_fixed(n, p as int);
+    let scientific = rv_scientific(n, p as int);
     if p > 20 {
         assert_eq!(fixed.unwrap_err(), "decimal precision exceeds 20");
         assert_eq!(scientific.unwrap_err(), "scientific precision exceeds 20");
@@ -63,6 +67,7 @@ fn precision(n: f64, p: usize) {
     }
 }
 
+// Exercise the reference cases and generated values for the decimal routines.
 fn main() {
     for n in [
         0.0,
@@ -236,15 +241,15 @@ fn main() {
             (next() % 720) as i64 - 360
         ));
         if i % 64 == 0 {
-            let digits: String = (0..(1 + next() % 1000))
+            let digits: text = (0..(1 + next() % 1000))
                 .map(|_| (b'0' + (next() % 10) as u8) as char)
                 .collect();
             check(&format!("-.{digits}E{}", (next() % 700) as i64 - 350));
         }
         if i % 8 == 0 {
             let chars = b"eE++---..00112233456789iN \t";
-            let field: String = (0..(1 + next() % 18))
-                .map(|_| chars[next() as usize % chars.len()] as char)
+            let field: text = (0..(1 + next() % 18))
+                .map(|_| chars[next() as usize % len(chars)] as char)
                 .collect();
             check(&field);
         }

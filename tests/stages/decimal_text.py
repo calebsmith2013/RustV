@@ -2,7 +2,6 @@
 """Compare the shared decimal algorithms with native conversions."""
 from pathlib import Path
 import re
-import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -69,7 +68,11 @@ fn scientific(f64 value, int places) -> result<text> { t.scientific(value, place
         outputs.add(code.read_bytes())
     assert len(outputs) == 1
     probe = work / "decimal.rs"
-    shutil.copyfile(ROOT / "tests/programs/text/decimal_text.rs", probe)
+    reference = ROOT / "tests/programs/text/decimal_text.rv"
+    probes = {subprocess.check_output([driver, "project", "lower", reference], timeout=60)
+              for driver in STAGES}
+    assert len(probes) == 1, "compiler stages disagree on the decimal reference"
+    probe.write_bytes(probes.pop())
     app = work / ("decimal" + SUFFIX)
     subprocess.run(["rustc", "--edition=2021", "-C", "opt-level=1", "-C", "overflow-checks=on",
                     probe, "-o", app], check=True, timeout=120)

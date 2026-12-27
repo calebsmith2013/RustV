@@ -6,7 +6,6 @@ COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/diagnostics.rs bootstrap/sou
     docs/tutorials/glow.rv bootstrap/synchronous.rs bootstrap/abi.rs bootstrap/abi_runtime.rs bootstrap/abi_bytes.rs \
     bootstrap/abi_arrays.rs bootstrap/abi_memory.rs bootstrap/abi_slices.rs bootstrap/scalar.rs bootstrap/pure.rs \
     bootstrap/exit_status.rs bootstrap/lantern/engine.rs bootstrap/lantern/canvas.rs core/lantern/lantern_math.rv stdlib/modules/math.rs \
-    stdlib/modules/text.rs stdlib/modules/text/text_segments.rs stdlib/modules/text/text_storage.rs \
     bootstrap/parser.rs bootstrap/reads.rs bootstrap/signatures.rs bootstrap/tables.rs bootstrap/mutations.rs \
     bootstrap/runtime.rs bootstrap/value_types.rs bootstrap/collections.rs bootstrap/maps.rs bootstrap/map_serde.rs \
     bootstrap/slices.rs bootstrap/sorting.rs bootstrap/seed_executor.rs VERSION
@@ -21,7 +20,7 @@ COMPILER_SOURCES += bootstrap/declarations.rs bootstrap/constructor_checks.rs bo
     bootstrap/literals.rs bootstrap/interpolation.rs bootstrap/patterns.rs bootstrap/pattern_types.rs \
     bootstrap/list_patterns.rs bootstrap/pattern_matrix.rs bootstrap/coverage.rs bootstrap/inference.rs \
     bootstrap/semantic_types.rs bootstrap/shape_adapter.rs bootstrap/collection_literals.rs bootstrap/sets.rs \
-    core/seq/seq.rv stdlib/modules/types/seq_types.rs
+    core/seq/seq.rv
 COMPILER_SOURCES += core/lantern/lantern_collision.rv core/lantern/lantern_rect.rv core/lantern/lantern_grid.rv \
     core/lantern/lantern_mesh.rv core/lantern/lantern_movement.rv core/tween/tween.rv
 COMPILER_SOURCES += core/lantern/lantern_camera.rv
@@ -56,7 +55,7 @@ COMPILER_SOURCES += core/tracing/tracing.rv core/json/json_string.rv
 COMPILER_SOURCES += core/algorithms/algorithms.rv core/parallel/parallel.rv core/streams/streams.rv
 COMPILER_SOURCES += core/binary/binary.rv
 COMPILER_SOURCES += core/ranges/ranges.rv
-COMPILER_SOURCES += core/iter/iter.rv stdlib/modules/types/iter_types.rs
+COMPILER_SOURCES += core/iter/iter.rv
 COMPILER_SOURCES += core/matrix/matrix.rv
 COMPILER_SOURCES += core/initrd/initrd.rv core/initrd/cpio.rv
 COMPILER_SOURCES += core/physics/physics.rv core/physics/physics_contacts.rv core/physics/physics_solver.rv
@@ -102,7 +101,7 @@ COMPILER_SOURCES += core/navigation/navigation.rv
 COMPILER_SOURCES += core/neural/neural.rv
 COMPILER_SOURCES += core/tensor/tensor.rv core/tensor/tensor_quantized.rv core/tensor/tensor_spatial.rv core/tensor/tensor_views.rv core/tensor/tensor_sparse.rv
 COMPILER_SOURCES += core/numeric/numeric.rv
-COMPILER_SOURCES += core/stats/stats.rv core/stats/stats_series.rv stdlib/modules/types/stats_types.rs
+COMPILER_SOURCES += core/stats/stats.rv core/stats/stats_series.rv
 COMPILER_SOURCES += core/grid/grid.rv
 COMPILER_SOURCES += core/collections/collections.rv
 COMPILER_SOURCES += core/history/history.rv
@@ -116,11 +115,14 @@ COMPILER_SOURCES += $(wildcard core/native/native_*.rv) \
     core/raster/raster_photo_blocks.rv $(wildcard core/raster/jpeg/*.rv core/raster/webp/*.rv)
 COMPILER_SOURCES += core/text/text.rv core/text/text_case.rv core/text/text_views.rv core/text/text_segments.rv core/text/text_ranges.rv core/text/text_storage.rv core/text/decimal_parse.rv \
     core/text/decimal_shortest.rv core/text/text_decimal.rv core/text/unicode_case.bin \
-    core/unicode/LICENSE.unicode.txt stdlib/modules/types/text_types.rs
+    core/unicode/LICENSE.unicode.txt
 BYTE_SOURCES := core/bytes/bytes.rv core/bytes/byte_search.rv core/bytes/byte_runs.rv core/bytes/byte_segments.rv \
     core/bytes/utf8_decode.rv core/bytes/utf8_text.rv core/bytes/utf8_convert.rv
-COMPILER_SOURCES += $(BYTE_SOURCES) stdlib/modules/bytes.rs stdlib/modules/bytes/byte_storage.rs \
-    stdlib/modules/bytes/byte_segments.rs
+COMPILER_SOURCES += $(BYTE_SOURCES)
+# The seed compiler emits synchronous modules before the native importer exists.
+VALUE_SEEDS := byte_storage byte_segments byte_pairs text_storage text_segments \
+    iter_types seq_types stats_types text_types
+COMPILER_SOURCES += $(addprefix bootstrap/values/,$(addsuffix .rs,$(VALUE_SEEDS)))
 COMPILER_SOURCES += bootstrap/spelling.rs bootstrap/constants.rs bootstrap/constant_bridge.rs bootstrap/lengths.rs \
     bootstrap/record_rules.rs
 COMPILER_SOURCES += bootstrap/operations.rs stdlib/modules/error_host.rs core/runtime/error_context.rv core/error/error.rv \

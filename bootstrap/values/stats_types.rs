@@ -3,6 +3,7 @@ pub type Series = rv_Series;
 pub type Summary = rv_Summary;
 
 impl Default for Series {
+    // Start an empty series using the shared RustV constructor.
     fn default() -> Self {
         rv_series()
     }

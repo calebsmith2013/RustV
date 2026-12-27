@@ -48,7 +48,6 @@ pub mod net;
 mod tls_client {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/tls_client.rs"));
 }
-pub mod seq;
 #[allow(unused, nonstandard_style)]
 #[forbid(unsafe_code)]
 pub mod stats {
@@ -56,7 +55,6 @@ pub mod stats {
 }
 pub mod terminal;
 pub mod toml;
-pub mod iter;
 pub mod uuid;
 #[path = "math_values.rs"]
 pub mod math;
@@ -90,18 +88,10 @@ pub mod xml {
 }
 pub mod encoding;
 pub mod log;
-use rustv_temp::entropy;
-#[path = "random/random_stream.rs"]
-mod random_stream;
-#[path = "random/seeded.rs"]
-mod seeded;
-pub mod random;
 pub mod time;
 include!("tasks.rs");
 
 pub mod error;
-#[path = "text_values.rs"]
-pub mod text;
 #[allow(unused, nonstandard_style)]
 #[forbid(unsafe_code)]
 pub mod unicode {
@@ -117,7 +107,6 @@ pub mod lfs;
 include!("files.rs");
 #[cfg(unix)]
 include!(concat!(env!("RUSTV_CORE_DIR"), "/unix_host.rs"));
-pub mod bytes;
 
 #[cfg(all(feature = "full", any(unix, windows)))]
 pub mod service;

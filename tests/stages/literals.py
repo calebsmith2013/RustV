@@ -74,8 +74,15 @@ with tempfile.TemporaryDirectory() as folder:
     # Integer suffix recognition also uses the scanner's digit predicate.
     subprocess.run([STAGES[-1], "emit-sync", ROOT / "compiler/scanner.rv",
                     ROOT / "compiler/integers.rv", ROOT / "compiler/escapes.rv", "-o", module], check=True)
+    reference = ROOT / "tests/programs/text/escape_steps.rv"
+    probes = {subprocess.check_output([driver, "project", "lower", reference], timeout=60)
+              for driver in STAGES}
+    assert len(probes) == 1, "compiler stages disagree on the escape reference"
+    probe = Path(folder) / "escape_steps.rs"
+    probe.write_bytes(probes.pop())
+    probe.with_name("seed.rs").write_bytes((ROOT / "bootstrap/literals.rs").read_bytes())
     subprocess.run(["rustc", "--edition=2021", "-O", "-C", "overflow-checks=yes",
-                    ROOT / "tests/programs/text/escape_steps.rs", "-o", steps], check=True, timeout=90,
+                    probe, "-o", steps], check=True, timeout=90,
                    env=dict(os.environ, RUSTV_ESCAPES=str(module)))
     subprocess.run([steps], check=True, timeout=30)
 print(f"All compiler stages matched on literal values and {len(inputs)} invalid inputs")

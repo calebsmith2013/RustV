@@ -5,6 +5,9 @@ command-line driver shared by later stages. [The RustV compiler](../compiler/REA
 supplies passes used in those stages. Run `make compiler build/rustv2`
 from the repository root to build all three.
 
+The [synchronous value seeds](values/README.md) keep byte, text, iterator,
+sequence and statistics support available before the importer exists.
+
 | Change | Start here |
 | --- | --- |
 | Native library entry points | [Cargo include](native_library.rs) loads the generated file named after each package from `RUSTV_CORE_DIR`. The package manifest sets its lint policy. |

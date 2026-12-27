@@ -542,7 +542,8 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	python3 tests/stages/http_retry.py
 	build/rustv2 emit-sync $(BYTE_SOURCES) -o build/bytes-stage2.rs
 	cmp build/bytes.rs build/bytes-stage2.rs
-	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 -O --test tests/programs/text/byte_search.rs -o build/test-byte-search
+	build/rustv2 project lower tests/programs/text/byte_oracles.rv > build/byte_oracles.rs
+	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 -O --test build/byte_oracles.rs -o build/test-byte-search
 	build/test-byte-search
 	build/rustv2 emit-sync --slices core/compression/checksum.rv -o build/checksum-stage2.rs
 	cmp build/checksum.rs build/checksum-stage2.rs
