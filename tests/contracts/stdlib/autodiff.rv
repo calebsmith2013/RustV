@@ -642,3 +642,116 @@ fn test_autodiff_graph_limits() -> result<unit> {
         ok(())
     })
 }
+
+// Build the checkpoint independently of the writer. Every moment must
+// have the parameter's shape, even when the element counts agree.
+fn test_autodiff_checkpoint_fields() -> result<unit> {
+    trials(|n| {
+        let name = "µ/"+text.repeat("x",252);
+        let size = 2+draw(n,0)%6;
+        let shape = [1,size];
+        let weight = ad_values(shape,draw(n,1))?;
+        let zero = t.filled(shape,0f64)?;
+        let mut data = [0f64;size];
+        data[n%size] = 0.5f64;
+        let changed = t.create(shape,data)?;
+        let count = t.filled(list<int>(),0f64)?;
+        let m = "first/"+name;
+        let v = "second/"+name;
+        let key = "value/"+name;
+        let saved = map["adam/step" => count,key => weight,m => zero,v => zero];
+        let model = ad.resume(saved)?;
+        test.equal(ad.updates(model),0);
+        test.equal(ad.parameters(model),map[name => weight]);
+        test.equal(ad.checkpoint(model)?,saved);
+        test.expect(model==ad.adam(map[name => weight])?,"inconsistent initial moments");
+
+        let wrong = t.filled([size,1],0f64)?;
+        for (field,reason) in [("adam/step","missing optimizer step"),
+                               (m,"missing first moment"),(v,"missing second moment"),
+                               (key,"unexpected optimizer key")] {
+            let partial = map[for k,item in saved if k!=field { (k,item) }];
+            let err(problem) = ad.resume(partial) else { return err("missing "+field); };
+            test.equal(problem,reason);
+        }
+        for (field,value,reason) in [
+            ("adam/step",t.filled([1],0f64)?,"expected scalar optimizer step"),
+            ("adam/step",t.filled(list<int>(),-1f64)?,"invalid optimizer step"),
+            ("adam/step",t.filled(list<int>(),0.5f64)?,"invalid optimizer step"),
+            ("adam/step",t.filled(list<int>(),9007199254740992f64)?,"invalid optimizer step"),
+            (m,wrong,"invalid moment shape"),(v,wrong,"invalid moment shape"),
+            (m,changed,"invalid initial first moment"),(v,changed,"invalid second moment"),
+            ("unknown",weight,"unexpected optimizer key")
+        ] {
+            let mut bad = saved;
+            put(bad,field,value);
+            let err(problem) = ad.resume(bad) else { return err("accepted "+field); };
+            test.equal(problem,reason);
+        }
+        let mut next = saved;
+        put(next,"adam/step",t.filled(list<int>(),1f64)?);
+        put(next,m,changed);
+        put(next,v,changed);
+        let resumed = ad.resume(next)?;
+        test.equal(ad.updates(resumed),1);
+        test.equal(ad.checkpoint(resumed)?,next);
+        data[n%size] = -0.5f64;
+        put(next,v,t.create(shape,data)?);
+        let err(negative) = ad.resume(next) else { return err("negative second moment"); };
+        test.equal(negative,"invalid second moment");
+        test.equal(ad.checkpoint(model)?,saved);
+        for bad in ["",name+"x"] {
+            let entries = map["adam/step" => count,"value/"+bad => weight,
+                              "first/"+bad => zero,"second/"+bad => zero];
+            let err(reason) = ad.resume(entries) else { return err("invalid parameter name"); };
+            test.equal(reason,"invalid parameter name");
+            test.expect(is_err(ad.adam(map[bad => weight])),"invalid parameter on creation");
+        }
+        ok(())
+    })
+}
+
+// Reusing the same immutable tensor makes the large model inexpensive
+// to represent. Every name still counts toward the element budget.
+fn test_autodiff_parameter_budget() -> result<unit> {
+    trials(|n| {
+        let width = if n==0 { 4096 } else { 1+n%32 };
+        let names = if n==0 { 4096 } else { 1+(n/32)%16 };
+        let row = t.filled([width],0f64)?;
+        let mut weights = map<text,t.Tensor>();
+        let mut saved = map["adam/step" => t.filled(list<int>(),1f64)?];
+        for i in 0..names {
+            let key = int_text(i);
+            put(weights,key,row);
+            for prefix in ["value/","first/","second/"] {
+                put(saved,prefix+key,row);
+            }
+        }
+        let restored = ad.resume(saved)?;
+        test.equal(ad.updates(restored),1);
+        test.equal(map_len(ad.parameters(restored)),names);
+        test.equal(map_get(ad.parameters(restored),int_text(names-1)),some(row));
+        if n==0 {
+            let extra = t.filled([width+1],0f64)?;
+            put(weights,"0",extra);
+            let err(limit) = ad.adam(weights) else { return err("one extra element"); };
+            test.equal(limit,"optimizer exceeds 16777216 parameter elements");
+            for prefix in ["value/","first/","second/"] {
+                put(saved,prefix+"0",extra);
+            }
+            let err(reject) = ad.resume(saved) else { return err("oversize checkpoint"); };
+            test.equal(reject,limit);
+            let unit_row = t.filled([1],0f64)?;
+            let mut small = map[for i in 0..4096 { (int_text(i),unit_row) }];
+            test.equal(map_len(ad.parameters(ad.adam(small)?)),4096);
+            put(small,"more",unit_row);
+            let err(count) = ad.adam(small) else { return err("one extra parameter"); };
+            test.equal(count,"expected 1 to 4096 parameters");
+        } else {
+            test.equal(ad.parameters(ad.adam(weights)?),weights);
+        }
+        let err(empty) = ad.adam(map<text,t.Tensor>()) else { return err("empty optimizer"); };
+        test.equal(empty,"expected 1 to 4096 parameters");
+        ok(())
+    })
+}

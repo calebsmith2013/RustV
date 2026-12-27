@@ -1475,6 +1475,11 @@ python3 tests/stages/stats_numeric.py
 The [autodiff tests](../tests/contracts/stdlib/autodiff.rv) compare
 derivatives with finite differences and exact dot-product gradients.
 They check clipping and restore Adam checkpoints from lossless files.
+They also assemble checkpoints by hand to test missing fields, equal-size
+moments with the wrong shape, invalid step counters and nonzero initial
+moments. Run `python3 tools/contracts.py stdlib.autodiff --stage 2 --replay 0`
+to restore 4,096 names sharing 16,777,216 logical elements. The next
+name and the next element must each be rejected.
 
 Run `python3 tools/contracts.py stdlib.image_models --stage 2 --from-input 0 --cases 85`
 to check [depthwise filters](../tests/contracts/stdlib/image_models.rv)

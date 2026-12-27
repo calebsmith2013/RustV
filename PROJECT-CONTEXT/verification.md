@@ -1077,7 +1077,7 @@ Replay input `0` includes the maximum finite extrapolation in either
 direction. At that scale even binary64 rounds `1 - t` to `-t`, so
 `core/tween/tween.rv` returns the common finite endpoint directly.
 
-For the 97 reviewed model and statistics checks, run the 16 suites in
+For the reviewed model and statistics checks, run the suites in
 [the contract guide](../docs/contract-tests.md#review-model-and-statistics-checks).
 In `test_autodiff_graph_limits`, repeated inputs count separately toward
 both the 256-edge limit and the derivative. Keep the 255-byte name constant
@@ -1085,6 +1085,12 @@ in size while varying the mix of ASCII and two-byte characters. In
 `test_autodiff_mask_and_detach`, the duplicated path doubles the output,
 but only the attached path contributes to the input gradient. Powers of
 two make the expected scales exact even just below probability one.
+In `test_autodiff_parameter_budget`, reuse a 4,096-element tensor for
+all 4,096 names and both moments. The optimizer must count the entries
+separately. Increasing the first row by one crosses the total budget.
+`python3 tools/contracts.py stdlib.autodiff stdlib.spatial --stage 2 --from-input 0 --cases 64 --sdk-coverage --timeout 1200`
+also runs the generated spatial checks for the five image operations
+that `stdlib.autodiff` exercises only in fixed examples.
 
 `test_depthwise_filters` in `tests/contracts/stdlib/image_models.rv`
 creates two input names and a result name with 254 shared bytes. Retain
