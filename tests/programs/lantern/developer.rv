@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A single installed game program exercises both system providers and
+// the SQLite packages. The checkout is read-only and the log is temporary.
+use lantern;
+use sdk sqlite;
+use sdk sqlite_store as store;
+use std git;
+use std fs;
+use std json;
+use std crypto;
+use std encoding;
+use std process;
+use std bytes;
+use std text;
+
+// Compile both images through the exact executables installed with the
+// renderer. Use separate output files under the session's temporary root.
+fn images(path kit, path output) -> result<unit> {
+    let efi = fs.join(output,"Boot image.efi");
+    let boot = process.capture_command(fs.join(kit,"rustv-os"),
+        ["examples/os/boot_card.rv","-o",path_text(efi)?])?;
+    if !boot.success { return err("boot image build failed "+boot.stderr); }
+    if !bytes.starts_with(fs.read_bounded(efi,4194304)?,b"MZ") { return err("invalid EFI image"); }
+    let hex = fs.join(output,"Blink image.hex");
+    let avr = process.capture_command(fs.join(kit,"rustv-arduino"),
+        ["uno","examples/arduino/blink.rv",path_text(hex)?])?;
+    if !avr.success { return err("sketch build failed "+avr.stderr); }
+    let code = text.trim(fs.read_text_bounded(hex,131072)?);
+    if !text.starts_with(code,":") || !text.ends_with(code,":00000001FF") {
+        return err("incomplete AVR image");
+    }
+    ok(())
+}
+
+// Sign the current revision with an ephemeral key, persist only the public
+// revision and signature, then verify the reloaded row before drawing it.
+fn main() -> result<unit> {
+    let kit = fs.canonical(option_ok_or(list_first(args()),"expected installed kit")?)?;
+    let commit = git.commit(git.open(path("."))?)?;
+    let signer = crypto.signing_key()?;
+    let signature = crypto.sign(signer,encoding.unhex(commit)?)?;
+    let work = fs.temporary()?;
+    images(kit,work.path)?;
+    let file = fs.join(work.path,"build stamps.sqlite");
+    let schema = ["CREATE TABLE builds(revision TEXT PRIMARY KEY, signature TEXT NOT NULL)"];
+    let row = store.change("INSERT INTO builds VALUES(?1,?2)",
+        [json.value(commit)?,json.value(encoding.hex(signature))?],1);
+    let _ = await_rust(store.create(file,83,1,schema,[row]))?;
+    let query = "SELECT revision,signature FROM builds";
+    let saved = await_rust(sqlite.read_snapshot(file,query,[],1,1024))?;
+    let first = option_ok_or(list_first(saved.rows),"missing build")?;
+    let id = json.decode_at::<text>(first,"/revision")?;
+    let data = json.decode_at::<text>(first,"/signature")?;
+    if id!=commit || !crypto.verify(crypto.public_key(signer),encoding.unhex(id)?,encoding.unhex(data)?) {
+        return err("saved build mismatch");
+    }
+    let page = lantern.frame(32,12)?;
+    lantern.clear(page,0x182535);
+    lantern.rect(page,2.0,2.0,28,8,0x54db9d)?;
+    if lantern.pixel(page,0,0)!=some(0x182535ff) || lantern.pixel(page,16,6)!=some(0x54db9dff) {
+        return err("build indicator mismatch");
+    }
+    print("Verified a saved build in the Lantern developer kit");
+    ok(())
+}

@@ -22,8 +22,28 @@ compiler-lantern compiler-lantern-direct compiler-lantern-serde: lantern-binding
 
 # Keep the optional game archive outside the base command SDK. This kit
 # uses the same RustV-SDL build, with local records and command libraries.
+# Project importers and visual archives reference a specific command
+# library. Keep all profile-specific outputs separate when switching kits.
+GAME_PROFILE := standalone
+ifeq ($(RUSTV_SERVICE_SDK),1)
+GAME_PROFILE := service
+ifeq ($(RUSTV_SYSTEM_GIT),1)
+GAME_PROFILE := developer
+compiler-lantern-standalone: compiler-os-standalone compiler-arduino-standalone
+endif
+endif
+COMMAND_GAME := build/lantern-$(GAME_PROFILE)
+
+.PHONY: developer-lantern check-developer-lantern
+developer-lantern:
+	$(MAKE) RUSTV_SERVICE_SDK=1 RUSTV_SYSTEM_GIT=1 compiler-lantern-standalone
+
+check-developer-lantern:
+	$(MAKE) RUSTV_SERVICE_SDK=1 RUSTV_SYSTEM_GIT=1 check-lantern-standalone
+	build/lantern-developer/rustv run tests/programs/lantern/developer.rv -- build/lantern-developer
+
 .PHONY: compiler-lantern-standalone check-lantern-standalone
-build/standalone-visual/librustv_lantern.rlib: build/lantern.rs $(STANDALONE)/librustv_std.rlib \
+build/$(GAME_PROFILE)-visual/librustv_lantern.rlib: build/lantern.rs $(STANDALONE)/librustv_std.rlib \
     $(STANDALONE)/librustv_modules.rlib mk/lantern.mk
 	@mkdir -p "$(@D)"
 	$(call compile_staged,rustc $(STANDALONE_FLAGS) -A unused -A nonstandard_style \
@@ -32,11 +52,11 @@ build/standalone-visual/librustv_lantern.rlib: build/lantern.rs $(STANDALONE)/li
 # The compiler locates its project importer beside its own executable.
 # Give the game build an isolated pair so it never selects a Cargo-built
 # importer left over from a full SDK build in the same tree.
-build/standalone-native/rustv1: build/rustv1
+build/$(GAME_PROFILE)-native/rustv1: build/rustv1
 	@mkdir -p "$(@D)"
 	@install -m 755 "$<" "$@"
 
-build/standalone-native/rustv-import: tools/native_project.rv $(NATIVE_BUILDER) $(STANDALONE)/rustv \
+build/$(GAME_PROFILE)-native/rustv-import: tools/native_project.rv $(NATIVE_BUILDER) $(STANDALONE)/rustv \
     $(STANDALONE)/sdk.version mk/lantern.mk
 	@mkdir -p "$(@D)"
 	$(call compile_staged,$(STANDALONE)/rustv build -O $(NATIVE_BUILDER) $<)
@@ -57,28 +77,29 @@ check-native-builder: standalone-sdk build/rustv2 build/native_builder.rs
 compare-native-builder: standalone-sdk build/rustv-native build/rustv-import
 	$(STANDALONE)/rustv run tests/programs/interop/native_projection.rv -- build/rustv-native build/rustv-import
 
-compiler-lantern-standalone: standalone-sdk lantern-bindings build/standalone-visual/librustv_lantern.rlib \
-    build/standalone-native/rustv1 build/standalone-native/rustv-import \
+compiler-lantern-standalone: standalone-sdk lantern-bindings build/$(GAME_PROFILE)-visual/librustv_lantern.rlib \
+    build/$(GAME_PROFILE)-native/rustv1 build/$(GAME_PROFILE)-native/rustv-import \
     tools/lantern_commands.rv tools/build_lantern.py tools/rustv_sdl.py tools/game_sources.py \
     stdlib/lantern.lock stdlib/sdl.lock
-	python3 tools/build_lantern.py "$(LANTERN_SOURCE)" --standalone "$(STANDALONE)" $(LANTERN_BINDING_TESTS)
+	python3 tools/build_lantern.py "$(LANTERN_SOURCE)" --standalone "$(STANDALONE)" \
+	    --command-profile "$(GAME_PROFILE)" $(LANTERN_BINDING_TESTS)
 
 check-lantern-standalone: LANTERN_BINDING_TESTS := --test
 check-lantern-standalone: compiler-lantern-standalone check-native-builder
-	build/lantern-standalone/rustv run tests/programs/interop/native_host.rv -- build/lantern-standalone/rustv1
-	build/lantern-standalone/rustv run tests/programs/lantern/sdk_profile.rv -- build/lantern-standalone standalone
-	build/lantern-standalone/rustv test tools/lantern_commands.rv tests/programs/lantern/command_install.rv
-	build/lantern-standalone/rustv run tests/programs/packages/standalone.rv
-	build/lantern-standalone/rustv test examples/database/lending.rv
+	$(COMMAND_GAME)/rustv run tests/programs/interop/native_host.rv -- $(COMMAND_GAME)/rustv1
+	$(COMMAND_GAME)/rustv run tests/programs/lantern/sdk_profile.rv -- $(COMMAND_GAME) $(GAME_PROFILE)
+	$(COMMAND_GAME)/rustv test tools/lantern_commands.rv tests/programs/lantern/command_install.rv
+	$(COMMAND_GAME)/rustv run tests/programs/packages/standalone.rv
+	$(COMMAND_GAME)/rustv test examples/database/lending.rv
 	@set -eu; store=$$(mktemp -d); trap 'rm -rf "$$store"' EXIT; \
 	    unset RUSTV_LANTERN_REPLAY RUSTV_LANTERN_PREVIEW_FILE RUSTV_LANTERN_RECORD; \
-	    RUSTV_STORAGE_DIR="$$store" RUSTV_DESK_TEST="$$store" build/lantern-standalone/rustv test \
+	    RUSTV_STORAGE_DIR="$$store" RUSTV_DESK_TEST="$$store" $(COMMAND_GAME)/rustv test \
 	    examples/lantern/print_studio.rv tests/programs/lantern/print_studio_save.rv
-	build/lantern-standalone/rustv test examples/lantern/tern_atlas.rv
-	build/lantern-standalone/rustv test examples/lantern/night_pass.rv
-	build/lantern-standalone/rustv build --lantern-host tests/programs/lantern/checkpoint.rv --test -o build/lantern-standalone-test
-	build/lantern-standalone-test
-	python3 tests/sdk/lantern.py build/lantern-standalone
+	$(COMMAND_GAME)/rustv test examples/lantern/tern_atlas.rv
+	$(COMMAND_GAME)/rustv test examples/lantern/night_pass.rv
+	$(COMMAND_GAME)/rustv build --lantern-host tests/programs/lantern/checkpoint.rv --test -o $(COMMAND_GAME)-test
+	$(COMMAND_GAME)-test
+	python3 tests/sdk/lantern.py $(COMMAND_GAME)
 
 # Exercise the installed applications and their independent editor.
 .PHONY: check-form-studio

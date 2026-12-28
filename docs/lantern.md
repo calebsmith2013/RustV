@@ -396,6 +396,13 @@ are no third-party Rust libraries in this profile. The command and game
 targets build without Cargo. Keep the native bootstrap toolchain, CMake,
 Ninja, an archiver and a linker available when building from source.
 
+For a Linux game with database clients, TLS and local Git operations, use
+[the combined developer kit](toolchain.md#combine-lantern-and-the-linux-developer-sdk).
+Build it with `make developer-lantern` and run
+`build/lantern-developer/rustv run examples/lantern/print_studio.rv`.
+This keeps `build/lantern-standalone` available for games using the smaller
+set of system libraries.
+
 For native scenes the kit includes a RustV module builder. It handles
 `project lower FILE.rv`, `project verify SOURCE` and
 `project emit SOURCE -o NEW_DIRECTORY --modules-only`.

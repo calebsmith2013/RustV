@@ -44,14 +44,44 @@ fn write_new(path root, text name, text value) -> result<unit> {
     ok(())
 }
 
-// The driver calls this with the command SDK, build and staging directories.
+// Validate the fixed capability groups before selecting the build directory.
+// A service SDK includes all five additional modules. Only the developer
+// kit can also load repository modules and install the two board tools.
+fn command_profile(text profile, list<text> modules) -> result<unit> {
+    if !list_contains(["standalone","service","developer"],profile) {
+        return err("unknown Lantern command profile");
+    }
+    for name in ["crypto","mssql","mysql","postgres","vault"] {
+        if list_contains(modules,name)!=(profile!="standalone") {
+            return err(f"unexpected service module selection for {name}");
+        }
+    }
+    for name in ["git","lfs"] {
+        if list_contains(modules,name)!=(profile=="developer") {
+            return err(f"unexpected repository module selection for {name}");
+        }
+    }
+    ok(())
+}
+
+// Record each optional tool from the selected kit under its installed name.
+fn copy_tool(path source, path stage, text name) -> result<text> {
+    let target = fs.join(stage,name);
+    fs.copy_file(source,target,536870912)?;
+    ok(checksum(target)?+"  build/"+name+"\n")
+}
+
+// The driver supplies the command SDK, build directory, stage and profile.
 // The installer publishes the result only after the visual binding links.
 fn main() -> result<unit> {
     let options = args();
-    if list_len(options) != 3 { return err("expected command SDK, build and staging directories"); }
+    if list_len(options)!=4 { return err("expected command SDK, build, stage and profile"); }
     let kit = options[0];
     let build = options[1];
     let stage = options[2];
+    let profile = path_text(options[3])?;
+    let selection = fs.read_text_bounded(fs.join(kit,"standalone.modules"),65536)?;
+    command_profile(profile,text.lines(selection))?;
     let toolchain = fs.read_text_bounded(fs.join(build,"toolchain.id"),16384)?;
     let version = fs.read_text_bounded(fs.join(kit,"sdk.version"),65536)?;
     fs.create_dirs(fs.join(stage,"stdlib-deps"))?;
@@ -65,15 +95,22 @@ fn main() -> result<unit> {
         if text.starts_with(name,"stdlib-deps/") { text_append(deps,name+"\n"); }
     }
     let mut installed = manifest(toolchain,version,path_text(kit)?,copies)?;
+    // Check the staged capability list too, in case the kit changed while copying.
+    let copied = fs.read_text_bounded(fs.join(stage,"standalone.modules"),65536)?;
+    if copied!=selection { return err("command module selection changed during install"); }
     let archive = "librustv_lantern.rlib";
-    fs.copy_file(fs.join(build,"standalone-visual/"+archive),fs.join(stage,archive),1073741824)?;
+    fs.copy_file(fs.join(build,profile+"-visual/"+archive),fs.join(stage,archive),1073741824)?;
     text_append(installed,checksum(fs.join(stage,archive))?+"  build/"+archive+"\n");
     write_new(stage,"sdk-deps.list",deps)?;
     for driver in ["rustv","rustv1"] {
         fs.copy_file(fs.join(kit,"rustv"),fs.join(stage,driver),536870912)?;
     }
-    let importer = fs.join(stage,"rustv-import");
-    fs.copy_file(fs.join(build,"standalone-native/rustv-import"),importer,536870912)?;
-    text_append(installed,checksum(importer)?+"  build/rustv-import\n");
+    let importer = fs.join(build,profile+"-native/rustv-import");
+    text_append(installed,copy_tool(importer,stage,"rustv-import")?);
+    if profile=="developer" {
+        for name in ["rustv-os","rustv-arduino"] {
+            text_append(installed,copy_tool(fs.join(kit,name),stage,name)?);
+        }
+    }
     write_new(stage,"sdk.version",installed)
 }

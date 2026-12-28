@@ -21,7 +21,7 @@ fn sdk_name(text item) -> result<text> {
 
 // Stream each library through the installed SDK, including the engine,
 // its visual adapter and the content-addressed SDL archive.
-fn check_libraries(path root, bool command) -> result<int> {
+fn check_libraries(path root, bool command, bool developer) -> result<int> {
     let version = fs.read_text_bounded(fs.join(root,"sdk.version"),1048576)?;
     let mut files = set<text>();
     let mut count = 0;
@@ -50,6 +50,9 @@ fn check_libraries(path root, bool command) -> result<int> {
         if !set_contains(files,required) { return err(f"missing library {required}"); }
     }
     if command {
+        for helper in ["rustv-arduino","rustv-os"] {
+            if set_contains(files,helper)!=developer { return err(f"wrong helper selection for {helper}"); }
+        }
         if !set_contains(files,"rustv-import") { return err("missing native module builder"); }
         for package in ["clock_metrics","directory_reader","directory_tree","file_metadata",
                 "gzip","host_metrics","local_http","pressure_metrics","sqlite","sqlite_store","temp_space",
@@ -85,16 +88,22 @@ fn check_mobile_sources(path root) -> result<unit> {
 // Check the host declaration separately from the library contents.
 fn main() -> result<unit> {
     let options = args();
-    if list_len(options) != 2 { return err("expected SDK and direct, standalone or serde"); }
+    if list_len(options) != 2 { return err("expected SDK path and profile"); }
     let root = fs.canonical(options[0])?;
     let mode = path_text(options[1])?;
-    if !list_contains(["direct","serde","standalone"],mode) { return err("unknown record mode"); }
+    if !list_contains(["direct","serde","standalone","service","developer"],mode) { return err("unknown SDK profile"); }
     let command = fs.entry_exists(fs.join(root,"standalone.modules"))?;
-    if command != (mode == "standalone") { return err("wrong module inventory"); }
+    if command != list_contains(["standalone","service","developer"],mode) { return err("wrong module inventory"); }
     check_mobile_sources(root)?;
-    let count = check_libraries(root,command)?;
+    let developer = mode=="developer";
+    let count = check_libraries(root,command,developer)?;
     if command {
-        if count != 30 || fs.entry_exists(fs.join(root,"packages/host-libraries.txt"))? {
+        let inventory = text.lines(fs.read_text_bounded(fs.join(root,"standalone.modules"),65536)?);
+        if list_contains(inventory,"git")!=developer || list_contains(inventory,"crypto")!=(mode!="standalone") {
+            return err("unexpected command modules");
+        }
+        let expected_files = if developer { 32 } else { 30 };
+        if count != expected_files || fs.entry_exists(fs.join(root,"packages/host-libraries.txt"))? {
             return err("unexpected command dependencies");
         }
         let deps = fs.read_text_bounded(fs.join(root,"sdk-deps.list"),65536)?;

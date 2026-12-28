@@ -1031,6 +1031,32 @@ Pass that SDK root to those calls. The developer kit does not install
 the engine directory. A missing helper returns an error. A Git or Git LFS
 executable on the application's search path cannot replace the sandbox.
 
+### Combine Lantern and the Linux developer SDK
+
+Run `make developer-lantern` with the developer kit's system libraries
+and [Lantern build tools](lantern.md#build-a-standalone-game-sdk).
+The resulting `build/lantern-developer` directory includes the full set of
+standard module imports, the fourteen command packages, the RustV-SDL
+renderer, the native module builder and the two image compilers.
+
+```sh
+make developer-lantern
+kit=build/lantern-developer
+"$kit/rustv" --lantern
+"$kit/rustv" --sdl
+"$kit/rustv" run tests/programs/lantern/developer.rv -- "$kit"
+"$kit/rustv-arduino" uno examples/arduino/blink.rv build/blink.hex
+"$kit/rustv-os" examples/os/boot_card.rv -o build/card.efi
+```
+
+Run the commands from a checkout with a commit. The [integration program](../tests/programs/lantern/developer.rv)
+reads that commit ID, signs it with a new temporary key and reads the
+revision and signature back through a SQLite snapshot. It checks the
+rendered status indicator and builds two device images in a temporary
+directory. Use `make check-developer-lantern` to run the device, SDK
+integrity and application checks together. Transport and history queries
+keep the helper requirements described above.
+
 ### Use packages in a standalone command
 
 The command, service, developer and standalone Lantern kits include fourteen packages. Import

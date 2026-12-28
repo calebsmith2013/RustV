@@ -421,16 +421,16 @@ def bind_engine(staging, visual):
     return binding
 
 
-def build(repository, test=False, *, profile=None, standalone=None):
+def build(repository, test=False, *, profile=None, standalone=None, command_profile="standalone"):
     destination = {None: LOCAL, "direct": DIRECT, "serde": SERDE}[profile]
     if standalone is not None:
-        destination = BUILD / "lantern-standalone"
+        destination = BUILD / f"lantern-{command_profile}"
     export(Path(repository or default_repository()).resolve())
     with tempfile.TemporaryDirectory(dir=BUILD) as directory:
         staging = Path(directory) / "sdk"
         visual = staging / "lantern-engine"
         visual.mkdir(parents=True)
-        driver = BUILD / "standalone-native/rustv1" if standalone is not None else None
+        driver = BUILD / f"{command_profile}-native/rustv1" if standalone is not None else None
         compile_engine(visual, compiler=driver)
         # Keep the build drivers with the exact port used for the binding.
         # Cargo and cross builds can use the staged SDK after it moves.
@@ -439,7 +439,7 @@ def build(repository, test=False, *, profile=None, standalone=None):
         if standalone is not None:
             # Keep the command profile independent of the hosted SDK and its package manifest.
             subprocess.run([standalone / "rustv", "run", ROOT / "tools/lantern_commands.rv", "--",
-                            standalone, BUILD, staging], cwd=ROOT, check=True)
+                            standalone, BUILD, staging, command_profile], cwd=ROOT, check=True)
             base_version = (staging / "sdk.version").read_text()
         else:
             base_version = snapshot_sdk(staging, profile)
@@ -484,6 +484,8 @@ if __name__ == "__main__":
     modes.add_argument("--serde-records", action="store_const", dest="profile", const="serde",
                        help="install the Rust host profile in build/lantern-serde")
     modes.add_argument("--standalone", type=Path,
-                       help="add the engine to a command kit in build/lantern-standalone")
+                       help="add the engine to a command kit")
+    parser.add_argument("--command-profile", choices=("standalone", "service", "developer"), default="standalone")
     options = parser.parse_args()
-    build(options.repository, options.test, profile=options.profile, standalone=options.standalone)
+    build(options.repository, options.test, profile=options.profile,
+          standalone=options.standalone, command_profile=options.command_profile)

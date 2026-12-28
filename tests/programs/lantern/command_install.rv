@@ -21,6 +21,29 @@ fn test_command_game_location() -> result<unit> {
     ok(())
 }
 
+// Request a single build profile and reject partially installed modules.
+// Never accept user-supplied directory components as a profile name.
+fn test_command_game_profile() -> result<unit> {
+    let base = ["math","fs"];
+    let services = ["crypto","vault","postgres","mysql","mssql"];
+    let mut developer = services;
+    push(developer,"git");
+    push(developer,"lfs");
+    command_profile("standalone",base)?;
+    command_profile("service",services)?;
+    command_profile("developer",developer)?;
+    for (profile,other) in [("standalone",services),("service",developer),("service",base),
+                             ("developer",services),("developer",base),("standalone",developer),
+                             ("../other",base),("other",base)] {
+        test.expect(is_err(command_profile(profile,other)),"incompatible profile");
+    }
+    for omit in 0..list_len(developer) {
+        let partial = [for i in 0..list_len(developer) if i!=omit { developer[i] }];
+        test.expect(is_err(command_profile("developer",partial)),"partial module group");
+    }
+    ok(())
+}
+
 // The fixed list is the only source of paths. Never accept an output or
 // a hosted library just because it appears in the command version file.
 fn test_command_game_files() {

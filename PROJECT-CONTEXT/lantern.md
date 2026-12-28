@@ -2,6 +2,19 @@
 
 ## Standalone game builds
 
+`make developer-lantern` selects the Linux service and Git libraries,
+adds `rustv-os` and `rustv-arduino`, and installs in `build/lantern-developer`.
+Keep the profile in all three paths in `mk/lantern.mk` and
+`tools/build_lantern.py`. The importer, visual archive and installed kit
+each depend on the command libraries. Sharing a target would let a newer
+archive from a different profile survive a switch back to an older kit.
+`tools/lantern_commands.rv` checks the capability groups before selecting
+a helper directory and compares the staged inventory with the input.
+`make check-developer-lantern` exercises that installer, verifies all 32
+manifest files and runs `tests/programs/lantern/developer.rv` from the
+checkout. Keep the Git fixture local. It uses a disposable signing key,
+database, EFI application and Uno sketch.
+
 `make compiler-lantern-standalone` links the command libraries and
 `build/standalone-visual/librustv_lantern.rlib`, then stages the native
 RustV-SDL and Lantern components in `build/lantern-standalone`.
