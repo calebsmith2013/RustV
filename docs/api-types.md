@@ -681,6 +681,18 @@ A unique `text name`, `webapp.Location location`, `webapp.Format format`, `bool 
 
 A `webapp.Route route` and `list<webapp.Param> params` share an encoded `int body_limit` in bytes. Set the limit to zero for endpoints without a body. Choose one body format per endpoint.
 
+### `webapp.Schema`
+
+A checked [JSON shape](api/webapp.md#send-nested-records-and-lists) for a scalar, array or closed object. Build one with `webapp.json_scalar`, `webapp.json_array` or `webapp.json_object`.
+
+### `webapp.Member`
+
+A `text name`, a `bool required` flag and a `webapp.Schema schema` for a child in a closed JSON object.
+
+### `webapp.Document`
+
+A `text argument` names the string holding one JSON body. The `webapp.Schema schema`, `int byte_limit` and `int value_limit` govern validation on both sides.
+
 ### `webapp.Service`
 
 A checked set of [endpoints](api/webapp.md#share-a-typed-endpoint-with-a-client) for constructing requests, matching routes and producing a description.
@@ -699,7 +711,7 @@ A resolved endpoint's `text name` and typed `webapp.Arguments args`. Obtain a va
 
 ### `webapp.Response`
 
-A [response schema](api/webapp.md#validate-json-requests-and-responses) pairs a final `int status` with a nonblank `text description`, an ordered `list<webapp.Param> fields` and an encoded `int body_limit` in bytes. An empty field list and zero limit require an empty reply.
+A [response schema](api/webapp.md#validate-json-requests-and-responses) pairs a final `int status` with a nonblank `text description`, an ordered `list<webapp.Param> fields` and an encoded `int body_limit` in bytes. Use an empty field list and zero limit for an empty reply or to attach a [document](api/webapp.md#send-nested-records-and-lists) to this status.
 
 ### `webapp.Reply`
 

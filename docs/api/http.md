@@ -535,7 +535,7 @@ gets 416 and its length in `Content-Range`.
 
 ## Connect a service
 
-The native SDKs connect [named endpoints](webapp.md#share-a-typed-endpoint-with-a-client) to the existing HTTP client and listener. Try [Room Desk](../../examples/web/room_desk.rv) for a self-contained exchange on loopback.
+The native SDKs connect [named endpoints](webapp.md#share-a-typed-endpoint-with-a-client) to the existing HTTP client and listener. Try [Room Desk](../../examples/web/room_desk.rv) for a self-contained exchange on loopback. Use [document schemas](webapp.md#send-nested-records-and-lists) to validate nested records and arrays on requests and responses.
 
 ```rustv
 use std webapp as w;

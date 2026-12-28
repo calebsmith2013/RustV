@@ -3517,7 +3517,9 @@ wav	info	result<wav.Info>	path
 wav	read_pcm16	result<list<f32>>	path
 webapp	Arguments	webapp.Arguments	map<text, text>	map<text, int>	map<text, bool>
 webapp	Call	webapp.Call	text	webapp.Arguments
+webapp	Document	webapp.Document	text	webapp.Schema	int	int
 webapp	Endpoint	webapp.Endpoint	webapp.Route	list<webapp.Param>	int
+webapp	Member	webapp.Member	text	bool	webapp.Schema
 webapp	Param	webapp.Param	text	webapp.Location	webapp.Format	bool	int	int
 webapp	Reply	webapp.Reply	int	text	text
 webapp	Request	webapp.Request	text	text	text	text	text
@@ -3534,6 +3536,9 @@ webapp	dispatch	result<webapp.Match>	webapp.Router	text	text
 webapp	encode_form	result<text>	forms.Form
 webapp	encode_query	result<text>	list<(text, text)>
 webapp	etag_matches	bool	text	text	bool
+webapp	json_array	result<webapp.Schema>	webapp.Schema	int	int
+webapp	json_object	result<webapp.Schema>	list<webapp.Member>
+webapp	json_scalar	result<webapp.Schema>	webapp.Format	int	int
 webapp	negotiate	result<option<text>>	text	list<text>
 webapp	negotiate_encoding	result<option<text>>	option<text>	list<text>
 webapp	openapi	result<text>	webapp.Service	text	text
@@ -3541,6 +3546,8 @@ webapp	parameter	result<text>	webapp.Match	text
 webapp	query	result<list<(text, text)>>	text
 webapp	receive	result<webapp.Call>	webapp.Service	webapp.Request
 webapp	reply	result<webapp.Reply>	webapp.Service	text	int	webapp.Arguments
+webapp	request_document	result<webapp.Service>	webapp.Service	text	webapp.Document
+webapp	response_document	result<webapp.Service>	webapp.Service	text	int	webapp.Document
 webapp	responses	result<webapp.Service>	webapp.Service	text	list<webapp.Response>
 webapp	router	result<webapp.Router>	list<webapp.Route>
 webapp	routes	webapp.Router	webapp.Service
@@ -3548,6 +3555,7 @@ webapp	segments	result<list<text>>	text
 webapp	service	result<webapp.Service>	list<webapp.Endpoint>
 webapp	service_media	result<text>	list<(text, text)>
 webapp	single	result<option<text>>	list<(text, text)>	text
+webapp	validate_document	result<unit>	webapp.Document	text
 webapp	values	list<text>	list<(text, text)>	text
 wire	crc16	int	bytes
 wire	decoder	result<wire.Decoder>	wire.Format	int	bool

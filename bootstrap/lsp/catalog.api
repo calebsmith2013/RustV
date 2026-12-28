@@ -3511,7 +3511,9 @@ args	wav.info	path
 args	wav.read_pcm16	path
 args	webapp.Arguments	strings	numbers	flags
 args	webapp.Call	name	args
+args	webapp.Document	argument	schema	byte_limit	value_limit
 args	webapp.Endpoint	route	params	body_limit
+args	webapp.Member	name	required	schema
 args	webapp.Param	name	location	format	required	minimum	maximum
 args	webapp.Reply	status	media	body
 args	webapp.Request	method	path	query	media	body
@@ -3528,6 +3530,9 @@ args	webapp.dispatch	table	method	path
 args	webapp.encode_form	form
 args	webapp.encode_query	pairs
 args	webapp.etag_matches	header	tag	strong
+args	webapp.json_array	item	minimum	maximum
+args	webapp.json_object	members
+args	webapp.json_scalar	format	minimum	maximum
 args	webapp.negotiate	header	offers
 args	webapp.negotiate_encoding	header	offers
 args	webapp.openapi	api	title	version
@@ -3535,6 +3540,8 @@ args	webapp.parameter	route	name
 args	webapp.query	input
 args	webapp.receive	api	request
 args	webapp.reply	api	name	status	args
+args	webapp.request_document	api	name	doc
+args	webapp.response_document	api	name	status	doc
 args	webapp.responses	api	name	variants
 args	webapp.router	routes
 args	webapp.routes	api
@@ -3542,6 +3549,7 @@ args	webapp.segments	path
 args	webapp.service	endpoints
 args	webapp.service_media	fields
 args	webapp.single	pairs	key
+args	webapp.validate_document	doc	body
 args	webapp.values	pairs	key
 args	whitespace_width	data	index
 args	windows_metrics.performance	cpu	memory	disk

@@ -30,7 +30,7 @@ fn _member_value(bytes data, int at, Param p) -> result<(text,int)> {
     let mut end = at;
     while end < buf.len(data) {
         let c = data[end];
-        if c == 44 || c == 125 || c == 32 || c == 9 || c == 10 || c == 13 { break; }
+        if c == 44 || c == 93 || c == 125 || c == 32 || c == 9 || c == 10 || c == 13 { break; }
         if end-at == 20 { return err("JSON field token too long"); }
         end += 1;
     }
@@ -96,6 +96,11 @@ fn _object_body(list<Param> params, Arguments args, int limit) -> result<(text,i
     ok(("{" + text_join(pieces,",") + "}",list_len(pieces)))
 }
 
+// Body rules apply to both flat responses and nested documents.
+fn _body_allowed(text method, int status) -> bool {
+    method!="HEAD" && status!=204 && status!=205 && status!=304
+}
+
 // Check a final status and its payload contract before installing it.
 // Empty fields and a zero limit declare a response with no body.
 fn _check_response(text method, Response spec) -> result<unit> {
@@ -108,7 +113,7 @@ fn _check_response(text method, Response spec) -> result<unit> {
         if spec.body_limit != 0 { return err("an empty response needs a zero byte limit"); }
         return ok(());
     }
-    if method == "HEAD" || status == 204 || status == 205 || status == 304 {
+    if !_body_allowed(method,status) {
         return err("this response cannot carry a JSON body");
     }
     if spec.body_limit < 2 || spec.body_limit > 1048576 || list_len(spec.fields) > 64 {
@@ -158,6 +163,10 @@ fn _response_for(Service api, text name, int status) -> result<Response> {
 fn reply(Service api, text name, int status, Arguments args) -> result<Reply> {
     let spec = _response_for(api,name,status)?;
     let supplied = _argument_count(args);
+    if let some(doc) = map_get(api.documents,_document_key(name,status)) {
+        if supplied!=1 { return err("expected one response argument"); }
+        return ok(Reply(status,"application/json",_document_body(doc,args)?));
+    }
     if spec.body_limit == 0 {
         if supplied != 0 { return err("unexpected response arguments"); }
         return ok(Reply(status,"",""));
@@ -171,6 +180,9 @@ fn reply(Service api, text name, int status, Arguments args) -> result<Reply> {
 // enforce its own limits before buffering a remote body.
 fn decode_reply(Service api, text name, Reply message) -> result<Arguments> {
     let spec = _response_for(api,name,message.status)?;
+    if let some(doc) = map_get(api.documents,_document_key(name,message.status)) {
+        return _document_arguments(doc,message.media,message.body);
+    }
     if text.byte_len(message.body) > spec.body_limit { return err("response body exceeds limit"); }
     if spec.body_limit == 0 {
         if message.media != "" { return err("unexpected response content type"); }
@@ -181,12 +193,14 @@ fn decode_reply(Service api, text name, Reply message) -> result<Arguments> {
 }
 
 // Preserve the default description for services with no response declarations.
-fn _response_schema(list<Response> replies) -> text {
+fn _response_schema(text name, list<Response> replies, map<text,Document> documents) -> text {
     if list_len(replies) == 0 { return "{\"default\":{\"description\":\"Application response\"}}"; }
     let mut entries = list<text>();
     for spec in replies {
         let mut item = _json_string(int_text(spec.status)) + ":{\"description\":" + _json_string(spec.description);
-        if spec.body_limit != 0 {
+        if let some(doc) = map_get(documents,_document_key(name,spec.status)) {
+            text_append(item,"," + _document_content(doc));
+        } else if spec.body_limit != 0 {
             text_append(item,"," + _content_schema(spec.fields,"application/json",spec.body_limit));
         }
         push(entries,item+"}");

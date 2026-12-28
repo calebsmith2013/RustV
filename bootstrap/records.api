@@ -585,14 +585,17 @@ record	wav.Info	int channels	int rate	int frames	int bits
 record	webapp.Arguments	map<text, text> strings	map<text, int> numbers	map<text, bool> flags
 record	webapp.ByteRange	webapp.RangeKind kind	int start	int end
 record	webapp.Call	text name	webapp.Arguments args
+record	webapp.Document	text argument	webapp.Schema schema	int byte_limit	int value_limit
 record	webapp.Endpoint	webapp.Route route	list<webapp.Param> params	int body_limit
 record	webapp.Match	webapp.Status status	text name	map<text, text> params	list<text> allowed
+record	webapp.Member	text name	bool required	webapp.Schema schema
 record	webapp.Param	text name	webapp.Location location	webapp.Format format	bool required	int minimum	int maximum
 record	webapp.Reply	int status	text media	text body
 record	webapp.Request	text method	text path	text query	text media	text body
 record	webapp.Response	int status	text description	list<webapp.Param> fields	int body_limit
 record	webapp.Route	text name	text method	text pattern
 record	webapp.Router
+record	webapp.Schema
 record	webapp.Service
 record	windows_metrics.Performance	option<f64> cpu_percent	option<f64> queue_length	option<f64> available_mb	option<f64> pages_per_second	option<f64> reads_per_second	option<f64> writes_per_second	option<f64> seconds_per_transfer
 record	wire.Batch	wire.Decoder next	list<bytes> frames	int invalid	int oversized	int corrupt

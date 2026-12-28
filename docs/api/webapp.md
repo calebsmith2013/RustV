@@ -337,12 +337,12 @@ members. JSON strings and field names support Unicode escapes. Duplicate
 decoded keys, unknown fields, nested values, arrays, nulls and controls in
 strings fail validation. Numbers must be unquoted canonical decimal
 integers within the declared bounds. They retain all 64 bits. A Boolean
-is a literal `true` or `false`. Use the [JSON module](json.md) directly for
-other shapes.
+is a literal `true` or `false`. Use [document schemas](#send-nested-records-and-lists) for nested records
+or arrays. Use the [JSON module](json.md) directly for other shapes.
 
 A request containing only optional JSON fields can omit the body and
 media type together. The client emits `{}` in this case. An explicit
-`application/json` body must always be an object. Body limits include
+`application/json` body for these fields must be an object. Body limits include
 braces, escaped strings, separators and whitespace.
 
 ### `webapp.Response`
@@ -362,7 +362,7 @@ declarations and 2,048 reply fields, separate from the request limits.
 ### `webapp.reply`
 
 Check the arguments for a declared endpoint and final status. Return a
-JSON reply in field declaration order or an empty reply. Empty replies
+flat JSON reply in field declaration order, a checked document or an empty reply. Empty replies
 require an empty argument set. Extra and mistyped arguments fail.
 
 ### `webapp.Reply`
@@ -381,6 +381,124 @@ than identity. The body decoder checks the resulting media type.
 ### `webapp.decode_reply`
 
 Select the exact status for the named endpoint and validate the media
-type, wire length and object members. Inspect the status to distinguish
+type, wire length and response data. Inspect the status to distinguish
 a declared error response from a success response. An unexpected status
 is an error. Enforce an independent transport limit before buffering data.
+
+## Send nested records and lists
+
+A delivery can contain several items. The client encodes a RustV record,
+and the receiving program checks the whole document before decoding it.
+A successful reply contains a list of item numbers. This example runs
+without a network connection. The same declarations work with the
+[HTTP service helpers](http.md#connect-a-service).
+
+```rustv playground
+use std webapp as w;
+use std json;
+
+json strict struct Item(int code, text label);
+json strict struct Delivery(list<Item> items);
+
+fn main() -> result<unit> {
+    let code = w.json_scalar(w.Format::Unsigned,1,~0)?;
+    let label = w.json_scalar(w.Format::String,1,48)?;
+    let item = w.json_object([w.Member("code",true,code),w.Member("label",true,label)])?;
+    let delivery = w.json_object([w.Member("items",true,w.json_array(item,1,8)?)])?;
+    let body = w.Document("delivery",delivery,4096,26);
+    let codes = w.Document("saved",w.json_array(code,1,8)?,200,9);
+
+    let route = w.Route("save","POST","/deliveries");
+    let base = w.service([w.Endpoint(route,[],0)])?;
+    let declared = w.responses(base,"save",[w.Response(201,"Created",[],0)])?;
+    let incoming = w.request_document(declared,"save",body)?;
+    let api = w.response_document(incoming,"save",201,codes)?;
+
+    let items = [Item(17,"Paper"),Item(23,"Ink")];
+    let raw = json.encode_record(Delivery(items))?;
+    w.validate_document(body,raw)?;
+    let mut input = w.arguments();
+    put(input.strings,"delivery",raw);
+    let call = w.receive(api,w.client(api,"save",input)?)?;
+    let data = option_ok_or(map_get(call.args.strings,"delivery"),"missing delivery")?;
+    let received = json.decode::<Delivery>(data)?;
+    print(received.items[1].label);
+
+    let mut output = w.arguments();
+    let ids = [for row in received.items { row.code }];
+    put(output.strings,"saved",json.encode_record(ids)?);
+    let reply = w.reply(api,call.name,201,output)?;
+    let answer = w.decode_reply(api,"save",reply)?;
+    print(option_ok_or(map_get(answer.strings,"saved"),"missing reply")?);
+    ok(())
+}
+```
+
+```text
+Ink
+[17,23]
+```
+
+### `webapp.json_scalar`
+
+Make a [schema](../api-types.md#webappschema) for a string, unsigned
+integer or Boolean. The lower and upper bounds are inclusive. Strings
+use Unicode scalar counts up to 262,144 and follow the single-line
+rules of `Param`. Use 0 and 1 as Boolean bounds. An unsigned integer
+must use canonical decimal digits. The entire range through
+18446744073709551615 is exact. Nulls and floating-point numbers are
+outside these schemas.
+
+### `webapp.json_array`
+
+Give every element the same schema and specify a minimum and maximum
+length from 0 to 65,535. An array can be the root, a member of a record
+or an element of another array. A schema has at most 16 levels and 256
+nodes, counting the root and one copy of each element schema.
+
+### `webapp.Member`
+
+Pair a name and a required flag with a child schema. Names use the same
+identifier rules as service parameters. An optional member may be absent.
+If present, it must satisfy its schema.
+
+### `webapp.json_object`
+
+Declare a closed object with up to 64 distinct members. Ordering is free.
+The reader checks names after decoding escapes and rejects extra fields
+and duplicates. An empty member list accepts only an empty object.
+
+### `webapp.Document`
+
+Choose a name for the argument, the root schema, a maximum encoded size
+in UTF-8 bytes and a maximum count of JSON values. Allow up to 1,048,576
+bytes and 65,536 values. Include whitespace and escape sequences in the
+byte limit. Count each scalar, array and object once. Keys cost bytes
+only. Eight items in the example use 26 values, including the delivery
+object, the list, eight item objects and sixteen scalar fields.
+
+### `webapp.validate_document`
+
+Check one complete JSON text against a document. This is useful when
+reading a local file or checking input before transport. Clients and
+handlers perform the check automatically. Both enforce the budgets and
+keep the original text, including spacing and integer spelling. Read
+bounded data at the transport boundary before calling these functions.
+
+### `webapp.request_document`
+
+Attach one required JSON document to a POST, PUT or PATCH endpoint.
+Start with a zero body limit and only path and query declarations.
+Choose an argument name distinct from these parameters. Put the encoded
+body in `args.strings` under this name. Pass the service returned by
+the function to both the client and the handler.
+
+### `webapp.response_document`
+
+Declare a status with empty fields and a zero limit in `webapp.responses`,
+then attach a document to that status. HEAD, 204, 205 and 304 responses
+must stay empty. For other statuses, supply exactly one string argument
+containing the encoded reply. A service can include up to 2,048 document
+schema nodes across requests and responses. OpenAPI shows the nested
+properties, array limits, required fields and the extra limits
+`x-rustv-max-bytes` and `x-rustv-max-values`.

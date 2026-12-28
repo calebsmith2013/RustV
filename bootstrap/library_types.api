@@ -675,10 +675,12 @@ wav	Info	-	eq
 webapp	Arguments	-	eq
 webapp	ByteRange	-	eq
 webapp	Call	-	eq
+webapp	Document	-	eq
 webapp	Endpoint	-	eq
 webapp	Format	-
 webapp	Location	-
 webapp	Match	-	eq
+webapp	Member	-	eq
 webapp	Param	-	eq
 webapp	RangeKind	-
 webapp	Reply	-	eq
@@ -686,6 +688,7 @@ webapp	Request	-	eq
 webapp	Response	-	eq
 webapp	Route	-	eq
 webapp	Router	-	eq
+webapp	Schema	-	eq
 webapp	Service	-	eq
 webapp	Status	-
 windows_metrics	Performance	-

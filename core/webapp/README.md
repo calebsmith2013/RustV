@@ -11,10 +11,11 @@ Route requests and validate form or JSON data. Import with `use std webapp;`.
 | Choose a representation | `webapp.content_type`, `webapp.negotiate`, `webapp.negotiate_encoding`, `webapp.byte_range` |
 | Share a typed endpoint with a client | `webapp.service`, `webapp.client`, `webapp.receive` |
 | [Check JSON requests and replies](../../docs/api/webapp.md#validate-json-requests-and-responses) | `webapp.responses`, `webapp.reply`, `webapp.decode_reply` |
+| [Send nested records and lists](../../docs/api/webapp.md#send-nested-records-and-lists) | `webapp.json_object`, `webapp.json_array`, `webapp.request_document`, `webapp.response_document` |
 
 ## Source files
 
-[`webapp.rv`](webapp.rv) [`webapp_service.rv`](webapp_service.rv) [`webapp_coding.rv`](webapp_coding.rv) [`webapp_json.rv`](webapp_json.rv) [`json_string.rv`](../json/json_string.rv) [`json_literal.rv`](../json/json_literal.rv)
+[`webapp.rv`](webapp.rv) [`webapp_service.rv`](webapp_service.rv) [`webapp_coding.rv`](webapp_coding.rv) [`webapp_json.rv`](webapp_json.rv) [`webapp_document.rv`](webapp_document.rv) [`json_string.rv`](../json/json_string.rv) [`json_literal.rv`](../json/json_literal.rv)
 
 The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 

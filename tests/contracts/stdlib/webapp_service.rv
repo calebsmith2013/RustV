@@ -442,3 +442,226 @@ fn test_webapp_json_limits() -> result<unit> {
         ok(())
     })
 }
+
+json strict struct ShipmentLine(int code, text label, bool gift);
+json strict struct Shipment(list<ShipmentLine> lines);
+
+// Share a nested declaration between the request and one status. The
+// response is a top-level list, independent of the path and query.
+fn shipment_api() -> result<w.Service> {
+    let id = w.Param("id",w.Location::Path,w.Format::Unsigned,true,0,~0);
+    let dry = w.Param("dry",w.Location::Query,w.Format::Boolean,false,0,1);
+    let route = w.Endpoint(w.Route("ship","POST","/orders/:id"),[id,dry],0);
+    let base = w.responses(w.service([route])?,"ship",[
+        w.Response(201,"Created",[],0),w.Response(204,"No change",[],0)
+    ])?;
+    let code = w.json_scalar(w.Format::Unsigned,0,~0)?;
+    let line = w.json_object([
+        w.Member("code",true,code),
+        w.Member("label",true,w.json_scalar(w.Format::String,1,8)?),
+        w.Member("gift",false,w.json_scalar(w.Format::Boolean,0,1)?)
+    ])?;
+    let lines = w.json_array(line,1,3)?;
+    let order = w.json_object([w.Member("lines",true,lines)])?;
+    let api = w.request_document(base,"ship",w.Document("order",order,512,14))?;
+    w.response_document(api,"ship",201,w.Document("codes",w.json_array(code,1,3)?,96,4))
+}
+
+// Use strict records on the application side and keep every wire byte.
+fn test_webapp_documents() -> result<unit> {
+    let api = shipment_api()?;
+    let description = w.openapi(api,"Shipments","v1")?;
+    let spec = json.parse(description)?;
+    let op = "/paths/~1orders~1{id}/post";
+    let input = op+"/requestBody";
+    let schema = "/content/application~1json/schema";
+    let lines = input+schema+"/properties/lines";
+    let output = op+"/responses/201"+schema;
+    for (part,value) in [(input+"/x-rustv-max-values",14),(input+"/x-rustv-max-bytes",512),
+        (lines+"/minItems",1),(lines+"/maxItems",3),(lines+"/items/properties/code/maximum",~0),
+        (lines+"/items/properties/label/maxLength",8),(output+"/items/maximum",~0)] {
+        test.equal(json.int(option_ok_or(json.pointer(spec,part),"missing bound")?),some(value));
+    }
+    test.expect(is_none(json.pointer(spec,op+"/responses/204/content")),"empty response");
+    test.expect(text_contains(description,"\"additionalProperties\":false"),"closed records");
+    test.equal(description,w.openapi(api,"Shipments","v1")?);
+    let mixed = " \n {\"l\\u0069nes\":[ { \"label\":\"\\ud83c\\udf31\", \"code\" : 0 } ]}\t";
+    let raw = w.Request("POST","/orders/1","","application/json; charset=utf-8",mixed);
+    test.equal(map_get(w.receive(api,raw)?.args.strings,"order"),some(mixed));
+    trials(|n| {
+        let line = ShipmentLine(n,"λ\"🌱",n%2==0);
+        let body = json.encode_record(Shipment([line,ShipmentLine(~0,"two",false)]))?;
+        let args = w.Arguments(map["order"=>body],map["id"=>n],map["dry"=>true]);
+        let req = w.client(api,"ship",args)?;
+        test.equal(req.body,body);
+        test.equal(req.query,"dry=true");
+        let call = w.receive(api,req)?;
+        test.equal(call.args,args);
+        let shipment = json.decode::<Shipment>(option_ok_or(map_get(call.args.strings,"order"),"body")?)?;
+        test.equal(shipment.lines[0].code,n);
+        test.equal(shipment.lines[1].code,~0);
+        let ids = [n,~0];
+        let codes = json.encode_record(ids)?;
+        let result = w.Arguments(map["codes"=>codes],map<text,int>(),map<text,bool>());
+        let reply = w.reply(api,"ship",201,result)?;
+        test.equal(reply,w.Reply(201,"application/json",codes));
+        let answer = w.decode_reply(api,"ship",reply)?;
+        test.equal(json.decode::<list<int>>(option_ok_or(map_get(answer.strings,"codes"),"codes")?)?,ids);
+        test.equal(w.decode_reply(api,"ship",w.reply(api,"ship",204,w.arguments())?)?,w.arguments());
+        ok(())
+    })
+}
+
+// Validation is symmetric. A string spelling that decodes to a known
+// name is subject to the same duplicate and presence checks.
+fn test_webapp_document_boundaries() -> result<unit> {
+    let api = shipment_api()?;
+    let item = "{\"code\":1,\"label\":\"λ\"}";
+    let valid = "{\"lines\":["+item+"]}";
+    let cases = ["","{}","null","[]",valid+"[]","{\"lines\":[]}",
+        "{\"lines\":["+item+",]}","{\"lines\":["+item+","+item+","+item+","+item+"]}",
+        "{\"lines\":[{\"code\":1,\"\\u0063ode\":1,\"label\":\"a\"}]}",
+        "{\"lines\":[{\"gift\":false,\"label\":\"a\"}]}","{\"lines\":[{}]}",
+        "{\"lines\":[{\"code\":1,\"label\":\"bad\\n\"}]}",
+        "{\"lines\":[{\"code\":1,\"label\":\"\\uDFFF\"}]}",
+        "{\"lines\":[{\"code\":1,\"label\":\"123456789\"}]}",
+        "{\"lines\":[{\"code\":1,\"label\":\"s\",\"private-input\":1}]}",
+        "{\"lines\":["+item+"],\"lines\":[]}","{\"lines\":["+item+"],}",
+        text.repeat(" ",513)+valid];
+    for body in cases {
+        let args = w.Arguments(map["order"=>body],map["id"=>1],map<text,bool>());
+        test.expect(is_err(w.client(api,"ship",args)),"invalid client document");
+        let received = w.receive(api,w.Request("POST","/orders/1","","application/json",body));
+        let err(reason) = received else { return err("invalid server document"); };
+        test.expect(!text_contains(reason,"private-input"),"input in diagnostic");
+    }
+    for media in ["","text/plain","application/x-www-form-urlencoded","application/json; charset=latin1"] {
+        test.expect(is_err(w.receive(api,w.Request("POST","/orders/1","",media,valid))),"media type");
+        test.expect(is_err(w.decode_reply(api,"ship",w.Reply(201,media,"[1]"))),"reply media type");
+    }
+    let wrong = w.Arguments(map["order"=>valid],map["id"=>0,"order"=>3],map<text,bool>());
+    test.expect(is_err(w.client(api,"ship",wrong)),"duplicate typed body");
+    test.expect(is_err(w.reply(api,"ship",201,w.arguments())),"missing document");
+    let bad = ["-1","true","01","\"1\"","1.0","1e0","18446744073709551616","0,","1 1","0,1,2,3","0] ["];
+    trials(|n| {
+        let value = bad[n%list_len(bad)];
+        let array = "["+value+"]";
+        let result = w.Arguments(map["codes"=>array],map<text,int>(),map<text,bool>());
+        test.expect(is_err(w.reply(api,"ship",201,result)),"bad reply");
+        test.expect(is_err(w.decode_reply(api,"ship",w.Reply(201,"application/json",array))),"bad answer");
+        let order = "{\"lines\":[{\"label\":\"x\",\"code\":"+value+"}]}";
+        test.expect(is_err(w.receive(api,w.Request("POST","/orders/1","","application/json",order))),"bad number");
+        ok(())
+    })
+}
+
+// Check encoded size, decoded scalar count and aggregate number of values
+// independently. Each list has its own count, including a nested empty one.
+fn test_webapp_document_limits() -> result<unit> {
+    let flag = w.json_scalar(w.Format::Boolean,0,1)?;
+    let name = w.json_scalar(w.Format::String,1,1)?;
+    let row = w.json_array(flag,0,4)?;
+    let grid = w.json_array(row,0,3)?;
+    let compact = "[[false,true],[],[false]]";
+    let length = text.byte_len(compact);
+    w.validate_document(w.Document("grid",grid,length,7),compact)?;
+    test.expect(is_err(w.validate_document(w.Document("grid",grid,length,6),compact)),"aggregate values");
+    test.expect(is_err(w.validate_document(w.Document("grid",grid,length-1,7),compact)),"encoded limit");
+    test.expect(is_err(w.validate_document(w.Document("grid",grid,256,7),"[[false,true,true,true,true]]")),"array limit");
+    w.validate_document(w.Document("letter",name,6,1),"\"🌱\"")?;
+    w.validate_document(w.Document("letter",name,14,1),"\"\\uD83C\\uDF31\"")?;
+    test.expect(is_err(w.validate_document(w.Document("letter",name,13,1),"\"\\uD83C\\uDF31\"")),"escape length");
+    test.expect(is_err(w.validate_document(w.Document("letter",name,14,1),"\"λa\"")),"scalar limit");
+    let mut nested = flag;
+    let mut wire = "true";
+    for i in 1..16 {
+        nested = w.json_array(nested,1,1)?;
+        wire = "["+wire+"]";
+        w.validate_document(w.Document("entry",nested,text.byte_len(wire),i+1),wire)?;
+    }
+    test.expect(is_err(w.json_array(nested,1,1)),"depth");
+    test.expect(is_err(w.json_object([w.Member("name",true,nested)])),"depth of object");
+    let empty = w.json_object([])?;
+    w.validate_document(w.Document("empty",empty,2,1),"{}")?;
+    test.expect(is_err(w.json_array(w.json_array(empty,255,255)?,256,256)),"impossible aggregate");
+    test.expect(is_err(w.json_array(w.json_scalar(w.Format::String,262144,262144)?,4,4)),"impossible bytes");
+    let mut fields = list<w.Member>();
+    for i in 0..64 { push(fields,w.Member("f"+int_text(i),i==63,flag)); }
+    let shape = w.json_object(fields)?;
+    let doc = w.Document("wide",shape,512,65);
+    w.validate_document(doc,"{\"f63\":false,\"f0\":true}")?;
+    test.expect(is_err(w.validate_document(doc,"{\"f0\":true}")),"high required bit");
+    test.expect(is_err(w.validate_document(doc,"{\"f63\":true,\"f63\":false}")),"high duplicate bit");
+    push(fields,w.Member("extra",false,flag));
+    test.expect(is_err(w.json_object(fields)),"member cap");
+    trials(|n| {
+        let count = n%20;
+        let values = w.json_array(flag,0,32)?;
+        let elements = [for i in 0..count { if i%2==0 { "true" } else { "false" } }];
+        let body = "["+text_join(elements,",")+"]";
+        let fits = w.Document("values",values,text.byte_len(body),count+1);
+        w.validate_document(fits,body)?;
+        test.expect(is_err(w.validate_document(w.Document("values",values,512,count),body)),"one value short");
+        test.expect(is_err(w.validate_document(fits," "+body)),"one byte over");
+        ok(())
+    })
+}
+
+// Reject ambiguous or impossible definitions before routing any traffic.
+fn test_webapp_document_declarations() -> result<unit> {
+    let flag = w.json_scalar(w.Format::Boolean,0,1)?;
+    let doc = w.Document("body",flag,5,1);
+    let base = booking_service()?;
+    let api = shipment_api()?;
+    let outputs = w.responses(base,"tag",[w.Response(201,"Created",[],0),
+        w.Response(204,"Empty",[],0),w.Response(205,"Reset",[],0),w.Response(304,"Unchanged",[],0)])?;
+    let member = w.Member("on",true,flag);
+    test.expect(is_err(w.json_object([member,member])),"duplicate declaration");
+    test.expect(is_err(w.json_object([w.Member("a.b",false,flag)])),"bad name");
+    test.expect(is_err(w.json_scalar(w.Format::Unsigned,2,1)),"range");
+    test.expect(is_err(w.json_scalar(w.Format::Boolean,0,2)),"boolean");
+    test.expect(is_err(w.json_scalar(w.Format::String,0,262145)),"size");
+    test.expect(is_err(w.json_array(flag,1,0)),"inverted");
+    test.expect(is_err(w.json_array(flag,0,65536)),"array bound");
+    for key in ["get","save","missing"] {
+        test.expect(is_err(w.request_document(base,key,doc)),"missing, form or GET");
+    }
+    test.expect(is_err(w.request_document(base,"tag",w.Document("key",flag,5,1))),"path conflict");
+    test.expect(is_err(w.request_document(api,"ship",doc)),"repeated request");
+    test.expect(is_err(w.response_document(api,"ship",201,doc)),"repeated response");
+    test.expect(is_err(w.response_document(library_api()?,"issue",201,doc)),"flat response");
+    test.expect(is_err(w.request_document(library_api()?,"issue",doc)),"flat request");
+    for status in [0,200,204,205,304] {
+        test.expect(is_err(w.response_document(outputs,"tag",status,doc)),"forbidden or missing response");
+    }
+    let head = w.Endpoint(w.Route("peek","HEAD","/"),[],0);
+    let head_api = w.responses(w.service([head])?,"peek",[w.Response(200,"Present",[],0)])?;
+    test.expect(is_err(w.response_document(head_api,"peek",200,doc)),"HEAD document");
+    for bad in [w.Document("",flag,5,1),w.Document("body",flag,3,1),w.Document("body",flag,1048577,1),
+        w.Document("body",flag,5,0),w.Document("body",flag,5,65537)] {
+        test.expect(is_err(w.request_document(outputs,"tag",bad)),"request budget");
+        test.expect(is_err(w.response_document(outputs,"tag",201,bad)),"response budget");
+    }
+    let leaf = w.json_object([for i in 0..63 { w.Member("v"+int_text(i),false,flag) }])?;
+    let mut fields = [w.Member("a",false,leaf),w.Member("b",false,leaf),w.Member("c",false,leaf)];
+    let filler = w.json_object([for i in 0..62 { w.Member("v"+int_text(i),false,flag) }])?;
+    push(fields,w.Member("d",false,filler));
+    let full = w.json_object(fields)?;
+    test.expect(is_err(w.json_array(full,0,1)),"node limit");
+    push(fields,w.Member("e",false,flag));
+    test.expect(is_err(w.json_object(fields)),"object node limit");
+    let endpoints = [for i in 0..9 { w.Endpoint(w.Route("r"+int_text(i),"POST","/a"+int_text(i)),[],0) }];
+    let mut group = w.service(endpoints)?;
+    for i in 0..8 { group = w.request_document(group,"r"+int_text(i),w.Document("request",full,1024,128))?; }
+    test.expect(is_err(w.request_document(group,"r8",doc)),"aggregate service schema limit");
+    trials(|n| {
+        let size = n%1048573+4;
+        let d = w.Document("body",flag,size,1);
+        let attached = w.request_document(outputs,"tag",d)?;
+        let args = w.Arguments(map["body"=>"true","key"=>"key"],map<text,int>(),map<text,bool>());
+        test.equal(w.receive(attached,w.client(attached,"tag",args)?)?.args,args);
+        test.expect(is_err(w.request_document(attached,"tag",d)),"repeated attachment");
+        test.expect(is_err(w.client(outputs,"tag",args)),"original service was mutated");
+        ok(())
+    })
+}

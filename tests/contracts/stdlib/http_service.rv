@@ -231,3 +231,67 @@ fn test_http_service_json() -> result<unit> {
     task.cancel_group(jobs);
     checks
 }
+
+// Use a nested record as input and a bare array as output. Each side
+// gets a distinct schema, byte limit and total value budget.
+fn batch_service() -> result<w.Service> {
+    let route = w.Route("batch","POST","/batch");
+    let base = w.service([w.Endpoint(route,[],0)])?;
+    let api = w.responses(base,"batch",[w.Response(200,"Accepted",[],0)])?;
+    let code = w.json_scalar(w.Format::Unsigned,0,~0)?;
+    let codes = w.json_array(code,1,4)?;
+    let shape = w.json_object([w.Member("codes",true,codes)])?;
+    let incoming = w.request_document(api,"batch",w.Document("order",shape,128,5))?;
+    w.response_document(incoming,"batch",200,w.Document("accepted",codes,96,4))
+}
+
+json strict struct BatchOrder(list<int> codes);
+
+// Decode only after the service verifies structure, media type and limits.
+fn batch_handler(http.Request request) -> result<http.Reply> {
+    let api = batch_service()?;
+    let ok(call) = http.bind_service(api,request) else { return http.plain(400,"invalid order"); };
+    let body = option_ok_or(map_get(call.args.strings,"order"),"missing order")?;
+    let order = json.decode::<BatchOrder>(body)?;
+    let mut args = w.arguments();
+    put(args.strings,"accepted",json.encode_record(order.codes)?);
+    http.service_reply(api,call.name,200,args)
+}
+
+// The caller cancels the listener after checking the final response.
+fn batch_run(http.Listener listener) -> result<unit> { http.serve(listener,0,batch_handler) }
+
+// Exercise a real network path as well as rejection before sending.
+fn test_http_service_documents() -> result<unit> {
+    let api = batch_service()?;
+    let server = http.listen("127.0.0.1:0",4096)?;
+    let transport = http.client(2,15000)?;
+    let origin = "http://"+server.address;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs,server,batch_run);
+    for body in ["{\"codes\":[1,2,3,4]}","{\"codes\":[1],\"codes\":[2]}","{\"codes\":[-1]}"] {
+        let call = http.text_body(http.request("POST",origin+"/batch")?,body);
+        let invalid = http.set_header(call,"Content-Type","application/json")?;
+        let rejected = http.send(transport,invalid,128)?;
+        test.equal(rejected.status,400);
+        test.equal(rejected.body,"invalid order");
+        let args = w.Arguments(map["order"=>body],map<text,int>(),map<text,bool>());
+        test.expect(is_err(http.service_call(api,origin,"batch",args)),"invalid service call");
+        test.expect(is_err(http.service_result(api,"batch",rejected)),"undeclared status");
+    }
+    let checks = trials(|n| {
+        let codes = [0,n,~0];
+        let mut args = w.arguments();
+        put(args.strings,"order",json.encode_record(BatchOrder(codes))?);
+        let request = http.service_call(api,origin,"batch",args)?;
+        let reply = http.send(transport,request,96)?;
+        test.equal(reply.status,200);
+        test.equal(http.header(reply,"content-type"),some("application/json"));
+        let result = http.service_result(api,"batch",reply)?;
+        let body = option_ok_or(map_get(result.strings,"accepted"),"missing response")?;
+        test.equal(json.decode::<list<int>>(body)?,codes);
+        ok(())
+    });
+    task.cancel_group(jobs);
+    checks
+}

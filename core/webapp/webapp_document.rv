@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The schema is a bounded list in preorder. Child offsets are relative to
+// the containing node, so a checked schema can be reused without rewriting
+// any of its descendants. A document keeps the caller's original JSON.
+use std bytes as buf;
+use std encoding;
+use std text;
+
+copy enum _JsonKind { Scalar, Array, Object }
+eq struct _JsonNode(_JsonKind kind, Format format, int minimum, int maximum,
+    map<text,(int,int)> members, int required);
+eq struct Schema(private list<_JsonNode> nodes, private int depth,
+    private int min_bytes, private int min_values);
+eq struct Member(text name, bool required, Schema schema);
+eq struct Document(text argument, Schema schema, int byte_limit, int value_limit);
+
+// Compute the smallest possible wire representation so an impossible
+// document budget can be rejected at service construction time.
+fn json_scalar(Format format, int minimum, int maximum) -> result<Schema> {
+    let p = Param("value",Location::Json,format,true,minimum,maximum);
+    if !_schema_param(p) { return err("invalid JSON scalar bounds"); }
+    let size = match format {
+        Format::String { minimum+2 }
+        Format::Boolean { 4 }
+        Format::Unsigned { text.byte_len(int_text(minimum)) }
+    };
+    let node = _JsonNode(_JsonKind::Scalar,format,minimum,maximum,map<text,(int,int)>(),0);
+    ok(Schema([node],1,size,1))
+}
+
+// Each container is one value. A nonempty array pays for its commas as
+// well as every child. Cap the operands before performing multiplication.
+fn json_array(Schema item, int minimum, int maximum) -> result<Schema> {
+    if minimum>maximum || maximum>65535 { return err("invalid JSON array bounds"); }
+    if item.depth>=16 || list_len(item.nodes)>=256 { return err("JSON schema too large"); }
+    let values = 1+minimum*item.min_values;
+    let size = if minimum==0 { 2 } else { 1+minimum*(item.min_bytes+1) };
+    if values>65536 || size>1048576 { return err("JSON array cannot fit a document"); }
+    let mut nodes = [_JsonNode(_JsonKind::Array,Format::String,minimum,maximum,map<text,(int,int)>(),0)];
+    for child in item.nodes { push(nodes,child); }
+    ok(Schema(nodes,item.depth+1,size,values))
+}
+
+// Compile a closed record. Each member has one bit for presence checks
+// and one relative offset for selecting its checked subtree in any order.
+fn json_object(list<Member> members) -> result<Schema> {
+    if list_len(members)>64 { return err("too many JSON members"); }
+    let mut lookup = map<text,(int,int)>();
+    let mut needed = 0;
+    let mut size = 2;
+    let mut values = 1;
+    let mut depth = 1;
+    let mut nodes = [_JsonNode(_JsonKind::Object,Format::String,0,0,lookup,0)];
+    for i,member in members {
+        let key = member.name;
+        if !_identifier(key) || map_contains(lookup,key) { return err("invalid or duplicate JSON member"); }
+        let child = member.schema;
+        if child.depth>=16 || list_len(nodes)+list_len(child.nodes)>256 { return err("JSON schema too large"); }
+        if child.depth>=depth { depth = child.depth+1; }
+        let bit = 1<<i;
+        put(lookup,key,(list_len(nodes),bit));
+        if member.required {
+            if needed!=0 { size += 1; }
+            size += text.byte_len(key)+3+child.min_bytes;
+            values += child.min_values;
+            needed = needed|bit;
+        }
+        for node in child.nodes { push(nodes,node); }
+    }
+    if values>65536 || size>1048576 { return err("JSON object cannot fit a document"); }
+    nodes[0] = _JsonNode(_JsonKind::Object,Format::String,0,0,lookup,needed);
+    ok(Schema(nodes,depth,size,values))
+}
+
+// Bound the encoded bytes and total number of values independently.
+// Count all containers, including empty ones, but never object keys.
+fn _check_document(Document doc) -> result<unit> {
+    if !_identifier(doc.argument) { return err("invalid JSON argument name"); }
+    if doc.byte_limit<doc.schema.min_bytes || doc.byte_limit>1048576 {
+        return err("invalid JSON document byte limit");
+    }
+    if doc.value_limit<doc.schema.min_values || doc.value_limit>65536 {
+        return err("invalid JSON document value limit");
+    }
+    ok(())
+}
+
+// Endpoint names exclude slashes. Zero is reserved for the request, since
+// the response variant table accepts only final HTTP status codes.
+fn _document_key(text name, int status) -> text { name+"/"+int_text(status) }
+
+// Install a document once. Count every copy against one service budget to
+// bound the size of the generated OpenAPI description.
+fn _attach_document(mut Service api, text name, int status, Document doc) -> result<Service> {
+    _check_document(doc)?;
+    let key = _document_key(name,status);
+    if map_contains(api.documents,key) { return err("JSON document already declared"); }
+    api.rules += list_len(doc.schema.nodes);
+    if api.rules>2048 { return err("too many service document rules"); }
+    put(api.documents,key,doc);
+    ok(api)
+}
+
+// Add a required body to an endpoint with path and query parameters only.
+// A single string argument carries the validated document for typed decoding.
+fn request_document(Service api, text name, Document doc) -> result<Service> {
+    let i = option_ok_or(map_get(api.table.by_name,name),"unknown service endpoint")?;
+    let spec = api.endpoints[i];
+    let method = spec.route.method;
+    if method!="POST" && method!="PUT" && method!="PATCH" { return err("JSON requires POST, PUT or PATCH"); }
+    if spec.body_limit!=0 { return err("endpoint body already declared"); }
+    for param in spec.params {
+        if param.name==doc.argument { return err("duplicate service argument"); }
+    }
+    _attach_document(api,name,0,doc)
+}
+
+// Attach a JSON document to one declared response status. Other statuses
+// keep their own independent body declarations.
+fn response_document(Service api, text name, int status, Document doc) -> result<Service> {
+    let spec = _response_for(api,name,status)?;
+    let i = option_ok_or(map_get(api.table.by_name,name),"unknown service endpoint")?;
+    if !_body_allowed(api.endpoints[i].route.method,status) { return err("this response cannot carry a JSON body"); }
+    if spec.body_limit!=0 { return err("response body already declared"); }
+    _attach_document(api,name,status,doc)
+}
+
+// The schema bounds recursion before parsing. Charge a value before
+// consuming any children, and pass the remaining budget to each sibling.
+fn _json_node(list<_JsonNode> nodes, int index, bytes data, mut int at, mut int remaining) -> result<(int,int)> {
+    if remaining==0 { return err("too many JSON values"); }
+    remaining -= 1;
+    let node = nodes[index];
+    if node.kind==_JsonKind::Scalar {
+        let p = Param("value",Location::Json,node.format,true,node.minimum,node.maximum);
+        let (value,end) = _member_value(data,at,p)?;
+        _bind_param(arguments(),p,value)?;
+        return ok((end,remaining));
+    }
+    let array = node.kind==_JsonKind::Array;
+    let open = if array { 91 } else { 123 };
+    let close = if array { 93 } else { 125 };
+    if _peek(data,at)!=open { return err("unexpected JSON value type"); }
+    at = _space(data,at+1);
+    let mut count = 0;
+    let mut seen = 0;
+    while _peek(data,at)!=close {
+        if count!=0 {
+            if _peek(data,at)!=44 { return err("expected JSON separator"); }
+            at = _space(data,at+1);
+            if _peek(data,at)==close { return err("trailing comma in JSON document"); }
+        }
+        let mut child = index+1;
+        if array {
+            if count>=node.maximum { return err("too many JSON array items"); }
+        } else {
+            let (key,colon) = _json_literal(data,at,128,"JSON name")?;
+            if _peek(data,colon)!=58 { return err("expected a colon after the JSON name"); }
+            let (offset,bit) = option_ok_or(map_get(node.members,key),"unknown JSON member")?;
+            if (seen&bit)!=0 { return err("duplicate JSON member"); }
+            seen = seen|bit;
+            child = index+offset;
+            at = _space(data,colon+1);
+        }
+        let (end,left) = _json_node(nodes,child,data,at,remaining)?;
+        at = end;
+        remaining = left;
+        count += 1;
+    }
+    if array && count<node.minimum { return err("too few JSON array items"); }
+    if (seen&node.required)!=node.required { return err("missing JSON member"); }
+    ok((_space(data,at+1),remaining))
+}
+
+// Check exactly one JSON value with no conversion to floating point.
+// Both client and server call this before handing the body to a decoder.
+fn validate_document(Document doc, text body) -> result<unit> {
+    _check_document(doc)?;
+    if text.byte_len(body)>doc.byte_limit { return err("JSON document exceeds byte limit"); }
+    let data = encoding.bytes(body);
+    let (end,_) = _json_node(doc.schema.nodes,0,data,_space(data,0),doc.value_limit)?;
+    if end!=buf.len(data) { return err("trailing JSON data"); }
+    ok(())
+}
+
+// Preserve integer spelling, field order, whitespace and escape sequences.
+fn _document_body(Document doc, Arguments args) -> result<text> {
+    let body = option_ok_or(map_get(args.strings,doc.argument),"missing JSON document")?;
+    validate_document(doc,body)?;
+    ok(body)
+}
+
+// Keep decoded parameters separate from a nested application's wire data.
+fn _document_arguments(Document doc, text media, text body) -> result<Arguments> {
+    if content_type(media)?!="application/json" { return err("expected JSON document"); }
+    validate_document(doc,body)?;
+    let mut args = arguments();
+    put(args.strings,doc.argument,body);
+    ok(args)
+}
+
+// Walk only the checked declaration. The same offsets and bit masks used
+// for validation determine the child types and mandatory properties.
+fn _node_schema(list<_JsonNode> nodes, int index) -> text {
+    let node = nodes[index];
+    if node.kind==_JsonKind::Scalar {
+        return _parameter_schema(Param("value",Location::Json,node.format,true,node.minimum,node.maximum));
+    }
+    if node.kind==_JsonKind::Array {
+        return "{\"type\":\"array\",\"minItems\":"+int_text(node.minimum)+
+            ",\"maxItems\":"+int_text(node.maximum)+",\"items\":"+_node_schema(nodes,index+1)+"}";
+    }
+    let mut properties = list<text>();
+    let mut required = list<text>();
+    for name,entry in node.members {
+        let (offset,bit) = entry;
+        let key = _json_string(name);
+        push(properties,key+":"+_node_schema(nodes,index+offset));
+        if (node.required&bit)!=0 { push(required,key); }
+    }
+    "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{"+
+        text_join(properties,",")+"},\"required\":["+text_join(required,",")+"]}"
+}
+
+// HTTP byte limits and total document values extend the JSON schema's
+// per-array and per-string limits.
+fn _document_content(Document doc) -> text {
+    "\"x-rustv-max-bytes\":"+int_text(doc.byte_limit)+
+        ",\"x-rustv-max-values\":"+int_text(doc.value_limit)+
+        ",\"content\":{\"application/json\":{\"schema\":"+_node_schema(doc.schema.nodes,0)+"}}"
+}

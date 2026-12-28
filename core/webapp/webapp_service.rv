@@ -9,7 +9,8 @@ copy enum Format { String, Unsigned, Boolean }
 eq struct Param(text name, Location location, Format format, bool required, int minimum, int maximum);
 eq struct Endpoint(Route route, list<Param> params, int body_limit);
 eq struct Service(private Router table, private list<Endpoint> endpoints,
-    private map<text,list<Response>> replies, private int variants, private int fields);
+    private map<text,list<Response>> replies, private int variants, private int fields,
+    private map<text,Document> documents, private int rules);
 eq struct Arguments(map<text, text> strings, map<text, int> numbers, map<text, bool> flags);
 eq struct Request(text method, text path, text query, text media, text body);
 eq struct Call(text name, Arguments args);
@@ -105,7 +106,7 @@ fn service(list<Endpoint> endpoints) -> result<Service> {
         }
         put(templates, shape, path);
     }
-    ok(Service(table, endpoints, map<text,list<Response>>(), 0, 0))
+    ok(Service(table, endpoints, map<text,list<Response>>(), 0, 0, map<text,Document>(), 0))
 }
 
 // Reuse ordinary dispatch to handle OPTIONS, Allow, 404 and 405 before binding.
@@ -191,11 +192,14 @@ fn receive(Service api, Request request) -> result<Call> {
     if text.byte_len(request.query) > 8192 || text_contains(request.query, "#") {
         return err("invalid service query");
     }
-    if text.byte_len(request.body) > spec.body_limit { return err("service body exceeds limit"); }
+    let document = map_get(api.documents,_document_key(matched.name,0));
+    if is_none(document) && text.byte_len(request.body) > spec.body_limit { return err("service body exceeds limit"); }
     let fields = _parameter_map(query(request.query)?, spec.params, Location::Query)?;
     let mut args = arguments();
     let mut body = map<text,text>();
-    if _has_json(spec.params) {
+    if let some(doc) = document {
+        args = _document_arguments(doc,request.media,request.body)?;
+    } else if _has_json(spec.params) {
         if request.media == "" && request.body == "" {
             // A body with only optional members can be omitted altogether.
             args = _object_arguments(spec.params,"{}")?;
@@ -261,7 +265,12 @@ fn client(Service api, text name, Arguments args) -> result<Request> {
     }
     let mut media = "";
     let mut payload = "";
-    if _has_json(spec.params) {
+    let document = map_get(api.documents,_document_key(name,0));
+    if let some(doc) = document {
+        media = "application/json";
+        payload = _document_body(doc,args)?;
+        used += 1;
+    } else if _has_json(spec.params) {
         let (data,count) = _object_body(spec.params,args,spec.body_limit)?;
         media = "application/json";
         payload = data;
@@ -274,7 +283,7 @@ fn client(Service api, text name, Arguments args) -> result<Request> {
     let request = Request(spec.route.method, build_path(api.table, name, path)?,
         encode_query(fields)?, media, payload);
     if text.byte_len(request.query) > 8192 { return err("invalid service query"); }
-    if text.byte_len(request.body) > spec.body_limit { return err("service body exceeds limit"); }
+    if is_none(document) && text.byte_len(request.body) > spec.body_limit { return err("service body exceeds limit"); }
     ok(request)
 }
 
@@ -306,7 +315,7 @@ fn _content_schema(list<Param> params, text media, int limit) -> text {
 }
 
 // Keep URL parameters separate from the selected request body and status codes.
-fn _operation(Endpoint spec, list<Response> replies) -> text {
+fn _operation(Endpoint spec, list<Response> replies, map<text,Document> documents) -> text {
     let mut parameters = list<text>();
     let mut body_required = false;
     for p in spec.params {
@@ -322,13 +331,15 @@ fn _operation(Endpoint spec, list<Response> replies) -> text {
     let mut out = _json_string(text.ascii_lower(spec.route.method)) +
         ":{\"operationId\":" + _json_string(spec.route.name) +
         ",\"parameters\":[" + text_join(parameters, ",") + "]";
-    if spec.body_limit > 0 {
+    if let some(doc) = map_get(documents,_document_key(spec.route.name,0)) {
+        text_append(out,",\"requestBody\":{\"required\":true,"+_document_content(doc)+"}");
+    } else if spec.body_limit > 0 {
         let media = if _has_json(spec.params) { "application/json" } else { "application/x-www-form-urlencoded" };
         let required = if body_required { "true" } else { "false" };
         text_append(out, ",\"requestBody\":{\"required\":" + required + "," +
             _content_schema(spec.params,media,spec.body_limit) + "}");
     }
-    out + ",\"responses\":" + _response_schema(replies) + "}"
+    out + ",\"responses\":" + _response_schema(spec.route.name,replies,documents) + "}"
 }
 
 // Export a deterministic OpenAPI 3.1.1 document. Applications supply
@@ -343,7 +354,7 @@ fn openapi(Service api, text title, text version) -> result<text> {
         let key = _template(api.table.patterns[i], true);
         let mut operations = option_unwrap_or(map_take(groups, key), list<text>());
         let replies = option_unwrap_or(map_get(api.replies,spec.route.name),list<Response>());
-        push(operations, _operation(spec,replies));
+        push(operations, _operation(spec,replies,api.documents));
         put(groups, key, operations);
     }
     let mut paths = list<text>();

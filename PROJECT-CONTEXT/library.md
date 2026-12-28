@@ -1598,13 +1598,22 @@ when the user requests HTML. `core/html/html.rv` keeps fragments opaque and
 renders the standard form model. Both modules use all five targets.
 
 `core/webapp/webapp_service.rv` shares one checked operation schema
-across all targets. Include `webapp_json.rv`, `core/json/json_string.rv`
-and `core/json/json_literal.rv` for flat JSON objects and OpenAPI.
+across all targets. Include `webapp_json.rv`, `webapp_document.rv`,
+`core/json/json_string.rv` and `core/json/json_literal.rv` for JSON
+bodies and OpenAPI.
 The literal reader also decodes SafeTensors names. Decode keys before
 duplicate checks. Bind unsigned decimal tokens directly to preserve all
 64 bits. JSON fields cannot shadow form, query or path values.
 `webapp.responses` attaches final status schemas once per endpoint.
 Keep authentication and the bare origin under application control.
+
+`webapp_document.rv` compiles closed objects and arrays into one preorder
+list. Offsets are local to each object and the 64-bit presence mask uses
+one bit per member. The 16-level limit bounds parser and OpenAPI recursion.
+Pass a single remaining value count through every sibling. Preserve the
+original body in the declared string argument so a typed JSON decoder
+sees exact integers. Check request and status declarations before adding a
+document. Keep the web, portable and native source lists in the same order.
 
 `core/http/http.rv` connects service calls, incoming requests and replies.
 `core/http/http_client.rv` shares response binding with the portable HTTP

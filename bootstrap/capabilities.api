@@ -3887,7 +3887,9 @@ call	wav.info	FP---	-
 call	wav.read_pcm16	FP---	-
 call	webapp.Arguments	FPSWB	-
 call	webapp.Call	FPSWB	-
+call	webapp.Document	FPSWB	-
 call	webapp.Endpoint	FPSWB	-
+call	webapp.Member	FPSWB	-
 call	webapp.Param	FPSWB	-
 call	webapp.Reply	FPSWB	-
 call	webapp.Request	FPSWB	-
@@ -3904,6 +3906,9 @@ call	webapp.dispatch	FPSWB	-
 call	webapp.encode_form	FPSWB	-
 call	webapp.encode_query	FPSWB	-
 call	webapp.etag_matches	FPSWB	-
+call	webapp.json_array	FPSWB	-
+call	webapp.json_object	FPSWB	-
+call	webapp.json_scalar	FPSWB	-
 call	webapp.negotiate	FPSWB	-
 call	webapp.negotiate_encoding	FPSWB	-
 call	webapp.openapi	FPSWB	-
@@ -3911,6 +3916,8 @@ call	webapp.parameter	FPSWB	-
 call	webapp.query	FPSWB	-
 call	webapp.receive	FPSWB	-
 call	webapp.reply	FPSWB	-
+call	webapp.request_document	FPSWB	-
+call	webapp.response_document	FPSWB	-
 call	webapp.responses	FPSWB	-
 call	webapp.router	FPSWB	-
 call	webapp.routes	FPSWB	-
@@ -3918,6 +3925,7 @@ call	webapp.segments	FPSWB	-
 call	webapp.service	FPSWB	-
 call	webapp.service_media	FPSWB	-
 call	webapp.single	FPSWB	-
+call	webapp.validate_document	FPSWB	-
 call	webapp.values	FPSWB	-
 call	whitespace_width	FPSWB	-
 call	windows_metrics.performance	FP---	package
