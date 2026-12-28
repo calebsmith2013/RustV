@@ -92,6 +92,7 @@ fn _url_authority(mut Value value, text raw) -> result<Value> {
         if !file || hostname != "localhost" { value.hostname = hostname; }
     }
     if last < size {
+        if file && text_byte_at(raw,start)==91 { return err("invalid IPv6 address"); }
         if file { return err("invalid international domain name"); }
         value.port = _url_port(_url_slice(raw, last+1, size), standard)?;
     }

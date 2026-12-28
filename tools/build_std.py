@@ -119,7 +119,7 @@ for line in subprocess.check_output(command, text=True, env=env).splitlines():
             if file.suffix in {".so", ".dylib", ".dll", ".rlib"} and event["target"][
                 "name"
             ] not in {"rustv_std", "rustv_modules", "rustv_audio", "rustv_parquet"}:
-                dest = deps / file.name
+                dest = deps / host.installed_name(file)
                 artifacts.append(str(dest.relative_to(sdk)))
                 if (
                     not dest.exists()

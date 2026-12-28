@@ -135,3 +135,36 @@ fn test_url_invalid_blocks() -> result<unit> {
         ok(())
     })
 }
+
+fn test_native_url_view() -> result<unit> {
+    test.equal(_url_strip_tabs(" \ta\r\nb ")," ab ");
+    test.expect(parse("file://[::1]:80/")==err("invalid IPv6 address"),"file host port");
+    let opaque = _url_view(parse("data:text/plain,abc?#")?);
+    test.expect(opaque.opaque && !opaque.special,"opaque host profile");
+    test.equal((opaque.authority,opaque.hostname,opaque.effective),(none(),none(),none()));
+    test.equal((opaque.query,opaque.fragment),(some(""),some("")));
+    let file = _url_view(parse("file:///example")?);
+    test.equal((file.authority,file.hostname,file.effective),(some(""),none(),none()));
+    test.expect(file.special && !file.opaque,"file URL");
+    trials(|n| {
+        let port = [0,443,65535,n%65536][n%4];
+        let digits = int_text(port);
+        let explicit = if port==443 { "" } else { ":"+digits };
+        let authority = "me:pw@xn--bcher-kva.example"+explicit;
+        let base = parse("HTTPS://me:pw@Bücher.example:"+digits+"/a b")?;
+        let view = _url_view(base);
+        test.equal(view.authority,some(authority));
+        test.equal((view.scheme,view.username,view.password),("https","me",some("pw")));
+        test.equal((view.hostname,view.path),(some("xn--bcher-kva.example"),"/a%20b"));
+        test.equal(view.effective,some(port));
+        if port==443 { test.equal(view.port,none()); } else { test.equal(view.port,some(port)); }
+        let changed = _url_set_fragment(_url_set_query(base,some("k=\r雪 \n#")),some("\t雪 #"));
+        let updated = _url_view(changed);
+        test.equal(updated.authority,view.authority);
+        test.equal(updated.query,some("k=%E9%9B%AA%20%23"));
+        test.equal(updated.fragment,some("%E9%9B%AA%20#"));
+        test.equal(updated.serialized,text(changed));
+        test.equal(_url_set_query(_url_set_fragment(changed,none()),none())==base,true);
+        ok(())
+    })
+}

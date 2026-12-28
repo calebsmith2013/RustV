@@ -1,0 +1,20 @@
+[package]
+name = "rustv_host_url"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+name = "url"
+path = "../../bootstrap/native_library.rs"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[features]
+default = ["std"]
+std = ["rustv_modules/full"]
+
+[dependencies]
+rustv_modules = { path = "../modules", default-features = false }

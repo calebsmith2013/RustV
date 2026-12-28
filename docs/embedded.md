@@ -45,11 +45,21 @@ With a [LanternEngine SDK](lantern.md#build-the-development-sdk), build the exam
 
 The first executable prints `2.0`. The second runs the host's Rust test against the RustV function. More than one `.rv` file can follow the host. Put `--test` immediately after the host path. Place `-O` before `--lantern-host` to optimize the program with integer overflow checks enabled.
 
-The compiler includes the host source at the crate root, sets `cfg(rustv_host)`, emits `pub mod rustv` and supplies an entry point for your RustV `main`. A host file supplies items, without a second `main` or crate-level inner attributes. Relative modules and `include_bytes!` assets resolve from the host source. The backend uses Rust 2024. The full SDK provides `lantern_engine`, `serde` with derive support, `serde_json`, `url`, `rustv_std` and `rustv_modules`. The precompiled versions come from the SDK. It never invokes a project's Cargo build script. Set any environment variables used by `env!` yourself.
+The compiler includes the host source at the crate root, sets `cfg(rustv_host)`, emits `pub mod rustv` and supplies an entry point for your RustV `main`. A host file supplies items, without a second `main` or crate-level inner attributes. Relative modules and `include_bytes!` assets resolve from the host source. The backend uses Rust 2024. The full SDK provides `lantern_engine`, `url`, `rustv_std` and `rustv_modules`. Use `make serde-sdk` and `build/serde-sdk/rustv` for a host that needs `serde` with derive support or `serde_json`. The precompiled versions come from the SDK. It never invokes a project's Cargo build script. Set any environment variables used by `env!` yourself.
 
 For hosts upgrading from 0.0.9, replace the standalone `png` import with
 [Lantern’s texture and capture methods](lantern.md#use-the-engine-codecs)
-and change `reqwest::Url` to `url::Url`.
+and change `reqwest::Url` to `url::Url`. The SDK host interface uses
+the [RustV URL parser](api/url.md). Use `Url::parse` or `str::parse`,
+`join`, `as_str`, `to_string` and `into_string`. The host can read the
+scheme, authority, username, password, host, domain, port, path, path
+segments, query and fragment. `set_query` and `set_fragment` accept
+`Some("")` for an empty component and `None` to remove it.
+
+For Rust code that requires other interfaces from the external `url`
+crate, such as its form encoder or filesystem conversions, declare that
+crate in the host's Cargo project and [embed the RustV module](#existing-rust-or-webassembly-application).
+The precompiled SDK host interface supplies the methods above. Normalization follows `std url`. In an opaque path that ends in a space before `?` or `#`, the final space becomes `%20`.
 For a blocking text request from a synchronous host thread, use the
 [SDK client](api/http.md). The example uses the same timeout and
 redirect rules as `http.get_text`.

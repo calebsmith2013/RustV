@@ -2,6 +2,7 @@
 """Read the SDK workspace package declarations once for builds and documentation."""
 
 from pathlib import Path
+import hashlib
 import re
 import tempfile
 import tomllib
@@ -165,6 +166,7 @@ PACKAGE_SUPPORT = {
     "read_prefix": "stdlib/modules/io/read_prefix.rv",
     "sqlite_binding": "stdlib/packages/sqlite/binding.rv",
     "rustv_sqlite": "stdlib/sqlite_driver/lib.rv",
+    "rustv_host_url": "stdlib/host_url/lib.rv",
 }
 PORTABLE = {name for name, info in WORKSPACE.items() if info.get("portable")}
 RELEASE = {name for name, info in WORKSPACE.items() if info.get("release")}
@@ -172,7 +174,10 @@ GUIDES = {name: info["guide"] for name, info in WORKSPACE.items() if "guide" in 
 
 # Both native SDK builders must select the same Cargo features and exact
 # artifacts. Different builds of one dependency can coexist in a target.
-DIRECT_FEATURES = ("--no-default-features", "--features", "rustv_std/standalone-runtime,rustv_modules/full")
+DIRECT_FEATURES = (
+    "--no-default-features", "--features",
+    "rustv_std/standalone-runtime,rustv_modules/full,rustv_host_url/std",
+)
 SERDE_CRATES = frozenset(("serde", "serde_core", "serde_derive", "serde_json"))
 
 
@@ -183,6 +188,10 @@ class HostLibraries:
         if not direct:
             self.features.update(serde={"derive", "rc"}, serde_json={"raw_value"})
         self.artifacts = {}
+        self.renamed = {}
+
+    def installed_name(self, file):
+        return self.renamed.get(file, file.name)
 
     def collect(self, event):
         """Select only libraries carrying the host features, skipping build tools."""
@@ -192,7 +201,16 @@ class HostLibraries:
         if name not in self.features or not self.features[name].issubset(event["features"]):
             return
         for file in map(Path, event["filenames"]):
-            if file.suffix == ".rlib" and self.artifacts.setdefault(name, file.name) != file.name:
+            if file.suffix != ".rlib":
+                continue
+            # Cargo reports a workspace target without a disambiguating suffix.
+            # Keep the host manifest and SDK cleanup rules used by older drivers.
+            if file.name == "liburl.rlib":
+                with file.open("rb") as source:
+                    digest = hashlib.file_digest(source, "sha256").hexdigest()[:16]
+                self.renamed[file] = f"liburl-{digest}.rlib"
+            installed = self.installed_name(file)
+            if self.artifacts.setdefault(name, installed) != installed:
                 raise RuntimeError(f"ambiguous native host library {name}")
 
     def manifest(self):

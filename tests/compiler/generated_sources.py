@@ -37,6 +37,14 @@ def native_records(work):
             host.collect(dict(target=target, features=sorted(features), filenames=[file]))
         manifest.write_text(host.manifest())
         assert sdk.record_profile("gitbox", work) == ("direct" if direct else "serde")
+    workspace = sdk.HostLibraries(True)
+    url = work / "liburl.rlib"
+    url.write_bytes(b"abc")
+    workspace.collect(dict(target={"name": "url"}, features=["std"], filenames=[url]))
+    installed = workspace.installed_name(url)
+    assert installed == "liburl-ba7816bf8f01cfea.rlib"
+    assert workspace.manifest().splitlines() == ["records direct", f"url {installed}"]
+    assert workspace.installed_name(Path("libother.rlib")) == "libother.rlib"
     for macro in ("serde_derive-0a.dll", "libserde_derive-aB.dylib"):
         sdk.check_record_artifacts("serde", [Path(macro)])
     sdk.check_record_artifacts("direct", [Path("liburl-dead.rlib")])

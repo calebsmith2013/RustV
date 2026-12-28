@@ -191,7 +191,8 @@ def collect_cargo(cmd, env, stage, patched=None, host=None):
                     copy(artifact, libdir / f"lib{name}.rlib")
                 elif artifact.suffix == ".rlib" or ("proc-macro" in target["kind"]
                                                      and artifact.suffix in (".dll", ".dylib", ".so")):
-                    copy(artifact, stage / "stdlib-deps" / artifact.name)
+                    installed = host.installed_name(artifact) if host is not None else artifact.name
+                    copy(artifact, stage / "stdlib-deps" / installed)
         if child.wait():
             raise subprocess.CalledProcessError(child.returncode, cmd)
     if patched and not saw_patch:

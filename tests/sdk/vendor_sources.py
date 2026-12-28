@@ -95,7 +95,7 @@ with tempfile.TemporaryDirectory() as td:
     assert "image-webp" not in resolved
     assert resolved.isdisjoint({"tokio-tungstenite", "tungstenite", "data-encoding", "rand_chacha", "ppv-lite86"})
     assert "tokio-rustls" not in resolved
-    assert resolved.isdisjoint({"mio", "socket2", "git2"}), resolved
+    assert resolved.isdisjoint({"mio", "socket2", "git2", "url", "idna", "icu_normalizer"}), resolved
     assert {"rustls", "rustls-platform-verifier"} <= resolved
     assert "webpki-roots" not in resolved
     assert resolved.isdisjoint({"rustix", "errno", "linux-raw-sys"})

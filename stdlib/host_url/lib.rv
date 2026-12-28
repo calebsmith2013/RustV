@@ -1,0 +1,233 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The embedded host links this library as url. Parsing, resolution, IDNA,
+// escaping and serialization come from the SDK's RustV URL implementation.
+use rustv_modules::url::rustv as model;
+use std::{cmp::Ordering, fmt, hash::{Hash, Hasher}, net::{Ipv4Addr, Ipv6Addr}};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ParseError {
+    EmptyHost,
+    IdnaError,
+    InvalidPort,
+    InvalidIpv4Address,
+    InvalidIpv6Address,
+    InvalidDomainCharacter,
+    RelativeUrlWithoutBase,
+    RelativeUrlWithCannotBeABaseBase,
+    Overflow,
+}
+
+impl ParseError {
+    // Map the stable URL diagnostics without inspecting the address twice.
+    fn from_message(text issue) -> Self {
+        match issue.as_str() {
+            "empty host" => Self::EmptyHost,
+            "invalid international domain name" => Self::IdnaError,
+            "invalid port number" => Self::InvalidPort,
+            "invalid IPv4 address" => Self::InvalidIpv4Address,
+            "invalid IPv6 address" => Self::InvalidIpv6Address,
+            "relative URL without a base" => Self::RelativeUrlWithoutBase,
+            "relative URL with a cannot-be-a-base base" => Self::RelativeUrlWithCannotBeABaseBase,
+            _ => Self::InvalidDomainCharacter,
+        }
+    }
+}
+
+impl fmt::Display for ParseError {
+    // Keep the same error text in Rust hosts and RustV programs.
+    fn fmt(&self, &mut fmt::Formatter<'_> out) -> fmt::Result {
+        out.write_str(match self {
+            Self::EmptyHost => "empty host",
+            Self::IdnaError => "invalid international domain name",
+            Self::InvalidPort => "invalid port number",
+            Self::InvalidIpv4Address => "invalid IPv4 address",
+            Self::InvalidIpv6Address => "invalid IPv6 address",
+            Self::InvalidDomainCharacter => "invalid domain character",
+            Self::RelativeUrlWithoutBase => "relative URL without a base",
+            Self::RelativeUrlWithCannotBeABaseBase => "relative URL with a cannot-be-a-base base",
+            Self::Overflow => "URLs more than 4 GB are not supported",
+        })
+    }
+}
+
+impl std::error::Error for ParseError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Host<S = String> {
+    Domain(S),
+    Ipv4(Ipv4Addr),
+    Ipv6(Ipv6Addr),
+}
+
+impl<S: fmt::Display> fmt::Display for Host<S> {
+    // A serialized IPv6 host always includes its brackets.
+    fn fmt(&self, &mut fmt::Formatter<'_> out) -> fmt::Result {
+        match self {
+            Self::Domain(name) => write!(out, "{name}"),
+            Self::Ipv4(ip) => write!(out, "{ip}"),
+            Self::Ipv6(ip) if ip.to_ipv4_mapped().is_some() => {
+                let words = ip.segments();
+                write!(out, "[::ffff:{:x}:{:x}]", words[6], words[7])
+            }
+            Self::Ipv6(ip) => write!(out, "[{ip}]"),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Url {
+    model::rv_Value parsed,
+    model::rv__HostUrl view,
+}
+
+impl Url {
+    // Keep normalized text and the parsed base together across edits.
+    fn new(model::rv_Value parsed) -> Self {
+        let view = model::rv__url_view(parsed.clone());
+        Self { parsed, view }
+    }
+
+    // Parse an absolute URL with the same rules as std url.
+    pub fn parse(&str input) -> result<Self, ParseError> {
+        model::rv_parse(input.into()).map(Self::new).map_err(ParseError::from_message)
+    }
+
+    // Resolve a reference without losing a trailing empty query or fragment.
+    pub fn join(&self, &str reference) -> result<Self, ParseError> {
+        model::rv_resolve(self.parsed.clone(), reference.into()).map(Self::new).map_err(ParseError::from_message)
+    }
+
+    // Borrow the full normalized URL.
+    pub fn as_str(&self) -> &str { &self.view.p_serialized }
+
+    // Consume the URL and return its normalized spelling.
+    pub fn into_string(self) -> text { self.view.p_serialized }
+
+    // Return the lowercase scheme without the trailing colon.
+    pub fn scheme(&self) -> &str { &self.view.p_scheme }
+
+    // Recognize schemes with special URL parsing rules.
+    pub fn is_special(&self) -> bool { self.view.p_special }
+
+    // Distinguish an empty authority from a URL without one.
+    pub fn has_authority(&self) -> bool { is_some(self.view.p_authority) }
+
+    // Borrow the serialized authority without its leading slashes.
+    pub fn authority(&self) -> &str { unwrap_or(self.view.p_authority.as_deref(), "") }
+
+    // Return whether the path is opaque.
+    pub fn cannot_be_a_base(&self) -> bool { self.view.p_opaque }
+
+    // Borrow the encoded username, or an empty string if absent.
+    pub fn username(&self) -> &str { &self.view.p_username }
+
+    // Borrow the encoded password when present.
+    pub fn password(&self) -> option<&str> { self.view.p_password.as_deref() }
+
+    // Test for a nonempty host.
+    pub fn has_host(&self) -> bool { is_some(self.view.p_hostname) }
+
+    // Borrow the canonical host with brackets around IPv6 literals.
+    pub fn host_str(&self) -> option<&str> { self.view.p_hostname.as_deref() }
+
+    // Project canonical literals onto native IP values without DNS.
+    pub fn host(&self) -> option<Host<&str>> {
+        let name = self.host_str()?;
+        if let some(ip) = name.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            return ip.parse().ok().map(Host::Ipv6);
+        }
+        if self.is_special() {
+            if let ok(ip) = name.parse() { return some(Host::Ipv4(ip)); }
+        }
+        some(Host::Domain(name))
+    }
+
+    // Return only a domain host.
+    pub fn domain(&self) -> option<&str> {
+        match self.host()? {
+            Host::Domain(name) => some(name),
+            _ => none(),
+        }
+    }
+
+    // Return the explicit nondefault port.
+    pub fn port(&self) -> option<u16> { self.view.p_port.map(|p| p as u16) }
+
+    // Include known scheme defaults for omitted ports.
+    pub fn port_or_known_default(&self) -> option<u16> { self.view.p_effective.map(|p| p as u16) }
+
+    // Borrow the encoded path without a query or fragment.
+    pub fn path(&self) -> &str { &self.view.p_path }
+
+    // Iterate hierarchical path components, preserving empty segments.
+    pub fn path_segments(&self) -> option<std::str::Split<'_, char>> {
+        some(self.path().strip_prefix('/')?.split('/'))
+    }
+
+    // Borrow the query without its separator.
+    pub fn query(&self) -> option<&str> { self.view.p_query.as_deref() }
+
+    // Borrow the fragment without its separator.
+    pub fn fragment(&self) -> option<&str> { self.view.p_fragment.as_deref() }
+
+    // Replace or remove the query, preserving all other components.
+    pub fn set_query(&mut self, option<&str> value) {
+        *self = Self::new(model::rv__url_set_query(self.parsed.clone(), value.map(str::to_owned)));
+    }
+
+    // Replace or remove the fragment, preserving all other components.
+    pub fn set_fragment(&mut self, option<&str> value) {
+        *self = Self::new(model::rv__url_set_fragment(self.parsed.clone(), value.map(str::to_owned)));
+    }
+}
+
+impl std::str::FromStr for Url {
+    type Err = ParseError;
+    // Support the standard string parsing idiom.
+    fn from_str(&str input) -> result<Self, ParseError> { Self::parse(input) }
+}
+
+impl From<Url> for String {
+    // Transfer the normalized URL without copying its storage.
+    fn from(Url value) -> Self { value.into_string() }
+}
+
+impl AsRef<str> for Url {
+    // Pass a URL to a host accepting string references.
+    fn as_ref(&self) -> &str { self.as_str() }
+}
+
+impl fmt::Display for Url {
+    // Display the canonical form.
+    fn fmt(&self, &mut fmt::Formatter<'_> out) -> fmt::Result { out.write_str(self.as_str()) }
+}
+
+impl fmt::Debug for Url {
+    // Identify the URL type in diagnostics.
+    fn fmt(&self, &mut fmt::Formatter<'_> out) -> fmt::Result {
+        out.debug_tuple("Url").field(&self.as_str()).finish()
+    }
+}
+
+impl PartialEq for Url {
+    // Compare canonical spellings.
+    fn eq(&self, &Self other) -> bool { self.as_str() == other.as_str() }
+}
+impl Eq for Url {}
+
+impl PartialOrd for Url {
+    // Use the same ordering for partial and total comparisons.
+    fn partial_cmp(&self, &Self other) -> option<Ordering> { some(self.cmp(other)) }
+}
+
+impl Ord for Url {
+    // Order by normalized URL text.
+    fn cmp(&self, &Self other) -> Ordering { self.as_str().cmp(other.as_str()) }
+}
+
+impl Hash for Url {
+    // Equal normalized spellings must hash identically.
+    fn hash<H: Hasher>(&self, &mut H state) { self.as_str().hash(state); }
+}

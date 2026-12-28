@@ -35,6 +35,11 @@ fn _url_clean(text value) -> text {
     while i < end && text_byte_at(value, i) <= 32 { i += 1; }
     while i < end && text_byte_at(value, end-1) <= 32 { end -= 1; }
     let trimmed = if i == 0 && end == size { value } else { _url_slice(value, i, end) };
+    _url_strip_tabs(trimmed)
+}
+
+// Component setters preserve outer spaces but remove ASCII tabs and line breaks.
+fn _url_strip_tabs(text trimmed) -> text {
     if !text_contains(trimmed, "\t") && !text_contains(trimmed, "\n") && !text_contains(trimmed, "\r") {
         return trimmed;
     }

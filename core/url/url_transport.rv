@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Internal SDK consumers use the same URL records as url.scoped.
+use std text as utf8;
 
 // Compare schemes, hostnames and ports for origin equality.
 fn _url_same_origin(Value a, Value b) -> bool {
@@ -56,5 +57,50 @@ fn _url_query(Value value) -> text {
 // Replace the query while retaining the other URL components.
 fn _url_queried(mut Value value, text query) -> Value {
     value.query = some(query);
+    value
+}
+
+// Native hosts borrow these fields directly. Keep the absent and empty
+// cases distinct, and resolve relative links against the same parsed value.
+struct _HostUrl(text serialized, text scheme, option<text> authority, text username,
+                option<text> password, option<text> hostname, option<int> port,
+                option<int> effective, text path, option<text> query,
+                option<text> fragment, bool opaque, bool special);
+
+// Derive the host view from the same serialization used by URL clients.
+fn _url_view(Value value) -> _HostUrl {
+    let serialized = text(value);
+    let mut authority: option<text> = none();
+    if value.authority {
+        let start = utf8.byte_len(value.scheme)+3;
+        let mut end = utf8.byte_len(serialized)-utf8.byte_len(value.path);
+        if let some(query) = value.query { end -= 1+utf8.byte_len(query); }
+        if let some(fragment) = value.fragment { end -= 1+utf8.byte_len(fragment); }
+        authority = some(serialized[start..end]);
+    }
+    let default_port = _url_default(value.scheme);
+    let mut effective = value.port;
+    if is_none(effective) && default_port!=0 { effective = some(default_port); }
+    let password = if value.password=="" { none() } else { some(value.password) };
+    _HostUrl(serialized,value.scheme,authority,value.username,password,host(value),
+             value.port,effective,value.path,value.query,value.fragment,value.opaque,
+             default_port!=0 || value.scheme=="file")
+}
+
+// A host editing the query supplies the entire component without the '?'.
+// Keep raw URL query encoding separate from form encoding.
+fn _url_set_query(mut Value value, option<text> query) -> Value {
+    value.query = none();
+    if let some(raw) = query {
+        let special = value.scheme=="file" || _url_default(value.scheme)!=0;
+        value.query = some(_url_encode(_url_strip_tabs(raw),if special { _URL_SPECIAL_QUERY } else { _URL_QUERY }));
+    }
+    value
+}
+
+// Setting a fragment preserves an explicitly empty final '#'.
+fn _url_set_fragment(mut Value value, option<text> fragment) -> Value {
+    value.fragment = none();
+    if let some(raw) = fragment { value.fragment = some(_url_encode(_url_strip_tabs(raw),_URL_FRAGMENT)); }
     value
 }
