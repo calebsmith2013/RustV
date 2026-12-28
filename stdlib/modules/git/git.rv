@@ -1,5 +1,7 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
+#[cfg(rustv_system_git)]
+use crate::git_system as libgit2_sys;
 // Read committed objects directly, including objects in packed and bare repositories.
 mod public_transport {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/host_git_public.rs"));

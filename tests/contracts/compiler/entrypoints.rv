@@ -5,7 +5,7 @@ use std text;
 fn program_options(int exclude) -> ProgramMode {
     ProgramMode(exclude!=1,exclude!=2,exclude==3,exclude==4,exclude==5,exclude==6,
                 exclude==7,exclude==8,exclude==9,exclude==10,exclude==11,
-                exclude==12,exclude==13,exclude==14,exclude==15,exclude==16,exclude==17)
+                exclude==12,exclude==13,exclude==14,exclude==15,exclude==16,exclude==17 || exclude==18,exclude==18)
 }
 
 fn test_compiler_program_mode() -> result<unit> {
@@ -96,6 +96,17 @@ fn test_compiler_native_imports() -> result<unit> {
                 test.expect(!standalone,"unavailable module still requires the full SDK");
             }
         }
+    }
+    for name in ["git","lfs"] {
+        let feature = (name,false);
+        for mode in [0,17,18] {
+            let (code,helper,allowed) = native_headers(program_options(mode),[feature],false,false);
+            test.equal(allowed,mode==18);
+            test.equal(helper!="",name=="lfs");
+            test.expect(text_contains(code,"parallel::"),"repository work needs the worker pool");
+        }
+        let (_,_,mixed) = native_headers(program_options(18),[feature,("vault",false)],false,false);
+        test.expect(mixed,"developer kit combines services and repositories");
     }
     let commands = ["url","unicode","env","db","encoding","syntax",
         "archive","audio","cli","compression","csv","docopt","dotenv",

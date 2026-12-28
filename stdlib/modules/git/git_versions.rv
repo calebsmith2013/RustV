@@ -1,5 +1,7 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
+#[cfg(rustv_system_git)]
+use crate::git_system as libgit2_sys;
 use super::{rustv, worker, Oid, TaskFuture};
 use std::path::{Component, Path, PathBuf};
 

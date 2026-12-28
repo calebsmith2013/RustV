@@ -180,7 +180,7 @@ impl<'r> Reference<'r> {
 impl Config<'_> {
     // Open one config file, without requiring support for its object format.
     pub(super) fn open(&Path path) -> result<Config<'static>, Error> {
-        ffi::init();
+        initialize()?;
         let file = path_string(path)?;
         unsafe { owned(ffi::git_config_free, |out| ffi::git_config_open_ondisk(out, file.as_ptr())) }
     }

@@ -2,6 +2,11 @@
 
 Local object operations use a repository handle. History, grep and patch queries use the Git engine from the full Linux SDK. Import `use std process;` alongside `use std git;` in examples that use `sdk_path()`. See [Git LFS](lfs.md) for large files.
 
+The [Linux developer SDK](../toolchain.md#build-a-linux-developer-sdk)
+can read local objects, inspect the index, report changes and use the
+system libgit2 transport. Operations that take an SDK path may need
+the separate engine directory from the matching full Linux SDK.
+
 ## Read the current commit
 
 Run inside the root of a repository with a commit. Use the optional lookup when a repository may be absent, or open a handle for multiple queries. The final check detects checkouts configured for SHA-256 objects.

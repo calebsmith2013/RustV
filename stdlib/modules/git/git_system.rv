@@ -1,0 +1,470 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Private Linux LP64 declarations for the libgit2 1.9 shared library.
+// Only the driver owns handles. Borrowed names, entries and errors never
+// outlive the producing call or handle. This ABI uses 20-byte git_oid.
+use std::ffi::{c_char, c_int, c_uint, c_void};
+use std::sync::OnceLock;
+
+// One process-wide reference keeps the engine alive until the last worker
+// exits. Reject a different layout or a build lacking thread support.
+pub fn ready() -> bool {
+    static READY: OnceLock<bool> = OnceLock::new();
+    *READY.get_or_init(|| unsafe {
+        let (mut major,mut minor,mut patch) = (0,0,0);
+        git_libgit2_version(&mut major,&mut minor,&mut patch)==0 &&
+            major==1 && minor==9 && git_libgit2_features() & THREADS != 0 &&
+            git_libgit2_init()>0
+    })
+}
+
+const THREADS: c_int = 1;
+pub type git_object_t = c_int;
+
+pub const GIT_CHECKOUT_OPTIONS_VERSION: c_uint = 1;
+pub const GIT_CHECKOUT_SAFE: c_uint = 0;
+pub const GIT_CLONE_OPTIONS_VERSION: c_uint = 1;
+pub const GIT_CREDTYPE_SSH_KEY: c_uint = 2;
+pub const GIT_CREDTYPE_USERPASS_PLAINTEXT: c_uint = 1;
+pub const GIT_DIRECTION_PUSH: c_uint = 1;
+pub const GIT_ENOTFOUND: c_int = -3;
+pub const GIT_EUNBORNBRANCH: c_int = -9;
+pub const GIT_EINVALIDSPEC: c_int = -12;
+pub const GIT_FETCH_PRUNE: c_uint = 1;
+pub const GIT_ITEROVER: c_int = -31;
+pub const GIT_OBJECT_BLOB: c_int = 3;
+pub const GIT_OBJECT_COMMIT: c_int = 1;
+pub const GIT_OBJECT_INVALID: c_int = -1;
+pub const GIT_OBJECT_TREE: c_int = 2;
+pub const GIT_OBJECT_TAG: c_int = 4;
+pub const GIT_OID_SHA1_SIZE: usize = 20;
+pub const GIT_PROXY_OPTIONS_VERSION: c_uint = 1;
+pub const GIT_REMOTE_CALLBACKS_VERSION: c_uint = 1;
+pub const GIT_REMOTE_REDIRECT_INITIAL: c_uint = 2;
+pub const GIT_REMOTE_REDIRECT_NONE: c_uint = 1;
+pub const GIT_REPOSITORY_STATE_NONE: c_uint = 0;
+pub const GIT_STATUS_OPTIONS_VERSION: c_uint = 1;
+pub const GIT_STATUS_OPT_EXCLUDE_SUBMODULES: c_uint = 8;
+pub const GIT_STATUS_OPT_INCLUDE_IGNORED: c_uint = 2;
+pub const GIT_STATUS_OPT_INCLUDE_UNTRACKED: c_uint = 1;
+pub const GIT_STATUS_OPT_NO_REFRESH: c_uint = 4096;
+pub const GIT_STATUS_OPT_RECURSE_UNTRACKED_DIRS: c_uint = 16;
+pub const GIT_STATUS_OPT_RENAMES_HEAD_TO_INDEX: c_uint = 128;
+
+// The engine creates and releases all opaque objects. RustV stores only pointers.
+#[repr(C)]
+pub struct git_config { [u8;0] opaque }
+#[repr(C)]
+pub struct git_cred { [u8;0] opaque }
+#[repr(C)]
+pub struct git_index { [u8;0] opaque }
+#[repr(C)]
+pub struct git_object { [u8;0] opaque }
+#[repr(C)]
+pub struct git_odb { [u8;0] opaque }
+#[repr(C)]
+pub struct git_odb_object { [u8;0] opaque }
+#[repr(C)]
+pub struct git_reference { [u8;0] opaque }
+#[repr(C)]
+pub struct git_reference_iterator { [u8;0] opaque }
+#[repr(C)]
+pub struct git_remote { [u8;0] opaque }
+#[repr(C)]
+pub struct git_repository { [u8;0] opaque }
+#[repr(C)]
+pub struct git_signature { [u8;0] opaque }
+#[repr(C)]
+pub struct git_status_list { [u8;0] opaque }
+#[repr(C)]
+pub struct git_transaction { [u8;0] opaque }
+#[repr(C)]
+pub struct git_tree { [u8;0] opaque }
+#[repr(C)]
+pub struct git_worktree { [u8;0] opaque }
+
+#[repr(C)]
+pub struct git_error {
+    pub *mut c_char message,
+    pub c_int klass,
+}
+#[repr(C)]
+pub struct git_oid { pub [u8;GIT_OID_SHA1_SIZE] id }
+#[repr(C)]
+pub struct git_buf {
+    pub *mut c_char ptr,
+    pub usize reserved,
+    pub usize size,
+}
+#[repr(C)]
+pub struct git_strarray {
+    pub *mut *mut c_char strings,
+    pub usize count,
+}
+#[repr(C)]
+pub struct git_remote_head {
+    c_int local,
+    pub git_oid oid,
+    git_oid loid,
+    pub *mut c_char name,
+    *mut c_char symref_target,
+}
+
+#[repr(C)]
+pub struct DiffFile {
+    git_oid id,
+    pub *const c_char path,
+    u64 size,
+    u32 flags,
+    u16 mode,
+    u16 id_abbrev,
+}
+#[repr(C)]
+pub struct DiffDelta {
+    c_int status,
+    u32 flags,
+    u16 similarity,
+    u16 nfiles,
+    pub DiffFile old_file,
+    pub DiffFile new_file,
+}
+#[repr(C)]
+pub struct git_status_entry {
+    pub c_uint status,
+    pub *mut DiffDelta head_to_index,
+    pub *mut DiffDelta index_to_workdir,
+}
+#[repr(C)]
+pub struct git_status_options {
+    c_uint version,
+    c_uint show,
+    pub c_uint flags,
+    git_strarray pathspec,
+    *mut git_tree baseline,
+    u16 rename_threshold,
+}
+
+// Callbacks that the SDK installs have their exact C signatures. The
+// remaining optional callback slots are opaque and never called by RustV.
+type Slot = *mut c_void;
+type Acquire = extern "C" fn(*mut *mut git_cred, *const c_char, *const c_char, c_uint, Slot) -> c_int;
+type Pushed = extern "C" fn(*const c_char, *const c_char, Slot) -> c_int;
+
+#[repr(C)]
+pub struct git_checkout_options {
+    c_uint version,
+    pub c_uint checkout_strategy,
+    c_int disable_filters,
+    pub c_uint dir_mode,
+    pub c_uint file_mode,
+    c_int file_open_flags,
+    c_uint notify_flags,
+    Slot notify_cb,
+    Slot notify_payload,
+    Slot progress_cb,
+    Slot progress_payload,
+    git_strarray paths,
+    *mut git_tree baseline,
+    *mut git_index baseline_index,
+    *const c_char target_directory,
+    *const c_char ancestor_label,
+    *const c_char our_label,
+    *const c_char their_label,
+    Slot perfdata_cb,
+    Slot perfdata_payload,
+}
+#[repr(C)]
+pub struct git_proxy_options {
+    pub c_uint version,
+    c_uint kind,
+    *const c_char url,
+    Slot credentials,
+    Slot certificate_check,
+    Slot payload,
+}
+#[repr(C)]
+pub struct git_remote_callbacks {
+    c_uint version,
+    Slot sideband_progress,
+    Slot completion,
+    pub option<Acquire> credentials,
+    Slot certificate_check,
+    Slot transfer_progress,
+    Slot update_tips,
+    Slot pack_progress,
+    Slot push_transfer_progress,
+    pub option<Pushed> push_update_reference,
+    Slot push_negotiation,
+    Slot transport,
+    Slot remote_ready,
+    pub Slot payload,
+    Slot resolve_url,
+    Slot update_refs,
+}
+#[repr(C)]
+pub struct git_fetch_options {
+    c_int version,
+    pub git_remote_callbacks callbacks,
+    pub c_uint prune,
+    c_uint update_fetchhead,
+    c_uint download_tags,
+    git_proxy_options proxy_opts,
+    c_int depth,
+    pub c_uint follow_redirects,
+    git_strarray custom_headers,
+}
+#[repr(C)]
+pub struct git_push_options {
+    pub c_uint version,
+    pub c_uint pb_parallelism,
+    pub git_remote_callbacks callbacks,
+    pub git_proxy_options proxy_opts,
+    pub c_uint follow_redirects,
+    git_strarray custom_headers,
+    git_strarray remote_push_options,
+}
+#[repr(C)]
+pub struct git_clone_options {
+    c_uint version,
+    pub git_checkout_options checkout_opts,
+    pub git_fetch_options fetch_opts,
+    c_int bare,
+    c_uint local,
+    *const c_char checkout_branch,
+    Slot repository_cb,
+    Slot repository_cb_payload,
+    Slot remote_cb,
+    Slot remote_cb_payload,
+}
+
+// The library initializers write complete option records. Fail the build
+// if the target's pointer width or any slot moves a field the driver uses.
+const _: () = {
+    use std::mem::{align_of, offset_of, size_of};
+    assert!(size_of::<git_error>()==16 && align_of::<git_error>()==8);
+    assert!(offset_of!(git_error,klass)==8);
+    assert!(size_of::<git_oid>()==20 && align_of::<git_oid>()==1);
+    assert!(size_of::<git_buf>()==24 && align_of::<git_buf>()==8);
+    assert!(offset_of!(git_buf,size)==16);
+    assert!(size_of::<git_strarray>()==16 && align_of::<git_strarray>()==8);
+    assert!(offset_of!(git_strarray,count)==8);
+    assert!(size_of::<git_remote_head>()==64 && align_of::<git_remote_head>()==8);
+    assert!(offset_of!(git_remote_head,oid)==4);
+    assert!(offset_of!(git_remote_head,name)==48);
+    assert!(size_of::<DiffFile>()==48 && align_of::<DiffFile>()==8);
+    assert!(offset_of!(DiffFile,path)==24);
+    assert!(size_of::<DiffDelta>()==112 && align_of::<DiffDelta>()==8);
+    assert!(offset_of!(DiffDelta,old_file)==16);
+    assert!(offset_of!(DiffDelta,new_file)==64);
+    assert!(size_of::<git_status_entry>()==24 && align_of::<git_status_entry>()==8);
+    assert!(offset_of!(git_status_entry,head_to_index)==8);
+    assert!(offset_of!(git_status_entry,index_to_workdir)==16);
+    assert!(size_of::<git_status_options>()==48 && align_of::<git_status_options>()==8);
+    assert!(offset_of!(git_status_options,flags)==8);
+    assert!(size_of::<git_checkout_options>()==144 && align_of::<git_checkout_options>()==8);
+    assert!(offset_of!(git_checkout_options,checkout_strategy)==4);
+    assert!(offset_of!(git_checkout_options,dir_mode)==12);
+    assert!(offset_of!(git_checkout_options,file_mode)==16);
+    assert!(size_of::<git_proxy_options>()==40 && align_of::<git_proxy_options>()==8);
+    assert!(size_of::<git_remote_callbacks>()==128 && align_of::<git_remote_callbacks>()==8);
+    assert!(offset_of!(git_remote_callbacks,credentials)==24);
+    assert!(offset_of!(git_remote_callbacks,push_update_reference)==72);
+    assert!(offset_of!(git_remote_callbacks,payload)==104);
+    assert!(size_of::<git_fetch_options>()==216 && align_of::<git_fetch_options>()==8);
+    assert!(offset_of!(git_fetch_options,callbacks)==8);
+    assert!(offset_of!(git_fetch_options,prune)==136);
+    assert!(offset_of!(git_fetch_options,follow_redirects)==196);
+    assert!(size_of::<git_push_options>()==216 && align_of::<git_push_options>()==8);
+    assert!(offset_of!(git_push_options,pb_parallelism)==4);
+    assert!(offset_of!(git_push_options,callbacks)==8);
+    assert!(offset_of!(git_push_options,proxy_opts)==136);
+    assert!(offset_of!(git_push_options,follow_redirects)==176);
+    assert!(size_of::<git_clone_options>()==416 && align_of::<git_clone_options>()==8);
+    assert!(offset_of!(git_clone_options,checkout_opts)==8);
+    assert!(offset_of!(git_clone_options,fetch_opts)==152);
+};
+
+#[link(name = "libgit2.so.1.9", kind = "dylib", modifiers = "+verbatim")]
+unsafe extern "C" {
+    // Open the upstream reference for a local branch.
+    pub fn git_branch_upstream(*mut *mut git_reference out, *const git_reference branch) -> c_int;
+    // Write the full upstream reference name to a buffer.
+    pub fn git_branch_upstream_name(*mut git_buf out, *mut git_repository repo, *const c_char refname) -> c_int;
+    // Write the configured upstream remote to a buffer.
+    pub fn git_branch_upstream_remote(*mut git_buf buf, *mut git_repository repo,
+        *const c_char refname) -> c_int;
+    // Release an engine-allocated buffer and reset its fields.
+    pub fn git_buf_dispose(*mut git_buf buffer);
+    // Initialize a complete checkout configuration for the requested version.
+    pub fn git_checkout_init_options(*mut git_checkout_options opts, c_uint version) -> c_int;
+    // Apply a tree or tree-like object under the supplied checkout policy.
+    pub fn git_checkout_tree(*mut git_repository repo, *const git_object treeish,
+        *const git_checkout_options opts) -> c_int;
+    // Create and open a checkout in the selected directory.
+    pub fn git_clone(*mut *mut git_repository out, *const c_char url, *const c_char local_path,
+        *const git_clone_options settings) -> c_int;
+    // Set the default checkout and fetch options for a clone.
+    pub fn git_clone_init_options(*mut git_clone_options opts, c_uint version) -> c_int;
+    // Release the owned config handle.
+    pub fn git_config_free(*mut git_config cfg);
+    // Read the repository's case-matching policy as a C boolean.
+    pub fn git_config_get_bool(*mut c_int out, *const git_config cfg, *const c_char name) -> c_int;
+    // Copy a configuration string into an owned buffer.
+    pub fn git_config_get_string_buf(*mut git_buf out, *const git_config cfg, *const c_char name) -> c_int;
+    // Open one configuration file without loading other levels.
+    pub fn git_config_open_ondisk(*mut *mut git_config out, *const c_char path) -> c_int;
+    // Ask the engine for an SSH agent credential.
+    pub fn git_cred_ssh_key_from_agent(*mut *mut git_cred out, *const c_char username) -> c_int;
+    // Ask the engine for an SSH file credential.
+    pub fn git_cred_ssh_key_new(*mut *mut git_cred out, *const c_char username,
+        *const c_char publickey, *const c_char privatekey, *const c_char passphrase) -> c_int;
+    // Copy a user and secret into a transport credential.
+    pub fn git_cred_userpass_plaintext_new(*mut *mut git_cred out, *const c_char username,
+        *const c_char password) -> c_int;
+    // Release the current thread's diagnostic.
+    pub fn git_error_clear();
+    // Borrow the current thread's latest engine diagnostic.
+    pub fn git_error_last() -> *const git_error;
+    // Set the current thread's callback diagnostic.
+    pub fn git_error_set_str(c_int error_class, *const c_char description) -> c_int;
+    // Initialize the engine defaults for one fetch.
+    pub fn git_fetch_init_options(*mut git_fetch_options opts, c_uint version) -> c_int;
+    // Read the capabilities of the linked library.
+    pub fn git_libgit2_features() -> c_int;
+    // Acquire the driver's process-wide engine reference.
+    pub fn git_libgit2_init() -> c_int;
+    // Read the version before passing any layout-dependent argument.
+    pub fn git_libgit2_version(*mut c_int major, *mut c_int minor, *mut c_int rev) -> c_int;
+    // Release the owned object handle.
+    pub fn git_object_free(*mut git_object object);
+    // Borrow the object's ID until the owning handle is released.
+    pub fn git_object_id(*const git_object object) -> *const git_oid;
+    // Open a typed object by its full ID. Release the result with git_object_free.
+    pub fn git_object_lookup(*mut *mut git_object object, *mut git_repository repo,
+        *const git_oid id, git_object_t kind) -> c_int;
+    // Return the resolved object's type tag.
+    pub fn git_object_type(*const git_object object) -> git_object_t;
+    // Release the owned odb handle.
+    pub fn git_odb_free(*mut git_odb db);
+    // Read a reference-counted object from the repository database.
+    pub fn git_odb_read(*mut *mut git_odb_object out, *mut git_odb db, *const git_oid id) -> c_int;
+    // Release an object returned by the database reader.
+    pub fn git_odb_object_free(*mut git_odb_object object);
+    // Borrow payload bytes for the lifetime of the owning object.
+    pub fn git_odb_object_data(*mut git_odb_object object) -> *const c_void;
+    // Return the uncompressed byte length of the borrowed payload.
+    pub fn git_odb_object_size(*mut git_odb_object object) -> usize;
+    // Distinguish a tree, commit, tag or blob before interpreting bytes.
+    pub fn git_odb_object_type(*mut git_odb_object object) -> git_object_t;
+    // Inspect an object type and size without copying its payload.
+    pub fn git_odb_read_header(*mut usize len_out, *mut git_object_t type_out, *mut git_odb db,
+        *const git_oid id) -> c_int;
+    // Release the owned reference handle.
+    pub fn git_reference_free(*mut git_reference reference);
+    // Test whether a reference belongs to the local branch namespace.
+    pub fn git_reference_is_branch(*const git_reference reference) -> c_int;
+    // Release the owned reference iterator handle.
+    pub fn git_reference_iterator_free(*mut git_reference_iterator iter);
+    // Start visiting repository references.
+    pub fn git_reference_iterator_new(*mut *mut git_reference_iterator out, *mut git_repository repo) -> c_int;
+    // Open a reference by full name.
+    pub fn git_reference_lookup(*mut *mut git_reference out, *mut git_repository repo,
+        *const c_char name) -> c_int;
+    // Borrow the full reference name.
+    pub fn git_reference_name(*const git_reference reference) -> *const c_char;
+    // Advance the iterator and return a new reference handle.
+    pub fn git_reference_next(*mut *mut git_reference out, *mut git_reference_iterator iter) -> c_int;
+    // Return a direct reference by following symbolic targets.
+    pub fn git_reference_resolve(*mut *mut git_reference out, *const git_reference reference) -> c_int;
+    // Borrow the reference's display name.
+    pub fn git_reference_shorthand(*const git_reference reference) -> *const c_char;
+    // Borrow the target name of a symbolic reference.
+    pub fn git_reference_symbolic_target(*const git_reference reference) -> *const c_char;
+    // Borrow the object ID of a direct reference.
+    pub fn git_reference_target(*const git_reference reference) -> *const git_oid;
+    // Borrow the cached peeled target, when a packed reference has one.
+    pub fn git_reference_target_peel(*const git_reference reference) -> *const git_oid;
+    // Start a transport with the supplied callback table.
+    pub fn git_remote_connect(*mut git_remote remote, c_uint direction,
+        *const git_remote_callbacks callbacks, *const git_proxy_options proxy_opts,
+        *const git_strarray custom_headers) -> c_int;
+    // Open an in-memory remote without modifying the repository config.
+    pub fn git_remote_create_anonymous(*mut *mut git_remote out, *mut git_repository repo,
+        *const c_char url) -> c_int;
+    // End the active transport while retaining its remote handle.
+    pub fn git_remote_disconnect(*mut git_remote remote) -> c_int;
+    // Fetch the specified references or configured defaults.
+    pub fn git_remote_fetch(*mut git_remote remote, *const git_strarray refspecs,
+        *const git_fetch_options opts, *const c_char reflog_message) -> c_int;
+    // Release the owned remote handle.
+    pub fn git_remote_free(*mut git_remote remote);
+    // Initialize every callback slot to its protocol default.
+    pub fn git_remote_init_callbacks(*mut git_remote_callbacks opts, c_uint version) -> c_int;
+    // Open a configured remote by name.
+    pub fn git_remote_lookup(*mut *mut git_remote out, *mut git_repository repo, *const c_char name) -> c_int;
+    // Borrow the current connection's advertised references.
+    pub fn git_remote_ls(*mut *mut *const git_remote_head out, *mut usize size,
+        *mut git_remote remote) -> c_int;
+    // Submit a bounded set of reference updates.
+    pub fn git_remote_push(*mut git_remote remote, *const git_strarray refspecs,
+        *const git_push_options opts) -> c_int;
+    // Borrow the configured fetch URL.
+    pub fn git_remote_url(*const git_remote remote) -> *const c_char;
+    // Borrow the shared metadata directory for linked worktrees.
+    pub fn git_repository_commondir(*const git_repository repo) -> *const c_char;
+    // Open the configuration stack for a repository.
+    pub fn git_repository_config(*mut *mut git_config out, *mut git_repository repo) -> c_int;
+    // Release the owned repository handle.
+    pub fn git_repository_free(*mut git_repository repo);
+    // Open the reference selected by HEAD.
+    pub fn git_repository_head(*mut *mut git_reference out, *mut git_repository repo) -> c_int;
+    // Check whether HEAD points directly at an object.
+    pub fn git_repository_head_detached(*mut git_repository repo) -> c_int;
+    // Identify a linked working tree.
+    pub fn git_repository_is_worktree(*const git_repository repo) -> c_int;
+    // Open the repository's object database.
+    pub fn git_repository_odb(*mut *mut git_odb out, *mut git_repository repo) -> c_int;
+    // Open an existing repository at the supplied path.
+    pub fn git_repository_open(*mut *mut git_repository out, *const c_char path) -> c_int;
+    // Borrow this worktree's metadata path.
+    pub fn git_repository_path(*const git_repository repo) -> *const c_char;
+    // Read the current repository operation state.
+    pub fn git_repository_state(*mut git_repository repo) -> c_int;
+    // Borrow the working directory path when present.
+    pub fn git_repository_workdir(*const git_repository repo) -> *const c_char;
+    // Resolve a revision expression to a single object.
+    pub fn git_revparse_single(*mut *mut git_object out, *mut git_repository repo, *const c_char spec) -> c_int;
+    // Borrow one comparison between HEAD, index and working tree.
+    pub fn git_status_byindex(*mut git_status_list statuslist, usize idx) -> *const git_status_entry;
+    // Initialize the status options for the requested version.
+    pub fn git_status_init_options(*mut git_status_options opts, c_uint version) -> c_int;
+    // Count the rows in a status snapshot.
+    pub fn git_status_list_entrycount(*mut git_status_list statuslist) -> usize;
+    // Release the owned status list handle.
+    pub fn git_status_list_free(*mut git_status_list statuslist);
+    // Capture a status snapshot using the caller's flags.
+    pub fn git_status_list_new(*mut *mut git_status_list out, *mut git_repository repo,
+        *const git_status_options opts) -> c_int;
+    // Release every string and the engine-owned pointer array.
+    pub fn git_strarray_free(*mut git_strarray values);
+    // Apply the queued updates to locked references.
+    pub fn git_transaction_commit(*mut git_transaction tx) -> c_int;
+    // Release the owned transaction handle.
+    pub fn git_transaction_free(*mut git_transaction tx);
+    // Acquire the named reference for this transaction.
+    pub fn git_transaction_lock_ref(*mut git_transaction tx, *const c_char refname) -> c_int;
+    // Allocate an empty reference transaction.
+    pub fn git_transaction_new(*mut *mut git_transaction out, *mut git_repository repo) -> c_int;
+    // Stage a target and its optional reflog metadata on a locked reference.
+    pub fn git_transaction_set_target(*mut git_transaction tx, *const c_char refname,
+        *const git_oid target, *const git_signature sig, *const c_char msg) -> c_int;
+    // Release the owned worktree handle.
+    pub fn git_worktree_free(*mut git_worktree wt);
+    // List registered linked worktree names.
+    pub fn git_worktree_list(*mut git_strarray out, *mut git_repository repo) -> c_int;
+    // Open a registered worktree by name.
+    pub fn git_worktree_lookup(*mut *mut git_worktree out, *mut git_repository repo,
+        *const c_char name) -> c_int;
+    // Borrow a registered worktree's filesystem path.
+    pub fn git_worktree_path(*const git_worktree wt) -> *const c_char;
+}

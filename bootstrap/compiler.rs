@@ -446,6 +446,7 @@ impl Libraries {
             p_host_declarations: self.host_declarations,
             p_host_functions: self.has_host_functions,
             p_services: self.target.is_some_and(capabilities::Target::services),
+            p_repositories: self.target.is_some_and(capabilities::Target::repositories),
         };
         let modules = self.standard.iter().map(|name| {
             (name.clone(), synchronous::supports(name))
@@ -499,8 +500,9 @@ impl Libraries {
 
     #[cfg(not(rv_scanner))]
     fn service_import(&self, name: &str) -> bool {
-        self.target.is_some_and(capabilities::Target::services) &&
-            matches!(name, "crypto" | "mysql" | "mssql" | "postgres" | "vault")
+        (self.target.is_some_and(capabilities::Target::services) &&
+            matches!(name, "crypto" | "mysql" | "mssql" | "postgres" | "vault")) ||
+            (self.target.is_some_and(capabilities::Target::repositories) && matches!(name, "git" | "lfs"))
     }
 
     #[cfg(not(rv_scanner))]

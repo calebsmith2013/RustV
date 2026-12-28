@@ -1001,12 +1001,39 @@ before starting the application. This replaces the default file for HTTPS
 requests in that process. Raw TLS and secure WebSockets use the system
 bundle by default. Restart the process after updating that bundle.
 
-Use `make compiler` and `build/rustv` for native extensions, Git and Git LFS.
+Build with `make compiler` and `build/rustv` to use hosted extensions.
 The full, command and service kits have separate output directories.
+
+### Build a Linux developer SDK
+
+The developer kit adds [Git repositories](api/git.md) and the
+[Git LFS interface](api/lfs.md) to the [service kit](#build-a-linux-service-sdk).
+It uses the same RustV drivers as the full SDK. Use a 64-bit Linux machine
+with a threaded `libgit2.so.1.9` and the standard 20-byte object ID ABI.
+You can build the kit without Cargo. The relocation test also needs the
+Git command for creating local test repositories.
+
+```sh
+make developer-sdk
+kit=build/developer-sdk/rustv
+"$kit" capabilities --json git.status_report
+"$kit" check --fast --for installed tests/programs/storage/git_updates.rv
+make check-developer-sdk
+```
+
+Use the developer kit on its own to read trees, compare the committed
+file with the index, list linked worktrees and review a fast-forward.
+The tests exercise local repositories without accessing a remote service.
+
+History searches, external Git transports and LFS checkout operations
+require the private `engines/` directory of the matching full Linux SDK.
+Pass that SDK root to those calls. The developer kit does not install
+the engine directory. A missing helper returns an error. A Git or Git LFS
+executable on the application's search path cannot replace the sandbox.
 
 ### Use packages in a standalone command
 
-The command, service and standalone Lantern kits include fourteen packages. Import
+The command, service, developer and standalone Lantern kits include fourteen packages. Import
 them with `use sdk`. The compiler links the packages the program requests.
 The files live under `packages/` next to the compiler. Move that directory
 with the rest of the kit.

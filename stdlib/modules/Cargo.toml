@@ -19,7 +19,7 @@ required-features = ["host-runtime"]
 
 [lints.rust]
 # The standalone profiles set these flags directly on their rustc invocations.
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(rustv_command_sdk)', 'cfg(rustv_service_sdk)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(rustv_command_sdk)', 'cfg(rustv_service_sdk)', 'cfg(rustv_system_git)'] }
 
 [features]
 default = ["full", "serde-records"]

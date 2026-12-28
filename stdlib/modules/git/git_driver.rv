@@ -3,6 +3,9 @@ use rust native;
 // Private binding for the operations used by std git. Every returned
 // allocation has a matching release, and each borrow ends before its owner.
 use super::rustv;
+#[cfg(rustv_system_git)]
+use crate::git_system as ffi;
+#[cfg(not(rustv_system_git))]
 use libgit2_sys as ffi;
 use std::{
     ffi::{c_char, c_int, CStr, CString},
@@ -46,6 +49,16 @@ impl std::fmt::Display for Error {
 pub(super) fn lossy(&[u8] data) -> text {
     use crate::native_core::rustv::rustv_modules::bytes::rv__lossy_read;
     rv__lossy_read(len(data) as int, |i| data[i as usize] as int)
+}
+
+// Every entry point that can create the first engine object must check
+// the selected library before passing a versioned option record.
+fn initialize() -> result<(),Error> {
+    #[cfg(rustv_system_git)]
+    if !ffi::ready() { return err(Error::new("a threaded libgit2 1.9 is required".into())); }
+    #[cfg(not(rustv_system_git))]
+    ffi::init();
+    ok(())
 }
 
 // Copy the thread-local diagnostic before calling any other engine routine.
@@ -142,7 +155,7 @@ unsafe fn owned<'r,T>(
 impl Repository {
     // Open an exact location without searching parent directories.
     pub(super) fn open(&Path path) -> result<Self, Error> {
-        ffi::init();
+        initialize()?;
         let file = path_string(path)?;
         let mut raw = ptr::null_mut();
         check(unsafe { ffi::git_repository_open(&mut raw, file.as_ptr()) })?;

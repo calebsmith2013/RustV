@@ -6,6 +6,10 @@
 ifeq ($(RUSTV_SERVICE_SDK),1)
 STANDALONE := build/service-sdk
 STANDALONE_PROFILE := rustv_service_sdk
+ifeq ($(RUSTV_SYSTEM_GIT),1)
+STANDALONE := build/developer-sdk
+STANDALONE_PROFILE += --cfg rustv_system_git
+endif
 else
 STANDALONE := build/standalone-sdk
 STANDALONE_PROFILE := rustv_command_sdk
@@ -47,6 +51,15 @@ STANDALONE_GENERATED += net http hash hash_compare crypto mssql mysql postgres v
 # Provider sources are required only by this profile. A full SDK uses its
 # own TLS and cryptography providers on all supported platforms.
 build/openssl_%.rs: stdlib/modules/openssl/%.rv build/rustv-native $(GENERATOR_RULES)
+	$(call emit_source,build/rustv-native $<,,,stdout)
+endif
+
+# The developer kit adds the existing repository and LFS drivers. Keep
+# the system ABI out of both the hosted and ordinary service builds.
+ifeq ($(RUSTV_SERVICE_SDK)$(RUSTV_SYSTEM_GIT),11)
+STANDALONE_MODULES := $(sort $(STANDALONE_MODULES) git lfs)
+STANDALONE_GENERATED += git_tree git_history lfs_checkout git_system
+build/git_system.rs: stdlib/modules/git/git_system.rv build/rustv-native $(GENERATOR_RULES)
 	$(call emit_source,build/rustv-native $<,,,stdout)
 endif
 
@@ -110,6 +123,14 @@ $(STANDALONE)/packages/libvolume_metrics.rlib: build/volume_roots.rs build/volum
 $(STANDALONE)/packages/libwindows_metrics.rlib: build/windows_metrics_sample.rs build/windows_metrics_windows.rs \
     build/windows_counters.rs
 $(STANDALONE)/packages/libzip_writer.rlib: build/zip_members.rs build/zip_writer.rs build/compression.rs
+
+.PHONY: developer-sdk check-developer-sdk
+developer-sdk:
+	$(MAKE) RUSTV_SERVICE_SDK=1 RUSTV_SYSTEM_GIT=1 standalone-sdk
+
+check-developer-sdk: developer-sdk
+	python3 tests/sdk/standalone.py build/developer-sdk --developer
+	python3 tests/library/git_updates.py build/developer-sdk/rustv
 
 .PHONY: service-sdk check-service-sdk
 service-sdk:

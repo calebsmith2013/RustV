@@ -25,7 +25,7 @@ COMMAND = """fn main() -> result<int> {
 """
 
 
-def check(kit, work, service=False):
+def check(kit, work, service=False, developer=False):
     # Copy the four base libraries by name. Adding another search path to the
     # normal SDK must never hide a transitive dependency in this test.
     sdk = work / "kit"
@@ -66,6 +66,7 @@ def check(kit, work, service=False):
         blocked.clear()
     else:
         assert "crypto" not in modules
+    assert ("git" in modules) == developer and ("lfs" in modules) == developer
     exports = []
     extra = {"audio", "parquet"}
     assert extra <= set(modules)
@@ -355,8 +356,32 @@ fn test_inactive() { test.expect(is_err(test.advance(10)), "real clock"); }
     result = run(compiler, "test", source)
     assert "2 passed" in result.stdout, result
     source.write_text("use std git; fn test_service() {}\n", encoding="utf-8")
-    issue = run(compiler, "test", source, status=1)
-    assert "full RustV SDK" in issue.stderr, issue
+    if developer:
+        assert "1 passed" in run(compiler, "test", source).stdout
+        # Build a small local history with no dependency on a user identity,
+        # global hooks or a network host. Keep the checkout outside the kit.
+        repo = work / "local copy"
+        repo.mkdir()
+        git_env = {k: v for k, v in isolated.items() if not k.startswith("GIT_")}
+        git_env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+                       HOME=str(work), XDG_CONFIG_HOME=str(work / "config"))
+        def local_git(*args):
+            run("git", "-C", repo, *args, env=git_env)
+        local_git("init", "--template=", "-q", "-b", "main")
+        note = repo / "note.txt"
+        note.write_bytes(b"first\n")
+        local_git("add", "note.txt")
+        local_git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "first")
+        note.write_bytes(b"second\n")
+        local_git("add", "note.txt")
+        (repo / "other.txt").write_bytes(b"untracked")
+        before = (repo / ".git/index").read_bytes()
+        run(compiler, "build", ROOT / "tests/programs/storage/developer_git.rv", "-o", app)
+        assert run(app, sdk, repo, env=git_env).stdout == "Repository versions agree\n"
+        assert (repo / ".git/index").read_bytes() == before
+    else:
+        issue = run(compiler, "test", source, status=1)
+        assert "full RustV SDK" in issue.stderr, issue
 
     for imports in ("use lantern as art;", "use sdk local_http;"):
         source.write_text(imports + " fn main() {}", encoding="utf-8")
@@ -452,5 +477,6 @@ fn test_inactive() { test.expect(is_err(test.advance(10)), "real clock"); }
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Standalone SDK ", dir=ROOT / "build") as folder:
-        assert sys.argv[2:] in ([], ["--service"])
-        check(Path(sys.argv[1]).resolve(), Path(folder), service=bool(sys.argv[2:]))
+        assert sys.argv[2:] in ([], ["--service"], ["--developer"])
+        check(Path(sys.argv[1]).resolve(), Path(folder), service=bool(sys.argv[2:]),
+              developer=sys.argv[2:] == ["--developer"])

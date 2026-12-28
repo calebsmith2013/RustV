@@ -511,6 +511,8 @@ and sets `ProgramMode.services`. Keep both checks in sync. If the second
 check is missing, a successful installed target check can still select the
 full SDK at link time. Both the seed and `native_headers` must choose the
 parallel runtime for the provider, vault and three database modules.
+`ProgramMode.repositories` requires both Git modules. Keep it separate
+so the service kit works on machines without a Git library.
 Verify mixed imports in `tests/contracts/compiler/entrypoints.rv` and the
 actual relocated compiler with `make check-service-sdk`.
 `check_native_kit` still checks the native imports before selecting libraries.

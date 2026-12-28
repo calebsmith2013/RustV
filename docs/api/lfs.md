@@ -2,6 +2,11 @@
 
 Use the full Linux SDK and an existing checkout with its own `.git` directory. Supply the exact expected origin URL. A status such as `dirty` or `origin_mismatch` is a successful inspection that prevented an update. See [Git operations](git.md) for repository access.
 
+Programs built with the [Linux developer SDK](../toolchain.md#build-a-linux-developer-sdk)
+also expose these operations. Pass the root of the matching full Linux
+SDK as the first argument. The developer kit alone omits the sandbox
+and its Git LFS programs.
+
 When upgrading, use the `engines/` directory from the same full Linux SDK as your compiler. The sandbox runs the included `usr/bin/rustv-lfs` helper. SSH network phases also use `usr/bin/rustv-lfs-ssh`. If either required program is missing, the SDK returns an error before that phase runs.
 
 ## Check a checkout before updating

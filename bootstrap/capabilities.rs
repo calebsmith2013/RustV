@@ -226,6 +226,11 @@ impl Target {
         self.command.is_some_and(|modules| modules.contains("crypto"))
     }
 
+    // The developer build installs Git and Git LFS as one pair.
+    pub(super) fn repositories(self) -> bool {
+        self.command.is_some_and(|modules| modules.contains("git") && modules.contains("lfs"))
+    }
+
     fn issue(self, rule: Rule, kind: &str, name: &str) -> String {
         if let Some(modules) = self.command {
             let module = name.split('.').next().unwrap_or_default();

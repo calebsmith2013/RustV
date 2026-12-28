@@ -84,6 +84,28 @@ Run the [live database checks](../tests/stages/database/README.md) with
 authorities and all server settings outside the source tree. The kit
 eliminates Cargo at build time. System shared libraries remain dependencies.
 
+## Linux developer SDK
+
+`make developer-sdk` builds the service libraries with `rustv_system_git`.
+`stdlib/modules/git/git_system.rv` targets the standard LP64 libgit2 1.9
+shared ABI. Verify structure sizes and field offsets against the matching
+system headers when changing the library version. Use the driver only after
+`initialize()` checks the version and thread support. Preserve the engine's
+process-wide lifetime as workers can still hold references at shutdown.
+Both providers read the index through `core/git/git_index.rv`. The system
+driver reads `core.ignorecase` from libgit2 and needs no index-entry ABI.
+Keep the private DEFLATE re-export available to the two Git providers.
+Command and service builds without Git share `feature="full"` and must
+also build with `-Dwarnings`.
+
+Run `make check-developer-sdk` for the local repository and relocation
+tests, including index preservation, worktree registration, staged and
+untracked paths, fetch, update and mirror. Commands taking the SDK root
+still need the private engine environment when they shell out. The tests
+check that a missing environment cannot select a system Git executable.
+Keep the bundled provider in the normal full SDK until the corresponding
+cross-platform and packaging tests cover a replacement.
+
 ## Native SDK packages
 
 The command kit builds fourteen packages from the same native entry points

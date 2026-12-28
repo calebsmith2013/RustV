@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The relocated developer kit opens a disposable repository. Its index
+// contains a newer version than the one available through the commit.
+use std git;
+use std lfs;
+use std test;
+
+// Read the commit, index and worktree independently and exercise the
+// optional engine boundary without starting a transfer or a subprocess.
+fn main() -> result<unit> {
+    let paths = args();
+    if list_len(paths)!=2 { return err("expected a kit and checkout"); }
+    let sdk = paths[0];
+    let root = paths[1];
+    let repo = git.open(root)?;
+    let snapshot = git.head(repo)?;
+    test.equal(some(snapshot.commit),git.head_commit(root));
+    test.equal(list_len(snapshot.entries),1);
+    let entry = snapshot.entries[0];
+    test.equal(entry.path,"note.txt");
+    test.equal(git.blob_size(repo,entry.oid)?,6);
+    test.equal(git.blob(repo,entry.oid)?,b"first\n");
+    test.equal(git.snapshot_text(root,some("HEAD"),"note.txt",6),some("first\n"));
+    test.equal(git.snapshot_text(root,none(),"note.txt",6),none());
+    test.equal(git.snapshot_text(root,none(),"note.txt",7),some("second\n"));
+    let trees = git.worktrees(root)?;
+    test.equal(list_len(trees),1);
+    test.equal(trees[0].branch,some("main"));
+    let changes = git.status_report(root,1024)?;
+    test.expect(!changes.truncated,"complete worktree report");
+    test.equal(changes.branch,"main");
+    test.equal(list_len(changes.changes),2);
+    test.equal(changes.changes[0].path,some("note.txt"));
+    test.equal(changes.changes[0].code,"M ");
+    test.equal(changes.changes[1].path,some("other.txt"));
+    test.equal(changes.changes[1].code,"??");
+    test.expect(is_err(git.engine_version(sdk)),"no bundled engine in the base kit");
+    test.equal(lfs.checkout_step(sdk,root,"start",""),err("unknown Git LFS checkout step"));
+    test.expect(is_err(lfs.checkout_step(sdk,root,"check","")),"missing private engine");
+    print("Repository versions agree");
+    ok(())
+}
