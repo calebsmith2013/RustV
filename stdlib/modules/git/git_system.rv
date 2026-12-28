@@ -360,10 +360,6 @@ unsafe extern "C" {
         *const git_fetch_options opts, *const c_char reflog_message) -> c_int;
     // Release the owned remote handle.
     pub fn git_remote_free(*mut git_remote remote);
-    // Copy the configured fetch rules, preserving their order.
-    pub fn git_remote_get_fetch_refspecs(*mut git_strarray out, *const git_remote remote) -> c_int;
-    // Free each copied rule and its containing array.
-    pub fn git_strarray_free(*mut git_strarray array);
     // Initialize every callback slot to its protocol default.
     pub fn git_remote_init_callbacks(*mut git_remote_callbacks opts, c_uint version) -> c_int;
     // Open a configured remote by name.

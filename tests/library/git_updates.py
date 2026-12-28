@@ -624,6 +624,21 @@ def exercise(app, work):
     # Overlapping fetch rules keep the first mapping. An exclusion
     # overrides even an earlier positive match. Re-read on each report.
     normal = git(clone, "config", "remote.origin.fetch")
+    # Ref mappings accumulate across levels. Do not retain a stale
+    # remote object, or accept a bad later rule after the first match.
+    user.write_bytes(b'[remote "origin"]\nfetch=+refs/heads/*:refs/remotes/extra/*\n')
+    assert branch_line(clone) == "## main...extra/main [gone]"
+    user.write_bytes(b'[remote "origin"]\nfetch=^refs/heads/main\n')
+    assert branch_line(clone) == "## main"
+    user.write_bytes(b'[remote "origin"]\npush=refs/heads/main:\n')
+    assert branch_line(clone) == "## main"
+    user.write_bytes(b'[remote "other"]\nfetch=invalid..name\n')
+    assert branch_line(clone) == "## main...origin/main"
+    user.write_bytes(b'[fetch]\nprune=invalid\n')
+    assert branch_line(clone) == "## main"
+    user.write_bytes(b'[fetch]\nprune=invalid\n[remote "origin"]\nprune=false\n')
+    assert branch_line(clone) == "## main...origin/main"
+    user.unlink()
     git(clone, "config", "remote.origin.fetch", "+refs/heads/m*n:refs/remotes/other/br*ch")
     git(clone, "config", "--add", "remote.origin.fetch", normal)
     assert branch_line(clone) == "## main...other/braich [gone]"

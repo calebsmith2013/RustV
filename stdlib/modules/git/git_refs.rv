@@ -46,15 +46,9 @@ impl Repository {
     // non-UTF-8 bytes, so decode only the final status label.
     pub(super) fn upstream_name(&self, &str branch) -> result<option<Arc<[u8]>>, Error> {
         let config = self.config()?;
-        rustv::rv__tracking_ref(branch.to_owned(), |key| {
-            ok(rustv::rv__setting_bytes(config.clone(), key))
-        }, |name| {
-            match self.find_remote(name) {
-                ok(remote) => remote.fetch_specs().map_err(|issue| issue.to_string()),
-                err(issue) if issue.missing() => ok(rustv::RvList::new(Vec::new())),
-                err(issue) => err(issue.to_string()),
-            }
-        }).map_err(Error::new)
+        rustv::rv__tracking_ref(branch.to_owned(),
+            |key| ok(rustv::rv__setting_bytes(config.clone(), key)),
+            |name| rustv::rv__remote_fetch(config.clone(), name)).map_err(Error::new)
     }
 
     // Re-read the configured name for each lookup, including after the

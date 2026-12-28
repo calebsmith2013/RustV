@@ -139,32 +139,6 @@ impl Repository {
     }
 }
 
-struct FetchSpecs {
-    ffi::git_strarray array,
-}
-
-impl Drop for FetchSpecs {
-    // Each list owns its strings and the array itself.
-    fn drop(&mut self) {
-        unsafe { ffi::git_strarray_free(&mut self.array); }
-    }
-}
-
-impl Remote<'_> {
-    // Read only configured fetch rules, before any network operation.
-    // Retain their order and copy the bytes before releasing the array.
-    fn fetch_specs(&self) -> result<rustv::RvList<Arc<[u8]>>, Error> {
-        let mut names = FetchSpecs { array: ffi::git_strarray { strings: ptr::null_mut(), count: 0 } };
-        check(unsafe { ffi::git_remote_get_fetch_refspecs(&mut names.array, self.handle.raw) })?;
-        let mut values = Vec::with_capacity(names.array.count);
-        for i in 0..names.array.count {
-            let raw = unsafe { CStr::from_ptr(*names.array.strings.add(i)) };
-            push(values, Arc::from(raw.to_bytes()));
-        }
-        ok(rustv::RvList::new(values))
-    }
-}
-
 impl Remote<'_> {
     // Borrow the remote URL only until the next mutable remote operation.
     pub(super) fn url(&self) -> result<&str, Error> {

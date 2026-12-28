@@ -3510,13 +3510,86 @@ fn test_git_status_head() -> result<unit> {
     })
 }
 
+fn test_git_refspec_validation() -> result<unit> {
+    trials(|n| {
+        let id = encoding.bytes(int_text(n));
+        let prefix = bytes.concat(b"refs/heads/",id);
+        let pattern = bytes.concat(prefix,b"/*");
+        test.expect(_refspec_name(prefix,false) && _refspec_name(pattern,true),"valid branch and pattern");
+        test.expect(!_refspec_name(pattern,false),"star outside a pattern");
+        test.expect(_refspec_name(bytes.concat(prefix,hex"ff"),false),"non-UTF-8 suffix");
+        for bad in [b"",b"/top",b"end/",b"end.",b"a//b",b"a/.b",b"a/end.lock",b"x.lock/y",
+                    b"x..y",b"x@{y",b"a/*/*",b"b**",b"x y",b"a^b",b"a?b",b"x~y",b"x:y",
+                    b"a[b",b"x\\y",hex"787f",hex"7800"] {
+            test.expect(!_refspec_name(bad,true),"invalid refspec name");
+        }
+        for rule in [b"",b":",b"+:",b"main",b":main",b"main:",b"^refs/heads/*",b"^one",
+                     b"refs/heads/m*:remotes/x/m*",b"+*:refs/heads/*",b"^refs/heads/main:other",
+                     bytes.join([pattern,pattern],b":")] {
+            test.expect(_refspec_valid(rule,true),"valid fetch");
+        }
+        for bad in [b"*",b"*:",b"one:*",b"refs//heads/*:a/*",b"^a*:b*",b"^a*:",b"a*:b",
+                    b"HEAD~1:refs/remotes/a",b"bad?name",b"good:target.lock",b"bad:name:target",pattern] {
+            test.expect(!_refspec_valid(bad,true),"invalid fetch");
+        }
+        for rule in [b":",b"+:",b"main",b":main",b"HEAD~1:target",b"*",pattern] {
+            test.expect(_refspec_valid(rule,false),"valid push");
+        }
+        for bad in [b"",b"main:",b":bad..dst",b"**",b"foo*:",b"*:literal",b"HEAD~1",b"from:*:bad"] {
+            test.expect(!_refspec_valid(bad,false),"invalid push");
+        }
+        ok(())
+    })
+}
+
+fn test_git_remote_fetch() -> result<unit> {
+    trials(|n| {
+        let suffix = int_text(n);
+        let name = encoding.bytes("Foo."+suffix);
+        let header = encoding.bytes("[remote \"Foo."+suffix+"\"]\n");
+        let fetch = b"+refs/heads/*:refs/remotes/primary/*";
+        let narrow = b"^refs/heads/m*";
+        let base = path("user");
+        let repo = path("common");
+        let scope = _ConfigScope(b"repo",none(),none(),false);
+        let settings = |user,common| _repo_settings(scope,[base],repo,path("other"),|file| {
+            ok(some(bytes.concat(header,if file==base { user } else { common })))
+        },|p,link,home| err("no includes"),|p| b"config");
+        let first = bytes.concat(b"fetch=",fetch);
+        let child = b"pushurl=next\nfetch=^refs/heads/m*\npush=HEAD~1:branch\n";
+        let config = settings(first,child)?;
+        test.equal(_remote_fetch(config,name),ok([fetch,narrow]));
+        test.equal(_remote_fetch(config,encoding.bytes("foo."+suffix)),ok(list<bytes>()));
+        test.equal(_remote_fetch(settings(first,b"")?,name),ok(list<bytes>()));
+        test.equal(_remote_fetch(settings(first,b"url\n")?,name),ok([fetch]));
+        test.expect(is_err(_remote_fetch(config,b"bad name")),"invalid remote");
+        test.expect(is_err(_remote_fetch(config,b"")),"empty remote");
+        let extra = b"url=x\nfetch=bad..name\n";
+        test.expect(is_err(_remote_fetch(settings(first,extra)?,name)),"invalid later rule");
+        for bad in [b"push=main:",b"fetch=^*:bad",b"fetch",b"prune=08",b"prune=bad"] {
+            test.expect(is_err(_remote_fetch(settings(first,bytes.concat(b"url=\n",bad))?,name)),"invalid entry");
+        }
+        let disabled = b"url=x\nprune=false\n[fetch]\nprune=bad\n";
+        test.equal(_remote_fetch(settings(first,disabled)?,name),ok([fetch]));
+        let invalid = b"url=x\n[fetch]\nprune=bad\n";
+        test.expect(is_err(_remote_fetch(settings(first,invalid)?,name)),"invalid default");
+        let other = b"url=x\n[remote \"wrong\"]\npush=bad..name\nfetch=^\nprune=bad\n";
+        test.equal(_remote_fetch(settings(first,other)?,name),ok([fetch]));
+        ok(())
+    })
+}
+
 fn test_git_config_booleans() -> result<unit> {
     trials(|n| {
         let value = int_text(n%1023+1);
         test.expect(_config_enabled(none()),"bare key");
         test.expect(!_config_enabled(some(hex"ff")),"invalid text");
-        test.expect(_config_nonzero(value),"positive decimal");
-        test.expect(!_config_nonzero("0"),"numeric zero");
+        test.equal(_config_number(value),some(true));
+        test.equal(_config_number("0"),some(false));
+        test.equal(_config_number("0xk"),none::<bool>());
+        test.equal(_config_boolean(some(b"-0")),some(false));
+        test.equal(_config_boolean(some(b"2G")),none::<bool>());
+        test.equal(_config_boolean(some(b"k")),none::<bool>());
         for yes in ["true","YES","On","  01","\t-2","+7","0x7f","-0XFF","07K","2m","1g",
                     "-2G","2147483647","-2147483648",value,"+"+value+"K","-"+value+"M"] {
             test.expect(_config_enabled(some(encoding.bytes(yes))),"disabled "+yes);

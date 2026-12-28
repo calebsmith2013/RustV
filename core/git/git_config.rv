@@ -267,11 +267,13 @@ fn _file_setting(path root, text wanted, fn(path) -> result<option<bytes>> read,
 
 // Retain only settings used for branch tracking, index comparison and
 // rename reporting. Other entries may contain unrelated private values.
-struct _GitSettings(map<bytes,option<bytes>> entries);
+struct _GitSettings(map<bytes,option<bytes>> entries, set<bytes> remotes,
+                    list<(bytes,option<bytes>)> rules);
 
 // A branch name may contain dots or slashes. Match the exact suffix.
 fn _config_relevant(bytes key) -> bool {
     if key==b"status.renames" || key==b"diff.renames" || key==b"core.ignorecase" { return true; }
+    if key==b"fetch.prune" || (buf.starts_with(key,b"remote.") && buf.ends_with(key,b".prune")) { return true; }
     buf.starts_with(key,b"branch.") && (buf.ends_with(key,b".remote") || buf.ends_with(key,b".merge"))
 }
 
@@ -281,6 +283,8 @@ fn _repo_settings(_ConfigScope scope, list<path> defaults, path local_file, path
                   fn(path) -> result<option<bytes>> read, fn(path,bytes,bool) -> result<path> resolve,
                   fn(path) -> bytes native_name) -> result<_GitSettings> {
     let mut values = map<bytes,option<bytes>>();
+    let mut remotes = set<bytes>();
+    let mut rules = list<(bytes,option<bytes>)>();
     let mut extra = false;
     let levels = [..defaults,local_file];
     let count = list_len(levels);
@@ -290,9 +294,16 @@ fn _repo_settings(_ConfigScope scope, list<path> defaults, path local_file, path
         _config_each(file,read,resolve,|parent,rule| _config_condition(scope,native_name(parent),rule),|key,value| {
             if i+1==count && key==b"extensions.worktreeconfig" { extra=_config_enabled(value); }
             if _config_relevant(key) { put(values,key,value); }
+            if buf.starts_with(key,b"remote.") {
+                // URL presence defines a remote. Its address belongs to
+                // the transport, not this tracking snapshot.
+                if let some(name) = buf.strip_suffix(key,b".url") { set_insert(remotes,name); }
+                if let some(name) = buf.strip_suffix(key,b".pushurl") { set_insert(remotes,name); }
+                if buf.ends_with(key,b".fetch") || buf.ends_with(key,b".push") { push(rules,(key,value)); }
+            }
         })?;
     }
-    ok(_GitSettings(values))
+    ok(_GitSettings(values,remotes,rules))
 }
 
 // String settings, including raw branch names, treat bare keys as empty.
@@ -316,7 +327,7 @@ fn _config_ignore_case(_GitSettings config) -> bool {
 // A numeric Git boolean accepts a signed decimal, leading-zero octal or
 // hexadecimal value. Apply the binary suffix in a 64-bit word before the
 // signed 32-bit check. A malformed value leaves case folding disabled.
-fn _config_nonzero(text value) -> bool {
+fn _config_number(text value) -> option<bool> {
     let size = utf8.byte_len(value);
     let mut at = 0;
     while at<size {
@@ -324,10 +335,10 @@ fn _config_nonzero(text value) -> bool {
         if c!=32 && (c<9 || c>13) { break; }
         at+=1;
     }
-    if at==size { return false; }
+    if at==size { return none(); }
     let neg = text_byte_at(value,at)==45;
     if neg || text_byte_at(value,at)==43 { at+=1; }
-    if at==size { return false; }
+    if at==size { return none(); }
     let mut base = 10;
     if text_byte_at(value,at)==48 {
         if size-at>2 && text_byte_at(value,at+1)==120 {
@@ -335,6 +346,7 @@ fn _config_nonzero(text value) -> bool {
             at+=2;
         } else { base=8; }
     }
+    let start = at;
     let maximum = if neg { 9223372036854775808 } else { 9223372036854775807 };
     let mut number = 0;
     while at<size {
@@ -343,36 +355,43 @@ fn _config_nonzero(text value) -> bool {
                     else if c>=97 && c<=102 { c-87 }
                     else { 16 };
         if digit==16 { break; }
-        if digit>=base || number>(maximum-digit)/base { return false; }
+        if digit>=base || number>(maximum-digit)/base { return none(); }
         number=number*base+digit;
         at+=1;
     }
+    if at==start { return none(); }
     if at<size {
-        if size-at!=1 { return false; }
+        if size-at!=1 { return none(); }
         let shift = match text_byte_at(value,at) {
             107 { 10 }
             109 { 20 }
             103 { 30 }
-            _ { return false; }
+            _ { return none(); }
         };
         number=number<<shift;
     }
-    if number==0 { return false; }
+    if number==0 { return some(false); }
     // Negate without underflow in checked builds. A signed 32-bit value
     // is either at the low end or the sign-extended high end of a word.
     if neg { number=18446744073709551615-number+1; }
-    number<=2147483647 || number>=18446744071562067968
+    if number<=2147483647 || number>=18446744071562067968 { return some(true); }
+    none()
 }
 
-// An entry without '=' means true. An explicitly empty value is false.
-// Missing keys and provider errors are handled before calling this parser.
-fn _config_enabled(option<bytes> data) -> bool {
-    let some(raw) = data else { return true; };
-    let ok(value) = encoding.text(raw) else { return false; };
+// A malformed value is not equivalent to a valid zero for options
+// such as fetch.prune. Bare keys mean true and empty assignments false.
+fn _config_boolean(option<bytes> data) -> option<bool> {
+    let some(raw) = data else { return some(true); };
+    let ok(value) = encoding.text(raw) else { return none(); };
     let word = utf8.ascii_lower(value);
     match word {
-        "yes" | "on" | "true" { true }
-        "no" | "off" | "false" | "" { false }
-        _ { _config_nonzero(word) }
+        "yes" | "on" | "true" { some(true) }
+        "no" | "off" | "false" | "" { some(false) }
+        _ { _config_number(word) }
     }
+}
+
+// When an index policy is unavailable, compare names exactly.
+fn _config_enabled(option<bytes> data) -> bool {
+    option_unwrap_or(_config_boolean(data),false)
 }

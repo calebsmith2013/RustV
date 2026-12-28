@@ -154,7 +154,88 @@ fn _resolve_ref(mut text name, mut fn(text,bool) -> result<option<bytes>> loose,
     err("too many symbolic references")
 }
 
-// The configured fetch patterns have already passed Git's syntax check.
+// Validate the reference part of a fetch or push rule without decoding
+// it as UTF-8. Shorthands may be one component. A pattern gets one star
+// across the whole name, even when the star is embedded in a component.
+fn _refspec_name(bytes name, mut bool star) -> bool {
+    let size = buf.len(name);
+    if size==0 || byte_at(name,size-1)==46 { return false; }
+    let mut start = 0;
+    let mut last = 0;
+    for i in 0..size+1 {
+        if i==size || byte_at(name,i)==47 {
+            if i==start || (i-start>=5 && name[i-5..i]==b".lock") { return false; }
+            start=i+1;
+            last=0;
+            continue;
+        }
+        let c = byte_at(name,i);
+        if i==0 && c==94 { continue; }
+        if c<=32 || c==127 || c==126 || c==94 || c==58 || c==92 || c==63 || c==91 { return false; }
+        if c==46 && (i==start || last==46) { return false; }
+        if c==123 && last==64 { return false; }
+        if c==42 {
+            if !star { return false; }
+            star=false;
+        }
+        last=c;
+    }
+    true
+}
+
+// Match Git's different fetch and push forms. A push with an explicit
+// destination can take a revision expression as its non-pattern source.
+fn _refspec_valid(bytes raw, bool fetch) -> bool {
+    let rule = option_unwrap_or(buf.strip_prefix(raw,b"+"),raw);
+    if !fetch && rule==b":" { return true; }
+    let split = buf.rsplit_once(rule,b":");
+    let from = if let some(pair) = split { pair.first } else { rule };
+    let pattern = buf.contains(from,42);
+    let negative = buf.starts_with(from,b"^");
+    if let some(parts) = split {
+        if pattern!=buf.contains(parts.second,42) || (pattern && negative) { return false; }
+        if buf.len(parts.second)==0 {
+            if !fetch { return false; }
+        } else if !_refspec_name(parts.second,pattern) { return false; }
+        if !fetch && !pattern { return true; }
+    } else if pattern && fetch && !negative { return false; }
+    if buf.len(from)==0 { return fetch; }
+    _refspec_name(from,pattern)
+}
+
+// Unlike a single-valued setting, refspecs accumulate across every level
+// in read order. Validate only the requested remote. A missing remote
+// has no mapping, even if the file still contains orphaned fetch rules.
+fn _remote_fetch(_GitSettings snapshot, bytes remote) -> result<list<bytes>> {
+    if !_refspec_name(buf.join([b"refs/remotes",remote,b"test"],b"/"),false) {
+        return err(_git_report(7,-12i64,"'"+buf.utf8_lossy(remote)+"' is not a valid remote name."));
+    }
+    let prefix = buf.concat(b"remote.",remote);
+    let mut rules = list<bytes>();
+    if !set_contains(snapshot.remotes,prefix) { return ok(rules); }
+    for fetch in [true,false] {
+        let setting = buf.concat(prefix,if fetch { b".fetch" } else { b".push" });
+        for (key,value) in snapshot.rules {
+            if key!=setting { continue; }
+            let some(rule) = value else { return err("expected a Git refspec"); };
+            if !_refspec_valid(rule,fetch) {
+                return err(_git_report(3,-12i64,"'"+buf.utf8_lossy(rule)+"' is not a valid refspec."));
+            }
+            if fetch { push(rules,rule); }
+        }
+    }
+    for key in [buf.concat(prefix,b".prune"),b"fetch.prune"] {
+        let some(value) = map_get(snapshot.entries,key) else { continue; };
+        if is_none(_config_boolean(value)) {
+            let raw = buf.utf8_lossy(option_unwrap_or(value,b""));
+            return err(_git_report(7,-1i64,"failed to parse '"+raw+"' as a boolean"));
+        }
+        break;
+    }
+    ok(rules)
+}
+
+// The configured fetch patterns have already passed _refspec_valid.
 // A single star may span slashes. Strip the prefix before the suffix so
 // the fixed parts cannot overlap, even in a short reference.
 fn _ref_capture(bytes pattern, bytes name) -> option<bytes> {
