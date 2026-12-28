@@ -234,6 +234,12 @@ pub(super) fn native_algorithms(slices: bool, program: &str) -> Result<String> {
         rv_is_some, rv_is_none, rv_is_ok, rv_is_err, rv_option_unwrap_or, rv_option_ok_or, rv_bool_then_some}};\n{items}\n"))
 }
 
+#[cfg(rv_scanner)]
+fn synchronous_values(source: &str) -> String {
+    super::scanner::rv_adapter_values(source.to_owned())
+}
+
+#[cfg(not(rv_scanner))]
 fn synchronous_values(source: &str) -> String {
     source.replace("use rustv_std::", "use super::super::")
         .replace("async fn ", "fn ")
@@ -260,24 +266,30 @@ macro_rules! embedded_modules {
 
 // Emit aliases for the public types, including records with private fields.
 // Keep the seed independent of the RustV frontend it is about to compile.
+#[cfg(rv_scanner)]
+fn catalog_aliases(module: &str) -> String {
+    static ALIASES: std::sync::OnceLock<std::collections::BTreeMap<String, String>> =
+        std::sync::OnceLock::new();
+    let aliases = ALIASES.get_or_init(|| {
+        super::scanner::rv_adapter_aliases(include_str!("library_types.api").to_owned()).into_map()
+    });
+    aliases.get(module).cloned().unwrap_or_default()
+}
+
+#[cfg(not(rv_scanner))]
 fn catalog_aliases(module: &str) -> String {
     let mut out = String::new();
     for line in include_str!("library_types.api").lines() {
         let mut fields = line.split('\t');
         if fields.next() != Some(module) { continue; }
         let (Some(name), Some(params)) = (fields.next(), fields.next()) else { continue };
-        #[cfg(rv_scanner)]
-        out.push_str(&super::scanner::rv_render_sdk_alias(name.to_owned(), params.to_owned()));
-        #[cfg(not(rv_scanner))]
-        {
-            let mut applied = name.to_owned();
-            if params != "-" {
-                let names = params.split(',').map(|arg| arg.split([':', '=']).next().unwrap())
-                    .collect::<Vec<_>>();
-                applied.push_str(&format!("<{}>", names.join(", ")));
-            }
-            out.push_str(&format!("pub type {applied} = rv_{applied};\n"));
+        let mut applied = name.to_owned();
+        if params != "-" {
+            let names = params.split(',').map(|arg| arg.split([':', '=']).next().unwrap())
+                .collect::<Vec<_>>();
+            applied.push_str(&format!("<{}>", names.join(", ")));
         }
+        out.push_str(&format!("pub type {applied} = rv_{applied};\n"));
     }
     out
 }

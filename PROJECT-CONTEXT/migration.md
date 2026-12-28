@@ -1052,6 +1052,12 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+`compiler/adapter_values.rv` adapts the built-in value templates and groups
+SDK aliases from `bootstrap/library_types.api`. The staged driver caches
+this immutable table on first use. Keep custom module adapters outside
+the catalog and check the seed against all stages with
+`python3 tests/stages/module_targets.py`.
+
 `compiler/module_output.rv` emits the synchronous wrapper, shared
 runtime imports, embedded module adapters and entry point. The host
 appends borrowed bodies on request to avoid copying the full SDK image.

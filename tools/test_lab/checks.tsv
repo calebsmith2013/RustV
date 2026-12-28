@@ -2277,3 +2277,5 @@ Integrity	compiler.module_output	test_module_open	compiler.module_open	Scope gen
 Input	compiler.module_output	test_shared_imports	compiler.shared_imports	Reject incompatible shared modules and bind host and owner imports deterministically
 Integrity	compiler.module_output	test_embedded_module	compiler.embedded_module	Place type aliases and helper bodies in order for each embedded module family
 Integrity	compiler.module_output	test_module_tail	compiler.module_tail	Close the registry and insert only the selected engine, Lantern and executable bodies
+Integrity	compiler.adapter_values	test_adapter_values	compiler.adapter_values	Adapt asynchronous templates to the synchronous runtime and preserve unrelated code.
+Integrity	compiler.adapter_values	test_adapter_aliases	compiler.adapter_aliases	Group public SDK aliases in catalog order and forward parameter names without bounds.

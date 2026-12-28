@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Bind the SDK's asynchronous value helpers to the synchronous runtime.
+// Only the compiler's own adapter templates pass through these rewrites.
+fn adapter_values(text template) -> text {
+    let local = text_replace(template,"use rustv_std::","use super::super::");
+    let functions = text_replace(local,"async fn ","fn ");
+    let callbacks = text_replace(functions,"impl AsyncFn(","impl Fn(");
+    text_replace(callbacks,".await","")
+}
+
+// Group the catalog once per compiler. Retain declaration order within
+// each module even if the generated input contains interleaved records.
+fn adapter_aliases(text catalog) -> map<text,text> {
+    let mut aliases = map<text,text>();
+    for line in utf8.iter_lines(catalog) {
+        let fields = text_split(line,"\t");
+        if list_len(fields)<3 { continue; }
+        let module = fields[0];
+        let prior = option_unwrap_or(map_get(aliases,module),"");
+        put(aliases,module,prior+render_sdk_alias(fields[1],fields[2]));
+    }
+    aliases
+}

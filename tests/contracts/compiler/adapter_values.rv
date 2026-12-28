@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_adapter_values() -> result<unit> {
+    trials(|n| {
+        let name = "item_"+int_text(n);
+        let header = "use rustv_std::"+name+";\n";
+        let body = "async fn "+name+"(call: impl AsyncFn()) { call().await; call().await }\n";
+        let want = "use super::super::"+name+";\nfn "+name+"(call: impl Fn()) { call(); call() }\n";
+        let emitted = adapter_values(header+body+header+body);
+        test.equal(emitted,want+want);
+        test.equal(adapter_values(emitted),emitted);
+        test.equal(adapter_values(""),"");
+        test.equal(adapter_values("use other::Thing;\n"),"use other::Thing;\n");
+        ok(())
+    })
+}
+
+fn test_adapter_aliases() -> result<unit> {
+    trials(|n| {
+        let module = "samples"+int_text(n);
+        let record = "Record"+int_text(n);
+        let header = "# Type catalog\n\nno\tparams\n";
+        let rows = module+"\t"+record+"\t-\tnone\r\nother\tBox\tT\n"+
+                   module+"\tPair\tA:Ord,B=unit\tcompare";
+        let table = adapter_aliases(header+rows);
+        let expected = "pub type "+record+" = rv_"+record+";\n"+
+                       "pub type Pair<A, B> = rv_Pair<A, B>;\n";
+        test.equal(map_get(table,module),some(expected));
+        test.equal(map_get(table,"other"),some("pub type Box<T> = rv_Box<T>;\n"));
+        test.equal(map_get(table,"no"),none::<text>());
+        test.equal(map_get(adapter_aliases(""),module),none::<text>());
+        ok(())
+    })
+}
