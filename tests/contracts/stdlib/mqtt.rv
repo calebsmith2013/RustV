@@ -42,7 +42,29 @@ fn test_mqtt_control_packets() -> result<unit> {
         m.parse(m.disconnect())?.kind != m.Kind::Disconnect {
         return err("subscription and flow");
     }
-    ok(())
+    trials(|n| {
+        let number = 1+n%65535;
+        let qos = draw(n,0)%3;
+        let topic = f"home/{n}/#";
+        let address = f"home/{n}/雪";
+        let options_in = m.Options(f"unit{n}",false,draw(n,1)%65536,none(),none(),none());
+        test.equal(m.parse(m.connect(options_in)?)?.connection,some(options_in));
+        test.equal(m.parse(m.connack(n%2 == 0,0)?)?.session_present,n%2 == 0);
+        let publish_id = if qos == 0 { 0 } else { number };
+        let event = m.Message(address,sample_bytes(n,n%32),qos,true);
+        test.equal(m.parse(m.publish(event,publish_id,false)?)?.message,some(event));
+        test.equal(m.parse(m.subscribe(number,[(topic,qos)])?)?.filters,[(topic,qos)]);
+        test.equal(m.parse(m.suback(number,[qos])?)?.codes,[qos]);
+        test.equal(m.parse(m.unsubscribe(number,[topic])?)?.filters,[(topic,0)]);
+        let kind = [m.Kind::PubAck,m.Kind::PubRec,m.Kind::PubRel,m.Kind::PubComp,m.Kind::UnsubAck][n%5];
+        let response_in = m.parse(m.receipt(kind,number)?)?;
+        test.equal((response_in.kind,response_in.id),(kind,number));
+        test.expect(is_err(m.receipt(kind,0)) && is_err(m.receipt(kind,65536)),"receipt ID range");
+        for control in [m.ping(),m.pong(),m.disconnect()] {
+            test.expect(is_err(m.parse(buf.concat(control,b"x"))),"unexpected control data");
+        }
+        ok(())
+    })
 }
 
 fn test_mqtt_topic_filters() -> result<unit> {
@@ -68,16 +90,29 @@ fn test_mqtt_topic_filters() -> result<unit> {
             return err("bad topic name");
         }
     }
-    ok(())
+    trials(|n| {
+        let base = f"room/{n}";
+        let leaf = ["","雪","door","$SYS"][draw(n,1)%4];
+        let pattern = base+"/+/state";
+        let address = base+"/"+leaf+"/state";
+        test.expect(m.topic_matches(pattern,address)? && !m.topic_matches(pattern,base+"/state")?,
+            "wildcard consumes one level");
+        let _ = m.subscribe(1,[(pattern,1)])?;
+        let _ = m.publish(m.Message(address,b"",0,false),0,false)?;
+        let broken = base+"/#/"+leaf;
+        if is_ok(m.subscribe(1,[(broken,1)])) || is_ok(m.topic_matches(broken,address)) ||
+            is_ok(m.publish(m.Message(pattern,b"",0,false),0,false)) { return err("misplaced wildcard"); }
+        ok(())
+    })
 }
 
 fn test_mqtt_partial_packets() -> result<unit> {
     let packet = m.Message("home/hall", hex"00ff", 2, true);
     let data = m.publish(packet, 32768, true)?;
     let stream = buf.join([m.ping(), data, m.receipt(m.Kind::PubAck, 10)?, m.disconnect()], b"");
-    let n = buf.len(stream);
+    let total = buf.len(stream);
     let initial = m.decoder(32)?;
-    for i in 0..(n + 1) {
+    for i in 0..(total + 1) {
         let a = m.feed(initial, stream[0..i])?;
         let b = m.feed(a.next, stream[i..])?;
         let mut items = a.packets;
@@ -112,7 +147,26 @@ fn test_mqtt_partial_packets() -> result<unit> {
             return err("length and bound");
         }
     }
-    ok(())
+    trials(|n| {
+        let size = [119,120,121,122,123,124,draw(n,0)%257][n%7];
+        let id = 1+draw(n,1)%65535;
+        let message = m.Message("x",sample_bytes(n,size),1,false);
+        let frame = m.publish(message,id,false)?;
+        let tail = m.receipt(m.Kind::PubAck,id)?;
+        let opening = m.feed(m.decoder(size+5)?,m.ping())?;
+        let split = 1+draw(n,2)%(buf.len(frame)-1);
+        let prefix = m.feed(opening.next,frame[..split])?;
+        test.equal(list_len(prefix.packets),0);
+        test.expect(is_err(m.finish(prefix.next)),"truncated publication");
+        let end = m.feed(prefix.next,buf.join([frame[split..],tail,m.disconnect()],b""))?;
+        m.finish(end.next)?;
+        test.equal(list_len(end.packets),3);
+        test.equal(end.packets[0].message,some(message));
+        test.equal(end.packets[1].id,id);
+        test.equal(end.packets[2].kind,m.Kind::Disconnect);
+        test.expect(is_err(m.feed(m.decoder(size+4)?,frame)),"short remaining-length budget");
+        ok(())
+    })
 }
 
 fn test_mqtt_rejections() -> result<unit> {
@@ -148,6 +202,15 @@ fn test_mqtt_rejections() -> result<unit> {
     }
     trials(|n| {
         let id = 1+n%65535;
+        let invalid_qos = 3+draw(n,3)%125;
+        let address = f"sensors/{n}";
+        let message = m.Message(address,b"",invalid_qos,false);
+        if is_ok(m.connack(true,1+draw(n,2)%5)) ||
+            is_ok(m.connect(m.Options(address,true,65536+n%256,none(),none(),none()))) ||
+            is_ok(m.subscribe(id,[(address,invalid_qos)])) ||
+            is_ok(m.suback(id,[invalid_qos])) || is_ok(m.publish(message,id,false)) {
+            return err("invalid outgoing session, QoS or keepalive");
+        }
         let packet = m.receipt(m.Kind::PubAck,id)?;
         let parsed = m.parse(packet)?;
         test.equal((parsed.kind,parsed.id),(m.Kind::PubAck,id));
@@ -220,7 +283,31 @@ fn test_mqtt_client_lifecycle() -> result<unit> {
         is_ok(m.watch(closed.client, [("x", 0)], 11203)) {
         return err("disconnect");
     }
-    ok(())
+    trials(|n| {
+        let now = n%1000000;
+        let seconds = 1+draw(n,0)%60;
+        let options = m.Options(f"station-{n}",true,seconds,none(),none(),none());
+        let begin = m.start(options,now)?;
+        test.equal(begin.writes,[m.connect(options)?]);
+        let online = m.receive(begin.client,m.parse(m.connack(false,0)?)?,now+1)?;
+        let filter = f"site/{n}/+";
+        let demand = draw(n,1)%3;
+        let watching = m.watch(online.client,[(filter,demand)],now+2)?;
+        let granted = m.parse(m.suback(watching.issued,[demand])?)?;
+        let ok_sub = m.receive(watching.client,granted,now+3)?;
+        let unwatched = m.unwatch(ok_sub.client,[filter],now+4)?;
+        let response = m.parse(m.receipt(m.Kind::UnsubAck,unwatched.issued)?)?;
+        let quiet = m.receive(unwatched.client,response,now+5)?;
+        test.equal(m.in_flight(quiet.client),(0,0));
+        let due = now+4+1000*seconds;
+        test.equal(list_len(m.advance(quiet.client,due-1)?.writes),0);
+        let sent = m.advance(quiet.client,due)?;
+        test.equal(sent.writes,[m.ping()]);
+        let live = m.receive(sent.client,m.parse(m.pong())?,due+1)?;
+        let done = m.stop(live.client,due+2)?;
+        test.equal((m.phase(done.client),done.writes),(m.Phase::Closed,[m.disconnect()]));
+        ok(())
+    })
 }
 
 fn test_mqtt_qos_and_resume() -> result<unit> {
@@ -278,7 +365,25 @@ fn test_mqtt_qos_and_resume() -> result<unit> {
     if m.in_flight(lost.client) != (2, 0) || m.in_flight(fresh.client) != (0, 0) {
         return err("clean and persistent session boundaries");
     }
-    ok(())
+    trials(|n| {
+        let incoming_id = 1+n%65535;
+        let value = m.Message(f"sensor/{n}",sample_bytes(n,n%91),2,true);
+        let server = m.parse(m.publish(value,incoming_id,false)?)?;
+        let pending = m.receive(mqtt_open(false,30)?,server,1300)?;
+        let sent = m.send(pending.client,value,1301)?;
+        let retry = m.reconnect(sent.client,1302)?;
+        let saved = m.receive(retry.client,m.parse(m.connack(true,0)?)?,1303)?;
+        test.equal(m.in_flight(saved.client),(1,1));
+        test.equal(saved.writes,[m.publish(value,sent.issued,true)?]);
+        let release = m.parse(m.receipt(m.Kind::PubRel,incoming_id)?)?;
+        let finished = m.receive(saved.client,release,1304)?;
+        let again = m.receive(finished.client,release,1305)?;
+        test.equal(finished.deliveries,[value]);
+        test.equal(list_len(again.deliveries),0);
+        test.equal(again.writes,[m.receipt(m.Kind::PubComp,incoming_id)?]);
+        test.equal(m.in_flight(again.client),(1,0));
+        ok(())
+    })
 }
 
 fn test_mqtt_backpressure() -> result<unit> {
@@ -302,6 +407,13 @@ fn test_mqtt_backpressure() -> result<unit> {
     trials(|n| {
         let id = 1+n%256;
         let now = 1500+draw(n,0)%1000;
+        let selector = [(f"a/{n}",draw(n,1)%3)];
+        let settings = m.Options(f"node{n}",true,0,none(),none(),none());
+        let opening = m.start(settings,now)?;
+        let ready = m.receive(opening.client,m.parse(m.connack(false,0)?)?,now)?;
+        let accepted = m.watch(ready.client,selector,now)?;
+        test.equal(m.in_flight(accepted.client),(1,0));
+        test.expect(is_err(m.watch(client,selector,now)),"subscription on full client");
         let qos = m.Message("a",sample_bytes(n,n%17),0,false);
         let transient = m.send(client,qos,now)?;
         test.equal((transient.issued,m.in_flight(transient.client)),(0,(256,0)));
@@ -334,7 +446,20 @@ fn test_mqtt_telemetry_conversions() -> result<unit> {
         is_ok(encoding.text(hex"edb080")) || is_ok(encoding.text(hex"ab")) {
         return err("conversion mismatch");
     }
-    ok(())
+    trials(|n| {
+        let reading = sample_text(n)+"雪";
+        let id = 1+draw(n,0)%65535;
+        let input = m.Message("station/北",encoding.bytes(reading),1,n%2 == 0);
+        let encoded = m.publish(input,id,false)?;
+        let delivered = m.parse(encoded)?;
+        let payload = option_ok_or(delivered.message,"missing reading")?.payload;
+        test.equal(delivered.id,id);
+        test.equal(encoding.text(payload)?,reading);
+        test.equal(encoding.decode64(encoding.base64(payload))?,input.payload);
+        test.equal(encoding.unhex(encoding.hex_upper(payload))?,input.payload);
+        test.expect(is_err(m.parse(encoded[..buf.len(encoded)-1])),"short telemetry");
+        ok(())
+    })
 }
 
 fn test_mqtt_generated_streams() -> result<unit> {
@@ -671,6 +796,12 @@ fn test_mqtt_field_widths() -> result<unit> {
         let keep = n%65536;
         let qos = draw(n,0)%3;
         let topic = "a"+int_text(n);
+        let payload = sample_bytes(n,n%33);
+        let entry = m.Message(topic+"雪",payload,qos,clean);
+        let id = if qos == 0 { 0 } else { 1+n%65535 };
+        let wire = m.publish(entry,id,false)?;
+        test.equal(m.parse(wire)?.message,some(entry));
+        test.equal(encoding.read_uint_be(wire,2,2),some(text.byte_len(entry.topic)));
         let bad_string = "MQTT string exceeds 65535 bytes";
         let bad_data = "binary field exceeds 65535 bytes";
         test.equal(m.topic_matches(extra,topic),err(bad_string));
@@ -718,6 +849,9 @@ fn test_mqtt_packet_limits() -> result<unit> {
         test.equal(m.feed(m.decoder(n%(bound+1))?,oversized),err("MQTT read exceeds one MiB plus header"));
         let size = if n%64 == 0 { 4097 } else { 2+draw(n,0)%36 };
         let input = overflow[(2*(4097-size))..];
+        test.equal(input[..2],m.ping());
+        test.equal(input[buf.len(input)-2..],m.pong());
+        test.expect(is_err(m.parse(input)),"batch accepted as a single packet");
         let cut = if n%128 == 0 { 1 } else { 1+draw(n,1)%(buf.len(input)-1) };
         // Either chunk may end halfway through a control packet. The
         // limit applies to complete packets returned in one call.

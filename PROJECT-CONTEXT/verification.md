@@ -1285,6 +1285,12 @@ through public calls. Prepare the first 65,534 requests once and retain
 only identifier 1. In `test_mqtt_edited_publication`, keep the input
 packet separate from its edited copy. The former implementation would
 deliver an edited QoS 3 packet or accept more than 1 MiB of body data.
+In `test_mqtt_partial_packets`, a QoS 1 publication with a one-byte
+topic has five bytes before the payload in the remaining length.
+Keep split points inside the frame. Use a fresh decoder for the
+one-byte-short limit. In `test_mqtt_client_lifecycle`, the final
+UNSUBSCRIBE sets the time for the next ping. Receiving its reply
+one millisecond later must leave that deadline unchanged.
 Run `python3 tools/contracts.py stdlib.mqtt stdlib.mqtt_session --stage 2 --cases 256 --seed 1093139 --sdk-coverage --timeout 1200`.
 
 Run `python3 tools/contracts.py stdlib.docopt --stage 2 --seed 673257 --cases 1024 --sdk-coverage`.

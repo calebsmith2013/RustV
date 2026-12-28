@@ -1117,6 +1117,13 @@ length prefixes, reserved flags, the 65,535-byte field limit and the
 one-MiB body limit. They check up to 4,096 subscription entries per
 packet and 4,096 complete packets per read.
 
+Run `python3 tools/contracts.py stdlib.mqtt --stage 2 --from-input 0 --cases 7`
+to exercise both sides of the 127-byte remaining-length limit for
+a single-byte length field. Each input also splits a publication,
+resumes the decoder and checks a receipt and disconnect in the
+same read. The session tests reconnect with both an incoming and an
+outgoing QoS 2 publication pending and repeat a release.
+
 Replay `0` and `1` in `test_mqtt_identifier_rollover` for both sides of
 the identifier wrap. The client keeps identifier 1 in flight or releases
 it before sending 65,535. The next request must skip any live identifier.

@@ -176,6 +176,12 @@ Input	stdlib.arduino	test_arduino_bus_checks	arduino.compile	Validate board bus 
 Limits	stdlib.arduino	test_arduino_uart_limits	arduino.serial	Check UART parameter bounds
 Input	stdlib.modbus	test_modbus_limits	modbus.read modbus.write_many modbus.parse_request	Reject invalid register requests and oversized writes
 Integrity	stdlib.modbus	test_modbus_atomic_writes	modbus.apply	Keep register updates atomic on failed writes
+Limits	stdlib.mqtt	test_mqtt_control_packets	mqtt.connect mqtt.connack mqtt.ping mqtt.pong mqtt.disconnect mqtt.parse mqtt.publish mqtt.subscribe mqtt.suback mqtt.unsubscribe mqtt.receipt	Check control packet fields, nonzero 16-bit identifiers and exact frame lengths
+Input	stdlib.mqtt	test_mqtt_topic_filters	mqtt.topic_matches mqtt.subscribe mqtt.publish	Distinguish empty levels, misplaced wildcards and concrete publication topics
+Limits	stdlib.mqtt	test_mqtt_partial_packets	mqtt.publish mqtt.decoder mqtt.feed mqtt.finish mqtt.receipt mqtt.ping mqtt.disconnect	Resume a partial publication and reject a budget one byte below its remaining length
+Integrity	stdlib.mqtt	test_mqtt_client_lifecycle	mqtt.start mqtt.connect mqtt.receive mqtt.connack mqtt.watch mqtt.suback mqtt.unwatch mqtt.receipt mqtt.in_flight mqtt.advance mqtt.ping mqtt.pong mqtt.stop mqtt.phase mqtt.disconnect mqtt.parse	Measure the keepalive boundary from the last outbound packet after a subscription change
+Integrity	stdlib.mqtt	test_mqtt_qos_and_resume	mqtt.receive mqtt.send mqtt.publish mqtt.parse mqtt.receipt mqtt.reconnect mqtt.connack mqtt.in_flight	Keep both directions in flight after reconnect and deliver a repeated release only once
+Integrity	stdlib.mqtt	test_mqtt_telemetry_conversions	mqtt.publish mqtt.parse	Preserve Unicode sensor readings and packet identifiers and reject a truncated payload
 Input	stdlib.mqtt	test_mqtt_rejections	mqtt.parse mqtt.feed	Reject malformed MQTT packets
 Limits	stdlib.mqtt	test_mqtt_backpressure	mqtt.send	Respect in-flight limits
 Integrity	stdlib.wire	test_wire_recovery	wire.frame wire.decoder wire.feed wire.finish wire.pending	Resume after an oversized frame and check the input byte and output frame caps
