@@ -167,6 +167,44 @@ With the sample recording the second call returns IDs 8 through 12. Passing 12 s
 3. Return the next fragment for each zero-based index. Use [html.page_parts](api/html.md#show-progress-as-data-arrives) around escaped markup or [sse.block](api/sse.md#send-a-sequence) around JSON. Return `ok(none())` after the last fragment. The server handles chunk boundaries and closes the connection.
 4. Stop the example with Ctrl+C. In a larger application, keep the cancellation token and call `task.cancel` to stop accepting clients and interrupt active work. Wait for the summary before closing the listener.
 
+## Follow a live tide gauge
+
+Run [Harbor Watch](../examples/web/harbor.rv) and open its printed
+loopback address in two tabs. The simulated tide advances twice per
+second. Each view displays the latest 18 readings. After 30 panels the
+page pauses. Choose **Resume live view** to see the current readings.
+The HTML arrives in chunks and works with scripting disabled.
+
+![Harbor Watch displaying the latest tide level, direction and 18 readings](assets/harbor.png)
+
+```sh
+build/rustv1 run examples/web/harbor.rv
+```
+
+The same server has an `/events` route. In another terminal, use the
+printed port in place of 8000. Copy an ID from a `tide` event and set
+`last` to that value. Run the second command while the event is recent,
+then try it again after ten seconds.
+
+```sh
+curl -N http://127.0.0.1:8000/events
+curl -N -H "Last-Event-ID: $last" http://127.0.0.1:8000/events
+```
+
+A recent ID continues at the next event. A stale ID gets a `reset`
+followed by the retained readings. Each connection ends after 12
+writes. A browser's EventSource reconnects automatically and includes
+its last ID. Stop the example with Ctrl+C.
+
+1. The sampling task calls [sse.publish](api/sse.md#keep-a-bounded-history)
+   and stores an immutable snapshot in a [shared slot](api/task.md#publish-a-value-only-if-it-is-still-current).
+2. Each [subscription](api/http_stream.md#follow-a-live-publisher)
+   reads that slot independently after writing its previous chunk.
+   A slow connection never controls the sampling clock.
+3. A new publisher uses a fresh UUID. Reconnecting after a restart gives
+   the same explicit reset as falling behind. In an application that
+   stores changes, reload a snapshot on reset before applying more changes.
+
 ## Receive a delivery in Parcel
 
 [Parcel](../examples/web/parcel.rv) creates a new folder for each delivery. It listens on a temporary loopback port. Use a destination you control. Leave the server running while you open its printed address in your browser.

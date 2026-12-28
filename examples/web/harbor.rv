@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// One simulated tide gauge, many viewers. The page streams HTML without
+// scripts. EventSource clients use /events and their last completed ID.
+use std bytes as buf;
+use std encoding;
+use std html as h;
+use std http;
+use std http_stream as wire;
+use std io;
+use std json;
+use std net;
+use std sse;
+use std task;
+use std time;
+use std uuid;
+
+json struct Reading(int sample, f64 metres);
+const WINDOW = 18;
+const TICK = 500;
+const TITLE = "Harbor watch";
+
+// Turn an accelerated tide cycle into one JSON message per sample.
+// Replace this function to read a physical gauge.
+fn reading(int sample) -> result<text> {
+    let levels = [1.34f64,1.49f64,1.63f64,1.75f64,1.87f64,2.03f64,
+        2.14f64,2.25f64,2.29f64,2.31f64,2.26f64,2.18f64,
+        2.05f64,1.94f64,1.83f64,1.68f64,1.55f64,1.44f64,
+        1.27f64,1.16f64,1.11f64,1.08f64,1.12f64,1.24f64];
+    json.encode_record(Reading(sample,levels[sample%list_len(levels)]))
+}
+
+// Seed a complete chart before opening the listener. A fresh publisher
+// name makes a cursor from a previous process trigger an explicit reset.
+fn start() -> result<sse.History> {
+    let mut log = sse.history(uuid.simple(uuid.v4()),WINDOW,16384)?;
+    for i in 0..WINDOW { log = sse.publish(log,"tide",reading(i)?)?; }
+    ok(log)
+}
+
+// Only the sampling job writes the slot. Copying a snapshot does not
+// consume the position of a paused or disconnected viewer.
+fn sample(task.Slot<sse.History> live, task.Cancellation stop) -> result<unit> {
+    let mut index = WINDOW;
+    while !task.is_cancelled(stop) {
+        time.sleep(TICK);
+        if task.is_cancelled(stop) { break; }
+        let old = task.slot_read(live);
+        let log = option_ok_or(old.value,"missing gauge history")?;
+        let next = sse.publish(log,"tide",reading(index)?)?;
+        if !task.slot_publish(live,old.revision,next) { return err("publisher changed"); }
+        index += 1;
+    }
+    ok(())
+}
+
+// The dashboard reads through the public event decoder so charts and
+// remote subscribers always use the same record format.
+fn chart(sse.History log) -> result<text> {
+    let page = sse.replay(log,"",WINDOW)?;
+    let batch = sse.feed(sse.decoder(1024,"")?,page.data)?;
+    let mut values = list<f64>();
+    let mut number = 0;
+    for event in batch.events {
+        let row: Reading = json.decode(event.data)?;
+        push(values,row.metres);
+        number = row.sample;
+    }
+    let n = list_len(values);
+    if n < 2 { return err("waiting for gauge"); }
+    let level = values[n-1];
+    let direction = if level > values[n-2] { "Rising" } else { "Falling" };
+    let summary = h.element("div",[("class","reading")],[
+        h.block("small","Water level")?,h.block("strong",f"{level:.2} m")?,
+        h.block("span",direction)?])?;
+    let timeline = h.element("div",[("class","timeline")],[
+        h.block("small",f"Latest {n} readings")?,
+        h.sparkline("Tide height in metres",values,480,150)?,
+        h.element("div",[("class","scale")],[h.block("span","Earlier")?,h.block("span",f"Sample {number}")?])?])?;
+    let panel = h.element("article",[("aria-label","Tide gauge")],[summary,timeline])?;
+    ok(h.render(panel))
+}
+
+// Deliver thirty live panels and finish the document. A reload starts
+// from the current window, independent of the live feed connection.
+fn display(task.Slot<sse.History> live, int index) -> result<option<bytes>> {
+    if index == 0 {
+        let (head,_) = h.page_parts("en",TITLE,some("/gauge.css"))?;
+        let title = h.element("header",list<(text,text)>(),[
+            h.block("small","North Pier   /   04")?,h.block("h1",TITLE)?,
+            h.block("p","Simulated tide gauge · Two samples per second")?])?;
+        return ok(some(encoding.bytes(head+h.render(title))));
+    }
+    if index <= 30 {
+        if index > 1 { time.sleep(TICK); }
+        let log = option_ok_or(task.slot_read(live).value,"gauge unavailable")?;
+        return ok(some(encoding.bytes(chart(log)?)));
+    }
+    if index == 31 {
+        let (_,tail) = h.page_parts("en",TITLE,some("/gauge.css"))?;
+        let footer = h.element("footer",list<(text,text)>(),[
+            h.plain("Live view paused."),h.link("/","Resume live view")?])?;
+        return ok(some(encoding.bytes(h.render(footer)+tail)));
+    }
+    ok(none())
+}
+
+// Let browsers reconnect after a short stream. A slow peer reads the
+// current window only after its previous chunk has been written.
+fn respond(task.Slot<sse.History> live, wire.Request req) -> result<wire.Content> {
+    if req.path == "/events" {
+        return wire.subscribe(req,WINDOW,wire.Subscription(|cursor,index| {
+            let _ = cursor;
+            if index >= 12 { return ok(none()); }
+            if index > 0 { time.sleep(TICK); }
+            ok(task.slot_read(live).value)
+        }));
+    }
+    if req.method != "GET" && req.method != "HEAD" {
+        return wire.fixed(wire.with_header(wire.reply(405,"text/plain",b"")?,"Allow","GET, HEAD")?);
+    }
+    if req.path == "/gauge.css" { return wire.fixed(wire.reply(200,"text/css",style())?); }
+    if req.path != "/" { return wire.fixed(wire.reply(404,"text/plain",b"Unknown page")?); }
+    let body = wire.stream(200,"text/html; charset=utf-8")?;
+    let page = wire.with_header(body,"Cache-Control","no-store")?;
+    let safe = wire.with_header(page,"Content-Security-Policy","default-src 'none'; style-src 'self'; connect-src 'self'; base-uri 'none'")?;
+    wire.chunks(safe,wire.Producer(|index| display(live,index)))
+}
+
+// Keep the listener local, cap simultaneous consumers and join the
+// sampling job if the server fails or the source stops.
+fn main() -> result<unit> {
+    let live: task.Slot<sse.History> = task.slot();
+    if !task.slot_publish(live,0,start()?) { return err("could not start gauge"); }
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    io.write_line("http://"+room.address+"/")?;
+    let stop = task.cancellation();
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs,live,|feed| {
+        let outcome = sample(feed,stop);
+        let _ = task.cancel(stop);
+        outcome
+    });
+    let limits = wire.Limits(12,0,5000,5000,60000);
+    let result = http.serve_content(room,0,limits,stop,wire.Handler(|req| respond(live,req)));
+    let _ = task.cancel(stop);
+    net.listener_close(room);
+    let job = option_ok_or(task.next(jobs)?,"missing sampling job")?;
+    job?;
+    let _ = result?;
+    ok(())
+}
+
+// Earlier panels remain readable without CSS. Modern browsers show the
+// newest one and keep the plot visible in a narrow portrait window.
+fn style() -> bytes {
+    encoding.bytes(text_join([
+        "*{box-sizing:border-box}html{background:#f1f4ed;color:#103e42;font:16px/1.5 system-ui,sans-serif}",
+        "body{width:min(930px,91%);margin:clamp(34px,9vh,108px) auto}h1,p{margin:0}",
+        "header{margin:0 0 30px}header small{display:flex;align-items:center;gap:10px;color:#0b6661}",
+        "header small:before{content:'';width:27px;height:21px;background:repeating-linear-gradient(160deg,#097b73 0 3px,transparent 3px 7px)}",
+        "small{font-size:13px;font-weight:650;text-transform:uppercase;letter-spacing:.14em}",
+        "h1{font-size:clamp(38px,7vw,72px);letter-spacing:-.06em;line-height:1.35;font-weight:610}",
+        "p{color:#446269}article{background:#093d43;color:#f7fcf1;display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);align-items:center;",
+        "padding:clamp(24px,4vw,56px);gap:34px;border-radius:16px}article:has(~article){display:none}",
+        ".reading{display:grid;justify-items:start;gap:14px}article small{color:#9bd3cb}",
+        "strong{font-size:clamp(40px,6vw,74px);line-height:1.25;letter-spacing:-.05em;font-weight:560;font-variant-numeric:tabular-nums}",
+        ".reading span{background:#caeb96;color:#143e36;border-radius:25px;font-weight:650;padding:5px 18px}",
+        "svg{width:100%;height:auto;display:block;color:#6fe5ce;margin:16px 0;background:repeating-linear-gradient(0deg,#2b595c 0 1px,transparent 1px 25%)}",
+        ".scale,footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}",
+        ".scale{font-size:14px;color:#d0efeb}footer{margin-top:26px}a{color:#025e59;font-weight:650;text-underline-offset:4px}",
+        "@media(max-width:680px){article{grid-template-columns:1fr}.reading{gap:8px}strong{font-size:54px}}"
+    ],""))
+}
+
+// Exercise the HTML and the wire parser with a disconnected reader.
+fn test_harbor_resume() -> result<unit> {
+    let log = start()?;
+    let live: task.Slot<sse.History> = task.slot();
+    if !task.slot_publish(live,0,log) { return err("initial publication"); }
+    let body = chart(log)?;
+    if !text_contains(body,"<span>Earlier</span>") || !text_contains(body,"<span>Sample 17</span>") ||
+       !text_contains(body,"1.44 m") { return err("wrong plot"); }
+    let request = wire.parse(b"GET /events HTTP/1.1\r\nHost: station\r\nLast-Event-ID: old:1\r\n\r\n",0)?;
+    let frame = wire.begin(respond(live,request)?,false,0)?;
+    let reset = option_ok_or(wire.next(frame)?,"missing reset")?;
+    let gap = sse.block("reset","history changed",some(sse.retention(log).before))?;
+    if reset.data != wire.chunk(gap)? || buf.len(style()) == 0 { return err("incorrect reset or style"); }
+    ok(())
+}

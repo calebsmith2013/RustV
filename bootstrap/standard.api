@@ -1336,6 +1336,7 @@ http_stream	Reader	http_stream.Reader	fn(int, int) -> result<bytes>
 http_stream	Rejections	http_stream.Rejections	fn(http_stream.Request, int) -> result<http_stream.Reply>
 http_stream	Resource	http_stream.Resource	text	int	text	option<int>	bool
 http_stream	Service	http_stream.Service	fn(http_stream.Request) -> result<http_stream.Reply>	fn(http_stream.Request, int) -> result<option<bytes>>
+http_stream	Subscription	http_stream.Subscription	fn(text, int) -> result<option<sse.History>>
 http_stream	Summary	http_stream.Summary	int	int	int	int	int
 http_stream	UploadHandler	http_stream.UploadHandler	fn(http_stream.Request) -> result<http_stream.UploadSink, int>
 http_stream	UploadSink	http_stream.UploadSink	fn(bytes) -> result<unit, int>	fn(http_stream.Request) -> result<http_stream.Content>
@@ -1368,6 +1369,7 @@ http_stream	response_headers	list<text>	http_stream.ResponseHead	text
 http_stream	start	result<bytes>	http_stream.Reply	bool	int
 http_stream	stream	result<http_stream.Reply>	int	text
 http_stream	streaming	bool	http_stream.Reply
+http_stream	subscribe	result<http_stream.Content>	http_stream.Request	int	http_stream.Subscription
 http_stream	trailers	list<(text, text)>	http_stream.Request
 http_stream	tus_confirm	bool	int	int	fn(text) -> list<text>
 http_stream	tus_create	result<http_stream.Upload, int>	http_stream.Request	int
@@ -2848,10 +2850,15 @@ sse	comment	result<bytes>	text
 sse	decoder	result<sse.Decoder>	int	text
 sse	encode	result<bytes>	list<sse.Event>
 sse	feed	result<sse.Batch>	sse.Decoder	bytes
+sse	history	result<sse.History>	text	int	int
 sse	last_id	text	sse.Decoder
+sse	publish	result<sse.History>	sse.History	text	text
+sse	replay	result<sse.Replay>	sse.History	text	int
 sse	restart	sse.Decoder	sse.Decoder
+sse	retention	sse.Retention	sse.History
 sse	retry	result<bytes>	int
 sse	retry_ms	option<int>	sse.Decoder
+sse	valid_cursor	bool	text
 stats	Line	stats.Line	f64	f64	option<f64>
 stats	accumulate	result<unit>	stats.Table	list<list<bytes>>
 stats	add	result<stats.Series>	stats.Series	f64

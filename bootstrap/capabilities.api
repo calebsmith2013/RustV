@@ -1239,6 +1239,7 @@ call	http_stream.Reader	FPSWB	-
 call	http_stream.Rejections	FPSWB	-
 call	http_stream.Resource	FPSWB	-
 call	http_stream.Service	FPSWB	-
+call	http_stream.Subscription	FPSWB	-
 call	http_stream.Summary	FPSWB	-
 call	http_stream.UploadHandler	FPSWB	-
 call	http_stream.UploadSink	FPSWB	-
@@ -1271,6 +1272,7 @@ call	http_stream.response_headers	FPSWB	-
 call	http_stream.start	FPSWB	-
 call	http_stream.stream	FPSWB	-
 call	http_stream.streaming	FPSWB	-
+call	http_stream.subscribe	FPSWB	-
 call	http_stream.trailers	FPSWB	-
 call	http_stream.tus_confirm	FPSWB	-
 call	http_stream.tus_create	FPSWB	-
@@ -3207,10 +3209,15 @@ call	sse.comment	FPSWB	-
 call	sse.decoder	FPSWB	-
 call	sse.encode	FPSWB	-
 call	sse.feed	FPSWB	-
+call	sse.history	FPSWB	-
 call	sse.last_id	FPSWB	-
+call	sse.publish	FPSWB	-
+call	sse.replay	FPSWB	-
 call	sse.restart	FPSWB	-
+call	sse.retention	FPSWB	-
 call	sse.retry	FPSWB	-
 call	sse.retry_ms	FPSWB	-
+call	sse.valid_cursor	FPSWB	-
 call	stats.Line	FPSW-	-
 call	stats.accumulate	FP---	-
 call	stats.add	FPSWB	-

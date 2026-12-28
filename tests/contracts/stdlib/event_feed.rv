@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std sse;
+use std http_stream as wire;
+use std bytes as buf;
+use std encoding;
+use std text;
+
+// Compare a wrapping publisher with a plain chronological list. Compute
+// retained bytes from independent complete messages, including IDs.
+fn test_feed_window() -> result<unit> {
+    trials(|n| {
+        let capacity = 1 + draw(n,0)%9;
+        let budget = 80 + draw(n,1)%350;
+        let count = 10 + draw(n,2)%22;
+        let mut stream = sse.history("a_B-0",capacity,budget)?;
+        let mut rows = list<sse.Event>();
+        let mut used = 0;
+        let mut before = 0;
+        for i in 0..count {
+            let data = text.repeat("ø",draw(n,i+3)%15) + "\n" + int_text(i);
+            let id = "a_B-0:"+int_text(i+1);
+            let row = sse.Event("value",data,id);
+            let saved = stream;
+            stream = sse.publish(stream,row.kind,row.data)?;
+            if sse.retention(saved).events != i-before { return err("changed an older snapshot"); }
+            push(rows,row);
+            used += buf.len(sse.encode([row])?);
+            while i+1-before > capacity || used > budget {
+                used -= buf.len(sse.encode([rows[before]])?);
+                before += 1;
+            }
+            let state = sse.retention(stream);
+            if state.events != i+1-before || state.bytes_used != used || state.before != "a_B-0:"+int_text(before) ||
+               state.latest != id { return err("SSE count or encoded budget"); }
+        }
+        let mut last = "";
+        let mut delivered = before;
+        let limit = 1 + draw(n,35)%4;
+        while delivered < count {
+            let page = sse.replay(stream,last,limit)?;
+            let final = if count-delivered < limit { count } else { delivered+limit };
+            let expected = rows[delivered..final];
+            let read = sse.feed(sse.decoder(1024,last)?,page.data)?;
+            if page.reset || page.count != list_len(expected) || page.more != (final < count) ||
+               read.events != expected || page.cursor != rows[final-1].id ||
+               sse.last_id(read.next) != page.cursor { return err("missing, duplicate or reordered events"); }
+            delivered = final;
+            last = page.cursor;
+        }
+        let caught = sse.replay(stream,last,limit)?;
+        if caught.data != b"" || caught.cursor != last || caught.more || caught.reset || caught.count != 0 {
+            return err("repeated latest event");
+        }
+        ok(())
+    })
+}
+
+// Losing a cursor is visible, even when a different publisher reuses
+// exactly the same sequence number. A gap at the boundary is recoverable.
+fn test_feed_resumption() -> result<unit> {
+    trials(|n| {
+        let capacity = 1 + n%7;
+        let mut stream = sse.history("P",capacity,8192)?;
+        let total = capacity + 1 + draw(n,1)%12;
+        for i in 0..total { stream = sse.publish(stream,"",int_text(i))?; }
+        let first = total-capacity;
+        let ahead = "P:"+int_text(total+1);
+        let boundary = "P:"+int_text(first);
+        for cursor in ["P:"+int_text(first-1),"Q:"+int_text(total),ahead,"P:18446744073709551615"] {
+            let gap = sse.replay(stream,cursor,1)?;
+            let decoded = sse.feed(sse.decoder(256,cursor)?,gap.data)?;
+            if !gap.reset || gap.cursor != boundary || !gap.more || gap.count != 0 ||
+               decoded.events != [sse.Event("reset","history changed",boundary)] {
+                return err("incorrect reset");
+            }
+            let next = sse.replay(stream,sse.last_id(decoded.next),1)?;
+            let id = "P:"+int_text(first+1);
+            if next.data != sse.encode([sse.Event("message",int_text(first),id)])? || next.reset ||
+               next.count != 1 || next.cursor != id || next.more != (capacity > 1) {
+                return err("wrong first event after reset");
+            }
+        }
+        let empty = sse.history("next",1,32)?;
+        let begin = sse.replay(empty,"",1)?;
+        let restart = sse.replay(empty,boundary,1)?;
+        if begin.cursor != "" || begin.reset || begin.more || begin.data != b"" ||
+           !restart.reset || restart.more || restart.cursor != "next:0" { return err("empty publisher"); }
+        ok(())
+    })
+}
+
+// Check exact identifier lengths, event counts and byte caps. Failed
+// appends must leave the entire retained range available to the caller.
+fn test_feed_limits() -> result<unit> {
+    let longest = text.repeat("z",64);
+    let full = sse.history(longest,16384,16777216)?;
+    if !sse.valid_cursor("") || !sse.valid_cursor(longest+":18446744073709551615") ||
+       is_ok(sse.history(longest+"z",1,1)) || is_ok(sse.history("",1,1)) ||
+       is_ok(sse.history("bad:publisher",1,1)) || is_ok(sse.history("a",0,1)) ||
+       is_ok(sse.history("a",16385,1)) || is_ok(sse.history("a",1,0)) ||
+       is_ok(sse.history("a",1,16777217)) || is_ok(sse.replay(full,"",0)) ||
+       is_ok(sse.replay(full,"",16385)) { return err("limits accepted"); }
+    let size = buf.len(sse.block("v","a",some("a:1"))?);
+    let one = sse.publish(sse.history("a",1,size)?,"v","a")?;
+    if is_ok(sse.publish(one,"v","aa")) || is_ok(sse.publish(one,"reset","")) ||
+       is_ok(sse.publish(one,"v\r\n","")) || sse.retention(one).bytes_used != size ||
+       sse.replay(one,"a:0",16384)?.data != sse.block("v","a",some("a:1"))? {
+        return err("append damaged retained event");
+    }
+    // Fill one frame to the byte. The next message belongs to another
+    // page even if the count limit allows both.
+    let span = text.repeat("x",1048576-size+1);
+    let large = sse.publish(sse.history("a",2,2097152)?,"v",span)?;
+    let pair = sse.publish(large,"v","b")?;
+    let first = sse.replay(pair,"",2)?;
+    let last = sse.replay(pair,first.cursor,2)?;
+    if first.count != 1 || !first.more || buf.len(first.data) != 1048576 ||
+       last.count != 1 || last.more || last.cursor != "a:2" || is_ok(sse.publish(pair,"v",span+"x")) {
+        return err("SSE chunk boundary");
+    }
+    trials(|n| {
+        let digit = int_text(n);
+        for value in [":1","a","a:","a:+1","a:-1","a:"+digit+":0","a:0"+digit,
+            "a:18446744073709551616","a:1\n","a:2\0","µ:4","a b:1",longest+"a:1",
+            longest+":184467440737095516150"] {
+            if sse.valid_cursor(value) || is_ok(sse.replay(one,value,1)) { return err("invalid cursor"); }
+        }
+        if !sse.valid_cursor("a:"+digit) { return err("rejected valid cursor"); }
+        ok(())
+    })
+}
+
+// Build requests through the public wire parser, including repeated IDs.
+fn feed_request(text method, text headers) -> result<wire.Request> {
+    wire.parse(encoding.bytes(method+" /feed HTTP/1.1\r\nHost: station\r\n"+headers+"\r\n"),0)
+}
+
+// Each connection advances separately. Keepalives retain a position,
+// finish writes the zero chunk and a read error propagates after headers.
+fn test_feed_peers() -> result<unit> {
+    trials(|n| {
+        let value = int_text(n);
+        let empty = sse.history("m",2,2048)?;
+        let first = sse.publish(empty,"value","red")?;
+        let both = sse.publish(first,"value",value)?;
+        let read = wire.Subscription(|last,index| {
+            if index == 0 { return ok(some(first)); }
+            if index == 1 && last == "m:1" { return ok(some(both)); }
+            if index == 2 && last == "m:2" { return ok(none()); }
+            err("connection lost its cursor")
+        });
+        let a = wire.subscribe(feed_request("GET","")?,1,read)?;
+        let b = wire.subscribe(feed_request("GET","lAsT-EvEnT-Id: m:1\r\n")?,1,read)?;
+        let start = wire.begin(a,false,0)?;
+        if start.data != wire.start(wire.events()?,false,0)? { return err("event reply headers"); }
+        let mut fast = option_ok_or(wire.next(start)?,"missing first event")?;
+        let mut slow = option_ok_or(wire.next(wire.begin(b,false,0)?)?,"missing heartbeat")?;
+        if fast.data != wire.chunk(sse.block("value","red",some("m:1"))?)? ||
+           slow.data != wire.chunk(sse.comment("keepalive")?)? { return err("cursor sharing"); }
+        slow = option_ok_or(wire.next(slow)?,"missing resumed event")?;
+        fast = option_ok_or(wire.next(fast)?,"missing live event")?;
+        let expected = wire.chunk(sse.block("value",value,some("m:2"))?)?;
+        if fast.data != expected || slow.data != expected { return err("peer lost an event"); }
+        for frame in [fast,slow] {
+            let end = option_ok_or(wire.next(frame)?,"missing end")?;
+            if end.data != wire.finish() || is_some(wire.next(end)?) { return err("missing zero chunk"); }
+        }
+        ok(())
+    })
+}
+
+// The source rejects every read so a callback on HEAD, an unsupported
+// method or an invalid request would fail the test.
+fn test_feed_rejections() -> result<unit> {
+    trials(|n| {
+        let feed = wire.Subscription(|last,index| err(f"unexpected read {last} {index}"));
+        let good = feed_request("GET","")?;
+        if is_ok(wire.subscribe(good,0,feed)) || is_ok(wire.subscribe(good,16385,feed)) {
+            return err("invalid batch count");
+        }
+        let page = wire.subscribe(good,1,feed)?;
+        if is_ok(wire.next(wire.begin(page,false,0)?)) || is_some(wire.next(wire.begin(page,true,0)?)?) {
+            return err("error or HEAD suppression");
+        }
+        let duplicate = "Last-Event-ID: q:0\r\nlast-event-id: q:"+int_text(n)+"\r\n";
+        let invalid = "Last-Event-ID: q:0"+int_text(n)+"\r\n";
+        for (verb,fields,code) in [("HEAD","","200"),("POST","","405"),("GET",duplicate,"400"),("GET",invalid,"400")] {
+            let answer = wire.subscribe(feed_request(verb,fields)?,1,feed)?;
+            let response = wire.begin(answer,false,0)?;
+            if !text.starts_with(buf.utf8_lossy(response.data),"HTTP/1.1 "+code+" ") ||
+               is_some(wire.next(response)?) { return err("method or cursor response"); }
+        }
+        ok(())
+    })
+}

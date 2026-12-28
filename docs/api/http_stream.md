@@ -587,3 +587,69 @@ Prepare a nonstreaming reply. Passing a streaming reply is an error.
 ### `http_stream.chunks`
 
 Pair a streaming reply with a producer. Passing a fixed reply is an error. The producer runs only for requests that need the body.
+
+## Follow a live publisher
+
+Use `subscribe` with [SSE history](sse.md#keep-a-bounded-history) to
+give each client its own position. This example resumes at event 2,
+compares the first chunk with the expected wire bytes, then checks that
+the server finishes the stream. [Harbor Watch](../web-forms.md#follow-a-live-tide-gauge)
+uses the same callback with a running publisher.
+
+```rustv playground
+use std http_stream as wire;
+use std sse;
+
+fn main() -> result<unit> {
+    let empty = sse.history("pier",12,4096)?;
+    let one = sse.publish(empty,"tide","low")?;
+    let both = sse.publish(one,"tide","rising")?;
+    let request = wire.parse(b"GET /events HTTP/1.1\r\nHost: pier\r\nLast-Event-ID: pier:1\r\n\r\n",0)?;
+    let stream = wire.Subscription(|cursor,i| {
+        if i == 0 && cursor == "pier:1" { return ok(some(both)); }
+        ok(none())
+    });
+    let headers = wire.begin(wire.subscribe(request,4,stream)?,false,0)?;
+    let frame = option_ok_or(wire.next(headers)?,"no event")?;
+    let expected = sse.block("tide","rising",some("pier:2"))?;
+    if frame.data == wire.chunk(expected)? { print("resumed"); }
+    let end = option_ok_or(wire.next(frame)?,"no end")?;
+    if end.data == wire.finish() { print("finished"); }
+    ok(())
+}
+```
+
+```text
+resumed
+finished
+```
+
+### `http_stream.Subscription`
+
+Pass a callback taking the current cursor and a zero-based read index.
+The first cursor comes from `Last-Event-ID`, or the empty string for a
+new viewer. Return `ok(some(history))` to send a page, `ok(none())` to
+finish the response or `err(message)` to stop on failure. The server
+requests another snapshot only after a successful write. The read index
+includes heartbeats and resets.
+
+If the subscriber has caught up, wait for new data or use a timer before
+the next read. An unchanged snapshot sends a keepalive comment without
+moving the cursor. A callback that always returns immediately can flood
+an idle connection.
+
+### `http_stream.subscribe`
+
+Pass a parsed request, a page size of 1 to 16,384 events and a
+subscription. Attach the returned [Content](../api-types.md#http_streamcontent)
+to a [handler](#mix-response-types). The server writes a chunked UTF-8
+event stream with `Cache-Control: no-cache`. Each page ends between
+events and contains at most 1 MiB. Expired or foreign positions send
+a [reset](sse.md#keep-a-bounded-history) before resuming. The server
+returns 400 for repeated or malformed cursor fields and 405 for methods
+other than GET and HEAD. A HEAD request never calls the publisher.
+
+Closing a successful stream allows a browser to reconnect. To end a
+subscription permanently, answer a subsequent request with a fixed
+204 reply. For the native server, choose a total deadline covering the
+whole stream and bound the work in each callback.

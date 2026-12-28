@@ -273,6 +273,7 @@ endif
 	build/rustv1 run examples/web/room_desk.rv
 	build/rustv1 run examples/web/print_quote.rv
 	build/rustv1 check examples/web/relay.rv
+	build/rustv1 test examples/web/harbor.rv
 	build/rustv1 check examples/web/observe.rv
 	build/rustv1 check examples/web/download.rv
 	build/rustv1 check examples/web/cached_page.rv

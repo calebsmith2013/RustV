@@ -628,6 +628,75 @@ fn test_stream_gated_delivery() -> result<unit> {
     ok(())
 }
 
+// Read through the client in small fragments. Return the decoder as well
+// as the events so another request can resume from the last complete ID.
+fn stream_collect(http.Stream input, mut sse.Decoder state) -> result<(sse.Decoder,list<sse.Event>)> {
+    let mut events = list<sse.Event>();
+    while let some(batch) = http.read_events(input,state,7)? {
+        state = batch.next;
+        for event in batch.events { push(events,event); }
+    }
+    ok((sse.restart(state),events))
+}
+
+// Gate one connection at the second write. A second connection must
+// finish a reset and two pages before the first one is allowed to run.
+fn test_stream_history_fanout() -> result<unit> {
+    let initial = sse.publish(sse.history("dock",2,4096)?,"level","low")?;
+    let live: task.Slot<sse.History> = task.slot();
+    if !task.slot_publish(live,0,initial) { return err("initial publication"); }
+    let waiting: task.Channel<int> = task.channel_of(1)?;
+    let release: task.Channel<int> = task.channel_of(1)?;
+    let handler = protocol.Handler(|req| {
+        let held = req.path == "/held";
+        protocol.subscribe(req,1,protocol.Subscription(|cursor,index| {
+            if index == 4 { return ok(none()); }
+            if held && index == 1 {
+                if cursor != "dock:1" { return err("first peer lost its position"); }
+                task.send(waiting.sender,1)?;
+                if task.receive_timeout(release.receiver,20000) != some(2) {
+                    return err("second peer did not progress");
+                }
+            }
+            ok(task.slot_read(live).value)
+        }))
+    });
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let jobs: task.Group<result<protocol.Summary>> = task.group();
+    let limits = protocol.Limits(3,0,20000,20000,40000);
+    let stop = task.cancellation();
+    task.submit(jobs,room,|socket| http.serve_content(socket,3,limits,stop,handler));
+    let client = http.client(2,30000)?;
+    let base = "http://"+room.address;
+    let read = sse.decoder(256,"")?;
+    let slow = http.event_stream(client,http.request("GET",base+"/held")?,read,2048)?;
+    if task.receive_timeout(waiting.receiver,20000) != some(1) { return err("first peer not ready"); }
+    let next = sse.publish(sse.publish(initial,"level","middle")?,"level","high")?;
+    if !task.slot_publish(live,task.slot_read(live).revision,next) { return err("concurrent publisher"); }
+    let expired = sse.decoder(256,"dock:0")?;
+    let get = http.request("GET",base+"/current")?;
+    let quick = http.event_stream(client,get,expired,2048)?;
+    let (ready,caught) = stream_collect(quick,expired)?;
+    task.send(release.sender,2)?;
+    let (resumed,all) = stream_collect(slow,read)?;
+    let middle = sse.Event("level","middle","dock:2");
+    let high = sse.Event("level","high","dock:3");
+    if all != [sse.Event("level","low","dock:1"),middle,high] ||
+       caught != [sse.Event("reset","history changed","dock:1"),middle,high] ||
+       sse.last_id(ready) != "dock:3" || sse.last_id(resumed) != "dock:3" {
+        return err("per-connection replay or heartbeat changed the cursor");
+    }
+    let latest = sse.publish(next,"level","falling")?;
+    if !task.slot_publish(live,task.slot_read(live).revision,latest) { return err("new publication"); }
+    let final_stream = http.event_stream(client,get,resumed,2048)?;
+    let (end,tail) = stream_collect(final_stream,resumed)?;
+    if tail != [sse.Event("level","falling","dock:4")] || sse.last_id(end) != "dock:4" ||
+        stream_done(room,jobs)? != protocol.Summary(3,3,0,0,0) {
+        return err("reconnecting peer received old data");
+    }
+    ok(())
+}
+
 fn stream_receive(net.Connection peer) -> result<bytes> {
     let mut out = list<bytes>();
     loop {

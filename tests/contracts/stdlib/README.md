@@ -20,6 +20,10 @@ Use `python3 tools/contracts.py stdlib.paged_decoder --stage 2` to compare
 [paged inference](paged_decoder.rv) with contiguous attention and independent
 decoders. The tests fork requests, cancel them and reuse the released pages.
 
+Run `python3 tools/contracts.py stdlib.event_feed --stage 2` to check
+[bounded histories](event_feed.rv), independent subscribers and resets
+across byte limits, reconnects and publisher changes.
+
 The [socket tests](socket_io.rv) check that the committed prefix survives
 cancelled and failed reads, partial writes and write shutdown.
 

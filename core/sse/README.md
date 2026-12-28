@@ -7,6 +7,7 @@ Read and write server-sent events. Import with `use std sse;`.
 | Task | Start with |
 | --- | --- |
 | Send a sequence | `sse.encode`, `sse.block`, `sse.decoder` |
+| [Keep a bounded history](../../docs/api/sse.md#keep-a-bounded-history) | `sse.history`, `sse.publish`, `sse.retention`, `sse.valid_cursor`, `sse.replay` |
 | Resume an interrupted connection | `sse.last_id`, `sse.restart`, `sse.comment` |
 
 ## Source files
@@ -17,10 +18,10 @@ The [shared module list](../../stdlib/modules/shared_modules.rv) connects this s
 
 ## Tests
 
-[`stdlib.sse`](../../tests/contracts/stdlib/sse.rv)
+[`stdlib.sse`](../../tests/contracts/stdlib/sse.rv) and [`stdlib.event_feed`](../../tests/contracts/stdlib/event_feed.rv)
 
 Run from the repository root after building stage 2.
 
 ```sh
-python3 tools/contracts.py stdlib.sse --stage 2
+python3 tools/contracts.py stdlib.sse stdlib.event_feed --stage 2
 ```

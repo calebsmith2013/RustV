@@ -96,3 +96,89 @@ Encode a retry delay from 0 to 2,147,483,647 milliseconds.
 ### `sse.retry_ms`
 
 Read the optional delay from a completed `retry` line. Empty, non-decimal and out-of-range values are ignored. Choose a reconnect policy in the caller. The decoder performs no waiting or I/O.
+
+## Keep a bounded history
+
+A publisher assigns a sequence number to each complete event. A reader
+holds the last ID it processed. Here the first event falls out of a
+two-event history. A returning reader receives a reset, then resumes at
+the oldest remaining event.
+
+```rustv playground
+use std sse;
+
+fn main() -> result<unit> {
+    let mut log = sse.history("pier",2,1024)?;
+    for value in ["low","rising","high"] {
+        log = sse.publish(log,"tide",value)?;
+    }
+    let window = sse.retention(log);
+    print(f"{window.events} events through {window.latest}");
+    let old = "pier:0";
+    if !sse.valid_cursor(old) { return err("invalid cursor"); }
+    let gap = sse.replay(log,old,2)?;
+    if gap.reset { print("reset at "+gap.cursor); }
+    let page = sse.replay(log,gap.cursor,2)?;
+    let batch = sse.feed(sse.decoder(1024,gap.cursor)?,page.data)?;
+    for event in batch.events { print(event.id+" "+event.data); }
+    ok(())
+}
+```
+
+```text
+2 events through pier:3
+reset at pier:1
+pier:2 rising
+pier:3 high
+```
+
+### `sse.history`
+
+Choose a publisher name of 1 to 64 ASCII letters, digits, hyphens or
+underscores. Use a different name for each independent history, including
+after a restart. For example, [Harbor Watch](../../examples/web/harbor.rv)
+uses `uuid.simple(uuid.v4())` at startup. Set a count of 1 to 16,384 events
+and a byte budget from 1 byte to 16 MiB. The budget counts encoded frames,
+including field names, line endings and IDs. Keeping older snapshots
+alive retains their storage too.
+
+### `sse.publish`
+
+Return an updated history. The first ID is the publisher name followed
+by `:1`. After [encoding](#send-a-sequence), drop whole events from the
+oldest end until both limits hold. A single event that cannot fit fails.
+The kind `reset` is reserved. An invalid event or exhausted sequence
+leaves the previous history available and consumes no ID.
+
+### `sse.retention`
+
+Report the event count, encoded bytes, latest ID and the cursor
+immediately before the oldest event. Both cursors end in `:0` on a new
+history. Passing `before` to `sse.replay` includes the oldest retained
+event. Passing `latest` returns an empty page immediately. Reuse the cursor with a newer snapshot to read further events.
+
+### `sse.valid_cursor`
+
+Accept the empty initial cursor or a publisher name, one colon and a
+canonical unsigned decimal `int`. Zero is valid. A sign, leading zero
+on a longer number, extra field or overflow is invalid. This checks
+syntax only. The [general decoder](#send-a-sequence) also supports
+other event IDs.
+
+### `sse.replay`
+
+Request 1 to 16,384 events **after** the supplied cursor. An empty
+cursor starts with the oldest retained event. The returned
+[Replay](../api-types.md#ssereplay) holds at most 1 MiB and ends at an
+event boundary. Use `more` to decide whether another page is ready.
+An idle read returns empty bytes and preserves the cursor.
+
+A cursor from a different publisher, from the future or older than
+`before` returns one `reset` frame. Its ID is `before`, its data is
+`history changed` and its ordinary event count is zero. Discard any
+partial view and replay from that ID. If every change matters, reload
+a complete application snapshot before applying further updates.
+Malformed cursors return an error.
+
+A browser can reconnect using its last dispatched ID with
+[http_stream.subscribe](http_stream.md#follow-a-live-publisher).

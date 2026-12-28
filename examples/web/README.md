@@ -1,5 +1,10 @@
 # Web applications
 
+[Harbor Watch](harbor.rv) shares a live tide gauge with HTML dashboards
+and resumable server-sent event subscribers. Run
+`rustv run examples/web/harbor.rv` and follow the
+[reconnect exercise](../../docs/web-forms.md#follow-a-live-tide-gauge).
+
 [Print Quote](print_quote.rv) tries a price, an empty order and a batch
 limit against a local JSON service. Run `rustv run examples/web/print_quote.rv`
 for the round trip or add `-- serve` for a live OpenAPI document. See

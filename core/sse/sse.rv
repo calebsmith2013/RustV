@@ -214,3 +214,114 @@ fn retry(int milliseconds) -> result<bytes> {
     if milliseconds > 2147483647 { return err("retry time too large"); }
     ok(encoding.bytes(f"retry: {milliseconds}\n\n"))
 }
+
+// Store encoded frames once. The newest sequence number also gives the
+// next write slot. A saved History is an independent, immutable snapshot.
+eq struct History(private text stream, private int capacity, private int budget,
+    private int sequence, private int count, private int used, private list<bytes> slots);
+eq struct Retention(text before, text latest, int events, int bytes_used);
+eq struct Replay(bytes data, text cursor, int count, bool reset, bool more);
+
+// Keep the publisher name short enough for an ASCII Last-Event-ID header.
+// A new generation needs its own name, even if a process restarts at one.
+fn _stream_name(text name) -> bool {
+    let n = text.byte_len(name);
+    if n == 0 || n > 64 { return false; }
+    for i in 0..n {
+        let c = text_byte_at(name,i);
+        if !(c >= 48 && c <= 57) && !(c >= 65 && c <= 90) &&
+            !(c >= 97 && c <= 122) && c != 45 && c != 95 { return false; }
+    }
+    true
+}
+
+// Parse a complete nonempty cursor. Round-tripping the number rejects
+// alternative spellings of zero, leading plus signs and padding.
+fn _position(text cursor) -> option<(text,int)> {
+    if text.byte_len(cursor) > 85 { return none(); }
+    let parts = text_split(cursor,":");
+    if list_len(parts) != 2 || !_stream_name(parts[0]) { return none(); }
+    let ok(at) = parse_int(parts[1]) else { return none(); };
+    if int_text(at) != parts[1] { return none(); }
+    some((parts[0],at))
+}
+
+// An empty cursor opens a new subscription. Other values must have the
+// canonical stream:sequence spelling used by history and replay.
+fn valid_cursor(text cursor) -> bool {
+    cursor == "" || is_some(_position(cursor))
+}
+
+// Start a publisher with space for 1 to 16,384 events and an encoded
+// budget of 1 byte to 16 MiB. Allocate slots as the first events arrive.
+fn history(text stream, int max_events, int max_bytes) -> result<History> {
+    if !_stream_name(stream) || max_events == 0 || max_events > MAX_BATCH ||
+        max_bytes == 0 || max_bytes > 16777216 { return err("invalid SSE history settings"); }
+    ok(History(stream,max_events,max_bytes,0,0,0,list<bytes>()))
+}
+
+// Encode the publisher and sequence number once in canonical decimal.
+fn _cursor(text stream, int number) -> text { stream+":"+int_text(number) }
+
+// Return the cursor just before the oldest retained event, the newest
+// cursor and the current event and encoded-byte counts.
+fn retention(History log) -> Retention {
+    Retention(_cursor(log.stream,log.sequence-log.count),_cursor(log.stream,log.sequence),
+        log.count,log.used)
+}
+
+// Assign the next ID and append a complete frame. Reserve "reset" for
+// gaps. Finish all fallible checks before evicting an older event.
+fn publish(mut History log, text kind, text data) -> result<History> {
+    if kind == "reset" { return err("reserved SSE history event type"); }
+    if log.sequence == 18446744073709551615 { return err("SSE sequence exhausted"); }
+    let id = _cursor(log.stream,log.sequence+1);
+    let frame = block(kind,data,some(id))?;
+    let size = buf.len(frame);
+    if size > log.budget { return err("event exceeds SSE history byte budget"); }
+    while log.count == log.capacity || size > log.budget-log.used {
+        let first = (log.sequence-log.count)%log.capacity;
+        log.used -= buf.len(log.slots[first]);
+        log.slots[first] = b"";
+        log.count -= 1;
+    }
+    let slot = log.sequence%log.capacity;
+    if slot == list_len(log.slots) { push(log.slots,frame); }
+    else { log.slots[slot] = frame; }
+    log.sequence += 1;
+    log.count += 1;
+    log.used += size;
+    ok(log)
+}
+
+// Deliver complete frames after the cursor, up to one HTTP chunk (1 MiB).
+// A lost position returns a reset on its own. Its ID is the position
+// immediately before the retained window, so the next read can resume.
+fn replay(History log, text cursor, int maximum) -> result<Replay> {
+    if maximum == 0 || maximum > MAX_BATCH { return err("invalid SSE replay count"); }
+    let before = log.sequence-log.count;
+    let mut at = before;
+    if cursor != "" {
+        let (name,value) = option_ok_or(_position(cursor),"invalid SSE history cursor")?;
+        if name != log.stream || value < before || value > log.sequence {
+            let first = _cursor(log.stream,before);
+            let frame = block("reset","history changed",some(first))?;
+            return ok(Replay(frame,first,0,true,log.count > 0));
+        }
+        at = value;
+    }
+    let mut parts = list<bytes>();
+    let mut used = 0;
+    while at < log.sequence && list_len(parts) < maximum {
+        let part = log.slots[at%log.capacity];
+        let size = buf.len(part);
+        if size > MAX_EVENT-used { break; }
+        push(parts,part);
+        used += size;
+        at += 1;
+    }
+    // A comment never commits an ID. Keep the empty cursor until the
+    // first event, including across an initially empty history.
+    let next = if used == 0 { cursor } else { _cursor(log.stream,at) };
+    ok(Replay(buf.join(parts,b""),next,list_len(parts),false,at < log.sequence))
+}

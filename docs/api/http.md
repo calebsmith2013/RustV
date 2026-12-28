@@ -659,6 +659,11 @@ Parse a buffered form with limits on the number of parts and the bytes in each p
 
 ## Read an event stream
 
+For a live server, pass [http_stream.subscribe](http_stream.md#follow-a-live-publisher)
+to a content handler. The [gauge example](../web-forms.md#follow-a-live-tide-gauge)
+serves one publisher to multiple clients. The finite reply below sends
+a complete batch.
+
 Read a server-sent event stream in small chunks. A read may consume data without completing an event. Keep reading until `none()` and carry the decoder forward on each successful read.
 
 ```rustv

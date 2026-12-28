@@ -79,6 +79,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.https": ("http", "net", "mysql", "postgres"),
     "stdlib.http_cache": ("http",),
     "stdlib.http_content": ("http", "http_stream"),
+    "stdlib.event_feed": ("sse", "http_stream"),
     "stdlib.http_fetch": ("http",),
     "stdlib.http_service": ("http",),
     "stdlib.http_store": ("http", "http_stream"),

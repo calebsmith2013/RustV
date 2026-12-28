@@ -1715,6 +1715,20 @@ batch. One client deadline covers the entire event stream. Run
 `build/rustv1 run examples/web/fieldbook.rv` and follow the
 [upload and reconnect checks](../docs/web-forms.md).
 
+`core/sse/sse.rv` stores whole encoded frames in circular slots.
+Eviction clears the slot even when the byte cap is reached before the
+count cap. Always change the publisher name when restarting the sequence.
+`core/http/http_content.rv` keeps the cursor inside each returned frame.
+Send one reset at the position just before the oldest retained event so
+a disconnect during the recovery page can resume. An idle comment leaves
+the ID unchanged. Keep the SSE playground sources paired with
+`core/runtime/source_playground.rv` in `tools/build_docs.py` for UTF-8
+byte offsets. Run `python3 tools/contracts.py stdlib.event_feed
+stdlib.sse stdlib.http_stream stdlib.http_content stdlib.http --stage 2`
+for the frame model and a held subscriber on a loopback server, then
+`build/rustv1 test examples/web/harbor.rv`. Check two clients with
+[Harbor Watch](../docs/web-forms.md#follow-a-live-tide-gauge).
+
 The fixed server uses `_decoder` with the listener limit. The public
 streaming decoder keeps its 16 MiB maximum. Check decimal length overflow
 before multiplying, even at the native maximum. The loopback package

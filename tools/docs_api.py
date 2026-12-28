@@ -287,7 +287,7 @@ READ_ONLY = {"autodiff": ("Carry",),
              "vision": ("Plan", "Component", "Segments", "Assignment"),
              "strokes": ("Hit",),
              "dsp": ("Response", "Block", "AudioBlock"),
-             "packed": ("Field",), "multipart": ("Batch", "Piece"), "sse": ("Batch",), "regex": ("Match",), "storage": ("Save",),
+             "packed": ("Field",), "multipart": ("Batch", "Piece"), "sse": ("Batch", "Replay", "Retention"), "regex": ("Match",), "storage": ("Save",),
              "terminal": ("Colors", "Size"), "text": ("SplitPair",),
              "url": ("Ip", "Network"), "uuid": ("Timestamp",), "wav": ("Info",), "xml": ("Item",)}
 

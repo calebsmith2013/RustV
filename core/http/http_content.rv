@@ -5,17 +5,23 @@ use std bytes as buf;
 use std encoding;
 use std text;
 use std webapp;
+use std sse;
 
 eq struct Resource(text media, int size, text tag, option<int> modified, bool unique_second);
 struct Reader(fn(int,int) -> result<bytes> read);
 struct Producer(fn(int) -> result<option<bytes>> produce);
 struct Handler(fn(Request) -> result<Content> respond);
+// Read a publisher snapshot when the previous write has finished. The
+// cursor and read index belong to this connection, even if callbacks
+// are shared across many peers.
+struct Subscription(fn(text,int) -> result<option<sse.History>> read);
+struct _Feed(Subscription source, text cursor, int maximum);
 // The handler creates one sink per accepted set of headers. A sink can
 // own a staged writer or an incremental parser for that request alone.
 struct UploadSink(fn(bytes) -> result<unit,int> write, fn(Request) -> result<Content> finish);
 struct UploadHandler(fn(Request) -> result<UploadSink,int> accept);
 struct Content(private Reply response, private bool suppress, private int first, private option<int> count,
-    private option<Reader> reader, private option<Producer> producer);
+    private option<Reader> reader, private option<Producer> producer, private option<_Feed> feed);
 struct Frame(bytes data, private Content source, private int cursor, private bool done);
 
 const _BLOCK_BYTES = 65536;
@@ -24,13 +30,27 @@ const _MULTI_LIMIT = 4194304;
 // Prepare a nonstreaming reply.
 fn fixed(Reply response) -> result<Content> {
     if streaming(response) { return err("a streaming reply needs a producer"); }
-    ok(Content(response,false,0,none(),none(),none()))
+    ok(Content(response,false,0,none(),none(),none(),none()))
 }
 
 // Pair a streaming reply with a producer.
 fn chunks(Reply response, Producer producer) -> result<Content> {
     if !streaming(response) { return err("a chunk producer needs a streaming reply"); }
-    ok(Content(response,false,0,none(),none(),some(producer)))
+    ok(Content(response,false,0,none(),none(),some(producer),none()))
+}
+
+// Start a bounded server-sent event subscription. Check the method and
+// Last-Event-ID before sending headers or calling application code.
+fn subscribe(Request request, int maximum, Subscription source) -> result<Content> {
+    if maximum == 0 || maximum > 16384 { return err("invalid SSE replay count"); }
+    if request.method != "GET" && request.method != "HEAD" {
+        return fixed(with_header(reply(405,"text/plain",b"")?,"Allow","GET, HEAD")?);
+    }
+    let ids = headers(request,"last-event-id");
+    let cursor = option_unwrap_or(list_first(ids),"");
+    if list_len(ids) > 1 || !sse.valid_cursor(cursor) { return fixed(reply(400,"text/plain",b"")?); }
+    let feed = _Feed(source,cursor,maximum);
+    ok(Content(events()?,request.method == "HEAD",0,none(),none(),none(),some(feed)))
 }
 
 // Add an application header to prepared content.
@@ -65,13 +85,24 @@ fn _exact(Reader reader, int first, int count) -> result<bytes> {
 // reply is complete.
 fn next(Frame frame) -> result<option<Frame>> {
     if frame.done { return ok(none()); }
-    let source = frame.source;
+    let mut source = frame.source;
     if let some(length) = source.count {
         let left = length-frame.cursor;
         let n = if left < _BLOCK_BYTES { left } else { _BLOCK_BYTES };
         let reader = option_ok_or(source.reader,"missing range reader")?;
         let data = _exact(reader,source.first+frame.cursor,n)?;
         return ok(some(Frame(data,source,frame.cursor+n,n == left)));
+    }
+    if let some(feed) = source.feed {
+        let some(snapshot) = feed.source.read(feed.cursor,frame.cursor)? else {
+            return ok(some(Frame(finish(),source,0,true)));
+        };
+        let page = sse.replay(snapshot,feed.cursor,feed.maximum)?;
+        let data = if buf.len(page.data) == 0 { sse.comment("keepalive")? } else { page.data };
+        // A failed read or write can only drop this peer's frame. Other
+        // readers resume independently from their last complete event.
+        source.feed = some(_Feed(feed.source,page.cursor,feed.maximum));
+        return ok(some(Frame(chunk(data)?,source,frame.cursor+1,false)));
     }
     let producer = option_ok_or(source.producer,"missing chunk producer")?;
     let some(data) = producer.produce(frame.cursor)? else {
@@ -237,7 +268,7 @@ fn _read_content(Request request, Resource info, int code, _Span span, Reader re
     if code == 206 {
         response = with_header(response,"Content-Range",_content_range(span,info.size))?;
     }
-    ok(Content(response,request.method == "HEAD",span.first,some(span.end-span.first),some(reader),none()))
+    ok(Content(response,request.method == "HEAD",span.first,some(span.end-span.first),some(reader),none(),none()))
 }
 
 // Choose a response for an existing resource. Pass the request, metadata, current Unix seconds

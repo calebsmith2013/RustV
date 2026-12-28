@@ -1239,6 +1239,7 @@ args	http_stream.Reader	read
 args	http_stream.Rejections	respond
 args	http_stream.Resource	media	size	tag	modified	unique_second
 args	http_stream.Service	respond	produce
+args	http_stream.Subscription	read
 args	http_stream.Summary	accepted	completed	rejected	failed	cancelled
 args	http_stream.UploadHandler	accept
 args	http_stream.UploadSink	write	finish
@@ -1271,6 +1272,7 @@ args	http_stream.response_headers	head	name
 args	http_stream.start	response	head	unix_seconds
 args	http_stream.stream	status	media
 args	http_stream.streaming	response
+args	http_stream.subscribe	request	maximum	source
 args	http_stream.trailers	request
 args	http_stream.tus_confirm	status	expected	values
 args	http_stream.tus_create	head	limit
@@ -2814,10 +2816,15 @@ args	sse.comment	value
 args	sse.decoder	max_event_bytes	last_id
 args	sse.encode	events
 args	sse.feed	state	chunk
+args	sse.history	stream	max_events	max_bytes
 args	sse.last_id	state
+args	sse.publish	log	kind	data
+args	sse.replay	log	cursor	maximum
 args	sse.restart	state
+args	sse.retention	log
 args	sse.retry	milliseconds
 args	sse.retry_ms	state
+args	sse.valid_cursor	cursor
 args	stats.Line	intercept	slope	r_squared
 args	stats.accumulate	table	rows
 args	stats.add	series	value

@@ -621,6 +621,13 @@ Metadata for a [download](api/http_stream.md#resume-a-download). Use whole Unix 
 
 A random-access source. The `fn(int, int) -> result<bytes> read` callback receives a byte offset and an exact count.
 
+### `http_stream.Subscription`
+
+The callback `fn(text, int) -> result<option<sse.History>> read`
+takes this subscriber's cursor and read index. Return the latest
+snapshot or finish a [live feed](api/http_stream.md#follow-a-live-publisher)
+with `ok(none())`.
+
 ### `http_stream.Producer`
 
 One stream's `fn(int) -> result<option<bytes>> produce` callback. It receives a zero-based chunk index.
@@ -676,6 +683,23 @@ Opaque incremental event state. Read the committed ID and retry interval with `s
 ### `sse.Batch`
 
 The `sse.Decoder next` and all complete `list<sse.Event> events` from the read, in order.
+
+### `sse.History`
+
+Opaque [bounded event history](api/sse.md#keep-a-bounded-history) with
+a publisher name, count and byte limits. Keep the result of each
+successful `sse.publish`.
+
+### `sse.Retention`
+
+The oldest starting position is `text before` and the newest event ID
+is `text latest`. Current usage is `int events` and `int bytes_used`.
+
+### `sse.Replay`
+
+The encoded `bytes data` contains `int count` ordinary events or a
+single reset when `bool reset` is true. Use `text cursor` after processing
+the whole page. A true `bool more` means the snapshot has another page.
 
 ### `webapp.Location`
 

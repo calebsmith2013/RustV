@@ -1230,6 +1230,11 @@ Integrity	stdlib.websocket	test_websocket_round_trip	net.ws_accept net.ws_binary
 Integrity	stdlib.websocket	test_websocket_fragments	net.ws_receive net.ws_accept	Check fragments, control messages and reconstructed payloads on loopback
 Input	stdlib.websocket	test_websocket_close_and_refusal	net.ws_receive net.ws_accept	Check close replies and refusal of malformed client frames
 Integrity	stdlib.wire	test_wire_generated_inputs	wire.crc16 wire.decoder wire.extend_crc16 wire.feed wire.finish wire.frame wire.pending wire.stuff wire.unstuff	Round trip split COBS and SLIP frames and bound pending bytes after arbitrary input
+Integrity	stdlib.event_feed	test_feed_window	sse.history sse.publish sse.retention sse.replay sse.feed sse.last_id	Compare counted and byte-limited rings against independently encoded chronological lists and preserved snapshots
+Integrity	stdlib.event_feed	test_feed_resumption	sse.replay sse.last_id sse.feed	Reset foreign, expired and future positions and deliver the first retained event exactly once
+Limits	stdlib.event_feed	test_feed_limits	sse.valid_cursor sse.replay	Reject malformed and overflowing cursor values and accept canonical decimal identifiers
+Concurrency	stdlib.event_feed	test_feed_peers	http_stream.subscribe http_stream.begin http_stream.next	Interleave independent peers, an idle comment, resumed events and the terminal chunk
+Limits	stdlib.event_feed	test_feed_rejections	http_stream.subscribe http_stream.next	Reject malformed or duplicate cursor headers and invalid page counts before reading, suppress HEAD and propagate read failures
 Integrity	stdlib.sse	test_sse_generated_roundtrip	sse.block sse.comment sse.decoder sse.encode sse.feed sse.last_id sse.restart sse.retry sse.retry_ms	Compare split and contiguous events, normalized data, retry delays and ID resets
 Limits	stdlib.sse	test_sse_generated_byte_budgets	sse.decoder sse.feed sse.last_id sse.restart	Count multibyte fields and check that interrupted IDs remain uncommitted
 Limits	stdlib.sse	test_sse_bounded_output	sse.feed sse.last_id	Include inherited IDs in each read budget and let split batches recover the output space

@@ -238,6 +238,7 @@ http_stream	Resource	-	eq
 http_stream	Response	-	eq
 http_stream	ResponseHead	-	eq
 http_stream	Service	-	none
+http_stream	Subscription	-	none
 http_stream	Summary	-	eq
 http_stream	Upload	-	eq
 http_stream	UploadHandler	-	none
@@ -569,6 +570,9 @@ sqlite_store	Receipt	-
 sse	Batch	-	eq
 sse	Decoder	-	eq
 sse	Event	-	eq
+sse	History	-	eq
+sse	Replay	-	eq
+sse	Retention	-	eq
 stats	Column	-	none
 stats	Frequency	-	none
 stats	Line	-	eq

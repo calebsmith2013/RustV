@@ -206,6 +206,7 @@ record	http_stream.Resource	text media	int size	text tag	option<int> modified	bo
 record	http_stream.Response	http_stream.ResponseHead head	list<http_stream.ResponseHead> interim	bytes body	list<(text, text)> trailers
 record	http_stream.ResponseHead	text version	int status	text reason	list<(text, text)> fields
 record	http_stream.Service	fn(http_stream.Request) -> result<http_stream.Reply> respond	fn(http_stream.Request, int) -> result<option<bytes>> produce
+record	http_stream.Subscription	fn(text, int) -> result<option<sse.History>> read
 record	http_stream.Summary	int accepted	int completed	int rejected	int failed	int cancelled
 record	http_stream.Upload	int limit	int offset	option<int> length	text metadata
 record	http_stream.UploadHandler	fn(http_stream.Request) -> result<http_stream.UploadSink, int> accept
@@ -496,6 +497,9 @@ record	sqlite_store.Receipt	list<int> changes	list<json.Value> last_insert_ids	i
 record	sse.Batch	sse.Decoder next	list<sse.Event> events
 record	sse.Decoder
 record	sse.Event	text kind	text data	text id
+record	sse.History
+record	sse.Replay	bytes data	text cursor	int count	bool reset	bool more
+record	sse.Retention	text before	text latest	int events	int bytes_used
 record	stats.Column	text kind	int count	int missing	option<int> min_length	option<int> max_length	option<bytes> minimum	option<bytes> maximum	option<text> sum	option<f64> mean	option<f64> variance	option<f64> stddev	option<f64> median	option<bytes> mode	option<int> distinct
 record	stats.Frequency	bytes value	int count
 record	stats.Line	f64 intercept	f64 slope	option<f64> r_squared
