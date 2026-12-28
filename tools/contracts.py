@@ -1187,6 +1187,22 @@ def git_fixture(root):
         '[core]\n\tbare = false\n[remote "origin"]\n\turl = ../history.git\n', encoding="ascii")
     (checkout / "untracked").write_bytes(b"local\n")
 
+    # A separate pair keeps the single-checkout tests independent.
+    # Register both a detached view and a stale entry with no checkout.
+    group = root.parent / "linked-checkouts"
+    common = group / "primary/.git"
+    shutil.copytree(checkout / ".git", common)
+    for name in ("linked view", "removed"):
+        record = common / "worktrees" / name
+        record.mkdir(parents=True)
+        target = group / name / ".git"
+        (record / "commondir").write_bytes(b"../..\n")
+        (record / "HEAD").write_bytes(commit.hex().encode("ascii") + b"\n")
+        (record / "gitdir").write_bytes((target.resolve().as_posix() + "\n").encode())
+        if name == "linked view":
+            target.parent.mkdir()
+            target.write_bytes(("gitdir: " + record.resolve().as_posix() + "\n").encode())
+
     # Keep the index, HEAD and worktree versions of z different. Stage
     # three sides of d/a with identical names to exercise an empty suffix.
     staged = root.parent / "staged-checkout"
@@ -1421,6 +1437,7 @@ def run_batch(suites, args, measurement=None, root=ROOT):
             env["RUSTV_CONTRACT_GIT"] = str(work / "history.git")
             env["RUSTV_CONTRACT_STAGED"] = str(work / "staged-checkout")
             env["RUSTV_CONTRACT_CHECKOUT"] = str(work / "dirty-checkout")
+            env["RUSTV_CONTRACT_LINKED"] = str(work / "linked-checkouts")
             env["RUSTV_CONTRACT_FORWARD"] = str(work / "forward-checkout")
             env["RUSTV_CONTRACT_ORIGIN"] = (work / "history.git").resolve().as_uri()
             env["RUSTV_CONTRACT_BACKUP"] = (work / "mirror.git").resolve().as_uri()

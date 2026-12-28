@@ -941,6 +941,29 @@ fn test_worktree_registration_order() -> result<unit> {
     })
 }
 
+fn test_linked_checkout_names() -> result<unit> {
+    let some(group) = env.path("RUSTV_CONTRACT_LINKED") else { return err("missing linked checkout"); };
+    let primary = fs.join(group,"primary");
+    let linked = fs.join(group,"linked view");
+    trials(|n| {
+        let site = if n%2==0 { primary } else { linked };
+        let repo = git.open(site)?;
+        let current = git.commit(repo)?;
+        let short = current[..12];
+        let entries = git.worktrees(site)?;
+        test.equal(list_len(entries),2);
+        test.equal((entries[0].label,entries[0].branch),("main",some("main")));
+        test.equal((entries[1].label,entries[1].branch),(short,some(short)));
+        test.equal(git.head_commit(entries[1].root),some(current));
+        let key = if n%3==0 { "d/a" } else { "z" };
+        let prefix = current[..4+n%36];
+        let label = if n%2==0 { "refs//heads/main" } else { "HEAD^{/Fixture}" };
+        test.equal(git.snapshot_text(site,some(prefix),key,6),some("hello\n"));
+        test.equal(git.snapshot_text(site,some(label),key,6),some("hello\n"));
+        ok(())
+    })
+}
+
 fn test_checkout_names_and_sizes() -> result<unit> {
     let some(root) = env.path("RUSTV_CONTRACT_CHECKOUT") else { return err("missing worktree fixture"); };
     trials(|n| {
