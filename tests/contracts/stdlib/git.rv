@@ -2391,19 +2391,24 @@ fn test_git_delta_offsets() -> result<unit> {
 
 fn test_git_header_queries() -> result<unit> {
     trials(|n| {
-        let length = 1048576+n;
+        let length = 1048576 | n;
         let value = encoding.bytes("blob "+int_text(length)+"\0");
         let id = encoding.bytes(text.repeat("A",20));
-        let open = |dir,name,limit| {
+        let read_loose = |dir,name,limit| {
             test.equal((dir,name,limit),("41",text.repeat("41",19),1024));
             some(hex"780100ff0000")
         };
-        test.equal(_loose_size(id,open,|wire| some(value)),some((3,length)));
+        test.equal(_loose_size(id,read_loose,|wire| some(value)),some((3,length)));
         test.equal(_loose_header(value),none::<(int,int)>());
-        test.equal(_loose_size(b"",open,|wire| some(value)),none::<(int,int)>());
+        for boundary in [1152921504606846976,9223372036854775808,18446744073709551615] {
+            let header = encoding.bytes("blob "+int_text(boundary)+"\0");
+            test.equal(_loose_size(id,read_loose,|wire| some(header)),some((3,boundary)));
+        }
+        test.equal(_loose_size(b"",read_loose,|wire| some(value)),none::<(int,int)>());
         test.equal(_loose_size(id,|d,f,cap| some(b"xxxxxx"),|wire| some(value)),none::<(int,int)>());
-        for invalid in [b"blob 00\0",b"blob 18446744073709551616\0",b"tree 9",b"blob a\0"] {
-            test.equal(_loose_size(id,open,|wire| some(invalid)),none::<(int,int)>());
+        for invalid in [b"blob 00\0",b"blob 18446744073709551616\0",
+                        b"blob 184467440737095516150\0",b"tree 9",b"blob a\0"] {
+            test.equal(_loose_size(id,read_loose,|wire| some(invalid)),none::<(int,int)>());
         }
         ok(())
     })

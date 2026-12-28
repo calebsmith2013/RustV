@@ -51,9 +51,11 @@ fn _loose_fields(bytes image) -> option<(int,int,int)> {
             return some((kind,length,at+1));
         }
         if c<48 || c>57 || (at>start && length==0) { return none(); }
-        length = length*10+(c-48);
-        // Bound the next decimal step before multiplication can overflow.
-        if length>0x0fffffffffffffff { return none(); }
+        // A header-only lookup can report any representable object length.
+        // Reject the overflowing digit before multiplying or adding it.
+        let digit = c-48;
+        if length>(18446744073709551615-digit)/10 { return none(); }
+        length = length*10+digit;
     }
     none()
 }

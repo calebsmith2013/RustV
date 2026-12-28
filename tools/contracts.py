@@ -239,7 +239,9 @@ COMPANIONS = {
         "regex_filter", "regex_runs", "regex_api", "regex_rewrite",
     ),
     "stdlib.lfs": ("lfs_checkout",),
-    "stdlib.git": ("git_records", "git_tree", "git_transport", "git_status", "git_update", "git_ancestry", "git_commit", "git_index", "git_tag", "git_storage", "git_pack", "git_history"),
+    # The Git suite calls private object readers as well as the public SDK.
+    # Match the API inventory when a reader moves to its own source file.
+    "stdlib.git": tuple(path.stem for module, path in docs_api.rustv_sources() if module == "git"),
     "stdlib.hash": ("hash_files",),
     "stdlib.postgres_bytes": ("postgres_auth",),
     "stdlib.process": ("process_io",),
