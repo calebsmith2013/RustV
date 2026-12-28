@@ -898,7 +898,20 @@ Security	stdlib.http	test_http_unfinished_requests	http.serve_streams http.serve
 Concurrency	stdlib.http	test_generated_upload_sinks	http.serve_uploads http.serve_uploads_with	Compare acknowledged, refused and failed uploads with byte counts and sink completion
 Limits	stdlib.http	test_http_bounded_serving	http.listen http.open http.request http.send http.serve	Accept an exact-size body, reject one extra byte, mask handler errors and stop after three requests
 Integrity	stdlib.http_fetch	test_fetch_query_values	http.header_values http.query http.read_text	Preserve the original URL when adding repeated escaped fields and compare header values and decoded text
+Limits	stdlib.http_content	test_download_no_body	http_stream.download http_stream.field	Keep the full file length on HEAD without reading the source
+Integrity	stdlib.http_content	test_download_preconditions	http_stream.download	Evaluate validators before an out-of-bounds range
+Integrity	stdlib.http_content	test_download_range_validator	http_stream.download	Return the whole body for a weak or changed If-Range validator
+Limits	stdlib.http_content	test_download_ranges	http_stream.download	Merge two overlapping intervals once and reject a range starting at EOF
+Limits	stdlib.http_content	test_download_bounded_reads	http_stream.begin http_stream.next http_stream.download	Read above 4 GiB and reject short or long final blocks
+Integrity	stdlib.http_content	test_download_frame_kinds	http_stream.fixed http_stream.chunks http_stream.reply http_stream.start http_stream.stream	Compare fixed and chunked binary responses with and without a body
+Security	stdlib.http_content	test_download_file_identity	http.file_content http_stream.begin http_stream.next	Reject pending reads after a same-length file replacement
+Integrity	stdlib.http_content	test_download_socket	http.serve_content http.file_content http_stream.chunks http_stream.download http_stream.events http_stream.field http_stream.fixed http_stream.reply	Compare loopback file, memory, event and missing responses
 Limits	stdlib.http_content	test_download_generated_files	http.file_content http.serve_content	Refuse a mismatched file length and return the selected bytes from a single served request
+Integrity	stdlib.http_store	test_store_fragments	http.tus_store	Read exactly two bytes across the boundary between committed fragments
+Integrity	stdlib.http_store	test_store_competing_writers	http.tus_store	Keep the first committed body when the second writer finishes late
+Limits	stdlib.http_store	test_store_refusals	http.tus_store	Reject a creation one byte past the store limit without leaving files
+Integrity	stdlib.http_store	test_store_interrupted	http.tus_store	Preserve a deferred length on interruption and refuse an extra byte after retry
+Integrity	stdlib.http_store	test_store_live_race	http.tus_store http.serve_uploads_with	Commit one loopback writer and refuse the other before a stale retry sends data
 Integrity	stdlib.http_store	test_store_resumed_ranges	http.tus_store	Keep committed offsets unchanged on broken continuations and serve exact ranges after resuming
 Limits	stdlib.http_content	test_download_generated_intervals	http_stream.begin http_stream.download http_stream.next http_stream.parse	Compare bounded reader output with selected intervals and suffixes
 Integrity	stdlib.http_content	test_download_generated_parts	http_stream.download http_stream.next	Preserve part order and fall back to the original file on ambiguous boundaries
@@ -931,6 +944,11 @@ Security	stdlib.http_stream	test_rx_preserve_progress	http_stream.end_response h
 Input	stdlib.http_stream	test_rx_method_and_protocol	http_stream.receive http_stream.receiver http_stream.response	Reject invalid methods, protocol switches and bodies on reset responses
 Integrity	stdlib.http_stream	test_incoming_generated	http_stream.end_request http_stream.incoming http_stream.receive_request	Check offsets and unretained body bytes for each request fragment
 Limits	stdlib.http_stream	test_incoming_chunk_limits	http_stream.end_request http_stream.incoming http_stream.receive_request http_stream.trailers	Bound every payload fragment and validate continuation, trailers and final size
+Limits	stdlib.http_tus	test_tus_receipts	http_stream.tus_resume http_stream.tus_confirm http_stream.response	Reject duplicate offsets and an upload size one byte above the receipt limit
+Integrity	stdlib.http_tus	test_tus_discovery	http_stream.tus_options http_stream.tus_method http_stream.tus_created http_stream.tus_error	Check version negotiation, maximum upload size and the new resource location
+Input	stdlib.http_tus	test_tus_creation_rules	http_stream.tus_encode http_stream.tus_metadata http_stream.tus_create http_stream.tus_head http_stream.tus_restore	Round trip a bounded metadata key and reject a longer one
+Integrity	stdlib.http_tus	test_tus_checks_before_commit	http_stream.tus_patch http_stream.tus_write http_stream.tus_finish	Require an exact PATCH body and a current offset before commit
+Security	stdlib.http_tus	test_tus_chunked_override	http_stream.tus_method http_stream.tus_write http_stream.tus_finish	Reject an offset trailer and a late method override on a chunked request
 Integrity	stdlib.http_tus	test_tus_generated_resume	http_stream.reply_status http_stream.tus_confirm http_stream.tus_create http_stream.tus_encode http_stream.tus_finish http_stream.tus_head http_stream.tus_metadata http_stream.tus_patch http_stream.tus_patched http_stream.tus_restore http_stream.tus_resume http_stream.tus_write	Compare resumable uploads with split writes, metadata round trips and exact offset receipts
 Limits	stdlib.http_tus	test_tus_counter_limits	http_stream.tus_created http_stream.tus_error http_stream.tus_method http_stream.tus_options http_stream.tus_create http_stream.tus_restore http_stream.tus_resume http_stream.tus_confirm	Enforce upload size and status limits and confirm offsets near the integer maximum
 Limits	kernel.png_deflate	test_kernel_png_deflate	kernel.native.png_layout kernel.native.png_decode	Compare dynamic and stored rows and reject damaged or oversized streams with valid chunk CRCs

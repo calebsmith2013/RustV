@@ -64,6 +64,29 @@ fn store_get(path root, text id, text fields) -> result<wire.Response> {
 }
 
 fn test_store_fragments() -> result<unit> {
+    trials(|n| {
+        let fresh = fs.temporary()?;
+        let length = 2+draw(n,0)%128;
+        let split = 1+draw(n,1)%(length-1);
+        let bytes_in = sample_bytes(n,length);
+        let label = wire.tus_encode([("sample",bytes_in)])?;
+        let address = store_create(fresh.path,f"Upload-Length: {length}\r\nUpload-Metadata: {label}\r\n")?;
+        let prefix = store_piece(address,0,"",bytes_in[..split])?;
+        let receipt = store_do(fresh.path,prefix)?.head;
+        test.expect(wire.tus_confirm(receipt.status,split,|key| wire.response_headers(receipt,key)),
+            "first fragment offset");
+        test.equal(store_inspect(fresh.path,address)?,wire.tus_restore(1048576,split,some(length),label)?);
+        test.equal(store_get(fresh.path,address,"")?.head.status,409);
+        let suffix = store_piece(address,split,"",bytes_in[split..])?;
+        test.equal(store_do(fresh.path,suffix)?.head.status,204);
+        let start = split-1;
+        let selected = store_get(fresh.path,address,f"Range: bytes={start}-{split}\r\n")?;
+        test.equal(selected.head.status,206);
+        test.equal(selected.body,bytes_in[start..split+1]);
+        test.equal(wire.response_header(selected.head,"content-length"),some("2"));
+        ok(())
+    })?;
+
     let tmp = fs.temporary()?;
     let root = tmp.path;
     let metadata = wire.tus_encode([("label",b"../data"),("raw",hex"00ff")])?;
@@ -115,6 +138,26 @@ fn store_contender(path root, text id, bytes payload) -> result<(wire.UploadSink
 }
 
 fn test_store_competing_writers() -> result<unit> {
+    trials(|n| {
+        let fresh = fs.temporary()?;
+        let size = 3+draw(n,0)%128;
+        let at = store_create(fresh.path,f"Upload-Length: {size}\r\n")?;
+        let left = buf.concat(b"L",sample_bytes(n,size-1));
+        let right = buf.concat(b"R",sample_bytes(draw(n,1),size-1));
+        let pair_a = store_contender(fresh.path,at,left)?;
+        let pair_b = store_contender(fresh.path,at,right)?;
+        let (winner,loser,expected) = if n%2 == 0 { (pair_a,pair_b,left) } else { (pair_b,pair_a,right) };
+        let (first,request) = winner;
+        let (second,late) = loser;
+        test.equal(store_inspect(fresh.path,at)?.offset,0);
+        test.equal(store_end(first,request)?.head.status,204);
+        test.equal(store_end(second,late)?.head.status,409);
+        let err(code) = http.tus_store(late,fresh.path,"/files",size) else { return err("reopened stale writer"); };
+        test.equal(code,409);
+        test.equal(store_get(fresh.path,at,"")?.body,expected);
+        ok(())
+    })?;
+
     let tmp = fs.temporary()?;
     let root = tmp.path;
     let id = store_create(root,"Upload-Length: 8\r\n")?;
@@ -147,6 +190,26 @@ fn test_store_competing_writers() -> result<unit> {
 }
 
 fn test_store_refusals() -> result<unit> {
+    trials(|n| {
+        let fresh = fs.temporary()?;
+        let bound = 1+n%1024;
+        let over = bound+1;
+        let too_big = store_request("POST","/files",f"Upload-Length: {over}\r\n",b"")?;
+        let err(status) = http.tus_store(too_big,fresh.path,"/files",bound) else { return err("accepted oversize"); };
+        test.equal(status,413);
+        test.equal(list_len(fs.entries(fresh.path)?),0);
+        let exact = store_request("POST","/files",f"Upload-Length: {bound}\r\n",b"")?;
+        let ok(accepted) = http.tus_store(exact,fresh.path,"/files",bound) else { return err("rejected exact size"); };
+        let created = store_end(accepted,exact)?;
+        test.equal(created.head.status,201);
+        let address = option_ok_or(wire.response_header(created.head,"location"),"no upload ID")?;
+        let changed = store_request("HEAD",address+f"?id={n}","",b"")?;
+        let err(invalid) = http.tus_store(changed,fresh.path,"/files",bound) else { return err("unexpected query"); };
+        test.equal(invalid,404);
+        test.equal(store_inspect(fresh.path,address)?.offset,0);
+        ok(())
+    })?;
+
     let tmp = fs.temporary()?;
     let root = tmp.path;
     let id = store_create(root,"Upload-Length: 0\r\n")?;
@@ -174,6 +237,27 @@ fn test_store_refusals() -> result<unit> {
 }
 
 fn test_store_interrupted() -> result<unit> {
+    trials(|n| {
+        let fresh = fs.temporary()?;
+        let size = 2+draw(n,0)%128;
+        let stop = draw(n,1)%size;
+        let data = sample_bytes(n,size);
+        let address = store_create(fresh.path,"Upload-Defer-Length: 1\r\n")?;
+        let request = store_piece(address,0,f"Upload-Length: {size}\r\n",data)?;
+        let attempt = store_open(fresh.path,request)?;
+        let supply = attempt.write;
+        if stop > 0 { test.expect(is_ok(supply(data[..stop])),"short prefix"); }
+        test.equal(store_end(attempt,request)?.head.status,400);
+        test.equal(store_inspect(fresh.path,address)?,wire.tus_restore(1048576,0,none(),"")?);
+        test.equal(store_do(fresh.path,request)?.head.status,204);
+        test.equal(store_get(fresh.path,address,"")?.body,data);
+        let too_many = store_piece(address,size,"",b"x")?;
+        let err(refused) = http.tus_store(too_many,fresh.path,"/files",1048576) else { return err("byte past end"); };
+        test.equal(refused,413);
+        test.equal(store_get(fresh.path,address,"")?.body,data);
+        ok(())
+    })?;
+
     let tmp = fs.temporary()?;
     let root = tmp.path;
     let id = store_create(root,"Upload-Defer-Length: 1\r\n")?;
@@ -228,6 +312,43 @@ fn store_result(net.Connection peer, int status) -> result<unit> {
 }
 
 fn test_store_live_race() -> result<unit> {
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(listener);
+    trials(|n| {
+        let tmp = fs.temporary()?;
+        let root = tmp.path;
+        let handler = wire.UploadHandler(|req| http.tus_store(req,root,"/files",1048576));
+        let rejected = wire.Rejections(|_,code| wire.tus_error(code));
+        let limits = wire.Limits(3,32,18000,8000,30000);
+        let address = store_create(root,"Upload-Defer-Length: 1\r\n")?;
+        let group: task.Group<result<wire.Summary>> = task.group();
+        task.submit(group,listener,|socket| http.serve_uploads_with(socket,3,limits,task.cancellation(),handler,rejected));
+        let a = store_client(listener,address,0)?;
+        let b = store_client(listener,address,0)?;
+        store_ready(a)?;
+        store_ready(b)?;
+        let (winner,stale) = if n%2 == 0 { (a,b) } else { (b,a) };
+        let data = sample_bytes(n,4);
+        let other = sample_bytes(draw(n,0),4);
+        net.tcp_write(stale,buf.join([b"4\r\n",other,b"\r\n"],b""),5000)?;
+        let cut = 1+draw(n,1)%3;
+        let left = encoding.bytes(f"{cut}\r\n");
+        net.tcp_write(winner,buf.join([left,data[..cut],b"\r\n"],b""),5000)?;
+        test.equal(store_inspect(root,address)?,wire.tus_restore(1048576,0,none(),"")?);
+        let rest = 4-cut;
+        let right = encoding.bytes(f"{rest}\r\n");
+        net.tcp_write(winner,buf.join([right,data[cut..],b"\r\n0\r\n\r\n"],b""),5000)?;
+        store_result(winner,204)?;
+        net.tcp_write(stale,b"0\r\n\r\n",5000)?;
+        store_result(stale,409)?;
+        store_result(store_client(listener,address,0)?,409)?;
+        let exits = task.gather(group)?;
+        test.equal(list_len(exits),1);
+        let _ = exits[0]?;
+        test.equal(store_get(root,address,"")?.body,data);
+        ok(())
+    })?;
+
     let tmp = fs.temporary()?;
     let root = tmp.path;
     let id = store_create(root,"Upload-Defer-Length: 1\r\n")?;

@@ -4522,6 +4522,14 @@ In `http_request.rv` pass lower-case names as the transport does.
 connection per trial. Keep each reader's expected range independent
 of the bytes it returns, including malformed short and long replies.
 
+Run `python3 tools/contracts.py stdlib.http_content stdlib.http_tus stdlib.http_store --stage 2 --seed 1643137 --cases 256 --sdk-coverage --timeout 1800`.
+In the file and store tests, create the temporary directory inside
+each input and run the fixed file examples afterwards. This exercises
+the blocking worker from startup within the measured phase. Opening
+files first can leave `Driver.run` to scheduler timing. In
+`test_store_live_race`, wait for both clients to receive 100 before
+completing either request, then check the late commit and stale retry.
+
 Run `python3 tools/contracts.py stdlib.forms --stage 2 --cases 512 --seed 913658 --sdk-coverage`.
 Run `python3 tools/contracts.py stdlib.forms stdlib.forms_design stdlib.forms_pages stdlib.forms_draft stdlib.forms_review --stage 2 --from-input 0 --cases 112 --sdk-coverage --timeout 1200`.
 The first 110 inputs put each page in focus in designs of two through

@@ -2542,6 +2542,17 @@ overrun must leave the last successful receipt valid. The test downloads
 the complete bytes, reads a range across two parts and requests a range
 beginning just past the final byte.
 
+Run `python3 tools/contracts.py stdlib.http_content stdlib.http_tus stdlib.http_store --stage 2 --from-input 0 --cases 24`.
+Even and odd inputs swap which of two upload clients finishes first.
+Both start at offset zero. After the winner commits, the other client
+and a stale retry must receive 409. The downloaded file must contain
+exactly the winner’s bytes.
+
+The [download cases](../tests/contracts/stdlib/http_content.rv) check
+HEAD and conditional requests, partial reads, and a file replaced with
+one of the same size. An old reader must stop and a fresh reader must
+return the requested range from the new file.
+
 On a loopback listener, the [upload tests](../tests/contracts/stdlib/http.rv)
 check whether the body, refusal and completion callbacks ran. A declared
 length over the limit must stop before the handler. Valid worker and

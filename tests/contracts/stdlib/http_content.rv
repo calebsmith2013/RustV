@@ -82,7 +82,19 @@ fn test_download_no_body() -> result<unit> {
         if is_ok(down.download(a,bad_info,DOWN_DATE,source)) { return err("invalid representation"); }
     }
     if is_ok(down.download(a,info,253402300800,source)) { return err("out of range Date"); }
-    ok(())
+    trials(|n| {
+        let length = 4294967296 + draw(n,0)%1048576;
+        let fields = f"Range: bytes={length}-\r\n";
+        let request = down_request("HEAD",fields)?;
+        let response = down.download(request,down_record(length),DOWN_DATE,down.Reader(down_unread))?;
+        if is_ok(down.field(response,"Content-Length",f"{length}")) { return err("duplicate length"); }
+        let data = down_all(down.field(response,"X-Sample",f"{n}")?,n%2 == 0)?;
+        down_assert(data,"HTTP/1.1 200 OK\r\n")?;
+        down_assert(data,f"Content-Length: {length}\r\n")?;
+        down_assert(data,f"X-Sample: {n}\r\n")?;
+        if down_body(data)? != b"" { return err("unexpected HEAD body"); }
+        ok(())
+    })
 }
 
 fn test_download_preconditions() -> result<unit> {
@@ -128,7 +140,21 @@ fn test_download_preconditions() -> result<unit> {
         down_assert(data,"HTTP/1.1 200 ")?;
         down_assert(data,"\r\n\r\nwave")?;
     }
-    ok(())
+    trials(|n| {
+        let size = 1+draw(n,0)%65536;
+        let verb = if draw(n,1)%2 == 0 { "GET" } else { "HEAD" };
+        let rule = f"If-Match: \"old-{n}\"\r\n";
+        for (condition,status) in [(known,304),(rule+known,412)] {
+            let request = down_request(verb,condition+f"Range: bytes={size}-\r\n")?;
+            let item = down.download(request,down_record(size),DOWN_DATE,down.Reader(down_unread))?;
+            let packet = down_all(item,false)?;
+            down_assert(packet,f"HTTP/1.1 {status} ")?;
+            if down_body(packet)? != b"" || is_some(buf.find(packet,b"Content-Range:")) {
+                return err("range took precedence over a precondition");
+            }
+        }
+        ok(())
+    })
 }
 
 fn test_download_range_validator() -> result<unit> {
@@ -152,7 +178,19 @@ fn test_download_range_validator() -> result<unit> {
         down_assert(data,"HTTP/1.1 200 ")?;
         if is_some(buf.find(data,b"Last-Modified:")) != is_some(stamp) { return err("missing timestamp"); }
     }
-    ok(())
+    trials(|n| {
+        let size = 2+n%257;
+        let sample = sample_bytes(n,size);
+        let at = 1+draw(n,0)%(size-1);
+        let fields = f"Range: bytes={at}-\r\nIf-Range: ";
+        for (tag,status) in [("\"mix,1\"",206),("W/\"mix,1\"",200),(f"\"mix,{size}\"",200)] {
+            let packet = down_sample(fields+tag+"\r\n",sample)?;
+            down_assert(packet,f"HTTP/1.1 {status} ")?;
+            let expected = if status == 206 { sample[at..] } else { sample };
+            if down_body(packet)? != expected { return err("wrong bytes for If-Range"); }
+        }
+        ok(())
+    })
 }
 
 
@@ -192,7 +230,22 @@ fn test_download_ranges() -> result<unit> {
     let fallback = down_sample("Range: bytes=0-159,163-\r\n",encoding.bytes(repeated+" | more"))?;
     down_assert(fallback,"HTTP/1.1 200 OK")?;
     down_assert(fallback,"\r\n\r\n"+repeated+" | more")?;
-    ok(())
+    trials(|n| {
+        let length = 3+n%257;
+        let sample = sample_bytes(n,length);
+        let lo = draw(n,0)%(length-2);
+        let mid = lo+1+draw(n,1)%(length-lo-2);
+        let hi = mid+1+draw(n,2)%(length-mid-1);
+        let fields = f"Range: bytes={mid}-{hi},{lo}-{mid},{length}-\r\n";
+        let merged = down_sample(fields,sample)?;
+        down_assert(merged,f"Content-Range: bytes {lo}-{hi}/{length}\r\n")?;
+        if down_body(merged)? != sample[lo..hi+1] { return err("overlap returned twice"); }
+        let past = down_sample(f"Range: bytes={length}-\r\n",sample)?;
+        down_assert(past,"HTTP/1.1 416 ")?;
+        down_assert(past,f"Content-Range: bytes */{length}\r\n")?;
+        if down_body(past)? != b"" { return err("body past end"); }
+        ok(())
+    })
 }
 
 fn test_download_bounded_reads() -> result<unit> {
@@ -234,7 +287,28 @@ fn test_download_bounded_reads() -> result<unit> {
     let combined = down_all(down.download(multi,down_record(65541),DOWN_DATE,split)?,false)?;
     down_assert(combined,"aaabb\r\n--rustv-byte-range-0")?;
     down_assert(combined,"\r\n\r\nbb\r\n--rustv-byte-range-0--\r\n")?;
-    ok(())
+    trials(|n| {
+        let start = 4294967296+n%65536;
+        let wanted = 1+draw(n,0)%1024;
+        let total = start+wanted;
+        let request = down_request("GET",f"Range: bytes={start}-\r\n")?;
+        for supplied in [wanted-1,wanted,wanted+1] {
+            let read = down.Reader(|at,len| {
+                if at != start || len != wanted { return err("wrong source window"); }
+                buffer.fill(supplied,n%256)
+            });
+            let item = down.download(request,down_record(total),DOWN_DATE,read)?;
+            let initial = down.begin(item,false,DOWN_DATE)?;
+            down_assert(initial.data,f"Content-Length: {wanted}\r\n")?;
+            if supplied == wanted {
+                let some(block) = down.next(initial)? else { return err("missing final block"); };
+                if block.data != buffer.fill(wanted,n%256)? || is_some(down.next(block)?) {
+                    return err("wrong final block");
+                }
+            } else if is_ok(down.next(initial)) { return err("wrong source length accepted"); }
+        }
+        ok(())
+    })
 }
 
 fn test_download_frame_kinds() -> result<unit> {
@@ -259,7 +333,28 @@ fn test_download_frame_kinds() -> result<unit> {
     let fail = down.chunks(live,down.Producer(|i| err("stopped")))?;
     if is_ok(down_all(fail,false)) { return err("producer error hidden"); }
     down_all(fail,true)?;
-    ok(())
+    trials(|n| {
+        let length = 1+n%9;
+        let data = sample_bytes(n,length);
+        let reply = down.reply(200,"application/octet-stream",data)?;
+        let stream = down.stream(200,"application/octet-stream")?;
+        let chunks = down.Producer(|i| {
+            if i == 0 { return ok(some(data)); }
+            if i == 1 { return ok(none()); }
+            err("extra producer call")
+        });
+        if is_ok(down.fixed(stream)) || is_ok(down.chunks(reply,chunks)) { return err("source mismatch"); }
+        for only in [true,false] {
+            if down_all(down.fixed(reply)?,only)? != down.start(reply,only,DOWN_DATE+60)? {
+                return err("binary fixed body");
+            }
+            let headers = down.start(stream,only,DOWN_DATE+60)?;
+            let wire = buf.join([encoding.bytes(f"{length}\r\n"),data,b"\r\n0\r\n\r\n"],b"");
+            let expected = if only { headers } else { buf.concat(headers,wire) };
+            if down_all(down.chunks(stream,chunks)?,only)? != expected { return err("binary chunks"); }
+        }
+        ok(())
+    })
 }
 
 
@@ -270,6 +365,28 @@ fn down_write(path file, bytes data) -> result<unit> {
 }
 
 fn test_download_file_identity() -> result<unit> {
+    trials(|n| {
+        let tmp = fs.temporary()?;
+        let file = fs.join(tmp.path,"broadcast");
+        let size = 1+n%1024;
+        let sample = sample_bytes(n,size);
+        down_write(file,sample)?;
+        let old = fs.file_stamp(file)?;
+        let record = down_record(size);
+        let start = draw(n,0)%size;
+        let selected = down_request("GET",f"Range: bytes={start}-\r\n")?;
+        let current = http.file_content(selected,record,file,old)?;
+        let pending = down.begin(current,false,DOWN_DATE)?;
+        let replacement = buffer.fill(size,draw(n,1)%256)?;
+        down_write(file,replacement)?;
+        if is_ok(down.next(pending)) || is_ok(http.file_content(selected,record,file,old)) {
+            return err("same-length replacement reused stale metadata");
+        }
+        let fresh = http.file_content(selected,record,file,fs.file_stamp(file)?)?;
+        if down_body(down_all(fresh,false)?)? != replacement[start..] { return err("reopened file bytes"); }
+        ok(())
+    })?;
+
     let tmp = fs.temporary()?;
     let file = fs.join(tmp.path,"broadcast");
     let data = buffer.fill(131072,11)?;
@@ -308,6 +425,54 @@ fn down_body(bytes data) -> result<bytes> {
 }
 
 fn test_download_socket() -> result<unit> {
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(listener);
+    trials(|n| {
+        let tmp = fs.temporary()?;
+        let file = fs.join(tmp.path,"mix.wav");
+        let size = 1+draw(n,1)%9;
+        let payload = sample_bytes(n,size);
+        down_write(file,payload)?;
+        let identity = fs.file_stamp(file)?;
+        let record = down_record(size);
+        let routes = ["/live","/static","/memory","/missing"];
+        let route = routes[n%4];
+        let target = route+f"?item={n}";
+        let request = down.parse(encoding.bytes(f"GET {target} HTTP/1.1\r\nHost: radio\r\n\r\n"),0)?;
+        if request.path != route || request.query != f"item={n}" { return err("request target"); }
+        let serve = down.Handler(|incoming| {
+            if incoming.path != request.path || incoming.query != request.query { return err("wire target"); }
+            if incoming.path == "/live" {
+                let chunks = down.Producer(|i| if i == 0 { ok(some(payload)) } else { ok(none()) });
+                return down.chunks(down.events()?,chunks);
+            }
+            if incoming.path == "/static" {
+                let item = http.file_content(incoming,record,file,identity)?;
+                return down.field(item,"X-Source","file");
+            }
+            if incoming.path == "/memory" {
+                let read = down.Reader(|at,len| ok(payload[at..at+len]));
+                return down.download(incoming,record,DOWN_DATE,read);
+            }
+            down.fixed(down.reply(404,"text/plain",b"missing")?)
+        });
+        let group: task.Group<result<down.Summary>> = task.group();
+        let limits = down.Limits(1,0,8000,8000,20000);
+        let cancel = task.cancellation();
+        task.submit(group,listener,|socket| http.serve_content(socket,1,limits,cancel,serve));
+        let packet = down_exchange(listener,"GET",target,"")?;
+        let some(done) = task.next_timeout(group,20000)? else { return err("download timed out"); };
+        let some(counts) = done else { return err("no worker result"); };
+        if counts? != down.Summary(1,1,0,0,0) { return err("single request accounting"); }
+        down_assert(packet,if route == "/missing" { "HTTP/1.1 404 " } else { "HTTP/1.1 200 " })?;
+        if route == "/static" { down_assert(packet,"X-Source: file\r\n")?; }
+        let bytes_out = if route == "/live" {
+            buf.join([encoding.bytes(f"{size}\r\n"),payload,b"\r\n0\r\n\r\n"],b"")
+        } else if route == "/missing" { b"missing" } else { payload };
+        if down_body(packet)? != bytes_out { return err("wire download bytes"); }
+        ok(())
+    })?;
+
     let tmp = fs.temporary()?;
     let file = fs.join(tmp.path,"mix.wav");
     let source = buf.concat(buffer.fill(65536,97)?,buf.concat(buffer.fill(65536,98)?,b"end"));
@@ -496,17 +661,17 @@ fn test_download_generated_frames() -> result<unit> {
 // One file and local listener per test. Each input starts a fresh
 // one-connection service and checks both the packet and worker summary.
 fn test_download_generated_files() -> result<unit> {
-    let tmp = fs.temporary()?;
-    let file = fs.join(tmp.path,"sample.bin");
-    let data = sample_bytes(82311,257);
-    let size = buf.len(data);
-    down_write(file,data)?;
-    let stamp = fs.file_stamp(file)?;
-    let info = down_record(size);
-    let handler = down.Handler(|request| http.file_content(request,info,file,stamp));
     let room = net.tcp_listen("127.0.0.1:0")?;
     defer net.listener_close(room);
     trials(|n| {
+        let tmp = fs.temporary()?;
+        let file = fs.join(tmp.path,"sample.bin");
+        let data = sample_bytes(n,257);
+        let size = buf.len(data);
+        down_write(file,data)?;
+        let stamp = fs.file_stamp(file)?;
+        let info = down_record(size);
+        let handler = down.Handler(|request| http.file_content(request,info,file,stamp));
         let at = draw(n,0)%size;
         let last = at + draw(n,1)%(size-at);
         let range = f"Range: bytes={at}-{last}\r\n";

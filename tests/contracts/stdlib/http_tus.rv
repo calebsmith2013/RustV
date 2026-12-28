@@ -51,7 +51,23 @@ fn test_tus_receipts() -> result<unit> {
         let raw = encoding.bytes("HTTP/1.1 204 No Content\r\n"+fields+"\r\n");
         test.expect(!tus_confirm(tus.response(raw,"PATCH",0)?.head,1),"bad PATCH receipt");
     }
-    ok(())
+    trials(|n| {
+        let length = 1+n%8192;
+        let offset = draw(n,0)%(length+1);
+        let prefix = "HTTP/1.1 200 OK\r\nTus-Resumable: 1.0.0\r\n";
+        let fields = f"Upload-Length: {length}\r\nUpload-Offset: {offset}\r\n";
+        let row = tus.response(encoding.bytes(prefix+fields+"\r\n"),"HEAD",0)?.head;
+        let entry = tus_resume(row,length)?;
+        test.equal((entry.offset,entry.length),(offset,some(length)));
+        test.expect(is_err(tus_resume(row,length-1)),"receipt above the local limit");
+        let duplicate = encoding.bytes(prefix+fields+f"Upload-Offset: {offset}\r\n\r\n");
+        let repeated = tus.response(duplicate,"HEAD",0)?.head;
+        test.expect(is_err(tus_resume(repeated,length)),"repeated receipt offset");
+        let patch = "HTTP/1.1 204 No Content\r\nTus-Resumable: 1.0.0\r\n";
+        let reply = tus.response(encoding.bytes(patch+f"Upload-Offset: {offset}\r\n\r\n"),"PATCH",0)?.head;
+        test.expect(tus_confirm(reply,offset) && !tus_confirm(reply,offset+1),"exact acknowledgement");
+        ok(())
+    })
 }
 
 fn test_tus_discovery() -> result<unit> {
@@ -78,7 +94,22 @@ fn test_tus_discovery() -> result<unit> {
         test.equal(tus.response_header(head,"tus-version"),if code == 412 { some("1.0.0") } else { none() });
     }
     test.expect(is_err(tus.tus_error(302)) && is_err(tus.tus_error(600)),"status range");
-    ok(())
+    trials(|n| {
+        let info = tus_reply(tus.tus_options(n)?,"OPTIONS")?;
+        test.equal(tus.response_header(info,"Tus-Max-Size"),some(int_text(n)));
+        let path = f"/up/%E9%9B%AA/{n}";
+        let receipt = tus_reply(tus.tus_created(path)?,"POST")?;
+        test.equal(tus.response_header(receipt,"Location"),some(path));
+        test.expect(is_err(tus.tus_created(path+"%A")),"incomplete path escape");
+        let verb = ["HEAD","POST","PATCH","OPTIONS"][n%4];
+        let valid = tus_request(verb,"",b"")?;
+        test.equal(tus.tus_method(valid),ok(verb));
+        let raw = encoding.bytes(f"HEAD /{n} HTTP/1.1\r\nHost: local\r\nTus-Resumable: 0.{n}\r\n\r\n");
+        test.equal(tus.tus_method(tus.parse(raw,0)?),err(412));
+        let error = tus_reply(tus.tus_error(412)?,"HEAD")?;
+        test.equal(tus.response_header(error,"tus-version"),some("1.0.0"));
+        ok(())
+    })
 }
 
 fn test_tus_creation_rules() -> result<unit> {
@@ -106,7 +137,24 @@ fn test_tus_creation_rules() -> result<unit> {
     }
     test.expect(is_err(tus.tus_encode([("a",b"b"),("a",b"c")])),"duplicate key");
     test.equal(tus.tus_metadata("label /w==,Flag,flag ")?,[("label",hex"ff"),("Flag",b""),("flag",b"")]);
-    ok(())
+    trials(|n| {
+        let size = 1+n%32768;
+        let name = text.repeat("k",1+draw(n,0)%128);
+        let metadata = [(name,sample_bytes(n,n%65)),("empty",b"")];
+        let encoded = tus.tus_encode(metadata)?;
+        test.equal(tus.tus_metadata(encoded)?,metadata);
+        test.expect(is_err(tus.tus_metadata(encoded+","+name)),"duplicate generated key");
+        test.expect(is_err(tus.tus_encode([(text.repeat("x",129),b"v")])),"key length");
+        let fields = f"Upload-Length: {size}\r\nUpload-Metadata: {encoded}\r\n";
+        let request = tus_request("POST",fields,b"")?;
+        test.equal(tus.tus_create(request,size-1),err(413));
+        let row = tus_open(fields,size)?;
+        test.equal(row,tus.tus_restore(size,0,some(size),encoded)?);
+        test.equal(tus_resume(tus_reply(tus.tus_head(row)?,"HEAD")?,size)?,row);
+        let both = tus_request("POST",fields+"Upload-Defer-Length: 1\r\n",b"")?;
+        test.equal(tus.tus_create(both,size),err(400));
+        ok(())
+    })
 }
 
 fn tus_piece(text start, text more, bytes block) -> result<tus.Request> {
@@ -144,7 +192,26 @@ fn test_tus_checks_before_commit() -> result<unit> {
     let close = tus_piece("3","Upload-Length: 3\r\n",b"")?;
     let ok(zero) = tus.tus_patch(later,close) else { return err("deferred close"); };
     test.equal(tus.tus_finish(zero,close),ok(tus.tus_restore(7,3,some(3),"")?));
-    ok(())
+    trials(|n| {
+        let offset = n%32768;
+        let count = 1+draw(n,0)%77;
+        let finish = offset+count;
+        let current = tus.tus_restore(finish,offset,some(finish),"flag")?;
+        let payload = sample_bytes(n,count);
+        let request = tus_piece(int_text(offset),"",payload)?;
+        let ok(start) = tus.tus_patch(current,request) else { return err("valid patch"); };
+        let ok(prefix) = tus.tus_write(start,count-1) else { return err("partial write"); };
+        test.equal(tus.tus_finish(prefix,request),err(400));
+        test.equal(tus.tus_write(prefix,2),err(413));
+        let ok(done) = tus.tus_write(prefix,1) else { return err("remaining byte"); };
+        let changed = buf.concat(payload[..count-1],if payload[count-1]==0 { b"!" } else { hex"00" });
+        test.equal(tus.tus_finish(done,tus_piece(int_text(offset),"",changed)?),err(400));
+        let ok(committed) = tus.tus_finish(done,request) else { return err("patch receipt"); };
+        test.equal(committed,tus.tus_restore(finish,finish,some(finish),"flag")?);
+        test.equal(tus.tus_patch(committed,request),err(409));
+        test.equal(current.offset,offset);
+        ok(())
+    })
 }
 
 fn test_tus_chunked_override() -> result<unit> {
@@ -163,7 +230,32 @@ fn test_tus_chunked_override() -> result<unit> {
         if valid { test.equal(tus.tus_finish(all,req),ok(tus.tus_restore(16,6,none(),"label")?)); }
         else { test.equal(tus.tus_finish(all,req),err(400)); }
     }
-    ok(())
+    trials(|n| {
+        let count = 1+draw(n,0)%127;
+        let body = sample_bytes(n,count);
+        let initial = tus.tus_restore(count+1,1,none(),"label")?;
+        let split = draw(n,1)%(count+1);
+        let prefix = buf.join([encoding.bytes(f"{count:x}\r\n"),body,b"\r\n0\r\n"],b"");
+        let offset = buf.concat(prefix,encoding.bytes(f"Upload-Offset: {n}\r\n\r\n"));
+        test.expect(is_err(tus_request("POST",head,offset)),"offset is not an HTTP trailer");
+        for trusted in [false,true] {
+            let final = if trusted { f"X-Note: {n}" } else { "X-HTTP-Method-Override: HEAD" };
+            let raw = buf.concat(prefix,encoding.bytes(final+"\r\n\r\n"));
+            let request = tus_request("POST",head,raw)?;
+            test.equal(tus.tus_method(request),ok("PATCH"));
+            test.equal(request.body,body);
+            let ok(start) = tus.tus_patch(initial,request) else { return err("override"); };
+            let ok(left) = tus.tus_write(start,split) else { return err("left part"); };
+            let ok(done) = tus.tus_write(left,count-split) else { return err("right part"); };
+            test.equal(tus.tus_write(done,1),err(413));
+            if trusted {
+                test.equal(tus.tus_finish(done,request),ok(tus.tus_restore(count+1,count+1,none(),"label")?));
+            } else {
+                test.equal(tus.tus_finish(done,request),err(400));
+            }
+        }
+        ok(())
+    })
 }
 
 fn test_tus_generated_resume() -> result<unit> {
