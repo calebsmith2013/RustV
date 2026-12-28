@@ -3613,9 +3613,15 @@ the input, even when the inspector was opened from another suite.
 
 When two native RustV traits provide a method on the same type,
 `tools/contract_coverage.py` adds the trait path to the probe name
-in both source and generated output. Keep unique names stable.
-`python3 tests/contract_runner.py` checks the color adapter's two
-formatters, including rejection of a duplicate trait method.
+in both source and generated output. Keep unique free function names stable.
+When matching native bodies, follow inline modules to the closing brace
+and include their path only if the same name and receiver occur in more
+than one module. Recognize indented implementations but keep macro
+placeholders under their macro name. `python3 tests/contract_runner.py`
+checks the color adapter's two formatters, both GLB parsers, sibling
+modules and rejection of a repeated method in a single module. Its
+one-case kernel probe compiles every slice kernel. Allow each compiler
+the CLI's usual 180 seconds and keep the replay limit at 90 seconds.
 Keep browser-only `#[cfg(target_family = "wasm")]` directly above
 the function, module or implementation to omit it from native counts.
 

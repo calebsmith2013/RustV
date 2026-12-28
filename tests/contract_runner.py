@@ -476,6 +476,50 @@ except ValueError as e:
 else:
     raise AssertionError("accepted duplicate formatter")
 
+# GLB has two real parsers in adjacent inline modules. A report must
+# point at the parser that ran, even if the modules change order.
+glb_source, = outputs["runtime_glb_adapter.rs"]
+glb_keys = set(contract_coverage.definitions(ROOT / glb_source))
+assert {"json.parse", "glb.parse", "Model.position", "Model.index"} <= glb_keys
+assert "parse" not in glb_keys
+
+nested = """use rust native;
+pub(crate) mod store {
+    pub mod data {
+        fn parse() { let text = "}"; }
+        impl Record {
+            pub fn load(&self) {}
+        }
+    }
+    mod library;
+    // mod comment {
+    mod config {
+        fn parse() {}
+        impl Record {
+            pub fn load(&self) {}
+        }
+    }
+}
+fn parse() {}
+fn entry() {}
+"""
+locations = ["store.data.parse", "store.data.Record.load", "store.config.parse",
+             "store.config.Record.load", "parse", "entry"]
+assert [key for key, _, _ in contract_coverage.native_functions(nested)] == locations
+marked = contract_coverage.instrument_native(nested, {key: key for key in locations},
+                                             lambda key: "/*" + key + "*/")
+assert marked.count("/*") == len(locations)
+for key in locations:
+    assert f"{{/*{key}*/" in marked
+for broken in [nested.replace("mod config", "mod data"),
+               nested.replace("fn parse() {}", "fn parse() {}\nfn parse() {}", 1)]:
+    try:
+        list(contract_coverage.native_functions(broken))
+    except ValueError as error:
+        assert "Duplicate native adapter body" in str(error)
+    else:
+        raise AssertionError("accepted two native bodies in one module")
+
 # Method names repeat across callback implementations. Lowering changes
 # parameter order but must preserve each qualified method and its body.
 conditional = """use rust native;
@@ -2539,7 +2583,13 @@ export fn test_kernel_probe(int n, native.View data, native.Buffer out,
                 assert (code == 0) == result["passed"] == (n == 7), result
                 if n != 7:
                     assert result["trial"] == str(n) and "end offset" in result["detail"], result
-        return contracts.invoke(command, directory, env, timeout, measurement)
+            return contracts.invoke(command, directory, env, timeout, measurement)
+        # Even a one-case probe emits and compiles every slice kernel.
+        # Give each compiler the CLI's usual budget and identify failures
+        # here, before inspecting the intentionally failing replay below.
+        code, payload = contracts.invoke(command, directory, env, 180, measurement)
+        assert code == 0, (Path(command[0]).name, payload[1])
+        return code, payload
 
     options.sdk_coverage = True
     kernel = contract_kernels.run([suite], options, exercise, frozen,

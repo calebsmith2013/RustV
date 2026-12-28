@@ -5188,6 +5188,12 @@ Trial coverage records the union of hits across inputs. Use a single
 `--replay` to see what one input reaches. Older reports without
 `trial_executed` distinguish whole test cases only.
 
+If two native functions in the same file have the same name, the report
+can include their module paths. For example, `json.parse` and `glb.parse`
+in the GLB adapter have separate counts. A call to one earns no credit
+for the other. Indented implementations also show the receiver name,
+so a comparison with an older report can show a renamed method.
+
 Some native adapters record function entry without finer locations.
 Test Lab matches a public package name such as `directory_reader.open` to an
 entry when the report records a hit and lists the call and its package

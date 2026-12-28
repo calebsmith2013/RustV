@@ -116,10 +116,11 @@ NATIVE_ADAPTER = ("native/system/", "stdlib/modules/", "stdlib/audio/", "stdlib/
                   # production inputs used by the portable SDK.
                   *(p.relative_to(ROOT).as_posix() for p in docs_api.sdk_packages.TEMPORARY_HOST.values()))
 NATIVE_ITEM = re.compile(
-    r"^impl(?=[\s<])([^{;]*)\{|"
-    r"^(?:(?:pub(?:\([^)]+\))?[ \t]+)?trait[ \t]+|macro_rules![ \t]*)(\w+)[^{;]*\{|"
+    r"^[ \t]*impl(?=[\s<])([^{;]*)\{|"
+    r"^[ \t]*(?:(?:pub(?:\([^)]+\))?[ \t]+)?trait[ \t]+|macro_rules![ \t]*)(\w+)[^{;]*\{|"
     r"^[ \t]*(?:pub(?:\([^)]+\))?[ \t]+)?(?:(?:async|unsafe|const|extern)[ \t]+)*"
-    r"fn[ \t]+(\w+)\b(?:[^{;\[]|\[[^\]]*\])*\{", re.M)
+    r"fn[ \t]+(\w+)\b(?:[^{;\[]|\[[^\]]*\])*\{|"
+    r"^[ \t]*(?:pub(?:\([^)]+\))?[ \t]+)?mod[ \t]+(\w+)\s*\{", re.M)
 
 
 WASM_ITEM = re.compile(
@@ -192,11 +193,21 @@ def native_functions(code, *, include_browser=False, include_tests=False):
     if not include_browser:
         masked = native
     owner = trait = ""
-    spans = []
-    counts = Counter()
+    modules = []
+    locations = {}
+    bodies = []
     owner_end = 0
     for item in NATIVE_ITEM.finditer(masked):
-        header, definition, name = item.groups("")
+        header, definition, name, module = item.groups("")
+        while modules and item.start() >= modules[-1][1]:
+            modules.pop()
+        if module:
+            modules.append((module, native_block_end(masked, item.end())))
+            continue
+        if header and item.start() < owner_end:
+            # An impl in a macro template belongs to the macro. Its
+            # receiver can be a placeholder, e.g. Cell for $scalar.
+            continue
         if definition or header:
             owner_end = native_block_end(masked, item.end())
         elif item.start() >= owner_end:
@@ -222,8 +233,20 @@ def native_functions(code, *, include_browser=False, include_tests=False):
             scope = owner
             if include_browser and not native[item.start():item.end()].strip():
                 scope = f"wasm.{owner}" if owner else "wasm"
-            counts[scope, name] += 1
-            spans.append((scope, trait, name, item.start(), item.end()))
+            namespace = ".".join(part for part, _ in modules)
+            locations.setdefault((scope, name), set()).add(namespace)
+            bodies.append((namespace, scope, trait, name, item.start(), item.end()))
+
+    # Sibling modules can define the same parser or receiver. Keep short
+    # keys for unique bodies and qualify collisions before resolving traits
+    # or platform variants within each module.
+    spans = []
+    counts = Counter()
+    for namespace, scope, trait, name, start, end in bodies:
+        if namespace and len(locations[scope, name]) > 1:
+            scope = f"{namespace}.{scope}" if scope else namespace
+        counts[scope, name] += 1
+        spans.append((scope, trait, name, start, end))
 
     # Keep existing report keys for unambiguous methods. Use the trait path
     # when one receiver implements e.g. both Debug::fmt and Display::fmt.
