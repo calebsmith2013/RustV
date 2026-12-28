@@ -4916,6 +4916,13 @@ Set `URL` to the printed address. Fetch a prefix with
 `cmp build/part build/rustv-sdk.tar.gz`. Restart the example if you
 replace the archive.
 
+Run `python3 tools/contracts.py stdlib.csv stdlib.document --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+In `test_csv_file_reader`, reopen the file for each mode. The short
+final record isolates row width from errors in the separate UTF-8
+fixture. In `test_document_scan_boundaries`, place the last byte of
+each marker on both sides of the search limit. Count bytes even for
+the two UTF-16 forms of the FictionBook tag.
+
 Run `python3 tools/contracts.py stdlib.document --stage 2 --cases 128 --seed 934100 --sdk-coverage`
 to check `core/document/document.rv`. Restrict the large buffers to
 the first four edge cases. Reject excess input before calling the

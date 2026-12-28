@@ -1081,6 +1081,7 @@ Limits	stdlib.unicode	test_unicode_graphemes	unicode.at unicode.count unicode.gr
 Limits	stdlib.unicode	test_unicode_columns	unicode.ellipsize unicode.pad unicode.sentences unicode.split_columns unicode.truncate unicode.width unicode.width_cjk unicode.words unicode.wrap	Respect display width when splitting, padding, shortening and wrapping mixed scripts
 Integrity	stdlib.unicode	test_unicode_presentations	unicode.count unicode.truncate unicode.width unicode.width_cjk	Check joined graphemes and presentation selectors against ordinary and CJK column counts
 Limits	stdlib.unicode	test_unicode_column_cuts	unicode.ellipsize unicode.pad unicode.split_columns unicode.truncate unicode.width unicode.wrap	Keep clusters intact across generated column cuts and preserve explicit line breaks
+Input	stdlib.csv	test_csv_file_reader	csv.open csv.open_flexible csv.next	Keep a quoted multiline field intact, distinguish a ragged last row from EOF and reject invalid UTF-8
 Limits	stdlib.csv	test_csv_codec	csv.decode_rows csv.dialect csv.encode_rows csv.parse csv.row	Round trip row text and raw fields, bound escaping overhead and check the first data row after a header
 Integrity	stdlib.csv	test_csv_numeric_records	csv.decode csv.encode	Preserve numeric fields including floating point bit patterns when writing and reading records
 Integrity	stdlib.csv	test_csv_typed_blocks	csv.columns csv.decode_with csv.dialect csv.encode csv.encode_with	Check typed column names, field order and complete re-encoding after a block read
@@ -1681,6 +1682,8 @@ Integrity	stdlib.glob	test_glob_shared_cursor	glob.open glob.next glob.paths	Com
 Input	stdlib.glob	test_glob_byte_segments	glob.matches_segments	Check byte matches and recursive components against an independent segment matcher
 Integrity	stdlib.glob	test_glob_scalar_classes	glob.paths	Compare wildcard and character class matches with reachable Unicode scalar positions
 Limits	stdlib.glob	test_glob_recursive_bounds	glob.paths glob.open	Check repeated recursive components, directory suffixes, dot components and invalid classes
+Limits	stdlib.document	test_document_entry_points	document.extract document.extract_for	Reject a PDF marker beyond the scan window and report missing engines for a complete marker even at extreme deadlines
+Integrity	stdlib.document	test_document_missing_inventory	document.capabilities document.profile	Leave a missing pack path absent and an empty one untouched when reporting unavailable engines
 Security	stdlib.document	test_document_public_failures	document.capabilities document.extract document.extract_for document.profile	Reject mismatched file signatures before looking up a converter and leave an empty engine directory untouched
 Security	stdlib.lfs	test_lfs_checkout_validation_order	lfs.checkout_step lfs.checkout_step_https lfs.checkout_step_ssh lfs.sync lfs.sync_https	Check the phase and origin before opening a checkout and preserve a regular Git marker file
 Integrity	stdlib.docopt	test_docopt_parser	docopt.parse docopt.value docopt.values docopt.flag docopt.number docopt.count	Compare repeated switches, counts, numeric options, defaults and operands

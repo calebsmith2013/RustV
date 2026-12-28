@@ -35,7 +35,23 @@ fn test_document_converters() -> result<unit> {
         test.equal(extract(invalid, b"%PDF-", |p| ok("ran")), err("document signature differs from its extension"));
     }
     test.equal(_output_limit(), 33554432);
-    ok(())
+    trials(|n| {
+        let (suffix,header,program) = files[n%list_len(files)];
+        let timeout = [0,119999,120000,120001,n][draw(n,0)%5];
+        let capped = if timeout>120000 { 120000 } else { timeout };
+        let plan = _conversion(suffix,header,timeout)?;
+        test.equal(plan.file,"/work/document."+text.ascii_lower(suffix));
+        test.equal((plan.args[0],plan.timeout),("/usr/bin/"+program,capped));
+        test.equal(extract_for(suffix,header,timeout,|job| ok(int_text(job.timeout)))?,int_text(capped));
+        test.equal(extract(suffix,header,|job| ok(job.file))?,plan.file);
+        let mut invoked = false;
+        let outcome = extract_for(suffix+"!",header,timeout,|_| {
+            invoked = true;
+            ok("unexpected")
+        });
+        test.expect(!invoked && is_err(outcome),"converter ran on unsupported extension");
+        ok(())
+    })
 }
 
 fn test_document_scan_boundaries() -> result<unit> {
@@ -63,7 +79,19 @@ fn test_document_scan_boundaries() -> result<unit> {
         test.equal(_signature("fb2", tag), true);
         test.equal(_signature("fb2", buf.index_range(tag, 0, some(buf.len(tag) - 1), false)), false);
     }
-    ok(())
+    trials(|n| {
+        let offset = 1000+n%40;
+        let head = encoding.bytes(text.repeat("x",offset));
+        let marker = buf.concat(head,b"%PDF-");
+        test.equal(_signature("pdf",marker),offset<=1019);
+        test.expect(!_signature("pdf",marker[..buf.len(marker)-1]),"partial PDF header");
+        let tag = [narrow,little,big][draw(n,0)%3];
+        let before = 16384-buf.len(tag);
+        let size = before-2+draw(n,1)%5;
+        let prefix = encoding.bytes(text.repeat(".",size));
+        test.equal(_signature("fb2",buf.concat(prefix,tag)),size<=before);
+        ok(())
+    })
 }
 
 fn test_document_malformed() -> result<unit> {
@@ -87,7 +115,21 @@ fn test_document_entry_points() -> result<unit> {
     test.equal(document.extract_for(tmp.path, "rtf", b"", 0), err(issue));
     let err(problem) = document.extract(tmp.path, "pdf", b"%PDF-1.5") else { return err("expected missing pack"); };
     test.expect(text.starts_with(problem, "cannot find SDK document engines: "), "missing pack");
-    ok(())
+    trials(|n| {
+        let prefix = encoding.bytes(text.repeat(".",1019));
+        let valid = buf.concat(prefix,b"%PDF-");
+        let bad = buf.concat(b"!",valid);
+        let deadline = [0,1,120000,MAX_INT,n][n%5];
+        let ext = ["pdf","PdF","PDF"][draw(n,0)%3];
+        test.equal(document.extract(tmp.path,ext,bad),err(issue));
+        test.equal(document.extract_for(tmp.path,ext,bad,deadline),err(issue));
+        let err(failure) = document.extract_for(tmp.path,ext,valid,deadline) else {
+            return err("accepted missing engine");
+        };
+        test.expect(text.starts_with(failure,"cannot find SDK document engines: "),"engine lookup");
+        test.equal(list_len(fs.entries(tmp.path)?),0);
+        ok(())
+    })
 }
 
 fn test_document_installation() -> result<unit> {
@@ -126,7 +168,16 @@ fn test_document_missing_inventory() -> result<unit> {
     let tmp = fs.temporary()?;
     test.equal(document.capabilities(tmp.path), "unavailable (requires bwrap and prlimit)");
     test.equal(document.profile(tmp.path)?, "none");
-    ok(())
+    trials(|n| {
+        let pack = fs.join(tmp.path,"pack-"+int_text(n));
+        test.equal(document.capabilities(pack),"unavailable (requires bwrap and prlimit)");
+        test.equal(document.profile(pack)?,"none");
+        test.expect(!fs.entry_exists(pack)?,"probing created a directory");
+        fs.create_dirs(pack)?;
+        test.equal(document.profile(pack)?,"none");
+        test.equal(list_len(fs.entries(pack)?),0);
+        ok(())
+    })
 }
 
 fn test_document_capacity() -> result<unit> {

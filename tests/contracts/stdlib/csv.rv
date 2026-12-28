@@ -20,6 +20,10 @@ fn test_csv_codec() -> result<unit> {
     test.expect(is_err(csv.encode_rows([[b"a"],[b"b",b"c"]],format)), "ragged output");
     test.expect(is_err(csv.decode_rows(b"a\nb,c\n",format)), "ragged input");
     trials(|n| {
+        let padding = 1+n%16;
+        let value = int_text(n);
+        let tabs = encoding.bytes(value+"\tA\n");
+        test.equal(csv.align_tabs(tabs,1,padding)?,encoding.bytes(value+text.repeat(" ",padding)+"A\n"));
         let cell = sample_text(n);
         let row = ["row",cell,"\"a,b\"\n",""];
         test.equal(csv.parse(csv.row(row))?,[row]);
@@ -34,6 +38,29 @@ fn test_csv_codec() -> result<unit> {
 }
 
 fn test_csv_file_reader() -> result<unit> {
+    trials(|n| {
+        let dir = fs.temporary()?;
+        let good = fs.join(dir.path,"input.csv");
+        let start = int_text(n);
+        let count = int_text(draw(n,0));
+        let end = if n%2==0 { "\r\n" } else { "\n" };
+        let field = start+",雪\n"+count+"\"";
+        let data = "name,n"+end+"\""+start+",雪\n"+count+"\"\"\","+count+end+"extra";
+        fs.create_text(good,data)?;
+        let fixed = csv.open(good)?;
+        test.equal(csv.next(fixed)?,some(["name","n"]));
+        test.equal(csv.next(fixed)?,some([field,count]));
+        test.expect(is_err(csv.next(fixed)),"final short row");
+        let loose = csv.open_flexible(good)?;
+        for item in [["name","n"],[field,count],["extra"]] { test.equal(csv.next(loose)?,some(item)); }
+        test.equal(csv.next(loose)?,none());
+        test.equal(csv.next(loose)?,none());
+        let invalid = fs.join(dir.path,"invalid.csv");
+        let raw = bytes.concat(encoding.bytes(start+","),[hex"80",hex"c2",hex"ff"][n%3]);
+        io.with_writer(invalid,|out| io.write(out,raw))?;
+        test.expect(is_err(csv.next(csv.open_flexible(invalid)?)),"invalid last field");
+        ok(())
+    })?;
     let temp = fs.temporary()?;
     let file = fs.join(temp.path,"cells.csv");
     fs.create_text(file,"name,n\n\"a\nb\",1\nextra\n")?;
@@ -82,8 +109,30 @@ fn test_csv_numeric_records() -> result<unit> {
 csv struct CsvBlock(text label, bool active);
 
 fn test_csv_typed_blocks() -> result<unit> {
-    let mut format = csv.dialect();
     let item = CsvBlock("a,\"b\"\n雪", true);
+    trials(|n| {
+        test.equal(csv.columns::<CsvBlock>(), ["label", "active"]);
+        let mut dialect = csv.dialect();
+        dialect.delimiter = [44, 59, 9, 124][n%4];
+        dialect.crlf = n & 4 != 0;
+        dialect.headers = n & 8 != 0;
+        let label = sample_text(n);
+        let active = n & 16 != 0;
+        let records = [CsvBlock(label, active), item];
+        let mut plain = dialect;
+        plain.headers = false;
+        let fields = [[encoding.bytes(label),if active { b"true" } else { b"false" }]];
+        test.equal(csv.encode_rows(fields,plain)?,csv.encode_with([records[0]],plain)?);
+        let bytes = csv.encode_with(records, dialect)?;
+        let restored = csv.decode_with::<CsvBlock>(bytes, dialect)?;
+        test.equal(list_len(restored), 2);
+        test.equal(restored[0].label, label);
+        test.equal(restored[0].active, active);
+        test.equal(restored[1].label, item.label);
+        test.equal(csv.encode(restored)?, csv.encode(records)?);
+        ok(())
+    })?;
+    let mut format = csv.dialect();
     let line = "\"a,\"\"b\"\"\n雪\",true\n";
     // One field, the separator, a flag and a newline can fill a block
     // exactly. Exercise that boundary after an earlier row and on its own.
@@ -111,31 +160,43 @@ fn test_csv_typed_blocks() -> result<unit> {
         test.equal(csv.encode_rows(rows, format)?, raw);
         test.equal(list_len(csv.decode_with::<CsvBlock>(raw, format)?), count);
     }
-    trials(|n| {
-        test.equal(csv.columns::<CsvBlock>(), ["label", "active"]);
-        let mut dialect = csv.dialect();
-        dialect.delimiter = [44, 59, 9, 124][n%4];
-        dialect.crlf = n & 4 != 0;
-        dialect.headers = n & 8 != 0;
-        let label = sample_text(n);
-        let active = n & 16 != 0;
-        let records = [CsvBlock(label, active), item];
-        let bytes = csv.encode_with(records, dialect)?;
-        let restored = csv.decode_with::<CsvBlock>(bytes, dialect)?;
-        test.equal(list_len(restored), 2);
-        test.equal(restored[0].label, label);
-        test.equal(restored[0].active, active);
-        test.equal(restored[1].label, item.label);
-        test.equal(csv.encode(restored)?, csv.encode(records)?);
-        ok(())
-    })
+    ok(())
 }
 
 fn test_csv_writer_aliases() -> result<unit> {
+    let item = CsvBlock("a,b", true);
+    trials(|n| {
+        let dir = fs.temporary()?;
+        let file = fs.join(dir.path,"trial.csv");
+        fs.create_text(file,"old")?;
+        let mut dialect = csv.dialect();
+        dialect.headers = n & 1 != 0;
+        dialect.crlf = n & 2 != 0;
+        dialect.delimiter = [44,59,9,124][draw(n,1)%4];
+        let output = csv.writer(some(file),dialect)?;
+        let other = output;
+        let data = sample_bytes(n,n%40);
+        let expected = if n & 4 == 0 {
+            let a = [data, b"line\nend"];
+            let batch = [[b"one", b""], [b"two", data]];
+            csv.write_many(output, [])?;
+            csv.write(other, a)?;
+            csv.write_many(output, batch)?;
+            csv.encode_rows([a, ..batch], dialect)?
+        } else {
+            let second = CsvBlock(sample_text(n),false);
+            csv.write_record(output, item)?;
+            csv.write_record(other, second)?;
+            csv.encode_with([item,second],dialect)?
+        };
+        csv.finish(other)?;
+        test.equal(csv.finish(output),err("CSV output is closed"));
+        test.equal(io.read_all(io.open(file)?,1048576)?,expected);
+        ok(())
+    })?;
     let temp = fs.temporary()?;
     let file = fs.join(temp.path,"staged.csv");
     let spec = csv.dialect();
-    let item = CsvBlock("a,b", true);
     let mut invalid = spec;
     invalid.quote_style = "missing";
     let absent = fs.join(fs.join(temp.path,"absent"),"file");
@@ -162,49 +223,24 @@ fn test_csv_writer_aliases() -> result<unit> {
         test.equal(csv.finish(alias),err("CSV output is closed"));
         test.equal(io.read_all(io.open(file)?,16)?,b"old");
     }
-    trials(|n| {
-        let mut dialect = csv.dialect();
-        dialect.headers = n & 1 != 0;
-        dialect.crlf = n & 2 != 0;
-        dialect.delimiter = [44,59,9,124][draw(n,1)%4];
-        let output = csv.writer(some(file),dialect)?;
-        let other = output;
-        let data = sample_bytes(n,n%40);
-        let expected = if n & 4 == 0 {
-            let a = [data, b"line\nend"];
-            let batch = [[b"one", b""], [b"two", data]];
-            csv.write_many(output, [])?;
-            csv.write(other, a)?;
-            csv.write_many(output, batch)?;
-            csv.encode_rows([a, ..batch], dialect)?
-        } else {
-            let second = CsvBlock(sample_text(n),false);
-            csv.write_record(output, item)?;
-            csv.write_record(other, second)?;
-            csv.encode_with([item,second],dialect)?
-        };
-        csv.finish(other)?;
-        test.equal(csv.finish(output),err("CSV output is closed"));
-        test.equal(io.read_all(io.open(file)?,1048576)?,expected);
-        ok(())
-    })
+    ok(())
 }
 
 csv struct CsvLabel(text label);
 csv struct CsvMissing(int missing);
 
 fn test_csv_reader_state() -> result<unit> {
-    let temp = fs.temporary()?;
-    let file = fs.join(temp.path,"pending.csv");
-    let format = csv.dialect();
-    let header = [b"label",b"active"];
-    let first = [b"first",b"true"];
-    fs.create_text(file,"label,active\nfirst,true\nshort\nsecond,false\nthird,true\n")?;
-    let single = csv.reader(some(file),format)?;
-    test.equal(csv.read(single)?,some(first));
-    let err(expected) = csv.read(single) else { return err("missing width error"); };
     trials(|n| {
-        let input = csv.reader(some(file),format)?;
+        let temp = fs.temporary()?;
+        let file = fs.join(temp.path,"pending.csv");
+        let format = csv.dialect();
+        let header = [b"label",b"active"];
+        let first = [b"first",b"true"];
+        fs.create_text(file,"label,active\nfirst,true\nshort\nsecond,false\nthird,true\n")?;
+        let single = csv.reader(some(file),format)?;
+        test.equal(csv.read(single)?,some(first));
+        let err(expected) = csv.read(single) else { return err("missing width error"); };
+        let input = csv.reader(some(file),csv.dialect())?;
         let alias = input;
         test.equal(csv.read_many(input,2+n%64)?,[first]);
         test.equal(csv.headers(alias)?,header);
@@ -236,13 +272,38 @@ fn test_csv_reader_state() -> result<unit> {
 }
 
 fn test_csv_indexed_limits() -> result<unit> {
+    let rows = [[b"a\nb",b"1"],[b"b",b"2"],[b"c",b"3"]];
+    trials(|n| {
+        let work = fs.temporary()?;
+        let file = fs.join(work.path,"trial.csv");
+        fs.create_text(file,"tag,num\n\"a\nb\",1\nb,2\nc,3\n")?;
+        let fresh = fs.join(work.path,"rows.idx");
+        let settings = csv.dialect();
+        csv.create_index(file,fresh,settings)?;
+        for reader in [csv.indexed(file,fresh,settings)?,csv.index_memory(file,settings)?] {
+            let pos = draw(n,1)%3;
+            test.equal(csv.index_count(reader)?,some(3));
+            test.equal(csv.lookup(reader,[pos,pos])?,[rows[pos],rows[pos]]);
+            csv.seek(reader,0)?;
+            test.equal(csv.skip(reader,pos)?,pos);
+            test.equal(csv.read_many(reader,3)?,rows[pos..]);
+            // A rejected seek must leave the next record intact for
+            // both the file-backed index and the in-memory index.
+            let start = draw(n,0)%3;
+            csv.seek(reader,start)?;
+            let valid = n < 3;
+            test.equal(is_ok(csv.seek(reader,n)),valid);
+            let next = if valid { n } else { start };
+            test.equal(csv.read(reader)?,some(rows[next]));
+        }
+        ok(())
+    })?;
     let temp = fs.temporary()?;
     let file = fs.join(temp.path,"data.csv");
     let index = fs.join(temp.path,"data.idx");
     let format = csv.dialect();
     fs.create_text(file,"tag,num\n\"a\nb\",1\nb,2\nc,3\n")?;
     csv.create_index(file,index,format)?;
-    let rows = [[b"a\nb",b"1"],[b"b",b"2"],[b"c",b"3"]];
     for reader in [csv.indexed(file,index,format)?,csv.index_memory(file,format)?] {
         test.equal(csv.index_count(reader)?,some(3));
         test.equal(csv.lookup(reader,[2,2,0])?,[rows[2],rows[2],rows[0]]);
@@ -255,17 +316,6 @@ fn test_csv_indexed_limits() -> result<unit> {
         csv.seek(reader,0)?;
         test.equal(csv.skip(reader,MAX_INT)?,3);
         test.equal(csv.read(reader)?,none());
-        trials(|n| {
-            // A rejected seek must leave the next record intact for
-            // both the file-backed index and the in-memory index.
-            let start = draw(n,0)%3;
-            csv.seek(reader,start)?;
-            let valid = n < 3;
-            test.equal(is_ok(csv.seek(reader,n)),valid);
-            let next = if valid { n } else { start };
-            test.equal(csv.read(reader)?,some(rows[next]));
-            ok(())
-        })?;
     }
     let broken = fs.join(temp.path,"broken.idx");
     fs.create_text(broken,"incomplete")?;
@@ -274,9 +324,9 @@ fn test_csv_indexed_limits() -> result<unit> {
 }
 
 fn test_csv_generated_streams() -> result<unit> {
-    let tmp = fs.temporary()?;
-    let file = fs.join(tmp.path, "stream.csv");
     trials(|n| {
+        let tmp = fs.temporary()?;
+        let file = fs.join(tmp.path, "stream.csv");
         let row = [sample_text(n), "雪,\"row\"\n" + int_text(n)];
         let mut format = csv.dialect();
         format.headers = false;
@@ -312,9 +362,9 @@ fn test_csv_generated_streams() -> result<unit> {
 // Preserve binary fields that span input blocks. Report the exact bad
 // byte for text callers, then let them continue with the following row.
 fn test_csv_field_boundaries() -> result<unit> {
-    let temp = fs.temporary()?;
-    let file = fs.join(temp.path,"mixed.csv");
     trials(|n| {
+        let temp = fs.temporary()?;
+        let file = fs.join(temp.path,"mixed.csv");
         let mut format = csv.dialect();
         format.headers = false;
         // Check a non-seekable reader without consuming the caller's stdin.
@@ -344,10 +394,10 @@ fn test_csv_field_boundaries() -> result<unit> {
 }
 
 fn test_csv_generated_indexes() -> result<unit> {
-    let temp = fs.temporary()?;
-    let file = fs.join(temp.path,"records.csv");
-    let index = fs.join(temp.path,"records.idx");
     trials(|n| {
+        let temp = fs.temporary()?;
+        let file = fs.join(temp.path,"records.csv");
+        let index = fs.join(temp.path,"records.idx");
         let mut format = csv.dialect();
         format.headers = n & 8 == 0;
         let header = if format.headers { "id,field\r\n" } else { "" };

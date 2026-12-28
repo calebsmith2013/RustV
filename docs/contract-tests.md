@@ -1345,6 +1345,13 @@ Other cases check 128-byte names, duplicate attributes, date errors,
 checkbox state and leading newlines in a memo. Run
 `python3 tools/contracts.py stdlib.multipart stdlib.sse stdlib.http stdlib.http_stream stdlib.html --cases 256`.
 
+Run `python3 tools/contracts.py stdlib.csv stdlib.document --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+The [CSV reader trials](../tests/contracts/stdlib/csv.rv) check a
+quoted newline, doubled quotes and an unterminated last line. The
+flexible reader must return the short row and then stay at EOF.
+Both PDF and FictionBook markers have to fit completely in their
+first 1,024 and 16,384 bytes respectively.
+
 Run `python3 tools/contracts.py stdlib.document --stage 2 --cases 128 --seed 934100 --sdk-coverage`.
 The [document trials](../tests/contracts/stdlib/document.rv) use a
 callback to check the exact 64 MiB input and 32 MiB output limits.
