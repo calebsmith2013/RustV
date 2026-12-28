@@ -147,3 +147,30 @@ fn invalid_blocks_and_short_buffers() {
     assert_eq!(rustv::rv_deflate(b"xyz", 6, &mut out, &mut []), 0);
     assert_eq!(rustv::rv_deflate(b"xyz", 0, &mut [], &mut []), 0);
 }
+
+// Stop before an absent payload and inside stored blocks and matches.
+#[test]
+fn bounded_header_reads() {
+    let mut table = list![0xa5; rustv::rv_inflate_workspace() as usize];
+    let input = fs::read("plain").unwrap();
+    for file in ["stored", "fixed", "dynamic", "mixed"] {
+        let stream = fs::read(file).unwrap();
+        for n in [0, 1, 2, 13, 32, 256, 257, 478, 1024, 65536, len(input) + 10] {
+            let mut out = list![0xcc; n+1];
+            let size = rustv::rv_inflate_prefix(&stream, 10, &mut out[..n], &mut table);
+            let expected = n.min(len(input));
+            assert_eq!(size as usize, expected, "{file} {n}");
+            assert_eq!(&out[..expected], &input[..expected]);
+            assert!(out[expected..].iter().all(|v| *v == 0xcc));
+        }
+    }
+    // The 65535-byte stored block is represented by just its first three bytes.
+    let header = [1,255,255,0,0,65,66,67];
+    let mut out = [0xcc; 4];
+    assert_eq!(rustv::rv_inflate_prefix(&header, 0, &mut out[..3], &mut table), 3);
+    assert_eq!(out, [65,66,67,0xcc]);
+    assert_eq!(rustv::rv_inflate_prefix(&header, 0, &mut out, &mut table), 0);
+    assert_eq!(rustv::rv_inflate_prefix(&header, 0, &mut out, &mut []), 0);
+    assert_eq!(rustv::rv_inflate_prefix(&[7], 0, &mut out, &mut table), 0);
+    assert_ne!(rustv::rv_inflate(&header, 0, 0, 3, &mut out, &mut table).p_status, 0);
+}

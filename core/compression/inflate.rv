@@ -210,7 +210,7 @@ fn _inflate_failure(int status, int reason) -> _InflateStep {
 
 // Decode literals, length and distance pairs and the end marker of a Huffman-coded block.
 fn _coded(native.View src, mut int pos, int origin, mut int written, int limit, int window,
-          native.Buffer output, native.View literal, native.View distance) -> _InflateStep {
+          native.Buffer output, native.View literal, native.View distance, bool prefix) -> _InflateStep {
     let end = 8 * native.length(src);
     let capacity = native.capacity(output);
     while pos < end {
@@ -223,6 +223,7 @@ fn _coded(native.View src, mut int pos, int origin, mut int written, int limit, 
             if written == limit { return _inflate_failure(2,12); }
             if written < capacity { native.put_u8(output, written, symbol); }
             written += 1;
+            if prefix && written==limit { return _InflateStep(0,pos,written,0); }
             continue;
         }
         if symbol == 256 { return _InflateStep(0, pos, written, 0); }
@@ -252,6 +253,10 @@ fn _coded(native.View src, mut int pos, int origin, mut int written, int limit, 
         }
         if pos > end { return _inflate_failure(5,1); }
         if age > window || age > written - origin { return _inflate_failure(1,11); }
+        if prefix && length>=limit-written {
+            _expand(output,written,age,limit-written);
+            return _InflateStep(0,pos,limit,0);
+        }
         if length > limit - written { return _inflate_failure(2,11); }
         if written + length <= capacity { _expand(output, written, age, length); }
         written += length;
@@ -271,6 +276,24 @@ export fn inflate(native.View src, int start, int origin, int limit,
 // Apply the same distance bound when counting and when copying bytes.
 fn _inflate_window(native.View src, int start, int origin, int limit, int window,
                    native.Buffer output, native.Buffer work) -> _InflateStep {
+    _inflate_blocks(src,start,origin,limit,window,output,work,false)
+}
+
+// Read a small header without consuming the rest of a DEFLATE stream.
+// The return value is the initialized prefix length. Zero means empty
+// output or failure. This does not verify the full stream or its trailer.
+export fn inflate_prefix(native.View src, int start, native.Buffer output, native.Buffer work) -> int {
+    let limit = native.capacity(output);
+    if limit==0 { return 0; }
+    let step = _inflate_blocks(src,start,0,limit,32768,output,work,true);
+    return step.written;
+}
+
+// In prefix mode limit is exactly the destination size. Stop on a full
+// buffer even inside an overlapping match or a stored block. Full reads
+// retain their independent output limit and count-only behavior.
+fn _inflate_blocks(native.View src, int start, int origin, int limit, int window,
+                   native.Buffer output, native.Buffer work, bool prefix) -> _InflateStep {
     let size = native.length(src);
     if start >= size { return _inflate_failure(5,1); }
     if origin > limit || size > 0x1fffffffffffffff ||
@@ -296,6 +319,11 @@ fn _inflate_window(native.View src, int start, int origin, int limit, int window
             let count = _read16(src, at);
             if at + 4 > size { return _inflate_failure(5,1); }
             if (count ^ _read16(src, at + 2)) != 65535 { return _inflate_failure(1,9); }
+            if prefix && count>=limit-written {
+                if limit-written>size-at-4 { return _inflate_failure(5,1); }
+                native.copy(output,written,src,at+4,limit-written);
+                return _InflateStep(0,at+4+limit-written,limit,0);
+            }
             if at + 4 + count > size { return _inflate_failure(5,if count>limit-written { 9 } else { 1 }); }
             if count > limit - written { return _inflate_failure(2,9); }
             if written + count <= native.capacity(output) {
@@ -315,8 +343,8 @@ fn _inflate_window(native.View src, int start, int origin, int limit, int window
                 fixed = true;
             }
             let decoded = _coded(src, pos, origin, written, limit, window, output,
-                                 native.view(literal), native.view(distance));
-            if decoded.status != 0 { return decoded; }
+                                 native.view(literal), native.view(distance), prefix);
+            if decoded.status != 0 || (prefix && decoded.written==limit) { return decoded; }
             pos = decoded.end;
             written = decoded.written;
         }
