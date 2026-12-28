@@ -1957,6 +1957,12 @@ sampling requests, the same input must still produce the original scores.
 
 Run `python3 tools/contracts.py stdlib.autodiff stdlib.safetensors --cases 1024`.
 
+In `test_spatial_pixels_and_averages`, each group of four channels
+becomes a two-by-two image. The average of its pixels should give
+one quarter of the output gradient back to each input. In
+`test_spatial_padding_only` the filter sees only padding. Both the
+output and the gradient must stay zero even at the largest strides.
+
 Run `python3 tools/contracts.py stdlib.spatial --stage 2 --seed 821771 --cases 2048`
 to check the [image operations](../tests/contracts/stdlib/spatial.rv)
 and their gradients. A filter with a single 1 isolates one coefficient
@@ -4168,6 +4174,11 @@ Run both groups with the same seed to compare a failing input across stages.
 ```sh
 python3 tools/contracts.py stdlib.atlas_inputs stdlib.vision_inputs --stage 2 --cases 512 --seed 608441
 ```
+
+Use `stdlib.atlas` to check [sheet packing](../tests/contracts/stdlib/atlas.rv).
+The tests vary the position and alpha value of a single visible pixel,
+split a diagonal into separate components, check placement of tied
+sprites in row order and compare a full sheet with one column removed.
 
 The [sprite tests](../tests/contracts/stdlib/atlas_inputs.rv) reconstruct
 grid cells, distinguish connected diagonals from isolated pixels and

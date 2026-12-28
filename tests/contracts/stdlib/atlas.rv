@@ -32,7 +32,29 @@ fn test_atlas_edges() -> result<unit> {
     let blank = a.pack([empty],a.Options(1,1,0,0,1,true))?;
     test.equal(a.size(blank),(1,1));
     test.equal(a.extract(blank,"blank")?,empty);
-    ok(())
+    trials(|n| {
+        let width = 2+n%13;
+        let height = 2+draw(n,0)%9;
+        let x = draw(n,1)%width;
+        let y = draw(n,2)%height;
+        let alpha = 1+draw(n,3)%254;
+        let at = 4*(width*y+x);
+        let mut pixels = buffer.fill(width*height*4,0)?;
+        pixels[at] = 255;
+        pixels[at+3] = alpha;
+        let point = a.Sprite(f"pixel{n}",width,height,pixels);
+        let some(dot) = a.trim(point,alpha)? else { return err("trim lost pixel"); };
+        test.equal(dot.source,a.Region(x,y,1,1));
+        test.equal(a.trim(point,alpha+1)?,none());
+        let tile = a.pack([point],a.Options(1,1,0,0,alpha,false))?;
+        test.equal(a.size(tile),(1,1));
+        test.equal(a.pixels(tile),pixels[at..at+4]);
+        test.equal(a.extract(tile,point.name)?,point);
+        let some(loc) = a.find(tile,point.name) else { return err("lost point"); };
+        test.equal(a.destination(loc,2*width,3*height)?,some(a.Region(2*x,3*y,2,3)));
+        test.expect(a.hit(tile,point.name,x,y,alpha)? && !a.hit(tile,point.name,x,y,alpha+1)?,"exact cutoff");
+        ok(())
+    })
 }
 
 fn test_atlas_components() -> result<unit> {
@@ -60,7 +82,25 @@ fn test_atlas_components() -> result<unit> {
     test.equal(list_len(a.split(corners,128,1,true)?),1);
     test.equal(list_len(a.split(corners,128,1,false)?),2);
     test.equal(list_len(a.split(corners,129,1,true)?),1);
-    ok(())
+    trials(|n| {
+        let count = 2+n%9;
+        let mut data = buffer.fill(4*count*count,0)?;
+        for i in 0..count { data[4*i*(count+1)+3] = 255; }
+        let diagonal = a.Sprite("diagonal",count,count,data);
+        let whole = a.split(diagonal,255,count,true)?;
+        test.equal(list_len(whole),1);
+        test.equal(whole[0].source,a.Region(0,0,count,count));
+        test.equal(whole[0].sprite.rgba,data);
+        test.equal(list_len(a.split(diagonal,255,count+1,true)?),0);
+        test.equal(list_len(a.split(diagonal,255,1,false)?),count);
+        let cells = a.grid(diagonal,count,count,0,0)?;
+        let pos = draw(n,0)%(count*count);
+        let part = a.cut(diagonal,a.Region(pos%count,pos/count,1,1),"one")?;
+        test.equal(cells[pos].sprite.rgba,part.rgba);
+        test.equal(part.rgba[3],if pos%count==pos/count { 255 } else { 0 });
+        test.expect(is_err(a.cut(diagonal,a.Region(count,0,1,1),"past")),"right edge");
+        ok(())
+    })
 }
 
 fn test_atlas_file() -> result<unit> {
@@ -99,6 +139,11 @@ fn test_atlas_file() -> result<unit> {
         let mut pixels = red.rgba;
         pixels[0] = draw(n,2)%256;
         let edited = a.open(label,pixels)?;
+        let part = a.Sprite("r",1,1,pixels);
+        let packed = a.pack([part],a.Options(1,1,0,0,0,false))?;
+        test.equal(a.frames(edited),a.frames(packed));
+        test.equal(a.find(edited,"r"),some(a.frames(packed)[0]));
+        test.equal(a.extract(edited,"r")?,part);
         test.equal(a.directory(edited)?,label);
         test.equal(a.encode(edited)?,buf.concat(label,pixels));
         test.equal(a.pixels(a.decode(buf.concat(label,pixels))?),pixels);
@@ -183,6 +228,8 @@ fn test_atlas_rejects() -> result<unit> {
         let offset = 1 + draw(n,0)%32;
         let local = a.Frame("dot",right,offset,0,offset+1,1);
         let padded = a.sheet(1,1,source.rgba,[local])?;
+        test.equal(a.destination(local,offset+1,1)?,some(a.Region(offset,0,1,1)));
+        test.expect(is_err(a.destination(local,0x7fffffff+offset,1)),"display width limit");
         test.equal(a.hit(padded,"dot",offset,0,255)?,true);
         test.equal(a.hit(padded,"dot",offset-1,0,255)?,false);
         test.equal(a.hit(padded,"dot",offset+1,0,1)?,false);
@@ -226,7 +273,20 @@ fn test_atlas_skyline_ties() -> result<unit> {
         test.equal(frame.region,a.Region(i%16,i/16,1,1));
     }
     test.expect(is_err(a.pack(dots,a.Options(17,15,0,0,0,false))),"too small");
-    ok(())
+    trials(|n| {
+        let width = 2+n%8;
+        let height = 2+draw(n,0)%8;
+        let cells = [for i in 0..width*height { a.Sprite(f"{n}-{i}",1,1,hex"0000ffff") }];
+        let grid = a.pack(cells,a.Options(width,height,0,0,0,false))?;
+        test.equal(a.size(grid),(width,height));
+        test.equal(list_len(a.frames(grid)),width*height);
+        for i,item in a.frames(grid) {
+            test.equal(item.name,cells[i].name);
+            test.equal(item.region,a.Region(i%width,i/width,1,1));
+        }
+        test.expect(is_err(a.pack(cells,a.Options(width,height-1,0,0,0,false))),"one row short");
+        ok(())
+    })
 }
 
 fn test_atlas_balanced() -> result<unit> {
@@ -242,13 +302,28 @@ fn test_atlas_balanced() -> result<unit> {
     // the source width packs this group into a full two-by-two block.
     let pair = a.pack([art[0],art[1],art[2],art[3]],a.Options(67,30,0,0,0,false))?;
     test.equal(a.size(pair),(38,30));
-    ok(())
+    trials(|n| {
+        let side = 1+draw(n,0)%13;
+        let pieces = [for i in 0..4 {
+            a.Sprite(f"tile{n}-{i}",side,side,buffer.fill(4*side*side,1+(n%250)+i)?)
+        }];
+        let exact = a.Options(2*side,2*side,0,0,0,false);
+        let packed = a.balanced(pieces,exact)?;
+        test.equal(a.size(packed),(side*2,side*2));
+        test.equal(a.size(a.pack(pieces,exact)?),a.size(packed));
+        for i,item in a.frames(packed) { test.equal(a.extract(packed,item.name)?,pieces[i]); }
+        let narrow = a.Options(2*side-1,2*side,0,0,0,false);
+        test.expect(is_err(a.balanced(pieces,narrow)) && is_err(a.pack(pieces,narrow)),"missing column");
+        ok(())
+    })
 }
 
 fn test_atlas_pick() -> result<unit> {
     let entry = a.Frame("key",a.Region(0,0,2,1),1,1,4,3);
     let page = a.sheet(2,1,hex"102030ff40506080",[entry])?;
     trials(|n| {
+        let active = a.sheet(2,1,hex"102030ff40506080",[entry])?;
+        test.equal(active,page);
         let width = draw(n,0)%33;
         let height = draw(n,1)%17;
         let x = draw(n,2)%34;
@@ -258,7 +333,7 @@ fn test_atlas_pick() -> result<unit> {
         let top = (height+1)/3;
         let bottom = (2*height+1)/3;
         let inside = x >= left && x < right && y >= top && y < bottom;
-        test.equal(a.pick(page,"key",width,height,x,y,128)?,inside);
+        test.equal(a.pick(active,"key",width,height,x,y,128)?,inside);
         test.equal(a.pick(page,"key",width,height,x,y,129)?,inside && x*2+1 < left+right);
         ok(())
     })?;

@@ -72,7 +72,23 @@ fn test_spatial_grouped_values() -> result<unit> {
         t.shape(decoded) != t.shape(x) || t.data(decoded) != [3f64,7f64,0f64,0f64,11f64,15f64] {
         return err("depthwise multiplier");
     }
-    ok(())
+    trials(|n| {
+        let groups = 1+n%6;
+        let values = [for i in 0..groups { math.real(draw(n,i)%23)-11f64 }];
+        let factors = [for i in 0..2*groups { math.real(draw(n,10+i)%13)-6f64 }];
+        let input = t.create([1,1,1,groups],values)?;
+        let kernel = t.create([1,1,1,2*groups],factors)?;
+        let plan = t.Conv2d(1,1,1,1,0,0,0,0,groups);
+        let product = t.conv2d_with(input,kernel,plan)?;
+        let expect = [for i in 0..2*groups { values[i/2]*factors[i] }];
+        let back = t.conv_transpose2d(t.filled([1,1,1,2*groups],1f64)?,kernel,plan,0,0)?;
+        let sums = [for i in 0..groups { factors[2*i]+factors[2*i+1] }];
+        if t.shape(product) != [1,1,1,2*groups] || t.data(product)!=expect ||
+            t.shape(back)!=t.shape(input) || t.data(back)!=sums {
+            return err("grouped products or transposed channel sums");
+        }
+        ok(())
+    })
 }
 
 fn test_spatial_extension() -> result<unit> {
@@ -109,7 +125,24 @@ fn test_spatial_pixels_and_averages() -> result<unit> {
         t.data(dx) != [0.25f64,0.5f64,0.25f64,0.5f64,1f64,0.5f64,0.25f64,0.5f64,0.25f64] {
         return err("overlapping pool");
     }
-    ok(())
+    trials(|n| {
+        let channels = 1+n%5;
+        let planes = [for i in 0..4*channels { math.real(draw(n,i)%33)-16f64 }];
+        let image = t.pixel_shuffle(t.create([1,1,1,4*channels],planes)?,2)?;
+        let expected = [for i in 0..4*channels { planes[(i%channels)*4+i/channels] }];
+        let means = [for i in 0..channels {
+            (planes[4*i]+planes[4*i+1]+planes[4*i+2]+planes[4*i+3])/4f64
+        }];
+        let graph = ad.avg_pool2d(ad.graph(["x"])?,"mean","x",2,1)?;
+        let run = ad.run(graph,map["x"=>image],"mean")?;
+        let weight = math.real(draw(n,23)%15)-7f64;
+        let slope = ad.backward(run,t.filled([1,1,1,channels],weight)?)?;
+        if t.data(image)!=expected || t.data(t.avg_pool2d(image,2,1)?)!=means ||
+            t.data(ad.output(run))!=means || t.data(ad.gradient(slope,"x")?)!=[weight/4f64;4*channels] {
+            return err("pixel order, channel mean or pooled derivative");
+        }
+        ok(())
+    })
 }
 
 fn test_spatial_invalid() -> result<unit> {
@@ -150,7 +183,23 @@ fn test_spatial_invalid() -> result<unit> {
     let huge = t.filled([1,1,1,1],1e308f64)?;
     if is_ok(t.conv2d_with(huge,huge,unit_grid)) ||
         is_ok(t.conv_transpose2d(huge,huge,unit_grid,0,0)) { return err("nonfinite result"); }
-    ok(())
+    trials(|n| {
+        let stride = 1+n%32;
+        let bad = t.Conv2d(stride,1,1,1,0,0,0,0,0);
+        let one = t.filled([1,1,1,1],math.real(n%8))?;
+        let model = ad.graph(["x","w"])?;
+        let factor = if n%2==0 { 4097+n%64 } else { MAX_INT-n%256 };
+        if is_ok(t.conv2d_with(one,one,bad)) || is_ok(t.conv_transpose2d(one,one,bad,0,0)) ||
+            is_ok(ad.conv2d_with(model,"y","x","w",bad)) ||
+            is_ok(ad.conv_transpose2d(model,"y","x","w",bad,0,0)) ||
+            is_ok(t.avg_pool2d(one,1+stride,1)) || is_ok(ad.avg_pool2d(model,"y","x",stride,0)) ||
+            is_ok(t.pixel_shuffle(one,factor)) || is_ok(t.pixel_unshuffle(one,factor)) ||
+            is_ok(ad.pixel_shuffle(model,"y","x",factor)) ||
+            is_ok(ad.pixel_unshuffle(model,"y","x",factor)) {
+            return err("invalid groups, pool or square factor");
+        }
+        ok(())
+    })
 }
 
 fn test_spatial_padding_only() -> result<unit> {
@@ -165,7 +214,20 @@ fn test_spatial_padding_only() -> result<unit> {
     let g = ad.conv2d_with(ad.graph(["x"])?,"y","x","x",p)?;
     let trace = ad.run(g,map["x"=>x],"y")?;
     if ad.gradient(ad.backward(trace,x)?,"x")? != empty { return err("padding-only gradient"); }
-    ok(())
+    trials(|n| {
+        let pad = 1+n%16777216;
+        let step = MAX_INT-draw(n,0)%256;
+        let grid = t.Conv2d(step,step,1,1,pad,0,0,pad,1);
+        let sample = t.filled([1,1,1,1],math.real(1+draw(n,1)%256))?;
+        let plan = ad.conv2d_with(ad.graph(["x"])?,"y","x","x",grid)?;
+        let run = ad.run(plan,map["x"=>sample],"y")?;
+        if t.conv2d_with(sample,sample,grid)? != empty ||
+            t.conv_transpose2d(sample,sample,grid,pad,pad)? != empty ||
+            ad.gradient(ad.backward(run,sample)?,"x")? != empty {
+            return err("virtual border contributed data or gradient");
+        }
+        ok(())
+    })
 }
 
 // Bounded integer data make all dot products exact, including weight
@@ -177,8 +239,8 @@ fn spatial_integers(list<int> dims, int seed) -> result<t.Tensor> {
 }
 
 fn test_spatial_graph_products() -> result<unit> {
-    let graph = ad.graph(["x","w"])?;
     trials(|n| {
+        let graph = ad.graph(["x","w"])?;
         let (dims,filter,p,ey,ex) = spatial_geometry(n%120);
         let x = spatial_integers(dims,n)?;
         let w = spatial_integers(filter,draw(n,0))?;
@@ -216,8 +278,8 @@ fn test_spatial_graph_products() -> result<unit> {
 }
 
 fn test_spatial_pool_gradients() -> result<unit> {
-    let graph = ad.graph(["x"])?;
     trials(|n| {
+        let graph = ad.graph(["x"])?;
         let window = 1+n%4;
         let step = if n%7 == 0 { MAX_INT } else { 1+draw(n,0)%4 };
         let h = window+draw(n,1)%4;
@@ -274,8 +336,8 @@ fn test_spatial_pool_gradients() -> result<unit> {
 // Check the permutation itself. Inverse operations alone could agree
 // while both put channels in the wrong order.
 fn test_spatial_channel_gradients() -> result<unit> {
-    let graph = ad.graph(["x"])?;
     trials(|n| {
+        let graph = ad.graph(["x"])?;
         let r = 1+n%4;
         let h = 1+draw(n,0)%3;
         let w = 1+draw(n,1)%3;

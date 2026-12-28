@@ -1413,6 +1413,14 @@ in size while varying the mix of ASCII and two-byte characters. In
 `test_autodiff_mask_and_detach`, the duplicated path doubles the output,
 but only the attached path contributes to the input gradient. Powers of
 two make the expected scales exact even just below probability one.
+Run `python3 tools/contracts.py stdlib.spatial stdlib.atlas --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+Construct each autodiff graph inside the trial. Check grouped channels
+against the source coefficients and the transpose against pair sums.
+Use integer inputs for exact quarter means and gradients. In
+`test_atlas_balanced` constrain both packers to a square that fits four
+tiles exactly, then remove one column. Compare extracted sprites with
+the original bytes even if the packing order changes.
+
 In `test_autodiff_parameter_budget`, reuse a 4,096-element tensor for
 all 4,096 names and both moments. The optimizer must count the entries
 separately. Increasing the first row by one crosses the total budget.
