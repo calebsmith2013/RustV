@@ -4620,6 +4620,15 @@ files first can leave `Driver.run` to scheduler timing. In
 `test_store_live_race`, wait for both clients to receive 100 before
 completing either request, then check the late commit and stale retry.
 
+Run `python3 tools/contracts.py stdlib.webapp stdlib.sse stdlib.multipart stdlib.forms --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+Use `--verify-inputs --focused` to include the cases outside the review
+list. In `test_multipart_browser_form` the encoder must refuse a
+boundary prefix that the parser treats as payload on a longer line.
+Choose a different boundary to check exact fragment recovery. Compare
+the SSE identifier limit in bytes with the form input limit in Unicode
+scalars. Recreate the form inside the trial so failed validation cannot
+change the next draft.
+
 Run `python3 tools/contracts.py stdlib.forms --stage 2 --cases 512 --seed 913658 --sdk-coverage`.
 Run `python3 tools/contracts.py stdlib.forms stdlib.forms_design stdlib.forms_pages stdlib.forms_draft stdlib.forms_review --stage 2 --from-input 0 --cases 112 --sdk-coverage --timeout 1200`.
 The first 110 inputs put each page in focus in designs of two through

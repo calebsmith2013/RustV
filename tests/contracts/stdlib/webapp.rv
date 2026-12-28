@@ -72,7 +72,28 @@ fn test_webapp_routes() -> result<unit> {
         is_ok(w.segments(text.repeat("/x", 129))) {
         return err("invalid route declaration");
     }
-    ok(())
+    trials(|n| {
+        let folder = "p"+int_text(n);
+        let prefix = "/"+folder+"/";
+        let routes = w.router([w.Route("deep","GET",prefix+"*rest"),
+            w.Route("reserved","GET",prefix+"fixed")])?;
+        let depth = 1+draw(n,0)%127;
+        let rest = text.repeat("x/",depth-1)+"雪 %";
+        let encoded = w.build_path(routes,"deep",map["rest" => rest])?;
+        let parsed = w.dispatch(routes,"HEAD",encoded)?;
+        test.equal((parsed.name,w.parameter(parsed,"rest")?),("deep",rest));
+        test.equal(list_len(w.segments(encoded)?),depth+1);
+        test.expect(is_err(w.build_path(routes,"deep",map["rest" => "fixed"])),"shadowed path");
+        let deep = text.repeat("z/",127)+"z";
+        test.expect(is_err(w.build_path(routes,"deep",map["rest" => deep])),"129 segments");
+        if n<=2 || n%32==0 {
+            let exact = text.repeat("y",8192-text.byte_len(prefix));
+            test.equal(w.build_path(routes,"deep",map["rest" => exact])?,prefix+exact);
+            test.expect(is_err(w.segments(prefix+exact+"z")),"8193 byte path");
+            test.expect(is_err(w.build_path(routes,"deep",map["rest" => exact+"z"])),"long link");
+        }
+        ok(())
+    })
 }
 
 fn test_webapp_form_encoding() -> result<unit> {
@@ -100,7 +121,26 @@ fn test_webapp_form_encoding() -> result<unit> {
             return err(f"scalar roundtrip {i}");
         }
     }
-    ok(())
+    trials(|n| {
+        let key = "a"+int_text(n);
+        let width = 1+draw(n,0)%17;
+        let value = text.repeat("雪",width)+"+ ";
+        let selected = n%2==0;
+        let model = f.create([f.required(f.input(key,"Label",value,width+2)),
+            f.toggle("show","Show",selected)])?;
+        let mut expected = [(key,value)];
+        if selected { push(expected,("show","1")); }
+        let body = w.encode_form(model)?;
+        test.equal(body,w.encode_query(expected)?);
+        let decoded = w.query(body)?;
+        test.equal(w.single(decoded,key)?,some(value));
+        test.equal(w.values(decoded,key),[value]);
+        test.equal(w.encode_form(w.bind_form(model,body)?)?,body);
+        let large = w.bind_form(model,w.encode_query([(key,value+"x")])?)?;
+        test.expect(!f.valid(large) && is_err(w.encode_form(large)),"extra scalar");
+        test.expect(is_err(w.bind_form(model,body+"&"+key+"=")),"duplicate key");
+        ok(())
+    })
 }
 
 fn test_webapp_ranges_and_validation() -> result<unit> {
@@ -143,7 +183,22 @@ fn test_webapp_ranges_and_validation() -> result<unit> {
         w.etag_matches("\"x\"", "bare", false) {
         return err("entity tags");
     }
-    ok(())
+    trials(|n| {
+        let size = if n==0 { MAX_INT } else { n };
+        let start = draw(n,0)%size;
+        let part = w.byte_range(f"bytes={start}-{size}",size);
+        test.equal((part.kind,part.start,part.end),(w.RangeKind::Partial,start,size));
+        let after = w.byte_range(f"bytes={size}-",size);
+        test.equal((after.kind,after.start,after.end),(w.RangeKind::Unsatisfiable,0,0));
+        let suffix = size-start;
+        let last = w.byte_range(f"bytes=-{suffix}",size);
+        test.equal((last.kind,last.start,last.end),(w.RangeKind::Partial,start,size));
+        let tag = f"\"{start},{size}\"";
+        let field = "\"other\", W/"+tag;
+        test.expect(w.etag_matches(field,tag,false) && !w.etag_matches(field,tag,true),"weak comma tag");
+        test.expect(!w.etag_matches(field+",",tag,false),"trailing comma");
+        ok(())
+    })
 }
 
 fn test_webapp_media_types() -> result<unit> {
@@ -174,7 +229,19 @@ fn test_webapp_media_types() -> result<unit> {
         is_ok(w.negotiate("application/json;q=0.1234", types)) {
         return err("media selection");
     }
-    ok(())
+    trials(|n| {
+        let name = "text/x-"+int_text(n);
+        let other = "application/x-"+int_text(n);
+        let digit = 1+draw(n,0)%9;
+        let offer = name+";charset=utf-8";
+        let accept = "text/*;q=1, "+name+";q=0, "+other+f";q=0.00{digit}";
+        test.equal(w.negotiate(accept,[offer,other])?,some(other));
+        test.equal(w.negotiate(accept,[offer])?,none());
+        test.equal(w.content_type("TEXT/X-"+int_text(n)+";charset=\"UTF-8\"")?,name);
+        test.expect(is_err(w.negotiate(accept+"0",[offer,other])),"four quality digits");
+        test.expect(is_err(w.content_type(offer+"\r\nExtra: "+int_text(n))),"multiline media type");
+        ok(())
+    })
 }
 
 fn test_webapp_generated_routes_and_headers() -> result<unit> {

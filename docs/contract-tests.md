@@ -1306,7 +1306,9 @@ produce no data. Both parsing modes must return the same error.
 
 The [event stream tests](../tests/contracts/stdlib/sse.rv)
 vary UTF-8 splits and line endings, check when an ID becomes visible and
-count inherited IDs against the 16 MiB output limit.
+count inherited IDs against the 16 MiB output limit. Restarting midway
+through a block must keep the last complete ID and retry delay. A mix of
+one-byte and two-byte characters must fit the 8,192-byte ID limit exactly.
 
 The generated [HTTP header cases](../tests/contracts/stdlib/http_request.rv)
 check exact transport and credential names, lookalike prefixes and
@@ -2534,6 +2536,12 @@ a method mismatch and an `OPTIONS` request.
 python3 tools/contracts.py stdlib.webapp --stage 2 --seed 318447 --cases 256 --sdk-coverage --timeout 1200
 python3 tools/contracts.py stdlib.webapp --replay 0
 ```
+
+The generated cases build a link at the 8,192-byte path limit, try an
+extra byte and confirm a reserved path cannot be used for a wildcard
+route. They also compare suffix ranges and exclusive ends at maximum
+length. For form submissions they check a Unicode value at its scalar
+limit, an extra character and an extra copy of the same field.
 
 The [request tests](../tests/contracts/stdlib/webapp.rv) compare route
 selection across method, path and registration order. They check the

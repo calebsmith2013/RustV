@@ -56,7 +56,35 @@ fn test_forms_drafts() -> result<unit> {
         f.value(original, "artist")? != "" {
         return err("cross-field change");
     }
-    ok(())
+    trials(|n| {
+        let base = forms_sample()?;
+        let who = ["雪","🍐雪","🍐x雪"][n%3];
+        let count = 1+draw(n,0)%12;
+        let side = if n%2==0 { "S" } else { "L" };
+        test.equal(list_len(f.fields(base)),8);
+        test.expect(is_some(f.field(base,"artist")) && is_none(f.field(base,"x"+int_text(n))),"field lookup");
+        let mut draft = f.edit(base,"artist",who)?;
+        draft = f.edit(draft,"guests",int_text(count))?;
+        draft = f.edit(draft,"size",side)?;
+        draft = f.edit(draft,"terms","1")?;
+        test.expect(f.dirty(draft) && f.valid(draft) && f.checked(draft,"terms")?,"valid changed draft");
+        test.equal(f.number(draft,"guests")?,count);
+        let snapshot = f.commit(draft)?;
+        test.expect(!f.dirty(snapshot) && list_len(f.changes(snapshot))==0,"clean commit");
+        let too_long = who+text.repeat("é",3);
+        let broken = f.touch(f.edit(snapshot,"artist",too_long)?,"artist")?;
+        test.equal(f.changes(broken),["artist"]);
+        test.equal(f.value(broken,"artist")?,too_long);
+        test.equal(list_len(f.issues(f.submit(broken))),1);
+        test.expect(is_some(f.message(broken,"artist")) && is_err(f.commit(broken)) &&
+            is_err(f.pairs(broken)),"invalid edit saved");
+        test.equal(f.reset(broken),snapshot);
+        let notice = "full "+int_text(n);
+        let refused = f.reject(snapshot,"size",notice)?;
+        test.equal(f.message(refused,"size"),some(notice));
+        test.equal(f.reset(refused),snapshot);
+        ok(())
+    })
 }
 
 fn test_forms_submissions() -> result<unit> {
@@ -94,7 +122,27 @@ fn test_forms_submissions() -> result<unit> {
             return err(f"accepted {name} {value}");
         }
     }
-    ok(())
+    trials(|n| {
+        let form = f.enable(forms_sample()?,"terms",false)?;
+        let volume = 10+10*(draw(n,0)%9);
+        let guests = 1+n%12;
+        let light = n%2==1;
+        let input = [("artist","雪"),("volume",int_text(volume)),("guests",int_text(guests)),
+            ("size","L"),("notes","a\r\nb\rc"),("light",if light { "1" } else { "0" })];
+        let result = f.bind(form,input)?;
+        test.expect(!f.enabled(result,"terms") && f.valid(result),"submitted disabled field");
+        test.equal(f.checked(result,"light")?,light);
+        test.equal(f.value(result,"notes")?,"a\nb\nc");
+        test.equal(f.number(result,"guests")?,guests);
+        test.equal(f.bind(form,f.pairs(result)?)?,result);
+        let other = volume+1+draw(n,1)%9;
+        let bad = f.touch(f.edit(result,"volume",int_text(other))?,"volume")?;
+        test.expect(is_some(f.message(bad,"volume")) && list_len(f.issues(bad))==1,"off-step slider");
+        test.expect(is_err(f.pairs(bad)) && is_err(f.reject(bad,"terms","hidden")),"inactive field");
+        let item = input[draw(n,2)%list_len(input)];
+        test.expect(is_err(f.bind(form,[..input,item])),"repeated field");
+        ok(())
+    })
 }
 
 fn test_forms_schema_and_dates() -> result<unit> {
@@ -139,7 +187,13 @@ fn test_forms_schema_and_dates() -> result<unit> {
         let after = prefix + int_text(end+1);
         let field = f.date("d", "Day", last);
         test.equal((field.kind, field.initial, field.maximum), (f.Kind::Date, last, 10));
-        let dated = f.create([field])?;
+        let dated = f.create([field,f.input("note","Note",prefix,10),
+            f.integer("serial","Serial",n,0,MAX_INT),f.toggle("open","Open",leap),
+            f.slider("month","Month",month,1,12,1),
+            f.choice("season","Season","now",[("now",last),("next",after)])])?;
+        test.equal(f.number(dated,"serial")?,n);
+        test.equal(f.number(dated,"month")?,month);
+        test.expect(!f.valid(f.edit(dated,"month","13")?),"extra month");
         test.equal(f.value(dated, "d")?, last);
         test.expect(is_err(f.create([f.date("d", "Day", after)])), "invalid initial date");
         let good = f.edit(calendar,"d",last)?;
@@ -259,12 +313,12 @@ fn test_forms_schema_limits() -> result<unit> {
 }
 
 fn test_forms_invalid_drafts() -> result<unit> {
-    let schema = f.create([
-        f.required(f.input("title","Title","A",4)),f.memo("memo","Memo","a\r\nb\rc",6),
-        f.required(f.toggle("ok","Agree",true)),f.integer("count","Count",0,0,MAX_INT),
-        f.choice("kind","Kind","x",[("x","X")]),f.date("date","Day","2000-02-29")
-    ])?;
     trials(|n| {
+        let schema = f.create([
+            f.required(f.input("title","Title","A",4)),f.memo("memo","Memo","a\r\nb\rc",6),
+            f.required(f.toggle("ok","Agree",true)),f.integer("count","Count",0,0,MAX_INT),
+            f.choice("kind","Kind","x",[("x","X")]),f.date("date","Day","2000-02-29")
+        ])?;
         let stamp = int_text(n);
         let malformed = ["2020-0x-01","2020-01-0x","y020-02-28","2020/01/01",
             "2020-001-3","2020-02-3","2020-02-00","0000-02-03","2100-02-29",

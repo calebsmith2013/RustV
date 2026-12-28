@@ -34,7 +34,19 @@ fn test_sse_line_boundaries() -> result<unit> {
     if lossy_events != [sse.Event("message", "\u{fffd}", "previous")] {
         return err("incomplete UTF-8 or ID inheritance");
     }
-    ok(())
+    trials(|n| {
+        let ending = ["\r","\n","\r\n"][draw(n,0)%3];
+        let label = int_text(n);
+        let body = "雪"+label+"🌐";
+        let raw = encoding.bytes("\u{feff}id:"+label+ending+"retry:0"+ending+
+            "data:"+body+ending+"data:  "+label+ending+ending+"data:pending");
+        let (state,events) = sse_chunks(raw,1+draw(n,1)%buf.len(raw),"old")?;
+        if events != [sse.Event("message",body+"\n "+label,label)] ||
+            sse.last_id(state) != label || sse.retry_ms(state) != some(0) {
+            return err("SSE terminator, folded lines or pending tail");
+        }
+        ok(())
+    })
 }
 
 fn test_sse_restart_and_limits() -> result<unit> {
@@ -59,7 +71,24 @@ fn test_sse_restart_and_limits() -> result<unit> {
     let mut many = list<bytes>();
     for _ in 0..4097 { push(many, b":\n"); }
     if is_ok(sse.feed(sse.decoder(8192, "")?, buf.join(many,b""))) { return err("line cap"); }
-    ok(())
+    trials(|n| {
+        let id = int_text(n);
+        let wait = draw(n,0)%2147483648;
+        let control = buf.join([sse.comment(id)?,sse.retry(wait)?,sse.block("note","ok",some(id))?],b"");
+        let saved = sse.feed(sse.decoder(128,"")?,control)?;
+        let tail = encoding.bytes("id: discarded\ndata:"+id+"\nretry: 0");
+        let cut = draw(n,1)%(buf.len(tail)+1);
+        let stopped = sse.feed(saved.next,tail[..cut])?;
+        let resumed = sse.restart(stopped.next);
+        let delivered = sse.feed(resumed,sse.block("","next",none())?)?;
+        if saved.events != [sse.Event("note","ok",id)] || list_len(stopped.events)!=0 ||
+            sse.last_id(resumed)!=id || sse.retry_ms(resumed)!=some(wait) ||
+            delivered.events != [sse.Event("message","next",id)] ||
+            is_ok(sse.retry(2147483648+wait)) || is_ok(sse.comment(id+"\r")) {
+            return err("SSE restart retained an incomplete field");
+        }
+        ok(())
+    })
 }
 
 fn test_sse_generated_roundtrip() -> result<unit> {
@@ -142,7 +171,22 @@ fn test_sse_exact_caps() -> result<unit> {
         is_ok(sse.encode([event, event, event, event, sse.Event("", "", "")])) ||
         sse.feed(large, stream)?.events != [event, event, event, event] ||
         is_ok(sse.feed(large, buf.concat(stream, b"\n"))) { return err("SSE stream byte cap"); }
-    ok(())
+    trials(|n| {
+        let pairs = draw(n,0)%257;
+        let token = text.repeat("é",pairs)+text.repeat("a",8192-2*pairs);
+        let delay = 2147483647-n%256;
+        let row = sse.Event("message","雪",token);
+        let packet = sse.encode([row])?;
+        let ready = sse.feed(sse.decoder(8208,token)?,sse.retry(delay)?)?;
+        let delivered = sse.feed(ready.next,packet)?;
+        if buf.len(packet)!=8192+13+3 || delivered.events!=[row] ||
+            sse.retry_ms(delivered.next)!=some(delay) || is_ok(sse.decoder(8191,token)) ||
+            is_ok(sse.block("","雪",some(token+"!"))) ||
+            is_ok(sse.encode([sse.Event("message","雪",token+"!")])) {
+            return err("mixed width SSE identifier or encoded byte count");
+        }
+        ok(())
+    })
 }
 
 fn test_sse_bounded_output() -> result<unit> {
@@ -170,9 +214,11 @@ fn test_sse_bounded_output() -> result<unit> {
         // per call, including when every event inherits the same long ID.
         let count = 1+draw(n,0)%64;
         let events = encoding.bytes(text.repeat("data:a\n\n",count));
-        let first = sse.feed(inherited,events)?;
+        let exact = sse.decoder(text.byte_len(id),id)?;
+        if is_ok(sse.decoder(text.byte_len(id)-1,id)) { return err("short inherited ID limit"); }
+        let first = sse.feed(exact,events)?;
         let rest = sse.feed(first.next,item)?;
-        let joined = sse.feed(inherited,buf.concat(events,item))?;
+        let joined = sse.feed(exact,buf.concat(events,item))?;
         if first.events != [sse.Event("message","a",id);count] ||
             rest.events != [sse.Event("message","a",id)] ||
             joined.events != [sse.Event("message","a",id);count+1] ||

@@ -57,7 +57,25 @@ fn test_multipart_browser_form() -> result<unit> {
     }
     let empty = mp.encode("boundary",list<mp.Part>())?;
     if list_len(mp.parse(empty.content_type,empty.body,1,0)?) != 0 { return err("empty form"); }
-    ok(())
+    trials(|n| {
+        let mark = "part"+int_text(n);
+        let suffix = "\r\n--"+mark+"-extra";
+        let data = buf.concat(hex"ff00",encoding.bytes(suffix));
+        let text_value = "雪"+int_text(draw(n,0));
+        let upload = mp.file("item","雪;\".dat","application/octet-stream",data);
+        let items = [mp.field("item",text_value),upload,mp.field("item","")];
+        test.expect(is_err(mp.encode(mark,items)),"delimiter prefix inside file");
+        let token = "other-"+mark;
+        let packet = mp.encode(token,items)?;
+        test.equal(mp.boundary(packet.content_type)?,token);
+        let limit = text.byte_len(text_value)+buf.len(data);
+        let parsed = mp.parse(packet.content_type,packet.body,3,limit)?;
+        test.equal(mp.values(parsed,"item")?,[text_value,""]);
+        test.equal(mp.files(parsed,"item"),[upload]);
+        test.equal(mp_chunks(packet,1+draw(n,1)%37)?,parsed);
+        test.expect(is_err(mp.parse(packet.content_type,packet.body,2,1024)),"extra part");
+        ok(())
+    })
 }
 
 fn test_multipart_delivery_and_bounds() -> result<unit> {
@@ -86,7 +104,31 @@ fn test_multipart_delivery_and_bounds() -> result<unit> {
         list_len(mp.values([file],"file")?) != 0 { return err("empty filename collapsed"); }
     let encoded = mp.encode("x", [file,file])?;
     if is_ok(mp.parse(kind,encoded.body,1,20)) { return err("part count"); }
-    ok(())
+    trials(|n| {
+        let size = 1+n%181;
+        let payload = buffer.fill(size,65+draw(n,0)%26)?;
+        let part = mp.file("file","","",payload);
+        let packet = mp.encode("x",[part])?;
+        let total = buf.len(packet.body);
+        let split = draw(n,1)%(total+1);
+        let state = mp.decoder(kind,total,1,size)?;
+        let left = mp.feed(state,packet.body[..split],false)?;
+        let right = mp.feed(left.next,packet.body[split..],true)?;
+        let mut data = b"";
+        let mut closed = false;
+        for piece in [..left.pieces,..right.pieces] {
+            test.expect(!closed && piece.index==0 && piece.offset==buf.len(data),"fragment order");
+            data = buf.concat(data,piece.part.data);
+            closed = piece.last;
+        }
+        test.expect(closed && data==payload,"empty filename or final fragment");
+        let parts = mp.parse(kind,packet.body,1,size)?;
+        test.equal(mp.files(parts,"file"),[part]);
+        test.equal(mp.values(parts,"file")?,list<text>());
+        test.expect(is_err(mp.parse(kind,packet.body,1,size-1)),"extra file byte");
+        test.expect(is_err(mp.feed(mp.decoder(kind,total-1,1,size)?,packet.body,true)),"extra body byte");
+        ok(())
+    })
 }
 
 fn test_multipart_rejections() -> result<unit> {
@@ -123,6 +165,10 @@ fn test_multipart_rejections() -> result<unit> {
         test.expect(is_err(mp.boundary(conflict)), "duplicate boundary");
         let value = int_text(draw(n,0));
         let item = mp.field("name",value);
+        let upload = mp.file("name",value+".txt","text/plain",hex"ff");
+        test.equal(mp.values([item,upload],"name")?,[value]);
+        test.expect(is_err(mp.values([mp.Part("name",none(),"",hex"ff")],"name")),"invalid text field");
+        test.expect(is_err(mp.encode(token,[mp.file("name",value+"\r","",b"")])), "filename line break");
         let body = mp.encode(token,[item])?.body;
         test.equal(mp.parse(media,body,1,text.byte_len(value))?,[item]);
         test.expect(is_err(mp.parse(conflict,body,1,128)), "duplicate boundary accepted");
@@ -232,7 +278,22 @@ fn test_multipart_exact_caps() -> result<unit> {
     }
     push(fields, file);
     if is_ok(mp.encode(token, fields)) { return err("multipart part count"); }
-    ok(())
+    trials(|n| {
+        let marker = int_text(n);
+        let boundary = marker+text.repeat("z",70-text.byte_len(marker));
+        let letters = draw(n,0)%513;
+        let label = text.repeat("雪",letters)+text.repeat("q",4096-3*letters);
+        let part = mp.file(label,"data","",b"x");
+        let packet = mp.encode(boundary,[part])?;
+        test.equal(mp.boundary(packet.content_type)?,boundary);
+        test.equal(mp.parse(packet.content_type,packet.body,1,1)?,[part]);
+        test.expect(is_err(mp.encode(boundary+"q",[part])),"71 byte boundary");
+        test.expect(is_err(mp.encode(boundary,[mp.field(label+"q","")])),"4097 byte name");
+        let extra = 1+draw(n,1)%256;
+        test.expect(is_err(mp.decoder(packet.content_type,67108864+extra,1,1)),"body cap");
+        test.expect(is_err(mp.decoder(packet.content_type,1,256+extra,1)),"part cap");
+        ok(())
+    })
 }
 
 fn test_multipart_header_bounds() -> result<unit> {
