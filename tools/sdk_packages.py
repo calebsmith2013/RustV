@@ -36,6 +36,13 @@ def lantern_sources(root=ROOT):
     yield core / "lantern/texture_pixel.rv"
 
 
+# The native SDK emits these as two modules. The API inventory and Git
+# contracts use the same ordered inputs to include private readers.
+GIT_TREE = (
+    "git_tree", "git_worktrees", "git_transport", "git_update", "git_status", "git_ancestry", "git_commit",
+    "git_index", "git_tag", "git_reference", "git_revision", "git_storage", "git_pack",
+)
+GIT_HISTORY = ("git_records", "git_history")
 FILE_TIME_SOURCES = [core_source(name) for name in ("calendar", "utc", "entry_times")]
 IDENTITY_SOURCES = [core_source(name) for name in ("file_identity", "temporary_unix", "unix_open")]
 def module_hosts():

@@ -2400,9 +2400,14 @@ fn test_git_header_queries() -> result<unit> {
         };
         test.equal(_loose_size(id,read_loose,|wire| some(value)),some((3,length)));
         test.equal(_loose_header(value),none::<(int,int)>());
-        for boundary in [1152921504606846976,9223372036854775808,18446744073709551615] {
+        // Only a zero-length object is complete when the input ends at
+        // the header. A size lookup can still return the full unsigned range.
+        for boundary in [0,1,n,1152921504606846975,1152921504606846976,
+                         9223372036854775808,18446744073709551614,18446744073709551615] {
             let header = encoding.bytes("blob "+int_text(boundary)+"\0");
             test.equal(_loose_size(id,read_loose,|wire| some(header)),some((3,boundary)));
+            let complete = if boundary==0 { some((3,7)) } else { none() };
+            test.equal(_loose_header(header),complete);
         }
         test.equal(_loose_size(b"",read_loose,|wire| some(value)),none::<(int,int)>());
         test.equal(_loose_size(id,|d,f,cap| some(b"xxxxxx"),|wire| some(value)),none::<(int,int)>());

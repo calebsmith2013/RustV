@@ -39,7 +39,7 @@ import tarfile
 import tempfile
 
 import build_portable_sdk
-from sdk_packages import DIRECT_FEATURES, SERDE_CRATES, HostLibraries, core_source
+from sdk_packages import DIRECT_FEATURES, GIT_HISTORY, GIT_TREE, SERDE_CRATES, HostLibraries, core_source
 from prepare_libgit2 import prepare
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -222,8 +222,8 @@ def generate_native(work, translate, profile, prepare_importer):
                        ("parquet_writer", "writer"), ("parquet_storage_adapter", "storage")):
         translate(name, [ROOT / "stdlib/parquet" / (file + ".rv")], "project", "lower")
     for name, parts in (
-        ("git_tree", ("git_tree", "git_transport", "git_update", "git_status", "git_ancestry", "git_commit", "git_index", "git_tag", "git_storage", "git_pack")),
-        ("git_history", ("git_records", "git_history")),
+        ("git_tree", GIT_TREE),
+        ("git_history", GIT_HISTORY),
         ("lfs_checkout", ("lfs_checkout",)),
     ):
         translate(name, [core_source(x) for x in parts], "emit-sync",
