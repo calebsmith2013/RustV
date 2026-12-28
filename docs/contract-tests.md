@@ -2483,6 +2483,13 @@ Use `--replay 0` for the 4,096-field and 4,096-choice limits. The same
 input checks a 262,144-character string of multibyte text, then adds
 one character. Field names have a separate 128-byte limit.
 
+Run `python3 tools/contracts.py stdlib.forms_draft stdlib.forms_pages stdlib.forms_review --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+The [recovery tests](../tests/contracts/stdlib/forms_draft.rv) edit a
+title or note locally, then change the saved account. Restoring the draft
+must keep that new account. If both sides changed the same count, compare
+the conflicts before and after saving the draft and check the final list
+of changed fields.
+
 The draft tests keep invalid values editable. A malformed date, number,
 toggle or choice must produce a field issue, block submission through
 `forms.pairs` and prevent a commit. Disabled fields must stay out of the

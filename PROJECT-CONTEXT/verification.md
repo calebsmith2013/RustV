@@ -4703,6 +4703,13 @@ malformed dates and invalid controls. In `core/forms/forms.rv`, a field can
 only enter the private visited set after a successful lookup. A missing
 name in `forms.message` returns before the second lookup.
 
+Run `python3 tools/contracts.py stdlib.forms_draft stdlib.forms_pages stdlib.forms_review --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+`test_draft_recovery` changes an untouched field on the saved form
+before recovery. Compare the merged values with the original local
+edits and the newer saved field. In `test_forms_relations` keep the
+leading zero in the submitted minimum. The comparison is numeric but
+the returned values must retain their spelling and field order.
+
 Keep the calls to `forms.page_for` and `ui.form_view` in the generated
 trials of `tests/contracts/stdlib/forms_pages.rv`. Navigation checks
 the field's page against the returned step. Desktop trials shift both

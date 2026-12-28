@@ -23,18 +23,8 @@ fn paged_design() -> result<f.Design> {
 // Every field belongs to exactly one range, including after a removal
 // eliminates a page. Reordering changes occupants, not page sizes.
 fn test_page_boundaries() -> result<unit> {
-    let simple = f.with_page_breaks(paged_design()?,[])?;
-    test.equal(f.page_count(simple),1);
-    test.equal(f.page_range(simple,0)?,(0,5));
-    let empty = f.design("Title","Go",[],[])?;
-    test.equal(f.page_range(empty,0)?,(0,0));
-    test.expect(is_err(f.with_page_breaks(empty,[1])),"empty page");
-    test.expect(is_err(f.page_for(empty,"absent")),"unknown key");
-    test.expect(is_err(f.page_range(simple,~0)),"bad page");
-    for cuts in [[0],[5],[2,1],[1,1],[1,2,3,4,5],[~0]] {
-        test.expect(is_err(f.with_page_breaks(simple,cuts)),"invalid split");
-    }
     trials(|n| {
+        let simple = f.with_page_breaks(paged_design()?,[])?;
         let mut starts = list<int>();
         for i in 1..5 { if draw(n,i)%2 != 0 { push(starts,i); } }
         let plan = f.with_page_breaks(simple,starts)?;
@@ -67,11 +57,36 @@ fn test_page_boundaries() -> result<unit> {
         test.equal(f.page_count(dropped)+lost,f.page_count(plan));
         test.equal(f.decode_design(f.encode_design(dropped)?)?,dropped);
         ok(())
-    })
+    })?;
+    let simple = f.with_page_breaks(paged_design()?,[])?;
+    test.equal(f.page_count(simple),1);
+    test.equal(f.page_range(simple,0)?,(0,5));
+    let empty = f.design("Title","Go",[],[])?;
+    test.equal(f.page_range(empty,0)?,(0,0));
+    test.expect(is_err(f.with_page_breaks(empty,[1])),"empty page");
+    test.expect(is_err(f.page_for(empty,"absent")),"unknown key");
+    test.expect(is_err(f.page_range(simple,~0)),"bad page");
+    for cuts in [[0],[5],[2,1],[1,1],[1,2,3,4,5],[~0]] {
+        test.expect(is_err(f.with_page_breaks(simple,cuts)),"invalid split");
+    }
+    ok(())
 }
 
 // A counted tail prevents a short read from silently changing the layout.
 fn test_page_format() -> result<unit> {
+    trials(|n| {
+        let plan = paged_design()?;
+        let position = 1 + n%4;
+        let split = f.with_page_breaks(plan,[position])?;
+        let source = f.encode_design(split)?;
+        let decoded = f.decode_design(source)?;
+        test.equal(decoded,split);
+        let single = f.with_page_breaks(decoded,[])?;
+        test.equal(f.bind_page(single,[("name","")])?.invalid,some("name"));
+        test.expect(is_err(f.bind_page(single,[("@page",int_text(n))])),"page field in flat form");
+        test.expect(is_err(f.decode_design(source+"page\t"+int_text(position)+"\n")),"uncounted tail");
+        ok(())
+    })?;
     let plan = paged_design()?;
     let saved = f.encode_design(plan)?;
     test.expect(text.starts_with(saved,"form\t2\t5\t1\t\"Badge\"\t\"Join & print\"\t1\n"),"version two header");
@@ -86,31 +101,15 @@ fn test_page_format() -> result<unit> {
     test.expect(text.starts_with(f.encode_design(one)?,"form\t1\t5\t1\t"),"unmodified single page format");
     test.equal(f.bind_page(one,[])?.invalid,some("name"));
     test.expect(is_err(f.bind_page(one,[("@page","0")])),"single-page fields only");
-    trials(|n| {
-        let position = 1 + n%4;
-        let split = f.with_page_breaks(plan,[position])?;
-        let source = f.encode_design(split)?;
-        test.equal(f.decode_design(source)?,split);
-        test.expect(is_err(f.decode_design(source+"page\t"+int_text(position)+"\n")),"uncounted tail");
-        ok(())
-    })
+    ok(())
 }
 
 // The first step ignores future required fields. A final submission checks
 // the full model even when a caller attempts to start on the last page.
 fn test_page_navigation() -> result<unit> {
-    let plan = paged_design()?;
-    let empty = f.instantiate(plan);
-    let missing = f.advance_page(plan,empty,0,false)?;
-    test.equal(missing.invalid,some("name"));
-    test.equal(f.message(missing.data,"alias"),some("Required."));
-    test.equal(f.message(missing.data,"copy"),none());
-    test.expect(is_err(f.advance_page(plan,empty,0,true)),"before first");
-    test.expect(is_err(f.advance_page(plan,empty,2,false)),"past last");
-    test.expect(is_err(f.advance_page(plan,f.create([])?,0,false)),"wrong schema");
-    let direct = f.advance_page(plan,empty,1,false)?;
-    test.expect(!direct.complete && direct.page == 0 && direct.invalid == some("name"),"no skipped validation");
     trials(|n| {
+        let plan = paged_design()?;
+        let empty = f.instantiate(plan);
         let mark = "E" + int_text(n);
         let a = f.edit(f.edit(empty,"name","Alex")?,"alias",mark)?;
         let b = f.advance_page(plan,a,0,false)?;
@@ -133,25 +132,28 @@ fn test_page_navigation() -> result<unit> {
         test.equal(f.value(done.data,"name")?,"Alex");
         test.equal(f.value(done.data,"copy")?,mark);
         ok(())
-    })
+    })?;
+    let plan = paged_design()?;
+    let empty = f.instantiate(plan);
+    let missing = f.advance_page(plan,empty,0,false)?;
+    test.equal(missing.invalid,some("name"));
+    test.equal(f.message(missing.data,"alias"),some("Required."));
+    test.equal(f.message(missing.data,"copy"),none());
+    test.expect(is_err(f.advance_page(plan,empty,0,true)),"before first");
+    test.expect(is_err(f.advance_page(plan,empty,2,false)),"past last");
+    test.expect(is_err(f.advance_page(plan,f.create([])?,0,false)),"wrong schema");
+    let direct = f.advance_page(plan,empty,1,false)?;
+    test.expect(!direct.complete && direct.page == 0 && direct.invalid == some("name"),"no skipped validation");
+    ok(())
 }
 
 // Ordinary field keys and retained drafts have distinct wire names. The
 // browser omits unchecked boxes and normalizes line breaks before posting.
 fn test_page_html() -> result<unit> {
-    let plan = paged_design()?;
-    let data = f.instantiate(plan);
-    test.expect(is_err(h.form_page(plan,data,2,"badge","/")),"page outside the design");
-    test.expect(is_err(h.form_page(plan,data,1,"x x","/")),"invalid id");
-    test.expect(is_err(h.form_page(plan,data,1,"x","//example.com")),"external action");
-    test.expect(is_err(h.form_page(plan,f.enable(data,"name",false)?,1,"x","/")),"disabled fields");
-    test.expect(is_err(h.form_page(plan,f.create([])?,1,"x","/")),"different fields");
-    let single = f.with_page_breaks(plan,[])?;
-    test.equal(h.form_page(single,data,0,"x","/")?,h.form(data,"x","/","Join & print")?);
-    let opened = h.render(h.form_page(plan,data,0,"badge","/")?);
-    test.expect(text_contains(opened,"Step 1 of 2") && text_contains(opened,">Continue<"),"first page");
-    test.expect(!text_contains(opened,"@back") && !text_contains(opened,"name=\"copy\""),"hidden fields");
     trials(|n| {
+        let plan = paged_design()?;
+        let data = f.instantiate(plan);
+        let single = f.with_page_breaks(plan,[])?;
         let mark = "X" + int_text(n);
         let guest = "<A & B> " + int_text(n);
         let toggle = if n%2 == 0 { "1" } else { "0" };
@@ -189,12 +191,38 @@ fn test_page_html() -> result<unit> {
         test.equal(f.value(submitted.data,"name")?,guest);
         test.equal(f.value(submitted.data,"note")?,"Hi\nthere");
         ok(())
-    })
+    })?;
+    let plan = paged_design()?;
+    let data = f.instantiate(plan);
+    test.expect(is_err(h.form_page(plan,data,2,"badge","/")),"page outside the design");
+    test.expect(is_err(h.form_page(plan,data,1,"x x","/")),"invalid id");
+    test.expect(is_err(h.form_page(plan,data,1,"x","//example.com")),"external action");
+    test.expect(is_err(h.form_page(plan,f.enable(data,"name",false)?,1,"x","/")),"disabled fields");
+    test.expect(is_err(h.form_page(plan,f.create([])?,1,"x","/")),"different fields");
+    let single = f.with_page_breaks(plan,[])?;
+    test.equal(h.form_page(single,data,0,"x","/")?,h.form(data,"x","/","Join & print")?);
+    let opened = h.render(h.form_page(plan,data,0,"badge","/")?);
+    test.expect(text_contains(opened,"Step 1 of 2") && text_contains(opened,">Continue<"),"first page");
+    test.expect(!text_contains(opened,"@back") && !text_contains(opened,"name=\"copy\""),"hidden fields");
+    ok(())
 }
 
 // A posted step carries no authority. Missing, misplaced, duplicated or
 // unknown drafts must never become valid submissions.
 fn test_page_input() -> result<unit> {
+    trials(|n| {
+        let plan = paged_design()?;
+        let complete = [("@keep.name","Sam " + int_text(n)),("@keep.note",""),("@keep.alias","X"),
+                        ("@page","1"),("copy","X")];
+        test.expect(f.bind_page(plan,complete)?.complete,"complete retained values");
+        let mut partial = list<(text,text)>();
+        for i,item in complete { if i != n%3 { push(partial,item); } }
+        test.expect(is_err(f.bind_page(plan,partial)),"missing retained value");
+        let failed = f.bind_page(plan,[("@page","1"),("@keep.name",""),("@keep.alias","X"),
+            ("@keep.note",int_text(n)),("copy","X")])?;
+        test.expect(!failed.complete && failed.invalid == some("name") && failed.page == 0,"repeat prior checks");
+        ok(())
+    })?;
     let plan = paged_design()?;
     let retained = [("@keep.name","Sam"),("@keep.note",""),("@keep.alias","X")];
     for value in ["","01"," 1","1 ","+1","-1","2","99999"] {
@@ -217,22 +245,14 @@ fn test_page_input() -> result<unit> {
     push(twice,("@back","1"));
     push(twice,("@back","1"));
     test.expect(is_err(f.bind_page(plan,twice)),"duplicate navigation");
-    trials(|n| {
-        let mut partial = list<(text,text)>();
-        for i,item in complete { if i != n%3 { push(partial,item); } }
-        test.expect(is_err(f.bind_page(plan,partial)),"missing retained value");
-        let failed = f.bind_page(plan,[("@page","1"),("@keep.name",""),("@keep.alias","X"),
-            ("@keep.note",int_text(n)),("copy","X")])?;
-        test.expect(!failed.complete && failed.invalid == some("name") && failed.page == 0,"repeat prior checks");
-        ok(())
-    })
+    ok(())
 }
 
 // Exercise fixed buttons with a pointer and the default action with Enter.
 // The first invalid field lies below the fold after the second step.
 fn test_page_desktop() -> result<unit> {
-    let plan = paged_design()?;
     trials(|n| {
+        let plan = paged_design()?;
         let x = draw(n,0)%128;
         let y = draw(n,1)%128;
         let first = u.form_view(plan,layout.Rect(x+5,y+7,240,168))?;
@@ -284,20 +304,20 @@ fn test_page_desktop() -> result<unit> {
 // One event may carry both a pointer release and Enter. It must never
 // advance two pages. An old control list cannot replace a paged schema.
 fn test_page_events() -> result<unit> {
-    let flat = f.design("Visit","Save",[
-        f.input("_charset_","Tag","name",8),
-        f.input("place","Room","A",8),
-        f.input("guest","Guest","Jo",8)
-    ],[])?;
-    let plan = f.with_page_breaks(flat,[1,2])?;
-    let data = f.instantiate(plan);
-    let html = h.render(h.form_page(plan,data,1,"visit","/")?);
-    test.expect(text_contains(html,"name=\"@keep._charset_\"") &&
-        !text_contains(html,"name=\"_charset_\""),"avoid special hidden names");
-    let bounds = layout.Rect(5,7,240,168);
-    let single = u.view_panel(u.form_view(flat,bounds)?);
-    test.equal(u.form_position(single),(0,1));
     trials(|n| {
+        let flat = f.design("Visit","Save",[
+            f.input("_charset_","Tag","name",8),
+            f.input("place","Room","A",8),
+            f.input("guest","Guest","Jo",8)
+        ],[])?;
+        let plan = f.with_page_breaks(flat,[1,2])?;
+        let data = f.instantiate(plan);
+        let html = h.render(h.form_page(plan,data,1,"visit" + int_text(n),"/")?);
+        test.expect(text_contains(html,"name=\"@keep._charset_\"") &&
+            !text_contains(html,"name=\"_charset_\""),"avoid special hidden names");
+        let bounds = layout.Rect(5,7,240,168);
+        let single = u.view_panel(u.form_view(flat,bounds)?);
+        test.equal(u.form_position(single),(0,1));
         let first = u.view_enable(u.form_view(plan,bounds)?,"_charset_",false)?;
         let initial = u.view_panel(first);
         test.expect(is_err(u.replace(initial,data,u.controls(single))),"keep the page model");
