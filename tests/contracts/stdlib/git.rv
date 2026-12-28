@@ -1306,3 +1306,22 @@ fn test_git_export_references() -> result<unit> {
         ok(())
     })
 }
+
+fn test_git_status_flags() -> result<unit> {
+    test.equal(_status_flags(128,none()),"??");
+    test.equal(_status_flags(8+512,none()),"RD");
+    test.equal(_status_flags(1+256,none()),"AM");
+    test.equal(_status_flags(4+1024,none()),"DT");
+    test.equal(_status_flags(16,none()),"T ");
+    test.equal(_status_flags(2,none()),"M ");
+    trials(|n| {
+        let bits = draw(n,0)%8;
+        test.equal(_status_flags(32768,some(bits)),["UU","DD","AU","UD","UA","DU","AA","UU"][bits]);
+        let i = draw(n,1)%32;
+        let w = draw(n,2)%8;
+        let index = _IndexState(i/8%2==1, i%2==1, i/4%2==1, i>=16, i/2%2==1);
+        let work = _WorkState(w/2%2==1, w>=4, w%2==1);
+        test.equal(_status_flags(i+256*w,none()),_status_code(false,none(),index,work));
+        ok(())
+    })
+}

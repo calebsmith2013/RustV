@@ -37,7 +37,7 @@ full = [
     # Expose RawValue to existing native Rust hosts. Storage no longer uses it.
     "serde_json?/raw_value",
     "graphics", "portable-http", "dep:url",
-    "dep:git2", "dep:rustv_zstd",
+    "dep:libgit2-sys", "dep:rustv_zstd",
 ]
 
 [dependencies]
@@ -54,7 +54,7 @@ serde = { version = "1", optional = true, features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"], optional = true }
 # Preserve native system trust for HTTP clients, including private roots.
 rustls-platform-verifier = { version = "=0.7.1", optional = true }
-# Compare Git credential origins with the same url version used by git2.
+# Keep an independent URL parse alongside the SDK origin checks.
 url = { version = "=2.5.9", optional = true }
 
-git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2", "https", "ssh"], optional = true }
+libgit2-sys = { version = "=0.18.8", default-features = false, features = ["vendored", "https", "ssh"], optional = true }

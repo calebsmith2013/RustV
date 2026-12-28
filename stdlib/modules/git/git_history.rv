@@ -96,7 +96,7 @@ mod host {
         let repo = open_repository(&root).map_err(|e| e.to_string())?;
         if let ok(object) = repo.revparse_single(&revision) {
             object
-                .peel_to_commit()
+                .check_commit()
                 .map_err(|_| "revision must refer to a commit")?;
         }
         ok(())

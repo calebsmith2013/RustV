@@ -1,0 +1,142 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Collect the worktree view while all borrowed path bytes are still valid.
+use std::collections::BTreeMap;
+
+struct Worktrees {
+    ffi::git_strarray names,
+}
+
+impl Drop for Worktrees {
+    // The engine allocated the entire name array, including its strings.
+    fn drop(&mut self) {
+        unsafe { ffi::git_strarray_free(&mut self.names); }
+    }
+}
+
+pub(super) enum Scan {
+    Report(bool),
+    Files,
+    Update,
+    Export,
+}
+
+pub(super) type StatusList<'r> = Handle<'r, ffi::git_status_list>;
+
+pub(super) struct Change<'a> {
+    pub(super) &'a [u8] path,
+    pub(super) option<&'a [u8]> previous,
+    pub(super) int flags,
+}
+
+impl Repository {
+    // List worktree names without requiring each registration to be usable.
+    fn registrations(&self) -> result<Worktrees, Error> {
+        let mut set = Worktrees { names: ffi::git_strarray { strings: ptr::null_mut(), count: 0 } };
+        check(unsafe { ffi::git_worktree_list(&mut set.names, self.raw) })?;
+        ok(set)
+    }
+
+    // A stale registration is enough to prevent cleanup.
+    pub(super) fn linked(&self) -> result<bool, Error> {
+        ok(unsafe { ffi::git_repository_is_worktree(self.raw) } != 0 || self.registrations()?.names.count != 0)
+    }
+
+    // Return the primary checkout first, skipping unavailable worktrees.
+    pub(super) fn roots(&self) -> result<list<PathBuf>, Error> {
+        let mut paths: list<_> = self.workdir().into_iter().collect();
+        let set = self.registrations()?;
+        for i in 0..set.names.count {
+            // The array and each name are owned by set for this entire loop.
+            let key = unsafe { *set.names.strings.add(i) };
+            if let err(_) = unsafe { name(key) } { continue; }
+            let tree = unsafe { owned(ffi::git_worktree_free, |out| {
+                ffi::git_worktree_lookup(out, self.raw, key)
+            }) };
+            if let ok(tree) = tree {
+                let p = unsafe { ffi::git_worktree_path(tree.raw) };
+                if !p.is_null() { push(paths, unsafe { path_buf(p) }); }
+            }
+        }
+        ok(paths)
+    }
+
+    // Reports keep untracked directories grouped. Updates inspect their
+    // contents, and export cleanup must additionally see ignored files.
+    pub(super) fn statuses(&self, Scan scan) -> result<StatusList<'_>, Error> {
+        let mut options = unsafe { std::mem::zeroed() };
+        check(unsafe { ffi::git_status_init_options(&mut options, ffi::GIT_STATUS_OPTIONS_VERSION) })?;
+        options.flags = ffi::GIT_STATUS_OPT_INCLUDE_UNTRACKED as u32;
+        match scan {
+            Scan::Report(rename) => {
+                options.flags |= ffi::GIT_STATUS_OPT_NO_REFRESH as u32;
+                if rename { options.flags |= ffi::GIT_STATUS_OPT_RENAMES_HEAD_TO_INDEX as u32; }
+            }
+            _ => {
+                options.flags |= ffi::GIT_STATUS_OPT_RECURSE_UNTRACKED_DIRS as u32;
+                if matches!(scan, Scan::Files) { options.flags |= ffi::GIT_STATUS_OPT_EXCLUDE_SUBMODULES as u32; }
+                if matches!(scan, Scan::Export) { options.flags |= ffi::GIT_STATUS_OPT_INCLUDE_IGNORED as u32; }
+            }
+        }
+        unsafe { owned(ffi::git_status_list_free, |out| ffi::git_status_list_new(out, self.raw, &options)) }
+    }
+}
+
+impl StatusList<'_> {
+    // Emptiness alone suffices for a preflight check.
+    pub(super) fn empty(&self) -> bool {
+        unsafe { ffi::git_status_list_entrycount(self.raw) == 0 }
+    }
+
+    // Both delta pointers and their file paths are borrowed from this list.
+    // An index rename includes its old name in the status byte budget.
+    pub(super) fn rows(&self) -> result<list<Change<'_>>, Error> {
+        let count = unsafe { ffi::git_status_list_entrycount(self.raw) };
+        let mut rows = Vec::with_capacity(count);
+        for i in 0..count {
+            let row = unsafe { ffi::git_status_byindex(self.raw, i).as_ref() }
+                .ok_or_else(|| Error::new("missing Git status entry".into()))?;
+            let staged = unsafe { row.head_to_index.as_ref() };
+            let delta = staged.or_else(|| unsafe { row.index_to_workdir.as_ref() })
+                .ok_or_else(|| Error::new("missing Git status change".into()))?;
+            let path = unsafe { delta_path(delta.old_file.path) }
+                .ok_or_else(|| Error::new("missing Git status path".into()))?;
+            let renamed = is_some(staged)
+                && row.status & ffi::GIT_STATUS_INDEX_RENAMED != 0
+                && row.status & ffi::GIT_STATUS_CONFLICTED == 0;
+            let (path, previous) = if renamed {
+                (unwrap_or(unsafe { delta_path(delta.new_file.path) }, path), some(path))
+            } else { (path, none()) };
+            push(rows, Change { path, previous, flags: row.status as int });
+        }
+        ok(rows)
+    }
+}
+
+// The caller keeps the backing status list alive for the returned borrow.
+unsafe fn delta_path<'a>(*const c_char value) -> option<&'a [u8]> {
+    (!value.is_null()).then(|| unsafe { CStr::from_ptr(value).to_bytes() })
+}
+
+impl Index<'_> {
+    // Collect the ancestor, local and incoming stage bits by original path.
+    pub(super) fn conflict_stages(&self) -> result<map<list<u8>, u8>, Error> {
+        let scan = unsafe { owned(ffi::git_index_conflict_iterator_free, |out| {
+            ffi::git_index_conflict_iterator_new(out, self.raw)
+        })? };
+        let mut stages = BTreeMap::new();
+        loop {
+            let (mut base, mut ours, mut theirs) = (ptr::null(), ptr::null(), ptr::null());
+            let rc = unsafe { ffi::git_index_conflict_next(&mut base, &mut ours, &mut theirs, scan.raw) };
+            if rc == ffi::GIT_ITEROVER as c_int { break; }
+            check(rc)?;
+            for (bit, item) in [(1, base), (2, ours), (4, theirs)] {
+                if let some(entry) = unsafe { item.as_ref() } {
+                    let path = unsafe { CStr::from_ptr(entry.path).to_bytes().to_vec() };
+                    *stages.entry(path).or_insert(0u8) |= bit;
+                }
+            }
+        }
+        ok(stages)
+    }
+}

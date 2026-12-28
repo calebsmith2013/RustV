@@ -2,7 +2,7 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Read the index and worktree through libgit2, with a caller-selected output bound.
 use super::{open_repository, rustv, worker, RvList, TaskFuture};
-use git2::{Repository, Status};
+use super::driver::{Error, Repository, Scan};
 use std::{collections::BTreeMap, path::PathBuf};
 
 pub type StatusPath = rustv::rv_StatusPath;
@@ -15,10 +15,10 @@ pub struct StatusReport {
 }
 
 // Format the branch or detached HEAD information for a status report.
-fn branch_line(&Repository repo) -> result<text, git2::Error> {
+fn branch_line(&Repository repo) -> result<text, Error> {
     let head = match repo.head() {
         ok(head) => head,
-        err(error) if error.code() == git2::ErrorCode::UnbornBranch => {
+        err(error) if error.unborn() => {
             let symbolic = repo.find_reference("HEAD")?;
             let name = unwrap_or(symbolic.symbolic_target()?, "HEAD");
             return ok(rustv::rv__unborn_line(name.to_owned()));
@@ -29,107 +29,62 @@ fn branch_line(&Repository repo) -> result<text, git2::Error> {
         return ok("HEAD (no branch)".into());
     }
     let line = head.shorthand()?.to_owned();
-    let ok(upstream) = repo.branch_upstream_name(head.name()?) else {
+    let ok(upstream) = repo.upstream_name(head.name()?) else {
         return ok(line);
     };
-    let ok(full_name) = upstream.as_str() else {
+    let ok(full_name) = std::str::from_utf8(&upstream) else {
         return ok("unknown branch".into());
     };
     let distance = match repo.find_reference(full_name) {
         ok(target) => {
             let (ahead, behind) = repo
-                .graph_ahead_behind(head.peel_to_commit()?.id(), target.peel_to_commit()?.id())?;
+                .graph_ahead_behind(head.peel_to_commit()?.id, target.peel_to_commit()?.id)?;
             some((ahead as int, behind as int))
         }
-        err(error) if error.code() == git2::ErrorCode::NotFound => none(),
+        err(error) if error.missing() => none(),
         err(error) => return err(error),
     };
     ok(rustv::rv__branch_line(line, full_name.to_owned(), distance))
 }
 
-// Translate the available index stages into per-path conflict codes.
-fn conflict_codes(&Repository repo) -> result<map<list<u8>, u8>, git2::Error> {
-    let mut stages = BTreeMap::<list<u8>, u8>::new();
-    for group in repo.index()?.conflicts()? {
-        let group = group?;
-        for (bit, entry) in [(1, group.ancestor), (2, group.our), (4, group.their)] {
-            if let some(entry) = entry {
-                *stages.entry(entry.path).or_default() |= bit;
-            }
-        }
-    }
-    ok(stages)
-}
-
 // Combine branch information and bounded working tree status entries.
-fn worktree_report(&Repository repo, int limit) -> result<StatusReport, git2::Error> {
+fn worktree_report(&Repository repo, int limit) -> result<StatusReport, Error> {
     let branch = branch_line(repo)?;
-    let mut options = git2::StatusOptions::new();
     let config = repo.config()?;
     let configured = config
         .get_string("status.renames")
         .or_else(|_| config.get_string("diff.renames"))
         .ok();
     let rename = rustv::rv__detect_renames(configured);
-    options
-        .include_untracked(true)
-        .recurse_untracked_dirs(false)
-        .include_ignored(false)
-        .renames_head_to_index(rename)
-        .no_refresh(true);
-    let status = repo.statuses(some(&mut options))?;
-    let conflicts = if status.iter().any(|entry| entry.status().is_conflicted()) {
-        conflict_codes(repo)?
+    let status = repo.statuses(Scan::Report(rename))?;
+    // Budget original bytes, including paths that cannot be converted to text.
+    let mut rows = status.rows()?;
+    let conflict = libgit2_sys::GIT_STATUS_CONFLICTED as int;
+    let untracked = libgit2_sys::GIT_STATUS_WT_NEW as int;
+    let conflicts = if rows.iter().any(|entry| entry.flags & conflict != 0) {
+        repo.index()?.conflict_stages()?
     } else {
         BTreeMap::new()
     };
-    // Keep the entries alive while sorting borrowed raw names. Converting
-// to text before the byte check would undercount invalid UTF-8 names.
-    let entries: list<_> = status.iter().collect();
-    let mut rows = Vec::with_capacity(len(entries));
-    for entry in &entries {
-        let flags = entry.status();
-        let mut destination = entry.path_bytes();
-        let mut source = none();
-        if flags.is_index_renamed() && !flags.is_conflicted() {
-            if let some(delta) = entry.head_to_index() {
-                destination = unwrap_or(delta.new_file().path_bytes(), destination);
-                source = delta.old_file().path_bytes();
-            }
-        }
-        push(rows, (flags == Status::WT_NEW, destination, source, flags));
-    }
-    rows.sort_unstable_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    rows.sort_unstable_by(|a, b| (a.flags == untracked, a.path).cmp(&(b.flags == untracked, b.path)));
     let report = rustv::rv_status_report(
         branch,
         limit,
         len(rows) as int,
         |i| {
-            let (_, path, old, _) = rows[i as usize];
-            (len(path) as int, old.map(|name| len(name) as int))
+            let entry = &rows[i as usize];
+            (len(entry.path) as int, entry.previous.map(|name| len(name) as int))
         },
         |i| {
-            let (untracked, path, old, flags) = rows[i as usize];
-            let stages = flags.is_conflicted().then(|| {
-                u64::from(unwrap_or(conflicts.get(path).copied(), 0))
+            let entry = &rows[i as usize];
+            let stages = (entry.flags & conflict != 0).then(|| {
+                u64::from(unwrap_or(conflicts.get(entry.path).copied(), 0))
             });
-            let index = rustv::rv__IndexState(
-                flags.is_index_renamed(),
-                flags.is_index_new(),
-                flags.is_index_deleted(),
-                flags.is_index_typechange(),
-                flags.is_index_modified(),
-            );
-            let work = rustv::rv__WorkState(
-                flags.is_wt_deleted(),
-                flags.is_wt_typechange(),
-                flags.is_wt_modified(),
-            );
             let name = |raw: &[u8]| std::str::from_utf8(raw).ok().map(str::to_owned);
             rustv::rv_StatusPath(
-                rustv::rv__status_code(untracked, stages, index, work),
-                name(path),
-                old.and_then(name),
+                rustv::rv__status_flags(entry.flags, stages),
+                name(entry.path),
+                entry.previous.and_then(name),
             )
         },
     );
@@ -152,19 +107,19 @@ pub fn rv_status_report(PathBuf root, int limit) -> TaskFuture<result<StatusRepo
 // Check all local tips against the union of the recorded remote histories.
 // Classify ASCII namespaces before peeling. Lossy display cannot change a
 // namespace, and the original reference supplies the object ID.
-fn local_history(&Repository repo) -> result<bool, git2::Error> {
+fn local_history(&Repository repo) -> result<bool, Error> {
     let mut walk = repo.revwalk()?;
     for item in repo.references()? {
         let reference = item?;
         let name = String::from_utf8_lossy(reference.name_bytes());
         let remote = rustv::rv__export_remote(name.into_owned())
-            .map_err(|message| git2::Error::from_str(&message))?;
-        let tip = reference.peel_to_commit().map_err(|error| git2::Error::from_str(&format!(
+            .map_err(Error::new)?;
+        let tip = reference.peel_to_commit().map_err(|error| Error::new(format!(
             "refusing cleanup because a Git reference cannot be verified as a commit: {error}"
-        )))?.id();
-        if remote { walk.hide(tip)?; } else { walk.push(tip)?; }
+        )))?.id;
+        walk.tip(tip, remote)?;
     }
-    walk.next().transpose().map(|id| is_some(id))
+    walk.has_local()
 }
 
 // Present a read-only view to the storage package. Only the SDK adapter
@@ -174,21 +129,16 @@ pub fn verify_export(
     &std::path::Path path, &str chosen, &str alternate, option<&str> expected,
 ) -> result<(), text> {
     use rustv::rv__ExportCheck as Check;
-    let message = |e: git2::Error| e.to_string();
+    let message = |e: Error| e.to_string();
     let repo = open_repository(path).map_err(message)?;
     let origin = repo.find_remote("origin").map_err(message)?;
     let address = origin.url().map_err(message)?;
-    let inspect = |step| -> result<bool, git2::Error> {
+    let inspect = |step| -> result<bool, Error> {
         match step {
-            Check::v_Changed => {
-                let mut options = git2::StatusOptions::new();
-                options.include_untracked(true).include_ignored(true)
-                    .recurse_untracked_dirs(true).exclude_submodules(false);
-                ok(!is_empty(repo.statuses(some(&mut options))?))
-            }
-            Check::v_Busy => ok(repo.state() != git2::RepositoryState::Clean),
+            Check::v_Changed => ok(!repo.statuses(Scan::Export)?.empty()),
+            Check::v_Busy => ok(!repo.idle()),
             Check::v_Detached => repo.head_detached(),
-            Check::v_Linked => ok(repo.is_worktree() || !is_empty(repo.worktrees()?)),
+            Check::v_Linked => repo.linked(),
             Check::v_Local => local_history(&repo),
         }
     };

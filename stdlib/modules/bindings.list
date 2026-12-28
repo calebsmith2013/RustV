@@ -33,10 +33,15 @@ fs/watch_linux.rv
 fs/watch_poll.rv
 fs/watch_windows.rv
 git/git.rv
+git/git_driver.rv
 git/git_history.rv
+git/git_objects.rv
 git/git_public.rv
+git/git_refs.rv
 git/git_status.rv
+git/git_transfer.rv
 git/git_versions.rv
+git/git_work.rv
 git/lfs.rv
 hash/auth.rv
 hash/crypto.rv

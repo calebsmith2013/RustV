@@ -1,0 +1,172 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Private binding for the operations used by std git. Every returned
+// allocation has a matching release, and each borrow ends before its owner.
+use super::rustv;
+use libgit2_sys as ffi;
+use std::{
+    ffi::{c_char, c_int, CStr, CString},
+    marker::PhantomData,
+    path::{Path, PathBuf},
+    ptr, slice,
+};
+
+#[derive(Debug, Clone)]
+pub(super) struct Error {
+    pub(super) c_int code,
+    pub(super) c_int domain,
+    pub(super) text detail,
+}
+
+impl Error {
+    // Local errors have no additional libgit2 code or class.
+    pub(super) fn new(text detail) -> Self {
+        Self { code: -1, domain: 0, detail }
+    }
+
+    // Distinguish absent references from permission and repository errors.
+    pub(super) fn missing(&self) -> bool {
+        self.code == ffi::GIT_ENOTFOUND as c_int
+    }
+
+    // An unborn branch still has a usable symbolic name.
+    pub(super) fn unborn(&self) -> bool {
+        self.code == ffi::GIT_EUNBORNBRANCH as c_int
+    }
+}
+
+impl std::fmt::Display for Error {
+    // Keep stable public descriptions for both engine and application failures.
+    fn fmt(&self, &mut std::fmt::Formatter<'_> out) -> std::fmt::Result {
+        out.write_str(&rustv::rv__git_report(self.domain as int, self.code as i64, self.detail.clone()))
+    }
+}
+
+// Copy the thread-local diagnostic before calling any other engine routine.
+fn failure(c_int code) -> Error {
+    // The error and its message, when present, remain valid until cleared.
+    unsafe {
+        let problem = ffi::git_error_last().as_ref();
+        let detail = problem.filter(|e| !e.message.is_null())
+            .map(|e| CStr::from_ptr(e.message).to_string_lossy().into_owned())
+            .unwrap_or_else(|| "an unknown git error occurred".into());
+        let domain = unwrap_or(problem.map(|e| e.klass), 0);
+        ffi::git_error_clear();
+        Error { code, domain, detail }
+    }
+}
+
+// Boolean predicates use both nonnegative results. Only negatives are errors.
+fn check(c_int code) -> result<c_int, Error> {
+    if code < 0 { err(failure(code)) } else { ok(code) }
+}
+
+// Reject embedded NULs before handing any name, address or path to the engine.
+fn string(impl AsRef<[u8]> value) -> result<CString, Error> {
+    CString::new(value.as_ref()).map_err(|_| Error::new(
+        "data contained a nul byte that could not be represented as a string".into()))
+}
+
+// Git accepts native bytes on Unix and UTF-8 file names on Windows.
+fn path_string(&Path path) -> result<CString, Error> {
+    #[cfg(windows)]
+    return string(path.to_str().ok_or_else(|| Error::new("invalid Windows path".into()))?);
+    #[cfg(not(windows))]
+    string(path.as_os_str().as_encoded_bytes())
+}
+
+// The caller supplies a non-null NUL-terminated name valid for the borrow.
+unsafe fn name<'a>(*const c_char raw) -> result<&'a str, Error> {
+    if raw.is_null() { return err(Error::new("missing Git name".into())); }
+    unsafe { CStr::from_ptr(raw) }.to_str().map_err(|e| Error::new(e.to_string()))
+}
+
+// Copy an engine-owned native path. Unix checkout names need not be UTF-8.
+unsafe fn path_buf(*const c_char raw) -> PathBuf {
+    let value = unsafe { CStr::from_ptr(raw) };
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        PathBuf::from(std::ffi::OsStr::from_bytes(value.to_bytes()))
+    }
+    #[cfg(not(unix))]
+    PathBuf::from(value.to_string_lossy().into_owned())
+}
+
+pub struct Repository {
+    *mut ffi::git_repository raw,
+}
+
+// A repository can move between workers. The SDK holds its mutex across
+// all calls and drops every borrowed resource before unlocking it.
+unsafe impl Send for Repository {}
+
+impl Drop for Repository {
+    // Only a successful open transfers ownership of a repository.
+    fn drop(&mut self) {
+        unsafe { ffi::git_repository_free(self.raw); }
+    }
+}
+
+pub(super) struct Handle<'r, T> {
+    *mut T raw,
+    unsafe extern "C" fn(*mut T) release,
+    PhantomData<&'r Repository> owner,
+}
+
+impl<T> Drop for Handle<'_, T> {
+    // Each constructor pairs its result with the engine's matching destructor.
+    fn drop(&mut self) {
+        unsafe { (self.release)(self.raw); }
+    }
+}
+
+// The caller must supply a fresh, owned output and its matching free function.
+// A failed C call retains ownership of any partially constructed output.
+unsafe fn owned<'r,T>(
+    unsafe extern "C" fn(*mut T) release,
+    impl FnOnce(*mut *mut T) -> c_int load,
+) -> result<Handle<'r,T>, Error> {
+    let mut raw = ptr::null_mut();
+    check(load(&mut raw))?;
+    if raw.is_null() { return err(Error::new("missing Git result".into())); }
+    ok(Handle { raw, release, owner: PhantomData })
+}
+
+impl Repository {
+    // Open an exact location without searching parent directories.
+    pub(super) fn open(&Path path) -> result<Self, Error> {
+        ffi::init();
+        let file = path_string(path)?;
+        let mut raw = ptr::null_mut();
+        check(unsafe { ffi::git_repository_open(&mut raw, file.as_ptr()) })?;
+        if raw.is_null() { return err(Error::new("missing Git repository".into())); }
+        ok(Self { raw })
+    }
+
+    // Copy the metadata directory for this worktree.
+    pub(super) fn path(&self) -> PathBuf {
+        unsafe { path_buf(ffi::git_repository_path(self.raw)) }
+    }
+
+    // Return the repository-wide directory shared by related worktrees.
+    pub(super) fn commondir(&self) -> PathBuf {
+        unsafe { path_buf(ffi::git_repository_commondir(self.raw)) }
+    }
+
+    // Bare repositories have no checkout directory.
+    pub(super) fn workdir(&self) -> option<PathBuf> {
+        let p = unsafe { ffi::git_repository_workdir(self.raw) };
+        (!p.is_null()).then(|| unsafe { path_buf(p) })
+    }
+
+    // Require an idle repository before updating or checking an export.
+    pub(super) fn idle(&self) -> bool {
+        unsafe { ffi::git_repository_state(self.raw) == ffi::GIT_REPOSITORY_STATE_NONE as c_int }
+    }
+
+    // Propagate a read failure rather than assuming the checkout is attached.
+    pub(super) fn head_detached(&self) -> result<bool, Error> {
+        ok(check(unsafe { ffi::git_repository_head_detached(self.raw) })? != 0)
+    }
+}

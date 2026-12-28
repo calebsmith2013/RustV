@@ -1,0 +1,212 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Reference iteration, graph queries and updates against one live repository.
+pub(super) type References<'r> = Handle<'r, ffi::git_reference_iterator>;
+pub(super) type Walk<'r> = Handle<'r, ffi::git_revwalk>;
+pub(super) type Transaction<'r> = Handle<'r, ffi::git_transaction>;
+pub(super) type Config<'r> = Handle<'r, ffi::git_config>;
+
+struct Buffer {
+    ffi::git_buf buf,
+}
+
+impl Drop for Buffer {
+    // Dispose an engine-owned buffer even when conversion to text fails.
+    fn drop(&mut self) {
+        unsafe { ffi::git_buf_dispose(&mut self.buf); }
+    }
+}
+
+// The callback writes to an initially empty git_buf. Copy only initialized
+// bytes, even for a value with an embedded NUL or an invalid branch name.
+fn read_buffer(impl FnOnce(*mut ffi::git_buf) -> c_int load) -> result<list<u8>, Error> {
+    let mut data = Buffer { buf: ffi::git_buf { ptr: ptr::null_mut(), reserved: 0, size: 0 } };
+    check(load(&mut data.buf))?;
+    if data.buf.size == 0 { return ok(Vec::new()); }
+    ok(unsafe { slice::from_raw_parts(data.buf.ptr.cast(), data.buf.size) }.to_vec())
+}
+
+impl Repository {
+    // Resolve HEAD, preserving unborn-branch errors.
+    pub(super) fn head(&self) -> result<Reference<'_>, Error> {
+        unsafe { owned(ffi::git_reference_free, |out| ffi::git_repository_head(out, self.raw)) }
+    }
+
+    // Look up the exact reference, including a symbolic HEAD.
+    pub(super) fn find_reference(&self, &str key) -> result<Reference<'_>, Error> {
+        let key = string(key)?;
+        unsafe { owned(ffi::git_reference_free, |out| ffi::git_reference_lookup(out, self.raw, key.as_ptr())) }
+    }
+
+    // Iterate every name, including namespaces that prevent export cleanup.
+    pub(super) fn references(&self) -> result<References<'_>, Error> {
+        unsafe { owned(ffi::git_reference_iterator_free, |out| ffi::git_reference_iterator_new(out, self.raw)) }
+    }
+
+    // Read the configured tracking name even if the remote branch disappeared.
+    pub(super) fn upstream_name(&self, &str branch) -> result<list<u8>, Error> {
+        let branch = string(branch)?;
+        read_buffer(|out| unsafe { ffi::git_branch_upstream_name(out, self.raw, branch.as_ptr()) })
+    }
+
+    // Fetch from the exact configured remote or report a missing upstream.
+    pub(super) fn upstream_remote(&self, &str branch) -> result<text, Error> {
+        let branch = string(branch)?;
+        let value = read_buffer(|out| unsafe { ffi::git_branch_upstream_remote(out, self.raw, branch.as_ptr()) })?;
+        String::from_utf8(value).map_err(|e| Error::new(e.utf8_error().to_string()))
+    }
+
+    // Count commits unique to each side of the comparison.
+    pub(super) fn graph_ahead_behind(&self, Oid local, Oid upstream) -> result<(usize, usize), Error> {
+        let (mut ahead, mut behind) = (0, 0);
+        check(unsafe { ffi::git_graph_ahead_behind(&mut ahead, &mut behind, self.raw, &local.raw(), &upstream.raw()) })?;
+        ok((ahead, behind))
+    }
+
+    // Compare all local tips with the remote histories in a single walk.
+    pub(super) fn revwalk(&self) -> result<Walk<'_>, Error> {
+        unsafe { owned(ffi::git_revwalk_free, |out| ffi::git_revwalk_new(out, self.raw)) }
+    }
+
+    // Obtain the repository's effective configuration for status reporting.
+    pub(super) fn config(&self) -> result<Config<'_>, Error> {
+        unsafe { owned(ffi::git_config_free, |out| ffi::git_repository_config(out, self.raw)) }
+    }
+
+    // Hold locks on HEAD and both observed references until the final check.
+    pub(super) fn transaction(&self) -> result<Transaction<'_>, Error> {
+        unsafe { owned(ffi::git_transaction_free, |out| ffi::git_transaction_new(out, self.raw)) }
+    }
+
+    // Apply a fast-forward without replacing local changes. The caller still
+    // holds the reference locks and commits the new branch only on success.
+    pub(super) fn checkout(&self, Oid target) -> result<(), Error> {
+        unsafe {
+            let commit = owned(ffi::git_commit_free, |out| ffi::git_commit_lookup(out, self.raw, &target.raw()))?;
+            let mut opts = std::mem::zeroed();
+            check(ffi::git_checkout_init_options(&mut opts, ffi::GIT_CHECKOUT_OPTIONS_VERSION))?;
+            checkout_modes(&mut opts);
+            check(ffi::git_checkout_tree(self.raw, commit.raw.cast(), &opts))?;
+        }
+        ok(())
+    }
+}
+
+// The pinned engine translates the selector to an entry-specific mode.
+// Keep safe checkout semantics and let the kernel apply the process umask.
+fn checkout_modes(&mut ffi::git_checkout_options options) {
+    options.checkout_strategy = ffi::GIT_CHECKOUT_SAFE as u32;
+    options.file_mode = super::WORKTREE_CREATE_MODE as u32;
+    options.dir_mode = 0o777;
+}
+
+impl<'r> Iterator for References<'r> {
+    type Item = result<Reference<'r>, Error>;
+
+    // A reference returned by the iterator is separately owned. A read
+    // failure must propagate, especially when deciding to retire a checkout.
+    fn next(&mut self) -> option<Self::Item> {
+        let mut raw = ptr::null_mut();
+        let rc = unsafe { ffi::git_reference_next(&mut raw, self.raw) };
+        if rc == ffi::GIT_ITEROVER as c_int { return none(); }
+        some(check(rc).map(|_| Handle { raw, release: ffi::git_reference_free, owner: PhantomData }))
+    }
+}
+
+impl<'r> Reference<'r> {
+    // Identify a local branch without interpreting its display name.
+    pub(super) fn is_branch(&self) -> bool {
+        unsafe { ffi::git_reference_is_branch(self.raw) == 1 }
+    }
+
+    // Keep the exact name for namespace checks, including non-UTF-8 tails.
+    pub(super) fn name_bytes(&self) -> &[u8] {
+        unsafe { CStr::from_ptr(ffi::git_reference_name(self.raw)).to_bytes() }
+    }
+
+    // Return an exact UTF-8 reference name for fetch and mirror operations.
+    pub(super) fn name(&self) -> result<&str, Error> {
+        unsafe { name(ffi::git_reference_name(self.raw)) }
+    }
+
+    // Return a branch label for display.
+    pub(super) fn shorthand(&self) -> result<&str, Error> {
+        unsafe { name(ffi::git_reference_shorthand(self.raw)) }
+    }
+
+    // Direct references do not have a symbolic target.
+    pub(super) fn symbolic_target(&self) -> result<option<&str>, Error> {
+        let p = unsafe { ffi::git_reference_symbolic_target(self.raw) };
+        (!p.is_null()).then(|| unsafe { name(p) }).transpose()
+    }
+
+    // Read a direct target without following a changed symbolic reference.
+    pub(super) fn target(&self) -> option<Oid> {
+        let p = unsafe { ffi::git_reference_target(self.raw) };
+        (!p.is_null()).then(|| unsafe { Oid::copy(p) })
+    }
+
+    // Reject an unresolved local reference before computing mirror updates.
+    pub(super) fn resolve(&self) -> result<(), Error> {
+        unsafe { owned(ffi::git_reference_free, |out| ffi::git_reference_resolve(out, self.raw))? };
+        ok(())
+    }
+
+    // Resolve the current tracking branch, including after a fetch.
+    pub(super) fn upstream(&self) -> result<Reference<'r>, Error> {
+        unsafe { owned(ffi::git_reference_free, |out| ffi::git_branch_upstream(out, self.raw)) }
+    }
+}
+
+impl Walk<'_> {
+    // Include a local history or subtract a known remote history.
+    pub(super) fn tip(&mut self, Oid id, bool remote) -> result<(), Error> {
+        let action = if remote { ffi::git_revwalk_hide } else { ffi::git_revwalk_push };
+        check(unsafe { action(self.raw, &id.raw()) })?;
+        ok(())
+    }
+
+    // One remaining commit is sufficient to reject cleanup.
+    pub(super) fn has_local(&mut self) -> result<bool, Error> {
+        let mut out = std::mem::MaybeUninit::uninit();
+        let rc = unsafe { ffi::git_revwalk_next(out.as_mut_ptr(), self.raw) };
+        if rc == ffi::GIT_ITEROVER as c_int { return ok(false); }
+        check(rc)?;
+        ok(true)
+    }
+}
+
+impl Config<'_> {
+    // Open one config file, without requiring support for its object format.
+    pub(super) fn open(&Path path) -> result<Config<'static>, Error> {
+        ffi::init();
+        let file = path_string(path)?;
+        unsafe { owned(ffi::git_config_free, |out| ffi::git_config_open_ondisk(out, file.as_ptr())) }
+    }
+
+    // Read only a copied configuration value, never a borrowed temporary.
+    pub(super) fn get_string(&self, &str key) -> result<text, Error> {
+        let key = string(key)?;
+        let value = read_buffer(|out| unsafe { ffi::git_config_get_string_buf(out, self.raw, key.as_ptr()) })?;
+        String::from_utf8(value).map_err(|e| Error::new(e.utf8_error().to_string()))
+    }
+}
+
+impl Transaction<'_> {
+    // Release every acquired lock on error through the transaction destructor.
+    pub(super) fn lock_ref(&mut self, &str reference) -> result<(), Error> {
+        let key = string(reference)?;
+        check(unsafe { ffi::git_transaction_lock_ref(self.raw, key.as_ptr()) })?;
+        ok(())
+    }
+
+    // Record one checked fast-forward with the repository's default signature.
+    pub(super) fn publish(self, &str branch, Oid id) -> result<(), Error> {
+        let branch = string(branch)?;
+        let note = string("RustV fast-forward")?;
+        check(unsafe { ffi::git_transaction_set_target(self.raw, branch.as_ptr(), &id.raw(),
+            ptr::null(), note.as_ptr()) })?;
+        check(unsafe { ffi::git_transaction_commit(self.raw) })?;
+        ok(())
+    }
+}

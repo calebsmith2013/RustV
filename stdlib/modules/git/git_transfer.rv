@@ -1,0 +1,206 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Remote operations keep each callback context alive until disconnect.
+// The engine verifies certificates and host keys. No verification callback
+// is installed and the application never embeds credentials in the URL.
+use super::{selected_ssh_identity, TransportAuth};
+use std::{
+    ffi::c_void,
+    panic::{catch_unwind, AssertUnwindSafe},
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+struct Attempt {
+    TransportAuth auth,
+    AtomicBool tried,
+}
+
+impl Attempt {
+    // Every operation starts with one unused authorization.
+    fn new(TransportAuth auth) -> Self {
+        Self { auth, tried: AtomicBool::new(false) }
+    }
+
+    // Recheck the actual callback address against both origin parsers.
+    // Hand ownership of any successful credential directly to the engine.
+    unsafe fn offer(&self, *mut *mut ffi::git_cred out, &str address, option<&str> user,
+                    u32 allowed) -> result<c_int, Error> {
+        match &self.auth {
+            TransportAuth::Agent if allowed & ffi::GIT_CREDTYPE_SSH_KEY as u32 != 0
+                && !self.tried.swap(true, Ordering::Relaxed) => {
+                let login = string(unwrap_or(user, "git"))?;
+                if let some(path) = selected_ssh_identity().map_err(Error::new)? {
+                    let key = path_string(&path)?;
+                    ok(unsafe { ffi::git_cred_ssh_key_new(out, login.as_ptr(), ptr::null(), key.as_ptr(), ptr::null()) })
+                } else {
+                    ok(unsafe { ffi::git_cred_ssh_key_from_agent(out, login.as_ptr()) })
+                }
+            }
+            TransportAuth::Https(pair) if pair.permits(address)
+                && allowed & ffi::GIT_CREDTYPE_USERPASS_PLAINTEXT as u32 != 0
+                && !self.tried.swap(true, Ordering::Relaxed) => {
+                let login = string(&pair.username)?;
+                let password = string(&pair.password)?;
+                ok(unsafe { ffi::git_cred_userpass_plaintext_new(out, login.as_ptr(), password.as_ptr()) })
+            }
+            _ => err(Error::new("remote authentication unavailable".into())),
+        }
+    }
+
+    // Explicitly disable redirect following for both kinds of HTTP grant.
+    fn configure(&self, &mut ffi::git_fetch_options options) {
+        options.callbacks.credentials = some(acquire);
+        options.callbacks.payload = ptr::from_ref(self).cast_mut().cast();
+        options.follow_redirects = if matches!(self.auth, TransportAuth::Agent) {
+            ffi::GIT_REMOTE_REDIRECT_INITIAL
+        } else {
+            ffi::GIT_REMOTE_REDIRECT_NONE
+        };
+    }
+}
+
+// Translate a callback refusal into the calling thread's Git diagnostic.
+// Never allow a panic to unwind across the C boundary.
+fn callback(impl FnOnce() -> result<c_int, Error> operation) -> c_int {
+    let result = catch_unwind(AssertUnwindSafe(|| match operation() {
+        ok(code) => code,
+        err(problem) => {
+            if let ok(message) = string(&problem.detail) {
+                unsafe { ffi::git_error_set_str(problem.domain, message.as_ptr()); }
+            }
+            problem.code
+        }
+    }));
+    unwrap_or(result, -1)
+}
+
+// The engine supplies the output slot and strings for this invocation.
+// The only installed payload is the operation's live Attempt.
+extern "C" fn acquire(*mut *mut ffi::git_cred out, *const c_char address, *const c_char login,
+                      u32 allowed, *mut c_void data) -> c_int {
+    callback(|| unsafe {
+        if out.is_null() || data.is_null() || address.is_null() {
+            return err(Error::new("remote authentication unavailable".into()));
+        }
+        let attempt = &*data.cast::<Attempt>();
+        let user = (!login.is_null()).then(|| name(login)).transpose()?;
+        attempt.offer(out, name(address)?, user, allowed)
+    })
+}
+
+// A non-null server status rejects that specific backup reference.
+extern "C" fn pushed(*const c_char reference, *const c_char status, *mut c_void _data) -> c_int {
+    callback(|| {
+        if status.is_null() { return ok(0); }
+        let key = unsafe { name(reference)? };
+        let reason = unsafe { name(status)? };
+        err(Error::new(format!("backup rejected {key}: {reason}")))
+    })
+}
+
+// Populate the caller's already isolated staging directory. A clone owns
+// its attempt until the returned repository has been closed.
+pub(super) fn clone_into(&str address, &Path destination, TransportAuth auth, bool public_https) -> result<(), Error> {
+    ffi::init();
+    let (source, path) = (string(address)?, path_string(destination)?);
+    let attempt = Attempt::new(auth);
+    let mut options = unsafe { std::mem::zeroed() };
+    check(unsafe { ffi::git_clone_init_options(&mut options, ffi::GIT_CLONE_OPTIONS_VERSION) })?;
+    attempt.configure(&mut options.fetch_opts);
+    if !public_https { checkout_modes(&mut options.checkout_opts); }
+    unsafe { owned(ffi::git_repository_free, |out| {
+        ffi::git_clone(out, source.as_ptr(), path.as_ptr(), &options)
+    })? };
+    ok(())
+}
+
+pub(super) struct Remote<'r> {
+    Handle<'r, ffi::git_remote> handle,
+    // Drop the remote first. Its transport may retain the payload until
+    // disconnect, including after a failed request.
+    Box<Attempt> attempt,
+}
+
+impl Repository {
+    // Look up the exact remote from a checked branch configuration.
+    pub(super) fn find_remote(&self, &str key) -> result<Remote<'_>, Error> {
+        let key = string(key)?;
+        let handle = unsafe { owned(ffi::git_remote_free, |out| ffi::git_remote_lookup(out, self.raw, key.as_ptr()))? };
+        ok(Remote { handle, attempt: Box::new(Attempt::new(TransportAuth::Anonymous)) })
+    }
+
+    // Use a one-off destination for the mirror without writing a remote.
+    pub(super) fn backup(&self, &str destination) -> result<Remote<'_>, Error> {
+        let url = string(destination)?;
+        let handle = unsafe { owned(ffi::git_remote_free, |out| {
+            ffi::git_remote_create_anonymous(out, self.raw, url.as_ptr())
+        })? };
+        ok(Remote { handle, attempt: Box::new(Attempt::new(TransportAuth::Agent)) })
+    }
+}
+
+impl Remote<'_> {
+    // Borrow the remote URL only until the next mutable remote operation.
+    pub(super) fn url(&self) -> result<&str, Error> {
+        unsafe { name(ffi::git_remote_url(self.handle.raw)) }
+    }
+
+    // Fetch the configured refspecs and prune obsolete tracking branches.
+    pub(super) fn fetch(&mut self, TransportAuth auth) -> result<(), Error> {
+        let mut options = unsafe { std::mem::zeroed() };
+        check(unsafe { ffi::git_fetch_init_options(&mut options, 1) })?;
+        *self.attempt = Attempt::new(auth);
+        self.attempt.configure(&mut options);
+        options.prune = ffi::GIT_FETCH_PRUNE;
+        let code = unsafe { ffi::git_remote_fetch(self.handle.raw, ptr::null(), &options, ptr::null()) };
+        let fetched = check(code);
+        unsafe { ffi::git_remote_disconnect(self.handle.raw); }
+        fetched.map(|_| ())
+    }
+
+    // Inspect the names the destination advertises to a push client.
+    // Copy them while connected and release the transport on every exit.
+    pub(super) fn advertised(&mut self) -> result<list<text>, Error> {
+        let mut callbacks = unsafe { std::mem::zeroed() };
+        check(unsafe { ffi::git_remote_init_callbacks(&mut callbacks, ffi::GIT_REMOTE_CALLBACKS_VERSION) })?;
+        callbacks.credentials = some(acquire);
+        callbacks.payload = ptr::from_ref(self.attempt.as_ref()).cast_mut().cast();
+        let remote = self.handle.raw;
+        let read = || -> result<list<text>, Error> {
+            check(unsafe { ffi::git_remote_connect(remote, ffi::GIT_DIRECTION_PUSH, &callbacks,
+                ptr::null(), ptr::null()) })?;
+            let mut entries = ptr::null_mut();
+            let mut size = 0;
+            check(unsafe { ffi::git_remote_ls(&mut entries, &mut size, remote) })?;
+            let mut names = Vec::with_capacity(size);
+            for i in 0..size {
+                let head = unsafe { (*entries.add(i)).as_ref() }
+                    .ok_or_else(|| Error::new("missing Git remote reference".into()))?;
+                push(names, unsafe { name(head.name)? }.to_owned());
+            }
+            ok(names)
+        };
+        let names = read();
+        unsafe { ffi::git_remote_disconnect(remote); }
+        names
+    }
+
+    // Keep both the strings and the pointer array alive for this one push.
+    pub(super) fn send(&mut self, &[text] specs) -> result<(), Error> {
+        let values = specs.iter().map(string).collect::<result<list<_>, _>>()?;
+        let mut pointers: list<_> = values.iter().map(|s| s.as_ptr().cast_mut()).collect();
+        let refs = ffi::git_strarray { strings: pointers.as_mut_ptr(), count: len(pointers) };
+        let mut options: ffi::git_push_options = unsafe { std::mem::zeroed() };
+        options.version = 1;
+        options.pb_parallelism = 1;
+        options.proxy_opts.version = ffi::GIT_PROXY_OPTIONS_VERSION;
+        options.follow_redirects = ffi::GIT_REMOTE_REDIRECT_INITIAL;
+        check(unsafe { ffi::git_remote_init_callbacks(&mut options.callbacks, ffi::GIT_REMOTE_CALLBACKS_VERSION) })?;
+        self.attempt.tried.store(false, Ordering::Relaxed);
+        options.callbacks.credentials = some(acquire);
+        options.callbacks.payload = ptr::from_ref(self.attempt.as_ref()).cast_mut().cast();
+        options.callbacks.push_update_reference = some(pushed);
+        check(unsafe { ffi::git_remote_push(self.handle.raw, &refs, &options) })?;
+        ok(())
+    }
+}

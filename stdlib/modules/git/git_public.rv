@@ -16,8 +16,8 @@ pub(super) struct ExternalTransport {
 }
 
 // Classify a transport error for the public transfer policy.
-fn failure(git2::Error error) -> rustv::rv__Failure {
-    rustv::rv__git_failure(error.raw_class() as int, error.raw_code() as i64, error.message().into())
+fn failure(super::driver::Error error) -> rustv::rv__Failure {
+    rustv::rv__git_failure(error.domain as int, error.code as i64, error.detail)
 }
 
 impl ExternalTransport {
@@ -27,7 +27,7 @@ impl ExternalTransport {
         bool cloning,
         &str remote,
         &Path checkout,
-        mut impl FnMut() -> result<(), git2::Error> builtin,
+        mut impl FnMut() -> result<(), super::driver::Error> builtin,
     ) -> result<(), text> {
         let attempt = || builtin().err().map(failure);
         let wait = |delay, message: text| {
@@ -152,7 +152,7 @@ pub fn rv_sha256_checkout(PathBuf path) -> TaskFuture<result<bool, text>> {
     Box::pin(worker(move || {
         let config = path.join(".git/config");
         super::rustv::rv_sha256_checkout(config.is_file(), || {
-            let cfg = git2::Config::open(&config).map_err(|e| e.to_string())?;
+            let cfg = super::driver::Config::open(&config).map_err(|e| e.to_string())?;
             ok(cfg.get_string("extensions.objectformat").ok())
         })
     }))

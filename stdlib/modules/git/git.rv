@@ -6,18 +6,25 @@ mod public_transport {
 }
 use public_transport::ExternalTransport;
 pub use public_transport::rv_sha256_checkout;
-use git2::{ObjectType, Oid};
+mod driver {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_git_driver.rs"));
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_git_objects.rs"));
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_git_refs.rs"));
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_git_work.rs"));
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_git_transfer.rs"));
+}
+use driver::{Error, Oid, Scan};
 use rustv_std::{prelude::TaskFuture, worker, RvList};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
 
-pub type Repository = Arc<Mutex<git2::Repository>>;
+pub type Repository = Arc<Mutex<driver::Repository>>;
 
 // Open the repository at the requested filesystem path.
-pub fn open_repository(&std::path::Path path) -> result<git2::Repository, git2::Error> {
-    git2::Repository::open(path)
+fn open_repository(&std::path::Path path) -> result<driver::Repository, Error> {
+    driver::Repository::open(path)
 }
 
 // Return a shared repository handle after opening the path on a worker.
@@ -65,13 +72,13 @@ pub fn rv_bounded_head(
 fn snapshot(Repository repo, option<TreeLimits> limits) -> TaskFuture<result<Snapshot, text>> {
     Box::pin(worker(move || {
         let repo = repo.lock().map_err(|_| "repository unavailable")?;
-        let error = |e: git2::Error| e.to_string();
+        let error = |e: Error| e.to_string();
         let head = repo
             .head()
             .and_then(|r| r.peel_to_commit())
             .map_err(error)?;
-        let commit = rustv::rv_commit(Arc::from(head.id().as_bytes()));
-        let root = Arc::from(head.tree_id().as_bytes());
+        let commit = rustv::rv_commit(Arc::from(head.id.as_bytes()));
+        let root = Arc::from(head.root.as_bytes());
         let mut tree = none();
         let mut index = 0;
         // A borrowed libgit2 tree never escapes the worker. No subtree
@@ -85,16 +92,9 @@ fn snapshot(Repository repo, option<TreeLimits> limits) -> TaskFuture<result<Sna
                 index = 0;
             }
             let current = ok_or(tree.as_ref(), "missing Git tree cursor")?;
-            let some(entry) = current.get(index) else {
-                return ok(none());
-            };
+            let entry = current.child(index);
             index += 1;
-            ok(some(rustv::rv__Child {
-                p_name: entry.name().ok().map(str::to_owned),
-                p_oid: Arc::from(entry.id().as_bytes()),
-                p_mode: entry.filemode() as int,
-                p_directory: entry.kind() == some(ObjectType::Tree),
-            }))
+            ok(entry)
         };
         let value = if let some(limit) = limits {
             let odb = repo.odb().map_err(error)?;
@@ -102,7 +102,7 @@ fn snapshot(Repository repo, option<TreeLimits> limits) -> TaskFuture<result<Sna
                 let (size, kind) = odb
                     .read_header(Oid::from_bytes(&id).map_err(error)?)
                     .map_err(error)?;
-                ok((size as int, kind == ObjectType::Tree))
+                ok((size as int, kind == libgit2_sys::GIT_OBJECT_TREE))
             };
             rustv::rv_bounded_head(commit, root, limit, header, next)?
         } else {
@@ -129,7 +129,7 @@ pub fn rv_blob(Repository repo, text oid) -> TaskFuture<result<Arc<[u8]>, text>>
             |key| {
                 let id = Oid::from_bytes(&key).map_err(|e| e.to_string())?;
                 let blob = repo.find_blob(id).map_err(|e| e.to_string())?;
-                ok(Arc::from(blob.content()))
+                ok(Arc::from(blob.content().map_err(|e| e.to_string())?))
             },
             invalid_oid,
         )
@@ -144,7 +144,7 @@ pub fn rv_blob_size(Repository repo, text oid) -> TaskFuture<result<int, text>> 
             let id = Oid::from_bytes(&key).map_err(|e| e.to_string())?;
             let odb = repo.odb().map_err(|e| e.to_string())?;
             let (size, kind) = odb.read_header(id).map_err(|e| e.to_string())?;
-            ok((size as int, kind == ObjectType::Blob))
+            ok((size as int, kind == libgit2_sys::GIT_OBJECT_BLOB))
         }, invalid_oid)
     }))
 }
@@ -174,7 +174,7 @@ fn parsed_remote(&str address) -> option<rustv::rv__Remote> {
     crate::url::rustv::rv_parse(address.into()).ok().as_ref().map(endpoint)
 }
 
-// Use the transport's own parser independently of the SDK parser.
+// Require agreement with a second URL parser before any HTTP transfer.
 fn transport_remote(&str address) -> option<rustv::rv__Remote> {
     let wire = url::Url::parse(address).ok()?;
     some(rustv::rv__Remote(
@@ -227,33 +227,6 @@ enum TransportAuth {
     Anonymous,
     Https(HttpsCredentials),
 }
-// Configure the remote callbacks for the selected authentication mode.
-fn credentials(TransportAuth auth) -> git2::RemoteCallbacks<'static> {
-    let mut callbacks = git2::RemoteCallbacks::new();
-    let mut tried = false;
-    callbacks.credentials(move |address, user, allowed| match &auth {
-        TransportAuth::Agent if !tried && allowed.contains(git2::CredentialType::SSH_KEY) => {
-            tried = true;
-            let user = unwrap_or(user, "git");
-            if let some(path) = selected_ssh_identity().map_err(|e| git2::Error::from_str(&e))? {
-                git2::Cred::ssh_key(user, none(), &path, none())
-            } else {
-                git2::Cred::ssh_key_from_agent(user)
-            }
-        }
-        TransportAuth::Https(pair)
-            if pair.permits(address)
-                && !tried
-                && allowed.contains(git2::CredentialType::USER_PASS_PLAINTEXT) =>
-        {
-            tried = true;
-            git2::Cred::userpass_plaintext(&pair.username, &pair.password)
-        }
-        _ => err(git2::Error::from_str("remote authentication unavailable")),
-    });
-    callbacks
-}
-
 // Resolve the optional SSH identity selected for the current process.
 pub(crate) fn selected_ssh_identity() -> result<option<PathBuf>, text> {
     let some(file) = std::env::var_os("RUSTV_SSH_IDENTITY_FILE") else {return ok(none())};
@@ -269,15 +242,6 @@ pub(crate) fn selected_ssh_identity() -> result<option<PathBuf>, text> {
         return err("the selected SSH identity must be an owner-only regular file".into());
     }
     ok(some(path))
-}
-// Set remote callbacks and redirect handling for a fetch.
-fn fetch_options(TransportAuth auth) -> git2::FetchOptions<'static> {
-    let mut fetch = git2::FetchOptions::new();
-    if !matches!(auth, TransportAuth::Agent) {
-        fetch.follow_redirects(git2::RemoteRedirect::None);
-    }
-    fetch.remote_callbacks(credentials(auth));
-    fetch
 }
 // Clone a repository with the default transport settings.
 pub fn rv_clone(text address, PathBuf destination) -> TaskFuture<result<(), text>> {
@@ -339,14 +303,11 @@ fn clone_repository(
             // Each attempt owns a fresh directory. A failed libgit2 operation can
             // leave refs or partially checked out files behind.
             let attempt = rustv_temp::Entry::directory(stage.path(), "attempt-")
-                .map_err(|e| git2::Error::from_str(&e.to_string()))?;
-            let mut options = git2::build::CheckoutBuilder::new();
-            if !public_https { options.file_perm(WORKTREE_CREATE_MODE).dir_perm(0o777); }
+                .map_err(|e| Error::new(e.to_string()))?;
             let tree = attempt.path().join("checkout");
-            std::fs::create_dir(&tree).map_err(|e| git2::Error::from_str(&e.to_string()))?;
-            git2::build::RepoBuilder::new().fetch_options(fetch_options(auth.clone()))
-                .with_checkout(options).clone(&address, &tree)?;
-            std::fs::rename(tree, &checkout).map_err(|e| git2::Error::from_str(&e.to_string()))
+            std::fs::create_dir(&tree).map_err(|e| Error::new(e.to_string()))?;
+            driver::clone_into(&address, &tree, auth.clone(), public_https)?;
+            std::fs::rename(tree, &checkout).map_err(|e| Error::new(e.to_string()))
         };
         rustv::rv_clone(
             || {
@@ -364,24 +325,20 @@ fn clone_repository(
 
 // Check the branch, worktree and expected remote before fetching.
 fn update_preflight(
-    &git2::Repository repo,
+    &driver::Repository repo,
     option<&str> expected,
-) -> result<text, git2::Error> {
+) -> result<text, Error> {
     use rustv::rv__Inspect as Inspect;
-    let check = |step| -> result<bool, git2::Error> {
+    let check = |step| -> result<bool, Error> {
         match step {
             Inspect::v_Origin => ok(some(repo.find_remote("origin")?.url()?) == expected),
-            Inspect::v_Idle => ok(repo.state() == git2::RepositoryState::Clean),
-            Inspect::v_Unchanged => {
-                let mut status = git2::StatusOptions::new();
-                status.include_untracked(true).recurse_untracked_dirs(true);
-                ok(is_empty(repo.statuses(some(&mut status))?))
-            }
+            Inspect::v_Idle => ok(repo.idle()),
+            Inspect::v_Unchanged => ok(repo.statuses(Scan::Update)?.empty()),
             Inspect::v_Detached => repo.head_detached(),
         }
     };
     rustv::rv_update_status(is_some(expected), |step| check(step).map_err(|e| e.to_string()))
-        .map_err(|issue| git2::Error::from_str(&issue))
+        .map_err(Error::new)
 }
 
 // Report whether the checkout is ready to update from a particular remote.
@@ -492,11 +449,11 @@ fn fetch_update(
 // Inspect local and remote revisions to decide whether an update can be applied.
 fn inspect_fetch(
     Repository handle,
-    &git2::Repository repo,
+    &driver::Repository repo,
     option<text> expected,
     TransportAuth auth,
     option<ExternalTransport> external,
-) -> result<FetchedUpdate, git2::Error> {
+) -> result<FetchedUpdate, Error> {
     let status = update_preflight(repo, expected.as_deref())?;
     if status != "ready" {
         return ok(FetchedUpdate::unchanged(&status));
@@ -505,55 +462,48 @@ fn inspect_fetch(
     if !head.is_branch() {
         return ok(FetchedUpdate::unchanged("detached"));
     }
-    let branch = git2::Branch::wrap(head);
-    let local = branch.get().peel_to_commit()?.id();
-    let branch_ref = branch.get().name()?.to_owned();
-    let configured = match repo.branch_upstream_remote(&branch_ref) {
+    let branch = head;
+    let local = branch.peel_to_commit()?.id;
+    let branch_ref = branch.name()?.to_owned();
+    let configured = match repo.upstream_remote(&branch_ref) {
         ok(name) => some(name),
-        err(err) if err.code() == git2::ErrorCode::NotFound => none(),
+        err(err) if err.missing() => none(),
         err(err) => return err(err),
     };
-    let remote_name = match &configured {
-        some(name) => name.as_str()?,
-        none() => "origin",
-    };
+    let remote_name = unwrap_or(configured.as_deref(), "origin");
     let mut remote = repo.find_remote(remote_name)?;
     if let some(address) = expected.as_deref() {
         let matches = rustv::rv_fetch_update_at(remote_name.into(), address.into(), || {
             remote.url().map(str::to_owned).map_err(|e| e.to_string())
-        }).map_err(|issue| git2::Error::from_str(&issue))?;
+        }).map_err(Error::new)?;
         if !matches {
             return ok(FetchedUpdate::unchanged("origin_mismatch"));
         }
     }
-    let mut fetch = || {
-        let mut options = fetch_options(auth.clone());
-        options.prune(git2::FetchPrune::On);
-        remote.fetch(&[] as &[&str], some(&mut options), none())
-    };
+    let mut fetch = || remote.fetch(auth.clone());
     if let (some(transport), some(address)) = (external, expected.as_deref()) {
-        let path = repo.workdir().ok_or_else(|| git2::Error::from_str("expected a working tree"))?;
-        transport.transfer(false, address, path, fetch).map_err(|e|git2::Error::from_str(&e))?;
+        let path = repo.workdir().ok_or_else(|| Error::new("expected a working tree".into()))?;
+        transport.transfer(false, address, &path, fetch).map_err(Error::new)?;
     } else { fetch()?; }
     let upstream = match branch.upstream() {
         ok(branch) => some(branch),
-        err(err) if err.code() == git2::ErrorCode::NotFound => none(),
+        err(err) if err.missing() => none(),
         err(err) => return err(err),
     };
     let target = upstream.as_ref().map(|reference| {
-        reference.get().peel_to_commit().map(|commit| commit.id())
+        reference.peel_to_commit().map(|commit| commit.id)
     }).transpose()?;
     let distance = target.map(|id| repo.graph_ahead_behind(local, id)).transpose()?;
     let unchanged = rustv::rv_fetch_update(
         distance.map(|(ahead, behind)| (ahead as int, behind as int)),
-        || unwrap_or(upstream.as_ref(), &branch).get().shorthand()
+        || unwrap_or(upstream.as_ref(), &branch).shorthand()
             .map(str::to_owned).map_err(|e| e.to_string()),
-    ).map_err(|issue| git2::Error::from_str(&issue))?;
+    ).map_err(Error::new)?;
     if let some(status) = unchanged {
         return ok(FetchedUpdate::unchanged(&status));
     }
     let (some(upstream), some(target)) = (upstream, target) else {
-        return err(git2::Error::from_str("missing fast-forward target"));
+        return err(Error::new("missing fast-forward target".into()));
     };
     ok(FetchedUpdate {
         p_status: "behind".into(),
@@ -561,7 +511,7 @@ fn inspect_fetch(
             repo: handle,
             branch: branch_ref,
             local,
-            tracking: upstream.get().name()?.into(),
+            tracking: upstream.name()?.into(),
             target,
             expected,
         }),
@@ -569,33 +519,28 @@ fn inspect_fetch(
 }
 
 // Apply a pending fast-forward after rechecking the checkout.
-fn apply_fetched(&FastForward plan, &git2::Repository repo) -> result<text, text> {
-    let message = |e: git2::Error| e.to_string();
+fn apply_fetched(&FastForward plan, &driver::Repository repo) -> result<text, text> {
+    let message = |e: Error| e.to_string();
     let mut transaction = repo.transaction().map_err(message)?;
     for name in ["HEAD", &plan.branch, &plan.tracking] {
         transaction.lock_ref(name).map_err(message)?;
     }
-    let current = git2::Branch::wrap(repo.head().map_err(message)?);
-    let local = current.get().name().map_err(message)? == plan.branch
-        && current.get().target() == some(plan.local);
+    let current = repo.head().map_err(message)?;
+    let local = current.name().map_err(message)? == plan.branch
+        && current.target() == some(plan.local);
     let mut pending = some(transaction);
     rustv::rv_apply_update(
         local,
         || {
             let upstream = current.upstream().map_err(message)?;
-            ok(upstream.get().name().map_err(message)? == plan.tracking
-                && upstream.get().target() == some(plan.target))
+            ok(upstream.name().map_err(message)? == plan.tracking
+                && upstream.target() == some(plan.target))
         },
         || update_preflight(repo, plan.expected.as_deref()).map_err(message),
         || {
-            let target = repo.find_commit(plan.target).map_err(message)?;
-            let mut options = git2::build::CheckoutBuilder::new();
-            options.safe().file_perm(WORKTREE_CREATE_MODE).dir_perm(0o777);
-            repo.checkout_tree(target.as_object(), some(&mut options)).map_err(message)?;
-            let mut transaction = pending.take().expect("one fast-forward");
-            transaction.set_target(&plan.branch, plan.target, none(), "RustV fast-forward")
-                .map_err(message)?;
-            transaction.commit().map_err(message)
+            repo.checkout(plan.target).map_err(message)?;
+            let transaction = pending.take().expect("one fast-forward");
+            transaction.publish(&plan.branch, plan.target).map_err(message)
         },
     )
 }
@@ -661,7 +606,7 @@ pub fn rv_commit(Repository repo) -> TaskFuture<result<text, text>> {
             .head()
             .and_then(|r| r.peel_to_commit())
             .map_err(|e| e.to_string())?;
-        ok(rustv::rv_commit(Arc::from(commit.id().as_bytes())))
+        ok(rustv::rv_commit(Arc::from(commit.id.as_bytes())))
     }))
 }
 
@@ -674,7 +619,7 @@ pub fn rv_mirror(Repository repo, text destination) -> TaskFuture<result<(), tex
 }
 
 // Push local refs and remove obsolete refs at the backup destination.
-fn mirror_refs(&git2::Repository repo, &str destination) -> result<(), git2::Error> {
+fn mirror_refs(&driver::Repository repo, &str destination) -> result<(), Error> {
     let mut local = Vec::new();
     for reference in repo.references()? {
         let reference = reference?;
@@ -684,33 +629,12 @@ fn mirror_refs(&git2::Repository repo, &str destination) -> result<(), git2::Err
             push(local, name);
         }
     }
-    let mut remote = repo.remote_anonymous(destination)?;
-    let specs = {
-        let connection = remote.connect_auth(
-            git2::Direction::Push,
-            some(credentials(TransportAuth::Agent)),
-            none(),
-        )?;
-        let mut advertised = connection.list()?.iter();
-        let mut names = local.into_iter();
-        rustv::rv_mirror(
-            || names.next(),
-            || advertised.next().map(|item| item.name().to_owned()),
-        )
-    };
-    if is_empty(specs.as_slice()) {
-        return ok(());
-    }
-    let mut callbacks = credentials(TransportAuth::Agent);
-    callbacks.push_update_reference(|name, message| match message {
-        some(reason) => err(git2::Error::from_str(&format!(
-            "backup rejected {name}: {reason}"
-        ))),
-        none() => ok(()),
-    });
-    let mut options = git2::PushOptions::new();
-    options.remote_callbacks(callbacks);
-    remote.push(specs.as_slice(), some(&mut options))
+    let mut remote = repo.backup(destination)?;
+    let mut advertised = remote.advertised()?.into_iter();
+    let mut names = local.into_iter();
+    let specs = rustv::rv_mirror(|| names.next(), || advertised.next());
+    if is_empty(specs.as_slice()) { return ok(()); }
+    remote.send(specs.as_slice())
 }
 
 /// Registered worktrees of one repository, including its primary checkout.
@@ -724,13 +648,8 @@ pub struct WorktreeInfo {
 pub fn rv_worktrees(PathBuf root) -> TaskFuture<result<RvList<WorktreeInfo>, text>> {
     Box::pin(worker(move || {
         let seed = open_repository(&root).map_err(|e| e.to_string())?;
-        let main = open_repository(seed.commondir()).map_err(|e| e.to_string())?;
-        let mut roots = Vec::new();
-        if let some(path) = main.workdir() { push(roots, path.to_owned()); }
-        let names = main.worktrees().map_err(|e| e.to_string())?;
-        for name in names.iter().flatten().flatten() {
-            if let ok(tree) = main.find_worktree(name) { push(roots, tree.path().to_owned()); }
-        }
+        let main = open_repository(&seed.commondir()).map_err(|e| e.to_string())?;
+        let roots = main.roots().map_err(|e| e.to_string())?;
         let mut entries = Vec::new();
         for worktree in roots {
             let ok(worktree) = worktree.canonicalize() else { continue };
@@ -760,18 +679,14 @@ pub fn rv_working_files(PathBuf root) -> TaskFuture<result<RvList<text>, text>> 
     Box::pin(worker(move || {
         let repo = open_repository(&root).map_err(|e| e.to_string())?;
         let index = repo.index().map_err(|e| e.to_string())?;
-        let mut options = git2::StatusOptions::new();
-        options.include_untracked(true).recurse_untracked_dirs(true)
-            .include_ignored(false).exclude_submodules(true);
-        let status = repo.statuses(some(&mut options)).map_err(|e| e.to_string())?;
-        let mut tracked = index.iter();
-        let mut others = status.iter().filter(|e| e.status().contains(git2::Status::WT_NEW));
+        let status = repo.statuses(Scan::Files).map_err(|e| e.to_string())?;
+        let mut tracked = index.paths();
+        let changes = status.rows().map_err(|e| e.to_string())?;
+        let mut others = changes.iter()
+            .filter(|entry| entry.flags & libgit2_sys::GIT_STATUS_WT_NEW as int != 0);
         let paths = rustv::rv_working_files(|indexed| {
-            if indexed {
-                tracked.next().map(|entry| std::str::from_utf8(&entry.path).ok().map(str::to_owned))
-            } else {
-                others.next().map(|entry| entry.path().ok().map(str::to_owned))
-            }
+            let path = if indexed { tracked.next() } else { others.next().map(|entry| entry.path) };
+            path.map(|name| std::str::from_utf8(name).ok().map(str::to_owned))
         });
         ok(RvList::from_shared(paths.into_shared()))
     }))
@@ -798,7 +713,7 @@ pub fn rv_head_commit(PathBuf root) -> TaskFuture<option<text>> {
     Box::pin(worker(move || {
         rustv::rv_head_commit(|| {
             let repo = open_repository(&root).ok()?;
-            let id = repo.head().ok()?.peel_to_commit().ok()?.id();
+            let id = repo.head().ok()?.peel_to_commit().ok()?.id;
             some(Arc::from(id.as_bytes()))
         })
     }))

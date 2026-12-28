@@ -1,0 +1,175 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the repository lock while reading each tree and its object database.
+// An object ID is a copy. A tree entry or blob is borrowed from one handle.
+use std::sync::Arc;
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) struct Oid {
+    [u8; ffi::GIT_OID_SHA1_SIZE] bytes,
+}
+
+impl Oid {
+    // Only complete binary IDs reach libgit2. RustV parsed any text already.
+    pub(super) fn from_bytes(&[u8] bytes) -> result<Self, Error> {
+        let bytes = bytes.try_into().map_err(|_| Error::new("invalid Git object ID size".into()))?;
+        ok(Self { bytes })
+    }
+
+    // Copy a required engine ID before releasing its parent.
+    unsafe fn copy(*const ffi::git_oid id) -> Self {
+        Self { bytes: unsafe { (*id).id } }
+    }
+
+    // Expose the identifier to the shared RustV codec.
+    pub(super) fn as_bytes(&self) -> &[u8] { &self.bytes }
+
+    // This SDK's pinned libgit2 has a fixed twenty-byte object format.
+    fn raw(self) -> ffi::git_oid { ffi::git_oid { id: self.bytes } }
+}
+
+pub(super) struct Commit {
+    pub(super) Oid id,
+    pub(super) Oid root,
+}
+
+pub(super) type Reference<'r> = Handle<'r, ffi::git_reference>;
+pub(super) type Object<'r> = Handle<'r, ffi::git_object>;
+pub(super) type Database<'r> = Handle<'r, ffi::git_odb>;
+pub(super) type Blob<'r> = Handle<'r, ffi::git_blob>;
+pub(super) type Tree<'r> = Handle<'r, ffi::git_tree>;
+pub(super) type Index<'r> = Handle<'r, ffi::git_index>;
+
+impl Repository {
+    // Resolve a revision using the engine's revision grammar.
+    pub(super) fn revparse_single(&self, &str revision) -> result<Object<'_>, Error> {
+        let spec = string(revision)?;
+        unsafe { owned(ffi::git_object_free, |out| ffi::git_revparse_single(out, self.raw, spec.as_ptr())) }
+    }
+
+    // Borrow the repository's database for bounded header reads.
+    pub(super) fn odb(&self) -> result<Database<'_>, Error> {
+        unsafe { owned(ffi::git_odb_free, |out| ffi::git_repository_odb(out, self.raw)) }
+    }
+
+    // Read a complete blob only after the caller has checked any byte limit.
+    pub(super) fn find_blob(&self, Oid id) -> result<Blob<'_>, Error> {
+        unsafe { owned(ffi::git_blob_free, |out| ffi::git_blob_lookup(out, self.raw, &id.raw())) }
+    }
+
+    // Start one tree cursor. The caller supplies a checked ID.
+    pub(super) fn find_tree(&self, Oid id) -> result<Tree<'_>, Error> {
+        unsafe { owned(ffi::git_tree_free, |out| ffi::git_tree_lookup(out, self.raw, &id.raw())) }
+    }
+
+    // Keep the index alive through a lookup, conflict scan or path iteration.
+    pub(super) fn index(&self) -> result<Index<'_>, Error> {
+        unsafe { owned(ffi::git_index_free, |out| ffi::git_repository_index(out, self.raw)) }
+    }
+}
+
+impl Reference<'_> {
+    // Resolve symbolic references and tags, requiring a commit at the end.
+    pub(super) fn peel_to_commit(&self) -> result<Commit, Error> {
+        let object = unsafe { owned(ffi::git_object_free, |out| {
+            ffi::git_reference_peel(out, self.raw, ffi::GIT_OBJECT_COMMIT)
+        })? };
+        // The successful typed peel guarantees both IDs refer to this commit.
+        unsafe {
+            let raw = object.raw.cast::<ffi::git_commit>();
+            ok(Commit { id: Oid::copy(ffi::git_commit_id(raw)), root: Oid::copy(ffi::git_commit_tree_id(raw)) })
+        }
+    }
+}
+
+impl Object<'_> {
+    // Check that the history engine can use this revision as a commit.
+    pub(super) fn check_commit(&self) -> result<(), Error> {
+        unsafe { owned(ffi::git_object_free, |out| {
+            ffi::git_object_peel(out, self.raw, ffi::GIT_OBJECT_COMMIT)
+        })? };
+        ok(())
+    }
+
+    // A path lookup returns an allocated entry, unlike an indexed tree read.
+    pub(super) fn path_id(&self, &Path path) -> result<Oid, Error> {
+        let path = tree_path(path)?;
+        unsafe {
+            let tree = owned(ffi::git_object_free, |out| {
+                ffi::git_object_peel(out, self.raw, ffi::GIT_OBJECT_TREE)
+            })?;
+            let entry = owned(ffi::git_tree_entry_free, |out| {
+                ffi::git_tree_entry_bypath(out, tree.raw.cast(), path.as_ptr())
+            })?;
+            ok(Oid::copy(ffi::git_tree_entry_id(entry.raw)))
+        }
+    }
+}
+
+// The SDK accepts a relative path of normal components for both lookups.
+// Native separators in a Windows checkout denote Git's slash separator.
+fn tree_path(&Path path) -> result<CString, Error> {
+    #[cfg(windows)]
+    return string(path.to_str().ok_or_else(|| Error::new("invalid Windows path".into()))?.replace('\\', "/"));
+    #[cfg(not(windows))]
+    path_string(path)
+}
+
+impl Index<'_> {
+    // Stage zero is the merged file. Other stages describe a conflict.
+    pub(super) fn path_id(&self, &Path path) -> option<Oid> {
+        let path = tree_path(path).ok()?;
+        let entry = unsafe { ffi::git_index_get_bypath(self.raw, path.as_ptr(), 0).as_ref() }?;
+        some(Oid { bytes: entry.id.id })
+    }
+
+    // Read raw index paths in order without copying entry metadata.
+    pub(super) fn paths(&self) -> impl Iterator<Item=&[u8]> {
+        let count = unsafe { ffi::git_index_entrycount(self.raw) };
+        (0..count).filter_map(move |i| unsafe {
+            let entry = ffi::git_index_get_byindex(self.raw, i).as_ref()?;
+            some(CStr::from_ptr(entry.path).to_bytes())
+        })
+    }
+}
+
+impl Database<'_> {
+    // Read the length and type without allocating the object's contents.
+    pub(super) fn read_header(&self, Oid id) -> result<(usize, ffi::git_object_t), Error> {
+        let mut size = 0;
+        let mut kind = ffi::GIT_OBJECT_INVALID;
+        check(unsafe { ffi::git_odb_read_header(&mut size, &mut kind, self.raw, &id.raw()) })?;
+        ok((size, kind))
+    }
+}
+
+impl Blob<'_> {
+    // Borrow the engine's bytes. A zero-length blob can have a null pointer.
+    pub(super) fn content(&self) -> result<&[u8], Error> {
+        let size = unsafe { ffi::git_blob_rawsize(self.raw) };
+        if size == 0 { return ok(&[]); }
+        let raw = unsafe { ffi::git_blob_rawcontent(self.raw) };
+        if size > isize::MAX as int || raw.is_null() {
+            return err(Error::new("invalid Git blob size".into()));
+        }
+        ok(unsafe { slice::from_raw_parts(raw.cast(), size as usize) })
+    }
+}
+
+impl Tree<'_> {
+    // Copy just the requested entry. Keep invalid UTF-8 names absent.
+    pub(super) fn child(&self, usize i) -> option<rustv::rv__Child> {
+        let raw = unsafe { ffi::git_tree_entry_byindex(self.raw, i) };
+        if raw.is_null() { return none(); }
+        // All entry data remains valid until this immutable tree is dropped.
+        unsafe {
+            let id = Oid::copy(ffi::git_tree_entry_id(raw));
+            some(rustv::rv__Child {
+                p_name: name(ffi::git_tree_entry_name(raw)).ok().map(str::to_owned),
+                p_oid: Arc::from(id.as_bytes()),
+                p_mode: ffi::git_tree_entry_filemode(raw) as int,
+                p_directory: ffi::git_tree_entry_type(raw) == ffi::GIT_OBJECT_TREE,
+            })
+        }
+    }
+}
