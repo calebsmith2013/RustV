@@ -488,7 +488,7 @@ fn inspect_fetch(
     }).transpose()?;
     let distance = target.map(|id| repo.graph_ahead_behind(local, id)).transpose()?;
     let unchanged = rustv::rv_fetch_update(
-        distance.map(|(ahead, behind)| (ahead as int, behind as int)),
+        distance,
         || unwrap_or(upstream.as_ref(), &branch).shorthand()
             .map(str::to_owned).map_err(|e| e.to_string()),
     ).map_err(Error::new)?;

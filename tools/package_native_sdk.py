@@ -222,7 +222,7 @@ def generate_native(work, translate, profile, prepare_importer):
                        ("parquet_writer", "writer"), ("parquet_storage_adapter", "storage")):
         translate(name, [ROOT / "stdlib/parquet" / (file + ".rv")], "project", "lower")
     for name, parts in (
-        ("git_tree", ("git_tree", "git_transport", "git_update", "git_status")),
+        ("git_tree", ("git_tree", "git_transport", "git_update", "git_status", "git_ancestry")),
         ("git_history", ("git_records", "git_history")),
         ("lfs_checkout", ("lfs_checkout",)),
     ):

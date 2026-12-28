@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Mark each commit reached from the local tip (1), the tracking tip (2)
+// or both (3). Never assume that a parent's timestamp precedes a child's.
+
+// Preserve the provider's parent limit before allocating IDs for a merge.
+fn _parent_count(int count) -> result<unit> {
+    if count>65535 { return err(_git_report(11,-1i64,"commit has more than 2^16 parents")); }
+    ok(())
+}
+
+// Find the first common commits that bound the two exclusive histories.
+// A tip that was itself reached from the other side is also a boundary.
+fn _history_boundary(bytes left, bytes right, map<bytes,int> marks, map<bytes,list<bytes>> edges)
+        -> (int,int,bool) {
+    let mut ahead = 0;
+    let mut behind = 0;
+    let mut roots = false;
+    let mut shared = set<bytes>();
+    for id, side in marks {
+        if side==3 {
+            if id==left || id==right { set_insert(shared,id); }
+            continue;
+        }
+        if side==1 { ahead+=1; } else { behind+=1; }
+        let parents = option_unwrap_or(map_get(edges,id),list<bytes>());
+        if list_len(parents)==0 { roots = true; }
+        for parent in parents {
+            if map_get(marks,parent)==some(3) { set_insert(shared,parent); }
+        }
+    }
+    // If every path reaches the same common commit, all exclusive nodes
+    // descend from it. None can also be its ancestor in a commit DAG.
+    (ahead,behind,!roots && set_len(shared)==1)
+}
+
+// Count the symmetric difference of two reachable sets. A commit is
+// queued at most twice. A second visit propagates a newly shared mark
+// through its cached parents without asking the provider to parse it again.
+fn _commit_distance(bytes left, bytes right, fn(bytes) -> result<list<bytes>> read)
+        -> result<(int,int)> {
+    if left==right { return ok((0,0)); }
+    let mut marks = map<bytes,int>();
+    put(marks,left,1);
+    put(marks,right,2);
+    let mut edges = map<bytes,list<bytes>>();
+    let mut pending = [left,right];
+    let mut cursor = 0;
+    let mut merged = list<bytes>();
+    while cursor<list_len(pending) || list_len(merged)>0 {
+        // Propagate shared marks before reading new parents. Otherwise
+        // two tips on a single branch can chase each other to the root.
+        let id = match list_pop(merged) {
+            some(key) { key }
+            none() {
+                let key = pending[cursor];
+                cursor+=1;
+                key
+            }
+        };
+        let side = option_unwrap_or(map_get(marks,id),0);
+        let parents = if side==3 {
+            let some(saved) = map_get(edges,id) else { continue; };
+            saved
+        } else {
+            let observed = read(id)?;
+            put(edges,id,observed);
+            observed
+        };
+        for parent in parents {
+            let old = option_unwrap_or(map_get(marks,parent),0);
+            let next = old | side;
+            if old!=next {
+                put(marks,parent,next);
+                if next==3 {
+                    if map_contains(edges,parent) { push(merged,parent); }
+                } else { push(pending,parent); }
+            }
+        }
+    }
+    let (local,remote,complete) = _history_boundary(left,right,marks,edges);
+    if complete { return ok((local,remote)); }
+
+    // Multiple merge bases, redundant merge parents and unrelated roots
+    // can make an apparently exclusive commit an ancestor of a common
+    // one. Finish just the unresolved shared history in that case.
+    let mut ahead = local;
+    let mut behind = remote;
+    let mut shared = list<bytes>();
+    for id, side in marks {
+        if side==3 && !map_contains(edges,id) { push(shared,id); }
+    }
+    while let some(id) = list_pop(shared) {
+        let parents = match map_take(edges,id) {
+            some(saved) { saved }
+            none() { read(id)? }
+        };
+        for parent in parents {
+            let old = option_unwrap_or(map_get(marks,parent),0);
+            if old==3 { continue; }
+            if old==1 { ahead-=1; }
+            if old==2 { behind-=1; }
+            put(marks,parent,3);
+            push(shared,parent);
+        }
+    }
+    ok((ahead,behind))
+}

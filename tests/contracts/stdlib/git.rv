@@ -219,6 +219,71 @@ fn test_git_object_kind() -> result<unit> {
     ok(())
 }
 
+fn test_commit_distances() -> result<unit> {
+    _parent_count(65535)?;
+    test.equal(_parent_count(65536),err("commit has more than 2^16 parents; class=Object (11)"));
+    test.equal(_commit_distance(b"same",b"same",|id| err("unexpected read"))?,(0,0));
+    test.equal(_commit_distance(b"local",b"remote",|id| err("unreadable")),err("unreadable"));
+    // Both tips lead straight to the same commit. Its parents are irrelevant.
+    test.equal(_commit_distance(b"L",b"R",|id| {
+        if id==b"base" { return err("read beyond the common frontier"); }
+        ok([b"base"])
+    })?,(1,1));
+    // On a single branch a shared mark must catch the older traversal
+    // before it keeps reading through the entire repository.
+    test.equal(_commit_distance(b"new",b"tip",|id| {
+        if id==b"new" { return ok([b"two"]); }
+        if id==b"two" { return ok([b"one"]); }
+        if id==b"one" { return ok([b"tip"]); }
+        if id==b"tip" { return ok([b"old"]); }
+        if id==b"old" { return ok([b"older"]); }
+        err("continued beyond the common path")
+    })?,(3,0));
+    // The first shared parent is not necessarily the only shared ancestor.
+    // An older commit on another arm of the merge also belongs to both.
+    test.equal(_commit_distance(b"merge",b"tip",|id| {
+        if id==b"merge" { return ok([b"tip",b"old",b"side"]); }
+        if id==b"tip" { return ok([b"middle"]); }
+        if id==b"middle" || id==b"side" { return ok([b"old"]); }
+        ok([])
+    })?,(2,0));
+    trials(|n| {
+        // Construct a six-node DAG and compute its closure independently,
+        // using one bit per ancestor in topological order.
+        let keys = [b"a",b"b",b"c",b"d",b"e",b"f"];
+        let mut masks = list<int>();
+        let mut edges = map<bytes,list<bytes>>();
+        let mut bit = 0;
+        for i in 0..6 {
+            let mut reached = 1<<i;
+            let mut parents = list<bytes>();
+            for j in 0..i {
+                if ((n>>bit)&1)!=0 {
+                    push(parents,keys[j]);
+                    reached = reached | masks[j];
+                }
+                bit+=1;
+            }
+            push(masks,reached);
+            put(edges,keys[i],parents);
+        }
+        let a = 5;
+        let b = (n>>15)%5;
+        let mut left = 0;
+        let mut right = 0;
+        for i in 0..6 {
+            let x = (masks[a]>>i)&1;
+            let y = (masks[b]>>i)&1;
+            if x>y { left+=1; }
+            if y>x { right+=1; }
+        }
+        let read = |key| option_ok_or(map_get(edges,key),"missing input");
+        test.equal(_commit_distance(keys[a],keys[b],read)?,(left,right));
+        test.equal(_commit_distance(keys[b],keys[a],read)?,(right,left));
+        ok(())
+    })
+}
+
 fn test_git_tree_limits() -> result<unit> {
     let some(root) = env.path("RUSTV_CONTRACT_GIT") else { return err("missing Git fixture"); };
     let repo = git.open(root)?;

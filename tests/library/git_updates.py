@@ -122,6 +122,40 @@ def exercise(app, work):
             issue = read_blob(git(objects, "rev-parse", spec))
             assert issue.startswith(b"error the requested type does not match the type in the ODB"), issue
 
+    # Compare reachability with Git itself, including criss-cross merges,
+    # redundant parents, disconnected roots and reversed commit timestamps.
+    graph = work / "histories"
+    git(work, "init", "-q", "-b", "main", str(graph))
+    base = commit(graph, "anchor")
+    tree = git(graph, "rev-parse", "HEAD^{tree}")
+    git(graph, "config", "branch.main.remote", ".")
+    git(graph, "config", "branch.main.merge", "refs/heads/tracking")
+    commits = [base]
+    parents = ((0,), (0,), (1, 2), (2, 1), (3,), (4,), (6, 5), (7, 2), (), (9,), (8, 10))
+    for i, group in enumerate(parents, 1):
+        date = f"@{1400000000 - i} +0000"
+        args = [arg for k in group for arg in ("-p", commits[k])]
+        commits.append(subprocess.check_output(["git", "commit-tree", tree, "-m", str(i), *args],
+            cwd=graph, text=True, timeout=30,
+            env=dict(env, GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)).strip())
+
+    def compare_distance(local, tracking):
+        git(graph, "update-ref", "refs/heads/main", commits[local])
+        git(graph, "update-ref", "refs/heads/tracking", commits[tracking])
+        result = git(graph, "rev-list", "--left-right", "--count", "main...tracking")
+        ahead, behind = map(int, result.split())
+        labels = [f"{label} {n}" for label, n in (("ahead", ahead), ("behind", behind)) if n]
+        expected = "## main...tracking" + (" [" + ", ".join(labels) + "]" if labels else "")
+        raw = subprocess.check_output([app, "report", "1024"], cwd=graph, env=env, timeout=30)
+        assert raw.split(b"\0")[1].decode() == expected, (local, tracking, raw, expected)
+
+    for left, right in ((1, 1), (3, 2), (2, 3), (3, 4), (5, 6), (7, 1),
+                        (7, 8), (3, 9), (8, 10), (11, 8), (10, 11)):
+        compare_distance(left, right)
+    (graph / ".git/shallow").write_text(commits[3] + "\n", encoding="ascii")
+    compare_distance(5, 2)
+    compare_distance(5, 3)
+
     git(work, "init", "-q", "-b", "main", str(upstream))
     base = commit(upstream, "base")
     git(work, "clone", "-q", str(upstream), str(clone))

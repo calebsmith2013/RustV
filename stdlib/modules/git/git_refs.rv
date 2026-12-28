@@ -56,11 +56,28 @@ impl Repository {
         String::from_utf8(value).map_err(|e| Error::new(e.utf8_error().to_string()))
     }
 
-    // Count commits unique to each side of the comparison.
-    pub(super) fn graph_ahead_behind(&self, Oid local, Oid upstream) -> result<(usize, usize), Error> {
-        let (mut ahead, mut behind) = (0, 0);
-        check(unsafe { ffi::git_graph_ahead_behind(&mut ahead, &mut behind, self.raw, &local.raw(), &upstream.raw()) })?;
-        ok((ahead, behind))
+    // Copy the effective parent IDs before releasing this commit. Let
+    // the repository select the parents of shallow commits.
+    pub(super) fn parents(&self, &[u8] key) -> result<rustv::RvList<Arc<[u8]>>, text> {
+        let id = Oid::from_bytes(key).map_err(|e| e.to_string())?;
+        let commit = unsafe {
+            owned(ffi::git_commit_free, |out| ffi::git_commit_lookup(out, self.raw, &id.raw()))
+        }.map_err(|e| e.to_string())?;
+        let count = unsafe { ffi::git_commit_parentcount(commit.raw) };
+        rustv::rv__parent_count(count as int)?;
+        let mut parents = Vec::with_capacity(count as usize);
+        for i in 0..count {
+            let parent = unsafe { ffi::git_commit_parent_id(commit.raw, i).as_ref() }
+                .ok_or_else(|| "missing Git parent ID".to_owned())?;
+            parents.push(Arc::from(parent.id.as_slice()));
+        }
+        ok(rustv::RvList::from_vec(parents))
+    }
+
+    // One RustV traversal serves status reporting and update decisions.
+    pub(super) fn graph_ahead_behind(&self, Oid local, Oid upstream) -> result<(int, int), Error> {
+        rustv::rv__commit_distance(Arc::from(local.as_bytes()), Arc::from(upstream.as_bytes()),
+            |key| self.parents(&key)).map_err(Error::new)
     }
 
     // Compare all local tips with the remote histories in a single walk.
