@@ -3,8 +3,9 @@
 Use `std net` in native programs. Each example below runs both ends on your machine. The address `127.0.0.1:0` asks the operating system for a free loopback port. Copies of a socket share one connection. Closing a handle wakes operations waiting on other copies.
 
 The [standalone command SDK](../toolchain.md#build-a-standalone-command-sdk)
-supports name resolution, TCP and UDP. Use the full SDK for TLS upgrades,
-server identities and WebSockets. Plain sockets do not encrypt traffic.
+supports name resolution, TCP, UDP and plain WebSockets (`ws://`).
+Use the full SDK for TLS upgrades, server identities and `wss://` endpoints.
+Plain sockets do not encrypt traffic.
 
 ## Send a byte over TCP
 

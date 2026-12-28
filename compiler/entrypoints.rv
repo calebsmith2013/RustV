@@ -47,7 +47,7 @@ fn native_headers(ProgramMode program, list<(text,bool)> modules, bool shared, b
         // Pools and table summaries can launch work without a spawn
         // expression. Poll the parent on the same clock as its children.
         // File streams and local sockets can depend on background work.
-        if name=="task" || name=="stats" || name=="parallel" || name=="io" || name=="fs" || name=="net" { parallel = true; }
+        if name=="task" || name=="stats" || name=="parallel" || name=="io" || name=="fs" || name=="net" || name=="http" { parallel = true; }
         else if !embedded && !command_module(name) { standalone = false; }
         if name=="desktop" || name=="document" || name=="lfs" || name=="process" { location = true; }
     }

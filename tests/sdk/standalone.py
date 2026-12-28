@@ -60,7 +60,7 @@ def check(kit, work):
     catalog = stdlib_progress.functions()
     blocked = {line for line in (ROOT / "bootstrap/standalone.api").read_text().splitlines()
                if line and not line.startswith("#")}
-    assert {"encoding", "net"} <= set(modules)
+    assert {"encoding", "http", "net"} <= set(modules)
     exports = []
     extra = {"audio", "parquet"}
     assert extra <= set(modules)
@@ -98,13 +98,18 @@ def check(kit, work):
         elif module in {"git", "mysql", "postgres", "lantern", "vault"}:
             assert not available, name
     assert "2 passed" in run(compiler, "test", ROOT / "tests/programs/network/standalone.rv").stdout
+    assert "3 passed" in run(compiler, "test", ROOT / "tests/programs/network/standalone_http.rv").stdout
+    run(compiler, "build", ROOT / "examples/web/print_quote.rv", "-o", app)
+    assert run(app).stdout.splitlines() == [
+        "300 cents", "No copies", "Split the order into batches of 1000 or fewer."
+    ]
     for operation, expression in [
-        ("net.ws_connect", 'sock.ws_connect("ws://127.0.0.1:0", 1000)'),
+        ("http.listen_tls", 'web.listen_tls("127.0.0.1:0", 4096, sock.server_tls([b""], b"")?)'),
         ("net.server_tls", 'sock.server_tls([b""], b"")'),
         ("encoding.open_aes256_gcm", 'codec.open_aes256_gcm(b"", b"", b"", b"")'),
     ]:
-        source.write_text(f"use std net as sock; use std encoding as codec; "
-                          f"fn main() {{ let value = {expression}; }}", encoding="utf-8")
+        source.write_text(f"use std net as sock; use std encoding as codec; use std http as web; "
+                          f"fn main() -> result<unit> {{ let value = {expression}; ok(()) }}", encoding="utf-8")
         assert not visible[operation]
         for flags in [(), ("--fast", "--for", "installed")]:
             issue = run(compiler, "check", *flags, source, status=1)
@@ -233,7 +238,7 @@ fn test_inactive() { test.expect(is_err(test.advance(10)), "real clock"); }
 """, encoding="utf-8")
     result = run(compiler, "test", source)
     assert "2 passed" in result.stdout, result
-    source.write_text("use std http; fn test_service() {}\n", encoding="utf-8")
+    source.write_text("use std git; fn test_service() {}\n", encoding="utf-8")
     issue = run(compiler, "test", source, status=1)
     assert "full RustV SDK" in issue.stderr, issue
 
@@ -268,12 +273,12 @@ fn test_inactive() { test.expect(is_err(test.advance(10)), "real clock"); }
     run(compiler, "build", source, "-o", app)
     assert run(app, status=7).stdout == "RUSTV\n"
 
-    for module in ("hash", "mysql", "postgres", "http"):
+    for module in ("hash", "mysql", "postgres", "git"):
         for body in ("", "spawn sleep(1);"):
             source.write_text(f"use std {module}; fn main() {{ {body} }}", encoding="utf-8")
             issue = run(compiler, "check", source, status=1)
             assert "full RustV SDK" in issue.stderr, (module, body, issue.stderr)
-    print(f"{len(modules)} imports, {len(exports)} exports, four base libraries, Parquet, audio, project tools, records, TCP, UDP, local messages, graphics, child tasks and test replay passed")
+    print(f"{len(modules)} imports, {len(exports)} exports, four base libraries, Parquet, audio, project tools, records, TCP, UDP, HTTP, WebSockets, local messages, graphics, child tasks and test replay passed")
 
 
 if __name__ == "__main__":

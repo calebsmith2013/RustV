@@ -1,7 +1,9 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Dropping the serving task also cancels its in-flight connections.
-use crate::{http_listener as wire, net::ServerTls, task_set::Jobs};
+use crate::{http_listener as wire, task_set::Jobs};
+#[cfg(not(rustv_command_sdk))]
+use crate::net::ServerTls;
 use crate::net::socket_io::{AsyncRead, AsyncWrite};
 use std::{future::Future, sync::Arc, time::Duration};
 use std::net::TcpListener;
@@ -16,9 +18,13 @@ use crate::net::tcp_stream::TcpStream;
     non_snake_case
 )]
 mod application {
+    #[cfg(not(rustv_command_sdk))]
     use super::host;
     use crate as rustv_modules;
     use rustv_std::prelude::*;
+    #[cfg(rustv_command_sdk)]
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/http_command.rs"));
+    #[cfg(not(rustv_command_sdk))]
     include!(concat!(env!("RUSTV_CORE_DIR"), "/http.rs"));
 }
 pub use application::*;
@@ -26,20 +32,29 @@ pub type Request = rv_Request;
 pub type Reply = rv_Reply;
 pub type CachedAsset = rv_CachedAsset;
 
+// The command build cannot construct a listener that accepts TLS.
+#[derive(Clone)]
+enum Protection {
+    Plain,
+    #[cfg(not(rustv_command_sdk))]
+    Tls(ServerTls),
+}
+
 #[derive(Clone)]
 pub struct Listener {
     pub text p_address,
     Arc<TcpListener> socket,
     usize limit,
-    option<ServerTls> identity,
+    Protection protection,
 }
 
+#[cfg(not(rustv_command_sdk))]
 mod host {
     use super::*;
 
     // Install the server identity before the listener leaves listen_tls.
     pub(super) async fn rv_protect(mut Listener listener, ServerTls identity) -> Listener {
-        listener.identity = some(identity);
+        listener.protection = Protection::Tls(identity);
         listener
     }
 }
@@ -56,7 +71,7 @@ pub async fn rv_listen(text address, int max_bytes) -> Result<Listener, text> {
         p_address: address.to_string(),
         socket: Arc::new(socket),
         limit,
-        identity: none(),
+        protection: Protection::Plain,
     })
 }
 
@@ -104,7 +119,7 @@ where
 // handshake closes the connection without attempting to parse HTTP.
 async fn exchange<F, Fut>(
     TcpStream stream,
-    option<ServerTls> identity,
+    Protection protection,
     usize limit,
     Arc<F> handler,
 ) -> std::io::Result<()>
@@ -112,12 +127,15 @@ where
     F: Fn(Request) -> Fut,
     Fut: Future<Output = result<Reply, text>>,
 {
-    if let some(server) = identity {
-        let config = server.snapshot().map_err(std::io::Error::other)?;
-        let session = await_rust(crate::tls_client::accept(config,stream))?;
-        return await_rust(dispatch(session,limit,handler));
+    match protection {
+        Protection::Plain => await_rust(dispatch(stream,limit,handler)),
+        #[cfg(not(rustv_command_sdk))]
+        Protection::Tls(server) => {
+            let config = server.snapshot().map_err(std::io::Error::other)?;
+            let session = await_rust(crate::tls_client::accept(config,stream))?;
+            await_rust(dispatch(session,limit,handler))
+        }
     }
-    await_rust(dispatch(stream,limit,handler))
 }
 
 use application::rv__ServeStep as ServeStep;
@@ -143,9 +161,9 @@ where
                     .map_err(|e| e.to_string())?;
                 let handler = self.handler.clone();
                 let limit = self.listener.limit;
-                let identity = self.listener.identity.clone();
+                let protection = self.listener.protection.clone();
                 self.active.spawn(async move {
-                    let connection = exchange(stream, identity, limit, handler);
+                    let connection = exchange(stream, protection, limit, handler);
                     let _ = crate::task_clock::timeout(Duration::from_millis(ms), connection).await;
                 });
             }

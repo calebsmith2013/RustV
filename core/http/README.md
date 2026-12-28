@@ -27,9 +27,11 @@ HTTP clients and local servers. Import with `use std http;`.
 
 ## Source files
 
-[`http.rv`](http.rv) [`http_client.rv`](http_client.rv) [`http_content.rv`](http_content.rv) [`http_cursor.rv`](http_cursor.rv) [`http_date.rv`](http_date.rv) [View all sources](.)
+[`http.rv`](http.rv) [`http_client.rv`](http_client.rv) [`http_content.rv`](http_content.rv) [`http_cursor.rv`](http_cursor.rv) [`http_date.rv`](http_date.rv) [`http_serve.rv`](http_serve.rv) [`http_store.rv`](http_store.rv) [`http_tls.rv`](http_tls.rv) [View all sources](.)
 
 The [SDK adapter](../../stdlib/modules/http/http.rv) links the implementation to the native runtime.
+The full SDK adds encrypted listeners from `http_tls.rv`. Both the full
+and command SDKs use the same HTTP parser, client and streaming helpers.
 
 ## Tests
 

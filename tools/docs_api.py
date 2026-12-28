@@ -325,6 +325,7 @@ def rustv_sources():
     yield "http", ROOT / "core/http/http_request.rv"
     yield "http", ROOT / "core/http/http_store.rv"
     yield "http", ROOT / "core/http/http_serve.rv"
+    yield "http", ROOT / "core/http/http_tls.rv"
     yield "json", ROOT / "core/json/json_path.rv"
     yield "json", ROOT / "core/json/json_raw.rv"
     yield "json", ROOT / "core/json/json_stream.rv"

@@ -1,9 +1,14 @@
 # HTTP clients and local servers
 
-Import `use std http;` in a full native SDK. In a matching 0.1.0 portable kit,
+Import `use std http;` to send requests and serve HTTP on the native SDK.
+The [standalone command SDK](../toolchain.md#build-a-standalone-command-sdk)
+also supports HTTP clients and servers over plain TCP. It rejects an HTTPS
+request before connecting. For encrypted connections use the full SDK.
+
+In a matching 0.1.0 portable kit,
 [add the HTTP client](../portable-sdk.md#add-the-http-client) to send HTTP and HTTPS
-requests. Server functions such as `http.listen` and `http.serve` require the
-full SDK. The base portable kit provides [`sdk local_http`](local_http.md) for
+requests. The portable component omits server functions such as
+`http.listen` and `http.serve`. The base portable kit provides [`sdk local_http`](local_http.md) for
 local GET and HEAD requests. Check your installation with `rustv --modules`.
 
 The full SDK and optional client send HTTP/1.1 requests directly over TCP
@@ -530,7 +535,7 @@ gets 416 and its length in `Content-Range`.
 
 ## Connect a service
 
-The full SDK connects [named endpoints](webapp.md#share-a-typed-endpoint-with-a-client) to the existing HTTP client and listener. Try [Room Desk](../../examples/web/room_desk.rv) for a self-contained exchange on loopback.
+The native SDKs connect [named endpoints](webapp.md#share-a-typed-endpoint-with-a-client) to the existing HTTP client and listener. Try [Room Desk](../../examples/web/room_desk.rv) for a self-contained exchange on loopback.
 
 ```rustv
 use std webapp as w;

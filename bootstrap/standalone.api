@@ -1,17 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Members of installed modules which require providers outside the command SDK.
 encoding.open_aes256_gcm
-net.Message
+http.listen_tls
+http.serve_content_tls
+http.serve_streams_tls
+http.serve_uploads_tls
+http.serve_uploads_with_tls
 net.ServerTls
-net.WebSocket
 net.replace_tls
 net.server_tls
 net.tcp_server_tls
 net.tcp_start_tds_tls
 net.tcp_start_tls
-net.ws_accept
-net.ws_binary
-net.ws_close
-net.ws_connect
-net.ws_receive
-net.ws_text

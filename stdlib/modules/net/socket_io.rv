@@ -105,13 +105,11 @@ pub(crate) async fn shutdown<T: AsyncWrite + Unpin + ?Sized>(&mut T stream) -> i
 
 // A reservation is never part of the next frame. Restore the valid
 // prefix if the socket fails or the waiting operation is cancelled.
-#[cfg(not(rustv_command_sdk))]
 struct Append<'a> {
     &'a mut Vec<u8> buffer,
     usize used,
 }
 
-#[cfg(not(rustv_command_sdk))]
 impl Drop for Append<'_> {
     // Remove all unfilled space before releasing the caller's borrow.
     fn drop(&mut self) {
@@ -120,7 +118,6 @@ impl Drop for Append<'_> {
 }
 
 // Read into the existing WebSocket allocation, at most one block.
-#[cfg(not(rustv_command_sdk))]
 pub(super) async fn append<T: AsyncRead + Unpin + ?Sized>(
     &mut T stream, &mut Vec<u8> data,
 ) -> io::Result<usize> {
@@ -128,7 +125,6 @@ pub(super) async fn append<T: AsyncRead + Unpin + ?Sized>(
 }
 
 // Reserve a bounded suffix and expose only bytes from a successful read.
-#[cfg(not(rustv_command_sdk))]
 pub(crate) async fn extend<T: AsyncRead + Unpin + ?Sized>(
     &mut T stream, &mut Vec<u8> data, usize reserve, usize maximum,
 ) -> io::Result<usize> {

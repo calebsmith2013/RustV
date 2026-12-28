@@ -18,8 +18,8 @@ fn test_compiler_program_mode() -> result<unit> {
             library.children = children;
             let (code,_,allowed) = native_headers(library,[("test",false),("task",false)],false,false);
             test.expect(allowed && text_contains(code,"use rustv_std::prelude::*"),"test runner owns scheduler");
-            let (_,_,hosted) = native_headers(library,[("test",false),("http",false)],false,false);
-            test.expect(!hosted,"network test requires hosted SDK");
+            let (_,_,hosted) = native_headers(library,[("test",false),("git",false)],false,false);
+            test.expect(!hosted,"Git test requires hosted SDK");
             library.module_only = true;
             test.expect(!native_program(library),"no standalone entry for module checks");
         }
@@ -66,7 +66,7 @@ fn test_compiler_native_imports() -> result<unit> {
             test.expect(scheduled && text_contains(child,"parallel::"),"child using an adapter");
         }
     }
-    for name in ["task","stats","parallel","io","fs","net"] {
+    for name in ["task","stats","parallel","io","fs","net","http"] {
         for embedded in [false,true] {
             let feature = (name,embedded);
             let (code,_,ok) = native_headers(program_options(0),[feature],false,false);
@@ -113,7 +113,7 @@ fn test_compiler_native_imports() -> result<unit> {
             }
         }
         let mode = n%17;
-        let (service,_,small) = native_headers(program_options(mode),[("net",false),("http",false)],n%2==0,false);
+        let (service,_,small) = native_headers(program_options(mode),[("http",false),("git",false)],n%2==0,false);
         test.equal(small,false);
         test.equal(text_contains(service,"parallel::"),mode==0 || mode==3 || mode==8 || mode==10);
         test.equal(text_contains(service,"prelude::*;"),mode!=0 && mode!=3 && mode!=8 && mode!=10);
@@ -158,7 +158,7 @@ fn test_compiler_import_order() -> result<unit> {
                       "unicode","url","compression","csv","storage","process","json","terminal","toml","wav",
                       "archive","cli","docopt","dotenv","regex","service","streams","system",
                       "audio","parquet","qr","raster","sdl","test"];
-        let workers = ["task","stats","parallel","io","fs","net"];
+        let workers = ["task","stats","parallel","io","fs","net","http"];
         let services = ["desktop","document","lfs","git"];
         let after_local = n/list_len(locals);
         let after_worker = after_local/list_len(workers);

@@ -3,10 +3,10 @@
 Host sockets, local transports, TLS clients and servers and WebSocket integration connect
 [the RustV net sources](../../../core/net/README.md) to the native SDK.
 
-The standalone kit uses the same TCP, UDP, resolver and readiness code.
+The standalone kit uses the same TCP, UDP, WebSocket, resolver and readiness code.
 The [loopback tests](../../../tests/programs/network/standalone.rv)
-exercise it without a transport provider. Only the full adapter links TLS
-and WebSocket operations.
+exercise it without a transport provider. The [HTTP tests](../../../tests/programs/network/standalone_http.rv)
+include a WebSocket round trip. Only the full adapter links TLS.
 
 - [net.rv](net.rv) coordinates socket lifetime, close signals and deadlines shared by cloned handles.
 - [TCP streams](tcp_stream.rv) try resolved addresses in order and keep separate read and write registrations. Check [TCP transfers](../../../tests/programs/runtime/modules/tcp_stream.rv) for timeouts, half-closes and short writes.

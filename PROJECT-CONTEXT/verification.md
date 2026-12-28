@@ -215,7 +215,7 @@ For Win64, set `STANDALONE` to a separate build directory. Run
 `make standalone-libraries` with `--target x86_64-pc-windows-gnu` and
 `-Dwarnings` in `STANDALONE_FLAGS`. The `rustv_command_sdk` build includes both
 the named pipe backend and the Windows socket watcher. Run the console,
-pipe and `tests/programs/network/standalone.rv` checks on Windows.
+pipe, `tests/programs/network/standalone.rv` and `tests/programs/network/standalone_http.rv` checks on Windows. The latter expects HTTPS and WSS clients to return errors without contacting a loopback listener. Run it only with the standalone compiler. Use `python3 tools/contracts.py stdlib.https stdlib.http_service` for the full SDK.
 
 `make compiler` builds RustV records by default. Run
 `python3 tests/sdk/direct_records.py build` to check typed records,

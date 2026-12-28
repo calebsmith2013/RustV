@@ -11,6 +11,7 @@ use crate::task_gate::Mutex;
 use super::TcpStream;
 use crate::net::socket_io::{AsyncRead, AsyncWrite};
 use socket_io::{ReadHalf, WriteHalf};
+#[cfg(not(rustv_command_sdk))]
 use rustls::pki_types::ServerName;
 
 mod codec {
@@ -61,7 +62,7 @@ impl<R: AsyncRead + Unpin> rustv_std::RvAction<(option<int>,), result<(int, opti
 // Obtain random bytes for WebSocket keys and client masking.
 fn random<const N: usize>() -> result<Arc<[u8]>, text> {
     let mut bytes = [0; N];
-    aws_lc_rs::rand::fill(&mut bytes).map_err(|_| "random source unavailable")?;
+    crate::entropy::fill(&mut bytes).map_err(|_| "random source unavailable")?;
     ok(bytes.into())
 }
 
@@ -261,6 +262,7 @@ impl WebSocket {
 pub type Message = protocol::rv_Decoded;
 
 // Configure the TLS provider and trust roots for secure connections.
+#[cfg(not(rustv_command_sdk))]
 pub(super) fn tls(option<Arc<[u8]>> authority) -> result<Arc<rustls::ClientConfig>, text> {
     // The full SDK can link multiple rustls providers. Choose one explicitly
     // here without changing the process default for the application's clients.
@@ -327,9 +329,17 @@ pub(super) async fn rv_ws_open(
     int port,
     bool secure,
 ) -> result<WebSocket, text> {
+    // A secure connection cannot fall through to the plaintext transport.
+    #[cfg(rustv_command_sdk)]
+    if secure {
+        return err("WSS requires the full RustV SDK".into());
+    }
     let host = hostname.trim_matches(['[', ']']);
     let port = u16::try_from(port).map_err(error)?;
     let tcp = await_rust(TcpStream::connect_host(host, port)).map_err(error)?;
+    #[cfg(rustv_command_sdk)]
+    let socket: Wire = Box::new(tcp);
+    #[cfg(not(rustv_command_sdk))]
     let socket: Wire = if secure {
         let name = ServerName::try_from(host.to_owned()).map_err(error)?;
         Box::new(await_rust(crate::tls_client::connect(tls(none())?, name, tcp)).map_err(error)?)

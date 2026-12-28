@@ -19,8 +19,8 @@ Connect with TCP, UDP and WebSockets. Import with `use std net;`.
 [`net.rv`](net.rv) [`net_lifetime.rv`](net_lifetime.rv) [`net_tls.rv`](net_tls.rv) [`net_socket.rv`](net_socket.rv) [`net_tds.rv`](net_tds.rv) [`tls_io.rv`](tls_io.rv) [`websocket_frame.rv`](websocket_frame.rv) [`websocket_io.rv`](websocket_io.rv) [View all sources](.)
 
 The [SDK adapter](../../stdlib/modules/net/net.rv) links the implementation to the native runtime.
-The command SDK builds `net.rv` and `net_lifetime.rv` together. The full
-SDK adds TLS from `net_tls.rv` and the WebSocket implementation.
+Both native SDKs include socket lifetimes and WebSockets. The full SDK
+adds TLS from `net_tls.rv` and SQL Server's TDS framing from `net_tds.rv`.
 
 ## Tests
 

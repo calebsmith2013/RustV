@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Only listeners with a TLS provider can be protected or negotiate
+// encrypted content and uploads. Use the same bounded job scheduler.
+use std http;
+use std http_stream;
+use std net;
+use std task;
+
+// Complete TLS in the worker, never in the accept loop. The caller's
+// overall deadline covers negotiation, request processing and shutdown.
+fn _encrypted(net.Connection peer, http_stream.Limits limits, net.ServerTls identity,
+              _StreamWork service) -> result<bool> {
+    let timeout = if limits.read_ms > 300000 { 300000 } else { limits.read_ms };
+    let session = net.tcp_server_tls(peer,identity,timeout)?;
+    let outcome = service.exchange(session,limits);
+    let closed = net.tcp_finish(session,limits.write_ms);
+    net.tcp_close(session);
+    if let err(message) = outcome { return err(message); }
+    closed?;
+    outcome
+}
+
+// Protect a buffered HTTP listener before any serving tasks start.
+host fn protect(http.Listener listener, net.ServerTls identity) -> http.Listener;
+
+// Use an ordinary HTTP handler over TLS. Loading or rotating the
+// identity is independent of binding the numeric address.
+fn listen_tls(text address, int max_bytes, net.ServerTls identity) -> result<http.Listener> {
+    ok(protect(http.listen(address,max_bytes)?,identity))
+}
+
+// Negotiate TLS inside each bounded worker before reading a request.
+// Failed handshakes never deliver a request to the content handler.
+fn serve_content_tls(net.Listener listener, net.ServerTls identity, int max_connections,
+    http_stream.Limits limits, task.Cancellation stop, http_stream.Handler service)
+    -> result<http_stream.Summary> {
+    if limits.max_body > 16777216 { return err("invalid stream concurrency, body limit or timeout"); }
+    let inner = _StreamWork(|peer,cap| _exchange(peer,cap,service));
+    let work = _StreamWork(|peer,cap| _encrypted(peer,cap,identity,inner));
+    _serve(listener,max_connections,limits,stop,work)
+}
+
+// Serve a streaming upload over TLS with the default empty rejection.
+fn serve_uploads_tls(net.Listener listener, net.ServerTls identity, int max_connections,
+    http_stream.Limits limits, task.Cancellation stop, http_stream.UploadHandler service)
+    -> result<http_stream.Summary> {
+    serve_uploads_with_tls(listener,identity,max_connections,limits,stop,service,_empty_rejection())
+}
+
+// Keep custom upload rejections on the same encrypted connection as
+// the incoming body. Only a completed handshake can reach the handler.
+fn serve_uploads_with_tls(net.Listener listener, net.ServerTls identity, int max_connections,
+    http_stream.Limits limits, task.Cancellation stop, http_stream.UploadHandler service,
+    http_stream.Rejections rejected) -> result<http_stream.Summary> {
+    let inner = _StreamWork(|peer,cap| _upload(peer,cap,service,rejected));
+    let work = _StreamWork(|peer,cap| _encrypted(peer,cap,identity,inner));
+    _serve(listener,max_connections,limits,stop,work)
+}
+
+// Adapt the streaming request and chunk callbacks to the TLS content server.
+fn serve_streams_tls(net.Listener listener, net.ServerTls identity, int max_connections,
+    http_stream.Limits limits, task.Cancellation stop, http_stream.Service service)
+    -> result<http_stream.Summary> {
+    serve_content_tls(listener,identity,max_connections,limits,stop,_stream_handler(service))
+}

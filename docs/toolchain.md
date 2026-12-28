@@ -856,7 +856,18 @@ kit=build/standalone-sdk/rustv
 "$kit" check --fast --for installed tests/programs/network/standalone.rv
 ```
 
-These sockets send plaintext. Use the full SDK for TLS and WebSockets
+Use [`std http`](api/http.md) to serve a local web application, stream
+files and call APIs over plain HTTP. The [Print Quote example](../examples/web/print_quote.rv)
+checks a request, decodes the result according to the status code and
+closes its own listener.
+
+```sh
+build/standalone-sdk/rustv run examples/web/print_quote.rv
+```
+
+For an interactive local app, exchange [WebSocket messages](api/net.md#exchange-websocket-messages)
+with an explicit `ws://` address. These sockets send plaintext. HTTPS and
+`wss://` requests fail before the command opens a connection. Use the full SDK for TLS
 or for `encoding.open_aes256_gcm`. The command compiler identifies these
 operations at the call site, including calls made through an import alias.
 

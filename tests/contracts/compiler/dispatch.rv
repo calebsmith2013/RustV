@@ -589,7 +589,8 @@ fn test_command_capabilities() -> result<unit> {
     test.expect(command_access("call","encoding.sha256",true,true,false,false),"digest");
     test.expect(command_access("call","net.tcp_accept",true,true,false,false),"plain socket");
     test.expect(!command_access("call","net.server_tls",true,true,true,false),"server identity");
-    let some(message) = target_problem(0,false,"call","net.ws_text","command") else { return err("missing command hint"); };
+    test.expect(command_access("call","net.ws_text",true,true,false,false),"WebSocket");
+    let some(message) = target_problem(0,false,"call","http.listen_tls","command") else { return err("missing command hint"); };
     test.expect(text_contains(message,"the standalone SDK") && text_contains(message,"full RustV SDK"),"target hint");
     trials(|n| {
         let module = (n&1)!=0;

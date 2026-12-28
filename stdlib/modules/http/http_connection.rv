@@ -7,6 +7,7 @@ use super::requests::{rv__Exchange as Exchange, rv__initial_response};
 use rustv_std::{budget::{now, Instant}, RvAction};
 use super::{policy, rv__Wire as Wire, CLOSED, TIMEOUT};
 use crate::http_stream as codec;
+#[cfg(not(rustv_command_sdk))]
 use rustls::pki_types::ServerName;
 use std::{
     collections::VecDeque,
@@ -31,6 +32,7 @@ struct Peer {
 }
 
 // Initialize and reuse the TLS client configuration.
+#[cfg(not(rustv_command_sdk))]
 fn connector() -> result<Arc<rustls::ClientConfig>, text> {
     static CLIENT: OnceLock<result<Arc<rustls::ClientConfig>, text>> = OnceLock::new();
     CLIENT
@@ -54,6 +56,8 @@ fn connector() -> result<Arc<rustls::ClientConfig>, text> {
 impl Peer {
     // Open a connection to this peer and negotiate TLS when requested.
     async fn connect(&self) -> result<Connection, text> {
+        #[cfg(rustv_command_sdk)]
+        if self.tls { return err("HTTPS requires the full RustV SDK".into()); }
         let host = self
             .host
             .strip_prefix('[')
@@ -63,15 +67,16 @@ impl Peer {
             .await
             .map_err(|e| e.to_string())?;
         let _ = socket.set_nodelay(true);
-        if !self.tls {
-            return ok(Box::new(socket));
+        #[cfg(not(rustv_command_sdk))]
+        if self.tls {
+            let name = ServerName::try_from(host.to_owned()).map_err(|_| "invalid TLS server name")?;
+            let connector = await_rust(rustv_std::worker(connector))?;
+            let stream = crate::tls_client::connect(connector, name, socket)
+                .await
+                .map_err(|e| e.to_string())?;
+            return ok(Box::new(stream));
         }
-        let name = ServerName::try_from(host.to_owned()).map_err(|_| "invalid TLS server name")?;
-        let connector = await_rust(rustv_std::worker(connector))?;
-        let stream = crate::tls_client::connect(connector, name, socket)
-            .await
-            .map_err(|e| e.to_string())?;
-        ok(Box::new(stream))
+        ok(Box::new(socket))
     }
 }
 
@@ -227,6 +232,11 @@ impl Incoming {
     // A connect failure is eligible for a bounded retry. A malformed
     // response is not. Never include a request target or headers in errors.
     pub(super) async fn start(Pool pool, Wire wire) -> result<Self, (text, bool)> {
+        // Fail before name resolution, pool lookup or writing a request.
+        #[cfg(rustv_command_sdk)]
+        if wire.p_secure {
+            return err(("HTTPS requires the full RustV SDK".into(), false));
+        }
         let peer = Peer {
             tls: wire.p_secure,
             host: wire.p_hostname.clone(),

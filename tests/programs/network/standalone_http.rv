@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Only run this fixture against the installed command SDK. Its client
+// accepts HTTPS URLs as data but cannot open encrypted connections.
+use std http;
+use std net;
+use std task;
+use std test;
+
+// The unavailable transport must fail before opening even a loopback
+// connection. Retrying with the same client must return its permit.
+fn test_https_requires_a_provider() -> result<unit> {
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    let transport = http.client(1, 1000)?;
+    let origin = "https://" + listener.address;
+    let request = http.request("GET", origin + "/quote")?;
+    for attempt in 0..3 {
+        let err(message) = http.send(transport, request, 1024) else { return err("unexpected secure reply"); };
+        test.equal(message, "HTTPS requires the full RustV SDK");
+        test.expect(is_none(net.tcp_accept(listener, 5)?), "unexpected plaintext connection");
+    }
+    net.listener_close(listener);
+    ok(())
+}
+
+// Send a request and wait for the listener to finish using a bounded group.
+fn test_command_http_exchange() -> result<unit> {
+    let server = http.listen("127.0.0.1:0", 4096)?;
+    let transport = http.client(1, 15000)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs, server, |room| http.serve(room, 2, |request| {
+        if request.path == "/small" { return http.plain(200, "tea 🍵"); }
+        http.plain(404, "missing")
+    }));
+    let url = "http://" + server.address;
+    let missing = http.send(transport, http.request("GET", url + "/large")?, 7)?;
+    test.equal(missing.status, 404);
+    test.equal(missing.body, "missing");
+    let data = http.send(transport, http.request("GET", url + "/small")?, 8)?;
+    test.equal(data.status, 200);
+    test.equal(data.body, "tea 🍵");
+    let finished = option_ok_or(task.next_timeout(jobs, 15000)?, "listener did not stop")?;
+    option_ok_or(finished, "missing listener")?
+}
+
+// Read one text message, send a binary reply, then let the client close.
+fn answer(net.Listener listener) -> result<unit> {
+    let some(peer) = net.ws_accept(listener, 15000)? else { return err("missing peer"); };
+    let some(request) = net.ws_receive(peer, 15000)? else { return err("no request"); };
+    test.equal((request.kind, request.text), ("text", "🌿"));
+    net.ws_binary(peer, hex"8000ff", 15000)?;
+    let some(goodbye) = net.ws_receive(peer, 15000)? else { return err("no close"); };
+    test.equal(goodbye.kind, "close");
+    ok(())
+}
+
+// Check availability before connecting and then serve the same URL over
+// an explicitly selected local, plaintext transport.
+fn test_command_websocket() -> result<unit> {
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(listener);
+    let endpoint = f"{listener.address}/hello?lang=rv";
+    let err(reason) = net.ws_connect("wss://" + endpoint, 1000) else { return err("unexpected WSS"); };
+    test.equal(reason, "WSS requires the full RustV SDK");
+    test.expect(is_none(net.tcp_accept(listener, 5)?), "unexpected connection");
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs, listener, answer);
+    let client = net.ws_connect("ws://" + endpoint, 15000)?;
+    net.ws_text(client, "🌿", 15000)?;
+    let some(reply) = net.ws_receive(client, 15000)? else { return err("missing reply"); };
+    test.equal((reply.kind, reply.data), ("binary", hex"8000ff"));
+    net.ws_close(client, 15000)?;
+    let finished = option_ok_or(task.next_timeout(jobs, 15000)?, "server still active")?;
+    option_ok_or(finished, "missing result")?
+}

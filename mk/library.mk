@@ -55,7 +55,7 @@ build/source.rs: compiler/scanner.rv compiler/integers.rv compiler/escapes.rv co
 build/arduino.rs: core/arduino/arduino_records.rv core/arduino/arduino_blocks.rv core/arduino/arduino_control.rv \
     core/arduino/arduino_avr.rv core/arduino/arduino_pins.rv
 build/net.rs: core/net/net_tls.rv core/net/net_socket.rv core/net/net_lifetime.rv core/net/websocket_io.rv core/net/net_tds.rv
-build/http.rs: core/http/http_store.rv core/http/http_serve.rv
+build/http.rs: core/http/http_store.rv core/http/http_serve.rv core/http/http_tls.rv
 build/http_client.rs: core/http/http_cursor.rv
 build/http_stream.rs: core/time/calendar.rv core/time/utc.rv core/http/http_date.rv core/http/http_content.rv \
     core/http/http_response.rv core/http/http_tus.rv

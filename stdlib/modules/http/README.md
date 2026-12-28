@@ -3,6 +3,12 @@
 Outgoing requests, connection state, listening sockets and server execution connect
 [the RustV http sources](../../../core/http/README.md) to the native SDK.
 
+The [command SDK](../../../docs/toolchain.md#build-a-standalone-command-sdk)
+can serve and call plain HTTP. It excludes TLS listener functions, and its
+outbound client rejects a secure target before the pool or resolver sees it.
+Run the [isolated command checks](../../../tests/programs/network/standalone_http.rv)
+to check both decisions.
+
 - [http.rv](http.rv) binds the public HTTP interface to the selected host transports.
 - [http_client.rv](http_client.rv) manages request deadlines, response cursors, cancellation and retry timing.
 - [http_connection.rv](http_connection.rv) keeps idle sockets separate by peer and drives partial response reads.
