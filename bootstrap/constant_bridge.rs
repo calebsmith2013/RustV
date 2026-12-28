@@ -2,8 +2,8 @@
 //! Lend all token vectors to RustV together so forward references can
 //! cross file boundaries. Convert only the final constants to host values.
 use super::super::scanner::{
-    rv_Constant as Constant, rv_ConstantResult, rv_fold_constants, rv_scalar_constant, RvList,
-    RvMap,
+    rv_Constant as Constant, rv_ConstantResult, rv_fold_constants, rv_length_number,
+    rv_length_plan, rv_scalar_constant, RvList, RvMap,
 };
 use super::{BTreeMap, Checked, Edits, Result, Source, Value, Values, Width};
 
@@ -33,17 +33,22 @@ fn encode(value: &Value) -> Constant {
     }
 }
 
-pub(super) fn resolve(sources: &mut [Source]) -> Checked<(Values, Edits)> {
+fn with_files<T>(sources: &mut [Source], read: impl FnOnce(RvList<RvList<String>>) -> T) -> T {
     let files = RvList::from_vec(
         sources
             .iter_mut()
             .map(|src| RvList::from_vec(std::mem::take(&mut src.words)))
             .collect(),
     );
-    let result = rv_fold_constants(files.clone());
+    let result = read(files.clone());
     for (source, tokens) in sources.iter_mut().zip(files.into_vec()) {
         source.words = tokens.into_vec();
     }
+    result
+}
+
+pub(super) fn resolve(sources: &mut [Source]) -> Checked<(Values, Edits)> {
+    let result = with_files(sources, rv_fold_constants);
     let entries = match result {
         rv_ConstantResult::v_Values(entries) => entries.into_vec(),
         rv_ConstantResult::v_Failed(file, at, issue) => {
@@ -67,10 +72,48 @@ pub(super) fn resolve(sources: &mut [Source]) -> Checked<(Values, Edits)> {
     Ok((values, edits))
 }
 
-pub(in super::super) fn scalar(words: &[String], values: &Values) -> Result<Value> {
+fn evaluate(words: &[String], values: &Values) -> Result<Constant> {
     let known = words
         .iter()
         .filter_map(|name| values.get(name).map(|value| (name.clone(), encode(value))))
         .collect::<BTreeMap<_, _>>();
-    rv_scalar_constant(RvList::from_vec(words.to_vec()), RvMap::from(known)).map(decode)
+    rv_scalar_constant(RvList::from_vec(words.to_vec()), RvMap::from(known))
+}
+
+pub(in super::super) fn scalar(words: &[String], values: &Values) -> Result<Value> {
+    evaluate(words, values).map(decode)
+}
+
+pub(in super::super) fn array_length(words: &[String], values: &Values) -> Result<usize> {
+    rv_length_number(evaluate(words, values)).map(|n| n as usize)
+}
+
+// Move untouched tokens once. Replacements retain the first source
+// position of the expression. A nested edit consumed by an outer range
+// has already been applied as part of that expression.
+pub(in super::super) fn fold_arrays(sources: &mut [Source]) -> Checked<Values> {
+    let values = super::fold(sources)?;
+    let plan = with_files(sources, |files| {
+        rv_length_plan(files, |name| values.get(&name).map(encode))
+    }).map_err(|(file, at, issue)| (file as usize, at as usize, issue))?;
+    for (source, edits) in sources.iter_mut().zip(plan.into_vec()) {
+        let edits = edits.into_vec();
+        if edits.is_empty() { continue; }
+        let Source { mut words, starts } = std::mem::take(source);
+        source.words.reserve(words.len());
+        source.starts.reserve(starts.len());
+        let mut cursor = 0;
+        for (start, stop, replacement) in edits {
+            let start = start as usize;
+            if start < cursor { continue; }
+            source.words.extend(words[cursor..start].iter_mut().map(std::mem::take));
+            source.starts.extend_from_slice(&starts[cursor..start]);
+            source.words.push(replacement);
+            source.starts.push(starts[start]);
+            cursor = stop as usize;
+        }
+        source.words.extend(words.into_iter().skip(cursor));
+        source.starts.extend_from_slice(&starts[cursor..]);
+    }
+    Ok(values)
 }

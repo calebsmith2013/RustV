@@ -1055,6 +1055,13 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+`compiler/length_plan.rv` indexes const parameters across all files,
+folds declared slots before array lengths and shares the 32-bit size
+limit with repetitions. `bootstrap/constant_bridge.rs` lends token vectors,
+supplies named constants and applies ordered edits at the original source
+positions. `bootstrap/lengths.rs` is now seed-only. Run
+`python3 tests/stages/const_lengths.py` and `python3 tests/stages/arrays.py`.
+
 `compiler/import_policy.rv` checks import forms before reading another
 name, then validates named modules against the target and SDK. The
 scanner host in `bootstrap/compiler.rs` consumes `engine` before reporting

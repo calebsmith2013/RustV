@@ -4,6 +4,7 @@ mod assets;
 mod constants;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code, unused_imports))]
 mod capabilities;
+#[cfg(not(rv_scanner))]
 mod lengths;
 mod record_rules;
 mod declarations;
@@ -2356,11 +2357,6 @@ mod scanner {
 
     pub(super) fn length_argument_end(words: Arc<Vec<String>>, start: usize) -> usize {
         rv_length_argument_end(RvList(words), start as u64) as usize
-    }
-
-    pub(super) fn array_lengths(words: &mut Vec<String>) -> Vec<(usize, usize)> {
-        let lengths = with_words(words, rv_array_lengths);
-        lengths.0.iter().map(|&(start, end)| (start as usize, end as usize)).collect()
     }
 
     fn known_kind(name: &str) -> Option<rv_TypeKind> {

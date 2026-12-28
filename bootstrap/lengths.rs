@@ -3,10 +3,7 @@
 //! declaration discovery so aliases, calls and the checker share one shape.
 //! Only a declared length slot may introduce a numeric argument to a user type.
 use super::constants::{array_length, Failure, Source, Values};
-#[cfg(not(rv_scanner))]
 use super::{generics, signatures, symbols};
-#[cfg(rv_scanner)]
-use super::scanner::{rv_length_parameters, rv_length_uses, with_words};
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -17,29 +14,6 @@ pub(super) struct Index {
 }
 
 impl Index {
-    #[cfg(rv_scanner)]
-    pub(super) fn read(files: &mut [Source]) -> Result<Self, Failure> {
-        let mut index = Self::default();
-        for (file, src) in files.iter_mut().enumerate() {
-            let mut scopes = Vec::new();
-            if src.words.iter().any(|s| s == "const") {
-                let params = with_words(&mut src.words, rv_length_parameters)
-                    .map_err(|(at, message)| (file, at as usize, message))?;
-                for param in params.into_vec() {
-                    if param.p_owner != 0 {
-                        let owner = src.words[param.p_owner as usize].clone();
-                        index.types.insert(owner, param.p_slot as usize);
-                    }
-                    let name = src.words[param.p_name as usize].clone();
-                    scopes.push((param.p_start as usize..param.p_stop as usize, name));
-                }
-            }
-            index.scopes.push(scopes);
-        }
-        Ok(index)
-    }
-
-    #[cfg(not(rv_scanner))]
     pub(super) fn read(files: &mut [Source]) -> Result<Self, Failure> {
         let mut index = Self::default();
         for (file, src) in files.iter_mut().enumerate() {
@@ -147,29 +121,6 @@ impl Index {
     // Keep lexical names until binding. A leading @ on a token cannot be
     // supplied by RustV source and distinguishes a checked length from a
     // numeric literal in an ordinary type slot.
-    #[cfg(rv_scanner)]
-    pub(super) fn arguments(
-        &self,
-        file: usize,
-        words: &mut Vec<String>,
-        values: &Values,
-        lengths: &mut BTreeMap<usize, (usize, String)>,
-    ) -> Result<(), Failure> {
-        if self.types.is_empty() {
-            return Ok(());
-        }
-        let uses = with_words(words, |source| {
-            rv_length_uses(source, |name| self.types.get(&name).map(|&slot| slot as u64))
-        });
-        for (start, end) in uses.into_vec() {
-            let (start, end) = (start as usize, end as usize);
-            let result = self.resolve(file, start, &words[start..end], values, true)?;
-            lengths.insert(start, (end, result));
-        }
-        Ok(())
-    }
-
-    #[cfg(not(rv_scanner))]
     pub(super) fn arguments(
         &self,
         file: usize,

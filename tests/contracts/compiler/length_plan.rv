@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_length_number() -> result<unit> {
+    trials(|n| {
+        let value = n%4294967296;
+        let prefix = "an array length must be a constant int";
+        test.equal(length_number(ok(Constant::Integer("int",value))),ok(value));
+        test.equal(length_number(ok(Constant::Integer("int",4294967295))),ok(4294967295));
+        test.equal(length_number(ok(Constant::Integer("int",4294967296+value))),
+                   err("array length exceeds 4294967295"));
+        test.equal(length_number(ok(Constant::Integer("u32",value))),err(prefix));
+        test.equal(length_number(ok(Constant::Flag(true))),err(prefix));
+        let why = "bad dimension "+int_text(value);
+        test.equal(length_number(err(why)),err(prefix+" ("+why+")"));
+        ok(())
+    })
+}
+
+fn test_length_dimension() -> result<unit> {
+    trials(|n| {
+        let k = n%191;
+        let words = ["N","N","N","+","1","M","N"];
+        let scopes = [LengthParameter(2,6,0,0,0)];
+        let lookup = |name| {
+            if name=="N" { return some(Constant::Integer("int",k)); }
+            if name=="M" { return some(Constant::Integer("int",k+2)); }
+            none()
+        };
+        test.equal(length_dimension(words,scopes,1,2,false,lookup),ok(int_text(k)));
+        test.equal(length_dimension(words,scopes,2,3,false,lookup),ok("@#N"));
+        test.equal(length_dimension(words,scopes,2,3,true,lookup),ok("@#N"));
+        test.equal(length_dimension(words,scopes,2,5,true,lookup),
+                   err("use the const length on its own. Arithmetic on generic lengths is unsupported"));
+        test.equal(length_dimension(words,scopes,5,6,false,lookup),ok(int_text(k+2)));
+        test.equal(length_dimension(words,scopes,6,7,true,lookup),ok("@#"+int_text(k)));
+        test.equal(length_dimension(words,[],2,5,true,lookup),ok("@#"+int_text(k+1)));
+        test.expect(is_err(length_dimension(words,[],4,4,true,lookup)),"accepted an empty dimension");
+        ok(())
+    })
+}
+
+fn test_length_edits() -> result<unit> {
+    trials(|n| {
+        let k = int_text(n%907);
+        let words = [k,"7",k,"false"];
+        let lookup = |name| { none::<Constant>() };
+        test.equal(length_edits(words,[],[(2,3),(1,2)],[(0,1)],lookup),
+                   ok([(0,1,k),(1,2,"@#7"),(2,3,"@#"+k)]));
+        test.equal(length_edits(words,[],[(0,1)],[(0,1)],lookup),ok([(0,1,k)]));
+        test.equal(length_edits(words,[],[],[(0,1),(0,1)],lookup),
+                   err((0,"overlapping array lengths")));
+        test.equal(length_edits(words,[],[(3,4)],[(0,0)],lookup),
+                   err((3,"an array length must be a constant int")));
+        ok(())
+    })
+}
+
+fn test_length_plan() -> result<unit> {
+    trials(|n| {
+        let k = int_text(n%401);
+        let lookup = |name| { none::<Constant>() };
+        let use_row = ["Row","<","int",",",k,">"];
+        let row = ["struct","Row","<","T",",","const","N",">","(","array","<","T",",","N",">","data",")",";"];
+        let generic = ["fn","run","<","const","K",">","(","Row","<","int",",","K",">","x",")","{","}"];
+        let plain = ["array","<","int",",",k,">"];
+        test.equal(length_plan([use_row,row,generic],lookup),
+                   ok([[(4,5,"@#"+k)],[(13,14,"@#N")],[(11,12,"@#K")]]));
+        test.equal(length_plan([plain],lookup),ok([[(4,5,k)]]));
+        let bad = ["array","<","int",",","true",">"];
+        test.equal(length_plan([plain,bad],lookup),err((1,4,"an array length must be a constant int")));
+        let broken = ["fn","f","<","const","A",",","const","B",">","(",")","{","}"];
+        test.equal(length_plan([bad,broken],lookup),
+                   err((1,6,"only one const length parameter per declaration is supported")));
+        ok(())
+    })
+}

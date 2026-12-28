@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// A length is an unsigned word, even when another integer has the same
+// value. All targets share the 32-bit bound, including the host tools.
+fn length_number(result<Constant> value) -> result<int> {
+    let prefix = "an array length must be a constant int";
+    match value {
+        err(reason) { return err(prefix+" ("+reason+")"); }
+        ok(number) {
+            if let Constant::Integer(kind,n) = number {
+                if kind=="int" {
+                    if n>4294967295 { return err("array length exceeds 4294967295"); }
+                    return ok(n);
+                }
+            }
+        }
+    }
+    err(prefix)
+}
+
+// Generic lengths shadow constants only inside their declaration. Keep
+// a marker on every type argument, so a checked length cannot be confused
+// with a number in an ordinary type slot.
+fn length_dimension(list<text> words, list<LengthParameter> scopes,
+                    int start, int stop, bool user, fn(text) -> option<Constant> lookup)
+        -> result<text> {
+    let mut known = map<text,Constant>();
+    let mut raw = list<text>();
+    for i in start..stop {
+        let token = words[i];
+        for param in scopes {
+            if start>=param.start && start<param.stop && token==words[param.name] {
+                if stop!=start+1 {
+                    return err("use the const length on its own. Arithmetic on generic lengths is unsupported");
+                }
+                return ok("@#"+token);
+            }
+        }
+        if let some(value) = lookup(token) { put(known,token,value); }
+        push(raw,token);
+    }
+    let n = length_number(scalar_constant(raw,known))?;
+    if user { return ok("@#"+int_text(n)); }
+    ok(int_text(n))
+}
+
+// Preserve diagnostic order. Resolve declared slots before built-in
+// arrays, then return the replacements in increasing token order.
+fn length_edits(list<text> words, list<LengthParameter> scopes,
+                list<(int,int)> slots, list<(int,int)> arrays,
+                fn(text) -> option<Constant> lookup) -> result<list<(int,int,text)>,(int,text)> {
+    let mut replacements = map<int,(int,text)>();
+    for user in [true,false] {
+        let ranges = if user { slots } else { arrays };
+        let mut last = 0;
+        for (start,stop) in ranges {
+            if !user && start<last { return err((start,"overlapping array lengths")); }
+            match length_dimension(words,scopes,start,stop,user,lookup) {
+                err(issue) { return err((start,issue)); }
+                ok(value) { put(replacements,start,(stop,value)); }
+            }
+            last=stop;
+        }
+    }
+    let mut starts = map_keys(replacements);
+    list_sort(starts);
+    let mut edits = list<(int,int,text)>();
+    for start in starts {
+        let (stop,value) = option_unwrap_or(map_get(replacements,start),(start,""));
+        push(edits,(start,stop,value));
+    }
+    ok(edits)
+}
+
+// Index every declaration first. Calls and type aliases can mention a
+// record whose length slot is declared in a later file.
+fn length_plan(list<list<text>> files, fn(text) -> option<Constant> lookup)
+        -> result<list<list<(int,int,text)>>,(int,int,text)> {
+    let mut scopes = list<list<LengthParameter>>();
+    let mut types = map<text,int>();
+    for file,words in files {
+        let mut params = list<LengthParameter>();
+        if list_contains(words,"const") {
+            match length_parameters(words) {
+                err((at,issue)) { return err((file,at,issue)); }
+                ok(items) { params=items; }
+            }
+            for param in params {
+                if param.owner!=0 { put(types,words[param.owner],param.slot); }
+            }
+        }
+        push(scopes,params);
+    }
+    let mut files_edits = list<list<(int,int,text)>>();
+    for file,words in files {
+        let mut slots = list<(int,int)>();
+        if map_len(types)>0 {
+            slots=length_uses(words,|name| map_get(types,name));
+        }
+        match length_edits(words,scopes[file],slots,array_lengths(words),lookup) {
+            err((at,issue)) { return err((file,at,issue)); }
+            ok(edits) { push(files_edits,edits); }
+        }
+    }
+    ok(files_edits)
+}

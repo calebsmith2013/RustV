@@ -11,7 +11,7 @@ use {super::{parser, spelling}, std::collections::BTreeSet};
 #[path = "constant_bridge.rs"]
 mod bridge;
 #[cfg(rv_scanner)]
-pub(super) use bridge::scalar;
+pub(super) use bridge::{array_length, fold_arrays, scalar};
 #[cfg(rv_scanner)]
 use bridge::resolve;
 use std::sync::Arc;
@@ -491,6 +491,7 @@ pub(super) fn scalar(words: &[String], values: &Values) -> Result<Value> {
     Ok(value)
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn array_length(words: &[String], values: &Values) -> Result<usize> {
     let prefix = "an array length must be a constant int";
     let value = scalar(words, values).map_err(|reason| format!("{prefix} ({reason})"))?;
@@ -529,9 +530,8 @@ fn array_lengths(words: &mut Vec<String>) -> Vec<(usize, usize)> {
     ranges
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn fold_arrays(sources: &mut [Source]) -> Checked<Values> {
-    #[cfg(rv_scanner)]
-    use super::scanner::array_lengths;
     let values = fold(sources)?;
     let params = super::lengths::Index::read(sources)?;
     for (file, source) in sources.iter_mut().enumerate() {

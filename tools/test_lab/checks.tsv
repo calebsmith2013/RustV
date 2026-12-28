@@ -2375,3 +2375,7 @@ Integrity	compiler.where_layout	test_where_layout	compiler.where_layout	Move reo
 Integrity	compiler.import_policy	test_import_form	compiler.import_form	Check target features and import forms before consuming a module name.
 Integrity	compiler.import_policy	test_import_binding	compiler.import_binding	Report duplicate native, engine and host bindings at the imported token.
 Integrity	compiler.import_policy	test_import_module	compiler.import_module	Apply target, synchronous, naming and SDK constraints in diagnostic order.
+Integrity	compiler.length_plan	test_length_number	compiler.length_number	Check the unsigned word type and portable array bound.
+Integrity	compiler.length_plan	test_length_dimension	compiler.length_dimension	Keep generic lengths in scope and fold the other expressions against named constants.
+Integrity	compiler.length_plan	test_length_edits	compiler.length_edits	Validate length expressions in diagnostic order and emit sorted token replacements.
+Integrity	compiler.length_plan	test_length_plan	compiler.length_plan	Index length slots across files before resolving records and array dimensions.
