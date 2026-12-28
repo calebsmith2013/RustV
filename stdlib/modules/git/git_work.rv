@@ -88,28 +88,30 @@ impl StatusList<'_> {
         unsafe { ffi::git_status_list_entrycount(self.raw) == 0 }
     }
 
-    // Both delta pointers and their file paths are borrowed from this list.
-    // An index rename includes its old name in the status byte budget.
+    // The status list owns all entries for its lifetime.
+    pub(super) fn count(&self) -> usize {
+        unsafe { ffi::git_status_list_entrycount(self.raw) }
+    }
+
+    // Borrow a single row without constructing a second list for file queries.
+    pub(super) fn row(&self, usize i) -> result<Change<'_>, Error> {
+        let row = unsafe { ffi::git_status_byindex(self.raw, i).as_ref() }
+            .ok_or_else(|| Error::new("missing Git status entry".into()))?;
+        let staged = unsafe { row.head_to_index.as_ref() };
+        let delta = staged.or_else(|| unsafe { row.index_to_workdir.as_ref() })
+            .ok_or_else(|| Error::new("missing Git status change".into()))?;
+        let path = unsafe { delta_path(delta.old_file.path) }
+            .ok_or_else(|| Error::new("missing Git status path".into()))?;
+        let renamed = super::rustv::rv__staged_rename(is_some(staged), row.status as int);
+        let (path, previous) = if renamed {
+            (unwrap_or(unsafe { delta_path(delta.new_file.path) }, path), some(path))
+        } else { (path, none()) };
+        ok(Change { path, previous, flags: row.status as int })
+    }
+
+    // Status reports revisit paths when comparing their original bytes.
     pub(super) fn rows(&self) -> result<list<Change<'_>>, Error> {
-        let count = unsafe { ffi::git_status_list_entrycount(self.raw) };
-        let mut rows = Vec::with_capacity(count);
-        for i in 0..count {
-            let row = unsafe { ffi::git_status_byindex(self.raw, i).as_ref() }
-                .ok_or_else(|| Error::new("missing Git status entry".into()))?;
-            let staged = unsafe { row.head_to_index.as_ref() };
-            let delta = staged.or_else(|| unsafe { row.index_to_workdir.as_ref() })
-                .ok_or_else(|| Error::new("missing Git status change".into()))?;
-            let path = unsafe { delta_path(delta.old_file.path) }
-                .ok_or_else(|| Error::new("missing Git status path".into()))?;
-            let renamed = is_some(staged)
-                && row.status & ffi::GIT_STATUS_INDEX_RENAMED != 0
-                && row.status & ffi::GIT_STATUS_CONFLICTED == 0;
-            let (path, previous) = if renamed {
-                (unwrap_or(unsafe { delta_path(delta.new_file.path) }, path), some(path))
-            } else { (path, none()) };
-            push(rows, Change { path, previous, flags: row.status as int });
-        }
-        ok(rows)
+        (0..self.count()).map(|i| self.row(i)).collect()
     }
 }
 

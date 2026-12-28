@@ -102,17 +102,25 @@ fn blob_size(text oid, fn(bytes) -> result<(int,bool)> header, fn(text) -> text 
     ok(size)
 }
 
-// Index entries include paths deleted in the working tree. Visit the
-// nonignored untracked set afterwards, collapsing duplicates from either
-// source. An unreadable name is skipped without ending the cursor.
-fn working_files(mut fn(bool) -> option<option<text>> next) -> list<text> {
+// Index entries include paths deleted in the working tree. Read raw
+// status flags first and request a name only for a nonignored untracked
+// file. An unreadable UTF-8 name does not end either cursor.
+fn working_files(mut fn() -> option<option<text>> indexed, int count,
+                 fn(int) -> result<int> flags, mut fn(int) -> result<option<text>> path) -> result<list<text>> {
     let mut names = set<text>();
-    for tracked in [true, false] {
-        while let some(entry) = next(tracked) {
-            if let some(path) = entry { set_insert(names, path); }
-        }
+    while let some(entry) = indexed() {
+        if let some(name) = entry { set_insert(names,name); }
     }
-    set_values(names)
+    for i in 0..count {
+        if (flags(i)? & 128)==0 { continue; }
+        if let some(name) = path(i)? { set_insert(names,name); }
+    }
+    ok(set_values(names))
+}
+
+// A staged rename supplies both paths, except on a conflicted entry.
+fn _staged_rename(bool indexed, int flags) -> bool {
+    indexed && (flags & 8)!=0 && (flags & 32768)==0
 }
 
 // HEAD may be unborn. Inspect its symbolic target only when neither
