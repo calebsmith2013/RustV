@@ -3170,6 +3170,8 @@ call	sqlite.read_snapshot	FP---	package
 call	sqlite_store.apply	FP---	package
 call	sqlite_store.change	FP---	package
 call	sqlite_store.create	FP---	package
+call	sqlite_store.migrate	FP---	package
+call	sqlite_store.migration	FP---	package
 call	sqrt	FPSWB	-
 call	sse.Event	FPSWB	-
 call	sse.block	FPSWB	-

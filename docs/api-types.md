@@ -2342,6 +2342,10 @@ A [read-only query result](api/sqlite.md) and the header values read in the same
 
 One [parameterized change](api/sqlite_store.md) and its required number of affected rows. Create it with `sqlite_store.change`.
 
+### `sqlite_store.Migration`
+
+One [version step](api/sqlite_store.md#upgrade-a-database-in-steps) created by `sqlite_store.migration`. It holds the destination version, schema statements and parameterized changes. Pass ordered steps to `sqlite_store.migrate`.
+
 ### `sqlite_store.Receipt`
 
 The result of a [committed batch](api/sqlite_store.md). The fields `list<int> changes` and `list<json.Value> last_insert_ids` record the direct row counts and SQLite last insert IDs after each change. Use an ID only for an insert known to create a row in a rowid table. The field `int total_changes` also counts foreign key cascades.

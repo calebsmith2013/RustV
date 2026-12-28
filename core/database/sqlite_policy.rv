@@ -9,9 +9,9 @@ enum _SqlValue {
 }
 enum _SqlArgument { Null, Utf8, Real(f64), Integer(i64) }
 struct _SqlBinding(_SqlArgument argument, int remaining);
-copy enum _SqlMode { Snapshot, Schema, Write }
+copy enum _SqlMode { Snapshot, Schema, Upgrade, Write }
 enum _SqlAction {
-    Read, Function(bool), Transaction, Header, Create, Reindex, Edit(bool), Delete, Other
+    Read, Select, Function(bool), Transaction, Header, Create, Reindex, Edit(bool), Delete, Other
 }
 
 // Return the write budget for SQL text and parameter values.
@@ -62,7 +62,8 @@ fn _sql_open(bool writing) -> _SqlOpen {
 // Classify SQLite authorizer action codes. Missing arguments and unknown
 // actions must not grant additional permissions to either package.
 fn _sql_action(int code, option<text> first, option<text> second) -> _SqlAction {
-    if code == 20 || code == 21 || code == 33 { return _SqlAction::Read; }
+    if code == 20 { return _SqlAction::Read; }
+    if code == 21 || code == 33 { return _SqlAction::Select; }
     if code == 31 {
         let some(name) = second else { return _SqlAction::Other; };
         return _SqlAction::Function(utf8.ascii_lower(name) == "load_extension");
@@ -86,10 +87,13 @@ fn _sql_action(int code, option<text> first, option<text> second) -> _SqlAction 
 // The host reports indirect access and foreign database names separately.
 fn _sql_allows(_SqlMode mode, _SqlAction action, bool indirect, bool foreign) -> bool {
     let snapshot = mode == _SqlMode::Snapshot;
-    let schema = mode == _SqlMode::Schema;
+    let schema = mode == _SqlMode::Schema || mode == _SqlMode::Upgrade;
     if !snapshot && (indirect || foreign) { return false; }
     match action {
         _SqlAction::Read { true }
+        // Keep index column reads, but require migration data copies to
+        // run as ordinary changes with explicit affected-row checks.
+        _SqlAction::Select { mode != _SqlMode::Upgrade }
         _SqlAction::Function(extension) { snapshot || !extension }
         _SqlAction::Transaction { snapshot }
         _SqlAction::Header { snapshot }
@@ -112,13 +116,40 @@ fn _sql_request(int app, bool creating, int schema, int changes) -> result<unit>
     ok(())
 }
 
+// Describe a single version without borrowing or copying its SQL text.
+struct _SqlMigration(int version, int schema, int changes);
+
+// Validate the entire path before opening the database. The single write
+// lock covers at most 512 operations across all consecutive versions.
+fn _sql_plan(int app, int version, int count, fn(int) -> _SqlMigration describe) -> result<int> {
+    if app==0 || app>4294967295 { return err("expected a nonzero 32-bit SQLite application ID"); }
+    if count==0 || count>512 { return err("expected 1-512 SQLite migrations"); }
+    if version>4294967295-count { return err("SQLite schema version exceeds 32 bits"); }
+    let mut remaining = 512;
+    for index in 0..count {
+        let step = describe(index);
+        if step.version!=version+index+1 { return err("expected consecutive SQLite schema versions"); }
+        if step.schema>remaining || step.changes>remaining-step.schema {
+            return err("SQLite migration plan exceeds 512 operations");
+        }
+        if step.schema==0 && step.changes==0 { return err("empty SQLite migration"); }
+        remaining -= step.schema+step.changes;
+    }
+    ok(version+count)
+}
+
 struct _SqlHeader(int application_id, int user_version);
 enum _SqlOperation { Control(text), Header(text), Set(text,int), Body }
 
 // Acquire the lock before checking either header. A failed step stops the
 // transaction. Its owner closes the connection to roll back any open work.
-fn _sql_transaction(_SqlMode mode, int app, int version,
+fn _sql_transaction(_SqlMode mode, int app, int version, option<int> upgrade,
                     mut fn(_SqlOperation) -> result<int> step) -> result<_SqlHeader> {
+    if let some(target) = upgrade {
+        if mode!=_SqlMode::Write || target<=version || target>4294967295 {
+            return err("invalid SQLite schema upgrade");
+        }
+    }
     let reading = mode == _SqlMode::Snapshot;
     let creating = mode == _SqlMode::Schema;
     let start = if reading { "BEGIN" } else { "BEGIN IMMEDIATE" };
@@ -131,6 +162,9 @@ fn _sql_transaction(_SqlMode mode, int app, int version,
         step(_SqlOperation::Set("user_version",version))?;
     }
     step(_SqlOperation::Body)?;
+    // Only a successful body can publish the new version. A failed
+    // commit rolls the header and every schema and row edit back together.
+    if let some(target) = upgrade { step(_SqlOperation::Set("user_version",target))?; }
     step(_SqlOperation::Control("COMMIT"))?;
     ok(_SqlHeader(actual,found))
 }
@@ -233,8 +267,9 @@ fn _sql_sidecars(mut fn(text) -> result<bool> exists) -> result<unit> {
 
 // Charge every schema statement before preparing it. Carry the unused
 // portion of this same budget into the data changes.
-fn _sql_schema(int count, fn(int) -> int size, mut fn(int) -> result<unit> execute) -> result<int> {
-    let mut left = _sql_limit();
+fn _sql_schema(int count, int budget, fn(int) -> int size,
+               mut fn(int) -> result<unit> execute) -> result<int> {
+    let mut left = budget;
     for index in 0..count {
         left = _sql_charge(left,size(index))?;
         execute(index)?;
@@ -244,7 +279,7 @@ fn _sql_schema(int count, fn(int) -> int size, mut fn(int) -> result<unit> execu
 
 struct _SqlInput(int bindings, int expected);
 struct _SqlUpdate(int remaining, int affected, int total, i64 id);
-struct _SqlReceipt(list<int> counts, list<i64> ids, int total);
+struct _SqlReceipt(list<int> counts, list<i64> ids, int total, int remaining);
 
 // The writer owns its existing parameter list. Record the UTF-8 length
 // now, but charge it only after checking that statement's parameters.
@@ -284,5 +319,5 @@ fn _sql_write(int count, int budget, fn(int) -> _SqlInput describe,
         remaining = change.remaining;
         total = change.total;
     }
-    ok(_SqlReceipt(counts,ids,total))
+    ok(_SqlReceipt(counts,ids,total,remaining))
 }

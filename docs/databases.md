@@ -12,7 +12,7 @@ Choose a driver by the service and transport available to your program. RustV su
 | SQL Server over verified TLS | [`use std mssql;`](api/mssql.md#query-sql-server-directly) | Full SDK, SQL Server authentication, TDS 7.4 and a server certificate valid for your endpoint. |
 | SQL Server or Azure SQL through REST | [`use std mssql;`](api/mssql.md) | Full SDK and a configured Data API builder service. Use HTTPS for bearer credentials. |
 | TDS 7.4 requests and replies | [`use std mssql;`](api/mssql.md#work-with-an-authenticated-tds-session) | Full SDK and an application-owned, authenticated session with its own transport. |
-| SQLite read or write | [`use sdk sqlite;`](api/sqlite.md), [`use sdk sqlite_store;`](api/sqlite_store.md) | An installed SDK package and a file path. Follow the package's value format. |
+| SQLite reads, writes and [schema upgrades](api/sqlite_store.md#upgrade-a-database-in-steps) | [`use sdk sqlite;`](api/sqlite.md), [`use sdk sqlite_store;`](api/sqlite_store.md) | An installed SDK package and a file path. Follow the package's value format. |
 
 Use verified TLS whenever possible. The PostgreSQL and MySQL `connect`, `query` and `transaction` calls use unencrypted TCP on `127.0.0.1`. Reserve these for a trusted local service on a host where other processes cannot impersonate that endpoint. A local address alone does not authenticate the server.
 

@@ -147,3 +147,46 @@ fn test_package_loopback() -> result<unit> {
         ok(())
     })
 }
+
+// Reopen after a late failure. The first version's schema, changed row
+// and index must all roll back before the same application can retry.
+fn test_package_migrations() -> result<unit> {
+    trials(|n| {
+        let temp = fs.temporary()?;
+        let file = fs.join(temp.path,"library.sqlite");
+        let app = 1+n%4294967294;
+        let initial = if n%3==0 { 4294967293 } else { draw(n,0)%65536 };
+        let name = f"Saved note {n} π";
+        let add = sqlite_store.change("INSERT INTO notes VALUES(1,?1)",[json.value(name)?],1);
+        let schema = ["CREATE TABLE notes(id INTEGER PRIMARY KEY, name TEXT NOT NULL)"];
+        let _ = await_rust(sqlite_store.create(file,app,initial,schema,[add]))?;
+        let copy = sqlite_store.change("INSERT INTO audit SELECT id,name FROM notes",[],1);
+        let edit = sqlite_store.change("UPDATE notes SET name=?1 WHERE id=1",[json.value("edited")?],1);
+        let first = sqlite_store.migration(initial+1,["CREATE TABLE audit(id INTEGER, name TEXT)"],[copy,edit]);
+        let index = ["CREATE UNIQUE INDEX one_audit ON audit(id)"];
+        let fail = sqlite_store.change("DELETE FROM notes WHERE id=2",[],1);
+        let broken = sqlite_store.migration(initial+2,index,[fail]);
+        test.expect(is_err(await_rust(sqlite_store.migrate(file,app,initial,[first,broken]))),"late row failure");
+        let original = await_rust(sqlite.read_snapshot(file,"SELECT name FROM notes",[],1,256))?;
+        test.equal((original.application_id,original.user_version),(app,initial));
+        test.equal(json.get(original.rows[0],"name"),some(json.value(name)?));
+        test.expect(is_err(await_rust(sqlite.read_snapshot(file,"SELECT name FROM audit",[],1,256))),
+            "uncommitted schema");
+        let second = sqlite_store.migration(initial+2,index,[]);
+        let steps = [first,second];
+        test.expect(is_err(await_rust(sqlite_store.migrate(file,app+1,initial,steps))),"wrong application");
+        test.expect(is_err(await_rust(sqlite_store.migrate(file,app,initial,[second]))),"missing version");
+        let receipts = await_rust(sqlite_store.migrate(file,app,initial,steps))?;
+        test.equal(list_len(receipts),2);
+        test.equal(receipts[0].changes,[1,1]);
+        test.equal(receipts[0].total_changes,2);
+        test.equal(receipts[1].total_changes,0);
+        let final_state = await_rust(sqlite.read_snapshot(file,
+            "SELECT n.name current_name,a.name old_name FROM notes n JOIN audit a ON n.id=a.id",[],1,512))?;
+        test.equal((final_state.application_id,final_state.user_version),(app,initial+2));
+        test.equal(json.get(final_state.rows[0],"current_name"),some(json.value("edited")?));
+        test.equal(json.get(final_state.rows[0],"old_name"),some(json.value(name)?));
+        test.expect(is_err(await_rust(sqlite_store.migrate(file,app,initial,steps))),"stale starting version");
+        ok(())
+    })
+}

@@ -7,6 +7,7 @@ Commit a batch of SQLite changes. Import with `use sdk sqlite_store;`.
 | Task | Start with |
 | --- | --- |
 | Create and update a counter | `sqlite_store.change`, `sqlite_store.create`, `sqlite_store.apply` |
+| [Upgrade a database in steps](../../../docs/api/sqlite_store.md#upgrade-a-database-in-steps) | `sqlite_store.migration`, `sqlite_store.migrate` |
 
 Check [Cargo.toml](Cargo.toml) for the package boundary and [lib.rv](lib.rv) for the implementation. See the [SDK package index](../README.md) for the other bundled packages.
 

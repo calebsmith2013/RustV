@@ -21,6 +21,7 @@ These RustV modules run inside their packages so they can inspect private state.
 - [Gzip](gzip_tests.rv) checks member handling and decode limits.
 - [Directory cursors](directory_reader_tests.rv) and [file dates](file_metadata_tests.rv) cover file samples, shared cursor state and clocks.
 - [Loopback](local_http_tests.rv) checks request limits, handler lifetimes and shutdown.
+- [SQLite upgrades](sqlite_migrations.rv) check deferred constraints, transaction budgets and denied schema statements.
 - [SQLite cells](sqlite_tests.rv) and [SQLite transactions](sqlite_store_tests.rv) check statement shape, scalar values, byte budgets and counts.
 - [Clock state](clock_metrics_tests.rv) compares state values, leap seconds and missing readings.
 - [Host counters](host_metrics_tests.rv) include [Linux records](host_metrics_linux_tests.rv) and [short UTF-8 reads](sample_text_tests.rv).

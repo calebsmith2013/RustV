@@ -1,13 +1,12 @@
 # SQLite snapshots
 
 Use `use sdk sqlite;` to read an existing SQLite file without compiling
-a database driver in the application. The SDK compiles rusqlite and its
+a database driver in the application. The SDK compiles its RustV driver and the
 bundled SQLite engine once. The full workspace includes this package.
 For SDK builders with package selection, request `--package sqlite`.
 The compiler resolves it from `packages/libsqlite.rlib`.
 The separate development package [`sqlite_store`](api/sqlite_store.md)
-creates databases and commits checked batches. A reader can keep using
-just `sqlite`.
+creates databases, commits checked batches and [upgrades the schema](api/sqlite_store.md#upgrade-a-database-in-steps) in one transaction. A reader can keep using just `sqlite`.
 
 ```rustv
 use sdk sqlite;

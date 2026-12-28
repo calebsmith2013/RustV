@@ -2794,6 +2794,8 @@ args	sqlite.read_snapshot	path	sql	parameters	max_rows	max_bytes
 args	sqlite_store.apply	path	application_id	user_version	changes
 args	sqlite_store.change	sql	parameters	expected
 args	sqlite_store.create	path	application_id	user_version	schema	changes
+args	sqlite_store.migrate	path	application_id	user_version	steps
+args	sqlite_store.migration	user_version	schema	changes
 args	sqrt	value
 args	sse.Event	kind	data	id
 args	sse.block	kind	data	id

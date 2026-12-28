@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise real files separately from randomized contracts. These checks
+// cross the transaction byte limit and force a deferred constraint failure.
+use sdk sqlite;
+use sdk sqlite_store;
+use std fs;
+use std json;
+use std test;
+use std text;
+
+// Check a reopened snapshot instead of relying on the writer's connection.
+fn verify_state(path file, int version, int rows) -> result<unit> {
+    let snapshot = await_rust(sqlite.read_snapshot(file,"SELECT count(*) AS n FROM tasks",[],1,128))?;
+    test.equal(snapshot.user_version,version);
+    test.equal(snapshot.application_id,94);
+    test.equal(json.get(snapshot.rows[0],"n"),some(json.value(rows)?));
+    ok(())
+}
+
+// Deny control statements and destructive schema edits even in a later
+// step. A successful retry must be able to reuse the expected version.
+fn test_schema_authority() -> result<unit> {
+    let work = fs.temporary()?;
+    let file = fs.join(work.path,"to do.db");
+    let schema = ["CREATE TABLE tasks(id INTEGER PRIMARY KEY, title TEXT NOT NULL)"];
+    let _ = await_rust(sqlite_store.create(file,94,0,schema,[]))?;
+    let insert = sqlite_store.change("INSERT INTO tasks VALUES(?1,?2)",[json.value(1)?,json.value("A")?],1);
+    let first = sqlite_store.migration(1,[],[insert]);
+    for sql in ["DROP TABLE tasks","COMMIT","PRAGMA user_version=77",
+                "CREATE TABLE extra AS SELECT * FROM tasks",
+                "CREATE TABLE extra(id); DELETE FROM tasks"] {
+        let denied = sqlite_store.migration(2,[sql],[]);
+        test.expect(is_err(await_rust(sqlite_store.migrate(file,94,0,[first,denied]))),"forbidden schema change");
+        verify_state(file,0,0)?;
+    }
+    let index = sqlite_store.migration(2,["CREATE INDEX titles ON tasks(title)"],[]);
+    let receipts = await_rust(sqlite_store.migrate(file,94,0,[first,index]))?;
+    test.equal(receipts[0].changes,[1]);
+    test.equal(receipts[1].total_changes,0);
+    verify_state(file,2,1)
+}
+
+// A deferred foreign key is checked at COMMIT, after the version write.
+// Verify that both the header and rows revert on that failure.
+fn test_deferred_commit() -> result<unit> {
+    let work = fs.temporary()?;
+    let file = fs.join(work.path,"commit.db");
+    let schema = ["CREATE TABLE owners(id INTEGER PRIMARY KEY)",
+        "CREATE TABLE tasks(owner INTEGER REFERENCES owners(id) DEFERRABLE INITIALLY DEFERRED)"];
+    let _ = await_rust(sqlite_store.create(file,94,20,schema,[]))?;
+    let child = sqlite_store.change("INSERT INTO tasks VALUES(7)",[],1);
+    let first = sqlite_store.migration(21,[],[child]);
+    test.expect(is_err(await_rust(sqlite_store.migrate(file,94,20,[first]))),"commit should fail");
+    verify_state(file,20,0)?;
+    let parent = sqlite_store.change("INSERT INTO owners VALUES(7)",[],1);
+    let second = sqlite_store.migration(22,[],[parent]);
+    let receipts = await_rust(sqlite_store.migrate(file,94,20,[first,second]))?;
+    test.equal(receipts[0].total_changes,1);
+    test.equal(receipts[1].total_changes,1);
+    verify_state(file,22,1)
+}
+
+// Each value fits alone. Two steps must still share the 16 MiB ceiling.
+fn test_transaction_bytes() -> result<unit> {
+    let work = fs.temporary()?;
+    let file = fs.join(work.path,"budget.db");
+    let _ = await_rust(sqlite_store.create(file,94,1,["CREATE TABLE tasks(title TEXT)"],[]))?;
+    let input = json.value(text.repeat("é",4194304))?;
+    let write = sqlite_store.change("INSERT INTO tasks VALUES(?1)",[input],1);
+    let first = sqlite_store.migration(2,[],[write]);
+    let second = sqlite_store.migration(3,[],[write]);
+    let refused = await_rust(sqlite_store.migrate(file,94,1,[first,second]));
+    let err(why) = refused else { return err("accepted a second byte budget"); };
+    test.expect(text_contains(why,"SQLite input exceeds byte limit"),"unexpected failure "+why);
+    verify_state(file,1,0)
+}
+
+// A copy may use SELECT in a row-counted change. The final insert must
+// fail even though its own version changes only one row.
+fn test_transaction_rows() -> result<unit> {
+    let work = fs.temporary()?;
+    let file = fs.join(work.path,"rows.db");
+    let tables = ["CREATE TABLE tasks(id INTEGER)","CREATE TABLE digits(n INTEGER)"];
+    let digits = sqlite_store.change("INSERT INTO digits VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9)",[],10);
+    let _ = await_rust(sqlite_store.create(file,94,1,tables,[digits]))?;
+    let seed = "INSERT INTO tasks SELECT a.n FROM digits a, digits b, digits c, digits d, digits e, digits f WHERE a.n<5";
+    let first = sqlite_store.migration(2,[],[sqlite_store.change(seed,[],500000)]);
+    let copy = sqlite_store.change("INSERT INTO tasks SELECT id FROM tasks",[],500000);
+    let second = sqlite_store.migration(3,[],[copy]);
+    let last = sqlite_store.migration(4,[],[sqlite_store.change("INSERT INTO tasks VALUES(0)",[],1)]);
+    let refused = await_rust(sqlite_store.migrate(file,94,1,[first,second,last]));
+    let err(why) = refused else { return err("accepted a second row budget"); };
+    test.equal(why,"SQLite transaction exceeds row limit");
+    verify_state(file,1,0)
+}

@@ -27,6 +27,11 @@ type StoreResult<T> = result<T, Box<dyn Error>>;
 #[derive(Clone)]
 pub struct Change(policy::rv__SqlCommand<RvList<Value>>);
 
+/// One application-defined schema version, including optional row changes.
+#[derive(Clone)]
+pub struct Migration(int, RvList<text>, RvList<Change>);
+
+/// Report the direct counts, last inserted IDs and cumulative row effects of a batch.
 #[derive(Clone)]
 pub struct Receipt {
     pub RvList<int> p_changes,
@@ -38,6 +43,11 @@ pub struct Receipt {
 pub fn change(text sql, RvList<Value> parameters, int expected) -> Change {
     let count = len(parameters) as int;
     Change(policy::rv__sql_command(sql, parameters, count, expected))
+}
+
+/// Describe the next consecutive version. Validate the complete plan when it runs.
+pub fn migration(int user_version, RvList<text> schema, RvList<Change> changes) -> Migration {
+    Migration(user_version, schema, changes)
 }
 
 // Open an existing database for writes with bounded waits and a restricted schema.
@@ -54,26 +64,33 @@ fn commit(
     Connection db, u32 app, u32 version, option<RvList<text>> schema, RvList<Change> changes,
 ) -> StoreResult<Receipt> {
     let mode = if is_some(schema) { Mode::v_Schema } else { Mode::v_Write };
-    let (_, _, receipt) = binding::transaction(db, mode, app, version, move |db| {
-        write(db, schema, changes)
+    let (_, _, receipt) = binding::transaction(db, mode, app, version, none(), move |db| {
+        let mut budget = Budget { remaining: policy::rv__sql_limit(), start: db.total_changes(), schema: Mode::v_Schema };
+        write(db, schema, changes, &mut budget)
     })?;
     ok(receipt)
 }
 
+// All steps spend one input and row budget. The connection's total
+// includes cascades, even when the direct statement count is small.
+struct Budget { int remaining, int start, Mode schema }
+
 // Install the per-phase authorizer while the transaction owns the lock.
 fn write(
-    &mut Connection db, option<RvList<text>> schema, RvList<Change> changes,
+    &mut Connection db, option<RvList<text>> schema, RvList<Change> changes, &mut Budget ledger,
 ) -> StoreResult<Receipt> {
-    let mut remaining = policy::rv__sql_limit();
+    let mut remaining = ledger.remaining;
     if let some(schema) = schema {
         let created = Arc::new(AtomicBool::new(false));
         let check = Arc::clone(&created);
+        let mode = ledger.schema;
         db.authorize(move |ctx| {
-            binding::authorize(ctx, Mode::v_Schema, some(&check))
+            binding::authorize(ctx, mode, some(&check))
         })?;
         let schema = schema.as_slice();
         remaining = policy::rv__sql_schema(
             len(schema) as int,
+            remaining,
             |i| len(schema[i as usize]) as int,
             |i| {
                 created.store(false, Ordering::Relaxed);
@@ -114,12 +131,13 @@ fn write(
             ok(policy::rv__SqlUpdate {
                 p_remaining: left,
                 p_affected: count,
-                p_total: db.total_changes() - start,
+                p_total: db.total_changes() - ledger.start,
                 p_id: db.last_insert_rowid(),
             })
         },
     )?;
     db.clear()?;
+    ledger.remaining = receipt.p_remaining;
     ok(Receipt {
         p_changes: RvList::new(receipt.p_counts.into_vec()),
         p_last_insert_ids: RvList::new(
@@ -130,8 +148,17 @@ fn write(
                 .map(Value::from)
                 .collect(),
         ),
-        p_total_changes: receipt.p_total,
+        p_total_changes: db.total_changes() - start,
     })
+}
+
+// Canonicalize only the parent, leaving the final component subject to NOFOLLOW.
+fn destination(&Path path) -> StoreResult<PathBuf> {
+    let path = std::path::absolute(path)?;
+    let directory = ok_or(path.parent(), "missing database directory")?;
+    #[cfg(unix)]
+    let directory = directory.canonicalize()?;
+    ok(directory.join(ok_or(path.file_name(), "missing database filename")?))
 }
 
 // Validate the request and publish a new file only after its initialization commits.
@@ -150,14 +177,9 @@ fn run(
         schema.as_ref().map_or(0, RvList::len) as int,
         len(changes) as int,
     )?;
-    let path = std::path::absolute(path)?;
-    let directory = ok_or(path.parent(), "missing database directory")?;
-    // NOFOLLOW applies to every path component. Resolve parent aliases such
-    // as macOS /var, keeping the final component subject to NOFOLLOW.
-    #[cfg(unix)]
-    let directory = directory.canonicalize()?;
-    let path = directory.join(ok_or(path.file_name(), "missing database filename")?);
+    let path = destination(&path)?;
     if is_some(schema) {
+        let directory = ok_or(path.parent(), "missing database directory")?;
         // A database that lost its main file may still have recovery data.
         // Refuse to publish the staged database on top of that name.
         policy::rv__sql_sidecars(|suffix| {
@@ -200,6 +222,44 @@ pub fn apply(
 ) -> TaskFuture<result<Receipt, text>> {
     Box::pin(worker(move || {
         run(path, application_id, user_version, none(), changes).map_err(|e| e.to_string())
+    }))
+}
+
+// Run the plan under one immediate write lock. The shared transaction
+// policy publishes the final version only after the last receipt exists.
+fn upgrade(
+    PathBuf path, int app, int version, RvList<Migration> steps,
+) -> StoreResult<RvList<Receipt>> {
+    let target = policy::rv__sql_plan(app, version, len(steps) as int, |i| {
+        let step = &steps.as_slice()[i as usize];
+        policy::rv__SqlMigration {
+            p_version: step.0,
+            p_schema: len(step.1) as int,
+            p_changes: len(step.2) as int,
+        }
+    })?;
+    let db = connect(&destination(&path)?)?;
+    let (_, _, receipts) = binding::transaction(
+        db, Mode::v_Write, u32::try_from(app)?, u32::try_from(version)?, some(target), move |db| {
+            let mut budget = Budget { remaining: policy::rv__sql_limit(), start: db.total_changes(), schema: Mode::v_Upgrade };
+            let mut out = Vec::with_capacity(len(steps));
+            for Migration(_, schema, changes) in steps.into_vec() {
+                let schema = if len(schema)==0 { none() } else { some(schema) };
+                let receipt = write(db, schema, changes, &mut budget)?;
+                push(out, receipt);
+            }
+            ok(RvList::new(out))
+        },
+    )?;
+    ok(receipts)
+}
+
+/// Apply consecutive versions atomically to an existing file and return one receipt per version.
+pub fn migrate(
+    PathBuf path, int application_id, int user_version, RvList<Migration> steps,
+) -> TaskFuture<result<RvList<Receipt>, text>> {
+    Box::pin(worker(move || {
+        upgrade(path, application_id, user_version, steps).map_err(|e| e.to_string())
     }))
 }
 

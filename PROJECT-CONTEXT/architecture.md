@@ -782,6 +782,20 @@ the writer lock and returns a receipt only after commit. The application
 supplies trusted SQL and a private directory. Keep untrusted input in
 parameters. See the [guide](../docs/api/sqlite_store.md) for the limits.
 
+For upgrades, `_sql_plan` in `core/database/sqlite_policy.rv` checks
+consecutive unsigned versions and the total statement count before
+opening the file. `_sql_transaction` checks both header fields under
+`BEGIN IMMEDIATE` and sets the new version between the body and commit.
+Each `write` call shares a byte allowance and a starting SQLite change
+counter with earlier versions. In the upgrade schema phase, allow index
+column reads and reject `CREATE TABLE … AS SELECT`. Data copies belong in
+row-counted writes. Return per-step effects only after commit.
+Keep deferred constraint failures inside this boundary. Run
+`build/rustv2 test tests/programs/packages/sqlite_migrations.rv` and
+`python3 tools/contracts.py stdlib.sqlite stdlib.sdk_records --stage 2`.
+`tests/programs/packages/sqlite_store_tests.rv` also races two writers
+against one starting version.
+
 The two packages use the [SQLite driver](../stdlib/sqlite_driver/) for SQLite's C interface.
 Only that library owns database and statement handles. Each cursor lends
 the current row until its next step. Copy bound text with `SQLITE_TRANSIENT`

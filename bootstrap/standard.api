@@ -2649,6 +2649,8 @@ sdk/sqlite	read_snapshot	Future<result<sqlite.Snapshot>>	path	text	list<json.Val
 sdk/sqlite_store	apply	Future<result<sqlite_store.Receipt>>	path	int	int	list<sqlite_store.Change>
 sdk/sqlite_store	change	sqlite_store.Change	text	list<json.Value>	int
 sdk/sqlite_store	create	Future<result<sqlite_store.Receipt>>	path	int	int	list<text>	list<sqlite_store.Change>
+sdk/sqlite_store	migrate	Future<result<list<sqlite_store.Receipt>>>	path	int	int	list<sqlite_store.Migration>
+sdk/sqlite_store	migration	sqlite_store.Migration	int	list<text>	list<sqlite_store.Change>
 sdk/temp_space	directory	Future<result<temp_space.Directory>>
 sdk/temp_space	directory_path	path	temp_space.Directory
 sdk/temp_space	file	Future<result<temp_space.File>>

@@ -206,6 +206,7 @@ check-standard: compiler check-serde-sdk build/rustv0 build/rustv2 build/sdl_sli
 	$(MAKE) check-task-host
 	python3 tests/library/sqlite_snapshot.py build/rustv0 build/rustv1
 	python3 tests/library/sqlite_store.py build/rustv0 build/rustv1
+	build/rustv2 test tests/programs/packages/sqlite_migrations.rv
 	python3 tests/library/local_http.py build/rustv0 build/rustv1
 ifneq ($(filter freebsd netbsd openbsd dragonfly,$(subst -, ,$(RUST_HOST))),)
 	$(CC) -std=gnu11 -fsyntax-only tests/programs/runtime/kqueue_layout.c

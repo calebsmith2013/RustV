@@ -38,3 +38,68 @@ Build a new database beside its destination, then publish it without replacing a
 Check the application ID and schema version inside an immediate transaction on an existing regular file. Commit the nonempty change list together or roll back on error. Changes reached through triggers or views are unsupported. Foreign key enforcement is on. The receipt lists each direct change count, the connection's last insert rowid after each change, and the total SQLite change count. The last insert rowid can be unchanged after an update or delete.
 
 Creation and updates run on a worker. A batch accepts at most 512 statements, 16 MiB of SQL and parameter data and one million changes reported by SQLite. Strings count as UTF-8 bytes and other parameters count as eight bytes. Writers wait up to one second for a busy database. A progress callback checks a five-second budget every 10,000 SQLite instructions. It cannot interrupt a blocked filesystem call.
+
+## Upgrade a database in steps
+
+The migration API is available in 0.1.0. A task app needs a tag table
+in version 2 and a search index in version 3.
+The example creates a version 1 database in a temporary folder, installs
+both versions, then opens a fresh snapshot. Include `sqlite_store` and
+`sqlite` in the SDK. The snapshot should report version 3 and the first
+receipt should report one inserted tag.
+
+```rustv
+use sdk sqlite;
+use sdk sqlite_store;
+use std fs;
+use std json;
+
+fn main() -> result<unit> {
+    let work = fs.temporary()?;
+    let file = fs.join(work.path,"tasks.db");
+    let base = ["CREATE TABLE tasks(id INTEGER PRIMARY KEY, title TEXT)"];
+    let _ = await_rust(sqlite_store.create(file,42,1,base,[]))?;
+
+    let tag = sqlite_store.change("INSERT INTO tags VALUES(?1)",[json.value("work")?],1);
+    let tags = sqlite_store.migration(2,["CREATE TABLE tags(label TEXT NOT NULL)"],[tag]);
+    let lookup = sqlite_store.migration(3,["CREATE UNIQUE INDEX labels ON tags(label)"],[]);
+    let receipts = await_rust(sqlite_store.migrate(file,42,1,[tags,lookup]))?;
+    let saved = await_rust(sqlite.read_snapshot(file,"SELECT label FROM tags",[],4,512))?;
+    print(int_text(saved.user_version));
+    print(int_text(receipts[0].total_changes));
+    ok(())
+}
+```
+
+### `sqlite_store.migration`
+
+Describe one [migration](../api-types.md#sqlite_storemigration) with its
+destination version, a list of schema statements and a list of bound
+changes. Each version needs at least one operation. Schema statements run
+first. Use `CREATE TABLE` and
+`CREATE INDEX`, then populate the tables with parameterized changes.
+For a data copy, use `INSERT INTO … SELECT …` with the expected row count.
+Upgrades reject `CREATE TABLE … AS SELECT` to keep every copy in that check.
+For a data-only version, pass an empty schema list. The package rejects
+`ALTER TABLE`, `DROP`, transaction commands and application-supplied pragmas.
+
+### `sqlite_store.migrate`
+
+Pass an existing regular file, its expected nonzero application ID, its
+**current** version and the remaining steps in order. Version numbers are
+unsigned 32-bit values. The first step advances the current version by one
+and every later step advances the previous version by one. Empty plans,
+gaps, repeats and overflow fail before opening the file.
+
+The writer takes an immediate transaction and checks both header values
+under the lock. All steps share the batch limits of 512 statements,
+16 MiB of SQL and parameter data and one million changed rows. The new
+version is written after the last step. A successful commit returns one
+[receipt](../api-types.md#sqlite_storereceipt) per step in plan order.
+Each receipt counts changes in that step alone. The connection's last
+insert ID can carry over from a previous step.
+
+If a statement, affected-row check or commit fails, SQLite rolls back
+the whole transaction, including the header. Read a new snapshot before
+retrying. If a second writer has advanced the version, rebuild the plan
+from that version. Keep a backup before upgrading a production database.

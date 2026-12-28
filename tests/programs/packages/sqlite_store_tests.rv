@@ -31,3 +31,28 @@ fn initial_changes_are_counted() {
     assert_eq!(receipt.p_total_changes,1);
     assert_eq!(receipt.p_changes.as_slice(),&[1]);
 }
+
+// Two writers starting from the same version can publish it only once.
+// Use separate connections and open a third handle to inspect the result.
+#[test]
+fn migrations_serialize_on_the_expected_version() {
+    let folder = rustv_temp::Entry::directory(&std::env::temp_dir(), "rustv-sqlite-").unwrap();
+    let path = folder.path().join("shared.db");
+    let schema = RvList::new(vec!["CREATE TABLE notes(id INTEGER PRIMARY KEY)".to_owned()]);
+    run(path.clone(), 42, 1, some(schema), RvList::new(vec![])).unwrap();
+    let insert = change("INSERT INTO notes DEFAULT VALUES".to_owned(), RvList::new(vec![]), 1);
+    let versions = RvList::new(vec![migration(2, RvList::new(vec![]), RvList::new(vec![insert]))]);
+    let start = std::sync::Barrier::new(2);
+    let apply = || {
+        start.wait();
+        upgrade(path.clone(), 42, 1, versions.clone()).is_ok()
+    };
+    let (a, b) = std::thread::scope(|scope| {
+        let writer = scope.spawn(&apply);
+        (apply(), writer.join().unwrap())
+    });
+    assert_ne!(a, b);
+    let db = binding::open(&path, false).unwrap();
+    assert_eq!(db.integer("PRAGMA user_version").unwrap(), 2);
+    assert_eq!(db.integer("SELECT count(*) FROM notes").unwrap(), 1);
+}

@@ -553,6 +553,7 @@ source	Section	-	eq
 source	Token	-	eq
 sqlite	Snapshot	-
 sqlite_store	Change	-
+sqlite_store	Migration	-
 sqlite_store	Receipt	-
 sse	Batch	-	eq
 sse	Decoder	-	eq

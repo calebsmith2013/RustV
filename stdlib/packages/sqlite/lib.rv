@@ -56,7 +56,7 @@ fn read(
     let mut db = binding::open(&path, false)?;
     db.authorize(|ctx| binding::authorize(ctx, Mode::v_Snapshot, none()))?;
     let (application_id, user_version, rows) =
-        binding::transaction(db, Mode::v_Snapshot, 0, 0, move |db| {
+        binding::transaction(db, Mode::v_Snapshot, 0, 0, none(), move |db| {
             query(db, sql, parameters, max_rows, max_bytes)
         })?;
     ok(Snapshot {

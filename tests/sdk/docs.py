@@ -256,10 +256,10 @@ assert manual["apiFields"]["host_metrics.Topology"] == {
     "model": "option<text>", "physical_cores": "option<int>", "logical_processors": "option<int>",
 }
 assert manual["apiFields"]["sqlite.Snapshot"]["rows"] == "list<json.Value>"
-for name in ("change", "create", "apply"):
+for name in ("change", "create", "apply", "migration", "migrate"):
     item = api["sqlite_store." + name]
     assert item["platform"] == "sdk" and item["statement"] == "use sdk sqlite_store;"
-    assert bool(item.get("awaitRust")) == (name != "change")
+    assert bool(item.get("awaitRust")) == (name not in ("change", "migration"))
 assert manual["apiFields"]["sqlite_store.Receipt"]["last_insert_ids"] == "list<json.Value>"
 assert api["toml.get_json"]["returns"] == "result<option<text>>"
 assert api["lantern.action"]["types"] == ["lantern.Input", "list<text>"]

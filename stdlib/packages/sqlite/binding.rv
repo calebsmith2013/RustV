@@ -90,13 +90,13 @@ pub(super) fn authorize(
 // Return the body result only after the driver confirms commit. Taking
 // ownership makes close the rollback path even when COMMIT itself fails.
 pub(super) fn transaction<T>(
-    mut Connection db, Mode mode, u32 app, u32 version,
+    mut Connection db, Mode mode, u32 app, u32 version, option<int> upgrade,
     impl FnOnce(&mut Connection) -> result<T, Box<dyn std::error::Error>> run,
 ) -> result<(int, int, T), text> {
     use rustv::rv__SqlOperation as Op;
     let mut body = some(run);
     let mut output = none();
-    let header = rustv::rv__sql_transaction(mode, app.into(), version.into(), |op| {
+    let header = rustv::rv__sql_transaction(mode, app.into(), version.into(), upgrade, |op| {
         match op {
             Op::v_Control(sql) => db.execute(&sql)?,
             Op::v_Header(name) => {

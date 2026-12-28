@@ -153,11 +153,10 @@ Use the [language guide](docs/language.md), [native slice rules](docs/native.md)
 
 ## Data and storage
 
-Build on [database drivers](docs/databases.md), [exact decimals](docs/api/decimal.md), [SQLite batches](docs/api/sqlite_store.md), [Parquet](docs/api/parquet.md), [streams](docs/api/streams.md), [archives](docs/api/archive.md) and [local storage](docs/api/storage.md).
+Build on [database drivers](docs/databases.md), [exact decimals](docs/api/decimal.md), [SQLite upgrades](docs/api/sqlite_store.md#upgrade-a-database-in-steps), [Parquet](docs/api/parquet.md), [streams](docs/api/streams.md), [archives](docs/api/archive.md) and [local storage](docs/api/storage.md).
 
 | Proposed addition | First acceptance test |
 | --- | --- |
-| Versioned SQLite migration plans | Upgrade a database through two schema versions, fail halfway and reopen it. Check the original data and schema before retrying successfully. |
 | Client CA rotation | Support an overlap window during a client CA change on long-running services. Verify the old and new roots during transition, retire the old one for new connections and keep active sessions usable. |
 | Additional SQL Server deployments | Add opt-in strict TDS 8.0, federated authentication and multi-result procedures. Check certificate and connection policies independently for each service. |
 | Typed query bindings and paged cursors | Check named parameters and nullable row fields against a fixture schema. Cancel a large query between pages and verify that another writer can proceed. |

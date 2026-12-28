@@ -81,6 +81,7 @@ fn test_sqlite_authorizer() -> result<unit> {
             test.equal(_sql_allows(_SqlMode::Snapshot,action,indirect,foreign),read);
             test.equal(_sql_allows(_SqlMode::Schema,action,indirect,foreign),direct && create);
             test.equal(_sql_allows(_SqlMode::Write,action,indirect,foreign),direct && write);
+            test.equal(_sql_allows(_SqlMode::Upgrade,action,indirect,foreign),direct && create);
         }
         ok(())
     })
@@ -229,20 +230,20 @@ fn test_sqlite_creation_steps() -> result<unit> {
         let count = n%8+1;
         let cost = 1+n%4096;
         let mut next = 0;
-        test.equal(_sql_schema(count,|i| cost,|i| {
+        test.equal(_sql_schema(count,_sql_limit(),|i| cost,|i| {
             test.equal(next,i);
             next += 1;
             ok(())
         }),ok(_sql_limit()-count*cost));
         test.equal(next,count);
         let mut executed = 0;
-        let over = _sql_schema(2,|i| _sql_limit()-i,|i| {
+        let over = _sql_schema(2,_sql_limit(),|i| _sql_limit()-i,|i| {
             executed += 1;
             ok(())
         });
         test.equal(over,err("SQLite input exceeds byte limit"));
         test.equal(executed,1);
-        test.equal(_sql_schema(1,|i| _sql_limit(),|i| err("ddl")),err("ddl"));
+        test.equal(_sql_schema(1,_sql_limit(),|i| _sql_limit(),|i| err("ddl")),err("ddl"));
         ok(())
     })
 }
@@ -320,13 +321,47 @@ fn test_sqlite_command() -> result<unit> {
     })
 }
 
+// Validate the complete path without executing a statement, even at the
+// unsigned version ceiling and the operation limit shared across steps.
+fn test_sqlite_migration_plan() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%512;
+        let first = 4294967295-count;
+        let app = 1+draw(n,1)%4294967295;
+        let final_version = _sql_plan(app,first,count,|i| {
+            _SqlMigration(first+i+1,if i==0 { 512-count } else { 0 },1)
+        })?;
+        test.equal(final_version,4294967295);
+        let mut calls = 0;
+        for invalid in [(0,1,1),(app,first+1,count),(app,0,0),(app,0,513)] {
+            let (id,version,size) = invalid;
+            let rejected = _sql_plan(id,version,size,|i| _SqlMigration(version+1,0,1));
+            test.expect(is_err(rejected),"invalid plan shape");
+        }
+        let gap = n%count;
+        let skipped = _sql_plan(app,0,count,|i| _SqlMigration(if i==gap { i+2 } else { i+1 },0,1));
+        test.expect(is_err(skipped),"skipped version");
+        test.expect(is_err(_sql_plan(app,0,1,|i| _SqlMigration(1,0,0))),"empty step");
+        test.expect(is_err(_sql_plan(app,0,2,|i| _SqlMigration(i+1,if i==0 { 512 } else { n },1))),
+            "too many operations");
+        test.expect(is_err(_sql_plan(app,0,2,|i| _SqlMigration(i+1,256,i))),"shared statement limit");
+        let exhausted = _sql_schema(1,0,|i| 1,|i| { calls += 1; ok(()) });
+        test.expect(is_err(exhausted),"shared byte budget");
+        test.equal(calls,0);
+        ok(())
+    })
+}
+
+// Exercise every failure point, including the version update between the
+// application body and COMMIT. The owner rolls back on the first error.
 fn test_sqlite_transaction() -> result<unit> {
     trials(|n| {
-        let mode = [_SqlMode::Snapshot,_SqlMode::Schema,_SqlMode::Write][n%3];
+        let mode = [_SqlMode::Snapshot,_SqlMode::Schema,_SqlMode::Write,_SqlMode::Write][n%4];
         let creating = mode == _SqlMode::Schema;
         let reading = mode == _SqlMode::Snapshot;
         let app = 2147483648+n%2147483648;
         let version = n%4294967296;
+        let upgrade = if n%4==3 && version<4294967295 { some(version+1) } else { none() };
         let mut expected = [if reading { "BEGIN" } else { "BEGIN IMMEDIATE" },
                             "application_id","user_version"];
         if creating {
@@ -334,12 +369,13 @@ fn test_sqlite_transaction() -> result<unit> {
             push(expected,"user_version="+int_text(version));
         }
         push(expected,"body");
+        if let some(target) = upgrade { push(expected,"user_version="+int_text(target)); }
         push(expected,"COMMIT");
         let actual = if creating { 0 } else { app };
         let found = if creating { 0 } else { version };
         for failure in 0..list_len(expected)+1 {
             let mut seen: list<text> = [];
-            let outcome = _sql_transaction(mode,app,version,|operation| {
+            let outcome = _sql_transaction(mode,app,version,upgrade,|operation| {
                 let (label,value) = match operation {
                     _SqlOperation::Control(statement) { (statement,0) }
                     _SqlOperation::Header(name) {
@@ -367,7 +403,7 @@ fn test_sqlite_transaction() -> result<unit> {
         // A mismatched file cannot reach the schema, changes or commit.
         if !reading {
             let mut calls = 0;
-            let mismatch = _sql_transaction(mode,app,version,|operation| {
+            let mismatch = _sql_transaction(mode,app,version,upgrade,|operation| {
                 calls += 1;
                 ok(1)
             });
@@ -389,7 +425,14 @@ fn test_sqlite_open_and_actions() -> result<unit> {
     test.equal(write.interval,10000);
     test.equal(write.budget_ms,5000);
     test.equal(write.setup,["PRAGMA foreign_keys=ON","PRAGMA synchronous=FULL"]);
-    for code in [20,21,33] { let _SqlAction::Read = _sql_action(code,none(),none()) else { return err("expected Read"); }; }
+    let _SqlAction::Read = _sql_action(20,none(),none()) else { return err("expected Read"); };
+    for code in [21,33] {
+        let action = _sql_action(code,none(),none());
+        let _SqlAction::Select = action else { return err("expected Select"); };
+        for mode in [_SqlMode::Schema,_SqlMode::Snapshot,_SqlMode::Write,_SqlMode::Upgrade] {
+            test.equal(_sql_allows(mode,action,false,false),mode!=_SqlMode::Upgrade);
+        }
+    }
     for code in [1,2] { let _SqlAction::Create = _sql_action(code,some("t"),none()) else { return err("expected Create"); }; }
     for code in [18,23] {
         let _SqlAction::Edit(catalog) = _sql_action(code,some("sqlite_master"),none()) else { return err("expected Edit"); };
