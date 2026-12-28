@@ -89,7 +89,11 @@ check-bootstrap: check-bootstrap-fixtures
 check-app-starters: compiler build/rustv2
 	build/rustv1 run tests/programs/runtime/starters.rv -- build/rustv0 build/rustv1 build/rustv2
 
-check-bootstrap: check-codecs check-app-starters
+.PHONY: check-native-imports
+check-native-imports: compiler build/rustv2
+	build/rustv1 run tests/programs/interop/native_imports.rv -- build/rustv0 build/rustv1 build/rustv2
+
+check-bootstrap: check-codecs check-app-starters check-native-imports
 check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs build/sound.rs build/light_pass.rs build/lantern_api.rs bootstrap-report check-project-tools
 	cmp build/manifest.rs build/manifest-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::scanner $(MANIFEST_SOURCES) -o build/manifest-stage3.rs

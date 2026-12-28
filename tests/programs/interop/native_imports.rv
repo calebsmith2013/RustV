@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Check the generated modules before the backend can discard unused code.
+use std fs;
+use std process;
+use std test;
+
+// Test each driver's actual import spelling, including values and types.
+fn native_emit(path driver, text source) -> result<text> {
+    let work = fs.temporary()?;
+    let file = fs.join(work.path,"memory.rv");
+    let output = fs.join(work.path,"memory.rs");
+    fs.create_text(file,"use native;\n"+source+"\n")?;
+    let run = process.capture_command(driver,["emit-sync","--slices",path_text(file)?,"-o",path_text(output)?])?;
+    if !run.success { return err(run.stderr); }
+    fs.read_text_bounded(output,16777216)
+}
+
+// An ordinary buffer access needs no OS, image or compression code.
+// A non-intrinsic operation or record must still bring in its body.
+fn main() -> result<unit> {
+    let drivers = args();
+    if list_len(drivers)==0 { return err("expected one or more compilers"); }
+    let spans = "export fn pixel(native.U32View p, int n) -> int { native.u32_get(p,n) }";
+    let byte = "export fn byte(native.View p) -> int { native.u8(p,0) }";
+    let field = "export fn field(native.View p) -> bool { native.read_uint(p,0,2,true)==some(1) }";
+    let record = "fn identity(native.JsonToken t) -> native.JsonToken { t }\nexport fn keep() -> int { 1 }";
+    let mut baseline = "";
+    for driver in drivers {
+        let small = native_emit(driver,spans+"\n"+byte)?;
+        if baseline=="" { baseline = small; }
+        test.expect(small==baseline,"the seed and both RustV stages agree on the span ABI");
+        for name in ["rv_u32_get","rv_u8","rv_pixel"] {
+            test.expect(text_contains(small,name),"missing intrinsic "+name);
+        }
+        for name in ["fn rv_io_apic_isa(","fn rv_read_uint(","struct rv_JsonToken ","fn rv_photo_decode("] {
+            test.expect(!text_contains(small,name),"unexpected kernel "+name);
+        }
+        test.expect(text_contains(native_emit(driver,field)?,"fn rv_read_uint("),"missing integer reader");
+        test.expect(text_contains(native_emit(driver,record)?,"struct rv_JsonToken "),"missing explicit type");
+    }
+    print(f"Checked native helper selection on {list_len(drivers)} compilers");
+    ok(())
+}

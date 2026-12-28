@@ -258,6 +258,7 @@
 
 ### Changed
 
+- [Native buffer programs](docs/native.md#build-and-runtime) now skip translation of unrelated operating system and image kernels. Kernel coverage runs still include all instrumented sources.
 - The [embedded motion example](docs/embedded.md) uses a native RustV host and caller. Pass `examples/embedded/host.rv` to `--lantern-host`. For an existing Rust application, generate both includes and the caller as shown in the guide. Run `make check-embedded-motion` to test the standalone example. The native benchmark now generates its Rust reference before timing.
 - The [portable SDK builder](tools/build_portable_sdk.py) compiles the bootstrap, seed and installed driver directly for the host. Only the full importer and library builds still use Cargo in this workflow.
 - Media, arithmetic and data compatibility checks now use native RustV programs. Run `make check-stamp` to compare clipped sprite tiles with a reference sampler.

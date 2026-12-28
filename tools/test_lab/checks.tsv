@@ -483,6 +483,7 @@ Limits	compiler.type_inputs	test_compiler_signature_cursors	compiler.parse_signa
 Limits	compiler.type_inputs	test_compiler_default_ranges	compiler.scan_default compiler.default_end	Bound default expression lookahead at the next outer delimiter
 Limits	compiler.type_inputs	test_compiler_array_boundaries	compiler.array_lengths compiler.length_argument_end compiler.decimal_length compiler.length_uses	Check nested array lengths and partial token lists and skip unresolved or broken length arguments
 Integrity	compiler.type_inputs	test_compiler_length_declarations	compiler.length_parameters	Keep the owner, parameter slot, name and source extent of a length declaration
+Integrity	compiler.abi	test_native_kernel_plan	compiler.native_kernel_plan	Keep span operations independent of kernel modules and preserve complete contract instrumentation.
 Integrity	compiler.abi	test_native_types_and_names	compiler.native_array_header compiler.native_c_type compiler.native_name compiler.native_prototype compiler.native_scalar compiler.native_window	Reject duplicate export names and check scalar and array types against the generated C declarations
 Integrity	compiler.abi	test_native_layout_order	compiler.native_header	Emit a dependency before a record that embeds it and include the required array declarations
 Limits	compiler.abi	test_native_layout_depth	compiler.native_header	Stop resolving nested records at the layout depth limit and report the exact failure

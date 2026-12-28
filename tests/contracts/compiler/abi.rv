@@ -1,6 +1,38 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
 
+// Keep host intrinsics small without dropping names that merely share a
+// prefix. Both image adapters may be needed in the same translation.
+fn test_native_kernel_plan() -> result<unit> {
+    let table = "View\nBuffer\nrv_u8\nrv_u32_get\nrv_u32_set\n";
+    let skip = (false,false,false);
+    let standard = (true,false,false);
+    let all = (true,true,true);
+    test.equal(native_kernel_plan(table,[],false),skip);
+    test.equal(native_kernel_plan(table,[],true),all);
+    test.equal(native_kernel_plan(table,["View","rv_u8","rv_u8"],false),skip);
+    for name in ["","rv_u","rv_u32_get_checked","View2","JsonToken","rv_read_uint"] {
+        test.equal(native_kernel_plan(table,[name],false),standard);
+    }
+    for image in ["Png","PngSpace","rv_Png","rv_png_read"] {
+        for photo in ["Photo","rv_Photo","rv_photo_decode"] {
+            test.equal(native_kernel_plan(table,[image],false),(true,true,false));
+            test.equal(native_kernel_plan(table,[photo],false),(true,false,true));
+            test.equal(native_kernel_plan(table,[image,"View",photo],false),all);
+        }
+    }
+    trials(|n| {
+        let extra = "rv_word"+int_text(n);
+        let entries = table+extra+"\n\n";
+        let mut refs = ["rv_u32_set",extra,"Buffer"];
+        test.equal(native_kernel_plan(entries,refs,false),skip);
+        push(refs,extra+"_more");
+        test.equal(native_kernel_plan(entries,refs,false),standard);
+        test.equal(native_kernel_plan(entries,refs,true),all);
+        ok(())
+    })
+}
+
 fn test_native_types_and_names() -> result<unit> {
     trials(|n| {
         let user = "Group" + int_text(n);

@@ -70,6 +70,11 @@ You can use arithmetic, loops, branching, private functions, records and `use st
 
 The [native interface tests](../tests/interop/native_library.py) build and run C99 and C++17 callers with all three compiler stages. Run `make check-bootstrap` from the source tree. Use `emit-sync` for a [Rust host with callbacks](embedded.md). In that mode exported functions are ordinary synchronous module functions. The browser playground runs application code and cannot link native archives.
 
+Programs using only the built-in byte or typed buffer operations can
+compile without the OS and image kernels. Import `native` as usual.
+Calls such as `native.read_uint`, record types such as `native.JsonToken`
+and image decoders bring in their supporting code automatically.
+
 ## Keep fixed arrays local
 
 Both `build-lib` and `emit-sync --slices` support local [fixed-size arrays](language.md#fixed-size-arrays). A kernel can keep a small histogram on the stack, including when building without an allocator.

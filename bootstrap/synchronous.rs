@@ -108,8 +108,41 @@ pub(super) fn translate_math(with_text: bool) -> Result<String> {
     Ok(format!("\nuse super::super::{{rustv_modules, rv_option_unwrap_or, rv_to_i64, rv_to_int, rv_to_u32, RvAdd, RvInteger}};\n{items}\n"))
 }
 
+// Only lowered identifiers enter the planner. Collect distinct names so
+// the generated compiler need not own another copy of a large module.
+fn native_kernel_plan(program: &str, contract: bool) -> (bool, bool, bool) {
+    let intrinsics = include_str!("native_intrinsics.api");
+    let references = program.split("native::").skip(1).map(|tail| {
+        let end = tail.find(|c: char| c != '_' && !c.is_alphanumeric()).unwrap_or(tail.len());
+        &tail[..end]
+    }).collect::<std::collections::BTreeSet<_>>();
+    #[cfg(rv_scanner)]
+    {
+        use super::scanner;
+        let names = references.into_iter().map(str::to_owned).collect();
+        scanner::rv_native_kernel_plan(intrinsics.to_owned(), scanner::RvList::new(names), contract)
+    }
+    #[cfg(not(rv_scanner))]
+    {
+        // The seed generates the RustV planner before it can call it.
+        let spans = intrinsics.lines().collect::<std::collections::BTreeSet<_>>();
+        let mut plan = (contract, contract, contract);
+        for name in references.difference(&spans) {
+            plan.0 = true;
+            plan.1 |= name.starts_with("rv_png_") || name.starts_with("Png") || name.starts_with("rv_Png");
+            plan.2 |= name.starts_with("rv_photo_") || name.starts_with("Photo") || name.starts_with("rv_Photo");
+        }
+        plan
+    }
+}
+
 // Register the same allocation-free RustV helpers for both native ABIs.
 pub(super) fn native_algorithms(slices: bool, program: &str) -> Result<String> {
+    let contract = slices && std::env::var_os("RUSTV_CONTRACT_KERNEL").is_some();
+    let (kernels, png, photo) = native_kernel_plan(program, contract);
+    if !kernels {
+        return Ok(String::new());
+    }
     let mut libraries = Libraries {
         synchronous: true,
         host_declarations: true,
@@ -155,13 +188,6 @@ pub(super) fn native_algorithms(slices: bool, program: &str) -> Result<String> {
         (Path::new("core/native/native_fat.rv"), include_str!("../core/native/native_fat.rv")),
         (Path::new("core/native/native_fat_stream.rv"), include_str!("../core/native/native_fat_stream.rv")),
     ];
-    // Keep compression and image code out of unrelated kernels. Native
-    // calls and explicit type annotations have canonical paths here.
-    // Even a focused contract run instruments the entire native inventory.
-    // Include optional bodies so an uncalled entry appears with zero hits.
-    let contract = slices && std::env::var_os("RUSTV_CONTRACT_KERNEL").is_some();
-    let png = contract || program.contains("native::rv_png_") || program.contains("native::Png");
-    let photo = contract || program.contains("native::rv_photo_") || program.contains("native::Photo");
     if png || photo {
         sources.extend([
             (Path::new("core/compression/deflate.rv"), include_str!("../core/compression/deflate.rv")),

@@ -6,6 +6,10 @@ project, then checks the failed module and summary after an edit. Failed
 builds must leave existing sources and executables intact. Run
 `build/rustv1 run tests/programs/interop/native_host.rv -- build/rustv0 build/rustv1 build/rustv2`.
 
+[Native imports](native_imports.rv) compare buffer-only output across all
+three compilers and check that fields and record parameters still include
+their RustV implementations. Run `make check-native-imports`.
+
 The [adapter builder tests](native_builder.rv) exercise literals, macro
 boundaries, declarations, calls and invalid input. [Directory tests](native_tree.rv)
 check verification order, publication and name collisions. Run both with `make check-native-builder`.

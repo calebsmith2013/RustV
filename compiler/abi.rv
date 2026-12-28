@@ -1,4 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// The span ABI already defines its own accessors. Include the RustV
+// algorithms for every other reference, even a bare record type or a
+// function used as a value. Contract runs measure the entire inventory.
+fn native_kernel_plan(text intrinsic_names, list<text> references, bool contract) -> (bool,bool,bool) {
+    if contract { return (true,true,true); }
+    let mut intrinsics = set<text>();
+    for name in utf8.lines(intrinsic_names) {
+        if name!="" { set_insert(intrinsics,name); }
+    }
+    let mut kernels = false;
+    let mut png = false;
+    let mut photo = false;
+    for name in references {
+        if set_contains(intrinsics,name) { continue; }
+        kernels = true;
+        if utf8.starts_with(name,"rv_png_") || utf8.starts_with(name,"Png") || utf8.starts_with(name,"rv_Png") {
+            png = true;
+        }
+        if utf8.starts_with(name,"rv_photo_") || utf8.starts_with(name,"Photo") || utf8.starts_with(name,"rv_Photo") {
+            photo = true;
+        }
+    }
+    (kernels,png,photo)
+}
+
 // Only parsed signature types reach this module. An arbitrary spelling
 // must resolve to a declared record before it can enter a C header.
 struct NativeExport(text name, list<(text,text)> params, text output);
