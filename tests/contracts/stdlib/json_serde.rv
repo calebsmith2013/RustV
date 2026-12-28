@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
 
+host fn serde_pages(int n, int size, text record_text, text extended) -> result<unit>;
 host fn serde_shapes(int n, text values) -> result<unit>;
 host fn serde_rejected(text source) -> result<bool>;
 host fn serde_wide(int n, text limits) -> result<unit>;
@@ -11,6 +12,11 @@ fn test_json_serde_records() -> result<unit> {
     trials(|n| {
         let values = "[null,["+int_text(n)+",0],[0,255],\"雪\",1.5,null]";
         serde_shapes(n,values)?;
+        let row = "{\"label\":\"雪"+int_text(n)+"\",\"weight\":1.5,\"extra\":null,\"counts\":{\"a\":"+
+                  int_text(n)+"}}";
+        let extra = "{\"ignored\":[null,{\"snow\":\"雪\"}],\"label\":\"雪"+int_text(n)+
+                    "\",\"weight\":1.5,\"counts\":{\"a\":"+int_text(n)+"}}";
+        serde_pages(n,1+n%23,row,extra)?;
         serde_visits(n,"{\"items\":[null,true,-7,"+int_text(n)+",1.25,\"雪\"]}")?;
         let top = "170141183460469231731687303715884105727";
         let low = "-170141183460469231731687303715884105728";

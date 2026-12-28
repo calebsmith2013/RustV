@@ -766,6 +766,13 @@ layout, collection and page implementations in the measured set.
 bounded slice. Check the exact prefix and both guards even on short writes.
 The adapter measures the linked bodies separately from SDK calls.
 
+Run `python3 tools/contracts.py stdlib.state_files stdlib.json_serde --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1200`.
+In `test_binding_skip_range` place a comma immediately after the field.
+The same offset returns 44 in the record and 256 at the field limit.
+Keep `_typed_kind` with the other typed helpers in `tools/contracts.py`.
+Measure `read_record` in the API fragment selected by
+`tools/contract_adapters.py`. Its body lives outside the Serde includes.
+
 Run `python3 tools/contracts.py stdlib.json_serde --stage 2 --cases 256 --sdk-coverage --timeout 1200`
 for the other record ABI. Resolve both host libraries from `sdk-deps.list`
 when present. With direct records, `tools/contract_adapters.py` builds

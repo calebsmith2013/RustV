@@ -36,7 +36,7 @@ mod host {
     struct Point(int, int);
     #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
     enum Key { Left, Right }
-    #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+    #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
     struct Name(text);
     #[derive(Clone, Debug, PartialEq, Deserialize)]
     struct Octets(list<u8>);
@@ -154,6 +154,7 @@ mod host {
     // These callbacks are available to host formats even when the JSON
     // scanner itself has no borrowed byte or explicit option token.
     enum Token {
+        Unexpected,
         Missing,
         Present(bool),
         Bytes(list<u8>),
@@ -163,6 +164,7 @@ mod host {
         type Error = Error;
         fn deserialize_any<V: Visitor<'de>>(self, V visitor) -> result<V::Value, Error> {
             match self {
+                Self::Unexpected => err(de::Error::invalid_type(de::Unexpected::Unit, &visitor)),
                 Self::Missing => visitor.visit_none(),
                 Self::Present(b) => visitor.visit_some(de::value::BoolDeserializer::new(b)),
                 Self::Bytes(bytes) => visitor.visit_byte_buf(bytes),
@@ -173,6 +175,78 @@ mod host {
             option unit unit_struct newtype_struct seq tuple tuple_struct map struct enum
             identifier ignored_any
         }
+    }
+
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    struct Sample {
+        label: Name,
+        weight: option<f64>,
+        extra: option<bool>,
+        counts: BTreeMap<text, int>,
+    }
+
+    struct Readable(f64);
+
+    struct SampleValue;
+    impl<'de> Visitor<'de> for SampleValue {
+        type Value = Readable;
+
+        fn expecting(&self, &mut std::fmt::Formatter out) -> std::fmt::Result {
+            out.write_str("a sample weight")
+        }
+
+        fn visit_f64<E: de::Error>(self, f64 value) -> result<Readable, E> {
+            ok(Readable(value))
+        }
+    }
+
+    impl<'de> Deserialize<'de> for Readable {
+        fn deserialize<D: Deserializer<'de>>(D input) -> result<Self, D::Error> {
+            if !input.is_human_readable() {
+                return err(de::Error::custom("text input expected"));
+            }
+            input.deserialize_f64(SampleValue)
+        }
+    }
+
+    fn page(&str raw, usize width) -> result<Sample, text> {
+        let mut input = std::io::BufReader::with_capacity(width, raw.as_bytes());
+        json::read_pages::<Sample>(&mut input)
+    }
+
+    // Decode the record through host bindings, then repeat a complete,
+    // partial and trailing-data read across the same page boundaries.
+    pub async fn rv_serde_pages(int n, int size, text record_text, text extended) -> result<(), text> {
+        let width = size as usize;
+        let row = Sample {
+            label: Name(format!("雪{n}")),
+            weight: some(1.5),
+            extra: none(),
+            counts: BTreeMap::from([("a".to_owned(), n)]),
+        };
+        await_rust(record(row.clone(), &record_text, n))?;
+        for raw in [&record_text, &extended] {
+            if page(raw, width)? != row || page(&raw[..raw.len()-1], width).is_ok() ||
+                page(&format!("{raw} 0"), width).is_ok() {
+                return err(format!("paged record at width {width}"));
+            }
+        }
+        let by_number = format!("{{\"{n}\":true}}");
+        if json::read_message::<BTreeMap<int, bool>>(by_number.as_bytes())? != BTreeMap::from([(n, true)]) ||
+            json::read_message::<BTreeMap<bool, int>>(br#"{"true":1,"false":0}"#)? !=
+                BTreeMap::from([(true, 1), (false, 0)]) ||
+            json::read_message::<BTreeMap<bool, int>>(br#"{"True":1}"#).is_ok() {
+            return err("typed field names".into());
+        }
+        let real = de::value::F64Deserializer::<Error>::new(1.5);
+        if json::read_record::<Readable, _>(real)?.0 != 1.5 {
+            return err("host sample weight".into());
+        }
+        let issue = json::read_record::<Readable, _>(Token::Unexpected).err().unwrap_or_default();
+        if !issue.contains("a sample weight") {
+            return err(format!("missing visitor expectation {issue}"));
+        }
+        ok(())
     }
 
     struct Small;
@@ -193,6 +267,12 @@ mod host {
             },
         };
         let loose = json::record::Field { strict: false, ..strict };
+        let named = de::value::StrDeserializer::<Error>::new("雪");
+        if de::DeserializeSeed::deserialize(strict, named).ok() != some(some(1)) ||
+            json::record::missing::<option<bool>, Error>("flag").ok() != some(none()) ||
+            !json::record::missing::<bool, Error>("flag").err().is_some_and(|e| e.to_string().contains("flag")) {
+            return err("field lookup or absent field".into());
+        }
         let expected = format!("{}", &strict as &dyn de::Expected);
         if expected != "field identifier" || strict.visit_u64::<Error>(0).ok() != some(some(0)) ||
             strict.visit_u64::<Error>(1).ok() != some(some(1)) ||

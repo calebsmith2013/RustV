@@ -960,7 +960,7 @@ policy, = contracts.select(report["suites"], ["stdlib.fs_policy"])
 assert {"test_stamped_callback_bounds", "test_directory_display_budget", "test_publish_order"} <= set(policy["properties"])
 assert set(contracts.COMPANIONS[policy["name"]]) == {"fs_paths", "fs_read", "fs_write"}
 storage, = contracts.select(report["suites"], ["stdlib.state_files"])
-assert {"test_storage_restore", "test_storage_restore_bounds"} <= set(storage["properties"])
+assert {"test_storage_restore", "test_storage_restore_bounds", "test_binding_skip_range"} <= set(storage["properties"])
 assert {"storage", "storage_output"} <= set(contracts.COMPANIONS[storage["name"]])
 disk, = contracts.select(report["suites"], ["stdlib.storage"])
 assert "test_storage_damaged_snapshots" in disk["properties"]

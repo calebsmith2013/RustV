@@ -582,7 +582,11 @@ def build(work, root, driver, suite, timeout, env, measured):
         record = api[start:end] + 'include!("json_value.rs");\ninclude!("json_typed.rs");\n'
         record += 'pub(crate) use values::{rv_deserialized, rv_serialized};\n'
         if name == JSON_SERDE:
-            record += api[api.index("pub(crate) fn read_record", end):]
+            # read_record lives in the API file, outside the typed includes.
+            reader = api[api.index("pub(crate) fn read_record", end):]
+            if measured:
+                reader = contract_coverage.instrument_native(reader, {"read_record": JSON_API + "/read_record"})
+            record += reader
         (work / "json_records.rs").write_text(record, encoding="utf-8")
     if name == PARQUET:
         flags = ["--extern", f"rustv_parquet={sdk}/librustv_parquet.rlib"]

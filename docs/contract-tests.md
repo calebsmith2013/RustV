@@ -2140,6 +2140,14 @@ to a typed reader so no floating-point conversion can round it first.
 python3 tools/contracts.py stdlib.json_direct stdlib.json_serde --stage 2 --cases 256 --sdk-coverage --timeout 1200
 ```
 
+Run `python3 tools/contracts.py stdlib.state_files stdlib.json_serde --stage 2 --from-input 0 --cases 23`
+to read the same record across page widths of 1 through 23 bytes. Each
+read must handle an omitted optional field, reject a missing final brace
+and stop a second value from entering the record. The [field tests](../tests/contracts/stdlib/state_files.rv)
+check where an ignored field ends and whether the decoder reaches the
+next field. A malformed array still has to fail even when the record
+doesn't use it.
+
 The [number tests](../tests/contracts/stdlib/json_roundtrip.rv) check
 the bits of halfway values, subnormals and negative zero, and reject
 overflow. A direct `f32` read rounds the input digits once. A real

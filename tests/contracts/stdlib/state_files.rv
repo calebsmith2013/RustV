@@ -1285,6 +1285,45 @@ fn test_binding_dynamic() -> result<unit> {
 // Exercise the same transition with varying key lengths and byte offsets.
 // Each supplied tail includes its final delimiter, so these local fixtures
 // can model a single refill without sharing mutable state.
+// A skipped field occupies a bounded byte range inside a larger record.
+// The closing token may still be present in the allocation after a cut.
+json struct BindingTail(int tail);
+
+fn test_binding_skip_range() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let values = ["null","true","false","-"+id+".25e2","\"雪\\\""+id+"\"",
+                      "[true,{\"n\":"+id+"}]","{\"key\":[null,\"雪\",false]}"];
+        let token = values[n%list_len(values)];
+        let prefix = "{\"unknown"+id+"\": ";
+        let suffix = ", \"tail\":"+id+"}";
+        let raw = prefix+token+suffix;
+        let data = encoding.bytes(raw);
+        let start = text.byte_len(prefix);
+        let end = start+text.byte_len(token);
+        let record = _range_source(data,start,bytes.len(data),false);
+        let field = _range_source(data,start,end,false);
+        test.equal(_typed_kind(field,start),data[start]);
+        test.equal(_typed_kind(record,end),44);
+        test.equal(_typed_kind(field,end),256);
+        test.equal(_typed_kind(field,MAX_INT),256);
+        test.equal(_typed_ignore(record,start)?,end);
+        test.equal(_typed_ignore(field,start)?,end);
+        test.equal(json.decode::<BindingTail>(raw)?.tail,n);
+        // Removing a final digit can leave a shorter well-formed number.
+        if data[start]!=45 {
+            let cut = start+draw(n,0)%(end-start);
+            let partial = _range_source(data,start,cut,false);
+            test.equal(_typed_kind(partial,cut),256);
+            test.expect(is_err(_typed_ignore(partial,start)),"skip crossed the field boundary");
+        }
+        let invalid = prefix+"[false,]"+suffix;
+        test.expect(is_err(_typed_ignore(_source(invalid),start)),"skipped an invalid array");
+        test.expect(is_err(json.decode::<BindingTail>(invalid)),"accepted malformed ignored field");
+        ok(())
+    })
+}
+
 fn test_binding_pages() -> result<unit> {
     trials(|n| {
         let key = "row" + int_text(n);
