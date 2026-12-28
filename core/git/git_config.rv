@@ -276,6 +276,7 @@ fn _config_relevant(bytes key) -> bool {
        key==b"core.symlinks" { return true; }
     if key==b"core.excludesfile" { return true; }
     if key==b"diff.renamelimit" { return true; }
+    if key==b"diff.ignoresubmodules" { return true; }
     if key==b"status.renames" || key==b"diff.renames" || key==b"core.ignorecase" { return true; }
     if key==b"fetch.prune" || (buf.starts_with(key,b"remote.") && buf.ends_with(key,b".prune")) { return true; }
     buf.starts_with(key,b"branch.") && (buf.ends_with(key,b".remote") || buf.ends_with(key,b".merge"))

@@ -323,11 +323,31 @@ fn checkout_digest(&Path path, bool link, int size, Arc<[u8]> header,
     some(digest::rv__sha1_hex(state))
 }
 
+// The caller has checked all path components and the presence of .git.
+// Open exactly this checkout. Never follow a URL from .gitmodules.
+fn checkout_link(&Path path, text oid, bool content, bool untracked) -> option<bool> {
+    let nested = Repository::open(path).ok()?;
+    if nested.workdir()?.canonicalize().ok()? != path.canonicalize().ok()? { return none(); }
+    let expected = rustv::rv__object_id(oid, super::invalid_oid).ok()?;
+    let head = match nested.head() {
+        ok(reference) => reference.target()?,
+        err(e) if e.unborn() => return some(false),
+        err(_) => return none(),
+    };
+    if head.as_bytes() != expected.as_ref() { return some(false); }
+    if !content { return some(true); }
+    let odb = nested.odb();
+    let policy = rustv::rv__status_policy(nested.config().ok()?)?;
+    let (files, staged, visible, attributes, stamp) = nested.checkout_inputs(&odb, 0)?;
+    rustv::rv__link_clean(staged, files, visible, untracked,
+        |file| checkout_change(path, file, &odb, policy, &attributes, stamp, none()))
+}
+
 // Read one index path without descending through a link in its parent
 // chain. Missing files and missing parents represent a deletion.
 fn checkout_change(&Path root, rustv::rv__StatusFile file, &Database<'_> odb,
                    (bool,bool,bool) policy, &rustv::rv__Attributes attributes,
-                   option<(int,int)> stamp) -> option<int> {
+                   option<(int,int)> stamp, option<&rustv::rv__LinkRules> links) -> option<int> {
     let (permissions, symlinks, automatic) = policy;
     if !symlinks && file.p_mode == 0o120000 { return none(); }
     let mut path = root.to_path_buf();
@@ -374,6 +394,15 @@ fn checkout_change(&Path root, rustv::rv__StatusFile file, &Database<'_> odb,
             mode = if data.is_dir() { 0o040000 } else if data.is_file() { 0o100644 } else { return none(); };
         }
     }
+    if file.p_mode == 0o160000 {
+        return rustv::rv__link_change(file.clone(), mode, links?.clone(), || {
+            match path.join(".git").symlink_metadata() {
+                ok(info) if info.is_file() || info.is_dir() => some(true),
+                err(e) if e.kind() == std::io::ErrorKind::NotFound => some(false),
+                _ => none(),
+            }
+        }, |content, untracked| checkout_link(&path, file.p_oid.clone(), content, untracked));
+    }
     let (lines, ident) = rustv::rv__attribute_mode(attributes.clone(), file.p_path.clone(), automatic);
     let normalize = lines.map(|detect| (file.p_oid.clone(), detect));
     rustv::rv__work_flags(file, permissions, mode, size, rustv::RvList::new(fields), stamp,
@@ -413,7 +442,7 @@ impl Repository {
             some(odb.read_blob(id).ok()?.into_data())
         })?;
         let mut sources = CheckoutAttributes::default();
-        let visible = self.visible_files(staged.p_tracked.clone(), rustv::RvSet::new(), true, &mut sources)?;
+        let visible = self.visible_files(staged.p_tracked.clone(), staged.p_links.clone(), true, &mut sources)?;
         let info = ref_file(self.commondir(), "info/attributes", 2097152).ok()?.unwrap_or_else(|| Arc::from([]));
         let attributes = rustv::rv__attribute_table(files.clone(), rustv::RvList::new(sources.directories),
             rustv::RvList::new(sources.defaults), info, visible.p_fold, |oid| {
@@ -427,14 +456,18 @@ impl Repository {
     }
 
     // Assemble only a complete comparison. The provider handles filters,
-    // submodules and comparisons outside the rename scan limits.
+    // deeper module trees and comparisons outside the rename scan limits.
     pub(super) fn checkout_report(&self, text branch, int limit, int rename_limit, (bool,bool,bool) policy)
             -> option<rustv::rv_StatusReport> {
         let root = self.workdir()?;
         let odb = self.odb();
         let (files, staged, visible, attributes, stamp) = self.checkout_inputs(&odb, rename_limit)?;
+        let links = if staged.p_links.as_set().is_empty() { none() } else {
+            let modules = ref_file(root.clone(), ".gitmodules", 2097152).ok()?;
+            some(rustv::rv__link_rules(self.config().ok()?, modules)?)
+        };
         rustv::rv__checkout_status(branch, limit, staged, files, visible,
-            |file| checkout_change(&root, file, &odb, policy, &attributes, stamp))
+            |file| checkout_change(&root, file, &odb, policy, &attributes, stamp, links.as_ref()))
     }
 
     // Cleanup checks content even on a matching cached timestamp.
@@ -446,7 +479,7 @@ impl Repository {
         let (files, staged, visible, attributes, stamp) = self.checkout_inputs(&odb, 0)?;
         let cache = if cleanup { none() } else { stamp };
         rustv::rv__checkout_clean(staged, files, visible, cleanup,
-            |file| checkout_change(&root, file, &odb, policy, &attributes, cache))
+            |file| checkout_change(&root, file, &odb, policy, &attributes, cache, none()))
     }
 
     // Fall back for unsupported filters, submodules or a failed filesystem read.

@@ -4370,7 +4370,7 @@ fn test_git_status_index() -> result<unit> {
                 let end = 6-bytes.len(flags[i]);
                 let image = bytes.join([header,stat,zero,flags[i],encoding.bytes(name),zero[..end+1],zero],b"");
                 let files = _status_index(some(image),|limit| "");
-                if i>=6 || mode==0o160000 || mode==0o040000 {
+                if i>=6 || mode==0o040000 {
                     test.expect(is_none(files),"unsupported index layout");
                 } else {
                     let some(rows) = files else { return err("missing status row"); };
@@ -4420,7 +4420,7 @@ fn test_git_staged_changes() -> result<unit> {
         test.expect(is_some(_staged_changes([first],[added,file("c",hash)],1000,|_object| none())),"duplicate target");
         test.expect(is_none(_staged_changes([first],[added,added],1000,|_object| none())),"duplicate index path");
         test.expect(is_some(_staged_changes([_StatusEntry(hex"ff",hash,0o100644)],[],1000,|_object| none())),"raw path");
-        test.expect(is_none(_staged_changes([_StatusEntry(b"sub",hash,0o160000)],[],1000,|_object| none())),"gitlink");
+        test.expect(is_some(_staged_changes([_StatusEntry(b"sub",hash,0o160000)],[],1000,|_object| none())),"gitlink");
         test.expect(is_some(_staged_changes([_StatusEntry(b"x",hash,0o120000)],[added],1000,|_object| none())),"ignored link");
         let some(both) = _staged_changes([first],[other,added],1000,|object_name| some(encoding.bytes(object_name))) else { return err("rename and add"); };
         test.equal(map_get(both.flags,b"c"),some(1));
@@ -5145,6 +5145,68 @@ fn test_git_split_rename() -> result<unit> {
         test.equal(unsorted.changes[2].code,"??");
         test.equal(unsorted.changes[3].path,some("x"));
         test.expect(is_none(_staged_changes([file,link],[replacement,moved],1000,|oid| none())),"double split");
+        ok(())
+    })
+}
+
+fn test_git_submodule_rules() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let path = encoding.bytes("src/"+id);
+        let file = _StatusFile(path,id,0o160000,b"",0,false,false);
+        let mut entries = map<bytes,option<bytes>>();
+        let config = |settings| _GitSettings(settings,set<bytes>(),list<(bytes,option<bytes>)>());
+        let data = encoding.bytes("[submodule \"src/"+id+"\"]\nignore = Untracked\npath = src/"+id+"\n");
+        let some(rules) = _link_rules(config(entries),some(data)) else { return err("module rules"); };
+        test.equal(_link_ignore(some(b"FALSE")),some(_LinkIgnore::None));
+        test.equal(_link_ignore(some(b"yes")),some(_LinkIgnore::All));
+        test.equal(_link_ignore(some(b"unknown")),none::<_LinkIgnore>());
+        test.equal(_link_change(file,0,rules,|| none(),|a,b| none()),some(512));
+        test.equal(_link_change(file,0o100644,rules,|| none(),|a,b| none()),some(1024));
+        test.equal(_link_change(file,0o040000,rules,|| some(false),|a,b| none()),some(0));
+        test.equal(_link_change(file,0o040000,rules,|| some(true),|content,untracked| {
+            test.expect(content && !untracked,"ignore untracked");
+            some(false)
+        }),some(256));
+        put(entries,b"diff.ignoresubmodules",some(b"dirty"));
+        let some(dirty) = _link_rules(config(entries),some(data)) else { return err("override"); };
+        test.equal(_link_change(file,0o040000,dirty,|| some(true),|a,b| some(!a && !b)),some(0));
+        put(entries,b"diff.ignoresubmodules",some(b"all"));
+        let some(all) = _link_rules(config(entries),none()) else { return err("all"); };
+        test.equal(_link_change(file,0o040000,all,|| none(),|a,b| none()),some(0));
+        test.expect(_config_relevant(b"diff.ignoresubmodules"),"diff policy");
+        let renamed = encoding.bytes("[submodule \"other\"]\nignore = all\npath = src/"+id+"\n");
+        let empty = map<bytes,option<bytes>>();
+        let some(other) = _link_rules(config(empty),some(renamed)) else { return err("different name"); };
+        test.equal(_link_change(file,0o040000,other,|| some(true),|a,b| some(a && b)),some(0));
+        let moved = encoding.bytes("[submodule \"src/"+id+"\"]\npath = other\n");
+        let some(conflict) = _link_rules(config(empty),some(moved)) else { return err("redirect"); };
+        test.equal(_link_change(file,0o040000,conflict,|| some(false),|a,b| none()),none::<int>());
+        for bad in [b"[include]\npath = other\n",b"[submodule \"s\"]\nignore = unsupported\n",
+                    b"[submodule \"s\"]\nignore = dirty\nignore = all\n"] {
+            test.expect(is_none(_link_rules(config(entries),some(bad))),"unsupported module rules");
+        }
+        ok(())
+    })
+}
+
+fn test_git_nested_checkout() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let link = _StatusFile(b"sub",id,0o160000,b"",0,false,false);
+        let some(staged) = _staged_changes([_StatusEntry(b"sub",id,0o160000)],[link],1000,|oid| none())
+            else { return err("gitlink"); };
+        test.expect(set_contains(staged.links,b"sub"),"module path");
+        test.equal(map_len(staged.flags),0);
+        let visible = _CheckoutNames([b"sub",b"extra"],map<bytes,bytes>(),false,false);
+        test.equal(_link_clean(staged,[link],visible,true,|file| some(0)),none::<bool>());
+        test.equal(_checkout_clean(staged,[link],visible,false,|file| some(0)),none::<bool>());
+        let tracked = _StatusFile(b"sub",id,0o100644,b"",0,false,false);
+        let some(plain) = _staged_changes([_StatusEntry(b"sub",id,0o100644)],[tracked],0,|oid| none())
+            else { return err("file"); };
+        test.equal(_link_clean(plain,[tracked],visible,true,|file| some(0)),some(false));
+        test.equal(_link_clean(plain,[tracked],visible,false,|file| some(0)),some(true));
+        test.equal(_link_clean(plain,[tracked],visible,false,|file| some(256)),some(false));
         ok(())
     })
 }

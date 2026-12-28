@@ -7,7 +7,7 @@ use std bytes as buf;
 struct _StatusEntry(bytes path, text oid, int mode);
 struct _StatusFile(bytes path, text oid, int mode, bytes stat, int stage, bool assume, bool skip);
 struct _StageChanges(set<bytes> tracked, map<bytes,int> flags, map<bytes,bytes> previous,
-                     map<bytes,int> stages);
+                     map<bytes,int> stages, set<bytes> links);
 
 // A missing mode policy trusts the execute bit by default. Both true and
 // input normalize automatic text on the way into the object database.
@@ -204,7 +204,7 @@ fn _status_index(option<bytes> data, fn(int) -> text digest) -> option<list<_Sta
         let flags = byte_at(image,at+20);
         let extra = if (flags&64)!=0 { option_unwrap_or(encoding.read_uint_be(image,at+22,2),65535) } else { 0 };
         if (extra&0x9fff)!=0 || (stage!=0 && ((flags&128)!=0 || extra!=0)) ||
-           (mode!=0o100644 && mode!=0o100755 && mode!=0o120000) {
+           (mode!=0o100644 && mode!=0o100755 && mode!=0o120000 && mode!=0o160000) {
             valid=false;
             return;
         }
@@ -217,13 +217,14 @@ fn _status_index(option<bytes> data, fn(int) -> text digest) -> option<list<_Sta
 }
 
 // Preserve separate additions and deletions until the complete set
-// of sources and destinations is known. Symlinks cannot form pairs.
+// of sources and destinations is known. Only regular files form pairs.
 fn _staged_changes(list<_StatusEntry> head, list<_StatusFile> files, int rename_limit,
                    fn(text) -> option<bytes> read) -> option<_StageChanges> {
     let mut tracked = set<bytes>();
+    let mut links = set<bytes>();
     let mut old = map<bytes,_StatusEntry>();
     for item in head {
-        if item.mode==0o160000 || map_contains(old,item.path) { return none(); }
+        if map_contains(old,item.path) { return none(); }
         put(old,item.path,item);
     }
     let mut flags = map<bytes,int>();
@@ -232,6 +233,7 @@ fn _staged_changes(list<_StatusEntry> head, list<_StatusFile> files, int rename_
     let mut stages = map<bytes,int>();
     for file in files {
         let first = set_insert(tracked,file.path);
+        if file.mode==0o160000 { set_insert(links,file.path); }
         if file.stage!=0 {
             let prior = option_unwrap_or(map_get(stages,file.path),0);
             let bit = 1 << (file.stage-1);
@@ -245,14 +247,14 @@ fn _staged_changes(list<_StatusEntry> head, list<_StatusFile> files, int rename_
         let some(item) = map_take(old,file.path) else {
             if file.assume { continue; }
             put(flags,file.path,1);
-            if rename_limit!=0 && file.mode!=0o120000 { put(added,file.path,file.oid); }
+            if rename_limit!=0 && (file.mode&0o170000)==0o100000 { put(added,file.path,file.oid); }
             continue;
         };
         if item.mode!=file.mode || item.oid!=file.oid {
             let kind = (item.mode & 0o170000)!=(file.mode & 0o170000);
             if kind && rename_limit!=0 {
-                if file.mode==0o120000 { put(removed,item.path,item.oid); }
-                else { put(added,file.path,file.oid); }
+                if (item.mode&0o170000)==0o100000 { put(removed,item.path,item.oid); }
+                if (file.mode&0o170000)==0o100000 { put(added,file.path,file.oid); }
             }
             put(flags,file.path,if kind { 16 } else { 2 });
         }
@@ -261,7 +263,7 @@ fn _staged_changes(list<_StatusEntry> head, list<_StatusFile> files, int rename_
         put(flags,path,4);
         if rename_limit!=0 {
             let item = map_get(old,path)?;
-            if item.mode!=0o120000 { put(removed,path,item.oid); }
+            if (item.mode&0o170000)==0o100000 { put(removed,path,item.oid); }
         }
     }
     let previous = _rename_pairs(removed,added,rename_limit,read)?;
@@ -276,7 +278,7 @@ fn _staged_changes(list<_StatusEntry> head, list<_StatusFile> files, int rename_
         else { map_take(flags,source); }
         put(flags,key,if occupied { 4 } else { 8 });
     }
-    some(_StageChanges(tracked,flags,previous,stages))
+    some(_StageChanges(tracked,flags,previous,stages,links))
 }
 
 // A file at least as new as its index may have changed inside one
@@ -350,6 +352,7 @@ fn _checkout_file(mut _StatusFile file, _CheckoutNames visible) -> _StatusFile {
 fn _checkout_clean(_StageChanges stage, list<_StatusFile> files, _CheckoutNames visible,
                    bool cleanup, fn(_StatusFile) -> option<int> change) -> option<bool> {
     if map_len(stage.flags)!=0 { return some(false); }
+    if set_len(stage.links)!=0 { return none(); }
     if cleanup && visible.hidden { return some(false); }
     if list_len(visible.paths)!=set_len(stage.tracked) { return some(false); }
     for file in files {

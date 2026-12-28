@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A submodule is a single gitlink in its parent's index. An uninitialized
+// directory is different from a missing directory and from an unborn HEAD.
+use std bytes as buf;
+
+eq enum _LinkIgnore { None, Untracked, Dirty, All }
+struct _LinkRules(option<_LinkIgnore> override_mode, map<bytes,_LinkIgnore> by_name,
+                  set<bytes> redirected);
+
+// Git also accepts boolean spellings of all and none.
+fn _link_ignore(option<bytes> value) -> option<_LinkIgnore> {
+    if let some(name) = value {
+        if _index_match(name,b"none",true) { return some(_LinkIgnore::None); }
+        if _index_match(name,b"all",true) { return some(_LinkIgnore::All); }
+        if _index_match(name,b"dirty",true) { return some(_LinkIgnore::Dirty); }
+        if _index_match(name,b"untracked",true) { return some(_LinkIgnore::Untracked); }
+    }
+    if _config_boolean(value)? { return some(_LinkIgnore::All); }
+    some(_LinkIgnore::None)
+}
+
+// For status, Git looks up the index path as a submodule name. A
+// section using another name does not override this entry, even if its
+// path setting matches. Never follow an include or a configured URL.
+fn _link_rules(_GitSettings config, option<bytes> modules) -> option<_LinkRules> {
+    let mut override_mode = none::<_LinkIgnore>();
+    if let some(value) = map_get(config.entries,b"diff.ignoresubmodules") {
+        override_mode=some(_link_ignore(value)?);
+    }
+    let mut entries = map<bytes,option<bytes>>();
+    let mut valid = true;
+    let mut redirected = set<bytes>();
+    let parsed = _config_each(path(".gitmodules"),|file| ok(modules),
+        |parent,link,home| err("external module file"),|parent,rule| true,|key,raw| {
+            if !buf.starts_with(key,b"submodule.") { return; }
+            if let some(prefix) = buf.strip_suffix(key,b".path") {
+                if buf.len(prefix)<=10 { valid=false; return; }
+                let name = prefix[10..];
+                if raw!=some(name) { set_insert(redirected,name); }
+            }
+            if let some(prefix) = buf.strip_suffix(key,b".ignore") {
+                if map_contains(entries,prefix) { valid=false; }
+                put(entries,prefix,raw);
+            }
+        });
+    if is_err(parsed) || !valid { return none(); }
+    let mut by_name = map<bytes,_LinkIgnore>();
+    for key in map_keys(entries) {
+        if buf.len(key)<=10 { return none(); }
+        let name = key[10..];
+        put(by_name,name,_link_ignore(map_get(entries,key)?)?);
+    }
+    some(_LinkRules(override_mode,by_name,redirected))
+}
+
+// A type change and a missing checkout are visible even when all
+// submodule content is ignored. Dirty suppresses content only. A
+// changed commit still belongs in the worktree column.
+fn _link_change(_StatusFile file, int mode, _LinkRules rules, fn() -> option<bool> present,
+                fn(bool,bool) -> option<bool> unchanged) -> option<int> {
+    if mode==0 { return some(512); }
+    if file.skip { return some(0); }
+    if (mode&0o170000)!=0o040000 { return some(1024); }
+    let local = option_unwrap_or(map_get(rules.by_name,file.path),_LinkIgnore::None);
+    let policy = option_unwrap_or(rules.override_mode,local);
+    if policy==_LinkIgnore::All { return some(0); }
+    // Only inspect paths taken directly from the index. A section with
+    // the index name and a different path requires the provider's lookup.
+    if set_contains(rules.redirected,file.path) { return none(); }
+    if !present()? { return some(0); }
+    if unchanged(policy!=_LinkIgnore::Dirty,policy==_LinkIgnore::None)? { return some(0); }
+    some(256)
+}
+
+// Compare the nested checkout only after its current commit matched.
+// A deeper submodule requires a separate repository policy. A staged
+// change or unresolved merge is already enough to mark this one dirty.
+fn _link_clean(_StageChanges stage, list<_StatusFile> files, _CheckoutNames visible,
+               bool untracked, fn(_StatusFile) -> option<int> change) -> option<bool> {
+    if map_len(stage.flags)>0 { return some(false); }
+    if set_len(stage.links)>0 { return none(); }
+    if untracked && list_len(_untracked_paths(stage.tracked,visible,stage.flags))!=0 { return some(false); }
+    for file in files {
+        if !file.assume && change(_checkout_file(file,visible))?!=0 { return some(false); }
+    }
+    some(true)
+}

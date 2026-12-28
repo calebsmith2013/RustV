@@ -234,6 +234,47 @@ def exercise(app, work):
     expected = expected.replace(b"log.out\0", b"log.out\0module\0")
     assert subprocess.check_output([app, "names", "-"], cwd=listing, env=env, timeout=30) == expected
 
+    # A submodule reports as one path. Distinguish an empty directory
+    # from a missing checkout and an initialized nested repository.
+    modules = work / "submodule-status"
+    git(work, "init", "-q", "-b", "main", str(modules))
+    child = modules / "module"
+    git(modules, "init", "-q", "-b", "inner", "module")
+    commit(child, "tracked")
+    link = git(child, "rev-parse", "HEAD")
+    git(modules, "update-index", "--add", "--cacheinfo", f"160000,{link},module")
+    git(modules, "commit", "-qm", "record module")
+
+    def module_status(expected):
+        actual = subprocess.check_output([app, "report", "4096"], cwd=modules, env=env, timeout=30)
+        assert actual == b"all\0## main\0" + expected, (actual, expected)
+
+    module_status(b"")
+    (child / "extra").write_bytes(b"untracked")
+    module_status(b" M module\0")
+    (modules / ".gitmodules").write_bytes(b'[submodule "other"]\npath = module\nignore = all\n')
+    git(modules, "add", ".gitmodules")
+    git(modules, "commit", "-qm", "different name")
+    module_status(b" M module\0")
+    (modules / ".gitmodules").write_bytes(b'[submodule "module"]\npath = module\nignore = all\n')
+    git(modules, "add", ".gitmodules")
+    git(modules, "commit", "-qm", "matching name")
+    module_status(b"")
+    git(modules, "config", "diff.ignoreSubmodules", "untracked")
+    module_status(b"")
+    (child / "tracked").write_bytes(b"modified")
+    module_status(b" M module\0")
+    git(modules, "config", "diff.ignoreSubmodules", "dirty")
+    module_status(b"")
+    git(child, "commit", "-qam", "new child")
+    module_status(b" M module\0")
+    git(modules, "config", "diff.ignoreSubmodules", "all")
+    module_status(b"")
+    child.rename(work / "stored-module")
+    module_status(b" D module\0")
+    child.mkdir()
+    module_status(b"")
+
     # A byte budget may end inside a rename. Do not emit a partial pair.
     status_dir = work / "plain-status"
     git(work, "init", "-q", "-b", "main", str(status_dir))
