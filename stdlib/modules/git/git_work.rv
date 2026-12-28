@@ -215,9 +215,10 @@ impl Repository {
 
 // Hash a link's spelling or stream the raw file under the size recorded
 // by the reader. A concurrent size change invalidates this observation.
-fn checkout_digest(&Path path, bool link, int size, Arc<[u8]> header) -> option<text> {
+fn checkout_digest(&Path path, bool link, int size, Arc<[u8]> header,
+                   &Database<'_> odb, option<text> automatic) -> option<text> {
     use crate::encoding::digests::rustv as digest;
-    use std::io::Read;
+    use std::io::{Read, Seek};
     if link {
         let target = path.read_link().ok()?;
         let name = path_string(&target).ok()?;
@@ -227,6 +228,21 @@ fn checkout_digest(&Path path, bool link, int size, Arc<[u8]> header) -> option<
     let mut file = std::fs::File::open(path).ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() != size { return none(); }
+    let clean = if let some(oid) = automatic {
+        let length = rustv::rv__clean_size(size, |want| {
+            let mut data = vec![0u8; want as usize];
+            file.read_exact(&mut data).ok()?;
+            some(Arc::from(data))
+        }, || {
+            let key = rustv::rv__object_id(oid.clone(), super::invalid_oid).ok()?;
+            let staged = odb.read_blob(Oid::from_bytes(&key).ok()?).ok()?;
+            some(staged.data().contains(&13))
+        })?;
+        file.rewind().ok()?;
+        length
+    } else { size };
+    let header = if clean == size { header } else { rustv::rv__blob_header(clean) };
+    let mut remaining = clean;
     let mut state = digest::rv__sha1_feed(digest::rv__sha1_start(), len(header) as int,
         |i| header[i as usize] as int);
     let mut buffer = vec![0u8; 65536];
@@ -234,17 +250,28 @@ fn checkout_digest(&Path path, bool link, int size, Arc<[u8]> header) -> option<
     while left > 0 {
         let count = file.read(&mut buffer).ok()?;
         if count == 0 || count as int > left { return none(); }
-        state = digest::rv__sha1_feed(state, count as int, |i| buffer[i as usize] as int);
+        let filtered;
+        let block = if clean == size { &buffer[..count] } else {
+            filtered = rustv::rv__clean_lines(Arc::from(&buffer[..count]));
+            filtered.as_ref()
+        };
+        let used = len(block) as int;
+        if used > remaining { return none(); }
+        remaining -= used;
+        state = digest::rv__sha1_feed(state, used, |i| block[i as usize] as int);
         left -= count as int;
     }
-    if file.read(&mut buffer[..1]).ok()? != 0 { return none(); }
+    if remaining != 0 || file.read(&mut buffer[..1]).ok()? != 0 { return none(); }
     some(digest::rv__sha1_hex(state))
 }
 
 // Read one index path without descending through a link in its parent
 // chain. Missing files and missing parents represent a deletion.
-fn checkout_change(&Path root, rustv::rv__StatusFile file, bool permissions,
+fn checkout_change(&Path root, rustv::rv__StatusFile file, &Database<'_> odb,
+                   (bool,bool,bool) policy,
                    option<(int,int)> stamp) -> option<int> {
+    let (permissions, symlinks, automatic) = policy;
+    if !symlinks && file.p_mode == 0o120000 { return none(); }
     let mut path = root.to_path_buf();
     let mut meta = none();
     let relative = stored_git_path(file.p_path.clone())?;
@@ -289,14 +316,15 @@ fn checkout_change(&Path root, rustv::rv__StatusFile file, bool permissions,
             mode = if data.is_dir() { 0o040000 } else if data.is_file() { 0o100644 } else { return none(); };
         }
     }
+    let normalize = automatic.then(|| file.p_oid.clone());
     rustv::rv__work_flags(file, permissions, mode, size, rustv::RvList::new(fields), stamp,
-        |header| checkout_digest(&path, link, size, header))
+        |header| checkout_digest(&path, link, size, header, odb, normalize.clone()))
 }
 
 impl Repository {
     // Assemble only a complete comparison. The provider handles filters,
     // submodules and non-exact rename detection.
-    pub(super) fn checkout_report(&self, text branch, int limit, bool rename, bool permissions)
+    pub(super) fn checkout_report(&self, text branch, int limit, bool rename, (bool,bool,bool) policy)
             -> option<rustv::rv_StatusReport> {
         let root = self.workdir()?;
         #[cfg(unix)]
@@ -322,7 +350,7 @@ impl Repository {
         let staged = rustv::rv__staged_changes(head, files.clone(), rename)?;
         let visible = self.visible_files(staged.p_tracked.clone(), rustv::RvSet::new(), true)?;
         rustv::rv__checkout_status(branch, limit, staged, files, visible,
-            |file| checkout_change(&root, file, permissions, stamp))
+            |file| checkout_change(&root, file, &odb, policy, stamp))
     }
 }
 

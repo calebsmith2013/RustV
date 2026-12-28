@@ -9,19 +9,70 @@ struct _StatusFile(bytes path, text oid, int mode, bytes stat, int stage, bool a
 struct _StageChanges(set<bytes> tracked, map<bytes,int> flags, map<bytes,bytes> previous,
                      map<bytes,int> stages);
 
-// Apply the plain-file comparison only when the checkout has no text
-// conversion or attribute overrides. A missing mode policy trusts the
-// execute bit by default. File system adapters can still decline a scan.
-fn _status_policy(_GitSettings config) -> option<bool> {
+// A missing mode policy trusts the execute bit by default. Both true and
+// input normalize automatic text on the way into the object database.
+fn _status_policy(_GitSettings config) -> option<(bool,bool,bool)> {
     if _config_ignore_case(config) || map_contains(config.entries,b"core.attributesfile") { return none(); }
+    let mut automatic = false;
     if let some(raw) = map_get(config.entries,b"core.autocrlf") {
-        if _config_boolean(raw)? { return none(); }
+        let input = _index_match(option_unwrap_or(raw,b""),b"input",true);
+        automatic = input || _config_boolean(raw)?;
     }
-    if let some(raw) = map_get(config.entries,b"core.symlinks") {
-        if !_config_boolean(raw)? { return none(); }
+    let mut symlinks = true;
+    if let some(raw) = map_get(config.entries,b"core.symlinks") { symlinks=_config_boolean(raw)?; }
+    let mut modes = true;
+    if let some(raw) = map_get(config.entries,b"core.filemode") { modes=_config_boolean(raw)?; }
+    some((modes,symlinks,automatic))
+}
+
+// The blob identifier starts with the normalized byte count. Scan in
+// chunks, carrying a possible CR across the read boundary. Bare CR, NUL,
+// excessive controls and existing CR in the index all prevent conversion.
+fn _clean_size(int size, mut fn(int) -> option<bytes> read, fn() -> option<bool> indexed_cr) -> option<int> {
+    let mut left = size;
+    let mut pending = false;
+    let mut pairs = 0;
+    let mut printable = 0;
+    let mut controls = 0;
+    while left>0 {
+        let data = read(if left>65536 { 65536 } else { left })?;
+        let length = buf.len(data);
+        if length==0 || length>left { return none(); }
+        left-=length;
+        for i in 0..length {
+            let c = byte_at(data,i);
+            if pending {
+                if c!=10 { return some(size); }
+                pairs+=1;
+                pending=false;
+                continue;
+            }
+            if c==13 { pending=true; continue; }
+            if c==0 { return some(size); }
+            if c==10 || (c==26 && left==0 && i+1==length) { continue; }
+            if (c>=32 && c!=127) || (c>=8 && c<=12) || c==27 { printable+=1; }
+            else { controls+=1; }
+        }
     }
-    if let some(raw) = map_get(config.entries,b"core.filemode") { return _config_boolean(raw); }
-    some(true)
+    if pending || pairs==0 || controls>printable/128 || indexed_cr()? { return some(size); }
+    some(size-pairs)
+}
+
+// The first pass has ruled out bare CR. Compact each block independently,
+// including the CR at the end of a block whose LF starts the next one.
+fn _clean_lines(mut bytes data) -> bytes {
+    let some(first) = buf.find_byte(data,0,13) else { return data; };
+    let mut write = first;
+    for i in first+1..buf.len(data) {
+        let c = byte_at(data,i);
+        if c!=13 { data[write]=c; write+=1; }
+    }
+    data[..write]
+}
+
+// Frame the exact content length before streaming a worktree blob.
+fn _blob_header(int size) -> bytes {
+    encoding.bytes("blob "+int_text(size)+"\0")
 }
 
 // Reject traversal components and attribute overrides before the host
@@ -180,7 +231,7 @@ fn _work_flags(_StatusFile file, bool permissions, int mode, int size, list<int>
     let length = encoding.read_uint_be(file.stat,36,4)?;
     if length==size && _cached_stat(file.stat,fields,stamp) { return some(0); }
     if length!=0 && length!=size { return some(256); }
-    let header = encoding.bytes("blob "+int_text(size)+"\0");
+    let header = _blob_header(size);
     if digest(header)?==file.oid { return some(0); }
     some(256)
 }

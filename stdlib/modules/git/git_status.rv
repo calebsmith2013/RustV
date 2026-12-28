@@ -56,8 +56,8 @@ fn worktree_report(&Repository repo, int limit) -> result<StatusReport, Error> {
     let branch = branch_line(repo)?;
     let config = repo.config()?;
     let rename = rustv::rv__status_renames(|key| rustv::rv__setting_text(config.clone(), key).ok().flatten());
-    if let some(modes) = rustv::rv__status_policy(config) {
-        if let some(report) = repo.checkout_report(branch.clone(), limit, rename, modes) {
+    if let some(policy) = rustv::rv__status_policy(config) {
+        if let some(report) = repo.checkout_report(branch.clone(), limit, rename, policy) {
             return ok(StatusReport {
                 p_branch: report.p_branch,
                 p_changes: RvList::from_shared(report.p_changes.into_shared()),

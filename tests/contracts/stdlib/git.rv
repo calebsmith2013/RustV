@@ -4337,18 +4337,20 @@ fn test_git_status_index() -> result<unit> {
     trials(|n| {
         let mut entries = map<bytes,option<bytes>>();
         let config = |values| _GitSettings(values,set<bytes>(),list<(bytes,option<bytes>)>());
-        test.equal(_status_policy(config(entries)),some(true));
+        test.equal(_status_policy(config(entries)),some((true,true,false)));
         put(entries,b"core.filemode",some(b"off"));
-        test.equal(_status_policy(config(entries)),some(false));
-        put(entries,b"core.symlinks",some(b"true"));
-        put(entries,b"core.autocrlf",some(b"false"));
-        test.equal(_status_policy(config(entries)),some(false));
-        for (name,value) in [(b"core.autocrlf",b"input"),(b"core.autocrlf",b"true"),
-                              (b"core.symlinks",b"off"),(b"core.attributesfile",b"attrs"),
-                              (b"core.filemode",b"junk"),(b"core.ignorecase",b"1")] {
+        test.equal(_status_policy(config(entries)),some((false,true,false)));
+        put(entries,b"core.symlinks",some(b"off"));
+        for value in [b"true",b"input",b"Input",b"1",b"false"] {
+            put(entries,b"core.autocrlf",some(value));
+            test.equal(_status_policy(config(entries)),some((false,false,value!=b"false")));
+        }
+        for (name,value) in [(b"core.autocrlf",b"bad"),(b"core.symlinks",b"bad"),
+                              (b"core.attributesfile",b"attrs"),(b"core.filemode",b"junk"),
+                              (b"core.ignorecase",b"1")] {
             let mut changed = entries;
             put(changed,name,some(value));
-            test.equal(_status_policy(config(changed)),none::<bool>());
+            test.equal(_status_policy(config(changed)),none::<(bool,bool,bool)>());
             test.expect(_config_relevant(name),"needed Git configuration");
         }
         let data = encoding.uint_be(n,8)?;
@@ -4554,6 +4556,41 @@ fn test_git_raw_paths() -> result<unit> {
             else { return err("raw budget"); };
         test.equal(list_len(short.changes),0);
         test.equal(short.truncated,true);
+        ok(())
+    })
+}
+
+fn test_git_automatic_lines() -> result<unit> {
+    trials(|n| {
+        let line = int_text(n);
+        let raw = encoding.bytes(line+"\r\n\r\nx\r\n");
+        let size = bytes.len(raw);
+        test.equal(_blob_header(size),encoding.bytes("blob "+int_text(size)+"\0"));
+        test.equal(_clean_lines(raw),encoding.bytes(line+"\n\nx\n"));
+        test.equal(_clean_lines(b"text"),b"text");
+        test.equal(_clean_lines(b"end\r"),b"end");
+        let width = n%9+1;
+        let mut at = 0;
+        let measured = _clean_size(size,|want| {
+            let count = if want<width { want } else { width };
+            at+=count;
+            some(raw[at-count..at])
+        },|| some(false));
+        test.equal(measured,some(size-3));
+        test.equal(_clean_size(size,|want| some(raw),|| some(true)),some(size));
+        test.equal(_clean_size(size,|want| some(raw),|| none()),none::<int>());
+        test.equal(_clean_size(0,|want| none(),|| none()),some(0));
+        test.equal(_clean_size(1,|want| some(b""),|| none()),none::<int>());
+        test.equal(_clean_size(1,|want| some(b"xx"),|| none()),none::<int>());
+        for value in [b"a\0b\r\n",b"abc\r",b"\r\nx\ry",b"plain\n",hex"010d0a",hex"7f0d0a"] {
+            let length = bytes.len(value);
+            test.equal(_clean_size(length,|want| some(value),|| none()),some(length));
+        }
+        for value in [hex"090c0b081b0d0a1a",hex"c3a90d0a",
+                      bytes.concat(encoding.bytes(text.repeat("x",128)),hex"010d0a")] {
+            let length = bytes.len(value);
+            test.equal(_clean_size(length,|want| some(value),|| some(false)),some(length-1));
+        }
         ok(())
     })
 }

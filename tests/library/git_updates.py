@@ -303,6 +303,21 @@ def exercise(app, work):
             actual = subprocess.check_output([app, "report", str(budget)], cwd=status_dir, env=env, timeout=30)
             assert actual == expected, (actual, expected)
 
+    # When the staged blob has LF endings, status must hash the normalized
+    # content, even when CR and LF are read in different blocks.
+    git(status_dir, "reset", "-q", "--hard", "HEAD")
+    git(status_dir, "config", "core.autocrlf", "input")
+    git(status_dir, "config", "core.safecrlf", "false")
+    content = b"x" * 65535 + b"\r\nend\r\n"
+    (status_dir / "edit").write_bytes(content)
+    git(status_dir, "add", "edit")
+    git(status_dir, "commit", "-qm", "lines")
+    (status_dir / "edit").unlink()
+    (status_dir / "edit").write_bytes(content)
+    flagged_status(b"")
+    (status_dir / "edit").write_bytes(content.replace(b"end", b"new"))
+    flagged_status(b" M edit\0")
+
     # Check the same tree as loose and packed objects, including the mode,
     # path and ID of a submodule, symlink and executable without a checkout.
     objects = work / "objects"
