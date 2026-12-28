@@ -9,6 +9,7 @@
 
 ### Added
 
+- [Build a standalone game SDK](docs/lantern.md#build-a-standalone-game-sdk) with `make compiler-lantern-standalone`. Games and desktop apps can use RustV-SDL, Lantern, the command libraries and native records without third-party Rust libraries. The compiler reports whether the engine is installed and checks SDK packages and provider calls separately.
 - [Build a native RustV tool](docs/native-projects.md#build-a-native-rustv-program) with `rustv build --native-host FILE.rv -o TOOL`. A directory can mix native modules with synchronous RustV siblings. Add `--test` before `-o` to compile tests. This path needs only the compiler, importer and standard SDK.
 - [Serve precompressed pages](docs/api/http.md#serve-precompressed-content) with `http.prepare_asset` and `http.cached_reply`. Each encoding has a strong validator, byte ranges and conditional requests. [`webapp.negotiate_encoding`](docs/api/webapp.md#choose-a-content-coding) selects an offer on all five targets.
 - [Train an image transform](docs/api/autodiff.md#learn-an-image-transform) with per-channel convolution, affine grids and bilinear sampling in `std tensor` and `std autodiff`. Gradients reach image pixels, sample coordinates, filters and transform coefficients. [Align a chart](examples/ai/align_chart.rv) shows all three operations together.

@@ -371,6 +371,35 @@ build/checkpoint "$root"
 
 For native game messages use `lantern_engine::json::from_slice` and `to_vec`. An integer in this codec can use all 64 bits. Send an ID as a string if your peer uses JavaScript numbers. See [message fields and limits](https://github.com/ktheindifferent/LanternEngine/blob/main/docs/json.md) for object records. For browser games with a canvas and SDL input, see [the direct Emscripten player](https://github.com/ktheindifferent/LanternEngine/blob/main/docs/rustv.md). The RustV web worker runs without a window.
 
+### Build a standalone game SDK
+
+Use this Linux kit for a game or a desktop UI that needs Lantern, local
+files, sound and the [command modules](toolchain.md#build-a-standalone-command-sdk).
+Initialize the [engine and SDL submodules](../stdlib/README.md) and use the
+same build tools as the native SDK.
+
+```sh
+make compiler-lantern-standalone
+kit=build/lantern-standalone/rustv
+"$kit" --lantern
+"$kit" --sdl
+"$kit" capabilities --json lantern.run
+"$kit" test examples/lantern/tern_atlas.rv
+"$kit" run examples/lantern/print_studio.rv
+```
+
+Move the whole `build/lantern-standalone` directory to keep the compiler,
+engine and runtime together. The installer checks the command libraries
+against their build identity and stages a fresh visual adapter for those
+libraries. Games use RustV records and the pinned RustV-SDL build. There
+are no third-party Rust libraries in this profile. Building the importer
+still uses the bootstrap toolchain.
+
+The same compiler accepts `use lantern;` applications and native scenes
+built with `--lantern-host`. Run `make check-lantern-standalone` for the
+device, drawing, input and save tests. The [full development kit](#build-the-development-sdk)
+also provides SDK packages, TLS and live database clients.
+
 ### Use a matching checkout
 
 The engine builder exports the pinned Git object into the build directory. Uncommitted changes stay outside that export. Set `LANTERN_ENGINE_DIR` to use another clone containing the same commit. `RUSTV_SDL_DIR` may point to another checkout containing the exact locked driver and binding sources.

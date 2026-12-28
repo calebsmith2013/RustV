@@ -52,6 +52,8 @@ rustv play --tests
 
 Fly with the arrow keys. Edit `main.rv` and save to reload the game. [Try changing the movement test](docs/lantern-web.md#test-movement-while-the-game-runs) in `flight_test.rv` while you play. Choose **Inspect** to check frame timing and sample colors. Press Ctrl+C, then run [`rustv package`](docs/lantern-web.md#preview-a-game-while-you-edit) to create `.rustv/dist/mygame.html`.
 
+For a local desktop game, [build the standalone Lantern SDK](docs/lantern.md#build-a-standalone-game-sdk). It combines RustV-SDL, the Lantern engine and the standard command libraries. Try `build/lantern-standalone/rustv run examples/lantern/print_studio.rv` to edit a form, undo changes and export a draft.
+
 For a complete game, run `rustv new --lantern --template pearlight --with-demo --with-tests orchard`, then `rustv play orchard --tests`. [Check the harvest](docs/lantern-web.md#check-the-harvest-in-pearlight) or watch the recorded perfect run.
 
 For a short [practice project](docs/toolchain.md#start-a-practice-project), use the same portable SDK and offline manual. Run `rustv new --exercise fares tickets`, then `rustv test tickets`. The starter gets some fares wrong. Edit `tickets/main.rv` until all seven tests pass. See the other exercises with `rustv new --exercise --list`.

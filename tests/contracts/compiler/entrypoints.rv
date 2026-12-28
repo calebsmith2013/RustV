@@ -24,7 +24,7 @@ fn test_compiler_program_mode() -> result<unit> {
             test.expect(!native_program(library),"no standalone entry for module checks");
         }
     }
-    // The package and Lantern flags rule out the small kit. Neither
+    // A package requires a full SDK even when Lantern is present. Neither
     // may override an embedding host, foreign code or a test runner.
     for option in 0..17 {
         let mut combination = program_options(option);
@@ -51,7 +51,7 @@ fn test_compiler_program_mode() -> result<unit> {
         if visual { text_append(expected,"use rustv_visual as lantern;\n"); }
         else if choice==10 { text_append(expected,"use rustv_lantern as lantern;\n"); }
         test.equal(header,expected);
-        test.equal(standalone,choice==0 || choice==3 || choice==4);
+        test.equal(standalone,choice==0 || choice==3 || choice==4 || visual);
         test.equal(helper,"");
         ok(())
     })

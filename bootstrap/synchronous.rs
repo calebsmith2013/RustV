@@ -882,6 +882,11 @@ pub(super) fn link(backend: &mut Command, sdk: &Path, tests: bool) -> Result<()>
     backend.arg("-L").arg(sdk).arg("-L").arg(sdk.join("stdlib-deps"));
     library(backend, "rustv_std", &sdk.join("librustv_std.rlib"))?;
     library(backend, "rustv_modules", &sdk.join("librustv_modules.rlib"))?;
+    // Command games link the RustV modules directly. There are no extra
+    // host packages or external serialization libraries in this profile.
+    if sdk.join("standalone.modules").is_file() {
+        return Ok(());
+    }
     let libraries = fs::read_to_string(sdk.join("packages/host-libraries.txt"))
         .map_err(|e| format!("missing native host library manifest: {e}"))?;
     for (name, file) in host_libraries(&libraries)? {

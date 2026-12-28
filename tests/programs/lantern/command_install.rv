@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Use with tools/lantern_commands.rv in the standalone Lantern kit.
+use std test;
+
+// Verify the relocation without committing a path from the source SDK.
+fn test_command_game_location() -> result<unit> {
+    let root = "build/input kit";
+    let marker = "rustc test\nhost: local\n";
+    let copies = [("stdlib-deps/local.rlib","first"), ("standalone.modules","second")];
+    let version = marker+"first  build/input kit/stdlib-deps/local.rlib\nsecond  build/input kit/standalone.modules\n";
+    test.equal(manifest(marker,version,root,copies)?,
+        marker+"first  build/stdlib-deps/local.rlib\nsecond  build/standalone.modules\n");
+    for damaged in [marker,version+"second  build/input kit/standalone.modules\n",version+"new  x\n",
+                    marker+"second  build/input kit/standalone.modules\n"] {
+        test.expect(is_err(manifest(marker,damaged,root,copies)),"inventory mismatch");
+    }
+    test.expect(is_err(manifest(marker,version,root,[("stdlib-deps/local.rlib","changed"),
+        ("standalone.modules","second")])),"file changed");
+    test.expect(is_err(manifest("other\n",version,root,copies)),"compiler changed");
+    test.expect(is_err(manifest(marker,version,"moved",copies)),"different SDK root");
+    ok(())
+}
+
+// The fixed list is the only source of paths. Never accept an output or
+// a hosted library just because it appears in the command version file.
+fn test_command_game_files() {
+    let files = command_files();
+    test.equal(list_len(files),10);
+    test.expect(list_contains(files,"standalone.modules"),"capability manifest");
+    test.expect(list_contains(files,"librustv_std.rlib"),"runtime");
+    test.expect(list_contains(files,"librustv_modules.rlib"),"commands");
+    test.expect(!list_contains(files,"librustv_lantern.rlib"),"use the new visual build");
+    test.expect(!list_contains(files,"packages/host-libraries.txt"),"no hosted dependencies");
+}

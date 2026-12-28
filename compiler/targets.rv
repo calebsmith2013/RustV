@@ -23,13 +23,16 @@ fn target_access(text modes, int column, text component, bool graphics, bool lan
 
 // Match installed command capabilities by exact module or member name.
 // The kit lists modules, and the compiler lists individual operations
-// that depend on a provider absent from that kit.
-fn command_access(text kind, text name, bool standard, bool present, bool excluded, bool package) -> bool {
+// that depend on a provider absent from that kit. Lantern is a separate
+// import. Check the engine before accepting the module or a member.
+fn command_access(text kind, text name, bool standard, bool present, bool excluded,
+                  bool package, bool lantern) -> bool {
     if kind == "feature" { return name != "cargo" && name != "host-functions" && name != "sdk-packages"; }
     if kind == "sdk" || package { return false; }
+    if kind == "module" && name == "lantern" { return lantern; }
     if kind != "std" && kind != "call" { return true; }
     if excluded || (standard && !present) { return false; }
-    name != "lantern" && !utf8.starts_with(name,"lantern.")
+    lantern || (name != "lantern" && !utf8.starts_with(name,"lantern."))
 }
 
 // A host library is a single Cargo artifact name. Checking the complete

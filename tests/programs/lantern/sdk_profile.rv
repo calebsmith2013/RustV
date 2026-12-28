@@ -21,7 +21,7 @@ fn sdk_name(text item) -> result<text> {
 
 // Stream each library through the installed SDK, including the engine,
 // its visual adapter and the content-addressed SDL archive.
-fn check_libraries(path root) -> result<int> {
+fn check_libraries(path root, bool command) -> result<int> {
     let version = fs.read_text_bounded(fs.join(root,"sdk.version"),1048576)?;
     let mut files = set<text>();
     let mut count = 0;
@@ -44,7 +44,8 @@ fn check_libraries(path root) -> result<int> {
         set_insert(files,name);
         count += 1;
     }
-    for required in ["packages/host-libraries.txt","librustv_modules.rlib","librustv_lantern.rlib",
+    let marker = if command { "standalone.modules" } else { "packages/host-libraries.txt" };
+    for required in [marker,"librustv_modules.rlib","librustv_lantern.rlib",
             "librustv_std.rlib","lantern-engine/liblantern_engine.rlib","lantern-engine/librustv_visual.rlib"] {
         if !set_contains(files,required) { return err(f"missing library {required}"); }
     }
@@ -76,16 +77,27 @@ fn check_mobile_sources(path root) -> result<unit> {
 // Check the host declaration separately from the library contents.
 fn main() -> result<unit> {
     let options = args();
-    if list_len(options) != 2 { return err("expected SDK and direct or serde"); }
+    if list_len(options) != 2 { return err("expected SDK and direct, standalone or serde"); }
     let root = fs.canonical(options[0])?;
     let mode = path_text(options[1])?;
-    if !list_contains(["direct","serde"],mode) { return err("unknown record mode"); }
-    let host = fs.read_text_bounded(fs.join(root,"packages/host-libraries.txt"),65536)?;
-    let direct = text.starts_with(host,"records direct\n");
-    if direct != (mode == "direct") || text_contains(host,"serde ") != !direct ||
-        text_contains(host,"serde_json ") != !direct { return err("wrong host library profile"); }
+    if !list_contains(["direct","serde","standalone"],mode) { return err("unknown record mode"); }
+    let command = fs.entry_exists(fs.join(root,"standalone.modules"))?;
+    if command != (mode == "standalone") { return err("wrong module inventory"); }
     check_mobile_sources(root)?;
-    let count = check_libraries(root)?;
+    let count = check_libraries(root,command)?;
+    if command {
+        if count != 14 || fs.entry_exists(fs.join(root,"packages"))? { return err("unexpected command dependencies"); }
+        let deps = fs.read_text_bounded(fs.join(root,"sdk-deps.list"),65536)?;
+        let expected = ["stdlib-deps/librustv_sys.rlib","stdlib-deps/librustv_temp.rlib",
+            "stdlib-deps/librustv_audio_device.rlib","stdlib-deps/libsnap.rlib",
+            "stdlib-deps/libzstd.rlib"];
+        if deps != text_join(expected,"\n")+"\n" { return err("unexpected command libraries"); }
+    } else {
+        let host = fs.read_text_bounded(fs.join(root,"packages/host-libraries.txt"),65536)?;
+        let direct = text.starts_with(host,"records direct\n");
+        if direct != (mode == "direct") || text_contains(host,"serde ") != !direct ||
+            text_contains(host,"serde_json ") != !direct { return err("wrong host library profile"); }
+    }
     print(f"Verified {count} installed Lantern SDK files with {mode} records");
     ok(())
 }

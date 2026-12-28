@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Stage a command kit in the installer's private build directory. Use
+// the same library manifest for the command, the renderer and the player.
+use std fs;
+use std text;
+
+// Copy only these published command inputs. A manifest can identify a
+// changed library, but can never supply the path of an additional file.
+fn command_files() -> list<text> {
+    ["stdlib-deps/librustv_sys.rlib", "stdlib-deps/librustv_temp.rlib",
+     "librustv_std.rlib", "librustv_modules.rlib",
+     "stdlib-deps/librustv_audio_device.rlib", "librustv_audio.rlib",
+     "stdlib-deps/libsnap.rlib", "stdlib-deps/libzstd.rlib",
+     "librustv_parquet.rlib", "standalone.modules"]
+}
+
+// Match each copied file once. Preserve the compiler identity and make
+// the library names relative to the new kit, like the other SDK builds.
+fn manifest(text toolchain, text version, text source, list<(text,text)> copies) -> result<text> {
+    let mut expected = toolchain;
+    let mut relocated = toolchain;
+    for (name,digest) in copies {
+        text_append(expected,digest+"  "+source+"/"+name+"\n");
+        text_append(relocated,digest+"  build/"+name+"\n");
+    }
+    if version != expected { return err("command SDK changed during Lantern build"); }
+    ok(relocated)
+}
+
+// Check the actual staged file, including when a library was replaced
+// between reading the version and taking the copy.
+fn checksum(path file) -> result<text> {
+    fs.sha256_stamped(file,fs.file_stamp(file)?)
+}
+
+// Refuse to mix a new manifest with any earlier staging attempt.
+fn write_new(path root, text name, text value) -> result<unit> {
+    if !fs.create_text(fs.join(root,name),value)? { return err(f"existing SDK file {name}"); }
+    ok(())
+}
+
+// The driver calls this with the command SDK, build and staging directories.
+// The installer publishes the result only after the visual binding links.
+fn main() -> result<unit> {
+    let options = args();
+    if list_len(options) != 3 { return err("expected command SDK, build and staging directories"); }
+    let kit = options[0];
+    let build = options[1];
+    let stage = options[2];
+    let toolchain = fs.read_text_bounded(fs.join(build,"toolchain.id"),16384)?;
+    let version = fs.read_text_bounded(fs.join(kit,"sdk.version"),65536)?;
+    fs.create_dirs(fs.join(stage,"stdlib-deps"))?;
+    let mut copies = list<(text,text)>();
+    let mut deps = "";
+    for name in command_files() {
+        let target = fs.join(stage,name);
+        fs.copy_file(fs.join(kit,name),target,1073741824)?;
+        push(copies,(name,checksum(target)?));
+        if text.starts_with(name,"stdlib-deps/") { text_append(deps,name+"\n"); }
+    }
+    let mut installed = manifest(toolchain,version,path_text(kit)?,copies)?;
+    let archive = "librustv_lantern.rlib";
+    fs.copy_file(fs.join(build,"standalone-visual/"+archive),fs.join(stage,archive),1073741824)?;
+    text_append(installed,checksum(fs.join(stage,archive))?+"  build/"+archive+"\n");
+    write_new(stage,"sdk-deps.list",deps)?;
+    for driver in ["rustv","rustv1"] {
+        fs.copy_file(fs.join(kit,"rustv"),fs.join(stage,driver),536870912)?;
+    }
+    fs.copy_file(fs.join(build,"rustv-import"),fs.join(stage,"rustv-import"),536870912)?;
+    write_new(stage,"sdk.version",installed)
+}

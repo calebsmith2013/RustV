@@ -421,8 +421,10 @@ def bind_engine(staging, visual):
     return binding
 
 
-def build(repository, test=False, *, profile=None):
+def build(repository, test=False, *, profile=None, standalone=None):
     destination = {None: LOCAL, "direct": DIRECT, "serde": SERDE}[profile]
+    if standalone is not None:
+        destination = BUILD / "lantern-standalone"
     export(Path(repository or default_repository()).resolve())
     with tempfile.TemporaryDirectory(dir=BUILD) as directory:
         staging = Path(directory) / "sdk"
@@ -433,7 +435,13 @@ def build(repository, test=False, *, profile=None):
         # Cargo and cross builds can use the staged SDK after it moves.
         rustv_sdl.include_sources(staging / "sources/rustv-sdl")
         lantern_package.platform_http_sources(staging / "sources/winhttp", stage=True)
-        base_version = snapshot_sdk(staging, profile)
+        if standalone is not None:
+            # Keep the command profile independent of the hosted SDK and its package manifest.
+            subprocess.run([standalone / "rustv", "run", ROOT / "tools/lantern_commands.rv", "--",
+                            standalone, BUILD, staging], cwd=ROOT, check=True)
+            base_version = (staging / "sdk.version").read_text()
+        else:
+            base_version = snapshot_sdk(staging, profile)
         binding = bind_engine(staging, visual)
         if test:
             probe = Path(directory) / "test-visual"
@@ -474,5 +482,7 @@ if __name__ == "__main__":
                        help="install a separate native record profile in build/lantern-direct")
     modes.add_argument("--serde-records", action="store_const", dest="profile", const="serde",
                        help="install the Rust host profile in build/lantern-serde")
+    modes.add_argument("--standalone", type=Path,
+                       help="add the engine to a command kit in build/lantern-standalone")
     options = parser.parse_args()
-    build(options.repository, options.test, profile=options.profile)
+    build(options.repository, options.test, profile=options.profile, standalone=options.standalone)

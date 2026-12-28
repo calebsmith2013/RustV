@@ -135,16 +135,18 @@ impl Target {
             let graphics = !super::targets::headless()?;
             #[cfg(not(portable_sdk))]
             let graphics = true;
+            let command = command_modules()?;
+            let lantern = super::lantern_target(kit, "lantern-engine")
+                .join("librustv_visual.rlib").is_file()
+                && (command.is_none() || kit.join("librustv_lantern.rlib").is_file());
             return Ok(Self {
                 column: usize::from(cfg!(portable_sdk)),
                 graphics,
                 installed: true,
-                command: command_modules()?,
+                command,
                 bundle: false,
                 http: !cfg!(portable_sdk) || kit.join("components/http/librustv_http.rlib").is_file(),
-                lantern: super::lantern_target(kit, "lantern-engine")
-                    .join("librustv_visual.rlib")
-                    .is_file(),
+                lantern,
             });
         }
         let column = TARGETS
@@ -210,13 +212,14 @@ impl Target {
             let package = rule.requirement == "package";
             #[cfg(rv_scanner)]
             let allowed = super::scanner::rv_command_access(
-                kind.into(), name.into(), standard, present, excluded, package,
+                kind.into(), name.into(), standard, present, excluded, package, self.lantern,
             );
             #[cfg(not(rv_scanner))]
             let allowed = match kind {
                 "feature" => !matches!(name, "cargo" | "host-functions" | "sdk-packages"),
                 "sdk" => false,
-                "std" | "call" => !package && !excluded && present && module != "lantern",
+                "module" if name == "lantern" => !package && self.lantern,
+                "std" | "call" => !package && !excluded && present && (self.lantern || module != "lantern"),
                 _ => !package,
             };
             if !allowed { return "command".into(); }

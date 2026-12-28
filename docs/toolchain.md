@@ -811,6 +811,10 @@ build/standalone-sdk/rustv build tests/programs/concurrency/callback_tasks.rv -o
 build/joined
 ```
 
+Run `make compiler-lantern-standalone` for a [separate game kit](lantern.md#build-a-standalone-game-sdk)
+with the same standard modules and an installed Lantern engine. The command
+kit stays in place for tools that do not open a game window.
+
 To check a different target, build just the libraries and module list.
 Use a separate output directory for each target and toolchain. For example,
 with the Win64 GNU target installed in the active Rust toolchain, run

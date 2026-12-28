@@ -223,6 +223,8 @@ Linux engines, build that command with `build/standalone-sdk/rustv build`
 and run `RUSTV_SDK=/path/to/full-sdk build/assets preview` after passing
 `-o build/assets`. It checks a PNG signature and text from an RTF document.
 
+Check the [standalone game build](lantern.md#standalone-game-builds) with `make check-lantern-standalone`. Move the resulting directory and repeat `rustv capabilities --json lantern.run` and a rendered replay with the compiler inside it. Verify `build/standalone-sdk/rustv` still reports the engine as absent.
+
 `make compiler` builds RustV records by default. Run
 `python3 tests/sdk/direct_records.py build` to check typed records,
 compressed snapshots and the installed dependencies. The offline source

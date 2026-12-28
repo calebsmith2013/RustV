@@ -1,5 +1,23 @@
 # Lantern in RustV
 
+## Standalone game builds
+
+`make compiler-lantern-standalone` links the command libraries and
+`build/standalone-visual/librustv_lantern.rlib`, then stages the native
+RustV-SDL and Lantern components in `build/lantern-standalone`.
+`tools/lantern_commands.rv` copies a fixed file list, compares the staged
+checksums with the command build and writes the relative SDK identity.
+Keep that list in sync with `STANDALONE_LIBS` in `mk/standalone.mk`.
+Use `make check-lantern-standalone` for the installer, device, profile,
+preview, forms and native scene checks. For a separate base check use
+`make check-standalone-sdk`. Its driver must still reject Lantern imports.
+
+The installed command profile admits a Lantern import only with both
+the core and visual archives. See `compiler/{targets,entrypoints}.rv`
+and `tests/contracts/compiler/{dispatch,entrypoints}.rv`. The game
+keeps the parallel runtime even without an explicit child task.
+Hosted packages and provider operations retain their individual checks.
+
 ## PNG fixtures
 
 Run `python3 tests/sdk/lantern.py build/lantern-local` with a Lantern SDK. For the source

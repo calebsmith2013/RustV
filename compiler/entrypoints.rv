@@ -40,8 +40,10 @@ fn native_headers(ProgramMode program, list<(text,bool)> modules, bool shared, b
     // decisions. A full SDK network program can drive its own workers.
     let eligible = native_program(program);
     let owns_main = eligible && !program.tests;
-    let mut standalone = eligible && !program.packages && !program.lantern;
-    let mut parallel = program.children;
+    // The standalone game kit adds the visual binding and its workers.
+    // An ordinary command kit has no Lantern interfaces.
+    let mut standalone = eligible && !program.packages && (!program.lantern || visual);
+    let mut parallel = program.children || program.lantern;
     let mut location = false;
     for (name,embedded) in modules {
         // Pools and table summaries can launch work without a spawn

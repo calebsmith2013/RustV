@@ -451,9 +451,9 @@ impl Libraries {
         let mut code = String::from("#![forbid(unsafe_code)]\n");
         let eligible = !module_only && self.native_entry_mode();
         let owns_main = eligible && !self.test_harness;
-        let standalone = eligible && !self.lantern && self.packages.is_empty()
+        let standalone = eligible && (!self.lantern || visual) && self.packages.is_empty()
             && self.standalone_imports();
-        let parallel = self.has_spawn || self.standard.iter().any(|name| {
+        let parallel = self.has_spawn || self.lantern || self.standard.iter().any(|name| {
             matches!(name.as_str(), "task" | "parallel" | "stats" | "io" | "fs" | "net" | "http" |
                     "hash" | "desktop" | "document")
         });

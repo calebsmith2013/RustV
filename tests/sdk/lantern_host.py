@@ -13,38 +13,7 @@ mod host {
     pub fn rv_setting() -> u64 {
         assert_eq!(env!("RUSTV_LANTERN_REVISION"), "__ENGINE__");
         assert!(cfg!(rustv_lantern_revision = "__ENGINE__"));
-        let endpoint = url::Url::parse("http://127.0.0.1:1/fixture").unwrap();
-        assert_eq!(endpoint.path(), "/fixture");
-        let base: url::Url = "HTTPS://me:pw@Bücher.example:443/a/b?#".parse().unwrap();
-        assert_eq!(base.scheme(), "https");
-        assert!(base.is_special() && base.has_host() && base.has_authority());
-        assert_eq!(base.authority(), "me:pw@xn--bcher-kva.example");
-        assert_eq!((base.username(), base.password()), ("me", Some("pw")));
-        assert_eq!(base.domain(), Some("xn--bcher-kva.example"));
-        assert_eq!(base.host(), Some(url::Host::Domain("xn--bcher-kva.example")));
-        assert_eq!((base.port(), base.port_or_known_default()), (None, Some(443)));
-        assert_eq!((base.query(), base.fragment()), (Some(""), Some("")));
-        let mut next = base.join("../next item").unwrap();
-        assert_eq!(next.path_segments().unwrap().collect::<Vec<_>>(), ["next%20item"]);
-        next.set_query(Some("item=雪 #"));
-        next.set_fragment(Some("here"));
-        assert_eq!(next.as_str(), "https://me:pw@xn--bcher-kva.example/next%20item?item=%E9%9B%AA%20%23#here");
-        next.set_query(None);
-        next.set_fragment(None);
-        assert_eq!(next, base.join("/next%20item").unwrap());
-        assert_eq!(endpoint.host(), Some(url::Host::Ipv4(std::net::Ipv4Addr::LOCALHOST)));
-        let v6 = url::Url::parse("http://[::1]:9010/").unwrap();
-        assert_eq!(v6.host(), Some(url::Host::Ipv6(std::net::Ipv6Addr::LOCALHOST)));
-        assert_eq!(v6.host_str(), Some("[::1]"));
-        assert_eq!(v6.port(), Some(9010));
-        let mapped = url::Url::parse("https://[::ffff:127.0.0.1]").unwrap();
-        assert_eq!(mapped.host().unwrap().to_string(), "[::ffff:7f00:1]");
-        let custom = url::Url::parse("example://127.0.0.1").unwrap();
-        assert_eq!(custom.domain(), Some("127.0.0.1"));
-        assert!(custom.path_segments().is_none());
-        assert_eq!(url::Url::parse("/a").unwrap_err(), url::ParseError::RelativeUrlWithoutBase);
-        assert_eq!(url::Url::parse("https://h:65536").unwrap_err(), url::ParseError::InvalidPort);
-        assert!(url::Url::parse("data:,demo").unwrap().cannot_be_a_base());
+        __READ_ENDPOINT__
         let request = rustv_modules::http::rv_request("GET".into(), endpoint.to_string());
         let call = rustv_std::block_on(request).unwrap();
         rustv_std::block_on(rustv_modules::http::rv_set_header(
@@ -295,10 +264,52 @@ ENGINE_SETTING = r"""
         assert!(json::to_string(&config).unwrap().contains("value"));
         config.get("value").unwrap().as_u64().unwrap()
 """
+HOST_ENDPOINT = r"""
+        let endpoint = url::Url::parse("http://127.0.0.1:1/fixture").unwrap();
+        assert_eq!(endpoint.path(), "/fixture");
+        let base: url::Url = "HTTPS://me:pw@Bücher.example:443/a/b?#".parse().unwrap();
+        assert_eq!(base.scheme(), "https");
+        assert!(base.is_special() && base.has_host() && base.has_authority());
+        assert_eq!(base.authority(), "me:pw@xn--bcher-kva.example");
+        assert_eq!((base.username(), base.password()), ("me", Some("pw")));
+        assert_eq!(base.domain(), Some("xn--bcher-kva.example"));
+        assert_eq!(base.host(), Some(url::Host::Domain("xn--bcher-kva.example")));
+        assert_eq!((base.port(), base.port_or_known_default()), (None, Some(443)));
+        assert_eq!((base.query(), base.fragment()), (Some(""), Some("")));
+        let mut next = base.join("../next item").unwrap();
+        assert_eq!(next.path_segments().unwrap().collect::<Vec<_>>(), ["next%20item"]);
+        next.set_query(Some("item=雪 #"));
+        next.set_fragment(Some("here"));
+        assert_eq!(next.as_str(), "https://me:pw@xn--bcher-kva.example/next%20item?item=%E9%9B%AA%20%23#here");
+        next.set_query(None);
+        next.set_fragment(None);
+        assert_eq!(next, base.join("/next%20item").unwrap());
+        assert_eq!(endpoint.host(), Some(url::Host::Ipv4(std::net::Ipv4Addr::LOCALHOST)));
+        let v6 = url::Url::parse("http://[::1]:9010/").unwrap();
+        assert_eq!(v6.host(), Some(url::Host::Ipv6(std::net::Ipv6Addr::LOCALHOST)));
+        assert_eq!(v6.host_str(), Some("[::1]"));
+        assert_eq!(v6.port(), Some(9010));
+        let mapped = url::Url::parse("https://[::ffff:127.0.0.1]").unwrap();
+        assert_eq!(mapped.host().unwrap().to_string(), "[::ffff:7f00:1]");
+        let custom = url::Url::parse("example://127.0.0.1").unwrap();
+        assert_eq!(custom.domain(), Some("127.0.0.1"));
+        assert!(custom.path_segments().is_none());
+        assert_eq!(url::Url::parse("/a").unwrap_err(), url::ParseError::RelativeUrlWithoutBase);
+        assert_eq!(url::Url::parse("https://h:65536").unwrap_err(), url::ParseError::InvalidPort);
+        assert!(url::Url::parse("data:,demo").unwrap().cannot_be_a_base());
+"""
+COMMAND_ENDPOINT = r"""
+        let parsed = rustv_std::block_on(rustv_modules::url::rv_parse(
+            "http://127.0.0.1:1/fixture".into())).unwrap();
+        let endpoint = rustv_std::block_on(rustv_modules::url::rv_text(parsed));
+        assert_eq!(endpoint, "http://127.0.0.1:1/fixture");
+"""
 sdk = Path(sys.argv[1]).resolve()
 driver = sdk / "rustv1"
 manifest = sdk / "packages/host-libraries.txt"
-direct = manifest.is_file() and manifest.read_text().splitlines()[0] == "records direct"
+command = (sdk / "standalone.modules").is_file()
+direct = command or (manifest.is_file() and manifest.read_text().splitlines()[0] == "records direct")
+HOST = HOST.replace("__READ_ENDPOINT__", COMMAND_ENDPOINT if command else HOST_ENDPOINT)
 HOST = HOST.replace("__READ_SETTING__", ENGINE_SETTING if direct else SERDE_SETTING)
 with tempfile.TemporaryDirectory(prefix="Lantern host ") as temp:
     work = Path(temp)

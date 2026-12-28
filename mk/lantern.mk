@@ -20,6 +20,33 @@ compiler-lantern compiler-lantern-direct compiler-lantern-serde: lantern-binding
 	python3 tools/build_lantern.py "$(LANTERN_SOURCE)" \
 	    $(patsubst compiler-lantern-%,--%-records,$(filter compiler-lantern-%,$@)) $(LANTERN_BINDING_TESTS)
 
+# Keep the optional game archive outside the base command SDK. This kit
+# uses the same RustV-SDL build, with local records and command libraries.
+.PHONY: compiler-lantern-standalone check-lantern-standalone
+build/standalone-visual/librustv_lantern.rlib: build/lantern.rs $(STANDALONE)/librustv_std.rlib \
+    $(STANDALONE)/librustv_modules.rlib mk/lantern.mk
+	@mkdir -p "$(@D)"
+	$(call compile_staged,rustc $(STANDALONE_FLAGS) -A unused -A nonstandard_style \
+	    --crate-name rustv_lantern $(STANDALONE_LINK) $<)
+
+compiler-lantern-standalone: standalone-sdk lantern-bindings build/standalone-visual/librustv_lantern.rlib \
+    tools/lantern_commands.rv tools/build_lantern.py tools/rustv_sdl.py tools/game_sources.py \
+    stdlib/lantern.lock stdlib/sdl.lock
+	python3 tools/build_lantern.py "$(LANTERN_SOURCE)" --standalone "$(STANDALONE)" $(LANTERN_BINDING_TESTS)
+
+check-lantern-standalone: LANTERN_BINDING_TESTS := --test
+check-lantern-standalone: compiler-lantern-standalone
+	build/lantern-standalone/rustv run tests/programs/lantern/sdk_profile.rv -- build/lantern-standalone standalone
+	build/lantern-standalone/rustv test tools/lantern_commands.rv tests/programs/lantern/command_install.rv
+	@set -eu; store=$$(mktemp -d); trap 'rm -rf "$$store"' EXIT; \
+	    unset RUSTV_LANTERN_REPLAY RUSTV_LANTERN_PREVIEW_FILE RUSTV_LANTERN_RECORD; \
+	    RUSTV_STORAGE_DIR="$$store" RUSTV_DESK_TEST="$$store" build/lantern-standalone/rustv test \
+	    examples/lantern/print_studio.rv tests/programs/lantern/print_studio_save.rv
+	build/lantern-standalone/rustv test examples/lantern/tern_atlas.rv
+	build/lantern-standalone/rustv build --lantern-host tests/programs/lantern/checkpoint.rv --test -o build/lantern-standalone-test
+	build/lantern-standalone-test
+	python3 tests/sdk/lantern.py build/lantern-standalone
+
 # Exercise the installed applications and their independent editor.
 .PHONY: check-form-studio
 check-form-studio: compiler-lantern
