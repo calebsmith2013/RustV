@@ -2049,3 +2049,4 @@ Limits	compiler.library_plan	test_library_names_and_lists	compiler.library_notic
 Integrity	compiler.library_plan	test_library_selected_files	compiler.library_inventory	Keep spaces inside filenames and detect reordered, missing or surplus checksum records
 Limits	compiler.library_plan	test_library_inventory_limits	compiler.library_inventory	Match every complete prefix and reject missing, extra, changed and duplicated payload paths
 Integrity	compiler.library_plan	test_library_reuse	compiler.library_reusable	Reject a changed or unexpected library entry and propagate directory or file comparison errors
+Integrity	compiler.library_plan	test_library_directory_order	compiler.library_labels	Assign the package directory once and order dependencies by first route, including identical routes

@@ -159,20 +159,24 @@ fn stage(project: &Project, payload: &Path) -> Result<Vec<String>> {
     let mut entries = vec![format!("package/{}", lockfile::NAME)];
     let root = project.root.canonicalize().map_err(error)?;
     version(&project.units[&root])?;
-    let mut ordered = project
-        .units
-        .iter()
-        .filter(|(id, _)| **id != root)
-        .collect::<Vec<_>>();
-    ordered.sort_by_key(|(_, u)| project.packages.owner(&u.files[0]));
-    let mut labels = BTreeMap::from([(root, "package".to_owned())]);
-    for (i, (id, _)) in ordered.into_iter().enumerate() {
-        #[cfg(rv_scanner)]
-        let folder = super::scanner::rv_library_folder((i + 1) as u64);
-        #[cfg(not(rv_scanner))]
-        let folder = format!("dep-{:04}", i + 1);
-        labels.insert(id.clone(), folder);
-    }
+    #[cfg(rv_scanner)]
+    let labels: BTreeMap<_, _> = {
+        let routes = project.units.iter().map(|(id, unit)| {
+            (id != &root).then(|| project.packages.owner(&unit.files[0]).to_owned())
+        }).collect();
+        let labels = super::scanner::rv_library_labels(super::scanner::RvList::new(routes));
+        project.units.keys().cloned().zip(labels.into_vec()).collect()
+    };
+    #[cfg(not(rv_scanner))]
+    let labels = {
+        let mut ordered = project.units.iter().filter(|(id, _)| **id != root).collect::<Vec<_>>();
+        ordered.sort_by_key(|(_, u)| project.packages.owner(&u.files[0]));
+        let mut labels = BTreeMap::from([(root, "package".to_owned())]);
+        for (i, (id, _)) in ordered.into_iter().enumerate() {
+            labels.insert(id.clone(), format!("dep-{:04}", i + 1));
+        }
+        labels
+    };
     let mut remaining = 128u64 << 20;
     for (id, unit) in &project.units {
         let dir = payload.join(&labels[id]);

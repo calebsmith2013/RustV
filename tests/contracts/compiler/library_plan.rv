@@ -170,3 +170,29 @@ fn test_library_reuse() -> result<unit> {
         ok(())
     })
 }
+
+fn test_library_directory_order() -> result<unit> {
+    test.equal(library_labels([none()]),["package"]);
+    test.equal(library_labels([some("β"),some("west"),none(),some("west.north"),some("west")]),
+        ["dep-0004","dep-0001","package","dep-0003","dep-0002"]);
+    trials(|n| {
+        let count = n%47+1;
+        let root = draw(n,1)%count;
+        let mut routes = list<option<text>>();
+        let mut expected = list<text>();
+        let mut next = count;
+        for i in 0..count {
+            if i==root {
+                push(routes,none());
+                push(expected,"package");
+            } else {
+                next -= 1;
+                let label = library_folder(next);
+                push(routes,some("common."+label));
+                push(expected,label);
+            }
+        }
+        test.equal(library_labels(routes),expected);
+        ok(())
+    })
+}

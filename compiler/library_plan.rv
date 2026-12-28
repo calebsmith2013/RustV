@@ -35,6 +35,22 @@ fn library_folder(int number) -> text {
     "dep-"+utf8.repeat("0",4-width)+digits
 }
 
+// Assign archive directories by first dependency route. The root has no
+// route. Keep the input position as a tie breaker for identical routes.
+fn library_labels(list<option<text>> routes) -> list<text> {
+    let mut labels = [for i in 0..list_len(routes) { "package" }];
+    let mut sorted = list<(text,int)>();
+    for i in 0..list_len(routes) {
+        if let some(route) = routes[i] { push(sorted,(route,i)); }
+    }
+    list_sort_unstable(sorted);
+    for i in 0..list_len(sorted) {
+        let (_,index) = sorted[i];
+        labels[index] = library_folder(i+1);
+    }
+    labels
+}
+
 struct LibraryPlan(text name, option<text> version, text entry, list<text> sources,
                    list<text> assets, list<text> licenses, list<(text,text)> edges);
 

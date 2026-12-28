@@ -262,9 +262,14 @@ fn test_config() -> bool { test_cfg.label() == "north" }
         run("library", "import", archive, other, error="vendor directory")
         assert not (other / "RustV.toml").exists()
     print(driver.name, "deterministic library exports, integrity, locked import, upgrade and rollback passed")
+    return [package.read_bytes() for package in releases]
 
 
 if __name__ == "__main__":
+    reference = None
     for compiler in [Path(s).resolve() for s in sys.argv[1:]] or [ROOT / f"build/rustv{i}" for i in range(3)]:
         with tempfile.TemporaryDirectory(prefix="RustV libraries ") as tmp:
-            exercise(compiler, Path(tmp))
+            archives = exercise(compiler, Path(tmp))
+            if reference is not None:
+                assert archives == reference, f"{compiler} exported different library bytes"
+            reference = archives

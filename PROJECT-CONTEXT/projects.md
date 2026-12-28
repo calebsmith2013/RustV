@@ -344,7 +344,9 @@ comparison. `bootstrap/work.rs` shares the same bounded comparison with
 portable link reuse. Do not append a separator before checking a vendor
 directory for a symlink. Test a return to an older version after editing
 the inactive copy in `tests/library/library_archive.py`. Keep the
-seed and self-hosted manifests byte-identical. Check
+seed and self-hosted archives byte-identical. `library_labels` sorts by
+first dependency route, breaking ties by the position of each canonical
+unit. Pass the root as an absent route, distinct from an empty route. Check
 `python3 tools/contracts.py compiler.library_plan` and
 `python3 tests/library/library_archive.py`. The lock is generated
 in the staged layout. The self-hosted driver passes the staged paths directly to the RustV
