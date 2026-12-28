@@ -1344,6 +1344,11 @@ quoted link parameters. The [download tests](../tests/contracts/stdlib/http_cont
 compare multipart bytes in request order, including payloads that collide
 with every candidate boundary. They reject short and long reads and
 check file slices, conditional requests and worker counts on loopback.
+Run `python3 tools/contracts.py stdlib.event_feed --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+An event containing multibyte text must fit the history exactly at
+its encoded length. Appending a second event one byte too large must
+preserve the original frame and its byte count.
+
 Run `python3 tools/contracts.py stdlib.http_content stdlib.sse --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
 In `test_download_range_validator`, input 0 checks three ways of
 writing the same timestamp in `If-Range`. All three must return the
@@ -2021,6 +2026,11 @@ at the 255-byte UTF-8 limit.
 ```sh
 python3 tools/contracts.py stdlib.lora --stage 2 --cases 192 --seed 1463137
 ```
+
+Run `python3 tools/contracts.py stdlib.paged_decoder --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+For a single token every attention head must return its value row.
+The decoder tests vary the model seed and prompt, then check that
+an invalid batch leaves the original scores available.
 
 Run `python3 tools/contracts.py stdlib.vision stdlib.transformer --stage 2 --from-input 0 --cases 24`.
 The [image tests](../tests/contracts/stdlib/vision.rv) check a two-pixel

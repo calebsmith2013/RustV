@@ -91,7 +91,7 @@ fn test_feed_resumption() -> result<unit> {
 
 // Check exact identifier lengths, event counts and byte caps. Failed
 // appends must leave the entire retained range available to the caller.
-fn test_feed_limits() -> result<unit> {
+fn feed_full_page() -> result<unit> {
     let longest = text.repeat("z",64);
     let full = sse.history(longest,16384,16777216)?;
     if !sse.valid_cursor("") || !sse.valid_cursor(longest+":18446744073709551615") ||
@@ -118,8 +118,22 @@ fn test_feed_limits() -> result<unit> {
        last.count != 1 || last.more || last.cursor != "a:2" || is_ok(sse.publish(pair,"v",span+"x")) {
         return err("SSE chunk boundary");
     }
+    ok(())
+}
+
+fn test_feed_limits() -> result<unit> {
+    let first = trial_inputs()?[0];
     trials(|n| {
+        if n==first { feed_full_page()?; }
+        let longest = text.repeat("z",64);
         let digit = int_text(n);
+        let data = text.repeat("雪",n%23)+digit;
+        let frame = sse.block("v",data,some("a:1"))?;
+        let limit = buf.len(frame);
+        let one = sse.publish(sse.history("a",1,limit)?,"v",data)?;
+        if is_ok(sse.publish(sse.history("a",1,limit-1)?,"v",data)) ||
+           is_ok(sse.publish(one,"v",data+"x")) || sse.retention(one).bytes_used!=limit ||
+           sse.replay(one,"a:0",1)?.data!=frame { return err("incorrect frame budget"); }
         for value in [":1","a","a:","a:+1","a:-1","a:"+digit+":0","a:0"+digit,
             "a:18446744073709551616","a:1\n","a:2\0","µ:4","a b:1",longest+"a:1",
             longest+":184467440737095516150"] {

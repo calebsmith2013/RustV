@@ -454,6 +454,11 @@ boundary draws are exact. In `test_autodiff_dropout` use the same seed
 on zeros and ones. A backward pass through zeros must reveal the mask
 seen in the forward pass through ones.
 
+In `test_decoder_round_limits` build a new model and fork one prompt
+twice on each input. A shared tail must preserve the original scores.
+With only two pages, three writers must fail and two must succeed.
+Run `python3 tools/contracts.py stdlib.paged_decoder --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+
 Run `python3 tools/contracts.py stdlib.vision stdlib.transformer --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
 In `test_vision_sampling` the two-pixel area average rounds the single red
 sample to `(red+1)/2`. Check the float plane before restoring it.
@@ -4797,6 +4802,11 @@ In `http_request.rv` pass lower-case names as the transport does.
 `test_download_generated_files` reuses a local listener and counts one
 connection per trial. Keep each reader's expected range independent
 of the bytes it returns, including malformed short and long replies.
+
+In `test_feed_limits` measure the complete ID, type and payload with
+`sse.block`. Check the exact fit and the one-byte shortage on separate
+histories. Retain the full frame test for the first input of each run.
+Run `python3 tools/contracts.py stdlib.event_feed --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
 
 Keep the full four-event fixture inside `test_sse_exact_caps` on the
 first selected input so a single replay also checks the 4 MiB stream

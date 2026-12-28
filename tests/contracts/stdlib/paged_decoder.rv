@@ -59,6 +59,12 @@ fn test_paged_shape_limits() -> result<unit> {
         test.expect(is_err(t.paged_attention(two,[one],[one],true)),"incomplete causal history");
         let heads = 2+draw(n,1)%8;
         let q = t.create([heads,1,1],[for _ in 0..heads { 1f64 }])?;
+        // With exactly one token, every head must copy its value row.
+        let channels = 1+draw(n,2)%7;
+        let value = math.real(n%257)-128f64;
+        let v = t.filled([heads,1,channels],value)?;
+        let result = t.paged_attention(q,[q],[v],causal)?;
+        test.equal(t.data(result),[for _ in 0..heads*channels { value }]);
         let bad = t.create([1,1,1],[0f64])?;
         test.expect(is_err(t.paged_attention(q,[q,bad],[q,bad],causal)),"head count");
         test.expect(is_err(t.paged_attention(q,[one],[one],causal)),"rank");
@@ -165,9 +171,6 @@ fn test_decoder_round_limits() -> result<unit> {
     test.expect(is_err(tf.batch_step(full_again,[for i in 1..258 { (i,0) }])),"round size");
     let full = tf.batch(model,2,2)?;
     let (first,a) = tf.batch_open(full,[0])?;
-    let (second,b) = tf.batch_fork(first,a)?;
-    let (third,c) = tf.batch_fork(second,a)?;
-    let before = tf.batch_logits(first,a)?;
     test.expect(is_err(tf.batch(model,0,4)) && is_err(tf.batch(model,6,1)),"page width");
     test.expect(is_err(tf.batch(model,1,0)) && is_err(tf.batch(model,1,4097)),"page count");
     test.expect(is_err(tf.batch_open(full,[])) && is_err(tf.batch_open(full,[5])),"invalid prompt");
@@ -179,21 +182,27 @@ fn test_decoder_round_limits() -> result<unit> {
     test.expect(is_err(tf.batch_step(last,[(z,0)])),"full context");
     trials(|n| {
         let value = draw(n,1)%5;
-        test.expect(is_err(tf.batch_step(third,[(a,value),(b,1),(c,2)])),"shared tail budget");
-        test.expect(is_err(tf.batch_step(second,[(b,value),(a,5+n%100)])),"token range");
-        test.expect(is_err(tf.batch_step(second,[(a,value),(a,value)])),"duplicate token");
-        test.expect(is_err(tf.batch_sample(second,[(a,n),(a,1)],1,1f64,1f64)),"duplicate sample");
-        test.expect(is_err(tf.batch_step(second,[(a,value),(c,1)])),"unknown request");
-        let alone = tf.batch_close(second,b)?;
-        test.expect(is_err(tf.batch_close(alone,b)) && is_err(tf.batch_fork(alone,b)),"cancelled ID");
-        test.expect(is_err(tf.batch_length(alone,b)),"cancelled length");
-        test.equal(tf.batch_logits(second,a)?,before);
-        let filled = tf.batch_step(second,[(a,value),(b,0)])?;
+        let local = tf.create(tf.Config(5,5,4,1,1,6,0f64),draw(n,2)%65536)?;
+        let (start,left) = tf.batch_open(tf.batch(local,2,2)?,[n%5])?;
+        let (second,right) = tf.batch_fork(start,left)?;
+        let (third,extra) = tf.batch_fork(second,left)?;
+        let before = tf.batch_logits(start,left)?;
+        test.equal(tf.batch_logits(third,extra)?,before);
+        test.expect(is_err(tf.batch_step(third,[(left,value),(right,1),(extra,2)])),"shared tail budget");
+        test.expect(is_err(tf.batch_step(second,[(right,value),(left,5+n%100)])),"token range");
+        test.expect(is_err(tf.batch_step(second,[(left,value),(left,value)])),"duplicate token");
+        test.expect(is_err(tf.batch_sample(second,[(left,n),(left,1)],1,1f64,1f64)),"duplicate sample");
+        test.expect(is_err(tf.batch_step(second,[(left,value),(extra,1)])),"unknown request");
+        let alone = tf.batch_close(second,right)?;
+        test.expect(is_err(tf.batch_close(alone,right)) && is_err(tf.batch_fork(alone,right)),"cancelled ID");
+        test.expect(is_err(tf.batch_length(alone,right)),"cancelled length");
+        test.equal(tf.batch_logits(second,left)?,before);
+        let filled = tf.batch_step(second,[(left,value),(right,0)])?;
         test.equal(tf.batch_info(filled),tf.BatchInfo(2,4,2,2,2,2,0));
-        test.expect(is_err(tf.batch_step(filled,[(b,value)])),"page exhaustion");
-        let recovered = tf.batch_step(tf.batch_close(filled,a)?,[(b,value)])?;
+        test.expect(is_err(tf.batch_step(filled,[(right,value)])),"page exhaustion");
+        let recovered = tf.batch_step(tf.batch_close(filled,left)?,[(right,value)])?;
         test.equal(tf.batch_info(recovered).allocated,2);
-        test.equal(tf.batch_length(recovered,b)?,3);
+        test.equal(tf.batch_length(recovered,right)?,3);
         ok(())
     })
 }
