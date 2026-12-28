@@ -1523,6 +1523,13 @@ tests check the first index of repeated high and low values, even
 when larger peaks fall just outside the window. The statistics tests
 swap the requested column order before submitting a short row.
 
+Run `python3 tools/contracts.py stdlib.math stdlib.math_f32 --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+Replay input 0 in `test_math_power_classes` for signed zero, infinity
+and NaN. A quiet NaN raised to zero must give one. A signaling NaN
+in the same expression must give a quiet NaN. The trials also compare
+the bit pattern of eight raised to the nearest double approximation
+of two thirds with the representable value just below four.
+
 Run `python3 tools/contracts.py stdlib.math stdlib.math_f32 --stage 2 --seed 1051537 --cases 512 --sdk-coverage --timeout 1200`.
 The [single-precision trials](../tests/contracts/stdlib/math_f32.rv)
 compare the result with a series evaluated in double precision near zero.

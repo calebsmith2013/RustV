@@ -736,6 +736,7 @@ Integrity	stdlib.math	test_math_exponentials	math.exp64 math.exp_m1_64 math.sinh
 Integrity	stdlib.math	test_math_inverse_angles	math.acos64 math.asin64 math.atan2_64	Compare complementary angles and signed quadrants up to the inverse domain endpoints
 Limits	stdlib.math	test_math_reduced_angles	math.sin64 math.cos64 math.tan64	Check the unit circle and reflection identities for large finite angles across exponent bands
 Integrity	stdlib.math	test_math_real_powers	math.pow64	Recover exact powers of two and check reciprocal and odd powers of generated bases
+Limits	stdlib.math	test_math_power_classes	math.pow math.pow64 math.bits math.bits64 math.from_bits math.from_bits64 math.is_nan math.is_nan64	Check quiet and signaling inputs, signed zero, reciprocal infinities and rounding next to one at extreme powers
 Limits	stdlib.math	test_math_closed_limits	math.clamp64	Preserve NaNs and require in-range idempotent results for arbitrary encodings
 Integrity	stdlib.math_f32	test_f32_logarithm_scales	math.ln math.log2 math.log10	Check normal and subnormal powers of two against scaled constants and reject negative inputs
 Limits	stdlib.math_f32	test_f32_exp_and_log_series	math.exp math.exp_m1 math.ln_1p math.ln	Compare near-zero results to independent series within one representable step and check extreme inputs

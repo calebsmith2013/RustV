@@ -644,6 +644,11 @@ fn test_math_scaled_norms() -> result<unit> {
         let finite = m.real(n%1024);
         test.expect(m.is_nan64(m.hypot64(finite,qnan)),"NaN and finite norm");
         test.expect(m.is_nan(m.hypot(m.narrow(qnan),m.narrow(finite))),"NaN single norm");
+        let signed = if n%2==0 { m.narrow(inf) } else { m.narrow(-inf) };
+        test.equal(m.hypot64(qnan,inf),inf);
+        test.equal(m.hypot64(-inf,qnan),inf);
+        test.equal(m.bits(m.hypot(signed,m.narrow(qnan))),0x7f800000);
+        test.equal(m.bits(m.hypot(m.narrow(qnan),signed)),0x7f800000);
         for exponent in [1, 572, 900, 1474, 2044, 1 + n % 2044] {
             let k = m.from_bits64(exponent << 52);
             test.equal(m.hypot64(-3f64*k, 4f64*k), 5f64*k);
@@ -943,6 +948,60 @@ fn test_math_real_powers() -> result<unit> {
     })
 }
 
+fn test_math_power_classes() -> result<unit> {
+    trials(|n| {
+        // Vary sign and payload independently of the quiet bit. Only the
+        // quiet NaNs allow x^0 and 1^y to return one.
+        let upper = (n & (1<<63)) | 0x7ff0000000000000 | (1+n%0x7ffffffffffff);
+        let lower = (n & (1<<31)) | 0x7f800000 | (1+n%0x3fffff);
+        let signal = m.from_bits64(upper);
+        let quiet = m.from_bits64(upper | (1<<51));
+        let single = m.from_bits(lower);
+        test.equal(m.pow64(quiet,-0f64),1f64);
+        test.equal(m.pow64(1f64,quiet),1f64);
+        test.equal(m.pow(m.from_bits(lower | (1<<22)),0f32),1f32);
+        for value in [m.pow64(signal,-0f64),m.pow64(1f64,signal),m.pow64(quiet,2f64)] {
+            test.expect(m.is_nan64(value),"expected NaN");
+            test.expect((m.bits64(value)&(1<<51))!=0,"signaling result");
+        }
+        for value in [m.pow(single,-0f32),m.pow(1f32,single)] {
+            test.expect(m.is_nan(value),"expected single NaN");
+            test.expect((m.bits(value)&(1<<22))!=0,"signaling single result");
+        }
+        let inf = m.from_bits64(0x7ff0000000000000);
+        let odd = m.real(1+2*(n%1024));
+        test.equal(m.bits64(m.pow64(-0f64,odd)),1<<63);
+        test.equal(m.pow64(-0f64,-odd),-inf);
+        test.equal(m.bits64(m.pow64(-inf,-odd)),1<<63);
+        test.equal(m.pow64(-inf,odd+1f64),inf);
+        // Even the closest neighbors of one round to zero or infinity
+        // at these exponents. The unit bases remain exact.
+        let huge = m.from_bits64((1086+n%961)<<52);
+        let below = m.from_bits64(0x3fefffffffffffff);
+        let above = m.from_bits64(0x3ff0000000000001);
+        test.equal(m.pow64(-1f64,huge),1f64);
+        test.equal(m.pow64(above,huge),inf);
+        test.equal(m.pow64(below,-huge),inf);
+        test.equal(m.bits64(m.pow64(-below,huge)),0);
+        test.equal(m.bits64(m.pow64(-above,-huge)),0);
+        // Multiplying the base exponent and dividing the power by the
+        // same power of two preserves the residual of 8^(2/3).
+        let scale = 1<<(n%9);
+        let base = m.from_bits64((1023+3*scale)<<52);
+        test.equal(m.bits64(m.pow64(base,(2f64/3f64)/m.real(scale))),0x400fffffffffffff);
+        // A power of two with odd exponent distinguishes integer, half
+        // and quarter products without a logarithm in the reference.
+        let j = n%128;
+        let odd_power = m.from_bits64((1024+2*j)<<52);
+        let step = m.from_bits64((1024+3*j)<<52);
+        test.equal(m.pow64(odd_power,-1f64),1f64/odd_power);
+        test.equal(m.pow64(odd_power,1.5f64),step*m.sqrt64(2f64));
+        let fourth = m.sqrt64(m.sqrt64(odd_power));
+        test.close64(m.pow64(odd_power,1.25f64)/(odd_power*fourth),1f64,4e-16f64);
+        ok(())
+    })
+}
+
 fn test_math_closed_limits() -> result<unit> {
     let nan = m.from_bits64(0xfff8000000000001);
     let infinity = m.from_bits64(0x7ff0000000000000);
@@ -1170,6 +1229,13 @@ fn test_math_class_limits() -> result<unit> {
 // highest finite exponent. Build the reference without converting via log.
 fn test_math_power_limits() -> result<unit> {
     trials(|n| {
+        // Half the least positive binary32 number rounds to even zero.
+        let half = 873<<52;
+        let bump = 1+n%65536;
+        test.equal(m.bits(m.narrow(m.from_bits64(half))),0);
+        test.equal(m.bits(m.narrow(m.from_bits64(half-bump))),0);
+        test.equal(m.bits(m.narrow(m.from_bits64(half+bump))),1);
+        test.equal(m.bits(m.narrow(-m.from_bits64(half+bump))),0x80000001);
         let word = n%2098;
         let power = m.real(word)-1074f64;
         let bits = if word<52 { 1<<word } else { (word-51)<<52 };
@@ -1225,6 +1291,13 @@ fn test_math_growth_limits() -> result<unit> {
         test.equal(m.sinh64(-beyond),-infinity);
         test.equal(m.exp64(-746f64-fraction),0f64);
         test.equal(m.exp_m1_64(-746f64-fraction),-1f64);
+        let qnan = m.from_bits64(0x7ff8000000000000|(n&0x7ffffffffffff));
+        test.expect(m.is_nan64(m.ln64(qnan)) && m.is_nan64(m.exp64(qnan)),"NaN log and exponential");
+        test.expect(m.is_nan(m.exp(m.narrow(qnan))),"NaN single exponential");
+        test.equal(m.bits(m.exp(90f32+m.narrow(fraction))),0x7f800000);
+        test.equal(m.bits(m.exp(-105f32-m.narrow(fraction))),0);
+        let drop = -0.5f64-m.real(n%257)/1024f64;
+        test.close64(1f64+m.exp_m1_64(drop),m.exp64(drop),2e-16f64);
         ok(())
     })
 }
@@ -1248,6 +1321,15 @@ fn test_math_angle_limits() -> result<unit> {
         test.close(short,single*m.pi()/180f32,1e-6f32);
         test.close64(m.degrees64(radians),angle,1e-13f64);
         test.close(m.degrees(short),single,0.0000611f32);
+        let special = m.from_bits64(0x7ff0000000000000 | (n&0x800fffffffffffff));
+        let (bad_s,bad_c) = m.sin_cos64(special);
+        test.expect(m.is_nan64(bad_s) && m.is_nan64(bad_c),"nonfinite angle");
+        test.expect(m.is_nan64(m.tan64(special)),"nonfinite tangent");
+        test.equal(m.atan2_64(a,a),m.pi64()/4f64);
+        let invalid = m.narrow(special);
+        let (small_s,small_c) = m.sin_cos(invalid);
+        test.expect(m.is_nan(small_s) && m.is_nan(small_c),"nonfinite single angle");
+        test.expect(m.is_nan(m.sin(invalid)) && m.is_nan(m.cos(invalid)),"nonfinite components");
         for input in [radians,a,-a] {
             let (s,c) = m.sin_cos64(input);
             test.expect(m.abs64(s)<=1f64 && m.abs64(c)<=1f64,"double outside unit interval");

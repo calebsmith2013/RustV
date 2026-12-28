@@ -4719,6 +4719,14 @@ within half a binary32 step. In `test_pcm_level_frames`, one nonzero
 sample gives an independent RMS reference for both its own frame and
 the whole signal. Include every channel in the denominator.
 
+In `test_math_power_classes`, scale the exponent of the base and
+divide the power by the same power of two. The product stays constant
+and preserves the error in the binary64 representation of 2/3. Test
+the last bit against the neighbor below four. Use `stdlib.host_values`
+for the clamp panic and `python3 tests/stages/integer_math.py` to check
+the diagnostic from a separate process.
+Run `python3 tools/contracts.py stdlib.math stdlib.math_f32 --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+
 Run `python3 tools/contracts.py stdlib.math --stage 2 --seed 1017553 --cases 1024 --sdk-coverage --timeout 1200`.
 Keep `stdlib.math_f32` in `EXTRA_MODULE_SUITES`. These trials name the
 single-precision functions and reach them directly. Testing a double
