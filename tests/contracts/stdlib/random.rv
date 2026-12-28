@@ -59,7 +59,25 @@ fn test_random_sampler_limits() -> result<unit> {
         test.equal(draw, rng.below(b,bound)?);
         test.expect(draw < bound, "generator limit");
     }
-    ok(())
+    trials(|n| {
+        let count = draw(n,0)%257;
+        test.equal(bytes.len(rng.bytes(count)?),count);
+        test.expect(is_err(rng.bytes(16777217+draw(n,1)%65536)),"entropy budget");
+        let start = if n==MAX_INT { n-1 } else { n };
+        test.equal(rng.int_between(start,start+1)?,start);
+        let generated = rng.int();
+        test.expect(is_err(rng.int_between(generated,generated)),"empty range");
+        let left = rng.hc128(some(n))?;
+        let right = rng.hc128(some(n))?;
+        test.expect(is_err(rng.below(left,0)),"empty range");
+        let bound = 1+(draw(n,2)%MAX_INT);
+        for limit in [bound,1,MAX_INT,1<<(n%64)] {
+            let value = rng.below(left,limit)?;
+            test.expect(value<limit,"out of range");
+            test.equal(value,rng.below(right,limit)?);
+        }
+        ok(())
+    })
 }
 
 fn test_random_generated_ranges() -> result<unit> {

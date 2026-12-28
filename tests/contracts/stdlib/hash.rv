@@ -67,7 +67,26 @@ fn test_hash_vectors() -> result<unit> {
     test.expect(hash.equal(b"abc",b"abc"),"identical bytes");
     test.expect(!hash.equal(b"abc",b"adc"),"different bytes");
     test.expect(!hash.equal(b"abc",b"abcd"),"different lengths");
-    ok(())
+    trials(|n| {
+        // Use the 1,025-byte reference above at every split, including
+        // empty updates. Compare slices taken across output blocks.
+        let data = hash_input(1025);
+        let split = n%1026;
+        let prefix = hash.update(hash.blake3(),data[..split]);
+        let full = hash.update(prefix,data[split..]);
+        let start = draw(n,0)%132;
+        let size = draw(n,1)%(132-start);
+        test.equal(hash.output(full,start,size)?,reference[start..start+size]);
+        test.expect(hash.equal(hash.digest(full),reference[..32]),"split vector");
+        test.expect(is_err(hash.output(full,0,16777217+n%1024)),"oversized output");
+        let key = hash.keyed(b"whats the Elvish word for friend")?;
+        let context = hash.derive_key("BLAKE3 2019-12-27 16:29:52 test vectors context");
+        test.equal(hash.digest(hash.update(hash.update(key,data[..split]),data[split..])),
+            hex"357dc55de0c7e382c900fd6e320acc04146be01db6a8ce7210b7189bd664ea69");
+        test.equal(hash.digest(hash.update(hash.update(context,data[..split]),data[split..])),
+            hex"effaa245f065fbf82ac186839a249707c3bddf6d3fdda22d1b95a3c970379bcb");
+        ok(())
+    })
 }
 
 // Check the complete, empty, truncated and changed buffers in both orders.
@@ -94,8 +113,10 @@ fn test_hash_equal_buffers() -> result<unit> {
 
 fn test_hash_snapshots() -> result<unit> {
     let data = hash_input(8193);
-    let base = hash.keyed(hash_input(32))?;
     trials(|n| {
+        let key = sample_bytes(n,33);
+        test.expect(is_err(hash.keyed(key[..31])) && is_err(hash.keyed(key)),"key length");
+        let base = hash.keyed(key[..32])?;
         let size = [0,1,63,64,65,1023,1024,1025,2048,3073,8193][n%11];
         let split = draw(n,1) % (size+1);
         let prefix = hash.update(base,data[..split]);
@@ -109,6 +130,27 @@ fn test_hash_snapshots() -> result<unit> {
 }
 
 fn test_hash_parallel_files() -> result<unit> {
+    trials(|n| {
+        let dir = fs.temporary()?;
+        let path = fs.join(dir.path,"sample");
+        let length = [0,1,63,64,65,1023,1024,1025,draw(n,0)%4097][n%9];
+        let data = sample_bytes(n,length);
+        io.with_writer(path,|out| io.write(out,data))?;
+        let recipe = hash.derive_key("RustV contract test");
+        let pool = hash.pool(1+draw(n,1)%3)?;
+        let baseline = hash.update(recipe,data);
+        let mapped = hash.mapped(recipe,path,pool)?;
+        let reader = io.open(path)?;
+        let at = draw(n,2)%(length+1);
+        let prefix = hash.update(recipe,io.read_exact(reader,at)?);
+        let streamed = hash.read(prefix,reader)?;
+        test.equal(hash.digest(mapped),hash.digest(baseline));
+        test.equal(hash.digest(streamed),hash.digest(baseline));
+        let offset = draw(n,3)%129;
+        test.equal(hash.output(mapped,offset,131-offset)?,hash.output(streamed,0,131)?[offset..]);
+        test.expect(is_err(hash.mapped(recipe,fs.join(dir.path,"missing"),pool)),"missing file");
+        ok(())
+    })?;
     let temp = fs.temporary()?;
     let file = fs.join(temp.path,"payload");
     let base = hash.derive_key("RustV contract test");
@@ -171,12 +213,12 @@ fn test_hash_output_windows() -> result<unit> {
 }
 
 fn test_hash_reader_offsets() -> result<unit> {
-    let temp = fs.temporary()?;
-    let file = fs.join(temp.path,"ranges");
-    let missing = fs.join(temp.path,"missing");
     let workers = hash.pool(2)?;
     let input = hash_input(327691);
     trials(|n| {
+        let temp = fs.temporary()?;
+        let file = fs.join(temp.path,"ranges");
+        let missing = fs.join(temp.path,"missing");
         // After an unaligned prefix, the first complete worker batch
         // ends at byte 131072. It needs at least one byte after it.
         let near = n%8 == 2;

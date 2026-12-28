@@ -56,7 +56,42 @@ fn test_identifier_generation() -> result<unit> {
     for code in text.codepoints(custom) { test.expect(code >= 97 && code <= 99, "outside alphabet"); }
     test.expect(ids.is_cuid1(ids.cuid1()?) && ids.is_cuid2(ids.cuid2()), "CUID round trip");
     test.expect(!ids.is_cuid1("") && !ids.is_cuid2("!"), "invalid CUID");
-    ok(())
+    trials(|n| {
+        let generated = ids.object_id();
+        let spelling = ids.object_text(generated);
+        test.equal(text.byte_len(spelling),24);
+        test.equal(ids.parse_object(spelling)?,generated);
+        test.expect(is_err(ids.parse_object(spelling[..n%24])),"short ObjectID");
+        let point = ids.ulid();
+        let label = ids.ulid_text(point);
+        test.equal(text.byte_len(label),26);
+        test.equal(ids.parse_ulid(label)?,point);
+        test.expect(is_err(ids.parse_ulid(label+"0")),"long ULID");
+        let seq = ids.sequence();
+        let mut previous = ids.next(seq)?;
+        for i in 0..(1+draw(n,0)%17) {
+            let current = ids.next(seq)?;
+            test.expect(current>previous,"unordered sequence");
+            previous = current;
+        }
+        let count = 1+n%127;
+        test.equal(text.byte_len(ids.nanoid(count)?),count);
+        let size = 2+draw(n,1)%25;
+        let alphabet = "abcdefghijklmnopqrstuvwxyz"[..size];
+        let tag = ids.nanoid_with(count,alphabet)?;
+        test.equal(text.byte_len(tag),count);
+        for code in text.codepoints(tag) { test.expect(code>=97 && code<97+size,"alphabet"); }
+        test.expect(is_err(ids.nanoid_with(count,alphabet+alphabet[size-1..])),"duplicate character");
+        let old = ids.cuid1()?;
+        let new_id = ids.cuid2();
+        test.expect(ids.is_cuid1(old) && ids.is_cuid2(new_id),"invalid generated ID");
+        // The legacy format permits punctuation after the initial c.
+        let pos = 1+draw(n,2)%(text.byte_len(old)-1);
+        test.expect(ids.is_cuid1(old[..pos]+"!"+old[pos+1..]),"legacy ASCII suffix");
+        test.expect(!ids.is_cuid1("!"+old[1..]),"missing CUID1 prefix");
+        test.expect(!ids.is_cuid2(new_id[..23]+"!"),"invalid CUID2 suffix");
+        ok(())
+    })
 }
 
 fn test_identifier_generated_limits() -> result<unit> {

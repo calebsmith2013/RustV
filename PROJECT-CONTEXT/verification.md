@@ -4412,6 +4412,13 @@ Use `--from-input 0 --cases 81` for all size and subset combinations in
 `test_graph_dense_limits`. In `test_graph_path_limits` a descending chain
 of n keys has a shortest path with n vertices. Closing it visits n+1 keys
 including the repeat. Keep the one-node loop in this sweep.
+Run `python3 tools/contracts.py stdlib.ids stdlib.uuid stdlib.random stdlib.hash --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+Keep CUID1 and CUID2 separate. The legacy predicate permits ASCII
+punctuation after the initial `c`. The newer one rejects punctuation.
+For UUIDs, derive the same value with a namespace name and its parsed
+UUID. Check output windows against the existing hash fixture, including
+the empty slice at its end.
+
 Run `python3 tools/contracts.py stdlib.ids stdlib.ids_sequence --stage 2 --from-input 0 --cases 275 --sdk-coverage --timeout 2400`.
 Keep the network bit and parser checks in `stdlib.ids`. The
 `ids_sequence` suite links `core/ids/ids.rv` and the `_suffix` function

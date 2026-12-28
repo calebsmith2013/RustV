@@ -2282,6 +2282,12 @@ length. Adjacent fields still use their own width rules.
 
 ## Check identifier encodings
 
+Run `python3 tools/contracts.py stdlib.ids stdlib.uuid stdlib.random stdlib.hash --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+Each draw shortens an ObjectID, extends a ULID and changes one
+character in a CUID. The tests also check that a generated sequence
+increases, that namespace names and numeric UUIDs agree and that
+streamed and mapped files produce identical digest bytes.
+
 Run `python3 tools/contracts.py stdlib.ids stdlib.ids_sequence --stage 2 --from-input 0 --cases 275`.
 The [identifier tests](../tests/contracts/stdlib/ids.rv) set one bit at
 a time and check the byte, printed digit and timestamp. They also check

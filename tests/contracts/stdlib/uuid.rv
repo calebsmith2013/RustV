@@ -18,6 +18,21 @@ fn test_uuid_interoperability() -> result<unit> {
     test.equal(u.unix_ms(u.parse("13814000-1dd2-11b2-8000-010203040506")?), some(0));
     test.equal(u.unix_ms(u.parse("00000000-0000-1000-8000-000000000000")?), none());
     trials(|n| {
+        let ns = u.namespace(["dns","Url","OID","x500"][n%4])?;
+        let parsed = u.namespace(u.hyphenated(ns))?;
+        test.equal(parsed,ns);
+        test.expect(is_err(u.namespace("missing-"+int_text(n))),"unknown name");
+        let name = sample_bytes(n,draw(n,1)%49);
+        for (id,copy,kind) in [(u.v3(ns,name),u.v3(parsed,name),"Md5"),(u.v5(ns,name),u.v5(parsed,name),"Sha1")] {
+            test.equal(id,copy);
+            test.equal(u.version_name(id),some(kind));
+            test.equal(u.variant(id),"RFC4122");
+            test.equal(u.unix_ms(id),none());
+        }
+        let zero = n%2==0;
+        let edge = if zero { u.nil() } else { u.max() };
+        test.equal(u.version_name(edge),some(if zero { "Nil" } else { "Max" }));
+        test.equal(u.simple(edge),text.repeat(if zero { "0" } else { "f" },32));
         let raw = sample_bytes(n, 16);
         let value = u.from_bytes(raw)?;
         test.equal(u.bytes(value), raw);
@@ -48,7 +63,35 @@ fn test_uuid_generators() -> result<unit> {
             test.equal(u.unix_ms(value), some(stamp.seconds*1000 + stamp.nanos/1000000));
         }
     }
-    ok(())
+    trials(|n| {
+        let tag = sample_bytes(n,7);
+        let id = tag[..6];
+        test.expect(is_err(u.v1_with_node(tag[..n%6])) && is_err(u.v6_with_node(tag)),"invalid node width");
+        let other = u.random_node();
+        test.equal(bytes.len(other),6);
+        for peer in [id,other] {
+            for (value,version) in [(u.v1_with_node(peer)?,1),(u.v6_with_node(peer)?,6)] {
+                test.equal(u.node(value),some(peer));
+                test.equal(u.version(value),version);
+                test.equal(u.variant(value),"RFC4122");
+            }
+        }
+        let batch = [u.v1(),u.v4(),u.v6(),u.v7()];
+        let start = draw(n,1)%4;
+        for i in 0..4 {
+            let pos = (i+start)%4;
+            let value = batch[pos];
+            test.equal(u.version(value),[1,4,6,7][pos]);
+            test.equal(u.variant(value),"RFC4122");
+            let time = u.timestamp(value);
+            test.equal(is_some(time),pos!=1);
+            if let some(stamp) = time {
+                test.expect(stamp.nanos<1000000000,"invalid nanoseconds");
+                test.equal(u.unix_ms(value),some(stamp.seconds*1000+stamp.nanos/1000000));
+            } else { test.equal(u.unix_ms(value),none()); }
+        }
+        ok(())
+    })
 }
 
 fn test_uuid_node_and_namespace_bounds() -> result<unit> {
