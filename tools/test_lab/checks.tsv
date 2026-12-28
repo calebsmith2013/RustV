@@ -2563,3 +2563,6 @@ Integrity	compiler.alias_requirements	test_alias_slots	compiler.alias_slots	Pres
 Integrity	compiler.alias_requirements	test_alias_checks	compiler.alias_checks	Check bounds at the correct argument location without following caller-owned slots.
 Integrity	compiler.generics	test_declared_requirements	compiler.declared_requirements	Collect bounds inside the declaration header while excluding fields and nested arguments.
 Integrity	compiler.generics	test_header_parameters	compiler.header_parameters	Keep dimension bounds and preserve the declared graph slots for trait applications.
+Integrity	compiler.use_requirements	test_requirement_target	compiler.requirement_target	Resolve SDK type owners while preserving package imports, reserved names and generic alias templates.
+Integrity	compiler.use_requirements	test_application_arguments	compiler.application_arguments	Instantiate shapes in source order, preserving unknown parameters and positions through partial input.
+Integrity	compiler.use_requirements	test_requirement_checks	compiler.requirement_checks	Apply every bound in source order to inferred and explicit type arguments with matching diagnostic positions.

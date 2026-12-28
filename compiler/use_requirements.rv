@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+eq enum RequirementTarget { External, Missing(text), Library(text), Local(bool) }
+
+// A package may reuse a library name. Only registered SDK imports go
+// through the catalog. A generic alias template cannot supply its own
+// arguments until the enclosing type parameters have been bound.
+fn requirement_target(option<text> owner, bool generic, bool active,
+                      fn(text) -> option<text> resolve) -> RequirementTarget {
+    if let some(module) = owner {
+        if let some(name) = resolve(module) { return RequirementTarget::Library(name); }
+        if module=="lantern" {
+            return RequirementTarget::Missing("unknown type module lantern\n  = add `use lantern;` at the top of this file");
+        }
+        return RequirementTarget::External;
+    }
+    RequirementTarget::Local(!generic || active)
+}
+
+// Shape offsets start at the opening angle bracket. Preserve argument
+// order, including partial graph work if parsing stops at a malformed
+// argument. Zero is the inference graph's unknown type.
+fn application_arguments(int site, int count, int parameters,
+                         fn(int) -> option<int> parameter,
+                         mut fn(list<int>) -> option<(int,int)> instantiate)
+                         -> option<(list<int>,list<int>)> {
+    let slots = [for i in 0..parameters { option_unwrap_or(parameter(i),0) }];
+    let mut args = list<int>();
+    let mut positions = list<int>();
+    for i in 0..count {
+        let (offset,id) = instantiate(slots)?;
+        push(args,id);
+        push(positions,site+1+offset);
+    }
+    some((args,positions))
+}
+
+// Literal collections have one site for all arguments. Explicit type
+// applications locate each argument separately. Keep repeated bounds on
+// a single slot and skip absent arguments in incomplete applications.
+fn requirement_checks(int site, int count, fn(int) -> int slot,
+                      fn(int) -> option<int> argument, list<int> positions,
+                      mut fn(int,int,int) -> unit apply) {
+    for key in 0..count {
+        let index = slot(key);
+        let some(id) = argument(index) else { continue; };
+        let pos = if index<list_len(positions) { positions[index] } else { site };
+        apply(pos,id,key);
+    }
+}

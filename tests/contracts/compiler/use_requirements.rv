@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_requirement_target() -> result<unit> {
+    trials(|n| {
+        let local = "owner"+int_text(n);
+        let lookup = |name| if name==local { some("time") } else { none() };
+        test.equal(requirement_target(some(local),true,false,lookup),RequirementTarget::Library("time"));
+        test.equal(requirement_target(some("time"),false,false,lookup),RequirementTarget::External);
+        test.equal(requirement_target(some("lantern"),false,true,lookup),
+            RequirementTarget::Missing("unknown type module lantern\n  = add `use lantern;` at the top of this file"));
+        test.equal(requirement_target(some("lantern"),true,true,|name| some(name)),
+                   RequirementTarget::Library("lantern"));
+        test.equal(requirement_target(none(),false,false,lookup),RequirementTarget::Local(true));
+        test.equal(requirement_target(none(),true,true,lookup),RequirementTarget::Local(true));
+        test.equal(requirement_target(none(),true,false,lookup),RequirementTarget::Local(false));
+        ok(())
+    })
+}
+
+fn test_application_arguments() -> result<unit> {
+    trials(|n| {
+        let start = n%251;
+        let count = n%7+1;
+        let mut seen = list<list<int>>();
+        let actual = application_arguments(start,count,3,|i| {
+            if i==1 { return none(); }
+            some(start+i+1)
+        },|slots| {
+            push(seen,slots);
+            some((list_len(seen)*3,slots[0]))
+        });
+        let args = [for i in 0..count { start+1 }];
+        let positions = [for i in 0..count { start+4+3*i }];
+        test.equal(actual,some((args,positions)));
+        test.equal(seen,[for i in 0..count { [start+1,0,start+3] }]);
+        let mut at = 0;
+        let partial = application_arguments(start,count+1,0,|i| none(),|slots| {
+            at+=1;
+            if at>count { return none(); }
+            some((at,list_len(slots)))
+        });
+        test.equal(at,count+1);
+        test.equal(partial,none::<(list<int>,list<int>)>());
+        test.equal(application_arguments(start,0,0,|i| none(),|slots| none()),some((list<int>(),list<int>())));
+        ok(())
+    })
+}
+
+fn test_requirement_checks() -> result<unit> {
+    trials(|n| {
+        let start = n%4096;
+        let slots = [1,0,1,8,2];
+        let arg = |i| if i<3 { some(n) } else { none() };
+        let mut seen = list<(int,int,int)>();
+        requirement_checks(start,5,|key| slots[key],arg,[start+2,start+6],|pos,id,key| {
+            push(seen,(pos,id,key));
+        });
+        test.equal(seen,[(start+6,n,0),(start+2,n,1),(start+6,n,2),(start,n,4)]);
+        let mut literal = list<(int,int,int)>();
+        requirement_checks(start,3,|key| key,|i| some(i),[],|pos,id,key| {
+            push(literal,(pos,id,key));
+        });
+        test.equal(literal,[(start,0,0),(start,1,1),(start,2,2)]);
+        ok(())
+    })
+}
