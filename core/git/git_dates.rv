@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Parse fully specified reflog instants without consulting the system
+// clock. Local dates and relative times need the repository's time zone.
+use std text as utf8;
+
+// Read exactly two decimal digits. The sentinel for missing input also
+// fails the range checks, so partial times never become valid dates.
+fn _log_pair(text value, int at) -> option<int> {
+    let first = text_byte_at(value,at);
+    let last = text_byte_at(value,at+1);
+    if first<48 || first>57 || last<48 || last>57 { return none(); }
+    some((first-48)*10+(last-48))
+}
+
+// Accept explicit UTC and signed HH, HHMM or HH:MM offsets. The native
+// reader reserves -1 minute for an omitted zone. Defer that spelling.
+fn _log_zone(text value, mut int at) -> option<(bool,int)> {
+    if text_byte_at(value,at)==32 { at+=1; }
+    let sign = text_byte_at(value,at);
+    if sign!=43 && sign!=45 {
+        let name = utf8.upper(value[at..]);
+        if name=="Z" || name=="UTC" || name=="GMT" { return some((false,0)); }
+        return none();
+    }
+    let hour = _log_pair(value,at+1)?;
+    at+=3;
+    let mut minute = 0;
+    if at<utf8.byte_len(value) {
+        if text_byte_at(value,at)==58 { at+=1; }
+        minute=_log_pair(value,at)?;
+        at+=2;
+    }
+    if at!=utf8.byte_len(value) || hour>23 || minute>59 { return none(); }
+    let seconds = hour*3600+minute*60;
+    if sign==45 && seconds==60 { return none(); }
+    some((sign==45,seconds))
+}
+
+// Calendar dates use the same Gregorian rules as the time module.
+// Keep the repository reader's range through 2099, including numeric
+// timestamps after the last signed 32-bit second.
+fn _reflog_date(text value) -> option<int> {
+    if let some(seconds) = utf8.parse_u64(value) {
+        if seconds<=2147483647 { return some(seconds); }
+        if seconds<=4102444799 && utf8.ascii_digits(value) { return some(seconds); }
+        return none();
+    }
+    if utf8.byte_len(value)<17 || utf8.byte_len(value)>26 { return none(); }
+    let sep = text_byte_at(value,10);
+    if sep!=84 && sep!=116 && sep!=32 { return none(); }
+    if text_byte_at(value,4)!=45 || text_byte_at(value,7)!=45 || text_byte_at(value,13)!=58 {
+        return none();
+    }
+    let year = _log_pair(value,0)?*100+_log_pair(value,2)?;
+    if year<1970 || year>2099 { return none(); }
+    let days = _day_number(year,_log_pair(value,5)?,_log_pair(value,8)?)?;
+    let hour = _log_pair(value,11)?;
+    let minute = _log_pair(value,14)?;
+    let mut at = 16;
+    let mut second = 0;
+    if text_byte_at(value,at)==58 {
+        second=_log_pair(value,at+1)?;
+        at+=3;
+    }
+    if hour>23 || minute>59 || second>59 { return none(); }
+    let (west,offset) = _log_zone(value,at)?;
+    let local = (days-_year_start(1970))*86400+hour*3600+minute*60+second;
+    if west { return some(local+offset); }
+    if offset>local { return none(); }
+    some(local-offset)
+}

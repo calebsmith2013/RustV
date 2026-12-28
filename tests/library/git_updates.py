@@ -295,7 +295,7 @@ def exercise(app, work):
     git(objects, "worktree", "remove", str(sibling))
     git(objects, "branch", "-D", "logged")
 
-    # Numeric date selectors share the branch log. Use deliberately
+    # Dated selectors share the branch log. Use deliberately
     # unordered timestamps so sorting by date produces the wrong answer.
     git(objects, "branch", "timeline", seed)
     history = objects / ".git/logs/refs/heads/timeline"
@@ -309,6 +309,11 @@ def exercise(app, work):
                            (1600000000, b"=plain"), (1700000000, b"-")]:
         assert read(f"timeline@{{{when}}}", "dir/é 7") == contents
     assert read("timeline@{1500000000}~", "dir/é 7") == b"-"
+    for date in ("2017-07-14T02:40:00Z", "2017-07-14 08:25:00 +0545",
+                 "2017-07-13 23:10:00-03:30", "2017-07-14 02:40 UTC", "2023-11-14T22:13:19Z"):
+        assert read("timeline@{" + date + "}:dir", "é 7") == b"=plain", date
+    for date in ("2017-07-14T02:39:59Z", "2023-11-14T22:13:20Z", "2147483648"):
+        assert read("timeline@{" + date + "}", "dir/é 7") == b"-", date
     git(objects, "branch", "-D", "timeline")
 
     # Message selectors use the RustV history walk. Check the resulting

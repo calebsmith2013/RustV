@@ -4042,7 +4042,7 @@ fn test_git_timestamp_selection() -> result<unit> {
         test.equal(_reflog_at(log,100000000),none::<bytes>());
         test.equal(_reflog_at(log,100000001),some(ida));
         test.equal(_reflog_at(log,2147483647),some(idc));
-        test.equal(_reflog_at(log,2147483648),none::<bytes>());
+        test.equal(_reflog_at(log,2147483648),some(idc));
         test.equal(_reflog_at(b"",tick),none::<bytes>());
         let negative = encoding.bytes(entry+row(b,c,"-9223372036854775808"));
         test.equal(_reflog_at(negative,tick),some(idc));
@@ -4057,7 +4057,8 @@ fn test_git_timestamp_selection() -> result<unit> {
         test.equal(_revision_selector("HEAD"+selector,current,|s| none(),history),some(c+"^"));
         test.equal(_revision_selector(selector,current,|s| none(),history),some(b+"^"));
         test.equal(_revision_selector("main"+selector,current,|s| none(),history),some(b+"^"));
-        test.equal(_revision_selector("main@{2147483648}",current,|s| none(),history),none::<text>());
+        test.equal(_revision_selector("main@{2147483648}",current,|s| none(),history),some(c));
+        test.equal(_revision_selector("main@{2017-07-14 02:40 UTC}^",current,|s| none(),history),some(c+"^"));
         ok(())
     })
 }
@@ -4163,6 +4164,36 @@ fn test_git_message_walk() -> result<unit> {
         });
         test.equal(order,some(b"c"));
         test.equal(_message_walk([b"t"],|id| some(_MessageEntry::Commit(age,false,[id]))),none::<bytes>());
+        ok(())
+    })
+}
+
+fn test_git_reflog_date() -> result<unit> {
+    trials(|n| {
+        let second = n%60;
+        let suffix = int_text(100+second)[1..];
+        let expected = some(1500000000+second);
+        for stamp in ["2017-07-14T02:40:"+suffix+"Z","2017-07-14 02:40:"+suffix+" UTC",
+                      "2017-07-14T08:25:"+suffix+"+05:45","2017-07-13 23:10:"+suffix+" -0330",
+                      "2017-07-14T00:40:"+suffix+"-02"] {
+            test.equal(_reflog_date(stamp),expected);
+            let selector = "logs@{"+stamp+"}:dir";
+            test.equal(_directory_split(selector),some(text.byte_len(selector)-4));
+        }
+        test.equal(_reflog_date("2017-07-14 02:40 GMT"),some(1500000000));
+        test.equal(_reflog_date("2038-01-19T03:14:08Z"),some(2147483648));
+        test.equal(_reflog_date("2000-02-29T00:00:00Z"),some(951782400));
+        test.equal(_reflog_date("1970-01-01T00:00Z"),some(0));
+        test.equal(_reflog_date("2099-12-31T23:59:59Z"),some(4102444799));
+        test.equal(_reflog_date(int_text(2147483648+second)),some(2147483648+second));
+        for invalid in ["","yesterday","999999999999","4102444800","2017/07/14T02:40Z",
+                        "2017-07-14 02:40:00","2017-07-14 02:40:00.0Z","2017-07-14T02:40:00-00:01",
+                        "2017-02-29T12:15Z","1970-01-01T00:00+01","2100-01-01T00:00Z",
+                        "2000-12-31T24:00Z","2000-01-01T13:60Z","2000-01-01T00:00:60Z",
+                        "2017-07-14T10:40+24","2017-07-14T10:40+03:60","2017-07-14T10:40+01:",
+                        "2017-07-14T10:40+01:4a","2017-07-14T10:40-01:00x","2017-07-14T0é:00Z"] {
+            test.equal(_reflog_date(invalid),none::<int>());
+        }
         ok(())
     })
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Read common revision expressions over raw commits and trees. Dates,
+// Read common revision expressions over raw commits and trees. Relative dates,
 // incomplete object inventories and diagnostics stay with the provider.
 use std bytes as buf;
 use std encoding;
@@ -152,7 +152,7 @@ fn _reflog_row(bytes data, int end) -> option<(int,bytes,int,bool,int)> {
 // before the entire history selects the oldest available new ID.
 fn _reflog_at(bytes data, int position) -> option<bytes> {
     let mut end = buf.len(data);
-    if end>2097152 || position>2147483647 || buf.contains(data,0) { return none(); }
+    if end>2097152 || buf.contains(data,0) { return none(); }
     let by_time = position>100000000;
     let mut index = 0;
     while end>0 {
@@ -220,8 +220,7 @@ fn _revision_selector(text expression, fn(text) -> result<option<(text,_RefTarge
         return some(from+rest);
     }
     let upstream = kind=="u" || kind=="upstream";
-    let position = if upstream { 0 } else { utf8.parse_u64(kind)? };
-    if position>2147483647 { return none(); }
+    let position = if upstream { 0 } else { _reflog_date(kind)? };
     let keys = if name=="" { ["HEAD"] } else { _revision_refs(name) };
     for key in keys {
         let ok(value) = read(key) else { return none(); };

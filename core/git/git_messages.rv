@@ -44,16 +44,16 @@ fn _message_revision(mut text name, fn(text) -> option<bytes> resolve,
     }
 }
 
-// A colon in a search group belongs to its pattern. Colons in a path
-// are literal once the first separator outside such a group is found.
+// Colons in search patterns and reflog dates belong to their group.
+// After the first separator, colons in a path are literal.
 fn _directory_split(text expression) -> option<int> {
     let data = encoding.bytes(expression);
     let end = buf.len(data);
     let mut i = 0;
     while i<end {
         if byte_at(data,i)==58 { return some(i); }
-        if byte_at(data,i)==94 && end-i>=3 && data[i..i+3]==b"^{/" {
-            i+=3;
+        if end-i>=2 && (data[i..i+2]==b"@{" || data[i..i+2]==b"^{") {
+            i+=2;
             while i<end && byte_at(data,i)!=125 { i+=1; }
             if i==end { return none(); }
         }

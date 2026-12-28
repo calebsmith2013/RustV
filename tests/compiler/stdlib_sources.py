@@ -98,7 +98,7 @@ def main():
     assert {"lfs.sync", "lfs.sync_https"} <= set(functions["lfs"]["rustv"])
     assert {"lfs.checkout_step", "lfs.checkout_step_https", "lfs.checkout_step_ssh"} <= set(functions["lfs"]["rustv"])
     readers = {path.stem for path in (docs_api.ROOT / "core/git").glob("*.rv")}
-    assert sorted(contracts.COMPANIONS["stdlib.git"]) == sorted(readers)
+    assert sorted(contracts.COMPANIONS["stdlib.git"]) == sorted(readers | {"calendar"})
     assert "git.status_report" in functions["git"]["rustv"]
     assert {"git.commit", "git.head_commit", "git.blob", "git.snapshot_text", "git.sha256_checkout"} <= set(functions["git"]["rustv"])
     assert {"git.open", "git.https_credentials", "git.clone", "git.clone_public",

@@ -40,7 +40,8 @@ def lantern_sources(root=ROOT):
 # contracts use the same ordered inputs to include private readers.
 GIT_TREE = (
     "git_tree", "git_worktrees", "git_transport", "git_update", "git_status", "git_ancestry", "git_commit",
-    "git_index", "git_tag", "git_wildmatch", "git_config", "git_locations", "git_reference", "git_revision", "git_messages", "git_storage", "git_pack",
+    "git_index", "git_tag", "git_wildmatch", "git_config", "git_locations", "git_reference", "git_revision", "git_messages",
+    "calendar", "git_dates", "git_storage", "git_pack",
 )
 GIT_HISTORY = ("git_records", "git_history")
 FILE_TIME_SOURCES = [core_source(name) for name in ("calendar", "utc", "entry_times")]
