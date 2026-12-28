@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std regex;
+use std encoding;
 use std fs;
 use std io;
 use std bytes;
@@ -21,15 +22,14 @@ fn test_regex_literals() -> result<unit> {
 }
 
 fn test_regex_template_boundaries() -> result<unit> {
-    let pattern = regex.compile("(?P<id>[0-9]+)")?;
-    test.equal(regex.replace(pattern, "1/23", "$$${id}", 0, false), "$1/$23");
-    test.equal(regex.replace(pattern, "1/23", "$1-${id}-$0", 1, true), "$1-${id}-$0/23");
-    test.equal(regex.replace(pattern, "4", "$missing", 0, false), "");
-    test.equal(regex.replace(pattern, "4", "${id", 0, false), "${id");
-    let rule = regex.compile_bytes("(?P<id>[0-9]+)", false, false, false)?;
-    test.equal(regex.replace_bytes(rule, b"12", hex"247bff7d2431", 0, false), hex"247bff7d3132");
     trials(|n| {
+        let pattern = regex.compile("(?P<id>[0-9]+)")?;
+        let rule = regex.compile_bytes("(?P<id>[0-9]+)", false, false, false)?;
         let word = int_text(n);
+        let raw = encoding.bytes(word);
+        let template = hex"247bff7d2431";
+        test.equal(regex.replace_bytes(rule,raw,template,0,false),bytes.concat(hex"247bff7d",raw));
+        test.equal(regex.replace_bytes(rule,raw,template,0,true),template);
         let count = (n % 11) * 2;
         let dollars = text.repeat("$", count);
         test.equal(regex.replace(pattern, word, dollars + "$id", 0, false), text.repeat("$", count / 2) + word);
@@ -41,7 +41,15 @@ fn test_regex_template_boundaries() -> result<unit> {
         let out = regex.replace(pattern, word, data, 0, false);
         test.expect(text.byte_len(out) <= (text.byte_len(word) + 1) * text.byte_len(data), "capture expansion");
         ok(())
-    })
+    })?;
+    let pattern = regex.compile("(?P<id>[0-9]+)")?;
+    test.equal(regex.replace(pattern, "1/23", "$$${id}", 0, false), "$1/$23");
+    test.equal(regex.replace(pattern, "1/23", "$1-${id}-$0", 1, true), "$1-${id}-$0/23");
+    test.equal(regex.replace(pattern, "4", "$missing", 0, false), "");
+    test.equal(regex.replace(pattern, "4", "${id", 0, false), "${id");
+    let rule = regex.compile_bytes("(?P<id>[0-9]+)", false, false, false)?;
+    test.equal(regex.replace_bytes(rule, b"12", hex"247bff7d2431", 0, false), hex"247bff7d3132");
+    ok(())
 }
 
 fn test_regex_named_captures() -> result<unit> {
@@ -230,12 +238,12 @@ fn test_regex_generated_language() -> result<unit> {
 // Empty text matches advance by one complete scalar. The byte engine
 // also accepts arbitrary octets and may match inside a UTF-8 sequence.
 fn test_regex_empty_and_pair_offsets() -> result<unit> {
-    let empty = regex.compile("")?;
-    let pair = regex.compile("(?s)(.)(.?)")?;
-    let raw = regex.compile_bytes("",false,false,false)?;
-    let raw_dot = regex.compile_bytes("(?-u:.)",false,false,true)?;
-    let alphabet = ["a","$","é","\u{301}","雪","🌱","\n","\r","\0","\u{10ffff}"];
     trials(|n| {
+        let empty = regex.compile("")?;
+        let pair = regex.compile("(?s)(.)(.?)")?;
+        let raw = regex.compile_bytes("",false,false,false)?;
+        let raw_dot = regex.compile_bytes("(?-u:.)",false,false,true)?;
+        let alphabet = ["a","$","é","\u{301}","雪","🌱","\n","\r","\0","\u{10ffff}"];
         let length = n % 19;
         let parts = [for i in 0..length { alphabet[draw(n,i) % list_len(alphabet)] }];
         let input = text_join(parts,"");
@@ -334,23 +342,11 @@ fn test_regex_counted_runs() -> result<unit> {
 }
 
 fn test_regex_record_stream() -> result<unit> {
-    let temp = fs.temporary()?;
-    let file = fs.join(temp.path,"stream");
-    let dest = fs.join(temp.path,"result");
-    let pattern = regex.compile_bytes("(?P<x>a+)",true,false,false)?;
-    io.with_writer(file, |out| io.write(out,b"untouched"))?;
-    io.with_writer(dest, |out| io.write(out,b"old"))?;
-    let closed = io.open(file)?;
-    io.close(closed)?;
-    let failed = io.stage(dest)?;
-    let invalid = regex.replace_records(pattern,closed,failed,256,b"",0,false);
-    test.equal(invalid, err("expected a byte delimiter"));
-    test.expect(is_err(io.commit(failed)), "invalid delimiter invalidates staged output");
-    test.equal(io.read_all(io.open(dest)?,16)?,b"old");
-    let staged = io.stage(dest)?;
-    test.expect(is_err(regex.replace_records(pattern,closed,staged,10,b"",0,false)), "closed input");
-    test.expect(is_err(io.commit(staged)), "failed read invalidates staged output");
     trials(|n| {
+        let temp = fs.temporary()?;
+        let file = fs.join(temp.path,"stream");
+        let dest = fs.join(temp.path,"result");
+        let pattern = regex.compile_bytes("(?P<x>a+)",true,false,false)?;
         let sep = [0,10,13,255][n%4];
         let delimiter = option_ok_or(bytes.from_octets([sep]), "delimiter")?;
         let fields = [b"",b"aAA",b"a-a-a",b"no match",hex"8061c3",b"AAa1aa"];
@@ -383,7 +379,24 @@ fn test_regex_record_stream() -> result<unit> {
         let output = bytes.concat(bytes.join(expected,delimiter),b"!");
         test.equal(io.read_all(io.open(dest)?,1024)?,output);
         ok(())
-    })
+    })?;
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"stream");
+    let dest = fs.join(temp.path,"result");
+    let pattern = regex.compile_bytes("(?P<x>a+)",true,false,false)?;
+    io.with_writer(file, |out| io.write(out,b"untouched"))?;
+    io.with_writer(dest, |out| io.write(out,b"old"))?;
+    let closed = io.open(file)?;
+    io.close(closed)?;
+    let failed = io.stage(dest)?;
+    let invalid = regex.replace_records(pattern,closed,failed,256,b"",0,false);
+    test.equal(invalid, err("expected a byte delimiter"));
+    test.expect(is_err(io.commit(failed)), "invalid delimiter invalidates staged output");
+    test.equal(io.read_all(io.open(dest)?,16)?,b"old");
+    let staged = io.stage(dest)?;
+    test.expect(is_err(regex.replace_records(pattern,closed,staged,10,b"",0,false)), "closed input");
+    test.expect(is_err(io.commit(staged)), "failed read invalidates staged output");
+    ok(())
 }
 
 fn test_regex_ascii_shorthands() -> result<unit> {

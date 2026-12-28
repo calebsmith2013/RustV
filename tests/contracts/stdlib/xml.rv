@@ -7,6 +7,34 @@ use std test;
 use std text;
 
 fn test_xml_fragments() -> result<unit> {
+    trials(|n| {
+        let name = "r" + int_text(n);
+        let temp = fs.temporary()?;
+        let file = fs.join(temp.path,"events.xml");
+        let value = "雪" + int_text(n);
+        fs.create_text(file,f"<{name}>{value}&amp;<leaf/></{name}>")?;
+        let input = xml.open(file)?;
+        for (kind,want) in [("start",name),("text",value),("reference","amp"),("empty","leaf"),("end",name)] {
+            let some(event) = xml.next(input)? else { return err("missing XML event"); };
+            test.equal((event.kind,event.value),(kind,want));
+        }
+        test.expect(is_none(xml.next(input)?) && is_none(xml.next(input)?),"read past XML end");
+        let header = f"<!DOCTYPE {name} [<!ENTITY local ']> {n}'><!-- ]> -->]>";
+        test.equal(xml.elements(header + f"<{name}>&local;</{name}>")?, [name]);
+        test.expect(is_err(xml.elements("<!DOCTYPE" + text.repeat(" ",n%33) + ">")),
+                    "empty document type");
+        test.expect(is_err(xml.elements(f"<!DOCTYPE {name} [<!-- {n} ]>")), "unfinished subset");
+        let depth = n%50;
+        let begin = text.repeat("<a>",depth);
+        let finish = text.repeat("</a>",depth);
+        let elements = xml.elements(begin + "<leaf/>" + finish)?;
+        test.equal(list_len(elements),depth+1);
+        test.equal(elements[depth],"leaf");
+        test.expect(is_err(xml.elements(begin + "</wrong>" + finish)), "mismatched closing tag");
+        let data = sample_text(n);
+        if let ok(names) = xml.elements(data) { test.expect(list_len(names) <= text.byte_len(data), "expansion"); }
+        ok(())
+    })?;
     let declaration = "<!DOCTYPE r [<!ENTITY local ']> '><!-- ]> --><?p ]> ?>]>";
     test.equal(xml.elements(declaration + "<r>&local;</r>")?, ["r"]);
     for malformed in ["<!DOCTYPE>", "<!DOCTYPE    >", "<!DOCTYPE r [", "<!DOCTYPE r [<!-- x ]>"] {
@@ -26,24 +54,7 @@ fn test_xml_fragments() -> result<unit> {
         test.equal((event.kind,event.value),(kind,value));
     }
     test.expect(is_none(xml.next(input)?) && is_none(xml.next(input)?), "EOF");
-    trials(|n| {
-        let name = "r" + int_text(n);
-        let header = f"<!DOCTYPE {name} [<!ENTITY local ']> {n}'><!-- ]> -->]>";
-        test.equal(xml.elements(header + f"<{name}>&local;</{name}>")?, [name]);
-        test.expect(is_err(xml.elements("<!DOCTYPE" + text.repeat(" ",n%33) + ">")),
-                    "empty document type");
-        test.expect(is_err(xml.elements(f"<!DOCTYPE {name} [<!-- {n} ]>")), "unfinished subset");
-        let depth = n%50;
-        let begin = text.repeat("<a>",depth);
-        let finish = text.repeat("</a>",depth);
-        let elements = xml.elements(begin + "<leaf/>" + finish)?;
-        test.equal(list_len(elements),depth+1);
-        test.equal(elements[depth],"leaf");
-        test.expect(is_err(xml.elements(begin + "</wrong>" + finish)), "mismatched closing tag");
-        let data = sample_text(n);
-        if let ok(names) = xml.elements(data) { test.expect(list_len(names) <= text.byte_len(data), "expansion"); }
-        ok(())
-    })
+    ok(())
 }
 
 fn test_xml_generated_events() -> result<unit> {

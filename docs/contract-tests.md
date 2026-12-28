@@ -1204,6 +1204,12 @@ to compare case-insensitive byte ranges against every byte and check
 the exact bytes left after deleting matches. The Unicode tests also
 check the byte offsets around K and ſ with Unicode mode on and off.
 
+Run `python3 tools/contracts.py stdlib.regex stdlib.toml stdlib.json_limits stdlib.csv_records stdlib.xml --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+The byte replacement test keeps the invalid byte and compares the
+expanded capture with the original digits. The XML test checks the
+element name, text, entity reference, empty child and closing tag in
+order. Two more reads must both return `none()`.
+
 Run `python3 tools/contracts.py stdlib.regex --stage 2 --from-input 0 --cases 256`
 to visit each byte with ASCII digit, whitespace and word classes and
 their complements. The [regex tests](../tests/contracts/stdlib/regex.rv)

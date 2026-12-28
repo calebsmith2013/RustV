@@ -198,10 +198,10 @@ fn test_toml_documents() -> result<unit> {
 }
 
 fn test_toml_integer_limits() -> result<unit> {
-    let key = toml.query("k")?;
-    let base = toml.document("k = 0 # count\n")?;
-    let boundary = 1 << 63;
     trials(|n| {
+        let key = toml.query("k")?;
+        let base = toml.document("k = 0 # count\n")?;
+        let boundary = 1 << 63;
         let near = boundary - 1 + n%3;
         for number in [n,near] {
             let digits = int_text(number);
@@ -255,9 +255,9 @@ fn test_toml_depth_limits() -> result<unit> {
 }
 
 fn test_toml_edit_snapshots() -> result<unit> {
-    let rows = toml.query("rows")?;
-    let dot = toml.query(".")?;
     trials(|n| {
+        let rows = toml.query("rows")?;
+        let dot = toml.query(".")?;
         let eol = if n & 1 == 0 { "\r\n" } else { "\n" };
         let prefix = "# header 🌱" + eol + "rows = [";
         let suffix = "] # unchanged" + eol + "note='end'" + if n & 2 == 0 { eol } else { "" };
@@ -290,8 +290,8 @@ fn test_toml_edit_snapshots() -> result<unit> {
 }
 
 fn test_toml_calendar_and_strings() -> result<unit> {
-    let key = toml.query("when")?;
     trials(|n| {
+        let key = toml.query("when")?;
         let year = 2000 + n%400;
         let leap = year%4 == 0 && (year%100 != 0 || year%400 == 0);
         let date = int_text(year) + "-02-29";
@@ -468,11 +468,11 @@ fn test_toml_query_recovery() -> result<unit> {
 }
 
 fn test_toml_offset_bounds() -> result<unit> {
-    let when = toml.query("when")?;
-    let s = toml.query("s")?;
-    let value = toml.query("value")?;
-    let controls = option_ok_or(text.from_codepoints([8,12]),"control scalars")?;
     trials(|n| {
+        let when = toml.query("when")?;
+        let s = toml.query("s")?;
+        let value = toml.query("value")?;
+        let controls = option_ok_or(text.from_codepoints([8,12]),"control scalars")?;
         // Sweep every minute in both directions with 1,440 consecutive inputs.
         let hours = n%1440/60;
         let minutes = n%60;

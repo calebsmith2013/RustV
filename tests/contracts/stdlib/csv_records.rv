@@ -408,12 +408,12 @@ fn test_csv_typed_cursor() -> result<unit> {
 // Cross the buffered writer boundary inside a UTF-8 character and a
 // quoted binary field. Check the index independently of the seek reader.
 fn test_csv_buffered_index_output() -> result<unit> {
-    let tmp = fs.temporary()?;
-    let file = fs.join(tmp.path,"rows.csv");
-    let index = fs.join(tmp.path,"rows.idx");
-    let mut spec = csv.dialect();
-    spec.headers = false;
     trials(|n| {
+        let tmp = fs.temporary()?;
+        let file = fs.join(tmp.path,"rows.csv");
+        let index = fs.join(tmp.path,"rows.idx");
+        let mut spec = csv.dialect();
+        spec.headers = false;
         let size = match n {
             0 { 8188 } 1 { 8190 } 2 { 8192 } 7 { 16383 }
             _ { 8192*(1+n%2)+draw(n,0)%41-20 }

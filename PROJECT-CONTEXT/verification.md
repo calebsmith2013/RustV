@@ -524,6 +524,12 @@ the reference calculation. Keep the Kelvin sign and long s in
 `test_regex_unicode_fold_offsets` to distinguish ASCII from Unicode folds
 in the direct and SDK copies of `core/regex/regex_unicode.rv`.
 
+Run `python3 tools/contracts.py stdlib.regex stdlib.toml stdlib.json_limits stdlib.csv_records stdlib.xml --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+In `test_regex_template_boundaries`, the invalid byte in the braced
+name stays literal. Only the following numbered capture expands.
+`test_xml_fragments` opens a new file per input so the initial read,
+the five events and both reads after the last tag share one cursor.
+
 Run `python3 tools/contracts.py stdlib.regex --stage 2 --from-input 0 --cases 256 --sdk-coverage --timeout 2400`.
 In `test_regex_ascii_shorthands`, keep the non-ASCII whitespace, digit
 and invalid byte after the test byte. Check complements against the

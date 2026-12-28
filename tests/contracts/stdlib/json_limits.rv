@@ -40,6 +40,8 @@ fn test_json_surrogate_chunks() -> result<unit> {
         test.equal((first, json.offset(rest), json.buffered(rest)), (value, 14, 5));
         let some((last, end)) = json.next(rest)? else { return err("missing null"); };
         test.expect(json.is_null(last), "extra record");
+        test.expect(json.is_null(json.parse(json.encode(last))?), "null did not survive round trip");
+        test.expect(!json.is_null(json.parse(escaped)?), "string became null");
         test.equal((json.offset(end), json.buffered(end)), (19, 0));
         test.equal((json.offset(chunk), json.buffered(chunk)), (0, cut));
         for bad in [low, high, low + high, high + high, high + "\\uE000", high + "x", low + low] {
@@ -170,6 +172,12 @@ fn test_json_recursive_field_bounds() -> result<unit> {
         let copy = json.with_field(json.parse("{}")?, key, clean)?;
         test.equal(json.pointer(copy, json.pointer_text([key])), some(clean));
         test.equal(json.get(copy, key), some(clean));
+        // Fresh arguments also use the owned RustV readers. A local may
+        // take the compiler's borrowed path instead.
+        test.equal(json.get(json.parse(child)?, label), some(json.value(true)?));
+        test.equal(json.bool(json.parse(json.encode(json.value(n%2 == 0)?))?), some(n%2 == 0));
+        test.equal(json.text(json.parse(quoted)?), some(key));
+        test.equal(json.real(json.parse(int_text(n%16777217))?), some(math.real(n%16777217)));
         test.equal(json.keys(copy), some([key]));
         let encoded = json.encode(copy);
         test.equal(encoded, "{" + quoted + ":" + json.encode(clean) + "}");
