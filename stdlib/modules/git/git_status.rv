@@ -58,19 +58,19 @@ fn worktree_report(&Repository repo, int limit) -> result<StatusReport, Error> {
     let rename = rustv::rv__detect_renames(configured);
     let status = repo.statuses(Scan::Report(rename))?;
     // Budget original bytes, including paths that cannot be converted to text.
-    let mut rows = status.rows()?;
+    let rows = status.rows()?;
     let conflict = libgit2_sys::GIT_STATUS_CONFLICTED as int;
-    let untracked = libgit2_sys::GIT_STATUS_WT_NEW as int;
     let conflicts = if rows.iter().any(|entry| entry.flags & conflict != 0) {
         repo.index()?.conflict_stages()?
     } else {
         BTreeMap::new()
     };
-    rows.sort_unstable_by(|a, b| (a.flags == untracked, a.path).cmp(&(b.flags == untracked, b.path)));
-    let report = rustv::rv_status_report(
+    let report = rustv::rv__ordered_status(
         branch,
         limit,
         len(rows) as int,
+        |i| rows[i as usize].flags,
+        |i, j| rows[i as usize].path < rows[j as usize].path,
         |i| {
             let entry = &rows[i as usize];
             (len(entry.path) as int, entry.previous.map(|name| len(name) as int))

@@ -74,6 +74,68 @@ fn status_report(text branch, int limit, int count,
     StatusReport(branch,changes,false)
 }
 
+// Select the smallest possible prefix before sorting. A short report
+// needs room for only the row numbers that could fit in its byte budget.
+fn _status_order(int count, int capacity, fn(int,int) -> bool earlier) -> list<int> {
+    let keep = if count < capacity { count } else { capacity };
+    if keep==0 { return list<int>(); }
+    let mut rows = [for i in 0..keep { i }];
+    let mut ordered = true;
+    for i in 1..count {
+        if earlier(i,i-1) { ordered = false; break; }
+    }
+    if ordered { return rows; }
+    // Build a max heap, replace its largest row with each smaller
+    // candidate, then move the largest remaining entry to the end.
+    // All three phases sift in place without copying the index list.
+    let mut parent = keep/2;
+    let mut next = keep;
+    let mut end = keep;
+    while parent>0 || next<count || end>1 {
+        let mut at = 0;
+        if parent>0 {
+            parent -= 1;
+            at = parent;
+        } else if next<count {
+            let id = next;
+            next += 1;
+            if !earlier(id,rows[0]) { continue; }
+            rows[0] = id;
+        } else {
+            end -= 1;
+            list_swap(rows,0,end);
+        }
+        while at<end/2 {
+            let mut child = at*2+1;
+            if child+1<end && earlier(rows[child],rows[child+1]) { child += 1; }
+            if !earlier(rows[at],rows[child]) { break; }
+            list_swap(rows,at,child);
+            at = child;
+        }
+    }
+    rows
+}
+
+// Tracked paths precede untracked ones. Compare original bytes even when
+// a path has no UTF-8 spelling. Every complete record costs at least four
+// bytes, before the name and any second name belonging to a rename.
+fn _ordered_status(text branch, int limit, int count, fn(int) -> int flags,
+                   fn(int,int) -> bool before, fn(int) -> (int,option<int>) sizes,
+                   mut fn(int) -> StatusPath read) -> StatusReport {
+    let header = utf8.byte_len(branch)+4;
+    if header>limit { return StatusReport(branch,list<StatusPath>(),true); }
+    let order = _status_order(count,(limit-header)/4,|a,b| {
+        let left = flags(a)==128;
+        let right = flags(b)==128;
+        if left==right { before(a,b) } else { right }
+    });
+    let visible = list_len(order);
+    let mut report = status_report(branch,limit,visible,
+        |i| sizes(order[i]),|i| read(order[i]));
+    if visible<count { report.truncated = true; }
+    report
+}
+
 // Translate libgit2's stable index and worktree bits into the same
 // representation used by the byte-budgeted porcelain report.
 fn _status_flags(int flags, option<int> stages) -> text {

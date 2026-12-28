@@ -716,6 +716,44 @@ fn test_worktree_status_bytes() -> result<unit> {
     })
 }
 
+fn test_status_order_and_budget() -> result<unit> {
+    trials(|n| {
+        let count = n%65;
+        let limit = [0,4,5,8,9,MAX_INT,5*(n%37)+4][n%7];
+        let mut ranks = list<int>();
+        let mut classes = list<int>();
+        let mut reference = list<(int,int,int)>();
+        for i in 0..count {
+            let key = if n%5==0 { i } else if n%5==1 { count-i } else { (37*i+n%71)%71 };
+            let group = if n%5==0 { 0 } else { (i+n%3)%3/2 };
+            push(ranks,key);
+            push(classes,group);
+            push(reference,(group,key,i));
+        }
+        list_sort_unstable(reference);
+        let mut expected = list<int>();
+        let mut left = if limit>=4 { limit-4 } else { 0 };
+        for row in reference {
+            let (_,_,id) = row;
+            if left<5 { break; }
+            push(expected,id);
+            left -= 5;
+        }
+        let mut seen = list<int>();
+        let report = _ordered_status("",limit,count,
+            |i| if classes[i]==1 { 128 } else { 129 },
+            |a,b| ranks[a]<ranks[b], |i| (1,none()),
+            |i| {
+                push(seen,i);
+                StatusPath("??",none(),none())
+            });
+        test.equal(seen,expected);
+        test.equal(list_len(report.changes),list_len(expected));
+        test.equal(report.truncated,limit<4 || list_len(expected)<count);
+        ok(())
+    })
+}
+
 fn test_status_layout_and_conflicts() -> result<unit> {
     trials(|n| {
         let limit = [0,5,6,8,12,13,16,17,18,MAX_INT,n%64][n%11];
