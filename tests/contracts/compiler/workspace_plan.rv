@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_workspace_options() -> result<unit> {
+    trials(|n| {
+        let word = "package-"+int_text(n);
+        let mut flags = ["--workspace"];
+        let locked = n%2==0;
+        let named = n%3==0;
+        if locked { push(flags,"--locked"); }
+        if named { push(flags,"--package"); push(flags,word); }
+        let mut location = none::<int>();
+        if n%5!=0 { location=some(list_len(flags)); push(flags,""); }
+        let plan = workspace_plan(flags,|i| some(flags[i]))?;
+        test.equal((plan.location,plan.locked),(location,locked));
+        test.equal(plan.package,if named { some(word) } else { none() });
+        let pair = ["--package","--locked","root","--workspace"];
+        let operand = workspace_plan(pair,|i| some(pair[i]))?;
+        test.equal((operand.package,operand.locked,operand.location),(some("--locked"),false,some(2)));
+        for invalid in [[],["--workspace","--workspace"],["--workspace","a","b"],
+                        ["--workspace","--locked","--locked"],["--workspace","-"]] {
+            let err(why) = workspace_plan(invalid,|i| none()) else { return err("accepted workspace arguments"); };
+            test.equal(why,"expected --workspace [--package NAME] [DIRECTORY | RustV.toml]");
+        }
+        let err(missing) = workspace_plan(["--package"],|i| none()) else { return err("accepted missing operand"); };
+        test.equal(missing,"expected a value after --package");
+        let err(repeated) = workspace_plan(["--package","x","--package"],|i| none()) else {
+            return err("accepted duplicate package");
+        };
+        test.equal(repeated,"duplicate --package");
+        let err(opaque) = workspace_plan(pair,|i| none()) else { return err("accepted opaque name"); };
+        test.equal(opaque,"expected a UTF-8 member name");
+        ok(())
+    })
+}
+
+fn test_workspace_names() -> result<unit> {
+    trials(|n| {
+        let paths = ["lib/a","b","lib/other"];
+        let wanted = if n%2==0 { some("math") } else { none() };
+        let name = "z"+int_text(n);
+        let (first,all) = workspace_member(map<text,int>(),0,name,wanted,|i| paths[i])?;
+        test.equal(all,is_none(wanted));
+        let (second,keep) = workspace_member(first,1,"math",wanted,|i| paths[i])?;
+        test.expect(keep,"selected workspace package missing");
+        let err(bad) = workspace_member(second,2,name,some("math"),|i| paths[i]) else {
+            return err("selection hid duplicate");
+        };
+        test.equal(bad,"duplicate package name "+name+" in lib/a and lib/other");
+        workspace_selection(second,wanted,|s| s)?;
+        workspace_selection(second,none(),|s| s)?;
+        test.equal(workspace_selection(second,some("none"),|s| "'"+s+"'"),
+            err("unknown package 'none'. Members include math, "+name));
+        ok(())
+    })
+}
+
+fn test_workspace_visits() -> result<unit> {
+    trials(|n| {
+        let names = ["last","first","other"];
+        let mut order = list<int>();
+        let mut lines = list<text>();
+        let success = n%2==0;
+        let run = workspace_each("Checking",3,|i| names[i],|i| {
+            push(order,i);
+            if i==1 || success { return ok(()); }
+            err("bad")
+        },|line| { push(lines,line); });
+        test.equal(order,[0,1,2]);
+        if success {
+            test.equal(run,ok(()));
+            test.equal(lines,["Checking last","Checking first","Checking other"]);
+        } else {
+            test.equal(run,err("2 of 3 workspace packages failed: last, other"));
+            test.equal(lines,["Checking last","last: bad","Checking first","Checking other","other: bad"]);
+        }
+        test.equal(workspace_each("Testing",0,|i| "",|i| err("unexpected"),|line| {}),ok(()));
+        ok(())
+    })
+}

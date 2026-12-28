@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+struct WorkspacePlan(option<text> package, bool locked, option<int> location);
+
+// A package operand can look like another switch. Check for a second
+// pair before decoding the name, then keep the native directory by index.
+fn workspace_plan(list<text> flags, fn(int) -> option<text> name) -> result<WorkspacePlan> {
+    let all = [for i in 0..list_len(flags) { i }];
+    let (args,value) = _launch_take(flags,all,"--package")?;
+    let mut package = none::<text>();
+    if let some(index) = value {
+        package = name(index);
+        if is_none(package) { return err("expected a UTF-8 member name"); }
+    }
+    let (rest,locked) = _check_switch(flags,args,"--locked");
+    let (paths,enabled) = _check_switch(flags,rest,"--workspace");
+    if !enabled || list_len(paths)>1 || (list_len(paths)==1 && utf8.starts_with(flags[paths[0]],"-")) {
+        return err("expected --workspace [--package NAME] [DIRECTORY | RustV.toml]");
+    }
+    let location = if list_len(paths)==1 { some(paths[0]) } else { none() };
+    ok(WorkspacePlan(package,locked,location))
+}
+
+// Register every loaded member, even when the caller wants only one.
+// Format native paths only on an actual collision.
+fn workspace_member(mut map<text,int> names, int index, text name, option<text> selected,
+                    fn(int) -> text relative) -> result<(map<text,int>,bool)> {
+    if let some(first) = map_get(names,name) {
+        return err("duplicate package name "+name+" in "+relative(first)+" and "+relative(index));
+    }
+    put(names,name,index);
+    ok((names,is_none(selected) || selected==some(name)))
+}
+
+// Report the complete, alphabetized list after checking all packages.
+fn workspace_selection(map<text,int> names, option<text> selected,
+                       fn(text) -> text quote) -> result<unit> {
+    if let some(name) = selected {
+        if is_none(map_get(names,name)) {
+            return err("unknown package "+quote(name)+". Members include "+text_join(map_keys(names),", "));
+        }
+    }
+    ok(())
+}
+
+// Continue after a failed member and retain the manifest order in the
+// final error. The host supplies the operation and the diagnostic sink.
+fn workspace_each(text action, int count, fn(int) -> text name,
+                  mut fn(int) -> result<unit> visit, mut fn(text) -> unit report) -> result<unit> {
+    let mut failed = list<text>();
+    for i in 0..count {
+        let label = name(i);
+        report(action+" "+label);
+        if let err(issue) = visit(i) {
+            report(label+": "+issue);
+            push(failed,label);
+        }
+    }
+    let total = list_len(failed);
+    if total!=0 { return err(f"{total} of {count} workspace packages failed: "+text_join(failed,", ")); }
+    ok(())
+}

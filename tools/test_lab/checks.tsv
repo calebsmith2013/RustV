@@ -2126,3 +2126,6 @@ Integrity	stdlib.git	test_git_staged_contents	git.snapshot_text git.working_file
 Input	compiler.check_plan	test_check_flags	compiler._check_switch compiler._check_for	Preserve the order of native paths and diagnose the first invalid target before duplicates
 Input	compiler.check_plan	test_check_inputs	compiler.check_plan	Compare plain and structured check flags and forward workspace filters in order
 Input	compiler.check_plan	test_check_diagnostics	compiler.check_plan	Keep existing errors for duplicate switches, missing targets and incomplete JSON checks
+Input	compiler.workspace_plan	test_workspace_options	compiler.workspace_plan	Preserve the directory index and package operands and reject malformed workspace options
+Integrity	compiler.workspace_plan	test_workspace_names	compiler.workspace_member compiler.workspace_selection	Check all names under package filters and sort unknown package diagnostics
+Integrity	compiler.workspace_plan	test_workspace_visits	compiler.workspace_each	Run every package in order and list failures without stopping early

@@ -86,6 +86,11 @@ with TemporaryDirectory(prefix="RustV workspace ") as tmp:
         assert not (root / "RustV.lock").exists()
         run("check", "--fast", "--locked", "--workspace", driver=driver, no_backend=True)
         run("check", "--workspace", "--package", "missing", error="unknown package", driver=driver)
+        run("sources", "--workspace", "--package", "missing",
+            error="Members include editor, math, model", driver=driver)
+        run("sources", "--workspace", "--package", "editor", "--package", "math",
+            error="duplicate --package", driver=driver)
+        run("sources", "--workspace", "app", "lib", error="expected --workspace", driver=driver)
 
     selected = run("sources", "--workspace", "--package", "editor").stdout
     assert selected.count("entry ") == 1 and selected.count("dependency ") == 3

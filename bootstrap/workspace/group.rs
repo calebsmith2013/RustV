@@ -1,18 +1,50 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Native package workspaces. Membership never implicitly imports another
 //! package. Each member has its own local dependency graph and lockfile.
-use super::super::{launch, lockfile, watch::take};
+use super::super::{launch, lockfile};
+#[cfg(rv_scanner)]
+use super::super::scanner;
+#[cfg(not(rv_scanner))]
+use super::super::watch::take;
 use super::{canonical, read_manifest, Project, Result, MANIFEST};
-use std::collections::{BTreeMap, BTreeSet};
+#[cfg(not(rv_scanner))]
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+#[cfg(not(rv_scanner))]
 const USAGE: &str = "expected --workspace [--package NAME] [DIRECTORY | RustV.toml]";
 
 pub(crate) struct Group {
     pub root: PathBuf,
     pub projects: Vec<Project>,
     locked: bool,
+}
+
+#[cfg(rv_scanner)]
+fn selection(args: &[OsString]) -> Result<(Option<String>, bool, Option<OsString>)> {
+    let plan = scanner::rv_workspace_plan(launch::option_words(args), |i| {
+        args[i as usize].to_str().map(str::to_owned)
+    })?;
+    Ok((plan.p_package, plan.p_locked, plan.p_location.map(|i| args[i as usize].clone())))
+}
+
+#[cfg(not(rv_scanner))]
+fn selection(args: &[OsString]) -> Result<(Option<String>, bool, Option<OsString>)> {
+    let mut args = args.to_vec();
+    let package = launch::option(&mut args, "--package")?
+        .map(OsString::into_string)
+        .transpose()
+        .map_err(|_| "expected a UTF-8 member name")?;
+    let locked = take(&mut args, "--locked");
+    if !take(&mut args, "--workspace")
+        || args.len() > 1
+        || args.iter().any(|a| a.as_encoded_bytes().starts_with(b"-"))
+    {
+        return Err(USAGE.into());
+    }
+    Ok((package, locked, args.pop()))
 }
 
 fn discover(path: Option<&OsString>) -> Result<(PathBuf, Vec<PathBuf>)> {
@@ -112,41 +144,49 @@ impl Group {
     }
 
     pub fn load(args: &[OsString]) -> Result<Self> {
-        let mut args = args.to_vec();
-        let package = launch::option(&mut args, "--package")?
-            .map(OsString::into_string)
-            .transpose()
-            .map_err(|_| "expected a UTF-8 member name")?;
-        let locked = take(&mut args, "--locked");
-        if !take(&mut args, "--workspace")
-            || args.len() > 1
-            || args.iter().any(|a| a.as_encoded_bytes().starts_with(b"-"))
-        {
-            return Err(USAGE.into());
-        }
-        let (root, members) = discover(args.first())?;
+        let (package, locked, path) = selection(args)?;
+        let (root, members) = discover(path.as_ref())?;
         let mut paths = BTreeSet::new();
+        #[cfg(not(rv_scanner))]
         let mut names = BTreeMap::new();
+        #[cfg(rv_scanner)]
+        let mut names = scanner::RvMap::new();
         let mut projects = vec![];
-        for relative in members {
-            let path = member(&root, &relative)?;
+        for (index, relative) in members.iter().enumerate() {
+            let path = member(&root, relative)?;
             if !paths.insert(path.clone()) {
                 return Err(format!("duplicate workspace member {}", relative.display()));
             }
             let project =
                 Project::load(&path).map_err(|e| format!("{}: {e}", relative.display()))?;
-            if let Some(first) = names.insert(project.name.clone(), relative.clone()) {
-                return Err(format!(
-                    "duplicate package name {} in {} and {}",
-                    project.name,
-                    first.display(),
-                    relative.display()
-                ));
-            }
-            if package.as_ref().is_none_or(|name| *name == project.name) {
+            #[cfg(rv_scanner)]
+            let keep = {
+                let (updated, keep) = scanner::rv_workspace_member(
+                    names, index as u64, project.name.clone(), package.clone(),
+                    |i| members[i as usize].display().to_string(),
+                )?;
+                names = updated;
+                keep
+            };
+            #[cfg(not(rv_scanner))]
+            let keep = {
+                if let Some(first) = names.insert(project.name.clone(), index) {
+                    return Err(format!(
+                        "duplicate package name {} in {} and {}",
+                        project.name,
+                        members[first].display(),
+                        relative.display()
+                    ));
+                }
+                package.as_ref().is_none_or(|name| *name == project.name)
+            };
+            if keep {
                 projects.push(project);
             }
         }
+        #[cfg(rv_scanner)]
+        scanner::rv_workspace_selection(names, package, |name| format!("{name:?}"))?;
+        #[cfg(not(rv_scanner))]
         if let Some(name) = package.filter(|_| projects.is_empty()) {
             return Err(format!(
                 "unknown package {name:?}. Members include {}",
@@ -166,6 +206,17 @@ impl Group {
         })
     }
 
+    #[cfg(rv_scanner)]
+    pub fn each(&self, action: &str, mut visit: impl FnMut(&Project) -> Result<()>) -> Result<()> {
+        scanner::rv_workspace_each(
+            action.into(), self.projects.len() as u64,
+            |i| self.projects[i as usize].name.clone(),
+            |i| visit(&self.projects[i as usize]),
+            |line| eprintln!("{line}"),
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn each(&self, action: &str, mut visit: impl FnMut(&Project) -> Result<()>) -> Result<()> {
         let mut failed = vec![];
         for project in &self.projects {
