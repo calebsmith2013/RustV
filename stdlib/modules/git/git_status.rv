@@ -113,8 +113,8 @@ fn local_history(&Repository repo) -> result<bool, Error> {
     let mut walk = repo.revwalk()?;
     for item in repo.references()? {
         let reference = item?;
-        let name = String::from_utf8_lossy(reference.name_bytes());
-        let remote = rustv::rv__export_remote(name.into_owned())
+        let name = super::driver::lossy(reference.name_bytes());
+        let remote = rustv::rv__export_remote(name)
             .map_err(Error::new)?;
         let tip = reference.peel_to_commit().map_err(|error| Error::new(format!(
             "refusing cleanup because a Git reference cannot be verified as a commit: {error}"

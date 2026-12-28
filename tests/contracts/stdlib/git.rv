@@ -212,6 +212,13 @@ fn test_deep_tree_path() -> result<unit> {
     ok(())
 }
 
+fn test_git_object_kind() -> result<unit> {
+    _expect_kind(true)?;
+    test.equal(_expect_kind(false),_validate_tree(false,0,|i| 0));
+    test.expect(is_err(_expect_kind(false)),"expected a different object type");
+    ok(())
+}
+
 fn test_git_tree_limits() -> result<unit> {
     let some(root) = env.path("RUSTV_CONTRACT_GIT") else { return err("missing Git fixture"); };
     let repo = git.open(root)?;

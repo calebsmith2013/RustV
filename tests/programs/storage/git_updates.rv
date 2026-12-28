@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std encoding;
 use std git;
 use std io;
 use std text;
@@ -34,6 +35,12 @@ fn main() -> result<unit> {
             return io.write_text("=" + value);
         }
         return io.write_text("-");
+    }
+    if mode == "blob" {
+        match git.blob(repo,address) {
+            ok(data) { return io.write_text(encoding.hex(data)); }
+            err(issue) { return io.write_line("error " + issue); }
+        }
     }
     if mode == "report" {
         let some(limit) = text.parse_u64(address) else { return err("bad limit"); };

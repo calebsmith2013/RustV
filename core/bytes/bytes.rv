@@ -107,16 +107,20 @@ fn valid_utf8(bytes value) -> bool { _valid(value, false) }
 
 // Decode UTF-8 and substitute the Unicode replacement character for malformed sequences.
 fn utf8_lossy(bytes value) -> text {
-    let size = length(value);
+    _lossy_read(length(value),|i| byte_at(value,i))
+}
+
+// Decode a borrowed byte range without first allocating a bytes value.
+fn _lossy_read(int size, fn(int) -> int read) -> text {
     let mut pos = 0;
     let mut out = "";
     while pos < size {
-        let first = byte_at(value, pos);
+        let first = read(pos);
         if first < 128 {
             text_push_codepoint(out, first);
             pos += 1;
         } else {
-            let (point, next) = _utf8_point(value, pos, size);
+            let (point, next) = _utf8_read(pos, size, |i| read(i));
             text_push_codepoint(out, option_unwrap_or(point, 0xfffd));
             pos = next;
         }

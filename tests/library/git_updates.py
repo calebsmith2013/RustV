@@ -96,6 +96,32 @@ def exercise(app, work):
         assert read("HEAD", wrong) == b"-", wrong
     assert read(blob, "plain") == b"-"
 
+    # Compare binary and lossy reads of loose and packed blobs, including
+    # partial scalars, invalid leading bytes, valid Unicode and empty files.
+    samples = (b"", b"\xf0\x9f\x92", b"\xe2\x82A", b"\xc0\x80\xed\xa0\x80",
+               bytes(range(256)), "leaf ☃\0📦".encode(), b"abc" * 4096)
+    for n, data in enumerate(samples):
+        (objects / f"sample-{n}").write_bytes(data)
+    git(objects, "add", *[f"sample-{n}" for n in range(len(samples))])
+    git(objects, "commit", "-qm", "byte samples")
+
+    def read_blob(oid):
+        return subprocess.check_output([app, "blob", oid], cwd=objects, env=env, timeout=30)
+
+    for packed in (False, True):
+        if packed:
+            git(objects, "gc", "--quiet")
+        for n, data in enumerate(samples):
+            name = f"sample-{n}"
+            oid = git(objects, "rev-parse", f"HEAD:{name}")
+            assert read_blob(oid) == data.hex().encode(), (name, packed)
+            assert read("HEAD", name, len(data)) == ("=" + data.decode("utf-8", "replace")).encode()
+            if data:
+                assert read("HEAD", name, len(data) - 1) == b"-"
+        for spec in ("HEAD", "HEAD^{tree}", "release"):
+            issue = read_blob(git(objects, "rev-parse", spec))
+            assert issue.startswith(b"error the requested type does not match the type in the ODB"), issue
+
     git(work, "init", "-q", "-b", "main", str(upstream))
     base = commit(upstream, "base")
     git(work, "clone", "-q", str(upstream), str(clone))

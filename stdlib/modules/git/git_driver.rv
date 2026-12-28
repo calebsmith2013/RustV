@@ -42,13 +42,19 @@ impl std::fmt::Display for Error {
     }
 }
 
+// Decode a borrowed Git string or file with the SDK's RustV decoder.
+pub(super) fn lossy(&[u8] data) -> text {
+    use crate::native_core::rustv::rustv_modules::bytes::rv__lossy_read;
+    rv__lossy_read(len(data) as int, |i| data[i as usize] as int)
+}
+
 // Copy the thread-local diagnostic before calling any other engine routine.
 fn failure(c_int code) -> Error {
     // The error and its message, when present, remain valid until cleared.
     unsafe {
         let problem = ffi::git_error_last().as_ref();
         let detail = problem.filter(|e| !e.message.is_null())
-            .map(|e| CStr::from_ptr(e.message).to_string_lossy().into_owned())
+            .map(|e| lossy(CStr::from_ptr(e.message).to_bytes()))
             .unwrap_or_else(|| "an unknown git error occurred".into());
         let domain = unwrap_or(problem.map(|e| e.klass), 0);
         ffi::git_error_clear();
@@ -90,7 +96,7 @@ unsafe fn path_buf(*const c_char raw) -> PathBuf {
         PathBuf::from(std::ffi::OsStr::from_bytes(value.to_bytes()))
     }
     #[cfg(not(unix))]
-    PathBuf::from(value.to_string_lossy().into_owned())
+    PathBuf::from(lossy(value.to_bytes()))
 }
 
 pub struct Repository {

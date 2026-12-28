@@ -26,7 +26,7 @@ pub fn rv_snapshot_text(
                 let key = super::driver::tree_path(path).ok()?;
                 let normalized = key.to_str().ok()?.to_owned();
                 rustv::rv__tree_path(Arc::from(id.as_bytes()), normalized, |tree, i, j| {
-                    let object = odb.read_tree(Oid::from_bytes(&tree).ok()?).ok()?;
+                    let object = odb.read_object(Oid::from_bytes(&tree).ok()?).ok()?;
                     object.member(&key.as_bytes()[i as usize..j as usize])
                 })
             },
@@ -40,8 +40,8 @@ pub fn rv_snapshot_text(
                 some((size as int, kind == libgit2_sys::GIT_OBJECT_BLOB))
             },
             |key| {
-                let blob = repo.find_blob(Oid::from_bytes(&key).ok()?).ok()?;
-                some(String::from_utf8_lossy(blob.content().ok()?).into_owned())
+                let blob = odb.read_blob(Oid::from_bytes(&key).ok()?).ok()?;
+                some(super::driver::lossy(blob.data().ok()?))
             },
         )
     }))

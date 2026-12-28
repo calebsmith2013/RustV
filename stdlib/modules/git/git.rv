@@ -87,7 +87,7 @@ fn snapshot(Repository repo, option<TreeLimits> limits) -> TaskFuture<result<Sna
         let next = |id: option<Arc<[u8]>>| -> result<option<rustv::rv__Child>, text> {
             if let some(id) = id {
                 tree = some(
-                    odb.read_tree(Oid::from_bytes(&id).map_err(error)?)
+                    odb.read_object(Oid::from_bytes(&id).map_err(error)?)
                         .map_err(error)?,
                 );
                 position = 0;
@@ -128,8 +128,9 @@ pub fn rv_blob(Repository repo, text oid) -> TaskFuture<result<Arc<[u8]>, text>>
             oid,
             |key| {
                 let id = Oid::from_bytes(&key).map_err(|e| e.to_string())?;
-                let blob = repo.find_blob(id).map_err(|e| e.to_string())?;
-                ok(Arc::from(blob.content().map_err(|e| e.to_string())?))
+                let odb = repo.odb().map_err(|e| e.to_string())?;
+                let blob = odb.read_blob(id)?;
+                ok(Arc::from(blob.data()?))
             },
             invalid_oid,
         )

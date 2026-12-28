@@ -1,7 +1,7 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Keep the repository lock while reading each tree and its object database.
-// An object ID is a copy. A tree entry or blob is borrowed from one handle.
+// Copy object IDs. Borrow raw tree and blob bytes from one handle.
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -36,8 +36,7 @@ pub(super) struct Commit {
 pub(super) type Reference<'r> = Handle<'r, ffi::git_reference>;
 pub(super) type Object<'r> = Handle<'r, ffi::git_object>;
 pub(super) type Database<'r> = Handle<'r, ffi::git_odb>;
-pub(super) type Blob<'r> = Handle<'r, ffi::git_blob>;
-pub(super) type Tree<'r> = Handle<'r, ffi::git_odb_object>;
+pub(super) type Stored<'r> = Handle<'r, ffi::git_odb_object>;
 pub(super) type Index<'r> = Handle<'r, ffi::git_index>;
 
 impl Repository {
@@ -50,11 +49,6 @@ impl Repository {
     // Borrow the repository's database for headers and raw object reads.
     pub(super) fn odb(&self) -> result<Database<'_>, Error> {
         unsafe { owned(ffi::git_odb_free, |out| ffi::git_repository_odb(out, self.raw)) }
-    }
-
-    // Read a complete blob only after the caller has checked any byte limit.
-    pub(super) fn find_blob(&self, Oid id) -> result<Blob<'_>, Error> {
-        unsafe { owned(ffi::git_blob_free, |out| ffi::git_blob_lookup(out, self.raw, &id.raw())) }
     }
 
     // Keep the index alive through a lookup, conflict scan or path iteration.
@@ -136,9 +130,18 @@ impl Index<'_> {
 }
 
 impl Database<'_> {
-    // Read an immutable raw tree from either loose or packed storage.
-    pub(super) fn read_tree(&self, Oid id) -> result<Tree<'_>, Error> {
+    // Read an immutable object from either loose or packed storage.
+    pub(super) fn read_object(&self, Oid id) -> result<Stored<'_>, Error> {
         unsafe { owned(ffi::git_odb_object_free, |out| ffi::git_odb_read(out, self.raw, &id.raw())) }
+    }
+
+    // Load through the same object database as tree traversal and header
+    // queries. Reject non-blobs before copying or decoding their bytes.
+    pub(super) fn read_blob(&self, Oid id) -> result<Stored<'_>, text> {
+        let object = self.read_object(id).map_err(|e| e.to_string())?;
+        let kind = unsafe { ffi::git_odb_object_type(object.raw) };
+        rustv::rv__expect_kind(kind == ffi::GIT_OBJECT_BLOB)?;
+        ok(object)
     }
 
     // Read the length and type without allocating the object's contents.
@@ -150,28 +153,17 @@ impl Database<'_> {
     }
 }
 
-impl Blob<'_> {
-    // Borrow the engine's bytes. A zero-length blob can have a null pointer.
-    pub(super) fn content(&self) -> result<&[u8], Error> {
-        let size = unsafe { ffi::git_blob_rawsize(self.raw) };
-        if size == 0 { return ok(&[]); }
-        let raw = unsafe { ffi::git_blob_rawcontent(self.raw) };
-        if size > isize::MAX as int || raw.is_null() {
-            return err(Error::new("invalid Git blob size".into()));
-        }
-        ok(unsafe { slice::from_raw_parts(raw.cast(), size as usize) })
-    }
-}
-
-impl Tree<'_> {
+impl Stored<'_> {
     // A raw object owns its bytes until its handle is dropped. The empty
-    // tree is valid even when the engine supplies a null data pointer.
-    fn data(&self) -> result<&[u8], text> {
+    // object is valid even when the engine supplies a null data pointer.
+    pub(super) fn data(&self) -> result<&[u8], text> {
         let size = unsafe { ffi::git_odb_object_size(self.raw) };
         if size == 0 { return ok(&[]); }
         let raw = unsafe { ffi::git_odb_object_data(self.raw) };
         if size > isize::MAX as usize || raw.is_null() {
-            return err("invalid Git tree size".into());
+            let kind = unsafe { ffi::git_odb_object_type(self.raw) };
+            let why = if kind == ffi::GIT_OBJECT_BLOB { "invalid Git blob size" } else { "invalid Git tree size" };
+            return err(why.into());
         }
         ok(unsafe { slice::from_raw_parts(raw.cast(), size) })
     }

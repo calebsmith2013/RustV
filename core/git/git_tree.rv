@@ -281,12 +281,16 @@ fn _tree_span(int start, int size, fn(int) -> int read) -> result<_TreeSpan> {
     ok(_TreeSpan(_tree_mode(raw),name,at,at+21))
 }
 
+// The engine uses the same diagnostic for any object of the wrong kind.
+fn _expect_kind(bool matches) -> result<unit> {
+    if matches { return ok(()); }
+    err(_git_report(3,-3i64,"the requested type does not match the type in the ODB"))
+}
+
 // Check the whole object before returning its first child. A malformed
 // tail must still fail before an entry or path budget stops the walk.
 fn _validate_tree(bool tree, int size, fn(int) -> int read) -> result<unit> {
-    if !tree {
-        return err(_git_report(3,-3i64,"the requested type does not match the type in the ODB"));
-    }
+    _expect_kind(tree)?;
     let mut at = 0;
     while at<size { at = _tree_span(at,size,read)?.end; }
     ok(())
