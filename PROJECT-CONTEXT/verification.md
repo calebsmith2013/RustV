@@ -4930,6 +4930,14 @@ three stages. `tools/contract_engines.py` creates `engines/usr/bin`
 with a display stub. Reuse that directory when adding converter stubs so
 the initial probe can still check the missing document tools.
 
+Run `python3 tools/contracts.py stdlib.audio stdlib.desktop stdlib.desktop_input stdlib.identity --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+`test_audio_empty_playback` uses an empty PCM payload for every valid
+file so a successful decode cannot send audio to a device. The
+clipboard helpers in `tests/contracts/stdlib/desktop_input.rv` are
+in-memory stand-ins. In `test_identity_publication_failures`, keep
+`replacement` as the filename. `tests/contracts/identity_host.rv`
+uses that marker to return a different identity on the second check.
+
 Run `python3 tools/contracts.py stdlib.desktop --stage 2 --cases 128 --seed 934100 --sdk-coverage`
 for the six public display calls. On Linux `tools/contract_engines.py`
 installs a private loader for the runner. Keep the device paths as

@@ -117,6 +117,37 @@ fn test_desktop_protocol() -> result<unit> {
 }
 
 fn test_display_entry_points() -> result<unit> {
+    let values = trial_inputs()?;
+    let initial = values[0];
+    trial_group(values,|n| {
+        let dir = fs.temporary()?;
+        let id = int_text(n);
+        let pack = "display "+id+" 雪";
+        let err(message) = desktop.open(dir.path,pack,"","","") else {
+            return err("empty framebuffer accepted");
+        };
+        test.equal(message,"a framebuffer is required");
+        let name = "shot-"+id+".png";
+        let output = fs.join(dir.path,name);
+        test.expect(is_err(desktop.snapshot(dir.path,pack,output)),"missing display pack");
+        test.expect(!fs.exists(output)?,"partial capture");
+        let some(host) = env.path("RUSTV_CONTRACT_DISPLAY") else { return ok(()); };
+        if n!=initial && n%64!=0 { return ok(()); }
+        let saved = fs.join(dir.path,"session "+id);
+        for resume in [false,true] {
+            let view = if resume {
+                desktop.resume_virtual(host,pack,saved)?
+            } else { desktop.virtual(host,pack,saved)? };
+            test.equal(desktop.next(view)?,some("send\n"));
+            desktop.update(view,"line","two\nlines","🌙")?;
+            test.equal(desktop.next(view)?,some("done\n"));
+            test.equal(desktop.next(view)?,none());
+        }
+        desktop.snapshot(host,"capture",output)?;
+        test.expect(is_err(fs.read_scoped_regular(dir.path,name,14)),"short image budget");
+        test.equal(fs.read_scoped_regular(dir.path,name,15)?,hex"89504e470d0a1a0a7061796c6f6164");
+        ok(())
+    })?;
     let tmp = fs.temporary()?;
     let err(issue) = desktop.open(tmp.path, "{}", "", "", "") else { return err("expected missing framebuffer"); };
     test.equal(issue, "a framebuffer is required");
@@ -140,12 +171,12 @@ fn test_display_entry_points() -> result<unit> {
 }
 
 fn test_display_trials() -> result<unit> {
-    let tmp = fs.temporary()?;
-    let target = fs.join(tmp.path,"trial.png");
     let storage = env.path("RUSTV_CONTRACT_DISPLAY");
     let inputs = trial_inputs()?;
     let first = inputs[0];
     trial_group(inputs,|n| {
+        let tmp = fs.temporary()?;
+        let target = fs.join(tmp.path,"trial.png");
         let id = int_text(n);
         let invalid = "/dev/fb"+id+["\n","a"," ","-","９"][n%5];
         let err(issue) = desktop.open(tmp.path,"{}",invalid,"","") else {

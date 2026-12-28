@@ -144,6 +144,7 @@ Limits	stdlib.safetensors	test_safetensors_file_size	safetensors.build safetenso
 Input	stdlib.safetensors	test_safetensors_reject_invalid	safetensors.parse safetensors.build	Reject invalid tensor descriptions or archive metadata
 Limits	stdlib.safetensors	test_safetensors_directory_limits	safetensors.parse safetensors.read	Check directory limits and bounded tensor reads
 Integrity	stdlib.pcm_output	test_pcm_output	wav.encode_pcm16	Compare staged WAV sample bytes to the decoded frames after short writes and a delayed drain
+Limits	stdlib.audio	test_audio_empty_playback	audio.play_wav	Reject truncated headers and accept empty mono and stereo WAV recordings without opening an output device
 Input	stdlib.audio	test_audio_truncated_inputs	audio.play_wav	Reject incomplete WAV input before playback
 Integrity	stdlib.sdl	test_sdl_calendar_and_ticks	sdl.date sdl.day_info sdl.utc sdl.timestamp	Compare the UTC date at a signed timestamp with the weekday and ordinal at midnight
 Integrity	stdlib.sdl	test_sdl_inputs_and_checksums	sdl.gamepad_label sdl.gamepad_value sdl.murmur3 sdl.crc16 sdl.crc32	Check generated face labels and compare checksums when the same bytes are split and joined
@@ -1696,6 +1697,7 @@ Input	stdlib.terminal	test_terminal_names	terminal.foreground	Accept exact color
 Concurrency	stdlib.parallel	test_parallel_order	parallel.filter parallel.filter_map parallel.map parallel.reduce parallel.try_for_each parallel.try_map	Preserve input order, stop at a failing worker batch and bound consumption of lazy iterators
 Concurrency	stdlib.parallel	test_parallel_closed_pool	parallel.filter parallel.filter_map parallel.map parallel.reduce parallel.try_for_each	Return a single error on a closed pool and never invoke its filter callback
 Security	stdlib.service	test_service_invalid_names	service.install service.install_on_login service.remove service.serve service.start service.status	Reject invalid timer names and intervals before any installation, removal or launch
+Integrity	stdlib.desktop	test_display_entry_points	desktop.next desktop.open desktop.resume_virtual desktop.snapshot desktop.update desktop.virtual	Resume a virtual display in its original directory and check published capture bytes and the first short read budget
 Integrity	stdlib.desktop	test_display_trials	desktop.next desktop.open desktop.resume_virtual desktop.snapshot desktop.update desktop.virtual	Use a private display fixture to check ordered events and ensure a failed capture preserves the previous image
 Limits	lantern.clock	test_lantern_day_cycle	lantern.clock_advance lantern.clock_defaults lantern.clock_elapsed lantern.clock_hour lantern.clock_position lantern.clock_restore lantern.day_cycle lantern.world_clock	Normalize hours, preserve valid clock state and handle invalid elapsed time and the last day
 Limits	lantern.clock	test_lantern_beat_clock	lantern.advance_beats lantern.metronome	Compare split beat updates with exact tick counts and reject overflow at the final pulse

@@ -184,6 +184,36 @@ fn test_identity_anonymous_cleanup() -> result<unit> {
 }
 
 fn test_identity_publication_failures() -> result<unit> {
+    trials(|n| {
+        let dir = fs.temporary()?;
+        let staged = fs.join(dir.path,"replacement");
+        let dest = fs.join(dir.path,"target-"+int_text(n));
+        let checked = Temporary(staged,capture(staged,false)?);
+        let change = n%2==0;
+        let mut attempts = list<int>();
+        let outcome = publish(checked,dest,false,|mode,from,to| {
+            test.equal((from,to),(staged,dest));
+            match mode {
+                Install::Replace { err("unexpected replacement") }
+                Install::Exclusive {
+                    push(attempts,1);
+                    if change { test.expect(fs.create_text(staged,int_text(n))?,"replacement marker"); }
+                    ok(false)
+                }
+                Install::Link { push(attempts,2); err("link "+int_text(n)) }
+            }
+        });
+        if change {
+            test.equal(outcome,err("temporary entry changed"));
+            test.equal(attempts,[1]);
+            test.equal(fs.read_text_bounded(staged,20)?,int_text(n));
+        } else {
+            test.equal(outcome,err("link "+int_text(n)));
+            test.equal(attempts,[1,2]);
+        }
+        test.expect(!fs.exists(dest)?,"failed publication created a target");
+        ok(())
+    })?;
     let parent = fs.temporary()?;
     let source = fs.join(parent.path, "replacement");
     let target = fs.join(parent.path, "dest");

@@ -6,6 +6,23 @@ use std wav;
 use std test;
 
 fn test_audio_empty_playback() -> result<unit> {
+    trials(|n| {
+        let tmp = fs.temporary()?;
+        let file = fs.join(tmp.path,"capture-"+int_text(n)+".wav");
+        let rate = [8000,11025,16000,22050,44100,48000][draw(n,0)%6];
+        let frame = wav.encode_pcm16(rate,1+n%2,[])?;
+        // Reject every kind of short header before considering a device.
+        let cut = [0,11,12,35,36,43,draw(n,1)%44][n%7];
+        let part = io.stage(file)?;
+        io.write(part,frame[..cut])?;
+        io.commit(part)?;
+        test.expect(is_err(audio.play_wav(file)),"partial empty recording");
+        let good = io.stage(file)?;
+        io.write(good,frame)?;
+        io.commit(good)?;
+        audio.play_wav(file)?;
+        ok(())
+    })?;
     // Header checks and the empty success path both precede opening a device.
     let tmp = fs.temporary()?;
     let file = fs.join(tmp.path,"silent.wav");
@@ -15,15 +32,16 @@ fn test_audio_empty_playback() -> result<unit> {
     let writer = io.stage(file)?;
     io.write(writer, wav.encode_pcm16(8000,1,[])?)?;
     io.commit(writer)?;
-    audio.play_wav(file)
+    audio.play_wav(file)?;
+    ok(())
 }
 
 fn test_audio_truncated_inputs() -> result<unit> {
-    let temp = fs.temporary()?;
-    let path = fs.join(temp.path, "sample.wav");
     // Keep the file shorter than a RIFF/WAVE header on every bad trial.
     // Even an all-zero or coincidentally well-formed prefix must fail.
     trials(|n| {
+        let temp = fs.temporary()?;
+        let path = fs.join(temp.path,"sample.wav");
         let writer = io.stage(path)?;
         io.write(writer, sample_bytes(n, n % 12))?;
         io.commit(writer)?;

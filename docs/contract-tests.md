@@ -1359,6 +1359,12 @@ converter callback. A partial, altered or shifted ZIP signature must
 stop the call. The tests also compare ZIP signatures in MOBI and AZW
 files with lengths of 68 and 69 bytes.
 
+Run `python3 tools/contracts.py stdlib.audio stdlib.desktop stdlib.desktop_input stdlib.identity --stage 2 --cases 256 --seed 1643137`
+for device and file checks. On Linux the [display fixture](../tools/contract_engines.py)
+returns a 15-byte capture. Reading it with a 14-byte budget must fail.
+Clipboard tests simulate Wayland and X11 separately and together to
+check helper order, whitespace and the first reported error.
+
 Run `python3 tools/contracts.py stdlib.desktop --stage 2 --cases 128 --seed 934100 --sdk-coverage`.
 A failed capture must preserve the previous file byte for byte. On
 Linux the test runner installs a private display fixture. The first

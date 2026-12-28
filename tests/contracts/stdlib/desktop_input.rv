@@ -47,7 +47,28 @@ fn test_clipboard_sessions() -> result<unit> {
     test.equal(_clipboard(_Session::Windows,none()),err("clipboard: busy"));
     test.equal(_clipboard(_Session::Linux(false,true),none())?, "first\nsecond\n\n");
     test.equal(clipboard_text()?, "first\nsecond\n\n");
-    ok(())
+    trials(|n| {
+        let wayland = n%2==0;
+        let x11 = (n&2)!=0;
+        let active = _Session::Linux(wayland,x11);
+        let input = "  雪"+int_text(n)+"\n";
+        if !x11 && !wayland {
+            test.expect(is_err(_tools(active,true)) && is_err(_tools(active,false)),"headless helper");
+            test.expect(is_err(_clipboard(active,some(input))),"headless copy");
+        } else {
+            let read = if wayland { if x11 { [paste,x_out,select_out] } else { [paste] } }
+                else { [x_out,select_out] };
+            let write = if wayland { if x11 { [copy,x_in,select_in] } else { [copy] } }
+                else { [x_in,select_in] };
+            test.equal(_tools(active,true)?,read);
+            test.equal(_tools(active,false)?,write);
+            if x11 { test.equal(_clipboard(active,some(input))?,input); }
+            else { test.expect(is_err(_clipboard(active,some(input))),"missing Wayland helper"); }
+            if wayland { test.equal(_clipboard(active,none()),err("clipboard via wl-paste: no text")); }
+            else { test.equal(_clipboard(active,none())?,clipboard_text()?); }
+        }
+        ok(())
+    })
 }
 
 fn test_clipboard_decoding() -> result<unit> {
