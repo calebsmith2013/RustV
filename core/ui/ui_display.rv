@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A display maps a logical view to a physical rectangle. Drawing, input
+// and accessibility bounds must agree even at a fractional scale.
+use std forms;
+use std layout;
+use std math;
+
+copy enum Theme { Light, Dark, HighContrast }
+copy struct Display(private layout.Rect screen, private layout.Rect area,
+    private Theme theme, private int percent, private bool reduced_motion);
+copy struct DisplayInfo(layout.Rect screen, layout.Rect area, Theme theme,
+    int percent, bool reduced_motion);
+
+// Validate the destination before multiplying coordinates. Keep a full
+// control and its vertical scrollbar usable at twice the base font size.
+fn display(layout.Rect screen, Theme theme, int percent, bool reduced_motion) -> result<Display> {
+    _form_bounds(screen)?;
+    if percent<100 || percent>200 { return err("expected a display scale from 100 to 200 percent"); }
+    if screen.width*screen.height>16777216 { return err("display exceeds 16777216 pixels"); }
+    let area = layout.Rect(0,0,screen.width*100/percent,screen.height*100/percent);
+    ok(Display(screen,area,theme,percent,reduced_motion))
+}
+
+// Return a detached description. The logical area always starts at zero.
+fn display_info(Display d) -> DisplayInfo {
+    DisplayInfo(d.screen,d.area,d.theme,d.percent,d.reduced_motion)
+}
+
+// End decorative transitions immediately when reduced motion is enabled.
+fn motion_duration(Display d, int millis) -> int {
+    if d.reduced_motion { 0 } else { millis }
+}
+
+// A drag can continue outside the display. Clamp it to the nearest logical
+// pixel without allowing a new press or a release to count as an inside hit.
+fn display_event(Display d, mut Event input) -> Event {
+    if !input.pointer { return input; }
+    let screen = d.screen;
+    input.inside = input.inside && layout.contains(screen,input.x,input.y);
+    let x = _less(screen.width-1,math.saturating_sub(input.x,screen.x));
+    let y = _less(screen.height-1,math.saturating_sub(input.y,screen.y));
+    input.x = x*d.area.width/screen.width;
+    input.y = y*d.area.height/screen.height;
+    input
+}
+
+// Project half-open logical edges with ceiling division. A pointer on
+// a shared edge belongs to exactly one adjacent control after scaling.
+fn display_box(Display d, layout.Rect box) -> option<layout.Rect> {
+    if !layout.valid(box) { return none(); }
+    let r = layout.intersect(d.area,box)?;
+    let x = _ceil_ratio(r.x,d.screen.width,d.area.width);
+    let y = _ceil_ratio(r.y,d.screen.height,d.area.height);
+    let right = _ceil_ratio(r.x+r.width,d.screen.width,d.area.width);
+    let bottom = _ceil_ratio(r.y+r.height,d.screen.height,d.area.height);
+    some(layout.Rect(d.screen.x+x,d.screen.y+y,right-x,bottom-y))
+}
+
+// Instantiate a design at the chosen scale. Narrow pages keep the
+// actions below the fields in the same scrolling column.
+fn display_form(forms.Design plan, Display d) -> result<View> {
+    _initial_form(plan,d.area)
+}
+
+// Rebuild just the geometry. Retain draft values, errors, page, selection,
+// disabled controls and focus. Captures and pending actions belong to the
+// old geometry and must never activate an item under the moved pointer.
+fn resize_form(View previous, Display d) -> result<View> {
+    let plan = option_ok_or(previous.design,"expected a view created from a form design")?;
+    let old = previous.panel;
+    let state = _Pages(plan,d.area,_page_index(old));
+    let mut p = _form_controls(state,old.data)?;
+    p.inactive = old.inactive;
+    p.focus = old.focus;
+    p.anchor = old.anchor;
+    p.caret = old.caret;
+    let mut view = _form_column(p,state)?;
+    if let some(before) = viewport(previous,"@fields") {
+        view = _refresh(_move(view,0,0,before.window.y));
+    }
+    ok(_reveal(view))
+}

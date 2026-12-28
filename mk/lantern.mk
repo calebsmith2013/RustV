@@ -75,6 +75,7 @@ check-lantern-standalone: compiler-lantern-standalone check-native-builder
 	    RUSTV_STORAGE_DIR="$$store" RUSTV_DESK_TEST="$$store" build/lantern-standalone/rustv test \
 	    examples/lantern/print_studio.rv tests/programs/lantern/print_studio_save.rv
 	build/lantern-standalone/rustv test examples/lantern/tern_atlas.rv
+	build/lantern-standalone/rustv test examples/lantern/night_pass.rv
 	build/lantern-standalone/rustv build --lantern-host tests/programs/lantern/checkpoint.rv --test -o build/lantern-standalone-test
 	build/lantern-standalone-test
 	python3 tests/sdk/lantern.py build/lantern-standalone

@@ -7,6 +7,11 @@ for game state and input. [color_study.rv](color_study.rv) and
 optional draft recovery. Its [replay](print_studio.json) completes an order.
 Open two windows to compare competing editions before saving.
 
+[Night Pass](night_pass.rv) keeps an observatory booking and its display
+settings in one form. Change the scale or theme during an edit. Its
+[keyboard replay](night_pass.json) checks an empty name, enlarges the
+controls, selects high contrast, stops motion and issues a pass.
+
 [Signal Desk](signal_desk.rv) edits a virtual table. Its [selection
 replay](signal_desk.json) and [batch review](signal_desk_review.json)
 exercise the same app. Open two native windows and edit the same wind

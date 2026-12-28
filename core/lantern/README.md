@@ -59,6 +59,7 @@ Use `use lantern;` to draw frames, handle player input and build interactive pro
 | Steer a marker in a window | `lantern.window`, `lantern.with_icon`, `lantern.run` |
 | Edit a form in a window | `lantern.panel_input`, `lantern.panel_style`, `lantern.draw_panel` |
 | Scroll in a window | `lantern.view_input`, `lantern.draw_view` |
+| Draw a scaled form | `lantern.display_input`, `lantern.display_style`, `lantern.draw_display` |
 | Put a dialog above a form | `lantern.desktop_input`, `lantern.draw_desktop`, `lantern.draw_popup` |
 | Browse a table | `lantern.table_input`, `lantern.draw_table` |
 | Choose from a menu | `lantern.menu`, `lantern.menu_step`, `lantern.menu_input` |

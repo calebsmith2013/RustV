@@ -904,6 +904,38 @@ On a clipboard-enabled desktop, click outside the name field and press Ctrl+C or
 
 The app stores each column in six bits and gets note frequencies from `music.frequency`. It follows [a beat clock](api/lantern.md) and plays only the latest column after a slow frame. [A single view](api/ui.md#scroll-a-form) handles fixed controls and both scroll directions. See [the smaller window example](api/lantern.md#scroll-in-a-window) to try the view without a synthesizer.
 
+## Change display settings during an edit
+
+[Night Pass](../examples/lantern/night_pass.rv) draws a visitor ticket
+beside an editable form. It runs locally. Issuing a pass only changes
+the preview. No registration or personal data leaves the window.
+
+```sh
+build/lantern-standalone/rustv run examples/lantern/night_pass.rv
+```
+
+1. Press Enter with the name empty. Type a visitor name in the focused field.
+2. Press Tab to reach the arrival time and Right to move to the next slot.
+3. Tab to **Text size** and press Right twice. The controls grow to 200%.
+   The form scrolls to keep the focused control visible.
+4. Tab to **Colors** and choose **High contrast**. Tab to **Reduce motion**
+   and press Space to stop the moving light.
+5. Tab to **Issue pass** and press Enter. Editing the name or time returns
+   the ticket to preview mode.
+
+The display controls use ordinary [form fields](api/forms.md). Read
+`ui.action` before reflow. When a preference changes, use
+[`ui.resize_form`](api/ui.md#scale-a-form) to preserve the draft and
+selection. Use the same display for [Lantern input and painting](api/lantern.md#draw-a-scaled-form).
+The ticket sits outside that rectangle and can use a different scale.
+
+With a web-enabled kit, package the [recorded walkthrough](../examples/lantern/night_pass.json)
+into a standalone page.
+
+```sh
+rustv web --replay examples/lantern/night_pass.json examples/lantern/night_pass.rv -o night-pass.html
+```
+
 ## Build a form with a live preview
 
 [Print Studio](../examples/lantern/print_studio.rv) uses the seven field types from [forms](api/forms.md). A [panel](api/ui.md) keeps a selection and a focused field. The [Lantern adapter](api/lantern.md#edit-a-form-in-a-window) handles input and draws the controls. The application draws a print proof from the same form on each frame.

@@ -309,3 +309,167 @@ fn test_ui_control_edges() -> result<unit> {
         ok(())
     })
 }
+
+// Every screen pixel maps to one logical cell, including the final row
+// and column. A projected region cannot steal its neighbor's edge.
+fn test_ui_display_mapping() -> result<unit> {
+    let standard = layout.Rect(17,29,375,229);
+    let theme = u.Theme::HighContrast;
+    for scale in [0,1,99,201,~0] {
+        test.expect(is_err(u.display(standard,theme,scale,false)),"invalid scale");
+    }
+    for bad in [layout.Rect(~0,11,240,168),layout.Rect(0,0,240,167),layout.Rect(0,0,239,168),
+        layout.Rect(0,0,8192,2049),layout.Rect(16145,0,240,168)] {
+        test.expect(is_err(u.display(bad,theme,100,true)),"invalid size");
+    }
+    let edge = u.display(layout.Rect(8192,14336,8192,2048),theme,200,true)?;
+    test.equal(u.display_info(edge).area,layout.Rect(0,0,4096,1024));
+    test.equal(u.display_box(edge,layout.Rect(4095,1023,1,1)),some(layout.Rect(16382,16382,2,2)));
+    test.equal(u.display_box(edge,layout.Rect(~0,0,2,2)),none());
+    test.equal(u.display_box(edge,layout.Rect(0,0,0,2)),none());
+    test.equal(u.display_box(edge,layout.Rect(4096,1024,1,1)),none());
+    let key = u.typing("Ω");
+    test.equal(u.display_event(edge,key),key);
+    let past = u.display_event(edge,u.pointer(~0,~0,false,true,false));
+    test.expect(!past.inside && past.down,"drag beyond edge");
+    test.equal((past.x,past.y),(4095,1023));
+    let before = u.display_event(edge,u.pointer(8191,14335,true,false,true));
+    test.expect(!before.inside,"left/top outside");
+    test.equal((before.x,before.y),(0,0));
+    trials(|n| {
+        let screen = layout.Rect(1+n%20,1+n%39,240+n%451,168+n%377);
+        let percent = 100+n%101;
+        let motion = n%2==0;
+        let style = [u.Theme::Light,u.Theme::Dark,u.Theme::HighContrast][n%3];
+        let d = u.display(screen,style,percent,motion)?;
+        let info = u.display_info(d);
+        test.equal(info.screen,screen);
+        test.equal(info.theme,style);
+        test.equal(info.percent,percent);
+        test.equal(info.reduced_motion,motion);
+        test.equal(u.motion_duration(d,n),if motion { 0 } else { n });
+        let area = info.area;
+        test.equal(u.display_box(d,area),some(screen));
+        let x = screen.x+draw(n,0)%screen.width;
+        let y = screen.y+draw(n,1)%screen.height;
+        let point = u.display_event(d,u.pointer(x,y,true,true,false));
+        test.expect(point.inside && point.pressed && point.down,"visible point");
+        test.equal(point.x,(x-screen.x)*area.width/screen.width);
+        test.equal(point.y,(y-screen.y)*area.height/screen.height);
+        let cell = option_ok_or(u.display_box(d,layout.Rect(point.x,point.y,1,1)),"empty cell")?;
+        test.expect(layout.contains(cell,x,y),"cell covers the original pixel");
+        let corner = u.display_event(d,u.pointer(cell.x+cell.width-1,cell.y+cell.height-1,false,false,true));
+        test.equal((corner.x,corner.y),(point.x,point.y));
+        let next = u.display_event(d,u.pointer(cell.x+cell.width,cell.y,false,false,true));
+        test.equal(next.inside,point.x+1<area.width);
+        if next.inside { test.equal(next.x,point.x+1); }
+        ok(())
+    })
+}
+
+// Exercise a real press and release through the presentation transform.
+fn display_click(u.Display d, u.View view, text name) -> result<u.View> {
+    for pose in u.placements(view) {
+        if pose.item.name!=name { continue; }
+        let box = option_ok_or(u.display_box(d,pose.visible),"button outside display")?;
+        let event = u.display_event(d,u.pointer(box.x+box.width-1,box.y+box.height-1,true,false,true));
+        test.equal(u.view_hit(view,event.x,event.y),some(name));
+        return u.view_step(view,event);
+    }
+    err("invisible button "+name)
+}
+
+// Switch themes and scale on an invalid field. Keep the draft, error,
+// focus and selection, including when the visible action row changes.
+fn test_ui_display_reflow() -> result<unit> {
+    let fields = [forms.required(forms.input("name","Name","April",24)),
+        forms.memo("note","Notes","",128),forms.input("repeat","Repeat","May",24)];
+    let rule = forms.Rule("name",forms.Relation::Equal,"repeat","Check both names");
+    let plan = forms.design("Booking","Save",fields,[rule])?;
+    let large = u.display(layout.Rect(5,7,600,348),u.Theme::Dark,100,false)?;
+    let tiny = u.display(layout.Rect(17,23,240,168),u.Theme::HighContrast,200,true)?;
+    let custom = u.view(input_panel()?,[])?;
+    test.expect(is_err(u.resize_form(custom,tiny)),"custom view needs its own layout");
+    let start = u.display_form(plan,large)?;
+    let blocked = display_click(large,start,"@submit")?;
+    let selected = u.view_step(blocked,u.key(u.Key::All))?;
+    let disabled = u.view_enable(selected,"@reset",false)?;
+    let p = u.view_panel(disabled);
+    test.equal(u.focused(p),some("repeat"));
+    test.equal(forms.message(u.model(p),"repeat"),some("Check both names"));
+    let before = option_ok_or(u.selection(p),"selection")?;
+    test.expect(before.anchor!=before.caret,"expected selected text");
+    let zoomed = u.resize_form(disabled,tiny)?;
+    let after = u.view_panel(zoomed);
+    test.equal(u.model(after),u.model(p));
+    test.equal(input_coordinates(option_ok_or(u.selection(after),"missing selection")?),input_coordinates(before));
+    test.equal(u.focused(after),some("repeat"));
+    test.expect(!u.enabled(after,"@reset"),"lost disabled button");
+    let at = option_ok_or(u.viewport(zoomed,"@fields"),"pane")?;
+    test.expect(at.window.y>0,"reveal invalid field");
+    let fixed = u.view_step(zoomed,u.typing("April"))?;
+    let ready = u.view_step(fixed,u.key(u.Key::Tab))?;
+    test.equal(u.focused(u.view_panel(ready)),some("@submit"));
+    let accepted = display_click(tiny,ready,"@submit")?;
+    test.equal(u.action(u.view_panel(accepted)),some("@submit"));
+    test.equal(u.action(u.view_panel(u.resize_form(accepted,large)?)),none());
+    let held = u.view_step(start,u.pointer(10,320,true,true,false))?;
+    test.expect(u.view_captured(held),"held button");
+    let moved = u.resize_form(held,tiny)?;
+    test.expect(!u.view_captured(moved),"release on resize");
+    test.equal(u.action(u.view_panel(u.view_step(moved,u.pointer(10,10,false,false,true))?)),none());
+    trials(|n| {
+        let d = u.display(layout.Rect(3,5,240+n%500,168+n%220),u.Theme::Light,100+n%101,false)?;
+        let changed = u.resize_form(zoomed,d)?;
+        let active = u.view_panel(changed);
+        test.equal(u.model(active),u.model(p));
+        test.equal(input_coordinates(option_ok_or(u.selection(active),"missing selection")?),input_coordinates(before));
+        let typed = u.view_step(changed,u.typing("April"))?;
+        let done = u.view_panel(u.view_step(typed,u.key(u.Key::Enter))?);
+        test.equal(u.action(done),some("@submit"));
+        test.equal(forms.value(u.model(done),"repeat")?,"April");
+        ok(())
+    })
+}
+
+// All actions are reachable on the smallest stacked page. Resizing a
+// second page must leave previous edits and the disabled fields alone.
+fn test_ui_display_pages() -> result<unit> {
+    let plan = forms.with_page_breaks(forms.design("Visit","Save",[
+        forms.input("room","Room","B",24),forms.input("guest","Guest","Ada",24),
+        forms.toggle("gift","Gift",false)
+    ],[])?,[1])?;
+    let compact = u.display(layout.Rect(3,4,240,168),u.Theme::Dark,200,false)?;
+    let view = u.display_form(plan,compact)?;
+    let end = u.view_move(view,"@fields",0,~0)?;
+    let scrolled = u.resize_form(end,compact)?;
+    test.equal(u.viewport(scrolled,"@fields"),u.viewport(end,"@fields"));
+    test.equal(u.placements(scrolled),u.placements(end));
+    let reset = display_click(compact,scrolled,"@reset")?;
+    test.equal(u.action(u.view_panel(reset)),some("@reset"));
+    trials(|n| {
+        let d = u.display(layout.Rect(10,20,330+n%260,170+n%220),u.Theme::Light,100+n%101,false)?;
+        let editing = u.view_focus(view,some("room"))?;
+        let typed = u.view_step(u.view_step(editing,u.key(u.Key::All))?,u.typing(int_text(n)))?;
+        let go = u.view_focus(typed,some("@next"))?;
+        let second = display_click(compact,go,"@next")?;
+        test.equal(u.form_position(u.view_panel(second)),(1,2));
+        let locked = u.view_enable(second,"gift",false)?;
+        let wider = u.resize_form(locked,d)?;
+        test.equal(u.form_position(u.view_panel(wider)),(1,2));
+        test.equal(u.focused(u.view_panel(wider)),some("guest"));
+        test.expect(!u.enabled(u.view_panel(wider),"gift"),"disabled field");
+        let back = u.view_focus(wider,some("@back"))?;
+        let first = display_click(d,back,"@back")?;
+        test.equal(u.form_position(u.view_panel(first)),(0,2));
+        test.equal(forms.value(u.model(u.view_panel(first)),"room")?,int_text(n));
+        let again = u.view_step(first,u.key(u.Key::Enter))?;
+        let small = u.resize_form(again,compact)?;
+        let save = u.view_step(small,u.key(u.Key::Tab))?;
+        test.equal(u.focused(u.view_panel(save)),some("@submit"));
+        test.equal(u.action(u.view_panel(display_click(compact,save,"@submit")?)),some("@submit"));
+        let clear = u.view_focus(small,some("@reset"))?;
+        test.equal(u.form_position(u.view_panel(display_click(compact,clear,"@reset")?)),(0,2));
+        ok(())
+    })
+}

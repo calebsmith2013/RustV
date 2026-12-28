@@ -1,0 +1,26 @@
+{
+    "version": 1,
+    "width": 800,
+    "height": 548,
+    "frames": [
+        {"ticks": 4},
+        {"pressed": ["Return"]},
+        {"ticks": 5},
+        {"text": "Rae"},
+        {"pressed": ["Tab"]},
+        {"pressed": ["Right"]},
+        {"pressed": ["Tab"]},
+        {"pressed": ["Right"]},
+        {"ticks": 5},
+        {"pressed": ["Right"]},
+        {"pressed": ["Tab"]},
+        {"pressed": ["Right"]},
+        {"ticks": 5},
+        {"pressed": ["Right"]},
+        {"pressed": ["Tab"]},
+        {"pressed": ["Space"]},
+        {"pressed": ["Tab"]},
+        {"pressed": ["Return"]},
+        {"ticks": 8}
+    ]
+}

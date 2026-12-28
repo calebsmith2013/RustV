@@ -220,10 +220,36 @@ hidden values posted by a browser are editable.
 pointer release use `_activate` in `core/ui/ui.rv`. A model replacement
 checks that the rule endpoints are still valid. `ui.form_view` in
 `core/ui/ui_view.rv` reserves `@fields` for the scrolling pane and
-`@submit`, `@reset`, `@next` and `@back` for fixed actions. The field name
+`@submit`, `@reset`, `@next` and `@back` for actions. The field name
 grammar excludes `@`. Rebuild the pane after a page change to reset
 capture and reveal the focus. Run
 `python3 tools/contracts.py --stage 2 stdlib.forms_design stdlib.forms_pages stdlib.ui_input`.
+
+### Display scale and form state
+
+`core/ui/ui_display.rv` maps the screen rectangle to one zero-origin
+logical grid. For each axis the pointer maps by flooring its position
+times the logical size divided by the screen size. Round both edges of
+a logical box up on the way back. Use the two actual sizes in both
+directions because an integer percentage can leave a partial pixel.
+
+`View` keeps the original design only for automatically laid out forms.
+On resize preserve the current page, draft and focus. Drop stale actions
+and pointer capture. Below 240 by 168 logical pixels the same `@fields`
+pane owns the buttons. This makes all actions reachable at 200% without
+shrinking their hit areas. The motion flag affects decorative timing only.
+
+Run `python3 tools/contracts.py stdlib.ui_input --stage 2` for boundary,
+selection and page changes. `make check-lantern-standalone` exercises
+`tests/programs/lantern/lantern.rv` against the engine. Its display
+samples check the logical hit against the drawn pixel at 100%, 137% and
+200%, including a screen with a nonzero origin. Run
+`build/lantern-standalone/rustv test examples/lantern/night_pass.rv`
+for the preference changes in the [ticket example](../docs/lantern.md#change-display-settings-during-an-edit).
+The browser check in `tests/browser/web_target.cjs` runs the recorded
+`examples/lantern/night_pass.json` events against the generated application.
+Keep the focus, contrast, scale and ticket assertions in sync with both
+the native preview and the example when changing this flow.
 
 ### Recoverable form history
 

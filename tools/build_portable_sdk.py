@@ -258,6 +258,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
             sources.append(ROOT / "core/ui/ui_overlay.rv")
             sources.append(ROOT / "core/ui/ui_canvas.rv")
             sources.append(ROOT / "core/ui/ui_input.rv")
+            sources.append(ROOT / "core/ui/ui_display.rv")
         if name == "initrd":
             sources.append(ROOT / "core/initrd/cpio.rv")
         if name == "sensors":

@@ -17,7 +17,8 @@ copy struct _Node(int parent, int depth, layout.Rect bounds, layout.Rect window,
     layout.Size limit, _Surface outer, _Surface content);
 copy struct _Grab(int pane, bool horizontal, int pointer, int offset, bool thumb);
 eq struct View(private Panel panel, private list<Pane> panes, private map<text, int> names,
-    private list<_Node> nodes, private list<int> owners, private option<_Grab> drag);
+    private list<_Node> nodes, private list<int> owners, private option<_Grab> drag,
+    private option<forms.Design> design);
 
 // Choose the smaller of two layout distances.
 fn _less(int a, int b) -> int { if a < b { a } else { b } }
@@ -99,7 +100,7 @@ fn _configure(mut Panel p, list<Pane> panes) -> result<View> {
     p.action = "";
     p.hover = "";
     p.capture = "";
-    let mut v = View(p, panes, map<text, int>(), list<_Node>(), [~0; list_len(p.items)], none());
+    let mut v = View(p, panes, map<text, int>(), list<_Node>(), [~0; list_len(p.items)], none(),none());
     for i, pane in panes {
         if text.trim(pane.name) == "" || map_contains(v.names, pane.name) {
             return err("empty or duplicate pane name");
@@ -502,13 +503,25 @@ fn view_step(View v, Event input) -> result<View> {
 // Lay out a design in a scrollable column with a fixed action row. Multiple
 // pages share one draft. Only the last page can produce a submit action.
 fn form_view(forms.Design plan, layout.Rect bounds) -> result<View> {
+    _form_bounds(bounds)?;
+    _initial_form(plan,bounds)
+}
+
+// Reject unrepresentable screen edges before computing any local positions.
+fn _form_bounds(layout.Rect bounds) -> result<unit> {
     if !layout.valid(bounds) || bounds.width < 240 || bounds.height < 168 ||
         bounds.width > 8192 || bounds.height > 8192 ||
         bounds.x + bounds.width > 16384 || bounds.y + bounds.height > 16384 {
         return err("expected form bounds between 240 by 168 and 8192 by 8192 inside 16384 by 16384");
     }
-    let p = _form_controls(_Pages(plan,bounds,0),forms.instantiate(plan))?;
-    _form_column(p,bounds)
+    ok(())
+}
+
+// The display path also accepts logical dimensions down to 120 by 84.
+fn _initial_form(forms.Design plan, layout.Rect bounds) -> result<View> {
+    let state = _Pages(plan,bounds,0);
+    let p = _form_controls(state,forms.instantiate(plan))?;
+    _form_column(p,state)
 }
 
 // Ordinary panels have one page. The first tuple member is zero-based.
@@ -539,29 +552,47 @@ fn _form_controls(_Pages state, forms.Form data) -> result<Panel> {
         push(controls,control(item.name,layout.Rect(0,top,bounds.width - 12,height)));
         top += height + 8;
     }
-    let y = bounds.y + bounds.height - 40;
     let forward = state.index + 1 < count;
-    let left = if state.index == 0 { 0 } else { 72 };
-    let reset_width = if state.index == 0 { 88 } else { 68 };
-    let area = layout.Rect(bounds.x + left,y,bounds.width - left - reset_width - 12,40);
     let key = if forward { "@next" } else { "@submit" };
-    push(controls,submit(key,if forward { "Continue" } else { caption },area));
-    if state.index > 0 { push(controls,button("@back","Back",layout.Rect(bounds.x,y,60,40))); }
-    push(controls,reset("@reset","Reset",layout.Rect(bounds.x + bounds.width - reset_width,y,reset_width,40)));
+    let label = if forward { "Continue" } else { caption };
+    if _stack_actions(bounds) {
+        let width = bounds.width - 12;
+        push(controls,submit(key,label,layout.Rect(0,top,width,40)));
+        top += 48;
+        if state.index > 0 {
+            push(controls,button("@back","Back",layout.Rect(0,top,width,40)));
+            top += 48;
+        }
+        push(controls,reset("@reset","Reset",layout.Rect(0,top,width,40)));
+    } else {
+        let y = bounds.y + bounds.height - 40;
+        let left = if state.index == 0 { 0 } else { 72 };
+        let reset_width = if state.index == 0 { 88 } else { 68 };
+        let area = layout.Rect(bounds.x + left,y,bounds.width - left - reset_width - 12,40);
+        push(controls,submit(key,label,area));
+        if state.index > 0 { push(controls,button("@back","Back",layout.Rect(bounds.x,y,60,40))); }
+        push(controls,reset("@reset","Reset",layout.Rect(bounds.x + bounds.width - reset_width,y,reset_width,40)));
+    }
     let mut p = _range_panel(data,controls,first,end)?;
     if count > 1 { p.pages = some(state); }
     else { p.rules = forms.rules(state.plan); }
     ok(p)
 }
 
-// Fit only this page's fields into the scrolling pane. Keep all three
-// actions outside it and reveal the focus after a failed final check.
-fn _form_column(Panel p, layout.Rect bounds) -> result<View> {
-    let body = bounds.height - 52;
+// Switch the entire action row to full-width controls before the normal
+// footer would leave too little room for edits or tightly packed actions.
+fn _stack_actions(layout.Rect bounds) -> bool { bounds.width<240 || bounds.height<168 }
+
+// Scroll just the fields in a wide view. Include each action in the same
+// pane when stacked so focus traversal and pointer hits share the layout.
+fn _form_column(Panel p, _Pages state) -> result<View> {
+    let bounds = state.bounds;
+    let stacked = _stack_actions(bounds);
+    let body = if stacked { bounds.height } else { bounds.height - 52 };
     let mut keys = list<text>();
     let mut extent = body;
     for item in p.items {
-        if item.role != Role::Field { continue; }
+        if !stacked && item.role != Role::Field { continue; }
         push(keys,item.name);
         let bottom = item.bounds.y + item.bounds.height;
         if bottom > extent { extent = bottom; }
@@ -569,6 +600,7 @@ fn _form_column(Panel p, layout.Rect bounds) -> result<View> {
     let fields = Pane("@fields","",layout.Rect(bounds.x,bounds.y,bounds.width,body),
         layout.Size(bounds.width - 12,extent),keys);
     let mut v = view(p,[fields])?;
+    v.design = some(state.plan);
     v.panel.action = p.action;
     ok(_reveal(v))
 }
@@ -576,7 +608,7 @@ fn _form_column(Panel p, layout.Rect bounds) -> result<View> {
 // Recreate hit testing and scroll limits after moving between pages.
 fn _page_view(Panel p) -> result<View> {
     let state = option_ok_or(p.pages,"missing form page")?;
-    _form_column(p,state.bounds)
+    _form_column(p,state)
 }
 
 // Preserve enabled states across pages. Focus the first problem, or

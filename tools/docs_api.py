@@ -270,7 +270,7 @@ READ_ONLY = {"autodiff": ("Carry",),
              "crypto": ("Sealed",),
              "http_stream": ("ResponseHead", "Received", "Response", "RequestBlock", "Upload"),
              "bytes": ("SplitPair", "AsciiRun", "AsciiRuns"), "cli": ("Diagnostic",), "csv": ("Dialect",),
-             "color": ("Components", "Named", "Iteration", "Palette"), "navigation": ("Route",), "safetensors": ("Entry",), "tokenizer": ("Token",), "physics": ("Body", "Contact", "Event", "Hit"), "forms": ("Conflict", "Field", "PageStep"), "layout": ("Scroll", "Row",), "ui": ("Control", "Event", "Line", "Placement", "Viewport", "Target", "Scrollbar", "Layer", "MenuRow", "Menu",), "webapp": ("Match", "ByteRange",), "devices": ("Poll", "Press", "Rotation", "Summary",), "wire": ("Batch",), "mqtt": ("Packet", "Batch", "Step",), "source": ("Token", "Section",), "firmware": ("Uf2",), "arduino": ("Profile", "Pin", "Serial", "Program", "PinUse", "Wiring"), "elf": ("Member", "Header", "Section", "Segment", "Plan",), "pe": ("Region", "Header",), "uefi": ("Summary",), "disk": ("Legacy", "Header",), "fat": ("Geometry", "Entry", "Report",), "neural": ("Gradient",), "seq": ("Partition",),
+             "color": ("Components", "Named", "Iteration", "Palette"), "navigation": ("Route",), "safetensors": ("Entry",), "tokenizer": ("Token",), "physics": ("Body", "Contact", "Event", "Hit"), "forms": ("Conflict", "Field", "PageStep"), "layout": ("Scroll", "Row",), "ui": ("Control", "DisplayInfo", "Event", "Line", "Placement", "Viewport", "Target", "Scrollbar", "Layer", "MenuRow", "Menu",), "webapp": ("Match", "ByteRange",), "devices": ("Poll", "Press", "Rotation", "Summary",), "wire": ("Batch",), "mqtt": ("Packet", "Batch", "Step",), "source": ("Token", "Section",), "firmware": ("Uf2",), "arduino": ("Profile", "Pin", "Serial", "Program", "PinUse", "Wiring"), "elf": ("Member", "Header", "Section", "Segment", "Plan",), "pe": ("Region", "Header",), "uefi": ("Summary",), "disk": ("Legacy", "Header",), "fat": ("Geometry", "Entry", "Report",), "neural": ("Gradient",), "seq": ("Partition",),
              "modbus": ("Query", "Reply", "Change", "Frame", "Batch", "SerialStep", "GatewayStatus", "Dispatch", "Delivery", "GatewayStep"),
              "datagrid": ("Window", "Region", "Draft", "Conflict"), "error": ("Location",), "stats": ("Summary", "Frequency", "Column"),
              "parquet": ("Column", "FileInfo", "Page", "RowGroup"),
@@ -393,6 +393,7 @@ def rustv_sources():
     yield "ui", ROOT / "core/ui/ui_overlay.rv"
     yield "ui", ROOT / "core/ui/ui_canvas.rv"
     yield "ui", ROOT / "core/ui/ui_input.rv"
+    yield "ui", ROOT / "core/ui/ui_display.rv"
     yield "forms", ROOT / "core/forms/forms_review.rv"
     yield "forms", ROOT / "core/forms/forms_design.rv"
     yield "forms", ROOT / "core/forms/forms_pages.rv"

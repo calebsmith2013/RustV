@@ -1614,6 +1614,8 @@ call	lantern.day_cycle	FPSWB	graphics
 call	lantern.dead_zone	FPSWB	graphics
 call	lantern.decode_sprite	FP-WB	lantern
 call	lantern.desktop_input	FP-WB	lantern
+call	lantern.display_input	FP-WB	lantern
+call	lantern.display_style	FP-WB	lantern
 call	lantern.distance	FPSWB	graphics
 call	lantern.distance3	FPSWB	graphics
 call	lantern.dot	FPSWB	graphics
@@ -1623,6 +1625,7 @@ call	lantern.draw_burst	FP-WB	lantern
 call	lantern.draw_cell	FP-WB	lantern
 call	lantern.draw_centered	FP-WB	lantern
 call	lantern.draw_desktop	FP-WB	lantern
+call	lantern.draw_display	FP-WB	lantern
 call	lantern.draw_emitter	FP-WB	lantern
 call	lantern.draw_grid	FP-WB	lantern
 call	lantern.draw_map	FP-WB	lantern
@@ -3752,6 +3755,11 @@ call	ui.desktop_scroll	FPSWB	-
 call	ui.desktop_target	FPSWB	-
 call	ui.dispatch	FPSWB	-
 call	ui.dispatch_inset	FPSWB	-
+call	ui.display	FPSWB	-
+call	ui.display_box	FPSWB	-
+call	ui.display_event	FPSWB	-
+call	ui.display_form	FPSWB	-
+call	ui.display_info	FPSWB	-
 call	ui.enable	FPSWB	-
 call	ui.enabled	FPSWB	-
 call	ui.fields	FPSWB	-
@@ -3769,6 +3777,7 @@ call	ui.layers	FPSWB	-
 call	ui.line_index	FPSWB	-
 call	ui.lines	FPSWB	-
 call	ui.model	FPSWB	-
+call	ui.motion_duration	FPSWB	-
 call	ui.open_choices	FPSWB	-
 call	ui.open_menu	FPSWB	-
 call	ui.panel	FPSWB	-
@@ -3780,6 +3789,7 @@ call	ui.projection	FPSWB	-
 call	ui.push_dialog	FPSWB	-
 call	ui.replace	FPSWB	-
 call	ui.reset	FPSWB	-
+call	ui.resize_form	FPSWB	-
 call	ui.scrollbars	FPSWB	-
 call	ui.select_range	FPSWB	-
 call	ui.selection	FPSWB	-

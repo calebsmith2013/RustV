@@ -27,8 +27,20 @@ fn _view_caret(ui.View v, ui.Event event) -> result<option<int>> {
 }
 
 // Update a scrollable form from one Lantern frame.
-fn view_input(mut ui.View v, lantern.Input e) -> result<ui.View> {
-    let mut event = _panel_commands(ui.view_panel(v), e)?;
+fn view_input(ui.View v, lantern.Input e) -> result<ui.View> {
+    _view_input(v,e,_panel_commands(ui.view_panel(v),e)?)
+}
+
+// Translate the same click, wheel and capture positions used by draw_display.
+// Compute the text caret only after projecting to the logical grid.
+fn display_input(ui.View v, ui.Display display, lantern.Input e) -> result<ui.View> {
+    if e.focus_lost { return ui.view_step(v,ui.key(ui.Key::Escape)); }
+    let event = _panel_commands(ui.view_panel(v),e)?;
+    _view_input(v,e,ui.display_event(display,event))
+}
+
+// Keep clipboard, slider and keyboard behavior identical at every scale.
+fn _view_input(mut ui.View v, lantern.Input e, mut ui.Event event) -> result<ui.View> {
     if e.left_pressed || e.left || e.left_released {
         event.caret = _view_caret(v, event)?;
     } else if e.wheel != 0.0 && event.inside {
@@ -90,6 +102,31 @@ fn draw_view(lantern.Frame page, ui.View view, PanelStyle style) -> result<unit>
         }
     }
     ok(())
+}
+
+// Use a bright focus accent and dark selection fill on a black surface.
+fn display_style(ui.Display display) -> PanelStyle {
+    let theme = ui.display_info(display).theme;
+    if theme==ui.Theme::HighContrast {
+        return PanelStyle(0x000000,0xffffff,0xe0e0e0,0xffffff,0x1b293c,
+            0xffee00,0x000000,0xffa686,0x004d88);
+    }
+    panel_style(theme==ui.Theme::Dark)
+}
+
+// Draw into one logical grid before scaling it to the exact display
+// rectangle. Even a fractional scale uses the same pixel edges as input.
+fn draw_display(lantern.Frame page, ui.View view, ui.Display display) -> result<unit> {
+    let info = ui.display_info(display);
+    let r = info.screen;
+    if r.x+r.width>lantern.width(page) || r.y+r.height>lantern.height(page) {
+        return err("display exceeds drawing surface");
+    }
+    let style = display_style(display);
+    let layer = lantern.frame(info.area.width,info.area.height)?;
+    lantern.clear(layer,style.surface);
+    draw_view(layer,view,style)?;
+    lantern.blit(page,lantern.freeze(layer)?,math.from_int(r.x),math.from_int(r.y),r.width,r.height)
 }
 
 // Use the renderer's current text grid and slider padding. While a

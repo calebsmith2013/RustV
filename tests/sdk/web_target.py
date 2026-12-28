@@ -167,6 +167,7 @@ fn main() -> result<int> {
     games["pearlight"] = media / "pearlight.rv"
     games["stars"] = lessons / "stars.rv"
     games["stack"] = media / "stack.rv"
+    games["pass"] = media / "night_pass.rv"
     games["honey"] = media / "honey.rv"
     games["jelly"] = media / "jelly.rv"
     games["terrarium"] = media / "terrarium.rv"

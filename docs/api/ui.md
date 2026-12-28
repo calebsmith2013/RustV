@@ -83,6 +83,101 @@ a submit button. Replacing the model or changing positions with `ui.replace`
 preserves the rules. A replacement that would invalidate a rule fails.
 Create a fresh panel to use a different design.
 
+## Scale a form
+
+Pass the same display to layout, input and painting. Its screen is the
+rectangle you can draw into, in pixels. Its area is the grid in which
+controls, scroll offsets and selection positions live. This example
+switches to a larger, higher contrast view while someone edits a name.
+
+```rustv playground
+use std forms;
+use std layout as l;
+use std ui;
+
+fn main() -> result<unit> {
+    let plan = forms.design("Visit","Book",[
+        forms.required(forms.input("name","Name","",24))
+    ],[])?;
+    let screen = l.Rect(8,12,320,240);
+    let day = ui.display(screen,ui.Theme::Light,100,false)?;
+    let start = ui.display_form(plan,day)?;
+    let active = ui.view_focus(start,some("name"))?;
+    let edited = ui.view_step(active,ui.typing("Lee"))?;
+    let large = ui.display(screen,ui.Theme::HighContrast,200,true)?;
+    let next = ui.resize_form(edited,large)?;
+    print(forms.value(ui.model(ui.view_panel(next)),"name")?);
+    let grid = ui.display_info(large).area;
+    print(f"{grid.width} by {grid.height}");
+    let pointer = ui.display_event(large,ui.pointer(28,24,false,false,false));
+    print(f"{pointer.x},{pointer.y}");
+    let box = option_ok_or(ui.display_box(large,l.Rect(10,6,20,10)),"hidden")?;
+    print(f"{box.x},{box.y}");
+    print(int_text(ui.motion_duration(large,150)));
+    ok(())
+}
+```
+
+```text
+Lee
+160 by 120
+10,6
+28,24
+0
+```
+
+### `ui.display`
+
+Specify a physical rectangle, a [theme](../api-types.md#uitheme), an
+integer percentage from 100 through 200 and a reduced motion preference.
+Use at least 240 by 168 pixels, up to 8,192 on each axis and at most
+16,777,216 pixels in total. The right and bottom edges must fit within
+16,384. Pass the result to [Lantern](lantern.md#draw-a-scaled-form)
+or use the conversion functions below with your own renderer.
+
+### `ui.display_info`
+
+Read the screen, logical area, theme, percentage and motion preference.
+The area starts at (0, 0). Each size is the physical size multiplied by
+100 and divided by the percentage, rounded down. Use the actual sizes
+for drawing and input so that the last row of pixels remains reachable.
+
+### `ui.display_form`
+
+Lay out a design in the logical area. Below 240 logical pixels wide or
+168 high the action buttons join the scrolling column as full-width
+rows. Tab or scroll to bring them into view. Wider and taller views
+keep the usual fixed row.
+
+### `ui.resize_form`
+
+Pass a view created by `ui.form_view`, `ui.display_form` or an earlier
+resize and a new display. Keep the returned view. It retains the page,
+draft, validation messages, disabled controls, focus and text selection.
+The old vertical offset is clamped and adjusted to reveal the focus.
+A resize cancels pointer capture, hover and pending actions. Process a
+submit before changing displays. For a custom panel, use `ui.view_replace`.
+
+### `ui.display_event`
+
+Map a physical pointer to a logical pixel before calling `ui.view_step`.
+A pointer outside the screen stays outside for hit testing. Its coordinates
+stop at the nearest edge so an existing drag can finish. Keyboard events
+pass through unchanged. Lantern's `display_input` already converts the event.
+
+### `ui.display_box`
+
+Convert a logical rectangle, such as the visible part of a placement, to
+a physical rectangle. The result is clipped to the display. A hidden,
+empty or overflowing rectangle gives `none()`. Adjacent controls share a
+single boundary even at fractional scales.
+
+### `ui.motion_duration`
+
+Get the requested number of milliseconds, or zero when reduced motion is
+enabled. When the result is zero, show the final state immediately.
+Keep application timeouts independent of animation preferences.
+
 ## Validate before saving
 
 The order of the controls in `panel` determines tab order and paint order. Submitting an invalid form reveals the errors and focuses the first invalid field in schema order. A successful submit emits the name of the button. The application chooses when to persist and commit.

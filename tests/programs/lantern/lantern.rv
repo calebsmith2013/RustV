@@ -3,6 +3,7 @@ use std ui;
 use std forms;
 use std layout;
 use std raster;
+use std math;
 
 fn nested_clips() -> result<unit> {
     let form = forms.create([
@@ -86,8 +87,63 @@ fn modal_controls(lantern.Input event) -> result<unit> {
     ok(())
 }
 
+// Compare presentation pixels with the logical input transform at the
+// leading edge, the final pixel and intermediate fractional-scale cells.
+fn scaled_controls(mut lantern.Input event) -> result<unit> {
+    let title = forms.input("title","Title","Map",12);
+    let plan = forms.design("Edit","Save",[title],[])?;
+    let screen = layout.Rect(9,13,245,179);
+    let page = lantern.frame(258,201)?;
+    let mut view = ui.form_view(plan,screen)?;
+    for (theme,percent) in [(ui.Theme::Light,100),(ui.Theme::Dark,137),(ui.Theme::HighContrast,200)] {
+        let d = ui.display(screen,theme,percent,true)?;
+        let area = ui.display_info(d).area;
+        let colors = lantern.display_style(d);
+        if theme==ui.Theme::HighContrast && (colors.surface!=0 || colors.ink!=0xffffff) {
+            return err("contrast");
+        }
+        view = ui.resize_form(view,d)?;
+        let logical = lantern.frame(area.width,area.height)?;
+        lantern.clear(logical,colors.surface);
+        lantern.draw_view(logical,view,colors)?;
+        lantern.clear(page,0x71385a);
+        lantern.draw_display(page,view,d)?;
+        let source = lantern.snapshot(logical)?;
+        let scaled = lantern.snapshot(page)?;
+        for y in 13..192 {
+            for x in [9,10,11,18,25,49,116,170,227,235,241,245,250,253] {
+                let point = ui.display_event(d,ui.pointer(x,y,false,false,false));
+                if image_pixel(scaled,x,y)!=image_pixel(source,point.x,point.y) {
+                    return err(f"wrong display sample at {x},{y} for {percent}%");
+                }
+            }
+        }
+        for (x,y) in [(8,13),(254,130),(114,12),(120,192)] {
+            if image_pixel(scaled,x,y)!=0x71385aff { return err("display clipped incorrectly"); }
+        }
+        view = ui.view_focus(view,some("@submit"))?;
+        let mut clicked = false;
+        for pose in ui.placements(view) {
+            if pose.item.name!="@submit" { continue; }
+            let box = option_ok_or(ui.display_box(d,pose.visible),"missing action")?;
+            event.left_pressed = true;
+            event.left_released = true;
+            event.clicked = true;
+            event.click_x = math.from_int(box.x+box.width-1);
+            event.click_y = math.from_int(box.y+box.height-1);
+            let saved = lantern.display_input(view,d,event)?;
+            if ui.action(ui.view_panel(saved))!=some("@submit") { return err("scaled submit"); }
+            clicked = true;
+        }
+        if !clicked { return err("hidden submit"); }
+    }
+    let clipped = ui.display(layout.Rect(14,0,245,179),ui.Theme::Dark,100,false)?;
+    if is_ok(lantern.draw_display(page,view,clipped)) { return err("oversized display"); }
+    ok(())
+}
+
 fn count(lantern.Frame frame, lantern.Input event, int state) -> result<option<int>> {
-    if state == 0 { modal_controls(event)?; }
+    if state == 0 { modal_controls(event)?; scaled_controls(event)?; }
     if state != event.frame { return err("state not propagated"); }
     if state > 0 && lantern.pixel(frame, 0, 0) != some(0x223344ff) { return err("state of frame"); }
     if state == 2 { return ok(none()); }

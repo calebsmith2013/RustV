@@ -1614,6 +1614,8 @@ args	lantern.day_cycle	clock
 args	lantern.dead_zone	v	radius
 args	lantern.decode_sprite	data
 args	lantern.desktop_input	d	e	millis
+args	lantern.display_input	v	display	e
+args	lantern.display_style	display
 args	lantern.distance	a	b
 args	lantern.distance3	a	b
 args	lantern.dot	a	b
@@ -1623,6 +1625,7 @@ args	lantern.draw_burst	page	effect	age
 args	lantern.draw_cell	page	sheet	columns	rows	index	target	tint	mode
 args	lantern.draw_centered	frame	sprite	center
 args	lantern.draw_desktop	page	d	style
+args	lantern.draw_display	page	view	display
 args	lantern.draw_emitter	page	effect	seconds
 args	lantern.draw_grid	page	layout	board	paint
 args	lantern.draw_map	page	layer
@@ -3359,6 +3362,11 @@ args	ui.desktop_scroll	prev	x	y	horizontal	back	pixels
 args	ui.desktop_target	d	input
 args	ui.dispatch	prev	input	millis
 args	ui.dispatch_inset	prev	input	millis	inset
+args	ui.display	screen	theme	percent	reduced_motion
+args	ui.display_box	d	box
+args	ui.display_event	d	input
+args	ui.display_form	plan	d
+args	ui.display_info	d
 args	ui.enable	p	name	active
 args	ui.enabled	p	name
 args	ui.fields	data	boxes
@@ -3376,6 +3384,7 @@ args	ui.layers	d
 args	ui.line_index	visible	column	row
 args	ui.lines	p	name	columns	rows
 args	ui.model	p
+args	ui.motion_duration	d	millis
 args	ui.open_choices	d	name	width
 args	ui.open_menu	d	anchor	width	items	selected
 args	ui.panel	data	items
@@ -3387,6 +3396,7 @@ args	ui.projection	c
 args	ui.push_dialog	prev	name	content
 args	ui.replace	previous	data	items
 args	ui.reset	name	caption	bounds
+args	ui.resize_form	previous	d
 args	ui.scrollbars	v
 args	ui.select_range	p	anchor	caret
 args	ui.selection	p

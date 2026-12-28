@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A local observatory pass. The ticket is a live preview, with no server
+// or persistent visitor data. The same form also controls its own display.
+use lantern as art;
+use std forms as f;
+use std layout as l;
+use std math;
+use std ui;
+
+struct Desk(ui.View view, ui.Display display, bool issued, int tick);
+
+// Use stable choice values and keep the visible labels free to change.
+fn visit() -> result<f.Design> {
+    f.design("Night visit","Issue pass",[
+        f.required(f.input("name","Visitor","",17)),
+        f.choice("slot","Arrival","20:00",[("20:00","20:00"),("21:30","21:30"),("23:00","23:00")]),
+        f.choice("scale","Text size","100",[("100","100%"),("150","150%"),("200","200%")]),
+        f.choice("theme","Colors","night",[("night","Dark"),("day","Light"),("bold","High contrast")]),
+        f.toggle("quiet","Reduce motion",false)
+    ],[])
+}
+
+// The surrounding ticket keeps its size. The controls share one grid
+// at each scale, including pointer hits at the edge of the form.
+fn screen(ui.Theme theme, int scale, bool quiet) -> result<ui.Display> {
+    ui.display(l.Rect(370,88,396,432),theme,scale,quiet)
+}
+
+// Begin with a focused input so typing or tabbing works immediately.
+fn open_desk() -> result<Desk> {
+    let d = screen(ui.Theme::Dark,100,false)?;
+    let view = ui.display_form(visit()?,d)?;
+    ok(Desk(ui.view_focus(view,some("name"))?,d,false,0))
+}
+
+// Read the action first. Reflow discards actions and pointer captures
+// tied to the previous geometry. A change in ticket details cancels a pass.
+fn edit_desk(Desk previous, ui.View current) -> result<Desk> {
+    let panel = ui.view_panel(current);
+    let form = ui.model(panel);
+    let before = ui.model(ui.view_panel(previous.view));
+    let style = f.value(form,"theme")?;
+    let theme = if style=="night" { ui.Theme::Dark } else if style=="day" {
+        ui.Theme::Light
+    } else { ui.Theme::HighContrast };
+    let scale = parse_int(f.value(form,"scale")?)?;
+    let quiet = f.checked(form,"quiet")?;
+    let old = ui.display_info(previous.display);
+    let changed = old.theme!=theme || old.percent!=scale || old.reduced_motion!=quiet;
+    let same = f.value(before,"name")?==f.value(form,"name")? && f.value(before,"slot")?==f.value(form,"slot")?;
+    let action = ui.action(panel);
+    let issued = action==some("@submit") || previous.issued && same && action!=some("@reset");
+    let d = screen(theme,scale,quiet)?;
+    let next = if changed { ui.resize_form(current,d)? } else { current };
+    let tick = if ui.motion_duration(d,4000)==0 { 0 } else { (previous.tick+1)%120 };
+    ok(Desk(next,d,issued,tick))
+}
+
+// Draw a star chart in the ticket. The moving light crosses an empty
+// strip of sky and rests when reduced motion is selected.
+fn night(art.Frame page, int tick) -> result<unit> {
+    art.rect(page,44.0,112.0,274,202,0x101b39)?;
+    for i in 0..56 {
+        let x = math.from_int(52+(i*113+17)%252);
+        let y = math.from_int(122+(i*i*37+i*7)%131);
+        art.circle(page,x,y,if i%9==0 { 1.5 } else { 0.8 },0xc7dcff)?;
+    }
+    art.circle(page,246.0,177.0,38.0,0xffdb91)?;
+    art.circle(page,260.0,165.0,34.0,0x101b39)?;
+    let stars = [(71.0,181.0),(99.0,160.0),(121.0,189.0),(148.0,147.0),(174.0,155.0)];
+    for i in 1..list_len(stars) {
+        let (x,y) = stars[i-1];
+        let (next,top) = stars[i];
+        art.line_thick(page,x,y,next,top,1.5,0x5d92d5)?;
+    }
+    for (x,y) in stars { art.circle(page,x,y,3.0,0xfffae6)?; }
+    let light = math.from_int(60+tick*2);
+    art.line_thick(page,light-10.0,225.0,light,221.0,1.5,0x77b9d0)?;
+    art.circle(page,light,221.0,2.0,0xf6ffec)?;
+    for i in 0..274 {
+        let x = math.from_int(44+i);
+        let ridge = 42+math.saturating_int(14.0*math.sin(x/25.0)+16.0);
+        let hill = 18+math.saturating_int(9.0*math.cos(x/37.0)+10.0);
+        art.rect(page,x,314.0-math.from_int(ridge),1,ridge,0x325580)?;
+        art.rect(page,x,314.0-math.from_int(hill),1,hill,0x197279)?;
+    }
+    art.circle(page,151.0,265.0,24.0,0xd4e4e9)?;
+    art.rect(page,123.0,265.0,56,28,0xf8ebcd)?;
+    art.rect(page,120.0,263.0,62,5,0x192e50)?;
+    art.rect(page,143.0,275.0,15,18,0x224569)?;
+    art.line_thick(page,151.0,258.0,177.0,232.0,7.0,0x162d4b)?;
+    art.circle(page,177.0,232.0,3.5,0xffd083)?;
+    ok(())
+}
+
+// Keep names on their own line. The field allows up to 17 scalars and
+// the pass has room for the largest allowed entry.
+fn ticket(art.Frame page, Desk desk) -> result<unit> {
+    let form = ui.model(ui.view_panel(desk.view));
+    let name = f.value(form,"name")?;
+    let slot = f.value(form,"slot")?;
+    let face = art.typeface("comfortable",1);
+    art.rounded_rect(page,26.0,28.0,310,492,14,0xfff5de)?;
+    art.text(page,44.0,49.0,2,"NIGHT PASS",0x102841)?;
+    art.label(page,44.0,81.0,"RIDGE OBSERVATORY    /    DOME 02",0x47627b,face)?;
+    night(page,desk.tick)?;
+    art.label(page,44.0,335.0,"VISITOR",0x47627b,face)?;
+    art.text(page,44.0,358.0,2,if name=="" { "Guest" } else { name },0x102841)?;
+    for i in 0..27 { art.rect(page,45.0+math.from_int(i*10),398.0,6,1,0x88969e)?; }
+    art.label(page,44.0,421.0,"ARRIVAL",0x47627b,face)?;
+    art.text(page,44.0,448.0,2,slot,0x102841)?;
+    let color = if desk.issued { 0x166055 } else { 0xecc295 };
+    let badge = if desk.issued { "ISSUED" } else { "PREVIEW" };
+    art.rounded_rect(page,197.0,430.0,120,42,6,color)?;
+    art.label(page,230.0,444.0,badge,if desk.issued { 0xffffff } else { 0x432613 },face)?;
+    art.label(page,44.0,488.0,"NORTH GATE    /    ONE ADMISSION",0x47627b,face)
+}
+
+// Translate one host input and paint both sides from the resulting state.
+fn frame(art.Frame page, art.Input e, Desk previous) -> result<option<Desk>> {
+    if art.pressed(e,"Escape") { return ok(none()); }
+    let updated = art.display_input(previous.view,previous.display,e)?;
+    let desk = edit_desk(previous,updated)?;
+    let palette = art.display_style(desk.display);
+    art.clear(page,palette.surface);
+    ticket(page,desk)?;
+    art.text(page,370.0,30.0,2,"YOUR VISIT",palette.ink)?;
+    art.label(page,370.0,59.0,"Tab to move    /    Arrows to change    /    Enter to issue",
+        palette.muted,art.typeface("comfortable",1))?;
+    art.draw_display(page,desk.view,desk.display)?;
+    ok(some(desk))
+}
+
+// Exercise the keyboard path independently of window and pointer input.
+fn test_pass() -> result<unit> {
+    let desk = open_desk()?;
+    let invalid = edit_desk(desk,ui.view_step(desk.view,ui.key(ui.Key::Enter))?)?;
+    if invalid.issued { return err("issued without a name"); }
+    let typed = edit_desk(invalid,ui.view_step(invalid.view,ui.typing("Lo"))?)?;
+    let mut current = typed;
+    for key in [ui.Key::Tab,ui.Key::Right,ui.Key::Tab,ui.Key::Right,ui.Key::Right,
+            ui.Key::Tab,ui.Key::Right,ui.Key::Right,ui.Key::Tab,ui.Key::Space] {
+        current = edit_desk(current,ui.view_step(current.view,ui.key(key))?)?;
+    }
+    let info = ui.display_info(current.display);
+    if info.percent!=200 || info.theme!=ui.Theme::HighContrast || !info.reduced_motion || current.tick!=0 {
+        return err("display settings");
+    }
+    let p = ui.view_panel(current.view);
+    if f.value(ui.model(p),"name")?!="Lo" || f.value(ui.model(p),"slot")?!="21:30" {
+        return err("lost visitor details");
+    }
+    let focused = ui.view_focus(current.view,some("@submit"))?;
+    let issued = edit_desk(current,ui.view_step(focused,ui.key(ui.Key::Enter))?)?;
+    if !issued.issued { return err("missing pass"); }
+    let name = ui.view_focus(issued.view,some("name"))?;
+    let changed = edit_desk(issued,ui.view_step(name,ui.typing("u"))?)?;
+    if changed.issued { return err("stale pass"); }
+    ok(())
+}
+
+// Use the same text input and scale in the native and web players.
+fn main() -> result<unit> {
+    let mut window = art.window("Night Pass",800,548);
+    window.text_input = true;
+    window.fps = 30;
+    window.scale = 1;
+    art.run(window,open_desk()?,frame)
+}

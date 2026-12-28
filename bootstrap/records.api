@@ -562,6 +562,8 @@ record	ui.Command	text name	text label	text hint	bool enabled	bool checked
 record	ui.Composition
 record	ui.Control	text name	ui.Role role	text caption	layout.Rect bounds
 record	ui.Desktop
+record	ui.Display
+record	ui.DisplayInfo	layout.Rect screen	layout.Rect area	ui.Theme theme	int percent	bool reduced_motion
 record	ui.Event	bool pointer	bool inside	int x	int y	bool pressed	bool down	bool released	option<int> caret	ui.Key key	bool shift	bool word	text committed
 record	ui.Layer	text name	ui.View view
 record	ui.Line	text value	int start	int left	int right	option<int> caret

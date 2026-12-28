@@ -20,7 +20,7 @@ The supporting ideas cover [language and runtime](#language-and-runtime), [data 
 
 ## Interfaces and forms
 
-Start with the [UI model](docs/api/ui.md), [form validation](docs/api/forms.md), [virtual table](docs/api/datagrid.md) and [text editor](docs/api/editing.md).
+Start with the [UI model](docs/api/ui.md), [scalable forms](docs/api/ui.md#scale-a-form), [form validation](docs/api/forms.md), [virtual table](docs/api/datagrid.md) and [text editor](docs/api/editing.md).
 
 | Proposed addition | First acceptance test |
 | --- | --- |
@@ -28,7 +28,6 @@ Start with the [UI model](docs/api/ui.md), [form validation](docs/api/forms.md),
 | Platform input method events | Feed a native composition into `ui.preedit` and position the candidate window over a scrolled selection. Check cancellation on focus loss. |
 | Multiline editing with shaped text and bidirectional selection | Mix Arabic, Latin, emoji and combining marks. Select a wrapped range by pointer and keyboard and copy the same logical text. |
 | Platform accessibility bridges | Send `ui.access_changes` to a native bridge and complete a booking by keyboard and screen reader, including a modal dialog. |
-| Theme and scale preferences | Change contrast, text size, motion and display scale at runtime. Keep buttons reachable at twice the font size and preserve the active field. |
 | Window and document management | Open two documents, drag files between windows and cancel a close with unsaved changes. Restore each window's view independently. |
 | Localized form resources | Switch language, number formatting, plural rules and reading direction while the draft contains an invalid number. Preserve the user's input. |
 

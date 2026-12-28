@@ -476,6 +476,7 @@ fn compile_imports(
                 inputs.push((Path::new("core/ui/ui_overlay.rv"), include_str!("../core/ui/ui_overlay.rv")));
                 inputs.push((Path::new("core/ui/ui_canvas.rv"), include_str!("../core/ui/ui_canvas.rv")));
                 inputs.push((Path::new("core/ui/ui_input.rv"), include_str!("../core/ui/ui_input.rv")));
+                inputs.push((Path::new("core/ui/ui_display.rv"), include_str!("../core/ui/ui_display.rv")));
             }
             if name == "initrd" {
                 inputs.push((Path::new("core/initrd/cpio.rv"), include_str!("../core/initrd/cpio.rv")));

@@ -63,6 +63,21 @@ const quit = sketch.step({pressed: ["Escape"]});
 assert.equal(quit.status, 0);
 assert.deepEqual(quit.frame.data, sketch.first.frame.data);
 
+const visit = path.join(__dirname, "../../examples/lantern/night_pass.json");
+const visitDesk = open("pass", {replay: fs.readFileSync(visit, "utf8")});
+let ticket = visitDesk.first;
+assert.equal(ticket.game.replay, 41);
+for (let tick = 0; tick < 41; tick++) {
+    if (tick) ticket = visitDesk.step();
+    assert.ok(!ticket.error, ticket.error);
+    if ([0, 4, 10, 14, 20, 22, 28, 30, 32, 40].includes(tick)) save("pass", tick, ticket, visit);
+    // The issue badge turns green only after submitting the resized form.
+    const badge = (435 * ticket.frame.width + 210) * 4;
+    const rgb = Array.from(ticket.frame.data.subarray(badge, badge + 3));
+    assert.deepEqual(rgb, tick < 32 ? [236, 194, 149] : [22, 96, 85]);
+}
+assert.equal(ticket.status, 0);
+
 const breakfast = path.join(__dirname, "../../examples/lantern/stack.json");
 const cafe = open("stack", {replay: fs.readFileSync(breakfast, "utf8")});
 let served = cafe.first;

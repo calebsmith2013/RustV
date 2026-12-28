@@ -7,6 +7,7 @@ Build a point-and-click panel. Import with `use std ui;`.
 | Task | Start with |
 | --- | --- |
 | Open a saved form | `ui.form_view`, `ui.form_position`, `ui.design_panel` |
+| Scale a form | `ui.display`, `ui.display_form`, `ui.resize_form` |
 | Validate before saving | `ui.control`, `ui.submit`, `ui.panel` |
 | Capture the pointer | `ui.fields`, `ui.button`, `ui.pointer` |
 | Disable a control during a save | `ui.enabled`, `ui.enable`, `ui.view_enable` |
@@ -23,7 +24,7 @@ Build a point-and-click panel. Import with `use std ui;`.
 
 ## Source files
 
-[`ui.rv`](ui.rv) [`ui_input.rv`](ui_input.rv) [`ui_canvas.rv`](ui_canvas.rv) [`ui_overlay.rv`](ui_overlay.rv) [`ui_view.rv`](ui_view.rv)
+[`ui.rv`](ui.rv) [`ui_input.rv`](ui_input.rv) [`ui_canvas.rv`](ui_canvas.rv) [`ui_overlay.rv`](ui_overlay.rv) [`ui_view.rv`](ui_view.rv) [`ui_display.rv`](ui_display.rv)
 
 The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 

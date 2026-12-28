@@ -647,6 +647,8 @@ ui	Command	-	eq
 ui	Composition	-	none
 ui	Control	-	eq
 ui	Desktop	-	eq
+ui	Display	-	eq
+ui	DisplayInfo	-	eq
 ui	Event	-	eq
 ui	Key	-
 ui	Layer	-	eq
@@ -662,6 +664,7 @@ ui	Role	-
 ui	Scrollbar	-	eq
 ui	Split	-	eq
 ui	Target	-	eq
+ui	Theme	-
 ui	View	-	eq
 ui	Viewport	-	eq
 unicode	Graphemes	-	none

@@ -503,6 +503,18 @@ A [scroll container](api/ui.md#scroll-a-form) with a unique `text name`. Its `te
 
 An immutable snapshot of a panel, its panes, scroll offsets and drag state. Construct it with `ui.view` and keep the result of each input step.
 
+### `ui.Theme`
+
+Choose `ui.Theme::Light`, `ui.Theme::Dark` or `ui.Theme::HighContrast` for a [display](api/ui.md#scale-a-form).
+
+### `ui.Display`
+
+A checked mapping from a logical grid to a physical screen rectangle. Create it with `ui.display`. Use the same value for input and drawing.
+
+### `ui.DisplayInfo`
+
+Read `layout.Rect screen`, `layout.Rect area`, `ui.Theme theme`, `int percent` and `bool reduced_motion` with `ui.display_info`. Changing the returned description leaves the display unchanged.
+
 ### `ui.Viewport`
 
 The `layout.Rect window` gives the pane's current offset and usable content size. The `layout.Size limit` gives the largest horizontal and vertical offsets. The `layout.Rect visible` gives the screen area after parent clipping.

@@ -264,6 +264,9 @@ Integrity	stdlib.forms_pages	test_page_events	ui.form_position ui.view_step ui.v
 Integrity	stdlib.ui_input	test_ui_candidate	ui.select_range ui.compose ui.preedit ui.composition_line ui.composition_span ui.commit_composition	Preserve reversed Unicode selections and reject commits after a focus, drag or model change
 Limits	stdlib.ui_input	test_ui_composition_bounds	ui.select_range ui.preedit ui.commit_composition	Keep scalar positions in range and reject oversized or truncated conversions
 Integrity	stdlib.ui_input	test_ui_enabled_controls	ui.enable ui.enabled ui.captured ui.focused ui.action ui.accessibility	Cancel focus and held clicks when a control becomes unavailable and skip disabled default actions
+Limits	stdlib.ui_input	test_ui_display_mapping	ui.display ui.display_info ui.display_event ui.display_box ui.motion_duration	Bound both pixel grids and match physical pointer cells to fractional display edges
+Integrity	stdlib.ui_input	test_ui_display_reflow	ui.display_form ui.resize_form ui.view_enable ui.view_step	Preserve invalid edits and selections across scale changes and release pending clicks
+Integrity	stdlib.ui_input	test_ui_display_pages	ui.display_form ui.resize_form ui.form_position ui.view_step	Keep every form page and action reachable when the buttons move into a scrolling column
 Integrity	stdlib.ui_input	test_ui_design_submit	ui.design_panel ui.form_view ui.view_step ui.replace ui.focused ui.action	Keep validation after changing the layout and scroll to the first field that needs attention
 Integrity	stdlib.ui_view	test_ui_view_enable	ui.view_enable ui.view_captured ui.view_hit ui.view_target ui.view_focus	Keep scroll positions and block input to controls behind a disabled button
 Integrity	stdlib.ui_input	test_ui_accessibility	ui.accessibility ui.access_changes ui.focus_issue	Report visible errors and changes in control order while keeping disabled fields outside focus

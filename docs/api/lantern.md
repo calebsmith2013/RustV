@@ -2882,6 +2882,67 @@ Update a [scrollable form](ui.md#scroll-a-form) from one Lantern frame. Panel ke
 
 Paint visible controls and scrollbars using the panel style. Partial controls use a transparent frame only as large as the visible region. The field and button size limits from `lantern.draw_panel` still apply. Offscreen content coordinates can exceed the size of a drawing surface.
 
+## Draw a scaled form
+
+Try [Night Pass](../lantern.md#change-display-settings-during-an-edit) to
+adjust the scale and contrast as you edit a visitor pass. In this shorter
+example, the controls, text and scrollbars grow together at 150%. Press Enter to submit or Escape to close.
+
+```rustv playground
+use lantern;
+use std forms;
+use std layout as l;
+use std ui;
+
+struct Visit(ui.View view, ui.Display display);
+
+fn frame(lantern.Frame page, lantern.Input e, Visit state) -> result<option<Visit>> {
+    if lantern.pressed(e,"Escape") { return ok(none()); }
+    let d = state.display;
+    let next = lantern.display_input(state.view,d,e)?;
+    let panel = ui.view_panel(next);
+    if ui.action(panel)==some("@submit") {
+        print(forms.value(ui.model(panel),"name")?);
+    }
+    let colors = lantern.display_style(d);
+    lantern.clear(page,colors.surface);
+    lantern.text(page,16.0,12.0,2,"Studio visit",colors.ink)?;
+    lantern.draw_display(page,next,d)?;
+    ok(some(Visit(next,d)))
+}
+
+fn main() -> result<unit> {
+    let plan = forms.design("Visit","Book",[
+        forms.required(forms.input("name","Name","",24)),
+        forms.toggle("tour","Guided tour",true)
+    ],[])?;
+    let d = ui.display(l.Rect(16,48,432,336),ui.Theme::Dark,150,false)?;
+    let view = ui.display_form(plan,d)?;
+    let mut w = lantern.window("Studio visit",464,400);
+    w.text_input = true;
+    lantern.run(w,Visit(view,d),frame)
+}
+```
+
+### `lantern.display_input`
+
+Update a view from one frame of window input. Pass the display used to
+[lay out the form](ui.md#scale-a-form). Text selection, slider drags,
+clicks and wheel scrolling use the same grid as drawing. Losing window
+focus cancels a drag. Set `window.text_input` for editable controls.
+
+### `lantern.display_style`
+
+Read the display's `PanelStyle` to draw matching headers and labels.
+The high contrast palette uses white text on black with yellow accents.
+
+### `lantern.draw_display`
+
+Paint the view on a logical surface, then scale it into the exact screen
+rectangle. The destination must fit on the frame. Pixels outside the
+rectangle are left untouched. Call `ui.resize_form` when changing scale
+or dimensions to keep the current draft and selection.
+
 ## Put a dialog above a form
 
 Click Settings, then click the field to open its choices. The arrow keys and Enter also work. Escape dismisses one layer at a time, then closes the example. With a menu open, the example uses the standalone popup painter over a plain preview. On other frames the desktop paints every layer.

@@ -1697,6 +1697,8 @@ lantern	day_cycle	lantern.DayCycleSample	lantern.WorldClock
 lantern	dead_zone	lantern.Vec2	lantern.Vec2	f32
 lantern	decode_sprite	result<lantern.Sprite>	bytes
 lantern	desktop_input	result<ui.Desktop>	ui.Desktop	lantern.Input	int
+lantern	display_input	result<ui.View>	ui.View	ui.Display	lantern.Input
+lantern	display_style	lantern.PanelStyle	ui.Display
 lantern	distance	f32	lantern.Vec2	lantern.Vec2
 lantern	distance3	f32	lantern.Vec3	lantern.Vec3
 lantern	dot	f32	lantern.Vec2	lantern.Vec2
@@ -1706,6 +1708,7 @@ lantern	draw_burst	result<unit>	lantern.Frame	lantern.Burst	f32
 lantern	draw_cell	result<unit>	lantern.Frame	lantern.Sprite	int	int	int	sdl.Rect	int	text
 lantern	draw_centered	result<unit>	lantern.Frame	lantern.Sprite	lantern.Vec2
 lantern	draw_desktop	result<unit>	lantern.Frame	ui.Desktop	lantern.PanelStyle
+lantern	draw_display	result<unit>	lantern.Frame	ui.View	ui.Display
 lantern	draw_emitter	result<unit>	lantern.Frame	lantern.Emitter	f32
 lantern	draw_grid	result<unit>	lantern.Frame	lantern.TileGrid	grid.Grid<T>	fn(lantern.Frame, lantern.Tile<T>) -> result<unit>
 lantern	draw_map	result<unit>	lantern.Frame	lantern.TileMap
@@ -3370,6 +3373,11 @@ ui	desktop_scroll	ui.Desktop	ui.Desktop	int	int	bool	bool	int
 ui	desktop_target	option<ui.Target>	ui.Desktop	ui.Event
 ui	dispatch	result<ui.Desktop>	ui.Desktop	ui.Event	int
 ui	dispatch_inset	result<ui.Desktop>	ui.Desktop	ui.Event	int	int
+ui	display	result<ui.Display>	layout.Rect	ui.Theme	int	bool
+ui	display_box	option<layout.Rect>	ui.Display	layout.Rect
+ui	display_event	ui.Event	ui.Display	ui.Event
+ui	display_form	result<ui.View>	forms.Design	ui.Display
+ui	display_info	ui.DisplayInfo	ui.Display
 ui	enable	result<ui.Panel>	ui.Panel	text	bool
 ui	enabled	bool	ui.Panel	text
 ui	fields	result<list<ui.Control>>	forms.Form	list<layout.Rect>
@@ -3387,6 +3395,7 @@ ui	layers	list<ui.Layer>	ui.Desktop
 ui	line_index	option<int>	list<ui.Line>	int	int
 ui	lines	result<list<ui.Line>>	ui.Panel	text	int	int
 ui	model	forms.Form	ui.Panel
+ui	motion_duration	int	ui.Display	int
 ui	open_choices	result<ui.Desktop>	ui.Desktop	text	int
 ui	open_menu	result<ui.Desktop>	ui.Desktop	layout.Rect	int	list<ui.Command>	option<text>
 ui	panel	result<ui.Panel>	forms.Form	list<ui.Control>
@@ -3398,6 +3407,7 @@ ui	projection	ui.Projection	ui.Canvas
 ui	push_dialog	result<ui.Desktop>	ui.Desktop	text	ui.View
 ui	replace	result<ui.Panel>	ui.Panel	forms.Form	list<ui.Control>
 ui	reset	ui.Control	text	text	layout.Rect
+ui	resize_form	result<ui.View>	ui.View	ui.Display
 ui	scrollbars	list<ui.Scrollbar>	ui.View
 ui	select_range	result<ui.Panel>	ui.Panel	int	int
 ui	selection	option<editing.Line>	ui.Panel
