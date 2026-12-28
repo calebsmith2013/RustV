@@ -416,6 +416,11 @@ Use a kit with `--data-libs` on the selected targets for `serde_json`.
 rustv1 build --programs programs.toml --all-targets --out-dir out --cache-dir cache --jobs 3
 ```
 
+`rustv1` reads the manifest directly. It checks the whole file before
+starting a build, including entries you leave out with `--program`.
+Use distinct names even when case is ignored. Names such as `CON` and
+`LPT1` are reserved on every target.
+
 Each target gets a directory under `out` with both programs. Windows
 executables have the `.exe` suffix. Replace `--all-targets` with repeated
 `--target TRIPLE` flags for a subset or omit target flags for the kit's

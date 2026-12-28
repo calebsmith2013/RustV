@@ -215,3 +215,95 @@ fn project_manifest(ManifestTree tree, fn(text) -> text quote) -> result<text> {
     }
     ok(_manifest_stream(fields))
 }
+
+// Reserve the same device names for all targets. Case-insensitive collisions
+// also matter when a Linux host builds programs for Windows.
+fn _manifest_device(text lower) -> bool {
+    if list_contains(["con","prn","aux","nul"],lower) { return true; }
+    if utf8.byte_len(lower)!=4 || !(utf8.starts_with(lower,"com") || utf8.starts_with(lower,"lpt")) {
+        return false;
+    }
+    let digit = text_byte_at(lower,3);
+    digit>=49 && digit<=57
+}
+
+// Normalize only for comparison. The native driver receives the original
+// relative spelling for diagnostics and filesystem checks.
+fn _manifest_source_key(text source) -> text {
+    let mut parts = list<text>();
+    for part in text_split(source,"/") {
+        if part!="" && part!="." { push(parts,part); }
+    }
+    text_join(parts,"/")
+}
+
+// Read host-only options before source files, preserving dependency order.
+fn _manifest_host(ManifestTree tree, int row) -> result<list<text>> {
+    let host = _manifest_key(tree,row,"rust-host");
+    let crates = _manifest_key(tree,row,"sdk-crates");
+    let strict = _manifest_key(tree,row,"deny-warnings");
+    let some(path) = host else {
+        if is_some(crates) || is_some(strict) {
+            return err("sdk-crates and deny-warnings require rust-host");
+        }
+        return ok([]);
+    };
+    let mut fields = ["host",_manifest_source(tree.nodes[path],"rust-host",".rs")?];
+    if let some(i) = crates {
+        if tree.nodes[i].kind!=ManifestKind::Array { return err("sdk-crates needs an array of names"); }
+        for item in tree.children[i] {
+            push(fields,"crate");
+            push(fields,_manifest_string(tree.nodes[item],"sdk-crates")?);
+        }
+    }
+    if let some(i) = strict {
+        if tree.nodes[i].kind!=ManifestKind::Boolean { return err("deny-warnings needs a boolean"); }
+        if tree.nodes[i].value=="true" {
+            push(fields,"strict");
+            push(fields,"true");
+        }
+    }
+    ok(fields)
+}
+
+// Validate the complete group before passing filenames to the linker.
+fn program_manifest(ManifestTree tree, fn(text) -> text quote) -> result<text> {
+    _manifest_fields(tree,0,["program"],"program manifest",quote)?;
+    let missing = "expected at least one [[program]]";
+    let some(group) = _manifest_key(tree,0,"program") else { return err(missing); };
+    if tree.nodes[group].kind!=ManifestKind::Array || list_len(tree.children[group])==0 {
+        return err(missing);
+    }
+    let mut names = set<text>();
+    let mut fields = list<text>();
+    for row in tree.children[group] {
+        if tree.nodes[row].kind!=ManifestKind::Table { return err("expected [[program]] tables"); }
+        _manifest_fields(tree,row,["name","sources","rust-host","sdk-crates","deny-warnings"],"program",quote)?;
+        let some(i) = _manifest_key(tree,row,"name") else { return err("missing program name"); };
+        let name = _manifest_string(tree.nodes[i],"name")?;
+        let folded = utf8.ascii_lower(name);
+        if !_manifest_name(name) || _manifest_device(folded) || !set_insert(names,folded) {
+            return err("invalid or duplicate program name "+quote(name));
+        }
+        push(fields,"program");
+        push(fields,name);
+        let host = _manifest_host(tree,row)?;
+        for field in host { push(fields,field); }
+        let mut sources = set<text>();
+        if let some(files) = _manifest_key(tree,row,"sources") {
+            if tree.nodes[files].kind!=ManifestKind::Array { return err("sources needs an array of .rv files"); }
+            for item in tree.children[files] {
+                let file = _manifest_source(tree.nodes[item],"sources",".rv")?;
+                if !set_insert(sources,_manifest_source_key(file)) {
+                    return err("duplicate source "+quote(file)+" in "+name);
+                }
+                push(fields,"source");
+                push(fields,file);
+            }
+        }
+        if list_len(host)==0 && set_len(sources)==0 {
+            return err("program "+name+" needs sources or a rust-host");
+        }
+    }
+    ok(_manifest_stream(fields))
+}

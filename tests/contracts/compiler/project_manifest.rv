@@ -314,3 +314,60 @@ fn test_manifest_field_errors() -> result<unit> {
         ok(())
     })
 }
+
+fn test_program_manifest_rows() -> result<unit> {
+    let root = manifest_table(0,"");
+    let group = manifest_array(0,"program");
+    let row = manifest_table(1,"");
+    let host = manifest_value(2,"rust-host","app.rs");
+    let deps = manifest_array(2,"sdk-crates");
+    let strict = ManifestNode(2,"deny-warnings",ManifestKind::Boolean,"true");
+    trials(|n| {
+        let name = "App-"+int_text(n);
+        let a = "src//code-"+int_text(n)+".rv";
+        let file = "src/./code-"+int_text(n)+".rv";
+        let fields = [root,group,row,manifest_value(2,"name",name),host,deps,
+                      manifest_value(5,"","first"),manifest_value(5,"","second"),strict,
+                      manifest_array(2,"sources"),manifest_value(9,"",a)];
+        let tree = manifest_tree(fields)?;
+        test.equal(_manifest_host(tree,2)?,["host","app.rs","crate","first","crate","second","strict","true"]);
+        test.equal(program_manifest(tree,manifest_quote)?,_manifest_stream(["program",name,"host","app.rs",
+                   "crate","first","crate","second","strict","true","source",a]));
+        test.equal(_manifest_source_key(file),_manifest_source_key(a));
+        let mut dup = fields;
+        push(dup,manifest_value(9,"",file));
+        test.equal(program_manifest(manifest_tree(dup)?,manifest_quote),err("duplicate source "+manifest_quote(file)+" in "+name));
+        let mut clash = fields;
+        push(clash,row);
+        push(clash,manifest_value(11,"name",utf8.ascii_lower(name)));
+        test.expect(is_err(program_manifest(manifest_tree(clash)?,manifest_quote)),"duplicate name");
+        ok(())
+    })
+}
+
+fn test_program_manifest_rejections() -> result<unit> {
+    let root = manifest_table(0,"");
+    let group = manifest_array(0,"program");
+    let row = manifest_table(1,"");
+    let name = manifest_value(2,"name","app");
+    test.equal(program_manifest(manifest_tree([root,group])?,manifest_quote),err("expected at least one [[program]]"));
+    test.equal(program_manifest(manifest_tree([root,group,row])?,manifest_quote),err("missing program name"));
+    let short = manifest_tree([root,group,row,name])?;
+    test.equal(_manifest_host(short,2)?,[]);
+    test.equal(program_manifest(short,manifest_quote),err("program app needs sources or a rust-host"));
+    for device in ["con","aux","prn","nul","com1","com9","lpt1","lpt9"] {
+        test.expect(_manifest_device(device),device);
+        let fields = [root,group,row,manifest_value(2,"name",device),manifest_value(2,"rust-host","host.rs")];
+        test.expect(is_err(program_manifest(manifest_tree(fields)?,manifest_quote)),device);
+    }
+    for accepted in ["con2","com0","com10","lpt","lpt0","opt1"] {
+        test.expect(!_manifest_device(accepted),accepted);
+    }
+    let flag = manifest_value(2,"deny-warnings","false");
+    let host = manifest_value(2,"rust-host","app.rs");
+    test.equal(_manifest_host(manifest_tree([root,group,row,name,flag])?,2),err("sdk-crates and deny-warnings require rust-host"));
+    test.equal(_manifest_host(manifest_tree([root,group,row,name,host,flag])?,2),err("deny-warnings needs a boolean"));
+    let off = ManifestNode(2,"deny-warnings",ManifestKind::Boolean,"false");
+    test.equal(_manifest_host(manifest_tree([root,group,row,name,host,off])?,2)?,["host","app.rs"]);
+    ok(())
+}

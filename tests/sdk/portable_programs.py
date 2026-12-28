@@ -130,6 +130,19 @@ fn main() {
     out = work / "artifacts"
     args = ["build", "--programs", file, "--out-dir", out, "--cache-dir", work / "cache"]
 
+    # Validate an unselected row too. Repeated separators and inner dots
+    # name the same source, even though the field preserves its spelling.
+    for bad, problem in (
+        ('name = "cOm9"\nsources = ["show.rv"]', "invalid or duplicate program name"),
+        ('name = "other"\nsources = ["src//one.rv", "src/./one.rv"]', "duplicate source"),
+        ('name = "other"\ndeny-warnings = false', "require rust-host"),
+        ('name = "other"\nrust-host = "show.rs"\ndeny-warnings = "yes"', "needs a boolean"),
+    ):
+        file.write_text(MANIFEST + "\n[[program]]\n" + bad + "\n", encoding="utf-8")
+        run(driver, work, *args, "--program", "plain-app", fail=problem)
+        assert not out.exists()
+    file.write_text(MANIFEST, encoding="utf-8")
+
     def verify(triple, expected):
         for name in ("plain-app", "mixed"):
             exe = out / triple / (name + (".exe" if "-windows-" in triple else ""))

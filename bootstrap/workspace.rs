@@ -70,7 +70,7 @@ struct Package {
 // The compiler and importer accept the same maximum input. Read at most
 // one extra byte even if the file changes after the regular-file check.
 #[cfg(rv_prebuilt)]
-pub(super) fn read_toml(path: &Path) -> Result<String> {
+pub(super) fn read_toml(path: &Path, group: bool) -> Result<String> {
     use std::io::Read;
     const LIMIT: u64 = 64 * 1024;
     let error = |e: std::io::Error| format!("{}: {e}", path.display());
@@ -80,7 +80,7 @@ pub(super) fn read_toml(path: &Path) -> Result<String> {
     if data.len() as u64 > LIMIT {
         return Err(format!("{} exceeds 64 KiB", path.display()));
     }
-    super::scanner::manifest_fields(data).map_err(|msg| format!("{}: {msg}", path.display()))
+    super::scanner::manifest_fields(data, group).map_err(|msg| format!("{}: {msg}", path.display()))
 }
 
 fn read_manifest(path: &Path) -> Result<Package> {
@@ -88,7 +88,7 @@ fn read_manifest(path: &Path) -> Result<Package> {
         return Err(format!("{} must be a regular file", path.display()));
     }
     #[cfg(rv_prebuilt)]
-    { decode_manifest(&read_toml(path)?) }
+    { decode_manifest(&read_toml(path, false)?) }
     #[cfg(not(rv_prebuilt))]
     { imported_manifest(path) }
 }

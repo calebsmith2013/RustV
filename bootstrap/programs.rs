@@ -10,7 +10,6 @@ use std::{
     ffi::OsString,
     fs,
     path::{Path, PathBuf},
-    process::Command,
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
@@ -59,18 +58,28 @@ fn read(driver: &Path, manifest: &Path) -> Result<(PathBuf, Vec<Program>)> {
     }
     let manifest = manifest.canonicalize().map_err(|e| e.to_string())?;
     let root = manifest.parent().ok_or("missing manifest directory")?;
+    let data = program_fields(driver, &manifest)?;
+    let programs = decode(root, &data)?;
+    Ok((manifest, programs))
+}
+
+#[cfg(rv_prebuilt)]
+fn program_fields(_driver: &Path, manifest: &Path) -> Result<String> {
+    crate::workspace::read_toml(manifest, true)
+}
+
+#[cfg(not(rv_prebuilt))]
+fn program_fields(driver: &Path, manifest: &Path) -> Result<String> {
     let helper = driver.with_file_name(format!("rustv-import{}", env::consts::EXE_SUFFIX));
-    let output = Command::new(&helper)
+    let output = std::process::Command::new(&helper)
         .arg("--programs")
-        .arg(&manifest)
+        .arg(manifest)
         .output()
         .map_err(|e| format!("cannot run {}: {e}", helper.display()))?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
     }
-    let data = std::str::from_utf8(&output.stdout).map_err(|_| "invalid program data")?;
-    let programs = decode(root, data)?;
-    Ok((manifest, programs))
+    String::from_utf8(output.stdout).map_err(|_| "invalid program data".into())
 }
 
 #[cfg(rv_scanner)]

@@ -305,8 +305,10 @@ byte so `tools/native_pack.py` computes the same target identity after
 re-export. Test both drivers with `python3 tests/sdk/target_export.py KIT`. Keep the full target directory, including self-contained
 runtime objects. The compiler, LLD and input importer stay in the host kit.
 
-`compiler/portable_packs.rv` also consumes `rustv-import --programs`
-fields in order. It selects programs, checks named libraries in each
+`compiler/project_manifest.rv` parses the `[[program]]` schema using
+the same RustV TOML reader as local projects. `rustv-import --programs`
+remains the independent seed reader. `compiler/portable_packs.rv`
+consumes fields from either implementation in order. It selects programs, checks named libraries in each
 target pack and shares the job limit across programs and targets.
 `bootstrap/programs.rs` keeps native path checks, omitted input protection,
 workers and publication, plus the seed implementation. Run

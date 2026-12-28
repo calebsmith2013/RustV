@@ -154,9 +154,10 @@ The portable case also checks whole-link validity and replacement.
 The [multi-program command](../docs/portable-sdk.md#build-several-programs)
 uses a separate TOML file with explicit inputs. Keep ordinary RustV.toml
 discovery and the Cargo migration workspace independent. The installed
-manifest reader in `tools/rust-import/src/manifest.rv` checks fields,
-relative paths and portable program names. It returns NUL-delimited
-records to `bootstrap/programs.rs`. Only the portable driver dispatches
+driver uses `program_manifest` in `compiler/project_manifest.rv` to check
+fields, relative paths and portable program names. The seed uses
+`tools/rust-import/src/manifest.rv`. Both return NUL-delimited records
+to `bootstrap/programs.rs`. Only the portable driver dispatches
 the native builds. Reuse the existing compile and target paths for all
 programs and pass per-program options without changing process variables.
 
