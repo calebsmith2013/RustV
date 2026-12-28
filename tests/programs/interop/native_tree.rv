@@ -78,7 +78,10 @@ fn test_tree_sources() -> result<unit> {
 fn test_slice_declarations() -> result<unit> {
     test.expect(slice_module("use native;\nexport fn id(int n) -> int { n }"),"slice ABI");
     test.expect(slice_module("use /* gap */ native;\nexport\nfn f() {}"),"trivia");
+    test.expect(slice_module("// 雪\nuse native; export /* λ */ fn f() {}"),"UTF-8 byte spans");
     for code in ["","use native;","export fn f() {}","// use native;\nexport fn f() {}",
+        "use r#native; export fn f() {}","use native; r#export fn f() {}",
+        "use native_extra; export fn f() {}","use native; reexport fn f() {}",
         "use native; /* export fn f() {} */","use native; fn f() { \"export fn\" }",
         "fn f() { use native; } export fn g() {}","use native; export fn f() {"] {
         test.expect(!slice_module(code),"false slice ABI");

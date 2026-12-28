@@ -17,8 +17,9 @@ fn slice_module(text source) -> bool {
     let mut i = 2;
     while i<list_len(tokens)-3 {
         let t = tokens[i];
-        if t.word=="use" && tokens[i+1].word=="native" { native = true; }
-        if t.word=="export" && tokens[i+1].word=="fn" { exported = true; }
+        let next = tokens[i+1];
+        if t.mark==Mark::Use && source[next.start..next.end]=="native" { native = true; }
+        if next.mark==Mark::Fn && source[t.start..t.end]=="export" { exported = true; }
         i = t.next;
     }
     native && exported

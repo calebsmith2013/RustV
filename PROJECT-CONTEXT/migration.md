@@ -87,7 +87,11 @@ system time across seven interleaved runs fell from 73 ms to 36 ms.
 This measures one translation and excludes backend compilation.
 
 The game helper in `tools/native_project.rv` sends ordinary helpers through
-the adjacent compiler's synchronous emitter. It rejects links, duplicate
+the adjacent compiler's synchronous emitter. For slice ABI selection, use
+the tokenizer's marks for `use` and `fn` and compare the original byte
+spans for `native` and `export`. Tokens no longer own spellings.
+`tests/programs/interop/native_tree.rv` checks raw names and UTF-8 offsets
+with `make check-native-builder`. The helper rejects links, duplicate
 destinations, existing output trees and modules larger than 16 MiB.
 The standalone importer uses `task.map_limit` for verification and module
 emission. It creates output parents before dispatch, drops each translation
