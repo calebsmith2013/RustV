@@ -118,45 +118,34 @@ fn _loose_object(bytes id, fn(text,text,int) -> option<bytes> open,
 // Split one objects/info/alternates file. Preserve native path bytes and
 // spaces. Only a leading '#' marks a comment. CR and LF both end a row.
 fn _alternate_rows(bytes data) -> option<list<bytes>> {
+    if buf.contains(data,0) { return none(); }
     let size = buf.len(data);
-    if size>65536 || buf.contains(data,0) { return none(); }
     let mut start = 0;
     let mut rows = list<bytes>();
     for i in 0..size+1 {
         if i!=size && data[i]!=10 && data[i]!=13 { continue; }
-        if i>start && data[start]!=35 {
-            if i-start>4096 || list_len(rows)>=64 { return none(); }
-            push(rows,data[start..i]);
-        }
+        if i>start && data[start]!=35 { push(rows,data[start..i]); }
         start=i+1;
     }
     some(rows)
 }
 
-// Follow dot-relative entries from the containing object store. Walk
-// depth first in file order and use canonical paths to break cycles.
-// Stop reading links after the provider's sixth level of alternates.
+// Visit each canonical path once, depth first in file order. A stale
+// path does not hide later stores. An actual read failure leaves an
+// incomplete inventory, which cannot resolve abbreviated IDs.
 fn _alternate_stores(path root, fn(path) -> option<bytes> read,
-                      fn(path,bytes,bool) -> option<path> resolve) -> option<list<path>> {
+                      fn(path,bytes,bool) -> result<option<path>> resolve) -> option<list<path>> {
     let mut pending = [(root,0)];
-    let mut seen = list<path>();
+    let mut seen = set<path>();
     let mut stores = list<path>();
-    let mut budget = 64;
     while let some((dir,depth)) = list_pop(pending) {
-        if list_contains(seen,dir) { continue; }
-        if list_len(stores)>=16 { return none(); }
-        push(seen,dir);
+        if !set_insert(seen,dir) { continue; }
         if depth!=0 { push(stores,dir); }
         if depth==6 { continue; }
-        let rows = _alternate_rows(read(dir)?)?;
-        let mut i = list_len(rows);
-        if i>budget { return none(); }
-        budget-=i;
-        while i>0 {
-            i-=1;
-            let row = rows[i];
-            let child = resolve(dir,row,row[0]==46)?;
-            push(pending,(child,depth+1));
+        let mut rows = _alternate_rows(read(dir)?)?;
+        while let some(row) = list_pop(rows) {
+            let ok(link) = resolve(dir,row,row[0]==46) else { return none(); };
+            if let some(child) = link { push(pending,(child,depth+1)); }
         }
     }
     some(stores)

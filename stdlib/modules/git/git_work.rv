@@ -27,10 +27,16 @@ fn stored_git_path(Arc<[u8]> link) -> option<PathBuf> {
 // Read a Git configuration file without opening a database.
 // Exclude devices and pipes. Include directives can name symlinks.
 pub(super) fn config_bytes(PathBuf file) -> result<option<Arc<[u8]>>, text> {
+    optional_file(file, "expected a Git configuration file")
+}
+
+// Alternates and includes can be symlinks, but neither can be a directory
+// or a special file. Only an absent file is equivalent to an empty one.
+fn optional_file(PathBuf file, &str invalid) -> result<option<Arc<[u8]>>, text> {
     match file.metadata() {
         err(e) if e.kind() == std::io::ErrorKind::NotFound => return ok(none()),
         err(e) => return err(e.to_string()),
-        ok(info) if !info.is_file() => return err("expected a Git configuration file".into()),
+        ok(info) if !info.is_file() => return err(invalid.into()),
         ok(_) => (),
     }
     match std::fs::read(file) {

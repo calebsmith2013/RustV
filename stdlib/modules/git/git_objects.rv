@@ -428,21 +428,23 @@ impl ObjectStore {
 }
 
 impl Database<'_> {
-    // Resolve only explicit absolute paths or links based at the current
-    // object directory. Leave other storage conventions to the provider.
+    // Explicitly opened repositories use their own info/alternates.
+    // Only a dot-relative name starts at the containing object store.
     fn alternates(&self) -> option<&[ObjectStore]> {
         self.alternates.get_or_init(|| {
-            if std::env::var_os("GIT_ALTERNATE_OBJECT_DIRECTORIES").is_some() { return none(); }
             let root = self.primary.objects.canonicalize().ok()?;
             let paths = rustv::rv__alternate_stores(root, |dir| {
-                let data = ref_file(dir, "info/alternates", 65536).ok()?;
+                let data = optional_file(dir.join("info/alternates"), "invalid Git alternate file").ok()?;
                 some(data.unwrap_or_else(|| Arc::from([])))
             }, |dir, raw, relative| {
-                let name = stored_git_path(raw)?;
-                if !relative && !name.is_absolute() { return none(); }
-                let path = dir.join(name);
-                if !path.is_dir() { return none(); }
-                path.canonicalize().ok()
+                let name = stored_git_path(raw).ok_or("invalid alternate object path")?;
+                let path = if relative { dir.join(name) } else { name };
+                match path.canonicalize() {
+                    ok(dir) => ok(dir.is_dir().then_some(dir)),
+                    err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)
+                        => ok(none()),
+                    err(e) => err(e.to_string()),
+                }
             })?;
             let mut stores = Vec::new();
             let mut left = self.primary.capacity - len(self.primary.pack_inventory().files);

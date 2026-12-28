@@ -366,6 +366,19 @@ def exercise(app, work):
     (files / "info/alternates").write_bytes(os.fsencode(os.path.relpath(relay, files)))
     check_shared()
 
+    # A stale entry or a wide list of object directories cannot
+    # conceal the one store containing the requested commit.
+    links = files / "info/alternates"
+    previous = links.read_bytes()
+    others = []
+    for i in range(18):
+        directory = work / f"extra store {i}"
+        (directory / "pack").mkdir(parents=True)
+        others.append(os.fsencode(directory))
+    links.write_bytes(b"#" * 65537 + b"\n../missing\n" + b"\n".join(others * 4 + [previous]))
+    check_shared()
+    links.write_bytes(previous)
+
     # The abbreviated commit names the same object even when the
     # primary loose bucket and a linked pack both contain it.
     import zlib
