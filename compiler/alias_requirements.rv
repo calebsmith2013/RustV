@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Mark aliases whose generic arguments can reach a constrained type.
+// Syntax handles 0..names.len denote the declared bodies. The adapter
+// registers each range of children on demand, without expanding aliases.
+fn constrained_aliases(list<text> names, mut fn(int) -> option<(text,int,int)> inspect,
+                       mut fn(text) -> bool requires) -> list<text> {
+    let mut aliases = set<text>();
+    for name in names { set_insert(aliases,name); }
+    let mut incoming = map<text,list<text>>();
+    let mut todo = list<text>();
+    for i in 0..list_len(names) {
+        let mut work = [i];
+        while let some(id) = list_pop(work) {
+            let some((target,first,count)) = inspect(id) else { continue; };
+            if count==0 { continue; }
+            if set_contains(aliases,target) {
+                let mut sources = option_unwrap_or(map_take(incoming,target),list<text>());
+                push(sources,names[i]);
+                put(incoming,target,sources);
+            } else if requires(target) {
+                push(todo,names[i]);
+                break;
+            }
+            for offset in 0..count { push(work,first+offset); }
+        }
+    }
+    let mut found = list<text>();
+    let mut seen = set<text>();
+    while let some(name) = list_pop(todo) {
+        if !set_insert(seen,name) { continue; }
+        push(found,name);
+        if let some(sources) = map_take(incoming,name) {
+            for parent in sources { push(todo,parent); }
+        }
+    }
+    found
+}
+
+// Interned scalars can make two distinct source arguments share an ID.
+// Allocate a fresh slot per occurrence before substituting the alias.
+fn alias_slots(int arity, list<int> args, list<int> positions,
+               mut fn(int,int) -> int allocate) -> option<list<int>> {
+    if arity!=list_len(args) || arity!=list_len(positions) { return none(); }
+    let mut known = false;
+    for id in args {
+        if id!=0 { known=true; break; }
+    }
+    if !known { return none(); }
+    some([for i in 0..arity { allocate(positions[i],args[i]) }])
+}
+
+// The graph supplies children and (child slot, bound handle) pairs.
+// Visit only nodes introduced by the alias. A forwarded slot retains
+// its own position even when an alias permutes equal argument types.
+fn alias_checks(int site, int root, list<int> slots, list<int> positions,
+                mut fn(int) -> option<(list<int>,list<(int,int)>)> inspect) -> list<(int,int,int)> {
+    let mut checks = list<(int,int,int)>();
+    if list_len(slots)!=list_len(positions) { return checks; }
+    let mut seen = set<int>();
+    let mut locations = map<int,int>();
+    for i in 0..list_len(slots) {
+        if set_insert(seen,slots[i]) { put(locations,slots[i],positions[i]); }
+    }
+    let fallback = if list_len(positions)==1 { positions[0] } else { site };
+    let mut work = [root];
+    while let some(id) = list_pop(work) {
+        if !set_insert(seen,id) { continue; }
+        let some((parts,bounds)) = inspect(id) else { continue; };
+        if list_len(parts)==0 { continue; }
+        for child in parts { push(work,child); }
+        for (slot,key) in bounds {
+            if slot>=list_len(parts) { continue; }
+            let part = parts[slot];
+            let location = option_unwrap_or(map_get(locations,part),fallback);
+            push(checks,(location,part,key));
+        }
+    }
+    checks
+}

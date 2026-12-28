@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_constrained_aliases() -> result<unit> {
+    trials(|n| {
+        let label = "Inner"+int_text(n);
+        let names = ["A","B","Loop","Other","Leaf",label,"Null","Skip"];
+        let mut checks = list<text>();
+        let values = constrained_aliases(names,|id| {
+            if id==0 || id==1 { return some((label,8,1)); }
+            if id==2 { return some(("Other",8,1)); }
+            if id==3 { return some(("Loop",8,1)); }
+            if id==4 { return some(("record",8,2)); }
+            if id==5 { return some(("A",9,1)); }
+            if id==6 { return some(("map",0,0)); }
+            if id==7 { return some(("Other",9,1)); }
+            if id==9 { return some(("map",10,1)); }
+            none()
+        },|name| {
+            push(checks,name);
+            name=="map"
+        });
+        test.equal(checks,["record","map","map","map"]);
+        test.equal(values,["Skip",label,"B","A","Leaf"]);
+        test.equal(constrained_aliases([],|id| none(),|name| true),list<text>());
+        ok(())
+    })
+}
+
+fn test_alias_slots() -> result<unit> {
+    trials(|n| {
+        let value = 1+n%200;
+        let pos = 2+n%40;
+        let mut rows = list<(int,int)>();
+        let make = |p,id| p+id;
+        test.equal(alias_slots(2,[value],[pos],make),none::<list<int>>());
+        test.equal(alias_slots(1,[value],[],make),none::<list<int>>());
+        test.equal(alias_slots(0,[],[],make),none::<list<int>>());
+        test.equal(alias_slots(2,[0,0],[pos,pos+1],make),none::<list<int>>());
+        let slots = alias_slots(3,[0,value,value],[pos,pos+1,pos+2],|site,id| {
+            push(rows,(site,id));
+            300+list_len(rows)
+        });
+        test.equal(slots,some([301,302,303]));
+        test.equal(rows,[(pos,0),(pos+1,value),(pos+2,value)]);
+        ok(())
+    })
+}
+
+fn test_alias_checks() -> result<unit> {
+    trials(|n| {
+        let p = n%101+1;
+        let q = p+5;
+        let mut visited = list<int>();
+        let checks = alias_checks(0,10,[20,21],[p,q],|id| {
+            push(visited,id);
+            if id==10 { return some(([11,21,12,11],[(0,50),(1,51),(4,53)])); }
+            if id==11 { return some(([21,20,10],[(0,60),(1,61),(0,62)])); }
+            if id==12 { return some(([],[(1,99)])); }
+            none()
+        });
+        test.equal(visited,[10,11,12]);
+        test.equal(checks,[(0,11,50),(q,21,51),(q,21,60),(p,20,61),(q,21,62)]);
+        let read = |id| if id==1 { some(([4],[(0,2)])) } else { none() };
+        test.equal(alias_checks(0,1,[20],[p],read),[(p,4,2)]);
+        test.equal(alias_checks(0,1,[4,4],[p,q],read),[(p,4,2)]);
+        test.equal(alias_checks(0,1,[4],[],read),list<(int,int,int)>());
+        test.equal(alias_checks(0,4,[4],[p],read),list<(int,int,int)>());
+        ok(())
+    })
+}

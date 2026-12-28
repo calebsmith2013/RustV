@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Validate type applications even when no constructor is called.
 use super::{bounds, standard, variables, Definition, Id, Model, Shape, Types, UNKNOWN};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::BTreeSet;
+#[cfg(not(rv_scanner))]
+use std::collections::{HashMap, HashSet};
 
 #[cfg(rv_scanner)]
 use super::shape_adapter::constrained_shapes;
@@ -38,6 +40,30 @@ impl Model {
     // callers of constrained types by walking the reverse graph once,
     // after discovery of every source file. Alias cycles terminate here
     // and are diagnosed by the declaration pass.
+    #[cfg(rv_scanner)]
+    fn constrained_alias(&self, name: &str) -> Option<&(usize, Shape)> {
+        use super::super::scanner::{rv_constrained_aliases, RvList};
+        let body = self.aliases.get(name)?;
+        let constrained = self.constrained_aliases.get_or_init(|| {
+            let (names, mut nodes): (Vec<_>, Vec<_>) = self.aliases.iter()
+                .map(|(name, (_, shape))| (name.clone(), shape))
+                .unzip();
+            rv_constrained_aliases(RvList::new(names), |id| {
+                let (name, children) = match nodes[id as usize] {
+                    Shape::Named(name, children) => (name.as_str(), children),
+                    Shape::Composite(name, children) => (*name, children),
+                    _ => return None,
+                };
+                let first = nodes.len() as u64;
+                nodes.extend(children);
+                Some((name.to_owned(), first, children.len() as u64))
+            }, |target| !self.requirements(&target).1.is_empty())
+                .into_vec().into_iter().collect()
+        });
+        constrained.contains(name).then_some(body)
+    }
+
+    #[cfg(not(rv_scanner))]
     fn constrained_alias(&self, name: &str) -> Option<&(usize, Shape)> {
         let body = self.aliases.get(name)?;
         let constrained = self.constrained_aliases.get_or_init(|| {
@@ -237,31 +263,64 @@ impl Types {
         // or rearrange its slots. Only walk the graph introduced by the
         // substitution. Arguments themselves have their own source checks.
         let Some((arity, body)) = alias else { return };
-        if count != *arity || args.iter().all(|&id| id == UNKNOWN) {
+        Self::check_alias_use(&mut self.graph, &self.model, site, *arity, body, args, &positions);
+    }
+
+    #[cfg(rv_scanner)]
+    fn check_alias_use(graph: &mut super::Graph, model: &Model, site: usize, arity: usize, body: &Shape, args: Vec<Id>, positions: &[usize]) {
+        use super::super::scanner::{rv_alias_checks, rv_alias_slots, RvList};
+        let positions = RvList::new(positions.iter().map(|&pos| pos as u64).collect());
+        let Some(slots) = rv_alias_slots(arity as u64, RvList::new(args), positions.clone(), |pos, id| {
+            let slot = graph.fresh();
+            graph.expect(pos as usize, slot, id);
+            slot
+        }) else { return; };
+        let root = body.instance(graph, model, slots.as_slice());
+        let mut rules = Vec::new();
+        let checks = rv_alias_checks(site as u64, root, slots, positions, |id| {
+            let (name, parts) = graph.parts(id)?;
+            let (definition, bounds) = model.requirements(name);
+            let keys = bounds.iter().map(|(slot, bound)| {
+                let key = rules.len() as u64;
+                rules.push((bound, definition));
+                (*slot as u64, key)
+            }).collect();
+            Some((RvList::new(parts.to_vec()), RvList::new(keys)))
+        });
+        for (pos, part, key) in checks.into_vec() {
+            let (bound, definition) = rules[key as usize];
+            graph.bound(pos as usize, part, bound, definition);
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
+    fn check_alias_use(graph: &mut super::Graph, model: &Model, site: usize, arity: usize, body: &Shape, mut args: Vec<Id>, positions: &[usize]) {
+        let count = args.len();
+        if count != arity || args.iter().all(|&id| id == UNKNOWN) {
             return;
         }
         // Scalar IDs are interned. Distinct argument slots must still
         // point to the correct occurrence in Reordered<f64, f64>.
-        for (id, &position) in args.iter_mut().zip(&positions) {
-            let slot = self.graph.fresh();
-            self.graph.expect(position, slot, *id);
+        for (id, &position) in args.iter_mut().zip(positions) {
+            let slot = graph.fresh();
+            graph.expect(position, slot, *id);
             *id = slot;
         }
-        let mut pending = vec![body.instance(&mut self.graph, &self.model, &args)];
+        let mut pending = vec![body.instance(graph, model, &args)];
         let mut seen: HashSet<_> = args.iter().copied().collect();
         let mut checks = Vec::new();
         while let Some(id) = pending.pop() {
             if !seen.insert(id) {
                 continue;
             }
-            let Some((name, parts)) = self.graph.parts(id) else {
+            let Some((name, parts)) = graph.parts(id) else {
                 continue;
             };
             if parts.is_empty() {
                 continue;
             }
             pending.extend_from_slice(parts);
-            let (definition, bounds) = self.model.requirements(name);
+            let (definition, bounds) = model.requirements(name);
             for (slot, bound) in bounds {
                 if let Some(&part) = parts.get(*slot) {
                     let pos = args
@@ -275,7 +334,7 @@ impl Types {
             }
         }
         for (pos, part, bound, definition) in checks {
-            self.graph.bound(pos, part, bound, definition);
+            graph.bound(pos, part, bound, definition);
         }
     }
 }
