@@ -4,7 +4,8 @@ use rust native;
 // The web worker executes the identical byte kernels without threads.
 include!(concat!(env!("RUSTV_CORE_DIR"), "/compression_api.rs"));
 
-#[cfg(feature = "full")]
+// Both standalone profiles enable the full codec but exclude the Git module.
+#[cfg(all(feature = "full", not(any(rustv_command_sdk, rustv_service_sdk))))]
 pub(crate) use self::host::gzip::{buffer, rustv as deflate};
 
 mod host {

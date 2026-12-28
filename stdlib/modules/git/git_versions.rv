@@ -2,7 +2,6 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{rustv, worker, Oid, TaskFuture};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
 
 /// Read an indexed blob or the blob at a committed revision, up to the caller's bound.
 pub fn rv_snapshot_text(
