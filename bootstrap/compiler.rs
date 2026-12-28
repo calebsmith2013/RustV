@@ -2523,15 +2523,6 @@ mod scanner {
         (!problem.is_empty()).then_some(problem)
     }
 
-    pub(super) fn bound_rule(name: &str, bound: &str, declared: bool, implemented: bool) -> super::obligations::Rule {
-        use super::obligations::Rule;
-        match rv_bound_rule(name.into(), bound.into(), declared, implemented) {
-            rv_BoundRule::v_Accept => Rule::Accept,
-            rv_BoundRule::v_Elements => Rule::Elements,
-            rv_BoundRule::v_Reject(message) => Rule::Reject(message),
-        }
-    }
-
     pub(super) fn check_associated(
         name: &str, required: Vec<String>, supplied: Vec<String>,
     ) -> Option<(usize, String)> {

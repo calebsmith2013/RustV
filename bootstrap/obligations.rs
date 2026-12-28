@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Generic requirements are attached to the same fresh slots as the call.
 //! Evaluate them after inference, independently of declaration order.
-use super::inference::{root, Id, Terms, UNKNOWN};
+use super::inference::{root, Id, Terms};
+#[cfg(not(rv_scanner))]
+use super::inference::UNKNOWN;
 use std::collections::{HashMap, HashSet};
 
 // Unlike a fresh call slot, a declaration parameter cannot be bound to
@@ -78,14 +80,12 @@ impl Parameter {
     }
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) enum Rule {
     Accept,
     Elements,
     Reject(String),
 }
-
-#[cfg(rv_scanner)]
-use super::scanner::bound_rule;
 
 #[cfg(not(rv_scanner))]
 fn bound_rule(name: &str, bound: &str, declared: bool, implemented: bool) -> Rule {
@@ -187,6 +187,11 @@ impl Rules {
 
     pub fn declare(&mut self, name: &str, modifier: &str) {
         let facts = self.declarations.entry(name.into()).or_default();
+        #[cfg(rv_scanner)]
+        for bound in super::scanner::rv_declaration_bounds(modifier.to_owned()).into_vec() {
+            facts.entry(bound).or_default();
+        }
+        #[cfg(not(rv_scanner))]
         match modifier {
             "eq" | "copy" | "ord" | "hash" => {
                 facts.entry("eq".into()).or_default();
@@ -211,6 +216,34 @@ impl Rules {
             .insert(name.into(), bounds(header));
     }
 
+    #[cfg(rv_scanner)]
+    pub fn failure(
+        &self, terms: &Terms, links: &[Id], parameters: &HashMap<Id, Parameter>,
+        instances: &Instances, id: Id, bound: &str,
+    ) -> Option<(Id, String, String)> {
+        use super::scanner::{rv_bound_failure, rv_BoundFacts, RvList};
+        rv_bound_failure(id, bound.to_owned(), |next| root(links, next),
+            |id| {
+                let term = terms.at(id);
+                (term.name.to_owned(), RvList::new(term.args.to_vec()))
+            },
+            |id, bound| parameters.get(&id).map(|param| self.parameter_problem(param, &bound)),
+            |name, bound| {
+                let facts = self.declarations.get(&name);
+                let conditions = facts.and_then(|set| set.get(&bound));
+                let library = super::semantic_types::comparison_bound(&name, &bound);
+                let pattern = conditions.and_then(|_| instances.get(&name)?.get(&bound));
+                rv_BoundFacts {
+                    p_declared: facts.is_some() || library.is_some(),
+                    p_implemented: conditions.is_some() || library == Some(true),
+                    p_conditions: RvList::new(conditions.into_iter().flatten()
+                        .map(|(slot, key)| (*slot as u64, key.clone())).collect()),
+                    p_pattern: pattern.map(|p| (p.target, RvList::new(p.variables.clone()))),
+                }
+            })
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn failure<'a>(
         &'a self,
         terms: &Terms,
@@ -281,6 +314,7 @@ pub(super) struct Pattern {
     pub variables: Vec<Id>,
 }
 
+#[cfg(not(rv_scanner))]
 impl Pattern {
     fn bind(&self, actual: Id, terms: &Terms, links: &[Id]) -> Option<Vec<Id>> {
         let mut slots = vec![UNKNOWN; self.variables.len()];

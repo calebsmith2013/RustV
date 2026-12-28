@@ -80,3 +80,104 @@ fn bound_rule(text name, text bound, bool declared, bool implemented) -> BoundRu
     if implemented { return BoundRule::Accept; }
     BoundRule::Reject("the trait bound")
 }
+
+// Derives contribute independent capabilities to the declaration.
+// Even declarations with no derives must be registered by the caller.
+fn declaration_bounds(text modifier) -> list<text> {
+    if modifier=="eq" || modifier=="copy" { return ["eq"]; }
+    if modifier=="hash" { return ["eq","hash"]; }
+    if modifier=="ord" { return ["eq","ord","<="]; }
+    if modifier=="csv" { return ["csv","json"]; }
+    if modifier=="json" { return ["json"]; }
+    list<text>()
+}
+
+// Match a trait implementation without unifying its template with the
+// caller's graph. Compare a repeated variable against its previous match.
+// Use the declaration's variable order, including never matched slots.
+fn implementation_slots(int target, int actual, list<int> variables,
+                        fn(int) -> int resolve, fn(int) -> (text,list<int>) read)
+                        -> option<list<int>> {
+    let mut indexes = map<int,int>();
+    for i in 0..list_len(variables) { put(indexes,variables[i],i); }
+    let mut slots = [for i in 0..list_len(variables) { 0 }];
+    let mut pending = [(target,actual)];
+    let mut seen = set<(int,int)>();
+    while let some((pattern,source)) = list_pop(pending) {
+        if pattern==0 || source==0 { continue; }
+        let value = resolve(source);
+        if value==0 || !set_insert(seen,(pattern,value)) { continue; }
+        let (name,parts) = read(value);
+        if name=="?" { continue; }
+        if let some(index) = map_get(indexes,pattern) {
+            let previous = slots[index];
+            if previous==0 {
+                slots[index]=value;
+            } else {
+                // The pair with the previous value was already visited.
+                push(pending,(previous,value));
+            }
+            continue;
+        }
+        let (expected,args) = read(resolve(pattern));
+        if expected=="?" { continue; }
+        if expected!=name || list_len(args)!=list_len(parts) { return none(); }
+        for i in 0..list_len(args) { push(pending,(args[i],parts[i])); }
+    }
+    some(slots)
+}
+
+// A missing implementation differs from an unconditional one. An
+// implementation may also rearrange its parameters in the receiver.
+struct BoundFacts(bool declared, bool implemented, list<(int,text)> conditions,
+                  option<(int,list<int>)> pattern);
+
+// Walk structural requirements and conditional implementations in
+// declaration order. A type can require several independent proofs.
+// A parameter check returns none for a concrete node, some(none()) for
+// an accepted parameter or some(some(message)) for a failed assumption.
+fn bound_failure(int start, text needed, fn(int) -> int resolve,
+                 fn(int) -> (text,list<int>) read,
+                 fn(int,text) -> option<option<text>> parameter,
+                 fn(text,text) -> BoundFacts facts) -> option<(int,text,text)> {
+    let mut pending = [(start,needed)];
+    let mut seen = set<(int,text)>();
+    while let some((next,bound)) = list_pop(pending) {
+        let id = resolve(next);
+        if id==0 || !set_insert(seen,(id,bound)) { continue; }
+        let (name,args) = read(id);
+        if name=="?" { continue; }
+        if let some(issue) = parameter(id,bound) {
+            if let some(reason) = issue { return some((id,bound,reason)); }
+            continue;
+        }
+        let info = facts(name,bound);
+        match bound_rule(name,bound,info.declared,info.implemented) {
+            BoundRule::Reject(reason) { return some((id,bound,reason)); }
+            BoundRule::Elements {
+                let mut count = list_len(args);
+                if name=="array" && count>1 { count=1; }
+                while count>0 {
+                    count-=1;
+                    push(pending,(args[count],bound));
+                }
+            }
+            BoundRule::Accept {
+                let mut slots = args;
+                if let some((target,variables)) = info.pattern {
+                    let some(ids) = implementation_slots(target,id,variables,resolve,read) else {
+                        return some((id,bound,"the trait bound"));
+                    };
+                    slots=ids;
+                }
+                let mut count = list_len(info.conditions);
+                while count>0 {
+                    count-=1;
+                    let (slot,required) = info.conditions[count];
+                    if slot<list_len(slots) { push(pending,(slots[slot],required)); }
+                }
+            }
+        }
+    }
+    none()
+}

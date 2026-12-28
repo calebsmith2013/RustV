@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_declaration_bounds() -> result<unit> {
+    trials(|n| {
+        test.equal(declaration_bounds("eq"),["eq"]);
+        test.equal(declaration_bounds("copy"),["eq"]);
+        test.equal(declaration_bounds("hash"),["eq","hash"]);
+        test.equal(declaration_bounds("ord"),["eq","ord","<="]);
+        test.equal(declaration_bounds("csv"),["csv","json"]);
+        test.equal(declaration_bounds("json"),["json"]);
+        test.equal(declaration_bounds("other"+int_text(n)),list<text>());
+        ok(())
+    })
+}
+
+fn test_implementation_slots() -> result<unit> {
+    trials(|n| {
+        let name = "Pair"+int_text(n);
+        let no = list<int>();
+        let resolve = |id| if id==33 { 0 } else if id==34 { 12 } else { id };
+        let read = |id| {
+            if id==1 { return (name,[4,5]); }
+            if id==2 { return (name,[5,5]); }
+            if id==3 { return (name,[4]); }
+            if id==6 { return (name,[6,5]); }
+            if id==10 { return (name,[11,34]); }
+            if id==13 { return (name,[12,12]); }
+            if id==14 { return (name,[12,15]); }
+            if id==16 { return (name,[16,12]); }
+            if id==17 { return (name,[0,33]); }
+            if id==11 { return ("text",no); }
+            if id==12 || id==15 { return ("int",no); }
+            ("?",no)
+        };
+        let slots = [4,5,7];
+        test.equal(implementation_slots(1,10,slots,resolve,read),some([11,12,0]));
+        test.equal(implementation_slots(1,10,[5,4],resolve,read),some([12,11]));
+        test.equal(implementation_slots(2,10,slots,resolve,read),none::<list<int>>());
+        test.equal(implementation_slots(2,13,slots,resolve,read),some([0,12,0]));
+        test.equal(implementation_slots(2,14,slots,resolve,read),some([0,15,0]));
+        test.equal(implementation_slots(3,10,slots,resolve,read),none::<list<int>>());
+        test.equal(implementation_slots(6,16,slots,resolve,read),some([0,12,0]));
+        test.equal(implementation_slots(1,17,slots,resolve,read),some([0,0,0]));
+        for (target,actual) in [(0,10),(1,0),(1,33),(1,8),(8,10)] {
+            test.equal(implementation_slots(target,actual,slots,resolve,read),some([0,0,0]));
+        }
+        ok(())
+    })
+}
+
+fn test_bound_failure() -> result<unit> {
+    trials(|n| {
+        let label = "Holder"+int_text(n);
+        let no = list<int>();
+        let resolve = |id| if id==42 { 2 } else { id };
+        let read = |id| {
+            if id==1 { return ("int",no); }
+            if id==2 { return ("f32",no); }
+            if id==3 { return ("?",no); }
+            if id==4 { return ("array",[1,2]); }
+            if id==5 { return ("tuple",[1,42,6]); }
+            if id==6 { return ("T",no); }
+            if id==7 { return ("list",[7]); }
+            if id==8 { return ("tuple",[0,3,4,4,6,7]); }
+            if id==9 { return (label,[1,42]); }
+            if id==10 { return (label,[15,14]); }
+            if id==12 { return ("array",[2]); }
+            if id==13 { return ("tuple",[6,42]); }
+            ("text",no)
+        };
+        let parameter = |id,bound| {
+            if id!=6 { return none::<option<text>>(); }
+            if bound=="ord" { return some(some(label)); }
+            some(none::<text>())
+        };
+        let facts = |name,bound| {
+            let no_rules = list<(int,text)>();
+            let plain = none::<(int,list<int>)>();
+            if name!=label { return BoundFacts(false,false,no_rules,plain); }
+            if bound=="Missing" { return BoundFacts(true,true,no_rules,some((5,no))); }
+            if bound=="Pair" {
+                return BoundFacts(true,true,[(9,"eq"),(1,"number"),(0,"ord"),(1,"float")],some((10,[14,15])));
+            }
+            if bound=="Both" { return BoundFacts(true,true,[(1,"number"),(1,"ord")],plain); }
+            BoundFacts(true,true,[(0,"integer")],plain)
+        };
+        let failure = |id,bound| bound_failure(id,bound,resolve,read,parameter,facts);
+        let order = some((2,"ord","expected a totally ordered type"));
+        test.equal(failure(4,"ord"),none::<(int,text,text)>());
+        test.equal(failure(5,"ord"),order);
+        test.equal(failure(6,"ord"),some((6,"ord",label)));
+        test.equal(failure(8,"eq"),none::<(int,text,text)>());
+        test.equal(failure(9,"Missing"),some((9,"Missing","the trait bound")));
+        test.equal(failure(9,"Pair"),order);
+        test.equal(failure(9,"Both"),order);
+        test.equal(failure(9,"One"),none::<(int,text,text)>());
+        test.equal(failure(12,"ord"),order);
+        test.equal(failure(13,"ord"),some((6,"ord",label)));
+        ok(())
+    })
+}

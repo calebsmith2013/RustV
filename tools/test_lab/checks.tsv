@@ -2566,3 +2566,6 @@ Integrity	compiler.generics	test_header_parameters	compiler.header_parameters	Ke
 Integrity	compiler.use_requirements	test_requirement_target	compiler.requirement_target	Resolve SDK type owners while preserving package imports, reserved names and generic alias templates.
 Integrity	compiler.use_requirements	test_application_arguments	compiler.application_arguments	Instantiate shapes in source order, preserving unknown parameters and positions through partial input.
 Integrity	compiler.use_requirements	test_requirement_checks	compiler.requirement_checks	Apply every bound in source order to inferred and explicit type arguments with matching diagnostic positions.
+Integrity	compiler.obligation_graph	test_declaration_bounds	compiler.declaration_bounds	Record the distinct capabilities of equality, ordering, hashing and schema derives.
+Integrity	compiler.obligation_graph	test_implementation_slots	compiler.implementation_slots	Match reordered and repeated implementation parameters without affecting later uses.
+Integrity	compiler.obligation_graph	test_bound_failure	compiler.bound_failure	Visit each type and bound pair once, in order, and report the earliest failure inside nested elements.
