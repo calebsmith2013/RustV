@@ -189,3 +189,64 @@ fn test_range_sparse_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_range_last_gap() -> result<unit> {
+    trials(|n| {
+        let width = 1+n%64;
+        let end = MAX_INT-1-draw(n,0)%64;
+        let start = end-width;
+        let whole = r.Span(0,MAX_INT);
+        let left = r.Span(0,start);
+        let gap = r.Span(start,end);
+        let right = r.Span(end,MAX_INT);
+        let empty = r.Span(MAX_INT,MAX_INT);
+        let backwards = r.Span(MAX_INT,0);
+        let outer = [right,empty,backwards,left,left];
+        test.equal(r.normalize(outer),[left,right]);
+        test.equal(r.bounds(outer),some(whole));
+        test.equal(r.bounds([backwards,empty]),none());
+        test.equal(r.union(outer,[gap]),[whole]);
+        test.equal(r.intersection(outer,[gap]),[]);
+        test.equal(r.intersection(outer,[whole]),[left,right]);
+        test.equal(r.subtract([whole],outer),[gap]);
+        test.equal(r.symmetric_difference(outer,[whole]),[gap]);
+        test.equal(r.gaps(outer,whole),[gap]);
+        test.equal(r.first_fit(outer,whole,width),some(gap));
+        for size in [0,width+1,MAX_INT] { test.equal(r.first_fit(outer,whole,size),none()); }
+        test.equal(r.first_fit([],whole,MAX_INT),some(whole));
+        test.equal(r.schedule([whole,..outer,gap]),[left,gap,right]);
+
+        // The two equal-depth pieces together span almost the entire word.
+        let layers = [gap,whole,backwards,empty];
+        let mut hist = map<int,int>();
+        put(hist,1,MAX_INT-width);
+        put(hist,2,width);
+        test.equal(r.coverage(layers),[r.Band(0,start,1),r.Band(start,end,2),r.Band(end,MAX_INT,1)]);
+        test.equal(r.histogram(layers),hist);
+        test.equal(r.peak(layers),2);
+        test.equal(r.at_least(layers,1),[whole]);
+        test.equal(r.at_least(layers,2),[gap]);
+        test.equal(r.at_least(layers,MAX_INT),[]);
+        test.equal(r.coverage([right,left,gap]),[r.Band(0,MAX_INT,1)]);
+        ok(())
+    })
+}
+
+fn test_range_last_item() -> result<unit> {
+    trials(|n| {
+        let size = n%65;
+        let items = [for i in 0..size { i }];
+        let cut = draw(n,0)%(size+1);
+        let expected = if cut<size { [r.Span(cut,size)] } else { [] };
+        test.equal(r.runs(items,|i| i>=cut),expected);
+        let selected = [r.Span(size,size),..expected,r.Span(MAX_INT,MAX_INT),..expected];
+        test.equal(r.gather(items,selected)?,items[cut..]);
+        test.equal(r.remove(items,selected),items[..cut]);
+        for stop in [size+1,MAX_INT] {
+            let past = [r.Span(cut,stop)];
+            test.equal(r.gather(items,past),err("selection exceeds list length"));
+            test.equal(r.remove(items,past),items[..cut]);
+        }
+        ok(())
+    })
+}

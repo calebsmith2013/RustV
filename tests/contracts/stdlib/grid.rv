@@ -214,3 +214,88 @@ fn test_grid_wall_patterns() -> result<unit> {
         ok(())
     })
 }
+
+fn test_grid_strip_limits() -> result<unit> {
+    trials(|n| {
+        let width = 1+n%33;
+        let last = width-1;
+        let values = [for i in 0..width { i+1 }];
+        let reverse = [for i in 0..width { width-i }];
+        let row = g.Grid(width,1,values);
+        let column = g.Grid(1,width,values);
+        test.equal(g.transpose(row)?,column);
+        test.equal(g.flipped(row,true,true)?,g.Grid(width,1,reverse));
+        test.equal(g.flipped(column,true,true)?,g.Grid(1,width,reverse));
+        let turned = match n%4 {
+            0 { row }
+            1 { column }
+            2 { g.Grid(width,1,reverse) }
+            _ { g.Grid(1,width,reverse) }
+        };
+        test.equal(g.rotated(row,n)?,turned);
+        test.equal(g.rotated(row,MAX_INT)?,g.Grid(1,width,reverse));
+        let end = g.Grid(1,1,[width]);
+        test.equal(g.crop(row,last,0,1,1),some(end));
+        test.equal(g.crop(column,0,last,1,1),some(end));
+        test.equal(g.crop(row,last,0,2,1),none());
+        test.equal(g.crop(column,0,last,1,2),none());
+        test.equal(g.paste(row,last,0,end),some(row));
+        let pair = g.Grid(2,1,[0,MAX_INT]);
+        test.equal(g.paste(row,last,0,pair),none());
+        let edge = option_ok_or(to_i64(last),"edge")?;
+        test.equal(g.overlay(row,edge,0i64,pair,|v| true)?,g.Grid(width,1,[..values[..last],0]));
+        test.equal(g.overlay(row,-1i64,0i64,pair,|v| true)?,g.Grid(width,1,[MAX_INT,..values[1..]]));
+        for off in [-9223372036854775808i64,9223372036854775807i64] {
+            test.equal(g.overlay(row,off,0i64,pair,|v| true)?,row);
+            test.equal(g.overlay(column,0i64,off,pair,|v| true)?,column);
+        }
+        let ones = g.filled(width,1,1)?;
+        test.equal(g.map_indexed(ones,|x,y,v| x+y+v)?,row);
+        test.equal(g.zip_with(ones,row,|a,b| b-a)?,g.Grid(width,1,[for i in 0..width { i }]));
+        let short = g.Grid(width,1,values[..last]);
+        test.expect(is_err(g.map_indexed(short,|x,y,v| v)),"missing final cell");
+        test.expect(is_err(g.zip_with(row,short,|a,b| a)),"missing right cell");
+        test.expect(is_err(g.filled(2,MAX_INT,1)),"height overflow");
+        ok(())
+    })
+}
+
+fn test_grid_route_ends() -> result<unit> {
+    trials(|n| {
+        // A one-cell-wide passage has exactly one shortest path.
+        let size = 3+n%31;
+        let goal = g.Cell(size-1,0);
+        let start = g.Cell(0,0);
+        let open = g.filled(size,1,false)?;
+        let costs = g.Grid(size,1,[for i in 0..size { size-1-i }]);
+        let expected = g.Routes(goal,costs);
+        test.equal(g.routes_to(open,goal),some(expected));
+        test.equal(g.routes_for(costs,goal,|v| v==MAX_INT),some(expected));
+        test.equal(g.path(expected,start),some([for i in 0..size { g.Cell(i,0) }]));
+        test.equal(g.path(expected,goal),some([goal]));
+        test.equal(g.distance(expected,start),some(size-1));
+        test.equal(g.distance(expected,goal),some(0));
+        test.equal(g.next_step(expected,goal),some(goal));
+        for bad in [g.Cell(size,0),g.Cell(0,1),g.Cell(MAX_INT,0)] {
+            test.equal(g.routes_to(open,bad),none());
+            test.equal(g.routes_for(costs,bad,|v| false),none());
+            test.equal(g.distance(expected,bad),none());
+            test.equal(g.next_step(expected,bad),none());
+            test.equal(g.path(expected,bad),none());
+        }
+
+        // The wall itself can be exited. The cell behind it cannot.
+        let wall = 1+draw(n,0)%(size-2);
+        let blocked = g.Grid(size,1,[for i in 0..size { i==wall }]);
+        let at = g.Cell(wall,0);
+        let routes = option_ok_or(g.routes_to(blocked,goal),"passage")?;
+        test.equal(g.routes_to(blocked,at),none());
+        test.equal(g.distance(routes,at),none());
+        test.equal(g.next_step(routes,at),some(g.Cell(wall+1,0)));
+        test.equal(g.path(routes,at),some([for i in wall..size { g.Cell(i,0) }]));
+        test.equal(g.distance(routes,start),none());
+        test.equal(g.next_step(routes,start),none());
+        test.equal(g.path(routes,start),none());
+        ok(())
+    })
+}

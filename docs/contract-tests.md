@@ -1044,10 +1044,22 @@ test checks paths from all nine starting cells, including the case
 where a wall appears under the walker. An invalid goal or an oversized
 board must be rejected before the cell predicate runs.
 
+One-row and one-column cases check the last cell after every rotation,
+clipped overlays and mismatched grid lengths. A wall across a single
+row separates an unreachable start from the wall itself. An actor on
+the wall can step off toward the goal. A cell behind the wall has no
+route.
+
 The [range tests](../tests/contracts/stdlib/ranges.rv) place a gap between
 two long spans. They check both sides of the gap and the exclusive
 end without enumerating the spans. A restored index with a missing
 offset or a rank that would wrap must return `none()`.
+
+In `test_range_last_gap`, try an opening ending near the largest offset.
+A request for the entire gap must succeed. One more position must fail.
+The coverage histogram also has to add two disconnected spans without
+losing the last position. `test_range_last_item` checks the difference
+between gathering past the end of a list and removing a clipped range.
 
 ```sh
 python3 tools/contracts.py stdlib.grid stdlib.ranges --stage 2 --cases 256 --seed 1255137 --sdk-coverage --timeout 1200 --report build/contracts/grid-ranges.json
@@ -1836,6 +1848,14 @@ class keep their order. A ligature can have the same compatibility
 form as two letters and still be canonically distinct. The UTF-16
 cases insert a broken pair after a prefix whose byte, code unit and
 scalar lengths differ. The error position must count code units.
+
+Run `python3 tools/contracts.py stdlib.text --stage 2 --from-input 0 --cases 35`
+to check every base from 2 through 36. For each base, the parser must
+accept the unsigned maximum and reject the next number. The same suite
+checks truncation at every byte in a string of mixed-width characters,
+retained views, case mappings that expand to several characters, and
+splits with empty fields. It checks both direct loops and saved
+iterators for code points, lines and words.
 
 Run `python3 tools/contracts.py stdlib.text --stage 2 --from-input 0 --cases 65`
 to try all 65 control characters. The [text tests](../tests/contracts/stdlib/text.rv)
@@ -4115,6 +4135,16 @@ indexed seek can start a new sequence. Replay `0` for a lookup at 64 MiB
 and one byte over. Replay `1` for a 4 MiB batch that must stop before
 reading the next row. The typed tests read through two handles, switch
 between byte and text fields, and check which row follows a failed read.
+
+## Check buffer fills and edits
+
+Run `python3 tools/contracts.py stdlib.buffer --stage 2 --from-input 0 --cases 64`
+to check alignment at every power of two that fits in an unsigned word.
+The [buffer tests](../tests/contracts/stdlib/buffer.rv) move a patch
+across a 4,096-byte page. They compare every byte after the edit, check
+empty edits at the end and reject a source or destination past it. Both
+byte orders must fit exactly in the remaining space after padding.
+A failed write must preserve the earlier writer.
 
 ## Check binary streams
 

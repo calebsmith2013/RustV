@@ -315,3 +315,67 @@ fn test_buffer_writer_sequences() -> result<unit> {
         ok(())
     })
 }
+
+fn test_buffer_page_edits() -> result<unit> {
+    trials(|n| {
+        // Move the last byte of a patch across the 4096-byte fill page.
+        let size = 4095+n%5;
+        let fill = draw(n,0)%256;
+        let last = (fill+1)%256;
+        let base = option_ok_or(buf.from_octets([for _ in 0..size { fill }]),"fill")?;
+        let tail = option_ok_or(buf.from_octets([last,fill,last]),"tail")?;
+        let edits = [b.Patch(size,b""),b.Patch(size-3,tail),b.Patch(0,tail)];
+        let expected = buf.join([tail,base[3..size-3],tail],b"");
+        test.equal(b.fill(size,fill)?,base);
+        test.equal(b.build(size,fill,edits)?,expected);
+        test.equal(b.patch(base,edits)?,expected);
+        let front = b.splice(base,0,3,tail)?;
+        test.equal(b.copy_within(front,size-3,0,3)?,expected);
+        test.equal(b.splice(front,size-3,3,front[..3])?,expected);
+        test.equal(b.splice(expected,size,0,b"")?,expected);
+        test.equal(b.copy_within(expected,size,size,0)?,expected);
+        test.equal(b.patch(expected,[b.Patch(size,b"")])?,expected);
+        for at in [size-2,size-1,size,n|0x8000000000000000] {
+            let bad = [b.Patch(at,tail)];
+            test.expect(is_err(b.patch(base,bad)) && is_err(b.build(size,fill,bad)),"patch end");
+            test.expect(is_err(b.splice(front,at,3,tail)),"splice end");
+            test.expect(is_err(b.copy_within(front,at,0,3)) && is_err(b.copy_within(front,0,at,3)),
+                        "copy endpoint");
+        }
+        test.equal(base[0],fill);
+        test.equal(front[size-1],fill);
+        ok(())
+    })
+}
+
+fn test_buffer_alignment_ceiling() -> result<unit> {
+    trials(|n| {
+        let boundary = 1 << (n%64);
+        let top = MAX_INT-(boundary-1);
+        test.equal(b.align(top,boundary)?,top);
+        if boundary>1 {
+            test.equal(b.align(top-1,boundary)?,top);
+            test.equal(b.align(top+1,boundary),err("alignment overflow"));
+        }
+        let width = 1+n%8;
+        let little = n/8%2==0;
+        let limit = 8+width;
+        let head = b.append(b.writer(limit)?,b"abc")?;
+        let padded = b.pad(head,8,0xff)?;
+        let full = b.write_uint(padded,0xab,width,little)?;
+        let field = [for i in 0..width { if (little && i==0) || (!little && i+1==width) { 0xab } else { 0 } }];
+        let expected = buf.join([b"abc",hex"ffffffffff",option_ok_or(buf.from_octets(field),"field")?],b"");
+        test.equal(b.position(full),limit);
+        test.equal(b.finish(full),expected);
+        test.equal(b.append(full,b"")?,full);
+        test.equal(b.pad(full,1,0)?,full);
+        test.expect(is_err(b.write_uint(full,0,1,true)) && is_err(b.append(full,b"x")),"full writer");
+        test.expect(is_err(b.pad(full,32,0)) && is_err(b.pad(full,1,256)),"invalid padding");
+        let short = b.pad(b.append(b.writer(limit-1)?,b"abc")?,8,0xff)?;
+        test.expect(is_err(b.write_uint(short,0xab,width,little)),"one byte short");
+        test.equal(b.finish(short),b.finish(padded));
+        test.equal(b.position(head),3);
+        test.equal(b.finish(head),b"abc");
+        ok(())
+    })
+}

@@ -774,3 +774,124 @@ fn test_text_radix_bounds() -> result<unit> {
         ok(())
     })
 }
+
+fn test_text_builder_byte_budget() -> result<unit> {
+    trials(|n| {
+        let prefix = int_text(n);
+        let mut state = t.builder_append(t.builder(),prefix);
+        let mut expected = prefix;
+        let mut used = t.byte_len(prefix);
+        test.equal(t.builder_len(state),used);
+        for (point,part,width) in [(0,"\0",1),(0xe9,"é",2),(0x96ea,"雪",3),(0x1f331,"🌱",4)] {
+            let before = t.builder_view(state);
+            let some(next) = t.builder_push(t.builder_reserve(state,width)?,point)
+                else { return err("valid scalar rejected"); };
+            test.equal(t.builder_len(next),used+width);
+            for offset in 0..width {
+                let cut = t.builder_truncate(next,used+offset);
+                test.equal(is_some(cut),offset==0);
+                if let some(shorter) = cut { test.equal(t.builder_finish(shorter),expected); }
+            }
+            test.equal(t.view_text(before),expected);
+            expected += part;
+            used += width;
+            state = next;
+        }
+        for invalid in [0xd800+n%2048,0x110000,MAX_INT] {
+            test.expect(is_none(t.builder_push(state,invalid)),"invalid Unicode scalar");
+        }
+        test.expect(is_err(t.builder_reserve(state,MAX_INT)),"oversized reserve");
+        test.expect(is_none(t.builder_truncate(state,used+1)),"truncate beyond the last byte");
+        let snapshot = t.builder_view(state);
+        let both = t.builder_append_view(state,snapshot);
+        test.equal(t.builder_len(both),2*used);
+        test.equal(t.builder_finish(both),expected+expected);
+        test.equal(t.builder_len(t.builder_clear(state)),0);
+        test.equal(t.view_text(snapshot),expected);
+        ok(())
+    })
+}
+
+fn test_text_window_limits() -> result<unit> {
+    trials(|n| {
+        let count = n%17;
+        let part = t.repeat("雪",count);
+        test.equal(t.byte_len(part),3*count);
+        test.equal(t.repeat("",n),"");
+        let sep = if n%2==0 { "é" } else { "🌱" };
+        let body = part+sep+sep+part+sep;
+        let padded = "　"+body+"\t";
+        let frame = t.view("#"+padded+"!");
+        let some(window) = t.subview(frame,1,1+t.byte_len(padded)) else { return err("visible range"); };
+        let clean = t.view_trim(window);
+        test.equal(t.view_text(clean),body);
+        test.equal(t.view_find(clean,sep),some(3*count));
+        test.equal(t.view_find(clean,"!"),none());
+        test.equal(t.view_find(clean,"#"),none());
+        let pieces = t.view_split(clean,sep);
+        test.equal([for piece in pieces { t.view_text(piece) }],[part,"",part,""]);
+        test.equal(t.view_join(pieces,"\0")?,part+"\0\0"+part+"\0");
+        test.expect(t.starts_with(body,part+sep) && t.ends_with(body,part+sep),"exact field");
+        test.expect(!t.starts_with(body,body+"!") && !t.ends_with(body,"#"+body),"past visible bytes");
+        ok(())
+    })
+}
+
+fn test_text_iterator_ends() -> result<unit> {
+    trials(|n| {
+        let count = n%13;
+        let segment = t.repeat("İß",count);
+        let mut points = list<int>();
+        let mut lower = list<int>();
+        let mut upper = list<int>();
+        for i in 0..count {
+            push(points,304); push(points,223);
+            push(lower,105); push(lower,775); push(lower,223);
+            push(upper,304); push(upper,83); push(upper,83);
+        }
+        // Keep the reusable iterator as well as the direct loop. The
+        // compiler can lower a direct loop without calling the SDK method.
+        let scalars = t.iter_codepoints(segment);
+        test.equal([for c in scalars { c }],points);
+        test.equal([for c in t.iter_codepoints(segment) { c }],points);
+        test.equal([for c in t.iter_lowercase(segment) { c }],lower);
+        test.equal([for c in t.iter_uppercase(segment) { c }],upper);
+        let row = " "+segment+" ";
+        let output = row+"\r\n\n\tend\r";
+        let lines = t.iter_lines(output);
+        test.equal([for line in lines { line }],[row,"","\tend\r"]);
+        test.equal([for line in t.iter_lines(output) { line }],[row,"","\tend\r"]);
+        let words = if count==0 { ["end"] } else { [segment,"end"] };
+        test.equal([for line in t.iter_trimmed_lines(output) { line }],words);
+        let parts = t.iter_words(output);
+        test.equal([for word in parts { word }],words);
+        test.equal([for word in t.iter_words(output) { word }],words);
+        let fields = t.iter_split(segment,"");
+        let mut expected = [""];
+        for i in 0..count { push(expected,"İ"); push(expected,"ß"); }
+        push(expected,"");
+        test.equal([for item in fields { item }],expected);
+        ok(())
+    })
+}
+
+fn test_text_final_digit() -> result<unit> {
+    trials(|n| {
+        let base = 2+n%35;
+        let digits = "0123456789abcdefghijklmnopqrstuvwxyz";
+        let before = MAX_INT/base;
+        let last = MAX_INT%base;
+        let left = t.radix(before,base,0,false)?;
+        let top = left+digits[last..last+1];
+        let over = if last+1<base { left+digits[last+1..last+2] }
+                   else { t.radix(before+1,base,0,false)?+"0" };
+        test.equal(t.radix(MAX_INT,base,0,false)?,top);
+        test.equal(t.parse_radix(top,base),some(MAX_INT));
+        test.equal(t.parse_radix(over,base),none());
+        let zeroes = t.repeat("0",n%21);
+        test.equal(t.parse_u64("+"+zeroes+"18446744073709551615"),some(MAX_INT));
+        test.equal(t.parse_u64("+"+zeroes+"18446744073709551616"),none());
+        test.equal(t.parse_u64(zeroes+int_text(n)+"\0"),none());
+        ok(())
+    })
+}

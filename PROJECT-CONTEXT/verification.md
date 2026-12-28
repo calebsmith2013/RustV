@@ -3765,6 +3765,16 @@ byte blocks. Preserve the byte cursor across NanoID refills. Restarting
 a descending source at 255 can supply only rejected bytes on short reads.
 The bounded test source reports this as an error.
 
+Run `python3 tools/contracts.py stdlib.buffer stdlib.grid stdlib.ranges stdlib.text --stage 2 --seed 2037137 --cases 256 --sdk-coverage --timeout 1500`.
+Use `--from-input 0 --cases 65` to cover each alignment power, list size
+and strip length in the boundary cases. The range histogram spans nearly
+the entire integer domain without constructing a list of those positions.
+A direct loop over code points, lines or words can bypass the SDK call.
+Keep the saved iterators in `test_text_iterator_ends` and check the
+same values in direct loops to exercise both paths.
+Generate the digit after the unsigned maximum in the target base, carrying
+into the prefix if needed.
+
 Run `python3 tools/contracts.py stdlib.grid stdlib.ranges stdlib.binary stdlib.bytes stdlib.color stdlib.color_input stdlib.unicode stdlib.uuid stdlib.ids stdlib.csv stdlib.csv_records stdlib.structured_text --stage 2 --seed 1255137 --cases 256 --sdk-coverage --timeout 1200`.
 Keep the edge order in `check_grid_walls` independent of the coordinate
 helpers. Distances omit blocked cells, but a walker may leave a newly
