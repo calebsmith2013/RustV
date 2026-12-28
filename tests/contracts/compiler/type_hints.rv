@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_binding_hint() -> result<unit> {
+    trials(|n| {
+        let at = n%1024;
+        let start = |i| if i==at { some(i+1) } else { none() };
+        let show = |word| "["+word+"]";
+        let id = at+1;
+        for value in ["int","__","_T","t_","option<a_b>","fn(é_, _字) -> _9","result<__>"] {
+            test.expect(solved_hint(value),value);
+            test.equal(binding_hint(at,id,start,|x| some(value),show),some((id,show(value))));
+        }
+        let missing = none::<(int,text)>();
+        for value in ["_","result<_>","(_, int)","fn(a_b) -> _","λ._","_ !!!"] {
+            test.expect(!solved_hint(value),value);
+            test.equal(binding_hint(at,id,start,|x| some(value),show),missing);
+        }
+        test.equal(binding_hint(at,0,start,|x| some("int"),show),missing);
+        test.equal(binding_hint(at+1,id,start,|x| some("int"),show),missing);
+        test.equal(binding_hint(at,id,start,|x| none(),show),missing);
+        ok(())
+    })
+}
+
+fn test_type_rows() -> result<unit> {
+    trials(|n| {
+        let ty = "T"+int_text(n);
+        let file = "src.rv";
+        let source = "π🎼 B4\n _ a_b";
+        let read = |i| if i<16 { text_byte_at(source,i) } else { 256 };
+        let slice = |i,j| source[i..j];
+        let quote = |s| "\""+s+"\"";
+        let entries = [(1,ty),(7,ty),(5,ty),(9,ty),(11,ty),(13,"bool"),(16,ty)];
+        for c in [48,57,65,90,95,97,122] { test.expect(hint_byte(c),"name"); }
+        for c in [47,58,64,91,96,123,256] { test.expect(!hint_byte(c),"separator"); }
+        let plain = "src.rv:1:4: B4: "+ty+"\nsrc.rv:2:4: a_b: bool\n";
+        let a = "{\"path\":\"src.rv\",\"line\":1,\"column\":4,\"start\":7,\"end\":9,\"name\":\"B4\",\"type\":"+quote(ty)+"}";
+        let b = "{\"path\":\"src.rv\",\"line\":2,\"column\":4,\"start\":13,\"end\":16,\"name\":\"a_b\",\"type\":\"bool\"}";
+        test.equal(type_rows(file,false,entries,read,slice,quote),plain);
+        test.equal(type_rows(file,true,entries,read,slice,quote),a+","+b);
+        test.equal(type_rows(file,true,[(11,ty)],read,slice,quote),"");
+        test.equal(type_report(false,[plain,"",plain]),plain+plain);
+        test.equal(type_report(true,["",a,"",b]),"{\"format\":\"rustv-types-v1\",\"bindings\":["+a+","+b+"]}\n");
+        test.equal(type_report(true,[""]),"{\"format\":\"rustv-types-v1\",\"bindings\":[]}\n");
+        ok(())
+    })
+}

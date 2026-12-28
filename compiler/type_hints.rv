@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Complete inferred bindings for the command line and the editor.
+use std text as utf8;
+
+// An underscore on its own is an unsolved leaf. Keep ordinary names
+// such as _T, __ and item_id, including names from imported modules.
+fn solved_hint(text value) -> bool {
+    if !text_contains(value,"_") { return true; }
+    let mut word = false;
+    let mut pending = false;
+    for point in utf8.iter_codepoints(value) {
+        if point==95 {
+            pending=!word;
+            word=true;
+        } else if utf8.is_alphanumeric(point) {
+            pending=false;
+            word=true;
+        } else {
+            if pending { return false; }
+            word=false;
+        }
+    }
+    !pending
+}
+
+// Rendering has a fixed budget. A missing slot, a truncated rendering
+// or an unresolved child suppresses the hint for just this binding.
+fn binding_hint(int token, int id, fn(int) -> option<int> start,
+                fn(int) -> option<text> render, fn(text) -> text display) -> option<(int,text)> {
+    if id==0 { return none(); }
+    let at = start(token)?;
+    let value = render(id)?;
+    if !solved_hint(value) { return none(); }
+    some((at,display(value)))
+}
+
+// Local identifiers in original source consist of ASCII word bytes.
+fn hint_byte(int c) -> bool {
+    c==95 || (c>=65 && c<=90) || (c>=97 && c<=122) || (c>=48 && c<=57)
+}
+
+// Offsets are bytes in the original file. Count one column per Unicode
+// scalar, even before an imported name or a binding on the same line.
+// The host supplies valid UTF-8 and 256 on a read past the end.
+fn type_rows(text file, bool json, list<(int,text)> bindings, fn(int) -> int read,
+             fn(int,int) -> text slice, fn(text) -> text quote) -> text {
+    let mut rows = list<text>();
+    let mut cursor = 0;
+    let mut line = 1;
+    let mut column = 1;
+    let label = if json { quote(file) } else { file };
+    for (start,ty) in bindings {
+        if start<cursor || !hint_byte(read(start)) { continue; }
+        while cursor<start {
+            let byte = read(cursor);
+            if byte==10 {
+                line+=1;
+                column=1;
+            } else if byte<128 || byte>=192 {
+                column+=1;
+            }
+            cursor+=1;
+        }
+        let mut end = start+1;
+        while hint_byte(read(end)) { end+=1; }
+        let name = slice(start,end);
+        if name=="_" { continue; }
+        if json {
+            push(rows,"{\"path\":"+label+",\"line\":"+int_text(line)+",\"column\":"+int_text(column)+
+                 ",\"start\":"+int_text(start)+",\"end\":"+int_text(end)+",\"name\":"+quote(name)+
+                 ",\"type\":"+quote(ty)+"}");
+        } else {
+            push(rows,label+":"+int_text(line)+":"+int_text(column)+": "+name+": "+ty+"\n");
+        }
+    }
+    text_join(rows,if json { "," } else { "" })
+}
+
+// Empty files do not contribute separators to a multi-file report.
+fn type_report(bool json, list<text> files) -> text {
+    if !json { return text_join(files,""); }
+    let rows = [for file in files if file!="" { file }];
+    "{\"format\":\"rustv-types-v1\",\"bindings\":["+text_join(rows,",")+"]}\n"
+}

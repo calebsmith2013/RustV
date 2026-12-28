@@ -1701,12 +1701,18 @@ impl Graph {
         let Solution { links, conflicts, .. } = solution;
         on_solved(&self, &links);
         if let (Some(types), Some(locals)) = (types, self.locals.as_ref()) {
+            #[cfg(rv_scanner)]
+            types.extend(locals.iter().filter_map(|(&pos, &id)| {
+                let (offset, ty) = super::scanner::rv_binding_hint(
+                    pos as u64, id, |i| starts.get(i as usize).map(|&x| x as u64),
+                    |id| self.render(Some(&links), id), super::modules::display,
+                )?;
+                Some((offset as usize, ty))
+            }));
+            #[cfg(not(rv_scanner))]
             for (&pos, &id) in locals {
                 if id == UNKNOWN { continue; }
                 let Some(&offset) = starts.get(pos) else { continue };
-                #[cfg(rv_scanner)]
-                let Some(ty) = self.render(Some(&links), id) else { continue };
-                #[cfg(not(rv_scanner))]
                 let Some(ty) = self.show(&links, id, &mut 192) else { continue };
                 // Opaque leaves and unsolved placeholders are never type hints.
                 if !ty.split(|c: char| !c.is_alphanumeric() && c != '_').any(|part| part == "_") {

@@ -2612,3 +2612,5 @@ Integrity	compiler.instantiation	test_direct_instance	compiler.direct_instance	I
 Integrity	compiler.instantiation	test_instantiate_type	compiler.instance_parameter compiler.instantiate_type	Instantiate declarations, projections and aliases with the correct parameter bindings.
 Integrity	compiler.deferred_reads	test_replay_deferred	compiler.replay_deferred	Forward inferred field and projection results, including newly allocated terms and blocked receivers.
 Limits	compiler.inference	test_linked_type	compiler.linked_type	Follow borrowed type links with bounded invalid and cyclic lookups.
+Integrity	compiler.type_hints	test_binding_hint	compiler.solved_hint compiler.binding_hint	Hide incomplete bindings while preserving identifiers containing underscores.
+Limits	compiler.type_hints	test_type_rows	compiler.hint_byte compiler.type_rows compiler.type_report	Count source bytes and scalar columns separately in local type reports.
