@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Interpret only the bytes of the requested element. A model retains
+// the original file, without separate copies of each vertex stream.
+
+// The exact single-precision representation of a stored little-endian word.
+fn _glb_float(int bits) -> f32 {
+    bit_cast::<f32>(option_unwrap_or(to_u32(bits),0u32))
+}
+
+// A 16-bit or smaller value fits exactly in the low mantissa bits of
+// 2^23. Subtract that bias before normalizing the channel.
+fn _glb_sample(int bits, int width) -> f32 {
+    if width==4 { return _glb_float(bits); }
+    let value = _glb_float(0x4b000000 | bits)-8388608.0;
+    value / if width==1 { 255.0 } else { 65535.0 }
+}
+
+// Unindexed triangles refer to the vertices in position order.
+fn glb_index_count(_GlbPart part) -> int {
+    option_unwrap_or(part.indices,part.positions).count
+}
+
+// Validate the index within the primitive before reading its byte range.
+fn glb_index(_GlbPart part, int i, fn(int) -> int read) -> result<int> {
+    if i>=glb_index_count(part) { return err("index outside primitive"); }
+    let some(view) = part.indices else { return ok(i); };
+    ok(_glb_word(view.offset+i*view.stride,view.stride,read))
+}
+
+// Select a single coordinate without converting its floating-point bits.
+fn glb_position(_GlbPart part, int vertex, int axis, fn(int) -> int read) -> result<f32> {
+    let view = part.positions;
+    if vertex>=view.count || axis>=3 { return err("vertex coordinate out of bounds"); }
+    let at = view.offset+vertex*view.stride+axis*4;
+    ok(_glb_float(_glb_word(at,4,read)))
+}
+
+// Missing UV channels default to zero. Missing color components, including
+// alpha on three-channel color data, default to one.
+fn glb_channel(_GlbPart part, int vertex, int slot, int axis, fn(int) -> int read) -> result<f32> {
+    if vertex>=part.positions.count { return err("vertex outside primitive"); }
+    if (slot<2 && axis>=2) || slot>2 || axis>=4 { return err("invalid attribute channel"); }
+    let source = if slot==2 { part.color } else if slot==1 { part.uv1 } else { part.uv0 };
+    let fallback = if slot==2 { 1.0 } else { 0.0 };
+    let some(attribute) = source else { return ok(fallback); };
+    if axis>=attribute.channels { return ok(fallback); }
+    let at = attribute.view.offset+vertex*attribute.view.stride+axis*attribute.width;
+    ok(_glb_sample(_glb_word(at,attribute.width,read),attribute.width))
+}
+
+// A material may be absent or may have no base-color texture.
+fn glb_texture(GlbModel model, _GlbPart part) -> option<_GlbImage> {
+    model.textures[part.material?]
+}
+
+// Check the MIME type before asking the image decoder for the selected range.
+fn glb_png(option<_GlbImage> texture) -> result<(int,int)> {
+    let some(image) = texture else { return err("no base-color texture"); };
+    if !image.png { return err("expected embedded PNG base-color image"); }
+    ok((image.first,image.last))
+}

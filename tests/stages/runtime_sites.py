@@ -150,7 +150,8 @@ pub fn divide(int value) -> int {
             crash("metrics.rv:15:", "metrics.fail", "child panic", "spawned at main.rv:3:5")
             crash("child panic", raw=True)
 
-    gate = work / "writer.rv"
+    # The trace writer must quote file names before the inspector decodes them.
+    gate = work / ("writer.rv" if os.name == "nt" else 'sample"writer.rv')
     gate.write_text("""use std io;
 use std task;
 
@@ -183,11 +184,12 @@ fn main() -> result<unit> {
         root, child = first["tasks"]
         assert root["parent"] is None and child["parent"] == root["id"]
         assert child["spawn"]["line"] == 12 and child["spawn"]["function"] == "main", first
+        assert child["spawn"]["file"] == gate.name, first
         wait = child["wait"]
         assert wait["site"]["line"] == 5 and wait["site"]["function"] == "produce", wait
         assert wait["queued"] == wait["capacity"] == 1
         terminal = subprocess.check_output([driver, "tasks", snapshot], text=True)
-        assert all(s in terminal for s in ("queue 1/1", "writer.rv:5:", "spawned at writer.rv:12:")), terminal
+        assert all(s in terminal for s in ("queue 1/1", "writer.rv:5:", f"spawned at {json.dumps(gate.name)[1:-1]}:12:")), terminal
         again = json.loads(subprocess.check_output([driver, "tasks", "--json", snapshot]))
         assert blocked(again) and again["tasks"][1]["wait"]["milliseconds"] >= wait["milliseconds"]
         # Windows readers can prevent replacement while open. Hold one

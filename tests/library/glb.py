@@ -1,10 +1,12 @@
 """Verify packed positions, including optional read-only game assets supplied as arguments."""
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 
 root = Path(__file__).resolve().parents[2]
 
@@ -62,10 +64,12 @@ def verify(exe, path):
     print(f"{path.name}: {len(actual)//12} vertex positions matched byte for byte")
 
 
-with tempfile.TemporaryDirectory(dir=root) as folder:
+subprocess.run(["make", "-s", "build/glb_reader.rs", "build/runtime_glb_adapter.rs"], cwd=root, check=True)
+with tempfile.TemporaryDirectory(dir=root / "build") as folder:
     folder = Path(folder)
     exe = folder/"positions"
-    subprocess.run(["rustc", "--edition=2021", root/"tests/programs/media/glb_positions.rs", "-o", exe], check=True)
+    subprocess.run(["rustc", "--edition=2021", root/"tests/programs/media/glb_positions.rs", "-o", exe],
+                   env=dict(os.environ, RUSTV_CORE_DIR=str(root / "build")), check=True)
     blob = bytes(8) + struct.pack("<fffIfff", -4.5, 10, 21.5, 999, 30, 42, -1)
     doc = {"asset":{"version":"2.0"}, "buffers":[{"byteLength":len(blob)}],
            "bufferViews":[{"buffer":0,"byteOffset":4,"byteLength":32,"byteStride":16}],
@@ -117,3 +121,49 @@ with tempfile.TemporaryDirectory(dir=root) as folder:
     sample.write_bytes(pack(doc,payload))
     result = subprocess.run([exe,sample],capture_output=True)
     assert result.returncode == 1 and b"COLOR_0 count differs" in result.stderr
+
+    def rejected(raw, issue):
+        sample.write_bytes(raw)
+        result = subprocess.run([exe, sample], capture_output=True, timeout=20)
+        assert result.returncode == 1 and issue.encode() in result.stderr, (issue, result)
+
+    # Every byte range is bounded by the declared buffer, including PNGs.
+    doc["accessors"][-1]["count"] = 2
+    doc["accessors"][0]["count"] = 2**64 - 1
+    rejected(pack(doc, payload), "invalid GLB accessor range" if sys.maxsize > 2**32 else "expected unsigned integer")
+    doc["accessors"][0]["count"] = 2**64
+    rejected(pack(doc, payload), "expected unsigned integer")
+    doc["accessors"][0]["count"] = 2
+    damaged = bytearray(pack(doc, payload))
+    damaged[20] = 0xff
+    rejected(damaged, "invalid JSON UTF-8")
+    damaged[16:20] = b"BIN\0"
+    rejected(damaged, "invalid GLB chunk order")
+    damaged[16:20] = b"EXT0"
+    rejected(damaged, "expected GLB JSON first")
+    damaged[12:16] = struct.pack("<I", 0xfffffffc)
+    rejected(damaged, "invalid GLB chunk length")
+
+    def chunk(kind, content):
+        crc = zlib.crc32(kind + content)
+        return struct.pack(">I", len(content)) + kind + content + struct.pack(">I", crc)
+
+    pixel = b"\x00\x40\xff\x81"
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(b"\0" + pixel)) + chunk(b"IEND", b""))
+    view = len(doc["bufferViews"])
+    doc["bufferViews"].append({"buffer": 0, "byteOffset": len(payload), "byteLength": len(png)})
+    payload.extend(png)
+    doc["buffers"][0]["byteLength"] = len(payload)
+    primitive["material"] = 0
+    doc["materials"] = [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0, "texCoord": 1}}}]
+    doc["textures"] = [{"source": 0}]
+    doc["images"] = [{"bufferView": view, "mimeType": "image/png"}]
+    sample.write_bytes(pack(doc, payload))
+    assert subprocess.check_output([exe, sample, "--base-image"]) == pixel
+    assert subprocess.check_output([exe, sample, "--uv-set"]) == b"1\n"
+    doc["bufferViews"][view]["byteLength"] += 1
+    rejected(pack(doc, payload), "invalid image buffer range")
+    doc["bufferViews"][view]["byteLength"] -= 1
+    doc["textures"][0]["source"] = 1
+    rejected(pack(doc, payload), "missing base-color image")

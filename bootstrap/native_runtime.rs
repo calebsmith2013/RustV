@@ -8,8 +8,7 @@ include!("system.rs");
 include!("texture.rs");
 include!("inflate.rs");
 include!("png.rs");
-include!("json.rs");
-include!("glb.rs");
+include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_glb_adapter.rs"));
 mod snapshot_file;
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/rustv_std.rs"));

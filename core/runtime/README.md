@@ -1,5 +1,10 @@
 # Shared runtime support
 
+The GLB reader checks [file chunks and images](glb_file.rv), validates
+[mesh accessors](glb_mesh.rv) and reads [vertex data](glb_vertex.rv)
+from the original file. The [runtime adapter](../../stdlib/runtime/glb_adapter.rv)
+keeps the byte buffer alive.
+
 [Record values](record_values.rv) preserve the shape and numeric widths
 of typed values crossing format boundaries. The SDK also uses helpers
 here for tasks, service requests, storage and process I/O. The

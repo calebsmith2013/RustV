@@ -41,7 +41,7 @@ STANDALONE_GENERATED += archive archive_host cli windows_arguments docopt docopt
     tree_walk fs file_time directory_batch fs_paths fs_read fs_lexical fs_stream watch_snapshot watch_queue watch_windows inotify fsevents \
     qr qr_host raster raster_host raster_filters service streams system wav wav_host sdl_api \
     $(patsubst build/%.rs,%,$(SDL_ADAPTERS))
-STANDALONE_RUNTIME := blocking_jobs child_jobs ready_tasks timer_queue task_blocking task_children \
+STANDALONE_RUNTIME := glb_reader blocking_jobs child_jobs ready_tasks timer_queue task_blocking task_children \
     task_budget task_serial task_timers task_session task_replay clock_session mount_table unix_open
 STANDALONE_LIBS := $(STANDALONE_DEPS)/librustv_sys.rlib $(STANDALONE_DEPS)/librustv_temp.rlib \
     $(STANDALONE)/librustv_std.rlib $(STANDALONE)/librustv_modules.rlib

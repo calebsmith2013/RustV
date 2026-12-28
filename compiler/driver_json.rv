@@ -62,8 +62,11 @@ fn driver_quote(fn(int) -> int read, fn(int,int) -> text slice) -> text {
 fn _doc_hex(int at, fn(int) -> int read) -> result<int> {
     let mut value = 0;
     for i in 0..4 {
-        let digit = hex_value(read(at+i));
-        if digit>=16 { return err("invalid unicode escape"); }
+        let c = read(at+i);
+        let lower = c|32;
+        let digit = if c>=48 && c<=57 { c-48 }
+            else if lower>=97 && lower<=102 { lower-87 }
+            else { return err("invalid unicode escape"); };
         value = value*16 + digit;
     }
     ok(value)

@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep an accessor as an absolute offset, byte stride and element count.
+struct _GlbView(int offset, int stride, int count);
+struct _GlbAttribute(_GlbView view, int width, int channels);
+struct _GlbPart(_GlbView positions, option<_GlbView> indices,
+                option<_GlbAttribute> uv0, option<_GlbAttribute> uv1,
+                option<_GlbAttribute> color, option<int> material);
+
+// Compare the remaining byte count before computing any last-element
+// offset. The view and every element must fit the declared buffer.
+fn _glb_layout(_GlbFile file, DriverValue accessor, int element, int alignment,
+               bool vertex) -> result<_GlbView> {
+    let id = _glb_uint(_glb_field(accessor,"bufferView")?,file.maximum)?;
+    let views = _glb_array(_glb_field(file.doc,"bufferViews")?)?;
+    let view = _glb_get(views,id,"missing buffer view")?;
+    if _glb_uint(_glb_field(view,"buffer")?,file.maximum)? != 0 {
+        return err("expected embedded GLB buffer");
+    }
+    let first = _glb_default(file,view,"byteOffset",0)?;
+    let size = _glb_uint(_glb_field(view,"byteLength")?,file.maximum)?;
+    let local = _glb_default(file,accessor,"byteOffset",0)?;
+    if !vertex && is_some(_glb_optional(view,"byteStride")?) { return err("unexpected index stride"); }
+    let stride = _glb_default(file,view,"byteStride",element)?;
+    let count = _glb_uint(_glb_field(accessor,"count")?,file.maximum)?;
+    if first>file.size || size>file.size-first || local>size ||
+       stride<element || stride>252 || stride%alignment!=0 ||
+       (first+local)%alignment!=0 || count==0 || size-local<element ||
+       count-1>(size-local-element)/stride {
+        return err("invalid GLB accessor range");
+    }
+    ok(_GlbView(file.base+first+local,stride,count))
+}
+
+// Require a dense vector of three single-precision coordinates.
+fn _glb_positions(_GlbFile file, DriverValue def) -> result<_GlbView> {
+    let attributes = _glb_field(def,"attributes")?;
+    let id = _glb_uint(_glb_field(attributes,"POSITION")?,file.maximum)?;
+    let accessors = _glb_array(_glb_field(file.doc,"accessors")?)?;
+    let accessor = _glb_get(accessors,id,"missing POSITION accessor")?;
+    if _glb_uint(_glb_field(accessor,"componentType")?,file.maximum)? != 5126 ||
+       _glb_text(_glb_field(accessor,"type")?)? != "VEC3" ||
+       is_some(_glb_optional(accessor,"sparse")?) {
+        return err("expected dense FLOAT VEC3 positions");
+    }
+    _glb_layout(file,accessor,12,4,true)
+}
+
+// Attribute arrays share the position count. Integer coordinates and
+// colors are normalized, while floating-point values keep their bits.
+fn _glb_attribute(_GlbFile file, DriverValue def, text key, int count)
+        -> result<option<_GlbAttribute>> {
+    let attributes = _glb_field(def,"attributes")?;
+    let some(id) = _glb_optional(attributes,key)? else { return ok(none()); };
+    let accessors = _glb_array(_glb_field(file.doc,"accessors")?)?;
+    let a = _glb_get(accessors,_glb_uint(id,file.maximum)?,"missing vertex accessor")?;
+    let shape = _glb_text(_glb_field(a,"type")?)?;
+    let channels = if key=="COLOR_0" && shape=="VEC3" { 3 }
+        else if key=="COLOR_0" && shape=="VEC4" { 4 }
+        else if (key=="TEXCOORD_0" || key=="TEXCOORD_1") && shape=="VEC2" { 2 }
+        else { return err("invalid "+key+" shape"); };
+    let width = match _glb_uint(_glb_field(a,"componentType")?,file.maximum)? {
+        5121 { 1 }
+        5123 { 2 }
+        5126 { 4 }
+        _ { return err("invalid "+key+" component type"); }
+    };
+    let normalized = match _glb_optional(a,"normalized")? {
+        some(DriverValue::Bool(value)) { value }
+        none() { false }
+        _ { return err("invalid normalized flag"); }
+    };
+    if normalized!=(width<4) || is_some(_glb_optional(a,"sparse")?) {
+        return err("unsupported "+key+" encoding");
+    }
+    let view = _glb_layout(file,a,width*channels,width,true)?;
+    if view.count!=count { return err(key+" count differs from POSITION"); }
+    ok(some(_GlbAttribute(view,width,channels)))
+}
+
+// An index array must be dense and unstrided. Check every index against
+// the declared position count before exposing the mesh.
+fn _glb_indices(_GlbFile file, DriverValue def, int count, fn(int) -> int read)
+        -> result<option<_GlbView>> {
+    let some(id) = _glb_optional(def,"indices")? else { return ok(none()); };
+    let accessors = _glb_array(_glb_field(file.doc,"accessors")?)?;
+    let a = _glb_get(accessors,_glb_uint(id,file.maximum)?,"missing index accessor")?;
+    if _glb_text(_glb_field(a,"type")?)? != "SCALAR" || is_some(_glb_optional(a,"sparse")?) {
+        return err("expected dense scalar indices");
+    }
+    let width = match _glb_uint(_glb_field(a,"componentType")?,file.maximum)? {
+        5121 { 1 }
+        5123 { 2 }
+        5125 { 4 }
+        _ { return err("invalid index component type"); }
+    };
+    let view = _glb_layout(file,a,width,width,false)?;
+    for i in 0..view.count {
+        if _glb_word(view.offset+i*width,width,|j| read(j))>=count {
+            return err("vertex index out of range");
+        }
+    }
+    ok(some(view))
+}
+
+// Validate positions before dependent index and attribute arrays.
+fn _glb_part(_GlbFile file, DriverValue def, fn(int) -> int read) -> result<_GlbPart> {
+    if _glb_default(file,def,"mode",4)? != 4 { return err("expected triangle primitive"); }
+    let positions = _glb_positions(file,def)?;
+    let count = positions.count;
+    let indices = _glb_indices(file,def,count,read)?;
+    let uv0 = _glb_attribute(file,def,"TEXCOORD_0",count)?;
+    let uv1 = _glb_attribute(file,def,"TEXCOORD_1",count)?;
+    let color = _glb_attribute(file,def,"COLOR_0",count)?;
+    let mut material = none::<int>();
+    if let some(id) = _glb_optional(def,"material")? { material = some(_glb_uint(id,file.maximum)?); }
+    ok(_GlbPart(positions,indices,uv0,uv1,color,material))
+}

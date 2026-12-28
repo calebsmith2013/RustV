@@ -258,6 +258,7 @@ COMPANIONS = {
                            "decimal_parse", "decimal_shortest", "csv_float"),
     "stdlib.system": ("desktop_messages", "json_string", "json_path"),
     "stdlib.tls_io": ("tls_io", "web_roots"),
+    "stdlib.glb": ("glb_file", "glb_mesh", "glb_vertex"),
     "stdlib.ready_tasks": ("ready_tasks",),
     "stdlib.timer_queue": ("timer_queue",),
     "stdlib.task_policy": ("task", "task_state", "task_schedule", "task_queue", "blocking_jobs", "child_jobs"),
@@ -588,6 +589,8 @@ def suite_sources(root, name, calls, owners):
     """Direct declarations and linked test inputs, not transitive dependencies."""
     paths = {owners[call] for call in calls}
     paths.add("tests/contracts/support.rv")
+    if name == "stdlib.glb":
+        paths.add("compiler/driver_json.rv")
     if name == "stdlib.net_tls":
         paths.add("tests/contracts/tls_peer.rv")
     if name == "stdlib.compression":
@@ -1397,6 +1400,8 @@ def run_batch(suites, args, measurement=None, root=ROOT):
                 env["RUSTV_LANTERN_RECORD"] = str(work / "session")
         stems = dict.fromkeys(name for s in suites for name in COMPANIONS.get(s["name"], ()))
         companions = [companion(name, work, root) for name in stems]
+        if "glb_file" in stems:
+            command.append(root / "compiler/driver_json.rv")
         command.extend(companions)
         command.extend(tests / HOST_MODULES[p.stem] for p in companions if p.stem in HOST_MODULES)
         measure = compiler or (measurement is not None and bool(companions))

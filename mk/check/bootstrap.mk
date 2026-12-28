@@ -499,6 +499,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	build/test-catalog-rows
 	rustc --edition=2021 --test tests/programs/runtime/driver_json.rs -o build/test-driver-json
 	build/test-driver-json
+	python3 tests/library/glb.py
 	python3 tests/stages/inference.py
 	python3 tests/stages/inference_holes.py
 	python3 tests/stages/inference_graphs.py

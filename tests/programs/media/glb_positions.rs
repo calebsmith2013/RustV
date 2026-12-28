@@ -2,16 +2,19 @@
 #![allow(dead_code)]
 include!("../../../bootstrap/runtime.rs");
 include!("../../../bootstrap/texture.rs");
-include!("../../../bootstrap/json.rs");
 include!("../../../bootstrap/png.rs");
 include!("../../../bootstrap/inflate.rs");
-include!("../../../bootstrap/glb.rs");
+include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_glb_adapter.rs"));
 
 fn main() -> Result<(), String> {
     use std::io::Write;
     let path = std::env::args().nth(1).ok_or("expected GLB path")?;
     let model = glb::parse(std::fs::read(path).map_err(|e| e.to_string())?)?;
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    if std::env::args().nth(2).as_deref() == Some("--uv-set") {
+        let set = model.base_uv_set(0, 0).ok_or("missing UV set")?;
+        return writeln!(out, "{set}").map_err(|e| e.to_string());
+    }
     if std::env::args().nth(2).as_deref() == Some("--base-image") {
         let image = model.base_image(0, 0)?;
         for (i, rgb) in image.rgb.chunks_exact(3).enumerate() {

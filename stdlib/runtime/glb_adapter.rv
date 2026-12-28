@@ -1,0 +1,159 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+#[allow(unused, nonstandard_style)]
+mod asset_reader {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/glb_reader.rs"));
+}
+
+// Traces and embedded GLB documents share the compiler's JSON codec.
+mod json {
+    use super::asset_reader as reader;
+
+    fn byte(&[u8] data, int i) -> int {
+        data.get(i as usize).map_or(256, |&b| b as int)
+    }
+
+    pub(super) fn quote(&str source) -> text {
+        reader::rv_driver_quote(
+            |i| byte(source.as_bytes(), i),
+            |i, j| source[i as usize..j as usize].to_owned(),
+        )
+    }
+
+    // Borrow the validated JSON range. Only saved values own strings.
+    pub(super) fn parse(&[u8] data) -> result<reader::rv_DriverValue, text> {
+        let source = std::str::from_utf8(data).map_err(|_| "invalid JSON UTF-8")?;
+        reader::rv_driver_json(
+            |i| byte(data, i),
+            |i, j| source[i as usize..j as usize].to_owned(),
+        )
+    }
+}
+
+// Keep the asset allocation alive for the RustV reader and the PNG decoder.
+pub mod glb {
+    use std::sync::Arc;
+
+    use super::asset_reader as reader;
+
+    pub struct Model {
+        Vec<u8> bytes,
+        reader::rv_GlbModel layout,
+    }
+
+    pub type Handle = Arc<Model>;
+
+    // Keep the same byte allocation after verifying the entire model.
+    pub fn parse(Vec<u8> bytes) -> result<Handle, text> {
+        let layout = reader::rv_glb_model(
+            len(bytes) as int, usize::MAX as int,
+            |i| bytes[i as usize] as int,
+            |i, j| super::json::parse(&bytes[i as usize..j as usize]),
+        )?;
+        ok(Arc::new(Model { bytes, layout }))
+    }
+
+    impl Model {
+        // Look up the fixed-size primitive record using the host's index width.
+        fn primitive(&self, int mesh, int primitive) -> reader::rv__GlbPart {
+            let mesh = usize::try_from(mesh).expect("mesh index overflow");
+            let primitive = usize::try_from(primitive).expect("primitive index overflow");
+            self.layout.p_meshes.as_slice()[mesh].as_slice()[primitive].clone()
+        }
+
+        // Decode an image only on request.
+        pub fn base_image(&self, int mesh, int primitive) -> result<super::Image, text> {
+            let image = reader::rv_glb_texture(self.layout.clone(), self.primitive(mesh, primitive));
+            let (first, last) = reader::rv_glb_png(image)?;
+            super::png::decode(&self.bytes[first as usize..last as usize]).map_err(String::from)
+        }
+
+        // Query the selected coordinates without decoding the image.
+        pub fn base_uv_set(&self, int mesh, int primitive) -> option<int> {
+            reader::rv_glb_texture(self.layout.clone(), self.primitive(mesh, primitive)).map(|t| t.p_uv)
+        }
+
+        // Return the validated position count.
+        pub fn count(&self, int mesh, int primitive) -> int {
+            self.primitive(mesh, primitive).p_positions.p_count
+        }
+
+        // Count explicit indices or use the implicit vertex order.
+        pub fn index_count(&self, int mesh, int primitive) -> int {
+            reader::rv_glb_index_count(self.primitive(mesh, primitive))
+        }
+
+        // Retrieve a single index from the original file.
+        pub fn index(&self, int mesh, int primitive, int i) -> int {
+            reader::rv_glb_index(self.primitive(mesh, primitive), i, |at| self.bytes[at as usize] as int)
+                .unwrap_or_else(|e| panic!("{e}"))
+        }
+
+        // Read an attribute channel, including defaults for missing streams.
+        pub fn channel(&self, int mesh, int primitive, int vertex, int set, int axis) -> f32 {
+            reader::rv_glb_channel(self.primitive(mesh, primitive), vertex, set, axis,
+                |at| self.bytes[at as usize] as int).unwrap_or_else(|e| panic!("{e}"))
+        }
+
+        // Read one position coordinate with its original floating-point bits.
+        pub fn position(&self, int mesh, int primitive, int vertex, int axis) -> f32 {
+            reader::rv_glb_position(self.primitive(mesh, primitive), vertex, axis,
+                |at| self.bytes[at as usize] as int).unwrap_or_else(|e| panic!("{e}"))
+        }
+    }
+}
+
+// Read the complete file on a worker before opening the model.
+pub async fn rv_load_glb(text path) -> glb::Handle {
+    worker(move || {
+        read_asset_file(&path)
+            .and_then(glb::parse)
+            .unwrap_or_else(|e| panic!("{path}: {e}"))
+    }).await
+}
+
+// Count the positions in one primitive.
+pub async fn rv_position_count(glb::Handle model, int mesh, int primitive) -> int {
+    model.count(mesh, primitive)
+}
+
+// Read a coordinate from the position stream.
+pub async fn rv_position_axis(glb::Handle model, int mesh, int primitive, int vertex, int axis) -> f32 {
+    model.position(mesh, primitive, vertex, axis)
+}
+
+// Count the indices in one primitive.
+pub async fn rv_index_count(glb::Handle model, int mesh, int primitive) -> int {
+    model.index_count(mesh, primitive)
+}
+
+// Read the selected vertex index.
+pub async fn rv_vertex_index(glb::Handle model, int mesh, int primitive, int i) -> int {
+    model.index(mesh, primitive, i)
+}
+
+// Read a component of the selected color or texture coordinate.
+pub async fn rv_vertex_channel(glb::Handle model, int mesh, int primitive, int vertex, int set, int axis) -> f32 {
+    model.channel(mesh, primitive, vertex, set, axis)
+}
+
+// Read one coordinate of a named UV set.
+pub async fn rv_uv_axis(glb::Handle model, int mesh, int primitive, int vertex, int set, int axis) -> f32 {
+    assert!(set < 2, "expected UV set zero or one");
+    model.channel(mesh, primitive, vertex, set, axis)
+}
+
+// Decode the base-color image on a worker.
+pub async fn rv_base_image(glb::Handle asset, int mesh, int primitive) -> Image {
+    worker(move || asset.base_image(mesh, primitive).unwrap_or_else(|e| panic!("{e}"))).await
+}
+
+// Report whether a base-color texture is present.
+pub async fn rv_has_base_image(glb::Handle asset, int mesh, int primitive) -> bool {
+    asset.base_uv_set(mesh, primitive).is_some()
+}
+
+// Return the UV set selected by the base-color texture.
+pub async fn rv_base_uv_set(glb::Handle asset, int mesh, int primitive) -> int {
+    asset.base_uv_set(mesh, primitive).expect("no base-color texture")
+}

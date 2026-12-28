@@ -104,6 +104,16 @@ entries are ready.
 
 ## Standard library ports
 
+The GLB model loader compiles `compiler/driver_json.rv` together with
+`core/runtime/glb_{file,mesh,vertex}.rv` as `glb_reader.rs` in the full,
+standalone and portable runtimes. Keep the wire reader independent of the
+compiler scanner. `stdlib/runtime/glb_adapter.rv` lends the immutable file
+bytes and validates the JSON range as UTF-8. Task traces also call the
+same RustV JSON formatter through `json::quote`. Check accessor sizes against
+the declared buffer, excluding chunk padding, before calculating indices.
+Use `python3 tests/library/glb.py` to compare raw data with the Python
+reader and `python3 tools/contracts.py stdlib.glb --stage 2` for limits.
+
 - File, stream, process, typed CSV and local transport adapters now live in [native RustV sources](../stdlib/modules/bindings.list). Both hosted and standalone builds use those files. The Unix connection worker is a distinct source for targets without a native nonblocking address layout. Keep the four private transport fixtures under `tests/programs/runtime/adapters/`. The bootstrap still translates native sources for the backend and the adapters still invoke platform services.
 
 - `core/runtime/service_policy.rv` quotes Windows timer arguments as UTF-16, including unpaired surrogates. Keep trailing backslashes and embedded quotes round-trippable through `core/cli/windows_arguments.rv`. Run `python3 tools/contracts.py stdlib.windows_arguments`. `stdlib/modules/platform/service_shell.rv` uses the Windows SDK layout of [IShellLinkW](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nn-shobjidl_core-ishelllinkw) and [IPersistFile](https://learn.microsoft.com/en-us/windows/win32/api/objidl/nn-objidl-ipersistfile). Release both interfaces before [balancing COM initialization](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-coinitializeex). Use the SDK GUIDs from `uuid` and the apartment routines from `ole32`. `_shortcut_check` rejects non-files and entries above 64 KiB before invoking the Shell. On Windows run `python tests/library/service_shell.py` without a vendor mirror. It reads and writes a temporary file without installing a shortcut.

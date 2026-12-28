@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std math;
+use std test;
+
+fn geometry_document(text raw) -> result<DriverValue> {
+    driver_json(|i| text_byte_at(raw,i),|i,j| raw[i..j])
+}
+
+fn test_glb_chunks() -> result<unit> {
+    let doc = geometry_document("{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":12}],"+
+        "\"bufferViews\":[{\"buffer\":0,\"byteLength\":12}],"+
+        "\"accessors\":[{\"type\":\"VEC3\",\"componentType\":5126,\"bufferView\":0,\"count\":1}],"+
+        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}]}")?;
+    // The callback substitutes the fixture at the four-byte JSON range.
+    let header = hex"676c5446020000002c000000040000004a534f4e7b7d20200c00000042494e00";
+    let body = hex"0000803f000000800000c07f";
+    let file = bytes.concat(header,body);
+    let read = |i| bytes.index(file,i);
+    let parse = |a,b| {
+        if a!=20 || b!=24 { return err("bad JSON range"); }
+        ok(doc)
+    };
+    let model = glb_model(44,MAX_INT,read,parse)?;
+    let part = model.meshes[0][0];
+    test.equal(part.positions.count,1);
+    test.equal(glb_index_count(part),1);
+    test.equal(glb_index(part,0,read),ok(0));
+    test.equal(glb_position(part,0,0,read),ok(1.0));
+    test.equal(math.bits(glb_position(part,0,1,read)?),0x80000000);
+    test.equal(math.bits(glb_position(part,0,2,read)?),0x7fc00000);
+    test.expect(is_err(glb_position(part,1,0,read)),"read beyond vertex");
+    test.expect(is_none(glb_texture(model,part)),"phantom material");
+    test.equal(glb_channel(part,0,2,2,read),ok(1.0));
+    test.equal(glb_channel(part,0,0,1,read),ok(0.0));
+    test.expect(is_err(glb_channel(part,0,1,2,read)),"UV axis");
+    trials(|n| {
+        let size = n%44;
+        test.expect(is_err(_glb_chunks(size,MAX_INT,|i| {
+            test.expect(i<size,"header read beyond end");
+            read(i)
+        },parse)),"truncated file");
+        let broken = _glb_chunks(44,MAX_INT,|i| if i==12 { (n%250)+20 } else { read(i) },parse);
+        test.expect(is_err(broken),"long JSON chunk");
+        ok(())
+    })
+}
+
+fn test_glb_accessors() -> result<unit> {
+    trials(|n| {
+        let stride = 12+4*(n%61);
+        let count = 1+(n%43);
+        let size = stride*(count-1)+12;
+        let doc = geometry_document("{\"bufferViews\":[{\"buffer\":0,\"byteLength\":"+
+            int_text(size)+",\"byteStride\":"+int_text(stride)+"}]}")?;
+        let file = _GlbFile(doc,100,size,MAX_INT);
+        let accessor = geometry_document("{\"bufferView\":0,\"count\":"+int_text(count)+"}")?;
+        let view = _glb_layout(file,accessor,12,4,true)?;
+        test.equal((view.offset,view.stride,view.count),(100,stride,count));
+        let short = _GlbFile(doc,100,size-1,MAX_INT);
+        test.expect(is_err(_glb_layout(short,accessor,12,4,true)),"padded view");
+        test.expect(is_err(_glb_layout(file,accessor,12,4,false)),"strided index");
+        let too_many = geometry_document("{\"bufferView\":0,\"count\":18446744073709551615}")?;
+        test.expect(is_err(_glb_layout(file,too_many,12,4,true)),"count overflow");
+        test.equal(_glb_uint(DriverValue::Number("4294967296"),0xffffffff),err("expected unsigned integer"));
+        test.equal(_glb_uint(DriverValue::Number(int_text(n)),MAX_INT),ok(n));
+        test.expect(is_err(_glb_uint(DriverValue::Number("-0"),MAX_INT)),"negative integer");
+        ok(())
+    })
+}
+
+fn test_glb_channels() -> result<unit> {
+    trials(|n| {
+        let bits = (n%65536)*251%65536;
+        let uv = _GlbAttribute(_GlbView(0,4,1),2,2);
+        let rgb = _GlbAttribute(_GlbView(4,3,1),1,3);
+        let part = _GlbPart(_GlbView(7,12,1),some(_GlbView(0,2,1)),some(uv),none(),some(rgb),some(0));
+        let read = |i| if i%2==0 { bits%256 } else { bits/256 };
+        test.equal(glb_channel(part,0,0,1,read)?,math.from_int(bits)/65535.0);
+        test.equal(glb_channel(part,0,2,0,read)?,math.from_int(bits%256)/255.0);
+        test.equal(glb_channel(part,0,2,3,read)?,1.0);
+        test.equal(glb_index(part,0,read),ok(bits));
+        test.equal(glb_index(part,1,read),err("index outside primitive"));
+        let image = _GlbImage(n,n+8,1,n%2==0);
+        let model = GlbModel([some(image)],[[part]]);
+        let bytes = glb_png(glb_texture(model,part));
+        if n%2==0 { test.equal(bytes,ok((n,n+8))); }
+        else { test.expect(is_err(bytes),"accepted non-PNG data"); }
+        test.expect(is_err(glb_png(none())),"missing texture");
+        ok(())
+    })
+}

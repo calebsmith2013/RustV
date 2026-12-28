@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Read the glTF 2.0 binary container without copying its binary payload.
+// All offsets below point into the original file, including image ranges.
+struct _GlbFile(DriverValue doc, int base, int size, int maximum);
+struct _GlbImage(int first, int last, int uv, bool png);
+struct GlbModel(list<option<_GlbImage>> textures, list<list<_GlbPart>> meshes);
+
+// Read a little-endian word after validating its enclosing range.
+fn _glb_word(int at, int width, fn(int) -> int read) -> int {
+    let mut value = read(at);
+    if width>1 { value += read(at+1)<<8; }
+    if width==4 { value += (read(at+2)<<16) + (read(at+3)<<24); }
+    value
+}
+
+// Distinguish an absent optional field from a present JSON null.
+fn _glb_optional(DriverValue item, text key) -> result<option<DriverValue>> {
+    let DriverValue::Object(fields) = item else { return err("expected JSON object"); };
+    ok(map_get(fields,key))
+}
+
+// Report a missing required field at the same point as the wire reader.
+fn _glb_field(DriverValue item, text key) -> result<DriverValue> {
+    let some(value) = _glb_optional(item,key)? else { return err("missing "+key); };
+    ok(value)
+}
+
+// Accept arrays only, retaining their shared storage across lookups.
+fn _glb_array(DriverValue item) -> result<list<DriverValue>> {
+    let DriverValue::Array(items) = item else { return err("expected JSON array"); };
+    ok(items)
+}
+
+// Read a string without interpreting numeric spellings as text.
+fn _glb_text(DriverValue item) -> result<text> {
+    let DriverValue::Text(value) = item else { return err("expected JSON string"); };
+    ok(value)
+}
+
+// Match the target's address width before doing offset arithmetic.
+fn _glb_uint(DriverValue item, int maximum) -> result<int> {
+    let DriverValue::Number(word) = item else { return err("expected JSON number"); };
+    let mut value = 0;
+    let mut at = 0;
+    loop {
+        let c = text_byte_at(word,at);
+        if c==256 && at>0 { return ok(value); }
+        if c<48 || c>57 { return err("expected unsigned integer"); }
+        let digit = c-48;
+        if digit>maximum || value>(maximum-digit)/10 { return err("expected unsigned integer"); }
+        value = 10*value+digit;
+        at += 1;
+    }
+}
+
+// Read an optional index or length with its specified default.
+fn _glb_default(_GlbFile file, DriverValue item, text name, int fallback) -> result<int> {
+    let some(value) = _glb_optional(item,name)? else { return ok(fallback); };
+    _glb_uint(value,file.maximum)
+}
+
+// Fetch a record by index and keep the diagnostic specific to the reference.
+fn _glb_get(list<DriverValue> items, int id, text issue) -> result<DriverValue> {
+    if id>=list_len(items) { return err(issue); }
+    ok(items[id])
+}
+
+// Use the declared buffer size. Up to three trailing alignment bytes are
+// permitted but may not be used for attributes or embedded images.
+fn _glb_buffer(DriverValue doc, option<(int,int)> binary, int maximum) -> result<_GlbFile> {
+    if _glb_text(_glb_field(_glb_field(doc,"asset")?,"version")?)? != "2.0" {
+        return err("expected glTF 2.0");
+    }
+    let some((start,size)) = binary else { return err("missing embedded geometry"); };
+    let buffers = _glb_array(_glb_field(doc,"buffers")?)?;
+    let buffer = _glb_get(buffers,0,"missing GLB buffer")?;
+    let declared = _glb_uint(_glb_field(buffer,"byteLength")?,maximum)?;
+    if is_some(_glb_optional(buffer,"uri")?) || declared>size || size-declared>3 {
+        return err("invalid GLB binary buffer");
+    }
+    ok(_GlbFile(doc,start,declared,maximum))
+}
+
+// Require a JSON chunk first and at most one following binary chunk.
+// Unknown extension chunks after the document are skipped by their length.
+fn _glb_chunks(int size, int maximum, fn(int) -> int read,
+               fn(int,int) -> result<DriverValue> parse) -> result<_GlbFile> {
+    if size<20 || _glb_word(0,4,|i| read(i))!=0x46546c67 ||
+       _glb_word(4,4,|i| read(i))!=2 || _glb_word(8,4,|i| read(i))!=size {
+        return err("invalid GLB v2 header");
+    }
+    let mut pos = 12;
+    let mut doc = none::<DriverValue>();
+    let mut binary = none::<(int,int)>();
+    while pos<size {
+        if size-pos<8 { return err("truncated GLB chunk"); }
+        let length = _glb_word(pos,4,|i| read(i));
+        let kind = _glb_word(pos+4,4,|i| read(i));
+        pos += 8;
+        if length%4!=0 || length>size-pos { return err("invalid GLB chunk length"); }
+        if kind==0x4e4f534a && pos==20 {
+            doc = some(parse(pos,pos+length)?);
+        } else if kind==0x004e4942 && is_some(doc) && is_none(binary) {
+            binary = some((pos,length));
+        } else if kind==0x4e4f534a || kind==0x004e4942 {
+            return err("invalid GLB chunk order");
+        } else if is_none(doc) {
+            return err("expected GLB JSON first");
+        }
+        pos += length;
+    }
+    let some(root) = doc else { return err("missing GLB document"); };
+    _glb_buffer(root,binary,maximum)
+}
+
+// Retain the embedded image range for lazy PNG decoding.
+fn _glb_image(_GlbFile file, DriverValue material) -> result<option<_GlbImage>> {
+    let some(pbr) = _glb_optional(material,"pbrMetallicRoughness")? else { return ok(none()); };
+    let some(info) = _glb_optional(pbr,"baseColorTexture")? else { return ok(none()); };
+    let textures = _glb_array(_glb_field(file.doc,"textures")?)?;
+    let id = _glb_uint(_glb_field(info,"index")?,file.maximum)?;
+    let texture = _glb_get(textures,id,"missing base-color texture")?;
+    let images = _glb_array(_glb_field(file.doc,"images")?)?;
+    let image_id = _glb_uint(_glb_field(texture,"source")?,file.maximum)?;
+    let image = _glb_get(images,image_id,"missing base-color image")?;
+    let index = _glb_uint(_glb_field(image,"bufferView")?,file.maximum)?;
+    let views = _glb_array(_glb_field(file.doc,"bufferViews")?)?;
+    let view = _glb_get(views,index,"missing base-color buffer view")?;
+    let offset = _glb_default(file,view,"byteOffset",0)?;
+    let length = _glb_uint(_glb_field(view,"byteLength")?,file.maximum)?;
+    if _glb_uint(_glb_field(view,"buffer")?,file.maximum)? != 0 ||
+       offset>file.size || length>file.size-offset {
+        return err("invalid image buffer range");
+    }
+    let coords = _glb_default(file,info,"texCoord",0)?;
+    let png = _glb_text(_glb_field(image,"mimeType")?)?=="image/png";
+    ok(some(_GlbImage(file.base+offset,file.base+offset+length,coords,png)))
+}
+
+// Validate all material references and all vertex accessors before the
+// model can be queried, even for meshes not requested by the caller.
+fn glb_model(int size, int maximum, fn(int) -> int read,
+             fn(int,int) -> result<DriverValue> parse) -> result<GlbModel> {
+    let file = _glb_chunks(size,maximum,|i| read(i),parse)?;
+    let mut textures = list<option<_GlbImage>>();
+    if let some(materials) = _glb_optional(file.doc,"materials")? {
+        for item in _glb_array(materials)? { push(textures,_glb_image(file,item)?); }
+    }
+    let mut meshes = list<list<_GlbPart>>();
+    for mesh in _glb_array(_glb_field(file.doc,"meshes")?)? {
+        let mut parts = list<_GlbPart>();
+        for def in _glb_array(_glb_field(mesh,"primitives")?)? {
+            let part = _glb_part(file,def,|i| read(i))?;
+            if let some(index) = part.material {
+                if index>=list_len(textures) { return err("missing primitive material"); }
+            }
+            push(parts,part);
+        }
+        push(meshes,parts);
+    }
+    ok(GlbModel(textures,meshes))
+}

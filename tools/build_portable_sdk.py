@@ -132,6 +132,8 @@ def generate_runtime(translate, prepare_importer):
     translate("task_timers", [ROOT / "stdlib/modules/task/task_timers.rv"], "project", "lower")
     translate("task_session", [ROOT / "stdlib/modules/task/task_session.rv"], "project", "lower")
     translate("task_replay", [ROOT / "stdlib/modules/task/task_replay.rv"], "project", "lower")
+    translate("glb_reader", [ROOT / "compiler/driver_json.rv", core_source("glb_file"),
+                             core_source("glb_mesh"), core_source("glb_vertex")], "emit-sync", "--inline")
     translate("ready_tasks", [core_source("ready_tasks")], "emit-sync", "--inline")
     translate("timer_queue", [core_source("timer_queue")], "emit-sync", "--inline")
     translate("blocking_jobs", [core_source("blocking_jobs")], "emit-sync", "--inline")
