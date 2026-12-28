@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_field_routes() -> result<unit> {
+    trials(|n| {
+        let name = "p_α"+int_text(n);
+        test.equal(field_route(name,false),FieldRoute::Named);
+        test.equal(field_route(name,true),FieldRoute::Deferred);
+        test.equal(field_route(int_text(n),true),FieldRoute::Tuple);
+        test.equal(field_route("p",false),FieldRoute::Tuple);
+        test.equal(field_label("p_"+name),name);
+        test.equal(field_label("0"),"0");
+        ok(())
+    })
+}
+
+fn test_field_access() -> result<unit> {
+    trials(|n| {
+        let slot = n%9;
+        let own = "Unit"+int_text(n);
+        let names = ["p_public","p_hidden","0","p_p_value"];
+        let hidden = |s: text| s=="hidden";
+        let unused = |i: int| { test.expect(false,"unexpected label lookup"); "" };
+        test.equal(field_access(own,"p_value",true,slot+2,|i| i>=slot,unused,hidden),FieldAccess::Index(slot));
+        test.equal(field_access(own,"p_hidden",true,4,|i| true,unused,hidden),
+                   FieldAccess::Private("field hidden of "+own+" is private"));
+        test.equal(field_access(own,"p_typo",true,4,|i| false,|i| names[i],hidden),
+                   FieldAccess::Missing(["public","p_value"]));
+        test.equal(field_access(own,"p_hidden",false,1,|i| true,unused,hidden),FieldAccess::Index(0));
+        test.equal(field_access(own,"p_typo",false,4,|i| false,|i| names[i],hidden),
+                   FieldAccess::Missing(names));
+        test.equal(field_access(own,"p_none",true,0,|i| false,unused,hidden),
+                   FieldAccess::Missing(list<text>()));
+        ok(())
+    })
+}
+
+fn test_unavailable_field() -> result<unit> {
+    trials(|n| {
+        let tail = "leaf"+int_text(n);
+        let label = "p_"+tail;
+        let suffix = " has no field "+tail;
+        test.equal(unavailable_field("T",label,true,false),some("type parameter T"+suffix));
+        test.equal(unavailable_field("box",label,false,false),
+                   some("type box"+suffix+"\n  = access its contents with unbox first"));
+        for name in ["option","result"] {
+            test.equal(unavailable_field(name,label,false,false),some("type "+name+suffix+"\n  = match the value first"));
+        }
+        test.equal(unavailable_field("Tree",label,false,true),some("type Tree"+suffix+"\n  = match a variant first"));
+        for kind in ["int","i64","i8","u8","i16","u16","i32","u32","f32","f64","text","bytes","bool",
+                     "unit","path","array","list","map","set","tuple","fn","map_key_view","map_value_view"] {
+            test.equal(unavailable_field(kind,label,false,false),some("type "+kind+suffix));
+        }
+        test.equal(unavailable_field("Foreign",label,false,false),none::<text>());
+        ok(())
+    })
+}

@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+eq enum FieldRoute { Tuple, Deferred, Named }
+eq enum FieldAccess { Index(int), Private(text), Missing(list<text>) }
+
+// Tuple reads may record an index constraint even on a variable. Only
+// named fields have to wait until the receiver's record type is known.
+fn field_route(text field, bool variable) -> FieldRoute {
+    if !utf8.starts_with(field,"p_") { return FieldRoute::Tuple; }
+    if variable { return FieldRoute::Deferred; }
+    FieldRoute::Named
+}
+
+// Local labels include a prefix, unlike names from the SDK catalog.
+fn field_label(text field) -> text {
+    if utf8.starts_with(field,"p_") { return field[2..]; }
+    field
+}
+
+// Lookup is by exact internal name. Only enumerate alternatives on a
+// miss. A private name or positional slot cannot be a suggestion.
+fn field_access(text owner, text field, bool local, int count,
+                fn(int) -> bool matches, fn(int) -> text label,
+                fn(text) -> bool hidden) -> FieldAccess {
+    if local {
+        let name = field_label(field);
+        if hidden(name) { return FieldAccess::Private("field "+name+" of "+owner+" is private"); }
+    }
+    for i in 0..count {
+        if matches(i) { return FieldAccess::Index(i); }
+    }
+    let mut choices = list<text>();
+    for i in 0..count {
+        let name = label(i);
+        if local {
+            if !utf8.starts_with(name,"p_") { continue; }
+            let short = name[2..];
+            if !hidden(short) { push(choices,short); }
+        } else {
+            push(choices,name);
+        }
+    }
+    FieldAccess::Missing(choices)
+}
+
+// Leave opaque host values open. A variant needs a pattern and a box
+// needs explicit unwrapping before its contents can be read.
+fn unavailable_field(text owner, text field, bool parameter, bool variant) -> option<text> {
+    let name = field_label(field);
+    if parameter { return some("type parameter "+owner+" has no field "+name); }
+    let title = "type "+owner+" has no field "+name;
+    if owner=="box" { return some(title+"\n  = access its contents with unbox first"); }
+    if owner=="option" || owner=="result" { return some(title+"\n  = match the value first"); }
+    if variant { return some(title+"\n  = match a variant first"); }
+    match owner {
+        "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "f32" | "f64" |
+        "text" | "bytes" | "bool" | "unit" | "path" | "array" | "list" | "map" | "set" |
+        "tuple" | "fn" | "map_key_view" | "map_value_view" { some(title) }
+        _ { none() }
+    }
+}

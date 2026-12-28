@@ -2590,3 +2590,6 @@ Integrity	compiler.inference_issues	test_diagnostic_order	compiler.diagnostic_or
 Integrity	compiler.expression_types	test_copy_scalar	compiler.copy_scalar	Identify scalar updates that do not move their input.
 Integrity	compiler.expression_types	test_pending_operand	compiler.pending_operand	Defer open operands, generic bounds and structural comparisons until inference is complete.
 Integrity	compiler.expression_types	test_expression_type	compiler.expression_type	Reuse only exact expression spans and classify local names, literals, units and negated tokens.
+Integrity	compiler.field_access	test_field_routes	compiler.field_route compiler.field_label	Route tuple and pending field reads and remove one internal prefix.
+Integrity	compiler.field_access	test_field_access	compiler.field_access	Select the first matching field and keep private or positional labels out of suggestions.
+Integrity	compiler.field_access	test_unavailable_field	compiler.unavailable_field	Report missing fields on parameters and built-in values while leaving host types open.

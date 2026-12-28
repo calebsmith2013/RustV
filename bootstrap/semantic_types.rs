@@ -458,6 +458,59 @@ struct Model {
 }
 
 impl Model {
+    #[cfg(rv_scanner)]
+    fn record_field(&self, graph: &mut Graph, pos: usize, id: Id, field: &str) -> Id {
+        use super::scanner::{rv_field_access, rv_field_label, rv_unavailable_field, rv_FieldAccess as Access};
+        let Some((name, parameters)) = graph.parts(id) else { return UNKNOWN };
+        let parameter = graph.parameter_name(id);
+        let record = self.records.get(name).filter(|_| parameter.is_none());
+        let standard = if record.is_none() && parameter.is_none() { standard::fields(name) } else { None };
+        let access = if let Some((_, labels)) = record {
+            rv_field_access(
+                name.into(), field.into(), true, labels.len() as u64,
+                |i| labels[i as usize] == field, |i| labels[i as usize].clone(),
+                |label| self.fields.hidden(name, &label),
+            )
+        } else if let Some(fields) = standard {
+            let short = rv_field_label(field.into());
+            rv_field_access(
+                name.into(), field.into(), false, fields.len() as u64,
+                |i| fields[i as usize].0 == short, |i| fields[i as usize].0.to_owned(),
+                |_| false,
+            )
+        } else {
+            if let Some(message) = rv_unavailable_field(
+                parameter.unwrap_or(name).into(), field.into(), parameter.is_some(), self.enums.contains(name),
+            ) {
+                graph.note(pos, "E0609", message);
+            }
+            return UNKNOWN;
+        };
+        match access {
+            Access::v_Index(i) => {
+                let shape = if let Some((target, _)) = record {
+                    self.functions.get(target).and_then(|header| header.params.get(i as usize))
+                } else {
+                    standard.and_then(|fields| fields.get(i as usize)).map(|(_, shape)| shape)
+                };
+                let Some(shape) = shape else { return UNKNOWN };
+                let parameters = parameters.to_vec();
+                shape.instance(graph, self, &parameters)
+            }
+            Access::v_Private(message) => {
+                graph.note(pos, "E0616", message);
+                UNKNOWN
+            }
+            Access::v_Missing(choices) => {
+                let label = rv_field_label(field.into());
+                let message = super::spelling::unknown("field", &label, choices.as_slice().iter().map(String::as_str));
+                graph.note(pos, "E0609", message);
+                UNKNOWN
+            }
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
     fn record_field(&self, graph: &mut Graph, pos: usize, id: Id, field: &str) -> Id {
         let short = field.strip_prefix("p_").unwrap_or(field);
         if let Some(parameter) = graph.parameter_name(id) {
@@ -922,6 +975,17 @@ impl Types {
             .or_else(|| self.model.variants.get(target).map(Vec::as_slice))
     }
 
+    #[cfg(rv_scanner)]
+    pub fn field(&mut self, pos: usize, id: Id, field: &str) -> Id {
+        use super::scanner::{rv_field_route, rv_FieldRoute as Route};
+        match rv_field_route(field.into(), matches!(self.graph.parts(id), Some(("?", _)))) {
+            Route::v_Tuple => self.graph.tuple_field(pos, id, field),
+            Route::v_Deferred => self.graph.defer_field(pos, id, field),
+            Route::v_Named => self.model.record_field(&mut self.graph, pos, id, field),
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn field(&mut self, pos: usize, id: Id, field: &str) -> Id {
         if !field.starts_with("p_") {
             return self.graph.tuple_field(pos, id, field);
