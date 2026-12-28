@@ -1,0 +1,178 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The four included providers are the Linux service SDK sources. The
+// transport below moves bytes between memory queues in bounded prefixes.
+use rustv_std::RvList;
+use std::{collections::VecDeque, future::Future, io, pin::Pin, sync::{Arc,Mutex},
+          task::{Context,Poll,Waker}};
+use crate::net::socket_io::{AsyncRead,AsyncWrite};
+use crate::tls_client::{Config,ServerName,Session,Stream};
+
+mod crypto { include!("openssl_crypto.rs"); }
+mod tls_client { include!("openssl_tls.rs"); }
+mod net {
+    use rustv_std::RvList;
+    use std::sync::Arc;
+    pub mod socket_io { include!("socket_io.rs"); }
+    include!("openssl_identity.rs");
+}
+
+// A single driver polls both peers. Pending on an empty queue tells the
+// driver to poll the other peer. No operation waits on a real socket.
+type Queue = Arc<Mutex<VecDeque<u8>>>;
+struct Pipe { Queue input, Queue output, usize width }
+
+fn pair(usize width) -> (Pipe,Pipe) {
+    let a = Queue::default();
+    let b = Queue::default();
+    (Pipe {input:a.clone(),output:b.clone(),width},Pipe {input:b,output:a,width})
+}
+
+impl AsyncRead for Pipe {
+    fn poll_read(self: Pin<&mut Self>, &mut Context<'_> _cx, &mut [u8] target)
+        -> Poll<io::Result<usize>> {
+        let mut queue = self.input.lock().unwrap();
+        let n = len(target).min(self.width).min(len(queue));
+        if n==0 && !is_empty(target) { return Poll::Pending; }
+        for byte in &mut target[..n] { *byte=queue.pop_front().unwrap(); }
+        Poll::Ready(ok(n))
+    }
+}
+impl AsyncWrite for Pipe {
+    fn poll_write(self: Pin<&mut Self>, &mut Context<'_> _cx, &[u8] data)
+        -> Poll<io::Result<usize>> {
+        let n = len(data).min(self.width);
+        let mut queue = self.output.lock().unwrap();
+        if len(queue)+n>131072 { return Poll::Ready(err(io::Error::other("service queue limit"))); }
+        queue.extend(&data[..n]);
+        Poll::Ready(ok(n))
+    }
+    fn poll_flush(self: Pin<&mut Self>, &mut Context<'_> _cx) -> Poll<io::Result<()>> {
+        Poll::Ready(ok(()))
+    }
+    fn poll_shutdown(self: Pin<&mut Self>, &mut Context<'_> _cx) -> Poll<io::Result<()>> {
+        Poll::Ready(ok(()))
+    }
+}
+
+// The test succeeds only after the production client and server have
+// independently completed their handshakes. Limit stalled poll loops.
+fn connected(Arc<Config> client, Arc<Config> server, ServerName peer, usize width)
+    -> io::Result<(Stream<Pipe>,Stream<Pipe>)> {
+    let (a,b) = pair(width);
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut left = std::pin::pin!(tls_client::connect(client,peer,a));
+    let mut right = std::pin::pin!(tls_client::accept(server,b));
+    let mut writer = none();
+    let mut reader = none();
+    for _ in 0..8192 {
+        if writer.is_none() {
+            if let Poll::Ready(done) = left.as_mut().poll(&mut cx) { writer=some(done?); }
+        }
+        if reader.is_none() {
+            if let Poll::Ready(done) = right.as_mut().poll(&mut cx) { reader=some(done?); }
+        }
+        if writer.is_some() && reader.is_some() {
+            return ok((writer.unwrap(),reader.unwrap()));
+        }
+    }
+    err(io::Error::other("service handshake stalled"))
+}
+
+fn complete<T>(mut impl FnMut(&mut Context<'_>) -> Poll<io::Result<T>> poll) -> io::Result<T> {
+    let mut cx = Context::from_waker(Waker::noop());
+    for _ in 0..8192 {
+        if let Poll::Ready(value) = poll(&mut cx) { return value; }
+    }
+    err(io::Error::other("service stream stalled"))
+}
+
+fn transfer(mut Stream<Pipe> writer, mut Stream<Pipe> reader, &[u8] payload)
+    -> io::Result<Arc<[u8]>> {
+    let mut offset = 0;
+    while offset<len(payload) {
+        let data = &payload[offset..];
+        let n = complete(|cx| Pin::new(&mut writer).poll_write(cx,data))?;
+        if n==0 || n>len(data).min(16384) { return err(io::Error::other("TLS record width")); }
+        offset += n;
+    }
+    complete(|cx| Pin::new(&mut writer).poll_flush(cx))?;
+    complete(|cx| Pin::new(&mut writer).poll_shutdown(cx))?;
+    if complete(|cx| Pin::new(&mut writer).poll_write(cx,b"x")).is_ok() {
+        return err(io::Error::other("write after shutdown"));
+    }
+    let mut received = Vec::new();
+    loop {
+        let mut block = [0xa5u8;1027];
+        let n = complete(|cx| Pin::new(&mut reader).poll_read(cx,&mut block[1..1026]))?;
+        if n>1025 || block[0]!=0xa5 || block[n+1..].iter().any(|&b| b!=0xa5) {
+            return err(io::Error::other("read outside the reported prefix"));
+        }
+        if n==0 { break; }
+        if len(received)+n>len(payload) { return err(io::Error::other("long TLS stream")); }
+        received.extend_from_slice(&block[1..n+1]);
+    }
+    let mut guard = [123u8];
+    if complete(|cx| Pin::new(&mut reader).poll_read(cx,&mut guard))?!=0 || guard!=[123] {
+        return err(io::Error::other("expected stable EOF"));
+    }
+    ok(received.into())
+}
+
+// Exercise the service provider through its supported interfaces. Each
+// operation uses an ephemeral test key, and only the plaintext is compared.
+fn round_trip(&[u8] payload) -> result<(),text> {
+    let mut key = [0u8;32];
+    crypto::fill(&mut key).map_err(|_| "provider randomness unavailable")?;
+    let label = b"RustV service test";
+    let (nonce,sealed) = crypto::seal_bytes(&key,payload.to_vec(),label)?;
+    if len(nonce)!=12 || len(sealed)!=len(payload)+16 {
+        return err("provider envelope length".into());
+    }
+    let plain = crypto::open_bytes(&key,&nonce,sealed,label)?;
+    if !crypto::equal(&plain,payload) || plain.as_slice()!=payload {
+        return err("provider byte round trip".into());
+    }
+    let (pair,public) = crypto::keypair(none()).ok_or("provider test key")?;
+    let proof = crypto::sign(&pair,payload).ok_or("provider test signature")?;
+    if len(public)!=32 || len(proof)!=64 || !crypto::verify(&public,payload,&proof) {
+        return err("provider signature round trip".into());
+    }
+    ok(())
+}
+
+pub async fn rv_service_probe(Arc<[u8]> root, Arc<[u8]> leaf, Arc<[u8]> key,
+                              Arc<[u8]> payload, int width) -> result<Arc<[u8]>,text> {
+    if width==0 || width>1024 || len(payload)>32769 {
+        return err("invalid service test dimensions".into());
+    }
+    round_trip(&payload)?;
+    let name = "127.0.0.1".to_owned();
+    let chain = RvList::from_vec(list![leaf]);
+    let client = await_rust(net::rv_client_identity(name.clone(),some(root.clone()),
+                                                     chain.clone(),key.clone()))?;
+    if await_rust(net::rv_client_peer(client))!=(name.clone(),some(root.clone())) {
+        return err("unexpected client identity".into());
+    }
+    let server = await_rust(net::rv_identity(chain.clone(),key.clone(),none(),none()))?;
+    let active = server.snapshot()?;
+    if Session::new(active.clone(),ServerName::try_from(name.clone())?).is_ok() {
+        return err("client accepted a server configuration".into());
+    }
+    let replaced = await_rust(net::rv_identity(chain,key,some(server),none()))?;
+    if Arc::ptr_eq(&active,&replaced.snapshot()?) { return err("server configuration unchanged".into()); }
+
+    // Opening the first flight cannot yield an authenticated stream.
+    let config = Config::connect(some(root),false)?;
+    let mut session = Session::new(config,ServerName::try_from(name.clone())?)
+        .map_err(|e| e.to_string())?;
+    let (flight,done) = session.exchange(&[])?;
+    if done || is_empty(flight) || tls_client::authenticated(session,()).is_ok() {
+        return err("initial TLS flight".into());
+    }
+    // SSL_CERT_FILE points only at this invocation's disposable CA.
+    let client = Config::connect(none(),true)?;
+    let (writer,reader) = connected(client,active,ServerName::try_from(name)?,width as usize)
+        .map_err(|e| format!("service handshake: {e}"))?;
+    transfer(writer,reader,&payload).map_err(|e| e.to_string())
+}

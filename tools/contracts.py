@@ -1234,17 +1234,17 @@ def eeprom_directory(suites, fallback):
 def local_tls(suites, parent, root, env):
     """Give only the selected test batch fresh, disposable loopback identities."""
     selected = {suite["name"] for suite in suites}
-    if not selected.intersection({"stdlib.net_tls", "stdlib.https"}):
+    if not selected.intersection({"stdlib.net_tls", "stdlib.https", contract_adapters.PROVIDERS}):
         yield
         return
     import runpy
     import ssl
 
     create_identity = runpy.run_path(str(ROOT / "tests/sdk/http_component.py"))["tls_peer"]
-    if "stdlib.https" in selected:
+    if "stdlib.https" in selected or contract_adapters.PROVIDERS in selected:
         server = parent / "https"
         server.mkdir(mode=0o700)
-        for label in ("a", "b"):
+        for label in (("a", "b") if "stdlib.https" in selected else ("a",)):
             folder = server / label
             folder.mkdir(mode=0o700)
             _, ca = create_identity(folder)
@@ -1254,6 +1254,8 @@ def local_tls(suites, parent, root, env):
                             "-outform", "DER", "-out", "key.der"], cwd=folder, check=True,
                            capture_output=True, timeout=60)
         env["RUSTV_CONTRACT_HTTPS"] = str(server)
+        if contract_adapters.PROVIDERS in selected:
+            env["SSL_CERT_FILE"] = str(server / "a" / "ca.pem")
     if "stdlib.net_tls" not in selected:
         yield
         return
@@ -1324,7 +1326,12 @@ def run_adapter_batch(suites, args, root, driver, env, measurement):
             git_fixture(work / "history.git")
             env["RUSTV_CONTRACT_FORWARD"] = str(work / "forward-checkout")
             env["RUSTV_CONTRACT_ORIGIN"] = (work / "history.git").resolve().as_uri()
-        code, (results, details) = invoke([app], work, env, args.timeout, local, interrupted=interrupted)
+        try:
+            with local_tls(suites, work, root, env):
+                code, (results, details) = invoke([app], work, env, args.timeout, local, interrupted=interrupted)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            record_results(suites, 1, {}, f"Adapter fixture failed: {error}")
+            return
         if local is not None:
             sources = contract_adapters.SOURCES[suite["name"]].values()
             prefixes = tuple(path + "/" for path in sources)
@@ -1557,6 +1564,8 @@ def source_coverage(root, suites, measurement):
     web = {source for suite in contract_adapters.BROWSER for source in contract_adapters.SOURCES[suite].values()}
     pcm = set(contract_adapters.SOURCES[contract_adapters.PCM].values())
     direct_native = {*pcm, *contract_adapters.SOURCES[contract_adapters.HOST_URL].values(),
+                     *contract_adapters.SOURCES[contract_adapters.PROVIDERS].values(),
+                     *contract_adapters.SOURCES[contract_adapters.SYSTEM_GIT].values(),
                      *contract_coverage.CODEC_ADAPTERS.values(),
                      *contract_coverage.METRIC_ADAPTERS.values(), *contract_coverage.SYSTEM_ADAPTERS.values()}
     for path in source_files(root):

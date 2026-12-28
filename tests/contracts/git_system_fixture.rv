@@ -1,0 +1,22 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Check system Git initialization without opening a repository.
+use rustv_std::prelude::*;
+
+mod host {
+    pub use rustv_git_system_device::{rv_git_startup,rv_installed_git};
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_git_system()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_git_system");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_git_system");
+        std::process::ExitCode::SUCCESS
+    }))
+}

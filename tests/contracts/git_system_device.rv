@@ -1,0 +1,70 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Each module has an independent copy of the production startup check,
+// including its process-local cache. Simulate only the three ABI calls.
+macro_rules! engine {
+    ($module:ident, $rc:expr, $major:expr, $minor:expr, $flags:expr, $refs:expr) => {
+        mod $module {
+            use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+            static VERSION: AtomicU64 = AtomicU64::new(0);
+            static FEATURES: AtomicU64 = AtomicU64::new(0);
+            static INIT: AtomicU64 = AtomicU64::new(0);
+
+            fn git_libgit2_version(major: &mut c_int, minor: &mut c_int, patch: &mut c_int) -> c_int {
+                VERSION.fetch_add(1,Relaxed);
+                *major=$major;
+                *minor=$minor;
+                *patch=5;
+                $rc
+            }
+            fn git_libgit2_features() -> c_int {
+                FEATURES.fetch_add(1,Relaxed);
+                $flags
+            }
+            fn git_libgit2_init() -> c_int {
+                INIT.fetch_add(1,Relaxed);
+                $refs
+            }
+            include!("git_ready.rs");
+
+            pub fn check() -> (bool,u64,u64,u64) {
+                (ready(),VERSION.load(Relaxed),FEATURES.load(Relaxed),INIT.load(Relaxed))
+            }
+        }
+    };
+}
+
+engine!(unavailable,-1,1,9,1,1);
+engine!(wrong_major,0,2,9,1,1);
+engine!(older,0,1,8,1,1);
+engine!(newer,0,1,10,1,1);
+engine!(single_thread,0,1,9,6,1);
+engine!(empty,0,1,9,1,0);
+engine!(failed,0,1,9,1,-1);
+engine!(first,0,1,9,1,1);
+engine!(shared,0,1,9,7,4);
+
+#[cfg(linked_system_git)]
+mod installed { include!("git_system.rs"); }
+
+pub async fn rv_installed_git() -> option<bool> {
+    #[cfg(linked_system_git)]
+    { some(installed::ready()) }
+    #[cfg(not(linked_system_git))]
+    { none() }
+}
+
+pub async fn rv_git_startup(int index) -> (bool,int,int,int) {
+    match index {
+        0 => unavailable::check(),
+        1 => wrong_major::check(),
+        2 => older::check(),
+        3 => newer::check(),
+        4 => single_thread::check(),
+        5 => empty::check(),
+        6 => failed::check(),
+        7 => first::check(),
+        8 => shared::check(),
+        _ => (false,0,0,0),
+    }
+}

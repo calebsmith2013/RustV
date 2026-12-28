@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Tests use a one-run identity and an in-memory transport. The only
+// trust anchor is the authority created in the private test directory.
+use std env;
+use std fs;
+use std test;
+
+host fn service_probe(bytes authority, bytes leaf, bytes key, bytes input, int width) -> result<bytes>;
+
+fn test_service_providers() -> result<unit> {
+    let dir = option_ok_or(env.path("RUSTV_CONTRACT_HTTPS"),"missing service identity")?;
+    let root = fs.read_regular_bounded(fs.join(dir,"a/authority.der"),8192)?;
+    let certificate = fs.read_regular_bounded(fs.join(dir,"a/server.der"),8192)?;
+    let key = fs.read_regular_bounded(fs.join(dir,"a/key.der"),8192)?;
+    trials(|n| {
+        let sizes = [0,1,255,16383,16384,16385,32769,draw(n,0)%16385];
+        let size = sizes[n%list_len(sizes)];
+        let width = [1,31,32,33,511,1024,1+draw(n,1)%257][n%7];
+        let payload = sample_bytes(n,size);
+        test.equal(service_probe(root,certificate,key,payload,width)?,payload);
+        ok(())
+    })
+}

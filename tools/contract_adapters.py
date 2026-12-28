@@ -25,6 +25,8 @@ COMMAND_PIPE = "tests/contracts/command_pipe.rv"
 COMMAND_CORE = ("core/desktop/desktop_messages.rv", "core/json/json_string.rv", "core/json/json_path.rv")
 RUNTIME = "stdlib.runtime_dispatch"
 TEXTURE = "stdlib.texture_planes"
+PROVIDERS = "stdlib.service_providers"
+PROVIDER_IO = "stdlib/modules/net/socket_io.rv"
 CHANNEL = "stdlib.channel_errors"
 VALUES = "stdlib.host_values"
 HOST_URL = "stdlib.host_url"
@@ -37,6 +39,7 @@ WINDOWS_WATCH_CALLS = "tests/contracts/watch_windows_calls.rv"
 FALLBACKS = "stdlib.host_fallbacks"
 PARQUET = "stdlib.parquet_records"
 GIT_TRANSPORT = "stdlib.git_transport_host"
+SYSTEM_GIT = "stdlib.git_system"
 GIT_EXPORTS = "stdlib.git_exports"
 HISTORY = "stdlib.git_history_host"
 JSON_DIRECT = "stdlib.json_direct"
@@ -80,6 +83,7 @@ DEVICES = {
     PIPE_QUEUE: "pipe_device", UNIX_HOST: "unix_device", PRIVATE: "private_device", BSD: "bsd_device",
     WINDOWS_POLL: "windows_poll_device", WINDOWS_FILES: "windows_files_device",
     SYSTEM: "system_devices", WATCH: "watch_device", SERVICE: "service_windows",
+    PROVIDERS: "openssl_device", SYSTEM_GIT: "git_system_device",
     WIN_HOST: "windows_host_device", CONNECT: "connect_device",
 }
 PRIVATE_IO = ("core/io/io_prefix.rv", "core/io/io_send.rv")
@@ -107,6 +111,7 @@ HOST = {
     SYSTEM: "tests/contracts/system_fixture.rv",
     RUNTIME: "tests/contracts/runtime_fixture.rv",
     TEXTURE: "tests/contracts/texture_fixture.rv",
+    PROVIDERS: "tests/contracts/openssl_fixture.rv",
     CHANNEL: "tests/contracts/channel_fixture.rv",
     VALUES: "tests/contracts/values_fixture.rv",
     HOST_URL: "tests/contracts/url_fixture.rv",
@@ -118,6 +123,7 @@ HOST = {
     PCM: "tests/contracts/pcm_fixture.rv",
     PARQUET: "tests/contracts/parquet_fixture.rv",
     GIT_TRANSPORT: "tests/contracts/git_transport_fixture.rv",
+    SYSTEM_GIT: "tests/contracts/git_system_fixture.rv",
     GIT_EXPORTS: "tests/contracts/git_export_fixture.rv",
     HISTORY: "tests/contracts/git_history_fixture.rv",
     SOCKET: "tests/contracts/socket_fixture.rv",
@@ -186,6 +192,8 @@ SOURCES = {
     SYSTEM: contract_coverage.SYSTEM_ADAPTERS,
     RUNTIME: {},
     TEXTURE: {},
+    PROVIDERS: {f"openssl_{stem}.rs": f"stdlib/modules/openssl/{stem}.rv"
+                for stem in ("crypto", "identity", "stream", "tls")},
     CHANNEL: {"errors.rs": "stdlib/modules/task/task_error.rv"},
     VALUES: {"display.rs": "stdlib/modules/test/adapter.rv"},
     HOST_URL: {"host_url.rs": "stdlib/host_url/lib.rv"},
@@ -216,6 +224,7 @@ SOURCES = {
     },
     # The typed row API is part of the SDK. No separately linked copy.
     PARQUET: {},
+    SYSTEM_GIT: {"git_system.rs": "stdlib/modules/git/git_system.rv"},
     GIT_TRANSPORT: {"git_lfs.rs": "stdlib/modules/git/lfs.rv",
                     "git_names.rs": "stdlib/modules/git/git.rv",
                     "git_engine.rs": "stdlib/modules/git/git_public.rv"},
@@ -281,6 +290,8 @@ def files(name):
                 WINDOWS_TIMER, SHELL_CALLS}
     if name in DEVICES:
         paths = {HOST[name], *SOURCES[name].values(), f"tests/contracts/{DEVICES[name]}.rv"}
+        if name == PROVIDERS:
+            paths.add(PROVIDER_IO)
         if name == WIN_HOST:
             paths.update(f"core/{stem}.rv" for group in WIN_POLICIES.values() for stem in group)
         if name == WATCH:
@@ -460,6 +471,11 @@ def build(work, root, driver, suite, timeout, env, measured):
     (work / "main.rs").write_text(lower(HOST[name]), encoding="utf-8")
     output = work
     flags = []
+    if name == PROVIDERS:
+        # Only the Linux service SDK normally links this provider.
+        # Reuse its real asynchronous I/O traits without double-counting them.
+        child["RUSTV_CORE_DIR"] = str(work)
+        (work / "socket_io.rs").write_text(lower(PROVIDER_IO), encoding="utf-8")
     if name == FILE_WORKERS:
         run(driver, "emit-sync", "--inline", root / "core/hash/hash_files.rv", "-o", "plan.rs")
     if name == HOST_URL and not measured:
@@ -729,6 +745,10 @@ def build(work, root, driver, suite, timeout, env, measured):
             end = code.index("#[derive(Clone)]", start)
             code = code[start:end] + "".join(native_body(code, symbol) for symbol in
                                               ("read_more", "stopped", "parallel"))
+        if name == SYSTEM_GIT:
+            # Each test double owns a fresh copy of the function-local
+            # OnceLock. Keep the same measured body and thread flag.
+            (work / "git_ready.rs").write_text(code[:code.index("pub type git_object_t")], encoding="utf-8")
         if name == GIT_TRANSPORT:
             # Keep production method bodies and entry probes. The fixture
             # supplies memory-only files, environment and child handles.
@@ -792,6 +812,11 @@ def build(work, root, driver, suite, timeout, env, measured):
         crate = "rustv_" + stem
         device = work / f"lib{crate}.rlib"
         features = ["--cfg", 'feature="full"'] if name == WINDOWS_FILES else []
+        if name == SYSTEM_GIT:
+            from ctypes.util import find_library
+            import sys
+            if sys.platform == "linux" and find_library("git2") == "libgit2.so.1.9":
+                features.extend(("--cfg", "linked_system_git"))
         if name == SERVICE:
             features.extend(("--extern", f"rustv_temp={dependency(sdk, 'rustv_temp')}"))
         run("rustc", "--edition=2021", f"--crate-name={crate}", "--crate-type=rlib", *features,

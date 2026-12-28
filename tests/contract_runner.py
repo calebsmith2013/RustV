@@ -230,6 +230,12 @@ for suite_name, required in {
                                   "stdlib/modules/git/git.rv", "stdlib/modules/git/git_public.rv",
                                   "stdlib/modules/git/lfs.rv", "core/git/git_transport.rv",
                                   "core/url/url_transport.rv"},
+    "stdlib.git_system": {"tests/contracts/git_system_fixture.rv", "tests/contracts/git_system_device.rv",
+                          "stdlib/modules/git/git_system.rv"},
+    "stdlib.service_providers": {"tests/contracts/openssl_fixture.rv", "tests/contracts/openssl_device.rv",
+                                 "stdlib/modules/net/socket_io.rv", "stdlib/modules/openssl/crypto.rv",
+                                 "stdlib/modules/openssl/identity.rv", "stdlib/modules/openssl/stream.rv",
+                                 "stdlib/modules/openssl/tls.rv"},
     "stdlib.git_history_host": {"tests/contracts/git_history_fixture.rv",
                                 "stdlib/modules/git/git_history.rv", "core/git/git_records.rv",
                                 "core/io/io_prefix.rv", "stdlib/modules/io/read_prefix.rv"},
@@ -2268,6 +2274,12 @@ impl<T: Writer> Writer for Buffer<T> {
                            b=dict(hits=["kernel.note_number", "kernel.note_frequency"], inputs=1,
                                   trial_hits=["kernel.note_number"])))], measured)
     assert sources["executed"] == 2 and note in sources["shared"]
+    # Standalone provider files have their own probes. Registering a
+    # probe must never count as executing the provider.
+    for suite in ("stdlib.git_system", "stdlib.service_providers"):
+        for provider in contracts.contract_adapters.SOURCES[suite].values():
+            bodies = {f"{provider}/{name}" for name in contract_coverage.definitions(extra_copy / provider)}
+            assert bodies and bodies <= set(sources["missing"])
     assert "stdlib/windows/extra.rv/future" in sources["unassigned"]
     assert "stdlib/android/extra.rv/future" in sources["unassigned"]
     assert not set(jvm["hits"]).intersection(sources["unassigned"])
@@ -2317,6 +2329,7 @@ impl<T: Writer> Writer for Buffer<T> {
         "stdlib.unix_host", "stdlib.private_files", "stdlib.bsd_watch", "stdlib.service_host",
         "stdlib.host_url", "stdlib.watch_host", "stdlib.file_workers", "stdlib.connect_host", "stdlib.windows_poll", "stdlib.windows_files",
         "stdlib.windows_host", "stdlib.command_host", "stdlib.git_history_host", "stdlib.git_transport_host",
+        "stdlib.git_system", "stdlib.service_providers",
         "stdlib.temporary_handles", "stdlib.web_adapters", "stdlib.web_auth", "stdlib.bytes"])
     batches = list(contracts.batches(chosen, "stdlib"))
     assert all(len(group) == 1 for group in batches) and len(batches) == len(chosen)
@@ -2491,6 +2504,20 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([texture], replay, None, frozen)
     assert texture["passed"], texture["error"]
     assert texture["results"]["test_texture_planes"]["inputs"] == 1
+    # The ABI check includes a model for hosts without the system Git provider.
+    # Keep the Linux service check separate from ordinary SDK requirements.
+    from ctypes.util import find_library
+    import shutil
+    for name in ("git_system", "service_providers"):
+        fixture, = [s for s in chosen if s["name"] == "stdlib." + name]
+        case = "test_" + name
+        assert fixture["properties"] == [case]
+        if name == "service_providers" and not (
+                sys.platform == "linux" and shutil.which("openssl") and find_library("ssl") == "libssl.so.3"):
+            continue
+        contracts.run_batch([fixture], replay, None, frozen)
+        assert fixture["passed"], fixture["error"]
+        assert fixture["results"][case]["inputs"] == 1
     exports, = contracts.select(report["suites"], ["stdlib.git_exports"])
     assert exports["properties"] == ["test_git_exports"]
     assert {"git.open", "git.head", "git.fetch_update_at"} <= set(exports["calls"])

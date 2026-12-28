@@ -20,7 +20,8 @@ python3 tools/contracts.py lantern --stage 2 --cases 256
 Run `make check-contracts` to build the SDK, check the runner, test the
 dashboard and run the complete inventory on stage 2. This saves a report
 in `build/contracts/index.html`, including when a completed run has
-failing tests.
+failing tests. The [Linux service provider tests](#check-the-linux-service-and-git-providers)
+require OpenSSL 3 on Linux.
 
 Use `make check-contracts CONTRACT_FLAGS=--require-all` to have Test Lab
 [verify the full report](#verify-reviewed-checks) after a passing run.
@@ -875,6 +876,20 @@ The JSON field `sdk_exports` counts public package functions separately
 from `stdlib`. Older reports omit it. An explicit call in a test counts
 toward discovery. The review step also requires execution during the named
 trial. A passing trial establishes the stated behavior for the tested inputs.
+
+### Check the Linux service and Git providers
+
+Run `python3 tools/contracts.py stdlib.service_providers stdlib.git_system --stage 2 --seed 1643137 --cases 256 --sdk-coverage --timeout 1800`.
+The service test requires Linux with `openssl`, `libssl.so.3` and
+`libcrypto.so.3`. The full suite includes this test. Its TLS peers
+exchange bytes through in-memory queues using a temporary certificate.
+Replay 4 for a 16,384-byte payload or 5 for one extra byte. The test
+checks short reads and writes, bytes outside the read window and EOF.
+
+The Git test runs nine version, thread support and startup scenarios on
+every input. It counts how often each provider call runs, including after
+a failed initialization. On Linux, if the loader finds `libgit2.so.1.9`,
+the test also checks startup against that library.
 
 ## Compare test results
 

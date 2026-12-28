@@ -1,0 +1,23 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the ordinary contract host free of foreign calls. Only the device
+// crate links the same OpenSSL implementation as the Linux service SDK.
+use rustv_std::prelude::*;
+
+mod host {
+    pub use rustv_openssl_device::rv_service_probe;
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_service_providers()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_service_providers");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_service_providers");
+        std::process::ExitCode::SUCCESS
+    }))
+}

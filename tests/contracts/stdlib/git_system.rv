@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+host fn git_startup(int index) -> (bool,int,int,int);
+host fn installed_git() -> option<bool>;
+
+fn test_git_system() -> result<unit> {
+    // Status, version queries, feature queries and initialization calls.
+    // An incompatible version stops before feature or layout-dependent calls.
+    let expected = [
+        (false,1,0,0),(false,1,0,0),(false,1,0,0),(false,1,0,0),
+        (false,1,1,0),(false,1,1,1),(false,1,1,1),(true,1,1,1),(true,1,1,1)
+    ];
+    trials(|n| {
+        for step in 0..list_len(expected) {
+            let index = (n%list_len(expected)+step)%list_len(expected);
+            test.equal(git_startup(index),expected[index]);
+        }
+        // Success and failure must both be cached after a single probe.
+        for repeat in 0..1+draw(n,0)%12 {
+            let slot = draw(n,repeat+1)%list_len(expected);
+            test.equal(git_startup(slot),expected[slot]);
+        }
+        if let some(ready) = installed_git() {
+            test.expect(ready,"system libgit2 must provide the threaded 1.9 ABI");
+        }
+        ok(())
+    })
+}
