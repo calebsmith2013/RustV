@@ -235,3 +235,70 @@ fn mirror(mut fn() -> option<text> next, mut fn() -> option<text> advertised) ->
     }
     specs
 }
+
+// A tree stores an octal mode, a space, a NUL-terminated name and a
+// twenty-byte object ID. Keep offsets into one borrowed object at a time.
+struct _TreeSpan(int mode, int name, int nul, int end);
+
+// Preserve the engine's file modes, including the owner's execute bit.
+// The directory type takes precedence over permissions.
+fn _tree_mode(int raw) -> int {
+    let kind = raw & 0o170000;
+    if kind == 0o040000 { return kind; }
+    if (raw & 0o100)!=0 { return 0o100755; }
+    if kind == 0o160000 || kind == 0o120000 { return kind; }
+    0o100644
+}
+
+// Preserve the diagnostic produced for an unreadable tree object.
+fn _tree_error(text why) -> text {
+    _git_report(14,-1i64,"failed to parse tree: "+why)
+}
+
+// Decode one record without copying either the filename or its object ID.
+fn _tree_span(int start, int size, fn(int) -> int read) -> result<_TreeSpan> {
+    if start>=size { return err(_tree_error("can't parse filemode")); }
+    let first = read(start);
+    let negative = first==45;
+    let mut at = if negative || first==43 { start+1 } else { start };
+    let digits = at;
+    let mut raw = 0;
+    while at<size {
+        let c = read(at);
+        if c<48 || c>55 { break; }
+        if raw>0o17777 { return err(_tree_error("can't parse filemode")); }
+        raw = raw*8 + (c-48);
+        at += 1;
+    }
+    if at==digits || (negative && raw!=0) { return err(_tree_error("can't parse filemode")); }
+    if at==size || read(at)!=32 { return err(_tree_error("missing space after filemode")); }
+    let name = at+1;
+    at = name;
+    while at<size && read(at)!=0 { at += 1; }
+    if at==size { return err(_tree_error("object is corrupted")); }
+    if at==name || at-name>65535 { return err(_tree_error("can't parse filename")); }
+    if size-at<21 { return err(_tree_error("can't parse OID")); }
+    ok(_TreeSpan(_tree_mode(raw),name,at,at+21))
+}
+
+// Check the whole object before returning its first child. A malformed
+// tail must still fail before an entry or path budget stops the walk.
+fn _validate_tree(bool tree, int size, fn(int) -> int read) -> result<unit> {
+    if !tree {
+        return err(_git_report(3,-3i64,"the requested type does not match the type in the ODB"));
+    }
+    let mut at = 0;
+    while at<size { at = _tree_span(at,size,read)?.end; }
+    ok(())
+}
+
+// Request only the current entry's name and ID. Keep an invalid UTF-8
+// name absent so bounded and unbounded walks can apply their own policies.
+fn _tree_record(int at, int size, fn(int) -> int read,
+                fn(int,int) -> option<text> name, fn(int,int) -> bytes id) -> result<option<(_Child,int)>> {
+    if at==size { return ok(none()); }
+    let span = _tree_span(at,size,read)?;
+    let child = _Child(name(span.name,span.nul),id(span.nul+1,span.end),
+                       span.mode,span.mode==0o040000);
+    ok(some((child,span.end)))
+}

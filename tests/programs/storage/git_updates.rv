@@ -15,6 +15,17 @@ fn main() -> result<unit> {
         }
         return ok(());
     }
+    if mode == "tree" {
+        match git.head(repo) {
+            err(why) { return io.write_line("error "+why); }
+            ok(snapshot) {
+                for leaf in snapshot.entries {
+                    io.write_line(int_text(leaf.mode)+" "+leaf.oid+" "+leaf.path)?;
+                }
+                return ok(());
+            }
+        }
+    }
     if mode == "report" {
         let some(limit) = text.parse_u64(address) else { return err("bad limit"); };
         let report = git.status_report(path("."),limit)?;

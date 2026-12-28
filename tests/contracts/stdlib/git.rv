@@ -102,6 +102,72 @@ fn test_git_history_errors() -> result<unit> {
     })
 }
 
+fn test_tree_cursor() -> result<unit> {
+    let modes = ["40000","040755","100644","100755","100655","120000","160000","0","-0","+000100754"];
+    let kinds = [0o40000,0o40000,0o100644,0o100755,0o100644,0o120000,0o160000,0o100644,0o100644,0o100755];
+    let id = hex"00ff011002200330044005500660077008800990";
+    trials(|n| {
+        let k = n%list_len(modes);
+        let label = "entry 雪 "+int_text(n);
+        let record = bytes.concat(encoding.bytes(modes[k]+" "+label+"\0"),id);
+        let length = bytes.len(record);
+        let both = bytes.concat(record,record);
+        let size = bytes.len(both);
+        _validate_tree(true,size,|i| bytes.index(both,i))?;
+        for start in [0,length] {
+            let some((child,end)) = _tree_record(start,size,|i| bytes.index(both,i),
+                |a,b| {
+                    let ok(name) = encoding.text(both[a..b]) else { return none(); };
+                    some(name)
+                },|a,b| both[a..b])? else {
+                return err("missing tree record");
+            };
+            test.equal(end,start+length);
+            test.equal((child.name,child.oid),(some(label),id));
+            test.equal((child.mode,child.directory),(kinds[k],k<2));
+        }
+        let done = _tree_record(size,size,|i| 0,|a,b| none(),|a,b| b"")?;
+        test.expect(is_none(done),"read beyond the end of a tree");
+        let cut = length+1+n%(length-1);
+        test.expect(is_err(_validate_tree(true,cut,|i| bytes.index(both,i))),"accepted a truncated second record");
+        ok(())
+    })
+}
+
+fn test_tree_object_limits() -> result<unit> {
+    _validate_tree(true,0,|i| 0)?;
+    test.equal(_tree_error("can't parse filemode"),"failed to parse tree: can't parse filemode; class=Tree (14)");
+    test.equal(_validate_tree(false,0,|i| 0),
+        err("the requested type does not match the type in the ODB; class=Invalid (3); code=NotFound (-3)"));
+    for (row,why) in [(b"200000 x","can't parse filemode"),(b"-7 x","can't parse filemode"),
+                      (b"9","can't parse filemode"),(b"100688","missing space after filemode"),
+                      (b"100644","missing space after filemode"),(b"100644 x","object is corrupted"),
+                      (b"0 \0","can't parse filename"),(b"100755 f\0","can't parse OID")] {
+        test.equal(_validate_tree(true,bytes.len(row),|i| bytes.index(row,i)),err(_tree_error(why)));
+    }
+    for width in [65535,65536] {
+        let size = width+23;
+        let value = _validate_tree(true,size,|i| {
+            if i==0 { return 48; }
+            if i==1 { return 32; }
+            if i==width+2 { return 0; }
+            120
+        });
+        test.equal(is_err(value),width>65535);
+    }
+    trials(|n| {
+        let start = MAX_INT-(n%20);
+        let span = _tree_span(start,MAX_INT,|i| {
+            if i==start { return 48; }
+            if i-start==1 { return 32; }
+            if i-start==2 { return 120; }
+            0
+        });
+        test.expect(is_err(span),"truncated record wrapped around the object length");
+        ok(())
+    })
+}
+
 fn test_git_tree_limits() -> result<unit> {
     let some(root) = env.path("RUSTV_CONTRACT_GIT") else { return err("missing Git fixture"); };
     let repo = git.open(root)?;

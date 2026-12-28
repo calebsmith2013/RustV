@@ -37,7 +37,7 @@ pub(super) type Reference<'r> = Handle<'r, ffi::git_reference>;
 pub(super) type Object<'r> = Handle<'r, ffi::git_object>;
 pub(super) type Database<'r> = Handle<'r, ffi::git_odb>;
 pub(super) type Blob<'r> = Handle<'r, ffi::git_blob>;
-pub(super) type Tree<'r> = Handle<'r, ffi::git_tree>;
+pub(super) type Tree<'r> = Handle<'r, ffi::git_odb_object>;
 pub(super) type Index<'r> = Handle<'r, ffi::git_index>;
 
 impl Repository {
@@ -47,7 +47,7 @@ impl Repository {
         unsafe { owned(ffi::git_object_free, |out| ffi::git_revparse_single(out, self.raw, spec.as_ptr())) }
     }
 
-    // Borrow the repository's database for bounded header reads.
+    // Borrow the repository's database for headers and raw object reads.
     pub(super) fn odb(&self) -> result<Database<'_>, Error> {
         unsafe { owned(ffi::git_odb_free, |out| ffi::git_repository_odb(out, self.raw)) }
     }
@@ -55,11 +55,6 @@ impl Repository {
     // Read a complete blob only after the caller has checked any byte limit.
     pub(super) fn find_blob(&self, Oid id) -> result<Blob<'_>, Error> {
         unsafe { owned(ffi::git_blob_free, |out| ffi::git_blob_lookup(out, self.raw, &id.raw())) }
-    }
-
-    // Start one tree cursor. The caller supplies a checked ID.
-    pub(super) fn find_tree(&self, Oid id) -> result<Tree<'_>, Error> {
-        unsafe { owned(ffi::git_tree_free, |out| ffi::git_tree_lookup(out, self.raw, &id.raw())) }
     }
 
     // Keep the index alive through a lookup, conflict scan or path iteration.
@@ -134,6 +129,11 @@ impl Index<'_> {
 }
 
 impl Database<'_> {
+    // Read an immutable raw tree from either loose or packed storage.
+    pub(super) fn read_tree(&self, Oid id) -> result<Tree<'_>, Error> {
+        unsafe { owned(ffi::git_odb_object_free, |out| ffi::git_odb_read(out, self.raw, &id.raw())) }
+    }
+
     // Read the length and type without allocating the object's contents.
     pub(super) fn read_header(&self, Oid id) -> result<(usize, ffi::git_object_t), Error> {
         let mut size = 0;
@@ -157,19 +157,30 @@ impl Blob<'_> {
 }
 
 impl Tree<'_> {
-    // Copy just the requested entry. Keep invalid UTF-8 names absent.
-    pub(super) fn child(&self, usize i) -> option<rustv::rv__Child> {
-        let raw = unsafe { ffi::git_tree_entry_byindex(self.raw, i) };
-        if raw.is_null() { return none(); }
-        // All entry data remains valid until this immutable tree is dropped.
-        unsafe {
-            let id = Oid::copy(ffi::git_tree_entry_id(raw));
-            some(rustv::rv__Child {
-                p_name: name(ffi::git_tree_entry_name(raw)).ok().map(str::to_owned),
-                p_oid: Arc::from(id.as_bytes()),
-                p_mode: ffi::git_tree_entry_filemode(raw) as int,
-                p_directory: ffi::git_tree_entry_type(raw) == ffi::GIT_OBJECT_TREE,
-            })
+    // A raw object owns its bytes until its handle is dropped. The empty
+    // tree is valid even when the engine supplies a null data pointer.
+    fn data(&self) -> result<&[u8], text> {
+        let size = unsafe { ffi::git_odb_object_size(self.raw) };
+        if size == 0 { return ok(&[]); }
+        let raw = unsafe { ffi::git_odb_object_data(self.raw) };
+        if size > isize::MAX as usize || raw.is_null() {
+            return err("invalid Git tree size".into());
         }
+        ok(unsafe { slice::from_raw_parts(raw.cast(), size) })
+    }
+
+    // RustV validates the complete tree once and advances the byte cursor.
+    pub(super) fn child(&self, int at) -> result<option<(rustv::rv__Child, int)>, text> {
+        let data = self.data()?;
+        let read = |i: int| data[i as usize] as int;
+        let size = len(data) as int;
+        if at == 0 {
+            let kind = unsafe { ffi::git_odb_object_type(self.raw) };
+            rustv::rv__validate_tree(kind == ffi::GIT_OBJECT_TREE, size, read)?;
+        }
+        rustv::rv__tree_record(at, size, read,
+            |i, j| std::str::from_utf8(&data[i as usize..j as usize]).ok().map(str::to_owned),
+            |i, j| Arc::from(&data[i as usize..j as usize]),
+        )
     }
 }

@@ -49,6 +49,28 @@ def exercise(app, work):
             item, = [row for row in rows if os.path.samefile(row[0], path)]
             assert item[1:] == [label, label], item
 
+    # Check the same tree as loose and packed objects, including the mode,
+    # path and ID of a submodule, symlink and executable without a checkout.
+    objects = work / "objects"
+    git(work, "init", "-q", "-b", "main", str(objects))
+    seed = commit(objects, "plain")
+    blob = git(objects, "rev-parse", "HEAD:plain")
+    for mode, oid, name in (("100755", blob, "bin/runner"), ("120000", blob, "link"),
+                            ("100644", blob, "dir/é 7"), ("160000", seed, "module")):
+        git(objects, "update-index", "--add", "--cacheinfo", f"{mode},{oid},{name}")
+    git(objects, "commit", "-qm", "objects")
+    listing = subprocess.check_output(["git", "ls-tree", "-rz", "HEAD"], cwd=objects, env=env)
+    expected = []
+    for entry in listing.decode("utf-8").split("\0")[:-1]:
+        fields, path = entry.split("\t", 1)
+        mode, _, oid = fields.split()
+        expected.append(f"{int(mode, 8)} {oid} {path}")
+    for packed in (False, True):
+        if packed:
+            git(objects, "gc", "--quiet")
+        output = subprocess.check_output([app, "tree", "-"], cwd=objects, env=env, timeout=30)
+        assert output.decode("utf-8").splitlines() == expected, (packed, output, expected)
+
     git(work, "init", "-q", "-b", "main", str(upstream))
     base = commit(upstream, "base")
     git(work, "clone", "-q", str(upstream), str(clone))
