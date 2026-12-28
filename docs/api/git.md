@@ -525,7 +525,7 @@ fn main() { print("Configure an authorized origin before calling transfer"); }
 
 ### `git.https_credentials`
 
-Create an HTTPS credential pair scoped to one origin. Supply an HTTPS origin with no repository path, query, fragment or embedded login and nonempty username and password without control characters.
+Create an HTTPS credential pair scoped to one origin. Supply an HTTPS origin with no repository path, query, fragment or embedded login and nonempty username and password without control characters. Both public and authenticated HTTP transfers require an explicit `http://` or `https://` address. Use an ASCII hostname, dotted IPv4 or bracketed IPv6 address. Write international domain labels in their `xn--` form. Escape spaces in repository paths as `%20`.
 
 ### `git.clone_https`
 

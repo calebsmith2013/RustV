@@ -868,6 +868,49 @@ fn test_mirror_references() -> result<unit> {
     })
 }
 
+// The SDK supplies the numeric parser. Validate the exact string sent to it.
+fn wire_ipv6(text address) -> option<text> {
+    if address=="[::1]" || address=="[0:0:0:0:0:0:0:1]" { return some("[::1]"); }
+    none()
+}
+
+fn wire_origin(text address) -> option<_Remote> {
+    _wire_remote(address,|host| wire_ipv6(host))
+}
+
+fn test_git_wire_origin() -> result<unit> {
+    for raw in ["http://[::1]","http://[0:0:0:0:0:0:0:1]:080/","HTTP://[::1]:80"] {
+        let some(wire) = wire_origin(raw) else { return err(raw); };
+        test.equal((wire.scheme,wire.host,wire.port),("http","[::1]",none()));
+        test.expect(wire.clean && wire.root,raw);
+    }
+    test.equal(_wire_authority("[::1]:9443",|host| wire_ipv6(host)),some(("[::1]","9443")));
+    test.equal(_wire_authority("XN--BCHER-KVA.example",|host| wire_ipv6(host)),some(("xn--bcher-kva.example","")));
+    for raw in ["https://","https://:80","file:///home/test","https:example.org",
+                "https://[::1","http://[127.0.0.1]","https://[::1]x","https://host:65536",
+                "https://user@host","https://user:@host","https://host:/?","https://host/#",
+                "http://host\\a","https://host\n","https://%65xample.org","https://bücher.example",
+                "https://host:a","https://host:-1","http://host:1:2"] {
+        test.expect(is_none(wire_origin(raw)),raw);
+    }
+    trials(|n| {
+        let host = "site-"+int_text(n)+".example";
+        let port = [0,1,80,443,65535,n%65536][n%6];
+        let origin = "HtTpS://"+host+":0"+int_text(port);
+        let expected = if port==443 { none() } else { some(port) };
+        let check = _Remote("https",host,expected,true,true);
+        test.expect(_checked_remote(check,|| wire_origin(origin)),origin);
+        test.expect(_checked_remote(check,|| wire_origin(origin+"/")),origin);
+        test.expect(!_checked_remote(check,|| wire_origin(origin+"/.")),origin);
+        let address = _Remote("https",host,expected,false,true);
+        let remote = origin+"/team/雪@a%20b.git";
+        test.expect(_permits(check,some(address),|| wire_origin(remote)),remote);
+        test.expect(!_permits(check,some(address),|| wire_origin(remote+"?")),remote);
+        test.expect(!_permits(check,some(address),|| wire_origin("https://other.example")),remote);
+        ok(())
+    })
+}
+
 fn test_git_remote_boundary() -> result<unit> {
     let invalid = "expected an HTTPS origin and nonempty Git credentials";
     for bad in ["http://example.org","https://example.org/path","https://u@example.org",
@@ -877,6 +920,14 @@ fn test_git_remote_boundary() -> result<unit> {
     for bad in ["","a\nb","x\0","a\r","\t"] {
         test.expect(failed_with(git.https_credentials("https://example.org",bad,"secret"),invalid),"user");
         test.expect(failed_with(git.https_credentials("https://example.org","name",bad),invalid),"password");
+    }
+    for address in ["https://xn--bcher-kva.example","https://[::1]:443/",
+                    "https://[::ffff:192.0.2.1]","https://[::FFFF:0:A]/"] {
+        git.https_credentials(address,"name","secret")?;
+    }
+    for address in ["https://bücher.example","https://%65xample.org","https://example.org/.",
+                    "https:example.org","https://@example.org","https://example.org\n"] {
+        test.expect(is_err(git.https_credentials(address,"name","secret")),address);
     }
     let grant = git.https_credentials("HTTPS://EXAMPLE.org:443/","name","🔐")?;
     let some(root) = env.path("RUSTV_CONTRACT_GIT") else { return err("missing source"); };

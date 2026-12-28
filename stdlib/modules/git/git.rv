@@ -174,17 +174,9 @@ fn parsed_remote(&str address) -> option<rustv::rv__Remote> {
     crate::url::rustv::rv_parse(address.into()).ok().as_ref().map(endpoint)
 }
 
-// Require agreement with a second URL parser before any HTTP transfer.
+// Check the raw wire origin independently. Only bracketed literals use the numeric parser.
 fn transport_remote(&str address) -> option<rustv::rv__Remote> {
-    let wire = url::Url::parse(address).ok()?;
-    some(rustv::rv__Remote(
-        wire.scheme().into(),
-        wire.host_str()?.into(),
-        wire.port().map(u64::from),
-        wire.path() == "/",
-        is_empty(wire.username()) && is_none(wire.password())
-            && is_none(wire.query()) && is_none(wire.fragment()),
-    ))
+    rustv::rv__wire_remote(address.into(), |host| crate::url::rustv::rv__url_host(host, true).ok())
 }
 
 impl HttpsCredentials {

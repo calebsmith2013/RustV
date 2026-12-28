@@ -15,6 +15,62 @@ fn open<T>(result<T> value, fn() -> text display) -> result<T> {
 // username, password, query or fragment to the other.
 struct _Remote(text scheme, text host, option<int> port, bool root, bool clean);
 
+// Split the raw authority independently of the SDK URL state machine.
+// A transport must see the same visible host. Use ASCII DNS names on the
+// wire, including A-labels for international domain names.
+fn _wire_authority(text authority, fn(text) -> option<text> ipv6) -> option<(text,text)> {
+    if authority=="" { return none(); }
+    if utf8.starts_with(authority,"[") {
+        let some(end) = utf8.find(authority,"]") else { return none(); };
+        let host = ipv6(authority[..end+1])?;
+        let tail = authority[end+1..];
+        if tail=="" { return some((host,"")); }
+        return some((host,utf8.strip_prefix(tail,":")?));
+    }
+    let mut split = utf8.byte_len(authority);
+    for i in 0..split {
+        let c = text_byte_at(authority,i);
+        if c==58 {
+            split = i;
+            break;
+        }
+        let digit = c>=48 && c<=57;
+        let letter = (c>=65 && c<=90) || (c>=97 && c<=122);
+        if !digit && !letter && c!=45 && c!=46 && c!=95 { return none(); }
+    }
+    if split==0 { return none(); }
+    let host = utf8.ascii_lower(authority[..split]);
+    let port = if split==utf8.byte_len(authority) { "" } else { authority[split+1..] };
+    some((host,port))
+}
+
+// Read only the HTTP wire origin and literal root. No path normalization,
+// authority repair, embedded user information or DNS resolution is allowed
+// here. The SDK parser must independently accept the full address.
+fn _wire_remote(text address, fn(text) -> option<text> ipv6) -> option<_Remote> {
+    if utf8.has_control(address) || text_contains(address,"\\") ||
+        text_contains(address,"?") || text_contains(address,"#") { return none(); }
+    let ok(parts) = utf8.split_once(address,"://") else { return none(); };
+    let scheme = utf8.ascii_lower(parts[0]);
+    if scheme!="https" && scheme!="http" { return none(); }
+    let rest = parts[1];
+    let end = option_unwrap_or(utf8.find(rest,"/"),utf8.byte_len(rest));
+    let (host,token) = _wire_authority(rest[..end],ipv6)?;
+    let mut port: option<int> = none();
+    if token!="" {
+        let mut number = 0;
+        for i in 0..utf8.byte_len(token) {
+            let digit = text_byte_at(token,i);
+            if digit<48 || digit>57 { return none(); }
+            number = number*10 + (digit-48);
+            if number>65535 { return none(); }
+        }
+        let standard = if scheme=="https" { 443 } else { 80 };
+        if number!=standard { port = some(number); }
+    }
+    some(_Remote(scheme,host,port,utf8.byte_len(rest)<=end+1,true))
+}
+
 // Compare scheme, host and port to determine whether two remote origins match.
 fn _same_origin(_Remote a, _Remote b) -> bool {
     a.scheme == b.scheme && a.host == b.host && a.port == b.port
