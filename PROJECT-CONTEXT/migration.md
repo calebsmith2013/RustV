@@ -113,6 +113,9 @@ same RustV JSON formatter through `json::quote`. Check accessor sizes against
 the declared buffer, excluding chunk padding, before calculating indices.
 Use `python3 tests/library/glb.py` to compare raw data with the Python
 reader and `python3 tools/contracts.py stdlib.glb --stage 2` for limits.
+When moving an exported runtime call, update the shared media inventory in
+`tools/docs_api.py`. Run `python3 tools/target_matrix.py` after building
+`build/rustv-frontend.wasm` to check all five target columns.
 
 - File, stream, process, typed CSV and local transport adapters now live in [native RustV sources](../stdlib/modules/bindings.list). Both hosted and standalone builds use those files. The Unix connection worker is a distinct source for targets without a native nonblocking address layout. Keep the four private transport fixtures under `tests/programs/runtime/adapters/`. The bootstrap still translates native sources for the backend and the adapters still invoke platform services.
 

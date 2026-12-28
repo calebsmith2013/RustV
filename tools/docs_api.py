@@ -7,6 +7,8 @@ import sdk_packages
 ROOT = Path(__file__).resolve().parents[1]
 STDLIB = ROOT / "stdlib/modules"
 SDK_PACKAGES = tuple(sdk_packages.GUIDES)
+TEXTURE_SOURCE = ROOT / "bootstrap/texture.rs"
+MEDIA_SOURCES = (TEXTURE_SOURCE, ROOT / "bootstrap/png.rs", ROOT / "stdlib/runtime/glb_adapter.rv")
 
 
 def modules():
@@ -737,11 +739,13 @@ def collect(*, records=None, rustv_functions=None):
             del index[f"{group}.{record}"]
         if not any(item["module"] == group for item in index.values()):
             raise ValueError(f"no API entries for {group}")
-    for part in ("runtime", "scalar", "pure", "collections", "maps", "sets", "system", "texture", "png", "glb"):
+    for part in ("runtime", "scalar", "pure", "collections", "maps", "sets", "system"):
         source = ROOT / "bootstrap" / f"{part}.rs"
         if part == "maps" and not source.is_file():
             continue  # Some SDK revisions declare map operations in collections.rs.
         add_rust("core", source.read_text(), "core")
+    for source in MEDIA_SOURCES:
+        add("core", rust_exports(source.read_text(), top_level=True, native=source.suffix == ".rv"), "core")
     sorting = (ROOT / "bootstrap/sorting.rs").read_text()
     add("core", (entry for entry in rust_exports(sorting) if entry[0] == "list_is_sorted"), "core")
     add("core", [

@@ -6,7 +6,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from docs_api import ROOT, collect, modules, rustv_exports
+from docs_api import MEDIA_SOURCES, ROOT, TEXTURE_SOURCE, collect, modules, rustv_exports
 from sdk_packages import core_source
 
 FILE = ROOT / "bootstrap/capabilities.api"
@@ -102,10 +102,11 @@ def generate(api, worker):
     snapshots = {"json.read_zstd", "json.store_zstd"}
     native_only = {"encoding.open_aes256_gcm", "color.random", "color.distinct",
                    "hash.mapped", "hash.pool", "hash.read"}
-    core = set().union(*(exports(f"bootstrap/{part}.rs") for part in
-                         ("system", "runtime", "glb", "texture", "png")))
+    core = exports("bootstrap/system.rs") | exports("bootstrap/runtime.rs")
+    for source in MEDIA_SOURCES:
+        core.update(exports(source))
     native = {"sleep", "sdk_path", "await_rust", "rust_result", "borrow", "owned"}
-    web_core = exports("web/runtime/lib.rv") | exports("bootstrap/texture.rs")
+    web_core = exports("web/runtime/lib.rv") | exports(TEXTURE_SOURCE)
     for module in sorted({i["module"] for i in api if i["platform"] == "sdk"}):
         add("sdk", module, "FP---", "package")
     for item in api:
