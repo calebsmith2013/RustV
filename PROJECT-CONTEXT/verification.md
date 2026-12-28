@@ -3538,8 +3538,9 @@ a value. Hints alone cannot add coverage. If a helper also runs in
 the SDK, compare its two trial positions before choosing the first
 value. A null slot supports older drivers. Keep decimal strings intact
 through Test Lab to preserve all 64 bits. Compact JSON saves space in
-the bounded 16 MiB report reader. Detailed runs with over 7,200
-measured bodies approached the previous 8 MiB limit. Check the exact
+the bounded 32 MiB report reader. A full run with more than 3,000
+tests and per-input evidence exceeded 16 MiB even in compact JSON.
+Keep the bound on the file read before JSON decoding. Check the exact
 limit and the first byte over with `verify_review_command` in
 `tests/test_lab.py`. Replay must select the suite beside
 the input, even when the inspector was opened from another suite.

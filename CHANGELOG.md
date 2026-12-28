@@ -485,6 +485,8 @@
 
 - The [mutual TLS test](tests/contracts/stdlib/https.rv) waits for the server to finish writing before closing an accepted client. Reading the response alone could race with the server shutdown.
 
+- [Test Lab](docs/contract-tests.md#use-test-lab) opens full coverage reports that outgrew the 16 MiB reader. The new limit is 32 MiB.
+
 - SDK coverage records MySQL and PostgreSQL client certificate calls separately, even when the drivers share a RustV source file.
 
 - TOML diagnostics point to an unescaped control character inside a quoted key or value, including dotted keys, inline tables and multiline strings. Columns count Unicode characters.

@@ -439,7 +439,8 @@ cannot show which functions actually ran. Use a measured report for that.
 includes `--require-all`.
 
 Save one measured run in a new file and check it against the current
-catalog. Test Lab accepts JSON reports up to 16 MiB.
+catalog. Test Lab accepts JSON reports up to 32 MiB. It checks the file
+size before decoding the report, including any trailing whitespace.
 
 ```sh
 make build/rustv2 build/contracts/test-lab

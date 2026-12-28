@@ -390,7 +390,7 @@ fn valid_source_targets(Sources src) -> bool {
 
 // Detailed reports include a row for every measured function as well
 // as per-case hits and replay inputs. Enforce the cap before decoding.
-const REPORT_BYTES = 16 * 1024 * 1024;
+const REPORT_BYTES = 32 * 1024 * 1024;
 
 // Each suite belongs to one compile-and-test batch. Older reports
 // omit timings. Round the run total back to the nearest millisecond

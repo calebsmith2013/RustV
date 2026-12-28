@@ -359,7 +359,7 @@ def verify_review_command(work, original):
             assert (page.read_bytes() if page.exists() else None) == before
         # JSON permits trailing whitespace. The same valid report must
         # pass at the exact byte limit and fail before decoding one byte over.
-        limit = 16 * 1024 * 1024
+        limit = 32 * 1024 * 1024
         assert f"{count}/{count} functions" in run("compiler", True, limit)
         assert "file exceeds size limit" in run("compiler", False, limit + 1)
         assert "Choose compiler" in run("invalid", False)
