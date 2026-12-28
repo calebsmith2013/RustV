@@ -578,8 +578,8 @@ impl ObjectStore {
                 if !info.is_file() || info.len() > limit { return none(); }
                 let file = std::fs::File::open(path).ok()?;
                 let mut packed = Vec::new();
-                crate::io::read_prefix(file, limit + 1, &mut packed).ok()?;
-                if len(packed) as int > limit { return none(); }
+                crate::io::read_prefix(file, info.len() + 1, &mut packed).ok()?;
+                if len(packed) as int != info.len() { return none(); }
                 some(Arc::from(packed))
             },
             inflate_object,

@@ -148,14 +148,17 @@ fn _loose_object(bytes id, fn(text,text,int) -> option<bytes> open,
                  fn(bytes,bytes) -> text digest) -> option<(int,bytes,int)> {
     if buf.len(id)!=20 { return none(); }
     let hex = encoding.hex(id);
-    let packed = open(hex[..2],hex[2..],8388608)?;
+    // Limit lengths to addressable buffers. The inflater measures the
+    // actual output before allocating a large destination.
+    let limit = 0x7fffffffffffffff;
+    let packed = open(hex[..2],hex[2..],limit)?;
     if !_git_zlib_header(packed) {
-        let (kind,size,at) = _loose_binary(packed,33554432)?;
+        let (kind,size,at) = _loose_binary(packed,limit)?;
         let body = _git_zlib(packed[at..],size,inflate)?;
         if buf.len(body)!=size || !_packed_identity(kind,body,id,digest) { return none(); }
         return some((kind,body,0));
     }
-    let image = _git_zlib(packed,33554432,inflate)?;
+    let image = _git_zlib(packed,limit,inflate)?;
     let (kind,offset) = _loose_header(image)?;
     if digest(b"",image)!=hex { return none(); }
     some((kind,image,offset))

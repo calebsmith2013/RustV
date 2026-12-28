@@ -523,6 +523,31 @@ def exercise(app, work):
             result = subprocess.check_output([app, "blob", oid], cwd=store, env=env, timeout=30)
             assert result == body.hex().encode(), oid
 
+    # Physical order differs from ID order. Include empty blocks before
+    # the base payload and more than 64 delta links in one indexed pack.
+    deep = work / "deep"
+    git(work, "init", "-q", "-b", "main", str(deep))
+    wire = zlib.compress(original)
+    padding = b"\x00\x00\x00\xff\xff" * 900
+    entries = [b"\xb0\x10" + wire[:2] + padding + wire[2:]]
+    previous = original
+    for i in range(1, 98):
+        delta = b"\x80\x02\x80\x02\x01" + bytes([i]) + b"\x91\x01\xff"
+        entries.append(b"\x79" + blob_id(previous) + zlib.compress(delta))
+        previous = bytes([i]) + previous[1:]
+    payload = b"PACK\0\0\0\x02" + len(entries).to_bytes(4, "big") + b"".join(entries)
+    stamp = hashlib.sha1(payload)
+    target = deep / ".git/objects/pack" / f"pack-{stamp.hexdigest()}.pack"
+    target.write_bytes(payload + stamp.digest())
+    for version in (1, 2):
+        target.with_suffix(".idx").unlink(missing_ok=True)
+        git(deep, "index-pack", "--strict", f"--index-version={version}", str(target))
+        for body in (original, previous):
+            oid = blob_id(body).hex()
+            assert blob_size(deep, oid) == b"256"
+            result = subprocess.check_output([app, "blob", oid], cwd=deep, env=env, timeout=30)
+            assert result == body.hex().encode(), (version, oid)
+
     # Exceed the shared open-pack limit. Check every ID, since the
     # filesystem determines which indexes are visited first.
     extra = []

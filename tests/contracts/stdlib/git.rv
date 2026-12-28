@@ -2379,10 +2379,10 @@ fn test_git_loose_identity() -> result<unit> {
         let id = encoding.unhex(name)?;
         let wire = hex"7801ff01020304";
         let correct = _loose_object(id,|dir,file,budget| {
-            test.equal((dir,file,budget),("ab",name[2..],8388608));
+            test.equal((dir,file,budget),("ab",name[2..],0x7fffffffffffffff));
             some(wire)
         },|data,end,limit,cap| {
-            test.equal((data,end,limit),(wire,3,33554432));
+            test.equal((data,end,limit),(wire,3,0x7fffffffffffffff));
             some((end,bytes.len(raw),raw,0x01020304))
         },|header,image| {
             test.equal(header,b"");
@@ -2526,15 +2526,18 @@ fn test_git_delta_offsets() -> result<unit> {
         };
         let wire = bytes.join([hex"63",distance,hex"7801ab01020304"],b"");
         let table = _PackIndex(b"",0,0,offset+bytes.len(wire),false);
-        let entry = _pack_entry(table,offset,12,|at,len| none(),
-            |at,len| some(wire[at-offset..at-offset+len]),
+        let read = |at,len| some(wire[at-offset..at-offset+len]);
+        let some((kind,size,start,base)) = _pack_location(table,offset,12,|at,len| none(),read) else {
+            return err("invalid offset");
+        };
+        test.equal((kind,size,start,base),(6,3,offset+3,12));
+        let data = _pack_payload(table,offset,start,size,|p,l| none(),read,
             |data,end,limit,cap| some((3,3,b"abc",0x01020304)));
-        test.equal(entry,some((6,b"abc",12)));
+        test.equal(data,some(b"abc"));
         for invalid in [hex"63007801ff00000000",hex"63017801ff00000000",hex"7312"] {
             let small = _PackIndex(b"",0,0,12+bytes.len(invalid),false);
-            test.equal(_pack_entry(small,12,12,|at,len| none(),
-                |at,len| some(invalid[at-12..at-12+len]),|data,end,limit,cap| none()),
-                none::<(int,bytes,int)>());
+            test.equal(_pack_location(small,12,12,|at,len| none(),
+                |at,len| some(invalid[at-12..at-12+len])),none::<(int,int,int,int)>());
         }
         ok(())
     })
@@ -3792,6 +3795,89 @@ fn test_git_object_lookup() -> result<unit> {
             test.equal(_object_lookup(id,header,|| some(0),miss,yes),
                 _ObjectRead::Missing("object not found - "+what+" ("+hexid+")"));
         }
+        ok(())
+    })
+}
+
+fn test_git_pack_extents() -> result<unit> {
+    trials(|n| {
+        let step = 13+n%43;
+        let slot = encoding.uint_be(step,4)?;
+        let wide = encoding.uint_be(0x100000000+step,8)?;
+        let file = bytes.join([slot,hex"800000000000000c",wide],b"");
+        let table = _PackIndex(b"",3,1,0x200000000,false);
+        let read = |at,count| some(file[at-1104..at-1104+count]);
+        test.equal(_pack_position(table,0x80000000,read),some(0x100000000+step));
+        test.equal(_pack_position(table,0x80000001,read),none::<int>());
+        test.equal(_pack_extent(table,12,read),some(step));
+        test.equal(_pack_extent(table,step,read),some(0x100000000+step));
+        test.equal(_pack_extent(table,0x100000000+step,read),some(table.end));
+        test.equal(_pack_extent(table,11,read),none::<int>());
+        test.equal(_pack_extent(table,12,|at,count| some(b"")),none::<int>());
+        let old = _PackIndex(b"",2,0,0xffffffff,true);
+        let key = encoding.bytes(text.repeat("x",20));
+        let raw = bytes.join([hex"80000000",key,slot,key],b"");
+        test.equal(_pack_extent(old,step,|at,count| some(raw[at-1024..at-1024+count])),some(0x80000000));
+        test.equal(_pack_position(old,11,read),none::<int>());
+        test.equal(_pack_position(old,old.end,read),none::<int>());
+        if n%16==0 {
+            let mut slots = list<bytes>();
+            for i in 0..512 { push(slots,encoding.uint_be(1000+i,4)?); }
+            push(slots,slot);
+            let all = bytes.join(slots,b"");
+            let start = 1032+24*513;
+            let many = _PackIndex(b"",513,0,2048,false);
+            test.equal(_pack_extent(many,step,|at,count| some(all[at-start..at-start+count])),some(1000));
+        }
+        ok(())
+    })
+}
+
+fn test_git_pack_payloads() -> result<unit> {
+    trials(|n| {
+        let size = 65537+n%777;
+        let wire = hex"7801ab01020304";
+        let length = 300+n%400;
+        let stream = bytes.join([hex"7801",encoding.bytes(text.repeat("a",length-6)),hex"01020304"],b"");
+        let table = _PackIndex(b"",2,0,length+100,false);
+        let first = encoding.uint_be(13+length,4)?;
+        let idx = |at,count| some(bytes.concat(first,hex"0000000c"));
+        let pack = |at,count| some(stream[..count]);
+        test.equal(_pack_payload(table,12,13,3,idx,pack,|data,end,limit,cap| {
+            if data!=stream { return none(); }
+            some((end,3,b"abc",0x01020304))
+        }),some(b"abc"));
+        test.equal(_pack_payload(table,12,13,0x7fffffffffffffff,idx,pack,|data,end,limit,cap| {
+            test.equal((data,cap),(stream,65536));
+            some((end,3,b"",0))
+        }),none::<bytes>());
+        test.equal(_pack_stream(wire,size,|input,end,want,cap| {
+            test.equal(cap,65536);
+            some((end+1,want,b"",0))
+        }),none::<bytes>());
+        let body = encoding.bytes(text.repeat("x",size));
+        test.equal(_pack_stream(wire,size,|input,end,want,cap| {
+            if cap==65536 { return some((end,size,b"",0)); }
+            test.equal((want,cap),(size,size));
+            some((end,size,body,0x01020304))
+        }),some(body));
+        test.equal(_pack_stream(wire,size,|input,end,want,cap| {
+            if cap==65536 { return some((2,size,b"",0)); }
+            some((end,size,body,0x01020304))
+        }),none::<bytes>());
+        ok(())
+    })
+}
+
+fn test_git_delta_batches() -> result<unit> {
+    trials(|n| {
+        let count = 1024+n%64;
+        let size = encoding.uint_be(n%64+128,1)?;
+        let parts = encoding.bytes(text.repeat("\x01z",count));
+        let patch = bytes.join([hex"00",size,hex"08",parts],b"");
+        let expected = encoding.bytes(text.repeat("z",count));
+        test.equal(_apply_delta(b"",patch,count),some(expected));
+        test.equal(_apply_delta(b"",patch[..bytes.len(patch)-1],count),none::<bytes>());
         ok(())
     })
 }

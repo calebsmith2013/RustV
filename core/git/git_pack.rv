@@ -132,8 +132,44 @@ fn _pack_abbreviation(_PackIndex table, bytes low, bytes high, fn(int,int) -> op
     ok(some(key))
 }
 
-// V1 uses all 32 bits for an unsigned offset. Only v2 uses the top
-// bit to select a 64-bit slot after the four-byte offset table.
+// Resolve an index slot. A v1 offset always has 32 data bits. Only
+// v2 can redirect to the separate table of 64-bit positions.
+fn _pack_position(_PackIndex table, mut int slot, fn(int,int) -> option<bytes> index) -> option<int> {
+    if !table.interleaved && slot>=0x80000000 {
+        let row = slot-0x80000000;
+        if row>=table.extra { return none(); }
+        let large = index(1032+28*table.count+8*row,8)?;
+        slot=encoding.read_uint_be(large,0,8)?;
+    }
+    if slot<12 || slot>=table.end { return none(); }
+    some(slot)
+}
+
+// Index order is by ID. Search offsets in bounded batches for the
+// next physical entry when the ordinary small read would be insufficient.
+fn _pack_extent(_PackIndex table, int offset, fn(int,int) -> option<bytes> index) -> option<int> {
+    let stride = if table.interleaved { 24 } else { 4 };
+    let start = if table.interleaved { 1024 } else { 1032+24*table.count };
+    let mut end = table.end;
+    let mut row = 0;
+    let mut found = false;
+    while row<table.count {
+        let n = if table.count-row>512 { 512 } else { table.count-row };
+        let block = index(start+row*stride,n*stride)?;
+        if buf.len(block)!=n*stride { return none(); }
+        for i in 0..n {
+            let slot = encoding.read_uint_be(block,i*stride,4)?;
+            let pos = _pack_position(table,slot,index)?;
+            if pos==offset { found=true; }
+            if pos>offset && pos<end { end=pos; }
+        }
+        row+=n;
+    }
+    if !found { return none(); }
+    some(end)
+}
+
+// Search the fanout bucket for an exact ID and resolve its entry offset.
 fn _pack_offset(_PackIndex table, bytes id, fn(int,int) -> option<bytes> index) -> option<int> {
     if buf.len(id)!=20 { return none(); }
     let (start,end) = _pack_bucket(table,byte_at(id,0))?;
@@ -147,15 +183,7 @@ fn _pack_offset(_PackIndex table, bytes id, fn(int,int) -> option<bytes> index) 
         if key>id { right=mid; continue; }
         let at = if table.interleaved { 1024+24*mid } else { 1032+24*table.count+4*mid };
         let slot = index(at,4)?;
-        let mut offset = encoding.read_uint_be(slot,0,4)?;
-        if !table.interleaved && offset>=0x80000000 {
-            let row = offset-0x80000000;
-            if row>=table.extra { return none(); }
-            let large = index(1032+28*table.count+8*row,8)?;
-            offset = encoding.read_uint_be(large,0,8)?;
-        }
-        if offset<12 || offset>=table.end { return none(); }
-        return some(offset);
+        return _pack_position(table,encoding.read_uint_be(slot,0,4)?,index);
     }
     none()
 }
@@ -189,7 +217,16 @@ fn _pack_stream(bytes wire, int length,
                 mut fn(bytes,int,int,int) -> option<(int,int,bytes,int)> inflate) -> option<bytes> {
     if !_git_zlib_header(wire) { return none(); }
     let end = buf.len(wire)-4;
+    // A header can claim much more than the stream contains. Measure
+    // large entries with a bounded destination before allocating their body.
+    let mut measured = 0;
+    if length>65536 {
+        let (next,count,output,checksum) = inflate(wire,end,length,65536)?;
+        if next<2 || next>end || count!=length { return none(); }
+        measured=next;
+    }
     let (stop,written,data,check) = inflate(wire,end,length,length)?;
+    if measured!=0 && measured!=stop { return none(); }
     if stop<2 || stop>end || written!=length || buf.len(data)!=length { return none(); }
     if check!=encoding.read_uint_be(wire,stop,4)? { return none(); }
     some(data)
@@ -248,23 +285,29 @@ fn _delta_part(bytes source, bytes patch, mut int at, int left) -> option<(bytes
 }
 
 // A patch must describe exactly one object and consume every opcode.
-// Limit the number of fragments as well as the reconstructed length.
+// Join short runs in batches to bound the number of live slice handles.
 fn _apply_delta(bytes source, bytes patch, int limit) -> option<bytes> {
     let (previous,from) = _delta_size(patch,0,buf.len(source))?;
     if previous!=buf.len(source) { return none(); }
     let (size,start) = _delta_size(patch,from,limit)?;
+    let mut batches = list<bytes>();
     let mut parts = list<bytes>();
     let mut left = size;
     let mut at = start;
     while at<buf.len(patch) {
-        if list_len(parts)>=65536 { return none(); }
         let (part,next) = _delta_part(source,patch,at,left)?;
         left-=buf.len(part);
         at=next;
         push(parts,part);
+        if list_len(parts)==1024 {
+            push(batches,buf.join(parts,b""));
+            parts=list<bytes>();
+        }
     }
     if left!=0 { return none(); }
-    some(buf.join(parts,b""))
+    if list_len(batches)==0 { return some(buf.join(parts,b"")); }
+    if list_len(parts)>0 { push(batches,buf.join(parts,b"")); }
+    some(buf.join(batches,b""))
 }
 
 // Offset deltas use the same backwards count as a version-four index.
@@ -324,42 +367,50 @@ fn _packed_size(_PackIndex table, bytes id, fn(int,int) -> option<bytes> index,
 }
 
 // A full read checks the compressed stream against the declared length.
-fn _pack_entry(_PackIndex table, int offset, int limit, fn(int,int) -> option<bytes> index,
-               fn(int,int) -> option<bytes> pack,
-               mut fn(bytes,int,int,int) -> option<(int,int,bytes,int)> inflate)
-        -> option<(int,bytes,int)> {
-    let (kind,size,at,base) = _pack_location(table,offset,limit,index,pack)?;
-    let window = size+size/16+256;
-    let wire = pack(at,if table.end-at<window { table.end-at } else { window })?;
-    some((kind,_pack_stream(wire,size,inflate)?,base))
+// For ordinary entries allow a little overhead without scanning all offsets.
+// Slow paths read just one indexed stream, including any empty blocks.
+fn _pack_payload(_PackIndex table, int offset, int at, int size,
+                 fn(int,int) -> option<bytes> index, fn(int,int) -> option<bytes> pack,
+                 mut fn(bytes,int,int,int) -> option<(int,int,bytes,int)> inflate) -> option<bytes> {
+    let mut tried = 0;
+    if size<=8388608 {
+        let window = size+size/16+256;
+        tried=if table.end-at<window { table.end-at } else { window };
+        let wire = pack(at,tried)?;
+        if let some(body) = _pack_stream(wire,size,inflate) { return some(body); }
+        if tried==table.end-at { return none(); }
+    }
+    let end = _pack_extent(table,offset,index)?;
+    if end<=at || end-at<=tried { return none(); }
+    let wire = pack(at,end-at)?;
+    if buf.len(wire)!=end-at { return none(); }
+    _pack_stream(wire,size,inflate)
 }
 
-// Collect deltas until a complete base is available, then replay them
-// in reverse order. Charge each decoded stream and intermediate object
-// to the same budget and reject cycles before reopening an entry.
+// Follow both kinds of delta link without retaining decompressed patches.
+// Save the physical offsets and replay one patch at a time from the base.
+// Each distinct entry must fit within the object count from the index.
 fn _packed_object(_PackIndex table, bytes id, fn(int,int) -> option<bytes> index,
                   fn(int,int) -> option<bytes> pack,
                   mut fn(bytes,int,int,int) -> option<(int,int,bytes,int)> inflate,
                   fn(bytes,bytes) -> text digest) -> option<(int,bytes)> {
     let mut offset = _pack_offset(table,id,index)?;
-    let mut stack = list<bytes>();
+    let mut stack = list<(int,int,int)>();
     let mut seen = set<int>();
-    let mut budget = 33554432;
+    let limit = 0x7fffffffffffffff;
     loop {
-        if list_len(stack)>64 || !set_insert(seen,offset) { return none(); }
-        let limit = if budget<8388608 { budget } else { 8388608 };
-        let (kind,body,base) = _pack_entry(table,offset,limit,index,pack,inflate)?;
-        budget-=buf.len(body);
+        if list_len(stack)>=table.count || !set_insert(seen,offset) { return none(); }
+        let (kind,size,at,base) = _pack_location(table,offset,limit,index,pack)?;
         if base!=0 {
-            push(stack,body);
+            push(stack,(offset,at,size));
             offset=base;
             continue;
         }
-        let mut data = body;
-        while let some(patch) = list_pop(stack) {
-            let cap = if budget<8388608 { budget } else { 8388608 };
-            data=_apply_delta(data,patch,cap)?;
-            budget-=buf.len(data);
+        let mut data = _pack_payload(table,offset,at,size,index,pack,inflate)?;
+        while let some(entry) = list_pop(stack) {
+            let (location,payload,length) = entry;
+            let patch = _pack_payload(table,location,payload,length,index,pack,inflate)?;
+            data=_apply_delta(data,patch,limit)?;
         }
         if !_packed_identity(kind,data,id,digest) { return none(); }
         return some((kind,data));
