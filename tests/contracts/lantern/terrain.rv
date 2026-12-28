@@ -60,6 +60,14 @@ fn test_lantern_terrain() -> result<unit> {
         let origin = art.Vec3(x, y + height, z);
         let exact = art.RayInterval(0.0f64, math.widen(height));
         let short = art.RayInterval(0.0f64, math.widen(height - 0.25));
+        let reversed = art.RayInterval(math.widen(height), 0.0f64);
+        if is_some(art.terrain_surface(invalid, math.widen(x), math.widen(z))) ||
+            is_some(art.terrain_surface(cell, math.widen(x), math.widen(nan))) ||
+            is_some(art.ray_terrain(cell, origin, down, reversed)) ||
+            is_some(art.ray_terrain(cell, origin, none_dir, exact)) ||
+            is_some(art.ray_terrain(cell, art.Vec3(-height, y, z), down, exact)) {
+            return err("invalid terrain, reversed interval or ray outside the cell");
+        }
         let some(hit) = art.ray_terrain(cell, origin, down, exact) else { return err("missed end point"); };
         if hit.distance != height || hit.surface != at || is_some(art.ray_terrain(cell, origin, down, short)) {
             return err("ray left its interval or returned a different surface");
@@ -83,6 +91,13 @@ fn test_lantern_ridge() -> result<unit> {
         return err("parallel or reversed slab, invalid crossing or same-side distances");
     }
     trials(|n| {
+        let offset = math.from_int(1 + n % 128);
+        let flipped = art.RayInterval(math.widen(offset), 0.0f64);
+        if is_some(art.clip_ray_axis(span, offset, -offset, 0.0, 1.0)) ||
+            is_some(art.ray_crossing(flipped, -1.0f64, 1.0f64)) ||
+            is_some(art.ray_crossing(span, math.widen(offset), nan)) {
+            return err("reversed clip bounds or invalid endpoint height");
+        }
         let height = math.from_int(n % 129) / 16.0;
         let origin = art.Vec3(0.0, height, 0.0);
         let near = height * 0.5;

@@ -42,6 +42,13 @@ fn test_lantern_vectors() -> result<unit> {
             art.circles_touch(a, step, b, 2.0) != (step >= 3.0) {
             return err("vector translation, projection, movement or separation");
         }
+        let short = math.from_int(n % 16 + 1) / 16777216.0;
+        let radius = math.from_bits(0x7fc00000 | (n & 0x3fffff));
+        let inside = art.Vec2(math.from_int(n % 18) / 100.0, 0.0);
+        if art.normalize(art.Vec2(0.0, -short)) != origin ||
+            art.dead_zone(inside, radius) != origin || art.dead_zone(inside, inside.x) != origin {
+            return err("near-zero direction or inner dead zone");
+        }
         let limited = art.dead_zone(a, step);
         if !(art.length(limited) <= 1.00001) { return err("bounded stick response"); }
         ok(())
@@ -64,6 +71,12 @@ fn test_lantern_planes() -> result<unit> {
         let divisor = if norm == 0.0 { 1.0 } else { norm };
         if !point3(art.normalize3(a), x/divisor, y/divisor, z/divisor) {
             return err("unit direction in three dimensions");
+        }
+        let short = math.from_int(n % 16 + 1) / 16777216.0;
+        let unit = art.Vec3(0.0, short, 0.0);
+        if art.normalize3(unit) != art.Vec3(0.0, 0.0, 0.0) ||
+            art.plane_distance(art.plane_new(0.0, short, 0.0, x), a) != short*y + x {
+            return err("short direction or unscaled plane coefficients");
         }
         let b = art.Vec3(2.0, -3.0, 6.0);
         let p = art.add3(a, b);

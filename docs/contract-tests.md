@@ -5658,6 +5658,14 @@ outside the RGBA range and verify that the original pixels are intact.
 The animation tests queue a second clip and check which frame appears
 when a later choice replaces it.
 
+Run `python3 tools/contracts.py lantern.movement lantern.collision lantern.terrain lantern.projection lantern.vectors lantern.routes --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+The moving rectangle must stop after eight contacts and return the
+unused time. The same trials reject negative durations and a bad
+second wall. A reflection with a tiny nonzero horizontal normal
+must flip only the horizontal velocity. A zero normal leaves both
+components unchanged. Screen picks exclude the right and bottom edges,
+and an incomplete grid row must never yield a path.
+
 Run `python3 tools/contracts.py lantern.particles --stage 2 --from-draw 0 --cases 512 --seed 1499137`
 to check spark counts and radii, particle colors and clock limits. The
 [particle tests](../tests/contracts/lantern/particles.rv) check both the

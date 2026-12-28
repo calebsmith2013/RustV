@@ -19,6 +19,12 @@ fn test_lantern_camera() -> result<unit> {
         let world = art.Rect2(x, y, 32.0, 16.0);
         let some(view) = art.fit_camera(world, extent) else { return err("fit failed"); };
         let point = art.Vec2(x + 4.5, y + 3.5);
+        let stopped = art.Camera2(point, pivot, -math.abs(x), 0.0);
+        if art.world_to_screen(stopped, point) != point || art.screen_to_world(stopped, point) != point ||
+            is_some(art.camera_bounds(stopped, extent)) ||
+            is_some(art.fit_camera(world, art.Rect2(x, y, 0.0, 16.0))) {
+            return err("nonpositive zoom or empty viewport");
+        }
         let test_zoom = math.from_bits(n & 0xffffffff);
         if !art.camera_valid(view) ||
             art.camera_valid(art.Camera2(point, pivot, test_zoom, 0.0)) !=
@@ -67,6 +73,13 @@ fn test_lantern_mesh() -> result<unit> {
         let indices = [first, first+1, first+2, first+2, first+3, first+4, first+5, first+6, first+7,
                        first, vertices, first+7, first, first+5];
         let count = art.mesh_triangle_count(vertices, list_len(indices));
+        let face = n % (vertices / 3);
+        let i = face * 3;
+        if art.mesh_triangle(vertices, empty, face) != some(art.MeshTriangle(i, i+1, i+2)) ||
+            art.mesh_island(vertices, empty, face) != [face] ||
+            is_some(art.mesh_triangle(vertices, empty, vertices / 3)) {
+            return err("unindexed face, incomplete tail or island");
+        }
         let selected = [1, 0, 1, 3, MAX_INT, 4];
         if count != 4 || art.mesh_triangle(vertices, indices, 1) != some(art.MeshTriangle(first+2,first+3,first+4)) ||
             is_some(art.mesh_triangle(vertices, indices, MAX_INT)) ||
@@ -95,6 +108,11 @@ fn test_lantern_pick() -> result<unit> {
         let y = draw(n, 0) % 64;
         let point = art.Vec2(math.from_int(x), math.from_int(y));
         let some(sample) = art.screen_pick(point, screen) else { return err("visible pixel"); };
+        if is_some(art.screen_pick(art.Vec2(screen.x, point.y), screen)) ||
+            is_some(art.screen_pick(art.Vec2(point.x, screen.y), screen)) ||
+            is_some(art.projected_triangle(art.ScreenPick(sample.x, 1.03125f64), a, b, c)) {
+            return err("exclusive pixel bound or sample outside the viewport");
+        }
         let hit = art.projected_triangle(sample, a, b, c);
         if sample.x != math.real(x)/32.0f64 - 1.0f64 || sample.y != 1.0f64 - math.real(y)/32.0f64 ||
             is_some(hit) != (x+y <= 64) { return err("pixel center or triangle inclusion"); }

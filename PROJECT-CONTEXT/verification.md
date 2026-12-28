@@ -4250,6 +4250,14 @@ Run the generated palette samples before the fixed 512-pixel
 examples so the first image worker starts inside a trial.
 Run `python3 tools/contracts.py lantern.clock lantern.textures lantern.timelines --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
 
+In `test_lantern_reflection` keep each starting body strictly between
+the two walls. Check an overlapping wall and a zero-width wall in
+the second slot so an earlier valid wall cannot hide either error.
+Use exact powers of two for small directions and a nonzero subnormal
+normal in `test_lantern_rectangles`. Widening before squaring must
+preserve the reflection.
+Run `python3 tools/contracts.py lantern.movement lantern.collision lantern.terrain lantern.projection lantern.vectors lantern.routes --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+
 Run `python3 tools/contracts.py lantern.particles --stage 2 --from-draw 0 --cases 512 --seed 1499137 --sdk-coverage`.
 In `test_lantern_emitter_limits`, use adjacent f32 values around 2^64
 cycles and check that a rounded phase stays below one. Velocity v and

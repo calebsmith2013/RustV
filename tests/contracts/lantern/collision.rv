@@ -35,6 +35,10 @@ fn test_lantern_slabs() -> result<unit> {
         let wall = art.translate_aabb(box, art.scale3(step, gap + 2.0));
         let end = art.scale3(step, gap);
         let contact = art.translate_aabb(box, end);
+        if is_some(art.ray_aabb(wall, step, step, -gap)) ||
+            is_some(art.ray_aabb(wall, step, bad, gap)) || is_some(art.ray_aabb(invalid, step, step, gap)) {
+            return err("negative limit, nonfinite direction or reversed box");
+        }
         if step != want || art.axis3(step, axis) != sign ||
             art.axis3(step, (axis + 1) % 3) != 0.0 || art.aabb_intersects(box, wall) ||
             !art.aabb_intersects(contact, wall) || art.ray_aabb(wall, step, step, gap) != some(gap) ||
@@ -81,6 +85,13 @@ fn test_lantern_rectangles() -> result<unit> {
             art.rect_overlap(area, art.Rect2(x, y + 2.0, width + 1.0, 4.0)) != some(art.Rect2(x, y + 2.0, width, 2.0)) ||
             art.extrude_rect(area, 1.0, 3.0).max != art.Vec3(x + width, y + 4.0, 4.0) {
             return err("pick seam, tangency, extrusion or intersection");
+        }
+        let speed = art.Vec2(x, y);
+        let tiny = math.from_bits(1 + n % 65535);
+        if art.reflect(speed, art.Vec2(0.0, 0.0)) != speed ||
+            art.reflect(speed, art.Vec2(width, nan)) != speed ||
+            art.reflect(speed, art.Vec2(tiny, 0.0)) != art.Vec2(-x, y) {
+            return err("zero, invalid or subnormal reflection axis");
         }
         let some(hit) = art.sweep_rect(area, step, wall) else { return err("missed landing"); };
         if hit.fraction != 0.375 || hit.normal != art.Vec2(0.0, -1.0) ||

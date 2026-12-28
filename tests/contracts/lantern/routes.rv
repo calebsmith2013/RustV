@@ -53,6 +53,12 @@ fn test_lantern_routes() -> result<unit> {
         let mut cells = [for i in 0..16 { (n >> i) & 1 }];
         cells[15] = 0;
         let walls = [for v in cells { v == 1 }];
+        let past_end = art.GridPoint(4, n % 4);
+        let malformed = art.GridRoutes(4, 4, goal, [for v in cells[..15] { v }]);
+        if is_some(art.routes_to(0, walls, goal)) || is_some(art.routes_to(4, walls, past_end)) ||
+            is_some(art.routes_to(4, walls[..15], goal)) || is_some(art.grid_path(malformed, start)) {
+            return err("zero width, out-of-range goal or partial final row");
+        }
         let some(routes) = art.routes_to(4, walls, goal) else { return err("valid grid"); };
         let some(typed) = art.routes_for(grid.Grid(4, 4, cells), goal, |v| v == 1)
             else { return err("valid typed grid"); };

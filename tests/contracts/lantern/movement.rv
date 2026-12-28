@@ -25,6 +25,16 @@ fn test_lantern_reflection() -> result<unit> {
         let total = start + distance;
         let elapsed = (math.from_int(distance) + 0.5) / 8.0;
         let start_body = art.Rect2(math.from_int(start), 0.0, 1.0, 1.0);
+        let bad_wall = art.Rect2(math.from_int(start), 2.0, 0.0, 1.0);
+        let invalid = math.from_bits(0x7fc00000 | (n & 0x3fffff));
+        if is_ok(art.move_rect(start_body, art.Vec2(8.0, invalid), elapsed, [right], 1.0)) ||
+            is_ok(art.move_rect(start_body, v, -elapsed, [right], 1.0)) ||
+            is_ok(art.move_rect(start_body, v, elapsed, [right], 1.0 + elapsed)) ||
+            is_ok(art.move_rect(start_body, v, elapsed, [right, bad_wall], 1.0)) ||
+            is_ok(art.move_rect(start_body, v, elapsed, [left, start_body], 1.0)) ||
+            is_ok(art.move_rect(start_body, v, math.from_bits(0x7f7fffff), [right], 1.0)) {
+            return err("nonfinite motion, negative time, excess bounce, bad wall or overlap");
+        }
         let first = art.move_rect(start_body, v, elapsed, [left, right], 1.0)?;
         let second = art.move_rect(start_body, v, elapsed, [right, left], 1.0)?;
         let contacts = if total >= 64 { 8 } else { total / 8 };
@@ -71,6 +81,12 @@ fn test_lantern_platform() -> result<unit> {
         let x = math.from_int(draw(n, 2) % 33) - 16.0;
         let start_box = art.Rect2(x, 7.0, 1.0, 1.0);
         let player = art.platformer(start_box, [floor])?;
+        let mut invalid = rules;
+        invalid.buffer = -dt * jump;
+        if is_ok(art.step_platformer(player, rules, sign, false, -dt * speed, [floor])) ||
+            is_ok(art.step_platformer(player, invalid, sign, true, dt, [floor])) {
+            return err("negative frame time or jump buffer");
+        }
         let moved = art.step_platformer(player, art.platform_defaults(), sign, false, dt, [floor])?;
         if player.body != start_box || !player.grounded || player.velocity != art.Vec2(0.0, 0.0) ||
             is_ok(art.platformer(start_box, [floor, start_box])) || !moved.grounded ||
@@ -115,6 +131,13 @@ fn test_lantern_walking() -> result<unit> {
     trials(|n| {
         let scale = math.from_int(n % 64 + 1);
         let heading = art.walk_heading(art.Vec3(3.0 * scale, scale, 4.0 * scale));
+        let tiny = scale / 1048576.0;
+        if art.walk_heading(art.Vec3(tiny, scale, 0.0)) != art.Vec3(tiny, 0.0, 0.0) ||
+            art.walk_approach(scale, -scale, -tiny) != scale ||
+            art.walk_approach(scale, -scale, 3.0 * scale) != -scale ||
+            art.walk_velocity(art.WalkMotion(heading, false), rules, stick, forward, right, true, nan) != heading {
+            return err("near-vertical heading, overshoot or invalid walking time");
+        }
         let launch = art.walk_velocity(ground, rules, stick, forward, right, true, scale);
         let air = art.walk_support(launch, scale, 0.0);
         let brake = art.walk_velocity(air, rules, art.Vec2(nan, 1.0), forward, right, true, 0.1);
