@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Only the first --check is an option. Defer workspace operands to
+// workspace_plan, preserving OS strings and their original order.
+fn lock_options(list<text> flags) -> result<(bool,bool,list<int>)> {
+    let indices = [for i in 0..list_len(flags) { i }];
+    let (paths,check) = _check_switch(flags,indices,"--check");
+    let mut workspace = false;
+    let mut locked = false;
+    let mut switch = false;
+    for i in paths {
+        if flags[i]=="--workspace" { workspace=true; }
+        if flags[i]=="--locked" { locked=true; }
+        if utf8.starts_with(flags[i],"-") { switch=true; }
+    }
+    if workspace {
+        if locked { return err("use lock --check to verify workspace dependencies"); }
+    } else if switch {
+        return err("usage: rustv lock [--check] [PROJECT]");
+    }
+    ok((workspace,check,paths))
+}
+
+// Check for a recognized saved file before collecting any digests.
+// The format reader already normalized CRLF on input.
+fn lock_verify(text path, option<text> saved, fn() -> result<text> contents) -> result<unit> {
+    let some(old) = saved else { return err("missing "+path+". Run rustv lock first"); };
+    let current = contents()?;
+    if let some(name) = lock_change(old,current) {
+        return err(path+" is out of date for "+name+". Review the dependency changes and run rustv lock");
+    }
+    ok(())
+}
+
+// Verification never stages output. When writing, finish every member's
+// staging before the first publication. Stop at the first failure either
+// way. The host owns the temporary files and atomic filesystem operations.
+fn lock_execute(int count, bool check, mut fn(int) -> result<unit> verify,
+                mut fn(int,bool) -> result<unit> write) -> result<unit> {
+    if check {
+        for i in 0..count { verify(i)?; }
+        return ok(());
+    }
+    for i in 0..count { write(i,false)?; }
+    for i in 0..count { write(i,true)?; }
+    ok(())
+}

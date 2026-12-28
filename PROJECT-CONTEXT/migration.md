@@ -1027,6 +1027,13 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+`compiler/lock_command.rv` selects lock checks and stages all workspace
+locks before publishing in order. An absent lock short-circuits digest
+collection during verification. `bootstrap/lockfile.rs` owns temporary
+files, checks for concurrent edits and publishes each lock atomically.
+A failure during publication can leave earlier members updated. Check
+`tests/compiler/{locks,workspaces}.py` and `tools/contracts.py compiler.lock_command`.
+
 `compiler/project_tree.rv` formats the dependency tree using canonical
 unit indices. The host supplies each ordered edge group and converts
 native paths relative to the project or workspace root on demand.

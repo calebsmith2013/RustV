@@ -2232,3 +2232,6 @@ Integrity	compiler.project_inputs	test_project_tests	compiler.project_tests	Coun
 Input	compiler.project_tree	test_tree_options	compiler.tree_options	Keep lock and workspace arguments intact across tree output modes
 Integrity	compiler.project_tree	test_tree_paths	compiler.project_tree	Traverse shared dependencies once and preserve every alias in text and JSON
 Integrity	compiler.project_tree	test_tree_output	compiler.tree_output	Keep package order and render valid empty JSON lists
+Input	compiler.lock_command	test_lock_options	compiler.lock_options	Preserve path operands and distinguish workspace verification from unsupported lock switches
+Integrity	compiler.lock_command	test_lock_verify	compiler.lock_verify	Check missing and changed dependency locks before or after reading digests
+Integrity	compiler.lock_command	test_lock_execute	compiler.lock_execute	Verify without writing and stage all locks before publication, stopping on any failure

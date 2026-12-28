@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_lock_options() -> result<unit> {
+    trials(|n| {
+        let path = "project "+int_text(n);
+        test.equal(lock_options([]),ok((false,false,list<int>())));
+        test.equal(lock_options([path,"--check"]),ok((false,true,[0])));
+        test.equal(lock_options(["--check",path]),ok((false,true,[1])));
+        test.equal(lock_options(["--workspace","--check","--package",path]),ok((true,true,[0,2,3])));
+        test.equal(lock_options(["--package",path,"--workspace"]),ok((true,false,[0,1,2])));
+        for args in [["--locked",path],["--check","--check"],[path,"-"],["--unknown"]] {
+            test.equal(lock_options(args),err("usage: rustv lock [--check] [PROJECT]"));
+        }
+        for args in [["--workspace","--locked"],["--locked","--check","--workspace"]] {
+            test.equal(lock_options(args),err("use lock --check to verify workspace dependencies"));
+        }
+        ok(())
+    })
+}
+
+fn test_lock_verify() -> result<unit> {
+    trials(|n| {
+        let path = "lock "+int_text(n);
+        let old = LOCK_HEADER+"sha256 1  a\n";
+        let fresh = LOCK_HEADER+"sha256 2  a\n";
+        let message = ". Review the dependency changes and run rustv lock";
+        test.equal(lock_verify(path,none(),|| err("unexpected")),err("missing "+path+". Run rustv lock first"));
+        test.equal(lock_verify(path,some(old),|| err("read failed")),err("read failed"));
+        test.equal(lock_verify(path,some(old),|| ok(old)),ok(()));
+        test.equal(lock_verify(path,some(old),|| ok(fresh)),err(path+" is out of date for a"+message));
+        test.equal(lock_verify(path,some(LOCK_HEADER),|| ok(LOCK_HEADER+"\n")),
+            err(path+" is out of date for file order"+message));
+        ok(())
+    })
+}
+
+fn test_lock_execute() -> result<unit> {
+    trials(|n| {
+        let count = 2+n%9;
+        let fail = n%count;
+        let mut verified = list<int>();
+        lock_execute(count,true,|i| { push(verified,i); ok(()) },|i,publish| err("write during check"))?;
+        test.equal(verified,[for i in 0..count { i }]);
+        test.equal(lock_execute(count,true,|i| err("verify"),|i,publish| err("write")),err("verify"));
+        let mut order = list<int>();
+        lock_execute(count,false,|i| err("check during update"),|i,publish| {
+            push(order,if publish { count+i } else { i });
+            ok(())
+        })?;
+        test.equal(order,[for i in 0..count*2 { i }]);
+        for during in [false,true] {
+            let mut seen = list<int>();
+            let outcome = lock_execute(count,false,|i| err("check"),|i,publish| {
+                push(seen,if publish { count+i } else { i });
+                if publish==during && i==fail { return err("cannot write"); }
+                ok(())
+            });
+            let length = if during { count+fail+1 } else { fail+1 };
+            test.equal(outcome,err("cannot write"));
+            test.equal(seen,[for i in 0..length { i }]);
+        }
+        ok(())
+    })
+}

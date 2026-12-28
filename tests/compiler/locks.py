@@ -43,8 +43,15 @@ with tempfile.TemporaryDirectory(prefix="RustV lock ") as tmp:
     pic.write_bytes(b"azure")
     run("build", "--locked", error="missing")
     run("lock", "--check", error="missing")
+    run("lock", "--check", "--check", error="usage: rustv lock")
+    run("lock", "--locked", error="usage: rustv lock")
+    run("lock", "--check", "--locked", "--workspace", error="use lock --check")
+    assert not lock.exists()
     run("lock")
     data = lock.read_bytes()
+    assert run("lock", manifest, "--check").startswith("Verified ")
+    assert run("lock", "--check", project).startswith("Verified ")
+    assert lock.read_bytes() == data
     assert bytes(str(work), "utf-8") not in data and b"../blue sky/lib.rv" in data
     assert hashlib.sha256(b"azure").hexdigest().encode() in data and b"main.rv" not in data
     assert b"../leaf.rv" in data and b"../blue sky/RustV.toml" in data

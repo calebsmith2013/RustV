@@ -185,14 +185,20 @@ fn previous(path: &Path) -> Result<Option<String>> {
     }
 }
 
+#[cfg(rv_scanner)]
+pub(super) fn verify(project: &workspace::Project) -> Result<()> {
+    let path = project.root.join(NAME);
+    super::scanner::rv_lock_verify(
+        path.display().to_string(), previous(&path)?, || contents(project),
+    )
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn verify(project: &workspace::Project) -> Result<()> {
     let path = project.root.join(NAME);
     let saved = previous(&path)?
         .ok_or_else(|| format!("missing {}. Run rustv lock first", path.display()))?;
     let current = contents(project)?;
-    #[cfg(rv_prebuilt)]
-    let Some(name) = super::scanner::rv_lock_change(saved, current) else { return Ok(()) };
-    #[cfg(not(rv_prebuilt))]
     let name = {
         if current == saved { return Ok(()); }
         let old: BTreeSet<_> = saved.lines().collect();
@@ -265,14 +271,22 @@ impl Prepared {
     }
 }
 
-pub(super) fn run(args: &[OsString]) -> Result<()> {
+#[cfg(rv_scanner)]
+fn options(args: &[OsString]) -> Result<(bool, bool, Vec<OsString>)> {
+    let (workspace, check, inputs) =
+        super::scanner::rv_lock_options(super::launch::option_words(args))?;
+    Ok((workspace, check, inputs.into_vec().into_iter().map(|i| args[i as usize].clone()).collect()))
+}
+
+#[cfg(not(rv_scanner))]
+fn options(args: &[OsString]) -> Result<(bool, bool, Vec<OsString>)> {
     let mut args = args.to_vec();
     let check = super::watch::take(&mut args, "--check");
-    let projects = if workspace::Group::requested(&args) {
+    let workspace = workspace::Group::requested(&args);
+    if workspace {
         if args.iter().any(|a| a == "--locked") {
             return Err("use lock --check to verify workspace dependencies".into());
         }
-        workspace::Group::load(&args)?.projects
     } else {
         if args
             .iter()
@@ -280,10 +294,47 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         {
             return Err(USAGE.into());
         }
+    }
+    Ok((workspace, check, args))
+}
+
+pub(super) fn run(args: &[OsString]) -> Result<()> {
+    let (workspace, check, args) = options(args)?;
+    let projects = if workspace {
+        workspace::Group::load(&args)?.projects
+    } else {
         vec![workspace::resolve(&args)?.ok_or(USAGE)?]
     };
+    execute(&projects, check)
+}
+
+#[cfg(rv_scanner)]
+fn execute(projects: &[workspace::Project], check: bool) -> Result<()> {
+    let mut staged = std::collections::VecDeque::new();
+    super::scanner::rv_lock_execute(
+        projects.len() as u64, check,
+        |i| {
+            let project = &projects[i as usize];
+            verify(project)?;
+            println!("Verified {}", project.root.join(NAME).display());
+            Ok(())
+        },
+        |i, publish| {
+            if publish {
+                let lock: Prepared = staged.pop_front().ok_or("missing staged dependency lock")?;
+                lock.publish()
+            } else {
+                staged.push_back(Prepared::stage(&projects[i as usize])?);
+                Ok(())
+            }
+        },
+    )
+}
+
+#[cfg(not(rv_scanner))]
+fn execute(projects: &[workspace::Project], check: bool) -> Result<()> {
     if check {
-        for project in &projects {
+        for project in projects {
             verify(project)?;
             println!("Verified {}", project.root.join(NAME).display());
         }
