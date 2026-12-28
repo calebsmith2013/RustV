@@ -6,6 +6,8 @@ gzip
 host_metrics
 local_http
 pressure_metrics
+sqlite
+sqlite_store
 temp_space
 volume_metrics
 windows_metrics

@@ -52,7 +52,7 @@ fn check_libraries(path root, bool command) -> result<int> {
     if command {
         if !set_contains(files,"rustv-import") { return err("missing native module builder"); }
         for package in ["clock_metrics","directory_reader","directory_tree","file_metadata",
-                "gzip","host_metrics","local_http","pressure_metrics","temp_space",
+                "gzip","host_metrics","local_http","pressure_metrics","sqlite","sqlite_store","temp_space",
                 "volume_metrics","windows_metrics","zip_writer"] {
             if !set_contains(files,"packages/lib"+package+".rlib") { return err(f"missing package {package}"); }
         }
@@ -94,13 +94,13 @@ fn main() -> result<unit> {
     check_mobile_sources(root)?;
     let count = check_libraries(root,command)?;
     if command {
-        if count != 27 || fs.entry_exists(fs.join(root,"packages/host-libraries.txt"))? {
+        if count != 30 || fs.entry_exists(fs.join(root,"packages/host-libraries.txt"))? {
             return err("unexpected command dependencies");
         }
         let deps = fs.read_text_bounded(fs.join(root,"sdk-deps.list"),65536)?;
         let expected = ["stdlib-deps/librustv_sys.rlib","stdlib-deps/librustv_temp.rlib",
             "stdlib-deps/librustv_audio_device.rlib","stdlib-deps/libsnap.rlib",
-            "stdlib-deps/libzstd.rlib"];
+            "stdlib-deps/libzstd.rlib","stdlib-deps/librustv_sqlite.rlib"];
         if deps != text_join(expected,"\n")+"\n" { return err("unexpected command libraries"); }
     } else {
         let host = fs.read_text_bounded(fs.join(root,"packages/host-libraries.txt"),65536)?;

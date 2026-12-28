@@ -304,6 +304,11 @@ fn has_package(name: &str) -> bool {
     };
     let file = format!("packages/lib{name}.rlib");
     if root.join(&file).is_file() {
+        // Standalone packages share one unversioned SQLite adapter. A
+        // partial move cannot link either package without this archive.
+        if matches!(name, "sqlite" | "sqlite_store") && root.join("standalone.modules").is_file() {
+            return root.join("stdlib-deps/librustv_sqlite.rlib").is_file();
+        }
         return true;
     }
     #[cfg(portable_sdk)]

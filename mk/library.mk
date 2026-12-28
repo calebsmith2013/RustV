@@ -282,8 +282,9 @@ build/entry_stamp.rs: stdlib/packages/file_metadata/stamp.rv
 build/read_prefix.rs: stdlib/modules/io/read_prefix.rv
 build/sqlite_binding.rs: stdlib/packages/sqlite/binding.rv
 build/rustv_sqlite.rs: stdlib/sqlite_driver/lib.rv
+build/sqlite_system.rs: stdlib/sqlite_driver/system.rv
 build/rustv_host_url.rs: stdlib/host_url/lib.rv
-PACKAGE_ADAPTERS += build/entry_stamp.rs build/read_prefix.rs build/sqlite_binding.rs build/rustv_sqlite.rs build/rustv_host_url.rs
+PACKAGE_ADAPTERS += build/entry_stamp.rs build/read_prefix.rs build/sqlite_binding.rs build/rustv_sqlite.rs build/sqlite_system.rs build/rustv_host_url.rs
 build/host_metrics_linux.rs: stdlib/packages/host_metrics/linux.rv
 build/host_metrics_macos.rs: stdlib/packages/host_metrics/macos.rv
 build/host_metrics_observed.rs: stdlib/packages/host_metrics/observed.rv

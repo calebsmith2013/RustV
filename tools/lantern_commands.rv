@@ -11,7 +11,7 @@ fn command_files() -> list<text> {
      "librustv_std.rlib", "librustv_modules.rlib",
      "stdlib-deps/librustv_audio_device.rlib", "librustv_audio.rlib",
      "stdlib-deps/libsnap.rlib", "stdlib-deps/libzstd.rlib",
-     "librustv_parquet.rlib"];
+     "librustv_parquet.rlib", "stdlib-deps/librustv_sqlite.rlib"];
     for item in text.lines(embed_text("command-packages.txt")) {
         push(names,"packages/lib"+item+".rlib");
     }

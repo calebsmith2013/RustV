@@ -805,6 +805,18 @@ and never request a different representation of the same cell. Finalize
 statements before closing. The connection retains both callbacks until
 they are replaced or unregistered. The package crates forbid unsafe code.
 
+The standalone command and game builds compile the driver with
+`rustv_command_sdk` and [system ABI declarations](../stdlib/sqlite_driver/system.rv).
+Keep the dependency on the driver so unrelated commands do not require
+SQLite. The driver uses 64-bit change counts and needs a thread-safe
+SQLite 3.37 or newer. Both packages require the driver after relocation.
+Keep the full and portable kits on their bundled engine for reproducibility.
+Check `make check-standalone-sdk`, then run
+`python3 tests/library/sqlite_snapshot.py build/standalone-sdk/rustv` and
+`python3 tests/library/sqlite_store.py build/standalone-sdk/rustv`.
+Run the million-row migration check at normal priority. The five-second
+writer deadline includes time waiting to be scheduled.
+
 `_sql_open` selects the waits, startup statements and writer budget.
 `_sql_action` classifies the SQLite authorizer codes before `_sql_allows`
 checks the current phase. Keep the codes aligned with the bundled header

@@ -1,6 +1,6 @@
 # Commit a batch of SQLite changes
 
-Use `use sdk sqlite_store;` with the 0.0.8 portable SDK or build a kit with `--package sqlite_store`. The kit includes the SQLite engine. Select [`sqlite`](sqlite.md) as well if your application reads snapshots. Keep the SQL in the application and pass variable data through parameters. This API expects a trusted private directory, a trusted schema and application-owned statements.
+Import `use sdk sqlite_store;` in the [standalone SDK](../toolchain.md#use-packages-in-a-standalone-command) to use system SQLite. The full SDK and portable kits built with `--package sqlite_store` include their own engine. Select [`sqlite`](sqlite.md) as well if your application reads snapshots. Keep the SQL in the application and pass variable data through parameters. This API expects a trusted private directory, a trusted schema and application-owned statements.
 
 ## Create and update a counter
 

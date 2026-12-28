@@ -959,13 +959,13 @@ The [test clock](#control-time-in-tests) covers sleeps, retries, group waits
 and channel deadlines. Record and replay with the same kit. Time spent
 waiting for real devices, files and services can vary between runs.
 
-For native extensions, live database drivers and services outside that list,
+For native extensions, server database drivers and services outside that list,
 run `make compiler` and use `build/rustv`. Both kits
 can coexist in the same checkout.
 
 ### Use packages in a standalone command
 
-The command and standalone Lantern kits include twelve packages. Import
+The command and standalone Lantern kits include fourteen packages. Import
 them with `use sdk`. The compiler links the packages the program requests.
 The files live under `packages/` next to the compiler. Move that directory
 with the rest of the kit.
@@ -976,6 +976,7 @@ with the rest of the kit.
 | Manage temporary files | [temp_space](api/temp_space.md) |
 | Compress data and write archives | [gzip](api/gzip.md), [zip_writer](api/zip_writer.md) |
 | Serve status pages on loopback | [local_http](api/local_http.md) |
+| Read, write and migrate a local database | [sqlite](api/sqlite.md), [sqlite_store](api/sqlite_store.md) |
 | Read system metrics | [host_metrics](api/host_metrics.md), [clock_metrics](api/clock_metrics.md), [pressure_metrics](api/pressure_metrics.md), [volume_metrics](api/volume_metrics.md), [windows_metrics](api/windows_metrics.md) |
 
 The [example](../tests/programs/packages/standalone.rv) creates a temporary
@@ -989,9 +990,23 @@ kit=build/standalone-sdk/rustv
 "$kit" run tests/programs/packages/standalone.rv
 ```
 
-A missing library removes its capabilities from the installed profile.
-`--for full` checks the full SDK interface independently. SQLite, SQLite
-storage and Gitbox storage still require additional providers.
+The database packages share `stdlib-deps/librustv_sqlite.rlib`. Programs
+using them need a thread-safe system SQLite 3.37 or newer at link and run
+time. The adapter selects `libsqlite3.so.0` on Linux, `winsqlite3.dll` on
+Windows and `sqlite3` on other hosts. Use the full SDK when you need a
+bundled SQLite engine. Other standalone commands do not link SQLite.
+
+Try the [equipment cupboard](../examples/database/README.md). It records
+stock and movement history in one transaction.
+
+```sh
+build/standalone-sdk/rustv test examples/database/lending.rv
+```
+
+A missing package archive removes its capabilities from the installed
+profile. A missing SQLite adapter disables both database packages.
+`--for full` checks the full SDK interface independently. Gitbox
+storage still needs the full SDK.
 
 ## Requiring precompiled dependencies
 
@@ -1052,7 +1067,7 @@ Run `make check-interop` for an executable test of successful and failed URL par
 
 ## Precompiled SDK packages
 
-You can check code using the twelve documented SDK packages before
+You can check code using the documented SDK packages before
 installing them. Run `rustv check --fast` for call and argument checks or
 `rustv types` to inspect inferred values. The editor shows which calls need
 `await_rust`. Wrap the call first and then apply `?` to propagate errors.
@@ -1075,8 +1090,8 @@ package before shipping. A fast check cannot tell whether the target SDK
 contains the package.
 
 [SQLite snapshots](sqlite.md) provide parameterized, read-only queries on
-existing local databases through `use sdk sqlite;`. The SDK builds the
-SQLite engine and Rust adapter together.
+existing local databases through `use sdk sqlite;`. Full and standalone
+kits share the [RustV adapter](../stdlib/sqlite_driver/README.md).
 In RustV 0.0.8, [SQLite transactions](api/sqlite_store.md) add
 creation and checked write batches with `use sdk sqlite_store;`.
 

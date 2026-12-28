@@ -10,6 +10,7 @@ path = "../../bootstrap/native_library.rs"
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(rustv_command_sdk)'] }
 
 [features]
 contract-probes = ["dep:rustv_std"]

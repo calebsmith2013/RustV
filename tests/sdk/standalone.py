@@ -339,7 +339,7 @@ fn test_inactive() { test.expect(is_err(test.advance(10)), "real clock"); }
     # checker must track actual files after relocation, including partial
     # installations and package calls behind aliases.
     names = (ROOT / "tools/command-packages.txt").read_text().splitlines()
-    assert names == sorted(set(names)) and len(names) == 12
+    assert names == sorted(set(names)) and len(names) == 14
     published = {p.name for p in (kit / "packages").glob("lib*.rlib")}
     assert {f"lib{name}.rlib" for name in names} <= published
 
@@ -363,7 +363,15 @@ fn test_inactive() { test.expect(is_err(test.advance(10)), "real clock"); }
     issue = run(compiler, "check", "--fast", "--for", "installed", command, status=1)
     assert "standalone SDK" in issue.stderr, issue.stderr
     install([f"packages/lib{name}.rlib" for name in names if name != "gzip"])
+    # A relocated kit can have the package archives but lack their shared driver.
+    check_packages(set(names) - {"sqlite", "sqlite_store"})
+    lending = ROOT / "examples/database/lending.rv"
+    issue = run(compiler, "check", "--fast", "--for", "installed", lending, status=1)
+    assert "sqlite" in issue.stderr and "standalone SDK" in issue.stderr, issue.stderr
+    install(["stdlib-deps/librustv_sqlite.rlib"])
     check_packages(set(names))
+    run(compiler, "check", "--fast", "--for", "installed", lending)
+    run(compiler, "test", lending)
     for flags in [(), ("--fast", "--for", "installed")]:
         run(compiler, "check", *flags, command)
     run(compiler, "build", command, "-o", app)
@@ -374,10 +382,9 @@ fn test_inactive() { test.expect(is_err(test.advance(10)), "real clock"); }
     source.write_text('use sdk gzip as pack; fn main() -> result<unit> { '
                       'let data = await_rust(pack.compress(b"abc", 3))?; ok(()) }', encoding="utf-8")
     run(compiler, "run", source)
-    for name in ("sqlite", "sqlite_store", "gitbox_storage"):
-        source.write_text(f"use sdk {name}; fn main() {{}}", encoding="utf-8")
-        issue = run(compiler, "check", source, status=1)
-        assert "standalone SDK" in issue.stderr and name in issue.stderr, issue.stderr
+    source.write_text("use sdk gitbox_storage; fn main() {}", encoding="utf-8")
+    issue = run(compiler, "check", source, status=1)
+    assert "standalone SDK" in issue.stderr and "gitbox_storage" in issue.stderr, issue.stderr
 
     # Exercise page I/O before installing the audio target. Empty WAV
     # files exercise the reader without opening a physical audio device.

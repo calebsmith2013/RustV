@@ -11,7 +11,7 @@ Keep the base list in sync with `STANDALONE_LIBS` in `mk/standalone.mk`.
 Both installers use `tools/command-packages.txt` for the package files.
 Keep their paths out of `sdk-deps.list` because the driver links only
 requested packages. `tests/programs/lantern/sdk_profile.rv` verifies all
-27 files including twelve packages and the native project helper. No
+30 files including fourteen packages, the SQLite driver and the native project helper. No
 host library manifest is needed. The standalone build uses its own
 `build/standalone-native/{rustv1,rustv-import}` pair, including during
 CMake configuration. Both compiler and helper identities feed the SDL

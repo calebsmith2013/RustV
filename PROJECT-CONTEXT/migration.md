@@ -59,12 +59,13 @@ destinations, existing output trees and modules larger than 16 MiB.
 
 ## Native SDK packages
 
-The command kit builds twelve packages from the same native entry points
+The command kit builds fourteen packages from the same native entry points
 with `rustc` and the local runtime. `tools/command-packages.txt` fixes the
 order in `mk/standalone.mk` and `tools/lantern_commands.rv`. The installer
-reads no path from the identity file. Only `local_http` requires the
-module library, `pressure_metrics` uses the system adapter on Linux and
-`temp_space` uses the temporary-file adapter. Keep these dependencies and
+reads no path from the identity file. `local_http`, `sqlite` and
+`sqlite_store` require the module library. `pressure_metrics` uses the
+system adapter on Linux. `temp_space` and `sqlite_store` use the
+temporary-file adapter. Keep these dependencies and
 the nested source inputs explicit for incremental and cross-target builds.
 
 An installed package must be in the public catalog and present next to
@@ -86,8 +87,9 @@ older reports as zero package entries. The package table in [the contract guide]
 lists the reviewed operations. The main, portable and offline builds
 also lower shared timestamp, prefix and SQLite bindings from
 `tools/sdk_packages.py`'s `PACKAGE_SUPPORT`. Keep the same output names
-in `mk/library.mk`. The SQLite packages share the `rustv_sqlite` adapter
-and the bundled engine via `libsqlite3-sys`. Only `--data-libs` selects
+in `mk/library.mk`. The full and portable SQLite packages share the
+`rustv_sqlite` adapter and the bundled engine via `libsqlite3-sys`.
+The standalone build links the [system engine](architecture.md#sqlite-packages). Only `--data-libs` selects
 `rusqlite` and its two iterator libraries for Rust hosts.
 Include the prefix reader for pressure metrics even
 when building without directory support. For the clock and host readers

@@ -47,10 +47,11 @@ STANDALONE_LIBS := $(STANDALONE_DEPS)/librustv_sys.rlib $(STANDALONE_DEPS)/libru
     $(STANDALONE)/librustv_std.rlib $(STANDALONE)/librustv_modules.rlib
 STANDALONE_LIBS += $(STANDALONE_DEPS)/librustv_audio_device.rlib $(STANDALONE)/librustv_audio.rlib \
     $(STANDALONE_DEPS)/libsnap.rlib $(STANDALONE_DEPS)/libzstd.rlib $(STANDALONE)/librustv_parquet.rlib
+STANDALONE_LIBS += $(STANDALONE_DEPS)/librustv_sqlite.rlib
 
 # First-party packages use the same RustV entry points as the full SDK.
-# Only the listener links the module library. Other packages use the
-# standard runtime and, when needed, RustV's system or temp adapter.
+# Only the listener and database packages need the module library.
+# Keep SQLite's system link on the driver so other programs omit it.
 COMMAND_PACKAGE_NAMES := $(strip $(file <tools/command-packages.txt))
 COMMAND_PACKAGES := $(addprefix $(STANDALONE)/packages/lib,$(addsuffix .rlib,$(COMMAND_PACKAGE_NAMES)))
 $(STANDALONE)/packages:
@@ -76,6 +77,13 @@ $(STANDALONE)/packages/liblocal_http.rlib: build/local_listener.rs build/local_p
 $(STANDALONE)/packages/libpressure_metrics.rlib: private PACKAGE_LINK := --extern rustv_sys=$(STANDALONE_DEPS)/librustv_sys.rlib
 $(STANDALONE)/packages/libpressure_metrics.rlib: build/pressure_metrics_linux.rs build/pressure_metrics_scope.rs \
     build/pressure_scope.rs build/sample_text.rs build/read_prefix.rs $(STANDALONE_DEPS)/librustv_sys.rlib
+COMMAND_SQLITE := $(STANDALONE)/packages/libsqlite.rlib $(STANDALONE)/packages/libsqlite_store.rlib
+$(COMMAND_SQLITE): private PACKAGE_LINK := --extern rustv_modules=$(STANDALONE)/librustv_modules.rlib \
+    --extern rustv_sqlite=$(STANDALONE_DEPS)/librustv_sqlite.rlib
+$(COMMAND_SQLITE): build/sqlite_binding.rs build/sqlite_policy.rs \
+    $(STANDALONE)/librustv_modules.rlib $(STANDALONE_DEPS)/librustv_sqlite.rlib
+$(STANDALONE)/packages/libsqlite_store.rlib: private PACKAGE_LINK += --extern rustv_temp=$(STANDALONE_DEPS)/librustv_temp.rlib
+$(STANDALONE)/packages/libsqlite_store.rlib: $(STANDALONE_DEPS)/librustv_temp.rlib
 $(STANDALONE)/packages/libtemp_space.rlib: private PACKAGE_LINK := --extern rustv_temp=$(STANDALONE_DEPS)/librustv_temp.rlib
 $(STANDALONE)/packages/libtemp_space.rlib: $(STANDALONE_DEPS)/librustv_temp.rlib
 $(STANDALONE)/packages/libvolume_metrics.rlib: build/volume_roots.rs build/volume_metrics_linux.rs \
@@ -101,6 +109,9 @@ $(STANDALONE_LIBS): mk/standalone.mk build/toolchain.id
 $(STANDALONE_DEPS)/librustv_sys.rlib: $(SYSTEM_BINDINGS) | $(STANDALONE_DEPS)
 	$(call compile_staged,RUSTV_CORE_DIR="$(abspath build)" rustc $(STANDALONE_FLAGS) \
 	    --crate-name rustv_sys build/rustv_sys.rs)
+
+$(STANDALONE_DEPS)/librustv_sqlite.rlib: bootstrap/native_library.rs build/rustv_sqlite.rs build/sqlite_system.rs | $(STANDALONE_DEPS)
+	$(call standalone_adapter,rustv_sqlite,--cfg rustv_command_sdk -Dunsafe_op_in_unsafe_fn)
 
 $(STANDALONE_DEPS)/librustv_temp.rlib: bootstrap/native_library.rs $(TEMP_HOST) build/file_identity.rs | $(STANDALONE_DEPS)
 	$(call standalone_adapter,rustv_temp)

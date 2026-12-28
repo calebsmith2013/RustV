@@ -1,6 +1,6 @@
 # Read a SQLite snapshot
 
-Use the release SDK or select `--package sqlite` in a [portable SDK](../portable-sdk.md). This package opens an existing database for reading. See [SQLite snapshots](../sqlite.md) for supported values and limits.
+Use the [standalone SDK](../toolchain.md#use-packages-in-a-standalone-command), the full SDK or select `--package sqlite` in a [portable SDK](../portable-sdk.md). This package opens an existing database for reading. See [SQLite snapshots](../sqlite.md) for supported values and limits.
 
 ## Inspect a database schema
 

@@ -407,7 +407,7 @@ built with `--lantern-host`. Run `make check-lantern-standalone` for the
 device, drawing, input and save tests. The [full development kit](#build-the-development-sdk)
 also provides SQLite, TLS and live database clients.
 
-The standalone game kit includes all twelve [command packages](toolchain.md#use-packages-in-a-standalone-command). Try `build/lantern-standalone/rustv run tests/programs/packages/standalone.rv` after moving it. The example reads and compresses a private note, checks the ZIP size and serves its status over loopback.
+The standalone game kit includes all fourteen [command packages](toolchain.md#use-packages-in-a-standalone-command). Try `build/lantern-standalone/rustv run tests/programs/packages/standalone.rv` after moving it. The example reads and compresses a private note, checks the ZIP size and serves its status over loopback. For a local scoreboard or inventory, try the [SQLite example](../examples/database/README.md).
 
 ### Use a matching checkout
 

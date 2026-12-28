@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A shared equipment cupboard. Only application SQL reaches the database.
+// Pass the database path followed by init, list, or a command and label.
+use sdk sqlite;
+use sdk sqlite_store as store;
+use std fs;
+use std json;
+use std text;
+
+const CUPBOARD = 1129664578;
+
+// Create a fresh file. A second initializer must leave the first one intact.
+fn start(path file) -> result<unit> {
+    let schema = [
+        "CREATE TABLE equipment(label TEXT PRIMARY KEY, available INTEGER NOT NULL CHECK(available BETWEEN 0 AND 9999))",
+        "CREATE TABLE history(label TEXT NOT NULL REFERENCES equipment(label), movement INTEGER NOT NULL)"
+    ];
+    let _ = await_rust(store.create(file,CUPBOARD,1,schema,[]))?;
+    ok(())
+}
+
+// Change stock and record the movement together. The conditional update
+// and exact count reject an empty cupboard even if two people take a
+// tool at the same time. No separate read decides whether to write.
+fn move_stock(path file, text command, text label) -> result<unit> {
+    if label!=text.trim(label) || label=="" || text.byte_len(label)>128 {
+        return err("expected a label of 1 to 128 bytes without surrounding spaces");
+    }
+    let add = command=="add";
+    if !add && command!="take" { return err("expected add or take"); }
+    let key = json.value(label)?;
+    let change = if add {
+        store.change("INSERT INTO equipment VALUES(?1,1) ON CONFLICT(label) DO UPDATE SET available=available+1",[key],1)
+    } else {
+        store.change("UPDATE equipment SET available=available-1 WHERE label=?1 AND available>0",[key],1)
+    };
+    let entry = if add { "INSERT INTO history VALUES(?1,1)" } else { "INSERT INTO history VALUES(?1,-1)" };
+    let audit = store.change(entry,[key],1);
+    let _ = await_rust(store.apply(file,CUPBOARD,1,[change,audit]))?;
+    ok(())
+}
+
+// Report at most 100 labels. A grouped count comes from the same
+// snapshot as each quantity, so the columns describe one committed state.
+fn stock(path file) -> result<text> {
+    let query = "SELECT e.label,e.available,count(*) AS movements FROM equipment e JOIN history h ON e.label=h.label GROUP BY e.label ORDER BY e.label LIMIT 100";
+    let view = await_rust(sqlite.read_snapshot(file,query,[],100,65536))?;
+    if view.application_id!=CUPBOARD || view.user_version!=1 { return err("unexpected cupboard format"); }
+    ok(json.encode(json.value(view.rows)?))
+}
+
+// Show the committed stock after each command, including an empty init.
+fn main() -> result<unit> {
+    let input = args();
+    if list_len(input)<2 || list_len(input)>3 { return err("expected FILE init | list | add LABEL | take LABEL"); }
+    let file = input[0];
+    let action = path_text(input[1])?;
+    if list_len(input)==3 {
+        move_stock(file,action,path_text(input[2])?)?;
+    } else if action=="init" {
+        start(file)?;
+    } else if action!="list" {
+        return err("expected list or init, or a label after add or take");
+    }
+    print(stock(file)?);
+    ok(())
+}
+
+// A failed withdrawal must affect neither inventory nor history. The
+// apostrophe and multibyte label also exercise SQL text parameters.
+fn test_cupboard() -> result<unit> {
+    let work = fs.temporary()?;
+    let file = fs.join(work.path,"loan log.sqlite");
+    start(file)?;
+    let name = "Léa's tripod";
+    move_stock(file,"add",name)?;
+    let first = await_rust(sqlite.read_snapshot(file,"SELECT available,label FROM equipment",[],1,1024))?;
+    if list_len(first.rows)!=1 || json.get(first.rows[0],"available")!=some(json.value(1)?) ||
+        json.get(first.rows[0],"label")!=some(json.value(name)?) { return err("wrong initial stock"); }
+    move_stock(file,"take",name)?;
+    let empty = stock(file)?;
+    if !text_contains(empty,"\"movements\":2") || !text_contains(empty,"\"available\":0") {
+        return err("missing stock movement");
+    }
+    if !is_err(move_stock(file,"take",name)) { return err("negative stock"); }
+    if !is_err(start(file)) || stock(file)?!=empty { return err("changed history on failure"); }
+    if !is_err(move_stock(file,"add"," ")) { return err("blank label"); }
+    ok(())
+}

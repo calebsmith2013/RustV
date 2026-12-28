@@ -2,7 +2,13 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // SQLite owns the file format, locking and SQL execution. This adapter
 // confines its C handles to one thread and borrows a row for one step.
+#[cfg(not(rustv_command_sdk))]
 use libsqlite3_sys as ffi;
+#[cfg(rustv_command_sdk)]
+#[allow(non_camel_case_types)]
+mod ffi {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/sqlite_system.rs"));
+}
 use std::{
     ffi::{c_char, c_int, c_void, CStr, CString},
     path::Path,
@@ -94,6 +100,14 @@ unsafe extern "C" fn expired(*mut c_void data) -> c_int {
 impl Connection {
     // Open an existing path without enabling URI options or implicit creation.
     pub fn open(&Path path, bool writing, c_int wait_ms) -> result<Self, text> {
+        // SAFETY: Both queries return process-wide constants. Single-thread
+        // builds cannot serve independent requests on concurrent workers.
+        #[cfg(rustv_command_sdk)]
+        unsafe {
+            if ffi::sqlite3_libversion_number() < 3_037_000 || ffi::sqlite3_threadsafe() == 0 {
+                return err("expected a thread-safe system SQLite 3.37 or later".into());
+            }
+        }
         #[cfg(unix)]
         let bytes = std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str());
         #[cfg(not(unix))]

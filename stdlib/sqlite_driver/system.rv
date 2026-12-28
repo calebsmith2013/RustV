@@ -1,0 +1,110 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// SQLite's public C ABI for the command SDK. Keep the handles distinct
+// and inaccessible. Only the owning driver can dereference returned data.
+use std::ffi::{c_char, c_int, c_void};
+
+#[repr(C)]
+pub(super) struct sqlite3 { [u8; 0] _opaque }
+#[repr(C)]
+pub(super) struct sqlite3_stmt { [u8; 0] _opaque }
+
+type Authorizer = unsafe extern "C" fn(*mut c_void, c_int, *const c_char,
+    *const c_char, *const c_char, *const c_char) -> c_int;
+type Progress = unsafe extern "C" fn(*mut c_void) -> c_int;
+
+pub(super) const SQLITE_OK: c_int = 0;
+pub(super) const SQLITE_DENY: c_int = 1;
+pub(super) const SQLITE_ROW: c_int = 100;
+pub(super) const SQLITE_DONE: c_int = 101;
+pub(super) const SQLITE_INTEGER: c_int = 1;
+pub(super) const SQLITE_FLOAT: c_int = 2;
+pub(super) const SQLITE_TEXT: c_int = 3;
+pub(super) const SQLITE_BLOB: c_int = 4;
+pub(super) const SQLITE_NULL: c_int = 5;
+pub(super) const SQLITE_OPEN_READONLY: c_int = 1;
+pub(super) const SQLITE_OPEN_READWRITE: c_int = 2;
+pub(super) const SQLITE_OPEN_NOMUTEX: c_int = 0x8000;
+pub(super) const SQLITE_OPEN_PRIVATECACHE: c_int = 0x40000;
+pub(super) const SQLITE_OPEN_NOFOLLOW: c_int = 0x01000000;
+pub(super) const SQLITE_DBCONFIG_DEFENSIVE: c_int = 1010;
+pub(super) const SQLITE_DBCONFIG_TRUSTED_SCHEMA: c_int = 1017;
+
+// The last argument to bind_text is an opaque pointer-sized token on
+// these targets. Pass only SQLite's all-ones token. Never construct or
+// call a function pointer at that address. SQLite copies before return.
+#[allow(non_snake_case)]
+pub(super) fn SQLITE_TRANSIENT() -> *const c_void {
+    std::ptr::without_provenance(usize::MAX)
+}
+
+// Link only programs using the database. On Linux the versioned soname
+// is present on machines without the development package.
+#[cfg_attr(target_os = "linux", link(name = "libsqlite3.so.0", kind = "dylib", modifiers = "+verbatim"))]
+#[cfg_attr(windows, link(name = "winsqlite3", kind = "raw-dylib"))]
+#[cfg_attr(not(any(target_os = "linux", windows)), link(name = "sqlite3"))]
+unsafe extern "C" {
+    // Read the linked library version without opening a file.
+    pub(super) fn sqlite3_libversion_number() -> c_int;
+    // Require separate connections to be usable on concurrent workers.
+    pub(super) fn sqlite3_threadsafe() -> c_int;
+    // Open the named file using only the flags selected by the driver.
+    pub(super) fn sqlite3_open_v2(*const c_char name, *mut *mut sqlite3 db,
+        c_int flags, *const c_char vfs) -> c_int;
+    // Release a connection after finalizing all of its statements.
+    pub(super) fn sqlite3_close(*mut sqlite3 db) -> c_int;
+    // Borrow a diagnostic until the next operation on this connection.
+    pub(super) fn sqlite3_errmsg(*mut sqlite3 db) -> *const c_char;
+    // Bound lock acquisition on this connection in milliseconds.
+    pub(super) fn sqlite3_busy_timeout(*mut sqlite3 db, c_int millis) -> c_int;
+    // The driver uses only the (int, int*) forms for its two settings.
+    pub(super) fn sqlite3_db_config(*mut sqlite3 db, c_int setting, ...) -> c_int;
+    // Set or clear the statement admission policy with its borrowed context.
+    pub(super) fn sqlite3_set_authorizer(*mut sqlite3 db, option<Authorizer> check,
+        *mut c_void state) -> c_int;
+    // Register or remove the statement execution budget callback.
+    pub(super) fn sqlite3_progress_handler(*mut sqlite3 db, c_int interval,
+        option<Progress> check, *mut c_void state);
+    // Prepare the first statement and return a suffix in the input slice.
+    pub(super) fn sqlite3_prepare_v2(*mut sqlite3 db, *const c_char sql, c_int bytes,
+        *mut *mut sqlite3_stmt stmt, *mut *const c_char tail) -> c_int;
+    // Release a successfully prepared statement exactly once.
+    pub(super) fn sqlite3_finalize(*mut sqlite3_stmt stmt) -> c_int;
+    // Check SQLite's write classification before the first step.
+    pub(super) fn sqlite3_stmt_readonly(*mut sqlite3_stmt stmt) -> c_int;
+    // Read the largest one-based binding index, or zero.
+    pub(super) fn sqlite3_bind_parameter_count(*mut sqlite3_stmt stmt) -> c_int;
+    // Bind SQL NULL.
+    pub(super) fn sqlite3_bind_null(*mut sqlite3_stmt stmt, c_int index) -> c_int;
+    // Bind a signed 64-bit integer.
+    pub(super) fn sqlite3_bind_int64(*mut sqlite3_stmt stmt, c_int index, i64 value) -> c_int;
+    // Bind a double-precision value.
+    pub(super) fn sqlite3_bind_double(*mut sqlite3_stmt stmt, c_int index, f64 value) -> c_int;
+    // Copy a UTF-8 slice of exactly the given length, including embedded NULs.
+    pub(super) fn sqlite3_bind_text(*mut sqlite3_stmt stmt, c_int index, *const c_char data,
+        c_int bytes, *const c_void lifetime) -> c_int;
+    // Advance to the next row or terminal status.
+    pub(super) fn sqlite3_step(*mut sqlite3_stmt stmt) -> c_int;
+    // Read the number of result columns before execution.
+    pub(super) fn sqlite3_column_count(*mut sqlite3_stmt stmt) -> c_int;
+    // Borrow a column name until reprepare or finalization.
+    pub(super) fn sqlite3_column_name(*mut sqlite3_stmt stmt, c_int column) -> *const c_char;
+    // Return the column count for a current row, or zero outside a row.
+    pub(super) fn sqlite3_data_count(*mut sqlite3_stmt stmt) -> c_int;
+    // Read a storage class before requesting any conversion.
+    pub(super) fn sqlite3_column_type(*mut sqlite3_stmt stmt, c_int column) -> c_int;
+    // Retrieve the signed integer at a zero-based column index.
+    pub(super) fn sqlite3_column_int64(*mut sqlite3_stmt stmt, c_int column) -> i64;
+    // Retrieve a real value from the current row.
+    pub(super) fn sqlite3_column_double(*mut sqlite3_stmt stmt, c_int column) -> f64;
+    // Borrow the UTF-8 data while the row and representation remain current.
+    pub(super) fn sqlite3_column_text(*mut sqlite3_stmt stmt, c_int column) -> *const u8;
+    // Measure the bytes of the representation just requested.
+    pub(super) fn sqlite3_column_bytes(*mut sqlite3_stmt stmt, c_int column) -> c_int;
+    // Count direct changes caused by the last DML statement.
+    pub(super) fn sqlite3_changes64(*mut sqlite3 db) -> i64;
+    // Include trigger and foreign-key work charged to the connection.
+    pub(super) fn sqlite3_total_changes64(*mut sqlite3 db) -> i64;
+    // Return the last successful row insertion ID on this connection.
+    pub(super) fn sqlite3_last_insert_rowid(*mut sqlite3 db) -> i64;
+}
