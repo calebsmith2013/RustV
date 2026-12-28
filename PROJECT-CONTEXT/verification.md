@@ -2558,7 +2558,15 @@ and output presence. Reject incomplete native and SDL commands while
 leaving the alternate Lantern form for its own parser.
 
 Run `python3 tools/contracts.py compiler.portable_cache compiler.portable_export compiler.portable_runtime --stage 2 --from-input 0 --cases 256 --measure-stdlib --timeout 1800`.
-Use all eight bits in `test_cache_mode_selection`. Keep a final marker
+Input zero in `test_cache_mode_selection` covers all 256 flag masks. Each
+trial also checks the translation-only combination and each single-bit
+change because a random batch can miss that combination entirely.
+Keep manifest errors inside `test_program_manifest_fields` and check the
+values delivered before rejection. In `test_launch_selection`, arguments
+after `--` must leave the optional preview frame unset. Exercise the
+error ordering and starter argument counts with
+`python3 tools/contracts.py compiler.launch_plan compiler.new_project --stage 2 --cases 256`.
+Keep a final marker
 without a newline in `test_runtime_manifest_limits` so the cache planner
 and linker must agree after export. Check the exact callback prefix in
 `test_runtime_inventory_limits`, including the failed file. The tests

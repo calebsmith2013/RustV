@@ -54,6 +54,9 @@ fn test_launch_selection() -> result<unit> {
         test.equal((p.preview,p.optimize,p.tail),(true,false,8));
         test.equal((p.frame,p.output,p.replay),(some(frame),some(5),some(7)));
         test.equal(p.selection,[1]);
+        let automatic = sample_launch(["preview","-o",input,"--","--frame","-1"])?;
+        test.equal((automatic.frame,automatic.output,automatic.tail),(none(),some(2),4));
+        test.equal(list_len(automatic.selection),0);
         let bare = sample_launch(["run","--",opt])?;
         test.equal((bare.optimize,bare.tail,list_len(bare.selection)),(false,2,0));
         ok(())
@@ -61,17 +64,18 @@ fn test_launch_selection() -> result<unit> {
 }
 
 fn test_launch_diagnostics() -> result<unit> {
-    bad_launch([],"usage")?;
-    bad_launch(["preview","--tasks","new","--frame","-1"],"use run --tasks with a new snapshot file")?;
-    bad_launch(["run","--tasks","taken","--record"],"use run --tasks with a new snapshot file")?;
-    bad_launch(["run","--tasks","a","--record","a"],"choose separate task and recording files")?;
-    bad_launch(["run","--replay","missing","--record","taken"],"use --record with run and live input")?;
-    bad_launch(["run","--record","taken"],"choose a new recording file. <taken> already exists")?;
-    bad_launch(["preview","--record","live"],"use --record with run and live input")?;
-    bad_launch(["run","--replay","oops"],"cannot read replay <oops>")?;
-    bad_launch(["run","-o","file"],"usage")?;
-    bad_launch(["preview","--frame","-1"],"usage")?;
     trials(|n| {
+        let name = "file 雪 "+int_text(n);
+        bad_launch([],"usage")?;
+        bad_launch(["preview","--tasks",name,"--frame","-1"],"use run --tasks with a new snapshot file")?;
+        bad_launch(["run","--tasks","taken","--record"],"use run --tasks with a new snapshot file")?;
+        bad_launch(["run","--tasks",name,"--record",name],"choose separate task and recording files")?;
+        bad_launch(["run","--replay",name,"--record","taken"],"use --record with run and live input")?;
+        bad_launch(["run","--record","taken",name],"choose a new recording file. <taken> already exists")?;
+        bad_launch(["preview","--record",name],"use --record with run and live input")?;
+        bad_launch(["run","--replay",name],"cannot read replay <"+name+">")?;
+        bad_launch(["run","-o",name],"usage")?;
+        bad_launch(["preview","--frame","-"+int_text(n)],"usage")?;
         let flag = ["--tasks","--replay","--record","--frame","-o"][n%5];
         let mut words = if n%5==3 { ["preview","-o","img"] }
                          else if n%5==4 { ["preview"] } else { ["run"] };

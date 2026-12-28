@@ -4,12 +4,19 @@ use std text;
 
 fn test_cache_mode_selection() -> result<unit> {
     trials(|n| {
-        let mode = sdk_cache_inputs(n%2==1,n/2%2==1,n/4%2==1,n/8%2==1,
-                                    n/16%2==1,n/32%2==1,n/64%2==1,n/128%2==1);
-        let expected = if n%4!=0 { CacheInputs::Disabled }
-                       else if n%256==4 { CacheInputs::Translation }
-                       else { CacheInputs::Source };
-        test.equal(mode==expected,true);
+        // Exactly one of the 256 masks permits translation reuse. Compare
+        // each generated mask to that mode and each single-flag change.
+        let mut flags = [n%256,4];
+        for i in 0..8 { push(flags,4 ^ (1 << i)); }
+        if n==0 { list_extend(flags,[for i in 0..256 { i }]); }
+        for bits in flags {
+            let mode = sdk_cache_inputs(bits%2==1,bits/2%2==1,bits/4%2==1,bits/8%2==1,
+                                        bits/16%2==1,bits/32%2==1,bits/64%2==1,bits/128%2==1);
+            let expected = if bits%4!=0 { CacheInputs::Disabled }
+                           else if bits==4 { CacheInputs::Translation }
+                           else { CacheInputs::Source };
+            test.equal(mode==expected,true);
+        }
         ok(())
     })
 }

@@ -146,14 +146,25 @@ fn test_pack_limits() -> result<unit> {
 }
 
 fn test_program_manifest_fields() -> result<unit> {
-    test.equal(sdk_program_fields("",|key,value| ok(())),err("empty program manifest"));
-    test.equal(sdk_program_fields("host\0file.rs\0",|key,value| ok(())),err("missing program name"));
-    test.equal(sdk_program_fields("program\0a\0extra",|key,value| ok(())),err("incomplete program data"));
-    test.equal(sdk_program_fields("program\0a\0extra\0b",|key,value| ok(())),
-               err("incompatible program manifest protocol"));
     trials(|n| {
         let id = "group-"+int_text(n);
         let file = "lib/雪 "+int_text(n)+".rv";
+        let prefix = "program\0"+id+"\0extra-"+int_text(n);
+        for (invalid,message,count) in [
+            ("","empty program manifest",0),
+            ("host\0"+file+"\0","missing program name",0),
+            (prefix,"incomplete program data",1),
+            (prefix+"\0"+file,"incompatible program manifest protocol",1)
+        ] {
+            let mut accepted = list<text>();
+            let issue = sdk_program_fields(invalid,|key,value| {
+                test.expect(key==SdkProgramField::Name,"unexpected field before rejection");
+                push(accepted,value);
+                ok(())
+            });
+            test.equal(issue,err(message));
+            test.equal(accepted,if count==0 { [] } else { [id] });
+        }
         let data = "program\0"+id+"\0host\0a.rs\0crate\0sdk@1\0strict\0\0source\0"+file+"\0program\0b";
         let mut values = list<text>();
         let mut fields = list<SdkProgramField>();

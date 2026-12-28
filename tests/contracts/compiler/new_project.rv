@@ -63,8 +63,13 @@ fn test_project_rejections() -> result<unit> {
     trials(|n| {
         let bad = ["","--","-invalid"][n%3];
         for (words,message) in [
+            ([],"usage: rustv new [--lib | --lantern | --form [--web] | --exercise NAME] DIRECTORY"),
+            (["--form",bad,"out"],"usage: rustv new --form [--web] DIRECTORY"),
             ([bad],"expected a project directory"),(["--form",bad],"expected a project directory"),
             (["--exercise",bad,"out"],"exercise"),(["--exercise","id",bad],"exercise"),
+            (["--lantern"],"usage"),(["--lantern","out","extra-"+int_text(n)],"usage"),
+            (["--lantern","--template","glow","--template","extra"],"duplicate --template"),
+            (["--lantern","out","--with-demo","--with-demo"],"duplicate --with-demo"),
             (["--lantern",bad],"usage"),(["--lantern","--template"],"expected a value after --template"),
             (["--lantern","--list","--template"],"usage"),
             (["--lantern","--template","bad","--with-demo","--with-demo"],"unknown"),

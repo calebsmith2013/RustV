@@ -5919,7 +5919,11 @@ python3 tools/contracts.py compiler.portable_options compiler.portable_packs \
 build/contracts/test-lab --verify-suites compiler.portable_options compiler.portable_packs build/contracts/portable-build.json
 ```
 
-To exercise all 256 cache flag combinations, run
+Replay `0` in `compiler.portable_cache` for all 256 cache flag combinations.
+Each generated trial also changes one flag at a time from the only mask
+that permits translation reuse. The manifest tests count the callbacks
+before a missing, incomplete or unknown field, including the empty input.
+For a consecutive input run across the portable suites, use
 `python3 tools/contracts.py compiler.portable_cache compiler.portable_export compiler.portable_runtime --stage 2 --from-input 0 --cases 256`.
 The [export tests](../tests/contracts/compiler/portable_export.rv) stop
 at the first missing target and check which files travel with the kit.
