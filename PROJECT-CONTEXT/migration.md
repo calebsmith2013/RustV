@@ -203,7 +203,7 @@ bytes and validates the JSON range as UTF-8. Task traces also call the
 same RustV JSON formatter through `json::quote`. Check accessor sizes against
 the declared buffer, excluding chunk padding, before calculating indices.
 Use `python3 tests/library/glb.py` to compare raw data with the Python
-reader and `python3 tools/contracts.py stdlib.glb --stage 2` for limits.
+reader and `python3 tools/contracts.py stdlib.glb lantern.models --stage 2` for limits. The Lantern input trials also read position and index counts from the public model handle, including a six-index primitive sharing three vertices. Check the implicit primitive and the selected base texture coordinate set in the same asset.
 When moving an exported runtime call, update the shared media inventory in
 `tools/docs_api.py`. Run `python3 tools/target_matrix.py` after building
 `build/rustv-frontend.wasm` to check all five target columns.
