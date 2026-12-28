@@ -184,7 +184,7 @@ VENDOR_INPUTS := tools/vendor_sdk.py web/Cargo.lock web/console/Cargo.lock stdli
 IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rv bootstrap/importer/*.rs) \
     tools/rust-import/build.rv tools/rust-import/entry.rv tools/rust-import/Cargo.toml \
     tools/rust-import/Cargo.lock bootstrap/json.rs
-IMPORT_INPUTS += build/import_manifest.rs
+IMPORT_INPUTS += build/import_manifest.rs build/native_builder.rs
 LIBRARY_CODEC := bootstrap/library_files.rs bootstrap/values/zip_members.rs build/library_archive.rs build/compression.rs
 IMPORT_INPUTS += $(LIBRARY_CODEC) bootstrap/values/host_sha256_stream.rs
 

@@ -7,7 +7,9 @@ the executable alongside the matching compiler.
 [build.rv](build.rv) lists the native modules to translate.
 [entry.rv](entry.rv) includes the generated crate root. Cargo uses
 [bootstrap copies](../../bootstrap/importer/README.md) for the first build.
-The [manifest](Cargo.toml) declares the native syntax dependencies.
+The build script runs the same [RustV adapter builder](../native/README.md)
+as the SDK. The [manifest](Cargo.toml) keeps the Rust syntax dependencies
+for the installed importer, which also accepts external Rust sources.
 [schema.rv](schema.rv) and the [compiler](../../compiler/project_manifest.rv)
 read application, workspace, library and multi-program manifests with the
 [RustV TOML reader](../../core/toml/toml_document.rv).

@@ -83,9 +83,12 @@ def importer_switch(work):
     seed = ROOT / "bootstrap/importer"
     for filename in ("build.rs", "entry.rs"):
         shutil.copyfile(seed / filename, first / filename)
-    (first / "project_headers.rs").write_text("")
-    (first / "project_syntax.rs").write_text(
-        "pub fn lower(raw: &str) -> Result<String,String> { Ok(raw.to_owned()) }\n"
+    # No registry crates are needed to build the translator itself.
+    import tomllib
+    manifest = ROOT / "tools/rust-import/Cargo.toml"
+    assert not tomllib.loads(manifest.read_text()).get("build-dependencies")
+    (first / "native_builder.rs").write_text(
+        "pub fn rv_translate(raw: String) -> Result<String,String> { Ok(raw) }\n"
     )
     (first / "Cargo.toml").write_text(
         '[package]\nname="switch"\nversion="0.0.0"\nedition="2021"\n'
@@ -180,7 +183,7 @@ def source_inputs():
         generated = set()
 
         def prepare_importer():
-            assert {"compression", "library_archive", "import_manifest"} <= generated, generated
+            assert {"compression", "library_archive", "import_manifest", "native_builder"} <= generated, generated
             assert "rustv-import" not in generated
             generated.add("rustv-import")
 
@@ -188,6 +191,9 @@ def source_inputs():
         callbacks = {"host_canvas", "host_engine"}
 
         def record(name, sources, *options):
+            if name == "native_builder":
+                assert sources == sorted((ROOT / "tools/native").glob("*.rv")) and sources
+                assert options == ("emit-sync", "--inline")
             if name == "import_manifest":
                 assert ROOT / "tools/rust-import/pack.rv" in sources
                 assert ROOT / "tools/rust-import/workspace.rv" in sources
@@ -234,7 +240,7 @@ def source_inputs():
 
         package_native_sdk.generate_native(work, record, "core", prepare_importer)
         core_runtime = {"scanner", "manifest", "sdk_image", "mount_table", "unix_open", "compression",
-                        "library_archive", "import_manifest", "rustv-import", "blocking_jobs", "child_jobs", "clock_session",
+                        "library_archive", "import_manifest", "native_builder", "rustv-import", "blocking_jobs", "child_jobs", "clock_session",
                         "ready_tasks", "timer_queue", "task_blocking", "task_budget", "task_children",
                         "task_serial", "task_timers", "task_session", "task_replay"}
         assert generated == core_runtime | sdk_packages.RUNTIME_HOST.keys(), generated

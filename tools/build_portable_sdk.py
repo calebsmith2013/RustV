@@ -114,6 +114,7 @@ def generate_runtime(translate, prepare_importer):
     """Build the same executor, prelude and callbacks even for the core-only SDK."""
     # Generate the importer inputs before the first project lower. The
     # importer has its own runtime, independent of the compiler scanner.
+    translate("native_builder", sorted((ROOT / "tools/native").glob("*.rv")), "emit-sync", "--inline")
     translate("import_manifest", [*manifest_sources(),
                                   ROOT / "tools/rust-import/pack.rv",
                                   ROOT / "tools/rust-import/workspace.rv",

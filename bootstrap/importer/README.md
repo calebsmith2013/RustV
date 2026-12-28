@@ -1,13 +1,18 @@
 # Native importer seed
 
-A clean compiler build needs to translate native RustV before it has
-`rustv-import`. Cargo first builds [the seed translator](build.rs)
-using the [parameter and field rules](project_headers.rs) and
-[syntax rewriter](project_syntax.rs). The seed lowers the importer's
+Stage zero translates the [RustV native adapter builder](../../tools/native/README.md)
+into `build/native_builder.rs`. Cargo compiles that module into the
+[build script](build.rs) without external build dependencies. The script
+runs on the host even when preparing a cross-target SDK. It lowers the importer's
 own [RustV modules](../../tools/rust-import/src/README.md) into Cargo's
 target-specific output directory. [The crate root](entry.rs) includes
 the resulting entry point. The installed executable runs the translated
 modules and has no run-time dependency on the source checkout.
+
+Keep the [parameter and field rules](project_headers.rs) and
+[syntax rewriter](project_syntax.rs) as reference translations. The
+installed importer checks these against its own parser independently of
+the bootstrap builder.
 
 Edit [build.rv](../../tools/rust-import/build.rv),
 [entry.rv](../../tools/rust-import/entry.rv),

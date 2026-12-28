@@ -208,8 +208,11 @@ to compare the generated source sets for each profile.
 The [RustV importer](../tools/rust-import/README.md) uses Cargo for its
 native syntax dependencies. The RustV TOML sources are listed in `IMPORT_DOCUMENTS` in `mk/inputs.mk`. Its [seed](../bootstrap/importer/README.md)
 lowers the modules listed in `tools/rust-import/build.rv` into a private
-`OUT_DIR` before the helper is available. Keep the RustV syntax sources
-readable by the preceding seed. The generated archive and compression
+`OUT_DIR` before the helper is available. Use the inline `native_builder.rs` emitted from
+`tools/native/*.rv` in the host build script. Both `mk/inputs.mk` and
+`tools/build_portable_sdk.py` must prepare it before invoking Cargo. Keep
+the checked Rust syntax translations for comparison. Only the installed
+importer needs `syn` and `proc-macro2`. The generated archive and compression
 inputs still come from the independent compiler. Cargo's host build
 script needs no target executable when cross-compiling. The script tracks
 `RUSTV_CORE_DIR` in addition to individual modules. Switching SDK roots
