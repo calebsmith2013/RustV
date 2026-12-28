@@ -313,3 +313,105 @@ fn test_sensors_calibration_limits() -> result<unit> {
         ok(())
     })
 }
+
+// Check the first ADC code on each side of both humidity cutoffs.
+// Do the threshold comparison in integer space, before conversion to f64.
+fn test_sensors_word_limits() -> result<unit> {
+    trials(|n| {
+        let quality = [s.Precision::Low, s.Precision::Medium, s.Precision::High][n%3];
+        let first = sensor_word(n & 65535)?;
+        let low = 6 * 65535 / 125;
+        let high = 106 * 65535 / 125;
+        let a = s.sht3x_request(quality);
+        let b = s.sht4x_request(quality);
+        test.equal(s.sensirion_crc(first), 0);
+        for h in [0, low, low+1, high, high+1, 65535] {
+            let packet = buf.concat(first, sensor_word(h)?);
+            test.equal((a.size, b.size), (buf.len(packet), buf.len(packet)));
+            let sample = s.sht4x(packet)?;
+            if h <= low { test.equal(sample.humidity, 0f64); }
+            else if h > high { test.equal(sample.humidity, 100f64); }
+            else {
+                let excess = 125 * h - 6 * 65535;
+                test.expect(math.abs64(sample.humidity - math.real(excess) / 65535f64) < 1e-12f64, "inside humidity interval");
+            }
+            let old = s.sht3x(packet)?;
+            test.equal(sample.celsius, old.celsius);
+            test.expect(old.humidity >= 0f64 && old.humidity <= 100f64, "unclipped humidity");
+            test.equal(s.sht4x_serial(packet)?, ((n & 65535) << 16) | h);
+        }
+        let frame = buf.concat(first, sensor_word(draw(n,1) & 65535)?);
+        let left = sensor_flip(frame, 16+n%8)?;
+        let right = sensor_flip(frame, 40+n%8)?;
+        let both = sensor_flip(left, 40+n%8)?;
+        let length = "expected two sensor words with CRC bytes";
+        for (data,reason) in [(frame[..(n%6)],length), (buf.concat(frame,b"x"),length),
+                (left,"first word CRC mismatch"), (right,"second word CRC mismatch"),
+                (both,"first word CRC mismatch")] {
+            test.equal(s.sht3x(data),err(reason));
+            test.equal(s.sht4x(data),err(reason));
+            test.equal(s.sht4x_serial(data),err(reason));
+        }
+        ok(())
+    })
+}
+
+fn test_sensors_wire_limits() -> result<unit> {
+    trials(|n| {
+        let bits = 9 + n%4;
+        let step = 1 << (12 - bits);
+        test.equal(s.ds18b20_wait(bits)?, [93750,187500,375000,750000][bits-9]);
+        let config = encoding.uint_le(31+32*(bits-9),1)?;
+        // With a valid checksum, exercise all signed alarm codes and the
+        // transition from the smallest negative temperature step to zero.
+        let alarm = n & 255;
+        let alarms = encoding.uint_le(256*alarm+(255-alarm),2)?;
+        let low = if alarm < 128 { math.real(alarm) } else { -math.real(256-alarm) };
+        let tail = buf.join([alarms,config,hex"ff0c10"], b"");
+        for (raw,want) in [(65535,-math.real(step)/16f64),(step-1,0f64),(step,math.real(step)/16f64)] {
+            let sample = sensor_wire(buf.concat(encoding.uint_le(raw,2)?,tail))?;
+            test.equal(s.one_wire_crc(sample),0);
+            let probe = s.ds18b20(sample)?;
+            test.equal((probe.low,probe.high),(low,-1f64-low));
+            test.equal((probe.celsius,probe.bits),(want,bits));
+            test.equal(s.ds18b20(buf.concat(sample,b"x")),err("expected nine scratchpad bytes"));
+        }
+        for id in [0, 0xffffffffffff, n & 0xffffffffffff] {
+            let rom = sensor_wire(buf.concat(hex"28",encoding.uint_le(id,6)?))?;
+            test.equal(s.ds18b20_serial(rom)?,id);
+            for data in [rom[..(n%8)],buf.concat(rom,b"x")] {
+                test.equal(s.ds18b20_serial(data),err("expected an eight-byte DS18B20 ROM"));
+            }
+            test.equal(s.ds18b20_serial(sensor_flip(rom,56+n%8)?),err("ROM CRC mismatch"));
+        }
+        ok(())
+    })
+}
+
+fn test_sensors_bank_limits() -> result<unit> {
+    let bmp = hex"706b436718fc7d8e43d6d00b270b8c00f9ff8c3cf8c67017";
+    let humidity = hex"6a01001425031e";
+    let pressure_size = "expected 24 calibration bytes starting at 0x88";
+    let combined_size = "expected 26 bytes from 0x88 and seven bytes from 0xe1";
+    trials(|n| {
+        let extra = sample_bytes(n,1+n%9);
+        // The byte at 0xa0 between the pressure and humidity fields is reserved.
+        let bank = buf.join([bmp,encoding.uint_be(n&255,1)?,hex"4b"],b"");
+        let trim = s.bme280_calibration(bank,humidity)?;
+        test.equal(trim,s.bme280_calibration(buf.concat(bmp,hex"004b"),humidity)?);
+        test.equal(s.bmp280_calibration(buf.concat(bmp,extra)),err(pressure_size));
+        test.equal(s.bme280_calibration(buf.concat(bank,extra),humidity),err(combined_size));
+        test.equal(s.bme280_calibration(bank,buf.concat(humidity,extra)),err(combined_size));
+        let max_bmp = s.bmp280_request(16,16)?;
+        let max_bme = s.bme280_request(16,16,16)?;
+        test.equal((max_bmp.wait_us,max_bme.wait_us),(75425,112800));
+        let burst = hex"655ac07eed007530";
+        let plain = s.bmp280_calibration(bmp)?;
+        let dry = s.compensate(plain,burst[..max_bmp.size])?;
+        let wet = s.compensate(trim,burst[..max_bme.size])?;
+        test.equal((dry.celsius,dry.pascals),(wet.celsius,wet.pascals));
+        test.equal(dry.humidity,none::<f64>());
+        test.expect(is_err(s.compensate(plain,burst)) && is_err(s.compensate(trim,burst[..6])),"wrong device length");
+        ok(())
+    })
+}

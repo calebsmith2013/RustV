@@ -957,6 +957,14 @@ hardware. A linear calibration gives exact reference values across the
 readings, required temperature data, invalid calibration coefficients
 and the nearest temperature steps inside and outside the DS18B20 range.
 
+To exercise every eight-bit alarm code, run
+`python3 tools/contracts.py stdlib.sensors --stage 2 --from-input 0 --cases 256`.
+The tests check signed alarms and the temperature step across zero at
+each resolution. They compare the raw humidity counts immediately below
+and above both SHT4x cutoffs and verify the first failing checksum when
+both words are damaged. For BMP280 and BME280 they check read lengths,
+reserved bytes and overlong calibration blocks.
+
 Run `python3 tools/contracts.py stdlib.mqtt stdlib.mqtt_session --stage 2 --seed 231772 --cases 512`
 to exercise [MQTT sessions](../tests/contracts/stdlib/mqtt_session.rv)
 without a network. The tests supply broker replies and timestamps,
@@ -1221,6 +1229,12 @@ integral with nine. Other checks construct a dividend from known factors
 and a bounded remainder, test signed zero on both sides of the negative
 real axis, and scale a quadratic by the smallest positive and largest
 finite doubles. Both roots must still fit.
+
+The tests also scale a 3–4–5 triangle and check real and imaginary
+components near the range limits. For a polynomial with one nonzero
+term, the degree and coefficients determine the exact derivative and
+integral. The tests use degrees zero through 32, cancel the leading
+term and check that division by the resulting zero polynomial fails.
 
 Run `python3 tools/contracts.py stdlib.math stdlib.math_f32 compiler.literals language.integers --stage 2 --cases 512 --seed 1182137 --sdk-coverage --timeout 1200`.
 The [word conversions](../tests/contracts/stdlib/math.rv) compare raw

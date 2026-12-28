@@ -374,3 +374,95 @@ fn test_numeric_root_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_numeric_scaled_axes() -> result<unit> {
+    trials(|n| {
+        // A 3-4-5 triangle remains finite even where squaring a side
+        // directly would underflow or overflow.
+        for exponent in [1,1+n%2044,2044] {
+            let scale = math.from_bits64(exponent << 52);
+            let a = num.Complex(3f64*scale,4f64*scale);
+            let b = num.conjugate(a);
+            test.equal((b.real,b.imag),(3f64*scale,-4f64*scale));
+            test.close64(num.magnitude(a)/scale,5f64,1e-12f64);
+            let sum = num.complex_add(a,b);
+            let diff = num.complex_sub(a,b);
+            test.equal((sum.real/scale,sum.imag),(6f64,0f64));
+            // Twice the larger side need not fit at the highest scale.
+            if exponent < 2044 {
+                test.equal((diff.real,diff.imag/scale),(0f64,8f64));
+            } else {
+                test.equal((diff.real,math.bits64(diff.imag)),(0f64,0x7ff0000000000000));
+            }
+            let turned = num.complex_mul(a,num.Complex(0f64,1f64));
+            test.equal((turned.real/scale,turned.imag/scale),(-4f64,3f64));
+        }
+        let pi = 3.141592653589793f64;
+        let sign = if n%2 == 0 { 1f64 } else { -1f64 };
+        let zero = math.from_bits64((n%2)<<63);
+        let left = num.Complex(-1f64,zero);
+        test.close64(num.phase(left),sign*pi,1e-14f64);
+        test.equal(math.bits64(num.conjugate(left).imag),math.bits64(zero) ^ (1<<63));
+        complex_near(num.polar(1f64,sign*pi),left);
+        complex_near(num.complex_exp(num.Complex(0f64,sign*pi/2f64)),num.Complex(0f64,sign));
+        let even = MAX_INT-1-(n%127)*2;
+        complex_near(num.complex_pow(left,even),num.Complex(1f64,0f64));
+        complex_near(num.complex_pow(left,even+1),left);
+        ok(())
+    })
+}
+
+fn test_numeric_monomial_limits() -> result<unit> {
+    trials(|n| {
+        let degree = n%33;
+        let lead = 2f64 * math.real(degree+1);
+        let mut terms = [for i in 0..degree { 0f64 }];
+        push(terms,lead);
+        let untrimmed = num.Polynomial([..terms,0f64,-0f64]);
+        let p = num.polynomial(untrimmed.coefficients);
+        test.equal(p.coefficients,terms);
+        test.equal(num.degree(untrimmed),some(degree));
+        test.equal(num.evaluate(untrimmed,0f64),if degree == 0 { lead } else { 0f64 });
+        test.equal(num.evaluate(untrimmed,-1f64),if degree%2==0 { lead } else { -lead });
+        let real = [lead,0f64,-lead,0f64][degree%4];
+        let imag = [0f64,lead,0f64,-lead][degree%4];
+        let z = num.evaluate_complex(untrimmed,num.Complex(0f64,1f64));
+        test.equal((z.real,z.imag),(real,imag));
+        let mut expected = [7f64];
+        for i in 0..degree { push(expected,0f64); }
+        push(expected,2f64);
+        let primitive = num.antiderivative(untrimmed,7f64);
+        test.equal(primitive.coefficients,expected);
+        test.equal(num.derivative(primitive),p);
+        let area = if degree%2 == 0 { 4f64 } else { 0f64 };
+        test.equal(num.area(p,-1f64,1f64),area);
+        test.equal(num.area(p,1f64,-1f64),-area);
+        test.equal(num.area(p,-1f64,-1f64),0f64);
+        ok(())
+    })
+}
+
+fn test_numeric_cancelled_terms() -> result<unit> {
+    trials(|n| {
+        let gap = n%32;
+        let lead = math.real(1 + draw(n,0)%31);
+        let mut terms = [for i in 0..gap { 0f64 }];
+        push(terms,lead);
+        let a = num.Polynomial([..terms,0f64]);
+        let mut negated = terms;
+        negated[gap] = -lead;
+        let b = num.Polynomial(negated);
+        let zero = num.Polynomial([]);
+        test.equal(num.poly_add(a,b),zero);
+        test.equal(num.poly_sub(a,a),zero);
+        test.equal(num.degree(num.poly_sub(a,a)),none());
+        let square = num.poly_mul(a,b);
+        let mut expected = [for i in 0..gap+gap { 0f64 }];
+        push(expected,-lead*lead);
+        test.equal(square.coefficients,expected);
+        test.equal(num.poly_divide(square,a),some((b,zero)));
+        test.equal(num.poly_divide(square,num.poly_add(a,b)),none());
+        test.equal(a.coefficients,[..terms,0f64]);
+        ok(())
+    })
+}

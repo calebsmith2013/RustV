@@ -1103,6 +1103,13 @@ actual readings on each side and check the missing value separately.
 Keep the independent linear calibration and recompute the scratchpad
 CRC before testing a bad DS18B20 configuration or temperature.
 
+Keep the SHT4x clipping thresholds in integer counts until the final
+comparison in `test_sensors_word_limits`. In `test_sensors_wire_limits`,
+the complement of an eight-bit alarm represents minus one minus its
+signed value. Use `--from-input 0 --cases 256` with `stdlib.sensors`
+to cover every code. `test_sensors_bank_limits` varies register 0xa0
+and checks that both devices agree on the shared channels.
+
 Run `python3 tools/contracts.py stdlib.csv_columns --stage 2 --from-input 0 --cases 192 --sdk-coverage`.
 `instrument_native` keeps const functions in the inventory and leaves
 them usable in constant expressions. In `tools/contract_adapters.py`,
@@ -4101,6 +4108,11 @@ with `mpmath.mp.dps = 90`. The tests need no external math package.
 Run `python3 tools/contracts.py stdlib.math stdlib.math_f32 --stage 2 --seed 1533137 --from-draw 0 --cases 4096 --sdk-coverage --timeout 1200`.
 All 32 reviewed checks reached all 128 named functions between them
 on each stage.
+
+Run `python3 tools/contracts.py stdlib.numeric stdlib.sensors --stage 2 --seed 2059137 --cases 256 --sdk-coverage --timeout 1800`
+for the combined measurement. The polynomial trials use independent
+closed forms through degree 32. Preserve zero coefficients after
+multiplication only where the expected degree requires them.
 
 Run `python3 tools/contracts.py stdlib.numeric --stage 2 --seed 1184137 --cases 1024 --sdk-coverage --timeout 1200`.
 In `tests/contracts/stdlib/numeric.rv`, trace callbacks to check sample
