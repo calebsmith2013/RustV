@@ -5,6 +5,13 @@ command-line driver shared by later stages. [The RustV compiler](../compiler/REA
 supplies passes used in those stages. Run `make compiler build/rustv2`
 from the repository root to build all three.
 
+The [portable SDK builder](../tools/build_portable_sdk.py) compiles this
+same entry point directly for the host. The temporary bootstrap emits
+the seed's digest code. The portable seed then translates the RustV
+compiler and SDK sources for the installed driver. See
+[portable linking](../PROJECT-CONTEXT/portable-linking.md) for the
+build order and remaining package dependencies.
+
 [native_builder.rs](native_builder.rs) supplies file I/O to the
 [RustV adapter builder](../tools/native/README.md) while the SDK itself
 is being built. The bootstrap executable accepts one native source file.

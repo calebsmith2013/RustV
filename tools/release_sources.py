@@ -36,7 +36,7 @@ def binary_sources(packages=None, admindir=None):
 
 def backend_inventory(root, sysroot, files, native_packages):
     locks = ["stdlib/Cargo.lock", "tools/rust-import/Cargo.lock", "ports/gitbox/compat/Cargo.lock",
-             "playground/Cargo.lock", "tools/portable-driver/Cargo.lock", "stdlib/vendor/graphics.lock"]
+             "playground/Cargo.lock", "stdlib/vendor/graphics.lock"]
     crates = {}
     for lock in locks:
         files["sources/locks/" + lock] = root / lock

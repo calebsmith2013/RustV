@@ -14,7 +14,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 VENDOR = ROOT / "stdlib/vendor"
 MANIFESTS = (ROOT / "stdlib", ROOT / "tools/rust-import", ROOT / "playground",
-             ROOT / "tools/portable-driver", ROOT / "ports/gitbox/compat", ROOT / "web/console")
+             ROOT / "ports/gitbox/compat", ROOT / "web/console")
 GRAPHICS = VENDOR / "graphics.lock"
 RECEIPTS = VENDOR / "receipts.sha256"
 RETIRED = VENDOR / "retired.sha256"

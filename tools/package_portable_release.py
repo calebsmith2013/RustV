@@ -53,7 +53,7 @@ def inspect_kit(kit, target):
     return version
 
 
-def add_notices(stage, workspaces=("stdlib", "tools/portable-driver", "tools/rust-import")):
+def add_notices(stage, workspaces=("stdlib", "tools/rust-import")):
     # Retain attribution for the entire locked dependency set, including
     # conditional dependencies and the macros used by the compiler host.
     notices = stage / "licenses"

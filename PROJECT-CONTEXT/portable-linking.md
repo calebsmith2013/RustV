@@ -1,6 +1,15 @@
 # Portable linking
 
-The featureless `tools/portable-driver` build is an internal Rust compiler. `build_seed` uses it to emit `seed_digests.rs` before building the portable `rustv0`. Keep the generated seed file separate from `digests.rs` so stage 1 can include the rest of the SDK digest functions without replacing the seed input. Run `python3 tests/compiler/generated_sources.py` and `python3 tests/sdk/vendor_sources.py`.
+The portable compiler has no Cargo manifest. `build_driver` in
+`tools/build_portable_sdk.py` builds `bootstrap/compiler.rs` directly
+with the host target for all three stages. This keeps the driver runnable
+when the default library target differs from the host. Only the seed
+and installed driver use `portable_sdk`. The installed driver also needs
+`rv_scanner` and `rv_prebuilt`. When incremental builds are enabled, use
+separate directories by host and stage. The full source importer and
+target libraries still use Cargo.
+
+`build_seed` uses the temporary bootstrap to emit `seed_digests.rs` before building the portable `rustv0`. Keep the generated seed file separate from `digests.rs` so stage 1 can include the rest of the SDK digest functions without replacing the seed input. Run `python3 tests/compiler/generated_sources.py` and `python3 tests/sdk/vendor_sources.py`.
 
 Use `source_emitter` to set `RUSTV_CORE_DIR` before building the importer. `generate_library` emits `import_manifest.rs`, `library_archive.rs` and `compression.rs` with the seed, then builds `rustv-import` before any `project lower` call. Both the portable and Gitbox builders use this order. The native core profile needs no importer. Run `python3 tests/compiler/generated_sources.py`.
 

@@ -88,7 +88,8 @@ with tempfile.TemporaryDirectory() as td:
     assert resolved.isdisjoint({"foreign-types", "foreign-types-shared", "openssl", "openssl-macros"})
     importer = {p["name"] for p in vendor_sdk.packages(ROOT / "tools/rust-import")}
     assert importer.isdisjoint({"zip", "flate2", "sha2"})
-    assert not list(vendor_sdk.packages(ROOT / "tools/portable-driver"))
+    assert all(workspace.is_dir() and (workspace / "Cargo.lock").is_file()
+               for workspace in vendor_sdk.MANIFESTS)
     for language, digest in syntax_tables.TABLES.items():
         assert vendor_sdk.sha256(ROOT / f"core/syntax/syntax_{language}.bin") == digest
     assert resolved.isdisjoint({"httpdate", "reqwest", "http", "hyper", "hyper-util", "hyper-rustls",

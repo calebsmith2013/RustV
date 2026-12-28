@@ -122,15 +122,22 @@ def portable_seed(work):
     seed = sdk / ("rustv0" + builder.SUFFIX)
     bootstrap = generated / ("bootstrap" + builder.SUFFIX)
     env = {}
-    with patch.object(builder, "build_driver") as build, patch.object(builder.subprocess, "run") as run:
+    installed = sdk / ("rustv1" + builder.SUFFIX)
+    env.update(CARGO_BUILD_TARGET="foreign-target", CARGO_TARGET_TEST_HOST_LINKER="host linker")
+    with patch.object(builder.subprocess, "run") as run:
         builder.build_seed(seed, generated, env, host)
+        builder.build_driver(installed, env, host, "stage1")
         assert env["RUSTV_CORE_DIR"] == str(generated)
-        assert build.call_count == 2
-        assert build.call_args_list[0].args == (bootstrap, env, host, "--no-default-features")
-        assert build.call_args_list[1].args == (seed, env, host, "--release")
-        run.assert_called_once_with(
-            [bootstrap, "emit-sync", *sdk_packages.SHA256_SOURCES, "-o", generated / "seed_digests.rs"],
-            cwd=ROOT, env=env, check=True)
+        raw, translate, portable, driver = run.call_args_list
+        assert translate.args[0] == [
+            bootstrap, "emit-sync", *sdk_packages.SHA256_SOURCES, "-o", generated / "seed_digests.rs"]
+        for call, output, flags in ((raw, bootstrap, []), (portable, seed, ["portable_sdk"]),
+                                    (driver, installed, ["portable_sdk", "rv_scanner", "rv_prebuilt"])):
+            args = call.args[0]
+            assert args[0] == "rustc" and args[-3:] == ["bootstrap/compiler.rs", "-o", output]
+            assert args[args.index("--target") + 1] == host and "linker=host linker" in args
+            assert [args[i+1] for i, arg in enumerate(args) if arg == "--cfg"] == flags
+            assert call.kwargs == dict(cwd=ROOT, env=env, check=True)
     assert all(source.is_file() for source in sdk_packages.SHA256_SOURCES)
 
 

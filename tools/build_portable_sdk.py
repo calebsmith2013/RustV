@@ -40,22 +40,33 @@ CORE_MODULES = (
 )
 
 
-def build_driver(output, env, host, *flags):
-    for event in cargo_events("tools/portable-driver/Cargo.toml", BUILD / "portable-driver",
-                              env, "--target", host, *flags):
-        if event.get("executable") and event["target"]["name"] == "rustv-portable-driver":
-            shutil.copy2(event["executable"], output)
-            return
-    raise RuntimeError("missing portable driver")
+def build_driver(output, env, host, stage):
+    """Compile the bootstrap directly for the host, even for a foreign SDK."""
+    command = ["rustc", "--edition=2021", "--target", host, "--crate-name", "rustv_portable_driver"]
+    linker = env.get("CARGO_TARGET_" + host.upper().replace("-", "_") + "_LINKER")
+    if linker:
+        command += ["-C", f"linker={linker}"]
+    if stage in ("seed", "stage1"):
+        command += ["--cfg", "portable_sdk", "-Copt-level=2", "-Cstrip=debuginfo"]
+        if stage == "stage1":
+            command += ["--cfg", "rv_scanner", "--cfg", "rv_prebuilt"]
+    elif stage != "bootstrap":
+        raise ValueError(f"unknown compiler stage {stage}")
+    # Keep the same cache policy as the rest of the host build. Separate
+    # the two compiler configurations even when they target the same host.
+    if env.get("CARGO_INCREMENTAL") == "1":
+        cache = BUILD / "portable-driver" / host / stage
+        command += ["-C", f"incremental={cache}"]
+    subprocess.run([*command, "bootstrap/compiler.rs", "-o", output], cwd=ROOT, env=env, check=True)
 
 
 def build_seed(seed, generated, env, host):
     """Use the Rust bootstrap to translate the portable seed's RustV digest."""
     bootstrap = generated / ("bootstrap" + SUFFIX)
-    build_driver(bootstrap, env, host, "--no-default-features")
+    build_driver(bootstrap, env, host, "bootstrap")
     translate = source_emitter(bootstrap, generated, env)
     translate("seed_digests", sdk_packages.SHA256_SOURCES, "emit-sync")
-    build_driver(seed, env, host, "--release")
+    build_driver(seed, env, host, "seed")
 
 
 def build_drivers(sdk, target, host, version, *, headless=False):
@@ -65,7 +76,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     env.pop("RUSTV_TARGET_DIR", None)
     env.pop("RUSTV_INCREMENTAL_DIR", None)
     seed = sdk / ("rustv0" + SUFFIX)
-    # Stable paths keep Cargo's tracking of the generated modules useful.
+    # Keep generated sources together for the importer and host libraries.
     generated = BUILD / "portable-generated" / host
     generated.mkdir(parents=True, exist_ok=True)
     build_seed(seed, generated, env, host)
@@ -73,8 +84,7 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     generate_frontend(translate)
     generate_library(generated, translate, headless=headless,
                      prepare_importer=lambda: install_importer(sdk, host, env))
-    build_driver(sdk / ("rustv1" + SUFFIX), env, host, "--release",
-                 "--no-default-features", "--features", "stage1")
+    build_driver(sdk / ("rustv1" + SUFFIX), env, host, "stage1")
     shutil.copy2(sdk / ("rustv1" + SUFFIX), sdk / ("rustv" + SUFFIX))
     return env
 

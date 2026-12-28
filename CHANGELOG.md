@@ -258,6 +258,7 @@
 
 ### Changed
 
+- The [portable SDK builder](tools/build_portable_sdk.py) compiles the bootstrap, seed and installed driver directly for the host. Only the full importer and library builds still use Cargo in this workflow.
 - Media, arithmetic and data compatibility checks now use native RustV programs. Run `make check-stamp` to compare clipped sprite tiles with a reference sampler.
 - Run `make check-bootstrap-fixtures` to compare catalog lookup, JSON parsing, compiler arguments, receipt digests, PPM decoding and light passes without Cargo. These checks now build from native RustV sources. The file watcher, path, cancellation, queue, worker pool and TLS integration tests also build from RustV. Run `make check-native-paths` for just the native path checks.
 - Run `make check-render-fixtures` to check Lantern polygon spans, mesh sampling, blending and pixel conversions without Cargo. The renderer and contact fixtures now use native RustV. The polygon tests check clipped adjacent triangles for overlapping or missing pixels.
