@@ -80,3 +80,23 @@ fn launch_plan(list<text> words, text usage,
     }
     ok(LaunchPlan(preview,optimize,selection,tail,tasks,replay,record,output,frame))
 }
+
+// A switch takes no operand. Reject a second occurrence even when the
+// remaining arguments would fail another check later.
+fn launch_flag(int count, text key, fn(int) -> bool matches) -> result<option<int>> {
+    let mut found = none::<int>();
+    for i in 0..count {
+        if matches(i) {
+            if is_some(found) { return err("duplicate "+key); }
+            found = some(i);
+        }
+    }
+    ok(found)
+}
+
+// Preserve the original positions of words on both sides of a switch.
+fn _launch_switch(list<text> words, list<int> indices, text key) -> result<(list<int>,bool)> {
+    let pos = launch_flag(list_len(indices),key,|i| words[indices[i]]==key)?;
+    let some(at) = pos else { return ok((indices,false)); };
+    ok(([for i in 0..list_len(indices) if i!=at { indices[i] }],true))
+}

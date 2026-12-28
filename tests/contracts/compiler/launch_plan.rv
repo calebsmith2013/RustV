@@ -84,3 +84,18 @@ fn test_launch_diagnostics() -> result<unit> {
         ok(())
     })
 }
+
+fn test_launch_switches() -> result<unit> {
+    trials(|n| {
+        let count = 1 + n%37;
+        let at = n%count;
+        let positions = [for i in 0..count { count-1-i }];
+        let words = [for i in 0..count { if i==at { "--flag" } else { int_text(i) } }];
+        let rest = [for i in positions if i!=at { i }];
+        test.equal(launch_flag(count,"--flag",|i| i==at),ok(some(at)));
+        test.equal(_launch_switch(words,positions,"--flag"),ok((rest,true)));
+        test.equal(_launch_switch(words,rest,"--flag"),ok((rest,false)));
+        test.equal(_launch_switch(words,[at,at],"--flag"),err("duplicate --flag"));
+        ok(())
+    })
+}

@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A selected directory and a bundled template can be opaque host values.
+// Parse only flags and exercise names as text. Create files after selection.
+use std text as utf8;
+
+enum NewProject<P,T> {
+    Plain(P,bool), Form(P,bool), Exercise(option<(text,P)>),
+    Catalog(bool), Lantern(P,T,bool,bool)
+}
+
+// Keep the seed's validation order. In particular --list precedes template
+// lookup, and a bad template takes precedence over duplicate demo flags.
+fn new_project<P,T>(list<text> words, text usage, text exercise_usage,
+                    fn(int) -> option<P> directory, fn(option<int>) -> result<T> template)
+        -> result<NewProject<P,T>> {
+    let count = list_len(words);
+    let first = if count==0 { "" } else { words[0] };
+    if first=="--exercise" {
+        if count==2 && words[1]=="--list" { return ok(NewProject::Exercise(none())); }
+        if count!=3 || words[1]=="" || utf8.starts_with(words[1],"-") {
+            return err(exercise_usage);
+        }
+        let some(root) = directory(2) else { return err(exercise_usage); };
+        return ok(NewProject::Exercise(some((words[1],root))));
+    }
+    if first=="--form" {
+        let web = count==3 && words[1]=="--web";
+        if count!=2 && !web { return err("usage: rustv new --form [--web] DIRECTORY"); }
+        let some(root) = directory(count-1) else { return err("expected a project directory"); };
+        return ok(NewProject::Form(root,web));
+    }
+    if first!="--lantern" {
+        let library = count==2 && first=="--lib";
+        if count!=1 && !library {
+            return err("usage: rustv new [--lib | --lantern | --form [--web] | --exercise NAME] DIRECTORY");
+        }
+        let some(root) = directory(count-1) else { return err("expected a project directory"); };
+        return ok(NewProject::Plain(root,library));
+    }
+    let tail = [for i in 1..count { i }];
+    let (options,show) = _launch_switch(words,tail,"--list")?;
+    if show {
+        let (rest,json) = _launch_switch(words,options,"--json")?;
+        if list_len(rest)!=0 { return err(usage); }
+        return ok(NewProject::Catalog(json));
+    }
+    let (values,index) = _launch_take(words,options,"--template")?;
+    let starter = template(index)?;
+    let (remaining,demo) = _launch_switch(words,values,"--with-demo")?;
+    let (paths,tests) = _launch_switch(words,remaining,"--with-tests")?;
+    if list_len(paths)!=1 { return err(usage); }
+    let some(root) = directory(paths[0]) else { return err(usage); };
+    ok(NewProject::Lantern(root,starter,demo,tests))
+}

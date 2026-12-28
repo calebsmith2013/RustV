@@ -2,24 +2,11 @@
 //! Create practice projects from the same offline data as the playground.
 use super::super::{sdk, spelling};
 use super::{starters, Result};
-use std::ffi::OsString;
 use std::path::Path;
 
-const USAGE: &str = "usage: rustv new --exercise --list | rustv new --exercise NAME DIRECTORY";
+pub(super) const USAGE: &str = "usage: rustv new --exercise --list | rustv new --exercise NAME DIRECTORY";
 
-pub(super) fn create(args: &[OsString]) -> Result<()> {
-    let selected = match args {
-        [option] if option == "--list" => None,
-        [name, dir]
-            if !name.is_empty()
-                && !name.as_encoded_bytes().starts_with(b"-")
-                && !dir.is_empty()
-                && !dir.as_encoded_bytes().starts_with(b"-") =>
-        {
-            Some((name.to_str().ok_or(USAGE)?, Path::new(dir)))
-        }
-        _ => return Err(USAGE.into()),
-    };
+pub(super) fn create(selected: Option<(&str, &Path)>) -> Result<()> {
     let manual = sdk::manual()?;
     let version = include_str!("../VERSION").trim();
     if manual.field("version")?.text()? != version {

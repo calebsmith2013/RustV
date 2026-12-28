@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn starter_case(list<text> words) -> result<NewProject<int,text>> {
+    new_project(words,"usage","exercise",
+        |i| {
+            if words[i]=="" || text_byte_at(words[i],0)==45 { return none(); }
+            some(i)
+        },
+        |index| {
+            let some(i) = index else { return ok("glow"); };
+            if words[i]=="bad" { return err("unknown"); }
+            ok(words[i])
+        })
+}
+
+fn test_project_forms() -> result<unit> {
+    trials(|n| {
+        let key = "exercise-"+int_text(n);
+        let dir = "project "+int_text(n);
+        let library = n%2==0;
+        let web = n%3==0;
+        let plain = if library { ["--lib",dir] } else { [dir] };
+        let NewProject::Plain(root,lib) = starter_case(plain)? else { return err("expected plain project"); };
+        test.equal((plain[root],lib),(dir,library));
+        let form = if web { ["--form","--web",dir] } else { ["--form",dir] };
+        let NewProject::Form(folder,browser) = starter_case(form)? else { return err("expected form"); };
+        test.equal((form[folder],browser),(dir,web));
+        let NewProject::Exercise(item) = starter_case(["--exercise",key,dir])? else { return err("expected lesson"); };
+        test.equal(item,some((key,2)));
+        let NewProject::Exercise(show) = starter_case(["--exercise","--list"])? else { return err("expected lessons"); };
+        test.expect(is_none(show),"list selected an exercise");
+        ok(())
+    })
+}
+
+fn test_project_templates() -> result<unit> {
+    trials(|n| {
+        let demo = (n & 1)!=0;
+        let tests = (n & 2)!=0;
+        let selected = (n & 4)!=0;
+        let mut words = ["--lantern"];
+        let name = "game "+int_text(n);
+        if tests { push(words,"--with-tests"); }
+        if n%3==0 { push(words,"out"); }
+        if selected { push(words,"--template"); push(words,name); }
+        if n%3==1 { push(words,"out"); }
+        if demo { push(words,"--with-demo"); }
+        if n%3==2 { push(words,"out"); }
+        let NewProject::Lantern(i,template,record,checks) = starter_case(words)? else {
+            return err("expected a Lantern starter");
+        };
+        test.equal((words[i],record,checks),("out",demo,tests));
+        test.equal(template,if selected { name } else { "glow" });
+        let output = if demo { ["--lantern","--json","--list"] } else { ["--lantern","--list"] };
+        let NewProject::Catalog(json) = starter_case(output)? else { return err("expected template list"); };
+        test.equal(json,demo);
+        ok(())
+    })
+}
+
+fn test_project_rejections() -> result<unit> {
+    trials(|n| {
+        let bad = ["","--","-invalid"][n%3];
+        for (words,message) in [
+            ([bad],"expected a project directory"),(["--form",bad],"expected a project directory"),
+            (["--exercise",bad,"out"],"exercise"),(["--exercise","id",bad],"exercise"),
+            (["--lantern",bad],"usage"),(["--lantern","--template"],"expected a value after --template"),
+            (["--lantern","--list","--template"],"usage"),
+            (["--lantern","--template","bad","--with-demo","--with-demo"],"unknown"),
+            (["--lantern","--list",bad,"--list"],"duplicate --list"),
+            (["--lantern","--list","--json","--json"],"duplicate --json"),
+            (["--lantern","--with-tests","--with-tests",bad],"duplicate --with-tests")
+        ] {
+            let err(issue) = starter_case(words) else { return err("accepted an invalid project"); };
+            test.equal(issue,message);
+        }
+        ok(())
+    })
+}

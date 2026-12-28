@@ -781,6 +781,16 @@ For multi-target builds and the installed packs checked by `doctor`, see [portab
 
 Run `python3 tests/sdk/sdk_commands.py build/rustv1`. To check actual installation and recovery after a bad checksum in a temporary prefix, pass the distribution directory as the second argument and set `RUSTV_TEST_RELEASE` if its version differs from the checkout.
 
+## Selecting a project starter
+
+`compiler/new_project.rv` selects the action for `new` before creating files.
+Keep directory and template operands in their native representation. Only
+the exercise name must be UTF-8. The Lantern catalog switch is checked
+before extracting the template. Resolve that template before validating
+demo and test switches. Compare output, file bytes and rejected requests
+with `python3 tests/stages/new_project.py`. Run `python3 tools/contracts.py
+compiler.new_project compiler.launch_plan --stage 2` for the option rules.
+
 ## Watching and playing
 
 `compiler/launch_plan.rv` selects the project, child arguments and artifacts for

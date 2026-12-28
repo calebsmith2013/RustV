@@ -150,72 +150,116 @@ Inspect the SDK
     )
 }
 
+#[cfg(rv_scanner)]
+use super::scanner::rv_NewProject as NewProject;
+
+#[cfg(not(rv_scanner))]
+#[allow(non_camel_case_types)]
+enum NewProject<P, T> {
+    v_Plain(P, bool),
+    v_Form(P, bool),
+    v_Exercise(Option<(String, P)>),
+    v_Catalog(bool),
+    v_Lantern(P, T, bool, bool),
+}
+
+type Start = NewProject<PathBuf, &'static starters::Starter>;
+
+fn directory(arg: &OsStr) -> Option<PathBuf> {
+    (!arg.is_empty() && !arg.as_encoded_bytes().starts_with(b"-")).then(|| PathBuf::from(arg))
+}
+
+#[cfg(rv_scanner)]
+fn project_start(args: &[OsString]) -> Result<Start> {
+    use super::scanner::{rv_new_project, RvList};
+    // Invalid UTF-8 cannot be a flag or an exercise name. Template
+    // diagnostics and all directory operations still use the native word.
+    let words = args.iter().map(|arg| arg.to_str().unwrap_or("").to_owned()).collect();
+    rv_new_project(
+        RvList::new(words), USAGE.into(), exercises::USAGE.into(),
+        |i| directory(&args[i as usize]),
+        |i| starters::find(i.map_or(OsStr::new("glow"), |i| args[i as usize].as_os_str())),
+    )
+}
+
+#[cfg(not(rv_scanner))]
+fn project_start(args: &[OsString]) -> Result<Start> {
+    let dir = |path: &OsStr| directory(path).ok_or_else(|| "expected a project directory".to_owned());
+    match args.first().and_then(|key| key.to_str()) {
+        Some("--form") => match &args[1..] {
+            [path] => Ok(Start::v_Form(dir(path)?, false)),
+            [flag, path] if flag == "--web" => Ok(Start::v_Form(dir(path)?, true)),
+            _ => Err("usage: rustv new --form [--web] DIRECTORY".into()),
+        },
+        Some("--exercise") => match &args[1..] {
+            [option] if option == "--list" => Ok(Start::v_Exercise(None)),
+            [name, path] if !name.is_empty() && !name.as_encoded_bytes().starts_with(b"-") => {
+                let name = name.to_str().ok_or(exercises::USAGE)?;
+                let root = directory(path).ok_or(exercises::USAGE)?;
+                Ok(Start::v_Exercise(Some((name.to_owned(), root))))
+            }
+            _ => Err(exercises::USAGE.into()),
+        },
+        Some("--lantern") => {
+            let mut options = args[1..].to_vec();
+            if flag(&mut options, "--list")? {
+                let json = flag(&mut options, "--json")?;
+                if !options.is_empty() { return Err(USAGE.into()); }
+                return Ok(Start::v_Catalog(json));
+            }
+            let name = option(&mut options, "--template")?.unwrap_or_else(|| "glow".into());
+            let starter = starters::find(&name)?;
+            let demo = flag(&mut options, "--with-demo")?;
+            let tests = flag(&mut options, "--with-tests")?;
+            let [path] = options.as_slice() else { return Err(USAGE.into()); };
+            Ok(Start::v_Lantern(directory(path).ok_or(USAGE)?, starter, demo, tests))
+        }
+        _ => match args {
+            [path] => Ok(Start::v_Plain(dir(path)?, false)),
+            [flag, path] if flag == "--lib" => Ok(Start::v_Plain(dir(path)?, true)),
+            _ => Err("usage: rustv new [--lib | --lantern | --form [--web] | --exercise NAME] DIRECTORY".into()),
+        },
+    }
+}
+
 pub(super) fn new(args: &[OsString]) -> Result<()> {
-    if args.first().is_some_and(|arg| arg == "--form") {
-        let (path, web) = match &args[1..] {
-            [dir] => (dir, false),
-            [flag, dir] if flag == "--web" => (dir, true),
-            _ => return Err("usage: rustv new --form [--web] DIRECTORY".into()),
-        };
-        if path.is_empty() || path.as_encoded_bytes().starts_with(b"-") {
-            return Err("expected a project directory".into());
+    match project_start(args)? {
+        Start::v_Plain(root, lib) => {
+            let dir = root.as_path();
+            if lib {
+                starters::create(dir, vec![
+                    ("lib.rv", b"fn double(int value) -> int {\n    return value * 2;\n}\n"),
+                    ("lib_test.rv", b"use std test;\n\nfn test_double() {\n    test.equal(double(21), 42);\n}\n"),
+                ])?;
+                println!("Check with rustv check --lib {dir:?}\nRun tests with rustv test {dir:?}");
+            } else {
+                starters::create(dir, vec![("main.rv", b"fn main() {\n    print(\"Hello, RustV!\");\n}\n")])?;
+                println!("Run with rustv run {dir:?}");
+            }
         }
-        let dir = Path::new(path);
-        starters::create_form(dir, web)?;
-        println!("In {dir:?}, edit with rustv run designer and start the app with rustv run.");
-        if web {
-            println!("Open the local address printed by the server. The visual editor needs Lantern.");
-        } else {
-            println!("The desktop app and visual editor use the Lantern SDK.");
+        Start::v_Form(dir, web) => {
+            starters::create_form(&dir, web)?;
+            println!("In {dir:?}, edit with rustv run designer and start the app with rustv run.");
+            if web {
+                println!("Open the local address printed by the server. The visual editor needs Lantern.");
+            } else {
+                println!("The desktop app and visual editor use the Lantern SDK.");
+            }
         }
-        return Ok(());
+        Start::v_Exercise(selected) => exercises::create(
+            selected.as_ref().map(|(name, path)| (name.as_str(), path.as_path())),
+        )?,
+        Start::v_Catalog(json) => {
+            if json { starters::list_json(); } else { starters::list(); }
+        }
+        Start::v_Lantern(project, starter, demo, tests) => {
+            create_lantern(&project, starter, demo, tests)?;
+        }
     }
-    if args.first().is_some_and(|arg| arg == "--exercise") {
-        return exercises::create(&args[1..]);
-    }
-    if args.first().is_none_or(|arg| arg != "--lantern") {
-        let (path, lib) = match args {
-            [dir] => (dir, false),
-            [flag, dir] if flag == "--lib" => (dir, true),
-            _ => return Err("usage: rustv new [--lib | --lantern | --form [--web] | --exercise NAME] DIRECTORY".into()),
-        };
-        if path.is_empty() || path.as_encoded_bytes().starts_with(b"-") {
-            return Err("expected a project directory".into());
-        }
-        let dir = Path::new(path);
-        if lib {
-            starters::create(dir, vec![
-                ("lib.rv", b"fn double(int value) -> int {\n    return value * 2;\n}\n"),
-                ("lib_test.rv", b"use std test;\n\nfn test_double() {\n    test.equal(double(21), 42);\n}\n"),
-            ])?;
-            println!("Check with rustv check --lib {dir:?}\nRun tests with rustv test {dir:?}");
-        } else {
-            starters::create(dir, vec![("main.rv", b"fn main() {\n    print(\"Hello, RustV!\");\n}\n")])?;
-            println!("Run with rustv run {dir:?}");
-        }
-        return Ok(());
-    }
-    let mut options = args[1..].to_vec();
-    if flag(&mut options, "--list")? {
-        let json = flag(&mut options, "--json")?;
-        if !options.is_empty() {
-            return Err(USAGE.into());
-        }
-        if json {
-            starters::list_json();
-        } else {
-            starters::list();
-        }
-        return Ok(());
-    }
-    let name = option(&mut options, "--template")?.unwrap_or_else(|| "glow".into());
-    let starter = starters::find(&name)?;
-    let demo = flag(&mut options, "--with-demo")?;
-    let tests = flag(&mut options, "--with-tests")?;
-    if options.len() != 1 || options[0].is_empty() || options[0].as_encoded_bytes().starts_with(b"-") {
-        return Err(USAGE.into());
-    }
-    let project = Path::new(&options[0]);
+    Ok(())
+}
+
+fn create_lantern(project: &Path, starter: &starters::Starter, demo: bool, tests: bool) -> Result<()> {
     starter.create(project, demo, tests)?;
     let replay = if demo {
         format!(" --replay {:?}", project.join("demo.json"))
@@ -238,6 +282,14 @@ pub(super) fn new(args: &[OsString]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(rv_scanner)]
+fn flag(args: &mut Vec<OsString>, key: &str) -> Result<bool> {
+    let pos = super::scanner::rv_launch_flag(args.len() as u64, key.into(), |i| args[i as usize] == key)?;
+    if let Some(i) = pos { args.remove(i as usize); }
+    Ok(pos.is_some())
+}
+
+#[cfg(not(rv_scanner))]
 fn flag(args: &mut Vec<OsString>, key: &str) -> Result<bool> {
     let count = args.len();
     args.retain(|arg| arg != key);

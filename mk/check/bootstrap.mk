@@ -633,6 +633,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	done
 	python3 tests/sdk/launch.py
 	python3 tests/stages/launch_plan.py
+	python3 tests/stages/new_project.py
 	python3 tests/compiler/projects.py
 	python3 tests/sdk/package_namespaces.py
 	python3 tests/library/library_archive.py
