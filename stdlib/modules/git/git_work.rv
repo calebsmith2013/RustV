@@ -67,55 +67,9 @@ fn config_name(PathBuf file) -> Arc<[u8]> {
     raw
 }
 
-// Registry paths and the executable search path are sources of names only.
-#[cfg(windows)]
-fn config_registry(bool user, text key) -> option<PathBuf> {
-    use std::{ffi::{c_void, OsString}, os::windows::ffi::OsStringExt};
-    #[link(name = "advapi32")]
-    unsafe extern "system" {
-        // Request a terminated REG_SZ in a caller-owned UTF-16 buffer.
-        fn RegGetValueW(
-            *mut c_void root, *const u16 subkey, *const u16 name,
-            u32 flags, *mut u32 kind, *mut c_void data, *mut u32 size,
-        ) -> i32;
-    }
-    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
-    let root = if user { 0x80000001u32 } else { 0x80000002u32 };
-    let key = wide(&key);
-    let name = wide("InstallLocation");
-    let mut data = vec![0u16; 32768];
-    let mut size = (data.len() * 2) as u32;
-    // The predefined HKEY constants are sign-extended LONG values. On
-    // failure, including insufficient space, do not use a partial path.
-    let code = unsafe {
-        RegGetValueW(root as i32 as isize as *mut c_void, key.as_ptr(), name.as_ptr(), 2,
-            ptr::null_mut(), data.as_mut_ptr().cast(), &mut size)
-    };
-    if code != 0 || size % 2 != 0 { return none(); }
-    let units = data.get(..size as usize / 2)?;
-    let end = units.iter().position(|c| *c == 0)?;
-    let dir = PathBuf::from(OsString::from_wide(&units[..end]));
-    (end > 0 && dir.is_dir()).then_some(dir)
-}
-
-// Read Windows installation and home locations as native paths. RustV
-// determines which file wins at each level of the configuration.
-#[cfg(windows)]
-fn config_platform(&str filename) -> (option<PathBuf>, option<PathBuf>) {
-    let drive_home = std::env::var_os("HOMEDRIVE").and_then(|mut drive| {
-        drive.push(std::env::var_os("HOMEPATH")?);
-        some(PathBuf::from(drive))
-    });
-    let roots = rustv::rv__git_installations(|image| {
-        std::env::split_paths(&std::env::var_os("PATH")?)
-            .find(|dir| !dir.as_os_str().is_empty() && dir.join(&image).is_file())
-    }, |dir| some((dir.parent()?.to_path_buf(), dir.file_name()?.to_str()?.to_owned())), config_registry);
-    let system = rustv::rv__git_system_file(roots, filename.into(), |dir, name| dir.join(name), |file| file.is_file());
-    (system, drive_home)
-}
-
 // git_repository_open does not use the OPEN_FROM_ENV configuration overrides.
-fn config_locations() -> result<(option<PathBuf>, rustv::RvList<PathBuf>, rustv::RvList<PathBuf>), Error> {
+fn config_locations(bool attributes) -> result<(option<PathBuf>, rustv::RvList<PathBuf>,
+    rustv::RvList<PathBuf>, option<PathBuf>), Error> {
     #[cfg(unix)]
     {
         unsafe extern "C" {
@@ -129,12 +83,50 @@ fn config_locations() -> result<(option<PathBuf>, rustv::RvList<PathBuf>, rustv:
         }
     }
     #[cfg(windows)]
-    let (system, profile) = config_platform("gitconfig");
+    let registry = |hive: u64, key: String, value: String| -> Option<PathBuf> {
+        use std::{ffi::{c_void, OsString}, os::windows::ffi::OsStringExt};
+        #[link(name = "advapi32")]
+        unsafe extern "system" {
+            // Request a terminated REG_SZ in a caller-owned UTF-16 buffer.
+            fn RegGetValueW(
+                *mut c_void root, *const u16 subkey, *const u16 name,
+                u32 flags, *mut u32 kind, *mut c_void data, *mut u32 size,
+            ) -> i32;
+        }
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
+        let key = wide(&key);
+        let name = wide(&value);
+        let mut data = vec![0u16; 32768];
+        let mut size = (data.len() * 2) as u32;
+        // The predefined HKEY constants are sign-extended LONG values. On
+        // failure, including insufficient space, do not use a partial path.
+        let code = unsafe {
+            RegGetValueW(hive as i32 as isize as *mut c_void, key.as_ptr(), name.as_ptr(), 2,
+                ptr::null_mut(), data.as_mut_ptr().cast(), &mut size)
+        };
+        if code != 0 { return none(); }
+        let end = rustv::rv__git_registry_units(size as u64, data.len() as u64,
+            |i| data[i as usize] as u64)?;
+        some(PathBuf::from(OsString::from_wide(&data[..end as usize])))
+    };
     #[cfg(not(windows))]
-    let (system, profile) = (none(), none());
-    ok(rustv::rv__git_defaults(cfg!(windows), system, profile,
+    let registry = |_: u64, _: String, _: String| -> Option<PathBuf> { None };
+    let installations = || rustv::rv__git_installations(|image| {
+        std::env::split_paths(&std::env::var_os("PATH")?)
+            .find(|dir| !dir.as_os_str().is_empty() && dir.join(&image).is_file())
+    }, |dir| some((dir.parent()?.to_path_buf(), dir.file_name()?.to_str()?.to_owned())),
+        |user, key| rustv::rv__git_registered(user, key, registry, |dir| dir.is_dir()));
+    let (system, profile, patterns) = rustv::rv__git_platform(cfg!(windows), attributes, installations,
+        |key| std::env::var_os(key).map(PathBuf::from),
+        |drive, folder| {
+            let mut prefix = drive.into_os_string();
+            prefix.push(folder);
+            PathBuf::from(prefix)
+        }, |dir, name| dir.join(name), |file| file.is_file());
+    let (home, files, dirs) = rustv::rv__git_defaults(cfg!(windows), system, profile,
         |key| std::env::var_os(key).filter(|dir| !dir.is_empty()).map(PathBuf::from),
-        |dir, name| dir.join(name), |dir| dir.is_dir(), |file| file.is_file()))
+        |dir, name| dir.join(name), |dir| dir.is_dir(), |file| file.is_file());
+    ok((home, files, dirs, patterns))
 }
 
 // Resolve the checkout pointer relative to its registration.
@@ -200,7 +192,7 @@ impl Repository {
         let root = self.workdir()?;
         let config = self.config().ok()?;
         let fold = rustv::rv__config_ignore_case(config.clone());
-        let (home, _, dirs) = config_locations().ok()?;
+        let (home, _, dirs, system) = config_locations(status).ok()?;
         let home = home.map(config_name);
         let bases = rustv::RvList::new(dirs.into_vec().into_iter().map(config_name).collect());
         let global_file = |key: &str, name: &[u8]| -> Option<Option<Arc<[u8]>>> {
@@ -213,10 +205,6 @@ impl Repository {
             }
         };
         if status {
-            #[cfg(windows)]
-            let system = config_platform("gitattributes").0;
-            #[cfg(not(windows))]
-            let system = some(PathBuf::from("/etc/gitattributes"));
             if let some(path) = system {
                 if let some(data) = optional_file(path, "expected system Git attributes").ok()? {
                     attributes.defaults.push(data);

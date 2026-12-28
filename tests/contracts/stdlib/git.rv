@@ -3188,6 +3188,70 @@ fn test_git_configured_tracking() -> result<unit> {
 }
 
 
+fn test_git_registry_units() -> result<unit> {
+    trials(|n| {
+        let stop = 1+n%127;
+        let size = 2*(stop+1);
+        let probe = |i| if i==stop { 0 } else { 0xd800 };
+        test.equal(_git_registry_units(size,stop+1,probe),some(stop));
+        test.equal(_git_registry_units(size,stop,probe),none::<int>());
+        test.equal(_git_registry_units(size-2,stop+1,probe),none::<int>());
+        test.equal(_git_registry_units(size+1,stop+2,probe),none::<int>());
+        test.equal(_git_registry_units(size,stop+1,|i| 0),none::<int>());
+        test.equal(_git_registry_units(2,1,|i| 0),none::<int>());
+        test.equal(_git_registry_units(65538,32768,probe),none::<int>());
+        let alt = path("git"+int_text(n));
+        let read = |hive,key,value| {
+            if hive==0x80000001 && key=="key" && value=="InstallLocation" { some(alt) } else { none() }
+        };
+        test.equal(_git_registered(true,"key",read,|dir| dir==alt),some(alt));
+        test.equal(_git_registered(true,"key",read,|dir| false),none::<path>());
+        test.equal(_git_registered(false,"key",read,|dir| true),none::<path>());
+        test.equal(_git_registered(false,"other",|hive,key,value| {
+            if hive==0x80000002 && key=="other" { some(alt) } else { none() }
+        },|dir| true),some(alt));
+        ok(())
+    })
+}
+
+fn test_git_platform() -> result<unit> {
+    trials(|n| {
+        let root = path("kit"+int_text(n));
+        let drive = path("D:");
+        let home = path("folder");
+        let profile = path("combined");
+        let conf = path("config");
+        let attr = path("attributes");
+        let env = |key| match key {
+            "HOMEDRIVE" { some(drive) }
+            "HOMEPATH" { some(home) }
+            _ { none() }
+        };
+        let pair = |a,b| if a==drive && b==home { profile } else { root };
+        let join = |dir,name| {
+            if dir==root && name=="etc/gitconfig" { return conf; }
+            if dir==root && name=="mingw64/etc/gitattributes" { return attr; }
+            root
+        };
+        let exists = |file| file==attr || file==conf;
+        let missing = none::<path>();
+        test.equal(_git_platform(true,true,|| [root],env,pair,join,exists),
+                   (some(conf),some(profile),some(attr)));
+        test.equal(_git_platform(true,false,|| [root],env,pair,join,exists),
+                   (some(conf),some(profile),missing));
+        test.equal(_git_platform(true,true,|| [root],|key| none(),pair,join,|file| false),
+                   (missing,missing,missing));
+        test.equal(_git_platform(true,true,|| [root],|key| {
+            if key=="HOMEDRIVE" { some(drive) } else { none() }
+        },pair,join,exists),(some(conf),missing,some(attr)));
+        test.equal(_git_platform(false,true,|| [root],env,pair,join,exists),
+                   (missing,missing,some(path("/etc/gitattributes"))));
+        test.equal(_git_platform(false,false,|| [root],env,pair,join,exists),
+                   (missing,missing,missing));
+        ok(())
+    })
+}
+
 fn test_git_installations() -> result<unit> {
     trials(|n| {
         let root = path("installation/"+int_text(n));

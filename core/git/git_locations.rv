@@ -95,3 +95,47 @@ fn _git_defaults(bool windows, option<path> system, option<path> drive_home,
     }
     (list_first(homes),files,locations)
 }
+
+// RegGetValueW reports bytes including the terminating UTF-16 code unit.
+// Bound the scan to the returned span. Windows paths may contain unpaired
+// surrogates, so keep their native units until the OS constructs the path.
+fn _git_registry_units(int size, int capacity, fn(int) -> int unit_at) -> option<int> {
+    if size<4 || size%2!=0 || size/2>capacity { return none(); }
+    for index in 0..size/2 {
+        if unit_at(index)==0 {
+            if index==0 { return none(); }
+            return some(index);
+        }
+    }
+    none()
+}
+
+// The Git for Windows uninstaller records a directory under each hive.
+// A stale record must not mask a later, usable installation.
+fn _git_registered(bool user, text key, fn(int,text,text) -> option<path> read,
+                   fn(path) -> bool directory) -> option<path> {
+    let hive = if user { 0x80000001 } else { 0x80000002 };
+    let root = read(hive,key,"InstallLocation")?;
+    if !directory(root) { return none(); }
+    some(root)
+}
+
+// Search once for installation roots, even when a checkout also needs
+// system attributes. Unix never requests drive paths or registry data.
+fn _git_platform(bool windows, bool attributes, fn() -> list<path> installations,
+                 fn(text) -> option<path> env, fn(path,path) -> path concatenate,
+                 fn(path,text) -> path child, fn(path) -> bool exists)
+                 -> (option<path>,option<path>,option<path>) {
+    if !windows {
+        let file = if attributes { some(path("/etc/gitattributes")) } else { none() };
+        return (none(),none(),file);
+    }
+    let mut profile = none::<path>();
+    if let some(drive) = env("HOMEDRIVE") {
+        if let some(folder) = env("HOMEPATH") { profile=some(concatenate(drive,folder)); }
+    }
+    let roots = installations();
+    let config = _git_system_file(roots,"gitconfig",child,exists);
+    let file = if attributes { _git_system_file(roots,"gitattributes",child,exists) } else { none() };
+    (config,profile,file)
+}
