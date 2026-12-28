@@ -1815,6 +1815,14 @@ at the 255-byte UTF-8 limit.
 python3 tools/contracts.py stdlib.lora --stage 2 --cases 192 --seed 1463137
 ```
 
+Run `python3 tools/contracts.py stdlib.vision stdlib.transformer --stage 2 --from-input 0 --cases 24`.
+The [image tests](../tests/contracts/stdlib/vision.rv) check a two-pixel
+ramp, a crop with discarded margins and the difference between
+four- and eight-neighbor connectivity. They also report an error from
+the final partial tile. The decoder trials fork a shared prompt, compare
+each branch with fresh scores and check the first maximum at each
+greedy step. A full cache must stay usable after a rejected append.
+
 Run `python3 tools/contracts.py stdlib.transformer --stage 2 --cases 1024 --seed 908485`
 for the [decoder properties](../tests/contracts/stdlib/transformer.rv).
 They check generation length, stop tokens, per-class loss and optimizer

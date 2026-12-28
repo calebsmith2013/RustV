@@ -39,7 +39,25 @@ fn test_vision_planes() -> result<unit> {
     test.expect(eye_near(t.data(v.denormalize(centered,means,scales)?),t.data(batch)),"restore");
     let extremes = t.create([1,1,1,3],[-0.1f64,0.5f64,1.1f64])?;
     test.equal(v.rgba(extremes,0,v.Channels::RGB)?,hex"0080ffff");
-    ok(())
+    trials(|n| {
+        let r = n%256;
+        let g = draw(n,0)%256;
+        let b = draw(n,1)%256;
+        let bg = (r<<16)|(g<<8)|b;
+        let data = option_ok_or(buf.from_octets([b,r,g,255,g,b,r,0]),"two pixels")?;
+        let expected = option_ok_or(buf.from_octets([b,r,g,255,r,g,b,255]),"composite")?;
+        let config = v.plan(2,1,2,1,v.Fit::Stretch)?;
+        let rgb = v.prepare(data,config,v.Channels::RGB,v.Filter::Nearest,bg)?;
+        let bgr = v.prepare(data,config,v.Channels::BGR,v.Filter::Nearest,bg)?;
+        test.equal(v.rgba(rgb,0,v.Channels::RGB)?,expected);
+        test.equal(v.rgba(bgr,0,v.Channels::BGR)?,expected);
+        for i in 0..3 { test.equal(v.plane(rgb,0,i)?,v.plane(bgr,0,2-i)?); }
+        let normalized = v.normalize(rgb,means,scales)?;
+        let restored = v.denormalize(normalized,means,scales)?;
+        test.equal(v.rgba(restored,0,v.Channels::RGB)?,expected);
+        test.expect(is_err(v.plane(normalized,0,3)),"fourth RGB channel");
+        ok(())
+    })
 }
 
 fn test_vision_fit() -> result<unit> {
@@ -68,7 +86,28 @@ fn test_vision_fit() -> result<unit> {
     let values = v.restore(t.filled([65536,1],1f64)?,narrow,v.Filter::Area,0f64)?;
     test.equal(t.at(values,[0,32767]),some(1f64/65536f64));
     test.equal(t.at(values,[0,32768]),some(0f64));
-    ok(())
+    trials(|n| {
+        let side = 1+n%9;
+        let margin = 1+draw(n,0)%5;
+        let width = side+2*margin;
+        let crop = v.plan(width,side,side,side,v.Fit::Cover)?;
+        let middle = eye_box(margin,0,side,side);
+        let display = eye_box(0,0,side,side);
+        test.equal(v.project(crop,middle)?,some(display));
+        test.equal(v.unproject(crop,display)?,some(middle));
+        test.equal(v.project(crop,eye_box(0,0,margin,side))?,none());
+        test.equal(v.project(crop,eye_box(side+margin,0,margin,side))?,none());
+        let patch = t.create([side,side],[for i in 0..side*side { math.real(i) }])?;
+        let image = v.restore(patch,crop,v.Filter::Nearest,-1f64)?;
+        test.equal(t.shape(image),[side,width]);
+        for i,value in t.data(image) {
+            let col = i%width;
+            let wanted = if col<margin || col>=margin+side { -1f64 }
+                         else { math.real(i/width*side+col-margin) };
+            test.equal(value,wanted);
+        }
+        ok(())
+    })
 }
 
 fn test_vision_sampling() -> result<unit> {
@@ -92,7 +131,29 @@ fn test_vision_sampling() -> result<unit> {
     let plan = v.plan(2,1,1,1,v.Fit::Stretch)?;
     let alpha = v.prepare(transparent,plan,v.Channels::RGB,v.Filter::Area,0x0000ff)?;
     test.equal(v.rgba(alpha,0,v.Channels::RGB)?,hex"4000bfff");
-    ok(())
+    trials(|n| {
+        // Linear interpolation of a two-pixel ramp clamps at its ends.
+        let width = 1+n%23;
+        let ramp = t.create([1,1,2,1],[0f64,1f64])?;
+        let output = v.resize(ramp,width,1,v.Filter::Bilinear)?;
+        test.equal(t.shape(output),[1,1,width,1]);
+        for i,value in t.data(output) {
+            let pos = math.real(2*i+1)/math.real(width)-0.5f64;
+            let want = if pos<0f64 { 0f64 } else if pos>1f64 { 1f64 } else { pos };
+            test.close64(value,want,2e-12f64);
+        }
+        let red = draw(n,0)%256;
+        let sample = option_ok_or(buf.from_octets([red,0,0,255,0,0,0,255]),"sample pair")?;
+        let down = v.plan(2,1,1,1,v.Fit::Stretch)?;
+        let mean = v.prepare(sample,down,v.Channels::RGB,v.Filter::Area,0)?;
+        let pixel_mean = option_ok_or(buf.from_octets([(red+1)/2,0,0,255]),"rounded red")?;
+        test.equal(v.rgba(mean,0,v.Channels::RGB)?,pixel_mean);
+        let red_plane = v.plane(mean,0,0)?;
+        test.close64(t.data(red_plane)[0],math.real(red)/510f64,1e-13f64);
+        let backmap = v.restore(red_plane,down,v.Filter::Nearest,0f64)?;
+        test.equal(t.data(backmap),[t.data(red_plane)[0];2]);
+        ok(())
+    })
 }
 
 fn test_vision_detection() -> result<unit> {
@@ -129,7 +190,29 @@ fn test_vision_detection() -> result<unit> {
     let tie = v.assign([best],[v.Target(a,0),v.Target(a,0)],1f64)?;
     test.equal(tie[0].target,0);
     test.equal(v.assign([side],[v.Target(eye_box(5,5,1,1),0)],0f64)?,[]);
-    ok(())
+    trials(|n| {
+        let width = 2+n%21;
+        let offset = 1+draw(n,0)%(width-1);
+        let left = eye_box(0,0,width,1);
+        let right = eye_box(offset,0,width,1);
+        let ratio = math.real(width-offset)/math.real(width+offset);
+        test.close64(v.iou(left,right)?,ratio,1e-13f64);
+        let plan = v.plan(2*width,1,2*width,1,v.Fit::Stretch)?;
+        let coordinates = t.from_rows([[0f64,0f64,math.real(width),1f64],
+            [math.real(offset),0f64,math.real(width+offset),1f64]])?;
+        let confidences = t.from_rows([[0.75f64,0.75f64],[0.5f64,0f64]])?;
+        let candidates = v.detections(plan,coordinates,confidences,0.5f64)?;
+        let high = v.Detection(left,0,0.75f64);
+        let low = v.Detection(right,0,0.5f64);
+        test.equal(candidates,[high,low]);
+        test.equal(v.nms(candidates,ratio,2,true)?,[high,low]);
+        test.equal(v.nms(candidates,ratio/2f64,2,true)?,[high]);
+        let pairs = v.assign(candidates,[v.Target(right,0)],ratio)?;
+        test.equal(list_len(pairs),1);
+        test.equal((pairs[0].detection,pairs[0].target),(0,0));
+        test.close64(pairs[0].overlap,ratio,1e-13f64);
+        ok(())
+    })
 }
 
 fn test_vision_regions() -> result<unit> {
@@ -150,7 +233,25 @@ fn test_vision_regions() -> result<unit> {
     let full = v.components(mask,0f64,1,false)?;
     test.equal(full[0].area,16);
     test.equal((full[0].x,full[0].y),(2f64,2f64));
-    ok(())
+    trials(|n| {
+        let side = 2+n%14;
+        let cutoff = math.real(1+draw(n,0)%16)/16f64;
+        let diagonal = t.create([side,side],[for i in 0..side*side {
+            if i/side==i%side { cutoff } else { 0f64 }
+        }])?;
+        let dots = v.components(diagonal,cutoff,1,false)?;
+        test.equal(list_len(dots),side);
+        for i,dot in dots {
+            test.equal((dot.area,dot.region,dot.peak),(1,eye_box(i,i,1,1),cutoff));
+            test.equal((dot.x,dot.y),(math.real(i)+0.5f64,math.real(i)+0.5f64));
+        }
+        let line = v.components(diagonal,cutoff,side,true)?;
+        test.equal(list_len(line),1);
+        test.equal((line[0].area,line[0].region),(side,eye_box(0,0,side,side)));
+        test.equal(v.components(diagonal,cutoff,side+1,true)?,[]);
+        test.equal(v.components(diagonal,cutoff,2,false)?,[]);
+        ok(())
+    })
 }
 
 fn test_vision_invalid() -> result<unit> {
@@ -190,7 +291,37 @@ fn test_vision_invalid() -> result<unit> {
     test.expect(is_err(v.rgba(x,1,v.Channels::Gray)) && is_err(v.rgba(x,0,v.Channels::RGB)) &&
         is_err(v.plane(x,0,1)) && is_err(v.plane(y,1,1)) && is_err(v.restore(y,p,v.Filter::Nearest,0f64))
         && is_err(v.restore(t.filled([3,2],0f64)?,p,v.Filter::Area,nan)),"invalid maps");
-    ok(())
+    trials(|n| {
+        let width = 1+n%15;
+        let height = 1+draw(n,0)%7;
+        let plan = v.plan(width,height,width,height,v.Fit::Stretch)?;
+        let count = width*height*4;
+        let data = sample_bytes(n,count+1);
+        let exact = v.prepare(data[..count],plan,v.Channels::Gray,v.Filter::Nearest,0)?;
+        test.equal(t.shape(exact),[1,height,width,1]);
+        for len in [count-1,count+1] {
+            test.expect(is_err(v.prepare(data[..len],plan,v.Channels::Gray,v.Filter::Nearest,0)),
+                        "RGBA length mismatch");
+        }
+        test.expect(is_err(v.normalize(exact,[0f64],[0f64])),"zero channel scale");
+        test.expect(is_err(v.denormalize(exact,[0f64,1f64],[1f64,1f64])),"two scales on one plane");
+        test.expect(is_err(v.plane(exact,1,0)) && is_err(v.rgba(exact,1,v.Channels::Gray)),
+                    "missing batch");
+        test.expect(is_err(v.resize(exact,width,0,v.Filter::Area)),"empty resize");
+        let wrong = t.filled([height,width+1],0f64)?;
+        test.expect(is_err(v.restore(wrong,plan,v.Filter::Nearest,0f64)),"oversized plane");
+        let flat = eye_box(width-1,0,0,height);
+        let hit = v.Detection(flat,n,1f64);
+        test.expect(is_err(v.iou(flat,good)) && is_err(v.project(plan,flat)) &&
+                    is_err(v.unproject(plan,flat)),"zero area");
+        test.expect(is_err(v.nms([hit],1f64,1,true)) &&
+                    is_err(v.assign([],[v.Target(flat,n)],1f64)),"flat detection or target");
+        let extra = t.filled([2+draw(n,1)%4,1],0f64)?;
+        test.expect(is_err(v.detections(plan,boxes,extra,0f64)),"extra score rows");
+        let mask = t.filled([height,width],1f64)?;
+        test.expect(is_err(v.components(mask,1f64,0,n%2==0)),"zero region limit");
+        ok(())
+    })
 }
 
 fn test_vision_color_roundtrips() -> result<unit> {
@@ -319,7 +450,30 @@ fn test_vision_hollow_sprite() -> result<unit> {
     test.equal(t.data(dots),[127f64/255f64,0f64,1f64,1f64]);
     test.equal(t.data(v.segment(dots,0.4f64,2,false)?.labels),[0f64,0f64,1f64,1f64]);
     test.expect(is_err(v.alpha(b"",0,1)) && is_err(v.alpha(b"ab",1,1)),"invalid opacity plane");
-    ok(())
+    trials(|n| {
+        let side = 5+2*(n%5);
+        let edge = 4*(side-1);
+        let mut pixels = list<int>();
+        let center = side*side/2;
+        for i in 0..side*side {
+            let border = i<side || i>=side*(side-1) || i%side==0 || i%side==side-1;
+            list_extend(pixels,[n%256,0,255,if border || i==center { 255 } else { 0 }]);
+        }
+        let bytes = option_ok_or(buf.from_octets(pixels),"square sprite")?;
+        let mask = v.alpha(bytes,side,side)?;
+        let found = v.segment(mask,1f64,1,n%2==0)?;
+        test.equal(found.regions,v.components(mask,1f64,1,n%2==0)?);
+        test.equal(list_len(found.regions),2);
+        test.equal((found.regions[0].area,found.regions[1].area),(edge,1));
+        let frame = v.segment(mask,1f64,edge,true)?;
+        test.equal(list_len(frame.regions),1);
+        for i,value in t.data(frame.labels) {
+            let expected = if i==center { 0f64 } else { t.data(mask)[i] };
+            test.equal(value,expected);
+        }
+        test.equal(v.segment(mask,1f64,edge+1,true)?.regions,[]);
+        ok(())
+    })
 }
 
 fn test_vision_translucent_edges() -> result<unit> {
@@ -339,7 +493,23 @@ fn test_vision_translucent_edges() -> result<unit> {
         is_ok(v.straight_rgba(dst,2)) || is_ok(v.straight_rgba(t.filled([1,1,1,3],1f64)?,0)) ||
         is_ok(v.premultiply(rgba,~0,2)) || is_ok(v.premultiply(rgba,2,0)) ||
         is_ok(v.premultiply(rgba,1,1)) { return err("alpha range checks"); }
-    ok(())
+    trials(|n| {
+        let rgb = [n%256,draw(n,0)%256,draw(n,1)%256];
+        let mut source = rgb;
+        let opacity = 2*(1+draw(n,2)%127);
+        list_extend(source,[opacity,255-rgb[0],255-rgb[1],255-rgb[2],0]);
+        let data = option_ok_or(buf.from_octets(source),"edge pixels")?;
+        let colors = v.premultiply(data,2,1)?;
+        let mid = v.resize(colors,3,1,v.Filter::Bilinear)?;
+        let result = v.straight_rgba(mid,0)?;
+        test.equal(buf.len(result),12);
+        test.equal(result[..4],data[..4]);
+        test.equal(result[4..7],data[..3]);
+        test.equal(result[7],opacity/2);
+        test.equal(result[8..],hex"00000000");
+        test.expect(is_err(v.straight_rgba(mid,1)),"second image");
+        ok(())
+    })
 }
 
 fn test_vision_tiled_layers() -> result<unit> {
@@ -381,5 +551,24 @@ fn test_vision_tiled_errors() -> result<unit> {
         ok(a)
     });
     if stopped != err("last tile") { return err("lost tile failure"); }
-    ok(())
+    trials(|n| {
+        let side = 2+n%7;
+        let last = 1+draw(n,0)%(side-1);
+        let width = 2*side+last;
+        let row = t.filled([1,1,width,1],math.real(n%17))?;
+        let message = "last column "+int_text(width);
+        let failed = v.tiled(row,side,0,1,|part| {
+            if t.shape(part)[2]==last { return err(message); }
+            ok(part)
+        });
+        test.equal(failed,err(message));
+        let wrong_depth = v.tiled(row,side,0,1,|part| {
+            if t.shape(part)[2]==last { return t.concat([part,part],3); }
+            ok(part)
+        });
+        test.expect(is_err(wrong_depth),"depth changed at remainder");
+        test.expect(is_err(v.tiled(row,side,side+1,1,|part| { ok(part) })),"margin above tile side");
+        test.equal(v.tiled(row,side,side,1,|part| { ok(part) })?,row);
+        ok(())
+    })
 }

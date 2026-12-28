@@ -416,6 +416,13 @@ boundary draws are exact. In `test_autodiff_dropout` use the same seed
 on zeros and ones. A backward pass through zeros must reveal the mask
 seen in the forward pass through ones.
 
+Run `python3 tools/contracts.py stdlib.vision stdlib.transformer --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+In `test_vision_sampling` the two-pixel area average rounds the single red
+sample to `(red+1)/2`. Check the float plane before restoring it.
+In `test_transformer_quantized_cache` vary the group width and model
+seed together. Compare the packed decoder with the expansion of those
+same weights so rounding during packing cannot obscure a cache error.
+
 Run `python3 tools/contracts.py stdlib.tensor stdlib.transformer --stage 2 --cases 256 --seed 1073139 --sdk-coverage --timeout 1200`.
 In `test_tensor_probability_limits`, the mean of two losses fits even
 when one difference overflows. The one-row control must reject the same
