@@ -29,6 +29,7 @@ how to measure the remaining native code and dependencies.
 | [Android client](android/) | Bounded HTTP requests through the device's Java runtime in RustV-SDL applications |
 | [Windows client](windows/) | Native GET and JSON POST requests in standalone Win64 source builds |
 | [Temporary files](temporary/) | Entry guards, named publication, anonymous files and platform identity checks |
+| [Embedded host URLs](host_url/) | The native `url::Url` interface backed by the shared RustV parser |
 | [SQLite driver](sqlite_driver/) | Shared connection, statement and row handling for the snapshot reader and transaction writer |
 | [packages/](packages/) | Individually selectable SDK packages, each with its own manifest |
 | [Cargo.toml](Cargo.toml), [vendor/](vendor/) | Workspace membership and inputs for offline builds |
