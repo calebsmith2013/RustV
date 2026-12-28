@@ -17,18 +17,7 @@ pub(super) struct ExternalTransport {
 
 // Classify a transport error for the public transfer policy.
 fn failure(git2::Error error) -> rustv::rv__Failure {
-    use git2::{ErrorClass, ErrorCode};
-    use rustv::rv__Transport as Kind;
-    let kind = if error.code() == ErrorCode::Certificate {
-        Kind::v_Certificate
-    } else {
-        match error.class() {
-            ErrorClass::Ssl | ErrorClass::Net => Kind::v_Network,
-            ErrorClass::Http | ErrorClass::Os => Kind::v_Request,
-            _ => Kind::v_Other,
-        }
-    };
-    rustv::rv__Failure(kind, error.message().into(), error.to_string())
+    rustv::rv__git_failure(error.raw_class() as int, error.raw_code() as i64, error.message().into())
 }
 
 impl ExternalTransport {

@@ -1003,6 +1003,36 @@ fn test_git_transfer_failures() -> result<unit> {
     ok(())
 }
 
+fn test_git_diagnostics() -> result<unit> {
+    test.equal(_git_class(16),"Ssl");
+    test.equal(_git_class(34),"Http");
+    test.equal(_git_class(MAX_INT),"");
+    test.equal(_git_code(-3i64),"NotFound");
+    test.equal(_git_code(-17i64),"Certificate");
+    test.equal(_git_code(-1i64),"");
+    test.equal(_git_report(0,-1i64,"local"),"local");
+    test.equal(_git_report(3,-1i64,"bad id"),"bad id; class=Invalid (3)");
+    test.equal(_git_report(0,-3i64,"missing"),"missing; code=NotFound (-3)");
+    test.equal(_git_report(34,-37i64,"response"),"response; class=Http (34); code=Timeout (-37)");
+    test.equal(_git_report(99,-40i64,"other"),"other");
+    test.equal(_git_report(0,-31i64,"stop"),"stop");
+    trials(|n| {
+        let domain = draw(n,0)%40;
+        let code = -option_unwrap_or(to_i64(draw(n,1)%43),0i64);
+        let detail = "failure " + int_text(n);
+        let issue = _git_failure(domain,code,detail);
+        test.equal(issue.detail,detail);
+        test.equal(issue.report,_git_report(domain,code,detail));
+        test.expect(_git_failure(domain,-17i64,detail).kind == _Transport::Certificate,"certificate takes priority");
+        test.expect(_git_failure(16,-1i64,detail).kind == _Transport::Network,"SSL class");
+        test.expect(_git_failure(12,-1i64,detail).kind == _Transport::Network,"network class");
+        test.expect(_git_failure(2,-1i64,detail).kind == _Transport::Request,"OS class");
+        test.expect(_git_failure(34,-1i64,detail).kind == _Transport::Request,"HTTP class");
+        test.expect(_git_failure(13,-1i64,detail).kind == _Transport::Other,"local class");
+        ok(())
+    })
+}
+
 fn test_git_transport_retries() -> result<unit> {
     trials(|n| {
         let messages = ["status code: 408","status code: 429","status code: 500",

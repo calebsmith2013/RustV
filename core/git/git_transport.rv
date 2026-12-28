@@ -90,6 +90,99 @@ fn clone(mut fn() -> result<unit> stage, mut fn() -> result<unit> publish) -> re
 eq enum _Transport { Certificate, Network, Request, Other }
 struct _Failure(_Transport kind, text detail, text report);
 
+// Preserve the SDK's existing names for libgit2 error classes. A future
+// value must not be misreported as a known class.
+fn _git_class(int domain) -> text {
+    if domain == 1 { return "NoMemory"; }
+    if domain == 2 { return "Os"; }
+    if domain == 3 { return "Invalid"; }
+    if domain == 4 { return "Reference"; }
+    if domain == 5 { return "Zlib"; }
+    if domain == 6 { return "Repository"; }
+    if domain == 7 { return "Config"; }
+    if domain == 8 { return "Regex"; }
+    if domain == 9 { return "Odb"; }
+    if domain == 10 { return "Index"; }
+    if domain == 11 { return "Object"; }
+    if domain == 12 { return "Net"; }
+    if domain == 13 { return "Tag"; }
+    if domain == 14 { return "Tree"; }
+    if domain == 15 { return "Indexer"; }
+    if domain == 16 { return "Ssl"; }
+    if domain == 17 { return "Submodule"; }
+    if domain == 18 { return "Thread"; }
+    if domain == 19 { return "Stash"; }
+    if domain == 20 { return "Checkout"; }
+    if domain == 21 { return "FetchHead"; }
+    if domain == 22 { return "Merge"; }
+    if domain == 23 { return "Ssh"; }
+    if domain == 24 { return "Filter"; }
+    if domain == 25 { return "Revert"; }
+    if domain == 26 { return "Callback"; }
+    if domain == 27 { return "CherryPick"; }
+    if domain == 28 { return "Describe"; }
+    if domain == 29 { return "Rebase"; }
+    if domain == 30 { return "Filesystem"; }
+    if domain == 31 { return "Patch"; }
+    if domain == 32 { return "Worktree"; }
+    if domain == 33 { return "Sha1"; }
+    if domain == 34 { return "Http"; }
+    ""
+}
+
+// Only public error codes have a suffix. Control results such as the
+// end of an iterator and unspecified failures have no separate name.
+fn _git_code(i64 code) -> text {
+    if code == -3i64 { return "NotFound"; }
+    if code == -4i64 { return "Exists"; }
+    if code == -5i64 { return "Ambiguous"; }
+    if code == -6i64 { return "BufSize"; }
+    if code == -7i64 { return "User"; }
+    if code == -8i64 { return "BareRepo"; }
+    if code == -9i64 { return "UnbornBranch"; }
+    if code == -10i64 { return "Unmerged"; }
+    if code == -11i64 { return "NotFastForward"; }
+    if code == -12i64 { return "InvalidSpec"; }
+    if code == -13i64 { return "Conflict"; }
+    if code == -14i64 { return "Locked"; }
+    if code == -15i64 { return "Modified"; }
+    if code == -16i64 { return "Auth"; }
+    if code == -17i64 { return "Certificate"; }
+    if code == -18i64 { return "Applied"; }
+    if code == -19i64 { return "Peel"; }
+    if code == -20i64 { return "Eof"; }
+    if code == -21i64 { return "Invalid"; }
+    if code == -22i64 { return "Uncommitted"; }
+    if code == -23i64 { return "Directory"; }
+    if code == -24i64 { return "MergeConflict"; }
+    if code == -33i64 { return "HashsumMismatch"; }
+    if code == -34i64 { return "IndexDirty"; }
+    if code == -35i64 { return "ApplyFail"; }
+    if code == -36i64 { return "Owner"; }
+    if code == -37i64 { return "Timeout"; }
+    ""
+}
+
+// Keep the native diagnostic separate from the additional SDK context.
+fn _git_report(int domain, i64 code, text detail) -> text {
+    let group = _git_class(domain);
+    let name = _git_code(code);
+    let mut message = detail;
+    if group != "" { message += f"; class={group} ({domain})"; }
+    if name != "" { message += f"; code={name} ({code})"; }
+    message
+}
+
+// Classify the original code before considering network or HTTP retries.
+// GIT_ECERTIFICATE takes priority even for an otherwise retryable class.
+fn _git_failure(int domain, i64 code, text detail) -> _Failure {
+    let kind = if code == -17i64 { _Transport::Certificate }
+        else if domain == 12 || domain == 16 { _Transport::Network }
+        else if domain == 2 || domain == 34 { _Transport::Request }
+        else { _Transport::Other };
+    _Failure(kind,detail,_git_report(domain,code,detail))
+}
+
 // Identify certificate errors before considering a retry or a fallback.
 fn _certificate(_Transport kind, text reason) -> bool {
     if kind == _Transport::Certificate { return true; }

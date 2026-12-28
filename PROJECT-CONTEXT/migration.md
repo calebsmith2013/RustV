@@ -91,6 +91,8 @@ entries are ready.
 
 - `core/lfs/lfs_checkout.rv` checks phase and transport before opening a checkout. Keep `GIT_SSH_COMMAND` disabled for local phases. Only fetch and pull mount a separate SSH bridge. Recheck the HTTPS grant for each step. The combined API applies the full `behind` token but returns just the status word. `stdlib/modules/git/lfs.rv` owns descriptors and the isolated SDK engine. Run `python3 tools/contracts.py stdlib.lfs` and `python3 tests/gitbox/gitbox_sync.py build/gitbox "$RUSTV_SDK"`.
 
+- `core/git/git_transport.rv` owns the Git diagnostic labels and transfer failure classes. Preserve the libgit2 code and class before testing the message. A certificate failure always forbids fallback. Exercise `test_git_diagnostics` and `test_git_transport_retries` with `python3 tools/contracts.py stdlib.git`.
+
 - `core/git/git_transport.rv` checks both URL parses, the credential grant and each authentication request. A missing or inconsistent endpoint fails before staging a clone. Both public operations share `_transfer`. Certificate failures take precedence over retry and fallback. RustV sets the pinned URL and ref arguments. The host owns private staging, sandbox setup, the deadline and process I/O. Keep the transport parser independent while libgit2 uses a separate URL implementation. `git.open` formats paths only on error. Run `python3 tools/contracts.py stdlib.git`.
 
 - `core/git/git_tree.rv` walks HEAD iteratively and orders the result by path. Pass the tree ID to select a cursor and `none()` to advance it. Check object size before opening the cursor. Count directory entries as well as leaves. `python3 tools/contracts.py stdlib.git` writes a fresh two-tree repository without running an external Git executable and checks all six limits.

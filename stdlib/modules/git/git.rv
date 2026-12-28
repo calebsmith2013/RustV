@@ -117,12 +117,7 @@ fn snapshot(Repository repo, option<TreeLimits> limits) -> TaskFuture<result<Sna
 
 // Retain the Git engine's diagnostic format for malformed object IDs.
 fn invalid_oid(text issue) -> text {
-    git2::Error::new(
-        git2::ErrorCode::GenericError,
-        git2::ErrorClass::Invalid,
-        format!("unable to parse OID - {issue}"),
-    )
-    .to_string()
+    rustv::rv__git_report(3, -1, format!("unable to parse OID - {issue}"))
 }
 
 // Read an object by its identifier and return the blob bytes.
