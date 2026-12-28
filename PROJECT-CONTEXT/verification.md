@@ -4748,6 +4748,14 @@ and check the exact public transport error. The previous 50 ms timeout
 could expire before the handshake started. Compare `trial_hits` across
 stages with `--seed 1376137 --cases 64`.
 
+Run `python3 tools/contracts.py stdlib.wire stdlib.sensor_trace stdlib.pressure_scope --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+Use `--verify-suites stdlib.wire stdlib.sensor_trace` for the public
+calls. The private pressure helpers have no public review rows.
+Include them in `--verify-stage-calls --focused` to check the 16-path
+and 4,096-line limits across stages. In `test_adc_chunks`, the first
+two timer values always straddle the 16-bit wrap and the period gives
+the expected elapsed time independently of the decoder.
+
 Run `python3 tools/contracts.py stdlib.wire --stage 2 --cases 512 --seed 1345137 --sdk-coverage --timeout 1200`.
 In `tests/contracts/stdlib/wire.rv`, `test_wire_discard_boundaries`
 checks `core/wire/wire.rv` while discarding an oversized packet. A full

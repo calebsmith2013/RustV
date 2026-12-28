@@ -3004,6 +3004,12 @@ build/contracts/test-lab --verify-checks stdlib.net stdlib.url \
     stdlib.multipart stdlib.sse stdlib.wire build/contracts/network.json
 ```
 
+Run `python3 tools/contracts.py stdlib.wire stdlib.sensor_trace --stage 2 --cases 256 --seed 1643137`
+to check one or two full 254-byte COBS runs, interrupted SLIP escapes
+and chunks that split a sensor sample. The [recording tests](../tests/contracts/stdlib/sensor_trace.rv)
+compare both channels with the original values and check the number
+of missing samples after a malformed packet and a duplicate.
+
 The wire tests feed an oversized COBS or SLIP frame in pieces and
 require the next frame to arrive intact. Replay input 0 to check both
 limits on a single read. The decoder accepts one MiB of input or

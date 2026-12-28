@@ -56,7 +56,23 @@ fn test_pressure_budgets() -> result<unit> {
     let prelude = text.repeat("\n",4095);
     test.equal(_pressure_candidates(prelude+specific,"/app"),["/exact"]);
     test.equal(_pressure_candidates(prelude+"\n"+specific,"/app"),list<text>());
-    ok(())
+    trials(|n| {
+        let pid = int_text(n);
+        let count = [0,1,14,15,16,17,draw(n,0)%32][n%7];
+        let mut mounts = [for i in 0..count { "1 2 3 / /m"+int_text(i)+" rw - cgroup2" }];
+        push(mounts,specific);
+        let mut expected = ["/exact/"+pid];
+        for i in 0..count {
+            if i<15 { push(expected,"/m"+int_text(i)+"/app/"+pid); }
+        }
+        let member = "/app/"+pid;
+        test.equal(_pressure_candidates(text_join(mounts,"\n"),member),expected);
+        let offset = 4093+draw(n,1)%6;
+        let candidate = text.repeat("\n",offset)+specific;
+        let result_paths = if offset<4096 { ["/exact/"+pid] } else { list<text>() };
+        test.equal(_pressure_candidates(candidate,member),result_paths);
+        ok(())
+    })
 }
 
 fn test_pressure_system() -> result<unit> {

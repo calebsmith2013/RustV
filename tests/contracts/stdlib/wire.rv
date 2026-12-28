@@ -30,7 +30,32 @@ fn test_wire_vectors() -> result<unit> {
             return err("bad SLIP escape");
         }
     }
-    ok(())
+    trials(|n| {
+        let width = [1,253,254,255,507,508,509,1+draw(n,0)%511][n%8];
+        let tag = 1+draw(n,1)%255;
+        let data = option_ok_or(buf.from_octets([for i in 0..width { tag }]),"run")?;
+        let mut codes = list<int>();
+        for i in 0..width {
+            if i%254==0 { push(codes,if width-i<254 { width-i+1 } else { 255 }); }
+            push(codes,tag);
+        }
+        let expected = option_ok_or(buf.from_octets(codes),"run codes")?;
+        test.equal(s.stuff(cobs,data)?,expected);
+        test.equal(s.unstuff(cobs,expected)?,data);
+        test.equal(s.frame(cobs,data,false)?,buf.concat(expected,hex"00"));
+        test.expect(is_err(s.unstuff(cobs,expected[..buf.len(expected)-1])),"short COBS block");
+        let middle = draw(n,2)%(width+1);
+        let zeros = option_ok_or(buf.from_octets([for i in 0..middle { 0 }]),"zeros")?;
+        let octet = if n%2==0 { hex"c0" } else { hex"db" };
+        let code = if n%2==0 { hex"dbdc" } else { hex"dbdd" };
+        let plain = buf.concat(zeros,octet);
+        let stuffed = buf.concat(zeros,code);
+        test.equal(s.frame(slip,plain,false)?,buf.join([hex"c0",stuffed,hex"c0"],b""));
+        test.expect(is_err(s.unstuff(slip,stuffed[..middle+1])),"incomplete escape");
+        test.equal(s.extend_crc16(s.crc16(data[..middle]),data[middle..])?,s.crc16(data));
+        test.expect(is_err(s.extend_crc16(65536+n%65536,data)),"oversized checksum");
+        ok(())
+    })
 }
 
 fn test_wire_roundtrip_and_chunking() -> result<unit> {
@@ -80,7 +105,35 @@ fn test_wire_roundtrip_and_chunking() -> result<unit> {
         }
         s.finish(state)?;
     }
-    ok(())
+    trials(|n| {
+        let kind = if n%2==0 { s.Format::Slip } else { s.Format::Cobs };
+        let size = [0,1,253,254,255,256,draw(n,0)%257][n%7];
+        let prefix = all[..size];
+        let suffix = all[size..];
+        for value in [prefix,suffix] {
+            let encoded = s.stuff(kind,value)?;
+            test.equal(s.unstuff(kind,encoded)?,value);
+            test.expect(buf.len(encoded)<=2*buf.len(value)+1,"oversized encoded output");
+        }
+        let stream = buf.concat(s.frame(kind,prefix,true)?,s.frame(kind,suffix,true)?);
+        let a = draw(n,1)%(buf.len(stream)+1);
+        let b = a+draw(n,2)%(buf.len(stream)+1-a);
+        let mut state = s.decoder(kind,256,true)?;
+        let mut found = list<bytes>();
+        for chunk in [stream[..a],stream[a..b],stream[b..]] {
+            let batch = s.feed(state,chunk)?;
+            list_extend(found,batch.frames);
+            test.equal(batch.invalid+batch.corrupt+batch.oversized,0);
+            state = batch.next;
+        }
+        test.equal(found,[prefix,suffix]);
+        test.equal(s.pending(state),0);
+        s.finish(state)?;
+        let missing = s.feed(s.decoder(kind,256,true)?,stream[..buf.len(stream)-1])?;
+        test.equal(missing.frames,[prefix]);
+        test.expect(is_err(s.finish(missing.next)),"missing final delimiter");
+        ok(())
+    })
 }
 
 fn test_wire_recovery() -> result<unit> {

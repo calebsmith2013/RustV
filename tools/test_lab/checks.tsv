@@ -218,6 +218,8 @@ Integrity	stdlib.mqtt	test_mqtt_qos_and_resume	mqtt.receive mqtt.send mqtt.publi
 Integrity	stdlib.mqtt	test_mqtt_telemetry_conversions	mqtt.publish mqtt.parse	Preserve Unicode sensor readings and packet identifiers and reject a truncated payload
 Input	stdlib.mqtt	test_mqtt_rejections	mqtt.parse mqtt.feed	Reject malformed MQTT packets
 Limits	stdlib.mqtt	test_mqtt_backpressure	mqtt.send	Respect in-flight limits
+Limits	stdlib.wire	test_wire_vectors	wire.crc16 wire.extend_crc16 wire.frame wire.stuff wire.unstuff	Check COBS codes around full 254-byte runs and SLIP escapes against exact bytes and reject truncated blocks
+Integrity	stdlib.wire	test_wire_roundtrip_and_chunking	wire.frame wire.decoder wire.feed wire.finish wire.pending	Join two framed packets across three chunks and reject a missing final delimiter
 Integrity	stdlib.wire	test_wire_recovery	wire.frame wire.decoder wire.feed wire.finish wire.pending	Resume after an oversized frame and check the input byte and output frame caps
 Limits	kernel.io	test_kernel_io_bounds	kernel.sdl_io_read kernel.sdl_io_write kernel.sdl_io_seek kernel.sdl_io_capacity	Bound stream reads, writes and seeks and reject capacity arithmetic that exceeds the growth limit
 Input	kernel.ata	test_kernel_ata_invalid	kernel.native.ata_identify kernel.native.ata_start	Reject invalid ATA device data or task settings
@@ -1326,6 +1328,8 @@ Input	stdlib.sensors	test_sensors_calibration_limits	sensors.bme280_calibration 
 Limits	stdlib.sensors	test_sensors_word_limits	sensors.sensirion_crc sensors.sht3x sensors.sht3x_request sensors.sht4x sensors.sht4x_request sensors.sht4x_serial	Check both sides of each humidity cutoff, exact response sizes and which word fails its checksum first
 Limits	stdlib.sensors	test_sensors_wire_limits	sensors.ds18b20 sensors.ds18b20_serial sensors.ds18b20_wait sensors.one_wire_crc	Check signed alarms, the temperature step across zero, conversion times and 48-bit serial limits
 Limits	stdlib.sensors	test_sensors_bank_limits	sensors.bme280_calibration sensors.bmp280_calibration sensors.bme280_request sensors.bmp280_request sensors.compensate	Reject oversized calibration blocks, ignore the reserved byte and match each device's read plan to its decoder
+Integrity	stdlib.sensor_trace	test_adc_chunks	sensors.trace_frame sensors.trace_read sensors.trace_reader sensors.trace_finish sensors.trace_decode sensors.trace_export sensors.trace_import	Check sample order and exact elapsed time across a wrapped timer and reject an unfinished last sample
+Input	stdlib.sensor_trace	test_adc_damage	sensors.trace_payload sensors.trace_frame sensors.trace_reader sensors.trace_read sensors.trace_finish sensors.trace_breaks sensors.trace_decode	Recover after a short sample and a duplicate and report the exact gap across a wrapping sequence number
 Integrity	stdlib.sensor_trace	test_adc_packets	sensors.trace_decode sensors.trace_frame sensors.trace_payload	Check packet escaping and decode the sample at the start of a recording
 Integrity	stdlib.sensor_trace	test_adc_message	sensors.trace_decode sensors.trace_export sensors.trace_import	Round-trip trace records and reject modified text
 Integrity	stdlib.sensor_trace	test_adc_stream_splits	sensors.trace_breaks sensors.trace_channel sensors.trace_decode sensors.trace_finish sensors.trace_frame sensors.trace_read sensors.trace_reader	Compare a split stream with whole input and check channel boundaries and finish state
