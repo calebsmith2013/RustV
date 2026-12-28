@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise projects use only text from the installed offline manual.
+use std text as utf8;
+
+struct ExerciseProject(text readme, text tests, text source, text instructions);
+
+// Check the active SDK version before reading any of the lessons.
+fn exercise_version(text version, text manual) -> result<unit> {
+    if version!=manual {
+        return err("exercises need the RustV "+version+" manual. Run make docs or set RUSTV_DOCS.");
+    }
+    ok(())
+}
+
+// IDs also appear in shell examples. Restrict them to ASCII letters,
+// digits and hyphens. Reject terminal controls in display titles.
+fn _exercise_valid(text id, text title, int cases) -> bool {
+    if id=="" || cases==0 || utf8.has_control(title) { return false; }
+    for i in 0..utf8.byte_len(id) {
+        let c = text_byte_at(id,i);
+        if c!=45 && !(c>=48 && c<=57) && !(c>=65 && c<=90) && !(c>=97 && c<=122) {
+            return false;
+        }
+    }
+    true
+}
+
+// Read the starter and test sources only for the selected lesson. Files
+// from the manual belong to the playground and are never installed here.
+fn _exercise_files(text id, text title, int count, text root, bool attachments,
+                   fn() -> result<(text,text,text,text)> read) -> result<ExerciseProject> {
+    if attachments {
+        return err("this exercise needs attachments. Use Project with tests in the playground.");
+    }
+    let (source,tests,challenge,hint) = read()?;
+    let readme = text_join(["# ",title,"\n\n",challenge,"\n\n",
+        "Run `rustv test` to see the starting results. Edit `main.rv` until all ",int_text(count)," tests pass.\n",
+        "Use `rustv run` to see the sample output or `rustv docs --play ",id,"` to trace a case in the playground.\n\n",
+        "## Hint\n\n",hint,"\n"],"");
+    let message = title+"\nRead README.md and edit main.rv. Run rustv test "+root+" to check your answers.";
+    ok(ExerciseProject(readme,tests,source,message))
+}
+
+// For --list print each valid row as it arrives. A named selection can
+// finish before unrelated later lessons. Keep all IDs for typo suggestions.
+fn exercise_plan(option<(text,text,text)> selected, int count,
+                 fn(int) -> result<option<(text,text,int)>> describe,
+                 fn(int) -> result<bool> attached,
+                 fn(int) -> result<(text,text,text,text)> read,
+                 mut fn(text) -> unit show) -> result<option<ExerciseProject>> {
+    let mut names = list<text>();
+    let mut any = false;
+    for i in 0..count {
+        let some((id,title,cases)) = describe(i)? else { continue; };
+        if !_exercise_valid(id,title,cases) { return err("invalid exercise in the offline manual"); }
+        any = true;
+        if let some((name,quoted,root)) = selected {
+            if id==name {
+                return ok(some(_exercise_files(id,title,cases,root,attached(i)?,|| read(i))?));
+            }
+            push(names,id);
+        } else {
+            let mut label = id;
+            while utf8.byte_len(label)<16 { label += " "; }
+            show(label+" "+title+" ("+int_text(cases)+" tests)");
+        }
+    }
+    if !any { return err("this manual has no function exercises. Run make docs or set RUSTV_DOCS."); }
+    if let some((name,quoted,root)) = selected {
+        return err(spelling_hint("unknown exercise "+quoted+". Run rustv new --exercise --list",
+                                 spelling_choice(name,names)));
+    }
+    ok(none())
+}

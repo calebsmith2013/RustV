@@ -1,11 +1,65 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Create practice projects from the same offline data as the playground.
-use super::super::{sdk, spelling};
+use super::super::sdk;
+#[cfg(not(rv_scanner))]
+use super::super::spelling;
 use super::{starters, Result};
 use std::path::Path;
 
 pub(super) const USAGE: &str = "usage: rustv new --exercise --list | rustv new --exercise NAME DIRECTORY";
 
+#[cfg(rv_scanner)]
+pub(super) fn create(selected: Option<(&str, &Path)>) -> Result<()> {
+    use super::super::scanner::{rv_exercise_plan, rv_exercise_version};
+    let manual = sdk::manual()?;
+    rv_exercise_version(
+        include_str!("../VERSION").trim().into(),
+        manual.field("version")?.text()?.to_owned(),
+    )?;
+    let lessons = manual.field("lessons")?.list()?;
+    let request = selected.map(|(name, root)| {
+        (name.to_owned(), format!("{name:?}"), format!("{root:?}"))
+    });
+    let project = rv_exercise_plan(
+        request, lessons.len() as u64,
+        |i| {
+            let item = &lessons[i as usize];
+            let Some(checks) = item.optional("checks")? else { return Ok(None) };
+            let id = item.field("id")?.text()?;
+            let title = item.field("title")?.text()?;
+            let count = checks.field("cases")?.list()?.len() as u64;
+            Ok(Some((id.to_owned(), title.to_owned(), count)))
+        },
+        |i| match lessons[i as usize].optional("files")? {
+            None => Ok(false),
+            Some(files) => Ok(!files.list()?.is_empty()),
+        },
+        |i| {
+            let item = &lessons[i as usize];
+            let checks = item.field("checks")?;
+            Ok((
+                item.field("source")?.text()?.to_owned(),
+                checks.field("tests")?.text()?.to_owned(),
+                item.field("challenge")?.text()?.to_owned(),
+                checks.field("hint")?.text()?.to_owned(),
+            ))
+        },
+        |line| println!("{line}"),
+    )?;
+    if let Some(project) = project {
+        let (_, root) = selected.ok_or(USAGE)?;
+        // The installed manual supplies content, never output filenames.
+        starters::create(root, vec![
+            ("README.md", project.p_readme.as_bytes()),
+            ("tests/exercise.rv", project.p_tests.as_bytes()),
+            ("main.rv", project.p_source.as_bytes()),
+        ])?;
+        println!("{}", project.p_instructions);
+    }
+    Ok(())
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn create(selected: Option<(&str, &Path)>) -> Result<()> {
     let manual = sdk::manual()?;
     let version = include_str!("../VERSION").trim();

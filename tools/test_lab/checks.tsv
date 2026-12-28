@@ -2076,3 +2076,6 @@ Input	compiler.launch_plan	test_launch_switches	compiler.launch_flag compiler._l
 Input	compiler.new_project	test_project_forms	compiler.new_project	Choose program, library, form and exercise projects with the original directory
 Integrity	compiler.new_project	test_project_templates	compiler.new_project	Resolve a Lantern template before its demo and test options
 Input	compiler.new_project	test_project_rejections	compiler.new_project	Check project argument and duplicate option diagnostics in order
+Input	compiler.exercises	test_exercise_catalog	compiler.exercise_version compiler._exercise_valid	Reject mismatched manuals and invalid identifiers, titles or case counts before listing a lesson
+Integrity	compiler.exercises	test_exercise_project	compiler.exercise_plan compiler._exercise_files	Read only the selected starter and tests, reject attachments and preserve the instructions
+Limits	compiler.exercises	test_exercise_spelling	compiler.spelling_choice	Offer a unique close exercise name and suppress tied suggestions

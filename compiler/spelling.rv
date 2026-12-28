@@ -107,17 +107,22 @@ fn spelling_width(text name) -> int {
     size
 }
 
-fn spelling_unknown(text kind, text name, list<text> candidates) -> text {
-    let message = "unknown " + kind + " " + name;
-    let some(initial) = spelling_start(spelling_width(name)) else { return message; };
+// Return a unique spelling suggestion for either an identifier or an
+// offline catalog entry. Callers control quoting of the supplied word.
+fn spelling_choice(text name, list<text> candidates) -> option<text> {
+    let some(initial) = spelling_start(spelling_width(name)) else { return none(); };
     let mut score = initial;
     let mut best = "";
     for candidate in candidates {
         let some((next,take)) = spelling_step(score,spelling_width(candidate),candidate==best,
-            |i,j| text_byte_at(name,i)==text_byte_at(candidate,j)) else { return message; };
+            |i,j| text_byte_at(name,i)==text_byte_at(candidate,j)) else { return none(); };
         if take { best = candidate; }
         score = next;
     }
-    if best=="" || score.tied { return message; }
-    spelling_hint(message,some(best))
+    if best=="" || score.tied { return none(); }
+    some(best)
+}
+
+fn spelling_unknown(text kind, text name, list<text> candidates) -> text {
+    spelling_hint("unknown " + kind + " " + name,spelling_choice(name,candidates))
 }

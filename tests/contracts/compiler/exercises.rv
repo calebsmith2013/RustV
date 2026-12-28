@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text as utf8;
+
+fn test_exercise_catalog() -> result<unit> {
+    trials(|n| {
+        let name = "task-"+int_text(n);
+        let count = 1+n%64;
+        exercise_version(name,name)?;
+        test.expect(is_err(exercise_version(name,"old")),"accepted a mismatched manual");
+        test.expect(_exercise_valid(name,"Unicode 雪",count),"ordinary exercise");
+        test.expect(!_exercise_valid(name,"empty",0),"missing exercise cases");
+        for bad in ["","A.b","x/1","Ω","a b"] {
+            test.expect(!_exercise_valid(bad,"title",1),"invalid ID");
+        }
+        for bad in ["one\ntwo","tab\t","x\u{85}"] {
+            test.expect(!_exercise_valid(name,bad,1),"control in title");
+        }
+        let mut catalog = list<text>();
+        let lessons = exercise_plan(none(),3,|i| {
+            if i==0 { return ok(none()); }
+            if i==1 { return ok(some(("one","Snow",count))); }
+            ok(some(("a-very-long-exercise-name","Test",3)))
+        }, |i| err("inspected files"),|i| err("read content"),
+        |label| { push(catalog,label); })?;
+        test.expect(is_none(lessons),"listing created a project");
+        test.equal(catalog,["one              Snow ("+int_text(count)+" tests)",
+                            "a-very-long-exercise-name Test (3 tests)"]);
+        ok(())
+    })
+}
+
+fn test_exercise_project() -> result<unit> {
+    trials(|n| {
+        let name = "trace-"+int_text(n);
+        let index = n%13;
+        let count = n%30+1;
+        let request = some((name,"quoted","root"));
+        let some(project) = exercise_plan(request,index+3,
+            |i| {
+                if i>index { return err("read after the match"); }
+                if i==index { return ok(some((name,"Trace",count))); }
+                ok(some(("previous","Old",1)))
+            }, |i| ok(i!=index), |i| {
+                if i!=index { return err("wrong lesson"); }
+                ok(("starter","tests","challenge","hint"))
+            }, |label| { test.expect(false,"listed a named lesson"); })? else {
+            return err("missing project");
+        };
+        test.equal((project.tests,project.source),("tests","starter"));
+        test.equal(project.instructions,"Trace\nRead README.md and edit main.rv. Run rustv test root to check your answers.");
+        test.expect(utf8.starts_with(project.readme,"# Trace\n\nchallenge\n"),"challenge");
+        test.expect(utf8.ends_with(project.readme,"## Hint\n\nhint\n"),"hint");
+        test.expect(text_contains(project.readme,"rustv docs --play "+name),"play link");
+        test.expect(text_contains(project.readme,"until all "+int_text(count)+" tests pass."),"case count");
+        let err(reason) = _exercise_files(name,"Trace",count,"root",true,|| err("read attachment")) else {
+            return err("installed attached files");
+        };
+        test.expect(utf8.starts_with(reason,"this exercise needs attachments"),"attachment check");
+        ok(())
+    })
+}
+
+fn test_exercise_spelling() -> result<unit> {
+    trials(|n| {
+        let known = "exercise-"+int_text(n);
+        let typo = "exercies-"+int_text(n);
+        test.equal(spelling_choice(typo,[known,known]),some(known));
+        test.equal(spelling_choice("ab",["aa","ac"]),none());
+        let err(issue) = exercise_plan(some((typo,"quoted","root")),2,|i| ok(some((known,"known",1))),
+            |i| err("files"),|i| err("source"),|line| {}) else { return err("unknown exercise created"); };
+        test.equal(issue,"unknown exercise quoted. Run rustv new --exercise --list\n  = did you mean `"+known+"`?");
+        ok(())
+    })
+}

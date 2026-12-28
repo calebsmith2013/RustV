@@ -79,4 +79,23 @@ with tempfile.TemporaryDirectory() as tmp:
         compare("--exercise", raw, "app", error="usage: rustv new --exercise")
         compare("--lantern", "--template", raw, "app", error="unknown Lantern template")
 
+    def catalog(lessons, version=manual["version"]):
+        data = json.dumps(dict(version=version, lessons=lessons))
+        (work / "compiled/manual.js").write_text("const manual = " + data, encoding="utf-8")
+
+    compare("--exercise", "trcae", "app", error="did you mean `trace`?")
+    catalog([lesson, dict(lesson, id="invalid/id")])
+    compare("--exercise", "trace", "app", required=("app/main.rv",))
+    compare("--exercise", "--list", error="invalid exercise")
+    catalog([dict(lesson, files=[{}], source=None)])
+    compare("--exercise", "trace", "app", error="this exercise needs attachments")
+    catalog([dict(lesson, title="Snow\u0085")])
+    compare("--exercise", "--list", error="invalid exercise")
+    catalog([dict(lesson, checks={"cases": []})])
+    compare("--exercise", "--list", error="invalid exercise")
+    catalog([{}])
+    compare("--exercise", "trace", "app", error="no function exercises")
+    catalog(None, version="wrong")
+    compare("--exercise", "--list", error="manual. Run make docs")
+
 print("Project starter selection, generated files and errors match across all stages")

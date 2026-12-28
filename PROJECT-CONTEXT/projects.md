@@ -448,9 +448,11 @@ Exercise both the default driver and an unpacked kit as described in
 ### Exercise projects
 
 `rustv new --exercise --list` reads the same `compiled/manual.js` as the
-language server. `bootstrap/sdk.rs` parses the data as JSON. Match the
-compiler version before creating an exercise. `bootstrap/exercises.rs`
-uses fixed filenames and the existing starter rollback path. It never
+language server. `bootstrap/sdk.rs` parses the data as JSON. `compiler/exercises.rv`
+checks the version before inspecting any lessons, then validates the
+catalog and builds the README. Stop at a named match. Only request files
+and sources for that match. `bootstrap/exercises.rs` supplies JSON fields
+and uses fixed filenames with the existing starter rollback path. It never
 runs the generated program. The tests and prompts come from
 `tools/lesson_checks.py` and `docs/tutorials/lessons.json`. After
 `make compiler docs`, run `python3 tests/compiler/exercises.py build/rustv1` to
