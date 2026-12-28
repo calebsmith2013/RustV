@@ -64,22 +64,17 @@ pub(super) fn applications(
     imports: &Imports,
     offset: usize,
 ) -> Vec<Application> {
-    let mut result = vec![];
-    if words.len() < 5 {
-        return result;
-    }
-    for (slot, at, name) in generics::bounds(words) {
-        if words.get(at + 1).is_some_and(|t| t == "<") {
-            let (args, associated) = arguments(&words[at + 1..], names, imports);
-            result.push(Application {
-                slot: offset + slot,
-                name: name.to_owned(),
-                args,
-                associated,
-            });
-        }
-    }
-    result
+    if words.len() < 5 { return vec![]; }
+    applied_bounds(words, &generics::parameters(words).applied, names, imports, offset)
+}
+
+pub(super) fn applied_bounds(
+    words: &[String], locations: &[(usize, usize)], names: &[&str], imports: &Imports, offset: usize,
+) -> Vec<Application> {
+    locations.iter().map(|&(slot, at)| {
+        let (args, associated) = arguments(&words[at + 1..], names, imports);
+        Application { slot: offset + slot, name: words[at].clone(), args, associated }
+    }).collect()
 }
 
 impl Types {

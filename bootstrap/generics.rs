@@ -2,6 +2,61 @@
 //! Token spans shared by declaration discovery and the bootstrap parser.
 //! Keep nested commas out of the enclosing parameter list.
 
+// Keep the original source positions for diagnostics and the separate
+// type-shape reader. Only borrow names after selecting top-level slots.
+#[derive(Default)]
+pub(super) struct Parameters<'a> {
+    pub names: Vec<&'a str>,
+    pub length: Option<usize>,
+    pub bounds: Vec<(usize, usize, &'a str)>,
+    pub applied: Vec<(usize, usize)>,
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn after(words: &[String], start: usize) -> usize {
+    super::scanner::rv_generic_close(
+        start as u64, words.len() as u64, super::declarations::punctuation(words),
+    ) as usize
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn parameters(words: &[String]) -> Parameters<'_> {
+    if words.is_empty() { return Parameters::default(); }
+    let row = super::scanner::rv_generic_header(
+        words.len() as u64, super::declarations::punctuation(words),
+        |i| words[i as usize] == "const",
+        |i| super::modules::ident(&words[i as usize]),
+    );
+    Parameters {
+        names: row.p_names.as_slice().iter().map(|&i| words[i as usize].as_str()).collect(),
+        length: row.p_length.map(|i| i as usize),
+        bounds: row.p_bounds.as_slice().iter().map(|&(slot, i)|
+            (slot as usize, i as usize, words[i as usize].as_str())).collect(),
+        applied: row.p_applied.as_slice().iter().map(|&(slot, i)| (slot as usize, i as usize)).collect(),
+    }
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn names(words: &[String]) -> Vec<&str> { parameters(words).names }
+
+#[cfg(rv_scanner)]
+pub(super) fn bounds(words: &[String]) -> impl Iterator<Item = (usize, usize, &str)> {
+    parameters(words).bounds.into_iter()
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn length_slot(words: &[String]) -> Option<usize> { parameters(words).length }
+
+#[cfg(not(rv_scanner))]
+pub(super) fn parameters(words: &[String]) -> Parameters<'_> {
+    let bounds: Vec<_> = bounds(words).collect();
+    let applied = bounds.iter().filter_map(|&(slot, i, _)| {
+        (words.len() >= 5 && words.get(i + 1).is_some_and(|w| w == "<")).then_some((slot, i))
+    }).collect();
+    Parameters { names: names(words), length: length_slot(words), bounds, applied }
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn after(words: &[String], start: usize) -> usize {
     if words.get(start).is_none_or(|word| word != "<") {
         return start;
@@ -26,6 +81,7 @@ pub(super) fn after(words: &[String], start: usize) -> usize {
 
 // Yield only top-level header tokens. Consumers use the original index
 // to read each optional application and to report its exact location.
+#[cfg(not(rv_scanner))]
 pub(super) fn header(words: &[String]) -> impl Iterator<Item = (usize, &str)> {
     let mut pos = 0;
     std::iter::from_fn(move || {
@@ -39,6 +95,7 @@ pub(super) fn header(words: &[String]) -> impl Iterator<Item = (usize, &str)> {
     })
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn names(words: &[String]) -> Vec<&str> {
     header(words)
         .filter_map(|(pos, word)| {
@@ -54,6 +111,7 @@ pub(super) fn names(words: &[String]) -> Vec<&str> {
         .collect()
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn bounds(words: &[String]) -> impl Iterator<Item = (usize, usize, &str)> {
     let mut slot = 0;
     header(words).filter_map(move |(i, word)| {
@@ -68,6 +126,7 @@ pub(super) fn bounds(words: &[String]) -> impl Iterator<Item = (usize, usize, &s
     })
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn length_slot(words: &[String]) -> Option<usize> {
     let mut slot = 0;
     for (_, word) in header(words) {

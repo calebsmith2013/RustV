@@ -611,23 +611,30 @@ impl Types {
         }) else {
             return;
         };
-        let mut names = variables(&item[2..open]);
+        // Share the same outer token walk for names, dimensions, bounds
+        // and trait applications, including the implementation header.
+        let words = &item[2..open];
+        let own = super::generics::parameters(words);
+        let mut names = own.names;
         let explicit = names.len();
-        let mut lengths = super::generics::length_slot(&item[2..open]).into_iter().collect::<Vec<_>>();
-        let mut requirements = bounds(&item[2..open]);
-        let member = owner.map(|(generics, receiver)| {
-            let parameters = variables(generics);
-            if let Some(i) = super::generics::length_slot(generics) { lengths.push(explicit + i); }
-            requirements.extend(bounds(generics).into_iter().map(|(slot, name)| (explicit + slot, name)));
-            names.extend_from_slice(&parameters);
+        let mut lengths: Vec<_> = own.length.into_iter().collect();
+        let mut requirements: Vec<_> = own.bounds.into_iter()
+            .map(|(slot, _, name)| (slot, name.to_owned())).collect();
+        let enclosing = owner.map(|(params, receiver)| {
+            let outer = super::generics::parameters(params);
+            if let Some(i) = outer.length { lengths.push(explicit + i); }
+            requirements.extend(outer.bounds.into_iter().map(|(slot, _, name)| (explicit + slot, name.to_owned())));
+            let parameters = outer.names.len();
+            names.extend(outer.names);
             let receiver = Shape::read(receiver, &names, Some(&self.imports));
             names.push("Self");
-            Box::new(Member { parameters: parameters.len(), receiver })
+            (params, outer.applied, Box::new(Member { parameters, receiver }))
         });
-        let mut applications = trait_types::applications(&item[2..open], &names, &self.imports, 0);
-        if let Some((generics, _)) = owner {
-            applications.extend(trait_types::applications(generics, &names, &self.imports, explicit));
-        }
+        let mut applications = trait_types::applied_bounds(words, &own.applied, &names, &self.imports, 0);
+        let member = enclosing.map(|(params, applied, member)| {
+            applications.extend(trait_types::applied_bounds(params, &applied, &names, &self.imports, explicit));
+            member
+        });
         let params = signatures::parameters(item, open, close)
             .into_iter()
             .skip(usize::from(owner.is_some() && signatures::receiver_width(&item[open + 1..]) != 0))

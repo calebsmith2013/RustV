@@ -83,7 +83,7 @@ const CONTAINERS: &[&str] = &[
 ];
 
 #[cfg(rv_scanner)]
-fn punctuation(words: &[String]) -> impl Fn(u64) -> u64 + '_ {
+pub(super) fn punctuation(words: &[String]) -> impl Fn(u64) -> u64 + '_ {
     |i| match words.get(i as usize).map(|word| word.as_bytes()) {
         Some([c]) => u64::from(*c),
         _ => 0,

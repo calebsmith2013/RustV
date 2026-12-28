@@ -1,26 +1,75 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// A trait or implementation can carry a nested argument list. Ignore
-// function result arrows and parenthesized constant expressions.
-fn after_arguments(list<text> words, int start, int end) -> int {
-    if end > list_len(words) { return list_len(words); }
-    if start >= end || words[start] != "<" { return start; }
+use std text as utf8;
+
+// Walk the original token indices so a caller can inspect a short header
+// without copying the entire item. Ignore function arrows and comparisons
+// inside parenthesized constant expressions.
+fn generic_close(int start, int end, fn(int) -> int mark) -> int {
+    if start>=end || mark(start)!=60 { return start; }
     let mut depth = 1;
     let mut parens = 0;
-    for pos in start + 1..end {
-        match words[pos] {
-            "(" { parens += 1; }
-            ")" { if parens > 0 { parens -= 1; } }
-            "<" { if parens == 0 { depth += 1; } }
-            ">" {
-                if parens == 0 && words[pos - 1] != "-" {
-                    depth -= 1;
-                    if depth == 0 { return pos + 1; }
+    for pos in start+1..end {
+        match mark(pos) {
+            40 { parens+=1; }
+            41 { if parens>0 { parens-=1; } }
+            60 { if parens==0 { depth+=1; } }
+            62 {
+                if parens==0 && mark(pos-1)!=45 {
+                    depth-=1;
+                    if depth==0 { return pos+1; }
                 }
             }
             _ {}
         }
     }
     end
+}
+
+// A generic argument can itself include commas, bounds and dimensions.
+// Return only the outer declaration's names and constraint locations.
+// Keep token indices for diagnostics and for reading the argument shapes.
+eq struct GenericHeader(list<int> names, option<int> length,
+                        list<(int,int)> bounds, list<(int,int)> applied);
+
+// Preserve source order, including multiple constraints on a single slot.
+// The caller supplies single-character token codes and spelling tests.
+fn generic_header(int end, fn(int) -> int mark, fn(int) -> bool dimension,
+                  fn(int) -> bool identifier) -> GenericHeader {
+    let mut names = list<int>();
+    let mut length = none::<int>();
+    let mut bounds = list<(int,int)>();
+    let mut applied = list<(int,int)>();
+    let mut slot = 0;
+    let mut at = 0;
+    while at<end {
+        if at!=0 && mark(at)==60 {
+            at=generic_close(at,end,mark);
+            if at==end { break; }
+        }
+        let c = mark(at);
+        if c==44 { slot+=1; }
+        if (c==60 || c==44) && at+1<end {
+            let name = if dimension(at+1) { at+2 } else { at+1 };
+            if name<end && identifier(name) { push(names,name); }
+        }
+        if (c==58 || c==43) && at+1<end {
+            push(bounds,(slot,at+1));
+            if end>=5 && at+2<end && mark(at+2)==60 { push(applied,(slot,at+1)); }
+        }
+        if is_none(length) && dimension(at) { length=some(slot); }
+        at+=1;
+    }
+    GenericHeader(names,length,bounds,applied)
+}
+
+// Token-list callers and borrowed scanner cursors share delimiter rules.
+fn after_arguments(list<text> words, int start, int end) -> int {
+    if end>list_len(words) { return list_len(words); }
+    generic_close(start,end,|i| {
+        let word = words[i];
+        if utf8.byte_len(word)==1 { return text_byte_at(word,0); }
+        0
+    })
 }
 
 // Keep the owner index on the record or enum. Trait arguments belong to
