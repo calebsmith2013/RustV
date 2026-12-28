@@ -5,6 +5,7 @@ use std math;
 use std bytes as buf;
 use std encoding;
 use std text;
+use std test;
 
 fn st_header(text value, bytes body) -> bytes {
     let header = encoding.bytes(value);
@@ -40,7 +41,26 @@ fn test_safetensors_directory() -> result<unit> {
     for n in 0..buf.len(data) {
         if is_ok(st.parse(data[..n])) { return err(f"truncated file at {n}"); }
     }
-    ok(())
+    trials(|n| {
+        let count = 1+n%17;
+        let value = t.filled([count,2],math.real(draw(n,0)%128))?;
+        let tag = f"z{n}";
+        let source = st.source(tag,value,"F32")?;
+        let labels = map["tag" => sample_text(n)];
+        let binary = st.build([source,scalar],labels)?;
+        test.equal(binary,st.build([scalar,source],labels)?);
+        let opened = st.parse(binary)?;
+        let record = option_ok_or(st.stat(opened,tag),"missing second entry")?;
+        test.equal(list_len(st.entries(opened)),2);
+        test.equal((record.offset,record.size,record.count),(8,8*count,2*count));
+        test.equal(st.metadata(opened),labels);
+        test.equal(st.raw(opened,tag)?,source.data);
+        test.equal(st.read(opened,tag)?,value);
+        test.equal(map_get(st.tensors(opened)?,tag),some(value));
+        test.equal(st.read_slice(opened,tag,count-1,count)?,t.slice(value,0,count-1,count)?);
+        test.expect(is_err(st.read_slice(opened,tag,count-1,count+1)),"slice past final row");
+        ok(())
+    })
 }
 
 fn test_safetensors_values() -> result<unit> {
@@ -74,7 +94,25 @@ fn test_safetensors_values() -> result<unit> {
         t.data(st.read(archive, "flags")?) != [1f64, 0f64] || is_ok(st.read(archive, "bad")) ||
         is_ok(st.read(archive, "nan")) || is_ok(st.read(archive, "wide")) ||
         st.raw(archive, "wide")? != hex"0100000000002000" { return err("non-float conversion"); }
-    ok(())
+    trials(|n| {
+        let number = math.real(draw(n,0)%256)-128f64;
+        let dtype = ["BF16","F16","F32","F64"][n%4];
+        let matrix = t.create([2],[number,-number])?;
+        let table = map["v" => matrix];
+        let block = st.source("v",matrix,dtype)?;
+        let encoded = st.encode(table,dtype,meta)?;
+        test.equal(st.build([block],meta)?,encoded);
+        let opened = st.parse(encoded)?;
+        test.equal(st.raw(opened,"v")?,block.data);
+        test.equal(st.tensors(opened)?,table);
+        let invalid = 2+draw(n,1)%254;
+        let bits = encoding.uint_le(invalid,1)?;
+        let flag = st.Source("f","BOOL",[1],bits);
+        let bools = st.parse(st.build([flag],meta)?)?;
+        test.equal(st.raw(bools,"f")?,bits);
+        test.expect(is_err(st.read(bools,"f")),"non-boolean encoding");
+        ok(())
+    })
 }
 
 fn test_safetensors_json() -> result<unit> {
@@ -103,7 +141,20 @@ fn test_safetensors_json() -> result<unit> {
         "{\"a\":" + item + ",\"z\":" + item + "}", "{\"a\":" + scalar + "}", "{\"a\":" + item + "}"] {
         if is_ok(st.parse(st_header(bad, hex"0102"))) { return err("duplicate, overlap, gap or extra data"); }
     }
-    ok(())
+    trials(|n| {
+        let key = f"key{n}";
+        let encoded = "\\u006b"+f"ey{n}";
+        let header = "{\""+encoded+"\":"+item+",\"__metadata__\":{\""+key+"\":\"\\u2603\"}}";
+        let octet = draw(n,0)%256;
+        let body = encoding.uint_le(octet,1)?;
+        let opened = st.parse(st_header(header,body))?;
+        test.equal(st.raw(opened,key)?,body);
+        test.equal(t.data(st.read(opened,key)?),[math.real(octet)]);
+        test.equal(map_get(st.metadata(opened),key),some("☃"));
+        let duplicate = "{\""+encoded+"\":"+item+",\""+key+"\":"+scalar+"}";
+        test.expect(is_err(st.parse(st_header(duplicate,buf.concat(body,body)))),"duplicate decoded name");
+        ok(())
+    })
 }
 
 fn test_safetensors_reject_invalid() -> result<unit> {
@@ -273,7 +324,8 @@ fn test_safetensors_directory_limits() -> result<unit> {
         dims[(n % rank + 1)%rank] = dim;
         let allowed = rank <= 32 && dim <= 0x7fffffff;
         let item = st.Source("empty","F64",dims,b"");
-        let built = st.build([item],map<text,text>());
+        let notes = map["axis" => int_text(dim)];
+        let built = st.build([item],notes);
         let shape = text_join([for d in dims { int_text(d) }],",");
         let header = "{\"empty\":{\"dtype\":\"F64\",\"shape\":[" + shape + "],\"data_offsets\":[0,0]}}";
         let parsed = st.parse(st_header(header,b""));
@@ -281,6 +333,10 @@ fn test_safetensors_directory_limits() -> result<unit> {
             return err("rank or dimension bound");
         }
         if let ok(model) = parsed {
+            let stored = st.parse(built?)?;
+            test.equal(st.metadata(stored),notes);
+            test.equal(st.metadata(model),map<text,text>());
+            test.equal(st.stat(stored,"empty"),st.stat(model,"empty"));
             let info = option_ok_or(st.stat(model,"empty"),"missing empty row")?;
             if info.shape != dims || info.size != 0 || info.count != 0 ||
                 st.raw(model,"empty")? != b"" || is_ok(st.read(model,"empty")) {
@@ -473,7 +529,22 @@ fn test_safetensors_directory_capacity() -> result<unit> {
     st_failure(st.build([..entries,extra],map<text,text>()),"too many tensors")?;
     let row = ":{\"dtype\":\"U8\",\"shape\":[0],\"data_offsets\":[0,0]}";
     let names = [for i in 0..16385 { f"\"{i}\""+row }];
-    st_failure(st.parse(st_header("{"+text_join(names,",")+"}",b"")),"too many tensors")
+    st_failure(st.parse(st_header("{"+text_join(names,",")+"}",b"")),"too many tensors")?;
+    trials(|n| {
+        let key = int_text(draw(n,0)%16384);
+        test.equal(st.raw(archive,key)?,b"");
+        test.equal(list_len(st.entries(archive)),16384);
+        test.expect(is_err(st.raw(archive,int_text(16384+n%256))),"unknown directory entry");
+        let count = 1+n%32;
+        let names_in = [for i in 0..count { st.Source(f"key{i}","U8",[0],b"") }];
+        let notes = map["at" => key];
+        let model = st.parse(st.build(names_in,notes)?)?;
+        test.equal(st.metadata(model),notes);
+        test.equal(list_len(st.entries(model)),count);
+        let copy = names_in[draw(n,1)%count];
+        test.expect(is_err(st.build([..names_in,copy],notes)),"duplicate empty item");
+        ok(())
+    })
 }
 
 fn test_safetensors_file_size() -> result<unit> {
@@ -494,7 +565,24 @@ fn test_safetensors_file_size() -> result<unit> {
     let edge = "{\"w\":{\"dtype\":\"U8\",\"shape\":[268435456],\"data_offsets\":[0,268435456]}}";
     let over = "{\"w\":{\"dtype\":\"U8\",\"shape\":[268435457],\"data_offsets\":[0,268435457]}}";
     st_failure(st.parse(st_header(edge,b"")),"unindexed or missing tensor data")?;
-    st_failure(st.parse(st_header(over,b"")),"tensor file limit exceeded")
+    st_failure(st.parse(st_header(over,b"")),"tensor file limit exceeded")?;
+    trials(|n| {
+        let delta = 1+draw(n,1)%4096;
+        for size in [268435456-delta,268435456+delta] {
+            let digits = int_text(size);
+            let header = "{\"w\":{\"dtype\":\"U8\",\"shape\":["+digits+"],\"data_offsets\":[0,"+digits+"]}}";
+            let reason = if size > 268435456 { "tensor file limit exceeded" }
+                else { "unindexed or missing tensor data" };
+            st_failure(st.parse(st_header(header,b"")),reason)?;
+        }
+        let labels = map["zero" => text.repeat("\0",n%128)];
+        let built = st.build(list<st.Source>(),labels)?;
+        let parsed = st.parse(built)?;
+        test.equal(list_len(st.entries(parsed)),0);
+        test.equal(st.metadata(parsed),labels);
+        test.expect(is_err(st.parse(buf.concat(built,b"x"))),"unindexed byte");
+        ok(())
+    })
 }
 
 // Check the transition from signed zero to the least subnormal, and

@@ -1838,6 +1838,14 @@ They compare little-endian samples across the 8,192-byte output buffer and
 check both signs at the transition from zero to the smallest subnormal
 and from the largest finite number to overflow.
 
+Run `python3 tools/contracts.py stdlib.tensor_quantized --stage 2 --from-input 0 --cases 256`.
+This checks every possible byte as a single eight-bit weight, a pair of
+four-bit weights and a single four-bit weight with padding. For example,
+`0x10` represents two valid four-bit codes but has a nonzero padding
+nibble when the row ends after its first weight. The SafeTensors tests
+also check which error is returned when a header describes missing data
+on either side of the 256 MiB limit.
+
 The model command includes the sparse autodiff suite for its tensor
 and graph checks. The LoRA suite contributes to both `autodiff` and
 `transformer` in the module report.

@@ -918,6 +918,13 @@ multiply both by the window area so every quotient is exact.
 Run `python3 tools/contracts.py stdlib.quantized stdlib.tensor_quantized stdlib.transformer stdlib.raster stdlib.raster_png stdlib.raster_qoi --stage 2 --cases 256 --seed 44756 --sdk-coverage --timeout 1200`.
 The quantized trials cover row selection, code padding, projection order,
 archive ranges and cache limits.
+Run `python3 tools/contracts.py stdlib.safetensors stdlib.tensor_quantized --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+In `test_safetensors_file_size` send the header alone. Its declared data
+size selects either the file limit or the missing payload error without
+allocating hundreds of MiB. The last row in `test_tensor_quantized_chunks`
+starts below byte 8,192 and ends above it. Compare its codes and scale
+with independent values, including the unused high nibble for odd widths.
+
 Run `python3 tools/contracts.py stdlib.tensor_quantized --stage 2 --from-input 0 --cases 24 --sdk-coverage --timeout 1200`.
 The 24 inputs sweep both signs, 4-bit and 8-bit weights, odd padding
 and three packed lengths around 8,192 bytes. The scale cases use exact

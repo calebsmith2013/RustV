@@ -31,7 +31,34 @@ fn test_tensor_quantized_codes() -> result<unit> {
     if t.quantized_linear(batch,four)? != t.matmul(batch,t.permute(dense,[1,0])?)? {
         return err("leading batch dimensions");
     }
-    ok(())
+    trials(|n| {
+        let bits = if n%2 == 0 { 4 } else { 8 };
+        let top = (1<<(bits-1))-1;
+        let magnitude = draw(n,0)%(top+1);
+        let level = if n%4 < 2 { math.real(magnitude) } else { -math.real(magnitude) };
+        let code = if level >= 0f64 { magnitude } else { (1<<bits)-magnitude };
+        let peak = math.real(top);
+        let sample = t.from_rows([[peak,level,-peak],[0f64,0f64,0f64]])?;
+        let matrix = t.quantize(sample,bits,3)?;
+        let parts = if bits == 4 { [7+16*code,9,0,0] } else { [127,code,129,0,0,0] };
+        let octets = option_ok_or(buf.from_octets(parts),"invalid expected byte")?;
+        let scale = t.filled([2,1],1f64)?;
+        if t.quantized_shape(matrix) != [2,3] || t.quantized_bits(matrix) != bits ||
+            t.quantized_group(matrix) != 3 || t.quantized_codes(matrix) != octets ||
+            t.quantized_scales(matrix) != scale || t.dequantize(matrix) != sample ||
+            t.from_quantized(octets,scale,3,bits,3)? != matrix {
+            return err("packed signed level, last nibble or zero scale");
+        }
+        let picks = [n%2,1,0,n%2];
+        let vectors = t.create([1,2,3],[1f64,2f64,3f64,0f64,1f64,0f64])?;
+        let result = t.quantized_linear(vectors,matrix)?;
+        if t.quantized_rows(matrix,picks)? != t.gather(sample,0,picks)? ||
+            result != t.matmul(vectors,t.permute(sample,[1,0])?)? ||
+            t.data(result) != [2f64*(level-peak),0f64,level,0f64] {
+            return err("repeated selection or batched projection");
+        }
+        ok(())
+    })
 }
 
 fn test_tensor_quantized_errors() -> result<unit> {
@@ -73,7 +100,27 @@ fn test_tensor_quantized_errors() -> result<unit> {
     if is_ok(t.quantized_linear(t.filled([4096,1],1f64)?,many)) {
         return err("oversize result allocated");
     }
-    ok(())
+    trials(|n| {
+        let byte = n%256;
+        let packed = option_ok_or(buf.from_octets([byte]),"invalid packed byte")?;
+        let lo = byte%16;
+        let hi = byte/16;
+        if is_ok(t.from_quantized(packed,scales,1,8,1)) != (byte != 128) ||
+            is_ok(t.from_quantized(packed,scales,1,4,1)) != (lo != 8 && hi == 0) ||
+            is_ok(t.from_quantized(packed,scales,2,4,2)) != (lo != 8 && hi != 8) {
+            return err("reserved code or unused nibble");
+        }
+        let width = 1+draw(n,0)%23;
+        let row = t.filled([1,width],1f64)?;
+        let block = t.quantize(row,4,width)?;
+        let wrong = if width > 1 && n%2 == 0 { width-1 } else { width+1 };
+        if is_ok(t.quantized_linear(t.filled([wrong],1f64)?,block)) ||
+            is_ok(t.quantized_rows(block,[0,1+draw(n,1)%256])) ||
+            t.quantized_linear(row,block)? != t.matmul(row,t.permute(t.dequantize(block),[1,0])?)? {
+            return err("rejected selection or projection changed the matrix");
+        }
+        ok(())
+    })
 }
 
 fn test_tensor_quantized_groups() -> result<unit> {
@@ -130,7 +177,36 @@ fn test_tensor_quantized_chunks() -> result<unit> {
         if t.quantized_rows(same,[4,2])? != t.gather(t.dequantize(matrix),0,[4,2])? ||
             same != matrix { return err("byte chunk crossed a row or group"); }
     }
-    ok(())
+    trials(|n| {
+        // The last row straddles byte 8192. Every row has its own scale.
+        let bits = if n%2 == 0 { 4 } else { 8 };
+        let stride = 1639+draw(n,0)%13;
+        let width = if bits == 4 { 2*stride-1 } else { stride };
+        let level = if bits == 4 { 7f64 } else { 127f64 };
+        let offset = draw(n,1)%4;
+        let factors = [for i in 0..5 { math.real(1+offset+i) }];
+        let values = [for i in 0..5*width {
+            if i%width%2 == 0 { factors[i/width]*level } else { -factors[i/width]*level }
+        }];
+        let source = t.create([5,width],values)?;
+        let matrix = t.quantize(source,bits,width)?;
+        let packed = t.quantized_codes(matrix);
+        let scales = t.create([5,1],factors)?;
+        if buf.len(packed) != 5*stride || t.quantized_scales(matrix) != scales ||
+            t.from_quantized(packed,scales,width,bits,width)? != matrix {
+            return err("changed scale across a packed row boundary");
+        }
+        for i in [8191,8192,8193,5*stride-1] {
+            let col = i%stride;
+            let expected = if bits == 4 { if col+1 == stride { 7 } else { 0x97 } }
+                else if col%2 == 0 { 127 } else { 129 };
+            if packed[i] != expected { return err("signed code at block edge"); }
+        }
+        let picks = [4,draw(n,2)%4];
+        if t.quantized_rows(matrix,picks)? != t.gather(source,0,picks)? ||
+            t.dequantize(matrix) != source { return err("decoded chunk or last row"); }
+        ok(())
+    })
 }
 
 // One row spans just under, exactly or just over a packed 8192-byte
