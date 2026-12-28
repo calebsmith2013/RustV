@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes;
+use std test;
+
+host fn windows_file(int scenario, text name, bytes input) -> result<(bool,bool,bytes)>;
+
+// The device exposes one ordinary grant after a deny entry. Only the
+// owner, system, administrators and a second deny pass the file policy.
+// Pipe ownership depends solely on the owner, independent of the list.
+fn test_windows_files() -> result<unit> {
+    trials(|n| {
+        let name = "slot-雪🌱-"+int_text(n);
+        let input = option_ok_or(bytes.from_octets([for i in 0..n%33 { (i+n%256)%256 }]),"octets")?;
+        for scenario in 0..12 {
+            let (file,pipe,output) = windows_file(scenario,name,input)?;
+            test.equal(file,scenario<3 || scenario==4);
+            test.equal(pipe,scenario!=9 && scenario!=10);
+            // Return exactly the advertised prefix of a four-byte reply.
+            let values = [0,255,42];
+            test.equal(some(output),bytes.from_octets([for i in 0..scenario%4 { values[i] }]));
+        }
+        ok(())
+    })
+}

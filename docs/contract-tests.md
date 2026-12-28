@@ -893,6 +893,10 @@ fetching, the checkout has a commit that no remote-tracking reference can
 reach. After fetching its descendant, either configured address must match
 and the exported tip must still agree. The test never deletes a checkout.
 
+Each generated input reopens the checkout and fetches from the local
+origin. A second fetch with a mismatched origin must be refused, and
+both open handles must still report the original commit.
+
 Run `python3 tools/contracts.py stdlib.git stdlib.test --stage 2 --cases 256 --seed 761399`
 to check Git and the assertion library. The [Git tests](../tests/contracts/stdlib/git.rv)
 read a temporary repository with known file names and tree sizes.
@@ -1874,6 +1878,15 @@ retained views, case mappings that expand to several characters, and
 splits with empty fields. It checks both direct loops and saved
 iterators for code points, lines and words.
 
+Run `python3 tools/contracts.py stdlib.host_values --stage 2 --cases 256 --sdk-coverage --timeout 1200`
+to check [borrowed views and host values](../tests/contracts/stdlib/host_values.rv).
+A prefix and a trailing marker surround a nine-byte view of three
+characters. The test checks every byte, each valid scalar start, the
+continuation bytes, the end, past the end, an empty view and the largest
+input index. It also checks equality across backing stores, the display
+of split pairs and assertion values, and the first observation in a
+default statistics series.
+
 Run `python3 tools/contracts.py stdlib.text --stage 2 --from-input 0 --cases 65`
 to try all 65 control characters. The [text tests](../tests/contracts/stdlib/text.rv)
 compare short and long search lists, including invalid scalar values.
@@ -2854,6 +2867,17 @@ when the allowance is too small. The test checks empty files, one-byte
 reads and both sides of the 8,192-byte buffer boundary. It also checks
 that owner or file type mismatches stop access and that a failed write,
 sync or rename leaves the previous contents intact.
+
+Run `python3 tools/contracts.py stdlib.windows_files stdlib.windows_poll --stage 2 --from-input 0 --cases 256 --sdk-coverage --timeout 1200`
+on any host to exercise the Windows adapters with simulated system calls.
+The [file tests](../tests/contracts/stdlib/windows_files.rv) check
+UTF-16 paths, file and pipe ownership, access list entries, handle cleanup
+and the exact number of bytes copied from a synthetic reply. The
+[poll tests](../tests/contracts/stdlib/windows_poll.rv) check the control
+connection, read and write events, simultaneous wakeups, errors and the
+result length for zero through 64 sources. No Windows accounts, sockets
+or data protection services are used. These tests cover the adapter
+logic only.
 
 Run `python3 tools/contracts.py stdlib.temporary_handles --stage 2 --from-input 0 --cases 416`
 to exercise the [temporary file test](../tests/contracts/stdlib/temporary_handles.rv).
@@ -6245,6 +6269,7 @@ records. To replay a declaration, use its seed with `--cases 1`.
 
 ## Read the evidence
 
+- A selector names an area such as `language` or a suite such as `stdlib.text`. An unknown selector stops the command before it copies sources or writes a report.
 - `--list --json` reports cases, source files, explicit function calls and missing names. Each suite’s `properties` list identifies test cases that request input trials. Discovery uses the same module registry and export rules as the [migration inventory](../tools/stdlib_progress.py). It counts public `std` functions with RustV bodies, including those using host operations. Constructors, prelude built-ins, private helpers, engine bindings and SDK packages are outside that count. See [bundled package coverage](#measure-bundled-sdk-packages) for the separate SDK inventory.
 - Compiler suites link the current `compiler/*.rv` sources into the test program. The runner reads native LCOV data and reports executed compiler lines, branch outcomes and functions with no line hit. A direct call in a test file is a source reference. It does not measure the paths inside an installed library.
 - `--strict` checks the full inventory and fails on missing direct calls, compiler functions with no line hit or kernel exports with no entry hit. Adding `--measure-stdlib` also requires an execution hit on each tracked public RustV standard library and core Lantern function. Use `--list --strict` for a source-only check. With `--json`, seeds and replay inputs are decimal strings to preserve all 64 bits.

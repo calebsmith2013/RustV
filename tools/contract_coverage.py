@@ -408,7 +408,7 @@ def instrument(generated, names):
     return generated[:start] + body
 
 
-def instrument_text(generated, names, count):
+def instrument_text(generated, names, count, adapters=()):
     """Check the text sources embedded by rustv0 before attributing their probes."""
     prefix, marker, text = generated.partition("pub mod text {")
     exports = []
@@ -423,7 +423,16 @@ def instrument_text(generated, names, count):
                          f"(expected {count} ordered source exports, found {len(exports)}). "
                          "Run make compiler build/rustv2 to rebuild the embedded sources, then retry.")
     end = exports[-1].start()
-    return prefix + marker + instrument(text[:end], names) + text[end:]
+    owned = text[:end]
+    # The SDK calls the bootstrap's inline copies of the view and storage
+    # helpers. Only replace an exact, unique match in the owning module.
+    # A name alone could credit an old implementation or a forwarding shim.
+    for file, lowered, symbols in adapters:
+        if not lowered or owned.count(lowered) != 1:
+            raise ValueError(f"Embedded {file} in unicode_text.rs does not match the source snapshot. "
+                             "Run make compiler build/rustv2 to rebuild the embedded sources, then retry.")
+        owned = owned.replace(lowered, instrument_native(lowered, symbols, sdk_native_probe), 1)
+    return prefix + marker + instrument(owned, names) + text[end:]
 
 
 def standard_functions(root=ROOT, *, owners=None):
@@ -569,7 +578,9 @@ class Measurement:
                         else instrument(raw, names))
                 if output.name == "unicode_text.rs":
                     # wrap and _word have namesakes in the outer Unicode module.
-                    code = instrument_text(code, symbols(inputs_text), len(inputs_text))
+                    adapters = [(path.name, path.read_text(encoding="utf-8"), symbols(parts))
+                                for path, parts in modules if path.name in ("text_storage.rs", "text_types.rs")]
+                    code = instrument_text(code, symbols(inputs_text), len(inputs_text), adapters)
                 if self.sites is not None:
                     self.sites.register(code)
                 dest.write_text(code, encoding="utf-8")

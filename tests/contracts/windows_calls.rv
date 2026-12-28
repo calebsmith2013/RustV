@@ -1,0 +1,177 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Included after windows_security.rv in the device crate. The thread-local
+// script uses only synthetic identities and static buffers. No real handles,
+// user data or Windows libraries participate.
+use std::{cell::{Cell,RefCell},ptr};
+
+thread_local! {
+    static CASE: Cell<u64> = const { Cell::new(0) };
+    static OPEN: Cell<bool> = const { Cell::new(false) };
+    static LIVE: RefCell<Vec<Raw>> = const { RefCell::new(Vec::new()) };
+    static REQUEST: Cell<(usize,u32,bool)> = const { Cell::new((0,0,false)) };
+}
+
+pub(super) fn idle() {
+    assert!(!OPEN.get());
+    LIVE.with(|live| assert!(live.borrow().is_empty()));
+}
+pub(super) fn select(u64 case) {
+    idle();
+    CASE.set(case);
+}
+fn own(Raw pointer) -> Raw {
+    LIVE.with(|live| {
+        let mut values = live.borrow_mut();
+        assert!(!values.contains(&pointer));
+        push(values,pointer);
+    });
+    pointer
+}
+pub(super) fn LocalFree(Raw pointer) -> Raw {
+    LIVE.with(|live| assert_eq!(live.borrow_mut().pop(),Some(pointer)));
+    ptr::null_mut()
+}
+
+// Only these tags cross the fake handle API. None is dereferenced.
+pub(super) fn GetCurrentProcess() -> Raw { 1usize as Raw }
+pub(super) fn OpenProcessToken(Raw process, u32 access, &mut Raw token) -> i32 {
+    assert_eq!((process as usize,access),(1,8));
+    assert!(!OPEN.replace(true));
+    *token=2usize as Raw;
+    1
+}
+pub(super) fn close(Raw token) {
+    assert_eq!(token as usize,2);
+    assert!(OPEN.replace(false));
+}
+pub(super) unsafe fn GetTokenInformation(
+    Raw token, i32 class, Raw info, u32 capacity, &mut u32 size,
+) -> i32 {
+    assert!(OPEN.get());
+    assert_eq!((token as usize,class),(2,1));
+    *size=size_of::<TokenUser>() as u32;
+    if info.is_null() {
+        assert_eq!(capacity,0);
+        return 0;
+    }
+    assert_eq!(capacity,*size);
+    assert!(info.cast::<TokenUser>().is_aligned());
+    // SAFETY: user_sid supplies a writable, word-aligned buffer of
+    // exactly the requested size or larger for this synchronous query.
+    unsafe { info.cast::<TokenUser>().write(TokenUser { sid: 3usize as Raw, attributes: 0 }); }
+    1
+}
+
+static OWNER: [u16;2] = [65,0];
+static OTHER: [u16;2] = [66,0];
+pub(super) fn ConvertSidToStringSidW(Raw sid, &mut *mut u16 out) -> i32 {
+    assert!(matches!(sid as usize,3|4));
+    let name = if sid as usize==3 { &OWNER } else { &OTHER };
+    *out=own(name.as_ptr().cast_mut().cast()).cast();
+    1
+}
+
+pub(super) fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
+    *const u16 name, u32 version, &mut Raw output, *mut u32 size,
+) -> i32 {
+    assert!(!name.is_null() && size.is_null());
+    assert_eq!(version,1);
+    *output=own(5usize as Raw);
+    1
+}
+
+#[repr(C)]
+struct Rule(Ace,u32,[u8;12]);
+
+// The native adapter reads the SID header only for ordinary grants.
+// Each synthetic entry owns the complete header and sub-authority.
+static ALLOW: Rule = Rule(Ace { kind:0,flags:0,size:20 },0,[1,1,0,0,0,0,0,0,0,0,0,0]);
+static DENY: Rule = Rule(Ace { kind:1,flags:0,size:20 },0,[0;12]);
+static UNKNOWN: Rule = Rule(Ace { kind:2,flags:0,size:20 },0,[0;12]);
+static SHORT: Rule = Rule(Ace { kind:0,flags:0,size:15 },0,[0;12]);
+static PARTIAL: Rule = Rule(Ace { kind:0,flags:0,size:16 },0,[1,1,0,0,0,0,0,0,0,0,0,0]);
+static LIST: Acl = Acl { revision:2,padding:0,size:8,count:2,reserved:0 };
+
+fn principal() -> Raw {
+    match CASE.get() {
+        9 => 4usize as Raw,
+        10 => ptr::null_mut(),
+        _ => 3usize as Raw,
+    }
+}
+
+pub(super) fn GetNamedSecurityInfoW(
+    *const u16 name, i32 kind, u32 flags, &mut Raw owner, *mut Raw group, &mut *mut Acl dacl,
+    *mut *mut Acl sacl, &mut Raw descriptor,
+) -> u32 {
+    assert!(!name.is_null() && group.is_null() && sacl.is_null());
+    assert_eq!((kind,flags),(1,5));
+    *owner=principal();
+    if CASE.get()!=8 { *dacl=ptr::from_ref(&LIST).cast_mut(); }
+    *descriptor=own(6usize as Raw);
+    0
+}
+pub(super) fn GetSecurityInfo(
+    Raw handle, i32 kind, u32 flags, &mut Raw owner, *mut Raw group, *mut *mut Acl dacl,
+    *mut *mut Acl sacl, &mut Raw descriptor,
+) -> u32 {
+    assert!(group.is_null() && dacl.is_null() && sacl.is_null());
+    assert_eq!((handle as usize,kind,flags),(7,1,1));
+    *owner=principal();
+    *descriptor=own(6usize as Raw);
+    0
+}
+pub(super) fn GetAce(*const Acl acl, u32 index, &mut Raw output) -> i32 {
+    assert_eq!(acl,ptr::from_ref(&LIST));
+    assert!(index<2);
+    let rule = if index==0 { &DENY } else { match CASE.get() {
+        4 => &DENY,
+        5 => &UNKNOWN,
+        6 => &SHORT,
+        11 => &PARTIAL,
+        _ => &ALLOW,
+    }};
+    *output=ptr::from_ref(rule).cast_mut().cast();
+    1
+}
+pub(super) fn IsValidSid(Raw sid) -> i32 {
+    assert_eq!(sid,ALLOW.2.as_ptr().cast_mut().cast());
+    i32::from(CASE.get()!=7)
+}
+pub(super) fn EqualSid(Raw _sid, Raw owner) -> i32 {
+    assert_eq!(owner as usize,3);
+    i32::from(CASE.get()==0)
+}
+pub(super) fn IsWellKnownSid(Raw _sid, i32 kind) -> i32 {
+    assert!(matches!(kind,22|26));
+    i32::from(matches!((CASE.get(),kind),(1,22)|(2,26)))
+}
+
+// The fake data service only exercises the ABI and copy bounds. It
+// returns a fixed prefix, with one extra byte outside the declared size.
+static REPLY: [u8;4] = [0,255,42,77];
+pub(super) fn request(&[u8] bytes, bool encrypt) {
+    REQUEST.set((bytes.as_ptr() as usize,bytes.len() as u32,encrypt));
+}
+fn respond(&Blob input, bool encrypt, u32 flags, &mut Blob output) -> i32 {
+    assert_eq!((input.data as usize,input.size,encrypt),REQUEST.get());
+    assert_eq!(flags,1);
+    output.size=(CASE.get()%4) as u32;
+    output.data=own(REPLY.as_ptr().cast_mut().cast()).cast();
+    1
+}
+pub(super) fn CryptProtectData(
+    &Blob input, *const u16 label, *const Blob entropy, Raw reserved, Raw prompt, u32 flags,
+    &mut Blob output,
+) -> i32 {
+    assert!(label.is_null() && entropy.is_null() && reserved.is_null() && prompt.is_null());
+    respond(input,true,flags,output)
+}
+pub(super) fn CryptUnprotectData(
+    &Blob input, *mut *mut u16 label, *const Blob entropy, Raw reserved, Raw prompt, u32 flags,
+    &mut Blob output,
+) -> i32 {
+    assert!(label.is_null() && entropy.is_null() && reserved.is_null() && prompt.is_null());
+    respond(input,false,flags,output)
+}

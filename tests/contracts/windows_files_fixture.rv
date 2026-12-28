@@ -1,0 +1,26 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+
+mod host {
+    pub async fn rv_windows_file(int case, text name, std::sync::Arc<[u8]> input)
+        -> result<(bool,bool,std::sync::Arc<[u8]>),text> {
+        rustv_windows_files_device::check(case,&name,&input)
+            .map(|(file,pipe,bytes)| (file,pipe,bytes.into()))
+            .map_err(|issue| issue.to_string())
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_windows_files()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_windows_files");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_windows_files");
+        std::process::ExitCode::SUCCESS
+    }))
+}

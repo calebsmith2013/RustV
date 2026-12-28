@@ -533,6 +533,15 @@ device sees the requested bytes, including the one-byte overrun check.
 Reject a wrong file kind or a reparse point before asking for ownership.
 The in-memory file changes only on a successful persist after sync.
 
+Run `python3 tools/contracts.py stdlib.windows_files stdlib.windows_poll --stage 2 --from-input 0 --cases 256 --sdk-coverage --timeout 1200`.
+The Windows device fixtures in `tests/contracts/` compile the real
+private file and poll adapters. Replace only the expected native bindings.
+The script in `windows_calls.rv` supplies synthetic identities and checks
+resource lifetimes. The poll device checks the control slot separately
+from caller slots. Keep the device pointer operations confined to the
+synchronous call with the supplied capacities. This records host
+simulation evidence only.
+
 Run `python3 tools/contracts.py stdlib.temporary_handles stdlib.filesystem stdlib.identity --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1200`.
 The [temporary handle test](../tests/contracts/stdlib/temporary_handles.rv)
 compares a normal anonymous file with one forced through the staged
@@ -1624,6 +1633,23 @@ bootstrap can embed fewer files than the current registry expects.
 Run `make compiler build/rustv2` after an embedded source changes.
 The stale `unicode_text.rs` fixtures in `tests/contract_runner.py`
 must fail before probes can attach to a namesake in the next module.
+The embedded text adapter also contains copies of `text_types.rs` and
+`text_storage.rs`. Require one exact lowered copy of each in
+`unicode_text.rs` before inserting their entry probes. Exercise the
+borrowed receivers with `python3 tools/contracts.py stdlib.host_values --stage 2 --cases 256 --sdk-coverage --timeout 1200`.
+Probe the copy used by the SDK so calls on views reach the original
+source rows.
+
+Keep the cheap suite path check in `tools/contracts.py` before snapshots
+and catalog discovery. Recheck names against the frozen catalog during
+selection. `python3 tests/contract_runner.py` makes either expensive step
+fail if reached for an unknown selector in list or run mode.
+Register `contract_adapters.GIT_EXPORTS` under `git` in
+`EXTRA_MODULE_SUITES` so `stdlib.git_exports` reports its three direct
+calls and follows the same source changes as `stdlib.git`. Reopen
+the checkout and repeat the local fetch inside `trials`. A setup call
+alone cannot establish that generated inputs reached either function.
+
 `run_directory` resolves the build directory before creating snapshots
 and batches. With a symlinked build, driver paths must still match LCOV
 and the branch summary. `python3 tests/contract_runner.py` checks these

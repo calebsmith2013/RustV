@@ -1,0 +1,76 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+#![allow(non_snake_case,unused_unsafe,unused_imports)]
+
+mod fs_write { include!("policy.rs"); }
+
+mod platform {
+    mod std {
+        pub use ::std::{io,path,ptr,slice};
+        pub mod os { pub mod windows {
+            pub mod ffi {
+                pub trait OsStrExt {
+                    fn encode_wide(&self) -> ::std::vec::IntoIter<u16>;
+                }
+                impl OsStrExt for ::std::ffi::OsStr {
+                    fn encode_wide(&self) -> ::std::vec::IntoIter<u16> {
+                        self.to_str().unwrap().encode_utf16().collect::<Vec<_>>().into_iter()
+                    }
+                }
+            }
+            pub mod io {
+                use crate::platform::system::{self,Raw};
+                pub struct OwnedHandle(Raw);
+                pub trait FromRawHandle { fn from_raw_handle(Raw raw) -> Self; }
+                pub trait AsRawHandle { fn as_raw_handle(&self) -> Raw; }
+                impl FromRawHandle for OwnedHandle {
+                    fn from_raw_handle(Raw raw) -> Self { Self(raw) }
+                }
+                impl AsRawHandle for OwnedHandle {
+                    fn as_raw_handle(&self) -> Raw { self.0 }
+                }
+                impl Drop for OwnedHandle {
+                    fn drop(&mut self) { system::close(self.0); }
+                }
+            }
+        } }
+    }
+
+    include!("windows_private.rs");
+
+    pub fn check(int case, &str name, &[u8] input) -> io::Result<(bool,bool,list<u8>)> {
+        system::select(case);
+        let path = Path::new(name);
+        let expected: list<u16> = name.encode_utf16().chain([0]).collect();
+        assert_eq!(wide_path(path)?,expected);
+        let invalid = format!("{name}\0tail");
+        assert_eq!(wide_path(Path::new(&invalid)).unwrap_err().kind(),io::ErrorKind::InvalidInput);
+        let file = owner_only(path)?;
+        system::idle();
+        let pipe = owned_pipe(7usize as Raw)?;
+        system::idle();
+
+        for fail in [false,true] {
+            let result = with_attributes(|attributes| {
+                assert_eq!(attributes.size as usize,size_of::<SecurityAttributes>());
+                assert_eq!(attributes.descriptor as usize,5);
+                assert_eq!(attributes.inherit,0);
+                if fail { return err(io::Error::other("creation")); }
+                ok(())
+            });
+            assert_eq!(result.is_err(),fail);
+            system::idle();
+        }
+
+        system::request(input,true);
+        let bytes = protect(input,true)?;
+        system::idle();
+        system::request(input,false);
+        let other = protect(input,false)?;
+        system::idle();
+        assert_eq!(bytes,other);
+        ok((file,pipe,bytes))
+    }
+}
+
+pub use platform::check;

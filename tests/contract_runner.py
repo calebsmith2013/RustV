@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Exercise contract discovery, failed runs and single-input replay."""
 from argparse import Namespace
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import BytesIO, StringIO
 import hashlib
 import json
@@ -179,6 +179,7 @@ for suite_name, required in {
                              "core/io/io_prefix.rv", "core/compression/zstd_frame.rv",
                              "core/compression/snappy.rv", *contract_coverage.CODEC_ADAPTERS.values()},
     "stdlib.channel_errors": {"stdlib/modules/task/task_error.rv", "tests/contracts/channel_fixture.rv"},
+    "stdlib.host_values": {"stdlib/modules/test/adapter.rv", "tests/contracts/values_fixture.rv"},
     "stdlib.system_handles": {"tests/contracts/system_fixture.rv", "tests/contracts/system_devices.rv",
                               *contract_coverage.SYSTEM_ADAPTERS.values()},
     "stdlib.runtime_dispatch": {"tests/contracts/runtime_fixture.rv", "tests/contracts/runtime_probes.rv",
@@ -211,6 +212,11 @@ for suite_name, required in {
     "stdlib.bsd_watch": {"tests/contracts/bsd_fixture.rv", "tests/contracts/bsd_device.rv",
                          "tests/contracts/bsd_queue.rv", "stdlib/modules/fs/watch_bsd.rv",
                          "stdlib/modules/fs/kqueue.rv", "core/fs/watch_snapshot.rv"},
+    "stdlib.windows_poll": {"tests/contracts/windows_poll_fixture.rv", "tests/contracts/windows_poll_device.rv",
+                            "stdlib/modules/platform/windows_poll.rv"},
+    "stdlib.windows_files": {"tests/contracts/windows_files_fixture.rv", "tests/contracts/windows_files_device.rv",
+                             "tests/contracts/windows_calls.rv", "stdlib/modules/platform/windows_security.rv",
+                             "stdlib/modules/platform/windows_private.rv", "core/fs/fs_write.rv"},
     "stdlib.private_files": {"tests/contracts/private_fixture.rv", "tests/contracts/private_device.rv",
                              "stdlib/modules/platform/private_state_windows.rv",
                              "stdlib/modules/io/read_prefix.rv", "stdlib/modules/io/output_blocks.rv",
@@ -635,11 +641,20 @@ for invalid in (portable_wait, gate + portable_wait[:-2], gate + portable_wait *
     else:
         raise AssertionError("ambiguous socket fallback")
 
-# Allow exactly one platform declaration. Keep the original body, including
+# Require the expected number of binding blocks. Keep the original body, including
 # any measurement probes, when the fixture supplies the off-target call.
 variants = contracts.contract_adapters.temporary_variants
 with tempfile.TemporaryDirectory() as folder:
     binding = '    unsafe extern "C" { fn platform(); }\n'
+    for count in (0, 1, 2, 3, 4):
+        layout = binding * count + "struct TokenUser;\n"
+        try:
+            disabled = contracts.contract_adapters.disable_bindings(layout, "windows_security.rs", expected=3)
+        except ValueError:
+            assert count != 3
+        else:
+            assert count == 3
+            assert disabled == layout.replace(binding, "    #[cfg(any())]\n" + binding)
     for count in (0, 1, 2):
         code = "fn fill() {\n" + binding * count + "    probe();\n}\n"
         try:
@@ -1003,6 +1018,21 @@ for bad in [["--cases", "0"], ["--cases", "100001"], ["--replay", "-1"], ["--mea
                           capture_output=True, timeout=30)
     assert proc.returncode == 2 and b"error:" in proc.stderr, proc
 
+# Unknown selectors must fail without a snapshot or a full catalog scan.
+for mode in (["--list"], []):
+    for bad_name in ("../stdlib", r"..\stdlib", "stdlib.", "compiler.missing_suite", "unknown"):
+        error = StringIO()
+        with patch.object(sys, "argv", ["contracts.py", *mode, "language", bad_name]), \
+                patch.object(contracts, "catalog", side_effect=AssertionError("scanned catalog")), \
+                patch.object(contracts, "snapshot", side_effect=AssertionError("copied SDK")), \
+                redirect_stderr(error):
+            try:
+                contracts.main()
+            except SystemExit as exc:
+                assert exc.code == 2 and f"unknown suite {bad_name}" in error.getvalue(), error.getvalue()
+            else:
+                raise AssertionError(f"accepted unknown suite {bad_name}")
+
 # One language program and two standard library batches. A diagnostic
 # can look exactly like progress and must stay in the report.
 def fake_batch(batch, args, measurement, root):
@@ -1267,6 +1297,22 @@ for stale in (sibling, text_block + sibling, text_block + sibling.removeprefix("
         raise AssertionError("accepted stale embedded text")
     except ValueError as exc:
         assert "unicode_text.rs" in str(exc) and "make compiler build/rustv2" in str(exc)
+
+# The inline copy must match the freshly lowered file inside the same
+# module, even when a sibling carries the exact text we were looking for.
+view = "impl View {\n    pub fn byte_len(&self) -> u64 { self.end - self.start }\n}\n"
+adapters = [("text_types.rs", view, {"View.byte_len": "types/View.byte_len"})]
+embedded = text_block.replace("mod source_0", view + "mod source_0")
+neighbour = sibling.replace("mod source_0", view + "mod source_0")
+probed = contract_coverage.instrument_text(embedded + neighbour, text_names, 1, adapters)
+assert probed.endswith(neighbour) and probed.count("RustV measured types/View.byte_len") == 1
+assert probed.count("RustV measured text.wrap") == 1
+for stale in (text_block, embedded.replace("self.end - self.start", "0"), embedded.replace(view, view * 2)):
+    try:
+        contract_coverage.instrument_text(stale + neighbour, text_names, 1, adapters)
+        raise AssertionError("accepted stale or ambiguous embedded view implementation")
+    except ValueError as exc:
+        assert "text_types.rs" in str(exc) and "make compiler build/rustv2" in str(exc)
 
 measured = contract_coverage.Measurement(None)
 measured.public = {"example.size", "example.identity"}
@@ -1672,7 +1718,9 @@ fn main() {
         assert (ROOT / "tests/contracts" / fixture).is_file()
     dest = work / "report.json"
     command = [sys.executable, contracts.__file__, "--list", "--report", dest]
-    saved = subprocess.run(command, capture_output=True, timeout=30, check=True)
+    # A full export reads every source and suite. Give each full scan the
+    # replay budget on busy builders. Simple rejections still get 30 s.
+    saved = subprocess.run(command, capture_output=True, timeout=120, check=True)
     recorded = dest.read_text(encoding="utf-8")
     data = json.loads(recorded)
     assert recorded == json.dumps(data, separators=(",", ":")) + "\n"
@@ -1690,7 +1738,7 @@ fn main() {
         [s["name"], str(len(s["cases"])), "tests,", str(len(s["calls"])), "direct", "calls"]
         for s in data["suites"]]
     second = work / "catalog.json"
-    exported = subprocess.run([*command[:-1], second, "--json"], capture_output=True, timeout=30, check=True)
+    exported = subprocess.run([*command[:-1], second, "--json"], capture_output=True, timeout=120, check=True)
     assert json.loads(second.read_bytes()) == json.loads(exported.stdout)
     for existing in (dest, work / "link"):
         if existing != dest:
@@ -2057,10 +2105,11 @@ impl<T: Writer> Writer for Buffer<T> {
     chosen = contracts.select(report["suites"], [
         "stdlib.blocking_dispatch", "stdlib.serial_dispatch", "stdlib.timer_dispatch",
         "stdlib.runtime_dispatch", "stdlib.system_handles", "stdlib.json_direct", "stdlib.json_serde",
-        "stdlib.replay_dispatch", "stdlib.channel_errors",
+        "stdlib.replay_dispatch", "stdlib.channel_errors", "stdlib.host_values",
         "stdlib.pcm_output", "stdlib.socket_io", "stdlib.socket_retry", "stdlib.socket_ready",
         "stdlib.csv_columns", "stdlib.pipe_jobs", "stdlib.pipe_queue", "stdlib.local_frames",
         "stdlib.unix_host", "stdlib.private_files", "stdlib.bsd_watch",
+        "stdlib.windows_poll", "stdlib.windows_files",
         "stdlib.temporary_handles", "stdlib.web_adapters", "stdlib.web_auth", "stdlib.bytes"])
     batches = list(contracts.batches(chosen, "stdlib"))
     assert all(len(group) == 1 for group in batches) and len(batches) == len(chosen)
@@ -2078,6 +2127,8 @@ impl<T: Writer> Writer for Buffer<T> {
     assert runtime["properties"] == ["test_runtime_dispatch"]
     errors, = [s for s in chosen if s["name"] == "stdlib.channel_errors"]
     assert errors["properties"] == ["test_channel_error_ownership"]
+    values, = [s for s in chosen if s["name"] == "stdlib.host_values"]
+    assert values["properties"] == ["test_host_values"]
     web, = [s for s in chosen if s["name"] == "stdlib.web_adapters"]
     assert web["properties"] == ["test_web_adapters"]
     tags, = [s for s in chosen if s["name"] == "stdlib.web_auth"]
@@ -2133,6 +2184,13 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([host], replay, None, frozen)
     assert host["passed"], host["error"]
     assert host["results"]["test_unix_host"]["inputs"] == 1
+    for stem in ("windows_poll", "windows_files"):
+        device, = [s for s in chosen if s["name"] == f"stdlib.{stem}"]
+        case = f"test_{stem}"
+        assert device["properties"] == [case]
+        contracts.run_batch([device], replay, None, frozen)
+        assert device["passed"], device["error"]
+        assert device["results"][case]["inputs"] == 1
     queue, = [s for s in chosen if s["name"] == "stdlib.pipe_queue"]
     assert queue["properties"] == ["test_pipe_queue"]
     contracts.run_batch([queue], replay, None, frozen)
@@ -2159,6 +2217,9 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([runtime], replay, None, frozen)
     assert runtime["passed"], runtime["error"]
     assert runtime["results"]["test_runtime_dispatch"]["inputs"] == 1
+    contracts.run_batch([values], replay, None, frozen)
+    assert values["passed"], values["error"]
+    assert values["results"]["test_host_values"]["inputs"] == 1
     for codec in ("direct", "serde"):
         binding, = [s for s in chosen if s["name"] == f"stdlib.json_{codec}"]
         case = f"test_json_{codec}_records"

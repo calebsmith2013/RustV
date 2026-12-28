@@ -15,8 +15,11 @@ fn test_git_exports() -> result<unit> {
     let tip = git.head(repo)?.commit;
     test.equal(verify_export(root,origin,"",none()),
         err("refusing cleanup because local commits are not reachable from any remote-tracking reference"));
-    test.equal(git.fetch_update_at(repo,origin)?.status,"behind");
     trials(|n| {
+        let again = git.open(root)?;
+        // Check the real origin as well as the early mismatch path.
+        // Each fetch sees the same descendant without moving the tip.
+        test.equal(git.fetch_update_at(again,origin)?.status,"behind");
         let other = origin + "-" + int_text(draw(n,0));
         let chosen = if n%2==0 { origin } else { other };
         let alternate = if n%2==0 { other } else { origin };
@@ -24,6 +27,9 @@ fn test_git_exports() -> result<unit> {
         test.equal(verify_export(root,chosen,alternate,some(tip+int_text(n))),
             err("checkout HEAD differs from the verified export"));
         test.equal(verify_export(root,other,"",none()),err("checkout origin differs from the selected repository"));
+        // The mismatched origin must also leave both handles at the same tip.
+        test.equal(git.fetch_update_at(again,other)?.status,"origin_mismatch");
+        test.equal(git.head(again)?.commit,tip);
         test.equal(git.head(repo)?.commit,tip);
         ok(())
     })

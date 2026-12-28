@@ -15,6 +15,7 @@ SERIAL = "stdlib.serial_dispatch"
 SYSTEM = "stdlib.system_handles"
 RUNTIME = "stdlib.runtime_dispatch"
 CHANNEL = "stdlib.channel_errors"
+VALUES = "stdlib.host_values"
 PARQUET = "stdlib.parquet_records"
 GIT_EXPORTS = "stdlib.git_exports"
 JSON_DIRECT = "stdlib.json_direct"
@@ -45,11 +46,16 @@ TEMPORARY_FIXTURES = {
 PIPES = "stdlib.pipe_jobs"
 PIPE_QUEUE = "stdlib.pipe_queue"
 UNIX_HOST = "stdlib.unix_host"
+WINDOWS_POLL = "stdlib.windows_poll"
+WINDOWS_FILES = "stdlib.windows_files"
+WINDOWS_LAYOUT = "stdlib/modules/platform/windows_security.rv"
+WINDOWS_CALLS = "tests/contracts/windows_calls.rv"
 PRIVATE = "stdlib.private_files"
 BSD = "stdlib.bsd_watch"
 BSD_QUEUE = "tests/contracts/bsd_queue.rv"
 DEVICES = {
     PIPE_QUEUE: "pipe_device", UNIX_HOST: "unix_device", PRIVATE: "private_device", BSD: "bsd_device",
+    WINDOWS_POLL: "windows_poll_device", WINDOWS_FILES: "windows_files_device",
     SYSTEM: "system_devices",
 }
 PRIVATE_IO = ("core/io/io_prefix.rv", "core/io/io_send.rv")
@@ -77,6 +83,7 @@ HOST = {
     SYSTEM: "tests/contracts/system_fixture.rv",
     RUNTIME: "tests/contracts/runtime_fixture.rv",
     CHANNEL: "tests/contracts/channel_fixture.rv",
+    VALUES: "tests/contracts/values_fixture.rv",
     PCM: "tests/contracts/pcm_fixture.rv",
     PARQUET: "tests/contracts/parquet_fixture.rv",
     GIT_EXPORTS: "tests/contracts/git_export_fixture.rv",
@@ -87,6 +94,8 @@ HOST = {
     PIPES: "tests/contracts/pipe_fixture.rv",
     PIPE_QUEUE: "tests/contracts/pipe_queue_fixture.rv",
     UNIX_HOST: "tests/contracts/unix_fixture.rv",
+    WINDOWS_POLL: "tests/contracts/windows_poll_fixture.rv",
+    WINDOWS_FILES: "tests/contracts/windows_files_fixture.rv",
     PRIVATE: "tests/contracts/private_fixture.rv",
     BSD: "tests/contracts/bsd_fixture.rv",
     LOCAL: "tests/contracts/local_fixture.rv",
@@ -142,12 +151,15 @@ SOURCES = {
     SYSTEM: contract_coverage.SYSTEM_ADAPTERS,
     RUNTIME: {},
     CHANNEL: {"errors.rs": "stdlib/modules/task/task_error.rv"},
+    VALUES: {"display.rs": "stdlib/modules/test/adapter.rv"},
     # The typed row API is part of the SDK. No separately linked copy.
     PARQUET: {},
     GIT_EXPORTS: {},
     SOCKET: {"wire.rs": "stdlib/modules/net/socket_io.rv"},
     PIPES: {"pipe_jobs.rs": "stdlib/modules/platform/pipe_jobs.rv"},
     PIPE_QUEUE: {"windows_pipe.rs": "stdlib/modules/platform/windows_pipe.rv"},
+    WINDOWS_POLL: {"windows_poll.rs": "stdlib/modules/platform/windows_poll.rv"},
+    WINDOWS_FILES: {"windows_private.rs": "stdlib/modules/platform/windows_private.rv"},
     PRIVATE: {"private_state.rs": "stdlib/modules/platform/private_state_windows.rv"},
     BSD: {"host_kqueue.rs": "stdlib/modules/fs/kqueue.rv",
           "watch_bsd.rs": "stdlib/modules/fs/watch_bsd.rv"},
@@ -187,6 +199,8 @@ def files(name):
         paths = {HOST[name], *SOURCES[name].values(), f"tests/contracts/{DEVICES[name]}.rv"}
         if name == BSD:
             paths.update(("core/fs/watch_snapshot.rv", BSD_QUEUE))
+        if name == WINDOWS_FILES:
+            paths.update(("core/fs/fs_write.rv", WINDOWS_LAYOUT, WINDOWS_CALLS))
         if name == PRIVATE:
             paths.update(("core/fs/fs_write.rv", *PRIVATE_IO, *PRIVATE_SUPPORT.values()))
         return paths
@@ -256,10 +270,10 @@ def runtime_column(code):
     return shape + "\n" + constructor.replace("pub const fn ", "pub fn ", 1)
 
 
-def disable_bindings(code, file):
-    """Keep the implementation and substitute exactly one platform interface."""
+def disable_bindings(code, file, expected=1):
+    """Keep the implementation and replace only the expected foreign call declarations."""
     code, count = re.subn(r'(?m)^( *)((?:unsafe )?extern )', r'\1#[cfg(any())]\n\1\2', code)
-    if count != 1:
+    if count != expected:
         raise ValueError(f"unexpected platform bindings in {file}")
     return code
 
@@ -363,11 +377,17 @@ def build(work, root, driver, suite, timeout, env, measured):
         policy = (root / "core/fs/watch_snapshot.rv").read_text(encoding="utf-8")
         (work / "vnode.rv").write_text(policy[policy.index("struct _VnodePlan("):], encoding="utf-8")
         run(driver, "emit-sync", "vnode.rv", "-o", "vnode.rs")
-    if name == PRIVATE:
-        # Use the real attribute policy and bounded stream collectors.
+    if name in (PRIVATE, WINDOWS_FILES):
         policy = (root / "core/fs/fs_write.rv").read_text(encoding="utf-8")
         (work / "policy.rv").write_text(policy[policy.index("fn _private_entry("):], encoding="utf-8")
         run(driver, "emit-sync", "policy.rv", "-o", "policy.rs")
+    if name == WINDOWS_FILES:
+        # Use the production layouts with scripted calls instead of linking
+        # kernel32, advapi32 and crypt32. No host credentials are accessed.
+        child["RUSTV_CORE_DIR"] = str(work)
+        layout = disable_bindings(lower(WINDOWS_LAYOUT), WINDOWS_LAYOUT, expected=3)
+        (work / "windows_security.rs").write_text(layout + "\n" + lower(WINDOWS_CALLS), encoding="utf-8")
+    if name == PRIVATE:
         run(driver, "emit-sync", *(root / path for path in PRIVATE_IO), "-o", "buffers.rs")
         for file, source in PRIVATE_SUPPORT.items():
             (work / file).write_text(lower(source), encoding="utf-8")
@@ -501,8 +521,12 @@ def build(work, root, driver, suite, timeout, env, measured):
             variant = code.replace(check, "all()").replace("host_kqueue.rs", "host_kqueue_netbsd.rs")
             (output / alias).write_text(variant, encoding="utf-8")
             code = code.replace(check, "any()")
-        if name in (PIPE_QUEUE, PRIVATE) or file == "unix_process.rs":
+        if name in (PIPE_QUEUE, PRIVATE, WINDOWS_POLL) or file == "unix_process.rs":
             code = disable_bindings(code, file)
+        if name == VALUES:
+            # Check the private scalar formatter without deliberately failing
+            # a test. The view, split and statistics types come from the SDK.
+            code = native_body(code, "display")
         if name == SYSTEM:
             # Keep complete lowered functions and their probe sites. The
             # platform fixture supplies the ABI records and system calls.
@@ -538,7 +562,8 @@ def build(work, root, driver, suite, timeout, env, measured):
         stem = DEVICES.get(name, "temporary_devices")
         crate = "rustv_" + stem
         device = work / f"lib{crate}.rlib"
-        run("rustc", "--edition=2021", f"--crate-name={crate}", "--crate-type=rlib",
+        features = ["--cfg", 'feature="full"'] if name == WINDOWS_FILES else []
+        run("rustc", "--edition=2021", f"--crate-name={crate}", "--crate-type=rlib", *features,
             "-Dunsafe-op-in-unsafe-fn", "-C", "overflow-checks=yes",
             "--extern", f"rustv_std={sdk}/librustv_std.rlib", "-L", sdk, "-L", sdk / "stdlib-deps",
             output / f"{stem}.rs", "-o", device)

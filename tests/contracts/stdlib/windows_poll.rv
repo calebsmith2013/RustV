@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// Index count means that only the control stream is ready. Its slot
+// must never add an extra element to the caller's readiness list.
+host fn windows_ready(int count, int index, bool wake, bool fail) -> result<option<list<bool>>>;
+
+fn test_windows_poll() -> result<unit> {
+    trials(|n| {
+        for count in [0,1,n%65,64] {
+            for wake in [false,true] {
+                let active = if count==0 || wake && n%2==0 { count } else { draw(n,1)%count };
+                let expected = [for i in 0..count { i==active }];
+                test.equal(windows_ready(count,active,wake,false)?,some(expected));
+                test.expect(is_none(windows_ready(count,active,wake,true)?),"poll error ignored");
+            }
+        }
+        ok(())
+    })
+}

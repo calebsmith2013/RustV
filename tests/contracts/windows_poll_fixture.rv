@@ -1,0 +1,26 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+
+mod host {
+    pub async fn rv_windows_ready(int count, int index, bool wake, bool fail)
+        -> result<option<rustv_std::RvList<bool>>,text> {
+        rustv_windows_poll_device::check(count as usize,index as usize,wake,fail)
+            .map(|reply| reply.map(rustv_std::RvList::from_vec))
+            .map_err(|issue| issue.to_string())
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_windows_poll()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_windows_poll");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_windows_poll");
+        std::process::ExitCode::SUCCESS
+    }))
+}

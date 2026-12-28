@@ -1012,6 +1012,7 @@ Limits	stdlib.git	test_worktree_status_bytes	git.status_report	Account for the b
 Limits	stdlib.git	test_read_object_ids_and_bounds	git.blob git.commit git.head_commit git.sha256_checkout git.snapshot_text	Compare upper and lower case blob IDs, repository format and exact snapshot byte limits
 Integrity	stdlib.git	test_mirror_references	git.commit git.head_commit git.mirror	Prune a stale local backup branch without moving the original repository head
 Security	stdlib.git	test_git_local_transport	git.clone git.clone_external git.clone_https git.clone_public git.fetch_external git.fetch_update_https git.fetch_update_public git.head_commit git.https_credentials git.open git.update_https git.update_public git.update_status	Check credential scope, refused transfers and cleanup against a loopback server and a disposable checkout
+Integrity	stdlib.git_exports	test_git_exports	git.open git.fetch_update_at git.head	Reopen a local checkout and compare both tips after rejecting a different export origin
 Integrity	stdlib.disk	test_disk_generated_extents	disk.build disk.content disk.header disk.parse disk.partitions disk.sectors	Compare the parsed header, partitions and zero padding with the written disk extents
 Limits	stdlib.disk	test_disk_mbr_boundaries	disk.mbr disk.parse disk.sectors	Reject overlapping entries, unsupported sectors and reads past the last sector
 Input	stdlib.disk	test_disk_guid_and_label_limits	disk.build disk.decode_guid disk.efi_type disk.encode_guid	Check mixed-endian GUID bytes and the exact UTF-16 partition label budget

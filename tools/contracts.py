@@ -50,6 +50,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.watch_queue": ("fs",),
     "stdlib.fs_stream": ("fs",),
     "stdlib.net_tls": ("net",),
+    contract_adapters.GIT_EXPORTS: ("git",),
     contract_adapters.CHANNEL: ("bytes",),
     contract_adapters.PCM: ("wav",),
     contract_adapters.PARQUET: ("parquet",),
@@ -592,6 +593,11 @@ def suite_sources(root, name, calls, owners):
     return sorted(paths)
 
 
+def suite_paths(root):
+    for path in sorted((root / "tests/contracts").glob("*/*.rv")):
+        yield path, f"{path.parent.name}.{path.stem}"
+
+
 def catalog(root=ROOT):
     owners = {}
     public = contract_coverage.standard_functions(root, owners=owners)
@@ -607,9 +613,8 @@ def catalog(root=ROOT):
     suites = []
     seen = set()
     covered = set()
-    for path in sorted((root / "tests/contracts").glob("*/*.rv")):
+    for path, name in suite_paths(root):
         area = path.parent.name
-        name = f"{area}.{path.stem}"
         source = NON_CODE.sub(lambda m: '""' + "\n" * m[0].count("\n"), path.read_text(encoding="utf-8"))
         cases = (contract_kernels.CASE if area == "kernel" else CASE).findall(source)
         if not cases or not re.fullmatch(r"(stdlib|compiler|language|kernel|lantern)\.[a-z][a-z0-9_]*", name):
@@ -1410,11 +1415,17 @@ def run_batch(suites, args, measurement=None, root=ROOT):
     return coverage
 
 
-def select(suites, names):
-    selected = []
+def check_selectors(available, names):
+    known = set(available)
+    known.update({name.partition(".")[0] for name in known})
     for name in names:
-        if not any(s["name"] == name or s["name"].startswith(name + ".") for s in suites):
+        if name not in known:
             raise ValueError(f"unknown suite {name}")
+
+
+def select(suites, names):
+    check_selectors((s["name"] for s in suites), names)
+    selected = []
     for s in suites:
         if not names or s["name"] in names or s["name"].split(".")[0] in names:
             selected.append(s)
@@ -1811,6 +1822,10 @@ def main():
     if not args.list and not (ROOT / "build" / f"rustv{args.stage}").is_file():
         parser.error(f"build/rustv{args.stage} is missing. Run make compiler build/rustv2")
     try:
+        # Reject typos before copying or scanning the SDK. select() checks
+        # the actual inventory again in case the tree changed meanwhile.
+        if args.suites:
+            check_selectors((name for _, name in suite_paths(ROOT)), args.suites)
         if args.list:
             return run(args, parser, ROOT)
         BUILD.mkdir(exist_ok=True, parents=True)

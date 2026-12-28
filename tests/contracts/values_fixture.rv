@@ -1,0 +1,76 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+
+mod diagnostic {
+    use std::any::Any;
+    include!("display.rs");
+
+    pub fn check(int n) -> bool {
+        let signed = -1 - (n % 1000) as i64;
+        display(&n) == some(n.to_string()) && display(&signed) == some(signed.to_string()) &&
+            display(&true).as_deref() == some("true") &&
+            display(&1.5_f32).as_deref() == some("1.5") &&
+            display(&(-0.0_f64)).as_deref() == some("-0.0") &&
+            display(&"a\n\"b".to_owned()).as_deref() == some("\"a\\n\\\"b\"") &&
+            display(&[n]).is_none()
+    }
+}
+
+mod host {
+    use rustv_modules::{bytes, stats, text as strings};
+    use std::sync::Arc;
+
+    // Use the borrowed View methods emitted for stable receivers. The same
+    // visible bytes must compare equal across different backing allocations.
+    pub async fn rv_value_window(text prefix, text value, int offset)
+        -> result<(int, option<int>, option<int>), text> {
+        let first = prefix.len() as u64;
+        let end = first + value.len() as u64;
+        let source = await_rust(strings::rv_view(format!("{prefix}{value}tail")));
+        let view = await_rust(strings::rv_subview(source, first, end)).ok_or("view bounds")?;
+        if view != await_rust(strings::rv_view(value)) ||
+            view == await_rust(strings::rv_view("different".into())) {
+            return err("view compared outside its visible range".into());
+        }
+        ok((view.byte_len(), view.read_byte(offset).map(u64::from),
+                             view.read_scalar(offset).map(u64::from)))
+    }
+
+    pub async fn rv_value_debug(int n) -> result<(text, text), text> {
+        let parts = await_rust(strings::rv_rsplit_once(format!("{n}|雪"), "|".into()))
+            .ok_or("missing text pair")?;
+        let raw = Arc::from([0, n as u8, 254, 255, 10]);
+        let binary = await_rust(bytes::rv_split_once(raw, Arc::from([254, 255])))
+            .ok_or("missing byte pair")?;
+        if !super::diagnostic::check(n) {
+            return err("assertion display".into());
+        }
+        ok((format!("{parts:?}"), format!("{binary:?}")))
+    }
+
+    pub async fn rv_value_series(int n) -> result<bool, text> {
+        let empty = stats::Series::default();
+        if await_rust(stats::rv_summary(empty)).is_some() { return ok(false); }
+        let x = (n % 1024) as f64 - 512.0;
+        let next = await_rust(stats::rv_add(empty, x))?;
+        let summary = await_rust(stats::rv_summary(next)).ok_or("missing observation")?;
+        ok(summary.p_count == 1 && summary.p_minimum == x && summary.p_maximum == x &&
+           summary.p_mean == x && summary.p_variance == 0.0 &&
+           await_rust(stats::rv_summary(empty)).is_none())
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_host_values()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_host_values");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_host_values");
+        std::process::ExitCode::SUCCESS
+    }))
+}

@@ -1,0 +1,116 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the real Windows control-pair and readiness functions. This device
+// supplies the addresses, borrowed socket identities and poll responses.
+#![allow(non_snake_case,unused_unsafe)]
+
+mod platform {
+    use ::std::cell::Cell;
+
+    mod std {
+        pub use ::std::{io,sync};
+        pub mod net {
+            pub use ::std::net::Ipv4Addr;
+            pub struct TcpListener;
+            pub struct TcpStream(pub u64);
+        }
+        pub mod os { pub mod windows { pub mod io {
+            pub struct BorrowedSocket<'a>(pub &'a u64);
+            pub trait AsSocket { fn as_socket(&self) -> BorrowedSocket<'_>; }
+        } } }
+    }
+
+    include!("windows_poll.rs");
+
+    thread_local! {
+        static WRONG_PEER: Cell<bool> = const { Cell::new(false) };
+        static NODELAY: Cell<bool> = const { Cell::new(false) };
+        static COUNT: Cell<usize> = const { Cell::new(0) };
+        static ACTIVE: Cell<usize> = const { Cell::new(0) };
+        static WAKE: Cell<bool> = const { Cell::new(false) };
+        static FAIL: Cell<bool> = const { Cell::new(false) };
+        static READS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    impl TcpListener {
+        pub fn bind((Ipv4Addr,u16) address) -> io::Result<Self> {
+            assert_eq!(address,(Ipv4Addr::LOCALHOST,0));
+            ok(Self)
+        }
+        pub fn local_addr(&self) -> io::Result<u16> { ok(700) }
+        pub fn accept(&self) -> io::Result<(TcpStream,u16)> {
+            ok((TcpStream(0),if WRONG_PEER.get() { 702 } else { 701 }))
+        }
+    }
+
+    impl TcpStream {
+        pub fn connect(u16 port) -> io::Result<Self> {
+            assert_eq!(port,700);
+            ok(Self(701))
+        }
+        pub fn local_addr(&self) -> io::Result<u16> { ok(self.0 as u16) }
+        pub fn set_nodelay(&self, bool enabled) -> io::Result<()> {
+            assert_eq!(self.0,701);
+            assert!(enabled && !NODELAY.replace(true));
+            ok(())
+        }
+    }
+    impl Descriptor for TcpStream {
+        fn as_socket(&self) -> BorrowedSocket<'_> { BorrowedSocket(&self.0) }
+    }
+    impl Read for &TcpStream {
+        fn read(&mut self, &mut [u8] buffer) -> io::Result<usize> {
+            assert_eq!((self.0,buffer.len()),(0,1024));
+            READS.set(READS.get()+1);
+            ok(1)
+        }
+    }
+
+    fn WSAGetLastError() -> i32 { 10022 }
+
+    unsafe fn WSAPoll(*mut Slot<'_> pointer, u32 count, i32 timeout) -> i32 {
+        let total = COUNT.get()+1;
+        assert!(!pointer.is_null() && total<=65);
+        assert_eq!((count as usize,timeout),(total,-1));
+        // SAFETY: ready passes its exclusive array of one control slot
+        // followed by exactly COUNT live sources for this synchronous call.
+        let slots = unsafe { ::std::slice::from_raw_parts_mut(pointer,total) };
+        for (i,slot) in slots.iter_mut().enumerate() {
+            assert_eq!(*slot.socket.0,i as u64);
+            assert_eq!(slot.received,0);
+            assert_eq!(slot.events,if i%2==0 { 0x0100 } else { 0x0010 });
+        }
+        if FAIL.get() { return -1; }
+        let mut events = 0;
+        if WAKE.get() { slots[0].received=0x0100; events+=1; }
+        let index = ACTIVE.get();
+        if index<COUNT.get() {
+            slots[index+1].received=slots[index+1].events;
+            events+=1;
+        }
+        events
+    }
+
+    pub fn check(usize count, usize index, bool wake, bool fail) -> io::Result<option<list<bool>>> {
+        assert!(count<=64 && index<=count);
+        WRONG_PEER.set(true);
+        assert!(control_pair().is_err() && !NODELAY.get());
+        WRONG_PEER.set(false);
+        let (control,_sender) = control_pair()?;
+        assert!(NODELAY.replace(false));
+        COUNT.set(count);
+        ACTIVE.set(index);
+        WAKE.set(wake);
+        FAIL.set(fail);
+        let files: list<(Source,bool)> = (0..count)
+            .map(|i| (Arc::new(TcpStream(i as u64+1)) as Source,i%2==0)).collect();
+        let reply = ready(&control,&files);
+        assert_eq!(READS.replace(0),usize::from(wake && !fail));
+        match reply {
+            err(issue) if issue.raw_os_error()==some(10022) => ok(none()),
+            other => other.map(Some),
+        }
+    }
+}
+
+pub use platform::check;

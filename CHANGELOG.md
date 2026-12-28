@@ -134,6 +134,8 @@
 - [Text tests](docs/contract-tests.md#check-unicode-normalization-and-text-limits) compare direct loops with saved iterators, check UTF-8 truncation and reject the first unrepresentable integer in every base from 2 through 36.
 - [Binary tests](docs/contract-tests.md#check-binary-streams) check all 256 possible final bytes of a ten-byte integer and signed limits at each byte width. [CLI](tests/contracts/stdlib/cli.rv) and [color tests](tests/contracts/stdlib/color.rv) check help output, switch counts and the full terminal color cube.
 - [Byte tests](docs/contract-tests.md#mutate-byte-inputs) cover repeated iteration, overlapping separators and one-based line ranges. [Matrix tests](tests/contracts/stdlib/matrix.rv) check edge cells, permutation indices, dimension overflow and powers through the maximum exponent.
+- [Text view tests](docs/contract-tests.md#check-unicode-normalization-and-text-limits) check byte and scalar reads at every offset of a multibyte view. Coverage now follows the borrowed methods in the embedded text module.
+- [Windows host tests](docs/contract-tests.md#check-file-limits-and-replacement) simulate file and pipe ownership, handle cleanup, bounded reply copies and wakeups during socket polling.
 - [JSON record tests](docs/contract-tests.md#check-json-numbers-and-record-boundaries) exercise both direct and Serde bindings. They check paged reads, tagged records, 128-bit field values and keys, and every byte that fits in a short write. Both ends of the destination have guards.
 - [Storage tests](docs/contract-tests.md#check-saved-data) keep damaged saves intact across failed edits and check restored sessions at the namespace, slot and decoded byte limits. [CSV tests](tests/contracts/stdlib/csv_records.rv) verify the exact row offsets after escaping binary data. [Decimal tests](tests/contracts/stdlib/text_decimal.rv) check the longest fixed and scientific outputs at 20 places.
 - [Identifier tests](docs/contract-tests.md#check-identifier-encodings) check every ULID and ObjectId bit, monotonic carries, counter wraparound and all 127 supported NanoID alphabet widths.
@@ -473,6 +475,7 @@
 
 - Portable SDK builds collect target libraries from a separate `CARGO_BUILD_BUILD_DIR` as well as the final output directory.
 
+- The [contract runner](docs/contract-tests.md) rejects unknown suite names before copying sources or scanning the full catalog. The Git export suite now reports the Git calls it tests.
 - Portable SDK builds now load the temporary-file entropy test from the selected target’s generated sources, even on a clean checkout.
 - Test Lab no longer reports the [temporary file tests](tests/programs/temporary/README.md) as unassigned library functions. The package tests and the external entropy test still run from the same build targets.
 - The [executor](tests/programs/runtime/executor/) and [module test guides](tests/programs/runtime/modules/) document where to run private checks. Cargo runs the SDK module unit tests in their owning modules without trying to build them a second time as standalone programs. The portable integration test remains discoverable on macOS and Windows. SDK documentation tests resolve generated HTTP record imports within the library.
