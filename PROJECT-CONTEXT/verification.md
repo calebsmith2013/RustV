@@ -714,6 +714,14 @@ from caller slots. Keep the device pointer operations confined to the
 synchronous call with the supplied capacities. This records host
 simulation evidence only.
 
+Create the retained handle inside each trial of
+`test_identity_exclusive_creation`. Open only the name that was
+available after the generated collisions. The in-memory host gives
+equivalent metadata to ordinary names and reports replacement when
+a marker appears. Check that a failed anonymous fallback preserves
+the staging error and leaves the destination absent.
+Run `python3 tools/contracts.py stdlib.identity --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+
 Run `python3 tools/contracts.py stdlib.temporary_handles stdlib.filesystem stdlib.identity --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1200`.
 The [temporary handle test](../tests/contracts/stdlib/temporary_handles.rv)
 compares a normal anonymous file with one forced through the staged

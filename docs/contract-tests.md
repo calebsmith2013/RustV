@@ -1418,6 +1418,12 @@ converters in `test_document_installation`. With no converters, the inventory mu
 remain unread. A nonempty selection reads it once and keeps exactly
 the first twelve characters. A shorter value must fail.
 
+Run `python3 tools/contracts.py stdlib.identity --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+The [identity tests](../tests/contracts/stdlib/identity.rv) simulate a file
+changing between publication attempts. They check that the replacement
+survives and no destination appears. A separate check forces name
+collisions and verifies the handle returned for the available name.
+
 Run `python3 tools/contracts.py stdlib.audio stdlib.desktop stdlib.desktop_input stdlib.identity --stage 2 --cases 256 --seed 1643137`
 for device and file checks. On Linux the [display fixture](../tools/contract_engines.py)
 returns a 15-byte capture. Reading it with a 14-byte budget must fail.

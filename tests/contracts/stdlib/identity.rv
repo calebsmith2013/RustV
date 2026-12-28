@@ -17,11 +17,13 @@ fn test_identity_compare_before_cleanup() -> result<unit> {
     }
     trials(|n| {
         let different = n | 1;
+        let checked = capture(path("file-" + int_text(n)),false)?;
+        test.expect(matches(checked,file)?,"equivalent handle information");
         for info in [Info(false, true, false, 7 ^ different, 11, 13, true),
             Info(false, true, false, 7, 11 ^ different, 13, true),
             Info(false, true, false, 7, 11, 13 ^ different, true),
             Info(false, true, false, 7, 11, 13, false)] {
-            let stale = Identity(original.handle, info);
+            let stale = Identity(checked.handle, info);
             test.expect(!matches(stale, file)? && !check(stale, file), "partial identity match");
             test.equal(discard(Temporary(file, stale)), err("temporary entry changed"));
         }
@@ -37,8 +39,8 @@ fn test_identity_compare_before_cleanup() -> result<unit> {
 fn test_identity_publish_order() -> result<unit> {
     let file = path("file");
     let target = path("published");
-    let entry = Temporary(file, capture(file, false)?);
     trials(|n| {
+        let entry = Temporary(file, capture(file, false)?);
         let replace = n % 2 == 0;
         let supported = n % 3 != 1;
         let mut attempts = list<int>();
@@ -130,7 +132,7 @@ fn test_identity_exclusive_creation() -> result<unit> {
             if creates <= collisions {
                 ok(none())
             } else {
-                ok(some(file))
+                ok(some(open_entry(name)?))
             }
         })?;
         test.equal(creates, collisions + 1);
@@ -155,9 +157,9 @@ fn test_identity_exclusive_creation() -> result<unit> {
 
 fn test_identity_anonymous_cleanup() -> result<unit> {
     let parent = path("parent");
-    let file = capture(path("file"), false)?;
-    let directory = capture(path("dir"), true)?;
     trials(|n| {
+        let file = capture(path("file"), false)?;
+        let directory = capture(path("dir"), true)?;
         let automatic = n % 2 == 0;
         let mut calls = 0;
         let unnamed = anonymous(parent, automatic, |p| ok(some(file.handle)), |p| {
@@ -189,6 +191,13 @@ fn test_identity_publication_failures() -> result<unit> {
         let staged = fs.join(dir.path,"replacement");
         let dest = fs.join(dir.path,"target-"+int_text(n));
         let checked = Temporary(staged,capture(staged,false)?);
+        let reason = "create failed " + int_text(n);
+        let failed = anonymous(dir.path, n % 2 == 0, |p| ok(none()), |p| {
+            test.equal(p,dir.path);
+            err(reason)
+        });
+        let err(message) = failed else { return err("accepted failed staging"); };
+        test.equal(message,reason);
         let change = n%2==0;
         let mut attempts = list<int>();
         let outcome = publish(checked,dest,false,|mode,from,to| {
