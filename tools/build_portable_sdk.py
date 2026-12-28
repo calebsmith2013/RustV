@@ -107,7 +107,8 @@ def generate_runtime(translate, prepare_importer):
     # Generate the importer inputs before the first project lower. The
     # importer has its own runtime, independent of the compiler scanner.
     translate("import_manifest", [*manifest_sources(), core_source("toml_edit"),
-                                  ROOT / "tools/rust-import/dependency.rv"], "emit-sync")
+                                  ROOT / "tools/rust-import/dependency.rv",
+                                  ROOT / "tools/rust-import/pack.rv"], "emit-sync")
     translate("library_archive", sdk_packages.LIBRARY_ARCHIVE_SOURCES, "emit-sync")
     translate("compression", sdk_packages.COMPRESSION_SOURCES, "emit-sync", "--slices")
     prepare_importer()

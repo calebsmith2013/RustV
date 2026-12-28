@@ -331,7 +331,11 @@ codec. `bootstrap/library_files.rs` reads and writes bounded files.
 and permits only explicit packages and numbered sibling dependencies.
 `tools/rust-import/src/archive.rv` supplies the seed reader. `tools/rust-import/dependency.rv` uses the RustV TOML editor
 to preserve the receiving project's dependency form and surrounding comments.
-The importer embeds `build/import_manifest.rs` without the compiler scanner. `core/compression/library_archive.rv` validates paths,
+The importer embeds `build/import_manifest.rs` without the compiler scanner.
+`tools/rust-import/pack.rv` converts `--pack-toml` input through the same
+RustV document reader. Keep debug float spelling in the native callback so
+`2.0` stays a decimal. Run the importer's `pack_toml` tests and check
+`tests/sdk/native_pack.py`. `core/compression/library_archive.rv` validates paths,
 enforces the remaining byte budget for each read and builds the checksum list.
 `library_open` checks all top-level manifests before returning files to extract.
 Run `python3 tools/contracts.py stdlib.library_archive` to check both callbacks. It compiles with the SDK ZIP reader, writer

@@ -2,58 +2,9 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! TOML reader for the installed pack helper on Python 3.9 and 3.10.
 use std::io::{self, Read, Write};
-use toml::{Table, Value};
-
-// Share the bootstrap encoder without adding a crate to the importer.
-#[allow(dead_code)]
-mod codec {
-    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../bootstrap/json.rs"));
-    pub(super) use json::quote;
-}
-
-fn encode(&Value value, &mut text out) -> result<(), text> {
-    match value {
-        Value::String(s) => out.push_str(&codec::quote(s)),
-        Value::Integer(n) => out.push_str(&n.to_string()),
-        Value::Boolean(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Float(n) if n.is_finite() => out.push_str(&format!("{n:?}")),
-        Value::Array(items) => {
-            push(out, '[');
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 {
-                    push(out, ',');
-                }
-                encode(item, out)?;
-            }
-            push(out, ']');
-        }
-        Value::Table(fields) => {
-            push(out, '{');
-            for (i, (key, item)) in fields.iter().enumerate() {
-                if i > 0 {
-                    push(out, ',');
-                }
-                out.push_str(&codec::quote(key));
-                push(out, ':');
-                encode(item, out)?;
-            }
-            push(out, '}');
-        }
-        // The pack helper cannot round-trip these through its JSON scalars.
-        Value::Float(_) | Value::Datetime(_) => {
-            return err("native packs require finite numbers and quoted dates".into());
-        }
-    }
-    ok(())
-}
 
 fn convert(&str input) -> result<text, text> {
-    let doc = input
-        .parse::<Table>()
-        .map_err(|_| "invalid native pack TOML document")?;
-    let mut out = String::new();
-    encode(&Value::Table(doc), &mut out)?;
-    ok(out)
+    crate::documents::rustv::rv_pack_json(input.to_owned())
 }
 
 pub fn run() -> result<(), text> {
@@ -81,6 +32,18 @@ mod tests {
             convert(doc).unwrap(),
             r#"{"package":[{"hé\"llo":[true,false,-1,2.0,"a\tb\\c\n\u0000"]}]}"#
         );
+    }
+
+    #[test]
+    fn keeps_arrays_and_sorts_nested_tables() {
+        let input = "z = { y = 0x2a, a = -0.0 }\n[[b]]\nz = 9\na = 5\n[[b]]\nz = 1\na = 3\n";
+        assert_eq!(
+            convert(input).unwrap(),
+            r#"{"b":[{"a":5,"z":9},{"a":3,"z":1}],"z":{"a":-0.0,"y":42}}"#
+        );
+        assert_eq!(convert("x = 1.0e+20\n").unwrap(), r#"{"x":1e20}"#);
+        assert!(convert("nested = { list = [1, nan] }").is_err());
+        assert!(convert("x = [{stamp = 11:23:14}]").is_err());
     }
 
     #[test]

@@ -132,20 +132,12 @@ fn unpack(&Path input, &Path root, option<&str> expected) -> result<text> {
     ok(actual)
 }
 
-mod editor {
-    mod host {
-        pub fn rv_index_limit() -> int { usize::MAX as int }
-        pub fn rv_number_text(f64 value) -> text { value.to_string() }
-    }
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/import_manifest.rs"));
-}
-
 fn attach(&Path path, &str key, &str target, bool replace) -> result<()> {
     if !manifest::package_name(key) {
         return err("invalid dependency key".into());
     }
     let raw = fs::read_to_string(path).map_err(error)?;
-    let text = editor::rustv::rv_attach_dependency(raw, key.to_owned(), target.to_owned(), replace)?;
+    let text = crate::documents::rustv::rv_attach_dependency(raw, key.to_owned(), target.to_owned(), replace)?;
     manifest::parse(&text)?;
     print!("{text}");
     ok(())

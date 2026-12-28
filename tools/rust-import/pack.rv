@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The native pack tool on Python 3.9 and 3.10 reads TOML through the SDK.
+// Preserve decimal types and array order, including arrays of tables.
+
+// Reuse the document's ordered key index to visit each table in lexical
+// order. Leave array links untouched. The resulting tree is for output only.
+fn _pack_order(mut Document doc) -> Document {
+    let mut previous = 0;
+    for address, id in doc.names {
+        let (owner,_) = address;
+        if previous==0 || doc.nodes[previous].parent!=owner {
+            doc.nodes[owner].first = id;
+            previous = 0;
+        } else {
+            doc.nodes[previous].next = id;
+        }
+        doc.nodes[owner].last = id;
+        doc.nodes[id].previous = previous;
+        doc.nodes[id].next = 0;
+        previous = id;
+    }
+    doc
+}
+
+// Native packs cannot represent TOML dates or non-finite numbers in JSON.
+// Validate those tokens before the JSON writer converts either of them.
+fn pack_json(text source) -> result<text> {
+    let ok(parsed) = document(source) else { return err("invalid native pack TOML document"); };
+    let mut doc = _pack_order(parsed);
+    for i in 0..list_len(doc.nodes) {
+        let kind = doc.nodes[i].kind;
+        if kind==DATE { return err("native packs require finite numbers and quoted dates"); }
+        if kind==LITERAL {
+            let value = doc.nodes[i].value;
+            if value=="null" || value=="inf" || value=="-inf" {
+                return err("native packs require finite numbers and quoted dates");
+            }
+            if text_contains(value,"e+") { doc.nodes[i].value = text_replace(value,"e+","e"); }
+        }
+    }
+    ok(_json(doc,0))
+}

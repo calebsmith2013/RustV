@@ -22,6 +22,14 @@ fn fail<T>(impl Spanned at, &str message) -> result<T> {
     err(Error::new(at.span(), message))
 }
 
+mod documents {
+    mod host {
+        pub fn rv_index_limit() -> int { usize::MAX as int }
+        pub fn rv_number_text(f64 value) -> text { format!("{value:?}") }
+    }
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/import_manifest.rs"));
+}
+
 mod archive;
 mod bytes;
 mod constants;
