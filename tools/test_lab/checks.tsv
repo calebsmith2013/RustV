@@ -2550,3 +2550,6 @@ Integrity	compiler.generics	test_generic_header	compiler.generic_header	Identify
 Integrity	compiler.member_projection	test_member_projection	compiler.member_projection	Use cached IDs before deferring or selecting a unique implementation and guard recursive projections.
 Integrity	compiler.member_projection	test_member_bindings	compiler.member_bindings	Preserve inherited member bounds and mark duplicate names as ambiguous.
 Integrity	compiler.member_projection	test_projection_problem	compiler.projection_problem	Distinguish an unbound owner from an ambiguous or missing associated type.
+Integrity	compiler.alias_expansion	test_alias_parameter	compiler.alias_parameter	Resolve parameter slots and use the unknown type for absent slots.
+Integrity	compiler.alias_expansion	test_expand_alias	compiler.expand_alias	Expand aliases in source order, retain caller bindings and cache results by argument type.
+Integrity	compiler.alias_expansion	test_expand_alias_limits	compiler.expand_alias	Reject recursive and wrong-arity substitutions and charge nested expansions to the outermost alias.

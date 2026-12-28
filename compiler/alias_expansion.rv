@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Syntax handles are local to this expansion. A group of children
+// occupies consecutive handles. Only an alias has a separate body.
+eq enum AliasShape {
+    Unknown, Leaf, Parameter(int), Projection(int,text), Fields(int,int),
+    Alias(text,int,int,int,int)
+}
+eq enum AliasAction {
+    Leaf(int), Project(int,text), Build(int,list<int>),
+    Load(text,list<int>), Save(text,list<int>,int)
+}
+enum AliasTask {
+    Visit(int), Build(int,int), Enter(text,int,int,int), Leave(text,list<int>)
+}
+
+// A missing slot carries the graph's unknown ID through projections.
+fn alias_parameter(list<int> bindings, int index) -> int {
+    if index>=list_len(bindings) { return 0; }
+    bindings[index]
+}
+
+// Evaluate children in source order, then substitute one complete argument
+// vector. Cache keys include the arguments. Recursion checks use only names.
+// Explicit syntax is already bounded by the source, so charge the budget
+// only while visiting a substituted body, including its nested arguments.
+fn expand_alias(mut list<int> bindings, mut int budget, mut fn(int) -> AliasShape inspect,
+                mut fn(AliasAction) -> option<int> graph) -> result<int> {
+    let mut work = [AliasTask::Visit(0)];
+    let mut values = list<int>();
+    let mut active = set<text>();
+    let mut outer = "";
+    while let some(task) = list_pop(work) {
+        match task {
+            AliasTask::Visit(id) {
+                if set_len(active)>0 {
+                    if budget==0 { return err(outer); }
+                    budget-=1;
+                }
+                let start = list_len(values);
+                let (first,width) = match inspect(id) {
+                    AliasShape::Unknown { push(values,0); continue; }
+                    AliasShape::Leaf {
+                        push(values,option_unwrap_or(graph(AliasAction::Leaf(id)),0));
+                        continue;
+                    }
+                    AliasShape::Parameter(index) {
+                        push(values,alias_parameter(bindings,index));
+                        continue;
+                    }
+                    AliasShape::Projection(index,name) {
+                        let source = alias_parameter(bindings,index);
+                        push(values,option_unwrap_or(graph(AliasAction::Project(source,name)),0));
+                        continue;
+                    }
+                    AliasShape::Fields(at,count) {
+                        push(work,AliasTask::Build(id,start));
+                        (at,count)
+                    }
+                    AliasShape::Alias(name,arity,body,at,count) {
+                        push(work,AliasTask::Enter(name,arity,body,start));
+                        (at,count)
+                    }
+                };
+                for i in 0..width { push(work,AliasTask::Visit(first+(width-1-i))); }
+            }
+            AliasTask::Build(id,start) {
+                let parts = [for i in start..list_len(values) { values[i] }];
+                list_truncate(values,start);
+                push(values,option_unwrap_or(graph(AliasAction::Build(id,parts)),0));
+            }
+            AliasTask::Enter(name,arity,body,start) {
+                let args = [for i in start..list_len(values) { values[i] }];
+                list_truncate(values,start);
+                if arity!=list_len(args) || set_contains(active,name) {
+                    push(values,0);
+                } else if let some(found) = graph(AliasAction::Load(name,args)) {
+                    push(values,found);
+                } else {
+                    if set_len(active)==0 { outer=name; }
+                    set_insert(active,name);
+                    push(work,AliasTask::Leave(name,bindings));
+                    push(work,AliasTask::Visit(body));
+                    bindings=args;
+                }
+            }
+            AliasTask::Leave(name,prior) {
+                set_remove(active,name);
+                graph(AliasAction::Save(name,bindings,values[list_len(values)-1]));
+                bindings=prior;
+            }
+        }
+    }
+    ok(values[0])
+}

@@ -302,6 +302,57 @@ impl Shape {
 
     // Materialize aliases in postorder. The shared IDs preserve the meaning
     // of repeated parameters. An alias chain never consumes the host stack.
+    #[cfg(rv_scanner)]
+    fn expand<'a>(&'a self, graph: &mut Graph, model: &'a Model, parameters: &[Id]) -> Id {
+        use super::scanner::{rv_expand_alias, rv_AliasAction as Action, rv_AliasShape as Node, RvList};
+        if graph.expansion_limit.is_some() { return UNKNOWN; }
+        // Handles keep graph and SDK type references local. Register fields
+        // only when RustV visits a declaration, never by unrolling its body.
+        let shapes = std::cell::RefCell::new(vec![self]);
+        let expanded = rv_expand_alias(RvList::new(parameters.to_vec()), 65_536, |id| {
+            let mut nodes = shapes.borrow_mut();
+            let shape = nodes[id as usize];
+            let first = nodes.len() as u64;
+            match shape {
+                Self::Parameter(slot) => Node::v_Parameter(*slot as u64),
+                Self::Associated(slot, name) => Node::v_Projection(*slot as u64, name.clone()),
+                Self::Named(name, fields) if model.aliases.contains_key(name) => {
+                    let (arity, body) = &model.aliases[name];
+                    nodes.extend(fields);
+                    let body_id = nodes.len() as u64;
+                    nodes.push(body);
+                    Node::v_Alias(name.clone(), *arity as u64, body_id, first, fields.len() as u64)
+                }
+                Self::Named(name, _) if !model.records.contains_key(name) && !model.enums.contains(name) =>
+                    Node::v_Unknown,
+                Self::Named(_, fields) | Self::Composite(_, fields) => {
+                    nodes.extend(fields);
+                    Node::v_Fields(first, fields.len() as u64)
+                }
+                _ => Node::v_Leaf,
+            }
+        }, |action| match action {
+            Action::v_Leaf(id) => shapes.borrow()[id as usize].leaf(graph, &[]),
+            Action::v_Project(source, name) =>
+                Some(model.associated_type(graph, graph.projection_site, source, &name)),
+            Action::v_Build(id, parts) => Some(match shapes.borrow()[id as usize] {
+                Self::Named(name, _) => graph.record(name, parts.as_slice()),
+                Self::Composite(name, _) => Self::composite(graph, name, parts.as_slice()),
+                _ => unreachable!(),
+            }),
+            Action::v_Load(name, args) => graph.expanded.get(&(name, args.into_vec())).copied(),
+            Action::v_Save(name, args, value) => {
+                graph.expanded.insert((name, args.into_vec()), value);
+                None
+            }
+        });
+        expanded.unwrap_or_else(|name| {
+            graph.expansion_limit = Some(name);
+            UNKNOWN
+        })
+    }
+
+    #[cfg(not(rv_scanner))]
     fn expand(&self, graph: &mut Graph, model: &Model, parameters: &[Id]) -> Id {
         if graph.expansion_limit.is_some() { return UNKNOWN; }
         enum Step<'a> {
