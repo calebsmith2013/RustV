@@ -277,3 +277,87 @@ fn test_coverage_finish() -> result<unit> {
         ok(())
     })
 }
+
+fn test_coverage_slice_endpoints() -> result<unit> {
+    trials(|n| {
+        let width = n%17;
+        let left = [for i in 0..width { 0 }];
+        let nodes = [MatchPart::Any,MatchPart::Truth(false),MatchPart::Truth(true)];
+        let mut full = left;
+        push(full,1);
+        let mut other = left;
+        push(other,2);
+        test.expect(coverage_items(nodes,full,nodes,full),"same length and final item");
+        test.expect(!coverage_items(nodes,full,nodes,left),"omitted the final item");
+        test.expect(!coverage_items(nodes,full,nodes,other),"changed last item");
+        let exact = MatchTree([MatchPart::Any,MatchPart::Truth(false),MatchPart::Slice(full,none(),[])],2);
+        let short = MatchTree([MatchPart::Any,MatchPart::Slice(left,none(),[])],1);
+        let open = MatchTree([MatchPart::Any,MatchPart::Slice(left,some("_"),[0])],1);
+        test.equal(coverage_lengths(exact),some((width+1,width+1,false)));
+        test.equal(coverage_lengths(short),some((width,width,true)));
+        test.equal(coverage_lengths(open),some((width+1,MAX_INT,true)));
+        test.expect(coverage_slice(nodes,left,true,[1],exact),"suffix aligned to final fixed item");
+        test.expect(!coverage_slice(nodes,left,true,[1],short),"required suffix exceeds length");
+        test.expect(!coverage_slice(nodes,left,true,[1],open),"open end is unconstrained");
+        test.expect(coverage_slice(nodes,left,true,[0],open),"unrestricted suffix");
+        ok(())
+    })
+}
+
+fn test_coverage_field_count() -> result<unit> {
+    trials(|n| {
+        let prefix = [for i in 0..n%10 { ("a"+int_text(i),0) }];
+        let mut fields = prefix;
+        push(fields,("z",1));
+        let nodes = [MatchPart::Any,MatchPart::Truth(n%2==0)];
+        test.expect(coverage_fields(nodes,fields,nodes,fields),"matching final field");
+        test.expect(!coverage_fields(nodes,fields,nodes,prefix),"missing constrained field");
+        test.expect(coverage_fields(nodes,prefix,nodes,fields),"unrestricted extra field");
+        for items in [prefix,fields] {
+            let record = MatchTree([MatchPart::Any,MatchPart::Truth(n%2==0),
+                                    MatchPart::Named("rv_Record",items,true)],2);
+            let all = list_len(items)==n%10;
+            test.equal(coverage_total(record),all);
+            test.equal(coverage_payload(record),all);
+            test.equal(coverage_family(record),some("named"));
+            test.expect(coverage_correlated(record),"named fields require joint checks");
+        }
+        for count in [0,1,2,n%17] {
+            let indexes = [for i in 0..count { 0 }];
+            let payload = MatchTree([MatchPart::Truth(true),MatchPart::Payload("rv_A::v_B",indexes)],1);
+            test.equal(coverage_family(payload),some("named"));
+            test.equal(coverage_correlated(payload),count>1);
+            test.equal(coverage_payload(payload),count==0);
+        }
+        ok(())
+    })
+}
+
+fn test_coverage_visitor_limits() -> result<unit> {
+    trials(|n| {
+        let count = n%17;
+        let mut tags = [for i in 0..count { ("rv_Set::v_X"+int_text(i),i%2==0) }];
+        list_reverse(tags);
+        let mut calls = list<text>();
+        let pending = coverage_named(false,|| list_pop(tags),|name| {
+            push(calls,name);
+            ok(())
+        })?;
+        let variants = [for i in 0..((count+1)/2) { "X"+int_text(2*i) }];
+        test.equal(pending,if count==0 { none() } else { some(("Set",variants)) });
+        test.equal(calls,[for v in variants { "rv_Set::v_"+v }]);
+        test.equal(list_len(tags),0);
+        let both = CoverageState("result",false,false,false,false,true,true);
+        for stop in [0,1,2] {
+            let mut visited = list<int>();
+            let result = coverage_finish(both,|side| {
+                push(visited,side);
+                if side==stop { return err("stop"); }
+                ok(())
+            });
+            test.equal(visited,if stop==0 { [0] } else { [0,1] });
+            test.equal(is_err(result),stop<2);
+        }
+        ok(())
+    })
+}

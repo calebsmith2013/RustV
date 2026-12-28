@@ -172,3 +172,103 @@ fn test_product_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_product_row_count() -> result<unit> {
+    trials(|n| {
+        let width = n%17;
+        let yes = MatchTree([MatchPart::Truth(true)],0);
+        let any = MatchTree([MatchPart::Any],0);
+        let mut cells = [for i in 0..width { some(any) }];
+        push(cells,some(yes));
+        let some((family,arity,rows)) = product_rows(cells) else { return err("lost rows"); };
+        test.equal((family,arity,list_len(rows)),("bool",0,width+1));
+        let some(column) = product_primitive(family,rows) else { return err("lost final literal"); };
+        test.equal(column.axis.size,2);
+        test.equal(list_len(column.axis.low),width+1);
+        test.equal(list_len(column.axis.high),width+1);
+        for i in 0..(width+1) {
+            test.equal(is_none(rows[i]),i<width);
+            test.equal(column.axis.low[i],if i==width { 1 } else { 0 });
+            test.equal(column.axis.high[i],2);
+        }
+        push(cells,some(MatchTree([MatchPart::Quoted("x")],0)));
+        test.expect(is_none(product_rows(cells)),"mixed final column");
+        ok(())
+    })
+}
+
+fn test_product_column_count() -> result<unit> {
+    trials(|n| {
+        let width = n%11;
+        let names = [for i in 0..width { "p"+int_text(i) }];
+        let fields = [for i in 0..width { (names[i],0) }];
+        let tuple = MatchTree([MatchPart::Truth(true),MatchPart::Tuple([for i in 0..width { 0 }])],1);
+        let record = MatchTree([MatchPart::Truth(true),MatchPart::Named("rv_Row",fields,true)],1);
+        let rows = [none(),some(tuple)];
+        let some(items) = product_items(rows,width) else { return err("positional field count"); };
+        test.equal(list_len(items),width);
+        test.expect(is_none(product_items(rows,width+1)),"missing final argument");
+        if width>0 { test.expect(is_none(product_items(rows,width-1)),"extra final argument"); }
+        let mut columns = names;
+        push(columns,"last");
+        let some(steps) = product_named([none(),some(record)],columns) else { return err("named fields"); };
+        test.equal(list_len(steps),2*(width+1));
+        for i in 0..(width+1) {
+            let ProductStep::Column(column) = steps[i*2+1] else { return err("missing column"); };
+            test.equal(list_len(column),2);
+            test.expect(is_none(column[0]),"wildcard slot changed");
+            test.equal(is_none(column[1]),i==0);
+        }
+        ok(())
+    })
+}
+
+fn test_product_tag_count() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%13;
+        let tags = [for i in 0..count { ProductTag("rv_Color::v_V"+int_text(i),ProductFields::Unit) }];
+        let last = tags[count-1].name;
+        let first = tags[0].name;
+        let final_tag = MatchTree([MatchPart::Tag(last),MatchPart::Capture("value",0)],1);
+        test.equal(product_tag(final_tag),some(last));
+        let some(found) = product_tags(last,|name| if name=="Color" { some(tags) } else { none() })
+            else { return err("missing tag owner"); };
+        test.equal(list_len(found),count);
+        test.equal(found[count-1].name,last);
+        let rows = [none(),some(final_tag),some(MatchTree([MatchPart::Tag(first)],0))];
+        let active = product_payload(rows,last);
+        test.equal(list_len(active),3);
+        test.expect(is_none(active[0]) && is_some(active[1]),"constructor slot lost");
+        test.equal(is_some(active[2]),count==1);
+        let some((declared,column)) = product_variants(rows,|name| some(tags))
+            else { return err("variant axis"); };
+        test.equal(list_len(declared),count);
+        test.equal(column.axis.size,count);
+        test.equal(column.axis.low,[0,count-1,0]);
+        test.equal(column.axis.high,[count,count,1]);
+        let mut shorter = tags;
+        list_truncate(shorter,count-1);
+        test.expect(is_none(product_variants(rows,|name| some(shorter))),"last tag missing from declaration");
+        ok(())
+    })
+}
+
+fn test_product_witness_width() -> result<unit> {
+    trials(|n| {
+        let width = n%13;
+        let words = [for i in 0..width { "x"+int_text(i) }];
+        let mut pieces = [for name in words { ProductPiece::Literal(name) }];
+        push(pieces,ProductPiece::Group("(",width,")"));
+        push(pieces,ProductPiece::Literal("other"));
+        push(pieces,ProductPiece::Select(width,2));
+        let mut path = [for i in 0..width { 1 }];
+        let grouped = "("+text_join(words,", ")+")";
+        test.equal(product_slot(path,width),0);
+        test.equal(product_slot(path,MAX_INT),0);
+        test.equal(product_witness(pieces,path),grouped);
+        push(path,1);
+        test.equal(product_slot(path,width),1);
+        test.equal(product_witness(pieces,path),"other");
+        ok(())
+    })
+}

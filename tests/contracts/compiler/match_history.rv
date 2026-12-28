@@ -180,3 +180,108 @@ fn test_match_history_named() -> result<unit> {
         ok(())
     })
 }
+
+fn test_match_history_word_gap() -> result<unit> {
+    trials(|n| {
+        let mut level = history_empty();
+        test.expect(!level.complete && map_len(level.spans)==0,"empty history covers no integers");
+        level.family = "u64";
+        let mut pieces = 0;
+        if n>0 {
+            level = history_interval(level,0,n-1,MAX_INT,false)?;
+            test.equal(map_get(level.spans,0),some((0,n-1)));
+            pieces += 1;
+        }
+        if n<MAX_INT {
+            level = history_interval(level,n+1,MAX_INT,MAX_INT,false)?;
+            test.equal(map_get(level.spans,n+1),some((n+1,MAX_INT)));
+            pieces += 1;
+        }
+        let value = int_text(n);
+        let pending = history_number(level,value,value,true)?;
+        test.equal(map_len(pending.spans),pieces);
+        test.expect(!pending.complete && is_none(map_get(pending.spans,n)),"guard filled the last hole");
+        let full = history_number(pending,value,value,false)?;
+        test.expect(full.complete,"missing the final singleton");
+        test.equal(map_len(full.spans),1);
+        test.equal(map_get(full.spans,0),some((0,MAX_INT)));
+        let err(message) = history_number(level,value,"18446744073709551616",false)
+            else { return err("accepted an endpoint beyond u64"); };
+        test.equal(message,"invalid pattern upper bound");
+        ok(())
+    })
+}
+
+fn test_match_history_length_gap() -> result<unit> {
+    trials(|n| {
+        let width = n%17;
+        let left = [for i in 0..width { 0 }];
+        let tail = MatchPart::Slice(left,some("_"),[0]);
+        let constrained = MatchTree([MatchPart::Truth(n%2==0),tail],1);
+        let ignored = history_slice(history_empty(),constrained,true)?;
+        test.equal(list_len(ignored.slices),0);
+        let saved = history_slice(ignored,constrained,false)?;
+        test.equal(list_len(saved.slices),1);
+        test.equal(map_len(saved.spans),0);
+        test.expect(is_err(history_patterns(saved.slices,constrained,false)),"repeated constrained suffix");
+        let open = MatchTree([MatchPart::Any,tail],1);
+        let after = history_slice(saved,open,false)?;
+        test.equal(map_get(after.spans,width+1),some((width+1,MAX_INT)));
+        test.equal(list_len(after.slices),1);
+        test.expect(is_err(history_slice(after,open,true)),"entire open tail already covered");
+        let fixed = MatchTree([MatchPart::Any,MatchPart::Slice(left,none(),[])],1);
+        let joined = history_slice(after,fixed,false)?;
+        test.equal(map_len(joined.spans),1);
+        test.equal(map_get(joined.spans,width),some((width,MAX_INT)));
+        test.equal(joined.complete,width==0);
+        ok(())
+    })
+}
+
+fn test_match_history_child_slots() -> result<unit> {
+    trials(|n| {
+        let leaf = MatchTree([MatchPart::Truth(n%2==0)],0);
+        let single = MatchTree([MatchPart::Truth(n%2==0),MatchPart::Tuple([0])],1);
+        // Slot IDs are opaque here. Only history_observe allocates actual levels.
+        let first = history_group(history_empty(),single,"",some(0),false,n)?;
+        let reused = history_visit(first.level,single,true,MAX_INT-n)?;
+        let some((slot,inner)) = reused.next else { return err("lost tuple child"); };
+        test.equal((slot,inner.root),(n,0));
+        let group = history_lookup(reused.level,"");
+        test.equal(group.child,some(n));
+        test.expect(history_present(group) && !history_present(history_lookup(reused.level,"missing")),
+                    "lookup crossed a group boundary");
+        test.equal(map_len(reused.level.groups),1);
+        for left in [false,true] {
+            let side = history_branch(history_empty(),left,leaf,false,n);
+            let again = history_branch(side.level,left,leaf,true,MAX_INT-n);
+            let some((id,child)) = again.next else { return err("lost branch child"); };
+            test.equal((id,child.root),(n,0));
+            test.equal(again.level.left,if left { some(n) } else { none() });
+            test.equal(again.level.right,if left { none() } else { some(n) });
+        }
+        ok(())
+    })
+}
+
+fn test_match_history_level_count() -> result<unit> {
+    trials(|n| {
+        let depth = n%13;
+        let mut nodes = [MatchPart::Truth(n%2==0),MatchPart::Tuple([0,0])];
+        for i in 0..depth { push(nodes,MatchPart::Tuple([i+1])); }
+        let tree = MatchTree(nodes,depth+1);
+        let levels = history_observe([],tree,false)?;
+        test.equal(list_len(levels),depth+1);
+        for i in 0..depth {
+            test.equal(history_lookup(levels[i],"").child,some(i+1));
+        }
+        test.equal(levels[depth].arity,some(2));
+        test.equal(list_len(history_check(levels,0)?),0);
+        test.equal(history_projected(levels),err("match needs a fallback for the remaining fields. Add a final _ arm"));
+        let fallback = history_observe(levels,MatchTree([MatchPart::Any],0),false)?;
+        test.equal(list_len(fallback),depth+1);
+        history_projected(fallback)?;
+        test.expect(is_err(history_observe(fallback,tree,true)),"visited a child after a catch-all");
+        ok(())
+    })
+}

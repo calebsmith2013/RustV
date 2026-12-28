@@ -192,3 +192,91 @@ fn test_native_wrappers() -> result<unit> {
         ok(())
     })
 }
+
+fn test_native_parameter_count() -> result<unit> {
+    trials(|n| {
+        let record = "Record"+int_text(n);
+        let name = "rv_"+record;
+        let mut params = list<(text,text)>();
+        let mut args = list<text>();
+        let mut decl = list<text>();
+        let mut names = list<text>();
+        let types = [("u8","uint8_t"),("u64","uint64_t"),("i8","int8_t"),("i64","int64_t")];
+        for i in 0..n%33 {
+            let field = "a"+int_text(i);
+            let (ty,c) = types[i%4];
+            push(params,(field,ty));
+            push(names,field);
+            push(args,c+" "+field);
+            push(decl,field+": "+ty);
+        }
+        test.equal(native_name(record,params,false)?,name);
+        if list_len(params)>0 {
+            let mut repeated = params;
+            push(repeated,("a0","f32"));
+            test.equal(native_name(record,repeated,false),err("duplicate field a0 in native record "+record));
+        }
+        let entry = NativeExport(name,params,"bool");
+        let columns = if list_len(args)==0 { "void" } else { text_join(args,", ") };
+        test.equal(native_prototype(entry),"uint8_t "+name+"("+columns+");\n");
+        let signature = name+"("+text_join(decl,", ")+")";
+        let call = name+"("+text_join(names,", ")+")";
+        test.equal(native_bindings([entry],true),"#[inline] pub fn "+signature+" -> bool { inner::"+call+" }\n");
+        test.equal(native_bindings([entry],false),"#[unsafe(no_mangle)]\npub extern \"C\" fn "+
+                   signature+" -> u8 { u8::from(rustv::"+call+") }\n");
+        for (word,c) in types {
+            test.equal(native_scalar(word),c);
+            test.equal(native_c_type(word),c);
+            let other = word+"x"+int_text(n);
+            test.equal(native_scalar(other),"");
+            test.equal(native_c_type(other),other);
+        }
+        ok(())
+    })
+}
+
+fn test_native_window_bounds() -> result<unit> {
+    trials(|n| {
+        let path = "rustv_modules::native::";
+        let name = "input"+int_text(n);
+        let arrays = native_array_header();
+        let families = [("","u8","uint8_t"),("F32","f32","float"),("F64","f64","double"),
+                    ("U32","u32","uint32_t")];
+        for (family,scalar,c) in families {
+            for write in [false,true] {
+                let kind = family + (if write { "Buffer" } else { "View" });
+                let full = path+kind;
+                test.equal(native_window(full),kind);
+                test.equal(native_window(full+"_"+name),"");
+                test.equal(native_rust_type(full),"memory::"+kind);
+                test.equal(native_c_type(full),"RustV_"+kind);
+                let decl = if write { "&mut [" } else { "&[" };
+                let wrapper = if family=="" { "native::" } else { "native::Array" };
+                let action = if write { "Buffer::new" } else { "View::Read" };
+                test.equal(native_slice_argument(name,full),
+                           (decl+scalar+"]",wrapper+action+"("+name+")"));
+                let output = path+"View";
+                let params = [for i in 0..n%9 { "u32" }];
+                let some(fixed) = native_borrows(params,output) else { return err("static byte view"); };
+                test.equal(fixed.params,params);
+                test.equal(fixed.output,output+"<'static>");
+                test.expect(!fixed.shared,"scalars borrowed the returned bytes");
+                let mut borrowed = params;
+                push(borrowed,full);
+                let some(shared) = native_borrows(borrowed,output) else { return err("borrowed byte view"); };
+                test.expect(shared.shared,"missed the final window parameter");
+                test.equal(shared.output,output+"<'rv>");
+                let mut expected = params;
+                push(expected,full+"<'rv>");
+                test.equal(shared.params,expected);
+                if family!="" {
+                    let access = if write { "" } else { "const " };
+                    let field = "typedef struct { "+access+c+" *data; uint64_t count; } RustV_"+kind+";\n";
+                    test.expect(text_contains(arrays,field),"array element type, count or write access");
+                }
+            }
+        }
+        test.equal(list_len(text_split(arrays,"typedef struct")),7);
+        ok(())
+    })
+}

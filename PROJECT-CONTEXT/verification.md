@@ -1312,6 +1312,12 @@ value. For percentages, the largest numerator is 65535 so its product
 with 100 and division by eight stay exact in both float widths. Check
 evaluation order with slot revisions even if the field value repeats.
 
+Run `python3 tools/contracts.py compiler.constants --stage 2 --from-input 0 --cases 70`.
+Include both the literal and a named value at the depth limit. The
+binding uses one level. Check the first rejected token against the
+second file's coordinates. Compare floating limits by bits so losing
+the sign on underflow fails the trial.
+
 Run `python3 tools/contracts.py compiler.constants language.diagnostics --stage 2 --seed 583512 --cases 128 --timeout 1200`.
 `constant_trial` emits forward references to typed constants and compares
 the results with runtime arithmetic. Each successful comparison must
@@ -2509,6 +2515,13 @@ sends a list to the direct renderer to check its false guard. The language
 test matches five list shapes through the normal extraction path and
 records whether a user guard ran.
 
+The limits cases in `compiler.match_history`, `compiler.match_coverage`
+and `compiler.match_product` use independent counts for child levels,
+slots, fields and constructor ranges. Keep the full word as the missing
+integer, including zero and the maximum. The opaque slot check can use
+that entire range. Only pass allocated child indices to a traversal.
+Run `python3 tools/contracts.py compiler.match_history compiler.match_coverage compiler.match_product --stage 2 --seed 2020137 --cases 256 --timeout 1500`.
+
 Use `python3 tests/compiler/compiler_fuzz.py --projections --native --seed 1900000 --cases 2112`.
 Every 352 seeds cover 16 pairs of valid and invalid programs for
 tuple widths 2 to 12. Keep the invalid index and the field outside
@@ -2929,6 +2942,10 @@ seven reparses in `bootstrap/recovery.rs` bound the returned spans.
 Reproduce with `python3 tools/contracts.py language.diagnostics --replay 1`.
 
 Run `python3 tools/contracts.py compiler.abi --stage 2 --cases 512 --seed 918808`.
+Use `--from-input 0 --cases 33` for all generated arities. The ABI
+checks compare the complete argument sequence and distinguish a static
+return from a return tied to the final window. The trial caps its own
+parameter list at 32 to keep generated wrappers small.
 Keep both sides of the nesting limit in `test_native_layout_depth`
 under `trials`. An example alone left the rejecting branch of
 `compiler.native_header` outside the full check. A valid chain needs

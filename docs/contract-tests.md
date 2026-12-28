@@ -5325,6 +5325,13 @@ python3 tools/contracts.py compiler.constants language.diagnostics --stage 2 --c
 python3 tools/contracts.py language.diagnostics --stage 2 --replay 18446744073709551615
 ```
 
+Run `python3 tools/contracts.py compiler.constants --stage 2 --from-input 0 --cases 70`
+to cover each nesting depth through 64 and each name length from one
+through 70. The [constant tests](../tests/contracts/compiler/constants.rv)
+check where the error points when a name uses the last available level.
+They also check both signs of zero, subnormal and finite endpoints for
+both float widths, and overflow of signed integers at all four widths.
+
 The [RustV source generator](../tests/contracts/language/diagnostics.rv)
 checks forward references, both shift directions and bitwise complements
 for all eight integer types. Each declaration compares the folded value
@@ -5888,6 +5895,15 @@ a multibyte string. The accepted programs must produce identical code
 across stages and pass native type checking. Replay any one program
 with its seed and `--cases 1`.
 
+Run `python3 tools/contracts.py compiler.match_history compiler.match_product compiler.match_coverage --stage 2 --seed 2020137 --cases 256 --timeout 1500`
+to test the bounds used while checking patterns. Each input leaves one
+integer missing from the full unsigned range. A guarded arm must leave
+the gap open. An unconditional arm fills it, even at zero or the largest
+integer. Other trials vary the final list item, the number of nested
+tuples, row and field counts, and the number of declared variants.
+The tests check the resulting indices and the text of the first
+missing pattern when the diagnostic path ends early.
+
 The [RustV column test](../tests/contracts/compiler/match_products.rv)
 leaves one integer, variant and Boolean combination uncovered. It checks
 the reported values, runs the search one step short of its budget and
@@ -6003,6 +6019,13 @@ the reported source comment with `--cases 1`.
 ## Check native record layouts
 
 Run `python3 tools/contracts.py compiler.abi --stage 2 --cases 512 --seed 918808`.
+Use `--from-input 0 --cases 33` to check each parameter count from
+zero through 32. The tests compare entire C declarations and wrappers,
+including the explicit empty argument list, parameter order and the
+one-byte boolean result. For each read-only or writable window they
+check the element type, the 64-bit array count and how adding a final
+borrowed parameter changes the returned lifetime.
+
 The depth test constructs a chain of records with a scalar at the leaf
 and compares the C declarations in dependency order. Reusing the same
 root as an argument and result must emit each record just once.

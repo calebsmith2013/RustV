@@ -232,3 +232,130 @@ fn test_compile_constant_bindings() -> result<unit> {
         ok(())
     })
 }
+
+fn test_constant_signed_edges() -> result<unit> {
+    trials(|n| {
+        for (kind,width) in [("i8",8),("i16",16),("i32",32),("i64",64)] {
+            let sign = 1<<(width-1);
+            let mask = if width==64 { MAX_INT } else { (1<<width)-1 };
+            let value = n & mask;
+            for (op,a,b) in [("+",sign-1,1),("-",sign,1),("*",sign,mask),
+                             ("/",sign,mask),("%",sign,mask)] {
+                test.equal(signed_calculation(op,width,a,b),none());
+                let left = Constant::Integer(kind,a);
+                let right = Constant::Integer(kind,b);
+                let err(issue) = constant_binary(op,left,right,true) else { return err("signed overflow"); };
+                test.equal(issue,kind+" overflow in constant expression");
+                test.equal(constant_bits(constant_binary(op,left,right,false)?)?,0);
+            }
+            for (op,a,b,want) in [("+",sign,1,sign+1),("-",sign-1,1,sign-2),
+                                  ("*",value,1,value),("/",value,1,value),("%",value,1,0)] {
+                test.equal(signed_calculation(op,width,a,b),some(want));
+                test.equal(constant_bits(constant_binary(op,Constant::Integer(kind,a),
+                                          Constant::Integer(kind,b),true)?)?,want);
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_constant_float_edges() -> result<unit> {
+    trials(|n| {
+        let bit = n%2;
+        let small = (bit<<31) | 1;
+        let large = (bit<<31) | 0x7f7fffff;
+        let tiny = (bit<<63) | 1;
+        let huge = (bit<<63) | 0x7fefffffffffffff;
+        for word in [small,large] {
+            test.equal(constant_bits(constant_f32("*",math.from_bits(word),1f32,true)?)?,word);
+        }
+        for word in [tiny,huge] {
+            test.equal(constant_bits(constant_f64("*",math.from_bits64(word),1f64,true)?)?,word);
+        }
+        let a = math.from_bits(large);
+        let b = math.from_bits64(huge);
+        let err(first) = constant_f32("*",a,2f32,true) else { return err("finite f32 overflow"); };
+        let err(second) = constant_f64("*",b,2f64,true) else { return err("finite f64 overflow"); };
+        test.equal(first,"non-finite result in constant expression");
+        test.equal(second,first);
+        test.equal(constant_bits(constant_f32("*",a,2f32,false)?)?,0);
+        test.equal(constant_bits(constant_f64("*",b,2f64,false)?)?,0);
+        test.equal(constant_bits(constant_f32("/",math.from_bits(small),2f32,true)?)?,bit<<31);
+        test.equal(constant_bits(constant_f64("/",math.from_bits64(tiny),2f64,true)?)?,bit<<63);
+        ok(())
+    })
+}
+
+fn test_constant_depth_budget() -> result<unit> {
+    trials(|n| {
+        let flag = n%2==0;
+        for depth in [0,n%65,63,64,65] {
+            let mut expr = [for i in 0..depth { "!" }];
+            push(expr,if flag { "true" } else { "false" });
+            let value = if flag!=(depth%2==1) { 1 } else { 0 };
+            let scalar = scalar_constant(expr,map<text,Constant>());
+            if depth<=64 {
+                test.equal(constant_bits(scalar?)?,value);
+            } else {
+                let err(message) = scalar else { return err("scalar depth"); };
+                test.equal(message,"constant expression nesting exceeds 64 levels");
+            }
+            // Binding a named constant consumes the first level.
+            let mut words = ["const","FLAG","="];
+            for token in expr { push(words,token); }
+            push(words,";");
+            let files = [list<text>(),words];
+            let ConstantTable::Headers(table) = constant_headers(files) else { return err("constant headers"); };
+            let some(source) = map_get(table,"FLAG") else { return err("missing definition"); };
+            test.equal((source.file,source.start,source.expr,source.end),(1,0,3,depth+4));
+            let evaluated = evaluate_constants(files,table,map<text,Constant>());
+            for result in [evaluated,fold_constants(files)] {
+                match result {
+                    ConstantResult::Values(items) {
+                        test.expect(depth<64,"named expression exceeded budget");
+                        test.equal(list_len(items),1);
+                        test.equal(constant_bits(items[0].value)?,value);
+                    }
+                    ConstantResult::Failed(file,at,message) {
+                        test.expect(depth>=64,"named expression below budget");
+                        test.equal((file,at,message),(1,67,"constant expression nesting exceeds 64 levels"));
+                    }
+                }
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_constant_token_limits() -> result<unit> {
+    trials(|n| {
+        for width in [1,2,64,65,1+n%70] {
+            let base = text_join([for i in 0..(width-1) { "A" }],"");
+            let word = base+"X";
+            let near = base+"Y";
+            let message = "unknown constant "+word;
+            test.expect(constant_name(word) && !constant_name("0"+word),"constant first byte");
+            let hint = if width<2 || width>64 { "" } else { "\n  = did you mean `"+near+"`?" };
+            test.equal(constant_unknown(word,[near]),message+hint);
+        }
+        test.expect(!constant_name(""),"missing name");
+        let prefix = [for i in 0..n%17 { "1" }];
+        let cursor = list_len(prefix);
+        for (first,next,joined) in [("<","<","<<"),(">",">",">>"),(">","=",">=")] {
+            let mut words = prefix;
+            push(words,first);
+            test.equal(constant_operator(words,cursor),(first,1));
+            push(words,next);
+            test.equal(constant_operator(words,cursor),(joined,2));
+            test.equal(constant_operator(words,cursor+2),("",1));
+        }
+        for value in [false,true] {
+            let left = Constant::Flag(value);
+            test.equal(constant_live(left,"&&",true),value);
+            test.equal(constant_live(left,"||",true),!value);
+            test.expect(!constant_live(left,"&&",false) && !constant_live(left,"||",false),
+                        "an inactive outer expression must stay inactive");
+        }
+        ok(())
+    })
+}
