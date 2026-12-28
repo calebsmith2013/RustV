@@ -624,6 +624,7 @@ def verify_safety_trials(work, original):
         unrun = (output / "catalog.html").read_text(encoding="utf-8")
         index = json.loads(unescape(unrun.split("<div id='index-data' hidden>", 1)[1].split("</div>", 1)[0]))
         assert index["source"] == "unrun" and "No recorded run" in unrun
+        assert "id='release-evidence'" not in unrun
         assert {item["check"]: item["plan"] for item in index["checks"]} == {
             name: item["plan"] for name, item in checks.items()
         }
@@ -1038,6 +1039,11 @@ def export(work):
     assert "Input trials reached 1/3 lines and 0/2 outcomes" in html
     assert "The bars exclude 1 native function with entry probes only." in html
     assert "Win64 source kit · 2 inputs passed" in html and f"--replay {LIMIT}" in html
+    checklist = html.split("<details id='release-evidence'>", 1)[1].split("</details>", 1)[0]
+    assert checklist.count("<li>") == 6
+    assert "Release verification requires --sdk-coverage." in checklist
+    assert checklist.count("Release verification requires boundary and generated inputs.") == 2
+    assert "Expected a full check report." in checklist
     assert "Android JNI source kit · 2 inputs passed · Linux host JVM" in html
     assert f"--mode jvm --replay {LIMIT}" in html
     assert "aria-label='Lines reached' value='1' max='3'" in html

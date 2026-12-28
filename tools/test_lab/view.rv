@@ -963,6 +963,30 @@ fn requirement_actions(Report report, FullCheck check) -> text {
     "<div class='review-actions'>" + text_join(actions,"") + "</div>"
 }
 
+// Keep the status tied to the selected report even when a baseline is open.
+// Missing measurements and source mismatches stay visible in offline HTML.
+fn release_panel(Report catalog, Report shown, list<Rule> rules) -> text {
+    if is_none(shown.seconds) { return ""; }
+    let items = release_items(catalog,shown,rules);
+    let total = list_len(items);
+    let passed = list_len([for item in items if item.passed { item.label }]);
+    let tone = if passed == total { "passed" } else { "pending" };
+    let mut out = ["<details id='release-evidence'><summary>Release checks" +
+        f"<span class='{tone}'>Stage {shown.stage} · {passed} of {total} passed</span></summary><ul>"];
+    for item in items {
+        let badge = if item.passed { "<span class='badge passed'>Passed</span>" }
+                    else { "<span class='badge pending'>Unverified</span>" };
+        let brief = text.take_chars(item.detail,240);
+        let suffix = if brief == item.detail { "" } else { "…" };
+        push(out,f"<li><header><strong>{escape(item.label)}</strong>{badge}</header>" +
+            f"<p>{escape(brief)}{suffix}</p></li>");
+    }
+    push(out,"</ul><footer><span>These checks apply to the selected stage. " +
+        "Run <code>make check-release-contracts</code> for a measured stage 2 report. " +
+        "Use <code>test-lab --verify-release</code> with all three reports to compare input plans.</span></footer></details>");
+    text_join(out,"")
+}
+
 // Show bounds alongside results so the reader can tell which inputs
 // were enumerated and which properties were exercised by generated trials.
 fn domain_panel(Report catalog, Report shown, list<Rule> rules) -> text {
@@ -1054,6 +1078,7 @@ fn render(Report catalog, list<Report> history, int index, option<Report> baseli
     push(out,directory_data(directory_view));
     push(out,"</div>" + source_notice(catalog,shown,reports) + metrics(catalog,shown,directory_view));
     push(out,area_progress(directory_view));
+    push(out,release_panel(catalog,shown,rules));
     push(out,domain_panel(catalog,shown,rules));
     push(out,preview_inputs(catalog,shown));
     push(out,batch_times(shown));

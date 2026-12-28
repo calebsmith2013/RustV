@@ -3571,6 +3571,15 @@ on Android separately.
 `--verify-release` also checks SDK instrumentation and matching input
 plans and platform modes across stages.
 
+The **Release checks** panel uses the same RustV checks on the selected
+report as the single-stage CLI. Keep `release_items` in `verify.rv` in
+sync with `verify_release` and `verify_full`. `trial_width` guards the
+whole panel against mismatched sources. Only the three-file CLI compares
+stages. Run `make build/contracts/test-lab` and
+`python3 tests/test_lab.py --browser` to check offline pages. The
+`check_kit_release` fixtures in `tests/programs/runtime/test_lab_index.rv`
+exercise partial ranges, stale files, separate client modes and coverage.
+
 Keep `complete_measurement` in `tools/test_lab/model.rv` consistent with
 `coverage_gaps` in `tools/contracts.py`. A catalog or failed run can have
 a pending kit. A full pass with an inventory needs a validated result

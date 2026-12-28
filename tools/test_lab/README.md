@@ -10,6 +10,9 @@ for filtering, replay, measurement, exports and the local access model.
   editor and target tables. `evidence.rv` links tests to function names
   and specific reviewed assertions. Reports supply observations.
   `verify.rv` checks selected suites, an area, a complete run or a set of three stages.
+  Its single-stage checks also drive **Release checks** on each report.
+  Use [the three-stage command](../../docs/contract-tests.md#verify-a-full-run-or-compare-three-stages)
+  to compare inputs and platform modes across reports.
 - `domains.rv` defines the exact finite inputs shown in the report and
   verifies evidence for [each loop](../../docs/contract-tests.md#verify-exhaustive-checks).
 - `view.rv` and `compare.rv` render reports. The browser files handle

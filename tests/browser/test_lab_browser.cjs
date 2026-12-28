@@ -977,6 +977,21 @@ async function testPaths(page) {
     assert.equal(await system.locator("button").count(), 0);
     assert.match(await system.first().textContent(), /Win64 only/);
     await page.goto(pathToFileURL("trials.html").href);
+    const release = page.locator("#release-evidence");
+    assert.equal(await release.locator("li").count(), 6);
+    assert.match(await release.locator("summary").textContent(), /Stage [012] · 2 of 6 passed/);
+    await release.locator("summary").focus();
+    await page.keyboard.press("Enter");
+    assert.equal(await release.locator("li .badge.passed").count(), 2);
+    assert.equal(await release.locator("li .badge.pending").count(), 4);
+    assert.match(await release.innerText(), /--sdk-coverage/);
+    const priorSize = page.viewportSize();
+    for (const width of [390, 1366]) {
+        await page.setViewportSize({width, height: 850});
+        assert.ok(await release.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    }
+    await page.setViewportSize(priorSize);
+    await release.locator("summary").click();
     const kit = page.locator("#winhttp-coverage");
     assert.match(await kit.textContent(), /Win64 source kit · 2 inputs passed/);
     await kit.locator("summary").click();

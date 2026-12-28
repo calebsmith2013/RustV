@@ -642,6 +642,38 @@ fn check_kit_release(Report catalog, list<path> paths, text rules,
         ok(report)
     };
     let summary = verify_release(plan,paths,rules,evidence)?;
+    let parsed = checked_rules(rules)?;
+    let original = evidence(path("one"))?;
+    let complete = release_items(plan,original,parsed);
+    test.equal(list_len(complete),6);
+    for item in complete { test.expect(item.passed,item.label+" "+item.detail); }
+    test.expect(text_contains(complete[3].detail,"Win64 executable"),"missing executable label");
+    test.expect(text_contains(complete[4].detail,"host JVM"),"missing JVM label");
+    let mut partial_run = original;
+    partial_run.sdk_coverage = none();
+    let incomplete = release_items(plan,partial_run,parsed);
+    test.expect(!incomplete[2].passed && text_contains(incomplete[2].detail,"--sdk-coverage"),"missing SDK evidence");
+    partial_run = original;
+    partial_run.replay = some("1");
+    test.expect(!release_items(plan,partial_run,parsed)[1].passed,"accepted a replay");
+    partial_run = original;
+    partial_run.from_draw = some("0");
+    test.expect(!release_items(plan,partial_run,parsed)[1].passed,"accepted a draw range");
+    partial_run = original;
+    partial_run.from_input = some("0");
+    test.expect(!release_items(plan,partial_run,parsed)[1].passed,"accepted a partial input range");
+    partial_run = original;
+    partial_run.full_check = none();
+    test.expect(!release_items(plan,partial_run,parsed)[5].passed,"accepted a focused report");
+    partial_run = original;
+    partial_run.source_id = none();
+    for item in release_items(plan,partial_run,parsed) {
+        test.expect(!item.passed,"credited a report with unknown sources");
+    }
+    partial_run.source_id = some(text.repeat("c",64));
+    for item in release_items(plan,partial_run,parsed) {
+        test.expect(!item.passed,"credited a stale report");
+    }
     test.expect(text_contains(summary,"Win64 executable  1/1 client functions"),"missing Win64 summary");
     test.expect(text_contains(summary,"Android JNI on a host JVM  1/1 client functions"),"missing Android summary");
     let absent: fn(path) -> result<Report> = |file| {
@@ -650,6 +682,8 @@ fn check_kit_release(Report catalog, list<path> paths, text rules,
         ok(report)
     };
     test.equal(verify_release(plan,paths,rules,absent),err("Missing Android JNI inventory."));
+    let missing = release_items(plan,absent(path("one"))?,parsed);
+    test.expect(missing[3].passed && !missing[4].passed && !missing[5].passed,"lost client failure detail");
     let other: fn(path) -> result<Report> = |file| {
         let mut report = evidence(file)?;
         if report.stage == 1 {
@@ -681,6 +715,8 @@ fn check_kit_release(Report catalog, list<path> paths, text rules,
         ok(report)
     };
     let partial = verify_release(host,paths,rules,simulated_report)?;
+    let simulation = release_items(host,simulated_report(path("one"))?,parsed);
+    test.expect(text_contains(simulation[3].detail,"Host simulation  1/2"),"overstated platform evidence");
     test.expect(text_contains(partial,"Host simulation  1/2 client functions"),"missing host coverage");
     test.expect(!text_contains(partial,"Win64 executable"),"host simulation claimed Windows execution");
     let pending: fn(path) -> result<Report> = |file| {
@@ -689,6 +725,8 @@ fn check_kit_release(Report catalog, list<path> paths, text rules,
         ok(report)
     };
     test.equal(verify_release(plan,paths,rules,pending),err("Win64 verification pending."));
+    let waiting = release_items(plan,pending(path("one"))?,parsed);
+    test.expect(!waiting[3].passed && waiting[4].passed,"pending Win64 hid independent JNI evidence");
     let some(check) = template.full_check else { return err("Missing full check fixture"); };
     test.expect(complete_measurement(template,check),"legacy report before the Win64 inventory");
     test.equal(complete_measurement(pending(path("one"))?,check),false);

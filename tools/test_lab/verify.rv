@@ -259,7 +259,11 @@ fn verify_checks(list<text> scopes, Report catalog, Report report, text manifest
     if evidence_source(catalog, report) != "current" {
         return err("A report for the current source is required.");
     }
-    let rules = checked_rules(manifest)?;
+    verified_scopes(scopes,catalog,report,checked_rules(manifest)?)
+}
+
+// The caller has validated the scope list, manifest and source identity.
+fn verified_scopes(list<text> scopes, Report catalog, Report report, list<Rule> rules) -> result<text> {
     let planned = map[for item in catalog.suites { (item.name, item) }];
     let tested = map[for item in report.suites { (item.name, item) }];
     if map_len(planned) != list_len(catalog.suites) || map_len(tested) != list_len(report.suites) {
@@ -545,8 +549,12 @@ fn full_input_counts(Report catalog, Report report) -> result<list<int>> {
 
 fn verify_full(Report catalog, Report report, text manifest) -> result<(text,list<int>)> {
     let counts = full_input_counts(catalog, report)?;
+    full_summary(catalog,report,counts,checked_rules(manifest)?)
+}
+
+fn full_summary(Report catalog, Report report, list<int> counts, list<Rule> rules) -> result<(text,list<int>)> {
     let areas = ["stdlib", "compiler", "kernel", "lantern"];
-    let checked = verify_checks(areas, catalog, report, manifest)?;
+    let checked = verified_scopes(areas,catalog,report,rules)?;
     let total = list_len(counts);
     let mut inputs = 0;
     for count in counts { inputs += count; }
@@ -554,20 +562,14 @@ fn verify_full(Report catalog, Report report, text manifest) -> result<(text,lis
     let mut lines = [summary,checked];
     for suite in catalog.suites {
         if suite.name == "stdlib.finite" {
-            let combinations = verify_domains(catalog,report,checked_rules(manifest)?)?;
+            let combinations = verify_domains(catalog,report,rules)?;
             push(lines,f"stdlib.finite  {combinations} combinations passed");
         }
     }
     for item in [report.winhttp,report.android_http] {
         let some(kit) = item else { continue; };
         if let some(run) = kit.proof {
-            let client_count = list_len(kit.client);
-            let helpers = list_len(kit.support);
-            let clients = list_len(run.hits)-helpers;
-            let mode = if run.mode == "host" { "Host simulation" }
-                       else if run.mode == "jvm" { "Android JNI on a host JVM" }
-                       else { "Win64 executable" };
-            push(lines,f"{mode}  {clients}/{client_count} client functions reached in {run.count} inputs, {helpers} support functions exercised");
+            push(lines,platform_summary(kit,run));
         }
     }
     ok((text_join(lines,"\n"),counts))
@@ -631,6 +633,80 @@ fn release_plan(text label, PlatformRun run, option<PlatformRun> previous) -> re
     ok(())
 }
 
+// All single-stage requirements below are shared by the CLI and the
+// report view. Input and mode agreement between stages is a separate check.
+fn release_range(Report report) -> result<text> {
+    if is_some(report.replay) || is_some(report.from_input) || is_some(report.from_draw) {
+        return err("Release verification requires boundary and generated inputs.");
+    }
+    ok(f"Boundary inputs and {report.trials} generated trials per property")
+}
+
+fn release_coverage(Report report) -> result<text> {
+    if is_none(report.sdk_coverage) || is_none(report.direct_coverage) || is_none(report.kernel_coverage) {
+        return err("Release verification requires --sdk-coverage.");
+    }
+    ok("SDK, direct and kernel coverage records are present.")
+}
+
+fn platform_summary(PlatformKit kit, PlatformRun run) -> text {
+    let client_count = list_len(kit.client);
+    let helpers = list_len(kit.support);
+    let clients = list_len(run.hits)-helpers;
+    let mode = if run.mode == "host" { "Host simulation" }
+               else if run.mode == "jvm" { "Android JNI on a host JVM" }
+               else { "Win64 executable" };
+    f"{mode}  {clients}/{client_count} client functions reached in {run.count} inputs, {helpers} support functions exercised"
+}
+
+fn release_client(Report catalog, Report report, bool android) -> result<text> {
+    let kit = if android { catalog.android_http } else { catalog.winhttp };
+    let label = if android { "Android JNI" } else { "Win64" };
+    let some(plan) = kit else { return err(f"Missing {label} catalog."); };
+    let run = verified_kit(plan,report,android)?;
+    release_plan(label,run,none())?;
+    ok(platform_summary(plan,run))
+}
+
+fn release_sources(Report catalog, Report report) -> result<text> {
+    let width = trial_width(catalog,report)?;
+    ok(f"Current source files and input definitions, {width} inputs per property")
+}
+
+fn release_suite(Report catalog, Report report, list<Rule> rules) -> result<text> {
+    let counts = full_input_counts(catalog,report)?;
+    full_summary(catalog,report,counts,rules)?;
+    ok(f"{list_len(counts)} tests passed with the required trial and reference checks.")
+}
+
+struct ReleaseItem(text label, bool passed, text detail);
+
+fn release_item(text label, result<text> outcome) -> ReleaseItem {
+    match outcome {
+        ok(detail) { ReleaseItem(label,true,detail) }
+        err(problem) { ReleaseItem(label,false,problem) }
+    }
+}
+
+// A report for another checkout must never receive current-source credit.
+// Keep each missing prerequisite visible even when another one fails.
+fn release_items(Report catalog, Report report, list<Rule> rules) -> list<ReleaseItem> {
+    let source = release_item("Source and inputs",release_sources(catalog,report));
+    let mut items = [source];
+    if !source.passed {
+        for label in ["Input range","SDK measurements","Windows client","Android JNI","Full test suite"] {
+            push(items,ReleaseItem(label,false,"Check again with a current report."));
+        }
+        return items;
+    }
+    push(items,release_item("Input range",release_range(report)));
+    push(items,release_item("SDK measurements",release_coverage(report)));
+    push(items,release_item("Windows client",release_client(catalog,report,false)));
+    push(items,release_item("Android JNI",release_client(catalog,report,true)));
+    push(items,release_item("Full test suite",release_suite(catalog,report,rules)));
+    items
+}
+
 fn verify_release(Report catalog, list<path> files, text manifest,
                   fn(path) -> result<Report> load) -> result<text> {
     let some(windows) = catalog.winhttp else { return err("Missing Win64 catalog."); };
@@ -641,12 +717,8 @@ fn verify_release(Report catalog, list<path> files, text manifest,
         let report = load(file)?;
         let win = verified_kit(windows,report,false)?;
         let jni = verified_kit(android,report,true)?;
-        if is_some(report.replay) || is_some(report.from_input) || is_some(report.from_draw) {
-            return err("Release verification requires boundary and generated inputs.");
-        }
-        if is_none(report.sdk_coverage) || is_none(report.direct_coverage) || is_none(report.kernel_coverage) {
-            return err("Release verification requires --sdk-coverage.");
-        }
+        release_range(report)?;
+        release_coverage(report)?;
         release_plan("Win64",win,previous)?;
         release_plan("Android JNI",jni,mobile)?;
         previous = some(win);

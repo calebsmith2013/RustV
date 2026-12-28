@@ -738,6 +738,19 @@ must use the same mode, seed and number of draws across stages.
 
 ### Verify a full run or compare three stages
 
+Open **Release checks** on a live or saved report to see the six checks
+for the displayed stage. First confirm that its source files and input
+definitions match the catalog used to render the page. Then check the
+input range, SDK measurements, Windows client, Android JNI and the full
+suite. Choose a complete run to include boundary inputs and generated
+trials. A replay can reproduce a failure but cannot meet the range check.
+
+A host simulation covers the portable Windows client. A Win64 executable
+also exercises the Windows implementation. The JNI run uses a host JVM.
+Check Android lifecycle and trust on a device separately. The results
+describe the inputs and code paths exercised. They cannot establish
+safety for inputs outside the checked domains.
+
 Use a new report path for each run. The following commands check the
 same sources and inputs with all three stages.
 
