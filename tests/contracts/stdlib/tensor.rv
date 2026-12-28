@@ -59,6 +59,9 @@ fn test_tensor_shape_and_selection() -> result<unit> {
         let source = [for i in 0..rows { tensor_samples(n,2+i*cols,cols) }];
         let grid = t.from_rows(source)?;
         let flat = t.reshape(grid,[rows*cols])?;
+        let order = [for i in 0..rows*cols { source[i/cols][i%cols] }];
+        test.equal(t.data(flat),order);
+        test.equal(t.create([rows,cols],order)?,grid);
         test.equal((t.rank(grid),t.size(flat)),(2,rows*cols));
         let left = t.slice(grid,1,0,split)?;
         let right = t.slice(grid,1,split,cols)?;
@@ -116,6 +119,8 @@ fn test_tensor_broadcast_and_reductions() -> result<unit> {
         let column = t.create([rows,1],[for i in 0..rows { math.real(i+1) }])?;
         let factors = t.filled([cols],2f64)?;
         let table = t.multiply(column,factors)?;
+        let expected = [for i in 0..rows { [math.real(2*(i+1));cols] }];
+        test.equal(table,t.from_rows(expected)?);
         test.equal(t.shape(table),[rows,cols]);
         test.equal(t.divide(table,factors)?,t.broadcast(column,[rows,cols])?);
         test.equal(t.subtract(t.add(column,factors)?,column)?,t.broadcast(factors,[rows,cols])?);
@@ -185,6 +190,7 @@ fn test_tensor_projection() -> result<unit> {
             if i/width+i%width==width-1 { 1f64 } else { 0f64 }
         }])?;
         let projected = t.matmul(input,reverse)?;
+        test.equal(t.data(projected),[for i in 0..rows*width { data[(i/width+1)*width-1-i%width] }]);
         test.equal(t.shape(projected),[rows,width]);
         for i in 0..rows {
             for j in 0..width {
@@ -240,31 +246,31 @@ fn test_tensor_images() -> result<unit> {
 }
 
 fn test_tensor_invalid_inputs() -> result<unit> {
-    let a = t.filled([2, 3], 1f64)?;
-    let bad = math.from_bits64(0x7ff8000000000001);
-    if is_ok(t.filled([~0, 2], 0f64)) || is_ok(t.create([0], list<f64>())) ||
-        is_ok(t.filled([for _ in 0..33 {
-        1
-    }], 0f64)) || is_ok(t.create([1], [bad])) ||
-        is_ok(t.from_rows([[1f64], [1f64, 2f64]])) || is_ok(t.reshape(a, [5])) ||
-        is_ok(t.with_value(a, [0, 0], bad)) || is_ok(t.with_value(a, [0, 3], 1f64)) ||
-        is_ok(t.map_values(a, |_| bad)) {
-        return err("invalid data");
-    }
-    if is_ok(t.permute(a, [0, 0])) || is_ok(t.gather(a, 1, [3])) ||
-        is_ok(t.slice(a, 0, 1, 1)) || is_ok(t.slice(a, 1, 0, ~0)) ||
-        is_ok(t.broadcast(a, [3])) || is_ok(t.concat([a, t.reshape(a, [3, 2])?], 1)) ||
-        is_ok(t.add(t.filled([4097, 1], 0f64)?, t.filled([4097], 0f64)?)) {
-        return err("invalid axes and shape expansion");
-    }
-    if is_ok(t.divide(a, t.filled([1], 0f64)?)) || is_ok(t.mean(a, ~0)) ||
-        is_ok(t.matmul(a, a)) || is_ok(t.softmax(a, 2)) || is_ok(t.layer_norm(a, 0f64)) ||
-        is_ok(t.attention(a, a, t.reshape(a, [3, 2])?, false)) ||
-        is_ok(t.max_pool2d(a, 0, 0)) || is_ok(t.conv2d(a, a, 0, ~0)) ||
-        is_ok(t.conv2d(t.filled([1, 1, 1, 1], 1f64)?, t.filled([1, 1, 1, 1], 1f64)?, 1, ~0)) {
-        return err("invalid arithmetic or operator dimensions");
-    }
     trials(|n| {
+        let a = t.filled([2, 3], math.real(1+n%31))?;
+        let bad = math.from_bits64(0x7ff8000000000001);
+        if is_ok(t.filled([~0, 2], 0f64)) || is_ok(t.create([0], list<f64>())) ||
+            is_ok(t.filled([for _ in 0..33 {
+            1
+        }], 0f64)) || is_ok(t.create([1], [bad])) ||
+            is_ok(t.from_rows([[1f64], [1f64, 2f64]])) || is_ok(t.reshape(a, [5])) ||
+            is_ok(t.with_value(a, [0, 0], bad)) || is_ok(t.with_value(a, [0, 3], 1f64)) ||
+            is_ok(t.map_values(a, |_| bad)) {
+            return err("invalid data");
+        }
+        if is_ok(t.permute(a, [0, 0])) || is_ok(t.gather(a, 1, [3])) ||
+            is_ok(t.slice(a, 0, 1, 1)) || is_ok(t.slice(a, 1, 0, ~0)) ||
+            is_ok(t.broadcast(a, [3])) || is_ok(t.concat([a, t.reshape(a, [3, 2])?], 1)) ||
+            is_ok(t.add(t.filled([4097, 1], 0f64)?, t.filled([4097], 0f64)?)) {
+            return err("invalid axes and shape expansion");
+        }
+        if is_ok(t.divide(a, t.filled([1], 0f64)?)) || is_ok(t.mean(a, ~0)) ||
+            is_ok(t.matmul(a, a)) || is_ok(t.softmax(a, 2)) || is_ok(t.layer_norm(a, 0f64)) ||
+            is_ok(t.attention(a, a, t.reshape(a, [3, 2])?, false)) ||
+            is_ok(t.max_pool2d(a, 0, 0)) || is_ok(t.conv2d(a, a, 0, ~0)) ||
+            is_ok(t.conv2d(t.filled([1, 1, 1, 1], 1f64)?, t.filled([1, 1, 1, 1], 1f64)?, 1, ~0)) {
+            return err("invalid arithmetic or operator dimensions");
+        }
         let height = 1 + n%6;
         let width = 1 + draw(n,0)%7;
         let cells = [for i in 0..height*width { math.real(i) }];
@@ -565,15 +571,15 @@ fn test_tensor_spatial_windows() -> result<unit> {
 }
 
 fn test_tensor_output_bounds() -> result<unit> {
-    // Empty storage distinguishes an accepted shape with the wrong data
-    // length from a rejected shape without allocating millions of cells.
-    let err(at_limit) = t.create([4096,4096],[]) else { return err("missing tensor data"); };
-    let err(over_limit) = t.create([4096,4097],[]) else { return err("oversized tensor"); };
-    test.equal(at_limit,"tensor shape does not match data");
-    test.equal(over_limit,"tensor exceeds 16777216 elements");
-    let pixel = t.filled([1,1,1,1],1f64)?;
-    test.expect(is_err(t.conv2d(pixel,pixel,1,2048)),"padded image exceeds output limit");
     trials(|n| {
+        // Empty storage distinguishes an accepted shape with the wrong data
+        // length from a rejected shape without allocating millions of cells.
+        let err(at_limit) = t.create([4096,4096],[]) else { return err("missing tensor data"); };
+        let err(over_limit) = t.create([4096,4097],[]) else { return err("oversized tensor"); };
+        test.equal(at_limit,"tensor shape does not match data");
+        test.equal(over_limit,"tensor exceeds 16777216 elements");
+        let pixel = t.filled([1,1,1,1],1f64)?;
+        test.expect(is_err(t.conv2d(pixel,pixel,1,2048)),"padded image exceeds output limit");
         let padding = n%5;
         let span = 2*padding+1;
         let image = t.conv2d(pixel,pixel,1,padding)?;
@@ -685,6 +691,7 @@ fn test_tensor_token_ids() -> result<unit> {
         let classes = 2+draw(n,1)%9;
         let ids_list = [for i in 0..count { draw(n,i+2)%classes }];
         let hits = t.indices([count],ids_list)?;
+        test.equal(hits,t.create([count],[for id in ids_list { math.real(id) }])?);
         let scores = t.filled([count,classes],math.real(n%97))?;
         let objective = t.sparse_cross_entropy(scores,hits)?;
         test.equal(t.rank(objective),0);
@@ -738,6 +745,7 @@ fn test_tensor_nucleus_sampling() -> result<unit> {
         let width = 2<<(n%5);
         let keep = width/2;
         let row = t.create([width],[0f64;width])?;
+        test.equal(t.filled([width],0f64)?,row);
         test.equal(t.top_k(row,width)?,[for j in 0..width { j }]);
         let edge = draw(n,0)%keep;
         let u = math.real(edge)/math.real(keep);

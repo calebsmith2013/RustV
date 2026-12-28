@@ -131,6 +131,10 @@ fn test_neural_classification() -> result<unit> {
         let mut weights = [0f64;size*size+size];
         for i in 0..size { weights[i*size+i] = 1f64; }
         let identity = n.from_parameters([size,size],n.Activation::Linear,weights)?;
+        let fresh_model = n.initialize([size,size],n.Activation::Linear,seed)?;
+        test.equal(list_len(n.parameters(fresh_model)),size*size+size);
+        test.equal(n.initialize([size,size],n.Activation::Linear,seed)?,fresh_model);
+        test.equal(n.parameters(identity),weights);
         test.equal(n.classify(identity,features)?,guess);
         let mut hits = 0;
         let mut cells = [0f64;size*size];
@@ -143,6 +147,8 @@ fn test_neural_classification() -> result<unit> {
         let probs = n.probabilities(identity,features)?;
         test.equal(t.shape(probs),[count,size]);
         let denom = math.exp64(1f64)+math.real(size-1);
+        let mean = math.ln64(denom)-math.real(hits)/math.real(count);
+        test.close64(n.loss(identity,features,wanted,method)?,mean,1e-13f64);
         for j,v in t.data(probs) {
             let mass = if j%size==guess[j/size] { math.exp64(1f64) } else { 1f64 };
             test.close64(v,mass/denom,1e-13f64);
@@ -221,31 +227,31 @@ fn test_neural_regression_and_scaling() -> result<unit> {
 }
 
 fn test_neural_invalid_training() -> result<unit> {
-    let inf = math.from_bits64(0x7ff0000000000000);
-    if is_ok(n.initialize([0, 2], n.Activation::Tanh, 0)) ||
-        is_ok(n.initialize([~0, ~0], n.Activation::Linear, 0)) ||
-        is_ok(n.parameter_count([2048, 1024])) || is_ok(n.parameter_count([1])) ||
-        is_ok(n.from_parameters([1, 1], n.Activation::Linear, [inf, 1f64])) ||
-        is_ok(n.from_parameters([1, 2], n.Activation::Linear, [1f64, 2f64])) {
-        return err("bad model");
-    }
-    let x = t.filled([1, 2], 1f64)?;
-    let y = n.one_hot([1], 2)?;
-    let net = n.initialize([2, 2], n.Activation::Tanh, 0)?;
-    let start = n.adam(net);
-    let loss = n.Loss::CrossEntropy;
-    if is_ok(n.loss(net, x, x, loss)) || is_ok(n.classify(net, t.reshape(x, [2])?)) ||
-        is_ok(n.gradients(net, x, t.filled([1, 3], 1f64)?, loss)) ||
-        is_ok(n.step(start, x, y, loss, inf, 0f64)) || is_ok(n.step(start, x, y, loss, 0.1f64, -1f64)) ||
-        is_ok(n.epoch(start, x, y, loss, 0, 0.01f64, 1f64, 0)) || is_ok(n.one_hot([2], 2)) ||
-        is_ok(n.accuracy([1], [0, 1])) || is_ok(n.confusion([2], [0], 2)) {
-        return err("bad batch");
-    }
-    let huge = n.from_parameters([1, 2], n.Activation::Linear, [0f64, 0f64, 1000f64, -1000f64])?;
-    if n.loss(huge, t.filled([1, 1], 1f64)?, y, loss)? != 2000f64 {
-        return err("unstable logits");
-    }
     trials(|seed| {
+        let inf = math.from_bits64(0x7ff0000000000000);
+        if is_ok(n.initialize([0, 2], n.Activation::Tanh, 0)) ||
+            is_ok(n.initialize([~0, ~0], n.Activation::Linear, 0)) ||
+            is_ok(n.parameter_count([2048, 1024+seed%1024])) || is_ok(n.parameter_count([1])) ||
+            is_ok(n.from_parameters([1, 1], n.Activation::Linear, [inf, 1f64])) ||
+            is_ok(n.from_parameters([1, 2], n.Activation::Linear, [1f64, 2f64])) {
+            return err("bad model");
+        }
+        let x = t.filled([1, 2], 1f64)?;
+        let y = n.one_hot([1], 2)?;
+        let net = n.initialize([2, 2], n.Activation::Tanh, seed)?;
+        let start = n.adam(net);
+        let loss = n.Loss::CrossEntropy;
+        if is_ok(n.loss(net, x, x, loss)) || is_ok(n.classify(net, t.reshape(x, [2])?)) ||
+            is_ok(n.gradients(net, x, t.filled([1, 3], 1f64)?, loss)) ||
+            is_ok(n.step(start, x, y, loss, inf, 0f64)) || is_ok(n.step(start, x, y, loss, 0.1f64, -1f64)) ||
+            is_ok(n.epoch(start, x, y, loss, 0, 0.01f64, 1f64, 0)) || is_ok(n.one_hot([2], 2)) ||
+            is_ok(n.accuracy([1], [0, 1])) || is_ok(n.confusion([2], [0], 2)) {
+            return err("bad batch");
+        }
+        let huge = n.from_parameters([1, 2], n.Activation::Linear, [0f64, 0f64, 1000f64, -1000f64])?;
+        if n.loss(huge, t.filled([1, 1], 1f64)?, y, loss)? != 2000f64 {
+            return err("unstable logits");
+        }
         let count = 1+seed%19;
         let inputs = t.filled([count,2],1f64)?;
         let mut labels = [0;count];
@@ -414,11 +420,11 @@ fn test_neural_linear_classifier_and_recovery() -> result<unit> {
 }
 
 fn test_neural_generated_sigmoid() -> result<unit> {
-    // A single hidden unit and a linear output give a closed form for
-    // every derivative, independent of the library's backpropagation.
-    let params = [1f64,0f64,1f64,0f64];
-    let net = n.from_parameters([1,1,1],n.Activation::Sigmoid,params)?;
     trials(|seed| {
+        // A single hidden unit and a linear output give a closed form for
+        // every derivative, independent of the library's backpropagation.
+        let params = [1f64,0f64,1f64,0f64];
+        let net = n.from_parameters([1,1,1],n.Activation::Sigmoid,params)?;
         let x = math.real(seed % 2049) / 64f64 - 16f64;
         let y = math.real(draw(seed,0) % 257) / 256f64;
         let values = t.from_rows([[x]])?;
@@ -605,15 +611,15 @@ fn test_neural_model_bounds() -> result<unit> {
 }
 
 fn test_neural_invalid_batches() -> result<unit> {
-    let loss = n.Loss::CrossEntropy;
-    let x = t.from_rows([[1f64]])?;
-    let two = t.from_rows([[1f64,0f64]])?;
-    let many = t.from_rows([[1f64,0f64],[0f64,1f64]])?;
-    let kind = n.Activation::Linear;
-    let net = n.from_parameters([1,2],kind,[0f64,0f64,0f64,0f64])?;
-    let base = n.adam(net);
-    let saved = n.checkpoint(base);
     trials(|seed| {
+        let loss = n.Loss::CrossEntropy;
+        let x = t.from_rows([[1f64]])?;
+        let two = t.from_rows([[1f64,0f64]])?;
+        let many = t.from_rows([[1f64,0f64],[0f64,1f64]])?;
+        let kind = n.Activation::Linear;
+        let net = n.from_parameters([1,2],kind,[0f64,0f64,0f64,0f64])?;
+        let base = n.adam(net);
+        let saved = n.checkpoint(base);
         let label = seed%2;
         neural_failure(n.one_hot([],2),"invalid one-hot shape")?;
         neural_failure(n.one_hot([label],0),"invalid one-hot shape")?;
@@ -648,13 +654,13 @@ fn test_neural_invalid_batches() -> result<unit> {
 }
 
 fn test_neural_clip_and_scaler() -> result<unit> {
-    let kind = n.Activation::Linear;
-    let model = n.from_parameters([1,1],kind,[0f64,0f64])?;
-    let initial = n.adam(model);
-    let before = n.checkpoint(initial);
-    let y = t.from_rows([[1f64]])?;
-    let loss = n.Loss::Squared;
     trials(|seed| {
+        let kind = n.Activation::Linear;
+        let model = n.from_parameters([1,1],kind,[0f64,0f64])?;
+        let initial = n.adam(model);
+        let before = n.checkpoint(initial);
+        let y = t.from_rows([[1f64]])?;
+        let loss = n.Loss::Squared;
         let sign = if seed%2==0 { 1f64 } else { -1f64 };
         let huge = t.from_rows([[sign*1e160f64]])?;
         neural_failure(n.loss(model,y,huge,loss),"nonfinite network loss")?;
@@ -686,9 +692,9 @@ fn test_neural_clip_and_scaler() -> result<unit> {
 // Gather rows independently of tensor.gather so every shuffled sample
 // must stay paired with its own label, including the last short batch.
 fn test_neural_epoch_batches() -> result<unit> {
-    let base = n.adam(n.from_parameters([1,1],n.Activation::Linear,[0.25f64,0.5f64])?);
-    let loss = n.Loss::Squared;
     trials(|seed| {
+        let base = n.adam(n.from_parameters([1,1],n.Activation::Linear,[0.25f64,0.5f64])?);
+        let loss = n.Loss::Squared;
         let count = 3 + 2*(seed%4);
         let x = [for i in 0..count { [math.real(i)-2f64] }];
         let y = [for i in 0..count { [math.real(i*i+1)/8f64] }];
@@ -724,16 +730,16 @@ fn test_neural_epoch_batches() -> result<unit> {
 }
 
 fn test_neural_finite_outputs() -> result<unit> {
-    let kind = n.Activation::Linear;
-    let squared = n.Loss::Squared;
-    let large = math.from_bits64(0x7fefffffffffffff);
-    let zero = t.filled([1,1],0f64)?;
-    let one = t.filled([1,1],1f64)?;
-    let vector = t.reshape(one,[1])?;
-    let unit = n.from_parameters([1,1],kind,[1f64,0f64])?;
-    let start = n.adam(unit);
-    let scale = n.fit_scaler(one)?;
     trials(|seed| {
+        let kind = n.Activation::Linear;
+        let squared = n.Loss::Squared;
+        let large = math.from_bits64(0x7fefffffffffffff);
+        let zero = t.filled([1,1],0f64)?;
+        let one = t.filled([1,1],1f64)?;
+        let vector = t.reshape(one,[1])?;
+        let unit = n.from_parameters([1,1],kind,[1f64,0f64])?;
+        let start = n.adam(unit);
+        let scale = n.fit_scaler(one)?;
         neural_failure(n.from_parameters([0,1],kind,[0f64]),"invalid dense layer width")?;
         for invalid in [vector,t.filled([1,1,1],1f64)?] {
             let why = "expected a batch of rows";

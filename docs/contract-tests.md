@@ -1854,6 +1854,13 @@ python3 tools/contracts.py stdlib.stats stdlib.stats_inputs stdlib.stats_series 
 python3 tests/stages/stats_numeric.py
 ```
 
+Run `python3 tools/contracts.py stdlib.autodiff stdlib.neural stdlib.recurrent stdlib.tensor --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+With identity weights, the predicted class has one more unit of score
+than the other classes. The classifier checks the mean loss against
+the number of correct predictions. The gradient tests check that
+detaching a result blocks its derivative and that a perfect match to
+the target gives zero loss and input gradient.
+
 Run `python3 tools/contracts.py stdlib.tensor stdlib.autodiff --stage 2 --from-input 0 --cases 32`
 to check the last valid tensor coordinates, the first class outside a
 table and draws on exact sampling boundaries. The [gradient

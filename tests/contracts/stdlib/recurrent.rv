@@ -302,6 +302,14 @@ fn test_recurrent_rejects_bad_shapes() -> result<unit> {
             test.expect(is_err(ad.run(model,bad,"layer")),"wrong number of gate rows");
         }
         test.equal(t.shape(ad.output(ad.run(model,feed,"layer")?)),[2,steps,units]);
+        let flat = ad.reshape(model,"flat","layer",[2,steps*units])?;
+        let joined = ad.concat(flat,"joined",["flat","flat"],0)?;
+        let doubled = ad.output(ad.run(joined,feed,"joined")?);
+        test.equal(t.shape(doubled),[4,steps*units]);
+        let half = 2*steps*units;
+        test.equal(t.data(doubled)[..half],t.data(doubled)[half..]);
+        let wrong = ad.reshape(model,"flat","layer",[2,steps*units+1])?;
+        test.expect(is_err(ad.run(wrong,feed,"flat")),"extra hidden value");
         ok(())
     })
 }
