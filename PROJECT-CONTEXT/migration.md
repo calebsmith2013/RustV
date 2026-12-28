@@ -1017,7 +1017,9 @@ seed in `bootstrap/emit_options.rs` independent. Compare accepted options,
 remaining paths and diagnostics with `make build/scanner.rs && rustc
 --edition=2021 --test tests/programs/runtime/emit_options.rs -o
 build/test-emit-options && build/test-emit-options`. Run `python3
-tools/contracts.py compiler.emit_plan compiler.build_options --stage 2` for generated options.
+tools/contracts.py compiler.emit_plan compiler.build_options --stage 2` for generated options. Keep missing and
+invalid operands in the trial loop. In particular, missing and empty
+`--sdk-module` names take different branches with the same diagnostic.
 
 `compiler/driver_json.rv` reads compiler and editor messages. Preserve
 number spellings, reject duplicate decoded keys after reading the value

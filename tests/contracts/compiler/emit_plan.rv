@@ -33,24 +33,25 @@ fn test_emit_mode_flags() -> result<unit> {
 }
 
 fn test_emit_runtime_paths() -> result<unit> {
-    for bad in ["","crate::","self::a","crate::a::","crate::::b","crate::gen",
-                "crate::a::type","crate::_","crate::🚲","crate::x;","crate::x::4"] {
-        test.expect(!_runtime_owner(bad),"invalid runtime import");
-    }
-    for (input,want) in [
-        (["--use-runtime"],"--use-runtime requires a crate path such as crate::model::rustv"),
-        (["--use-root-runtime","--use-runtime"],"duplicate emit-sync runtime import"),
-        (["--use-runtime","crate::a","--use-root-runtime"],"duplicate emit-sync runtime import"),
-        (["--inline","--slices","--export-runtime"],"--inline and --slices cannot be combined"),
-        (["--inline","--use-root-runtime"],"sharing a runtime requires a wrapped emit-sync module, without --inline or --slices"),
-        (["--export-runtime","--use-root-runtime"],"choose either --export-runtime or a runtime import")] {
-        let err(why) = emit_plan("emit-sync",list_len(input),|i| input[i]) else {
-            return err("accepted conflicting emit options");
-        };
-        test.equal(why,want);
-    }
     trials(|n| {
         let path = "crate::Sdk_"+int_text(n)+"::_types";
+        for bad in [path+"::type",path+"::","","crate::","self::a","crate::a::","crate::::b","crate::gen",
+                    "crate::a::type","crate::_","crate::🚲","crate::x;","crate::x::4"] {
+            test.expect(!_runtime_owner(bad),"invalid runtime import");
+        }
+        for (input,want) in [
+            (["--use-runtime",path+"::"],"--use-runtime requires a crate path such as crate::model::rustv"),
+            (["--use-runtime"],"--use-runtime requires a crate path such as crate::model::rustv"),
+            (["--use-root-runtime","--use-runtime"],"duplicate emit-sync runtime import"),
+            (["--use-runtime","crate::a","--use-root-runtime"],"duplicate emit-sync runtime import"),
+            (["--inline","--slices","--export-runtime"],"--inline and --slices cannot be combined"),
+            (["--inline","--use-root-runtime"],"sharing a runtime requires a wrapped emit-sync module, without --inline or --slices"),
+            (["--export-runtime","--use-root-runtime"],"choose either --export-runtime or a runtime import")] {
+            let err(why) = emit_plan("emit-sync",list_len(input),|i| input[i]) else {
+                return err("accepted conflicting emit options");
+            };
+            test.equal(why,want);
+        }
         test.expect(_runtime_owner(path),"valid owner path");
         let input = ["--source-map","--use-runtime",path,"--for-cargo"];
         let plan = emit_plan("emit-sync",4,|i| input[i])?;
@@ -63,15 +64,20 @@ fn test_emit_runtime_paths() -> result<unit> {
 }
 
 fn test_sdk_module_labels() -> result<unit> {
-    for bad in ["","A","name/other","c-d","näme","name ","--inline"] {
-        test.expect(!_module_label(bad),"invalid SDK label");
-        let err(why) = emit_plan("emit-module",2,|i| if i==0 { "--sdk-module" } else { bad }) else {
-            return err("accepted invalid SDK label");
-        };
-        test.equal(why,"expected a standard module name after --sdk-module");
-    }
     trials(|n| {
         let name = int_text(n)+"_csv";
+        let err(missing) = emit_plan("emit-module",1,|i| {
+            test.equal(i,0);
+            "--sdk-module"
+        }) else { return err("accepted missing SDK module name"); };
+        test.equal(missing,"expected a standard module name after --sdk-module");
+        for bad in ["",name+"A",name+"/other","c-d","näme","name ","--inline"] {
+            test.expect(!_module_label(bad),"invalid SDK label");
+            let err(why) = emit_plan("emit-module",2,|i| if i==0 { "--sdk-module" } else { bad }) else {
+                return err("accepted invalid SDK label");
+            };
+            test.equal(why,"expected a standard module name after --sdk-module");
+        }
         test.expect(_module_label(name),"numeric label prefix");
         let input = ["--sdk-module",name,"a.rv","--sdk-module"];
         let plan = emit_plan("emit-module",4,|i| input[i])?;
