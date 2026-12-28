@@ -241,6 +241,15 @@ the seed and installed grammar on all importer modules. When adding a
 module, update the explicit list, the count in `src/main.rv` and the
 [source map](../tools/rust-import/src/README.md).
 
+For type-first fields, update both `tools/native/headers.rv` and
+`tools/rust-import/src/project_headers.rv`. A record can put constraints
+between its generics and its body. Enum payloads are type positions.
+A discriminant is an expression that can declare a local function, so
+keep scanning it without treating its names as type aliases. Exercise
+the standalone path with `rustv test tools/native/*.rv tests/programs/interop/native_builder.rv`.
+Compare both translators on every in-tree native file with
+`rustv run tests/programs/interop/native_projection.rv -- build/rustv-native build/rustv-import`.
+
 ### Cargo dependency locks
 
 The explicit `project generate-lockfile` command in `tools/rust-import/src/project.rv` resolves dependencies with the workspace staging guard held. It publishes only the generated root Cargo.lock into the source tree, including for projects without a RustV.toml. Pending files use the reserved `.rustv-Cargo.lock-` prefix in the project root so publication stays on the destination filesystem; Cargo staging excludes them. An initially absent lock is published without replacement using exclusive rename on Linux, macOS and Windows, with hard-link fallback on Unix; an existing lock is rechecked immediately before replacement (external writers are not locked). Temporary builds and reusable staging share manifest path rebasing and workspace boundaries, and all Cargo actions use the source working directory for Cargo configuration. Non-UTF-8 root names use synthetic staging names and relative Cargo paths; a temporary build needs a UTF-8 target directory. Keep the Cargo argument list narrow so callers cannot redirect the resolver to a different manifest. Run `python3 tests/sdk/native_project.py build/rustv1` for successful generation, resolution errors, native siblings and locked rebuilds. Include the lockfile tests in strict lint checks with `cargo clippy --locked --manifest-path tools/rust-import/Cargo.toml --target-dir build/rust-import-target --all-targets -- -D warnings`.

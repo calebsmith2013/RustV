@@ -108,7 +108,12 @@ fn typed_ranges(list<Token> tokens) -> list<int> {
             let params = at;
             at = after_generics(tokens,at,limit);
             if at>params { ranges[params] = at; }
-            if at<limit && (tokens[at].word=="(" || s!="fn" && tokens[at].word=="{") {
+            if s!="fn" { at = record_body(tokens,at,limit); }
+            if s=="enum" && at<limit && tokens[at].word=="{" {
+                for payload in variant_payloads(tokens,at) {
+                    ranges[payload] = tokens[payload].next;
+                }
+            } else if at<limit && (tokens[at].word=="(" || s!="fn" && tokens[at].word=="{") {
                 ranges[at] = tokens[at].next;
             }
         } else if s=="let" || s=="const" || s=="static" || s=="type" {
@@ -137,9 +142,7 @@ fn typed_ranges(list<Token> tokens) -> list<int> {
                 }
             }
         } else if s=="where" {
-            let mut at = i+1;
-            while at<limit && tokens[at].word!="{" && tokens[at].word!=";" { at = tokens[at].next; }
-            ranges[i] = at;
+            ranges[i] = record_body(tokens,i,limit);
         } else if s=="|" && next.word!="|" {
             let prev = tokens[i-1].word;
             if prev=="=" || prev=="(" || prev=="," || prev==":" || prev=="move" || prev=="=>" || prev=="return" {

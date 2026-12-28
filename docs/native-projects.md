@@ -812,7 +812,47 @@ signatures. The C interface still accepts its fixed set of value types.
 
 ## Native profile
 
-Native functions use type-first parameters and fields wherever supported.
+Write the type before a function parameter or named field. This works
+in structs, unions and enum variants, including declarations with a
+`where` clause. Tuple fields have only types. Construct and match a
+variant by its field names.
+
+Save this example as `reading.rv`.
+
+```text
+use rust native;
+
+enum Reading<T> where T: Copy {
+    Offline,
+    Sample { int sensor, T value },
+    Pair(T, T),
+}
+
+fn sample(Reading<u16> reading) -> option<(int, u16)> {
+    match reading {
+        Reading::Sample { sensor, value } => some((sensor, value)),
+        Reading::Pair(first, _) => some((0, first)),
+        Reading::Offline => none(),
+    }
+}
+
+fn main() {
+    let reading = Reading::Sample { sensor: 7, value: 42 };
+    assert_eq!(sample(reading), Some((7, 42)));
+    assert_eq!(sample(Reading::Pair(5, 6)), Some((0, 5)));
+    assert_eq!(sample(Reading::Offline), None);
+}
+```
+
+Run `rustv project lower reading.rv` to see the generated source. The
+`sensor` field becomes `sensor: u64`. The expressions in the match keep
+their original names. A field already written as `sensor: int` is also
+accepted. Use the native spelling inside macros such as `assert_eq!`.
+
+The same rule applies to `union Word { int number, [u8; 8] bytes }`.
+Reading a union field still requires an unsafe block. Prefer a tagged
+enum when the consumer needs to know which value is present.
+
 Type aliases include `int` for `u64`, `text` for `String`, `list<T>` for
 `Vec<T>`, `map<K,V>` for `BTreeMap<K,V>`, `set<T>` for `BTreeSet<T>`,
 `option<T>` for `Option<T>` and `result<T,E>` for `Result<T,E>`.

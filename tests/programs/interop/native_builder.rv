@@ -20,6 +20,29 @@ fn test_adapter_headers() -> result<unit> {
         "enum Event { Copy(String), Move(u64, u64), Done }")
 }
 
+// Lower a mixture of imported and type-first fields without changing
+// tuple payloads, attributes, constants, or the syntax of a match arm.
+fn test_adapter_named_payloads() -> result<unit> {
+    projected("pub enum Packet<'a,T> { Empty, Pair(int, text), #[opt] Frame { &'a [T] rows, int count, title: text } }",
+        "pub enum Packet<'a,T> { Empty, Pair(u64, String), #[opt] Frame { rows: &'a [T], count: u64, title: String } }")?;
+    projected("enum Query<T> where T: Fn(int) -> text { Item { #[tag] option<map<int,T>> /*keep*/ data, T text }, Stop }",
+        "enum Query<T> where T: Fn(u64) -> String { Item { #[tag] data: /*keep*/ Option<BTreeMap<u64,T>>, text: T }, Stop }")?;
+    projected("union Word { pub int whole, pub(crate) [u8; 8] bytes }",
+        "union Word { pub whole: u64, pub(crate) bytes: [u8; 8] }")?;
+    projected("struct Entry<T> where T: Read<{ 2 + 3 }> { T body, raw: int }",
+        "struct Entry<T> where T: Read<{ 2 + 3 }> { body: T, raw: u64 }")?;
+    projected("enum Flags { A = { let int = 1; int }, B = 1 << 2, C = bits!{text name} }",
+        "enum Flags { A = { let int = 1; int }, B = 1 << 2, C = bits!{text name} }")?;
+    projected("enum Mask { A = { const fn bit(int index) -> int { 1 << index } bit(1) }, B { int data } }",
+        "enum Mask { A = { const fn bit(index: u64) -> u64 { 1 << index } bit(1) }, B { data: u64 } }")?;
+    projected("enum A { Tag = { enum B { Pair { int id } } 3 }, Next { text name } }",
+        "enum A { Tag = { enum B { Pair { id: u64 } } 3 }, Next { name: String } }")?;
+    projected("fn read(Frame frame) { match frame { Frame::Row { text, count } => use_it(text, count) } }",
+        "fn read(frame: Frame) { match frame { Frame::Row { text, count } => use_it(text, count) } }")?;
+    projected("derive_packets! { enum Event { Data { int item } } }",
+        "derive_packets! { enum Event { Data { int item } } }")
+}
+
 // Transform only free calls, preserving precedence and argument trivia.
 fn test_adapter_receivers() -> result<unit> {
     projected("fn f() { push(xs, some(unwrap_or(pop(ys), 0))); }",

@@ -7,7 +7,7 @@ use syn::{
     parse::{ParseStream, Parser},
     spanned::Spanned,
     visit::{self, Visit},
-    Attribute, Field, Fields, FnArg, Ident, ItemStruct, Pat, Signature, Token, Type, Visibility,
+    Attribute, Field, FnArg, Ident, Pat, Signature, Token, Type, Visibility,
 };
 
 struct Declarations<'a> {
@@ -44,17 +44,13 @@ impl<'ast> Visit<'ast> for Declarations<'_> {
         // Nested function types use the original ABI's parameter order.
     }
 
-    fn visit_item_struct(&mut self, record: &'ast ItemStruct) {
-        if let Fields::Named(named) = &record.fields {
-            if record.generics.where_clause.is_none() {
-                for field in &named.named {
-                    if let Some(name) = &field.ident {
-                        self.typed(name.span(), &field.ty);
-                    }
-                }
-            }
+    // Structs, unions and enum variants share the same field grammar.
+    // Unnamed tuple slots have no identifier to move.
+    fn visit_field(&mut self, field: &'ast Field) {
+        if let Some(name) = &field.ident {
+            self.typed(name.span(), &field.ty);
         }
-        visit::visit_item_struct(self, record);
+        visit::visit_field(self, field);
     }
 
     fn visit_attribute(&mut self, _: &'ast Attribute) {}
@@ -131,6 +127,30 @@ fn punct(token: Option<&TokenTree>, ch: char) -> bool {
     matches!(token, Some(TokenTree::Punct(c)) if c.as_char() == ch)
 }
 
+// Skip bounds between an item name and its fields. Angles hide grouped
+// constants, and a macro in a bound can itself take a brace group.
+fn record_body(tokens: &[TokenTree], mut cursor: usize) -> Option<usize> {
+    if !matches!(tokens.get(cursor), Some(TokenTree::Ident(word)) if word == "where") {
+        return Some(cursor);
+    }
+    let mut depth = 0usize;
+    loop {
+        let item = tokens.get(cursor)?;
+        if punct(Some(item), ';') { return None; }
+        if punct(Some(item), '<') {
+            depth += 1;
+        } else if punct(Some(item), '>') && !punct(tokens.get(cursor - 1), '-') {
+            depth = depth.saturating_sub(1);
+        }
+        if depth == 0 && !punct(tokens.get(cursor - 1), '!')
+            && matches!(item, TokenTree::Group(g) if g.delimiter() == Delimiter::Brace)
+        {
+            return Some(cursor);
+        }
+        cursor += 1;
+    }
+}
+
 fn header(tokens: &[TokenTree], field: bool) -> Option<usize> {
     if !matches!(tokens.get(1), Some(TokenTree::Ident(_))) {
         return None;
@@ -152,6 +172,7 @@ fn header(tokens: &[TokenTree], field: bool) -> Option<usize> {
         }
     }
     let delimiter = if field {
+        cursor = record_body(tokens, cursor)?;
         Delimiter::Brace
     } else {
         Delimiter::Parenthesis
@@ -160,19 +181,50 @@ fn header(tokens: &[TokenTree], field: bool) -> Option<usize> {
         .then_some(cursor)
 }
 
-fn scan(stream: TokenStream, source: &str, edits: &mut Changes) -> syn::Result<()> {
+// Only a group directly attached to a variant name holds its payload.
+// Recurse normally into discriminants so local declarations are lowered.
+fn scan(stream: TokenStream, variants: bool, source: &str, edits: &mut Changes) -> syn::Result<()> {
     let tokens: Vec<_> = stream.into_iter().collect();
     let mut index = 0;
+    let mut start = variants;
+    let mut payload = false;
     while index < tokens.len() {
+        if variants {
+            let item = &tokens[index];
+            if start && (punct(Some(item), '#') ||
+                matches!(item, TokenTree::Group(g) if g.delimiter() == Delimiter::Bracket))
+            {
+                index += 1;
+                continue;
+            }
+            if let TokenTree::Group(group) = item {
+                if payload {
+                    if group.delimiter() == Delimiter::Brace {
+                        parameters(group, true, source, edits)?;
+                    }
+                    payload = false;
+                    index += 1;
+                    continue;
+                }
+            }
+            payload = start && matches!(item, TokenTree::Ident(_));
+            start = punct(Some(item), ',');
+        }
         let prev = index.checked_sub(1).and_then(|i| tokens.get(i));
         let before = index.checked_sub(2).and_then(|i| tokens.get(i));
         match &tokens[index] {
-            TokenTree::Ident(name) if name == "fn" || name == "struct" => {
-                let field = name == "struct";
+            TokenTree::Ident(name)
+                if name == "fn" || name == "struct" || name == "enum" || name == "union" =>
+            {
+                let field = name != "fn";
                 if let Some(offset) = header(&tokens[index..], field) {
                     index += offset;
                     if let TokenTree::Group(group) = &tokens[index] {
-                        parameters(group, field, source, edits)?;
+                        if name == "enum" {
+                            scan(group.stream(), true, source, edits)?;
+                        } else {
+                            parameters(group, field, source, edits)?;
+                        }
                     }
                 }
             }
@@ -181,7 +233,7 @@ fn scan(stream: TokenStream, source: &str, edits: &mut Changes) -> syn::Result<(
                 let invocation = punct(prev, '!') && matches!(before, Some(TokenTree::Ident(_)));
                 let definition = punct(before, '!') && matches!(prev, Some(TokenTree::Ident(_)));
                 if !attribute && !invocation && !definition {
-                    scan(group.stream(), source, edits)?;
+                    scan(group.stream(), false, source, edits)?;
                 }
             }
             _ => {}
@@ -197,6 +249,49 @@ pub fn lower(
 ) -> Result<String, String> {
     let stream = source.parse::<TokenStream>().map_err(|e| e.to_string())?;
     let mut edits = Changes::default();
-    scan(stream, source, &mut edits).map_err(syntax_error)?;
+    scan(stream, false, source, &mut edits).map_err(syntax_error)?;
     edits.apply_mapped(source, map)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::project_syntax::{import, lower, lower_mapped, NativeMap};
+
+    // Re-import field-bearing declarations with a where clause, a raw
+    // label, tuple and unit variants, const expressions and attributes.
+    #[test]
+    fn native_variant_and_union_fields_round_trip() {
+        let original = r#"enum Event<'a, T> where T: Fn(u64) -> String {
+    Idle,
+    Pair(u64, &'a str),
+    #[doc = "input"] Data { #[doc = "payload"] labels: Vec<String>, callback: T, r#type: &'a str },
+}
+struct Frame<T> where T: Clone { rows: Vec<T> }
+#[repr(C)] union Word { whole: u64, bytes: [u8; 8] }
+enum Mask { First = { const fn tag(value: u64) -> u64 { value } tag(2) }, Second = 1 << 3 }
+macro_rules! tokens { () => { enum Hidden { Row { x: u64 } } } }
+fn label(x: Event<'_, F>) { if let Event::Data { labels, .. } = x { send(labels); } }
+"#;
+        let port = import(original).unwrap();
+        assert!(port.contains("Pair(int, &'a str)"));
+        assert!(port.contains("list<text> labels, T callback, &'a str r#type"));
+        assert!(port.contains("where T: Clone { list<T> rows }"));
+        assert!(port.contains("union Word { int whole, [u8; 8] bytes }"));
+        assert!(port.contains("const fn tag(int value) -> int"));
+        assert!(port.contains("enum Hidden { Row { x: u64 } }"));
+        assert_eq!(lower(&port).unwrap(), original);
+    }
+
+    // Field moves retain byte locations even when an earlier type expands.
+    #[test]
+    fn native_variant_names_and_types_keep_source_offsets() {
+        let source = "use rust native;\nenum Packet { Value { list<Unknown> /* λ */ items, id: int } }";
+        let mut map = NativeMap::default();
+        let output = lower_mapped(source, Some(&mut map)).unwrap();
+        assert_eq!(output, "enum Packet { Value { items: /* λ */ Vec<Unknown>, id: u64 } }");
+        for (generated, input) in [("items:", "items,"), ("λ", "λ"), ("Vec", "list"),
+            ("Unknown", "Unknown"), ("u64", "int")] {
+            assert_eq!(map.original(output.find(generated).unwrap()), source.find(input).unwrap());
+        }
+    }
 }

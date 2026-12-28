@@ -9,9 +9,14 @@ writes the translated bytes to standard output.
 | Source | Responsibility |
 | --- | --- |
 | [tokens.rv](tokens.rv) | Preserve byte positions and group boundaries, including nested comments, raw literals and lifetimes |
-| [headers.rv](headers.rv) | Move parameter and field names before their types, preserving intervening comments |
+| [headers.rv](headers.rv) | Lower parameters, named struct and union fields and named enum payloads while preserving comments |
 | [calls.rv](calls.rv) | Identify type positions, unqualified variants, methods and explicit raw names |
 | [lower.rv](lower.rv) | Check the native marker and combine ordered edits without changing unrelated bytes |
+
+[Named variants](../../docs/native-projects.md#native-profile) may
+mix type-first fields and existing `name: type` fields. The header pass
+and the type pass use the same variant list. A discriminant can contain
+a constant expression with local declarations.
 
 The builder handles the source forms used by the pinned modules. The
 backend still checks the resulting program. The [project importer](../rust-import/README.md)

@@ -37,25 +37,82 @@ fn typed_start(list<Token> tokens, int start, int stop, bool field) -> int {
     i
 }
 
-// Only re-order declarations in named structs and function signatures.
+// Skip the bounds on a named record, union or enum. A tuple struct has
+// its fields before the where clause. Skip generic const expressions and
+// brace-delimited macro arguments while looking for the enclosing body.
+fn record_body(list<Token> tokens, int start, int limit) -> int {
+    if tokens[start].word!="where" { return start; }
+    let mut i = start+1;
+    while i<limit {
+        let s = tokens[i].word;
+        if s==";" || s=="{" && tokens[i-1].word!="!" { return i; }
+        if s=="<" { i = after_generics(tokens,i,limit); }
+        else { i = tokens[i].next; }
+    }
+    limit
+}
+
+// Only the group immediately after a variant name contains fields.
+// Constant blocks, including struct expressions after '=', remain values.
+fn variant_payloads(list<Token> tokens, int body) -> list<int> {
+    let mut found = list<int>();
+    let mut i = body+1;
+    let stop = tokens[body].next-1;
+    while i<stop {
+        while i<stop && tokens[i].word=="#" && tokens[i+1].word=="[" {
+            i = tokens[i+1].next;
+        }
+        if i<stop && tokens[i].kind==Kind::Word &&
+            (tokens[i+1].word=="{" || tokens[i+1].word=="(") {
+            push(found,i+1);
+        }
+        while i<stop && tokens[i].word!="," { i = tokens[i].next; }
+        i += 1;
+    }
+    found
+}
+
+// Re-order only named fields and function parameters.
 // Copy the original gap between type and name to keep comments and lines.
 fn declarations(text source, list<Token> tokens) -> text {
     let mut out = "";
     let mut offset = 0;
     let mut i = 2;
     let limit = list_len(tokens)-3;
+    // Save only named variants. Processing them in source order lets us
+    // visit local declarations inside discriminants, including nested enums.
+    let mut pending = list<int>();
     while i<limit {
         let token = tokens[i];
         if opaque(tokens,i) { i = token.next; continue; }
-        let field = token.word=="struct";
-        if (!field && token.word!="fn") || tokens[i+1].kind!=Kind::Word {
-            i += 1;
-            continue;
-        }
-        let group = after_generics(tokens,i+2,limit);
-        if tokens[group].word!=if field { "{" } else { "(" } {
-            i += 1;
-            continue;
+        let size = list_len(pending);
+        let payload = size>0 && pending[size-1]==i;
+        let field = payload || token.word=="struct" || token.word=="union" || token.word=="enum";
+        let mut group = i;
+        if payload {
+            list_pop(pending);
+        } else {
+            if (!field && token.word!="fn") || tokens[i+1].kind!=Kind::Word {
+                i += 1;
+                continue;
+            }
+            group = after_generics(tokens,i+2,limit);
+            if field { group = record_body(tokens,group,limit); }
+            if tokens[group].word!=if field { "{" } else { "(" } {
+                i += 1;
+                continue;
+            }
+            if token.word=="enum" {
+                let parts = variant_payloads(tokens,group);
+                let mut remaining = list_len(parts);
+                while remaining>0 {
+                    remaining -= 1;
+                    let part = parts[remaining];
+                    if tokens[part].word=="{" { push(pending,part); }
+                }
+                i = group+1;
+                continue;
+            }
         }
         let end = tokens[group].next-1;
         i = group+1;
@@ -83,7 +140,7 @@ fn declarations(text source, list<Token> tokens) -> text {
             }
             i += 1;
         }
-        i = end+1;
+        i = tokens[group].next;
     }
     if offset==0 { return source; }
     text_append(out,source[offset..]);

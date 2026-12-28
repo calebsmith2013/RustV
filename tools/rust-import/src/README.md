@@ -13,5 +13,11 @@ translator can rebuild these modules. [The build list](../build.rv) and
 | Convert a workspace | [Project driver](project.rv), [workspace](project_workspace.rv), [workspace settings](../workspace.rv), [workers](project_workers.rv), [cache](project_cache.rv) |
 | Lower native syntax and preserve locations | [Headers](project_headers.rv), [syntax](project_syntax.rv), [diagnostics](project_diagnostics.rv) |
 
+[Native fields](../../../docs/native-projects.md#native-profile) include
+names on enum payloads, structs and unions. Keep their token handling
+aligned with the [standalone translator](../../native/headers.rv).
+The tests in [project_headers.rv](project_headers.rv) check conversions
+in both directions and byte offsets for errors in reordered fields.
+
 Use [the control flow checks](../../../tests/interop/rust_import_control.py)
 to compare translated functions with independently compiled source.
