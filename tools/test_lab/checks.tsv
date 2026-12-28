@@ -2056,6 +2056,8 @@ Integrity	compiler.pattern_items	test_pattern_alternatives	compiler.pattern_alte
 Integrity	compiler.pattern_items	test_integer_pattern_bounds	compiler.pattern_bound compiler.pattern_integer	Normalize signed and unsigned ranges, constant negation, exclusive ends and bound diagnostics
 Integrity	kernel.png_chunks	test_kernel_png_passes	kernel.native.png_layout kernel.native.png_decode	Check every Adam7 pass against a pixel grid with packed samples, palette opacity and transparent colors
 Limits	kernel.png_chunks	test_kernel_png_chunk_limits	kernel.native.png_layout kernel.native.png_decode	Reject invalid chunks, missing palette entries, stale dimensions and corrupted zlib headers with valid PNG checksums
+Integrity	stdlib.parquet	test_parquet_repeated_levels	parquet.boolean parquet.large_list parquet.large_utf8 parquet.inspect parquet.read_page parquet.write parquet.required_text_row	Preserve null and empty lists around Boolean values at byte boundaries and reject a mismatched text width
+Limits	stdlib.parquet	test_parquet_group_boundary	parquet.int64 parquet.write parquet.inspect parquet.read_page	Check windows at row 8192 and preserve the last valid file when a later row has the wrong type
 Integrity	stdlib.parquet	test_nested_row	parquet.boolean parquet.inspect parquet.int64 parquet.large_list parquet.large_utf8 parquet.read_page parquet.record parquet.required_text_row parquet.utf8 parquet.write_with_mode	Recover signed counts, nullable nested fields, repeated projections and row-group sizes from a staged file
 Limits	stdlib.parquet	test_page_bounds	parquet.read_page	Check exact page windows, clamped offsets and previous and next page availability
 Limits	stdlib.parquet	test_parquet_schema_depth	parquet.int64 parquet.record parquet.large_list parquet.write parquet.write_with_mode parquet.inspect parquet.read_page	Round-trip 127 logical containers and preserve the original file after a duplicate field or excessive nesting
@@ -2063,6 +2065,9 @@ Integrity	stdlib.parquet_records	test_parquet_records	parquet.boolean parquet.in
 Integrity	stdlib.parquet_nested	test_parquet_nested_windows	parquet.read_page parquet.record parquet.write	Distinguish empty, null and nested repeated entries and retain schema order after projection
 Integrity	stdlib.parquet_nested	test_parquet_boolean_lanes	parquet.read_page parquet.required_text_row parquet.write	Compare Boolean runs at byte boundaries and reject a single-row projection of multiple rows
 Integrity	stdlib.parquet_nested	test_parquet_external_windows	parquet.read_page	Select windows of independently encoded maps, dates, durations and dictionary values
+Integrity	stdlib.parquet_pages	test_parquet_catalog	parquet.inspect parquet.read_page	Read exact unsigned values and reject changed header and footer signatures
+Input	stdlib.parquet_pages	test_parquet_encodings	parquet.read_page	Decode independent V1 and V2 integer lanes and packed Boolean values and reject a short lane
+Limits	stdlib.parquet_pages	test_parquet_timestamp_units	parquet.inspect parquet.read_page	Project and clamp timestamp windows across UTC and both New York clock changes
 Input	stdlib.parquet_pages	test_parquet_float_columns	parquet.read_page	Decode floating-point bit patterns in independently constructed pages
 Integrity	stdlib.parquet_pages	test_parquet_fixed_columns	parquet.read_page	Check fixed-width binary and signed decimal cells, including negative fractions
 Integrity	stdlib.parquet_pages	test_parquet_interval_columns	parquet.read_page	Reconstruct interval fields with independent day and time signs

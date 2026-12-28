@@ -2342,6 +2342,13 @@ pointer and stream readers. The stream must leave the next token intact.
 
 ## Check Parquet pages
 
+Run `python3 tools/contracts.py stdlib.parquet stdlib.parquet_pages --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+Replay 0, 1 and 2 in `stdlib.parquet` to check when a second row
+group becomes necessary. Each case reads the final rows, attempts
+a write with a Boolean in an integer column and reads the last good
+row again. Other cases compare null lists, empty lists and lists
+containing nulls at packed Boolean byte boundaries.
+
 Run the reader against files built independently of the writer.
 
 ```sh

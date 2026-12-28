@@ -197,19 +197,32 @@ fn test_parquet_catalog() -> result<unit> {
     test.equal(info.rows,1);
     test.equal(info.groups[0].start,0);
     test.equal(info.groups[0].compressed_bytes,25);
-    let n = buf.len(data);
+    let size = buf.len(data);
     // Change just the header, footer column offset, row count or
     // column path. The physical page still contains a valid integer.
     for bad in [
         buf.concat(b"bad!",data[4..]),
-        buf.join([data[..n-17],hex"7e",data[n-16..]],b""),
-        buf.join([data[..n-11],hex"04",data[n-10..]],b""),
-        buf.join([data[..n-27],b"q",data[n-26..]],b"")
+        buf.join([data[..size-17],hex"7e",data[size-16..]],b""),
+        buf.join([data[..size-11],hex"04",data[size-10..]],b""),
+        buf.join([data[..size-27],b"q",data[size-26..]],b"")
     ] {
         pq_input(file,bad)?;
         test.expect(is_err(p.inspect(file)),"inconsistent Parquet metadata");
     }
-    ok(())
+    trials(|n| {
+        let packet = parquet_scalar(2,hex"251c",e.u64_le(n))?;
+        pq_input(file,packet)?;
+        let meta = p.inspect(file)?;
+        test.equal((meta.rows,meta.columns[0].data_type),(1,"UInt64"));
+        test.equal(p.read_page(file,0,1,[])?.rows,["{\"v\":"+int_text(n)+"}"]);
+        test.equal(p.read_page(file,1,1,[])?.rows,list<text>());
+        let mut broken = packet;
+        let pos = if n%2==0 { draw(n,0)%4 } else { buf.len(packet)-1-draw(n,0)%4 };
+        broken[pos] ^= 1<<(draw(n,1)%8);
+        pq_input(file,broken)?;
+        test.expect(is_err(p.inspect(file)),"changed Parquet signature");
+        ok(())
+    })
 }
 
 // Three required values, optional PLAIN dictionary, V1 or V2 page.
@@ -268,7 +281,23 @@ fn test_parquet_encodings() -> result<unit> {
         test.expect(is_err(encoded_values(file,6,7,buf.join([packed,literal,b"abc"],b""),b"",v2)),
                     "invalid first prefix");
     }
-    ok(())
+    trials(|n| {
+        let v2 = n%2==0;
+        let digits = [n%256,draw(n,0)%256,draw(n,1)%256];
+        // The low bytes of all three little-endian integers come
+        // first in a byte-stream split page, then three zero lanes.
+        let low = option_ok_or(buf.from_octets(digits),"split lane")?;
+        let page = buf.concat(low,hex"000000000000000000");
+        let expected = [for digit in digits { "{\"v\":"+int_text(digit)+"}" }];
+        test.equal(encoded_values(file,1,9,page,b"",v2)?,expected);
+        let count = draw(n,2)%12;
+        test.expect(is_err(encoded_values(file,1,9,page[..count],b"",v2)),"short byte lane");
+        let bits = n%8;
+        let wire = buf.concat(hex"0200000003",e.uint_le(bits,1)?);
+        let flags = [for i in 0..3 { if (bits>>i)&1==1 { "{\"v\":true}" } else { "{\"v\":false}" } }];
+        test.equal(encoded_values(file,0,3,wire,b"",v2)?,flags);
+        ok(())
+    })
 }
 
 // Both fixtures store UTC milliseconds across the two 2021 New York
@@ -312,7 +341,27 @@ fn test_parquet_timestamp_units() -> result<unit> {
         "{\"v\":\"2021-11-07T01:59:59-04:00\"}",
         "{\"v\":\"2021-11-07T01:00:00-05:00\"}"
     ]);
-    ok(())
+    trials(|n| {
+        let local = n%2==0;
+        let (input,zone) = if local { (millis,"America/New_York") } else { (seconds,"UTC") };
+        let stamps = if local {
+            ["2021-03-14T01:59:59-05:00","2021-03-14T03:00:00-04:00",
+             "2021-11-07T01:59:59-04:00","2021-11-07T01:00:00-05:00"]
+        } else {
+            ["2021-03-14T06:59:59Z","2021-03-14T07:00:00Z",
+             "2021-11-07T05:59:59Z","2021-11-07T06:00:00Z"]
+        };
+        pq_input(file,input)?;
+        test.equal(p.inspect(file)?.columns[0].data_type,"Timestamp(ms, \""+zone+"\")");
+        let at = draw(n,0)%6;
+        let width = 1+draw(n,1)%5;
+        let page = p.read_page(file,at,width,["v"])?;
+        let rows = [for i in 0..4 if i>=at && i<at+width { "{\"v\":\""+stamps[i]+"\"}" }];
+        test.equal(page.rows,rows);
+        test.equal((page.total,page.offset),(4,if at<4 { at } else { 4 }));
+        test.expect(is_err(p.read_page(file,at,width,["unknown"])),"unknown timestamp field");
+        ok(())
+    })
 }
 
 // A 4 KiB dictionary entry and a single run of 65,537 indices. A small

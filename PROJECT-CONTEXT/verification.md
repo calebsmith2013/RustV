@@ -2040,6 +2040,13 @@ group. For interoperability, write the example in `docs/api/parquet.md`
 and compare `pyarrow.parquet.read_table(path).to_pylist()` with the
 input rows. Also check the large string and list types on the Arrow schema.
 
+Run `python3 tools/contracts.py stdlib.parquet stdlib.parquet_pages --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+In `test_parquet_group_boundary`, keep the 8,193-row file for window
+checks and use a separate destination for rejected writes. Replays 0,
+1 and 2 rebuild groups of 8,191, 8,192 and 8,193 rows. For catalog
+reads, change a byte in either signature after a successful UInt64
+read and require the next inspection to reject the file.
+
 Run `python3 tools/contracts.py stdlib.parquet stdlib.parquet_pages --sdk-coverage --stage 2 --cases 256 --seed 759415`
 to exercise the page planner, field validation and numeric renderers.
 `tests/contracts/stdlib/parquet_pages.rv` writes raw PLAIN values
