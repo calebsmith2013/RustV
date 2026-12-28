@@ -647,7 +647,8 @@ fn verified_stages(Report catalog, list<path> files, text manifest,
     ok((summary,reports))
 }
 
-struct TrialChange(text suite, text name, int index, text hit, list<text> stages);
+struct TrialReplay(int stage, text input, text seed, int timeout, bool measured, bool detailed);
+struct TrialChange(text suite, text name, int index, text hit, list<text> stages, list<TrialReplay> replays);
 struct StageCalls(int properties, int changed, int differences, list<TrialChange> details);
 
 // Full verification checks the declared calls. Also compare helper
@@ -690,11 +691,39 @@ fn compare_stage_calls(Report catalog, list<Report> reports) -> result<StageCall
             if list_len(changed) == 0 { continue; }
             changed_cases += 1;
             differences += list_len(changed);
+            // Attach the first recorded inputs only after comparing the
+            // sets. A different input alone is not a call difference.
+            let mut recorded = list<map<text,text>>();
+            for rows in results {
+                let mut values = map<text,text>();
+                if let some(row) = map_get(rows,name) {
+                    if let some(first) = row.first_inputs {
+                        let hits = option_unwrap_or(row.trial_hits,list<text>());
+                        if list_len(first)!=list_len(hits) { return err("Incomplete inputs for "+label); }
+                        for at, value in first {
+                            if let some(input) = value { put(values,hits[at],input); }
+                        }
+                    }
+                }
+                push(recorded,values);
+            }
             list_sort(changed);
             for hit in changed {
                 let mask = option_unwrap_or(map_get(seen,hit),0);
-                let which = [for stage in 0..3 if (mask & (1 << stage)) != 0 { int_text(stage) }];
-                push(details,TrialChange(plan.name,name,index,hit,which));
+                let mut which = list<text>();
+                let mut replays = list<TrialReplay>();
+                for stage in 0..3 {
+                    if (mask & (1 << stage)) == 0 { continue; }
+                    push(which,int_text(stage));
+                    if let some(input) = map_get(recorded[stage],hit) {
+                        // A focused comparison can use different timeouts and
+                        // coverage options. Replay with the originating report.
+                        let report = reports[stage];
+                        push(replays,TrialReplay(stage,input,report.seed,option_unwrap_or(report.timeout,180),
+                            is_some(report.library),is_some(report.sdk_coverage)));
+                    }
+                }
+                push(details,TrialChange(plan.name,name,index,hit,which,replays));
             }
         }
     }
@@ -827,7 +856,9 @@ fn stage_comparison(Report catalog, list<path> files, text manifest, bool focuse
     let cases = list_len(first);
     let mut inputs = 0;
     for count in first { inputs += count; }
-    let summary = f"Focused comparison of stages 0, 1 and 2. Each stage passed {cases} tests in {scope} with {inputs} property inputs.";
+    let tests = if cases==1 { "1 test" } else { f"{cases} tests" };
+    let trials = if inputs==1 { "1 property input" } else { f"{inputs} property inputs" };
+    let summary = f"Focused comparison of stages 0, 1 and 2. Each stage passed {tests} in {scope} with {trials}.";
     ok((summary,reports,calls))
 }
 

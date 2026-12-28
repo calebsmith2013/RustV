@@ -3430,6 +3430,15 @@ the terminal error. `publish_stages` passes all pairs to all three pages.
 including a suite found only on page two. Search and copy commands must
 use every matching pair. Hide the command when no runnable suite matches
 because an empty list of suites would select the entire catalog.
+Compare only the sets of functions. After finding a difference, pair
+`trial_hits` with `first_inputs` in each contributing report. Copy that
+stage's seed, timeout and measurement options into its replay button.
+Keep input and seed as decimal strings through the browser. The regression
+fixture on the stage 0 page uses different timeouts and input values on
+stages 1 and 2, including zero and the largest unsigned integer.
+Run the archived, function coverage, path coverage and live browser checks
+in separate Playwright contexts under the same deadline. Only the live
+check should change the runner's state.
 
 Run `build/contracts/test-lab --export-stages build/contracts/stages build/contracts/full-2.json build/contracts/full-0.json build/contracts/full-1.json`
 with a fresh destination. In `tools/test_lab/verify.rv`, keep the three

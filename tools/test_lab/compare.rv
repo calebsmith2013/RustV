@@ -14,12 +14,25 @@ fn stage_call_changes(StageCalls calls) -> text {
     for item in calls.details {
         let which = if list_len(item.stages) == 1 { "Stage " + item.stages[0] }
             else { "Stages " + text_join(item.stages," and ") };
+        let mut evidence = "";
+        for trial in item.replays {
+            let stage = trial.stage;
+            let input = escape(trial.input);
+            evidence += f"<div class='trial-origin'><span>Stage {stage}</span>" +
+                f"<code>First input {input}</code>" +
+                f"<button type='button' class='stage-replay' data-stage='{stage}' data-input='{input}' " +
+                f"data-seed='{escape(trial.seed)}' data-timeout='{trial.timeout}' data-trials='1' " +
+                f"data-measure='{trial.measured}' data-sdk-coverage='{trial.detailed}' " +
+                f"aria-label='Copy replay of input {input} on stage {stage}' hidden>Copy replay</button></div>";
+        }
         push(rows,"<article>" + compared_case(item.suite,item.name,item.index) +
-            "<div><code>" + escape(item.hit) + "</code><span>" + escape(which) + "</span></div></article>");
+            "<div><code>" + escape(item.hit) + "</code><span>" + escape(which) + "</span></div>" +
+            evidence+"</article>");
     }
     let changes = f"{calls.changed} of {calls.properties} properties";
     "<details class='gaps stage-calls'><summary>Trial calls varied across stages · " + changes +
         "</summary><p>Each row lists the stages that reached the function during this test. " +
+        "Copy a replay to try the first recorded input on the stage that reached it. " +
         "Timing can affect which helpers run. Choose a test to inspect it on this stage.</p>" +
         "<div class='source-filter' hidden><input type='search' placeholder='Suite, test or function' " +
         "aria-label='Filter trial call differences'><button>Clear</button><output></output></div>" +

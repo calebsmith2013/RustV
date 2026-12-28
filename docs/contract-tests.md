@@ -711,6 +711,13 @@ stages** on any linked offline page to see every pair, 50 per page.
 Search by suite, test or function. Choose a row to open its test on the
 current stage. **Copy command** includes each runnable suite matching
 the search once, across all pages, with this stage's input settings.
+
+Where the report records a first input, **Copy replay** copies a command
+for that suite, input and compiler stage. It uses the timeout, seed and
+coverage settings of the report that recorded the call. Search for a
+decimal input to find other differences first observed on that input.
+The first input is evidence of a call. A timing-dependent difference
+may disappear on replay.
 Operations that depend on scheduling or time can take different paths even
 with the same inputs.
 

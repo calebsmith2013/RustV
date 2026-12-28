@@ -425,6 +425,19 @@ def verify_review_command(work, original):
                     result = suite["results"][suite["cases"][0]]
                     for field in ("hits", "trial_hits"):
                         result[field].extend(added)
+            if stage in (1, 2):
+                focused["timeout"] = 300 * stage
+                suite = focused["suites"][0]
+                result = suite["results"][suite["cases"][0]]
+                if stage == 2:
+                    for field in ("hits", "trial_hits"):
+                        result[field].append("helper.00")
+                # The two stages reached the same helper on different inputs.
+                # Other differing helpers have no recorded input.
+                result["first_inputs"] = [
+                    (LIMIT if stage == 1 else "0") if key == "helper.00" else None
+                    for key in result["trial_hits"]
+                ]
             path.write_text(json.dumps(focused), encoding="utf-8")
         result = subprocess.run([LAB, "--verify-stage-calls", "--focused", *inputs], cwd=work,
                                 capture_output=True, text=True, timeout=45)
@@ -438,6 +451,9 @@ def verify_review_command(work, original):
             assert "helper.49</code>" in html and "driver.stop</code>" in html
             assert "driver.&lt;end&gt;" in html and "driver.<end>" not in html
             assert "aria-label='Filter trial call differences'" in html
+            assert html.count("class='stage-replay'") == 2
+            assert f"data-stage='1' data-input='{LIMIT}'" in html
+            assert "data-stage='2' data-input='0'" in html
         assert (page.read_bytes() if page.exists() else None) == before
         assert (previous.read_bytes() if previous.exists() else None) == saved
         math_result = run("stdlib.math", True).strip()

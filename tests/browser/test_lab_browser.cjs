@@ -257,10 +257,26 @@ async function reviewIndex(page) {
     await tab("suites");
 }
 
+const sampleHelper = "core/example.rv/<tag>";
+
 async function test(browser) {
-    const page = await browser.newPage();
-    const errors = [];
-    page.on("pageerror", error => errors.push(error.message));
+    // The archives are immutable. Only testLive talks to the runner.
+    const checks = [testArchive, testCoverage, testPaths, testLive];
+    await Promise.all(checks.map(async check => {
+        const page = await browser.newPage();
+        const errors = [];
+        page.on("pageerror", error => errors.push(error.message));
+        try {
+            await check(page, errors, browser);
+            assert.deepEqual(errors, []);
+            console.log(check.name + " passed");
+        } finally {
+            await page.close();
+        }
+    }));
+}
+
+async function testArchive(page, errors) {
     await page.goto(pathToFileURL("file-edits.html").href);
     const edits = page.locator("#file-edits");
     await edits.locator(":scope > summary").click();
@@ -435,10 +451,24 @@ async function test(browser) {
     }));
     await copyPairs.click();
     const both = await page.evaluate(() => window.copied);
+    const replays = pairs.first().locator(".stage-replay");
+    assert.equal(await replays.count(), 2);
+    assert.equal(await pairs.nth(1).locator(".stage-replay").count(), 0);
+    for (const [i, input] of ["18446744073709551615", "0"].entries()) {
+        const stage = i + 1;
+        assert.equal(await replays.nth(i).getAttribute("aria-label"), `Copy replay of input ${input} on stage ${stage}`);
+        await replays.nth(i).click();
+        const command = await page.evaluate(() => window.copied);
+        assert.equal(command, `python3 tools/contracts.py ${firstSuite} --stage ${stage} --seed 42` +
+            ` --timeout ${stage * 300} --replay ${input}`);
+    }
+    await searchPairs.fill("18446744073709551615");
+    assert.equal(await pairs.count(), 1);
+    await searchPairs.fill("");
     for (const width of [1440, 760, 320]) {
         await page.setViewportSize({width, height: 720});
         assert.ok(await differences.evaluate(node => [node, ...node.querySelectorAll(
-            ".source-filter, .source-heading, .case-group, article, .visit-case"
+            ".source-filter, .source-heading, .case-group, article, .visit-case, .trial-origin"
         )].every(el => el.scrollWidth <= el.clientWidth + 1)), width);
     }
     await differences.locator("[aria-label='Next page']").click();
@@ -545,14 +575,16 @@ async function test(browser) {
     assert.match(await page.textContent("#function-summary"), /1 with unknown phase/);
     assert.equal(await page.isVisible("#select-related"), false);
     await page.keyboard.press("Escape");
+}
 
+async function testCoverage(page) {
+    await page.setViewportSize({width: 320, height: 740});
     await page.goto(pathToFileURL("sampled.html").href);
     await inspect(page, "bytes.len");
     assert.equal(await page.locator("#function-suites li").count(), 1);
     assert.equal(await page.textContent("#function-suites .trial"), "Failed · Input trials");
     await page.click("#function-tests form button");
-    const helper = "core/example.rv/<tag>";
-    await inspect(page, helper);
+    await inspect(page, sampleHelper);
     assert.equal(await page.textContent("#function-suites .outside"), "Failed · Outside trials");
     assert.equal(await page.locator("tag").count(), 0);
     for (const width of [1440, 840, 390, 320]) {
@@ -575,7 +607,7 @@ async function test(browser) {
         assert.ok(await targets.evaluateAll(items => items.every(node =>
             node.scrollWidth <= node.clientWidth + 1)), width);
     }
-    for (const [key, phase] of [["bytes.len", "trial"], [helper, "outside"],
+    for (const [key, phase] of [["bytes.len", "trial"], [sampleHelper, "outside"],
                                 ["io.write", null], ["core/bytes.rv/len", null]]) {
         await targets.getByRole("button", {name: key, exact: true}).click();
         assert.equal(await page.textContent("#function-name"), key);
@@ -739,7 +771,10 @@ async function test(browser) {
     }
     await page.keyboard.press("Escape");
     await page.setViewportSize({width: 1280, height: 800});
+}
 
+async function testPaths(page) {
+    await page.setViewportSize({width: 1280, height: 800});
     await page.goto(pathToFileURL("ranking.html").href);
     await page.click(".by-function > summary");
     const visibleNames = () => page.locator(".path-row:visible").evaluateAll(rows => rows.map(r => r.dataset.key));
@@ -975,7 +1010,9 @@ async function test(browser) {
     assert.equal(await page.textContent("#kernel-path-count"), "1 of 2");
     await page.selectOption("#kernel-path-status", "outside");
     assert.equal(await page.textContent("#kernel-path-count"), "0 of 2");
+}
 
+async function testLive(page, errors, browser) {
     // The live runner has since renamed the suite. An old report may
     // still show its hits, but cannot select it or launch an empty plan.
     await page.goto(fs.readFileSync(0, "utf8"));
@@ -1153,7 +1190,7 @@ async function test(browser) {
     // The archived fixture predates library measurement.
     assert.equal(await page.isChecked("#measure"), false);
     await page.click("#configure");
-    await inspect(page, helper);
+    await inspect(page, sampleHelper);
     assert.ok(await page.isDisabled("#select-related"));
     assert.ok(await page.isDisabled("#copy-related"));
     assert.match(await page.textContent("#function-suites"), /Archived/);

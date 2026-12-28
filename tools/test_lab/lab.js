@@ -747,6 +747,17 @@ document.addEventListener('DOMContentLoaded', () => {
     const show = preparePages(list, section.querySelector('.path-pages'));
     const entries = Array.from(list.children, row => {
       const suite = row.querySelector('.visit-case').dataset.suite;
+      if (available.has(suite)) {
+        for (const replay of row.querySelectorAll('.stage-replay')) {
+          replay.hidden = false;
+          replay.onclick = () => {
+            // This page can show evidence from a different compiler stage.
+            // Keep the full unsigned input as a decimal string.
+            try { reproduce(recorded(replay.dataset.input, false, [suite], replay.dataset)); }
+            catch (error) { warn(error.message); }
+          };
+        }
+      }
       const search = Array.from(row.querySelectorAll('code, span'), item => item.textContent).join(' ').toLowerCase();
       return {row, suite, search};
     });
@@ -754,7 +765,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const term = query.value.trim().toLowerCase();
       const matches = term ? entries.filter(entry => entry.search.includes(term)) : entries;
       filter.querySelector('output').textContent = !matches.length ? 'No matching differences' :
-        matches.length + ' of ' + entries.length + (entries.length === 1 ? ' difference' : ' differences');
+        entries.length === 1 ? '1 difference' : matches.length + ' of ' + entries.length + ' differences';
       clear.disabled = !query.value;
       // Use every matching page, deduplicate repeated tests and never
       // produce a command with no suite arguments (the entire catalog).
@@ -1125,8 +1136,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     return check(plan);
   }
-  function recorded(trial, full = false, suites = [active]) {
-    const data = $('#snapshot').dataset;
+  function recorded(trial, full = false, suites = [active], data = $('#snapshot').dataset) {
     return check({suites: full ? [] : suites, require_all: full, seed: data.seed, stage: Number(data.stage),
       ...(data.sdkCoverage === 'true' ? {sdk_coverage: true} : {}),
       ...(trial === undefined && data.fromDraw ? {from_draw: data.fromDraw} : {}),
