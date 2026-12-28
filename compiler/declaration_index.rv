@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Discover the source names and type slices needed during inference.
+// Leave duplicate import and syntax diagnostics to the parser.
+use std text as utf8;
+
+struct DeclarationImports(list<(text,text)> names, list<text> packages, bool opaque);
+
+// Inspect only the initial import block. Keep the original qualification
+// alongside an alias and distinguish an unknown SDK from a standard one.
+fn declaration_imports(int size, fn(int) -> text word,
+                       fn(text) -> bool package) -> DeclarationImports {
+    let mut names = list<(text,text)>();
+    let mut packages = list<text>();
+    let mut opaque = false;
+    let mut at = 0;
+    while at<size && word(at)=="use" {
+        let start = at+1;
+        let mut end = start;
+        while end<size && word(end)!=";" { end+=1; }
+        if end==size { break; }
+        at=end+1;
+        if end==start { continue; }
+        let kind = word(start);
+        let mut key = kind;
+        let mut tail = start+1;
+        if kind=="lantern" {
+            if tail<end && word(tail)=="engine" {
+                push(names,("lantern","lantern"));
+                key="engine";
+                tail+=1;
+            }
+        } else if kind=="std" || kind=="sdk" {
+            if tail==end {
+                if kind=="sdk" { opaque=true; }
+                continue;
+            }
+            key=word(tail);
+            tail+=1;
+            if kind=="sdk" {
+                if !package(key) { opaque=true; continue; }
+                push(packages,key);
+            }
+        } else if kind!="native" {
+            if kind=="rust" { opaque=true; }
+            continue;
+        }
+        push(names,(key,key));
+        if tail+2==end && word(tail)=="as" { push(names,(word(tail+1),key)); }
+    }
+    DeclarationImports(names,packages,opaque)
+}
+
+// Only declarations with a field list create a record constructor.
+fn record_constructor(int open, int size, fn(int) -> text word) -> option<(text,text)> {
+    if open>=size || word(open)!="(" { return none(); }
+    let name = word(1);
+    some((name,"rv_"+name))
+}
+
+eq struct VariantHeader(text target, list<text> labels, list<(int,int)> parameters);
+
+// Tuple fields include the last token of the type. Named fields end
+// just before the binding. A nullary variant has no parameter spans.
+fn variant_header(text owner, int name, int close, fn(int) -> text word,
+                  fn(int,int) -> list<(int,int,int)> spans) -> VariantHeader {
+    let target = "rv_"+owner+"::v_"+word(name);
+    let mut labels = list<text>();
+    let mut parameters = list<(int,int)>();
+    if close!=name {
+        let open = name+1;
+        let named = word(open)=="{";
+        for (start,label,end) in spans(open,close) {
+            if named { push(labels,"p_"+word(label)); }
+            push(parameters,(start,if named { label } else { end }));
+        }
+    }
+    VariantHeader(target,labels,parameters)
+}
+
+// Constructing a record can expose a field even if the caller omits it
+// and uses update syntax. The defining module may always construct it.
+fn construction_problem(text target, fn(text) -> bool restricted) -> option<text> {
+    let name = utf8.strip_prefix(target,"rv_")?;
+    if !restricted(target) { return none(); }
+    some("cannot construct or update "+name+" outside its module because it has private fields\n  = use a public factory from the defining module")
+}
+
+// A record pattern reads only the fields it mentions.
+fn pattern_problem(text target, text field, fn(text,text) -> bool hidden) -> option<text> {
+    let name = utf8.strip_prefix(target,"rv_")?;
+    if hidden(name,field) { return some("field "+field+" of "+name+" is private"); }
+    none()
+}
+
+// Aliases are valid constructor owners. Keep internal symbols out of
+// suggestions, even when checking a source name inside a local module.
+fn constructor_problem(text target, bool variant, fn(text) -> bool known,
+                       fn(bool) -> list<text> candidates, fn(text,list<text>) -> text unknown)
+                       -> option<text> {
+    let name = utf8.strip_prefix(target,"rv_")?;
+    if known(name) { return none(); }
+    let mut choices = list<text>();
+    for choice in candidates(variant) {
+        if !utf8.starts_with(choice,"__rv_local_") { push(choices,choice); }
+    }
+    some(unknown(name,choices))
+}

@@ -645,6 +645,20 @@ impl Types {
     // Called for both header discovery and body checking. Imports have
     // already passed through modules::bind. Leave the syntax and duplicate
     // name diagnostics to the parser and keep nonstandard paths opaque.
+    #[cfg(rv_scanner)]
+    pub fn begin_file(&mut self, words: &[String]) {
+        self.imports.clear();
+        self.sdk.clear();
+        self.pending_methods.clear();
+        let found = super::scanner::rv_declaration_imports(
+            words.len() as u64, |i| words[i as usize].clone(), |name| standard::sdk_package(&name),
+        );
+        self.imports.extend(found.p_names.into_vec());
+        self.sdk.extend(found.p_packages.into_vec());
+        self.opaque_imports = found.p_opaque;
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn begin_file(&mut self, mut words: &[String]) {
         self.imports.clear();
         self.sdk.clear();
@@ -864,6 +878,16 @@ impl Types {
 
     pub fn records(&mut self) -> &mut super::record_rules::Records { &mut self.model.fields }
 
+    #[cfg(rv_scanner)]
+    pub fn construction(&mut self, pos: usize, target: &str) {
+        if let Some(detail) = super::scanner::rv_construction_problem(
+            target.into(), |key| self.model.fields.restricted(&key),
+        ) {
+            self.graph.note(pos, "E0451", detail);
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn construction(&mut self, pos: usize, target: &str) {
         if self.model.fields.restricted(target) {
             let name = &target[3..];
@@ -871,6 +895,16 @@ impl Types {
         }
     }
 
+    #[cfg(rv_scanner)]
+    pub fn pattern_field(&mut self, pos: usize, target: &str, field: &str) {
+        if let Some(detail) = super::scanner::rv_pattern_problem(
+            target.into(), field.into(), |key, label| self.model.fields.hidden(&key, &label),
+        ) {
+            self.graph.note(pos, "E0616", detail);
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn pattern_field(&mut self, pos: usize, target: &str, field: &str) {
         if let Some(name) = target.strip_prefix("rv_") {
             if self.model.fields.hidden(name, field) {
@@ -879,6 +913,17 @@ impl Types {
         }
     }
 
+    #[cfg(rv_scanner)]
+    pub fn record(&mut self, item: &[String], fields: Vec<String>, definition: (usize, usize)) {
+        let open = super::generics::after(item, 2);
+        let Some((name, target)) = super::scanner::rv_record_constructor(
+            open as u64, item.len() as u64, |i| item[i as usize].clone(),
+        ) else { return; };
+        self.declare(&target, item, open, None, definition);
+        self.model.records.insert(name, (target, fields));
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn record(&mut self, item: &[String], fields: Vec<String>, definition: (usize, usize)) {
         let open = super::generics::after(item, 2);
         if item.get(open).is_none_or(|word| word != "(") {
@@ -904,26 +949,43 @@ impl Types {
         let variables = variables(&item[2..]);
         self.model.enums.insert(name.clone());
         for span in spans {
-            let target = format!("rv_{name}::v_{}", words[span.name]);
-            let mut fields = Vec::new();
-            let mut params = Vec::new();
-            if span.close != span.name {
-                let open = span.name + 1;
-                let named = words[open] == "{";
-                for field in signatures::parameters(words, open, span.close) {
-                    let end = if named {
-                        fields.push(format!("p_{}", words[field.name]));
-                        field.name
-                    } else {
-                        field.end
-                    };
-                    params.push(Shape::read(
-                        &words[field.start..end],
-                        &variables,
-                        Some(&self.imports),
-                    ));
+            #[cfg(rv_scanner)]
+            let (target, fields, params) = {
+                use super::scanner::{rv_variant_header, RvList};
+                let row = rv_variant_header(
+                    name.clone(), span.name as u64, span.close as u64, |i| words[i as usize].clone(),
+                    |open, close| RvList::new(signatures::parameters(words, open as usize, close as usize)
+                        .into_iter().map(|p| (p.start as u64, p.name as u64, p.end as u64)).collect()),
+                );
+                let params = row.p_parameters.into_vec().into_iter().map(|(first, end)| {
+                    Shape::read(&words[first as usize..end as usize], &variables, Some(&self.imports))
+                }).collect();
+                (row.p_target, row.p_labels.into_vec(), params)
+            };
+            #[cfg(not(rv_scanner))]
+            let (target, fields, params) = {
+                let target = format!("rv_{name}::v_{}", words[span.name]);
+                let mut fields = Vec::new();
+                let mut params = Vec::new();
+                if span.close != span.name {
+                    let open = span.name + 1;
+                    let named = words[open] == "{";
+                    for field in signatures::parameters(words, open, span.close) {
+                        let end = if named {
+                            fields.push(format!("p_{}", words[field.name]));
+                            field.name
+                        } else {
+                            field.end
+                        };
+                        params.push(Shape::read(
+                            &words[field.start..end],
+                            &variables,
+                            Some(&self.imports),
+                        ));
+                    }
                 }
-            }
+                (target, fields, params)
+            };
             let arguments = (0..variables.len()).map(Shape::Parameter).collect();
             self.model.variants.insert(target.clone(), fields);
             self.model.functions.insert(
@@ -1012,6 +1074,24 @@ impl Types {
     // All local headers are available before parsing bodies. Keep this
     // check on the type token, even for a positional variant whose payload
     // diagnostics belong on the later variant name.
+    #[cfg(rv_scanner)]
+    pub fn constructor_owner(&mut self, pos: usize, target: &str, variant: bool) {
+        use super::scanner::{rv_constructor_problem, RvList};
+        let model = &self.model;
+        let issue = rv_constructor_problem(
+            target.into(), variant,
+            |name| model.records.contains_key(&name) || model.enums.contains(&name) || model.aliases.contains_key(&name),
+            |enumeration| RvList::new(if enumeration {
+                model.enums.iter().cloned().collect()
+            } else {
+                model.records.keys().cloned().collect()
+            }),
+            |name, choices| super::spelling::unknown("type", &name, choices.as_slice().iter().map(String::as_str)),
+        );
+        if let Some(detail) = issue { self.graph.note(pos, "E0412", detail); }
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn constructor_owner(&mut self, pos: usize, target: &str, variant: bool) {
         let Some(name) = target.strip_prefix("rv_") else { return };
         if self.model.records.contains_key(name) || self.model.enums.contains(name)
