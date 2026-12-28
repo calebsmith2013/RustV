@@ -211,7 +211,11 @@ lowers the modules listed in `tools/rust-import/build.rv` into a private
 `OUT_DIR` before the helper is available. Keep the RustV syntax sources
 readable by the preceding seed. The generated archive and compression
 inputs still come from the independent compiler. Cargo's host build
-script needs no target executable when cross-compiling.
+script needs no target executable when cross-compiling. The script tracks
+`RUSTV_CORE_DIR` in addition to individual modules. Switching SDK roots
+in a shared Cargo target must rerun translation even if every source
+timestamp goes backwards. Test both directions with
+`python3 tests/compiler/generated_sources.py`.
 
 Run `make check-import-seed` to compare the four bootstrap files after
 building the helper. The `importer_rebuilds_its_sources` test also compares

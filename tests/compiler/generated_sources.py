@@ -74,6 +74,40 @@ def native_records(work):
         raise AssertionError(invalid)
 
 
+def importer_switch(work):
+    """Switch SDK roots in one Cargo target, including a move to older inputs."""
+    # Exercise the actual seed and its OUT_DIR. Use an identity translator so
+    # that this test only needs Cargo and rustc, with no crate downloads.
+    first, second = work / "first", work / "second"
+    first.mkdir()
+    seed = ROOT / "bootstrap/importer"
+    for filename in ("build.rs", "entry.rs"):
+        shutil.copyfile(seed / filename, first / filename)
+    (first / "project_headers.rs").write_text("")
+    (first / "project_syntax.rs").write_text(
+        "pub fn lower(raw: &str) -> Result<String,String> { Ok(raw.to_owned()) }\n"
+    )
+    (first / "Cargo.toml").write_text(
+        '[package]\nname="switch"\nversion="0.0.0"\nedition="2021"\n'
+        '[[bin]]\nname="switch"\npath="entry.rs"\n[workspace]\n'
+    )
+    (first / "src").mkdir()
+    for source in (ROOT / "tools/rust-import/src").glob("*.rv"):
+        (first / "src" / source.name).touch()
+    shutil.copytree(first, second)
+    for root in (first, second):
+        module = root / "src/main.rv"
+        module.write_text('fn main() { print!("' + root.name + '"); }\n')
+        os.utime(module, (1_600_000_000, 1_600_000_000))
+    for root in (first, second, first):
+        run = subprocess.run(
+            ["cargo", "run", "--quiet", "--offline", "--target-dir", work / "target"],
+            env=dict(ENV, RUSTV_CORE_DIR=str(root)), cwd=root, check=True,
+            stdout=subprocess.PIPE, text=True,
+        )
+        assert run.stdout == root.name, (root.name, run.stdout)
+
+
 def source_inputs():
     # Follow both includes and out-of-line modules, including cfg-specific
     # sources. A host-only dep-info file would miss the other platforms.
@@ -408,6 +442,8 @@ with tempfile.TemporaryDirectory(prefix="RustV visual interface ") as work:
     visual_interface(Path(work))
 with tempfile.TemporaryDirectory(prefix="RustV record profiles ") as work:
     profile_outputs(Path(work))
+with tempfile.TemporaryDirectory(prefix="RustV importer seeds ") as work:
+    importer_switch(Path(work))
 with tempfile.TemporaryDirectory(prefix="RustV generated sources ") as work:
     exercise(Path(work))
 print("Generated sources retain timestamps and recover from failures, concurrent edits and missing outputs")

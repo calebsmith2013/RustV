@@ -25,6 +25,9 @@ fn lower(source: &Path, output: &Path) -> io::Result<()> {
 // Keep this list explicit. A stray source file beside the importer
 // must never supply a missing module in an incremental build.
 fn main() -> io::Result<()> {
+    // A shared Cargo target can already contain newer translations from
+    // another SDK. Recheck the sources when its generated core changes.
+    println!("cargo:rerun-if-env-changed=RUSTV_CORE_DIR");
     let directory = env::var_os("OUT_DIR").expect("Cargo output directory");
     let root = Path::new(&directory);
     for name in [
