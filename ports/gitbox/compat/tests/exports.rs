@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#[path = "../src/digests.rs"]
+mod digests;
 use gitbox::{
     archive, filter_receipt as receipt, parquet_export as pq, parquet_shard as shard, research,
 };
@@ -205,7 +207,7 @@ fn archive_accepts_non_utf8_filesystem_paths() {
 
 #[test]
 fn verified_shard_index_rechecks_the_worker_snapshot() {
-    use sha1::{Digest, Sha1};
+    use digests::rustv as hashes;
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("repo");
     fs::create_dir(&repo).unwrap();
@@ -224,10 +226,13 @@ fn verified_shard_index_rechecks_the_worker_snapshot() {
     let commit = written.commit_id;
     let fingerprint = format!("gitbox-parquet-v1:{commit}:{profile}:{}", "a".repeat(40));
     let contents = fs::read(&row).unwrap();
+    let digest = hashes::rv__sha1_feed(hashes::rv__sha1_start(), contents.len() as u64, |i| {
+        contents[i as usize].into()
+    });
     let manifest = serde_json::json!({
         "schema_version": "gitbox.export-manifest.v2",
         "output_size": contents.len(),
-        "output_sha1": format!("{:x}",Sha1::digest(&contents)),
+        "output_sha1": hashes::rv__sha1_hex(digest),
         "fingerprint": fingerprint,
         "commit_id": commit,
     });

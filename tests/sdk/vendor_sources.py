@@ -76,6 +76,7 @@ with tempfile.TemporaryDirectory() as td:
     assert resolved.isdisjoint({"arrow-json", "arrow-cast", "arrow-ord", "lexical-core"})
     assert not any(name == "parquet" or name.startswith("arrow-") for name in resolved)
     compat = vendor_sdk.ROOT / "ports/gitbox/compat"
+    assert {p["name"] for p in vendor_sdk.packages(compat)}.isdisjoint({"sha1", "sha2", "digest"})
     assert not any(p["name"] == "parquet" or p["name"].startswith("arrow-")
                    for p in vendor_sdk.packages(compat))
     assert not any(name == "tree-sitter" or name.startswith("tree-sitter-") for name in resolved)

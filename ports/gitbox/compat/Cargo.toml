@@ -10,8 +10,12 @@ publish = false
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha1 = "0.10"
 tempfile = "3"
 
-[build-dependencies]
-sha2 = "0.10"
+# Hash the entire worker even in local tests. Cargo otherwise builds
+# the streaming code in the build script without optimizations.
+[profile.dev.package.gitbox]
+opt-level = 1
+
+[profile.release.package.gitbox]
+opt-level = 3

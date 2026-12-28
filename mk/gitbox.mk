@@ -20,8 +20,13 @@ build/gitbox-research-export: ports/gitbox/examples/research_export.rv $(GITBOX_
 build/gitbox_client.rs: ports/gitbox/compat/client.rv build/rustv-import $(GENERATOR_RULES)
 	$(call emit_source,"build/rustv-import" --project lower $<,,,stdout)
 
+GITBOX_DIGEST_SOURCES := core/hash/digest_blocks.rv core/hash/sha1.rv core/hash/sha256.rv
+build/gitbox_digests.rs: $(GITBOX_DIGEST_SOURCES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync $(GITBOX_DIGEST_SOURCES))
+
 .PHONY: check-gitbox-storage-sources
-check-gitbox-storage-sources: $(GITBOX_HOST_RS) build/gitbox_storage.rs build/gitbox_client.rs
+check-gitbox-storage-sources: $(GITBOX_HOST_RS) build/gitbox_storage.rs build/gitbox_client.rs build/gitbox_digests.rs
+	cmp build/gitbox_digests.rs ports/gitbox/compat/src/digests.rs
 	cmp build/gitbox_client.rs ports/gitbox/compat/src/lib.rs
 	@set -e; for module in $(GITBOX_CLIENT_MODULES); do \
 		cmp build/gitbox_host_$$module.rs ports/gitbox/compat/src/$$module.rs; \

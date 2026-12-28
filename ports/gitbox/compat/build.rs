@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use sha2::{Digest, Sha256};
+#[path = "src/digests.rs"]
+mod digests;
+use digests::rustv as hashes;
 use std::{
-    env, fs, io,
+    env, fs,
+    io::{self, Read},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -81,10 +84,22 @@ fn main() {
             .expect("start RustV compiler (set RUSTV or RUSTV_SDK)");
         assert!(status.success(), "RustV failed to build Gitbox");
     }
-    let mut digest = Sha256::new();
-    io::copy(&mut fs::File::open(worker).unwrap(), &mut digest).unwrap();
-    println!(
-        "cargo:rustc-env=GITBOX_WORKER_SHA256={:x}",
-        digest.finalize()
-    );
+    let digest = worker_digest(&worker).expect("hash RustV Gitbox worker");
+    println!("cargo:rustc-env=GITBOX_WORKER_SHA256={digest}");
+}
+
+fn worker_digest(path: &Path) -> io::Result<String> {
+    let mut file = fs::File::open(path)?;
+    let mut digest = hashes::rv__sha256_start();
+    let mut buffer = [0; 65536];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => return Ok(hashes::rv__sha256_hex(digest)),
+            Ok(n) => {
+                digest = hashes::rv__sha256_feed(digest, n as u64, |i| buffer[i as usize].into());
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
 }

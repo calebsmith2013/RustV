@@ -11,10 +11,11 @@ mod research_policy;
 mod shards;
 mod worker;
 
-// The standalone Rust adapter can run with just a prebuilt worker and no
-// RustV SDK. Shared storage code uses the SDK digest in RustV packages.
-use sha1::Digest;
-struct Sha1(sha1::Sha1);
+// Keep the standalone client usable without an installed compiler.
+// The SDK checks this translation against the RustV digest sources.
+mod digests;
+use digests::rustv as hashes;
+struct Sha1(hashes::rv__Sha1);
 
 // The independent client uses its existing platform constants. The shared
 // reader checks the opened descriptor and file identity before reading.
@@ -38,14 +39,30 @@ fn receipt_nonblock() -> i32 { libc::O_NONBLOCK }
 impl Sha1 {
     // Initialize a digest for a compatibility receipt.
     fn new() -> Self {
-        Self(sha1::Sha1::new())
+        Self(hashes::rv__sha1_start())
     }
     // Hash the next canonical receipt fragment.
     fn update(&mut self, data: impl AsRef<[u8]>) {
-        self.0.update(data)
+        let chunk = data.as_ref();
+        self.0 = hashes::rv__sha1_feed(self.0.clone(), chunk.len() as u64, |i| chunk[i as usize].into());
     }
+    // Render the canonical lowercase receipt digest.
     fn finish(self) -> String {
-        format!("{:x}", self.0.finalize())
+        hashes::rv__sha1_hex(self.0)
+    }
+}
+
+#[cfg(test)]
+mod digest_tests {
+    use super::Sha1;
+
+    #[test]
+    fn fragmented_receipt() {
+        let mut hash = Sha1::new();
+        hash.update(b"a");
+        hash.update(b"");
+        hash.update(b"bc");
+        assert_eq!(hash.finish(), "a9993e364706816aba3e25717850c26c9cd0d89d");
     }
 }
 

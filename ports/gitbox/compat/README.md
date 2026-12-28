@@ -18,3 +18,11 @@ Run the original external public API check and the archive, dataset, shard and r
 ```sh
 RUSTV_SDK=/path/to/RustV-SDK cargo test --locked --manifest-path ports/gitbox/compat/Cargo.toml
 ```
+
+## Worker build time
+
+The build script hashes the complete embedded worker. Cargo reads profile
+overrides from the workspace root. When using this crate as a dependency,
+copy the `profile.dev.package.gitbox` and `profile.release.package.gitbox`
+settings from [Cargo.toml](Cargo.toml) to the root manifest to optimize the
+RustV digest code in the build script as well as the client.

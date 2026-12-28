@@ -950,8 +950,11 @@ after rebuilding the CLI.
 SDK components, runtime checks and cache receipts in both portable drivers.
 `make check-bootstrap` compares generated code and tests cloned state,
 raw bytes and streaming with `tests/programs/formats/digest_driver.rs`. The portable driver and Rust importer no longer depend on `sha2`.
-The standalone GitBox adapter under
-`ports/gitbox/compat` uses both hash crates. WebSocket upgrades now use the same RustV SHA-1 code.
+The standalone Gitbox adapter checks in `ports/gitbox/compat/src/digests.rs`
+so a prebuilt worker remains usable without the compiler. Its build script streams
+the executable into the RustV SHA-256 API and the client uses the same RustV
+SHA-1 implementation as the worker. Compare the generated file with
+`make check-gitbox-storage-sources` and use the [offline client tests](verification.md). WebSocket upgrades now use the same RustV SHA-1 code.
 
 On Linux x86-64, five interleaved SHA-1 reads of a warm 32 MiB file gave a
 median of 294 MiB/s with this port and 552 MiB/s with 0.0.9. Recheck

@@ -25,7 +25,8 @@ same interface through its own file API. After editing a RustV source,
 regenerate these files from the repository root.
 
 ```sh
-make build/rustv-import build/gitbox_client.rs
+make build/rustv-import build/gitbox_client.rs build/gitbox_digests.rs
+cp build/gitbox_digests.rs ports/gitbox/compat/src/digests.rs
 cp build/gitbox_client.rs ports/gitbox/compat/src/lib.rs
 for module in filter_receipt research_policy shard_api
 do
