@@ -115,7 +115,7 @@ impl Repository {
             p_home: home.map(config_name),
             p_windows: cfg!(windows),
         };
-        rustv::rv__repo_settings(scope, rustv::RvList::new(files), self.commondir().join("config"),
+        rustv::rv__repo_settings(scope, files, self.commondir().join("config"),
             dir.join("config.worktree"), config_bytes, config_include, config_name).map_err(Error::new)
     }
 

@@ -3078,6 +3078,75 @@ fn test_git_configured_tracking() -> result<unit> {
 }
 
 
+fn test_git_installations() -> result<unit> {
+    trials(|n| {
+        let root = path("installation/"+int_text(n));
+        let bin = path("commands");
+        let alt = path("registry");
+        let native = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Git_is1";
+        let wow = "SOFTWARE\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Git_is1";
+        for name in ["bin","cmd","portable"] {
+            let found = _git_installations(|image| if image=="git.cmd" { some(bin) } else { none() },
+                |dir| some((root,name)),|user,key| if !user && key==wow { some(alt) } else { none() });
+            test.equal(found,if name=="portable" { [bin,alt] } else { [root,alt] });
+        }
+        test.equal(_git_installations(|image| some(root),|dir| none(),|user,key| {
+            if user && key==native { some(root) } else { some(alt) }
+        }),[root]);
+        test.equal(_git_installations(|image| none(),|dir| none(),|user,key| none()),list<path>());
+        let join = |base,child| {
+            let ok(name) = path_text(base) else { return path("bad"); };
+            path(name+"/"+child)
+        };
+        let leaf = join(alt,"mingw64/etc/gitconfig");
+        test.equal(_git_system_file([root,alt],join,|file| file==leaf),some(leaf));
+        test.equal(_git_system_file([root,alt],join,|file| true),some(join(root,"etc/gitconfig")));
+        test.equal(_git_system_file([root],join,|file| false),none::<path>());
+        ok(())
+    })
+}
+
+fn test_git_defaults() -> result<unit> {
+    trials(|n| {
+        let user = path("home"+int_text(n));
+        let global = path("profile");
+        let xdg = path("xdg");
+        let system = path("git/etc/gitconfig");
+        let join = |base,name| {
+            let ok(prefix) = path_text(base) else { return path("bad"); };
+            path(prefix+"/"+name)
+        };
+        let env = |key| match key {
+            "HOME" { some(user) }
+            "USERPROFILE" { some(global) }
+            "XDG_CONFIG_HOME" { some(xdg) }
+            "APPDATA" { some(path("app")) }
+            "LOCALAPPDATA" { some(path("local")) }
+            "PROGRAMDATA" { some(path("data")) }
+            _ { none() }
+        };
+        let unix = _git_defaults(false,none(),none(),env,|dir,name| join(dir,name),|dir| false,|file| false);
+        test.equal(unix,(some(user),[path("/etc/gitconfig"),path("xdg/git/config"),join(user,".gitconfig")]));
+        let only_home = |key| if key=="HOME" { some(user) } else { none() };
+        test.equal(_git_defaults(false,none(),none(),only_home,join,|dir| true,|file| true),
+            (some(user),[path("/etc/gitconfig"),join(user,".config/git/config"),join(user,".gitconfig")]));
+        test.equal(_git_defaults(false,none(),none(),|key| none(),join,|dir| false,|file| false),
+            (none::<path>(),[path("/etc/gitconfig")]));
+        let data = path("data/Git/config");
+        let one = _git_defaults(true,some(system),none(),env,join,|dir| true,|file| true);
+        test.equal(one,(some(user),[data,system,path("xdg/git/config"),join(user,".gitconfig")]));
+        let drive = path("drive");
+        let files = [path("local/git/config"),join(global,".gitconfig")];
+        let fallback = _git_defaults(true,none(),some(drive),env,join,|dir| dir!=user,|file| list_contains(files,file));
+        test.equal(fallback,(some(drive),files));
+        let defaulted = _git_defaults(true,none(),none(),only_home,join,|dir| true,|file| true);
+        test.equal(defaulted,(some(user),[join(user,".config/git/config"),join(user,".gitconfig")]));
+        test.equal(_git_defaults(true,none(),none(),|key| none(),join,|dir| false,|file| false),
+            (none::<path>(),list<path>()));
+        ok(())
+    })
+}
+
 fn test_git_wildmatch() -> result<unit> {
     trials(|n| {
         let number = encoding.bytes(int_text(n));

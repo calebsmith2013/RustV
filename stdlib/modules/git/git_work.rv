@@ -61,58 +61,74 @@ fn config_name(PathBuf file) -> Arc<[u8]> {
     raw
 }
 
-// Resolve file locations, without opening a configuration database.
-// git_repository_open does not apply the OPEN_FROM_ENV overrides.
-#[cfg(not(windows))]
-fn config_locations() -> result<(option<PathBuf>, list<PathBuf>), Error> {
+// Registry paths and the executable search path are sources of names only.
+#[cfg(windows)]
+fn config_registry(bool user, text key) -> option<PathBuf> {
+    use std::{ffi::{c_void, OsString}, os::windows::ffi::OsStringExt};
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        // Request a terminated REG_SZ in a caller-owned UTF-16 buffer.
+        fn RegGetValueW(
+            *mut c_void root, *const u16 subkey, *const u16 name,
+            u32 flags, *mut u32 kind, *mut c_void data, *mut u32 size,
+        ) -> i32;
+    }
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
+    let root = if user { 0x80000001u32 } else { 0x80000002u32 };
+    let key = wide(&key);
+    let name = wide("InstallLocation");
+    let mut data = vec![0u16; 32768];
+    let mut size = (data.len() * 2) as u32;
+    // The predefined HKEY constants are sign-extended LONG values. On
+    // failure, including insufficient space, do not use a partial path.
+    let code = unsafe {
+        RegGetValueW(root as i32 as isize as *mut c_void, key.as_ptr(), name.as_ptr(), 2,
+            ptr::null_mut(), data.as_mut_ptr().cast(), &mut size)
+    };
+    if code != 0 || size % 2 != 0 { return none(); }
+    let units = data.get(..size as usize / 2)?;
+    let end = units.iter().position(|c| *c == 0)?;
+    let dir = PathBuf::from(OsString::from_wide(&units[..end]));
+    (end > 0 && dir.is_dir()).then_some(dir)
+}
+
+// Read Windows installation and home locations as native paths. RustV
+// determines which file wins at each level of the configuration.
+#[cfg(windows)]
+fn config_platform() -> (option<PathBuf>, option<PathBuf>) {
+    let drive_home = std::env::var_os("HOMEDRIVE").and_then(|mut drive| {
+        drive.push(std::env::var_os("HOMEPATH")?);
+        some(PathBuf::from(drive))
+    });
+    let roots = rustv::rv__git_installations(|image| {
+        std::env::split_paths(&std::env::var_os("PATH")?)
+            .find(|dir| !dir.as_os_str().is_empty() && dir.join(&image).is_file())
+    }, |dir| some((dir.parent()?.to_path_buf(), dir.file_name()?.to_str()?.to_owned())), config_registry);
+    let system = rustv::rv__git_system_file(roots, |dir, name| dir.join(name), |file| file.is_file());
+    (system, drive_home)
+}
+
+// git_repository_open does not use the OPEN_FROM_ENV configuration overrides.
+fn config_locations() -> result<(option<PathBuf>, rustv::RvList<PathBuf>), Error> {
     #[cfg(unix)]
     {
         unsafe extern "C" {
+            // Read the actual user ID for this process.
             fn getuid() -> u32;
+            // Read the effective user ID for this process.
             fn geteuid() -> u32;
         }
         if unsafe { getuid() != geteuid() } {
             return err(Error::new("cannot read user configuration with a different effective UID".into()));
         }
     }
-    let home = std::env::var_os("HOME").filter(|dir| !dir.is_empty()).map(PathBuf::from);
-    let xdg = std::env::var_os("XDG_CONFIG_HOME").filter(|dir| !dir.is_empty())
-        .map(PathBuf::from).or_else(|| home.as_ref().map(|base| base.join(".config")));
-    let mut files = vec![PathBuf::from("/etc/gitconfig")];
-    if let some(dir) = xdg { files.push(dir.join("git/config")); }
-    if let some(dir) = &home { files.push(dir.join(".gitconfig")); }
-    ok((home, files))
-}
-
-// The system file on Windows depends on the registered installation
-// and PATH. Ask the platform provider for its path, not its contents.
-#[cfg(windows)]
-fn config_locations() -> result<(option<PathBuf>, list<PathBuf>), Error> {
-    let env = |name: &str| std::env::var_os(name).filter(|dir| !dir.is_empty()).map(PathBuf::from);
-    let profile = std::env::var_os("HOMEDRIVE").and_then(|mut drive| {
-        drive.push(std::env::var_os("HOMEPATH")?);
-        some(PathBuf::from(drive))
-    });
-    let homes = [env("HOME"), profile, env("USERPROFILE")].into_iter()
-        .flatten().filter(|dir| dir.is_dir()).collect::<Vec<_>>();
-    let mut files = Vec::new();
-    if let some(dir) = env("PROGRAMDATA") { files.push(dir.join("Git/config")); }
-    let mut buf = ffi::git_buf { ptr: ptr::null_mut(), reserved: 0, size: 0 };
-    unsafe {
-        if ffi::git_config_find_system(&mut buf) == 0 && !buf.ptr.is_null() {
-            files.push(path_buf(buf.ptr));
-        }
-        ffi::git_buf_dispose(&mut buf);
-    }
-    let xdg = [env("XDG_CONFIG_HOME"), env("APPDATA"), env("LOCALAPPDATA")].into_iter().flatten()
-        .chain(homes.iter().map(|dir| dir.join(".config")));
-    if let some(file) = xdg.map(|dir| dir.join("git/config")).find(|file| file.is_file()) {
-        files.push(file);
-    }
-    if let some(file) = homes.iter().map(|dir| dir.join(".gitconfig")).find(|file| file.is_file()) {
-        files.push(file);
-    }
-    ok((homes.first().cloned(), files))
+    #[cfg(windows)]
+    let (system, profile) = config_platform();
+    #[cfg(not(windows))]
+    let (system, profile) = (none(), none());
+    ok(rustv::rv__git_defaults(cfg!(windows), system, profile,
+        |key| std::env::var_os(key).filter(|dir| !dir.is_empty()).map(PathBuf::from),
+        |dir, name| dir.join(name), |dir| dir.is_dir(), |file| file.is_file()))
 }
 
 // Resolve the checkout pointer relative to its registration.

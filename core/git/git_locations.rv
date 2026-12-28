@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Git configuration discovery for repositories opened at an explicit
+// path. The platform adapters supply native paths and file predicates.
+
+// Prefer an executable directory on PATH. A Git for Windows installation
+// usually places the command under bin or cmd, a level below the root.
+// Registry locations come after PATH, with the user installation first.
+fn _git_installations(fn(text) -> option<path> search, fn(path) -> option<(path,text)> parent,
+                       fn(bool,text) -> option<path> installed) -> list<path> {
+    let mut roots = list<path>();
+    for name in ["git.exe","git.cmd"] {
+        let some(dir) = search(name) else { continue; };
+        let mut root = dir;
+        if let some((base,leaf)) = parent(dir) {
+            if leaf=="bin" || leaf=="cmd" { root=base; }
+        }
+        push(roots,root);
+        break;
+    }
+    for user in [true,false] {
+        for view in ["","Wow6432Node\\"] {
+            let key = "SOFTWARE\\"+view+"Microsoft\\Windows\\CurrentVersion\\Uninstall\\Git_is1";
+            let some(dir) = installed(user,key) else { continue; };
+            if !list_contains(roots,dir) { push(roots,dir); }
+            return roots;
+        }
+    }
+    roots
+}
+
+// Match the system file in the installation or one of its toolchain
+// directories. No executable from the search path is launched.
+fn _git_system_file(list<path> roots, fn(path,text) -> path child, fn(path) -> bool exists) -> option<path> {
+    for root in roots {
+        for suffix in ["etc/gitconfig","mingw64/etc/gitconfig","mingw32/etc/gitconfig"] {
+            let file = child(root,suffix);
+            if exists(file) { return some(file); }
+        }
+    }
+    none()
+}
+
+// Select one file per level, in increasing precedence. Windows can have
+// different home, global and XDG directories. Unix uses the explicit XDG
+// base, even when its Git configuration file does not yet exist.
+fn _git_defaults(bool windows, option<path> system, option<path> drive_home,
+                 fn(text) -> option<path> env,
+                 fn(path,text) -> path child, fn(path) -> bool directory,
+                 fn(path) -> bool exists) -> (option<path>,list<path>) {
+    let mut files = list<path>();
+    let home = env("HOME");
+    let xdg = env("XDG_CONFIG_HOME");
+    if !windows {
+        push(files,path("/etc/gitconfig"));
+        if let some(base) = xdg {
+            push(files,child(base,"git/config"));
+        } else if let some(dir) = home {
+            push(files,child(dir,".config/git/config"));
+        }
+        if let some(dir) = home { push(files,child(dir,".gitconfig")); }
+        return (home,files);
+    }
+    if let some(dir) = env("PROGRAMDATA") {
+        let file = child(dir,"Git/config");
+        if exists(file) { push(files,file); }
+    }
+    if let some(file) = system { push(files,file); }
+    let mut homes = list<path>();
+    for name in [home,drive_home,env("USERPROFILE")] {
+        if let some(dir) = name {
+            if directory(dir) { push(homes,dir); }
+        }
+    }
+    let mut locations = list<path>();
+    for name in [xdg,env("APPDATA"),env("LOCALAPPDATA")] {
+        if let some(dir) = name { push(locations,dir); }
+    }
+    for dir in homes { push(locations,child(dir,".config")); }
+    for dir in locations {
+        let file = child(dir,"git/config");
+        if exists(file) {
+            push(files,file);
+            break;
+        }
+    }
+    for dir in homes {
+        let file = child(dir,".gitconfig");
+        if exists(file) {
+            push(files,file);
+            break;
+        }
+    }
+    (list_first(homes),files)
+}
