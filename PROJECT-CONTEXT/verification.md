@@ -2417,6 +2417,11 @@ In `test_compiler_crate_limits`, n distinct files at one version must yield
 n suffix keys and two shared labels for n > 0. Both shared labels become
 ambiguous at the second file. An empty directory must yield no keys.
 
+Keep `test_compiler_standalone_host` linked to `compiler.standalone_host`
+in `tools/test_lab/checks.tsv`. Its first four inputs cover test mode
+and output presence. Reject incomplete native and SDL commands while
+leaving the alternate Lantern form for its own parser.
+
 Run `python3 tools/contracts.py compiler.portable_options compiler.portable_packs --stage 2 --from-input 0 --cases 256 --measure-stdlib --timeout 1200`.
 The portable argument tests distinguish an opaque OS argument from a
 missing option value. Once forwarding starts, every index must refer

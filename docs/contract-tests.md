@@ -5602,6 +5602,12 @@ python3 tools/contracts.py compiler.entrypoints --stage 2 --from-input 0 --cases
 build/contracts/test-lab --verify-suites compiler.entrypoints build/contracts/entrypoints.json
 ```
 
+The [entry point tests](../tests/contracts/compiler/entrypoints.rv)
+check `--native-host`, `--sdl-host` and `--lantern-host` with and
+without `--test` and an output flag. Inputs 0 through 3 exercise all
+four combinations. Each trial checks the exact argument count, both
+neighboring counts and the largest unsigned count.
+
 Check [portable build options](../tests/contracts/compiler/portable_options.rv)
 and [target packs](../tests/contracts/compiler/portable_packs.rv) with a
 consecutive range of inputs. The tests check every missing operand,
