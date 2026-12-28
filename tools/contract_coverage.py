@@ -312,7 +312,8 @@ def inputs(root=ROOT):
 def emit_modules(root, targets, sites=None, *, native=False):
     """Generate SDK code from the frozen inputs, even after a body-only edit."""
     # A fresh directory prevents reuse of either the normal SDK files or
-    # their Make timestamp sidecars. The snapshot has no bootstrap sources.
+    # their Make timestamp sidecars. Only the SDK's adapter builder
+    # bootstraps here. Its source and input files come from the snapshot.
     build = root / "build"
     build.mkdir()
     shutil.copy2(BUILD / "rustv0", build / "rustv0")

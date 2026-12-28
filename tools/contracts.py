@@ -390,6 +390,10 @@ def snapshot_files(root):
     # The SDK builds inside this snapshot. Include every embedded table
     # in the source fingerprint as well as the isolated build directory.
     yield from (root / "core").rglob("*.bin")
+    # The native adapter generator runs inside the frozen Make build.
+    # Edits to its transform must invalidate reports made with older code.
+    yield root / "bootstrap/native_builder.rs"
+    yield from (root / "tools/native").glob("*.rv")
     yield from (root / "tests/contracts").rglob("*.rv")
     yield root / "stdlib/modules/bindings.list"
     yield root / "tests/contracts/kernel_host.rs"

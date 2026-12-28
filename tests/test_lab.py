@@ -659,7 +659,7 @@ def verify_file_edits(work, original):
         assert "compiler.more" in combined and combined.count("data-first-input=") == 3
         assert export_report(saved) == html
         for label in ("stdlib/modules/bindings.list", "stdlib/modules/command/bindings.list",
-                      "native/system/linux.rv"):
+                      "native/system/linux.rv", "tools/native/lower.rv", "bootstrap/native_builder.rs"):
             moved = export_report(dict(saved, file_ids={**before, label: a}))
             assert label in moved and "6 files changed" in moved
         assert export_report(saved) == html
@@ -667,6 +667,8 @@ def verify_file_edits(work, original):
                     {"stdlib/modules/other/bindings.list": a}, {"stdlib/modules/command/extra.list": a},
                     {"native/elsewhere.rv": a}, {"native/system/../bad.rv": a},
                     {"native/system2/linux.rv": a}, {"native/system/linux.rs": a},
+                    {"bootstrap/other.rs": a}, {"tools/native/lower.rs": a},
+                    {"tools/native/nested/lower.rv": a},
                     {"/core/a.rv": a}, {"core/a\\b.rv": a}, {"core/a\nb.rv": a}):
             assert export_report(dict(saved, file_ids=bad), False) == html
         # An edited test and a new declaration can both be matched without prior measurements.

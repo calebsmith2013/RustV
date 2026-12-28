@@ -389,6 +389,12 @@ predates the move of `stdlib/modules/command/bindings.list` to
 `stdlib/modules/bindings.list`, Test Lab can still open it. The file
 comparison shows the old path as removed and the new path as added.
 
+The source list also includes the native adapter generator in
+`tools/native/*.rv` and its build shim, `bootstrap/native_builder.rs`.
+Changes to either can affect multiple SDK modules. Repeat the full SDK
+run after a generator change. A report from before these files were
+tracked will show them as added.
+
 Expand a path to see suggested suites. Test Lab uses the current test
 files, declarations of directly named functions, shared fixtures and
 functions reached in the selected run. Use **Add to selection** for

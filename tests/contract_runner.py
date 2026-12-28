@@ -2047,6 +2047,11 @@ fn test_fixed() -> bool { "trials(" != "" }
     assert Path("mk/library.mk") in rules
     for path in rules:
         assert (frozen / path).read_bytes() == (ROOT / path).read_bytes()
+    generator = [Path("bootstrap/native_builder.rs"),
+                 *(p.relative_to(ROOT) for p in sorted((ROOT / "tools/native").glob("*.rv")))]
+    assert Path("tools/native/lower.rv") in generator
+    for path in generator:
+        assert (frozen / path).read_bytes() == (ROOT / path).read_bytes()
     # Run the SDL generation prerequisite from the second copy. Neither
     # the working tree nor the optional RustV-SDL submodule is available.
     assert not (frozen / "stdlib/rustv-sdl").exists()
@@ -2078,7 +2083,8 @@ fn test_fixed() -> bool { "trials(" != "" }
     for relative in ("core/bytes/bytes.rv", "core/unicode/unicode_forms.bin", "core/url/url_idna.bin", "core/url/url_mappings.bin",
                      "core/lantern/lantern_grid.rv", "stdlib/sdl/src/unicode.rv",
                      "stdlib/modules/bindings.list",
-                     "tests/contracts/kernel_host.rs", suite["source"]):
+                     "tests/contracts/kernel_host.rs",
+                     *(path.as_posix() for path in generator), suite["source"]):
         file = first / relative
         original = file.read_bytes()
         file.write_bytes(original + b"\n")
@@ -2118,6 +2124,8 @@ fn test_fixed() -> bool { "trials(" != "" }
     sink.write_text(original.replace("RustV trials done", "RustV snapshot done"), encoding="utf-8")
     recorder = first / "build/runtime_contract_probes.rs"
     contract_coverage.emit_modules(first, [output, *streams, *codecs, *wrappers, blocks, recorder], sites, native=True)
+    assert (first / "build/native_builder.rs").is_file()
+    assert (first / "build/rustv-native").is_file()
     assert "RustV snapshot done" in recorder.read_text(encoding="utf-8")
     assert "RustV snapshot done" not in (frozen / "tests/contracts/runtime_probes.rv").read_text()
     sink.write_text(original, encoding="utf-8")

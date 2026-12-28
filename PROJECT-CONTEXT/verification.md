@@ -1657,6 +1657,12 @@ same snapshot. Only `started` should differ for a change in indexing cost.
 `source_id` in `tools/contracts.py` identifies the
 snapshot by sorted relative paths and file contents. Include the Unicode
 and URL tables and the kernel test adapter. Exclude compiled outputs.
+The SDK recipes in `mk/library.mk` run `build/rustv-native`. Include
+`tools/native/*.rv` and `bootstrap/native_builder.rs` in each snapshot
+so `mk/compiler.mk` can rebuild it. `tests/contract_runner.py` checks
+the second copy, individual fingerprints and a fresh codec adapter build.
+Run `python3 tools/contracts.py stdlib.host_values --stage 2 --sdk-coverage`
+with a built compiler to exercise the isolated build.
 In `tools/test_lab/model.rv`, `manifest_path` accepts both
 `stdlib/modules/bindings.list` and its historical label
 `stdlib/modules/command/bindings.list`. Keep that exception exact.

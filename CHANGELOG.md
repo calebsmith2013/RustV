@@ -480,6 +480,8 @@
 
 ### Fixed
 
+- [SDK coverage](docs/contract-tests.md#measure-bundled-sdk-packages) can rebuild native adapters in an isolated test run. Test Lab records changes to the RustV adapter generator and its bootstrap shim.
+
 - SDK coverage records MySQL and PostgreSQL client certificate calls separately, even when the drivers share a RustV source file.
 
 - TOML diagnostics point to an unescaped control character inside a quoted key or value, including dotted keys, inline tables and multiline strings. Columns count Unicode characters.
