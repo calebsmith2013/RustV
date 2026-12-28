@@ -94,7 +94,27 @@ fn test_navigation_shortest_paths() -> result<unit> {
             }
         }
     }
-    ok(())
+    trials(|n| {
+        let width = 2+n%23;
+        let costs = [for i in 0..width { 1+random.int_at(n,i)%29 }];
+        let track = nav.terrain(grid.Grid(width,1,costs),n%2==1)?;
+        let from = grid.Cell(0,0);
+        let to = grid.Cell(width-1,0);
+        let points = [for i in 0..width { grid.Cell(i,0) }];
+        let mut price = 0;
+        for i in 1..width { price += 10*costs[i]; }
+        let flow = nav.field(track,[to,to])?;
+        let direct = option_ok_or(nav.astar(track,from,to)?,"straight path")?;
+        let via_field = option_ok_or(nav.route(flow,from),"field path")?;
+        test.equal((direct.cost,direct.cells),(price,points));
+        test.equal((via_field.cost,via_field.cells),(price,points));
+        test.equal(nav.distance(flow,from),some(price));
+        test.equal(nav.next_step(flow,from),some(points[1]));
+        test.equal(nav.cost(track,points)?,price);
+        test.expect(list_contains(nav.reachable(track,from,price)?,to),"exact budget");
+        test.expect(!list_contains(nav.reachable(track,from,price-1)?,to),"one below budget");
+        ok(())
+    })
 }
 
 fn test_navigation_costs_and_corner_rules() -> result<unit> {
@@ -122,7 +142,26 @@ fn test_navigation_costs_and_corner_rules() -> result<unit> {
         is_ok(nav.cost(area, [a, b])) || is_ok(nav.cost(area, [a, a])) {
         return err("invalid inputs");
     }
-    ok(())
+    trials(|n| {
+        let charge = 1+n%31;
+        let weight = 1+draw(n,0)%17;
+        let open = grid.from_rows([[weight,charge],[charge,charge]])?;
+        let free = nav.terrain(open,true)?;
+        let to = grid.Cell(1,1);
+        let prices = nav.field(free,[to])?;
+        test.equal(nav.cost(free,[a,to])?,14*charge);
+        test.equal(nav.distance(prices,a),some(14*charge));
+        test.equal(nav.next_step(prices,a),some(to));
+        test.expect(nav.line_clear(free,a,to),"diagonal across open cells");
+        let across = n%2==0;
+        let row = if across { [weight,0,charge,charge] } else { [weight,charge,0,charge] };
+        let blocked = nav.terrain(grid.Grid(2,2,row),true)?;
+        test.expect(is_err(nav.cost(blocked,[a,to])) && !nav.line_clear(blocked,a,to),"cut corner");
+        let detour = option_ok_or(nav.astar(blocked,a,to)?,"missing corner detour")?;
+        test.equal((detour.cost,list_len(detour.cells)),(20*charge,3));
+        test.expect(is_err(nav.astar(blocked,grid.Cell(2+n%256,0),to)),"outside board");
+        ok(())
+    })
 }
 
 fn test_navigation_vision_and_footprint() -> result<unit> {
@@ -167,7 +206,33 @@ fn test_navigation_vision_and_footprint() -> result<unit> {
             return err("blocked waypoint");
         }
     }
-    ok(())
+    trials(|n| {
+        let width = 5+n%12;
+        let column = 1+draw(n,0)%(width-2);
+        let cells = grid.filled(width,5,1)?;
+        let blocked = option_ok_or(grid.with_cell(cells,column,2,0),"place wall")?;
+        let map_area = nav.terrain(blocked,true)?;
+        let wall = grid.Cell(column,2);
+        let finish = grid.Cell(width-1,2);
+        test.equal(nav.first_wall(map_area,origin,finish)?,some(wall));
+        let vision = nav.visible(map_area,origin,width)?;
+        for i in 0..width {
+            test.equal(vision.cells[2*width+i],i<=column);
+        }
+        test.expect(is_err(nav.visible(map_area,origin,257+n%128)),"radius past limit");
+        let padded = nav.clearance(map_area,1);
+        for i in 1..width-1 {
+            test.equal(nav.walkable(padded,grid.Cell(i,2)),i+1<column || i>column+1);
+        }
+        let detour = option_ok_or(nav.astar(map_area,origin,finish)?,"missing detour")?;
+        let steps = nav.waypoints(map_area,detour.cells)?;
+        test.equal((list_first(steps),list_last(steps)),(some(origin),some(finish)));
+        test.expect(list_len(steps)>=3,"smoothed through a wall");
+        for i in 1..list_len(steps) {
+            test.expect(nav.line_clear(map_area,steps[i-1],steps[i]),"blocked segment");
+        }
+        ok(())
+    })
 }
 
 fn test_navigation_random_boards() -> result<unit> {

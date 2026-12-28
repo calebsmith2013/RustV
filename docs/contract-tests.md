@@ -2022,6 +2022,12 @@ the reported point must be the midpoint of the shared edge, even when
 only the ends touch. The rotated cases press one vertex into the floor
 and check that swapping the boxes reverses the normal.
 
+Run `python3 tools/contracts.py stdlib.layout stdlib.navigation --stage 2 --cases 256 --seed 1643137`
+to test weighted paths, blocked corners and [layout](../tests/contracts/stdlib/layout.rv)
+at the largest coordinate. The layout tests construct tracks that
+fit exactly, remove one pixel and check which visible row owns each
+pixel after a scroll.
+
 Run `python3 tools/contracts.py stdlib.navigation --stage 2 --seed 1108117 --cases 512`.
 Replay `0` in `test_navigation_bounds` for the last allowed cell and a
 board one cell over the limit. A malformed route must also fail when

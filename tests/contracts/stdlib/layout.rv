@@ -28,7 +28,24 @@ fn test_layout_bounds() -> result<unit> {
         is_ok(l.wrap(a, [l.Size(1, 1), l.Size(1, 1)], ~0, ~0)) {
         return err("wrap");
     }
-    ok(())
+    trials(|n| {
+        let width = 2+n%77;
+        let height = 2+draw(n,0)%77;
+        let edge = l.Rect(MAX_INT-width,MAX_INT-height,width,height);
+        let pixel = l.Rect(MAX_INT-1,MAX_INT-1,1,1);
+        let full = l.Size(width,height);
+        test.expect(l.valid(edge) && l.contains(edge,MAX_INT-1,MAX_INT-1),"last usable pixel");
+        test.equal(l.hit([edge,pixel],MAX_INT-1,MAX_INT-1),some(1));
+        test.equal(l.hit([edge,pixel],MAX_INT,MAX_INT-1),none());
+        test.equal(l.intersect(edge,pixel),some(pixel));
+        test.equal(l.inset(edge,width-1,height-1,0,0)?,pixel);
+        test.equal(l.place(edge,l.Size(1,1),l.Align::End,l.Align::End)?,pixel);
+        test.equal(l.fit(edge,full)?,edge);
+        test.equal(l.wrap(edge,[full],1,1)?,[edge]);
+        test.expect(is_err(l.wrap(edge,[full,l.Size(1,1)],0,0)),"extra wrapped row");
+        test.expect(!l.valid(l.Rect(edge.x+1,edge.y,width,height)),"wrapped horizontal edge");
+        ok(())
+    })
 }
 
 fn test_layout_tracks() -> result<unit> {
@@ -84,7 +101,29 @@ fn test_layout_tracks() -> result<unit> {
             return err(f"sum {trial}");
         }
     }
-    ok(())
+    trials(|n| {
+        let gap = n%5;
+        let first = 1+random.int_at(n,0)%17;
+        let last = 1+random.int_at(n,1)%17;
+        let extra = random.int_at(n,2)%51;
+        let room = first+gap+last+extra;
+        let spec = [l.fixed(first),l.flex(last,1)];
+        let frame = l.Rect(MAX_INT-room,MAX_INT-room,room,room);
+        test.equal(l.sizes(room,spec,gap)?,[first,last+extra]);
+        test.expect(is_err(l.sizes(first+last+gap-1,spec,gap)),"one below combined minimum");
+        let columns = l.columns(frame,spec,gap)?;
+        let rows = l.rows(frame,spec,gap)?;
+        let cells = l.grid(frame,spec,spec,gap,gap)?;
+        test.equal(list_len(cells),4);
+        for i,cell in cells {
+            let col = columns[i%2];
+            let row = rows[i/2];
+            test.equal(cell,l.Rect(col.x,row.y,col.width,row.height));
+        }
+        test.equal(cells[3].x+cells[3].width,MAX_INT);
+        test.equal(cells[3].y+cells[3].height,MAX_INT);
+        ok(())
+    })
 }
 
 fn test_layout_scrolling() -> result<unit> {
@@ -145,7 +184,30 @@ fn test_layout_scrolling() -> result<unit> {
             }
         }
     }
-    ok(())
+    trials(|n| {
+        let stride = 1+draw(n,0)%32;
+        let total = 5+draw(n,1)%97;
+        let height = stride+draw(n,2)%(3*stride);
+        let frame = l.Rect(MAX_INT-2,MAX_INT-height,2,height);
+        let index = n%total;
+        let requested = draw(n,3);
+        let current = l.scroll(height,total,stride,requested)?;
+        let target = l.reveal(height,total,stride,current.offset,index)?;
+        let rows = l.visible_rows(frame,total,stride,target.offset)?;
+        test.expect(target.offset <= index*stride && index*stride+stride <= target.offset+height,
+            "target not fully visible");
+        for y in 0..height {
+            let point = frame.y+y;
+            let hit = (target.offset+y)/stride;
+            test.equal(l.row_at(frame,total,stride,target.offset,MAX_INT-1,point),some(hit));
+            let row = rows[hit-target.first];
+            test.equal(row.index,hit);
+            test.expect(l.contains(row.bounds,MAX_INT-1,point),"row bounds");
+        }
+        test.equal(l.row_at(frame,total,stride,target.offset,MAX_INT-1,MAX_INT),none());
+        test.expect(is_err(l.reveal(height,total,stride,target.offset,total)),"outside row");
+        ok(())
+    })
 }
 
 fn test_layout_tiles_and_window() -> result<unit> {
@@ -360,6 +422,7 @@ fn test_layout_output_limits() -> result<unit> {
         test.expect(is_err(l.place(edge,l.Size(w+1,1),l.Align::Start,l.Align::Start)), "wide item");
         test.equal(l.fit(edge,l.Size(1,MAX_INT))?,l.Rect(edge.x+w/2,edge.y,0,h));
         test.equal(l.sizes(w,[],MAX_INT)?,[]);
+        test.equal(l.sizes(w,[l.fixed(w)],0)?,[w]);
         test.expect(is_err(l.sizes(w,[track,track],w+1)), "gap exceeds width");
         test.expect(is_err(l.sizes(w,[track;4097],0)), "excess tracks");
         test.expect(is_err(l.columns(bad,[track],0)), "column overflow");

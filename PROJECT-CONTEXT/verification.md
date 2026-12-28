@@ -1488,6 +1488,13 @@ on a binary grid. The rotated square uses sine 3/5 and cosine 4/5,
 so its lowest vertex is 7/5 below the center and 1/5 to one side.
 Check the contact in both orders against these coordinates.
 
+Run `python3 tools/contracts.py stdlib.layout stdlib.navigation --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+In `test_navigation_shortest_paths`, add the costs of entering the
+cells in a one-row map. Exclude the starting cell and test a budget
+one below the sum. In `test_layout_scrolling`, map pixels to rows by
+adding the scroll offset before dividing by the row height. Include
+the first pixel beyond the viewport.
+
 Run `python3 tools/contracts.py stdlib.navigation --stage 2 --seed 1108117 --cases 512 --sdk-coverage --timeout 1200`.
 In `test_navigation_sight_lines`, keep `navigation_touches` independent
 of the stepping algorithm in `core/navigation/navigation.rv`. Test overlaps on
