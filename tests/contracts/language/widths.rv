@@ -61,7 +61,27 @@ fn test_language_signed_byte_pairs() -> result<unit> {
             check_signed_pair(a,b,x,y,128i64)?;
         }
     }
-    ok(())
+    // Arithmetic right shift rounds down for negative values. Compare
+    // with division in a wider type, including non-exact quotients.
+    trials(|n| {
+        let x = option_ok_or(to_i64(n%256),"signed source")?-128i64;
+        let a = option_ok_or(to_i8(x),"signed byte")?;
+        for count in [n,draw(n,0),0,1,7,8,9,MAX_INT] {
+            if count>=8 {
+                test.expect(is_none(math.checked_shl(a,count)) && is_none(math.checked_shr(a,count)),
+                            "accepted a shift outside a signed byte");
+                continue;
+            }
+            let power = option_ok_or(to_i64(1<<count),"power")?;
+            let floor = x/power - if x%power<0i64 { 1i64 } else { 0i64 };
+            test.equal(math.checked_shr(a,count),to_i8(floor));
+            let low = x*power%256i64;
+            let signed = if low < -128i64 { low+256i64 } else if low>127i64 { low-256i64 } else { low };
+            test.equal(math.checked_shl(a,count),to_i8(signed));
+            test.equal(math.rotate_right(math.rotate_left(a,count),count),a);
+        }
+        ok(())
+    })
 }
 
 fn test_language_signed_widths() -> result<unit> {

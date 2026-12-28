@@ -92,7 +92,48 @@ fn test_http_handler_ownership() -> result<unit> {
             test.equal(first.message,issue);
         }
     }
-    ok(())
+    // Vary the captured names and byte offsets. The generated call is
+    // type-checked only. No listener is opened or callback executed.
+    trials(|n| {
+        let suffix = int_text(n);
+        let borrowed = "handler"+suffix;
+        let counter = "count"+int_text(draw(n,0));
+        let arg = "req"+int_text(draw(n,1)%100);
+        let declaration = "fn serve"+suffix+"(http.Listener site, "+callback+" "+borrowed+
+            ") -> result<unit> { let mut "+counter+" = 0; let page = \"雪🌐"+suffix+"\"; ";
+        let inline = "|"+arg+"| ";
+        let reply = "http.plain(200, page + "+arg+".path)";
+        let invoke = "http.serve(site, "+int_text(draw(n,2)%1024)+", ";
+        let part = match n%7 {
+            0 { MatchSource(invoke+inline+reply,"","","") }
+            1 { MatchSource("let owned: "+callback+" = "+inline+reply+"; "+invoke+"owned","","","") }
+            2 { MatchSource(invoke,borrowed,"","http.serve needs an owned function or a named function") }
+            3 { MatchSource(invoke+inline+borrowed+"("+arg,")","",
+                            "stored function cannot capture borrowed callback "+borrowed) }
+            4 { MatchSource(invoke+inline+"{ ",counter," += 1; "+reply+" }",
+                            "cannot modify immutable binding "+counter) }
+            5 { MatchSource(invoke+"|"+arg+",extra","|"," "+reply,
+                            "inline callback must take 1 argument, got 2") }
+            _ { MatchSource(invoke+inline,"ok","("+int_text(draw(n,3)%65536)+")",
+                            "expected `http.Reply`, found `int`") }
+        };
+        let before = declaration+part.before;
+        let start = "use std http;\n";
+        let report = contract_check(driver,file,start+before+part.token+part.after+") }")?;
+        test.equal(report.ok,part.issue=="");
+        if part.issue=="" {
+            test.equal(list_len(report.diagnostics),0);
+        } else {
+            test.equal(list_len(report.diagnostics),1);
+            let issue = report.diagnostics[0];
+            test.equal((issue.severity,issue.message),("error",part.issue));
+            let at = issue.location;
+            test.equal((at.line,at.column),(2,1+text.char_count(before)));
+            let pos = text.byte_len(start+before);
+            test.equal((at.start,at.end),(pos,pos+text.byte_len(part.token)));
+        }
+        ok(())
+    })
 }
 
 fn test_language_match_diagnostics() -> result<unit> {

@@ -1353,6 +1353,11 @@ checked, saturating, wrapping and overflowing results. Generated 8-,
 For 64-bit inputs, the tests multiply four 16-bit digits per operand
 to check both halves of the product and signed and unsigned overflow.
 
+The byte tests also vary the shift count through the largest `int`,
+check out-of-range shifts and rotate the bits back into place.
+Run `python3 tools/contracts.py language.integers language.widths --stage 2 --from-input 0 --cases 256`
+for consecutive byte inputs.
+
 The [nested write tests](../tests/contracts/language/updates.rv)
 compare each edit with a flat reference buffer and check the order of
 index and value expressions. Invalid replacements and a failed `?`
@@ -6457,6 +6462,11 @@ indexes only that prefix. They check where UTF-8 module names end,
 which private names can appear in suggestions and whether each edit
 fits the original token list. Replay 0 to check empty input, too many
 interfaces, a missing declaration and a deletion at the end of a file.
+
+Run `python3 tools/contracts.py language.diagnostics --stage 2 --from-input 0 --cases 7`
+to check owned HTTP callbacks, borrowed captures, mutation, arity and
+return types. Each check compiles a handler without opening a listener.
+The tests compare character columns with byte offsets after Unicode text.
 
 Run `python3 tools/contracts.py compiler.package_scope language.diagnostics --stage 2 --cases 128 --seed 886405 --sdk-coverage`.
 The resolver tests compare the modules it visits with reachability in a

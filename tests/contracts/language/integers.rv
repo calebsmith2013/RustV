@@ -106,7 +106,28 @@ fn test_narrow_ops_exhaustive() -> result<unit> {
             check_unsigned_pair(a,b,x,y,256)?;
         }
     }
-    ok(())
+    // A replay also selects a byte and arbitrary count. Compute rotates
+    // by splitting the value at a power of two, in widened arithmetic.
+    trials(|n| {
+        let x = n%256;
+        let a = option_ok_or(to_u8(x),"unsigned byte")?;
+        for count in [n,draw(n,0),0,1,7,8,9,MAX_INT] {
+            let power = 1 << (count%8);
+            let other = 256/power;
+            let left = (x*power)%256;
+            let right = x/power;
+            test.equal(to_int(math.rotate_left(a,count)),some(left+x/other));
+            test.equal(to_int(math.rotate_right(a,count)),some(right+(x%power)*other));
+            if count<8 {
+                test.equal(math.checked_shl(a,count),to_u8(left));
+                test.equal(math.checked_shr(a,count),to_u8(right));
+            } else {
+                test.expect(is_none(math.checked_shl(a,count)) && is_none(math.checked_shr(a,count)),
+                            "accepted a shift outside an unsigned byte");
+            }
+        }
+        ok(())
+    })
 }
 
 fn test_language_unsigned_widths() -> result<unit> {

@@ -3032,6 +3032,12 @@ checks isolate assignment order. Test skipped increments and decrements
 at the counter limits without triggering an arithmetic trap. In
 `compiler.mutations`, fail every argument position in turn and check
 the first error and callback count.
+Run `python3 tools/contracts.py language.diagnostics language.integers language.widths --stage 2 --cases 256 --seed 1643137 --timeout 1800`.
+Keep the exhaustive loops outside `trials` and check signed right shifts
+by rounding division down. For `test_http_handler_ownership`, retain
+multibyte text before the callback to distinguish character columns
+from byte offsets. Check with the selected driver without starting a listener.
+
 `language.widths` uses i64 as a reference for signed operations through
 32 bits, including every signed byte pair. In `language.integers`,
 unsigned products through 32 bits fit an int. Keep the 64-bit
