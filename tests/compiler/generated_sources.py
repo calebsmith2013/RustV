@@ -130,7 +130,12 @@ def source_inputs():
                 assert source.is_file(), source
             generated.add(name)
             output = work / (name + ".rs")
-            if name in sdk_packages.RUNTIME_HOST:
+            if name == "gitbox_storage" or name.startswith("gitbox_host_"):
+                assert options == ("project", "lower")
+                path = "lib" if name == "gitbox_storage" else "host/" + name.removeprefix("gitbox_host_")
+                assert sources == [ROOT / "ports/gitbox/storage" / (path + ".rv")]
+                output.touch()
+            elif name in sdk_packages.RUNTIME_HOST:
                 assert options == ("project", "lower")
                 assert sources == [sdk_packages.RUNTIME_HOST[name]]
                 output.touch()
@@ -168,6 +173,11 @@ def source_inputs():
         generated.clear()
         package_native_sdk.generate_native(work, record, "gitbox", prepare_importer)
         required = native | {Path(output).stem for output in support.split()}
+        storage = ROOT / "ports/gitbox/storage"
+        assert not list(storage.rglob("*.rs"))
+        storage_adapters = {"gitbox_host_" + src.stem for src in (storage / "host").glob("*.rv")}
+        assert storage_adapters == {name for name in required if name.startswith("gitbox_host_")}
+        assert "gitbox_storage" in required
         required |= callbacks
         required |= {"rustv_audio", "rustv_audio_device", "pcm_alsa", "pcm_audio_queue",
                      "pcm_wave_out", "pcm_unavailable"}

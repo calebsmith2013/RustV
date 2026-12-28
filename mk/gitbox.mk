@@ -15,7 +15,19 @@ build/gitbox-research-export: ports/gitbox/examples/research_export.rv $(GITBOX_
     build/sdk.version
 	build/rustv1 build $< $(GITBOX_EXPORT_SOURCES) -o $@
 
-check-gitbox: gitbox build/gitbox-research-export
+# Prebuilt workers can be used by standalone Rust clients without a RustV compiler.
+# Compare the client root and the three interfaces shared with the storage SDK.
+build/gitbox_client.rs: ports/gitbox/compat/client.rv build/rustv-import $(GENERATOR_RULES)
+	$(call emit_source,"build/rustv-import" --project lower $<,,,stdout)
+
+.PHONY: check-gitbox-storage-sources
+check-gitbox-storage-sources: $(GITBOX_HOST_RS) build/gitbox_storage.rs build/gitbox_client.rs
+	cmp build/gitbox_client.rs ports/gitbox/compat/src/lib.rs
+	@set -e; for module in $(GITBOX_CLIENT_MODULES); do \
+		cmp build/gitbox_host_$$module.rs ports/gitbox/compat/src/$$module.rs; \
+	done
+
+check-gitbox: gitbox build/gitbox-research-export check-gitbox-storage-sources
 	python3 tests/stages/archive_writer.py
 	python3 tests/sdk/git_fetch_update.py build/rustv1
 	python3 tests/gitbox/gitbox_export_api.py build/gitbox-research-export

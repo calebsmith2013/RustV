@@ -47,8 +47,7 @@ with tempfile.TemporaryDirectory(prefix="rustv-sdk-release-") as temp:
     assert installed == expected, (installed - expected, expected - installed)
     for name in sorted(expected):
         assert (shipped / name).read_bytes() == (sources / name).read_bytes(), name
-    package_inputs = sorted([shipped / "training_text.rv", *shipped.glob("storage/*.rv"),
-                             *shipped.glob("storage/*.rs")])
+    package_inputs = sorted([shipped / "training_text.rv", *(shipped / "storage").rglob("*.rv")])
     checksums = "".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.relative_to(shipped)}\n"
                         for path in package_inputs)
     assert (sdk / "packages/gitbox_storage.sha256").read_text() == checksums

@@ -26,7 +26,7 @@ def install_library(source, destination):
 
 def storage_manifest(port, destination):
     """Record the Gitbox sources that contribute to the compiled SDK package."""
-    sources = [port / "training_text.rv", *port.glob("storage/*.rv"), *port.glob("storage/*.rs")]
+    sources = [port / "training_text.rv", *(port / "storage").rglob("*.rv")]
     with tempfile.NamedTemporaryFile(mode="w", dir=destination.parent, delete=False) as out:
         for source in sorted(sources):
             digest = hashlib.sha256(source.read_bytes()).hexdigest()

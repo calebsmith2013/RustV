@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 #[cfg(not(unix))]
 use std::time::SystemTime;
 
-include!("../../storage/shard_api.rs");
+include!("shard_api.rs");
 shard_records!(serde::Serialize, serde::Deserialize);
 
 // Only file names cross the worker boundary. The caller supplies the

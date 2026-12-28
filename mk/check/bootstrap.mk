@@ -56,6 +56,12 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 		build/rustv2 emit-module ports/gitbox/storage/$$module.rv -o build/gitbox_$$module-stage2.rs; \
 		cmp build/gitbox_$$module.rs build/gitbox_$$module-stage2.rs; \
 	done
+	build/rustv2 project lower ports/gitbox/storage/lib.rv > build/gitbox_storage-stage2.rs
+	cmp build/gitbox_storage.rs build/gitbox_storage-stage2.rs
+	@set -e; for module in $(GITBOX_HOST_MODULES); do \
+		build/rustv2 project lower ports/gitbox/storage/host/$$module.rv > build/gitbox_host_$$module-stage2.rs; \
+		cmp build/gitbox_host_$$module.rs build/gitbox_host_$$module-stage2.rs; \
+	done
 	build/rustv2 emit-module ports/gitbox/training_text.rv -o build/gitbox_training_text-stage2.rs
 	cmp build/gitbox_training_text.rs build/gitbox_training_text-stage2.rs
 	build/rustv2 build ports/gitbox/training_text.rv tests/programs/gitbox/gitbox_training_text.rv -o build/test-gitbox-training-text

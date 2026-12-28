@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Gitbox ac2fcf9f41c2f60adf087f3b9fd7b3af67173faf
 //! Deterministic repository policies for building machine-learning datasets.
@@ -13,39 +14,39 @@ pub use crate::research_policy::{DANGEROUS_RULESET_VERSION, RETAINED_BYTES_VERSI
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DangerousFinding {
     /// Repository-relative path, stripped of control characters and bounded.
-    pub path: String,
+    pub text path,
     /// Stable identifiers suitable for logs and filter receipts.
-    pub rule_ids: Vec<String>,
+    pub list<text> rule_ids,
 }
 
 /// Result of applying a research policy after retained text is assembled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResearchDisposition {
     Retain,
-    Dangerous(Vec<DangerousFinding>),
+    Dangerous(list<DangerousFinding>),
     TooSmall {
-        retained_bytes: u64,
-        minimum_bytes: u64,
+        retained_bytes: int,
+        minimum_bytes: int,
     },
 }
 
 /// The public SDK runs this CPU-bound routine on a blocking worker. RustV owns
 /// the scan windows, matching rules, finding order, limits and disposition.
 pub(super) async fn evaluate_training_text(
-    retained: u64,
-    minimum: u64,
-    dangerous: bool,
-    paths: rustv_std::RvList<String>,
-    contents: rustv_std::RvList<String>,
+    int retained,
+    int minimum,
+    bool dangerous,
+    rustv_std::RvList<text> paths,
+    rustv_std::RvList<text> contents,
 ) -> ResearchDisposition {
-    let result = compiled::rv_scan_dataset(retained, minimum, dangerous, paths, contents).await;
+    let result = await_rust(compiled::rv_scan_dataset(retained, minimum, dangerous, paths, contents));
     if result.p_too_small {
         return ResearchDisposition::TooSmall {
             retained_bytes: retained,
             minimum_bytes: minimum,
         };
     }
-    if result.p_findings.len() == 0 {
+    if len(result.p_findings) == 0 {
         return ResearchDisposition::Retain;
     }
     ResearchDisposition::Dangerous(
@@ -60,15 +61,16 @@ pub(super) async fn evaluate_training_text(
     )
 }
 
-pub fn filtered_message(receipt: super::Receipt) -> rustv_std::prelude::TaskFuture<String> {
+/// Render the receipt's persisted research decision as a user-facing message.
+pub fn filtered_message(super::Receipt receipt) -> rustv_std::prelude::TaskFuture<text> {
     use super::filter_receipt::FilteredOutcome;
     use rustv_std::RvList;
     Box::pin(async move {
         let receipt = receipt.persisted;
         let (minimum, findings) = match receipt.outcome() {
-            FilteredOutcome::TooSmall { minimum_bytes } => (Some(*minimum_bytes), Vec::new()),
+            FilteredOutcome::TooSmall { minimum_bytes } => (some(*minimum_bytes), Vec::new()),
             FilteredOutcome::Dangerous { findings } => (
-                None,
+                none(),
                 findings
                     .iter()
                     .map(|finding| compiled::rv_Finding {
@@ -98,46 +100,46 @@ mod compiled {
 
     // RustV passes arguments by value. Keep each file and normalized window in
     // shared storage so checking another rule never copies the full text.
-    type rv_SharedText = Arc<String>;
+    type rv_SharedText = Arc<text>;
 
-    async fn rv_share_text(text: String) -> rv_SharedText {
+    async fn rv_share_text(text text) -> rv_SharedText {
         Arc::new(text)
     }
 
-    async fn rv_shared_len(text: rv_SharedText) -> u64 {
-        text.len() as u64
+    async fn rv_shared_len(rv_SharedText text) -> int {
+        len(text) as int
     }
 
-    async fn rv_has_phrase(text: rv_SharedText, needles: RvList<String>) -> bool {
+    async fn rv_has_phrase(rv_SharedText text, RvList<text> needles) -> bool {
         needles.elements().any(|needle| text.contains(&needle))
     }
 
     async fn rv_has_terminated_phrase(
-        text: rv_SharedText,
-        needles: RvList<String>,
-        terminators: String,
+        rv_SharedText text,
+        RvList<text> needles,
+        text terminators,
     ) -> bool {
         needles.elements().any(|needle| {
             text.match_indices(&needle).any(|(offset, _)| {
                 text.as_bytes()
-                    .get(offset + needle.len())
+                    .get(offset + len(needle))
                     .is_none_or(|byte| terminators.as_bytes().contains(byte))
             })
         })
     }
 
-    fn is_format_control(c: char) -> bool {
+    fn is_format_control(char c) -> bool {
         matches!(c, '\u{00ad}' | '\u{034f}' | '\u{061c}' | '\u{180e}'
             | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
     }
 
-    fn space(output: &mut String) {
-        if !output.is_empty() && !output.ends_with(' ') {
-            output.push(' ');
+    fn space(&mut text output) {
+        if !is_empty(output) && !output.ends_with(' ') {
+            push(output, ' ');
         }
     }
 
-    async fn rv_scan_window(content: rv_SharedText, start: u64, end: u64) -> rv_ScanWindow {
+    async fn rv_scan_window(rv_SharedText content, int start, int end) -> rv_ScanWindow {
         // The RustV scanner bounds both indices by the byte length and overlaps
         // windows. Trim partial UTF-8 code points at each edge.
         let mut start = start as usize;
@@ -149,8 +151,8 @@ mod compiled {
             end -= 1;
         }
         let slice = &content[start..end];
-        let mut prose = String::with_capacity(slice.len());
-        let mut command = String::with_capacity(slice.len());
+        let mut prose = String::with_capacity(len(slice));
+        let mut command = String::with_capacity(len(slice));
         for c in slice.chars().filter(|c| !is_format_control(*c)) {
             if c.is_whitespace() {
                 space(&mut command);
@@ -159,17 +161,17 @@ mod compiled {
             }
             for lower in c.to_lowercase() {
                 if lower.is_alphanumeric() || lower == '_' {
-                    prose.push(lower);
+                    push(prose, lower);
                 } else {
                     space(&mut prose);
                 }
             }
         }
         if command.ends_with(' ') {
-            command.pop();
+            pop(command);
         }
         if prose.ends_with(' ') {
-            prose.pop();
+            pop(prose);
         }
         rv_ScanWindow {
             p_prose: Arc::new(prose),
@@ -177,16 +179,16 @@ mod compiled {
         }
     }
 
-    async fn rv_clean_path_chars(path: String, limit: u64) -> String {
+    async fn rv_clean_path_chars(text path, int limit) -> text {
         let mut cleaned = String::new();
         let mut kept = 0;
         for c in path.chars() {
             if kept == limit {
-                cleaned.push('…');
+                push(cleaned, '…');
                 break;
             }
             if !c.is_control() && !is_format_control(c) {
-                cleaned.push(c);
+                push(cleaned, c);
                 kept += 1;
             }
         }
@@ -194,9 +196,10 @@ mod compiled {
     }
 }
 
-pub fn text_rules(path: String, content: String) -> rustv_std::prelude::TaskFuture<rustv_std::RvList<String>> {
+/// List matching rule identifiers for a single file, preserving scanner order.
+pub fn text_rules(text path, text content) -> rustv_std::prelude::TaskFuture<rustv_std::RvList<text>> {
     Box::pin(async move {
-        let decision = compiled::rv_scan_item(path, std::sync::Arc::new(content)).await;
+        let decision = await_rust(compiled::rv_scan_item(path, std::sync::Arc::new(content)));
         decision.map(|finding| finding.p_rules).unwrap_or_else(|| rustv_std::RvList::new(Vec::new()))
     })
 }

@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Share receipt validation with the independent Rust consumer. The SDK
 //! supplies RustV's JSON scanner and the canonical v1 record definitions.
@@ -13,11 +14,11 @@ pub(super) mod records {
     include!(env!("RUSTV_GITBOX_RECEIPTS_RS"));
 }
 
-pub(super) fn parse(contents: &[u8]) -> Result<Value, String> {
+pub(super) fn parse(&[u8] contents) -> result<Value, text> {
     block_on(rustv_modules::json::rv_parse_bytes(contents.into()))
 }
 
-pub(super) fn render(receipt: &FilteredReceipt, sealed: bool) -> Vec<u8> {
+pub(super) fn render(&FilteredReceipt receipt, bool sealed) -> list<u8> {
     let id = receipt.identity();
     let fields = records::rv_Identity {
         p_schema: FILTERED_RECEIPT_SCHEMA_VERSION.to_owned(),
@@ -33,7 +34,7 @@ pub(super) fn render(receipt: &FilteredReceipt, sealed: bool) -> Vec<u8> {
     };
     let (minimum, entries) = match receipt.outcome() {
         FilteredOutcome::Dangerous { findings } => (
-            None,
+            none(),
             findings
                 .iter()
                 .map(|finding| records::rv_Finding {
@@ -42,7 +43,7 @@ pub(super) fn render(receipt: &FilteredReceipt, sealed: bool) -> Vec<u8> {
                 })
                 .collect(),
         ),
-        FilteredOutcome::TooSmall { minimum_bytes } => (Some(*minimum_bytes), Vec::new()),
+        FilteredOutcome::TooSmall { minimum_bytes } => (some(*minimum_bytes), Vec::new()),
     };
     block_on(records::rv_receipt(
         fields,

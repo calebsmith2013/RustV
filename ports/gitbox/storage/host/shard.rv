@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Upstream Gitbox ac2fcf9f41c2f60adf087f3b9fd7b3af67173faf, src/parquet_shard.rs.
 use std::collections::hash_map::Entry;
@@ -15,7 +16,7 @@ use rustv_modules::json::Value;
 use rustv_parquet::storage::{Reader, Record, Schema, Writer};
 use rustv_std::{RvList, block_on};
 
-include!("shard_api.rs");
+include!("gitbox_host_shard_api.rs");
 shard_records!();
 
 const EMBEDDED_MANIFEST_KEY: &str = "gitbox.parquet-shard.manifest.v1";
@@ -30,73 +31,73 @@ const REWRITE_JOURNAL_VERSION: &str = "gitbox.parquet-shard-rewrite.v1";
 
 #[derive(Debug)]
 struct StablePartExport {
-    row_index: usize,
-    candidate: StableResumeCandidateKey,
-    commit_id: String,
+    usize row_index,
+    StableResumeCandidateKey candidate,
+    text commit_id,
 }
 
 #[derive(Debug, Clone)]
 struct StableSnapshotIdentity {
-    candidate: StableResumeCandidateKey,
-    commit_id: String,
+    StableResumeCandidateKey candidate,
+    text commit_id,
 }
 
 #[derive(Debug, Clone)]
 struct InputFile {
-    path: PathBuf,
-    relative_path: String,
-    sidecar_path: PathBuf,
-    size: u64,
-    sha1: String,
-    logical_id: String,
-    export_fingerprint: Option<String>,
-    stable_snapshot: Option<StableSnapshotIdentity>,
-    schema: Arc<Schema>,
+    PathBuf path,
+    text relative_path,
+    PathBuf sidecar_path,
+    int size,
+    text sha1,
+    text logical_id,
+    option<text> export_fingerprint,
+    option<StableSnapshotIdentity> stable_snapshot,
+    Arc<Schema> schema,
 }
 
 #[derive(Debug, Clone)]
 struct InputManifest {
-    fingerprint: String,
-    commit_id: String,
+    text fingerprint,
+    text commit_id,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ManifestInput {
-    logical_id: String,
-    export_fingerprint: Option<String>,
-    source_path: String,
-    source_size: u64,
-    source_sha1: String,
+    text logical_id,
+    option<text> export_fingerprint,
+    text source_path,
+    int source_size,
+    text source_sha1,
 }
 
 /// Physically removes every active row for the requested repositories using
 /// the same copy-on-write transaction as changed-revision supersession. Parts
 /// containing unrelated rows are rewritten before the originals are retired.
 pub fn retire_repository_rows(
-    parquet_root: &Path,
-    repositories: &[ShardRepositoryKey],
-) -> Result<ShardRetireStats, String> {
-    if repositories.is_empty() {
-        return Ok(ShardRetireStats::default());
+    &Path parquet_root,
+    &[ShardRepositoryKey] repositories,
+) -> result<ShardRetireStats, text> {
+    if is_empty(repositories) {
+        return ok(ShardRetireStats::default());
     }
     let shards_root = shard_output_directory(parquet_root);
     match fs::symlink_metadata(&shards_root) {
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(ShardRetireStats::default());
+        err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return ok(ShardRetireStats::default());
         }
-        Err(err) => {
-            return Err(format!(
+        err(err) => {
+            return err(format!(
                 "cannot inspect Parquet shard directory {}: {err}",
                 shards_root.display()
             ));
         }
-        Ok(metadata) if !metadata.file_type().is_dir() => {
-            return Err(format!(
+        ok(metadata) if !metadata.file_type().is_dir() => {
+            return err(format!(
                 "Parquet shard path {} is not a safe directory",
                 shards_root.display()
             ));
         }
-        Ok(_) => {}
+        ok(_) => {}
     }
     let requested = repositories
         .iter()
@@ -116,7 +117,7 @@ pub fn retire_repository_rows(
                 )
             })
         })
-        .collect::<Result<HashSet<_>, _>>()?;
+        .collect::<result<HashSet<_>, _>>()?;
     let _lock = acquire_shard_lock(&shards_root)?;
     recover_rewrite_transactions(&shards_root)?;
     let existing_parts = load_existing_parts(&shards_root)?;
@@ -126,19 +127,19 @@ pub fn retire_repository_rows(
         .filter(|row| requested.contains(&row.candidate.logical_repository_key()))
         .map(|row| (row.part_position, row.row_index))
         .collect::<HashSet<_>>();
-    if loser_rows.is_empty() {
-        return Ok(ShardRetireStats::default());
+    if is_empty(loser_rows) {
+        return ok(ShardRetireStats::default());
     }
     let mut affected_part_positions = loser_rows
         .iter()
         .map(|(part_position, _)| *part_position)
         .collect::<HashSet<_>>()
         .into_iter()
-        .collect::<Vec<_>>();
+        .collect::<list<_>>();
     affected_part_positions.sort_unstable();
     let mut kept_rows = HashMap::new();
     for part_position in &affected_part_positions {
-        let retained = (0..existing_parts[*part_position].inputs.len())
+        let retained = (0..len(existing_parts[*part_position].inputs))
             .filter(|row_index| !loser_rows.contains(&(*part_position, *row_index)))
             .collect::<HashSet<_>>();
         kept_rows.insert(*part_position, retained);
@@ -148,7 +149,7 @@ pub fn retire_repository_rows(
         kept_rows,
         publish_inputs: Vec::new(),
         duplicate_inputs: Vec::new(),
-        rows_superseded: loser_rows.len(),
+        rows_superseded: len(loser_rows),
     };
     let mut next_index = existing_parts
         .iter()
@@ -157,7 +158,7 @@ pub fn retire_repository_rows(
         .map_or(0, |index| index.saturating_add(1));
     let mut stats = ShardStats {
         rows_superseded: plan.rows_superseded,
-        parts_rewritten: plan.affected_part_positions.len(),
+        parts_rewritten: len(plan.affected_part_positions),
         ..ShardStats::default()
     };
     execute_rewrite_plan(
@@ -177,13 +178,13 @@ pub fn retire_repository_rows(
             .iter()
             .any(|row| requested.contains(&row.candidate.logical_repository_key()))
         {
-            return Err(format!(
+            return err(format!(
                 "Parquet shard rewrite left a retired repository row in {}",
                 part.path.display()
             ));
         }
     }
-    Ok(ShardRetireStats {
+    ok(ShardRetireStats {
         rows_superseded: stats.rows_superseded,
         parts_rewritten: stats.parts_rewritten,
         shards_written: stats.shards_written,
@@ -193,36 +194,36 @@ pub fn retire_repository_rows(
 
 #[derive(Debug)]
 struct ExistingPart {
-    index: u64,
-    path: PathBuf,
-    inputs: Vec<ManifestInput>,
-    schema: Arc<Schema>,
-    size: u64,
+    int index,
+    PathBuf path,
+    list<ManifestInput> inputs,
+    Arc<Schema> schema,
+    int size,
 }
 
 #[derive(Debug, Clone)]
 struct ExistingStableRow {
-    part_position: usize,
-    part_index: u64,
-    row_index: usize,
-    candidate: StableResumeCandidateKey,
-    commit_id: String,
+    usize part_position,
+    int part_index,
+    usize row_index,
+    StableResumeCandidateKey candidate,
+    text commit_id,
 }
 
 #[derive(Debug)]
 struct RewritePlan {
-    affected_part_positions: Vec<usize>,
-    kept_rows: HashMap<usize, HashSet<usize>>,
-    publish_inputs: Vec<InputFile>,
-    duplicate_inputs: Vec<InputFile>,
-    rows_superseded: usize,
+    list<usize> affected_part_positions,
+    HashMap<usize, HashSet<usize>> kept_rows,
+    list<InputFile> publish_inputs,
+    list<InputFile> duplicate_inputs,
+    usize rows_superseded,
 }
 
 #[derive(Debug)]
 struct RewriteJournal {
-    phase: RewritePhase,
-    old_parts: Vec<String>,
-    new_parts: Vec<String>,
+    RewritePhase phase,
+    list<text> old_parts,
+    list<text> new_parts,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -236,11 +237,11 @@ enum RewritePhase {
 /// and used as an idempotency index. A final part smaller than the target is
 /// intentional.
 pub fn shard_parquet_directory(
-    parquet_root: &Path,
-    options: ShardOptions,
-) -> Result<ShardStats, String> {
+    &Path parquet_root,
+    ShardOptions options,
+) -> result<ShardStats, text> {
     if options.target_bytes == 0 {
-        return Err("Parquet shard target must be greater than zero bytes".to_string());
+        return err("Parquet shard target must be greater than zero bytes".to_string());
     }
     ensure_directory(parquet_root)?;
     let shards_root = shard_output_directory(parquet_root);
@@ -255,22 +256,22 @@ pub fn shard_parquet_directory(
         .map(|part| part.index)
         .max()
         .map_or(0, |index| index.saturating_add(1));
-    let mut dataset_schema: Option<Arc<Schema>> = None;
+    let mut dataset_schema: option<Arc<Schema>> = none();
     let mut stats = ShardStats::default();
 
     for part in &existing_parts {
         match &dataset_schema {
-            Some(schema) if schema.as_ref() != part.schema.as_ref() => {
-                return Err(format!(
+            some(schema) if schema.as_ref() != part.schema.as_ref() => {
+                return err(format!(
                     "Parquet shard {} has a schema incompatible with the existing dataset",
                     part.path.display()
                 ));
             }
-            None => dataset_schema = Some(Arc::clone(&part.schema)),
+            none() => dataset_schema = some(Arc::clone(&part.schema)),
             _ => {}
         }
         stats.existing_shards += 1;
-        stats.existing_rows += part.inputs.len();
+        stats.existing_rows += len(part.inputs);
         stats.existing_bytes = stats.existing_bytes.saturating_add(part.size);
     }
     let existing_stable_rows = collect_existing_stable_rows(&existing_parts)?;
@@ -279,33 +280,33 @@ pub fn shard_parquet_directory(
     collect_input_paths(parquet_root, &mut input_paths)?;
     input_paths.sort();
 
-    let mut inputs = Vec::with_capacity(input_paths.len());
+    let mut inputs = Vec::with_capacity(len(input_paths));
     for input_path in input_paths {
         let input = inspect_input(parquet_root, &input_path)?;
-        if options.remove_inputs && input.export_fingerprint.is_none() {
-            return Err(format!(
+        if options.remove_inputs && is_none(input.export_fingerprint) {
+            return err(format!(
                 "refusing to remove Parquet input {} because it lacks a verified Gitbox export manifest",
                 input.path.display()
             ));
         }
         match &dataset_schema {
-            Some(schema) if schema.as_ref() != input.schema.as_ref() => {
-                return Err(format!(
+            some(schema) if schema.as_ref() != input.schema.as_ref() => {
+                return err(format!(
                     "per-repository Parquet file {} has a schema incompatible with the shard dataset",
                     input.path.display()
                 ));
             }
-            None => dataset_schema = Some(Arc::clone(&input.schema)),
+            none() => dataset_schema = some(Arc::clone(&input.schema)),
             _ => {}
         }
-        inputs.push(input);
+        push(inputs, input);
     }
 
     let mut plan = build_rewrite_plan(&existing_parts, &existing_stable_rows, inputs)?;
-    stats.duplicate_inputs = plan.duplicate_inputs.len();
+    stats.duplicate_inputs = len(plan.duplicate_inputs);
     stats.rows_superseded = plan.rows_superseded;
 
-    if plan.affected_part_positions.is_empty() {
+    if is_empty(plan.affected_part_positions) {
         append_inputs(
             parquet_root,
             &shards_root,
@@ -315,7 +316,7 @@ pub fn shard_parquet_directory(
             &mut stats,
         )?;
     } else {
-        stats.parts_rewritten = plan.affected_part_positions.len();
+        stats.parts_rewritten = len(plan.affected_part_positions);
         execute_rewrite_plan(
             parquet_root,
             &shards_root,
@@ -334,21 +335,21 @@ pub fn shard_parquet_directory(
         }
     }
 
-    Ok(stats)
+    ok(stats)
 }
 
-fn collect_existing_stable_rows(parts: &[ExistingPart]) -> Result<Vec<ExistingStableRow>, String> {
+fn collect_existing_stable_rows(&[ExistingPart] parts) -> result<list<ExistingStableRow>, text> {
     let mut rows = Vec::new();
     for (part_position, part) in parts.iter().enumerate() {
         for stable in read_stable_part_exports(&part.path, &part.inputs)? {
-            if part.inputs[stable.row_index].export_fingerprint.is_none() {
-                return Err(format!(
+            if is_none(part.inputs[stable.row_index].export_fingerprint) {
+                return err(format!(
                     "Parquet shard {} stable row {} lacks an export fingerprint",
                     part.path.display(),
                     stable.row_index + 1
                 ));
             }
-            rows.push(ExistingStableRow {
+            push(rows, ExistingStableRow {
                 part_position,
                 part_index: part.index,
                 row_index: stable.row_index,
@@ -357,14 +358,14 @@ fn collect_existing_stable_rows(parts: &[ExistingPart]) -> Result<Vec<ExistingSt
             });
         }
     }
-    Ok(rows)
+    ok(rows)
 }
 
 fn build_rewrite_plan(
-    parts: &[ExistingPart],
-    stable_rows: &[ExistingStableRow],
-    inputs: Vec<InputFile>,
-) -> Result<RewritePlan, String> {
+    &[ExistingPart] parts,
+    &[ExistingStableRow] stable_rows,
+    list<InputFile> inputs,
+) -> result<RewritePlan, text> {
     let mut existing_by_fingerprint = HashMap::new();
     for part in parts {
         for input in &part.inputs {
@@ -373,14 +374,14 @@ fn build_rewrite_plan(
                 .insert(identity.clone(), input)
                 .is_some()
             {
-                return Err(format!(
+                return err(format!(
                     "duplicate export identity {identity} found in existing Parquet shards"
                 ));
             }
         }
     }
 
-    let mut rows_by_repository: HashMap<LogicalRepositoryKey, Vec<&ExistingStableRow>> =
+    let mut rows_by_repository: HashMap<LogicalRepositoryKey, list<&ExistingStableRow>> =
         HashMap::new();
     for row in stable_rows {
         rows_by_repository
@@ -394,23 +395,23 @@ fn build_rewrite_plan(
     for (index, input) in inputs.iter().enumerate() {
         let identity = input_dedupe_id(input);
         if !input_identities.insert(identity.clone()) {
-            return Err(format!(
+            return err(format!(
                 "multiple per-repository Parquet files contain export identity {identity}"
             ));
         }
-        if let Some(existing) = existing_by_fingerprint.get(&identity) {
+        if let some(existing) = existing_by_fingerprint.get(&identity) {
             let incoming = manifest_input(input);
             if *existing != &incoming {
-                return Err(format!(
+                return err(format!(
                     "Parquet input {} reuses export identity {identity} but does not exactly match the packed source record",
                     input.path.display()
                 ));
             }
         }
-        if let Some(snapshot) = &input.stable_snapshot {
+        if let some(snapshot) = &input.stable_snapshot {
             let key = snapshot.candidate.logical_repository_key();
-            if input_by_repository.insert(key, index).is_some() {
-                return Err(
+            if is_some(input_by_repository.insert(key, index)) {
+                return err(
                     "multiple per-repository Parquet files contain the same stable repository identity"
                         .to_string(),
                 );
@@ -427,7 +428,7 @@ fn build_rewrite_plan(
         let incoming = input_by_repository
             .get(key)
             .and_then(|index| inputs.get(*index));
-        let winner = if let Some(input) = incoming {
+        let winner = if let some(input) = incoming {
             let snapshot = input
                 .stable_snapshot
                 .as_ref()
@@ -445,8 +446,8 @@ fn build_rewrite_plan(
                 .max_by_key(|row| (row.part_index, row.row_index))
         };
 
-        if let Some(input_index) = input_by_repository.get(key).copied() {
-            if winner.is_some() {
+        if let some(input_index) = input_by_repository.get(key).copied() {
+            if is_some(winner) {
                 duplicate_indices.insert(input_index);
             } else {
                 publish_indices.insert(input_index);
@@ -461,7 +462,7 @@ fn build_rewrite_plan(
                 loser_rows.insert((row.part_position, row.row_index));
             }
         }
-        if rows.len() > usize::from(winner.is_some()) {
+        if len(rows) > usize::from(is_some(winner)) {
             for row in rows {
                 affected_parts.insert(row.part_position);
             }
@@ -472,15 +473,15 @@ fn build_rewrite_plan(
         if duplicate_indices.contains(&index) || publish_indices.contains(&index) {
             continue;
         }
-        if input.stable_snapshot.is_some() {
+        if is_some(input.stable_snapshot) {
             publish_indices.insert(index);
             continue;
         }
         let dedupe_id = input_dedupe_id(input);
-        if let Some(existing) = existing_by_fingerprint.get(&dedupe_id) {
+        if let some(existing) = existing_by_fingerprint.get(&dedupe_id) {
             let incoming = manifest_input(input);
             if *existing != &incoming {
-                return Err(format!(
+                return err(format!(
                     "Parquet input {} reuses export identity {dedupe_id} but does not exactly match the packed source record",
                     input.path.display()
                 ));
@@ -491,11 +492,11 @@ fn build_rewrite_plan(
         }
     }
 
-    let mut affected_part_positions = affected_parts.into_iter().collect::<Vec<_>>();
+    let mut affected_part_positions = affected_parts.into_iter().collect::<list<_>>();
     affected_part_positions.sort_unstable();
     let mut kept_rows = HashMap::new();
     for part_position in &affected_part_positions {
-        let mut retained = (0..parts[*part_position].inputs.len()).collect::<HashSet<_>>();
+        let mut retained = (0..len(parts[*part_position].inputs)).collect::<HashSet<_>>();
         retained.retain(|row_index| !loser_rows.contains(&(*part_position, *row_index)));
         kept_rows.insert(*part_position, retained);
     }
@@ -504,33 +505,33 @@ fn build_rewrite_plan(
     let mut duplicate_inputs = Vec::new();
     for (index, input) in inputs.into_iter().enumerate() {
         if duplicate_indices.contains(&index) {
-            duplicate_inputs.push(input);
+            push(duplicate_inputs, input);
         } else if publish_indices.contains(&index) {
-            publish_inputs.push(input);
+            push(publish_inputs, input);
         }
     }
 
-    Ok(RewritePlan {
+    ok(RewritePlan {
         affected_part_positions,
         kept_rows,
         publish_inputs,
         duplicate_inputs,
-        rows_superseded: loser_rows.len(),
+        rows_superseded: len(loser_rows),
     })
 }
 
 fn append_inputs(
-    parquet_root: &Path,
-    output_root: &Path,
-    next_index: &mut u64,
-    inputs: Vec<InputFile>,
-    options: ShardOptions,
-    stats: &mut ShardStats,
-) -> Result<(), String> {
+    &Path parquet_root,
+    &Path output_root,
+    &mut int next_index,
+    list<InputFile> inputs,
+    ShardOptions options,
+    &mut ShardStats stats,
+) -> result<(), text> {
     let mut pending = Vec::new();
     let mut pending_bytes = 0_u64;
     for input in inputs {
-        if !pending.is_empty() && pending_bytes.saturating_add(input.size) > options.target_bytes {
+        if !is_empty(pending) && pending_bytes.saturating_add(input.size) > options.target_bytes {
             publish_input_batch(
                 parquet_root,
                 output_root,
@@ -542,7 +543,7 @@ fn append_inputs(
             pending_bytes = 0;
         }
         pending_bytes = pending_bytes.saturating_add(input.size);
-        pending.push(input);
+        push(pending, input);
         if pending_bytes >= options.target_bytes {
             publish_input_batch(
                 parquet_root,
@@ -555,7 +556,7 @@ fn append_inputs(
             pending_bytes = 0;
         }
     }
-    if !pending.is_empty() {
+    if !is_empty(pending) {
         publish_input_batch(
             parquet_root,
             output_root,
@@ -565,39 +566,39 @@ fn append_inputs(
             stats,
         )?;
     }
-    Ok(())
+    ok(())
 }
 
 fn publish_input_batch(
-    parquet_root: &Path,
-    output_root: &Path,
-    next_index: &mut u64,
-    pending: &mut Vec<InputFile>,
-    options: ShardOptions,
-    stats: &mut ShardStats,
-) -> Result<(), String> {
+    &Path parquet_root,
+    &Path output_root,
+    &mut int next_index,
+    &mut list<InputFile> pending,
+    ShardOptions options,
+    &mut ShardStats stats,
+) -> result<(), text> {
     let published = publish_part(parquet_root, output_root, *next_index, pending, options)?;
     stats.shards_written += 1;
-    stats.rows_written += pending.len();
+    stats.rows_written += len(pending);
     stats.output_bytes = stats.output_bytes.saturating_add(published.size);
     if published.inputs_removed {
-        stats.input_files_removed += pending.len();
+        stats.input_files_removed += len(pending);
     }
     *next_index = next_index.saturating_add(1);
-    pending.clear();
-    Ok(())
+    clear(pending);
+    ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
 fn execute_rewrite_plan(
-    parquet_root: &Path,
-    shards_root: &Path,
-    existing_parts: &[ExistingPart],
-    next_index: &mut u64,
-    plan: &mut RewritePlan,
-    options: ShardOptions,
-    stats: &mut ShardStats,
-) -> Result<(), String> {
+    &Path parquet_root,
+    &Path shards_root,
+    &[ExistingPart] existing_parts,
+    &mut int next_index,
+    &mut RewritePlan plan,
+    ShardOptions options,
+    &mut ShardStats stats,
+) -> result<(), text> {
     let input_chunks = chunk_inputs(
         std::mem::take(&mut plan.publish_inputs),
         options.target_bytes,
@@ -609,22 +610,22 @@ fn execute_rewrite_plan(
         .filter(|position| {
             plan.kept_rows
                 .get(position)
-                .is_some_and(|rows| !rows.is_empty())
+                .is_some_and(|rows| !is_empty(rows))
         })
-        .collect::<Vec<_>>();
-    let new_part_count = rewritten_parts.len().saturating_add(input_chunks.len());
+        .collect::<list<_>>();
+    let new_part_count = len(rewritten_parts).saturating_add(len(input_chunks));
     let new_indices = (0..new_part_count)
-        .map(|offset| next_index.saturating_add(offset as u64))
-        .collect::<Vec<_>>();
+        .map(|offset| next_index.saturating_add(offset as int))
+        .collect::<list<_>>();
     let old_parts = plan
         .affected_part_positions
         .iter()
         .map(|position| part_file_name(&existing_parts[*position].path))
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<result<list<_>, _>>()?;
     let new_parts = new_indices
         .iter()
         .map(|index| format!("{PART_PREFIX}{index:05}{PART_SUFFIX}"))
-        .collect::<Vec<_>>();
+        .collect::<list<_>>();
     let transaction = claim_rewrite_transaction(shards_root)?;
     let staged_root = transaction.join(REWRITE_STAGED_DIRECTORY);
     let journal = RewriteJournal {
@@ -667,7 +668,7 @@ fn execute_rewrite_plan(
             },
         )?;
         stats.shards_written += 1;
-        stats.rows_written += inputs.len();
+        stats.rows_written += len(inputs);
         stats.output_bytes = stats.output_bytes.saturating_add(published.size);
         new_index_position += 1;
     }
@@ -682,7 +683,7 @@ fn execute_rewrite_plan(
         },
     )?;
     finish_rewrite_transaction(shards_root, &transaction)?;
-    *next_index = next_index.saturating_add(new_part_count as u64);
+    *next_index = next_index.saturating_add(new_part_count as int);
 
     if options.remove_inputs {
         for inputs in input_chunks {
@@ -692,40 +693,40 @@ fn execute_rewrite_plan(
             }
         }
     }
-    Ok(())
+    ok(())
 }
 
-fn chunk_inputs(inputs: Vec<InputFile>, target_bytes: u64) -> Vec<Vec<InputFile>> {
+fn chunk_inputs(list<InputFile> inputs, int target_bytes) -> list<list<InputFile>> {
     let mut chunks = Vec::new();
     let mut pending = Vec::new();
     let mut pending_bytes = 0_u64;
     for input in inputs {
-        if !pending.is_empty() && pending_bytes.saturating_add(input.size) > target_bytes {
-            chunks.push(std::mem::take(&mut pending));
+        if !is_empty(pending) && pending_bytes.saturating_add(input.size) > target_bytes {
+            push(chunks, std::mem::take(&mut pending));
             pending_bytes = 0;
         }
         pending_bytes = pending_bytes.saturating_add(input.size);
-        pending.push(input);
+        push(pending, input);
         if pending_bytes >= target_bytes {
-            chunks.push(std::mem::take(&mut pending));
+            push(chunks, std::mem::take(&mut pending));
             pending_bytes = 0;
         }
     }
-    if !pending.is_empty() {
-        chunks.push(pending);
+    if !is_empty(pending) {
+        push(chunks, pending);
     }
     chunks
 }
 
 fn publish_rewritten_part(
-    output_root: &Path,
-    index: u64,
-    source: &ExistingPart,
-    kept_rows: &HashSet<usize>,
-    target_bytes: u64,
-) -> Result<PublishedPart, String> {
-    if kept_rows.is_empty() {
-        return Err(format!(
+    &Path output_root,
+    int index,
+    &ExistingPart source,
+    &HashSet<usize> kept_rows,
+    int target_bytes,
+) -> result<PublishedPart, text> {
+    if is_empty(kept_rows) {
+        return err(format!(
             "refusing to publish an empty replacement for {}",
             source.path.display()
         ));
@@ -737,7 +738,7 @@ fn publish_rewritten_part(
         .enumerate()
         .filter(|(row, _)| kept_rows.contains(row))
         .map(|(_, input)| input.clone())
-        .collect::<Vec<_>>();
+        .collect::<list<_>>();
     let part_path = output_root.join(format!("{PART_PREFIX}{index:05}{PART_SUFFIX}"));
     ensure_new_part_destination(&part_path)?;
     let embedded = embedded_manifest_from_records(&retained_inputs, target_bytes)?;
@@ -782,15 +783,15 @@ fn publish_rewritten_part(
         }
         row_index += 1;
     }
-    if row_index != source.inputs.len() || written != retained_inputs.len() {
-        return Err(format!(
+    if row_index != len(source.inputs) || written != len(retained_inputs) {
+        return err(format!(
             "source Parquet shard {} changed row count while it was rewritten",
             source.path.display()
         ));
     }
     finish_staged_part(output_root, &part_path, &mut partial, writer, &embedded)?;
     verify_existing_part_unchanged(source)?;
-    Ok(PublishedPart {
+    ok(PublishedPart {
         size: fs::metadata(&part_path)
             .map_err(|err| format!("cannot inspect shard {}: {err}", part_path.display()))?
             .len(),
@@ -799,12 +800,12 @@ fn publish_rewritten_part(
 }
 
 fn finish_staged_part(
-    output_root: &Path,
-    part_path: &Path,
-    partial: &mut PartialFile,
-    writer: Writer,
-    embedded: &str,
-) -> Result<(), String> {
+    &Path output_root,
+    &Path part_path,
+    &mut PartialFile partial,
+    Writer writer,
+    &str embedded,
+) -> result<(), text> {
     let file = writer
         .finish()
         .map_err(|err| format!("cannot finish Parquet shard: {err}"))?;
@@ -845,36 +846,36 @@ fn finish_staged_part(
     verify_part_sidecar(part_path, embedded)
 }
 
-fn ensure_new_part_destination(path: &Path) -> Result<(), String> {
+fn ensure_new_part_destination(&Path path) -> result<(), text> {
     match fs::symlink_metadata(path) {
-        Ok(_) => Err(format!(
+        ok(_) => err(format!(
             "refusing to replace immutable Parquet shard {}",
             path.display()
         )),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(format!(
+        err(err) if err.kind() == std::io::ErrorKind::NotFound => ok(()),
+        err(err) => err(format!(
             "cannot inspect Parquet shard destination {}: {err}",
             path.display()
         )),
     }
 }
 
-fn verify_existing_part_unchanged(part: &ExistingPart) -> Result<(), String> {
+fn verify_existing_part_unchanged(&ExistingPart part) -> result<(), text> {
     let loaded = load_existing_part(part.path.clone())?;
     if loaded.index != part.index
         || loaded.inputs != part.inputs
         || loaded.schema != part.schema
         || loaded.size != part.size
     {
-        return Err(format!(
+        return err(format!(
             "Parquet shard {} changed while planning its replacement",
             part.path.display()
         ));
     }
-    Ok(())
+    ok(())
 }
 
-fn claim_rewrite_transaction(shards_root: &Path) -> Result<PathBuf, String> {
+fn claim_rewrite_transaction(&Path shards_root) -> result<PathBuf, text> {
     for attempt in 0..32_u32 {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -885,7 +886,7 @@ fn claim_rewrite_transaction(shards_root: &Path) -> Result<PathBuf, String> {
             std::process::id()
         ));
         match fs::create_dir(&path) {
-            Ok(()) => {
+            ok(()) => {
                 fs::create_dir(path.join(REWRITE_STAGED_DIRECTORY)).map_err(|err| {
                     format!(
                         "cannot create Parquet rewrite staging directory {}: {err}",
@@ -900,24 +901,24 @@ fn claim_rewrite_transaction(shards_root: &Path) -> Result<PathBuf, String> {
                 })?;
                 sync_directory(&path)?;
                 sync_directory(shards_root)?;
-                return Ok(path);
+                return ok(path);
             }
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(err) => {
-                return Err(format!(
+            err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            err(err) => {
+                return err(format!(
                     "cannot create Parquet rewrite transaction {}: {err}",
                     path.display()
                 ));
             }
         }
     }
-    Err(format!(
+    err(format!(
         "cannot claim a Parquet rewrite transaction in {}",
         shards_root.display()
     ))
 }
 
-fn write_rewrite_journal(path: &Path, journal: &RewriteJournal) -> Result<(), String> {
+fn write_rewrite_journal(&Path path, &RewriteJournal journal) -> result<(), text> {
     let contents = block_on(records::rv_journal(
         REWRITE_JOURNAL_VERSION.to_owned(),
         journal.phase == RewritePhase::Ready,
@@ -929,7 +930,7 @@ fn write_rewrite_journal(path: &Path, journal: &RewriteJournal) -> Result<(), St
     sync_directory(path)
 }
 
-fn read_rewrite_journal(path: &Path) -> Result<RewriteJournal, String> {
+fn read_rewrite_journal(&Path path) -> result<RewriteJournal, text> {
     require_normal_directory(path, "Parquet rewrite transaction")?;
     let journal_path = path.join(REWRITE_JOURNAL_FILE);
     require_regular_file(&journal_path, "Parquet rewrite journal")?;
@@ -945,17 +946,17 @@ fn read_rewrite_journal(path: &Path) -> Result<RewriteJournal, String> {
             journal_path.display()
         )
     })?;
-    if value.get("schema_version").and_then(Value::as_str) != Some(REWRITE_JOURNAL_VERSION) {
-        return Err(format!(
+    if value.get("schema_version").and_then(Value::as_str) != some(REWRITE_JOURNAL_VERSION) {
+        return err(format!(
             "unsupported Parquet rewrite journal {}",
             journal_path.display()
         ));
     }
     let phase = match value.get("phase").and_then(Value::as_str) {
-        Some("preparing") => RewritePhase::Preparing,
-        Some("ready") => RewritePhase::Ready,
+        some("preparing") => RewritePhase::Preparing,
+        some("ready") => RewritePhase::Ready,
         _ => {
-            return Err(format!(
+            return err(format!(
                 "Parquet rewrite journal {} has an invalid phase",
                 journal_path.display()
             ));
@@ -963,20 +964,20 @@ fn read_rewrite_journal(path: &Path) -> Result<RewriteJournal, String> {
     };
     let old_parts = rewrite_journal_part_names(&value, "old_parts", &journal_path)?;
     let new_parts = rewrite_journal_part_names(&value, "new_parts", &journal_path)?;
-    if old_parts.is_empty() {
-        return Err(format!(
+    if is_empty(old_parts) {
+        return err(format!(
             "Parquet rewrite journal {} must name at least one old part",
             journal_path.display()
         ));
     }
     let old_set = old_parts.iter().collect::<HashSet<_>>();
     if new_parts.iter().any(|name| old_set.contains(name)) {
-        return Err(format!(
+        return err(format!(
             "Parquet rewrite journal {} reuses a part name",
             journal_path.display()
         ));
     }
-    Ok(RewriteJournal {
+    ok(RewriteJournal {
         phase,
         old_parts,
         new_parts,
@@ -984,15 +985,15 @@ fn read_rewrite_journal(path: &Path) -> Result<RewriteJournal, String> {
 }
 
 fn rewrite_journal_part_names(
-    value: &Value,
-    key: &str,
-    path: &Path,
-) -> Result<Vec<String>, String> {
+    &Value value,
+    &str key,
+    &Path path,
+) -> result<list<text>, text> {
     let values = value
         .get(key)
         .and_then(Value::as_array)
         .ok_or_else(|| format!("Parquet rewrite journal {} lacks {key}", path.display()))?;
-    let mut names = Vec::with_capacity(values.len());
+    let mut names = Vec::with_capacity(len(values));
     let mut seen = HashSet::new();
     for value in values {
         let name = value.as_str().ok_or_else(|| {
@@ -1001,18 +1002,18 @@ fn rewrite_journal_part_names(
                 path.display()
             )
         })?;
-        if parse_part_index(OsStr::new(name)).is_none() || !seen.insert(name.to_string()) {
-            return Err(format!(
+        if is_none(parse_part_index(OsStr::new(name))) || !seen.insert(name.to_string()) {
+            return err(format!(
                 "Parquet rewrite journal {} has an invalid or duplicate part name {name:?}",
                 path.display()
             ));
         }
-        names.push(name.to_string());
+        push(names, name.to_string());
     }
-    Ok(names)
+    ok(names)
 }
 
-fn recover_rewrite_transactions(shards_root: &Path) -> Result<(), String> {
+fn recover_rewrite_transactions(&Path shards_root) -> result<(), text> {
     let mut transactions = fs::read_dir(shards_root)
         .map_err(|err| {
             format!(
@@ -1020,7 +1021,7 @@ fn recover_rewrite_transactions(shards_root: &Path) -> Result<(), String> {
                 shards_root.display()
             )
         })?
-        .collect::<Result<Vec<_>, _>>()
+        .collect::<result<list<_>, _>>()
         .map_err(|err| {
             format!(
                 "cannot inspect a Parquet rewrite transaction in {}: {err}",
@@ -1029,7 +1030,7 @@ fn recover_rewrite_transactions(shards_root: &Path) -> Result<(), String> {
         })?;
     transactions.sort_by_key(|entry| entry.file_name());
     for entry in transactions {
-        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+        let some(name) = entry.file_name().to_str().map(str::to_string) else {
             continue;
         };
         if !name.starts_with(REWRITE_TRANSACTION_PREFIX) {
@@ -1038,17 +1039,17 @@ fn recover_rewrite_transactions(shards_root: &Path) -> Result<(), String> {
         let path = entry.path();
         let journal_path = path.join(REWRITE_JOURNAL_FILE);
         match fs::symlink_metadata(&journal_path) {
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 recover_journal_less_transaction(shards_root, &path)?;
                 continue;
             }
-            Err(err) => {
-                return Err(format!(
+            err(err) => {
+                return err(format!(
                     "cannot inspect Parquet rewrite journal {}: {err}",
                     journal_path.display()
                 ));
             }
-            Ok(_) => {}
+            ok(_) => {}
         }
         let journal = read_rewrite_journal(&path)?;
         match journal.phase {
@@ -1058,7 +1059,7 @@ fn recover_rewrite_transactions(shards_root: &Path) -> Result<(), String> {
             RewritePhase::Ready => finish_rewrite_transaction(shards_root, &path)?,
         }
     }
-    Ok(())
+    ok(())
 }
 
 /// Removes a rewrite claim that was interrupted before its initial preparing
@@ -1066,7 +1067,7 @@ fn recover_rewrite_transactions(shards_root: &Path) -> Result<(), String> {
 /// written, but keep recovery deliberately conservative: staged/retired data,
 /// symlinks, and unrecognized transaction entries make the state ambiguous and
 /// must be inspected by an operator instead of being deleted automatically.
-fn recover_journal_less_transaction(shards_root: &Path, transaction: &Path) -> Result<(), String> {
+fn recover_journal_less_transaction(&Path shards_root, &Path transaction) -> result<(), text> {
     require_normal_directory(transaction, "Parquet rewrite transaction")?;
     let mut entries = fs::read_dir(transaction)
         .map_err(|err| {
@@ -1075,7 +1076,7 @@ fn recover_journal_less_transaction(shards_root: &Path, transaction: &Path) -> R
                 transaction.display()
             )
         })?
-        .collect::<Result<Vec<_>, _>>()
+        .collect::<result<list<_>, _>>()
         .map_err(|err| {
             format!(
                 "cannot inspect an entry in journal-less Parquet rewrite {}: {err}",
@@ -1099,29 +1100,29 @@ fn recover_journal_less_transaction(shards_root: &Path, transaction: &Path) -> R
                     path.display()
                 )
             })?;
-            if contents.next().transpose().map_err(|err| {
+            if is_some(contents.next().transpose().map_err(|err| {
                 format!(
                     "cannot inspect an entry in journal-less Parquet rewrite directory {}: {err}",
                     path.display()
                 )
-            })?.is_some()
+            })?)
             {
-                return Err(format!(
+                return err(format!(
                     "journal-less Parquet rewrite {} contains staged or retired data",
                     transaction.display()
                 ));
             }
-            empty_directories.push(path);
+            push(empty_directories, path);
             continue;
         }
 
         if rewrite_journal_partial_name(&name) {
             require_regular_file(&path, "partial Parquet rewrite journal")?;
-            journal_partials.push(path);
+            push(journal_partials, path);
             continue;
         }
 
-        return Err(format!(
+        return err(format!(
             "journal-less Parquet rewrite {} contains unrecognized entry {:?}",
             transaction.display(),
             name
@@ -1155,36 +1156,36 @@ fn recover_journal_less_transaction(shards_root: &Path, transaction: &Path) -> R
     sync_directory(shards_root)
 }
 
-fn rewrite_journal_partial_name(name: &OsStr) -> bool {
-    let Some(name) = name.to_str() else {
+fn rewrite_journal_partial_name(&OsStr name) -> bool {
+    let some(name) = name.to_str() else {
         return false;
     };
     let prefix = format!(".{REWRITE_JOURNAL_FILE}.");
-    let Some(identity) = name
+    let some(identity) = name
         .strip_prefix(&prefix)
         .and_then(|tail| tail.strip_suffix(".partial"))
     else {
         return false;
     };
-    let Some((process_id, nonce)) = identity.split_once('.') else {
+    let some((process_id, nonce)) = identity.split_once('.') else {
         return false;
     };
-    !process_id.is_empty()
+    !is_empty(process_id)
         && process_id.bytes().all(|byte| byte.is_ascii_digit())
-        && !nonce.is_empty()
+        && !is_empty(nonce)
         && nonce.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 fn rollback_preparing_transaction(
-    shards_root: &Path,
-    transaction: &Path,
-    journal: &RewriteJournal,
-) -> Result<(), String> {
+    &Path shards_root,
+    &Path transaction,
+    &RewriteJournal journal,
+) -> result<(), text> {
     for name in &journal.new_parts {
         let part = shards_root.join(name);
         let sidecar = part_sidecar_path(&part);
-        if fs::symlink_metadata(&part).is_ok() || fs::symlink_metadata(&sidecar).is_ok() {
-            return Err(format!(
+        if is_ok(fs::symlink_metadata(&part)) || is_ok(fs::symlink_metadata(&sidecar)) {
+            return err(format!(
                 "preparing Parquet rewrite {} unexpectedly published {name}",
                 transaction.display()
             ));
@@ -1200,10 +1201,10 @@ fn rollback_preparing_transaction(
     sync_directory(shards_root)
 }
 
-fn finish_rewrite_transaction(shards_root: &Path, transaction: &Path) -> Result<(), String> {
+fn finish_rewrite_transaction(&Path shards_root, &Path transaction) -> result<(), text> {
     let journal = read_rewrite_journal(transaction)?;
     if journal.phase != RewritePhase::Ready {
-        return Err(format!(
+        return err(format!(
             "Parquet rewrite {} is not ready to publish",
             transaction.display()
         ));
@@ -1220,7 +1221,7 @@ fn finish_rewrite_transaction(shards_root: &Path, transaction: &Path) -> Result<
             let staged = staged_root.join(name);
             load_existing_part(staged)
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<result<list<_>, _>>()?;
 
     // Validate every replacement before publishing even one of them. A broken
     // multi-part staging set therefore cannot become partially visible.
@@ -1236,7 +1237,7 @@ fn finish_rewrite_transaction(shards_root: &Path, transaction: &Path) -> Result<
             || published.schema != staged_part.schema
             || published.size != staged_part.size
         {
-            return Err(format!(
+            return err(format!(
                 "published Parquet rewrite part {} does not match its verified staging file",
                 destination.display()
             ));
@@ -1256,14 +1257,14 @@ fn finish_rewrite_transaction(shards_root: &Path, transaction: &Path) -> Result<
     sync_directory(shards_root)
 }
 
-fn publish_transaction_file(staged: &Path, destination: &Path) -> Result<(), String> {
+fn publish_transaction_file(&Path staged, &Path destination) -> result<(), text> {
     require_regular_file(staged, "staged Parquet rewrite file")?;
     match fs::symlink_metadata(destination) {
-        Ok(metadata) if !metadata.file_type().is_file() => Err(format!(
+        ok(metadata) if !metadata.file_type().is_file() => err(format!(
             "Parquet rewrite destination {} is not a regular file",
             destination.display()
         )),
-        Ok(_) => {
+        ok(_) => {
             let staged_size = fs::metadata(staged)
                 .map_err(|err| format!("cannot inspect {}: {err}", staged.display()))?
                 .len();
@@ -1271,14 +1272,14 @@ fn publish_transaction_file(staged: &Path, destination: &Path) -> Result<(), Str
                 .map_err(|err| format!("cannot inspect {}: {err}", destination.display()))?
                 .len();
             if staged_size != destination_size || file_sha1(staged)? != file_sha1(destination)? {
-                return Err(format!(
+                return err(format!(
                     "Parquet rewrite destination {} conflicts with the verified transaction",
                     destination.display()
                 ));
             }
-            Ok(())
+            ok(())
         }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+        err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             fs::hard_link(staged, destination).map_err(|err| {
                 format!(
                     "cannot publish Parquet rewrite file {}: {err}",
@@ -1286,7 +1287,7 @@ fn publish_transaction_file(staged: &Path, destination: &Path) -> Result<(), Str
                 )
             })
         }
-        Err(err) => Err(format!(
+        err(err) => err(format!(
             "cannot inspect Parquet rewrite destination {}: {err}",
             destination.display()
         )),
@@ -1294,14 +1295,14 @@ fn publish_transaction_file(staged: &Path, destination: &Path) -> Result<(), Str
 }
 
 fn retire_transaction_part(
-    shards_root: &Path,
-    retired_root: &Path,
-    name: &str,
-) -> Result<(), String> {
+    &Path shards_root,
+    &Path retired_root,
+    &str name,
+) -> result<(), text> {
     let active = shards_root.join(name);
     let retired = retired_root.join(name);
-    let active_exists = fs::symlink_metadata(&active).is_ok();
-    let retired_exists = fs::symlink_metadata(&retired).is_ok();
+    let active_exists = is_ok(fs::symlink_metadata(&active));
+    let retired_exists = is_ok(fs::symlink_metadata(&retired));
     match (active_exists, retired_exists) {
         (true, false) => {
             load_existing_part(active.clone())?;
@@ -1316,12 +1317,12 @@ fn retire_transaction_part(
         }
         (false, true) => {}
         (true, true) => {
-            return Err(format!(
+            return err(format!(
                 "superseded Parquet shard {name} exists in both active and retired locations"
             ));
         }
         (false, false) => {
-            return Err(format!(
+            return err(format!(
                 "superseded Parquet shard {name} is missing from its rewrite transaction"
             ));
         }
@@ -1329,8 +1330,8 @@ fn retire_transaction_part(
 
     let active_sidecar = part_sidecar_path(&active);
     let retired_sidecar = part_sidecar_path(&retired);
-    let active_sidecar_exists = fs::symlink_metadata(&active_sidecar).is_ok();
-    let retired_sidecar_exists = fs::symlink_metadata(&retired_sidecar).is_ok();
+    let active_sidecar_exists = is_ok(fs::symlink_metadata(&active_sidecar));
+    let retired_sidecar_exists = is_ok(fs::symlink_metadata(&retired_sidecar));
     match (active_sidecar_exists, retired_sidecar_exists) {
         (true, false) => {
             require_regular_file(&active_sidecar, "superseded Parquet shard manifest")?;
@@ -1345,12 +1346,12 @@ fn retire_transaction_part(
         }
         (false, true) => {}
         (true, true) => {
-            return Err(format!(
+            return err(format!(
                 "superseded Parquet shard manifest {name} exists in both active and retired locations"
             ));
         }
         (false, false) => {
-            return Err(format!(
+            return err(format!(
                 "superseded Parquet shard manifest {name} is missing from its rewrite transaction"
             ));
         }
@@ -1358,35 +1359,35 @@ fn retire_transaction_part(
     load_existing_part(retired).map(|_| ())
 }
 
-fn part_file_name(path: &Path) -> Result<String, String> {
+fn part_file_name(&Path path) -> result<text, text> {
     path.file_name()
         .and_then(OsStr::to_str)
-        .filter(|name| parse_part_index(OsStr::new(name)).is_some())
+        .filter(|name| is_some(parse_part_index(OsStr::new(name))))
         .map(str::to_string)
         .ok_or_else(|| format!("invalid Parquet shard filename {}", path.display()))
 }
 
 /// Loads and strongly verifies every existing shard and returns an efficient
 /// export-fingerprint lookup for sync reruns after loose files were removed.
-pub fn load_verified_shard_index(parquet_root: &Path) -> Result<VerifiedShardIndex, String> {
+pub fn load_verified_shard_index(&Path parquet_root) -> result<VerifiedShardIndex, text> {
     let shards_root = shard_output_directory(parquet_root);
     match fs::symlink_metadata(&shards_root) {
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(VerifiedShardIndex::default());
+        err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return ok(VerifiedShardIndex::default());
         }
-        Err(err) => {
-            return Err(format!(
+        err(err) => {
+            return err(format!(
                 "cannot inspect Parquet shard directory {}: {err}",
                 shards_root.display()
             ));
         }
-        Ok(metadata) if !metadata.is_dir() || metadata.file_type().is_symlink() => {
-            return Err(format!(
+        ok(metadata) if !metadata.is_dir() || metadata.file_type().is_symlink() => {
+            return err(format!(
                 "Parquet shard path {} is not a safe directory",
                 shards_root.display()
             ));
         }
-        Ok(_) => {}
+        ok(_) => {}
     }
     let _lock = acquire_shard_lock(&shards_root)?;
     recover_rewrite_transactions(&shards_root)?;
@@ -1395,7 +1396,7 @@ pub fn load_verified_shard_index(parquet_root: &Path) -> Result<VerifiedShardInd
     let mut stable_candidates = HashSet::new();
     let mut stable_exports = HashMap::new();
     let mut indexed_parts = Vec::new();
-    let mut active_rows: HashMap<LogicalRepositoryKey, (u64, usize)> = HashMap::new();
+    let mut active_rows: HashMap<LogicalRepositoryKey, (int, usize)> = HashMap::new();
     let mut exact_fingerprints = HashSet::new();
     for part in load_existing_parts(&shards_root)? {
         let reference = VerifiedShardReference {
@@ -1424,16 +1425,16 @@ pub fn load_verified_shard_index(parquet_root: &Path) -> Result<VerifiedShardInd
             }
         }
         for input in &part.inputs {
-            let Some(fingerprint) = input.export_fingerprint.as_deref() else {
+            let some(fingerprint) = input.export_fingerprint.as_deref() else {
                 continue;
             };
             if !exact_fingerprints.insert(fingerprint.to_string()) {
-                return Err(format!(
+                return err(format!(
                     "export fingerprint {fingerprint} occurs in more than one Parquet shard"
                 ));
             }
         }
-        indexed_parts.push((part, reference, stable_part_exports));
+        push(indexed_parts, (part, reference, stable_part_exports));
     }
 
     for (part, reference, stable_part_exports) in indexed_parts {
@@ -1443,13 +1444,13 @@ pub fn load_verified_shard_index(parquet_root: &Path) -> Result<VerifiedShardInd
             .collect::<HashMap<_, _>>();
         for (row_index, input) in part.inputs.into_iter().enumerate() {
             let stable = stable_by_row.get(&row_index);
-            if let Some(stable) = stable
+            if let some(stable) = stable
                 && active_rows.get(&stable.candidate.logical_repository_key())
-                    != Some(&(part.index, row_index))
+                    != some(&(part.index, row_index))
             {
                 continue;
             }
-            if let Some(stable) = stable {
+            if let some(stable) = stable {
                 logical_repositories.insert(stable.candidate.logical_repository_key());
                 stable_candidates.insert(stable.candidate.clone());
                 let key = StableResumeExportKey {
@@ -1463,13 +1464,13 @@ pub fn load_verified_shard_index(parquet_root: &Path) -> Result<VerifiedShardInd
                     },
                 );
             }
-            let Some(fingerprint) = input.export_fingerprint else {
+            let some(fingerprint) = input.export_fingerprint else {
                 continue;
             };
             exports.insert(fingerprint, reference.clone());
         }
     }
-    Ok(VerifiedShardIndex {
+    ok(VerifiedShardIndex {
         exports,
         logical_repositories,
         stable_candidates,
@@ -1479,29 +1480,29 @@ pub fn load_verified_shard_index(parquet_root: &Path) -> Result<VerifiedShardInd
 
 /// Returns whether the dataset has any per-repository Parquet files waiting to
 /// be packed. This only walks directory entries; it does not open or hash parts.
-pub fn has_loose_parquet_files(parquet_root: &Path) -> Result<bool, String> {
+pub fn has_loose_parquet_files(&Path parquet_root) -> result<bool, text> {
     match fs::symlink_metadata(parquet_root) {
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(err) => {
-            return Err(format!(
+        err(err) if err.kind() == std::io::ErrorKind::NotFound => return ok(false),
+        err(err) => {
+            return err(format!(
                 "cannot inspect Parquet dataset root {}: {err}",
                 parquet_root.display()
             ));
         }
-        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
-            return Err(format!(
+        ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            return err(format!(
                 "Parquet dataset root {} is not a safe directory",
                 parquet_root.display()
             ));
         }
-        Ok(_) => {}
+        ok(_) => {}
     }
     let mut inputs = Vec::new();
     collect_input_paths(parquet_root, &mut inputs)?;
-    Ok(!inputs.is_empty())
+    ok(!is_empty(inputs))
 }
 
-fn manifest_input(input: &InputFile) -> ManifestInput {
+fn manifest_input(&InputFile input) -> ManifestInput {
     ManifestInput {
         logical_id: input.logical_id.clone(),
         export_fingerprint: input.export_fingerprint.clone(),
@@ -1511,14 +1512,14 @@ fn manifest_input(input: &InputFile) -> ManifestInput {
     }
 }
 
-fn input_dedupe_id(input: &InputFile) -> String {
+fn input_dedupe_id(&InputFile input) -> text {
     input.export_fingerprint.as_ref().map_or_else(
         || format!("row:{}", input.logical_id),
         |value| format!("export:{value}"),
     )
 }
 
-fn manifest_dedupe_id(input: &ManifestInput) -> String {
+fn manifest_dedupe_id(&ManifestInput input) -> text {
     input.export_fingerprint.as_ref().map_or_else(
         || format!("row:{}", input.logical_id),
         |value| format!("export:{value}"),
@@ -1526,28 +1527,28 @@ fn manifest_dedupe_id(input: &ManifestInput) -> String {
 }
 
 struct PublishedPart {
-    size: u64,
-    inputs_removed: bool,
+    int size,
+    bool inputs_removed,
 }
 
 fn publish_part(
-    loose_root: &Path,
-    shards_root: &Path,
-    index: u64,
-    inputs: &[InputFile],
-    options: ShardOptions,
-) -> Result<PublishedPart, String> {
+    &Path loose_root,
+    &Path shards_root,
+    int index,
+    &[InputFile] inputs,
+    ShardOptions options,
+) -> result<PublishedPart, text> {
     let part_path = shards_root.join(format!("{PART_PREFIX}{index:05}{PART_SUFFIX}"));
     match fs::symlink_metadata(&part_path) {
-        Ok(_) => {
-            return Err(format!(
+        ok(_) => {
+            return err(format!(
                 "refusing to replace immutable Parquet shard {}",
                 part_path.display()
             ));
         }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(err) => {
-            return Err(format!(
+        err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        err(err) => {
+            return err(format!(
                 "cannot inspect Parquet shard destination {}: {err}",
                 part_path.display()
             ));
@@ -1576,7 +1577,7 @@ fn publish_part(
 
     for input in inputs {
         if file_sha1(&input.path)? != input.sha1 {
-            return Err(format!(
+            return err(format!(
                 "per-repository Parquet file changed while sharding: {}",
                 input.path.display()
             ));
@@ -1589,7 +1590,7 @@ fn publish_part(
             )
         })?;
         if file_sha1(&input.path)? != input.sha1 {
-            return Err(format!(
+            return err(format!(
                 "per-repository Parquet file changed while sharding: {}",
                 input.path.display()
             ));
@@ -1605,21 +1606,21 @@ fn publish_part(
             remove_verified_input(loose_root, input)?;
         }
     }
-    Ok(PublishedPart {
+    ok(PublishedPart {
         size,
         inputs_removed: options.remove_inputs,
     })
 }
 
-fn embedded_manifest(inputs: &[InputFile], target_bytes: u64) -> Result<String, String> {
-    let records = inputs.iter().map(manifest_input).collect::<Vec<_>>();
+fn embedded_manifest(&[InputFile] inputs, int target_bytes) -> result<text, text> {
+    let records = inputs.iter().map(manifest_input).collect::<list<_>>();
     embedded_manifest_from_records(&records, target_bytes)
 }
 
 fn embedded_manifest_from_records(
-    inputs: &[ManifestInput],
-    target_bytes: u64,
-) -> Result<String, String> {
+    &[ManifestInput] inputs,
+    int target_bytes,
+) -> result<text, text> {
     let inputs = inputs
         .iter()
         .map(|input| records::rv_Input {
@@ -1638,7 +1639,7 @@ fn embedded_manifest_from_records(
     .map_err(|err| format!("cannot encode embedded Parquet shard manifest: {err}"))
 }
 
-fn load_existing_parts(parquet_root: &Path) -> Result<Vec<ExistingPart>, String> {
+fn load_existing_parts(&Path parquet_root) -> result<list<ExistingPart>, text> {
     let mut paths = Vec::new();
     for entry in fs::read_dir(parquet_root).map_err(|err| {
         format!(
@@ -1653,15 +1654,15 @@ fn load_existing_parts(parquet_root: &Path) -> Result<Vec<ExistingPart>, String>
             )
         })?;
         let name = entry.file_name();
-        if parse_part_index(&name).is_some() {
-            paths.push(entry.path());
+        if is_some(parse_part_index(&name)) {
+            push(paths, entry.path());
         }
     }
     paths.sort();
     paths.into_iter().map(load_existing_part).collect()
 }
 
-fn load_existing_part(path: PathBuf) -> Result<ExistingPart, String> {
+fn load_existing_part(PathBuf path) -> result<ExistingPart, text> {
     require_regular_file(&path, "Parquet shard")?;
     let index = parse_part_index(path.file_name().unwrap_or_default())
         .ok_or_else(|| format!("invalid Parquet shard filename {}", path.display()))?;
@@ -1673,8 +1674,8 @@ fn load_existing_part(path: PathBuf) -> Result<ExistingPart, String> {
         )
     })?;
     let inputs = parse_embedded_manifest(embedded, &path)?;
-    if reader.rows() != inputs.len() as u64 {
-        return Err(format!(
+    if reader.rows() != len(inputs) as int {
+        return err(format!(
             "Parquet shard {} row count does not match its embedded manifest",
             path.display()
         ));
@@ -1686,27 +1687,27 @@ fn load_existing_part(path: PathBuf) -> Result<ExistingPart, String> {
 
     let sidecar = part_sidecar_path(&path);
     match fs::symlink_metadata(&sidecar) {
-        Ok(metadata) if !metadata.file_type().is_file() => {
-            return Err(format!(
+        ok(metadata) if !metadata.file_type().is_file() => {
+            return err(format!(
                 "Parquet shard manifest {} is not a regular file",
                 sidecar.display()
             ));
         }
-        Ok(_) => verify_part_sidecar(&path, embedded)?,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+        ok(_) => verify_part_sidecar(&path, embedded)?,
+        err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             validate_recovery_inputs(&path, &inputs)?;
             validate_part_rows(&path, &inputs)?;
             let sha1 = file_sha1(&path)?;
             write_part_sidecar(&path, embedded, size, &sha1)?;
         }
-        Err(err) => {
-            return Err(format!(
+        err(err) => {
+            return err(format!(
                 "cannot inspect Parquet shard manifest {}: {err}",
                 sidecar.display()
             ));
         }
     }
-    Ok(ExistingPart {
+    ok(ExistingPart {
         index,
         path,
         inputs,
@@ -1715,15 +1716,15 @@ fn load_existing_part(path: PathBuf) -> Result<ExistingPart, String> {
     })
 }
 
-fn parse_embedded_manifest(raw: &str, path: &Path) -> Result<Vec<ManifestInput>, String> {
+fn parse_embedded_manifest(&str raw, &Path path) -> result<list<ManifestInput>, text> {
     let value: Value = metadata::parse(raw.as_bytes().to_vec()).map_err(|err| {
         format!(
             "invalid embedded manifest in Parquet shard {}: {err}",
             path.display()
         )
     })?;
-    if value.get("schema_version").and_then(Value::as_str) != Some(EMBEDDED_MANIFEST_VERSION) {
-        return Err(format!(
+    if value.get("schema_version").and_then(Value::as_str) != some(EMBEDDED_MANIFEST_VERSION) {
+        return err(format!(
             "unsupported embedded manifest in Parquet shard {}",
             path.display()
         ));
@@ -1732,8 +1733,8 @@ fn parse_embedded_manifest(raw: &str, path: &Path) -> Result<Vec<ManifestInput>,
         .get("inputs")
         .and_then(Value::as_array)
         .ok_or_else(|| format!("missing input list in Parquet shard {}", path.display()))?;
-    if values.is_empty() {
-        return Err(format!(
+    if is_empty(values) {
+        return err(format!(
             "Parquet shard {} contains no inputs",
             path.display()
         ));
@@ -1742,9 +1743,9 @@ fn parse_embedded_manifest(raw: &str, path: &Path) -> Result<Vec<ManifestInput>,
         .iter()
         .map(|value| {
             let source_sha1 = required_json_string(value, "source_sha1", path)?;
-            if source_sha1.len() != 40 || !source_sha1.bytes().all(|byte| byte.is_ascii_hexdigit())
+            if len(source_sha1) != 40 || !source_sha1.bytes().all(|byte| byte.is_ascii_hexdigit())
             {
-                return Err(format!(
+                return err(format!(
                     "invalid source_sha1 in Parquet shard manifest {}",
                     path.display()
                 ));
@@ -1760,17 +1761,17 @@ fn parse_embedded_manifest(raw: &str, path: &Path) -> Result<Vec<ManifestInput>,
                 })?;
             let source_path = required_json_string(value, "source_path", path)?;
             let relative_path = Path::new(source_path);
-            if relative_path.components().next().is_none()
+            if is_none(relative_path.components().next())
                 || relative_path
                     .components()
                     .any(|component| !matches!(component, std::path::Component::Normal(_)))
             {
-                return Err(format!(
+                return err(format!(
                     "unsafe source_path in Parquet shard manifest {}",
                     path.display()
                 ));
             }
-            Ok(ManifestInput {
+            ok(ManifestInput {
                 logical_id: required_json_string(value, "logical_id", path)?.to_string(),
                 export_fingerprint: value
                     .get("export_fingerprint")
@@ -1784,7 +1785,7 @@ fn parse_embedded_manifest(raw: &str, path: &Path) -> Result<Vec<ManifestInput>,
         .collect()
 }
 
-fn validate_recovery_inputs(part_path: &Path, expected: &[ManifestInput]) -> Result<(), String> {
+fn validate_recovery_inputs(&Path part_path, &[ManifestInput] expected) -> result<(), text> {
     let dataset_root = part_path
         .parent()
         .and_then(Path::parent)
@@ -1800,7 +1801,7 @@ fn validate_recovery_inputs(part_path: &Path, expected: &[ManifestInput]) -> Res
             )
         })?;
         if manifest_input(&inspected) != *input {
-            return Err(format!(
+            return err(format!(
                 "cannot recover checksum manifest for {} because source input {} changed",
                 part_path.display(),
                 source.display()
@@ -1812,29 +1813,29 @@ fn validate_recovery_inputs(part_path: &Path, expected: &[ManifestInput]) -> Res
             .transpose()?
             .is_some_and(|record| record.same_data(&verified));
         if !matches {
-            return Err(format!(
+            return err(format!(
                 "cannot recover checksum manifest for {} because its complete row data does not match the verified source inputs",
                 part_path.display()
             ));
         }
     }
-    if actual.next().transpose()?.is_some() {
-        return Err(format!(
+    if is_some(actual.next().transpose()?) {
+        return err(format!(
             "unexpected extra Parquet row in {}",
             part_path.display()
         ));
     }
-    Ok(())
+    ok(())
 }
 
-fn required_json_string<'a>(value: &'a Value, key: &str, path: &Path) -> Result<&'a str, String> {
+fn required_json_string<'a>(&'a Value value, &str key, &Path path) -> result<&'a str, text> {
     value
         .get(key)
         .and_then(Value::as_str)
         .ok_or_else(|| format!("missing {key} in Parquet shard manifest {}", path.display()))
 }
 
-fn validate_part_rows(path: &Path, expected: &[ManifestInput]) -> Result<(), String> {
+fn validate_part_rows(&Path path, &[ManifestInput] expected) -> result<(), text> {
     let mut rows = open_records(path)?;
     for input in expected {
         let record = rows
@@ -1842,29 +1843,29 @@ fn validate_part_rows(path: &Path, expected: &[ManifestInput]) -> Result<(), Str
             .transpose()?
             .ok_or("missing Parquet shard row")?;
         if logical_row_id(&record, path)? != input.logical_id {
-            return Err(format!(
+            return err(format!(
                 "Parquet shard {} rows do not match its embedded manifest",
                 path.display()
             ));
         }
     }
-    if rows.next().transpose()?.is_some() {
-        return Err(format!(
+    if is_some(rows.next().transpose()?) {
+        return err(format!(
             "unexpected extra Parquet row in {}",
             path.display()
         ));
     }
-    Ok(())
+    ok(())
 }
 
-fn open_records(path: &Path) -> Result<Reader, String> {
+fn open_records(&Path path) -> result<Reader, text> {
     Reader::open(path)
         .map_err(|err| format!("cannot inspect Parquet file {}: {err}", path.display()))
 }
 
-fn single(mut reader: Reader, path: &Path) -> Result<Record, String> {
+fn single(mut Reader reader, &Path path) -> result<Record, text> {
     if reader.rows() != 1 {
-        return Err(format!(
+        return err(format!(
             "Parquet file {} contains {} rows instead of one",
             path.display(),
             reader.rows()
@@ -1876,7 +1877,7 @@ fn single(mut reader: Reader, path: &Path) -> Result<Record, String> {
         .ok_or_else(|| format!("missing Parquet row in {}", path.display()))
 }
 
-fn read_single_record(path: &Path) -> Result<Record, String> {
+fn read_single_record(&Path path) -> result<Record, text> {
     single(open_records(path)?, path)
 }
 
@@ -1884,9 +1885,9 @@ fn read_single_record(path: &Path) -> Result<Record, String> {
 /// particular, this avoids materializing the potentially very large `files`
 /// and `api_metadata_json` columns while indexing legacy immutable shards.
 fn read_stable_part_exports(
-    path: &Path,
-    expected: &[ManifestInput],
-) -> Result<Vec<StablePartExport>, String> {
+    &Path path,
+    &[ManifestInput] expected,
+) -> result<list<StablePartExport>, text> {
     const IDENTITY_COLUMNS: &[&str] = &[
         "schema_version",
         "source",
@@ -1922,23 +1923,23 @@ fn read_stable_part_exports(
         })?;
         let repo_path = string_column_value(&batch, "repo_path", path)?;
         if repo_path != expected_repo_path {
-            return Err(format!(
+            return err(format!(
                 "Parquet shard {} row {row_index} repository {repo_path:?} does not match embedded source {:?}",
                 path.display(),
                 input.source_path
             ));
         }
 
-        let Some(fingerprint) = input.export_fingerprint.as_deref() else {
+        let some(fingerprint) = input.export_fingerprint.as_deref() else {
             continue;
         };
-        let Some(fingerprint_tail) = parquet_export_fingerprint_tail(fingerprint) else {
+        let some(fingerprint_tail) = parquet_export_fingerprint_tail(fingerprint) else {
             continue;
         };
-        let Some((stored_profile, _)) = fingerprint_tail.rsplit_once(':') else {
+        let some((stored_profile, _)) = fingerprint_tail.rsplit_once(':') else {
             continue;
         };
-        let Some((stored_commit, _)) = fingerprint
+        let some((stored_commit, _)) = fingerprint
             .strip_prefix("gitbox-parquet-v1:")
             .and_then(|value| value.split_once(':'))
         else {
@@ -1950,11 +1951,11 @@ fn read_stable_part_exports(
         }
         let commit_id = string_column_value(&batch, "commit_id", path)?;
         let filter_profile = string_column_value(&batch, "filter_profile", path)?;
-        let Some(row_profile) = stable_export_profile(filter_profile) else {
+        let some(row_profile) = stable_export_profile(filter_profile) else {
             continue;
         };
         if stored_commit != commit_id || stored_profile != row_profile {
-            return Err(format!(
+            return err(format!(
                 "Parquet shard {} row {row_index} is not bound to its embedded export fingerprint",
                 path.display()
             ));
@@ -1963,28 +1964,28 @@ fn read_stable_part_exports(
         let source = string_column_value(&batch, "source", path)?;
         let provider = string_column_value(&batch, "provider", path)?;
         let source_name = string_column_value(&batch, "source_name", path)?;
-        let Some(candidate) =
+        let some(candidate) =
             stable_resume_candidate_key(source, provider, source_name, repo_path, &row_profile)
         else {
             continue;
         };
-        stable.push(StablePartExport {
+        push(stable, StablePartExport {
             row_index: row_index - 1,
             candidate,
             commit_id: commit_id.to_ascii_lowercase(),
         });
     }
-    if row_index != expected.len() {
-        return Err(format!(
+    if row_index != len(expected) {
+        return err(format!(
             "Parquet shard {} has {row_index} rows but its embedded manifest has {} entries",
             path.display(),
             expected.len()
         ));
     }
-    Ok(stable)
+    ok(stable)
 }
 
-fn inspect_input(parquet_root: &Path, path: &Path) -> Result<InputFile, String> {
+fn inspect_input(&Path parquet_root, &Path path) -> result<InputFile, text> {
     require_regular_file(path, "per-repository Parquet input")?;
     let relative_path = path
         .strip_prefix(parquet_root)
@@ -2005,14 +2006,14 @@ fn inspect_input(parquet_root: &Path, path: &Path) -> Result<InputFile, String> 
     let schema = reader.schema();
     let batch = single(reader, path)?;
     let logical_id = logical_row_id(&batch, path)?;
-    let mut export_fingerprint = None;
-    let mut stable_snapshot = None;
-    if let Some(manifest) = &input_manifest {
+    let mut export_fingerprint = none();
+    let mut stable_snapshot = none();
+    if let some(manifest) = &input_manifest {
         validate_input_manifest_against_row(manifest, &batch, path, expected_repo_path)?;
-        export_fingerprint = Some(manifest.fingerprint.clone());
-        stable_snapshot = Some(stable_snapshot_identity(manifest, &batch, path)?);
+        export_fingerprint = some(manifest.fingerprint.clone());
+        stable_snapshot = some(stable_snapshot_identity(manifest, &batch, path)?);
     }
-    Ok(InputFile {
+    ok(InputFile {
         path: path.to_path_buf(),
         relative_path,
         sidecar_path: input_sidecar_path(path),
@@ -2026,10 +2027,10 @@ fn inspect_input(parquet_root: &Path, path: &Path) -> Result<InputFile, String> 
 }
 
 fn stable_snapshot_identity(
-    manifest: &InputManifest,
-    batch: &Record,
-    path: &Path,
-) -> Result<StableSnapshotIdentity, String> {
+    &InputManifest manifest,
+    &Record batch,
+    &Path path,
+) -> result<StableSnapshotIdentity, text> {
     let source = string_column_value(batch, "source", path)?;
     let provider = string_column_value(batch, "provider", path)?;
     let source_name = string_column_value(batch, "source_name", path)?;
@@ -2050,18 +2051,18 @@ fn stable_snapshot_identity(
             )
         })?;
     if manifest.commit_id != commit_id || !valid_sha1_hex(commit_id) {
-        return Err(format!(
+        return err(format!(
             "Parquet input {} export manifest has an invalid commit binding",
             path.display()
         ));
     }
-    Ok(StableSnapshotIdentity {
+    ok(StableSnapshotIdentity {
         candidate,
         commit_id: commit_id.to_ascii_lowercase(),
     })
 }
 
-fn logical_row_id(batch: &Record, path: &Path) -> Result<String, String> {
+fn logical_row_id(&Record batch, &Path path) -> result<text, text> {
     const IDENTITY_COLUMNS: &[&str] = &[
         "schema_version",
         "source",
@@ -2076,23 +2077,23 @@ fn logical_row_id(batch: &Record, path: &Path) -> Result<String, String> {
     hasher.update(b"gitbox.parquet-logical-row.v1\0");
     for name in IDENTITY_COLUMNS {
         let value = string_column_value(batch, name, path)?.as_bytes();
-        hasher.update((*name).len().to_be_bytes());
+        hasher.update(len((*name)).to_be_bytes());
         hasher.update(name.as_bytes());
-        hasher.update(value.len().to_be_bytes());
+        hasher.update(len(value).to_be_bytes());
         hasher.update(value);
     }
-    Ok(hasher.finish())
+    ok(hasher.finish())
 }
 
 fn validate_input_manifest_against_row(
-    manifest: &InputManifest,
-    batch: &Record,
-    path: &Path,
-    expected_repo_path: &str,
-) -> Result<(), String> {
+    &InputManifest manifest,
+    &Record batch,
+    &Path path,
+    &str expected_repo_path,
+) -> result<(), text> {
     let row_schema = string_column_value(batch, "schema_version", path)?;
     if row_schema != "gitbox.parquet.v1" {
-        return Err(format!(
+        return err(format!(
             "Parquet input {} has unsupported row schema {row_schema:?}",
             path.display()
         ));
@@ -2109,8 +2110,8 @@ fn validate_input_manifest_against_row(
             path.display()
         )
     })?;
-    if source.is_empty() || source_name.is_empty() || repo_path != expected_repo_path {
-        return Err(format!(
+    if is_empty(source) || is_empty(source_name) || repo_path != expected_repo_path {
+        return err(format!(
             "Parquet input {} repository row does not match its dataset path",
             path.display()
         ));
@@ -2128,55 +2129,55 @@ fn validate_input_manifest_against_row(
         fingerprint_tail.is_some_and(|(stored_commit, stored_profile, metadata_hash)| {
             stored_commit == commit_id
                 && stored_profile == fingerprint_profile
-                && metadata_hash.len() == 40
+                && len(metadata_hash) == 40
                 && metadata_hash.bytes().all(|byte| byte.is_ascii_hexdigit())
         });
     if manifest.commit_id != commit_id || !fingerprint_matches {
-        return Err(format!(
+        return err(format!(
             "Parquet input {} export manifest is not bound to its repository row",
             path.display()
         ));
     }
-    Ok(())
+    ok(())
 }
 
-fn parquet_export_fingerprint_tail(fingerprint: &str) -> Option<&str> {
+fn parquet_export_fingerprint_tail(&str fingerprint) -> option<&str> {
     let value = fingerprint.strip_prefix("gitbox-parquet-v1:")?;
     let (commit_id, tail) = value.split_once(':')?;
     if !valid_sha1_hex(commit_id) || !valid_parquet_fingerprint_tail(tail) {
-        return None;
+        return none();
     }
-    Some(tail)
+    some(tail)
 }
 
-fn valid_parquet_fingerprint_tail(tail: &str) -> bool {
-    let Some((profile, metadata_hash)) = tail.rsplit_once(':') else {
+fn valid_parquet_fingerprint_tail(&str tail) -> bool {
+    let some((profile, metadata_hash)) = tail.rsplit_once(':') else {
         return false;
     };
     valid_stable_export_profile(profile)
-        && metadata_hash.len() == 40
+        && len(metadata_hash) == 40
         && metadata_hash.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn stable_export_profile(filter_profile: &str) -> Option<String> {
+fn stable_export_profile(&str filter_profile) -> option<text> {
     if filter_profile == "all-text-v1" {
-        return Some("source-v1".to_string());
+        return some("source-v1".to_string());
     }
-    if let Some((base, digest)) = research_profile_parts(filter_profile)
+    if let some((base, digest)) = research_profile_parts(filter_profile)
         && base == "all-text-v1"
     {
-        return Some(format!("source-v1-research-v1-{digest}"));
+        return some(format!("source-v1-research-v1-{digest}"));
     }
     valid_stable_export_profile(filter_profile).then(|| filter_profile.to_string())
 }
 
-fn string_column_value<'a>(batch: &'a Record, name: &str, path: &Path) -> Result<&'a str, String> {
+fn string_column_value<'a>(&'a Record batch, &str name, &Path path) -> result<&'a str, text> {
     batch
         .text(name)
         .map_err(|err| format!("Parquet file {} {err}", path.display()))
 }
 
-fn collect_input_paths(directory: &Path, output: &mut Vec<PathBuf>) -> Result<(), String> {
+fn collect_input_paths(&Path directory, &mut list<PathBuf> output) -> result<(), text> {
     let mut entries = fs::read_dir(directory)
         .map_err(|err| {
             format!(
@@ -2184,7 +2185,7 @@ fn collect_input_paths(directory: &Path, output: &mut Vec<PathBuf>) -> Result<()
                 directory.display()
             )
         })?
-        .collect::<Result<Vec<_>, _>>()
+        .collect::<result<list<_>, _>>()
         .map_err(|err| {
             format!(
                 "cannot read Parquet directory {}: {err}",
@@ -2198,7 +2199,7 @@ fn collect_input_paths(directory: &Path, output: &mut Vec<PathBuf>) -> Result<()
         let metadata = fs::symlink_metadata(&path)
             .map_err(|err| format!("cannot inspect Parquet path {}: {err}", path.display()))?;
         if metadata.file_type().is_symlink() {
-            return Err(format!(
+            return err(format!(
                 "symbolic links are not allowed in the Parquet dataset: {}",
                 path.display()
             ));
@@ -2207,29 +2208,29 @@ fn collect_input_paths(directory: &Path, output: &mut Vec<PathBuf>) -> Result<()
             if !hidden_name(&name) {
                 collect_input_paths(&path, output)?;
             }
-        } else if metadata.is_file() && path.extension() == Some(OsStr::new("parquet")) {
-            output.push(path);
+        } else if metadata.is_file() && path.extension() == some(OsStr::new("parquet")) {
+            push(output, path);
         }
     }
-    Ok(())
+    ok(())
 }
 
-fn hidden_name(name: &OsStr) -> bool {
-    name.as_encoded_bytes().first() == Some(&b'.')
+fn hidden_name(&OsStr name) -> bool {
+    name.as_encoded_bytes().first() == some(&b'.')
 }
 
 fn verify_input_sidecar_if_present(
-    path: &Path,
-    size: u64,
-    sha1: &str,
-) -> Result<Option<InputManifest>, String> {
+    &Path path,
+    int size,
+    &str sha1,
+) -> result<option<InputManifest>, text> {
     let sidecar = input_sidecar_path(path);
     match fs::symlink_metadata(&sidecar) {
-        Ok(metadata) if !metadata.file_type().is_file() => Err(format!(
+        ok(metadata) if !metadata.file_type().is_file() => err(format!(
             "Parquet input manifest {} is not a regular file",
             sidecar.display()
         )),
-        Ok(_) => {
+        ok(_) => {
             let value: Value = metadata::parse(fs::read(&sidecar).map_err(|err| {
                 format!(
                     "cannot read Parquet input manifest {}: {err}",
@@ -2242,12 +2243,12 @@ fn verify_input_sidecar_if_present(
                     sidecar.display()
                 )
             })?;
-            let size_matches = value.get("output_size").and_then(Value::as_u64) == Some(size);
-            let digest_matches = value.get("output_sha1").and_then(Value::as_str) == Some(sha1);
+            let size_matches = value.get("output_size").and_then(Value::as_u64) == some(size);
+            let digest_matches = value.get("output_sha1").and_then(Value::as_str) == some(sha1);
             let version_matches = value.get("schema_version").and_then(Value::as_str)
-                == Some("gitbox.export-manifest.v2");
+                == some("gitbox.export-manifest.v2");
             if !version_matches || !size_matches || !digest_matches {
-                return Err(format!(
+                return err(format!(
                     "Parquet input {} does not match its export manifest",
                     path.display()
                 ));
@@ -2255,7 +2256,7 @@ fn verify_input_sidecar_if_present(
             let fingerprint = value
                 .get("fingerprint")
                 .and_then(Value::as_str)
-                .filter(|value| !value.is_empty())
+                .filter(|value| !is_empty(value))
                 .ok_or_else(|| {
                     format!(
                         "Parquet input manifest {} lacks a valid fingerprint",
@@ -2265,31 +2266,31 @@ fn verify_input_sidecar_if_present(
             let commit_id = value
                 .get("commit_id")
                 .and_then(Value::as_str)
-                .filter(|value| !value.is_empty())
+                .filter(|value| !is_empty(value))
                 .ok_or_else(|| {
                     format!(
                         "Parquet input manifest {} lacks a valid commit_id",
                         sidecar.display()
                     )
                 })?;
-            Ok(Some(InputManifest {
+            ok(some(InputManifest {
                 fingerprint: fingerprint.to_string(),
                 commit_id: commit_id.to_string(),
             }))
         }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(format!(
+        err(err) if err.kind() == std::io::ErrorKind::NotFound => ok(none()),
+        err(err) => err(format!(
             "cannot inspect Parquet input manifest {}: {err}",
             sidecar.display()
         )),
     }
 }
 
-fn remove_verified_input(parquet_root: &Path, input: &InputFile) -> Result<(), String> {
+fn remove_verified_input(&Path parquet_root, &InputFile input) -> result<(), text> {
     validate_input_containment(parquet_root, input)?;
     let input_identity = path_identity(&input.path, "per-repository Parquet input")?;
     if input_identity.size != input.size || file_sha1(&input.path)? != input.sha1 {
-        return Err(format!(
+        return err(format!(
             "refusing to remove changed Parquet input {}",
             input.path.display()
         ));
@@ -2304,7 +2305,7 @@ fn remove_verified_input(parquet_root: &Path, input: &InputFile) -> Result<(), S
     let quarantine = claim_input_quarantine(parent)?;
     if directory_identity(parent, "Parquet input parent")? != parent_identity {
         let _ = fs::remove_dir(&quarantine);
-        return Err(format!(
+        return err(format!(
             "refusing to remove {} because its parent directory changed",
             input.path.display()
         ));
@@ -2312,15 +2313,15 @@ fn remove_verified_input(parquet_root: &Path, input: &InputFile) -> Result<(), S
     let quarantined_input = quarantine.join("record.parquet");
     let quarantined_sidecar = quarantine.join("manifest.json");
 
-    if let Err(err) = fs::rename(&input.path, &quarantined_input) {
+    if let err(err) = fs::rename(&input.path, &quarantined_input) {
         let _ = fs::remove_dir(&quarantine);
-        return Err(format!(
+        return err(format!(
             "cannot quarantine sharded Parquet input {}: {err}",
             input.path.display()
         ));
     }
-    if let Err(err) = fs::rename(&input.sidecar_path, &quarantined_sidecar) {
-        return Err(restore_input_quarantine(
+    if let err(err) = fs::rename(&input.sidecar_path, &quarantined_sidecar) {
+        return err(restore_input_quarantine(
             input,
             &quarantine,
             &quarantined_input,
@@ -2331,25 +2332,25 @@ fn remove_verified_input(parquet_root: &Path, input: &InputFile) -> Result<(), S
 
     let validation = (|| {
         if directory_identity(parent, "Parquet input parent")? != parent_identity {
-            return Err("input parent directory changed during quarantine".to_string());
+            return err("input parent directory changed during quarantine".to_string());
         }
         require_normal_directory(&quarantine, "Parquet input deletion quarantine")?;
         if !path_identity(&quarantined_input, "quarantined Parquet input")?
             .same_file_object(&input_identity)
             || file_sha1(&quarantined_input)? != input.sha1
         {
-            return Err("Parquet input identity changed during quarantine".to_string());
+            return err("Parquet input identity changed during quarantine".to_string());
         }
         if !path_identity(&quarantined_sidecar, "quarantined input manifest")?
             .same_file_object(&sidecar_identity)
             || file_sha1(&quarantined_sidecar)? != sidecar_sha1
         {
-            return Err("Parquet input manifest changed during quarantine".to_string());
+            return err("Parquet input manifest changed during quarantine".to_string());
         }
-        Ok(())
+        ok(())
     })();
-    if let Err(reason) = validation {
-        return Err(restore_input_quarantine(
+    if let err(reason) = validation {
+        return err(restore_input_quarantine(
             input,
             &quarantine,
             &quarantined_input,
@@ -2379,17 +2380,17 @@ fn remove_verified_input(parquet_root: &Path, input: &InputFile) -> Result<(), S
     sync_directory(parent)
 }
 
-fn validate_input_containment(parquet_root: &Path, input: &InputFile) -> Result<(), String> {
+fn validate_input_containment(&Path parquet_root, &InputFile input) -> result<(), text> {
     require_normal_directory(parquet_root, "Parquet dataset root")?;
     let relative = Path::new(&input.relative_path);
-    if relative.components().next().is_none()
+    if is_none(relative.components().next())
         || relative
             .components()
             .any(|component| !matches!(component, std::path::Component::Normal(_)))
         || parquet_root.join(relative) != input.path
         || input_sidecar_path(&input.path) != input.sidecar_path
     {
-        return Err(format!(
+        return err(format!(
             "refusing to remove Parquet input outside its dataset root: {}",
             input.path.display()
         ));
@@ -2397,7 +2398,7 @@ fn validate_input_containment(parquet_root: &Path, input: &InputFile) -> Result<
     let mut current = parquet_root.to_path_buf();
     let component_count = relative.components().count();
     for (index, component) in relative.components().enumerate() {
-        current.push(component.as_os_str());
+        push(current, component.as_os_str());
         if index + 1 == component_count {
             require_regular_file(&current, "per-repository Parquet input")?;
         } else {
@@ -2407,7 +2408,7 @@ fn validate_input_containment(parquet_root: &Path, input: &InputFile) -> Result<
     require_regular_file(&input.sidecar_path, "Parquet input manifest")
 }
 
-fn claim_input_quarantine(parent: &Path) -> Result<PathBuf, String> {
+fn claim_input_quarantine(&Path parent) -> result<PathBuf, text> {
     for attempt in 0..32_u32 {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -2418,48 +2419,48 @@ fn claim_input_quarantine(parent: &Path) -> Result<PathBuf, String> {
             std::process::id()
         ));
         match fs::create_dir(&path) {
-            Ok(()) => return Ok(path),
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(err) => {
-                return Err(format!(
+            ok(()) => return ok(path),
+            err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            err(err) => {
+                return err(format!(
                     "cannot create Parquet input deletion quarantine {}: {err}",
                     path.display()
                 ));
             }
         }
     }
-    Err(format!(
+    err(format!(
         "cannot claim a unique Parquet input deletion quarantine in {}",
         parent.display()
     ))
 }
 
 fn restore_input_quarantine(
-    input: &InputFile,
-    quarantine: &Path,
-    quarantined_input: &Path,
-    quarantined_sidecar: &Path,
-    reason: &str,
-) -> String {
+    &InputFile input,
+    &Path quarantine,
+    &Path quarantined_input,
+    &Path quarantined_sidecar,
+    &str reason,
+) -> text {
     let mut restore_errors = Vec::new();
     if quarantined_input.exists()
         && !input.path.exists()
-        && let Err(err) = fs::rename(quarantined_input, &input.path)
+        && let err(err) = fs::rename(quarantined_input, &input.path)
     {
-        restore_errors.push(format!("record restore failed: {err}"));
+        push(restore_errors, format!("record restore failed: {err}"));
     }
     if quarantined_sidecar.exists()
         && !input.sidecar_path.exists()
-        && let Err(err) = fs::rename(quarantined_sidecar, &input.sidecar_path)
+        && let err(err) = fs::rename(quarantined_sidecar, &input.sidecar_path)
     {
-        restore_errors.push(format!("manifest restore failed: {err}"));
+        push(restore_errors, format!("manifest restore failed: {err}"));
     }
-    if let Err(err) = fs::remove_dir(quarantine)
+    if let err(err) = fs::remove_dir(quarantine)
         && err.kind() != std::io::ErrorKind::NotFound
     {
-        restore_errors.push(format!("quarantine cleanup failed: {err}"));
+        push(restore_errors, format!("quarantine cleanup failed: {err}"));
     }
-    if restore_errors.is_empty() {
+    if is_empty(restore_errors) {
         format!(
             "refusing to remove Parquet input {} because {reason}; the input was restored",
             input.path.display()
@@ -2474,7 +2475,7 @@ fn restore_input_quarantine(
     }
 }
 
-fn write_part_sidecar(path: &Path, embedded: &str, size: u64, sha1: &str) -> Result<(), String> {
+fn write_part_sidecar(&Path path, &str embedded, int size, &str sha1) -> result<(), text> {
     let sidecar = part_sidecar_path(path);
     let embedded_sha1 = sha1_bytes(embedded.as_bytes());
     let contents = block_on(records::rv_sidecar(
@@ -2483,7 +2484,7 @@ fn write_part_sidecar(path: &Path, embedded: &str, size: u64, sha1: &str) -> Res
             .and_then(OsStr::to_str)
             .unwrap_or_default()
             .to_owned(),
-        parse_embedded_manifest(embedded, path)?.len() as u64,
+        len(parse_embedded_manifest(embedded, path)?) as int,
         size,
         sha1.to_owned(),
         embedded_sha1,
@@ -2492,7 +2493,7 @@ fn write_part_sidecar(path: &Path, embedded: &str, size: u64, sha1: &str) -> Res
     write_atomic(&sidecar, contents.as_bytes())
 }
 
-fn verify_part_sidecar(path: &Path, embedded: &str) -> Result<(), String> {
+fn verify_part_sidecar(&Path path, &str embedded) -> result<(), text> {
     let sidecar = part_sidecar_path(path);
     require_regular_file(&sidecar, "Parquet shard manifest")?;
     let contents = fs::read(&sidecar)
@@ -2502,17 +2503,17 @@ fn verify_part_sidecar(path: &Path, embedded: &str) -> Result<(), String> {
     let size = fs::metadata(path)
         .map_err(|err| format!("cannot inspect Parquet shard {}: {err}", path.display()))?
         .len();
-    let expected_rows = parse_embedded_manifest(embedded, path)?.len() as u64;
+    let expected_rows = len(parse_embedded_manifest(embedded, path)?) as int;
     let valid = value.get("schema_version").and_then(Value::as_str)
-        == Some(SIDECAR_MANIFEST_VERSION)
+        == some(SIDECAR_MANIFEST_VERSION)
         && value.get("part_name").and_then(Value::as_str)
             == path.file_name().and_then(OsStr::to_str)
-        && value.get("rows").and_then(Value::as_u64) == Some(expected_rows)
-        && value.get("output_size").and_then(Value::as_u64) == Some(size)
+        && value.get("rows").and_then(Value::as_u64) == some(expected_rows)
+        && value.get("output_size").and_then(Value::as_u64) == some(size)
         && value.get("embedded_manifest_sha1").and_then(Value::as_str)
-            == Some(sha1_bytes(embedded.as_bytes()).as_str());
+            == some(sha1_bytes(embedded.as_bytes()).as_str());
     if !valid {
-        return Err(format!(
+        return err(format!(
             "Parquet shard {} does not match its manifest metadata",
             path.display()
         ));
@@ -2522,59 +2523,59 @@ fn verify_part_sidecar(path: &Path, embedded: &str) -> Result<(), String> {
         .and_then(Value::as_str)
         .ok_or_else(|| format!("shard manifest {} lacks output_sha1", sidecar.display()))?;
     if file_sha1(path)? != expected_sha1 {
-        return Err(format!(
+        return err(format!(
             "Parquet shard {} does not match its manifest checksum",
             path.display()
         ));
     }
-    Ok(())
+    ok(())
 }
 
-fn ensure_directory(path: &Path) -> Result<(), String> {
+fn ensure_directory(&Path path) -> result<(), text> {
     match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() => Err(format!(
+        ok(metadata) if metadata.file_type().is_symlink() => err(format!(
             "Parquet dataset root {} is a symbolic link",
             path.display()
         )),
-        Ok(metadata) if !metadata.is_dir() => Err(format!(
+        ok(metadata) if !metadata.is_dir() => err(format!(
             "Parquet dataset root {} is not a directory",
             path.display()
         )),
-        Ok(_) => Ok(()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => fs::create_dir_all(path)
+        ok(_) => ok(()),
+        err(err) if err.kind() == std::io::ErrorKind::NotFound => fs::create_dir_all(path)
             .map_err(|err| format!("cannot create Parquet directory {}: {err}", path.display())),
-        Err(err) => Err(format!(
+        err(err) => err(format!(
             "cannot inspect Parquet dataset root {}: {err}",
             path.display()
         )),
     }
 }
 
-fn require_normal_directory(path: &Path, description: &str) -> Result<(), String> {
+fn require_normal_directory(&Path path, &str description) -> result<(), text> {
     let metadata = fs::symlink_metadata(path)
         .map_err(|err| format!("cannot inspect {description} {}: {err}", path.display()))?;
     if !metadata.file_type().is_dir() {
-        return Err(format!(
+        return err(format!(
             "{description} {} is not a normal directory",
             path.display()
         ));
     }
-    Ok(())
+    ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DirectoryIdentity {
     #[cfg(unix)]
-    device: u64,
+    int device,
     #[cfg(unix)]
-    inode: u64,
+    int inode,
 }
 
-fn directory_identity(path: &Path, description: &str) -> Result<DirectoryIdentity, String> {
+fn directory_identity(&Path path, &str description) -> result<DirectoryIdentity, text> {
     let metadata = fs::symlink_metadata(path)
         .map_err(|err| format!("cannot inspect {description} {}: {err}", path.display()))?;
     if !metadata.file_type().is_dir() {
-        return Err(format!(
+        return err(format!(
             "{description} {} is not a normal directory",
             path.display()
         ));
@@ -2582,19 +2583,19 @@ fn directory_identity(path: &Path, description: &str) -> Result<DirectoryIdentit
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        Ok(DirectoryIdentity {
+        ok(DirectoryIdentity {
             device: metadata.dev(),
             inode: metadata.ino(),
         })
     }
     #[cfg(not(unix))]
     {
-        Ok(DirectoryIdentity {})
+        ok(DirectoryIdentity {})
     }
 }
 
 struct ShardLock {
-    _file: File,
+    File _file,
 }
 
 impl Drop for ShardLock {
@@ -2606,7 +2607,7 @@ impl Drop for ShardLock {
     }
 }
 
-fn acquire_shard_lock(shards_root: &Path) -> Result<ShardLock, String> {
+fn acquire_shard_lock(&Path shards_root) -> result<ShardLock, text> {
     let path = shards_root.join(SHARD_LOCK_FILE);
     let file = OpenOptions::new()
         .read(true)
@@ -2621,10 +2622,10 @@ fn acquire_shard_lock(shards_root: &Path) -> Result<ShardLock, String> {
             shards_root.display()
         )
     })?;
-    Ok(ShardLock { _file: file })
+    ok(ShardLock { _file: file })
 }
 
-fn cleanup_stale_partial_files(shards_root: &Path) -> Result<(), String> {
+fn cleanup_stale_partial_files(&Path shards_root) -> result<(), text> {
     let mut removed = false;
     for entry in fs::read_dir(shards_root).map_err(|err| {
         format!(
@@ -2654,18 +2655,18 @@ fn cleanup_stale_partial_files(shards_root: &Path) -> Result<(), String> {
     if removed {
         sync_directory(shards_root)?;
     }
-    Ok(())
+    ok(())
 }
 
-fn stale_partial_name(name: &OsStr) -> bool {
-    let Some(name) = name.to_str() else {
+fn stale_partial_name(&OsStr name) -> bool {
+    let some(name) = name.to_str() else {
         return false;
     };
     let normalized = name.trim_start_matches('.');
-    let Some((part, tail)) = normalized.split_once(".parquet") else {
+    let some((part, tail)) = normalized.split_once(".parquet") else {
         return false;
     };
-    parse_part_index(OsStr::new(&format!("{part}.parquet"))).is_some()
+    is_some(parse_part_index(OsStr::new(&format!("{part}.parquet"))))
         && tail.ends_with(".partial")
         && tail
             .trim_end_matches(".partial")
@@ -2673,19 +2674,19 @@ fn stale_partial_name(name: &OsStr) -> bool {
             .any(|byte| byte.is_ascii_digit())
 }
 
-fn require_regular_file(path: &Path, description: &str) -> Result<(), String> {
+fn require_regular_file(&Path path, &str description) -> result<(), text> {
     let metadata = fs::symlink_metadata(path)
         .map_err(|err| format!("cannot inspect {description} {}: {err}", path.display()))?;
     if !metadata.file_type().is_file() {
-        return Err(format!(
+        return err(format!(
             "{description} {} is not a regular file",
             path.display()
         ));
     }
-    Ok(())
+    ok(())
 }
 
-fn unique_partial_path(path: &Path) -> Result<PathBuf, String> {
+fn unique_partial_path(&Path path) -> result<PathBuf, text> {
     let file_name = path
         .file_name()
         .ok_or_else(|| format!("Parquet shard output must name a file: {}", path.display()))?;
@@ -2694,12 +2695,12 @@ fn unique_partial_path(path: &Path) -> Result<PathBuf, String> {
         .unwrap_or_default()
         .as_nanos();
     let mut name = OsString::from(".");
-    name.push(file_name);
-    name.push(format!(".{}.{nonce}.partial", std::process::id()));
-    Ok(path.with_file_name(name))
+    push(name, file_name);
+    push(name, format!(".{}.{nonce}.partial", std::process::id()));
+    ok(path.with_file_name(name))
 }
 
-fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), String> {
+fn write_atomic(&Path path, &[u8] contents) -> result<(), text> {
     let partial_path = unique_partial_path(path)?;
     let mut partial_file = OpenOptions::new()
         .write(true)
@@ -2724,14 +2725,14 @@ fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), String> {
     drop(partial_file);
     fs::rename(partial.path(), path)
         .map_err(|err| format!("cannot publish file {}: {err}", path.display()))?;
-    if let Some(parent) = path.parent() {
+    if let some(parent) = path.parent() {
         sync_directory(parent)?;
     }
     partial.disarm();
-    Ok(())
+    ok(())
 }
 
-fn file_sha1(path: &Path) -> Result<String, String> {
+fn file_sha1(&Path path) -> result<text, text> {
     let mut file = File::open(path)
         .map_err(|err| format!("cannot open {} for checksum: {err}", path.display()))?;
     let mut hasher = Sha1::new();
@@ -2745,34 +2746,34 @@ fn file_sha1(path: &Path) -> Result<String, String> {
         }
         hasher.update(&buffer[..count]);
     }
-    Ok(hasher.finish())
+    ok(hasher.finish())
 }
 
-fn sha1_bytes(bytes: &[u8]) -> String {
+fn sha1_bytes(&[u8] bytes) -> text {
     let mut hasher = Sha1::new();
     hasher.update(bytes);
     hasher.finish()
 }
 
 #[cfg(unix)]
-fn sync_directory(path: &Path) -> Result<(), String> {
+fn sync_directory(&Path path) -> result<(), text> {
     File::open(path)
         .and_then(|directory| directory.sync_all())
         .map_err(|err| format!("cannot sync directory {}: {err}", path.display()))
 }
 
 #[cfg(not(unix))]
-fn sync_directory(_path: &Path) -> Result<(), String> {
-    Ok(())
+fn sync_directory(&Path _path) -> result<(), text> {
+    ok(())
 }
 
 struct PartialFile {
-    path: PathBuf,
-    armed: bool,
+    PathBuf path,
+    bool armed,
 }
 
 impl PartialFile {
-    fn new(path: PathBuf) -> Self {
+    fn new(PathBuf path) -> Self {
         Self { path, armed: true }
     }
 
@@ -2796,14 +2797,14 @@ impl Drop for PartialFile {
 // RustV migration entry point. Reuse the shard writer's identity checks and
 // quarantine transaction when an active selection excludes a loose export.
 pub(super) fn retire_loose(
-    root: &Path,
-    path: &Path,
-    key: &ShardRepositoryKey,
-) -> Result<(), String> {
+    &Path root,
+    &Path path,
+    &ShardRepositoryKey key,
+) -> result<(), text> {
     match fs::symlink_metadata(path) {
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(err) => return Err(err.to_string()),
-        Ok(_) => {}
+        err(err) if err.kind() == std::io::ErrorKind::NotFound => return ok(()),
+        err(err) => return err(err.to_string()),
+        ok(_) => {}
     }
     let input = inspect_input(root, path)?;
     let candidate = &input
@@ -2819,9 +2820,9 @@ pub(super) fn retire_loose(
         &candidate.profile,
     )
     .as_ref()
-        != Some(candidate)
+        != some(candidate)
     {
-        return Err("loose export is owned by a different source".into());
+        return err("loose export is owned by a different source".into());
     }
     remove_verified_input(root, &input)
 }
@@ -2832,8 +2833,8 @@ type Stamp = records::rv_UnixStamp;
 type Stamp = records::rv_FileStamp;
 
 #[cfg(unix)]
-fn stamp(file: PathIdentity) -> Result<Stamp, String> {
-    Ok(Stamp {
+fn stamp(PathIdentity file) -> result<Stamp, text> {
+    ok(Stamp {
         p_size: file.size,
         p_device: file.device,
         p_inode: file.inode,
@@ -2845,13 +2846,13 @@ fn stamp(file: PathIdentity) -> Result<Stamp, String> {
 }
 
 #[cfg(not(unix))]
-fn stamp(file: PathIdentity) -> Result<Stamp, String> {
+fn stamp(PathIdentity file) -> result<Stamp, text> {
     let modified = file
         .modified
         .map(|value| value.duration_since(SystemTime::UNIX_EPOCH))
         .transpose()
         .map_err(|_| "SystemTime must be later than UNIX_EPOCH")?;
-    Ok(Stamp {
+    ok(Stamp {
         p_size: file.size,
         p_modified: modified.map(|time| records::rv_Timestamp {
             p_secs_since_epoch: time.as_secs(),
@@ -2863,24 +2864,24 @@ fn stamp(file: PathIdentity) -> Result<Stamp, String> {
 // The worker runs the same locked transaction and verification functions
 // as native Gitbox. A desktop client can then query the immutable index
 // without reopening a worker or hashing the entire part on each lookup.
-fn packet(index: VerifiedShardIndex) -> Result<String, String> {
+fn packet(VerifiedShardIndex index) -> result<text, text> {
     fn relative(
-        entry: VerifiedShardReference,
-    ) -> Result<records::rv_ShardReference<Stamp>, String> {
-        let name = entry.path.file_name().ok_or("missing shard file name")?;
-        if parse_part_index(name).is_none() {
-            return Err("invalid shard file name".into());
+        VerifiedShardReference entry,
+    ) -> result<records::rv_ShardReference<Stamp>, text> {
+        let name = ok_or(entry.path.file_name(), "missing shard file name")?;
+        if is_none(parse_part_index(name)) {
+            return err("invalid shard file name".into());
         }
-        Ok(records::rv_ShardReference {
-            p_path: name.to_str().ok_or("invalid shard file name")?.to_owned(),
+        ok(records::rv_ShardReference {
+            p_path: ok_or(name.to_str(), "invalid shard file name")?.to_owned(),
             p_part_identity: stamp(entry.part_identity)?,
             p_sidecar_identity: stamp(entry.sidecar_identity)?,
         })
     }
-    let mut exports = Vec::with_capacity(index.exports.len());
-    let mut stable = Vec::with_capacity(index.stable_exports.len());
+    let mut exports = Vec::with_capacity(len(index.exports));
+    let mut stable = Vec::with_capacity(len(index.stable_exports));
     for (fingerprint, reference) in index.exports {
-        exports.push((fingerprint, relative(reference)?));
+        push(exports, (fingerprint, relative(reference)?));
     }
     for (key, value) in index.stable_exports {
         let candidate = key.candidate;
@@ -2894,7 +2895,7 @@ fn packet(index: VerifiedShardIndex) -> Result<String, String> {
             },
             p_commit_id: key.commit_id,
         };
-        stable.push((key, relative(value.reference)?));
+        push(stable, (key, relative(value.reference)?));
     }
     block_on(records::rv_index_packet(
         RvList::new(exports),
@@ -2902,7 +2903,7 @@ fn packet(index: VerifiedShardIndex) -> Result<String, String> {
     ))
 }
 
-pub(super) fn library_request(root: &Path, op: &str, body: &str) -> Result<String, String> {
+pub(super) fn library_request(&Path root, &str op, &str body) -> result<text, text> {
     use records::rv_ShardRequest as Request;
 
     match block_on(records::rv_shard_request(op.to_owned(), body.to_owned()))? {
@@ -2915,20 +2916,20 @@ pub(super) fn library_request(root: &Path, op: &str, body: &str) -> Result<Strin
                 },
             )?;
             block_on(records::rv_pack_report(records::rv_PackReport {
-                p_shards_written: stats.shards_written as u64,
-                p_rows_written: stats.rows_written as u64,
-                p_existing_shards: stats.existing_shards as u64,
-                p_existing_rows: stats.existing_rows as u64,
+                p_shards_written: stats.shards_written as int,
+                p_rows_written: stats.rows_written as int,
+                p_existing_shards: stats.existing_shards as int,
+                p_existing_rows: stats.existing_rows as int,
                 p_existing_bytes: stats.existing_bytes,
-                p_duplicate_inputs: stats.duplicate_inputs as u64,
-                p_input_files_removed: stats.input_files_removed as u64,
-                p_rows_superseded: stats.rows_superseded as u64,
-                p_parts_rewritten: stats.parts_rewritten as u64,
+                p_duplicate_inputs: stats.duplicate_inputs as int,
+                p_input_files_removed: stats.input_files_removed as int,
+                p_rows_superseded: stats.rows_superseded as int,
+                p_parts_rewritten: stats.parts_rewritten as int,
                 p_output_bytes: stats.output_bytes,
             }))
         }
         Request::v_Retire(keys) => {
-            let repositories: Vec<_> = keys
+            let repositories: list<_> = keys
                 .into_vec()
                 .into_iter()
                 .map(|key| ShardRepositoryKey {
@@ -2940,13 +2941,13 @@ pub(super) fn library_request(root: &Path, op: &str, body: &str) -> Result<Strin
                 .collect();
             let stats = retire_repository_rows(root, &repositories)?;
             block_on(records::rv_retire_report(records::rv_RetireReport {
-                p_rows_superseded: stats.rows_superseded as u64,
-                p_parts_rewritten: stats.parts_rewritten as u64,
-                p_shards_written: stats.shards_written as u64,
+                p_rows_superseded: stats.rows_superseded as int,
+                p_parts_rewritten: stats.parts_rewritten as int,
+                p_shards_written: stats.shards_written as int,
                 p_output_bytes: stats.output_bytes,
             }))
         }
-        Request::v_Loose => Ok(block_on(records::rv_loose_report(has_loose_parquet_files(
+        Request::v_Loose => ok(block_on(records::rv_loose_report(has_loose_parquet_files(
             root,
         )?))),
         Request::v_Index => packet(load_verified_shard_index(root)?),

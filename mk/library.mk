@@ -643,6 +643,16 @@ SDK_PACKAGES := $(patsubst stdlib/packages/%/Cargo.toml,build/packages/lib%.rlib
 HOST_MANIFEST := build/packages/host-libraries.txt
 GITBOX_STORAGE_MODULES := research binary checkouts metadata receipts
 GITBOX_STORAGE_RS := $(addprefix build/gitbox_,$(addsuffix .rs,$(GITBOX_STORAGE_MODULES)))
+GITBOX_HOST_MODULES := advertisement binary checkout filter_receipt metadata receipt_json research \
+    research_policy shard shard_api
+GITBOX_HOST_RS := $(addprefix build/gitbox_host_,$(addsuffix .rs,$(GITBOX_HOST_MODULES)))
+GITBOX_CLIENT_MODULES := filter_receipt research_policy shard_api
+
+build/gitbox_storage.rs: ports/gitbox/storage/lib.rv build/rustv-import $(GENERATOR_RULES)
+	$(call emit_source,build/rustv-import --project lower $<,,,stdout)
+
+$(GITBOX_HOST_RS): build/gitbox_host_%.rs: ports/gitbox/storage/host/%.rv build/rustv-import $(GENERATOR_RULES)
+	$(call emit_source,build/rustv-import --project lower $<,,,stdout)
 
 $(GITBOX_STORAGE_RS): build/gitbox_%.rs: ports/gitbox/storage/%.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-module $<)
@@ -661,7 +671,7 @@ SDK_SUPPORT += build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs b
 SDK_SUPPORT += build/compression_api.rs $(NATIVE_ADAPTERS)
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/local_listener.rs build/websocket.rs build/tls_io.rs \
     build/blocking_jobs.rs build/ready_tasks.rs build/timer_queue.rs build/clock_session.rs build/child_jobs.rs build/url_scope.rs build/task_state.rs build/host_counters.rs build/volume_roots.rs build/windows_counters.rs build/clock_state.rs build/mount_table.rs build/unix_open.rs build/pressure_scope.rs build/sqlite_policy.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs \
-    $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs
+    $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs build/gitbox_storage.rs $(GITBOX_HOST_RS)
 define collect_sdk
 @set -eu; started=$$(mktemp build/.sdk-start.XXXXXXXX); \
 	trap 'rm -f "$$started"' EXIT; \

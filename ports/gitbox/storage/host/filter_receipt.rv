@@ -1,0 +1,1026 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Gitbox ac2fcf9f41c2f60adf087f3b9fd7b3af67173faf
+//! Durable receipts for Parquet snapshots intentionally excluded by research policy.
+//!
+//! Receipts contain only normalized findings and stable repository identity;
+//! they never contain the matched repository text. Files are canonical JSON
+//! with a SHA-1 over the canonical document excluding the digest field.
+
+use crate::Sha1;
+use crate::research::{DANGEROUS_RULESET_VERSION, RETAINED_BYTES_VERSION, ResearchDisposition};
+use crate::receipt_json::{Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const FILTERED_RECEIPT_SCHEMA_VERSION: &str = "gitbox.filtered-parquet-receipt.v1";
+
+const MAX_RECEIPT_BYTES: int = 1024 * 1024;
+const MAX_FINDINGS: usize = 16;
+const MAX_RULE_IDS_PER_FINDING: usize = 32;
+const MAX_FINDING_PATH_CHARS: usize = 241;
+const MAX_RULE_ID_BYTES: usize = 128;
+const MAX_SOURCE_BYTES: usize = 4096;
+const MAX_SOURCE_NAME_CHARS: usize = 128;
+const MAX_REPO_PATH_BYTES: usize = 1024;
+const MAX_PROFILE_BYTES: usize = 2048;
+const SCANNER_NOT_APPLICABLE: &str = "not-applicable";
+
+static PARTIAL_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Stable fields that must match exactly before a filtered receipt can be reused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilteredReceiptIdentity {
+    text source,
+    text provider,
+    text source_name,
+    text repo_path,
+    text commit_id,
+    text research_profile,
+}
+
+impl FilteredReceiptIdentity {
+    pub fn new(
+        impl Into<text> source,
+        impl Into<text> provider,
+        impl Into<text> source_name,
+        impl Into<text> repo_path,
+        impl Into<text> commit_id,
+        impl Into<text> research_profile,
+    ) -> result<Self, text> {
+        let source = source.into();
+        let provider = provider.into().to_ascii_lowercase();
+        let source_name = source_name.into();
+        let repo_path = repo_path.into();
+        let commit_id = commit_id.into().to_ascii_lowercase();
+        let research_profile = research_profile.into();
+
+        validate_bounded_text("receipt source", &source, MAX_SOURCE_BYTES)?;
+        validate_provider(&provider)?;
+        validate_source_name(&source_name)?;
+        validate_relative_path(
+            "receipt repository path",
+            &repo_path,
+            MAX_REPO_PATH_BYTES,
+            true,
+        )?;
+        if !repo_path.contains('/') {
+            return err(
+                "filtered receipt repository path must include a namespace and repository"
+                    .to_string(),
+            );
+        }
+        if !valid_sha1_hex(&commit_id) {
+            return err(
+                "filtered receipt commit ID must contain exactly 40 hexadecimal characters"
+                    .to_string(),
+            );
+        }
+        validate_research_profile(&research_profile)?;
+
+        ok(Self {
+            source,
+            provider,
+            source_name,
+            repo_path,
+            commit_id,
+            research_profile,
+        })
+    }
+
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    pub fn provider(&self) -> &str {
+        &self.provider
+    }
+
+    pub fn source_name(&self) -> &str {
+        &self.source_name
+    }
+
+    pub fn repo_path(&self) -> &str {
+        &self.repo_path
+    }
+
+    pub fn commit_id(&self) -> &str {
+        &self.commit_id
+    }
+
+    pub fn research_profile(&self) -> &str {
+        &self.research_profile
+    }
+}
+
+/// Sanitized dangerous-content evidence. Repository text is deliberately absent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilteredFinding {
+    text path,
+    list<text> rule_ids,
+}
+
+impl FilteredFinding {
+    pub fn new<P, I, S>(P path, I rule_ids) -> result<Self, text>
+    where
+        P: Into<text>,
+        I: IntoIterator<Item = S>,
+        S: Into<text>,
+    {
+        let path = path.into();
+        validate_finding_path(&path)?;
+        let mut rule_ids = rule_ids.into_iter().map(Into::into).collect::<list<_>>();
+        rule_ids.sort();
+        rule_ids.dedup();
+        if is_empty(rule_ids) || len(rule_ids) > MAX_RULE_IDS_PER_FINDING {
+            return err(format!(
+                "filtered receipt finding must contain between 1 and {MAX_RULE_IDS_PER_FINDING} rule IDs"
+            ));
+        }
+        for rule_id in &rule_ids {
+            validate_rule_id(rule_id)?;
+        }
+        ok(Self { path, rule_ids })
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub fn rule_ids(&self) -> &[text] {
+        &self.rule_ids
+    }
+}
+
+/// Why a completed repository snapshot was intentionally excluded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FilteredOutcome {
+    Dangerous { findings: list<FilteredFinding> },
+    TooSmall { minimum_bytes: int },
+}
+
+impl FilteredOutcome {
+    pub fn dangerous(list<FilteredFinding> findings) -> Self {
+        Self::Dangerous { findings }
+    }
+
+    pub fn too_small(int minimum_bytes) -> Self {
+        Self::TooSmall { minimum_bytes }
+    }
+}
+
+/// A validated filtered-snapshot receipt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilteredReceipt {
+    FilteredReceiptIdentity identity,
+    int retained_bytes,
+    FilteredOutcome outcome,
+    text scanner_version,
+    text retained_bytes_version,
+    text canonical_sha1,
+}
+
+impl FilteredReceipt {
+    pub fn new(
+        FilteredReceiptIdentity identity,
+        int retained_bytes,
+        FilteredOutcome outcome,
+    ) -> result<Self, text> {
+        let outcome = normalize_outcome(outcome, retained_bytes)?;
+        let scanner_version = if matches!(outcome, FilteredOutcome::Dangerous { .. }) {
+            DANGEROUS_RULESET_VERSION
+        } else {
+            SCANNER_NOT_APPLICABLE
+        };
+        let mut receipt = Self {
+            identity,
+            retained_bytes,
+            outcome,
+            scanner_version: scanner_version.to_string(),
+            retained_bytes_version: RETAINED_BYTES_VERSION.to_string(),
+            canonical_sha1: String::new(),
+        };
+        receipt.canonical_sha1 = sha1_bytes(&receipt.canonical_payload());
+        ok(receipt)
+    }
+
+    /// Converts a research result into a receipt. `Retain` deliberately yields no receipt.
+    pub fn from_research_disposition(
+        FilteredReceiptIdentity identity,
+        int retained_bytes,
+        &ResearchDisposition disposition,
+    ) -> result<option<Self>, text> {
+        let outcome = match disposition {
+            ResearchDisposition::Retain => return ok(none()),
+            ResearchDisposition::Dangerous(findings) => {
+                let findings = findings
+                    .iter()
+                    .map(|finding| {
+                        FilteredFinding::new(finding.path.clone(), finding.rule_ids.iter().cloned())
+                    })
+                    .collect::<result<list<_>, _>>()?;
+                FilteredOutcome::Dangerous { findings }
+            }
+            ResearchDisposition::TooSmall {
+                retained_bytes: disposition_bytes,
+                minimum_bytes,
+            } => {
+                if *disposition_bytes != retained_bytes {
+                    return err(format!(
+                        "research disposition retained {disposition_bytes} bytes but receipt was given {retained_bytes}"
+                    ));
+                }
+                FilteredOutcome::TooSmall {
+                    minimum_bytes: *minimum_bytes,
+                }
+            }
+        };
+        Self::new(identity, retained_bytes, outcome).map(Some)
+    }
+
+    pub fn identity(&self) -> &FilteredReceiptIdentity {
+        &self.identity
+    }
+
+    pub fn retained_bytes(&self) -> int {
+        self.retained_bytes
+    }
+
+    pub fn outcome(&self) -> &FilteredOutcome {
+        &self.outcome
+    }
+
+    pub fn scanner_version(&self) -> &str {
+        &self.scanner_version
+    }
+
+    pub fn retained_bytes_version(&self) -> &str {
+        &self.retained_bytes_version
+    }
+
+    pub fn canonical_sha1(&self) -> &str {
+        &self.canonical_sha1
+    }
+
+    pub fn verify_identity(&self, &FilteredReceiptIdentity expected) -> result<(), text> {
+        if &self.identity == expected {
+            return ok(());
+        }
+        let field = if self.identity.source != expected.source {
+            "source"
+        } else if self.identity.provider != expected.provider {
+            "provider"
+        } else if self.identity.source_name != expected.source_name {
+            "source name"
+        } else if self.identity.repo_path != expected.repo_path {
+            "repository path"
+        } else if self.identity.commit_id != expected.commit_id {
+            "commit ID"
+        } else {
+            "research profile"
+        };
+        err(format!(
+            "filtered receipt {field} does not match the expected snapshot identity"
+        ))
+    }
+
+    fn canonical_payload(&self) -> list<u8> {
+        crate::receipt_json::render(self, false)
+    }
+
+    fn canonical_file(&self) -> list<u8> {
+        crate::receipt_json::render(self, true)
+    }
+}
+
+/// Reads and validates a canonical receipt from a regular, non-symlink file.
+pub fn read_filtered_receipt(&Path path) -> result<FilteredReceipt, text> {
+    let contents = read_regular_file(path)?;
+    parse_filtered_receipt(path, &contents)
+}
+
+/// Returns `None` only when the receipt is absent. Existing malformed,
+/// untrusted, or identity-mismatched receipts are errors.
+pub fn load_verified_filtered_receipt(
+    &Path path,
+    &FilteredReceiptIdentity expected,
+) -> result<option<FilteredReceipt>, text> {
+    match fs::symlink_metadata(path) {
+        err(err) if err.kind() == std::io::ErrorKind::NotFound => ok(none()),
+        err(err) => err(format!(
+            "cannot inspect filtered receipt {}: {err}",
+            path.display()
+        )),
+        ok(_) => {
+            let receipt = read_filtered_receipt(path)?;
+            receipt.verify_identity(expected)?;
+            ok(some(receipt))
+        }
+    }
+}
+
+/// Atomically publishes a receipt without replacing any existing path.
+pub fn write_filtered_receipt_create_new(
+    &Path path,
+    &FilteredReceipt receipt,
+) -> result<(), text> {
+    write_filtered_receipt(path, receipt, WriteMode::CreateNew)
+}
+
+/// Atomically creates or replaces a regular receipt. Symlinks and other file
+/// types at the destination are always rejected.
+pub fn write_filtered_receipt_replace(
+    &Path path,
+    &FilteredReceipt receipt,
+) -> result<(), text> {
+    write_filtered_receipt(path, receipt, WriteMode::Replace)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WriteMode {
+    CreateNew,
+    Replace,
+}
+
+fn write_filtered_receipt(
+    &Path path,
+    &FilteredReceipt receipt,
+    WriteMode mode,
+) -> result<(), text> {
+    let expected_digest = sha1_bytes(&receipt.canonical_payload());
+    if receipt.canonical_sha1 != expected_digest {
+        return err("refusing to write a filtered receipt with an invalid self-digest".to_string());
+    }
+    let parent = safe_parent(path)?;
+    validate_destination(path, mode)?;
+    let contents = receipt.canonical_file();
+    let partial_path = unique_partial_path(path)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut partial_file = options.open(&partial_path).map_err(|err| {
+        format!(
+            "cannot create filtered receipt partial {}: {err}",
+            partial_path.display()
+        )
+    })?;
+    let mut partial = PartialFile::new(partial_path);
+    partial_file
+        .write_all(&contents)
+        .and_then(|()| partial_file.sync_all())
+        .map_err(|err| {
+            format!(
+                "cannot write filtered receipt partial {}: {err}",
+                partial.path().display()
+            )
+        })?;
+    drop(partial_file);
+
+    match mode {
+        WriteMode::CreateNew => {
+            fs::hard_link(partial.path(), path).map_err(|err| {
+                format!(
+                    "cannot publish new filtered receipt {}: {err}",
+                    path.display()
+                )
+            })?;
+            fs::remove_file(partial.path()).map_err(|err| {
+                format!(
+                    "published filtered receipt but cannot remove partial {}: {err}",
+                    partial.path().display()
+                )
+            })?;
+            partial.disarm();
+        }
+        WriteMode::Replace => {
+            fs::rename(partial.path(), path).map_err(|err| {
+                format!(
+                    "cannot atomically replace filtered receipt {}: {err}",
+                    path.display()
+                )
+            })?;
+            partial.disarm();
+        }
+    }
+    sync_directory(&parent)
+}
+
+fn parse_filtered_receipt(&Path path, &[u8] contents) -> result<FilteredReceipt, text> {
+    let value: Value = crate::receipt_json::parse(contents).map_err(|err| {
+        format!(
+            "cannot parse filtered receipt {} as JSON: {err}",
+            path.display()
+        )
+    })?;
+    let object = value.as_object().ok_or_else(|| {
+        format!(
+            "filtered receipt {} must contain one JSON object",
+            path.display()
+        )
+    })?;
+    ensure_exact_keys(
+        object,
+        &[
+            "schema_version",
+            "source",
+            "provider",
+            "source_name",
+            "repo_path",
+            "commit_id",
+            "research_profile",
+            "retained_bytes",
+            "outcome",
+            "scanner_version",
+            "retained_bytes_version",
+            "canonical_sha1",
+        ],
+        "filtered receipt",
+    )?;
+    let schema_version = required_string(object, "schema_version", "filtered receipt")?;
+    if schema_version != FILTERED_RECEIPT_SCHEMA_VERSION {
+        return err(format!(
+            "filtered receipt {} has unsupported schema version",
+            path.display()
+        ));
+    }
+    let identity = FilteredReceiptIdentity::new(
+        required_string(object, "source", "filtered receipt")?,
+        required_string(object, "provider", "filtered receipt")?,
+        required_string(object, "source_name", "filtered receipt")?,
+        required_string(object, "repo_path", "filtered receipt")?,
+        required_string(object, "commit_id", "filtered receipt")?,
+        required_string(object, "research_profile", "filtered receipt")?,
+    )?;
+    let retained_bytes = required_u64(object, "retained_bytes", "filtered receipt")?;
+    let outcome = parse_outcome(
+        object
+            .get("outcome")
+            .ok_or_else(|| "filtered receipt lacks outcome".to_string())?,
+    )?;
+    let scanner_version = required_string(object, "scanner_version", "filtered receipt")?;
+    let expected_scanner_version = if matches!(outcome, FilteredOutcome::Dangerous { .. }) {
+        DANGEROUS_RULESET_VERSION
+    } else {
+        SCANNER_NOT_APPLICABLE
+    };
+    if scanner_version != expected_scanner_version {
+        return err(format!(
+            "filtered receipt {} uses an incompatible dangerous-content ruleset marker",
+            path.display()
+        ));
+    }
+    let retained_bytes_version =
+        required_string(object, "retained_bytes_version", "filtered receipt")?;
+    if retained_bytes_version != RETAINED_BYTES_VERSION {
+        return err(format!(
+            "filtered receipt {} uses obsolete retained-byte semantics",
+            path.display()
+        ));
+    }
+    let stored_digest = required_string(object, "canonical_sha1", "filtered receipt")?;
+    if !valid_sha1_hex(stored_digest) {
+        return err(format!(
+            "filtered receipt {} has an invalid canonical SHA-1",
+            path.display()
+        ));
+    }
+    let receipt = FilteredReceipt::new(identity, retained_bytes, outcome)?;
+    if receipt.canonical_sha1 != stored_digest {
+        return err(format!(
+            "filtered receipt {} canonical SHA-1 does not match its contents",
+            path.display()
+        ));
+    }
+    if receipt.canonical_file() != contents {
+        return err(format!(
+            "filtered receipt {} is not in canonical v1 form",
+            path.display()
+        ));
+    }
+    ok(receipt)
+}
+
+fn parse_outcome(&Value value) -> result<FilteredOutcome, text> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| "filtered receipt outcome must be an object".to_string())?;
+    let kind = required_string(object, "kind", "filtered receipt outcome")?;
+    match kind {
+        "dangerous" => {
+            ensure_exact_keys(
+                object,
+                &["kind", "findings"],
+                "dangerous filtered receipt outcome",
+            )?;
+            let values = object
+                .get("findings")
+                .and_then(Value::as_array)
+                .ok_or_else(|| "dangerous filtered receipt outcome lacks findings".to_string())?;
+            if is_empty(values) || len(values) > MAX_FINDINGS {
+                return err(format!(
+                    "dangerous filtered receipt must contain between 1 and {MAX_FINDINGS} findings"
+                ));
+            }
+            let findings = values
+                .iter()
+                .map(parse_finding)
+                .collect::<result<list<_>, _>>()?;
+            ok(FilteredOutcome::Dangerous { findings })
+        }
+        "too_small" => {
+            ensure_exact_keys(
+                object,
+                &["kind", "minimum_bytes"],
+                "too-small filtered receipt outcome",
+            )?;
+            ok(FilteredOutcome::TooSmall {
+                minimum_bytes: required_u64(
+                    object,
+                    "minimum_bytes",
+                    "too-small filtered receipt outcome",
+                )?,
+            })
+        }
+        _ => err("filtered receipt outcome kind must be dangerous or too_small".to_string()),
+    }
+}
+
+fn parse_finding(&Value value) -> result<FilteredFinding, text> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| "filtered receipt finding must be an object".to_string())?;
+    ensure_exact_keys(object, &["path", "rule_ids"], "filtered receipt finding")?;
+    let path = required_string(object, "path", "filtered receipt finding")?;
+    let rule_ids = object
+        .get("rule_ids")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "filtered receipt finding lacks rule_ids".to_string())?
+        .iter()
+        .map(|value| {
+            value
+                .as_str()
+                .map(str::to_string)
+                .ok_or_else(|| "filtered receipt rule ID must be a string".to_string())
+        })
+        .collect::<result<list<_>, _>>()?;
+    FilteredFinding::new(path, rule_ids)
+}
+
+fn normalize_outcome(
+    FilteredOutcome outcome,
+    int retained_bytes,
+) -> result<FilteredOutcome, text> {
+    match outcome {
+        FilteredOutcome::Dangerous { findings } => {
+            if is_empty(findings) || len(findings) > MAX_FINDINGS {
+                return err(format!(
+                    "dangerous filtered receipt must contain between 1 and {MAX_FINDINGS} findings"
+                ));
+            }
+            let mut normalized = BTreeMap::<text, set<text>>::new();
+            for finding in findings {
+                validate_finding_path(&finding.path)?;
+                if is_empty(finding.rule_ids) || len(finding.rule_ids) > MAX_RULE_IDS_PER_FINDING
+                {
+                    return err(format!(
+                        "filtered receipt finding must contain between 1 and {MAX_RULE_IDS_PER_FINDING} rule IDs"
+                    ));
+                }
+                for rule_id in finding.rule_ids {
+                    validate_rule_id(&rule_id)?;
+                    normalized
+                        .entry(finding.path.clone())
+                        .or_default()
+                        .insert(rule_id);
+                }
+            }
+            if len(normalized) > MAX_FINDINGS {
+                return err(format!(
+                    "dangerous filtered receipt exceeds {MAX_FINDINGS} normalized findings"
+                ));
+            }
+            let findings = normalized
+                .into_iter()
+                .map(|(path, rules)| FilteredFinding {
+                    path,
+                    rule_ids: rules.into_iter().collect(),
+                })
+                .collect();
+            ok(FilteredOutcome::Dangerous { findings })
+        }
+        FilteredOutcome::TooSmall { minimum_bytes } => {
+            if minimum_bytes == 0 || retained_bytes >= minimum_bytes {
+                return err(format!(
+                    "too-small filtered receipt requires retained bytes ({retained_bytes}) to be strictly below a nonzero threshold ({minimum_bytes})"
+                ));
+            }
+            ok(FilteredOutcome::TooSmall { minimum_bytes })
+        }
+    }
+}
+
+fn required_string<'a>(
+    &'a Map<text, Value> object,
+    &str field,
+    &str context,
+) -> result<&'a str, text> {
+    object
+        .get(field)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("{context} field {field:?} must be a string"))
+}
+
+fn required_u64(&Map<text, Value> object, &str field, &str context) -> result<int, text> {
+    object
+        .get(field)
+        .and_then(Value::as_u64)
+        .ok_or_else(|| format!("{context} field {field:?} must be an unsigned integer"))
+}
+
+fn ensure_exact_keys(
+    &Map<text, Value> object,
+    &[&str] expected,
+    &str context,
+) -> result<(), text> {
+    if len(object) == len(expected) && expected.iter().all(|field| object.contains_key(*field)) {
+        ok(())
+    } else {
+        err(format!("{context} contains missing or unsupported fields"))
+    }
+}
+
+fn validate_bounded_text(&str label, &str value, usize max_bytes) -> result<(), text> {
+    if is_empty(value)
+        || len(value) > max_bytes
+        || value.trim() != value
+        || value
+            .chars()
+            .any(|character| character.is_control() || is_unicode_format_control(character))
+    {
+        return err(format!(
+            "{label} is empty, oversized, or contains unsafe characters"
+        ));
+    }
+    ok(())
+}
+
+fn validate_provider(&str provider) -> result<(), text> {
+    if matches!(provider, "github" | "gitea" | "gitlab") {
+        ok(())
+    } else {
+        err("filtered receipt provider must be github, gitea, or gitlab".to_string())
+    }
+}
+
+fn validate_source_name(&str source_name) -> result<(), text> {
+    let valid = !is_empty(source_name)
+        && source_name.chars().count() <= MAX_SOURCE_NAME_CHARS
+        && source_name != "."
+        && source_name != ".."
+        && !source_name.eq_ignore_ascii_case(".gitbox")
+        && source_name
+            .chars()
+            .all(|character| character.is_alphanumeric() || matches!(character, '-' | '_' | '.'));
+    if valid {
+        ok(())
+    } else {
+        err("filtered receipt source name is not a portable directory name".to_string())
+    }
+}
+
+fn validate_research_profile(&str profile) -> result<(), text> {
+    validate_bounded_text(
+        "filtered receipt research profile",
+        profile,
+        MAX_PROFILE_BYTES,
+    )?;
+    let some((base, digest)) = profile.rsplit_once("-research-v1-") else {
+        return err("filtered receipt profile is not an effective research-v1 profile".to_string());
+    };
+    if is_empty(base)
+        || len(digest) != 12
+        || !digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || digest.bytes().any(|byte| byte.is_ascii_uppercase())
+    {
+        return err("filtered receipt profile has an invalid research-v1 digest".to_string());
+    }
+    ok(())
+}
+
+fn validate_finding_path(&str path) -> result<(), text> {
+    if path.chars().count() > MAX_FINDING_PATH_CHARS {
+        return err("filtered receipt finding path exceeds the scanner limit".to_string());
+    }
+    validate_relative_path(
+        "filtered receipt finding path",
+        path,
+        MAX_REPO_PATH_BYTES,
+        false,
+    )
+}
+
+fn validate_relative_path(
+    &str label,
+    &str path,
+    usize max_bytes,
+    bool reject_reserved_root,
+) -> result<(), text> {
+    if is_empty(path)
+        || len(path) > max_bytes
+        || path.starts_with('/')
+        || path.ends_with('/')
+        || path.contains('\\')
+        || path
+            .chars()
+            .any(|character| character.is_control() || is_unicode_format_control(character))
+    {
+        return err(format!("{label} is not a safe repository-relative path"));
+    }
+    let mut components = path.split('/');
+    let some(first) = components.next() else {
+        return err(format!("{label} is empty"));
+    };
+    if is_empty(first)
+        || first == "."
+        || first == ".."
+        || (reject_reserved_root && first.eq_ignore_ascii_case(".gitbox"))
+        || components.any(|component| is_empty(component) || component == "." || component == "..")
+    {
+        return err(format!("{label} contains an unsafe path component"));
+    }
+    ok(())
+}
+
+fn validate_rule_id(&str rule_id) -> result<(), text> {
+    let valid = len(rule_id) <= MAX_RULE_ID_BYTES
+        && matches!(
+            rule_id,
+            "prompt.hierarchy_override"
+                | "prompt.instruction_exfiltration"
+                | "agent.safety_bypass"
+                | "agent.secret_access"
+                | "agent.outbound_disclosure"
+                | "agent.destructive_command"
+                | "agent.concealment_or_persistence"
+        );
+    if valid {
+        ok(())
+    } else {
+        err("filtered receipt rule ID is malformed".to_string())
+    }
+}
+
+fn is_unicode_format_control(char character) -> bool {
+    matches!(
+        character,
+        '\u{00ad}'
+            | '\u{034f}'
+            | '\u{061c}'
+            | '\u{180e}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{feff}'
+    )
+}
+
+fn valid_sha1_hex(&str value) -> bool {
+    len(value) == 40
+        && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && value.bytes().all(|byte| !byte.is_ascii_uppercase())
+}
+
+fn sha1_bytes(&[u8] contents) -> text {
+    let mut digest = Sha1::new();
+    digest.update(contents);
+    digest.finish()
+}
+
+fn safe_parent(&Path path) -> result<PathBuf, text> {
+    if is_none(path.file_name()) {
+        return err(format!(
+            "filtered receipt output must name a file: {}",
+            path.display()
+        ));
+    }
+    let parent = path
+        .parent()
+        .filter(|parent| !is_empty(parent.as_os_str()))
+        .unwrap_or(Path::new("."));
+    let metadata = fs::symlink_metadata(parent).map_err(|err| {
+        format!(
+            "cannot inspect filtered receipt directory {}: {err}",
+            parent.display()
+        )
+    })?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return err(format!(
+            "filtered receipt directory {} is not a safe directory",
+            parent.display()
+        ));
+    }
+    ok(parent.to_path_buf())
+}
+
+fn validate_destination(&Path path, WriteMode mode) -> result<(), text> {
+    match fs::symlink_metadata(path) {
+        err(err) if err.kind() == std::io::ErrorKind::NotFound => ok(()),
+        err(err) => err(format!(
+            "cannot inspect filtered receipt destination {}: {err}",
+            path.display()
+        )),
+        ok(_) if mode == WriteMode::CreateNew => err(format!(
+            "refusing to replace existing filtered receipt path {}",
+            path.display()
+        )),
+        ok(metadata) if metadata.file_type().is_file() => ok(()),
+        ok(_) => err(format!(
+            "refusing to replace non-regular filtered receipt path {}",
+            path.display()
+        )),
+    }
+}
+
+fn unique_partial_path(&Path path) -> result<PathBuf, text> {
+    let file_name = path.file_name().ok_or_else(|| {
+        format!(
+            "filtered receipt output must name a file: {}",
+            path.display()
+        )
+    })?;
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let counter = PARTIAL_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mut partial_name = OsString::from(".");
+    push(partial_name, file_name);
+    push(partial_name, format!(".{}.{nonce}.{counter}.partial", std::process::id()));
+    ok(path.with_file_name(partial_name))
+}
+
+fn open_receipt(&Path path) -> std::io::Result<File> {
+    #[cfg(unix)]
+    { crate::sample_receipt(path) }
+    #[cfg(not(unix))]
+    { File::open(path) }
+}
+
+fn read_regular_file(&Path path) -> result<list<u8>, text> {
+    let before = fs::symlink_metadata(path)
+        .map_err(|err| format!("cannot inspect filtered receipt {}: {err}", path.display()))?;
+    if before.file_type().is_symlink() || !before.file_type().is_file() {
+        return err(format!(
+            "filtered receipt {} is not a regular non-symlink file",
+            path.display()
+        ));
+    }
+    let file = open_receipt(path).map_err(|err| {
+        format!(
+            "cannot open filtered receipt {} safely: {err}",
+            path.display()
+        )
+    })?;
+    let opened = file.metadata().map_err(|err| {
+        format!(
+            "cannot inspect open filtered receipt {}: {err}",
+            path.display()
+        )
+    })?;
+    if !opened.file_type().is_file() {
+        return err(format!(
+            "filtered receipt {} did not open as a regular file",
+            path.display()
+        ));
+    }
+    #[cfg(unix)]
+    if !same_file(&before, &opened) {
+        return err(format!(
+            "filtered receipt {} changed while it was opened",
+            path.display()
+        ));
+    }
+    let mut contents = Vec::new();
+    file.take(MAX_RECEIPT_BYTES + 1)
+        .read_to_end(&mut contents)
+        .map_err(|err| format!("cannot read filtered receipt {}: {err}", path.display()))?;
+    if len(contents) as int > MAX_RECEIPT_BYTES {
+        return err(format!(
+            "filtered receipt {} exceeds {MAX_RECEIPT_BYTES} bytes",
+            path.display()
+        ));
+    }
+    let after = fs::symlink_metadata(path).map_err(|err| {
+        format!(
+            "cannot revalidate filtered receipt {}: {err}",
+            path.display()
+        )
+    })?;
+    if after.file_type().is_symlink() || !after.file_type().is_file() {
+        return err(format!(
+            "filtered receipt {} changed to a non-regular path while being read",
+            path.display()
+        ));
+    }
+    #[cfg(unix)]
+    if !same_file(&opened, &after) {
+        return err(format!(
+            "filtered receipt {} was replaced while being read",
+            path.display()
+        ));
+    }
+    ok(contents)
+}
+
+#[cfg(unix)]
+fn same_file(&fs::Metadata left, &fs::Metadata right) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    left.dev() == right.dev() && left.ino() == right.ino()
+}
+
+#[cfg(unix)]
+fn sync_directory(&Path path) -> result<(), text> {
+    File::open(path)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|err| {
+            format!(
+                "cannot sync filtered receipt directory {}: {err}",
+                path.display()
+            )
+        })
+}
+
+#[cfg(not(unix))]
+fn sync_directory(&Path _path) -> result<(), text> {
+    ok(())
+}
+
+struct PartialFile {
+    PathBuf path,
+    bool armed,
+}
+
+impl PartialFile {
+    fn new(PathBuf path) -> Self {
+        Self { path, armed: true }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for PartialFile {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod receipt_files {
+    use super::*;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn receipt_limits_and_path_replacements() {
+        let dir = crate::receipt_sandbox().unwrap();
+        let path = dir.path().join("receipt");
+        let link = dir.path().join("link");
+        let data = list![b'x'; MAX_RECEIPT_BYTES as usize];
+        fs::write(&path, &data).unwrap();
+        assert_eq!(read_regular_file(&path).unwrap(), data);
+        let reader = open_receipt(&path).unwrap();
+        let info = fs::read_to_string(format!("/proc/self/fdinfo/{}", reader.as_raw_fd())).unwrap();
+        let bits = info.lines().find_map(|line| line.strip_prefix("flags:")).unwrap();
+        let actual = u32::from_str_radix(bits.trim(), 8).unwrap();
+        let nonblock = crate::receipt_nonblock();
+        assert_ne!(actual & nonblock as u32, 0);
+        drop(reader);
+        fs::write(&path, list![0; data.len() + 1]).unwrap();
+        assert!(read_regular_file(&path).unwrap_err().contains("exceeds"));
+        symlink(&path, &link).unwrap();
+        assert!(open_receipt(&link).is_err());
+        assert!(read_regular_file(&link).is_err());
+        fs::remove_file(&path).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg("-m").arg("600").arg(&path)
+            .status().unwrap().success());
+        assert!(!open_receipt(&path).unwrap().metadata().unwrap().is_file());
+        assert!(read_regular_file(&path).is_err());
+    }
+}

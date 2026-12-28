@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Bridge Gitbox workers to the RustV record and JSON implementations.
 //! These calls run only on blocking workers.
@@ -10,6 +11,6 @@ pub(super) mod records {
     include!(env!("RUSTV_GITBOX_METADATA_RS"));
 }
 
-pub(super) fn parse(data: Vec<u8>) -> Result<Value, String> {
+pub(super) fn parse(list<u8> data) -> result<Value, text> {
     block_on(json::rv_parse_bytes(data.into()))
 }

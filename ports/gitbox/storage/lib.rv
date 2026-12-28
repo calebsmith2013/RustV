@@ -1,0 +1,477 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+#[path = "gitbox_host_metadata.rs"]
+mod metadata;
+#[allow(dead_code)]
+#[path = "gitbox_host_shard.rs"]
+mod shard;
+use rustv_modules::encoding::Sha1;
+use rustv_std::{prelude::TaskFuture, worker};
+use std::path::PathBuf;
+
+#[derive(Clone)]
+pub struct Stats {
+    pub int p_shards,
+    pub int p_rows,
+    pub int p_bytes,
+    pub int p_superseded,
+    pub int p_rewritten,
+    pub int p_removed,
+}
+/// Pack loose Parquet files on a worker, optionally removing the verified inputs.
+pub fn pack(PathBuf root, int target, bool remove_inputs) -> TaskFuture<result<Stats, text>> {
+    Box::pin(worker(move || {
+        let stats = shard::shard_parquet_directory(
+            &root,
+            shard::ShardOptions {
+                target_bytes: target,
+                remove_inputs,
+            },
+        )?;
+        ok(Stats {
+            p_shards: stats.shards_written as int,
+            p_rows: stats.rows_written as int,
+            p_bytes: stats.output_bytes,
+            p_superseded: stats.rows_superseded as int,
+            p_rewritten: stats.parts_rewritten as int,
+            p_removed: stats.input_files_removed as int,
+        })
+    }))
+}
+pub type Index = std::sync::Arc<shard::VerifiedShardIndex>;
+/// Load a verified shard index that callers can reuse until the next transaction.
+pub fn index(PathBuf root) -> TaskFuture<result<Index, text>> {
+    Box::pin(worker(move || {
+        shard::load_verified_shard_index(&root).map(Index::new)
+    }))
+}
+/// Count the export entries in a loaded index.
+pub fn index_len(Index index) -> int {
+    len(index) as int
+}
+/// Recheck the files backing a fingerprint and report whether the export exists.
+pub fn contains(Index index, text fingerprint) -> result<bool, text> {
+    ok(is_some(index.revalidate_export(&fingerprint)?))
+}
+/// Return a packed export path only after checking its file identities.
+pub fn packed_path(Index index, text fingerprint) -> result<option<PathBuf>, text> {
+    ok(index.revalidate_export(&fingerprint)?.map(PathBuf::from))
+}
+pub use shard::PathIdentity as FileStamp;
+/// Capture the file identity used when checking a resumed export.
+pub fn file_stamp(PathBuf path) -> result<FileStamp, text> {
+    shard::path_identity(&path, "resume file")
+}
+/// Return the byte length captured with the file identity.
+pub fn stamp_size(FileStamp stamp) -> int {
+    stamp.size()
+}
+/// Report true only for a missing path. A dangling symbolic link still counts as present.
+pub fn path_absent(PathBuf path) -> result<bool, text> {
+    match std::fs::symlink_metadata(&path) {
+        ok(_) => ok(false),
+        err(e) if e.kind() == std::io::ErrorKind::NotFound => ok(true),
+        err(e) => err(format!("cannot inspect {}: {e}", path.display())),
+    }
+}
+/// Check for a matching profile before fetching a repository commit.
+pub fn packed_candidate(
+    Index index,
+    text source,
+    text provider,
+    text account,
+    text repo,
+    text profile,
+) -> bool {
+    index.has_stable_export_candidate(&source, &provider, &account, &repo, &profile)
+}
+/// Revalidate a specific repository, profile and commit before reusing its shard.
+pub fn stable_part(
+    Index index,
+    text source,
+    text provider,
+    text account,
+    text repo,
+    text profile,
+    text commit,
+) -> result<option<PathBuf>, text> {
+    ok(index
+        .revalidate_stable_export(&source, &provider, &account, &repo, &profile, &commit)?
+        .map(PathBuf::from))
+}
+/// Retire one verified loose file and optionally retire that repository from shared shards.
+pub fn exclude(
+    PathBuf root,
+    PathBuf file,
+    text source,
+    text provider,
+    text source_name,
+    text repo_path,
+    bool packed,
+) -> TaskFuture<result<Stats, text>> {
+    Box::pin(worker(move || {
+        let key = shard::ShardRepositoryKey {
+            source,
+            provider,
+            source_name,
+            repo_path,
+        };
+        shard::retire_loose(&root, &file, &key)?;
+        let stats = if packed {
+            shard::retire_repository_rows(&root, &[key])?
+        } else {
+            Default::default()
+        };
+        ok(retirement_stats(stats))
+    }))
+}
+
+fn retirement_stats(shard::ShardRetireStats stats) -> Stats {
+    Stats {
+        p_shards: stats.shards_written as int,
+        p_rows: 0,
+        p_bytes: stats.output_bytes,
+        p_superseded: stats.rows_superseded as int,
+        p_rewritten: stats.parts_rewritten as int,
+        p_removed: 0,
+    }
+}
+
+/// Rewrite a shared shard only once when a sync batch excludes multiple rows.
+/// This never removes loose outputs, which must be verified separately.
+pub fn retire_packed(
+    PathBuf root,
+    text source,
+    text provider,
+    text source_name,
+    rustv_std::RvList<text> names,
+) -> TaskFuture<result<Stats, text>> {
+    Box::pin(worker(move || {
+        let keys = names
+            .elements()
+            .map(|repo_path| shard::ShardRepositoryKey {
+                source: source.clone(),
+                provider: provider.clone(),
+                source_name: source_name.clone(),
+                repo_path,
+            })
+            .collect::<list<_>>();
+        shard::retire_repository_rows(&root, &keys).map(retirement_stats)
+    }))
+}
+
+/// Check for loose Parquet inputs without blocking the calling task.
+pub fn has_inputs(PathBuf root) -> TaskFuture<result<bool, text>> {
+    Box::pin(worker(move || shard::has_loose_parquet_files(&root)))
+}
+
+#[path = "gitbox_host_binary.rs"]
+mod binary;
+/// Check the file name against the binary synopsis extension policy.
+pub fn binary_allowed(text path) -> bool {
+    binary::binary_synopsis_allowed_path(&path)
+}
+#[derive(Clone)]
+pub struct BinaryText {
+    pub text p_content,
+    pub text p_language,
+}
+/// Build a synopsis with the supplied format hint and propagate any conversion error.
+pub fn raw_binary_summary(
+    text path,
+    text oid,
+    std::sync::Arc<[u8]> data,
+    text format_hint,
+) -> TaskFuture<result<text, text>> {
+    Box::pin(worker(move || {
+        rustv_std::block_on(binary::synopsis::rv_binary_synopsis(path, oid, data, format_hint))
+    }))
+}
+/// Decode UTF-16 or describe a binary payload. Skip LFS pointers and inputs over 64 MiB.
+pub fn summarize(
+    text path,
+    text oid,
+    std::sync::Arc<[u8]> data,
+    text source_language,
+) -> TaskFuture<option<BinaryText>> {
+    Box::pin(worker(move || {
+        if len(data) > 64 * 1024 * 1024 || binary::is_git_lfs_pointer(&data) {
+            return none();
+        }
+        let (p_content, p_language) = match binary::decode_utf16_training_text(data.clone()) {
+            some((decoded, encoding)) => (
+                decoded,
+                if is_empty(source_language) {
+                    format!("{encoding} text")
+                } else {
+                    source_language
+                },
+            ),
+            none() => {
+                let hint = rustv_std::block_on(binary::training_text::rv_binary_format_hint(path.clone(), data.clone()));
+                let content = rustv_std::block_on(binary::synopsis::rv_binary_synopsis(
+                    path, oid, data, hint.clone(),
+                )).ok()?;
+                let language = rustv_std::block_on(binary::training_text::rv_binary_synopsis_language(hint));
+                (content, language)
+            }
+        };
+        some(BinaryText {
+            p_content,
+            p_language,
+        })
+    }))
+}
+
+#[path = "gitbox_host_receipt_json.rs"]
+mod receipt_json;
+#[allow(dead_code)]
+// Select the SDK adapters only in the SDK crate. The independent Rust
+// consumer supplies equivalent file operations for the same receipt code.
+#[cfg(unix)]
+use rustv_std::unix::open_sample as sample_receipt;
+
+#[cfg(all(test, target_os = "linux"))]
+fn receipt_sandbox() -> std::io::Result<rustv_temp::Entry> {
+    rustv_temp::Entry::scratch()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+fn receipt_nonblock() -> i32 {
+    rustv_std::unix::sample_flags().unwrap() & !rustv_std::unix::nofollow().unwrap()
+}
+
+#[path = "gitbox_host_filter_receipt.rs"]
+mod filter_receipt;
+#[path = "gitbox_host_research.rs"]
+mod research;
+#[path = "gitbox_host_research_policy.rs"]
+mod research_policy;
+use filter_receipt::FilteredReceipt;
+pub use filter_receipt::FilteredReceiptIdentity as Identity;
+pub use research::{filtered_message, text_rules};
+use research::{ResearchDisposition, ResearchPolicy};
+
+/// Keep the scanner's original finding order for user-facing diagnostics.
+/// The durable receipt separately normalizes findings for its canonical hash.
+#[derive(Clone)]
+pub struct Receipt {
+    FilteredReceipt persisted,
+    ResearchDisposition disposition,
+}
+/// Combine an export profile with the requested research policy and ruleset version.
+pub fn profile(text base, int minimum, bool dangerous) -> text {
+    ResearchPolicy {
+        minimum_retained_bytes: minimum,
+        filter_dangerous_repositories: dangerous,
+    }
+    .effective_profile(&base)
+}
+/// Validate the repository, commit and profile fields for a filtered receipt.
+pub fn identity(
+    text source,
+    text provider,
+    text source_name,
+    text repo,
+    text commit,
+    text profile,
+) -> result<Identity, text> {
+    Identity::new(source, provider, source_name, repo, commit, profile)
+}
+/// Evaluate paired paths and text, returning a receipt only for an excluded repository.
+pub fn evaluate(
+    Identity identity,
+    int bytes,
+    int minimum,
+    bool dangerous,
+    rustv_std::RvList<text> paths,
+    rustv_std::RvList<text> contents,
+) -> TaskFuture<result<option<Receipt>, text>> {
+    Box::pin(worker(move || {
+        if len(paths) != len(contents) {
+            return err("inconsistent training text".into());
+        }
+        let result = rustv_std::block_on(research::evaluate_training_text(
+            bytes, minimum, dangerous, paths, contents,
+        ));
+        let receipt = FilteredReceipt::from_research_disposition(identity, bytes, &result)?;
+        ok(receipt.map(|persisted| Receipt {
+            persisted,
+            disposition: result,
+        }))
+    }))
+}
+// The public Rust consumer adapter transports this typed result from RustV.
+fn disposition_value(ResearchDisposition result) -> rustv_modules::json::Value {
+    use receipt_json::records::{rv_Finding, rv_reason};
+    use rustv_std::RvList;
+    let (minimum, matches) = match result {
+        ResearchDisposition::Retain => (none(), none()),
+        ResearchDisposition::TooSmall { retained_bytes, minimum_bytes } => {
+            (some((retained_bytes, minimum_bytes)), none())
+        }
+        ResearchDisposition::Dangerous(findings) => {
+            let entries = findings.into_iter()
+                .map(|f| rv_Finding { p_path: f.path, p_rule_ids: RvList::from_vec(f.rule_ids) })
+                .collect();
+            (none(), some(RvList::from_vec(entries)))
+        }
+    };
+    rustv_std::block_on(rv_reason(minimum, matches))
+        .expect("research disposition fields encode as JSON")
+}
+/// Encode the profile and filtering decision for the compatibility client.
+pub fn filtered_value(Receipt receipt) -> rustv_modules::json::Value {
+    let profile = receipt.persisted.identity().research_profile().to_owned();
+    let reason = disposition_value(receipt.disposition);
+    rustv_std::block_on(receipt_json::records::rv_filtered(profile, reason))
+        .expect("research profile encodes as JSON")
+}
+/// Dispatch a storage operation received over the worker's shard protocol.
+pub fn shard_request(PathBuf root, text op, text body) -> TaskFuture<result<text, text>> {
+    Box::pin(worker(move || shard::library_request(&root, &op, &body)))
+}
+
+/// Scan paired file names and contents and encode the resulting research decision.
+pub fn scan_value(
+    rustv_std::RvList<text> paths,
+    rustv_std::RvList<text> contents,
+) -> TaskFuture<result<rustv_modules::json::Value, text>> {
+    Box::pin(worker(move || {
+        if len(paths) != len(contents) {
+            return err("inconsistent training text".into());
+        }
+        ok(disposition_value(rustv_std::block_on(research::evaluate_training_text(
+            0, 0, true, paths, contents,
+        ))))
+    }))
+}
+/// Return the stable outcome identifier stored in a receipt.
+pub fn filtered_reason(Receipt receipt) -> text {
+    match receipt.persisted.outcome() {
+        filter_receipt::FilteredOutcome::TooSmall { .. } => "too_small",
+        filter_receipt::FilteredOutcome::Dangerous { .. } => "dangerous",
+    }
+    .to_owned()
+}
+/// Format the original research disposition for a diagnostic message.
+pub fn filtered_description(Receipt receipt) -> text {
+    match receipt.disposition {
+        ResearchDisposition::Dangerous(findings) => {
+            format!("Dangerous {{ findings: {findings:?} }}")
+        }
+        disposition => format!("{disposition:?}"),
+    }
+}
+/// Remove a regular output file if present and sync its parent directory on Unix.
+pub fn remove_filtered_output(PathBuf path) -> TaskFuture<result<(), text>> {
+    Box::pin(worker(move || {
+        use std::{fs, io, path::Path};
+        match fs::symlink_metadata(&path) {
+            ok(metadata) if metadata.is_file() => {
+                fs::remove_file(&path).map_err(|e| {
+                    format!(
+                        "cannot remove filtered Parquet output {}: {e}",
+                        path.display()
+                    )
+                })?;
+                #[cfg(unix)]
+                {
+                    let parent = path
+                        .parent()
+                        .filter(|p| !is_empty(p.as_os_str()))
+                        .unwrap_or(Path::new("."));
+                    fs::File::open(parent)
+                        .and_then(|dir| dir.sync_all())
+                        .map_err(|e| format!("cannot sync directory {}: {e}", parent.display()))?;
+                }
+                ok(())
+            }
+            ok(_) => err(format!(
+                "refusing to replace non-file Parquet output {}",
+                path.display()
+            )),
+            err(e) if e.kind() == io::ErrorKind::NotFound => ok(()),
+            err(e) => err(format!(
+                "cannot inspect filtered Parquet output {}: {e}",
+                path.display()
+            )),
+        }
+    }))
+}
+/// Write the canonical receipt, replacing any previous copy at this path.
+pub fn store_receipt(PathBuf path, Receipt receipt) -> TaskFuture<result<(), text>> {
+    Box::pin(worker(move || {
+        filter_receipt::write_filtered_receipt_replace(&path, &receipt.persisted)
+    }))
+}
+/// Delete an existing validated receipt only if the repository identity matches.
+pub fn clear_receipt(
+    PathBuf path,
+    text source,
+    text provider,
+    text source_name,
+    text repo,
+) -> TaskFuture<result<(), text>> {
+    Box::pin(worker(move || {
+        match std::fs::symlink_metadata(&path) {
+            err(err) if err.kind() == std::io::ErrorKind::NotFound => return ok(()),
+            err(err) => return err(err.to_string()),
+            ok(_) => {}
+        }
+        let receipt = filter_receipt::read_filtered_receipt(&path)?;
+        let id = receipt.identity();
+        if (id.source(), id.provider(), id.source_name(), id.repo_path())
+            != (
+                source.as_str(),
+                provider.as_str(),
+                source_name.as_str(),
+                repo.as_str(),
+            )
+        {
+            return err("filtered receipt belongs to a different repository".into());
+        }
+        std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        std::fs::File::open(ok_or(path.parent(), "missing receipt directory")?)
+            .and_then(|f| f.sync_all())
+            .map_err(|e| e.to_string())?;
+        ok(())
+    }))
+}
+
+#[path = "gitbox_host_checkout.rs"]
+mod checkout;
+pub use checkout::{Checkout, check_export_cleanup, checkouts, remove_checkout, remove_exported};
+
+/// Check a receipt against an expected commit, repository and research profile.
+pub fn verified_receipt(PathBuf path, Identity identity) -> TaskFuture<result<bool, text>> {
+    Box::pin(worker(move || {
+        filter_receipt::load_verified_filtered_receipt(&path, &identity).map(|r| is_some(r))
+    }))
+}
+/// Read a validated receipt and return its commit for the requested profile only.
+pub fn receipt_commit_for_profile(
+    PathBuf path,
+    text profile,
+) -> TaskFuture<result<option<text>, text>> {
+    Box::pin(worker(move || {
+        let receipt = filter_receipt::read_filtered_receipt(&path)?;
+        let identity = receipt.identity();
+        ok((identity.research_profile() == profile).then(|| identity.commit_id().to_owned()))
+    }))
+}
+/// Check whether an index includes a repository regardless of profile and commit.
+pub fn logical(
+    Index index,
+    text source,
+    text provider,
+    text account,
+    text repo,
+) -> bool {
+    index.has_logical_repository(&source, &provider, &account, &repo)
+}
+
+#[path = "gitbox_host_advertisement.rs"]
+mod advertisement;
+pub use advertisement::{advertised_head, advertised_head_bytes};

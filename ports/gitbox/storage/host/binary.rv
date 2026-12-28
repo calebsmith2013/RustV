@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Gitbox ac2fcf9f41c2f60adf087f3b9fd7b3af67173faf, src/parquet_export.rs
 const BINARY_SYNOPSIS_SKIP_EXTENSIONS: &[&str] = &[
@@ -118,9 +119,9 @@ pub(super) mod training_text {
     include!(env!("RUSTV_GITBOX_TRAINING_TEXT_RS"));
 }
 
-pub(super) fn decode_utf16_training_text(content: std::sync::Arc<[u8]>) -> Option<(String, String)> {
+pub(super) fn decode_utf16_training_text(std::sync::Arc<[u8]> content) -> option<(text, text)> {
     let text = rustv_std::block_on(training_text::rv_decode_training_text(content))?;
-    Some((text.p_content, text.p_encoding_name))
+    some((text.p_content, text.p_encoding_name))
 }
 
 #[allow(unused, nonstandard_style, unused_parens)]
@@ -129,16 +130,16 @@ pub(super) mod synopsis {
     include!(env!("RUSTV_GITBOX_BINARY_RS"));
 }
 
-pub(super) fn binary_synopsis_allowed_path(path: &str) -> bool {
-    let filename = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+pub(super) fn binary_synopsis_allowed_path(&str path) -> bool {
+    let filename = unwrap_or(path.rsplit('/').next(), path).to_ascii_lowercase();
     !filename
         .rsplit_once('.')
         .is_some_and(|(_, extension)| BINARY_SYNOPSIS_SKIP_EXTENSIONS.contains(&extension))
 }
 
-pub(super) fn is_git_lfs_pointer(content: &[u8]) -> bool {
+pub(super) fn is_git_lfs_pointer(&[u8] content) -> bool {
     content.starts_with(b"version https://git-lfs.github.com/spec/v1\n")
         && content
-            .windows(b"oid sha256:".len())
+            .windows(len(b"oid sha256:"))
             .any(|window| window == b"oid sha256:")
 }

@@ -5,7 +5,10 @@ edition = "2024"
 license = "GPL-3.0-only"
 
 [lib]
-path = "../../../ports/gitbox/storage/lib.rs"
+path = "../../../bootstrap/native_library.rs"
+
+[lints.rust]
+unsafe_code = "forbid"
 
 [dependencies]
 rustv_parquet = { path = "../../parquet" }

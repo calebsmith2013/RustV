@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Capture checkout identities and revalidate them around quarantine.
 use rustv_std::{RvList, prelude::TaskFuture, worker};
@@ -8,21 +9,21 @@ use std::{
 
 #[derive(Clone)]
 pub struct Checkout {
-    pub p_name: String,
-    root: PathBuf,
+    pub text p_name,
+    PathBuf root,
     #[cfg(target_os = "linux")]
-    identity: [(u64, u64); 2],
+    [(int, int); 2] identity,
 }
-fn marker(path: &Path) -> Result<Option<fs::Metadata>, String> {
+fn marker(&Path path) -> result<option<fs::Metadata>, text> {
     match fs::symlink_metadata(path.join(".git")) {
-        Ok(meta) if meta.is_file() || meta.is_dir() => Ok(Some(meta)),
-        Ok(_) => Err(format!("invalid Git marker in {}", path.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e.to_string()),
+        ok(meta) if meta.is_file() || meta.is_dir() => ok(some(meta)),
+        ok(_) => err(format!("invalid Git marker in {}", path.display())),
+        err(e) if e.kind() == std::io::ErrorKind::NotFound => ok(none()),
+        err(e) => err(e.to_string()),
     }
 }
 #[cfg(target_os = "linux")]
-fn id(meta: &fs::Metadata) -> (u64, u64) {
+fn id(&fs::Metadata meta) -> (int, int) {
     use std::os::unix::fs::MetadataExt;
     (meta.dev(), meta.ino())
 }
@@ -35,49 +36,51 @@ mod discovery {
     // Keep inode identities private to the SDK. Recheck the directory type
     // after enumeration so a replacement link cannot become a candidate.
     async fn rv_probe_checkout(
-        root: std::path::PathBuf,
-        child: std::path::PathBuf,
-        name: String,
-    ) -> Result<Option<rv_Checkout>, String> {
-        rustv_std::worker(move || {
+        std::path::PathBuf root,
+        std::path::PathBuf child,
+        text name,
+    ) -> result<option<rv_Checkout>, text> {
+        await_rust(rustv_std::worker(move || {
             let dir = std::fs::symlink_metadata(&child).map_err(|e| e.to_string())?;
             if !dir.is_dir() {
-                return Err("checkout directory changed during discovery".into());
+                return err("checkout directory changed during discovery".into());
             }
-            let Some(_git) = marker(&child)? else { return Ok(None) };
-            Ok(Some(rv_Checkout {
+            let some(_git) = marker(&child)? else { return ok(none()) };
+            ok(some(rv_Checkout {
                 p_name: name,
                 root,
                 #[cfg(target_os = "linux")]
                 identity: [super::id(&dir), super::id(&_git)],
             }))
-        }).await
+        }))
     }
 }
 
-pub fn checkouts(root: PathBuf) -> TaskFuture<Result<RvList<Checkout>, String>> {
+/// List checkout candidates together with the identities needed to recheck them.
+pub fn checkouts(PathBuf root) -> TaskFuture<result<RvList<Checkout>, text>> {
     Box::pin(discovery::rv_discover_checkouts(root))
 }
 
-pub fn remove_checkout(checkout: Checkout) -> TaskFuture<Result<(), String>> {
-    Box::pin(worker(move || remove(&checkout, None)))
+/// Revalidate a checkout before removing it through quarantine.
+pub fn remove_checkout(Checkout checkout) -> TaskFuture<result<(), text>> {
+    Box::pin(worker(move || remove(&checkout, none())))
 }
 #[cfg(not(target_os = "linux"))]
-fn remove(_: &Checkout, _: Option<&ExportedCheckout>) -> Result<(), String> {
-    Err("checkout removal currently requires Linux".into())
+fn remove(&Checkout _, option<&ExportedCheckout> _) -> result<(), text> {
+    err("checkout removal currently requires Linux".into())
 }
 
 #[cfg(target_os = "linux")]
-fn remove(checkout: &Checkout, exported: Option<&ExportedCheckout>) -> Result<(), String> {
+fn remove(&Checkout checkout, option<&ExportedCheckout> exported) -> result<(), text> {
     use rustv_std::unix;
     use std::os::fd::AsRawFd;
     let mut parent = unix::open_folder(&checkout.root).map_err(|e| e.to_string())?;
     let mut names = checkout.p_name.split('/').peekable();
-    while let Some(name) = names.next() {
+    while let some(name) = names.next() {
         if !unix::child_name(name.as_ref()) {
-            return Err("invalid checkout path".into());
+            return err("invalid checkout path".into());
         }
-        if names.peek().is_some() {
+        if is_some(names.peek()) {
             parent = unix::open_child_folder(&parent, name.as_ref()).map_err(|e| e.to_string())?;
             continue;
         }
@@ -85,61 +88,61 @@ fn remove(checkout: &Checkout, exported: Option<&ExportedCheckout>) -> Result<()
         // Keep it alive through revalidation, possible rollback and sync.
         let stable_parent = PathBuf::from(format!("/proc/self/fd/{}", parent.as_raw_fd()));
         let candidate = stable_parent.join(name);
-        let matches = |path: &Path| -> Result<bool, String> {
+        let matches = |path: &Path| -> result<bool, text> {
             let dir = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
             if !dir.is_dir() || id(&dir) != checkout.identity[0] {
-                return Ok(false);
+                return ok(false);
             }
             if !marker(path)?.is_some_and(|git| id(&git) == checkout.identity[1]) {
-                return Ok(false);
+                return ok(false);
             }
-            if let Some(export) = exported {
+            if let some(export) = exported {
                 export.verify(path)?;
             }
-            Ok(true)
+            ok(true)
         };
         if !matches(&candidate)? {
-            return Err("checkout changed after discovery".into());
+            return err("checkout changed after discovery".into());
         }
         let quarantine = rustv_temp::Entry::directory(&stable_parent, ".gitbox-prune-")
             .map_err(|e| e.to_string())?;
         // Disable automatic cleanup before moving anything into quarantine.
         let quarantine = quarantine.keep();
         let staged = quarantine.join("checkout");
-        if let Err(e) = rustv_temp::publish_new(&candidate, &staged) {
+        if let err(e) = rustv_temp::publish_new(&candidate, &staged) {
             let _ = fs::remove_dir(&quarantine);
-            return Err(e.to_string());
+            return err(e.to_string());
         }
-        if !matches(&staged).unwrap_or(false) {
-            if rustv_temp::publish_new(&staged, &candidate).is_err() {
-                return Err(format!(
+        if !unwrap_or(matches(&staged), false) {
+            if is_err(rustv_temp::publish_new(&staged, &candidate)) {
+                return err(format!(
                     "checkout changed; recovery directory {} beside {name}",
                     quarantine.file_name().unwrap().to_string_lossy()
                 ));
             }
             let _ = fs::remove_dir(quarantine);
-            return Err("checkout changed during quarantine".into());
+            return err("checkout changed during quarantine".into());
         }
         fs::remove_dir_all(&staged)
             .and_then(|()| fs::remove_dir(quarantine))
             .map_err(|e| e.to_string())?;
         return parent.sync_all().map_err(|e| e.to_string());
     }
-    Err("missing checkout path".into())
+    err("missing checkout path".into())
 }
 
 struct ExportedCheckout {
-    origin: String,
-    other_origin: String,
-    commit: Option<String>,
+    text origin,
+    text other_origin,
+    option<text> commit,
 }
 impl ExportedCheckout {
-    fn verify(&self, path: &Path) -> Result<(), String> {
+    fn verify(&self, &Path path) -> result<(), text> {
         if !fs::symlink_metadata(path.join(".git"))
             .map_err(|e| e.to_string())?
             .is_dir()
         {
-            return Err("checkout has no private Git directory".into());
+            return err("checkout has no private Git directory".into());
         }
         rustv_modules::git::verify_export(
             path,
@@ -149,43 +152,45 @@ impl ExportedCheckout {
         )
     }
 }
+/// Check that an export can be cleaned up before changing the checkout.
 pub fn check_export_cleanup(
-    path: PathBuf,
-    origin: String,
-    other_origin: String,
-) -> TaskFuture<Result<(), String>> {
+    PathBuf path,
+    text origin,
+    text other_origin,
+) -> TaskFuture<result<(), text>> {
     Box::pin(worker(move || {
         ExportedCheckout {
             origin,
             other_origin,
-            commit: None,
+            commit: none(),
         }
         .verify(&path)
     }))
 }
+/// Clean up an exported checkout after checking its saved identity.
 pub fn remove_exported(
-    root: PathBuf,
-    name: String,
-    origin: String,
-    other_origin: String,
-    commit: String,
-) -> TaskFuture<Result<(), String>> {
+    PathBuf root,
+    text name,
+    text origin,
+    text other_origin,
+    text commit,
+) -> TaskFuture<result<(), text>> {
     Box::pin(worker(move || {
         if !name.split('/').all(|part| {
-            !part.is_empty()
+            !is_empty(part)
                 && part != "."
                 && part != ".."
                 && !part.eq_ignore_ascii_case(".git")
                 && !part.eq_ignore_ascii_case(".gitbox")
                 && !part.contains('\\')
         }) {
-            return Err("invalid checkout name".into());
+            return err("invalid checkout name".into());
         }
         let path = root.join(&name);
         let exported = ExportedCheckout {
             origin,
             other_origin,
-            commit: Some(commit),
+            commit: some(commit),
         };
         exported.verify(&path)?;
         let checkout = Checkout {
@@ -194,10 +199,10 @@ pub fn remove_exported(
             #[cfg(target_os = "linux")]
             identity: [
                 id(&fs::symlink_metadata(&path).map_err(|e| e.to_string())?),
-                id(&marker(&path)?.ok_or("missing Git marker")?),
+                id(&ok_or(marker(&path)?, "missing Git marker")?),
             ],
         };
-        remove(&checkout, Some(&exported))
+        remove(&checkout, some(&exported))
     }))
 }
 
@@ -238,7 +243,7 @@ mod prune_handles {
         assert!(remove(&checkout, None).is_err());
         assert_eq!(fs::read(repo.join(".git")).unwrap(), b"replacement");
         fs::rename(root.join("marker"), repo.join(".git")).unwrap();
-        remove(&checkout, None).unwrap();
+        remove(&checkout, none()).unwrap();
         assert!(!repo.exists());
         assert_eq!(root.join("team").read_dir().unwrap().count(), 0);
     }

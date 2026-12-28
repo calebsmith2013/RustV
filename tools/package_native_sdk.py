@@ -231,6 +231,9 @@ def generate_native(work, translate, profile, prepare_importer):
     for name in ("research", "binary", "checkouts", "metadata", "receipts"):
         translate("gitbox_" + name, [port / "storage" / f"{name}.rv"], "emit-module")
     translate("gitbox_training_text", [port / "training_text.rv"], "emit-module")
+    translate("gitbox_storage", [port / "storage/lib.rv"], "project", "lower")
+    for source in sorted((port / "storage/host").glob("*.rv")):
+        translate("gitbox_host_" + source.stem, [source], "project", "lower")
 
 
 def native_build(stage, work, target, profile, compiler, version, records="direct"):

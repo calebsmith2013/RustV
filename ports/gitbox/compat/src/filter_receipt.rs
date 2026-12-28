@@ -869,7 +869,7 @@ fn unique_partial_path(path: &Path) -> Result<PathBuf, String> {
 
 fn open_receipt(path: &Path) -> std::io::Result<File> {
     #[cfg(unix)]
-    { rustv_std::unix::open_sample(path) }
+    { crate::sample_receipt(path) }
     #[cfg(not(unix))]
     { File::open(path) }
 }
@@ -998,7 +998,7 @@ mod receipt_files {
 
     #[test]
     fn receipt_limits_and_path_replacements() {
-        let dir = rustv_temp::Entry::scratch().unwrap();
+        let dir = crate::receipt_sandbox().unwrap();
         let path = dir.path().join("receipt");
         let link = dir.path().join("link");
         let data = vec![b'x'; MAX_RECEIPT_BYTES as usize];
@@ -1008,7 +1008,7 @@ mod receipt_files {
         let info = fs::read_to_string(format!("/proc/self/fdinfo/{}", reader.as_raw_fd())).unwrap();
         let bits = info.lines().find_map(|line| line.strip_prefix("flags:")).unwrap();
         let actual = u32::from_str_radix(bits.trim(), 8).unwrap();
-        let nonblock = rustv_std::unix::sample_flags().unwrap() & !rustv_std::unix::nofollow().unwrap();
+        let nonblock = crate::receipt_nonblock();
         assert_ne!(actual & nonblock as u32, 0);
         drop(reader);
         fs::write(&path, vec![0; data.len() + 1]).unwrap();

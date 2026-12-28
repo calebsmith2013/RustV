@@ -1083,7 +1083,7 @@ and `native/system/linux.rv` call `openat` and `fstatfs` in `rustv_sys`. Run
 `cc -std=c11 -fsyntax-only tests/programs/packages/pressure_linux.c` before
 adding an ABI. On a Linux 0.0.2 kit, the extension builds that module alone
 and records it alongside the original system library without replacing it. The receipt
-reader in `ports/gitbox/storage/filter_receipt.rs` also selects nonblocking
+reader in `ports/gitbox/storage/host/filter_receipt.rv` also selects nonblocking
 opens, since metadata can change after inspection. Run the
 `receipt_files` test in the `gitbox_storage` crate on Linux.
 See [the guide](../docs/api/pressure_metrics.md) for selection flags.
