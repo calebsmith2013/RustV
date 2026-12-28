@@ -109,6 +109,17 @@ also compare native NEON and scalar output with the reference under QEMU.
 
 ## Engine and SDL revisions
 
+The engine pin includes the repeating-row RustV filter and opt-in desktop
+composition. The input method hint must run before window creation on X11.
+The preview belongs to the editor until commit, loss of focus or cancellation.
+Use `Input::text_input()` for saved text. In the engine source run
+`cargo test --locked --lib input_method` and the isolated `typed_events_reach`
+command in `docs/rustv.md`. Exercise the four-tap reference with
+`cargo test --locked --features rustv --lib repeated_and_sparse_rows`.
+In the SDK run `python3 tests/sdk/lantern_lock.py stdlib/lantern` after
+regenerating the lock. The graphics dependency graph and SDL pin did
+not change for these features.
+
 When a pin changes the pixel text face, `tools/lantern_fonts.rv`
 renders all 98 glyphs of each style on a transparent Lantern frame.
 Regenerate `playground/fonts.json` with

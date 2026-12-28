@@ -273,6 +273,28 @@ The native SDK enables LanternEngine’s `gltf-import` feature. Call `lantern_en
 
 For an application that also has portable modules, use `rustv1 build -O --lantern-host src/native rustv/*.rv -o game`. The native directory supplies `lib.rv` and the portable modules supply the entry point. Existing `.rs` hosts continue to work. See [native project syntax](native-projects.md). Native modules can call platform APIs and must come from a trusted source.
 
+### Preview an input method conversion
+
+When a native game draws its own text preview, call
+`Engine::request_text_editing()` on the main thread before creating the
+engine. This lets the desktop choose the right mode before opening a
+window. Leave the system preview enabled for a plain text field.
+
+Enable `control.set_text_input(true)` while the field has focus. Apply
+`input.text_input()` once to the saved value. Then draw any
+`input.text_editing()` at the insertion point. A preview can change or
+vanish without a commit. Its `start` and `length` count Unicode scalars
+inside the preview. Use `input.text_editing_changed()` to refresh cached
+text. On focus loss, call `control.set_text_input(false)`.
+
+To move the candidate list as the cursor moves, pass the logical field
+rectangle and the horizontal caret offset from its left edge to
+`control.set_text_input_area((x, y, width, height), cursor)`. Lantern
+maps the field through the current presentation scale and clips it to
+the window. The desktop can override the placement. See the
+[native name field](https://github.com/ktheindifferent/LanternEngine/blob/8fbc7cd5182ae534b1ac62ae69d1d0d14443d0c6/docs/rustv.md#preview-a-name)
+for a complete update helper.
+
 ### Check a game without opening a window
 
 Build the pinned Lantern Ink example to see how mouse, touch, pen pressure and replay fit together. Capture its first software frame with the dummy SDL drivers. The last command compares the complete image against the reference used by the SDK tests.
@@ -290,11 +312,11 @@ Run `build/ink` without the capture setting to draw in a window. For your own na
 
 ### Target Linux ARM64
 
-The [direct engine build](https://github.com/ktheindifferent/LanternEngine/blob/2a5dd5a2020db22946ed6c5b23384d9f179212da/docs/rustv.md#cross-compile-for-arm64-linux) accepts `--linux-arm64` with `--test` or `--player`. Use the [ARM64 SDL target](https://github.com/ktheindifferent/RustV-SDL/blob/d2e78a96142d16f93a912b05be7b93ca90f02493/docs/linux-arm64.md), GNU ARM64 linker and matching target libraries for all three parts of the game. This is a source build on a Linux x86-64 host. The downloadable Linux Lantern SDK still targets x86-64.
+The [direct engine build](https://github.com/ktheindifferent/LanternEngine/blob/8fbc7cd5182ae534b1ac62ae69d1d0d14443d0c6/docs/rustv.md#cross-compile-for-arm64-linux) accepts `--linux-arm64` with `--test` or `--player`. Use the [ARM64 SDL target](https://github.com/ktheindifferent/RustV-SDL/blob/d2e78a96142d16f93a912b05be7b93ca90f02493/docs/linux-arm64.md), GNU ARM64 linker and matching target libraries for all three parts of the game. This is a source build on a Linux x86-64 host. The downloadable Linux Lantern SDK still targets x86-64.
 
 ### Target Win64
 
-Cross-compile the pinned Lantern Ink example on Linux x86-64 using the [Win64 build instructions](https://github.com/ktheindifferent/LanternEngine/blob/2a5dd5a2020db22946ed6c5b23384d9f179212da/docs/rustv.md#cross-compile-for-win64). Set `RUSTV_COMPILER` to the absolute path of `build/rustv1` and `RUSTV_SDL_DIR` to the absolute path of `stdlib/rustv-sdl` before entering `stdlib/lantern`. The engine builder accepts `--win64` together with `--test` or `--player`.
+Cross-compile the pinned Lantern Ink example on Linux x86-64 using the [Win64 build instructions](https://github.com/ktheindifferent/LanternEngine/blob/8fbc7cd5182ae534b1ac62ae69d1d0d14443d0c6/docs/rustv.md#cross-compile-for-win64). Set `RUSTV_COMPILER` to the absolute path of `build/rustv1` and `RUSTV_SDL_DIR` to the absolute path of `stdlib/rustv-sdl` before entering `stdlib/lantern`. The engine builder accepts `--win64` together with `--test` or `--player`.
 
 The SDL binding and import library must come from one Win64 build. Ship its `SDL3.dll` beside the game. To check the first frame on the build host, run the Windows example under Wine as described in the engine guide, then return to the RustV checkout and run
 
@@ -348,7 +370,7 @@ cmake --build "$out/sdl" --target SDL3-rustv SDL3-static SDL3-cargo
 
 With one test device connected, run `adb install -r "$out/ink/game.apk"`
 and open **Lantern Ink**. Draw two strokes, tap **Replay** and then **Clear**.
-The [engine builder](https://github.com/ktheindifferent/LanternEngine/blob/2a5dd5a2020db22946ed6c5b23384d9f179212da/docs/rustv.md#build-a-local-android-apk-with-rustv)
+The [engine builder](https://github.com/ktheindifferent/LanternEngine/blob/8fbc7cd5182ae534b1ac62ae69d1d0d14443d0c6/docs/rustv.md#build-a-local-android-apk-with-rustv)
 also accepts a native RustV module directory with `lib.rv`. Supply an entry
 point with `lantern_engine::android_main!`. The final four arguments give
 the label, orientation, version and version code. Append `--internet` only
