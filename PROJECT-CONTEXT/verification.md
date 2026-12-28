@@ -90,7 +90,8 @@ compares samples across native and WebAssembly targets. Run
 for host output and arithmetic. `make check-serde-sdk` lowers the native
 snapshot and replay sources with the kit being checked. Copy both generated
 replay files into its temporary directory. The format module includes
-`replay_keys.rs` by name.
+`replay_keys.rs` by name. The optional `--data-libs` check uses the portable
+driver to lower `portable_consumer.rv` for the host API.
 
 The same builder prepares filesystem and concurrency probes. Run
 `make check-native-paths check-watch-events check-task-host` with a

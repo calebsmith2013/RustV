@@ -931,7 +931,7 @@ snapshot from the pinned reference with
 `python3 tools/zone_offsets.py chrono-tz-0.10.4.crate --write`. Omit
 `--write` for a byte comparison. Builds need only `core/time/zone_offsets.bin`.
 The `--data-libs` integration runs `tests/programs/runtime/portable_data.rv` to supply an
-observation to `tests/programs/runtime/portable_data.rs` without either Chrono crate.
+observation to `tests/programs/runtime/portable_consumer.rv` without either Chrono crate.
 
 ### Request retries
 

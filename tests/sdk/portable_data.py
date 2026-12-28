@@ -11,7 +11,7 @@ import tempfile
 from portable_sdk import SUFFIX, check_target
 
 LIBRARIES = ("rusqlite", "serde", "serde_json", "tokio")
-SOURCE = (Path(__file__).resolve().parents[1] / "programs/runtime/portable_data.rs")
+PROGRAMS = Path(__file__).resolve().parents[1] / "programs/runtime"
 
 
 def check(sdk, work):
@@ -21,6 +21,9 @@ def check(sdk, work):
     host_mode = b"--rust-host" in subprocess.check_output([driver, "--help"], env=env, timeout=30)
     targets = subprocess.check_output([driver, "targets"], text=True, env=env, timeout=30).splitlines()
     assert targets
+    consumer = work / "portable_consumer.rs"
+    consumer.write_bytes(subprocess.check_output(
+        [driver, "project", "lower", PROGRAMS / "portable_consumer.rv"], env=env, timeout=90))
     for target in targets:
         pack = sdk / "targets" / target if (sdk / "targets").is_dir() else sdk
         manifest = (pack / "sdk.version").read_text(encoding="utf-8").splitlines()
@@ -29,11 +32,11 @@ def check(sdk, work):
         output = work / (target + (".exe" if "-windows-" in target else ""))
         producer = work / ("observation-" + output.name)
         subprocess.run([driver, "build", "--sdk-only", "--target", target,
-                        SOURCE.with_suffix(".rv"), "-o", producer], cwd=work, env=env,
+                        PROGRAMS / "portable_data.rv", "-o", producer], cwd=work, env=env,
                        check=True, timeout=180)
         check_target(producer, target)
         if host_mode:
-            command = [driver, "build", "--sdk-only", "--rust-host", SOURCE, "--target", target,
+            command = [driver, "build", "--sdk-only", "--rust-host", consumer, "--target", target,
                        "--deny-warnings"]
             for name in LIBRARIES:
                 command.extend(["--sdk-crate", name])
@@ -41,7 +44,7 @@ def check(sdk, work):
             embedded = sdk / "toolchain/rust/bin" / ("rustc" + SUFFIX)
             deps = pack / "stdlib-deps"
             command = [embedded if embedded.is_file() else "rustc", "--edition=2024", "-Dwarnings",
-                       "--target", target, "-L", deps, SOURCE]
+                       "--target", target, "-L", deps, consumer]
             if host != target:
                 command.append("--emit=metadata")
             for name in LIBRARIES:

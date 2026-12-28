@@ -2,6 +2,7 @@
 
 Fixtures for command parsing, terminal streams, structured errors and the Test Lab index. The contract recipe supplies the dashboard sources for the index test.
 
+- [Data producer](portable_data.rv) and [host consumer](portable_consumer.rv) exchange an observation and its database key using a kit with `--data-libs`.
 - [Catalog lookup](catalog_index.rv), [JSON](driver_json.rv) and [compiler arguments](emit_options.rv) compare the seed with generated code in `make check-bootstrap-fixtures`.
 - [Application starters](starters.rv) compare the embedded examples, project guides and collision handling from the seed and both compiler stages with `make check-app-starters`.
 - [Executor checks](executor/) exercise blocking jobs, timer queues, child tasks and wake handling.
