@@ -20,13 +20,24 @@ pub(super) fn after(words: &[String], start: usize) -> usize {
 }
 
 #[cfg(rv_scanner)]
-pub(super) fn parameters(words: &[String]) -> Parameters<'_> {
-    if words.is_empty() { return Parameters::default(); }
-    let row = super::scanner::rv_generic_header(
+pub(super) fn read_header(words: &[String]) -> super::scanner::rv_GenericHeader {
+    super::scanner::rv_generic_header(
         words.len() as u64, super::declarations::punctuation(words),
         |i| words[i as usize] == "const",
         |i| super::modules::ident(&words[i as usize]),
-    );
+    )
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn parameters(words: &[String]) -> Parameters<'_> {
+    if words.is_empty() { return Parameters::default(); }
+    borrowed(words, &read_header(words))
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn borrowed<'a>(
+    words: &'a [String], row: &super::scanner::rv_GenericHeader,
+) -> Parameters<'a> {
     Parameters {
         names: row.p_names.as_slice().iter().map(|&i| words[i as usize].as_str()).collect(),
         length: row.p_length.map(|i| i as usize),
@@ -43,9 +54,6 @@ pub(super) fn names(words: &[String]) -> Vec<&str> { parameters(words).names }
 pub(super) fn bounds(words: &[String]) -> impl Iterator<Item = (usize, usize, &str)> {
     parameters(words).bounds.into_iter()
 }
-
-#[cfg(rv_scanner)]
-pub(super) fn length_slot(words: &[String]) -> Option<usize> { parameters(words).length }
 
 #[cfg(not(rv_scanner))]
 pub(super) fn parameters(words: &[String]) -> Parameters<'_> {
@@ -138,11 +146,6 @@ pub(super) fn length_slot(words: &[String]) -> Option<usize> {
 
 // A dimension is an integer known at compile time. It does not add
 // obligations to the owner when a record is sent to another task.
-#[cfg(rv_scanner)]
-pub(super) fn length_bounds() -> Vec<String> {
-    super::scanner::rv_dimension_bounds().into_vec()
-}
-
 #[cfg(not(rv_scanner))]
 pub(super) fn length_bounds() -> Vec<String> {
     ["send", "ord", "hash", "integer"].into_iter().map(str::to_owned).collect()

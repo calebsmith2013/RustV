@@ -51,3 +51,39 @@ fn test_generic_header() -> result<unit> {
         ok(())
     })
 }
+
+fn test_declared_requirements() -> result<unit> {
+    trials(|n| {
+        let name = "Key"+int_text(n);
+        let words = ["<",name,":","Order","<","int",",","text",">","+","send",">",
+                     "(",name,":","Extra",")"];
+        let mark = |i| text_byte_at(words[i],0);
+        let id = |i| words[i]==name;
+        let found = declared_requirements(list_len(words),mark,|i| false,id);
+        test.equal(found,some((12,GenericHeader([1],none(),[(0,3),(0,10)],[(0,3)]))));
+        test.expect(is_none(declared_requirements(0,mark,|i| false,id)),"empty declaration");
+        test.expect(is_none(declared_requirements(3,|i| 40,|i| false,id)),"plain declaration");
+        test.expect(is_none(declared_requirements(3,|i| if i==2 { 62 } else { mark(i) },
+            |i| false,id)),"unbounded declaration");
+        ok(())
+    })
+}
+
+fn test_header_parameters() -> result<unit> {
+    trials(|n| {
+        let base = n%500;
+        let name = "Item"+int_text(n);
+        let words = [name,"Width","Value","ord","send","eq"];
+        let mut seen = list<(text,list<text>)>();
+        let header = GenericHeader([0,1,2],some(1),[(0,4),(1,5),(0,3)],[]);
+        let ids = header_parameters(header,|i| words[i],|key,bounds| {
+            push(seen,(key,bounds));
+            base+list_len(seen)
+        });
+        test.equal(ids,[base+1,base+2,base+3]);
+        test.equal(seen,[(name,["send","ord"]),("Width",["send","ord","hash","integer"]),("Value",[])]);
+        let plain = GenericHeader([],none(),[],[]);
+        test.equal(header_parameters(plain,|i| words[i],|key,bounds| 1),list<int>());
+        ok(())
+    })
+}

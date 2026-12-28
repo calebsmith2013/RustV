@@ -1301,15 +1301,8 @@ impl Types {
                     .map(|(index, name)| (*index as u64, name.clone())).collect() }),
                 method, RvList::new(slots.to_vec()), receiver, |request| match request {
                     Request::v_Fresh => self.graph.fresh(),
-                    Request::v_Parameter(name, bounds) => {
-                        let id = self.graph.parameter(&name, bounds.into_vec());
-                        if !self.model.associated.is_empty() {
-                            let bounds = self.graph.parameter_bounds(id).to_vec();
-                            self.model.install_members(&mut self.graph, &self.rules, id, &name, &bounds);
-                        }
-                        self.active.insert(name, id);
-                        id
-                    }
+                    Request::v_Parameter(name, bounds) =>
+                        self.model.bind_parameter(&mut self.graph, &self.rules, &mut self.active, name, bounds.into_vec()),
                     Request::v_TraitArgument(contract, i) =>
                         self.graph.trait_argument(site.unwrap(), receiver, &contract, i as usize),
                     Request::v_Receiver(ids) => header.member.as_ref().unwrap().receiver

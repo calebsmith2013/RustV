@@ -84,3 +84,32 @@ fn implementation_owner(list<text> words, int start, int end) -> int {
     if next + 1 < end && words[next] == "for" { return next + 1; }
     pos
 }
+
+// A declaration can have constraints without any constructors or methods.
+// Stop at its own generic close so fields and variants cannot add bounds.
+fn declared_requirements(int size, fn(int) -> int mark,
+                         fn(int) -> bool dimension, fn(int) -> bool identifier)
+                         -> option<(int,GenericHeader)> {
+    let end = generic_close(0,size,mark);
+    if end==0 { return none(); }
+    let header = generic_header(end,mark,dimension,identifier);
+    if list_len(header.bounds)==0 { return none(); }
+    some((end,header))
+}
+
+// Bind each name once. Keep dimension constraints consistent with function
+// signatures. Applied traits need the actual graph IDs in declaration order.
+fn header_parameters(GenericHeader header, fn(int) -> text word,
+                     mut fn(text,list<text>) -> int bind) -> list<int> {
+    let mut lengths = list<int>();
+    if let some(slot) = header.length { push(lengths,slot); }
+    let mut bounds = list<(int,text)>();
+    for (slot,index) in header.bounds { push(bounds,(slot,word(index))); }
+    let mut ids = list<int>();
+    for i in 0..list_len(header.names) {
+        let requirements = parameter_bounds(i,lengths,bounds);
+        let id = bind(word(header.names[i]),requirements);
+        push(ids,id);
+    }
+    ids
+}

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Validate type applications even when no constructor is called.
-use super::{bounds, standard, variables, Definition, Id, Model, Shape, Types, UNKNOWN};
+use super::{standard, Definition, Id, Model, Shape, Types, UNKNOWN};
+#[cfg(not(rv_scanner))]
+use super::{bounds, variables};
 use std::collections::BTreeSet;
 #[cfg(not(rv_scanner))]
 use std::collections::{HashMap, HashSet};
@@ -36,6 +38,20 @@ pub fn ordered_key(name: &str) -> bool {
 }
 
 impl Model {
+    #[cfg(rv_scanner)]
+    pub(super) fn bind_parameter(
+        &self, graph: &mut super::Graph, rules: &super::Rules,
+        active: &mut std::collections::HashMap<String, Id>, name: String, bounds: Vec<String>,
+    ) -> Id {
+        let id = graph.parameter(&name, bounds);
+        if !self.associated.is_empty() {
+            let bounds = graph.parameter_bounds(id).to_vec();
+            self.install_members(graph, rules, id, &name, &bounds);
+        }
+        active.insert(name, id);
+        id
+    }
+
     // A reference to an ordinary alias needs no extra expansion. Mark
     // callers of constrained types by walking the reverse graph once,
     // after discovery of every source file. Alias cycles terminate here
@@ -123,19 +139,32 @@ impl Types {
     // Collect once, independently of constructor or variant signatures.
     // An enum can have no payloads or even no variants.
     pub fn type_requirements(&mut self, item: &[String], file: usize, offset: usize) {
-        if item.get(2).is_none_or(|word| word != "<") {
-            return;
-        }
-        let end = super::super::generics::after(item, 2);
-        let requirements = bounds(&item[2..end]);
-        if requirements.is_empty() { return; }
+        use super::super::generics;
+        #[cfg(rv_scanner)]
+        let (params, header) = {
+            use super::super::{declarations, modules, scanner::rv_declared_requirements};
+            let Some(words) = item.get(2..) else { return };
+            let Some((end, row)) = rv_declared_requirements(
+                words.len() as u64, declarations::punctuation(words),
+                |i| words[i as usize] == "const", |i| modules::ident(&words[i as usize]),
+            ) else { return };
+            (&words[..end as usize], generics::borrowed(words, &row))
+        };
+        #[cfg(not(rv_scanner))]
+        let (params, header) = {
+            if item.get(2).is_none_or(|word| word != "<") { return; }
+            let params = &item[2..generics::after(item, 2)];
+            let header = generics::parameters(params);
+            if header.bounds.is_empty() { return; }
+            (params, header)
+        };
+        let requirements = header.bounds.iter().map(|&(i, _, name)| (i, name.to_owned())).collect();
         let kind = match item[0].as_str() {
             "trait" => "trait",
             "struct" => "record",
             _ => "enum",
         };
-        let params = &item[2..end];
-        let applied = super::trait_types::applications(params, &variables(params), &self.imports, 0);
+        let applied = super::trait_types::applied_bounds(params, &header.applied, &header.names, &self.imports, 0);
         if !applied.is_empty() {
             self.model.type_applications.insert(item[1].clone(), applied);
         }
@@ -145,6 +174,22 @@ impl Types {
         );
     }
 
+    #[cfg(rv_scanner)]
+    pub fn bind_type_header(&mut self, header: &[String]) {
+        use super::super::{generics, scanner::rv_header_parameters};
+        let row = generics::read_header(header);
+        let slots = rv_header_parameters(row.clone(), |i| header[i as usize].clone(),
+            |name, bounds| self.model.bind_parameter(
+                &mut self.graph, &self.rules, &mut self.active, name, bounds.into_vec(),
+            ));
+        if !row.p_applied.as_slice().is_empty() {
+            let params = generics::borrowed(header, &row);
+            let uses = super::trait_types::applied_bounds(header, &params.applied, &params.names, &self.imports, 0);
+            self.model.apply_traits(&mut self.graph, None, &uses, slots.as_slice());
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn bind_type_header(&mut self, header: &[String]) {
         let requirements = bounds(header);
         let names = variables(header);

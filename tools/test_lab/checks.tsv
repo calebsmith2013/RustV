@@ -2561,3 +2561,5 @@ Integrity	stdlib.git	test_linked_checkout_names	git.commit git.head_commit git.s
 Integrity	compiler.alias_requirements	test_constrained_aliases	compiler.constrained_aliases	Propagate requirements through cycles and aliases in declaration-independent order.
 Integrity	compiler.alias_requirements	test_alias_slots	compiler.alias_slots	Preserve equal source arguments as separate slots and skip invalid or unknown applications.
 Integrity	compiler.alias_requirements	test_alias_checks	compiler.alias_checks	Check bounds at the correct argument location without following caller-owned slots.
+Integrity	compiler.generics	test_declared_requirements	compiler.declared_requirements	Collect bounds inside the declaration header while excluding fields and nested arguments.
+Integrity	compiler.generics	test_header_parameters	compiler.header_parameters	Keep dimension bounds and preserve the declared graph slots for trait applications.
