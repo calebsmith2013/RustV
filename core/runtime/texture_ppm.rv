@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// P3 and P6 textures preserve the original loader's strict 8-bit samples.
+// Decode ASCII in place so an incomplete file never allocates a full raster.
+use native;
+
+copy struct Pixmap(int width, int height, int start, int count);
+
+// Match the texture reader's ASCII whitespace, including form feed.
+fn _ppm_space(int c) -> bool {
+    c==32 || c==9 || c==10 || c==12 || c==13
+}
+
+// A comment begins only between tokens. Stop before the delimiter so
+// the last header field leaves binary pixel bytes alone.
+fn _ppm_token(native.View data, mut int i) -> result<(int,int)> {
+    let size = native.length(data);
+    loop {
+        while i<size && _ppm_space(native.u8(data,i)) { i += 1; }
+        if i==size { return err("missing PPM token"); }
+        if native.u8(data,i)!=35 { break; }
+        while i<size && native.u8(data,i)!=10 { i += 1; }
+    }
+    let start = i;
+    while i<size && !_ppm_space(native.u8(data,i)) { i += 1; }
+    ok((start,i))
+}
+
+// Parse the same unsigned decimal fields on 32-bit and 64-bit targets.
+// The optional leading plus sign still requires at least one digit.
+fn _ppm_number(native.View data, int pos, int maximum) -> result<(int,int)> {
+    let (start,end) = _ppm_token(data,pos)?;
+    let first = if native.u8(data,start)==43 { start+1 } else { start };
+    if first==end { return err("invalid PPM integer"); }
+    let mut n = 0;
+    for i in first..end {
+        let c = native.u8(data,i);
+        if c<48 || c>57 { return err("invalid PPM integer"); }
+        let digit = c-48;
+        if n>maximum/10 || (n==maximum/10 && digit>maximum%10) { return err("invalid PPM integer"); }
+        n = n*10 + digit;
+    }
+    ok((n,end))
+}
+
+// A P6 raster follows exactly one whitespace separator or CRLF. Its
+// first byte can be a space, newline or hash, so never scan past it.
+fn _ppm_binary(native.View data, int end, int count) -> result<int> {
+    if end==native.length(data) || !_ppm_space(native.u8(data,end)) {
+        return err("missing PPM raster separator");
+    }
+    let pair = native.u8(data,end)==13 && native.u8(data,end+1)==10;
+    let start = if pair { end+2 } else { end+1 };
+    if count>native.length(data)-start { return err("truncated PPM raster"); }
+    ok(start)
+}
+
+// Return the byte interval of the RGB plane. Every P3 sample consumes
+// at least one digit before the corresponding output byte is written.
+fn texture_ppm(native.Buffer file, int maximum) -> result<Pixmap> {
+    let data = native.view(file);
+    let (first,magic) = _ppm_token(data,0)?;
+    let kind = native.u8(data,first+1);
+    if magic-first!=2 || native.u8(data,first)!=80 || (kind!=51 && kind!=54) {
+        return err("unsupported PPM format");
+    }
+    let (width,w) = _ppm_number(data,magic,maximum)?;
+    let (height,h) = _ppm_number(data,w,maximum)?;
+    let (channels,header) = _ppm_number(data,h,maximum)?;
+    if channels!=255 { return err("PPM requires 8-bit channels"); }
+    if width==0 || width>16384 || height==0 || height>16384 || width*height>67108864 {
+        return err("invalid PPM dimensions");
+    }
+    let count = width*height*3;
+    if kind==54 { return ok(Pixmap(width,height,_ppm_binary(data,header,count)?,count)); }
+    let mut cursor = header;
+    for i in 0..count {
+        let (value,end) = _ppm_number(data,cursor,maximum)?;
+        if value>255 { return err("invalid PPM channel"); }
+        native.put_u8(file,i,value);
+        cursor = end;
+    }
+    ok(Pixmap(width,height,0,count))
+}

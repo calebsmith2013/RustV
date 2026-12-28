@@ -500,6 +500,8 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	rustc --edition=2021 --test tests/programs/runtime/driver_json.rs -o build/test-driver-json
 	build/test-driver-json
 	python3 tests/library/png.py
+	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 --test tests/programs/media/ppm.rs -o build/test-ppm
+	build/test-ppm
 	python3 tests/library/glb.py
 	python3 tests/stages/inference.py
 	python3 tests/stages/inference_holes.py

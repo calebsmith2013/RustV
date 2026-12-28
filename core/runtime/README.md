@@ -1,5 +1,8 @@
 # Shared runtime support
 
+The [PPM reader](texture_ppm.rv) decodes P3 samples in place and checks
+the binary P6 range before the host copies a single RGB plane.
+
 The [PNG texture reader](texture_png.rv) uses the raster decoder with
 16-bit high-byte conversion. The [writer](texture_write.rv) emits the same
 unfiltered RGB or RGBA rows in stored blocks. The [texture adapter](../../stdlib/runtime/png_adapter.rv)
