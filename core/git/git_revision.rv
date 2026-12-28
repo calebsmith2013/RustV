@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Read common revision expressions over raw commits and trees. Reflogs,
-// path selectors, incomplete object inventories and diagnostics stay with the provider.
+// incomplete object inventories and diagnostics stay with the provider.
 use std encoding;
 use std text as utf8;
 
@@ -141,4 +141,24 @@ fn _revision_root(text expression, bool require_commit, fn(text) -> result<optio
     let (target,tree) = peel(id,true)?;
     if target!=id { return none(); }
     some(tree)
+}
+
+// Resolve the tree selected by a snapshot revision. Only the first colon
+// separates a revision from its path. Later operators are literal bytes.
+// Pass byte ranges in the original expression, including a UTF-8 prefix.
+fn _revision_directory(text expression, fn(text) -> option<bytes> root,
+                       fn(bytes,int,int) -> option<(bytes,bool)> find) -> option<bytes> {
+    if utf8.byte_len(expression)>4096 { return none(); }
+    let ok(parts) = utf8.split_once(expression,":") else { return root(expression); };
+    if parts[0]=="" { return none(); }
+    let tree = root(parts[0])?;
+    let path = parts[1];
+    if path=="" { return some(tree); }
+    let offset = utf8.byte_len(parts[0])+1;
+    let key = option_unwrap_or(utf8.strip_suffix(path,"/"),path);
+    _tree_path(tree,key,|id,i,j| {
+        let (child,directory) = find(id,offset+i,offset+j)?;
+        if !directory { return none(); }
+        some((child,true))
+    })
 }

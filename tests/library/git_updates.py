@@ -149,6 +149,16 @@ def exercise(app, work):
         for width in (9, 12, 39):
             assert read(key[:width].upper(), "dir/é 7") == b"=plain"
     assert read(tip[:11] + "^0", "dir/é 7") == b"=plain"
+    def directory_snapshots():
+        for base in ("HEAD", "HEAD^0", "HEAD^{tree}", tree, "release", "nested-entries", tip[:11]):
+            assert read(base + ":", "dir/é 7") == b"=plain"
+            for path in ("dir", "dir/"):
+                assert read(base + ":" + path, "é 7") == b"=plain"
+                assert read(base + ":" + path, "é 7", 4) == b"-"
+        for path in ("/dir", "./dir", "dir//", "dir/.", "dir/é 7", "dir/../dir", "absent"):
+            assert read("HEAD:" + path, "é 7") == b"-"
+
+    directory_snapshots()
     assert read("nested-plain", "plain") == b"-"
     for revision in ("main", "refs/heads/main", "HEAD^0", "HEAD~0", "nested-release^{}",
                      "nested-release^{commit}", "release^{commit}^{tree}", "entries^{tree}"):
@@ -166,6 +176,7 @@ def exercise(app, work):
     git(objects, "gc", "--quiet")
     for revision in ("nested-release", "nested-entries"):
         assert read(revision, "dir/é 7") == b"=plain"
+    directory_snapshots()
     # A shared clone stores its objects outside this checkout. Check
     # both the header path and full reads through the same alternate.
     shared = work / "shared objects"

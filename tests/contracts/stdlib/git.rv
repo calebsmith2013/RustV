@@ -3130,3 +3130,38 @@ fn test_git_config_file() -> result<unit> {
         ok(())
     })
 }
+
+fn test_revision_directories() -> result<unit> {
+    trials(|n| {
+        let prefix = "résumé"+int_text(n)+"~1^{tree}";
+        let folder = "é "+int_text(n);
+        let nested = "a:b^~@{x}";
+        let root = |name| { if name==prefix { some(b"root") } else { none() } };
+        let absent = |id,i,j| { none::<(bytes,bool)>() };
+        test.equal(_revision_directory(prefix,root,absent),some(b"root"));
+        test.equal(_revision_directory(prefix+":",root,absent),some(b"root"));
+        for suffix in ["","/"] {
+            let expression = prefix+":"+folder+"/"+nested+suffix;
+            let selected = _revision_directory(expression,root,|id,i,j| {
+                let name = expression[i..j];
+                if id==b"root" && name==folder { return some((b"first",true)); }
+                if id==b"first" && name==nested { return some((b"next",true)); }
+                none()
+            });
+            test.equal(selected,some(b"next"));
+        }
+        for path in ["/","/root","a//b","a//","file","file/","a/file","file/a","absent"] {
+            let expression = prefix+":"+path;
+            let selected = _revision_directory(expression,root,|id,i,j| {
+                let part = expression[i..j];
+                if part=="absent" { return none(); }
+                some((b"item",part!="file"))
+            });
+            test.equal(selected,none::<bytes>());
+        }
+        for expr in [":path","missing:path",prefix+":"+text.repeat("a",4096)] {
+            test.equal(_revision_directory(expr,root,absent),none::<bytes>());
+        }
+        ok(())
+    })
+}
