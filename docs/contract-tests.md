@@ -4358,6 +4358,12 @@ between byte and text fields, and check which row follows a failed read.
 
 Run `python3 tools/contracts.py stdlib.buffer --stage 2 --from-input 0 --cases 64`
 to check alignment at every power of two that fits in an unsigned word.
+Run `python3 tools/contracts.py stdlib.buffer stdlib.packed stdlib.sdl_stream --stage 2 --cases 256 --seed 1643137`
+to compare a split replacement with an integer patch, check a writer
+before and after its last byte, and repeat a seek on read-only and
+writable streams. A write one byte past the fixed capacity must stop
+at the end and preserve the original read-only contents.
+
 The [buffer tests](../tests/contracts/stdlib/buffer.rv) move a patch
 across a 4,096-byte page. They compare every byte after the edit, check
 empty edits at the end and reject a source or destination past it. Both

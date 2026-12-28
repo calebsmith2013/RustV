@@ -506,6 +506,12 @@ and edits. Keep the extra byte in each retained prefix, gap and suffix
 when checking the 16 MiB output limit.
 
 Run `python3 tools/contracts.py stdlib.buffer stdlib.packed --stage 2 --from-input 0 --cases 256`.
+Run `python3 tools/contracts.py stdlib.buffer stdlib.packed stdlib.sdl_stream --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+A read-only stream rejects writes in the adapter before the RustV
+cursor runs. Keep the writable counterpart in `test_sdl_stream_positions`.
+Vary the array length in `test_packed_nested_records` to exercise both
+forms of code generation with more than one declaration.
+
 Keep the 128 MiB fixture outside the trial loop. In `test_buffer_exact_limits`,
 vary the length removed and insert one extra byte. Preserve the exhaustive
 span checks in `test_packed_all_bit_spans` alongside split field trials.

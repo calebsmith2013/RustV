@@ -107,6 +107,10 @@ fn test_buffer_disjoint_edits() -> result<unit> {
         test.equal(b.patch(raw,edits)?,expected);
         test.equal(b.build(buf.len(raw),0x5a,edits)?,expected);
         test.equal(b.splice(raw,at,size,block)?,expected);
+        let index = draw(n,3)%size;
+        let one = b.uint(at+index,block[index],1,n%2==0)?;
+        test.equal(b.patch(raw,[b.Patch(at,block[..index]),one,
+                        b.Patch(at+index+1,block[index+1..])])?,expected);
         let shorter = b.splice(expected,at,size,b"")?;
         test.equal(b.splice(shorter,at,0,block)?,expected);
         test.equal(raw,b.fill(at+size+1,0x5a)?);
@@ -275,6 +279,16 @@ fn test_buffer_exact_limits() -> result<unit> {
         test.expect(is_err(b.writer(over)) && is_err(b.fill(over,n%256)) &&
                     is_err(b.build(over,n%256,[])),"oversized allocation");
         test.equal(b.append(complete,extra),err("writer capacity exhausted"));
+        test.expect(is_err(b.write_uint(complete,n,8,n%2==0)),"word past full writer");
+        test.expect(is_err(b.pad(complete,limit*2,n%256)),"alignment past full writer");
+        // Exercise the exact fit on a small writer without joining the
+        // 128 MiB fixture for every input.
+        let partial = b.writer(remove+1)?;
+        let body = b.append(partial,extra[..remove])?;
+        let done = b.write_uint(body,extra[remove],1,false)?;
+        test.equal(b.finish(done),extra);
+        test.equal(b.finish(body),extra[..remove]);
+        test.expect(is_err(b.patch(extra,[b.Patch(remove+1,extra)])),"nonempty end patch");
         test.equal(b.position(complete),limit);
         test.equal(full[draw(n,2)%limit],0xa5);
         ok(())

@@ -34,6 +34,15 @@ fn test_sdl_stream_positions() -> result<unit> {
         test.equal(sdl.seek(file,-math.i64_from_bits(len-pos),"end")?,pos);
         test.equal(sdl.seek(alias,-math.i64_from_bits(pos),"current")?,0);
         test.equal(sdl.contents(alias),old);
+        // The read-only adapter rejects writes before entering the
+        // cursor implementation. Repeat the seek with a writable copy.
+        let writable = sdl.memory(old,"fixed")?;
+        let fill = sample_bytes(draw(n,3),len-pos+1);
+        test.equal(sdl.seek(writable,-math.i64_from_bits(len-pos),"end")?,pos);
+        test.equal(sdl.write_bytes(writable,fill)?,len-pos);
+        test.equal(sdl.tell(writable),len);
+        test.equal(sdl.contents(writable),bytes.concat(old[..pos],fill[..len-pos]));
+        test.equal(sdl.contents(alias),old);
         test.expect(is_err(sdl.memory(old,"read\0")),"invalid mode");
         ok(())
     })

@@ -465,6 +465,16 @@ fn test_packed_nested_records() -> result<unit> {
         // Flatten a two-level path using only the declared record sizes.
         let outer = n%2;
         let inner = n/2%2;
+        let label = "Frame"+int_text(n);
+        let count = 1+draw(n,3)%6;
+        let inner_def = "packed struct Byte(1) { u8 tag at 0; }";
+        let outer_def = "packed struct "+label+"("+int_text(count)+") { Byte item["+
+                        int_text(count)+"] at 0; }";
+        let schema = p.parse_all(inner_def+outer_def)?;
+        test.expect(is_err(p.parse(inner_def+outer_def)),"multiple declarations as one record");
+        test.equal((p.name(schema[1]),p.size(schema[1])),(label,count));
+        test.equal(list_len(p.fields(schema[1])),count);
+        test.equal(p.emit_all([schema[1],schema[0]],outer==0)?,p.emit(schema[1],outer==0));
         let index = draw(n,0)%3;
         let pos = 7+13*outer+1+6*inner;
         let path = f"pair[{outer}].values[{inner}]";
