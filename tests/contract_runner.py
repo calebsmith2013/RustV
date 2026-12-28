@@ -222,6 +222,9 @@ for suite_name, required in {
                                 "stdlib/runtime/unix.rv", "stdlib/runtime/callbacks.rv",
                                 "stdlib/runtime/executor.rv", "core/fs/unix_open.rv"},
     "stdlib.parquet_records": {"tests/contracts/parquet_fixture.rv"},
+    "stdlib.texture_planes": {"tests/contracts/texture_fixture.rv", "stdlib/runtime/texture_adapter.rv",
+                              "stdlib/runtime/png_adapter.rv", "core/runtime/texture_channels.rv",
+                              "core/runtime/texture_png.rv", "core/runtime/texture_write.rv"},
     "stdlib.git_exports": {"tests/contracts/git_export_fixture.rv"},
     "stdlib.git_transport_host": {"tests/contracts/git_transport_fixture.rv",
                                   "stdlib/modules/git/git.rv", "stdlib/modules/git/git_public.rv",
@@ -2482,6 +2485,12 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([records], replay, None, frozen)
     assert records["passed"], records["error"]
     assert records["results"]["test_parquet_records"]["inputs"] == 1
+    texture, = contracts.select(report["suites"], ["stdlib.texture_planes"])
+    assert texture["properties"] == ["test_texture_planes"]
+    assert "raster.decode" in texture["calls"]
+    contracts.run_batch([texture], replay, None, frozen)
+    assert texture["passed"], texture["error"]
+    assert texture["results"]["test_texture_planes"]["inputs"] == 1
     exports, = contracts.select(report["suites"], ["stdlib.git_exports"])
     assert exports["properties"] == ["test_git_exports"]
     assert {"git.open", "git.head", "git.fetch_update_at"} <= set(exports["calls"])

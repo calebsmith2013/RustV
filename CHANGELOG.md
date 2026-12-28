@@ -257,7 +257,7 @@
 
 - Desktop and browser builds use one RustV implementation for RGBA conversion, pixel access and sprite regions. A cropped update copies shared planes only after checking the rectangle and byte count.
 
-- PNG textures and embedded model images use the same RustV scanline and DEFLATE readers as `std raster`. The texture writer emits the same bytes directly into the final output buffer. The RustV PPM reader decodes text samples in place and preserves a binary image’s first pixel even when it starts with whitespace or a hash.
+- PNG textures and embedded model images use the same RustV scanline and DEFLATE readers as `std raster`. The texture writer emits the same bytes directly into the final output buffer. [Texture tests](tests/contracts/stdlib/texture_planes.rv) check alpha, rectangle edits and renderer byte order. PNG trials compare every output byte across the 65,535-byte block boundary. The RustV PPM reader decodes text samples in place and preserves a binary image’s first pixel even when it starts with whitespace or a hash.
 
 - RustV now reads GLB model data in the full, portable and standalone SDKs. It validates chunks, embedded images and mesh accessors, then reads positions, indices, colors and UV coordinates from the original file. [GLB trials](docs/contract-tests.md#check-binary-models) generate interleaved vertices and check every read against its declared field, including the final index and image byte. The API manual and target report read these calls from the RustV adapter.
 

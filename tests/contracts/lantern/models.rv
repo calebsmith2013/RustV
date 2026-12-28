@@ -135,6 +135,29 @@ fn asset_guard(text op, text file, int n, text message) -> result<unit> {
     ok(())
 }
 
+// The infallible file loader reports these errors only in its child.
+fn ppm_guards(text file, int n) -> result<unit> {
+    let cases = [
+        (b"# no tokens","missing PPM token"),
+        (b"P","unsupported PPM format"),
+        (b"P3 + 1 255","invalid PPM integer"),
+        (b"P3 1# 1 255","invalid PPM integer"),
+        (b"P6 18446744073709551616 1 255","invalid PPM integer"),
+        (b"P3 0 2 255","invalid PPM dimensions"),
+        (b"P6 16385 1 255","invalid PPM dimensions"),
+        (b"P6 8192 8193 255","invalid PPM dimensions"),
+        (b"P6 8192 8192 255\n","truncated PPM raster"),
+        (b"P3 1 1 254","PPM requires 8-bit channels"),
+        (b"P6 1 1 255","missing PPM raster separator"),
+        (b"P6 1 1 255\r","truncated PPM raster"),
+        (b"P3 1 1 255 1 2 # missing blue","missing PPM token"),
+        (b"P3 1 1 255 1 2 256","invalid PPM channel")
+    ];
+    let (data,message) = cases[n%list_len(cases)];
+    write_bytes(file,data);
+    asset_guard("ppm",file,0,message)
+}
+
 fn test_lantern_asset_guards() -> result<unit> {
     let argv = args();
     if list_len(argv) != 0 {
@@ -146,10 +169,8 @@ fn test_lantern_asset_guards() -> result<unit> {
     write_bytes(file, b"glTF");
     asset_guard("glb", file, 0, "invalid GLB v2 header")?;
     asset_guard("png", file, 0, "invalid PNG signature")?;
-    write_bytes(file, b"P6\n1 1\n255\nab");
-    asset_guard("ppm", file, 0, "truncated PPM raster")?;
-    write_bytes(file, b"P3\n1 1\n255\n0 0 256\n");
-    asset_guard("ppm", file, 0, "invalid PPM channel")?;
+    let ppm = path_text(fs.join(temp.path,"bounds.ppm"))?;
+    for i in 0..14 { ppm_guards(ppm,i)?; }
     write_bytes(file, triangle_asset(3)?);
     asset_guard("texture", file, 0, "no base-color texture")?;
     asset_guard("triangle", file, 1, "index outside primitive")?;
@@ -165,6 +186,11 @@ fn test_lantern_asset_guards() -> result<unit> {
     trials(|n| {
         let model = triangle_asset(n)?;
         let colors = sample_bytes(n,12)[8..12];
+        if n%8==0 { ppm_guards(ppm,draw(n,5))?; }
+        write_bytes(ppm,bytes.concat(b"P6 1 1 255\n",colors[..3]));
+        if image_bytes(art.texture_load_ppm(ppm))!=bytes.concat(colors[..3],hex"ff") {
+            return err("stale PPM bytes after replacing a rejected file");
+        }
         let encoded = art.texture_encode_png(image_rgba(1,1,colors)?);
         // Reuse the failed path for a complete asset. Child failures
         // cover the infallible boundary. Parent loads must see the new
@@ -186,6 +212,19 @@ fn test_lantern_asset_guards() -> result<unit> {
         let restored = art.texture_load_png(png);
         if image_bytes(texture)!=colors || image_bytes(restored)!=colors {
             return err("stale asset after replacing a rejected file");
+        }
+        // Check the last valid indices in the parent too. A rejected
+        // child must leave all three kinds of data usable on reload.
+        let last = art.model_position(asset,0,0,2);
+        let face = art.model_triangle(asset,0,0,0);
+        let vertex = [face.a,face.b,face.c][2-n%3];
+        let uv = art.model_uv(asset,0,0,2,0);
+        let color = art.model_color(asset,0,0,2);
+        let pixel = (colors[0]<<24)|(colors[1]<<16)|(colors[2]<<8)|colors[3];
+        if last!=art.Vec3(0.0,1.0,-2.0) || vertex!=last || uv!=art.Vec2(0.0,1.0) ||
+            math.abs(color.a*255.0-math.from_int(colors[3]))>0.00002 ||
+            art.texture_pixel(restored,0,0)!=pixel {
+            return err("model indices or pixel after reloading a rejected path");
         }
         let (op, first, message) = limits[draw(n, 0) % list_len(limits)];
         asset_guard(op, file, if n < first { first } else { n }, message)

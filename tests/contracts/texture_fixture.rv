@@ -1,0 +1,44 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Lend the installed renderer's image methods to the RustV trials.
+use rustv_std::prelude::*;
+
+mod host {
+    use std::sync::Arc;
+    use rustv_std::Image;
+
+    // A coordinate wider than the host must remain outside the image.
+    fn rect(int x, int y, int w, int h) -> [usize; 4] {
+        [x, y, w, h].map(|n| usize::try_from(n).unwrap_or(usize::MAX))
+    }
+
+    pub async fn rv_texture_tile(Image frame, int x, int y, int w, int h) -> result<Arc<[u8]>, text> {
+        frame.rgba_region(rect(x, y, w, h)).map(Arc::from)
+    }
+
+    pub async fn rv_texture_replace(Image frame, int x, int y, int w, int h,
+                                    Arc<[u8]> data) -> result<Image, text> {
+        frame.with_rgba_region(rect(x, y, w, h), &data)
+    }
+
+    pub async fn rv_renderer_words(Image frame) -> (int, int, Arc<[u8]>) {
+        let (w, h, words) = frame.argb_pixels();
+        let data: Vec<u8> = words.into_iter().flat_map(u32::to_be_bytes).collect();
+        (w as int, h as int, data.into())
+    }
+}
+
+include!("contract.rs");
+
+// Use the standard replay and result markers for this single adapter trial.
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(problem) = await_rust(rv_test_texture_planes()) {
+            eprintln!("{problem}");
+            eprintln!("FAILED  test_texture_planes");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_texture_planes");
+        std::process::ExitCode::SUCCESS
+    }))
+}

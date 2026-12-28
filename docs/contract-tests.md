@@ -4059,6 +4059,17 @@ and the exact inflated byte count. A transparent color has to match
 before a 16-bit sample is reduced to eight bits. Invalid cases include
 corrupt checksums and malformed chunks with valid checksums.
 
+The [texture tests](../tests/contracts/stdlib/texture_planes.rv) compare
+RGBA bytes with individual pixels, cropped rectangles, renderer words
+and decoded PNGs. They check that an edit leaves the original intact.
+Repeat the block checks with
+`python3 tools/contracts.py stdlib.raster_png --stage 2 --from-input 0 --cases 3`.
+Input 0 stops one byte short of a full block, 1 fills it and 2 starts a
+second block. The tests compute expected row data and block lengths
+independently for RGB and RGBA. Run `lantern.textures` and `lantern.models`
+for PPM samples that start with whitespace or `#`, malformed files and
+reuse of a path after a rejected load.
+
 The [kernel PNG checks](../tests/contracts/kernel/png.rv) use the same row code with caller-owned memory. They compare round trips, test independently compressed 16-bit samples and distinguish an invalid filter from a bad checksum. They also check short buffers, overlapping windows and untouched guard bytes.
 
 The [interlaced fixtures](../tests/contracts/kernel/png_chunks.rv)

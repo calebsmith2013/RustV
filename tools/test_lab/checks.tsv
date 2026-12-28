@@ -1484,6 +1484,8 @@ Input	stdlib.raster	test_raster_formats	raster.decode raster.decode_as raster.de
 Input	stdlib.raster	test_raster_qoi	raster.decode raster.encode	Reconstruct runs and color deltas and reject an incomplete end marker
 Input	stdlib.raster	test_raster_png	raster.decode raster.decode_as raster.encode	Check the signature, pixel bytes, checksum and final trailer
 Limits	stdlib.raster	test_raster_bitmap_rows	raster.decode raster.decode_as raster.encode	Check BMP row order and channel masks, then reject truncated rows, invalid widths and bad pixel offsets
+Limits	stdlib.texture_planes	test_texture_planes	raster.decode	Compare renderer and decoded channels after an image edit while preserving the original and rejecting invalid rectangles
+Integrity	stdlib.raster_png	test_texture_png_blocks	raster.decode	Check RGB and RGBA scanlines, stored block lengths, checksums and exact decoded bytes across the 65535-byte boundary
 Integrity	stdlib.raster_png	test_indexed_png_passes	raster.decode	Reconstruct interlaced palette pixels from independent pass positions
 Integrity	stdlib.raster_png	test_png_sample_precision	raster.decode raster.decode_as	Compare transparent keys at the original sample precision before reducing channels
 Limits	stdlib.raster_png	test_png_structure_and_bounds	raster.decode raster.decode_as	Enforce PNG header order and row storage bounds on independent chunks

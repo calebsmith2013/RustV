@@ -5,8 +5,7 @@ use std hash;
 use std raster;
 use std test;
 
-// Build chunks and one uncompressed DEFLATE block independently of
-// the raster writer. Every fixture fits in the 16-bit length field.
+// Build chunks independently of the raster and texture writers.
 fn png_chunk(bytes tag, bytes body) -> result<bytes> {
     let length = encoding.uint_be(bytes.len(body), 4)?;
     let data = bytes.concat(tag, body);
@@ -30,6 +29,73 @@ fn png_stored(bytes rows) -> result<bytes> {
 
 fn png_finish(bytes prefix, bytes stream) -> result<bytes> {
     ok(bytes.join([prefix, png_chunk(b"IDAT", stream)?, png_chunk(b"IEND", b"")?], b""))
+}
+
+// Build all scanlines before splitting them. The runtime writes from
+// separate planes straight into each stored block of at most 65535 bytes.
+fn texture_file(int w, int h, int kind, bytes rows) -> result<bytes> {
+    let mut chunks = [png_header(w,h,8,kind,0)?,png_chunk(b"IDAT",hex"7801")?];
+    let total = bytes.len(rows);
+    let mut pos = 0;
+    while pos<total {
+        let end = if total-pos>65535 { pos+65535 } else { total };
+        let flag = if end==total { hex"01" } else { hex"00" };
+        let len = encoding.uint_le(end-pos,2)?;
+        let inverse = encoding.uint_le(65535-(end-pos),2)?;
+        let block = bytes.join([flag,len,inverse,rows[pos..end]],b"");
+        push(chunks,png_chunk(b"IDAT",block)?);
+        pos = end;
+    }
+    push(chunks,png_chunk(b"IDAT",encoding.uint_be(hash.adler32(rows),4)?)?);
+    push(chunks,png_chunk(b"IEND",b"")?);
+    ok(bytes.join(chunks,b""))
+}
+
+// Generate both three- and four-channel streams. A block may end between
+// two channels of a pixel or immediately before a scanline filter byte.
+fn check_texture_stream(int n, int w, int h, bool alpha) -> result<unit> {
+    let mut scan = list<int>();
+    let mut colors = list<int>();
+    let seed = draw(n,7) & 255;
+    for y in 0..h {
+        push(scan,0);
+        for x in 0..w {
+            let value = seed + 13*x + 29*y;
+            let a = if alpha { value%255 } else { 255 };
+            for channel in [value&255,(value>>4)&255,(value^y)&255] {
+                push(scan,channel);
+                push(colors,channel);
+            }
+            push(colors,a);
+            if alpha { push(scan,a); }
+        }
+    }
+    let rows = option_ok_or(bytes.from_octets(scan),"PNG rows")?;
+    let rgba = option_ok_or(bytes.from_octets(colors),"PNG pixels")?;
+    let source = image_rgba(w,h,rgba)?;
+    let frame = if alpha { source } else { decode_png(encode_png(source))? };
+    let png = encode_png(frame);
+    let expected = texture_file(w,h,if alpha { 6 } else { 2 },rows)?;
+    if png!=expected { return err(f"PNG block framing or samples in {w}x{h} texture"); }
+    test.equal(image_bytes(raster.decode(png)?),rgba);
+    test.equal(image_bytes(decode_png(png)?),rgba);
+    test.expect(is_err(decode_png(png[..bytes.len(png)-1])),"accepted short PNG end");
+    ok(())
+}
+
+fn test_texture_png_blocks() -> result<unit> {
+    trials(|n| {
+        // Include 65534, 65535 and 65536 bytes after adding row filters.
+        let (rw,rh,aw,ah) = match n {
+            0 { (10922,2,1170,14) }
+            1 { (1456,15,5461,3) }
+            2 { (5461,4,16384,1) }
+            7 { (910,26,5461,7) }
+            _ { (1+n%19,1+draw(n,0)%9,1+draw(n,1)%17,1+draw(n,2)%8) }
+        };
+        check_texture_stream(n,rw,rh,false)?;
+        check_texture_stream(n,aw,ah,true)
+    })
 }
 
 // Assign each point by its parity, without using the reader's origins

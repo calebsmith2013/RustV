@@ -876,6 +876,13 @@ Keep dimensions fixed during QOI payload mutation so the oracle can
 require exactly four output bytes for each declared pixel.
 
 Run `python3 tools/contracts.py stdlib.raster stdlib.raster_ico --stage 2 --cases 256 --seed 209036 --sdk-coverage --timeout 1200`.
+Run `python3 tools/contracts.py stdlib.texture_planes stdlib.raster_png lantern.textures lantern.models --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+Keep the thin adapter in `tests/contracts/texture_fixture.rv` for the
+three installed image methods unavailable to RustV callers. The trial
+in `stdlib/texture_planes.rv` computes expected pixels in RustV. Include
+transparent edits and edits that restore opacity. Use a child process
+for rejected PPM files because the loader terminates on invalid data.
+
 Run `python3 tools/contracts.py stdlib.raster stdlib.raster_jpeg stdlib.raster_png stdlib.raster_qoi stdlib.raster_svg_input --stage 2 --cases 192 --seed 1292137 --sdk-coverage --timeout 1200`
 for the Test Lab raster checks. In `test_raster_nearest_centers`, maintain
 both a tie at 26 to 11 and the near miss at 16,383 to 16,384. These

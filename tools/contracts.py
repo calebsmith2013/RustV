@@ -53,6 +53,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.net_tls": ("net",),
     contract_adapters.GIT_EXPORTS: ("git",),
     contract_adapters.FILE_WORKERS: ("encoding",),
+    contract_adapters.TEXTURE: ("raster",),
     contract_adapters.VALUES: ("error", "math", "text"),
     contract_adapters.WIN_HOST: ("unicode",),
     contract_adapters.HOST_URL: ("url",),

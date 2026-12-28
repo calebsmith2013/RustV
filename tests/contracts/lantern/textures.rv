@@ -105,14 +105,18 @@ fn test_lantern_files() -> result<unit> {
         }
         // Vary the PPM raster, including bytes that would be significant
         // whitespace or comments if read as part of the header.
-        let rgb = [for i in 0..3*w*h { rgba[4*(i/3) + i%3] }];
-        let opaque = [for i in 0..4*w*h { if i%4 == 3 { 255 } else { rgba[i] } }];
+        let mut rgb = [for i in 0..3*w*h { rgba[4*(i/3) + i%3] }];
+        // Exactly one separator (or CRLF) belongs to the header. Even
+        // another space or a hash must be read as the first sample.
+        rgb[0] = [0,9,10,12,13,32,35,255][n%8];
+        let opaque = [for i in 0..4*w*h { if i%4 == 3 { 255 } else { rgb[3*(i/4)+i%4] } }];
         let pixels = option_ok_or(bytes.from_octets(opaque), "opaque pixels")?;
-        let header = f"\n# sample {n}\n{w} {h}\n255\r\n";
+        let header = f"\n# sample {n}\n+{w}\t+{h}\n+255";
         let raster = option_ok_or(bytes.from_octets(rgb), "PPM raster")?;
-        let words = text_join([for channel in rgb { int_text(channel) }], " ");
-        let p3 = encoding.bytes("P3" + header + words);
-        let p6 = bytes.concat(encoding.bytes("P6" + header), raster);
+        let words = text_join([for channel in rgb { "+"+int_text(channel) }], " # value\n");
+        let p3 = encoding.bytes("P3" + header + "\n" + words);
+        let sep = [b" ",b"\t",b"\n",hex"0c",b"\r\n"][draw(n,9)%5];
+        let p6 = bytes.join([encoding.bytes("P6" + header),sep,raster,b"extra"],b"");
         for data in [p3, p6] {
             write_bytes(ppm, data);
             let picture = art.texture_load_ppm(ppm);

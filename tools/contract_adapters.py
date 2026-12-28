@@ -24,6 +24,7 @@ COMMAND = "stdlib.command_host"
 COMMAND_PIPE = "tests/contracts/command_pipe.rv"
 COMMAND_CORE = ("core/desktop/desktop_messages.rv", "core/json/json_string.rv", "core/json/json_path.rv")
 RUNTIME = "stdlib.runtime_dispatch"
+TEXTURE = "stdlib.texture_planes"
 CHANNEL = "stdlib.channel_errors"
 VALUES = "stdlib.host_values"
 HOST_URL = "stdlib.host_url"
@@ -105,6 +106,7 @@ HOST = {
     SERIAL: "tests/contracts/serial_fixture.rv",
     SYSTEM: "tests/contracts/system_fixture.rv",
     RUNTIME: "tests/contracts/runtime_fixture.rv",
+    TEXTURE: "tests/contracts/texture_fixture.rv",
     CHANNEL: "tests/contracts/channel_fixture.rv",
     VALUES: "tests/contracts/values_fixture.rv",
     HOST_URL: "tests/contracts/url_fixture.rv",
@@ -183,6 +185,7 @@ SOURCES = {
     SERIAL: {},
     SYSTEM: contract_coverage.SYSTEM_ADAPTERS,
     RUNTIME: {},
+    TEXTURE: {},
     CHANNEL: {"errors.rs": "stdlib/modules/task/task_error.rv"},
     VALUES: {"display.rs": "stdlib/modules/test/adapter.rv"},
     HOST_URL: {"host_url.rs": "stdlib/host_url/lib.rv"},
@@ -293,6 +296,9 @@ def files(name):
     if name == LOCAL:
         return {HOST[name], *SOURCES[name].values(), *LOCAL_SUPPORT.values(), *LOCAL_STATE,
                 "core/io/io_frame.rv", "core/io/io.rv"}
+    if name == TEXTURE:
+        return {HOST[name], "stdlib/runtime/texture_adapter.rv", "stdlib/runtime/png_adapter.rv",
+                *(f"core/runtime/texture_{part}.rv" for part in ("channels", "png", "write"))}
     if name == RUNTIME:
         return {HOST[name], "tests/contracts/runtime_probes.rv", "core/fs/unix_open.rv",
                 *(f"stdlib/runtime/{stem}.rv" for stem in ("callbacks", "executor", "unix", "trace")),
