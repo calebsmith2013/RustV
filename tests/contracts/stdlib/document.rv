@@ -44,6 +44,14 @@ fn test_document_converters() -> result<unit> {
         test.equal((plan.args[0],plan.timeout),("/usr/bin/"+program,capped));
         test.equal(extract_for(suffix,header,timeout,|job| ok(int_text(job.timeout)))?,int_text(capped));
         test.equal(extract(suffix,header,|job| ok(job.file))?,plan.file);
+        let failure = "conversion stopped "+int_text(n);
+        let mut runs = 0;
+        test.equal(extract_for(suffix,header,timeout,|job| {
+            runs += 1;
+            test.equal(job.timeout,capped);
+            err(failure)
+        }),err(failure));
+        test.equal(runs,1);
         let mut invoked = false;
         let outcome = extract_for(suffix+"!",header,timeout,|_| {
             invoked = true;
@@ -134,14 +142,15 @@ fn test_document_entry_points() -> result<unit> {
 
 fn test_document_installation() -> result<unit> {
     let missing = "unavailable (requires bwrap and prlimit)";
-    for required in ["bwrap", "prlimit"] {
-        test.equal(capabilities(|name| name != required), missing);
-        test.equal(profile(|name| name != required, || err("unexpected inventory"))?, "none");
-    }
-    test.equal(profile(|name| name == "prlimit" || name == "bwrap", || err("no converters"))?, "none");
-    test.equal(profile(|name| true, || err("unreadable")), err("unreadable"));
-    test.equal(profile(|name| true, || ok("short")), err("invalid SDK engine inventory digest"));
     trials(|n| {
+        let absent = if n%2==0 { "bwrap" } else { "prlimit" };
+        let mut visited = list<text>();
+        test.equal(capabilities(|name| {
+            push(visited,name);
+            name!=absent
+        }),missing);
+        test.equal(visited,if n%2==0 { ["bwrap"] } else { ["bwrap","prlimit"] });
+        test.equal(profile(|name| name!=absent,|| err("unexpected inventory"))?,"none");
         let names = ["pdftotext", "libreoffice", "ebook-convert"];
         let labels = ["pdf", "office", "ebook"];
         let mut installed = ["bwrap", "prlimit"];
@@ -156,10 +165,23 @@ fn test_document_installation() -> result<unit> {
                 push(status, labels[i] + "=unavailable");
             }
         }
-        let expected = if list_len(active) == 0 { "none" } else { text_join(active, "-") + "-1234567890ab" };
-        test.equal(capabilities(|name| list_contains(installed, name)), text_join(status, ", "));
-        let key = profile(|name| list_contains(installed, name), || ok("1234567890abcdef"))?;
-        test.equal(key, expected);
+        let digit = int_text(n%10);
+        let prefix = text.repeat(digit,12);
+        let expected = if list_len(active)==0 { "none" } else { text_join(active,"-")+"-"+prefix };
+        test.equal(capabilities(|name| list_contains(installed,name)),text_join(status,", "));
+        let mut reads = 0;
+        for digest in [prefix,prefix+int_text(n)] {
+            let key = profile(|name| list_contains(installed,name),|| {
+                reads += 1;
+                ok(digest)
+            })?;
+            test.equal(key,expected);
+        }
+        test.equal(reads,if list_len(active)==0 { 0 } else { 2 });
+        let short = text.repeat(digit,n%12);
+        test.equal(profile(|_| true,|| ok(short)),err("invalid SDK engine inventory digest"));
+        let failure = "unreadable "+int_text(n);
+        test.equal(profile(|_| true,|| err(failure)),err(failure));
         ok(())
     })
 }

@@ -5072,8 +5072,13 @@ Run `python3 tools/contracts.py stdlib.document --stage 2 --cases 128 --seed 934
 to check `core/document/document.rv`. Restrict the large buffers to
 the first four edge cases. Reject excess input before calling the
 converter and count the output bytes after conversion. Verify the
-four public calls against a missing converter pack. The
-`test_document_archive_routes` callback counts converter starts. Check
+four public calls against a missing converter pack. In
+`test_document_installation`, record each isolation tool lookup and
+count inventory reads. Compare digests of lengths zero through eleven,
+exactly twelve and longer. The input trials cover all 79 lines and 65
+outcomes in the 14 directly compiled functions of `document.rv` with
+`--cases 256 --seed 1643137 --sdk-coverage`.
+The `test_document_archive_routes` callback counts converter starts. Check
 ZIP signatures at offset zero, a 120,000 ms timeout ceiling and the
 separate length check for MOBI and AZW.
 
