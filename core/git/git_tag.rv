@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Annotated tags can name more tags. Read each target once and keep
+// only its binary ID after releasing the underlying database object.
+use std encoding;
+
+// Retain the provider's class for a malformed tag header.
+fn _tag_error(text detail) -> text {
+    _git_report(13,-1i64,"failed to parse tag: "+detail)
+}
+
+// Parse the stored object name and declared kind. Tagger lines use the
+// same signature format as commit headers. Never decode the message.
+fn _tag_target(int size, fn(int) -> int read) -> result<(int,bytes)> {
+    if size<48 || !_commit_word(0,size,b"object ",read) || read(47)!=10 {
+        return err(_tag_error("object field invalid"));
+    }
+    let some(target) = _commit_oid(7,size,read) else {
+        return err(_tag_error("object field invalid"));
+    };
+    if size<=53 { return err(_tag_error("object too short")); }
+    if !_commit_word(48,size,b"type ",read) { return err(_tag_error("type field not found")); }
+    if size<=60 { return err(_tag_error("object too short")); }
+    let (kind,start) = if _commit_word(53,size,b"commit\n",read) { (1,60) }
+        else if _commit_word(53,size,b"tree\n",read) { (2,58) }
+        else if _commit_word(53,size,b"blob\n",read) { (3,58) }
+        else if _commit_word(53,size,b"tag\n",read) { (4,57) }
+        else { return err(_tag_error("invalid object type")); };
+    if size<=start+4 { return err(_tag_error("object too short")); }
+    if !_commit_word(start,size,b"tag ",read) { return err(_tag_error("tag field not found")); }
+    let mut at = start+4;
+    while at<size && read(at)!=10 { at+=1; }
+    if at==size { return err(_tag_error("object too short")); }
+    at+=1;
+    if at<size && read(at)!=10 {
+        at = _commit_ident(at,size,b"tagger ",read)?;
+        if at<size && read(at)!=10 {
+            while at<size-1 && (read(at)!=10 || read(at+1)!=10) { at+=1; }
+            if at>=size-1 { return err(_tag_error("tag contains no message")); }
+        }
+    }
+    ok((kind,target))
+}
+
+// The database kind numbers are commit, tree, blob and tag, in order.
+// Return a root for a commit or the next expected kind and ID for a tag.
+fn _revision_object(int expected, int kind, int size, fn(int) -> int read)
+        -> result<(int,int,bytes)> {
+    _expect_kind(expected==0 || kind==expected)?;
+    if kind==1 {
+        let (root,_) = _commit_fields(true,size,read,false)?;
+        return ok((kind,0,root));
+    }
+    if kind==2 { _validate_tree(true,size,read)?; }
+    if kind==4 {
+        let (declared,target) = _tag_target(size,read)?;
+        return ok((kind,declared,target));
+    }
+    ok((kind,0,b""))
+}
+
+// Resolve a reference to a commit and its tree, or to a standalone tree
+// for a file lookup. Reject a cycle before asking for the same tag twice.
+fn _revision_target(bytes origin, bool require_commit,
+                     mut fn(bytes,int) -> result<(int,int,bytes)> load) -> result<(bytes,bytes)> {
+    let mut id = origin;
+    let mut expected = 0;
+    let mut seen = set<bytes>();
+    loop {
+        let (kind,declared,value) = load(id,expected)?;
+        if kind==1 { return ok((id,value)); }
+        if kind==2 && !require_commit { return ok((id,id)); }
+        if kind!=4 {
+            let code = if expected==0 { -12i64 } else { -19i64 };
+            let name = encoding.hex(origin);
+            return err(_git_report(11,code,
+                f"the git_object of id '{name}' can not be successfully peeled into a commit (git_object_t=1)."));
+        }
+        set_insert(seen,id);
+        if set_contains(seen,value) { return err(_tag_error("cyclic tag chain")); }
+        id = value;
+        expected = declared;
+    }
+}

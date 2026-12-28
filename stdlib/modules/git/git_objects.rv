@@ -48,59 +48,74 @@ impl Repository {
 }
 
 impl Reference<'_> {
-    // Resolve symbolic references and tags, requiring a commit at the end.
-    pub(super) fn peel_to_commit(&self) -> result<Oid, Error> {
-        let object = unsafe { owned(ffi::git_object_free, |out| {
-            ffi::git_reference_peel(out, self.raw, ffi::GIT_OBJECT_COMMIT)
-        })? };
-        ok(unsafe { Oid::copy(ffi::git_object_id(object.raw)) })
+    // Resolve symbolic targets once. A packed ref can already carry the
+    // final ID, even when a loose copy of the tag is unavailable.
+    fn revision(&self) -> result<Oid, Error> {
+        let resolved;
+        let reference = if self.target().is_some() {
+            self
+        } else {
+            resolved = self.resolve()?;
+            &resolved
+        };
+        let packed = unsafe { ffi::git_reference_target_peel(reference.raw) };
+        if !packed.is_null() { return ok(unsafe { Oid::copy(packed) }); }
+        reference.target().ok_or_else(|| Error::new("missing Git reference target".into()))
     }
 
-    // Read a direct commit once. For symbolic references and tags resolve
-    // the final commit first, then request only its root field.
+    // Use the same validated commit for branch tips and snapshots.
+    pub(super) fn peel_to_commit(&self, &Database<'_> odb) -> result<Oid, Error> {
+        self.snapshot(odb).map(|(id, _)| id).map_err(Error::new)
+    }
+
+    // A direct commit needs one read, including its root field.
     pub(super) fn snapshot(&self, &Database<'_> odb) -> result<(Oid, Arc<[u8]>), text> {
-        if let some(id) = self.target() {
-            let object = odb.read_object(id).map_err(|e| e.to_string())?;
-            if unsafe { ffi::git_odb_object_type(object.raw) } == ffi::GIT_OBJECT_COMMIT {
-                let data = object.data()?;
-                let (root, _) = rustv::rv__commit_fields(true, len(data) as int,
-                    |i| data[i as usize] as int, false)?;
-                return ok((id, root));
-            }
-        }
-        let id = self.peel_to_commit().map_err(|e| e.to_string())?;
-        ok((id, odb.commit_root(id)?))
+        odb.revision(self.revision().map_err(|e| e.to_string())?, true)
     }
 }
 
 impl Object<'_> {
-    // Check that the history engine can use this revision as a commit.
-    pub(super) fn check_commit(&self) -> result<(), Error> {
-        unsafe { owned(ffi::git_object_free, |out| {
-            ffi::git_object_peel(out, self.raw, ffi::GIT_OBJECT_COMMIT)
-        })? };
-        ok(())
+    // Revision expressions were parsed by the provider. Only a tag needs
+    // further traversal to check its final kind.
+    pub(super) fn check_commit(&self, &Repository repo) -> result<(), text> {
+        match unsafe { ffi::git_object_type(self.raw) } {
+            ffi::GIT_OBJECT_COMMIT => ok(()),
+            ffi::GIT_OBJECT_TAG => {
+                let id = unsafe { Oid::copy(ffi::git_object_id(self.raw)) };
+                repo.odb().map_err(|e| e.to_string())?.revision(id, true)?;
+                ok(())
+            }
+            _ => err("revision must refer to a commit".into()),
+        }
     }
 
-    // A revision can directly name a tree, a commit or a nested tag.
-    // A commit already has its root ID. Avoid materializing the root tree.
+    // A tree already names itself and a checked commit only needs its
+    // first field. Read tag chains from the object database in RustV.
     pub(super) fn root_id(&self, &Database<'_> odb) -> option<Arc<[u8]>> {
-        unsafe {
-            let peeled;
-            let object = if ffi::git_object_type(self.raw) == ffi::GIT_OBJECT_TAG {
-                peeled = owned(ffi::git_object_free, |out| {
-                    ffi::git_object_peel(out, self.raw, ffi::GIT_OBJECT_ANY)
-                }).ok()?;
-                peeled.raw
-            } else {
-                self.raw
-            };
-            match ffi::git_object_type(object) {
-                ffi::GIT_OBJECT_COMMIT => odb.commit_root(Oid::copy(ffi::git_object_id(object))).ok(),
-                ffi::GIT_OBJECT_TREE => some(Arc::from(Oid::copy(ffi::git_object_id(object)).as_bytes())),
-                _ => none(),
-            }
+        let id = unsafe { Oid::copy(ffi::git_object_id(self.raw)) };
+        match unsafe { ffi::git_object_type(self.raw) } {
+            ffi::GIT_OBJECT_COMMIT => odb.commit_root(id).ok(),
+            ffi::GIT_OBJECT_TREE => some(Arc::from(id.as_bytes())),
+            ffi::GIT_OBJECT_TAG => odb.revision(id, false).ok().map(|(_, root)| root),
+            _ => none(),
         }
+    }
+}
+
+impl Database<'_> {
+    // Borrow one object at a time, preserving the ID until the caller
+    // has finished checking the kind and extracting the next field.
+    fn revision(&self, Oid id, bool require_commit) -> result<(Oid, Arc<[u8]>), text> {
+        let (target, root) = rustv::rv__revision_target(Arc::from(id.as_bytes()), require_commit,
+            |raw, expected| {
+                let id = Oid::from_bytes(&raw).map_err(|e| e.to_string())?;
+                let object = self.read_object(id).map_err(|e| e.to_string())?;
+                let kind = unsafe { ffi::git_odb_object_type(object.raw) };
+                let data = object.data()?;
+                rustv::rv__revision_object(expected, kind as int, len(data) as int,
+                    |i| data[i as usize] as int)
+            })?;
+        ok((Oid::from_bytes(&target).map_err(|e| e.to_string())?, root))
     }
 }
 
@@ -204,6 +219,7 @@ impl Stored<'_> {
             let kind = unsafe { ffi::git_odb_object_type(self.raw) };
             let why = match kind {
                 ffi::GIT_OBJECT_BLOB => "invalid Git blob size",
+                ffi::GIT_OBJECT_TAG => "invalid Git tag size",
                 ffi::GIT_OBJECT_COMMIT => "invalid Git commit size",
                 _ => "invalid Git tree size",
             };

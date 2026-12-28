@@ -166,10 +166,9 @@ impl<'r> Reference<'r> {
         (!p.is_null()).then(|| unsafe { Oid::copy(p) })
     }
 
-    // Reject an unresolved local reference before computing mirror updates.
-    pub(super) fn resolve(&self) -> result<(), Error> {
-        unsafe { owned(ffi::git_reference_free, |out| ffi::git_reference_resolve(out, self.raw))? };
-        ok(())
+    // Follow a symbolic target before a mirror update or object read.
+    pub(super) fn resolve(&self) -> result<Reference<'r>, Error> {
+        unsafe { owned(ffi::git_reference_free, |out| ffi::git_reference_resolve(out, self.raw)) }
     }
 
     // Resolve the current tracking branch, including after a fetch.

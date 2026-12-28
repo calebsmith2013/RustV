@@ -235,7 +235,7 @@ COMPANIONS = {
         "regex_filter", "regex_runs", "regex_api", "regex_rewrite",
     ),
     "stdlib.lfs": ("lfs_checkout",),
-    "stdlib.git": ("git_records", "git_tree", "git_transport", "git_status", "git_update", "git_ancestry", "git_commit", "git_index", "git_history"),
+    "stdlib.git": ("git_records", "git_tree", "git_transport", "git_status", "git_update", "git_ancestry", "git_commit", "git_index", "git_tag", "git_history"),
     "stdlib.hash": ("hash_files",),
     "stdlib.postgres_bytes": ("postgres_auth",),
     "stdlib.process": ("process_io",),

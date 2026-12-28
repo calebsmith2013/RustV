@@ -453,7 +453,7 @@ fn inspect_fetch(
         return ok(FetchedUpdate::unchanged("detached"));
     }
     let branch = head;
-    let local = branch.peel_to_commit()?;
+    let local = branch.peel_to_commit(&repo.odb()?)?;
     let branch_ref = branch.name()?.to_owned();
     let configured = match repo.upstream_remote(&branch_ref) {
         ok(name) => some(name),
@@ -480,7 +480,7 @@ fn inspect_fetch(
         err(err) if err.missing() => none(),
         err(err) => return err(err),
     };
-    let target = upstream.as_ref().map(|reference| reference.peel_to_commit()).transpose()?;
+    let target = upstream.as_ref().map(|reference| reference.peel_to_commit(&repo.odb()?)).transpose()?;
     let distance = target.map(|id| repo.graph_ahead_behind(local, id)).transpose()?;
     let unchanged = rustv::rv_fetch_update(
         distance,
@@ -592,7 +592,7 @@ pub fn rv_commit(Repository repo) -> TaskFuture<result<text, text>> {
         let repo = repo.lock().map_err(|_| "repository unavailable")?;
         let commit = repo
             .head()
-            .and_then(|r| r.peel_to_commit())
+            .and_then(|r| r.peel_to_commit(&repo.odb()?))
             .map_err(|e| e.to_string())?;
         ok(rustv::rv_commit(Arc::from(commit.as_bytes())))
     }))
@@ -700,7 +700,7 @@ pub fn rv_head_commit(PathBuf root) -> TaskFuture<option<text>> {
     Box::pin(worker(move || {
         rustv::rv_head_commit(|| {
             let repo = open_repository(&root).ok()?;
-            let id = repo.head().ok()?.peel_to_commit().ok()?;
+            let id = repo.head().ok()?.peel_to_commit(&repo.odb().ok()?).ok()?;
             some(Arc::from(id.as_bytes()))
         })
     }))

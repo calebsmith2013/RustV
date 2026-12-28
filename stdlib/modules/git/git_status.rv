@@ -37,8 +37,9 @@ fn branch_line(&Repository repo) -> result<text, Error> {
     };
     let distance = match repo.find_reference(full_name) {
         ok(target) => {
+            let odb = repo.odb()?;
             let (ahead, behind) = repo
-                .graph_ahead_behind(head.peel_to_commit()?, target.peel_to_commit()?)?;
+                .graph_ahead_behind(head.peel_to_commit(&odb)?, target.peel_to_commit(&odb)?)?;
             some((ahead, behind))
         }
         err(error) if error.missing() => none(),
@@ -112,12 +113,13 @@ pub fn rv_status_report(PathBuf root, int limit) -> TaskFuture<result<StatusRepo
 // namespace, and the original reference supplies the object ID.
 fn local_history(&Repository repo) -> result<bool, Error> {
     let mut tips = Vec::new();
+    let odb = repo.odb()?;
     for item in repo.references()? {
         let reference = item?;
         let name = super::driver::lossy(reference.name_bytes());
         let remote = rustv::rv__export_remote(name)
             .map_err(Error::new)?;
-        let tip = reference.peel_to_commit().map_err(|error| Error::new(format!(
+        let tip = reference.peel_to_commit(&odb).map_err(|error| Error::new(format!(
             "refusing cleanup because a Git reference cannot be verified as a commit: {error}"
         )))?;
         tips.push((std::sync::Arc::from(tip.as_bytes()), remote));

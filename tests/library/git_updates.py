@@ -76,10 +76,13 @@ def exercise(app, work):
     tree = git(objects, "rev-parse", "HEAD^{tree}")
     git(objects, "tag", "-a", "-m", "release", "release", "HEAD")
     git(objects, "tag", "-a", "-m", "tree", "entries", tree)
+    for label in ("release", "entries", "plain"):
+        target = "HEAD:plain" if label == "plain" else label
+        git(objects, "-c", "advice.nestedTag=false", "tag", "-a", "-m", label, "nested-" + label, target)
     # A resolved HEAD can be detached or point to an annotated tag. Report
     # the commit ID in each case, and walk the same root tree each time.
     tip = git(objects, "rev-parse", "HEAD")
-    for target in (tip, "ref: refs/tags/release", "ref: refs/heads/main"):
+    for target in (tip, "ref: refs/tags/release", "ref: refs/tags/nested-release", "ref: refs/heads/main"):
         (objects / ".git/HEAD").write_bytes((target + "\n").encode("ascii"))
         output = subprocess.check_output([app, "tree", tip], cwd=objects, env=env, timeout=30)
         assert output.decode("utf-8").splitlines() == expected, (target, output, expected)
@@ -90,11 +93,19 @@ def exercise(app, work):
         return subprocess.check_output([app, "read", revision, name, str(limit)],
                                        cwd=objects, env=env, timeout=30)
 
-    for revision in ("HEAD", tree, "release", "entries", "HEAD^{tree}", "-"):
+    assert read("nested-plain", "plain") == b"-"
+    for revision in ("HEAD", tree, "release", "entries", "nested-release", "nested-entries", "HEAD^{tree}", "-"):
         assert read(revision, "dir/é 7") == b"=plain"
         assert read(revision, "dir/é 7", 4) == b"-"
     assert read("-", "plain", 3) == "=�A\0".encode()
     assert read("-", "plain", 2) == b"-"
+    git(objects, "gc", "--quiet")
+    for revision in ("nested-release", "nested-entries"):
+        assert read(revision, "dir/é 7") == b"=plain"
+    (objects / ".git/HEAD").write_bytes(b"ref: refs/tags/nested-release\n")
+    output = subprocess.check_output([app, "tree", tip], cwd=objects, env=env, timeout=30)
+    assert output.decode("utf-8").splitlines() == expected
+    (objects / ".git/HEAD").write_bytes(b"ref: refs/heads/main\n")
     # The staged version can differ from HEAD and from the on-disk file.
     # Use extended flags, a long version-four strip count and both case modes.
     long_name = "a" * 160

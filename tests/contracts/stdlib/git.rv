@@ -2082,3 +2082,86 @@ fn test_git_index_conflicts() -> result<unit> {
         ok(())
     })
 }
+
+fn test_git_tag_headers() -> result<unit> {
+    let name = text.repeat("aB",20);
+    let id = encoding.unhex(name)?;
+    let object = "object "+name+"\n";
+    let prefix = object+"type ";
+    let label = prefix+"commit\ntag v\n";
+    let who = "tagger A <b> 22 +0000\n";
+    trials(|n| {
+        test.equal(_tag_error("object too short"),"failed to parse tag: object too short; class=Tag (13)");
+        for (kind,word) in [(1,"commit"),(2,"tree"),(3,"blob"),(4,"tag")] {
+            let header = prefix+word+"\ntag "+int_text(n)+"\n";
+            for tail in ["","\n",who,who+"\n",who+"extra\nlines\n\n"] {
+                let guard = encoding.bytes(header+tail);
+                let data = if text.ends_with(tail,"\n\n") || tail=="\n" {
+                    bytes.concat(guard,hex"00ff")
+                } else { guard };
+                let read = |i| byte_at(data,i);
+                test.equal(_tag_target(bytes.len(data),read),ok((kind,id)));
+                test.equal(_revision_object(4,4,bytes.len(data),read),ok((4,kind,id)));
+            }
+        }
+        let short = encoding.bytes(label);
+        for cut in 0..bytes.len(short) {
+            test.expect(is_err(_tag_target(cut,|i| {
+                test.expect(i<cut,"read past shortened tag");
+                byte_at(short,i)
+            })),"truncated tag accepted");
+        }
+        for malformed in ["broken "+name+"\ntype commit\ntag v\n",
+                          "object !"+name+"\ntype tree\ntag t\n",
+                          "object "+text.repeat("?",40)+"\ntype blob\ntag b\n",
+                          object+"typo tree\ntag t\n", prefix+"missing\ntag t\n",
+                          prefix+"tree\nname x\n",label+"tagger missing\n",
+                          label+who+"extra",label+who+"extra\n"] {
+            let data = encoding.bytes(malformed);
+            test.expect(is_err(_tag_target(bytes.len(data),|i| byte_at(data,i))),"malformed tag accepted");
+        }
+        ok(())
+    })
+}
+
+fn test_git_tag_chains() -> result<unit> {
+    let root = encoding.unhex(text.repeat("a8",20))?;
+    let header = encoding.bytes("tree "+encoding.hex(root)+"\nauthor A <x> 1 +0000\ncommitter B <b> 2 +0000\n");
+    trials(|n| {
+        let count = n%17;
+        let first = encoding.uint_be(0,4)?;
+        let last = encoding.uint_be(count,4)?;
+        let mut reads = 0;
+        let tip = _revision_target(first,true,|id,expected| {
+            test.equal(id,encoding.uint_be(reads,4)?);
+            test.equal(expected,if reads==0 { 0 } else if reads==count { 1 } else { 4 });
+            reads+=1;
+            if id==last {
+                return _revision_object(expected,1,bytes.len(header),|i| byte_at(header,i));
+            }
+            let next = encoding.uint_be(reads,4)?;
+            ok((4,if next==last { 1 } else { 4 },next))
+        })?;
+        test.equal(tip,(last,root));
+        test.equal(reads,count+1);
+        let tree = _revision_object(2,2,0,|i| 0)?;
+        test.equal(_revision_target(first,false,|id,kind| ok(tree)),ok((first,first)));
+        test.expect(is_err(_revision_target(first,true,|id,kind| ok(tree))),"accepted a tree as a commit");
+        test.expect(is_err(_revision_target(first,false,|id,kind| _revision_object(0,3,0,|i| 0))),"blob as tree");
+        test.expect(is_err(_revision_object(1,2,0,|i| 0)),"wrong target type");
+        test.expect(is_err(_revision_object(2,2,1,|i| 0)),"invalid tree");
+        test.expect(is_err(_revision_object(1,1,0,|i| 0)),"invalid commit");
+        let cycle = _revision_target(first,true,|id,kind| {
+            if id==first { return ok((4,4,root)); }
+            ok((4,4,first))
+        });
+        test.equal(cycle,err(_tag_error("cyclic tag chain")));
+        let wrong = _revision_target(first,true,|id,kind| {
+            if kind==0 { return ok((4,3,root)); }
+            _revision_object(kind,3,0,|i| 0)
+        });
+        test.expect(is_err(wrong),"tag to a blob as a commit");
+        test.equal(_revision_target(first,true,|id,k| err("missing")),err("missing"));
+        ok(())
+    })
+}
