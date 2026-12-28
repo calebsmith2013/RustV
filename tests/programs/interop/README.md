@@ -5,6 +5,12 @@ a test executable with every supplied compiler. It checks that failed
 builds leave existing sources and executables intact. Run
 `build/rustv1 run tests/programs/interop/native_host.rv -- build/rustv0 build/rustv1 build/rustv2`.
 
+The [adapter builder tests](native_builder.rv) exercise literals, macro
+boundaries, declarations, calls and invalid input. [Directory tests](native_tree.rv)
+check publication and name collisions. Run both with `make check-native-builder`.
+The optional [projection comparison](native_projection.rv) runs against
+the full importer with `make compare-native-builder`.
+
 The native import drivers translate the following Rust inputs. They exercise byte storage, paths, records and sets.
 
 - [`rust_import_bytes.rs`](rust_import_bytes.rs)

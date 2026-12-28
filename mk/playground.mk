@@ -4,19 +4,19 @@
 # Lower the native RustV implementations once, with the same importer as
 # the SDK adapters. Keep generated sources separate from the public modules.
 VISUAL_MODULES := $(patsubst native/visual/%.rv,build/visual/%.rs,$(wildcard native/visual/*.rv))
-$(VISUAL_MODULES): build/visual/%.rs: native/visual/%.rv build/rustv-import $(GENERATOR_RULES) mk/playground.mk
+$(VISUAL_MODULES): build/visual/%.rs: native/visual/%.rv build/rustv-native $(GENERATOR_RULES) mk/playground.mk
 	@mkdir -p $(@D)
-	$(call emit_source,build/rustv-import --project lower $<,,,stdout)
+	$(call emit_source,build/rustv-native $<,,,stdout)
 
 # The WebAssembly crate and its nested modules live together so relative
 # module paths resolve the same way in every SDK and documentation build.
 PLAYGROUND_BINDINGS := $(patsubst playground/wasm/%.rv,build/playground/%.rs,$(sort $(wildcard playground/wasm/*.rv)))
-$(PLAYGROUND_BINDINGS): build/playground/%.rs: playground/wasm/%.rv build/rustv-import $(GENERATOR_RULES) mk/playground.mk
+$(PLAYGROUND_BINDINGS): build/playground/%.rs: playground/wasm/%.rv build/rustv-native $(GENERATOR_RULES) mk/playground.mk
 	@mkdir -p $(@D)
-	$(call emit_source,build/rustv-import --project lower $<,,,stdout)
+	$(call emit_source,build/rustv-native $<,,,stdout)
 
-build/browser_saves.rs: web/runtime/saves.rv build/rustv-import $(GENERATOR_RULES) mk/playground.mk
-	$(call emit_source,build/rustv-import --project lower $<,,,stdout)
+build/browser_saves.rs: web/runtime/saves.rv build/rustv-native $(GENERATOR_RULES) mk/playground.mk
+	$(call emit_source,build/rustv-native $<,,,stdout)
 
 WEB_SDK_SOURCES := build/storage_host.rs build/browser_saves.rs build/visual/polygons.rs build/visual/replay_keys.rs build/visual/clips.rs build/sound.rs \
     $(PLAYGROUND_BINDINGS) playground/Cargo.toml playground/Cargo.lock build/host_auth.rs build/host_hash.rs build/host_uuid.rs \

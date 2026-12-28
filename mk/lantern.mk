@@ -29,13 +29,43 @@ build/standalone-visual/librustv_lantern.rlib: build/lantern.rs $(STANDALONE)/li
 	$(call compile_staged,rustc $(STANDALONE_FLAGS) -A unused -A nonstandard_style \
 	    --crate-name rustv_lantern $(STANDALONE_LINK) $<)
 
+# The compiler locates its project importer beside its own executable.
+# Give the game build an isolated pair so it never selects a Cargo-built
+# importer left over from a full SDK build in the same tree.
+build/standalone-native/rustv1: build/rustv1
+	@mkdir -p "$(@D)"
+	@install -m 755 "$<" "$@"
+
+build/standalone-native/rustv-import: tools/native_project.rv $(NATIVE_BUILDER) $(STANDALONE)/rustv \
+    $(STANDALONE)/sdk.version mk/lantern.mk
+	@mkdir -p "$(@D)"
+	$(call compile_staged,$(STANDALONE)/rustv build -O $(NATIVE_BUILDER) $<)
+
+.PHONY: check-native-builder
+check-native-builder: standalone-sdk build/rustv2 build/native_builder.rs
+	$(STANDALONE)/rustv test $(NATIVE_BUILDER) tools/native_project.rv \
+	    tests/programs/interop/native_builder.rv tests/programs/interop/native_tree.rv
+	@set -eu; out=$$(mktemp -d build/.native-stages.XXXXXXXX); trap 'rm -rf "$$out"' EXIT; \
+	    for driver in build/rustv1 build/rustv2; do \
+	        "$$driver" emit-sync --inline $(NATIVE_BUILDER) -o "$$out/stage.rs"; \
+	        cmp build/native_builder.rs "$$out/stage.rs"; \
+	    done
+
+# The full project importer is an independent oracle. This optional
+# comparison is deliberately outside the Cargo-free command build.
+.PHONY: compare-native-builder
+compare-native-builder: standalone-sdk build/rustv-native build/rustv-import
+	$(STANDALONE)/rustv run tests/programs/interop/native_projection.rv -- build/rustv-native build/rustv-import
+
 compiler-lantern-standalone: standalone-sdk lantern-bindings build/standalone-visual/librustv_lantern.rlib \
+    build/standalone-native/rustv1 build/standalone-native/rustv-import \
     tools/lantern_commands.rv tools/build_lantern.py tools/rustv_sdl.py tools/game_sources.py \
     stdlib/lantern.lock stdlib/sdl.lock
 	python3 tools/build_lantern.py "$(LANTERN_SOURCE)" --standalone "$(STANDALONE)" $(LANTERN_BINDING_TESTS)
 
 check-lantern-standalone: LANTERN_BINDING_TESTS := --test
-check-lantern-standalone: compiler-lantern-standalone
+check-lantern-standalone: compiler-lantern-standalone check-native-builder
+	build/lantern-standalone/rustv run tests/programs/interop/native_host.rv -- build/lantern-standalone/rustv1
 	build/lantern-standalone/rustv run tests/programs/lantern/sdk_profile.rv -- build/lantern-standalone standalone
 	build/lantern-standalone/rustv test tools/lantern_commands.rv tests/programs/lantern/command_install.rv
 	build/lantern-standalone/rustv run tests/programs/packages/standalone.rv

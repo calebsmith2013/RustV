@@ -50,6 +50,7 @@ fn check_libraries(path root, bool command) -> result<int> {
         if !set_contains(files,required) { return err(f"missing library {required}"); }
     }
     if command {
+        if !set_contains(files,"rustv-import") { return err("missing native module builder"); }
         for package in ["clock_metrics","directory_reader","directory_tree","file_metadata",
                 "gzip","host_metrics","local_http","pressure_metrics","temp_space",
                 "volume_metrics","windows_metrics","zip_writer"] {
@@ -93,7 +94,7 @@ fn main() -> result<unit> {
     check_mobile_sources(root)?;
     let count = check_libraries(root,command)?;
     if command {
-        if count != 26 || fs.entry_exists(fs.join(root,"packages/host-libraries.txt"))? {
+        if count != 27 || fs.entry_exists(fs.join(root,"packages/host-libraries.txt"))? {
             return err("unexpected command dependencies");
         }
         let deps = fs.read_text_bounded(fs.join(root,"sdk-deps.list"),65536)?;

@@ -29,11 +29,22 @@ check-import-seed: build/rustv-import
 	        cmp "bootstrap/importer/$${part##*/}.rs" -; \
 	done
 
-# A seed built by rustc alone must still emit engine modules. Check the
-# checked-in projections with the importer once it is available.
+# Translate repository adapters before the full SDK or importer exists.
+# The command-line shim provides file I/O only. The source transform builds
+# with the same inline runtime as the compiler's other RustV components.
+NATIVE_BUILDER := $(sort $(wildcard tools/native/*.rv))
+build/native_builder.rs: $(NATIVE_BUILDER) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(NATIVE_BUILDER))
+
+build/rustv-native: bootstrap/native_builder.rs build/native_builder.rs build/toolchain.id mk/compiler.mk
+	$(call compile_staged,RUSTV_NATIVE_BUILDER="$(abspath build/native_builder.rs)" \
+	    rustc --edition=2021 -C opt-level=2 $<)
+
+# The seed can emit engine modules before the adapter generator exists.
+# Compare its projections against the freshly lowered RustV sources.
 ENGINE_HOSTS := build/host_engine.rs build/host_canvas.rs
-$(ENGINE_HOSTS): build/host_%.rs: native/synchronous/%.rv build/rustv-import $(GENERATOR_RULES)
-	$(call emit_source,build/rustv-import --project lower $<,,,stdout)
+$(ENGINE_HOSTS): build/host_%.rs: native/synchronous/%.rv build/rustv-native $(GENERATOR_RULES)
+	$(call emit_source,build/rustv-native $<,,,stdout)
 
 .PHONY: check-engine-seed
 bootstrap compiler direct-sdk serde-sdk build/rustv-linux-driver: | check-engine-seed
@@ -43,8 +54,8 @@ check-engine-seed: $(ENGINE_HOSTS)
 
 # Standalone rustc can build the seed before the RustV importer is available.
 # Later stages verify the exported WebAssembly ABI from its canonical source.
-build/host_web_entry.rs: web/runtime/entry.rv build/rustv-import $(GENERATOR_RULES)
-	$(call emit_source,build/rustv-import --project lower $<,,,stdout)
+build/host_web_entry.rs: web/runtime/entry.rv build/rustv-native $(GENERATOR_RULES)
+	$(call emit_source,build/rustv-native $<,,,stdout)
 
 .PHONY: check-web-seed
 bootstrap compiler direct-sdk serde-sdk build/rustv-linux-driver: | check-web-seed

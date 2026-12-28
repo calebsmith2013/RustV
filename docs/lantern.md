@@ -392,8 +392,15 @@ Move the whole `build/lantern-standalone` directory to keep the compiler,
 engine and runtime together. The installer checks the command libraries
 against their build identity and stages a fresh visual adapter for those
 libraries. Games use RustV records and the pinned RustV-SDL build. There
-are no third-party Rust libraries in this profile. Building the importer
-still uses the bootstrap toolchain.
+are no third-party Rust libraries in this profile. The command and game
+targets build without Cargo. Keep the native bootstrap toolchain, CMake,
+Ninja, an archiver and a linker available when building from source.
+
+For native scenes the kit includes a RustV module builder. It handles
+`project lower FILE.rv` and `project emit SOURCE -o NEW_DIRECTORY --modules-only`.
+A source tree can combine native modules with ordinary RustV helpers.
+Use the [full development kit](#build-the-development-sdk) for Rust
+project conversion, the full native syntax checker and source maps.
 
 The same compiler accepts `use lantern;` applications and native scenes
 built with `--lantern-host`. Run `make check-lantern-standalone` for the

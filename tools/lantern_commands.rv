@@ -72,6 +72,8 @@ fn main() -> result<unit> {
     for driver in ["rustv","rustv1"] {
         fs.copy_file(fs.join(kit,"rustv"),fs.join(stage,driver),536870912)?;
     }
-    fs.copy_file(fs.join(build,"rustv-import"),fs.join(stage,"rustv-import"),536870912)?;
+    let importer = fs.join(stage,"rustv-import");
+    fs.copy_file(fs.join(build,"standalone-native/rustv-import"),importer,536870912)?;
+    text_append(installed,checksum(importer)?+"  build/rustv-import\n");
     write_new(stage,"sdk.version",installed)
 }

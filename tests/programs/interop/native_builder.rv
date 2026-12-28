@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Check the bootstrap translator before the full project importer exists.
+use std test;
+
+// Include the native marker exactly once, as it would appear in a .rv file.
+fn projected(text source, text expected) -> result<unit> {
+    test.equal(translate("use rust native;\n"+source)?,expected);
+    ok(())
+}
+
+// Collect declarations that mix RustV order, receiver syntax and patterns.
+fn test_adapter_headers() -> result<unit> {
+    projected("struct Node<T> { pub(crate) list<T> items, #[tag] text /*name*/ label }",
+        "struct Node<T> { pub(crate) items: Vec<T>, #[tag] label: /*name*/ String }")?;
+    projected("fn f<'a,T: Fn(int) -> text>(&self, mut &'a [int] x, y: text, (a,b): (int,T)) {}",
+        "fn f<'a,T: Fn(u64) -> String>(&self, mut x: &'a [u64], y: String, (a,b): (u64,T)) {}")?;
+    projected("fn send(list<(text,int)> values, fn(int) -> text stringify) -> option<int> { none() }",
+        "fn send(values: Vec<(String,u64)>, stringify: fn(u64) -> String) -> Option<u64> { None }")?;
+    projected("enum Event { Copy(text), Move(int, int), Done }",
+        "enum Event { Copy(String), Move(u64, u64), Done }")
+}
+
+// Transform only free calls, preserving precedence and argument trivia.
+fn test_adapter_receivers() -> result<unit> {
+    projected("fn f() { push(xs, some(unwrap_or(pop(ys), 0))); }",
+        "fn f() { xs.push(Some(ys.pop().unwrap_or(0))); }")?;
+    projected("fn f() { push(*a, /*first*/ len(&b)); clear(a,); }",
+        "fn f() { (*a).push(/*first*/ (&b).len()); a.clear(); }")?;
+    projected("async fn f() { if !flag { ok(await_rust(a + b)) } else { err(none()) }; }",
+        "async fn f() { if !flag { Ok((a + b).await) } else { Err(None) }; }")?;
+    projected("fn f() { if !(is_empty(xs) || flag) { push(xs,\n  value); } }",
+        "fn f() { if !(xs.is_empty() || flag) { xs.push(\n  value); } }")?;
+    projected("fn f() { len(a,b); push(a); self.len(x); foo::some(y); r#none(); r#len(x); }",
+        "fn f() { len(a,b); push(a); self.len(x); foo::some(y); none(); len(x); }")
+}
+
+// Attribute, comment, macro and quoted contents remain byte-for-byte intact.
+fn test_adapter_opaque_tokens() -> result<unit> {
+    let code = "#![allow(x)]\n#[x(fn ignored(int x))]\nmacro_rules! m { () => { push(a,b) } }\n";
+    projected(code+"fn f() { m!(some(a)); list![some(a),none()]; }",
+        code+"fn f() { m!(some(a)); vec![some(a),none()]; }")?;
+    let prefix = "/* outer /* none() */ {} */\n// fn skip(text x)\n";
+    let body = "let a = br##\" ) ] } \\ \"# none() \"##; let b = 'λ'; let c = b'\\'';";
+    projected(prefix+"fn f() { "+body+" ok(()) }",prefix+"fn f() { "+body+" Ok(()) }")?;
+    projected("#!/bin/x\nfn f(text café) {}", "#!/bin/x\nfn f(café: String) {}")
+}
+
+// Keep values, fields and aliases separate from similarly named types.
+fn test_adapter_type_positions() -> result<unit> {
+    projected("use a as text; fn f(text text) { let result = text; let _ = A { text: text }; }",
+        "use a as text; fn f(text: String) { let result = text; let _ = A { text: text }; }")?;
+    projected("fn f() { let g = |text, n: int| text + n; let result = x as int <= 4; }",
+        "fn f() { let g = |text, n: u64| text + n; let result = x as u64 <= 4; }")?;
+    projected("type Alias = map<text, list<int>>; fn point() { a as *const int; }",
+        "type Alias = BTreeMap<String, Vec<u64>>; fn point() { a as *const u64; }")?;
+    projected("fn f() { let x: option<int> = none(); if let some(n) = x { foo::<int>(n); } }",
+        "fn f() { let x: Option<u64> = None; if let Some(n) = x { foo::<u64>(n); } }")
+}
+
+// Detect unterminated groups, nested comments and strings before slicing.
+fn test_adapter_rejects_truncation() -> result<unit> {
+    for code in ["", "fn f() {}", "abcdefghijklmnopλ", "use rust native;"] {
+        test.expect(is_err(translate(code)),"missing native marker");
+    }
+    for code in ["}", "([)]", "{", "/* /* */", "b'\\", "\"unterminated",
+        "r###\"a\"##", "fn f() { #[a(b)]", "/* λ", "c\"ab\\"] {
+        test.expect(is_err(translate("use rust native;\n"+code)),"truncated input");
+    }
+    ok(())
+}

@@ -30,6 +30,25 @@ For the compiler run `make build/rustv2 && python3 tools/bootstrap_report.py`. T
 
 The compiler checks target support in `compiler/targets.rv` with a Rust seed in `bootstrap/capabilities.rs`. RustV chooses the target list, diagnostic hints, editor descriptions and capability rows. The host reads installed pack metadata, quotes JSON strings and orders catalog entries. `python3 tests/stages/capabilities.py` compares the complete text and JSON output of all three stages without an SDK. Run `python3 tools/contracts.py compiler.dispatch` for target masks, bundle diagnostics and component hints.
 
+## Bootstrap adapter generation
+
+`mk/compiler.mk` builds `build/rustv-native` with the stage-zero compiler,
+[ordinary RustV](../tools/native/README.md) and a bootstrap I/O shim.
+`mk/library.mk` and `mk/playground.mk` use it for tracked adapters. This
+breaks the dependency from the standalone build to the importer, Cargo
+and the vendor mirror. The full SDK still builds the project importer
+for arbitrary Rust projects and mapped diagnostics.
+
+Use `make check-native-builder` for stage agreement, syntax and directory
+checks. `make compare-native-builder` compares every tracked native
+projection with the independent importer, including the two submodules.
+The comparison is important because the builder preserves token spans
+without constructing a full Rust syntax tree. Regenerate and compare
+again when changing native spelling, input discovery or either pin.
+The game helper in `tools/native_project.rv` sends ordinary helpers through
+the adjacent compiler's synchronous emitter. It rejects links, duplicate
+destinations, existing output trees and modules larger than 16 MiB.
+
 ## Native SDK packages
 
 The command kit builds twelve packages from the same native entry points

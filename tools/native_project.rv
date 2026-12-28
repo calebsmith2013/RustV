@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The standalone game build uses two importer commands for the verified
+// engine and SDL source trees. Keep this helper in the private build kit.
+use std fs;
+use std io;
+use std process;
+use std text;
+
+// Slice modules opt in at the top level. Ignore words inside strings,
+// comments and nested groups when selecting the synchronous ABI.
+fn slice_module(text source) -> bool {
+    let ok(tokens) = tokenize(source,0) else { return false; };
+    let mut native = false;
+    let mut exported = false;
+    let mut i = 2;
+    while i<list_len(tokens)-3 {
+        let t = tokens[i];
+        if t.word=="use" && tokens[i+1].word=="native" { native = true; }
+        if t.word=="export" && tokens[i+1].word=="fn" { exported = true; }
+        i = t.next;
+    }
+    native && exported
+}
+
+// Hand ordinary RustV helpers to the compiler installed beside this
+// program. Native projects can mix these helpers with marked adapters.
+fn portable_module(path source, text code) -> result<text> {
+    let compiler = fs.join(fs.application_dir()?,"rustv1");
+    let folder = fs.temporary()?;
+    let output = fs.join(folder.path,"module.rs");
+    let mut command = ["emit-sync"];
+    if slice_module(code) { push(command,"--slices"); }
+    push(command,path_text(source)?);
+    push(command,"-o");
+    push(command,path_text(output)?);
+    let compiled = process.capture_command(compiler,command)?;
+    if !compiled.success { return err(compiled.stderr); }
+    fs.read_text_bounded(output,67108864)
+}
+
+// Read one checked-in native adapter. Include the source path when the
+// translator rejects a declaration, string or delimiter.
+fn module_code(path source) -> result<text> {
+    if fs.link_kind(source)?!="file" { return err("expected a regular native source"); }
+    let code = fs.read_text_bounded(source,16777216)?;
+    if !text.starts_with(code,"use rust native;\n") { return portable_module(source,code); }
+    let lowered = translate(code);
+    if let err(why) = lowered { return err(fs.display(source)+": "+why); }
+    lowered
+}
+
+// Collect the inputs before creating a temporary output directory. Build
+// output paths from single directory entries and reject links and devices.
+fn module_files(path root) -> result<list<(path,path)>> {
+    if fs.link_kind(root)?!="directory" { return err("expected a native module directory"); }
+    let mut todo = [(root,path(""))];
+    let mut files = list<(path,path)>();
+    while let some((base,relative)) = list_pop(todo) {
+        for entry in fs.entries(base)? {
+            let some(name) = fs.file_name(entry.path) else { return err("missing module name"); };
+            if entry.kind=="directory" {
+                if name!=path(".rustv") && name!=path(".git") && name!=path("target")
+                    && name!=path("node_modules") && name!=path("__pycache__") {
+                    push(todo,(entry.path,fs.join_path(relative,name)));
+                }
+            } else if entry.kind!="file" {
+                return err("unsupported native tree entry "+fs.display(entry.path));
+            } else if fs.extension(name)==some(path("rv")) {
+                let some(stem) = fs.file_stem(name) else { return err("invalid module name"); };
+                let output = path_text(stem)?+".rs";
+                if fs.entry_exists(fs.join(base,output))? { return err("conflicting module "+output); }
+                push(files,(entry.path,fs.join(relative,output)));
+            }
+        }
+    }
+    if list_len(files)==0 { return err("no native modules found"); }
+    ok(files)
+}
+
+// A failed module must leave neither a partial tree nor a changed target.
+fn emit_modules(path source, path target) -> result<unit> {
+    let files = module_files(source)?;
+    fs.build_dir(target,|stage| {
+        for (input,relative) in files {
+            let out = fs.join_path(stage,relative);
+            let some(parent) = fs.parent(out) else { return err("missing output parent"); };
+            fs.create_dirs(parent)?;
+            if !fs.create_text(out,module_code(input)?)? { return err("duplicate module name"); }
+        }
+        ok(())
+    })
+}
+
+// Accept only the two build operations used by the pinned sources.
+// Project conversion, checking and source maps stay in the full importer.
+fn main() -> result<unit> {
+    let options = args();
+    if list_len(options)==3 && options[0]==path("--project") && options[1]==path("lower") {
+        return io.write_text(module_code(options[2])?);
+    }
+    if list_len(options)==6 && options[0]==path("--project") && options[1]==path("emit")
+        && options[3]==path("-o") && options[5]==path("--modules-only") {
+        return emit_modules(options[2],options[4]);
+    }
+    err("standalone SDK supports project lower and project emit --modules-only. Use the full SDK for project conversion.")
+}

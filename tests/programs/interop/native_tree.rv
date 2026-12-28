@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Verify directory staging in the private game builder. Every check uses
+// a fresh workspace and a destination with no previous ownership.
+use std fs;
+use std test;
+
+// Fixtures include an ordinary file and the same basename in two modules.
+fn module_fixture(path base, text name, text body) -> result<unit> {
+    if !fs.create_text(fs.join(base,name),body)? { return err("duplicate fixture"); }
+    ok(())
+}
+
+// Emit only modules. Keep the relative directory layout under the target.
+fn test_tree_layout() -> result<unit> {
+    let work = fs.temporary()?;
+    let source = fs.join(work.path,"input tree");
+    let part = fs.join(source,"nested");
+    let target = fs.join(work.path,"output tree");
+    fs.create_dirs(part)?;
+    module_fixture(source,"file.rv","use rust native;\nfn id(int n) -> int { n }\n")?;
+    module_fixture(part,"file.rv","use rust native;\nfn f(text t) {}")?;
+    module_fixture(part,"notes.txt","not a module")?;
+    emit_modules(source,target)?;
+    let nested = fs.join(target,"nested");
+    test.equal(fs.read_text_bounded(fs.join(target,"file.rs"),256)?,"fn id(n: u64) -> u64 { n }\n");
+    test.equal(fs.read_text_bounded(fs.join(nested,"file.rs"),256)?,"fn f(t: String) {}");
+    test.expect(!fs.entry_exists(fs.join(nested,"notes.txt"))?,"copied extra input");
+    test.expect(!fs.entry_exists(fs.join(target,"file.rv"))?,"copied native input");
+    ok(())
+}
+
+// Never merge into existing output or publish a prefix of a failed tree.
+fn test_tree_publication() -> result<unit> {
+    let work = fs.temporary()?;
+    let source = fs.join(work.path,"source");
+    let target = fs.join(work.path,"modules");
+    fs.create_dirs(source)?;
+    test.expect(is_err(emit_modules(source,target)),"empty tree");
+    module_fixture(source,"good.rv","use rust native;\nfn f() {}")?;
+    module_fixture(source,"bad.rv","use rust native;\nfn f() {")?;
+    test.expect(is_err(emit_modules(source,target)),"invalid source");
+    test.expect(!fs.entry_exists(target)?,"partial tree published");
+    test.equal(list_len(fs.entries(work.path)?),1);
+    fs.remove_file(fs.join(source,"bad.rv"))?;
+    fs.create_dirs(target)?;
+    module_fixture(target,"good.rs","keep")?;
+    test.expect(is_err(emit_modules(source,target)),"existing destination");
+    test.equal(fs.read_text_bounded(fs.join(target,"good.rs"),64)?,"keep");
+    ok(())
+}
+
+// A generated file must never shadow a source already owned by the project.
+// Excluded directories can contain invalid or incomplete build products.
+fn test_tree_sources() -> result<unit> {
+    let work = fs.temporary()?;
+    let source = fs.join(work.path,"source");
+    let target = fs.join(work.path,"modules");
+    fs.create_dirs(source)?;
+    module_fixture(source,"game.rv","use rust native;\nfn game() {}")?;
+    module_fixture(source,"game.rs","preserve")?;
+    test.expect(is_err(emit_modules(source,target)),"shadowed native companion");
+    test.equal(fs.read_text_bounded(fs.join(source,"game.rs"),16)?,"preserve");
+    test.expect(!fs.entry_exists(target)?,"published a conflicting tree");
+    fs.remove_file(fs.join(source,"game.rs"))?;
+    for name in [".rustv",".git","target","node_modules","__pycache__"] {
+        let folder = fs.join(source,name);
+        fs.create_dirs(folder)?;
+        module_fixture(folder,"unused.rv","use rust native;\nfn incomplete(")?;
+    }
+    emit_modules(source,target)?;
+    test.equal(list_len(fs.entries(target)?),1);
+    test.equal(fs.read_text_bounded(fs.join(target,"game.rs"),64)?,"fn game() {}");
+    ok(())
+}
+
+// Slice ABI selection requires both declarations at file scope.
+fn test_slice_declarations() -> result<unit> {
+    test.expect(slice_module("use native;\nexport fn id(int n) -> int { n }"),"slice ABI");
+    test.expect(slice_module("use /* gap */ native;\nexport\nfn f() {}"),"trivia");
+    for code in ["","use native;","export fn f() {}","// use native;\nexport fn f() {}",
+        "use native; /* export fn f() {} */","use native; fn f() { \"export fn\" }",
+        "fn f() { use native; } export fn g() {}","use native; export fn f() {"] {
+        test.expect(!slice_module(code),"false slice ABI");
+    }
+    ok(())
+}

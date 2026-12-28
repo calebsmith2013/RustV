@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Token positions are byte offsets in the original UTF-8 source. A group
+// points just past its closer. This lets every later pass skip nested tokens
+// without recursion, including opaque attributes and macro argument lists.
+use std text as utf8;
+
+eq enum Kind { Word, Lifetime, Literal, Symbol, Open, Close, Boundary }
+struct Token(int start, int end, Kind kind, text word, int next);
+
+fn word_start(int c) -> bool {
+    c==95 || c>=65 && c<=90 || c>=97 && c<=122 || c>=128 && c<256
+}
+
+fn word_part(int c) -> bool {
+    word_start(c) || c>=48 && c<=57
+}
+
+fn closes(text opener, int c) -> bool {
+    opener=="(" && c==41 || opener=="[" && c==93 || opener=="{" && c==125
+}
+
+// Preserve comments and literals as written. Rust block comments nest,
+// raw strings have exact hash terminators and a lifetime has no end quote.
+fn tokenize(text source, int offset) -> result<list<Token>> {
+    let limit = utf8.byte_len(source);
+    let mut tokens = list<Token>();
+    let mut groups = list<int>();
+    for index in 0..2 {
+        push(tokens,Token(offset,offset,Kind::Boundary,"",index+1));
+    }
+    let mut i = offset;
+    while i<limit {
+        let start = i;
+        let c = text_byte_at(source,i);
+        let d = text_byte_at(source,i+1);
+        i += 1;
+        if c==32 || c>=9 && c<=13 { continue; }
+        if c==47 && d==47 {
+            i += 1;
+            while i<limit && text_byte_at(source,i)!=10 { i += 1; }
+            continue;
+        }
+        if c==47 && d==42 {
+            i += 1;
+            let mut level = 1;
+            while level>0 {
+                if i>=limit { return err("unterminated block comment"); }
+                let a = text_byte_at(source,i);
+                let b = text_byte_at(source,i+1);
+                if a==47 && b==42 { level += 1; i += 2; }
+                else if a==42 && b==47 { level -= 1; i += 2; }
+                else { i += 1; }
+            }
+            continue;
+        }
+        let index = list_len(tokens);
+        let mut kind = Kind::Symbol;
+        let prefix = c==98 || c==99;
+        let r = if prefix { i } else { start };
+        let mut quote = r+1;
+        let raw = text_byte_at(source,r)==114;
+        if raw {
+            while text_byte_at(source,quote)==35 { quote += 1; }
+        }
+        if raw && text_byte_at(source,quote)==34 {
+            let hashes = quote-r-1;
+            i = quote+1;
+            loop {
+                if i>=limit { return err("unterminated raw string"); }
+                let code = text_byte_at(source,i);
+                i += 1;
+                if code==34 {
+                    let after = i+hashes;
+                    while i<after && text_byte_at(source,i)==35 { i += 1; }
+                    if i==after { break; }
+                }
+            }
+            kind = Kind::Literal;
+        } else if c==39 && word_start(d) {
+            while word_part(text_byte_at(source,i)) { i += 1; }
+            if text_byte_at(source,i)==39 { i += 1; kind = Kind::Literal; }
+            else { kind = Kind::Lifetime; }
+        } else if c==34 || c==39 || prefix && d==34 || c==98 && d==39 {
+            let stop = if prefix { d } else { c };
+            if prefix { i += 1; }
+            loop {
+                if i>=limit { return err("unterminated string or character"); }
+                let code = text_byte_at(source,i);
+                i += 1;
+                if code==stop { break; }
+                if code==92 { i += 1; }
+            }
+            kind = Kind::Literal;
+        } else if word_start(c) {
+            if c==114 && d==35 && word_start(text_byte_at(source,i+1)) { i += 1; }
+            while word_part(text_byte_at(source,i)) { i += 1; }
+            kind = Kind::Word;
+        } else if c>=48 && c<=57 {
+            while word_part(text_byte_at(source,i)) { i += 1; }
+            kind = Kind::Literal;
+        } else if c==40 || c==91 || c==123 {
+            push(groups,index);
+            kind = Kind::Open;
+        } else if c==41 || c==93 || c==125 {
+            let some(open) = list_pop(groups) else { return err("unexpected closer"); };
+            let token = tokens[open];
+            if !closes(token.word,c) { return err("mismatched delimiter"); }
+            tokens[open] = Token(token.start,token.end,token.kind,token.word,index+1);
+            kind = Kind::Close;
+        } else if c==58 && d==58 || (c==45 || c==61) && d==62 || c==46 && d==46 {
+            i += 1;
+        }
+        let word = if kind==Kind::Literal { "" } else { source[start..i] };
+        push(tokens,Token(start,i,kind,word,index+1));
+    }
+    if list_len(groups)!=0 { return err("unterminated delimiter"); }
+    for index in 0..3 {
+        push(tokens,Token(limit,limit,Kind::Boundary,"",list_len(tokens)+1));
+    }
+    ok(tokens)
+}
+
+// Attribute and macro bodies may contain a different grammar. Keep their
+// delimiters and contents opaque, even when a token resembles a declaration.
+fn opaque(list<Token> tokens, int pos) -> bool {
+    if tokens[pos].kind!=Kind::Open { return false; }
+    let prev = tokens[pos-1];
+    let prior = tokens[pos-2];
+    let invocation = prior.kind==Kind::Word && prior.word!="if" && prior.word!="while"
+        && prior.word!="return" && prior.word!="match" && prior.word!="else";
+    prev.word=="#" || prev.word=="!" && (prior.word=="#" || invocation)
+        || prior.word=="!" && prev.kind==Kind::Word && pos>2 && tokens[pos-3].word=="macro_rules"
+}

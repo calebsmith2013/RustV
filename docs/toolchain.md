@@ -807,8 +807,11 @@ Use the [Lantern Web SDK](lantern-web.md) to compile a game to WebAssembly. `rus
 
 Run `make standalone-sdk` to build commands that only need the RustV
 runtime and its local adapters. Use the same Rust toolchain that built
-the kit. The build uses the RustV importer to translate SDK sources.
-The finished kit links no third-party Rust crates.
+the kit. This target uses the [RustV adapter builder](../tools/native/README.md)
+to translate local sources. It needs the bootstrap compiler toolchain and
+the pinned RustV-SDL checkout. It can build with an empty Cargo home,
+without Cargo or third-party Rust crates. The full SDK still supplies
+Rust project conversion and the hosted database and TLS providers.
 
 ```sh
 make standalone-sdk

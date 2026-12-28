@@ -5,6 +5,10 @@ command-line driver shared by later stages. [The RustV compiler](../compiler/REA
 supplies passes used in those stages. Run `make compiler build/rustv2`
 from the repository root to build all three.
 
+[native_builder.rs](native_builder.rs) supplies file I/O to the
+[RustV adapter builder](../tools/native/README.md) while the SDK itself
+is being built. The bootstrap executable accepts one native source file.
+
 The [synchronous value seeds](values/README.md) keep byte, text, iterator,
 sequence and statistics support available before the importer exists.
 

@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Resolve bare names only. Suffix edits can enclose another call, so sort
+// the changes by original byte position and reject any overlapping spans.
+fn expressions(text source, list<Token> tokens) -> result<text> {
+    let mut edits = list<(int,int,text)>();
+    let ranges = typed_ranges(tokens);
+    let mut through = 0;
+    let mut i = 2;
+    while i<list_len(tokens)-3 {
+        let t = tokens[i];
+        if ranges[i]>through { through = ranges[i]; }
+        if opaque(tokens,i) { i = t.next; continue; }
+        let pos = i;
+        let prev = tokens[pos-1].word;
+        i += 1;
+        if t.kind!=Kind::Word || prev=="::" || prev=="." || prev=="fn" { continue; }
+        let raw = text_byte_at(t.word,0)==114 && text_byte_at(t.word,1)==35;
+        let name = if raw { t.word[2..] } else { t.word };
+        let next = tokens[i].word;
+        let replace = replacement(name,raw,next,pos<through);
+        if replace!="" {
+            push(edits,(t.start,t.end,replace));
+            continue;
+        }
+        if raw || next!="(" { continue; }
+        let begin = i+1;
+        let stop = tokens[i].next-1;
+        if name=="none" && stop==begin {
+            push(edits,(t.start,tokens[stop].end,"None"));
+            continue;
+        }
+        let expected = arity(name);
+        if expected==0 || begin>=stop { continue; }
+        let (count,comma,group) = arguments(tokens,begin,stop);
+        if count!=expected || comma<=begin { continue; }
+        let open = if group { "(" } else { "" };
+        let close = if group { ")" } else { "" };
+        push(edits,(t.start,tokens[begin].start,open));
+        let end = tokens[comma-1].end;
+        if name=="await_rust" {
+            push(edits,(end,tokens[stop].end,close+".await"));
+        } else {
+            let mut after = end;
+            if comma<stop {
+                after = tokens[comma].end;
+                if text_byte_at(source,after)==32 { after += 1; }
+            }
+            push(edits,(end,after,close+"."+name+"("));
+        }
+    }
+    list_sort(edits);
+    let mut offset = 0;
+    let mut out = "";
+    for (start,end,value) in edits {
+        if start<offset { return err("overlapping native source changes"); }
+        text_append(out,source[offset..start]);
+        text_append(out,value);
+        offset = end;
+    }
+    text_append(out,source[offset..]);
+    ok(out)
+}
+
+// Keep an optional BOM and interpreter directive outside the token stream.
+// Crate attributes also begin with #! and remain in the source.
+fn translate(text input) -> result<text> {
+    let header = "use rust native;\n";
+    let len = utf8.byte_len(header);
+    if !utf8.starts_with(input,header) {
+        return err("expected 'use rust native;'");
+    }
+    let source = input[len..];
+    let mut offset = 0;
+    if text_byte_at(source,0)==239 && text_byte_at(source,1)==187 && text_byte_at(source,2)==191 {
+        offset = 3;
+    }
+    if text_byte_at(source,offset)==35 && text_byte_at(source,offset+1)==33
+        && text_byte_at(source,offset+2)!=91 {
+        while text_byte_at(source,offset)!=256 && text_byte_at(source,offset)!=10 { offset += 1; }
+    }
+    let code = declarations(source,tokenize(source,offset)?);
+    expressions(code,tokenize(code,offset)?)
+}

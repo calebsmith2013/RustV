@@ -430,7 +430,8 @@ def build(repository, test=False, *, profile=None, standalone=None):
         staging = Path(directory) / "sdk"
         visual = staging / "lantern-engine"
         visual.mkdir(parents=True)
-        compile_engine(visual)
+        driver = BUILD / "standalone-native/rustv1" if standalone is not None else None
+        compile_engine(visual, compiler=driver)
         # Keep the build drivers with the exact port used for the binding.
         # Cargo and cross builds can use the staged SDK after it moves.
         rustv_sdl.include_sources(staging / "sources/rustv-sdl")

@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Generic brackets can contain nested types, function pointers and const
+// blocks. Delimited token groups have already been balanced by the scanner.
+fn after_generics(list<Token> tokens, int start, int limit) -> int {
+    if tokens[start].word!="<" { return start; }
+    let mut depth = 1;
+    let mut i = start+1;
+    while i<limit {
+        let t = tokens[i];
+        if t.word=="<" { depth += 1; }
+        if t.word==">" {
+            depth -= 1;
+            if depth==0 { return i+1; }
+        }
+        i = t.next;
+    }
+    limit
+}
+
+// Return the type's first token, leaving visibilities and mutable bindings
+// ahead of the name. Existing Rust arguments and receivers stay in place.
+fn typed_start(list<Token> tokens, int start, int stop, bool field) -> int {
+    let mut i = start;
+    while i<stop && tokens[i].word=="#" && tokens[i+1].word=="[" {
+        i = tokens[i+1].next;
+    }
+    if field && i<stop && tokens[i].word=="pub" {
+        i += 1;
+        if tokens[i].word=="(" && (tokens[i+1].word=="crate" || tokens[i+1].word=="in"
+            || tokens[i+1].word=="super" || tokens[i+1].word=="self") {
+            i = tokens[i].next;
+        }
+    } else if !field && i<stop && tokens[i].word=="mut" { i += 1; }
+    if i+1>=stop || tokens[stop-1].kind!=Kind::Word || tokens[stop-1].word=="self" {
+        return stop;
+    }
+    i
+}
+
+// Only re-order declarations in named structs and function signatures.
+// Copy the original gap between type and name to keep comments and lines.
+fn declarations(text source, list<Token> tokens) -> text {
+    let mut out = "";
+    let mut offset = 0;
+    let mut i = 2;
+    let limit = list_len(tokens)-3;
+    while i<limit {
+        let token = tokens[i];
+        if opaque(tokens,i) { i = token.next; continue; }
+        let field = token.word=="struct";
+        if (!field && token.word!="fn") || tokens[i+1].kind!=Kind::Word {
+            i += 1;
+            continue;
+        }
+        let group = after_generics(tokens,i+2,limit);
+        if tokens[group].word!=if field { "{" } else { "(" } {
+            i += 1;
+            continue;
+        }
+        let end = tokens[group].next-1;
+        i = group+1;
+        while i<end {
+            let start = i;
+            let mut named = false;
+            while i<end && tokens[i].word!="," {
+                if tokens[i].word==":" { named = true; }
+                if tokens[i].word=="<" { i = after_generics(tokens,i,end); }
+                else { i = tokens[i].next; }
+            }
+            if !named {
+                let at = typed_start(tokens,start,i,field);
+                if at<i {
+                    let name = tokens[i-1];
+                    let ty = tokens[at].start;
+                    let last = tokens[i-2].end;
+                    text_append(out,source[offset..ty]);
+                    text_append(out,name.word);
+                    text_append(out,":");
+                    text_append(out,source[last..name.start]);
+                    text_append(out,source[ty..last]);
+                    offset = name.end;
+                }
+            }
+            i += 1;
+        }
+        i = end+1;
+    }
+    if offset==0 { return source; }
+    text_append(out,source[offset..]);
+    out
+}

@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compare both native front ends on tracked sources in the SDK and the
+// two pinned repositories. Run from the RustV root with Git available.
+use std fs;
+use std process;
+use std text;
+
+// A checked-in .rv module belongs to the native profile only when its
+// first line opts in. Never pass regular RustV or generated files here.
+fn check_repository(text root, path builder, path importer) -> result<int> {
+    let tracked = process.read_text(path("git"),["-C",root,"-c","core.quotePath=false",
+        "ls-files","--","*.rv"],16777216)?;
+    let mut count = 0;
+    for relative in text.lines(tracked) {
+        let file = fs.join(path(root),relative);
+        let source = fs.read_text_bounded(file,16777216)?;
+        if !text.starts_with(source,"use rust native;\n") { continue; }
+        let name = path_text(file)?;
+        let generated = process.read_text(builder,[name],67108864);
+        if let err(why) = generated { return err(f"native builder failed for {name} ({why})"); }
+        let expected = process.read_text(importer,["--project","lower",name],67108864);
+        if let err(why) = expected { return err(f"project importer failed for {name} ({why})"); }
+        if generated?!=expected? { return err(f"native projection changed for {name}"); }
+        count += 1;
+    }
+    if count==0 { return err(f"missing native sources in {root}"); }
+    print(f"{count} native sources agree in {root}");
+    ok(count)
+}
+
+// Both executables are explicit so two SDK checkouts can also be compared.
+fn main() -> result<unit> {
+    let options = args();
+    if list_len(options)!=2 { return err("expected builder and project importer"); }
+    let mut total = 0;
+    for root in [".","stdlib/lantern","stdlib/rustv-sdl"] {
+        total += check_repository(root,options[0],options[1])?;
+    }
+    print(f"{total} native sources agree byte for byte");
+    ok(())
+}

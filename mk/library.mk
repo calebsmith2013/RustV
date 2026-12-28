@@ -459,8 +459,8 @@ temporary-sources: build/file_identity.rs $(TEMP_HOST) $(TEMP_TESTS)
 build/socket_pair_tests.rs: tests/programs/runtime/socket_pair_tests.rv
 NATIVE_ADAPTERS += $(PACKAGE_ADAPTERS) $(PACKAGE_TESTS) build/socket_pair_tests.rs
 NATIVE_ADAPTERS += build/compression_host.rs build/gzip_memory.rs
-$(NATIVE_ADAPTERS): build/rustv-import $(GENERATOR_RULES)
-	$(call emit_source,build/rustv-import --project lower $(filter %.rv,$^),,,stdout)
+$(NATIVE_ADAPTERS): build/rustv-native $(GENERATOR_RULES)
+	$(call emit_source,build/rustv-native $(filter %.rv,$^),,,stdout)
 
 TLS_IO_SOURCES := core/net/tls_io.rv core/net/web_roots.rv
 build/tls_io.rs: $(TLS_IO_SOURCES) core/net/web_roots.bin build/rustv0 $(GENERATOR_RULES)
@@ -655,11 +655,11 @@ GITBOX_HOST_MODULES := advertisement binary checkout filter_receipt metadata rec
 GITBOX_HOST_RS := $(addprefix build/gitbox_host_,$(addsuffix .rs,$(GITBOX_HOST_MODULES)))
 GITBOX_CLIENT_MODULES := filter_receipt research_policy shard_api
 
-build/gitbox_storage.rs: ports/gitbox/storage/lib.rv build/rustv-import $(GENERATOR_RULES)
-	$(call emit_source,build/rustv-import --project lower $<,,,stdout)
+build/gitbox_storage.rs: ports/gitbox/storage/lib.rv build/rustv-native $(GENERATOR_RULES)
+	$(call emit_source,build/rustv-native $<,,,stdout)
 
-$(GITBOX_HOST_RS): build/gitbox_host_%.rs: ports/gitbox/storage/host/%.rv build/rustv-import $(GENERATOR_RULES)
-	$(call emit_source,build/rustv-import --project lower $<,,,stdout)
+$(GITBOX_HOST_RS): build/gitbox_host_%.rs: ports/gitbox/storage/host/%.rv build/rustv-native $(GENERATOR_RULES)
+	$(call emit_source,build/rustv-native $<,,,stdout)
 
 $(GITBOX_STORAGE_RS): build/gitbox_%.rs: ports/gitbox/storage/%.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-module $<)
