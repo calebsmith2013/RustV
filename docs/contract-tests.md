@@ -2743,6 +2743,12 @@ an unlimited listener. Invalid limits still return an error.
 
 ## Check database result limits
 
+Run `python3 tools/contracts.py stdlib.postgres stdlib.mssql stdlib.websocket stdlib.lfs --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+In `test_postgres_session`, replay input 0 to compare a complete result
+containing 7 with a shortened reply. In `test_mssql_api`, a 257-byte
+key and an array in place of an object must fail validation before a
+request is sent. The WebSocket and LFS tests use local fixtures.
+
 Run the database tests with local fixtures. They need no database server
 or credentials.
 

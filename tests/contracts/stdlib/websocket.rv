@@ -178,9 +178,9 @@ fn ws_echo(net.Listener room) -> result<int> {
 }
 
 fn test_websocket_round_trip() -> result<unit> {
-    let room = net.tcp_listen("127.0.0.1:0")?;
-    defer net.listener_close(room);
     trials(|n| {
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        defer net.listener_close(room);
         let workers = task.group();
         task.submit(workers,room,ws_echo);
         let link = net.ws_connect(f"ws://{room.address}/echo?p={n}",WS_TIMEOUT)?;
@@ -209,9 +209,9 @@ fn ws_fragment(int first, bytes data, bytes key) -> result<bytes> {
 }
 
 fn test_websocket_fragments() -> result<unit> {
-    let room = net.tcp_listen("127.0.0.1:0")?;
-    defer net.listener_close(room);
     trials(|n| {
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        defer net.listener_close(room);
         let raw = net.tcp_connect(room.address,WS_TIMEOUT)?;
         defer net.tcp_close(raw);
         let setup = request(room.address,"/stream",sample_bytes(n,16))?;
@@ -254,9 +254,9 @@ fn test_websocket_fragments() -> result<unit> {
 }
 
 fn test_websocket_close_and_refusal() -> result<unit> {
-    let room = net.tcp_listen("127.0.0.1:0")?;
-    defer net.listener_close(room);
     trials(|n| {
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        defer net.listener_close(room);
         let raw = net.tcp_connect(room.address,WS_TIMEOUT)?;
         defer net.tcp_close(raw);
         let setup = request(room.address,"/end",sample_bytes(n,16))?;

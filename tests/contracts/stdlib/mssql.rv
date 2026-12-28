@@ -62,6 +62,18 @@ fn test_mssql_api() -> result<unit> {
         let err(key_error) = mssql.delete_row(local,"Books","id",text.repeat("a",257+n%32))
             else { return err("oversize key"); };
         test.equal(key_error,"invalid SQL API key");
+        let long_key = text.repeat("x",256)+cursor;
+        let err(reason) = mssql.get_row(local,"Books","id",long_key) else {
+            return err("oversize read key");
+        };
+        test.equal(reason,"invalid SQL API key");
+        let input = json.parse("["+cursor+"]")?;
+        for result in [mssql.insert_row(local,"Books",input),
+                       mssql.update_row(local,"Books","id",cursor,input),
+                       mssql.procedure(local,"Find",input)] {
+            let err(issue) = result else { return err("array accepted for an object"); };
+            test.equal(issue,"expected a bounded SQL API object");
+        }
         ok(())
     })?;
 
@@ -670,15 +682,17 @@ fn sql_transport_failure() -> result<unit> {
 }
 
 fn test_mssql_request_bounds() -> result<unit> {
-    let server = http.listen("127.0.0.1:0", 4194304)?;
-    let service = mssql.client("http://" + server.address + "/api", none(), 30000)?;
-    let jobs: task.Group<result<unit>> = task.group();
-    task.submit(jobs, server, sql_policy_listen);
-    if let err(problem) = mssql.select_rows(service,"Probe",[],1000,some("x+/&=?ready")) {
-        task.cancel_group(jobs);
-        return err(problem);
-    }
-    let result = trials(|n| {
+    let first_input = trial_inputs()?[0];
+    trials(|n| {
+        let server = http.listen("127.0.0.1:0", 4194304)?;
+        let service = mssql.client("http://" + server.address + "/api", none(), 30000)?;
+        let jobs: task.Group<result<unit>> = task.group();
+        defer task.cancel_group(jobs);
+        task.submit(jobs, server, sql_policy_listen);
+        if n == first_input {
+            let ready = mssql.select_rows(service,"Probe",[],1000,some("x+/&=?ready"))?;
+            test.equal(list_len(ready.items),0);
+        }
         let after = "x+/&=?" + int_text(n);
         let page = mssql.select_rows(service, "Probe", [], 1000, some(after))?;
         test.equal(list_len(page.items), 0);
@@ -733,9 +747,7 @@ fn test_mssql_request_bounds() -> result<unit> {
             test.equal(sql_failure(mssql.insert_row(service, "Bulk", larger)), "expected a bounded SQL API object");
         }
         ok(())
-    });
-    task.cancel_group(jobs);
-    result
+    })
 }
 
 

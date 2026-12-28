@@ -147,6 +147,17 @@ fn test_postgres_session() -> result<unit> {
     test.expect(is_err(postgres.transaction(empty, "", [])), "empty transaction");
     test.expect(is_err(postgres.transaction(empty, "", [db.Statement("", [])])), "invalid transaction");
     trials(|n| {
+        let invalid = [db.Statement("",[some(int_text(n))])];
+        test.expect(is_err(postgres.transaction(empty,"",invalid)),"empty command");
+        if n%32==0 {
+            let room = net.tcp_listen("127.0.0.1:0")?;
+            let job = task.group();
+            task.submit(job,PgFixture(room,login,[(command,result_bytes)]),pg_server);
+            let config = db.local(parse_int(text_split(room.address,":")[1])?,"me","demo",PG_MS)?;
+            test.equal(postgres.query(config,"",query)?,db.Table(["v"],[[some("7")]],1));
+            let some(status) = task.next(job)? else { return err("missing query peer"); };
+            status?;
+        }
         // A complete row without its final ReadyForQuery is incomplete.
         let cut = 1+draw(n,2)%(wire.len(result_bytes)-1);
         let listener = net.tcp_listen("127.0.0.1:0")?;

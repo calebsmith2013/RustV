@@ -34,26 +34,35 @@ fn _verify(_Plan plan, int count, text protocol) {
 }
 
 fn test_lfs_steps() -> result<unit> {
-    let temp = fs.temporary()?;
-    let dir = temp.path;
-    let grant = git.https_credentials("https://example.org","name","secret")?;
-    test.equal(lfs.checkout_step(dir,dir,"start",""),err("unknown Git LFS checkout step"));
-    test.equal(lfs.checkout_step_https(dir,dir,"check","https://other.example.org",grant),
-               err("remote differs from the authorized LFS credential origin"));
-    test.equal(lfs.checkout_step_ssh(dir,dir,"check","https://example.org"),
-               err("expected an SSH clone URL"));
-    for phase in ["","status","FETCH","behind","checkout","pull extra"] {
-        test.expect(is_err(checkout_step(phase)),"unexpected public phase");
-        test.expect(is_err(checkout_step_https(phase,true)),"unexpected HTTPS phase");
-        test.expect(is_err(checkout_step_ssh(phase,"git@example.org:site")),"unexpected SSH phase");
-    }
-    for address in ["","file:///tmp/repo","-host@name:path","git@example.org:bad\nname",
-                    "https://user@example.org:8000","user@host","host:path"] {
-        test.expect(is_err(checkout_step_ssh("fetch",address)),"invalid SSH remote");
-    }
+    let first_input = trial_inputs()?[0];
     trials(|n| {
+        let temp = fs.temporary()?;
+        let dir = temp.path;
+        let grant = git.https_credentials("https://example.org","name","secret")?;
+        if n==first_input {
+            test.equal(lfs.checkout_step(dir,dir,"start",""),err("unknown Git LFS checkout step"));
+            test.equal(lfs.checkout_step_https(dir,dir,"check","https://other.example.org",grant),
+                       err("remote differs from the authorized LFS credential origin"));
+            test.equal(lfs.checkout_step_ssh(dir,dir,"check","https://example.org"),
+                       err("expected an SSH clone URL"));
+            for phase in ["","status","FETCH","behind","checkout","pull extra"] {
+                test.expect(is_err(checkout_step(phase)),"unexpected public phase");
+                test.expect(is_err(checkout_step_https(phase,true)),"unexpected HTTPS phase");
+                test.expect(is_err(checkout_step_ssh(phase,"git@example.org:site")),"unexpected SSH phase");
+            }
+            for address in ["","file:///tmp/repo","-host@name:path","git@example.org:bad\nname",
+                            "https://user@example.org:8000","user@host","host:path"] {
+                test.expect(is_err(checkout_step_ssh("fetch",address)),"invalid SSH remote");
+            }
+        }
         let pending = "behind work a1 origin/work " + int_text(n);
         let phase = ["check","fetch","pull",pending][n%4];
+        let name = "project-"+int_text(n);
+        test.equal(lfs.checkout_step(dir,dir,"other-"+name,""),err("unknown Git LFS checkout step"));
+        test.equal(lfs.checkout_step_https(dir,dir,phase,"https://other.example.org/"+name,grant),
+                   err("remote differs from the authorized LFS credential origin"));
+        test.equal(lfs.checkout_step_ssh(dir,dir,phase,"https://example.org/"+name),
+                   err("expected an SSH clone URL"));
         let plain = checkout_step(phase)?;
         let pair = checkout_step_https(phase,true)?;
         let remote = if n%2 == 0 { "git@example.org:project" } else { "ssh://git@example.org/project" };
@@ -93,19 +102,26 @@ fn test_lfs_status() -> result<unit> {
 }
 
 fn test_lfs_combined() -> result<unit> {
-    let temp = fs.temporary()?;
-    let dir = temp.path;
-    let grant = git.https_credentials("https://example.org","name","secret")?;
-    test.expect(is_err(lfs.sync(dir,dir,false,"")),"opened an absent checkout");
-    test.equal(lfs.sync_https(dir,dir,true,"http://example.org",grant),
-               err("remote differs from the authorized LFS credential origin"));
+    let first_input = trial_inputs()?[0];
     trials(|n| {
+        let temp = fs.temporary()?;
+        let dir = temp.path;
+        let grant = git.https_credentials("https://example.org","name","secret")?;
+        if n==first_input {
+            test.expect(is_err(lfs.sync(dir,dir,false,"")),"opened an absent checkout");
+            test.equal(lfs.sync_https(dir,dir,true,"http://example.org",grant),
+                       err("remote differs from the authorized LFS credential origin"));
+        }
         let pending = "behind work local origin/work " + int_text(n);
         let first = ["ready","up_to_date","behind","dirty","origin_mismatch","detached",
                      "ahead work","diverged origin/work","no_upstream work",pending][n%10];
         let result = ["cloned","up_to_date","behind","dirty","origin_mismatch","detached",
                       "ahead","diverged","no_upstream","pulled"][n%10];
         let fresh = first == "ready";
+        let missing = fs.join(dir,int_text(n));
+        test.expect(is_err(lfs.sync(missing,dir,false,"")),"sync without a checkout");
+        test.equal(lfs.sync_https(dir,dir,fresh,"http://example.org/"+int_text(n),grant),
+                   err("remote differs from the authorized LFS credential origin"));
         let hydrate = fresh || first == "up_to_date" || first == pending;
         let mut expected = if fresh { ["check"] } else { ["fetch"] };
         if first == pending { push(expected,pending); }
@@ -156,20 +172,20 @@ fn test_lfs_sync_stops_on_error() -> result<unit> {
 }
 
 fn test_lfs_checkout_validation_order() -> result<unit> {
-    // A regular .git file is never accepted as an owned Git directory.
-    // Valid plans must reach that guard. Invalid plans must fail earlier.
-    let temp = fs.temporary()?;
-    let dir = temp.path;
-    let file = fs.join(dir,".git");
-    let contents = "fixture\n";
-    test.expect(fs.create_text(file,contents)?,"create checkout marker");
-    let checkout = "LFS requires a checkout with its own Git directory";
-    let phase_error = "unknown Git LFS checkout step";
-    let denied = "remote differs from the authorized LFS credential origin";
-    let ssh = "expected an SSH clone URL";
-    let origin = "https://example.org";
-    let grant = git.https_credentials(origin,"user","fixture")?;
     trials(|n| {
+        // A regular .git file is never accepted as an owned Git directory.
+        // Valid plans must reach that guard. Invalid plans must fail earlier.
+        let temp = fs.temporary()?;
+        let dir = temp.path;
+        let file = fs.join(dir,".git");
+        let contents = "fixture\n";
+        test.expect(fs.create_text(file,contents)?,"create checkout marker");
+        let checkout = "LFS requires a checkout with its own Git directory";
+        let phase_error = "unknown Git LFS checkout step";
+        let denied = "remote differs from the authorized LFS credential origin";
+        let ssh = "expected an SSH clone URL";
+        let origin = "https://example.org";
+        let grant = git.https_credentials(origin,"user","fixture")?;
         let name = "project-" + int_text(n);
         let remote = origin+"/"+name;
         let other = "https://other.example.org/"+name;

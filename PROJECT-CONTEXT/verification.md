@@ -4806,6 +4806,12 @@ The normal driver supplies two complete outputs. Check both length guards
 and all 32 output positions on synthetic buffers with
 `python3 tools/contracts.py stdlib.postgres_bytes --stage 2 --seed 1393137 --from-draw 0 --cases 96 --sdk-coverage`.
 
+Run `python3 tools/contracts.py stdlib.postgres stdlib.mssql stdlib.websocket stdlib.lfs --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+`test_postgres_session` reads a complete one-row reply on multiples
+of 32 before trying a truncated response. Keep the SQL Server readiness
+request on the first input of any run, including a single replay. Bind
+a separate listener per trial and use a private LFS checkout directory.
+
 Run `python3 tools/contracts.py stdlib.db stdlib.db_budget stdlib.postgres stdlib.mysql stdlib.mssql --stage 2 --seed 1168137 --cases 256 --sdk-coverage --timeout 1200`.
 Use `python3 tools/contracts.py stdlib.db stdlib.vault stdlib.dotenv --stage 2 --cases 128 --seed 1285137 --sdk-coverage --timeout 2400`
 for [configuration tests](../docs/contract-tests.md#check-database-result-limits).
