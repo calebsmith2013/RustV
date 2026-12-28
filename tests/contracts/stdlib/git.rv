@@ -3501,31 +3501,32 @@ fn test_revision_directories() -> result<unit> {
         let prefix = "résumé"+int_text(n)+"~1^{tree}";
         let folder = "é "+int_text(n);
         let nested = "a:b^~@{x}";
-        let root = |name| { if name==prefix { some(b"root") } else { none() } };
+        let load = |directory_id| some(_RevisionValue(2,directory_id,directory_id));
+        let root = |name| { if name==prefix { load(b"root") } else { none() } };
         let absent = |id,i,j| { none::<(bytes,bool)>() };
-        test.equal(_revision_directory(prefix,root,absent),some(b"root"));
-        test.equal(_revision_directory(prefix+":",root,absent),some(b"root"));
+        test.equal(_revision_location(prefix,root,absent,load),load(b"root"));
+        test.equal(_revision_location(prefix+":",root,absent,load),load(b"root"));
         for suffix in ["","/"] {
             let expression = prefix+":"+folder+"/"+nested+suffix;
-            let selected = _revision_directory(expression,root,|id,i,j| {
+            let selected = _revision_location(expression,root,|id,i,j| {
                 let name = expression[i..j];
                 if id==b"root" && name==folder { return some((b"first",true)); }
                 if id==b"first" && name==nested { return some((b"next",true)); }
                 none()
-            });
-            test.equal(selected,some(b"next"));
+            },load);
+            test.equal(selected,load(b"next"));
         }
-        for path in ["/","/root","a//b","a//","file","file/","a/file","file/a","absent"] {
+        for path in ["/","/root","a//b","a//","file/","file/a","absent"] {
             let expression = prefix+":"+path;
-            let selected = _revision_directory(expression,root,|id,i,j| {
+            let selected = _revision_location(expression,root,|id,i,j| {
                 let part = expression[i..j];
                 if part=="absent" { return none(); }
                 some((b"item",part!="file"))
-            });
-            test.equal(selected,none::<bytes>());
+            },load);
+            test.equal(selected,none::<_RevisionValue>());
         }
         for expr in [":path","missing:path",prefix+":"+text.repeat("a",4096)] {
-            test.equal(_revision_directory(expr,root,absent),none::<bytes>());
+            test.equal(_revision_location(expr,root,absent,load),none::<_RevisionValue>());
         }
         ok(())
     })
@@ -4100,13 +4101,14 @@ fn test_git_message_parse() -> result<unit> {
         }
         test.equal(_directory_split(chain+":dir:leaf"),some(text.byte_len(chain)));
         test.equal(_directory_split(name+"^{/bad:"),none::<int>());
-        let folder = _revision_directory(chain+":dir",|expr| if expr==chain { some(raw) } else { none() },
+        let load = |directory_id| some(_RevisionValue(2,directory_id,directory_id));
+        let folder = _revision_location(chain+":dir",|expr| if expr==chain { load(raw) } else { none() },
             |tree,i,j| {
                 test.equal((i,j),(text.byte_len(chain)+1,text.byte_len(chain)+4));
                 some((b"dir",true))
-            });
-        test.equal(folder,some(b"dir"));
-        test.equal(_revision_directory(":/abc:def",|expr| some(raw),|tree,i,j| none()),some(raw));
+            },load);
+        test.equal(folder,load(b"dir"));
+        test.equal(_revision_location(":/abc:def",|expr| load(raw),|tree,i,j| none(),load),load(raw));
         ok(())
     })
 }
@@ -5273,6 +5275,39 @@ fn test_git_revision_kinds() -> result<unit> {
     })
 }
 
+fn test_git_revision_leaves() -> result<unit> {
+    trials(|n| {
+        let name = "tag-β"+int_text(n);
+        let leaf = "a:b@{2}~";
+        let blob = _RevisionValue(3,b"file",b"");
+        let tree = _RevisionValue(2,b"tree",b"tree");
+        let commit = _RevisionValue(1,b"commit",b"tree");
+        let base = |key| if key==name { some(commit) } else { some(blob) };
+        let load = |id| {
+            if id==b"tree" { return some(tree); }
+            if id==b"file" { return some(blob); }
+            if id==b"commit" { return some(commit); }
+            none()
+        };
+        let file = name+":dir/"+leaf;
+        test.equal(_revision_location(file,base,|id,i,j| {
+            if id==b"tree" && file[i..j]=="dir" { return some((b"nested",true)); }
+            if id==b"nested" && file[i..j]==leaf { return some((b"file",false)); }
+            none()
+        },load),some(blob));
+        let link = |id,i,j| some((b"commit",false));
+        test.equal(_revision_location(name,base,link,load),some(commit));
+        test.equal(_revision_location(name+":",base,link,load),some(tree));
+        test.equal(_revision_location(name+":link",base,link,load),some(commit));
+        for bad in ["missing:path",name+":link/file",name+":link/",name+":/"] {
+            test.equal(_revision_location(bad,base,link,load),none::<_RevisionValue>());
+        }
+        test.equal(_revision_location(name+":missing",base,|id,i,j| some((b"missing",false)),load),
+            none::<_RevisionValue>());
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;
@@ -5472,8 +5507,8 @@ fn test_git_checkout_references() -> result<unit> {
         let label = "main-"+int_text(n);
         let some(plan) = _revision_plan("@") else { return err("HEAD alias"); };
         test.equal(plan.name,"HEAD");
-        test.equal(_revision_directory("@:src",|name| some(b"root"),
-            |id,i,j| some((b"child",true))),none::<bytes>());
+        test.equal(_revision_location("@:src",|name| some(_RevisionValue(1,b"head",b"root")),
+            |id,i,j| some((b"child",true)),|id| none()),none::<_RevisionValue>());
         for key in ["HEAD","MERGE_HEAD","CHERRY_PICK_HEAD","AUTO_MERGE","A","A__B"] {
             test.expect(_pseudo_ref(key),"checkout name "+key);
             test.equal(_revision_refs(key)[0],key);

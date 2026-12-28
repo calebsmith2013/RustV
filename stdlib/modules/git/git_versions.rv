@@ -23,13 +23,11 @@ pub fn rv_snapshot_text(
             revision,
             limit,
             |name| {
-                let id = rustv::rv__revision_directory(name.clone(),
-                    |base| repo.revision_value(&odb, &base).filter(|object| object.p_kind != 3).map(|object| object.p_root),
-                    |tree, i, j| {
-                        let object = odb.read_object(Oid::from_bytes(&tree).ok()?).ok()?;
-                        object.member(&name.as_bytes()[i as usize..j as usize])
-                    },
-                ).or_else(|| repo.parsed_root(&odb, &name, false)?.ok())?;
+                let id = match repo.revision_value(&odb, &name) {
+                    some(object) if object.p_kind == 3 => return none(),
+                    some(object) => object.p_root,
+                    none() => repo.parsed_root(&odb, &name, false)?.ok()?,
+                };
                 let key = super::driver::tree_path(path).ok()?;
                 let normalized = key.to_str().ok()?.to_owned();
                 rustv::rv__tree_path(id, normalized, |tree, i, j| {

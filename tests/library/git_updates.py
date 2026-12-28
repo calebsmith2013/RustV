@@ -703,6 +703,8 @@ def exercise(app, work):
     # This checkout deliberately has no SDK Git engine.
     def reject_noncommits():
         for spec in (tree, tree[:12], "entries", "nested-entries^{tag}", "nested-entries^{}",
+                     "HEAD:", "HEAD:dir", "HEAD:dir/", "HEAD:dir/é 7", "nested-release:plain",
+                     "HEAD^{/objects}:dir/é 7", "HEAD~1:plain", "HEAD^{tree}:plain",
                      "nested-release^{commit}^{tree}", "HEAD^{tree}", "HEAD~1^{tree}",
                      blob, blob[:11], blob + "^{blob}", "nested-plain", "nested-plain^{}",
                      "nested-plain^{tag}^{blob}"):

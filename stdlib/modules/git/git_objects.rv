@@ -112,9 +112,19 @@ impl Repository {
         ok(some(Arc::from(id.as_bytes())))
     }
 
-    // Resolve message groups before applying any trailing parent or tree steps.
+    // Borrow path components from the original revision. The final entry
+    // may be a blob, a directory or an object already in this database.
     pub(super) fn revision_value(&self, &Database<'_> odb, &str name) -> option<rustv::rv__RevisionValue> {
-        let selected = rustv::rv__message_revision(name.to_owned(),
+        rustv::rv__revision_location(name.to_owned(), |base| self.revision_base(odb, base),
+            |tree, i, j| {
+                let object = odb.read_object(Oid::from_bytes(&tree).ok()?).ok()?;
+                object.member(&name.as_bytes()[i as usize..j as usize])
+            }, |id| odb.selected_object(id))
+    }
+
+    // Resolve message groups before applying any trailing parent or tree steps.
+    fn revision_base(&self, &Database<'_> odb, text name) -> option<rustv::rv__RevisionValue> {
+        let selected = rustv::rv__message_revision(name,
             |base| self.revision_item(odb, &base, true).map(|item| item.p_id),
             |start, pattern| self.message_search(odb, start, pattern))?;
         self.revision_item(odb, &selected, false)
@@ -168,7 +178,7 @@ impl Repository {
             |key| self.file_reference(odb, key.clone()).map(|found| found.map(|(_, tip)| tip.p_id))
                 .or_else(|_| self.reference_id(key)),
             |dir, low, high| odb.abbreviation(dir, low, high),
-            |id| rustv::rv__revision_value(id, |raw, expected| odb.revision_object(raw, expected)).ok(),
+            |id| odb.selected_object(id),
             |id| {
                 let parents = read.get_or_init(|| self.parent_reader().ok()).as_ref()?;
                 parents(id).ok()
@@ -267,6 +277,11 @@ impl Database<'_> {
     fn read_revision(&self, Arc<[u8]> id, bool require_commit)
             -> result<(Arc<[u8]>, Arc<[u8]>), text> {
         rustv::rv__revision_target(id, require_commit, |raw, expected| self.revision_object(raw, expected))
+    }
+
+    // A missing tree member has the same meaning as a missing ref.
+    fn selected_object(&self, Arc<[u8]> id) -> option<rustv::rv__RevisionValue> {
+        rustv::rv__revision_value(id, |raw, expected| self.revision_object(raw, expected)).ok()
     }
 
     // Share kind checks and tag decoding between snapshots and history.

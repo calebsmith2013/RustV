@@ -358,26 +358,32 @@ fn _revision_root(text expression, bool require_commit, fn(text) -> result<optio
     some(selected)
 }
 
-// Resolve the tree selected by a snapshot revision. Only the first colon
-// separates a revision from its path. Later operators are literal bytes.
-// Pass byte ranges in the original expression, including a UTF-8 prefix.
-fn _revision_directory(text expression, fn(text) -> option<bytes> root,
-                       fn(bytes,int,int) -> option<(bytes,bool)> find) -> option<bytes> {
-    if utf8.byte_len(expression)>4096 { return none(); }
-    if utf8.starts_with(expression,":/") { return root(expression); }
+// Snapshots and history share the first colon outside a search or a
+// date. Any later operators are path bytes. Keep ranges in the original
+// expression so non-ASCII references and path components remain intact.
+fn _revision_location(text expression, fn(text) -> option<_RevisionValue> resolve,
+                      fn(bytes,int,int) -> option<(bytes,bool)> find,
+                      fn(bytes) -> option<_RevisionValue> load) -> option<_RevisionValue> {
+    let size = utf8.byte_len(expression);
+    if size>4096 { return none(); }
+    if utf8.starts_with(expression,":/") { return resolve(expression); }
     let stop = _directory_split(expression)?;
-    if stop==utf8.byte_len(expression) { return root(expression); }
+    if stop==size { return resolve(expression); }
     let base = expression[..stop];
     // The provider treats @ as HEAD only when it is the whole input.
     if base=="" || base=="@" { return none(); }
-    let tree = root(base)?;
+    let target = resolve(base)?;
+    if target.kind==3 { return none(); }
     let offset = stop+1;
     let path = expression[offset..];
-    if path=="" { return some(tree); }
+    if path=="" { return load(target.root); }
     let key = option_unwrap_or(utf8.strip_suffix(path,"/"),path);
-    _tree_path(tree,key,|id,i,j| {
+    let selected = _tree_path(target.root,key,|id,i,j| {
         let (child,directory) = find(id,offset+i,offset+j)?;
-        if !directory { return none(); }
-        some((child,true))
-    })
+        if !directory && offset+j<size { return none(); }
+        some((child,directory))
+    })?;
+    // A gitlink can refer to a locally available commit. Never descend
+    // into the working directory or assume every leaf is a blob.
+    load(selected)
 }
