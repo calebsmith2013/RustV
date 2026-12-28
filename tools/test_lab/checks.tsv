@@ -2584,3 +2584,6 @@ Integrity	compiler.operand_reports	test_comparison_report	compiler.comparison_re
 Integrity	compiler.operand_reports	test_operand_report	compiler.operand_report	Check inferred array indices, signed formatting, parameter bounds and propagation destinations.
 Integrity	compiler.bound_diagnostics	test_bound_title	compiler.bound_title	Distinguish parameter explanations, trait failures and nested concrete types.
 Integrity	compiler.bound_diagnostics	test_bound_reports	compiler.bound_reports	Prioritize the first matching argument edge and preserve proof order within the diagnostic budget.
+Integrity	compiler.inference_issues	test_alias_limit	compiler.alias_limit	Point an alias expansion failure at the first matching token or the input start.
+Integrity	compiler.inference_issues	test_cast_reports	compiler.cast_reports	Check resolved bit casts within the remaining diagnostic limit and defer opaque values.
+Integrity	compiler.inference_issues	test_diagnostic_order	compiler.diagnostic_order	Keep the first report for each of the earliest 64 distinct source offsets.

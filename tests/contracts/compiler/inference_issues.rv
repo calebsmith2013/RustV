@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_alias_limit() -> result<unit> {
+    trials(|n| {
+        let name = "T"+int_text(n);
+        let title = "type alias `"+name+"` is too complex to expand\n  = split the expansion into named record types";
+        let size = 4+n%30;
+        let point = n%(size-1);
+        test.equal(alias_limit(name,size,|i| i>=point,|i| some(10+i)),(10+point,title));
+        test.equal(alias_limit(name,size,|i| false,|i| some(1+i)),(1,title));
+        test.equal(alias_limit(name,0,|i| true,|i| none()),(0,title));
+        ok(())
+    })
+}
+
+fn test_cast_reports() -> result<unit> {
+    trials(|n| {
+        let names = ["?","u32","f32","i8"];
+        let casts = [(n,0,0),(n,1,0),(n,2,3),(n,4,2),(n,3,4)];
+        let read = |i| casts[i];
+        let resolve = |id| names[id-1];
+        let check = |target,source| {
+            if target=="f32" && source=="u32" { return ok(()); }
+            err(source+" to "+target)
+        };
+        test.equal(cast_reports(5,0,read,resolve,check),list<(int,text)>());
+        test.equal(cast_reports(5,1,read,resolve,check),[(n,"i8 to u32")]);
+        test.equal(cast_reports(5,4,read,resolve,check),[(n,"i8 to u32"),(n,"f32 to i8")]);
+        ok(())
+    })
+}
+
+fn test_diagnostic_order() -> result<unit> {
+    trials(|n| {
+        test.equal(diagnostic_order(0,|i| n),list<int>());
+        test.equal(diagnostic_order(8,|i| n),[0]);
+        let offsets = [n,0,1,1,0,n];
+        let order = diagnostic_order(6,|i| offsets[i]);
+        test.equal(order,if n==0 { [0,2] } else if n==1 { [1,0] } else { [1,2,0] });
+        let width = 65+n%75;
+        let first = diagnostic_order(width*2,|i| width-i/2);
+        test.equal(list_len(first),64);
+        for j in 0..64 { test.equal(first[j],(width-j-1)*2); }
+        ok(())
+    })
+}

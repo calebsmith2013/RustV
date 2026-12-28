@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// An alias expansion failure stops solving before any other diagnostics.
+// Point at its first token, using the start of the input if it is absent.
+fn alias_limit(text name, int size, fn(int) -> bool matches, fn(int) -> option<int> start)
+               -> (int,text) {
+    let mut first = 0;
+    for i in 0..size {
+        if matches(i) { first=i; break; }
+    }
+    let message = "type alias `"+name+"` is too complex to expand\n  = split the expansion into named record types";
+    (option_unwrap_or(start(first),0),message)
+}
+
+// Revisit bit casts after the solver has determined the type of a local
+// or generic call. Opaque host values still need a backend check.
+fn cast_reports(int count, int capacity, fn(int) -> (int,int,int) read,
+                fn(int) -> text name, fn(text,text) -> result<unit> check)
+                -> list<(int,text)> {
+    let mut reports = list<(int,text)>();
+    for i in 0..count {
+        if list_len(reports)>=capacity { break; }
+        let (pos,input,output) = read(i);
+        if input==0 { continue; }
+        let from = name(input);
+        if from=="?" { continue; }
+        if let err(title) = check(name(output),from) {
+            push(reports,(pos,title));
+        }
+    }
+    reports
+}
+
+// Keep the first diagnostic at an offset, then select the earliest 64
+// offsets. A later note may precede an earlier conflict in the source.
+fn diagnostic_order(int count, fn(int) -> int offset) -> list<int> {
+    let mut chosen = map<int,int>();
+    for i in 0..count {
+        let key = offset(i);
+        if map_contains(chosen,key) { continue; }
+        put(chosen,key,i);
+        if map_len(chosen)>64 {
+            map_take(chosen,option_unwrap_or(map_last_key(chosen),key));
+        }
+    }
+    map_values(chosen)
+}

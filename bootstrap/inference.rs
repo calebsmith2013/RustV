@@ -1637,10 +1637,18 @@ impl Graph {
         }
         let solution = self.solve(resolve);
         if let Some(name) = &self.expansion_limit {
-            let pos = words.iter().position(|word| word == name).unwrap_or(0);
+            #[cfg(rv_scanner)]
+            let (offset, title) = super::scanner::rv_alias_limit(
+                name.clone(), words.len() as u64, |i| words[i as usize] == *name,
+                |pos| starts.get(pos as usize).map(|&offset| offset as u64),
+            );
+            #[cfg(not(rv_scanner))]
+            let (offset, title) = {
+                let pos = words.iter().position(|word| word == name).unwrap_or(0);
+                (starts.get(pos).copied().unwrap_or_default() as u64, format!("type alias `{name}` is too complex to expand\n  = split the expansion into named record types"))
+            };
             return vec![Issue {
-                offset: starts.get(pos).copied().unwrap_or_default(), code: "E0275",
-                title: format!("type alias `{name}` is too complex to expand\n  = split the expansion into named record types"),
+                offset: offset as usize, code: "E0275", title,
                 call: None, hint: None,
             }];
         }
@@ -1744,6 +1752,24 @@ impl Graph {
             .collect();
         // A local or the result of a generic call may acquire its source
         // type only after solving. The backend checks opaque host values.
+        #[cfg(rv_scanner)]
+        if !self.bit_casts.is_empty() {
+            let casts = super::scanner::rv_cast_reports(
+                self.bit_casts.len() as u64, 64usize.saturating_sub(issues.len()) as u64,
+                |i| {
+                    let (pos, source, target) = self.bit_casts[i as usize];
+                    (pos as u64, root(&links, source), root(&links, target))
+                },
+                |id| self.terms.at(id).name.into(),
+                super::scanner::rv_check_bit_cast,
+            );
+            for (pos, title) in casts.into_vec() {
+                issues.push(Issue {
+                    offset: starts[pos as usize], call: None, hint: None, code: "E0308", title,
+                });
+            }
+        }
+        #[cfg(not(rv_scanner))]
         for &(pos, source, target) in &self.bit_casts {
             if issues.len() >= 64 { break; }
             let input = root(&links, source);
@@ -1981,9 +2007,21 @@ impl Graph {
                 });
             }
         }
-        issues.sort_by_key(|issue| issue.offset);
-        issues.dedup_by_key(|issue| issue.offset);
-        issues.truncate(64);
+        #[cfg(rv_scanner)]
+        if issues.len() > 1 {
+            let order = super::scanner::rv_diagnostic_order(issues.len() as u64,
+                |i| issues[i as usize].offset as u64);
+            issues = order.into_vec().into_iter().map(|i| {
+                let issue = &mut issues[i as usize];
+                Issue { title: std::mem::take(&mut issue.title), ..*issue }
+            }).collect();
+        }
+        #[cfg(not(rv_scanner))]
+        {
+            issues.sort_by_key(|issue| issue.offset);
+            issues.dedup_by_key(|issue| issue.offset);
+            issues.truncate(64);
+        }
         for issue in &mut issues {
             issue.title = super::modules::display(std::mem::take(&mut issue.title));
         }

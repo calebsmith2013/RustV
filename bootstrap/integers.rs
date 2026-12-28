@@ -135,11 +135,6 @@ fn parse(token: &str, limit: u64) -> Magnitude {
     }
 }
 
-#[cfg(rv_scanner)]
-pub(super) fn check_bit_cast(target: &str, source: &str) -> Result<()> {
-    super::scanner::rv_check_bit_cast(target.into(), source.into())
-}
-
 #[cfg(not(rv_scanner))]
 pub(super) fn check_bit_cast(target: &str, source: &str) -> Result<()> {
     let width = |name: &str| match name {
