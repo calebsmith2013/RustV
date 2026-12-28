@@ -50,8 +50,8 @@ fn literal_file_pattern(text path) -> text {
     pattern
 }
 
-// Decode a path only when its original bytes are valid UTF-8.
-fn _name(bytes value) -> option<text> {
+// Decode a path or line number only when its original bytes are valid UTF-8.
+fn _history_field(bytes value) -> option<text> {
     if !buf.valid_utf8(value) { return none(); }
     some(buf.utf8_lossy(value))
 }
@@ -65,7 +65,7 @@ fn _listing((bytes,bool) output, bool tracked) -> HistoryPaths {
     while start < n {
         let end = option_unwrap_or(buf.find_byte(data, start, 0), n);
         if end == n && (clipped || tracked) { break; }
-        if end > start || tracked { push(names, _name(data[start..end])); }
+        if end > start || tracked { push(names, _history_field(data[start..end])); }
         start = end + 1;
     }
     HistoryPaths(names, clipped)
@@ -109,10 +109,10 @@ fn _matches(result<(bytes,bool)> output, text prefix) -> result<GrepResult> {
         let some(a) = buf.find_byte(data, start, 0) else { break; };
         let some(b) = buf.find_byte(data, a + 1, 0) else { break; };
         let end = option_unwrap_or(buf.find_byte(data, b + 1, 10), n);
-        let name = _name(data[start..a]);
+        let name = _history_field(data[start..a]);
         start = end + 1;
         let some(file) = name else { continue; };
-        let some(number) = _name(data[a + 1..b]) else { continue; };
+        let some(number) = _history_field(data[a + 1..b]) else { continue; };
         let ok(line) = parse_int(number) else { continue; };
         let relative = option_unwrap_or(utf8.strip_prefix(file, prefix), file);
         push(entries, GrepLine(relative, line, buf.utf8_lossy(data[b + 1..end])));

@@ -1072,6 +1072,11 @@ for group in contracts.batches(contracts.select(report["suites"], ["stdlib"]), "
     stems = {stem for suite in group for stem in contracts.COMPANIONS.get(suite["name"], ())}
     assert seen.isdisjoint(stems), (seen & stems, [s["name"] for s in group])
     seen.update(stems)
+    # Suites that share a helper also share one top-level namespace.
+    # Use the same fragments as the runner, including host declarations.
+    if len(group) > 1 and stems:
+        with tempfile.TemporaryDirectory() as folder:
+            contracts.function_spans(contracts.companion(stem, Path(folder)) for stem in sorted(stems))
 calendar, = contracts.select(report["suites"], ["stdlib.time"])
 assert {"test_time_millisecond_offsets", "test_time_invalid_instants",
         "test_time_pre_epoch_fractions"} <= set(calendar["properties"])

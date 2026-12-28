@@ -524,6 +524,7 @@
 
 ### Fixed
 
+- Git, HTTP and time [contract suites](docs/contract-tests.md) can run together again. The Git history and HTTP header decoders now have distinct private names.
 - The [standalone symbol scan](tests/stages/symbols.py) builds with the shared generic parameter checks on all three compiler stages.
 
 - The [standalone Lantern and developer SDKs](docs/toolchain.md#combine-lantern-and-the-linux-developer-sdk) build again after the native translator switched to token offsets. The project importer recognizes top-level `use native` and `export fn` declarations across comments and Unicode text.

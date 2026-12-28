@@ -2364,6 +2364,10 @@ program so repeated builds cannot duplicate counts. In `tools/contracts.py`,
 `companion_groups` connects all suites sharing a file in `COMPANIONS`.
 Compute this across the inventory before filtering. For example, the
 library archive suite connects the digest and ZIP layout tests.
+The Git reflog date reader shares `calendar` with HTTP and time. Keep
+private function names unique across linked source files. `python3
+tests/contract_runner.py` checks these fragments before a full run.
+Reproduce with `python3 tools/contracts.py stdlib.git stdlib.http_listener stdlib.http_retry stdlib.time --stage 2`.
 `run_batch` links each companion once. The adapter and regular expression
 suites both include `core/bytes/utf8_decode.rv`. Building them separately
 made detailed coverage count the same decoder twice.
