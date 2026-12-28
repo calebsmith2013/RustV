@@ -92,9 +92,11 @@ uses the [per-axis equation](https://onnx.ai/onnx/operators/onnx__ConvTranspose.
 These checks need no external packages in the RustV suite.
 
 Run `python3 tests/stages/module_targets.py` to check synchronous imports. Its
-independent `PARTS` table includes `tensor_spatial` for tensor and
-`url_address` for URL parsing. A missing companion stops the test before
-it reaches tensor emission.
+independent `PARTS` table must match the files included by `compile_imports`
+in `bootstrap/synchronous.rs`. Keep `json_literal` under both `webapp` and
+`safetensors`. A missing companion stops the test before individual and
+combined module emission. Compiled web also includes the public module from
+`stdlib/modules/json/adapter.rv`, shared with the native SDK.
 
 ## Recurrent layers
 

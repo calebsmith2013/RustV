@@ -32,21 +32,24 @@ PARTS = {
     "fat": ("fat_tables",),
     "http_stream": ("calendar", "utc", "http_date", "http_content", "http_response", "http_tus"),
     "initrd": ("cpio",),
+    "modbus": ("modbus_gateway",),
     "music": ("notes",),
     "physics": ("physics_contacts", "physics_solver"),
     "random": ("random_draw", "seeded"),
+    "safetensors": ("json_literal",),
     "sensors": ("sensors_trace",),
     "stats": ("stats_series",),
-    "tensor": ("tensor_quantized", "tensor_spatial", "tensor_views", "tensor_sparse"),
-    "transformer": ("transformer_lora",),
+    "tensor": ("tensor_quantized", "tensor_spatial", "tensor_views", "tensor_sparse", "tensor_attention"),
+    "transformer": ("transformer_lora", "transformer_batch"),
     "tracing": ("json_string",),
     "text": ("byte_search", "text_case", "text_views", "text_segments", "text_ranges", "text_storage",
              "decimal_parse", "decimal_shortest", "text_decimal"),
     "uefi": ("uefi_serial", "uefi_ata", "uefi_virtio", "uefi_io", "uefi_timer", "uefi_events", "uefi_fault", "uefi_link"),
     "forms": ("forms_review", "forms_design", "forms_pages", "forms_draft"),
     "datagrid": ("datagrid_edits",),
-    "webapp": ("webapp_service", "webapp_coding", "json_string"),
-    "ui": ("ui_view", "ui_overlay", "ui_canvas", "ui_input"),
+    "webapp": ("webapp_service", "webapp_coding", "webapp_json", "webapp_document",
+               "json_string", "json_literal"),
+    "ui": ("ui_view", "ui_overlay", "ui_canvas", "ui_input", "ui_display"),
     "url": ("url_address",),
 }
 LEXER = ("scanner", "integers", "escapes", "names")
@@ -99,10 +102,13 @@ shared = (ROOT / "stdlib/modules/shared_modules.rv").read_text(encoding="utf-8")
 bindings = re.findall(r"^shared_module!\((\w+)\);$", shared, re.M)
 assert bindings == sorted(set(bindings)) and bindings
 for host in (web, (ROOT / "stdlib/modules/lib.rv").read_text(encoding="utf-8")):
+    assert host.count('include!(concat!(env!("RUSTV_CORE_DIR"), "/json_adapter.rs"));') == 1
     assert host.count('include!(concat!(env!("RUSTV_CORE_DIR"), "/shared_modules.rs"));') == 1
     assert not set(bindings).intersection(re.findall(r"^pub mod (\w+)", host, re.M))
 # The runner routes console or Lantern entry points outside use std.
-exports = sorted((set(bindings) | set(re.findall(r"^pub mod (\w+)", web, re.M))) - {"prelude", "lantern", "runner"})
+adapter = (ROOT / "stdlib/modules/json/adapter.rv").read_text(encoding="utf-8")
+declared = re.findall(r"^pub mod (\w+)", web + "\n" + adapter, re.M)
+exports = sorted((set(bindings) | set(declared)) - {"prelude", "lantern", "runner"})
 with TemporaryDirectory(prefix="RustV module inventories ") as tmp:
     work = Path(tmp)
     path = work / "imports.rv"
