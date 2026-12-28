@@ -2269,3 +2269,7 @@ Integrity	compiler.lock_command	test_lock_execute	compiler.lock_execute	Verify w
 Input	compiler.module_access	test_module_alias_conflict	compiler.module_alias_conflict	Reject reserved aliases and conflicting imports without treating module names as aliases
 Limits	compiler.module_access	test_restricted_item	compiler.restricted_item	Check target messages and the synchronous subset after native statistics restrictions
 Integrity	compiler.module_access	test_module_value	compiler.module_value	Qualify module symbols after allocation and playground checks with lazy hints
+Integrity	compiler.module_output	test_module_open	compiler.module_open	Scope generated attributes to the module and include host bindings when requested
+Input	compiler.module_output	test_shared_imports	compiler.shared_imports	Reject incompatible shared modules and bind host and owner imports deterministically
+Integrity	compiler.module_output	test_embedded_module	compiler.embedded_module	Place type aliases and helper bodies in order for each embedded module family
+Integrity	compiler.module_output	test_module_tail	compiler.module_tail	Close the registry and insert only the selected engine, Lantern and executable bodies

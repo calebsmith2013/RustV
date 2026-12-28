@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Apply the generated-code attributes only to a complete module.
+// Inline fragments inherit their enclosing module's attributes.
+fn module_open(bool inline, bool host) -> text {
+    let mut source = "";
+    if !inline {
+        source+="#[allow(unused, nonstandard_style)]\n";
+        source+="#[allow(clippy::style, clippy::complexity, clippy::excessive_precision)]\n";
+        source+="#[forbid(unsafe_code)]\npub mod rustv {\n";
+    }
+    if host { source+="use super::host;\n"; }
+    source
+}
+
+// Import the runtime without exposing the owner's program functions.
+// The host belongs to the consumer. Sort imports for reproducible output.
+fn shared_imports(text owner, bool lantern_needed, mut list<text> imports) -> result<text> {
+    if lantern_needed || list_contains(imports,"engine") || list_contains(imports,"native") {
+        return err("a shared consumer does not support Lantern or native ABI imports");
+    }
+    list_sort(imports);
+    let mut source = "use std::convert::{TryFrom as _, TryInto as _};\n";
+    source+="pub use "+owner+"::__rustv_prelude::*;\nmod rustv_modules {\n";
+    for name in imports {
+        if name=="host" {
+            source+="pub(super) use super::super::host;\n";
+        } else {
+            source+="pub(super) use "+owner+"::rustv_modules::"+name+";\n";
+        }
+    }
+    ok(source+"}\n")
+}
+
+// Keep the prebuilt bodies borrowed. Only the short generated sections
+// cross the emitter boundary as strings.
+eq enum ModulePart { Code(text), Types, Values, TextHost, BytesHost, Body }
+
+fn embedded_module(text name, mut fn(ModulePart) -> unit emit) {
+    emit(ModulePart::Code("pub mod "+name+" { use super::super::{__rustv_prelude::*, rustv_modules};\n"));
+    match name {
+        "error" {
+            emit(ModulePart::Code("mod host {\nuse super::*;\ntype NativeCause = ();\n"));
+            emit(ModulePart::Types);
+            emit(ModulePart::Code("\n}\npub use self::host::{here, trace, Error};\npub type Location = rv_Location;\n"));
+        }
+        "stats" {
+            emit(ModulePart::Types);
+            emit(ModulePart::Code("pub type Line = rv_Line;\n"));
+        }
+        "text" {
+            emit(ModulePart::TextHost);
+            emit(ModulePart::Types);
+            emit(ModulePart::Code("\nuse std::convert::{TryFrom as _, TryInto as _};\n"));
+        }
+        "bytes" { emit(ModulePart::BytesHost); }
+        "iter" | "seq" { emit(ModulePart::Values); }
+        _ { emit(ModulePart::Types); }
+    }
+    emit(ModulePart::Body);
+    emit(ModulePart::Code("\n}\n"));
+}
+
+// Finish the module registry before inserting Lantern or engine sources.
+// The exit-status helper is reserved for executable modules.
+eq enum ModuleTail { Code(text), Lantern, Engine, Items, ExitStatus }
+
+fn module_tail(bool host, bool native, bool engine, bool scene, bool executable, bool inline,
+               mut fn(ModuleTail) -> unit emit) {
+    if host { emit(ModuleTail::Code("pub(super) use super::super::host;\n")); }
+    if engine { emit(ModuleTail::Code("pub use super::engine;\n")); }
+    emit(ModuleTail::Code("}\n"));
+    if native { emit(ModuleTail::Code("pub use self::rustv_modules::native;\n")); }
+    if scene {
+        emit(ModuleTail::Code("pub mod lantern { use super::{__rustv_prelude::*, rustv_modules};\n"));
+        emit(ModuleTail::Lantern);
+        emit(ModuleTail::Code("\n}\n"));
+    }
+    if engine {
+        emit(ModuleTail::Code("pub mod engine {\n"));
+        emit(ModuleTail::Engine);
+        emit(ModuleTail::Code("\n}\n"));
+    }
+    emit(ModuleTail::Items);
+    if executable {
+        emit(ModuleTail::ExitStatus);
+        emit(ModuleTail::Code("pub fn entry() -> std::process::ExitCode { rv_main().exit_status() }\n"));
+    }
+    if !inline { emit(ModuleTail::Code("\n}\n")); }
+}

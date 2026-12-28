@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_module_open() -> result<unit> {
+    trials(|n| {
+        let host = "use super::host;\n";
+        let header = "#[allow(unused, nonstandard_style)]\n"+
+                     "#[allow(clippy::style, clippy::complexity, clippy::excessive_precision)]\n"+
+                     "#[forbid(unsafe_code)]\npub mod rustv {\n";
+        test.equal(module_open(true,false),"");
+        test.equal(module_open(false,true),header+host);
+        let inline = n%2==1;
+        test.equal(module_open(inline,true),if inline { host } else { header+host });
+        test.equal(module_open(inline,false),if inline { "" } else { header });
+        ok(())
+    })
+}
+
+fn test_shared_imports() -> result<unit> {
+    trials(|n| {
+        let owner = "crate::rt"+int_text(n);
+        let intro = "use std::convert::{TryFrom as _, TryInto as _};\n"+
+                    "pub use "+owner+"::__rustv_prelude::*;\nmod rustv_modules {\n";
+        let body = "pub(super) use "+owner+"::rustv_modules::bytes;\n"+
+                   "pub(super) use super::super::host;\n"+
+                   "pub(super) use "+owner+"::rustv_modules::text;\n";
+        test.equal(shared_imports(owner,false,[]),ok(intro+"}\n"));
+        for names in [["text","bytes","host"],["host","text","bytes"],["bytes","host","text"]] {
+            test.equal(shared_imports(owner,false,names),ok(intro+body+"}\n"));
+        }
+        let message = "a shared consumer does not support Lantern or native ABI imports";
+        test.equal(shared_imports(owner,true,[]),err(message));
+        test.equal(shared_imports(owner,false,["bytes","engine"]),err(message));
+        test.equal(shared_imports(owner,false,["native","text"]),err(message));
+        ok(())
+    })
+}
+
+fn test_embedded_module() -> result<unit> {
+    trials(|n| {
+        let plain = "custom"+int_text(n);
+        for (name,adapter) in [
+            ("error","mod host {\nuse super::*;\ntype NativeCause = ();\nT\n}\npub use self::host::{here, trace, Error};\npub type Location = rv_Location;\n"),
+            ("stats","Tpub type Line = rv_Line;\n"),
+            ("text","XT\nuse std::convert::{TryFrom as _, TryInto as _};\n"),
+            ("bytes","B"),("iter","V"),("seq","V"),(plain,"T")] {
+            let mut code = "";
+            embedded_module(name,|part| {
+                let part_text = match part {
+                    ModulePart::Code(chunk) { chunk }
+                    ModulePart::Types { "T" }
+                    ModulePart::Values { "V" }
+                    ModulePart::TextHost { "X" }
+                    ModulePart::BytesHost { "B" }
+                    ModulePart::Body { "I" }
+                };
+                code+=part_text;
+            });
+            let expected = "pub mod "+name+" { use super::super::{__rustv_prelude::*, rustv_modules};\n";
+            test.equal(code,expected+adapter+"I\n}\n");
+        }
+        ok(())
+    })
+}
+
+fn test_module_tail() -> result<unit> {
+    trials(|n| {
+        for flags in [0,63,n%64] {
+            let host = (flags&1)!=0;
+            let native = (flags&2)!=0;
+            let engine = (flags&4)!=0;
+            let scene = (flags&8)!=0;
+            let executable = (flags&16)!=0;
+            let inline = (flags&32)!=0;
+            let mut chunks = list<ModuleTail>();
+            module_tail(host,native,engine,scene,executable,inline,|part| { push(chunks,part); });
+            let mut parts = list<ModuleTail>();
+            if host { push(parts,ModuleTail::Code("pub(super) use super::super::host;\n")); }
+            if engine { push(parts,ModuleTail::Code("pub use super::engine;\n")); }
+            push(parts,ModuleTail::Code("}\n"));
+            if native { push(parts,ModuleTail::Code("pub use self::rustv_modules::native;\n")); }
+            if scene {
+                list_extend(parts,[ModuleTail::Code("pub mod lantern { use super::{__rustv_prelude::*, rustv_modules};\n"),
+                                   ModuleTail::Lantern,ModuleTail::Code("\n}\n")]);
+            }
+            if engine {
+                list_extend(parts,[ModuleTail::Code("pub mod engine {\n"),ModuleTail::Engine,ModuleTail::Code("\n}\n")]);
+            }
+            push(parts,ModuleTail::Items);
+            if executable {
+                push(parts,ModuleTail::ExitStatus);
+                push(parts,ModuleTail::Code("pub fn entry() -> std::process::ExitCode { rv_main().exit_status() }\n"));
+            }
+            if !inline { push(parts,ModuleTail::Code("\n}\n")); }
+            test.equal(chunks,parts);
+        }
+        ok(())
+    })
+}

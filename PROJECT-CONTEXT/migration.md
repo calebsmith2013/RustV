@@ -1052,6 +1052,13 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+`compiler/module_output.rv` emits the synchronous wrapper, shared
+runtime imports, embedded module adapters and entry point. The host
+appends borrowed bodies on request to avoid copying the full SDK image.
+Preserve the seed output in `bootstrap/synchronous.rs`, including newlines
+used for source maps. Check all stages with `python3 tests/stages/module_targets.py`
+and `python3 tests/stages/decimal_text.py`.
+
 `compiler/module_access.rv` checks import conflicts before aliases and
 applies target limits to canonical names. Native statistics take precedence
 over target messages, then the synchronous subset. Type and value paths

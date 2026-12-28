@@ -630,37 +630,51 @@ fn lantern_source() -> Result<(String, HashSet<String>)> {
 }
 
 pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Result<String> {
-    // RustV's explicit returns, expression precedence and decimal notation
-    // survive lowering. Exempt only the generated module from style checks.
-    let mut code = if libraries.inline { String::new() } else { String::from(
-        "#[allow(unused, nonstandard_style)]\n\
-         #[allow(clippy::style, clippy::complexity, clippy::excessive_precision)]\n\
-         #[forbid(unsafe_code)]\npub mod rustv {\n",
-    ) };
-    if libraries.has_host_functions {
-        code.push_str("use super::host;\n");
-    }
+    #[cfg(rv_scanner)]
+    let mut code = super::scanner::rv_module_open(libraries.inline, libraries.has_host_functions);
+    #[cfg(not(rv_scanner))]
+    let mut code = {
+        // RustV's explicit returns, expression precedence and decimal notation
+        // survive lowering. Exempt only the generated module from style checks.
+        let mut code = if libraries.inline { String::new() } else { String::from(
+            "#[allow(unused, nonstandard_style)]\n\
+             #[allow(clippy::style, clippy::complexity, clippy::excessive_precision)]\n\
+             #[forbid(unsafe_code)]\npub mod rustv {\n",
+        ) };
+        if libraries.has_host_functions {
+            code.push_str("use super::host;\n");
+        }
+        code
+    };
     if let Runtime::Import(owner) = &libraries.sync_runtime {
-        // Import the runtime itself. A glob of the owner would also
-        // introduce the owner's program functions and record types.
-        if libraries.lantern || libraries.standard.contains("engine") || libraries.standard.contains("native") {
-            return Err("a shared consumer does not support Lantern or native ABI imports".into());
-        }
-        code.push_str("use std::convert::{TryFrom as _, TryInto as _};\n");
-        code.push_str(&format!("pub use {owner}::__rustv_prelude::*;\n"));
-        code.push_str("mod rustv_modules {\n");
-        // The host binding belongs to this module. All library imports
-        // must exist in the owner even when used only in a signature.
-        let mut imports: Vec<_> = libraries.standard.iter().collect();
-        imports.sort_unstable();
-        for name in imports {
-            if name == "host" {
-                code.push_str("pub(super) use super::super::host;\n");
-            } else {
-                code.push_str(&format!("pub(super) use {owner}::rustv_modules::{name};\n"));
+        #[cfg(rv_scanner)]
+        code.push_str(&super::scanner::rv_shared_imports(
+            owner.clone(), libraries.lantern,
+            super::scanner::RvList::new(libraries.standard.iter().cloned().collect()),
+        )?);
+        #[cfg(not(rv_scanner))]
+        {
+            // Import the runtime itself. A glob of the owner would also
+            // introduce the owner's program functions and record types.
+            if libraries.lantern || libraries.standard.contains("engine") || libraries.standard.contains("native") {
+                return Err("a shared consumer does not support Lantern or native ABI imports".into());
             }
+            code.push_str("use std::convert::{TryFrom as _, TryInto as _};\n");
+            code.push_str(&format!("pub use {owner}::__rustv_prelude::*;\n"));
+            code.push_str("mod rustv_modules {\n");
+            // The host binding belongs to this module. All library imports
+            // must exist in the owner even when used only in a signature.
+            let mut imports: Vec<_> = libraries.standard.iter().collect();
+            imports.sort_unstable();
+            for name in imports {
+                if name == "host" {
+                    code.push_str("pub(super) use super::super::host;\n");
+                } else {
+                    code.push_str(&format!("pub(super) use {owner}::rustv_modules::{name};\n"));
+                }
+            }
+            code.push_str("}\n");
         }
-        code.push_str("}\n");
         code.push_str(items);
         code.push_str("\n}\n");
         return Ok(code);
@@ -728,9 +742,6 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
     }
     for &(name, _, types) in EMBEDDED {
         let Some(items) = embedded.remove(name) else { continue };
-        code.push_str(&format!(
-            "pub mod {name} {{ use super::super::{{__rustv_prelude::*, rustv_modules}};\n"
-        ));
         let catalog;
         let types = match types {
             Some(adapter) => adapter,
@@ -739,28 +750,46 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
                 &catalog
             }
         };
-        // Keep the inner docs of the host helpers inside their own module.
-        if name == "error" {
-            code.push_str("mod host {\nuse super::*;\ntype NativeCause = ();\n");
-            code.push_str(types);
-            code.push_str("\n}\npub use self::host::{here, trace, Error};\n");
-            code.push_str("pub type Location = rv_Location;\n");
-        } else if name == "stats" {
-            code.push_str(types);
-            code.push_str("pub type Line = rv_Line;\n");
-        } else if name == "text" {
-            code.push_str(&text_module());
-            code.push_str(types);
-            code.push_str("\nuse std::convert::{TryFrom as _, TryInto as _};\n");
-        } else if name == "bytes" {
-            code.push_str(&bytes_module());
-        } else if matches!(name, "iter" | "seq") {
-            code.push_str(&synchronous_values(types));
-        } else {
-            code.push_str(types);
+        #[cfg(rv_scanner)]
+        {
+            use super::scanner::{rv_ModulePart as Part, rv_embedded_module};
+            rv_embedded_module(name.to_owned(), |part| match part {
+                Part::v_Code(chunk) => code.push_str(&chunk),
+                Part::v_Types => code.push_str(types),
+                Part::v_Values => code.push_str(&synchronous_values(types)),
+                Part::v_TextHost => code.push_str(&text_module()),
+                Part::v_BytesHost => code.push_str(&bytes_module()),
+                Part::v_Body => code.push_str(&items),
+            });
         }
-        code.push_str(&items);
-        code.push_str("\n}\n");
+        #[cfg(not(rv_scanner))]
+        {
+            code.push_str(&format!(
+                "pub mod {name} {{ use super::super::{{__rustv_prelude::*, rustv_modules}};\n"
+            ));
+            // Keep the inner docs of the host helpers inside their own module.
+            if name == "error" {
+                code.push_str("mod host {\nuse super::*;\ntype NativeCause = ();\n");
+                code.push_str(types);
+                code.push_str("\n}\npub use self::host::{here, trace, Error};\n");
+                code.push_str("pub type Location = rv_Location;\n");
+            } else if name == "stats" {
+                code.push_str(types);
+                code.push_str("pub type Line = rv_Line;\n");
+            } else if name == "text" {
+                code.push_str(&text_module());
+                code.push_str(types);
+                code.push_str("\nuse std::convert::{TryFrom as _, TryInto as _};\n");
+            } else if name == "bytes" {
+                code.push_str(&bytes_module());
+            } else if matches!(name, "iter" | "seq") {
+                code.push_str(&synchronous_values(types));
+            } else {
+                code.push_str(types);
+            }
+            code.push_str(&items);
+            code.push_str("\n}\n");
+        }
     }
     if imports.contains("math") {
         code.push_str("pub mod math {\n");
@@ -769,35 +798,56 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         code.push_str("\nuse std::convert::TryFrom as _;\n");
         code.push_str("\n}\n");
     }
-    if libraries.standard.contains("host") {
-        code.push_str("pub(super) use super::super::host;\n");
+    #[cfg(rv_scanner)]
+    {
+        use super::scanner::{rv_ModuleTail as Tail, rv_module_tail};
+        rv_module_tail(
+            libraries.standard.contains("host"), libraries.standard.contains("native"),
+            libraries.standard.contains("engine"), lantern.is_some(), executable, libraries.inline,
+            |part| match part {
+                Tail::v_Code(chunk) => code.push_str(&chunk),
+                Tail::v_Lantern => code.push_str(lantern.as_deref().expect("selected Lantern module")),
+                Tail::v_Engine => {
+                    code.push_str(include_str!("lantern/engine.rs"));
+                    code.push_str(include_str!("lantern/canvas.rs"));
+                }
+                Tail::v_Items => code.push_str(items),
+                Tail::v_ExitStatus => code.push_str(include_str!("exit_status.rs")),
+            },
+        );
     }
-    if libraries.standard.contains("engine") {
-        code.push_str("pub use super::engine;\n");
+    #[cfg(not(rv_scanner))]
+    {
+        if libraries.standard.contains("host") {
+            code.push_str("pub(super) use super::super::host;\n");
+        }
+        if libraries.standard.contains("engine") {
+            code.push_str("pub use super::engine;\n");
+        }
+        code.push_str("}\n");
+        if libraries.standard.contains("native") {
+            code.push_str("pub use self::rustv_modules::native;\n");
+        }
+        if let Some(math) = lantern {
+            code.push_str("pub mod lantern { use super::{__rustv_prelude::*, rustv_modules};\n");
+            code.push_str(&math);
+            code.push_str("\n}\n");
+        }
+        if libraries.standard.contains("engine") {
+            code.push_str("pub mod engine {\n");
+            // The standalone seed predates the native-profile importer. The
+            // SDK build checks both embedded projections against the RustV source.
+            code.push_str(include_str!("lantern/engine.rs"));
+            code.push_str(include_str!("lantern/canvas.rs"));
+            code.push_str("\n}\n");
+        }
+        code.push_str(items);
+        if executable {
+            code.push_str(include_str!("exit_status.rs"));
+            code.push_str("pub fn entry() -> std::process::ExitCode { rv_main().exit_status() }\n");
+        }
+        if !libraries.inline { code.push_str("\n}\n"); }
     }
-    code.push_str("}\n");
-    if libraries.standard.contains("native") {
-        code.push_str("pub use self::rustv_modules::native;\n");
-    }
-    if let Some(math) = lantern {
-        code.push_str("pub mod lantern { use super::{__rustv_prelude::*, rustv_modules};\n");
-        code.push_str(&math);
-        code.push_str("\n}\n");
-    }
-    if libraries.standard.contains("engine") {
-        code.push_str("pub mod engine {\n");
-        // The standalone seed predates the native-profile importer. The
-        // SDK build checks both embedded projections against the RustV source.
-        code.push_str(include_str!("lantern/engine.rs"));
-        code.push_str(include_str!("lantern/canvas.rs"));
-        code.push_str("\n}\n");
-    }
-    code.push_str(items);
-    if executable {
-        code.push_str(include_str!("exit_status.rs"));
-        code.push_str("pub fn entry() -> std::process::ExitCode { rv_main().exit_status() }\n");
-    }
-    if !libraries.inline { code.push_str("\n}\n"); }
     Ok(code)
 }
 
