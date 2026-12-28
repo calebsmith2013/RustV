@@ -568,12 +568,12 @@ mod task_report {
 /// Show one immutable sample. The application replaces the snapshot
 /// atomically, so multiple terminals can read the same live program.
 pub(super) fn tasks(args: &[OsString]) -> Result<()> {
-    use super::json::{parse, Value};
+    use super::json::{self, parse, Value};
     use std::io::Read;
     const HELP: &str = "usage: rustv tasks [--json] FILE";
     fn label(site: &Value) -> Result<String> {
         let source = match site {
-            Value::Null => None,
+            json::Null => None,
             site => Some((
                 site.field("file")?.text()?.escape_debug().to_string(),
                 site.field("line")?.uint()? as u64,
@@ -602,17 +602,17 @@ pub(super) fn tasks(args: &[OsString]) -> Result<()> {
         print!("{}", String::from_utf8(bytes).map_err(|_| "expected a UTF-8 snapshot")?);
         return Ok(());
     }
-    let finished = matches!(data.field("finished")?, Value::Bool(true));
+    let finished = matches!(data.field("finished")?, json::Bool(true));
     println!("{}", task_report::rv_task_summary(pid as u64, finished, tasks.len() as u64, omitted as u64));
     for task in tasks {
         let id = task.field("id")?.uint()?;
         let parent = match task.field("parent")? {
-            Value::Null => None,
+            json::Null => None,
             n => Some((n.uint()? as u64, label(task.field("spawn")?)?)),
         };
         println!("{}", task_report::rv_task_owner(id as u64, parent));
         let wait = task.field("wait")?;
-        let (wait, queue) = if matches!(wait, Value::Null) {
+        let (wait, queue) = if matches!(wait, json::Null) {
             (None, None)
         } else {
             let operation = wait.field("operation")?.text()?.escape_debug().to_string();

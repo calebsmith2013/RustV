@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Source inventories shared by the compiler, runtime and SDK.
 
-COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/diagnostics.rs bootstrap/source_diagnostics.rs bootstrap/json.rs \
+COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/diagnostics.rs bootstrap/source_diagnostics.rs bootstrap/json.rs bootstrap/json_document.rs \
     bootstrap/assets.rs bootstrap/launch.rs bootstrap/snapshot_file.rs bootstrap/game_host.rs bootstrap/work.rs bootstrap/web.rs bootstrap/web_entry.rs \
     docs/tutorials/glow.rv bootstrap/synchronous.rs bootstrap/abi.rs bootstrap/abi_runtime.rs bootstrap/abi_bytes.rs \
     bootstrap/abi_arrays.rs bootstrap/abi_memory.rs bootstrap/abi_slices.rs bootstrap/scalar.rs bootstrap/pure.rs \

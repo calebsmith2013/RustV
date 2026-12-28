@@ -11,7 +11,11 @@ mod literals;
 mod modules;
 mod package_scope;
 mod interpolation;
+#[cfg(not(rv_scanner))]
 include!("json.rs");
+#[cfg(rv_scanner)]
+#[path = "json_document.rs"]
+mod json;
 mod diagnostics;
 mod source_diagnostics;
 #[cfg(not(target_arch = "wasm32"))]

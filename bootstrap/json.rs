@@ -1,5 +1,7 @@
 mod json {
     use std::collections::BTreeMap;
+    #[allow(unused_imports)]
+    pub use self::Value::{Bool, Null, Number, Text};
 
     // Runs terminate at ASCII delimiters, hence always at UTF-8
     // boundaries. Large editor snapshots are mostly unescaped source.

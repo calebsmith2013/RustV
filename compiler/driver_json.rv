@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The driver's wire format retains number spelling, rejects duplicate
+// keys and distinguishes malformed escapes. Borrow UTF-8 bytes through
+// read (256 at EOF) and ask for owned text only at scalar boundaries.
+enum DriverValue {
+    Object(map<text,DriverValue>), Array(list<DriverValue>),
+    Text(text), Number(text), Bool(bool), Null
+}
+
+// Keep the active accumulator outside the parent stack. Siblings can
+// append without copying the entire array or object on every insertion.
+struct _DocParent(int close, list<DriverValue> items, map<text,DriverValue> fields, text key);
+
+// Whitespace in the protocol is limited to four ASCII characters.
+fn _doc_space(mut int at, fn(int) -> int read) -> int {
+    loop {
+        let c = read(at);
+        if c!=32 && c!=10 && c!=13 && c!=9 { return at; }
+        at += 1;
+    }
+}
+
+// Plain runs include entire UTF-8 characters because every stop byte is ASCII.
+fn _doc_plain(mut int at, fn(int) -> int read) -> int {
+    loop {
+        let c = read(at);
+        if c==256 || c<32 || c==34 || c==92 { return at; }
+        at += 1;
+    }
+}
+
+// The driver's historical writer uses the long forms for backspace and
+// form feed. Preserve byte-identical diagnostics and language server replies.
+fn driver_quote(fn(int) -> int read, fn(int,int) -> text slice) -> text {
+    let mut output = "\"";
+    let mut start = 0;
+    loop {
+        let at = _doc_plain(start,|i| read(i));
+        if start!=at { text_append(output,slice(start,at)); }
+        let c = read(at);
+        if c==256 { break; }
+        match c {
+            34 { text_append(output,"\\\""); }
+            92 { text_append(output,"\\\\"); }
+            10 { text_append(output,"\\n"); }
+            13 { text_append(output,"\\r"); }
+            9 { text_append(output,"\\t"); }
+            _ {
+                text_append(output,"\\u00");
+                text_push_codepoint(output,48+c/16);
+                let digit = c%16;
+                text_push_codepoint(output,if digit<10 { 48+digit } else { 87+digit });
+            }
+        }
+        start = at+1;
+    }
+    text_append(output,"\"");
+    output
+}
+
+// Each \u escape is exactly four ASCII hexadecimal digits.
+fn _doc_hex(int at, fn(int) -> int read) -> result<int> {
+    let mut value = 0;
+    for i in 0..4 {
+        let digit = hex_value(read(at+i));
+        if digit>=16 { return err("invalid unicode escape"); }
+        value = value*16 + digit;
+    }
+    ok(value)
+}
+
+// Decode a single escape, including a pair of UTF-16 surrogate escapes.
+fn _doc_escape(int at, fn(int) -> int read) -> result<(int,int)> {
+    let c = read(at);
+    let next = at+1;
+    match c {
+        34 | 47 | 92 { return ok((c,next)); }
+        98 { return ok((8,next)); }
+        102 { return ok((12,next)); }
+        110 { return ok((10,next)); }
+        114 { return ok((13,next)); }
+        116 { return ok((9,next)); }
+        117 {}
+        256 { return err("truncated escape"); }
+        _ { return err("invalid escape"); }
+    }
+    let high = _doc_hex(next,|i| read(i))?;
+    let end = next+4;
+    if high<0xd800 || high>0xdfff { return ok((high,end)); }
+    if high>=0xdc00 { return err("invalid scalar"); }
+    if read(end)!=92 || read(end+1)!=117 { return err("missing low surrogate"); }
+    let low = _doc_hex(end+2,|i| read(i))?;
+    if low<0xdc00 || low>0xdfff { return err("invalid surrogate"); }
+    ok((0x10000+(high-0xd800)*1024+(low-0xdc00),end+6))
+}
+
+// Read a key or string and return the offset just past its closing quote.
+fn _doc_string(int start, fn(int) -> int read, fn(int,int) -> text slice) -> result<(text,int)> {
+    if read(start)!=34 { return err("expected JSON string"); }
+    let mut output = "";
+    let mut pos = start+1;
+    loop {
+        let at = _doc_plain(pos,|i| read(i));
+        let c = read(at);
+        if c==256 { return err("unterminated string"); }
+        if c==34 && pos==start+1 { return ok((slice(pos,at),at+1)); }
+        if pos<at { text_append(output,slice(pos,at)); }
+        if c==34 { return ok((output,at+1)); }
+        if c!=92 { return err("control character in string"); }
+        let (point,next) = _doc_escape(at+1,|i| read(i))?;
+        text_push_codepoint(output,point);
+        pos = next;
+    }
+}
+
+// Require a nonempty run in each decimal component.
+fn _doc_digits(int start, fn(int) -> int read) -> result<int> {
+    let mut at = start;
+    loop {
+        let c = read(at);
+        if c<48 || c>57 { break; }
+        at += 1;
+    }
+    if at==start { return err("missing digit"); }
+    ok(at)
+}
+
+// Do not convert protocol numbers through floating point. In particular
+// the language server echoes request IDs in their original spelling.
+fn _doc_number(int start, fn(int) -> int read) -> result<int> {
+    let mut at = start;
+    if read(at)==45 { at += 1; }
+    if read(at)==48 { at += 1; }
+    else { at = _doc_digits(at,|i| read(i))?; }
+    if read(at)==46 { at = _doc_digits(at+1,|i| read(i))?; }
+    let c = read(at);
+    if c==101 || c==69 {
+        at += 1;
+        let sign = read(at);
+        if sign==45 || sign==43 { at += 1; }
+        at = _doc_digits(at,|i| read(i))?;
+    }
+    ok(at)
+}
+
+// The only nonnumeric atoms have fixed ASCII spellings.
+fn _doc_scalar(int at, fn(int) -> int read, fn(int,int) -> text slice) -> result<(DriverValue,int)> {
+    let c = read(at);
+    if c==34 {
+        let (value,next) = _doc_string(at,|i| read(i),|i,j| slice(i,j))?;
+        return ok((DriverValue::Text(value),next));
+    }
+    if c==116 && read(at+1)==114 && read(at+2)==117 && read(at+3)==101 {
+        return ok((DriverValue::Bool(true),at+4));
+    }
+    if c==102 && read(at+1)==97 && read(at+2)==108 && read(at+3)==115 && read(at+4)==101 {
+        return ok((DriverValue::Bool(false),at+5));
+    }
+    if c==110 && read(at+1)==117 && read(at+2)==108 && read(at+3)==108 {
+        return ok((DriverValue::Null,at+4));
+    }
+    let end = _doc_number(at,|i| read(i))?;
+    ok((DriverValue::Number(slice(at,end)),end))
+}
+
+// A key is required even after a comma immediately before the closing brace.
+fn _doc_key(int start, fn(int) -> int read, fn(int,int) -> text slice) -> result<(text,int)> {
+    let (key,end) = _doc_string(start,|i| read(i),|i,j| slice(i,j))?;
+    let at = _doc_space(end,|i| read(i));
+    if read(at)!=58 { return err("expected colon"); }
+    ok((key,at+1))
+}
+
+// Keep a stack of unfinished containers. Depth applies to the next value,
+// allowing an empty container at level 128 just as in the independent seed.
+fn driver_json(fn(int) -> int read, fn(int,int) -> text slice) -> result<DriverValue> {
+    let mut stack = list<_DocParent>();
+    let mut current = _DocParent(0,list<DriverValue>(),map<text,DriverValue>(),"");
+    let mut at = 0;
+    loop {
+        if list_len(stack)>128 { return err("JSON nesting limit exceeded"); }
+        at = _doc_space(at,|i| read(i));
+        let c = read(at);
+        let mut child = DriverValue::Null;
+        if c==123 {
+            at = _doc_space(at+1,|i| read(i));
+            if read(at)!=125 {
+                let (key,next) = _doc_key(at,|i| read(i),|i,j| slice(i,j))?;
+                push(stack,current);
+                current = _DocParent(125,list<DriverValue>(),map<text,DriverValue>(),key);
+                at = next;
+                continue;
+            }
+            child = DriverValue::Object(map<text,DriverValue>());
+            at += 1;
+        } else if c==91 {
+            at = _doc_space(at+1,|i| read(i));
+            if read(at)!=93 {
+                push(stack,current);
+                current = _DocParent(93,list<DriverValue>(),map<text,DriverValue>(),"");
+                continue;
+            }
+            child = DriverValue::Array(list<DriverValue>());
+            at += 1;
+        } else {
+            let (value,next) = _doc_scalar(at,|i| read(i),|i,j| slice(i,j))?;
+            child = value;
+            at = next;
+        }
+        loop {
+            if current.close==0 {
+                at = _doc_space(at,|i| read(i));
+                if read(at)!=256 { return err("trailing JSON"); }
+                return ok(child);
+            }
+            if current.close==93 {
+                push(current.items,child);
+            } else {
+                if map_contains(current.fields,current.key) { return err("duplicate object key"); }
+                put(current.fields,current.key,child);
+            }
+            at = _doc_space(at,|i| read(i));
+            if read(at)==current.close {
+                child = if current.close==93 { DriverValue::Array(current.items) }
+                        else { DriverValue::Object(current.fields) };
+                let some(parent) = list_pop(stack) else { return err("missing JSON parent"); };
+                current = parent;
+                at += 1;
+                continue;
+            }
+            if read(at)!=44 { return err("expected comma"); }
+            at += 1;
+            if current.close==125 {
+                at = _doc_space(at,|i| read(i));
+                let (name,next) = _doc_key(at,|i| read(i),|i,j| slice(i,j))?;
+                current.key = name;
+                at = next;
+            }
+            break;
+        }
+    }
+}

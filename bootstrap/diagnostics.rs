@@ -312,7 +312,7 @@ impl Sources {
             )
         };
         let (file, span, word, diagnostic) = spans.iter().find_map(|s| {
-            if !matches!(s.field("is_primary"), Ok(json::Value::Bool(true))) {
+            if !matches!(s.field("is_primary"), Ok(json::Bool(true))) {
                 return None;
             }
             let (f, span, word) = lookup(s)?;

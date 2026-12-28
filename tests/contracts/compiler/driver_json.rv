@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text as utf8;
+
+fn parse_driver(text input) -> result<DriverValue> {
+    driver_json(|i| text_byte_at(input,i),|i,j| input[i..j])
+}
+
+fn test_document_escapes() -> result<unit> {
+    trials(|n| {
+        let lead = "path 🚲 "+int_text(n);
+        let value = lead+"\"\n\\\t\r\u{8}\u{c}\0\u{1f}";
+        let raw = |i| text_byte_at(value,i);
+        let wire = driver_quote(raw,|i,j| value[i..j]);
+        test.equal(wire,"\""+lead+"\\\"\\n\\\\\\t\\r\\u0008\\u000c\\u0000\\u001f\"");
+        test.equal(_doc_plain(0,raw),utf8.byte_len(lead));
+        let at = |i| text_byte_at(wire,i);
+        test.equal(_doc_string(0,at,|i,j| wire[i..j])?,(value,utf8.byte_len(wire)));
+        let hex = |i| text_byte_at("uD834\\uDd1E",i);
+        test.equal(_doc_hex(1,hex),ok(0xd834));
+        test.equal(_doc_escape(0,hex),ok((0x1d11e,11)));
+        let DriverValue::Text(decoded) = parse_driver(wire)? else { return err("string"); };
+        test.equal(decoded,value);
+        ok(())
+    })
+}
+
+fn test_document_numbers() -> result<unit> {
+    trials(|n| {
+        let whole = int_text(n);
+        let number = "-"+whole+".0E+0003";
+        let raw = |i| text_byte_at(number,i);
+        test.equal(_doc_digits(1,raw),ok(1+utf8.byte_len(whole)));
+        test.equal(_doc_number(0,raw),ok(utf8.byte_len(number)));
+        let (scalar,end) = _doc_scalar(0,raw,|i,j| number[i..j])?;
+        let DriverValue::Number(stored) = scalar else { return err("number"); };
+        test.equal((stored,end),(number,utf8.byte_len(number)));
+        test.equal(_doc_space(0,|i| text_byte_at(" \r\n\t0",i)),4);
+        let key = "\"☃\" \t:";
+        test.equal(_doc_key(0,|i| text_byte_at(key,i),|i,j| key[i..j])?,("☃",utf8.byte_len(key)));
+        let input = " {"+key+" ["+number+",true,null,{\"empty\":[]},false]} \n";
+        let DriverValue::Object(fields) = driver_json(|i| text_byte_at(input,i),|i,j| input[i..j])?
+            else { return err("object"); };
+        let some(DriverValue::Array(items)) = map_get(fields,"☃") else { return err("array"); };
+        test.equal(list_len(items),5);
+        let DriverValue::Number(first) = items[0] else { return err("first"); };
+        test.equal(first,number);
+        ok(())
+    })
+}
+
+fn test_document_limits() -> result<unit> {
+    trials(|n| {
+        let size = n%134;
+        let mut head = "";
+        let mut tail = "";
+        for i in 0..size { head += "["; tail += "]"; }
+        let empty = parse_driver(head+"[]"+tail);
+        test.equal(is_ok(empty),size<=128);
+        let scalar = parse_driver(head+"null"+tail);
+        test.equal(is_ok(scalar),size<=128);
+        ok(())
+    })
+}
+
+fn test_document_diagnostics() -> result<unit> {
+    for (input,reason) in [
+        ("","missing digit"),("01","trailing JSON"),("-1.2e+","missing digit"),
+        ("[0 1]","expected comma"),("{\"k\"}","expected colon"),
+        ("{\"a\":0,}","expected JSON string"),("{\"k\":1,\"k\":?}","missing digit"),
+        ("{\"a\":1,\"\\u0061\":true}","duplicate object key"),
+        ("\"\\uDBFF\"","missing low surrogate"),("\"\\ud800\\u0000\"","invalid surrogate"),
+        ("\"\\ude00\"","invalid scalar"),("\"\\uabc\"","invalid unicode escape"),
+        ("\"\\é\"","invalid escape"),("\"\\","truncated escape"),
+        ("\"line\n\"","control character in string"),("\"no","unterminated string")
+    ] {
+        let err(issue) = parse_driver(input) else { return err("accepted invalid document"); };
+        test.equal(issue,reason);
+    }
+    ok(())
+}

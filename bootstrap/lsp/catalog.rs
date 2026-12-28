@@ -104,7 +104,7 @@ fn describe(api: &mut Catalog, data: &Value) -> Result<()> {
         }
     }
     item.summary = data.field("summary")?.text()?.to_owned();
-    if let Some(Value::Bool(supported)) = data.optional("browser")? {
+    if let Some(super::json::Bool(supported)) = data.optional("browser")? {
         item.browser = Some(*supported);
     }
     Ok(())

@@ -160,8 +160,8 @@ fn serve(target: Option<super::capabilities::Target>) -> Result<()> {
             continue;
         };
         let id = match request.optional("id") {
-            Ok(Some(Value::Number(n))) => Some(n.clone()),
-            Ok(Some(Value::Text(s))) => Some(quote(s)),
+            Ok(Some(json::Number(n))) => Some(n.clone()),
+            Ok(Some(json::Text(s))) => Some(quote(s)),
             Ok(None) => None,
             _ => {
                 error("null", -32600, "Invalid request")?;
@@ -172,7 +172,7 @@ fn serve(target: Option<super::capabilities::Target>) -> Result<()> {
             error(id.as_deref().unwrap_or("null"), -32600, "Invalid request")?;
             continue;
         };
-        let params = request.field("params").unwrap_or(&Value::Null);
+        let params = request.field("params").unwrap_or(&json::Null);
         let Some(id) = id else {
             if method == "exit" {
                 return if shutdown {

@@ -271,7 +271,7 @@ fn source_location<'a>(
     index: &'a Index,
     location: &json::Value,
 ) -> Result<Option<(&'a Document, String)>> {
-    if matches!(location, json::Value::Null) {
+    if matches!(location, json::Null) {
         return Ok(None);
     }
     let path = std::path::Path::new(location.field("path")?.text()?);
@@ -297,7 +297,7 @@ fn collect_source(index: &Index, result: &json::Value, reports: &mut Reports) ->
             message.push_str(hint.text()?);
         }
         let code = match row.field("code")? {
-            json::Value::Text(value) => format!(r#","code":{}"#, quote(value)),
+            json::Text(value) => format!(r#","code":{}"#, quote(value)),
             _ => String::new(),
         };
         let mut related = vec![];

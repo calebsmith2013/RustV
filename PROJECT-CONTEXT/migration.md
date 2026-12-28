@@ -972,6 +972,17 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+`compiler/driver_json.rv` reads compiler and editor messages. Preserve
+number spellings, reject duplicate decoded keys after reading the value
+and count nesting from depth zero. This differs from the public dynamic
+JSON API. Keep the active array or object outside the stack of parents
+to avoid copying earlier siblings. `bootstrap/json_document.rs` checks
+the UTF-8 boundary and lends Rust callers references into the result.
+The independent `bootstrap/json.rs` seed is also the reference for
+`rustc --edition=2021 --test tests/programs/runtime/driver_json.rs -o
+build/test-driver-json && build/test-driver-json` after `make build/scanner.rs`.
+Run `python3 tools/contracts.py compiler.driver_json --stage 2`.
+
 - `compiler/source_sites.rv` resolves runtime, assertion and explicit error sites
   in one byte scan per table. Write scalar columns back in parser registration
   order. `bootstrap/source_sites.rs` lends source and token buffers and supplies

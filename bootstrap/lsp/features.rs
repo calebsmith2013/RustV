@@ -780,7 +780,7 @@ pub(super) fn request(
                 params
                     .field("context")
                     .and_then(|c| c.field("includeDeclaration")),
-                Ok(Value::Bool(true))
+                Ok(super::json::Bool(true))
             );
             Ok(array(index.files.values().flat_map(|d| {
                 references(index, d, &key, declare)

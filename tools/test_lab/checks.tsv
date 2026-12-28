@@ -2079,3 +2079,6 @@ Input	compiler.new_project	test_project_rejections	compiler.new_project	Check pr
 Input	compiler.exercises	test_exercise_catalog	compiler.exercise_version compiler._exercise_valid	Reject mismatched manuals and invalid identifiers, titles or case counts before listing a lesson
 Integrity	compiler.exercises	test_exercise_project	compiler.exercise_plan compiler._exercise_files	Read only the selected starter and tests, reject attachments and preserve the instructions
 Limits	compiler.exercises	test_exercise_spelling	compiler.spelling_choice	Offer a unique close exercise name and suppress tied suggestions
+Input	compiler.driver_json	test_document_escapes	compiler._doc_plain compiler.driver_quote compiler._doc_escape compiler._doc_hex compiler._doc_string	Preserve control escapes, quoted UTF-8 and Unicode surrogate pairs on the wire
+Integrity	compiler.driver_json	test_document_numbers	compiler._doc_space compiler._doc_digits compiler._doc_number compiler._doc_scalar compiler._doc_key compiler.driver_json	Build nested documents and preserve the spelling of numeric IDs
+Limits	compiler.driver_json	test_document_limits	compiler.driver_json	Accept a value at depth 128 and reject the next level

@@ -45,7 +45,7 @@ fn assignment(folder: &Path, file: &str, key: &str) -> Result<String> {
             .ok_or_else(invalid);
     }
     match json::parse(value.as_bytes()).map_err(|_| invalid())? {
-        json::Value::Text(text) => Ok(text),
+        json::Text(text) => Ok(text),
         _ => Err(invalid()),
     }
 }
