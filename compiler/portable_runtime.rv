@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Platform runtime policy used by portable links, doctor and detached packs.
+// Keep filenames relative until the host joins them onto its native paths.
+use std text as utf8;
+
+struct SdkRuntime(bool prebuilt, bool host, bool local, bool exportable);
+
+// Each marker occupies a whole line. Cross-host projects require both
+// target libraries and a linker supplied with the receiving driver.
+fn sdk_runtime(text manifest) -> SdkRuntime {
+    let lines = utf8.lines(manifest);
+    let ready = list_contains(lines,"prebuilt-runtime");
+    let host = list_contains(lines,"host-toolchain");
+    SdkRuntime(ready,host,list_contains(lines,"target-std"),ready && !host)
+}
+
+// Verify in manifest order so a missing or changed file is reported
+// before a later malformed row. The caller checks native path components
+// and streams each file without retaining its contents in this inventory.
+fn sdk_runtime_inventory(text target, text manifest, fn(text) -> bool basename,
+                          mut fn(text,text) -> result<unit> verify) -> result<unit> {
+    let mut seen = set<text>();
+    for line in utf8.lines(manifest) {
+        let ok(parts) = utf8.split_once(line,"  runtime/") else { continue; };
+        let name = parts[1];
+        if !basename(name) || set_contains(seen,name) {
+            return err("invalid runtime file name "+name);
+        }
+        set_insert(seen,name);
+        verify(name,parts[0])?;
+    }
+    if set_len(seen)==0 && !utf8.ends_with(target,"-apple-darwin") {
+        return err("missing runtime inventory for "+target);
+    }
+    ok(())
+}
+
+struct RuntimeLink(bool search, bool adapter, list<text> options, list<text> files, text flavor);
+
+// The backend receives each option as a separate argument. Darwin uses
+// the host linker directly. GNU Windows redirects through the host adapter.
+fn sdk_runtime_link(text target, fn() -> bool directory) -> result<RuntimeLink> {
+    let darwin = utf8.ends_with(target,"-apple-darwin");
+    if !darwin && !directory() { return err("missing platform runtime for "+target); }
+    if target=="x86_64-apple-darwin" || target=="aarch64-apple-darwin" {
+        return ok(RuntimeLink(false,false,[],[],"ld64.lld"));
+    }
+    if target=="x86_64-pc-windows-gnu" {
+        return ok(RuntimeLink(true,true,["--no-insert-timestamp"],[],"ld.lld"));
+    }
+    let mut flags = list<text>();
+    if target=="x86_64-unknown-linux-gnu" {
+        push(flags,"--dynamic-linker=/lib64/ld-linux-x86-64.so.2");
+    } else if target=="aarch64-unknown-linux-gnu" {
+        push(flags,"--fix-cortex-a53-843419");
+        push(flags,"--dynamic-linker=/lib/ld-linux-aarch64.so.1");
+    } else { return err("unsupported prebuilt target "+target); }
+    push(flags,"--allow-shlib-undefined");
+    ok(RuntimeLink(true,false,flags,["Scrt1.o","libc_nonshared.a","libcompiler_rt.a"],"ld.lld"))
+}

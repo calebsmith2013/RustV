@@ -131,6 +131,12 @@ to link `examples/word_count.rv` on the old pack. Reproduce with
   `build/dll-tests` and `python3 tests/sdk/runtime_inputs.py`. The Windows
   export test checks imports from an external library and the project
   binary and rejects changes to either host tool on warm builds.
+- `compiler/portable_runtime.rv` reads the prebuilt and target-std markers,
+  checks runtime inventory rows in order and selects the target arguments.
+  `bootstrap/platform_runtime.rs` resolves OS paths, streams file checks,
+  invokes the backend and keeps the seed policy. Test via
+  `python3 tools/contracts.py compiler.portable_runtime --stage 2` and
+  `python3 tests/sdk/prebuilt_runtime.py KIT`.
 - `compiler/portable_cache.rv` selects source or translation inputs, filters
   environment variables and orders pack files around the sorted library
   candidates. `bootstrap/portable_reuse.rs` keeps the stage 0 decisions,

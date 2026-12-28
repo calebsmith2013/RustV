@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_runtime_profiles() -> result<unit> {
+    trials(|n| {
+        let prepared = n%2==1;
+        let host = n/2%2==1;
+        let local = n/4%2==1;
+        let mut lines = ["prebuilt-runtime-extra"," host-toolchain","target-std ","portable"];
+        if prepared { push(lines,"prebuilt-runtime"); }
+        if local { push(lines,"target-std"); }
+        if host { push(lines,"host-toolchain"); }
+        let ending = if n/8%2==0 { "\n" } else { "\r\n" };
+        let flags = sdk_runtime(text_join(lines,ending));
+        test.equal((flags.prebuilt,flags.host,flags.local),(prepared,host,local));
+        test.equal(flags.exportable,prepared && !host);
+        ok(())
+    })
+}
+
+fn test_runtime_inventory_order() -> result<unit> {
+    trials(|n| {
+        let name = "runtime object-"+int_text(n);
+        let row = "value  runtime/"+name+"\r\n";
+        let manifest = "value  other/ignored\n"+row+"last  runtime/second";
+        let mut visits = list<(text,text)>();
+        sdk_runtime_inventory("target",manifest,|file| file!="",|file,digest| {
+            push(visits,(file,digest));
+            ok(())
+        })?;
+        test.equal(visits,[(name,"value"),("second","last")]);
+        let conflict = "invalid runtime file name "+name;
+        test.equal(sdk_runtime_inventory("x",row+row,|s| true,|a,b| ok(())),err(conflict));
+        test.equal(sdk_runtime_inventory("x",row,|s| s!=name,|a,b| err("opened")),err(conflict));
+        test.equal(sdk_runtime_inventory("x",row+row,|s| true,|a,b| err("missing")),err("missing"));
+        test.equal(sdk_runtime_inventory("x","",|s| true,|a,b| ok(())),
+                   err("missing runtime inventory for x"));
+        test.equal(sdk_runtime_inventory("x-apple-darwin","",|s| false,|a,b| err("opened")),ok(()));
+        ok(())
+    })
+}
+
+fn test_runtime_arguments() -> result<unit> {
+    trials(|n| {
+        let cpu = if n%2==0 { "x86_64" } else { "aarch64" };
+        let darwin = sdk_runtime_link(cpu+"-apple-darwin",|| false)?;
+        test.expect(!darwin.search && !darwin.adapter,"Darwin linker");
+        test.equal(darwin.flavor,"ld64.lld");
+        test.equal(darwin.options,list<text>());
+        test.equal(darwin.files,list<text>());
+        let windows = sdk_runtime_link("x86_64-pc-windows-gnu",|| true)?;
+        test.expect(windows.search && windows.adapter,"Windows adapter");
+        test.equal(windows.flavor,"ld.lld");
+        test.equal(windows.options,["--no-insert-timestamp"]);
+        test.equal(windows.files,list<text>());
+        let linux = sdk_runtime_link(cpu+"-unknown-linux-gnu",|| true)?;
+        test.expect(linux.search && !linux.adapter,"Linux startup objects");
+        test.equal(linux.flavor,"ld.lld");
+        test.equal(linux.files,["Scrt1.o","libc_nonshared.a","libcompiler_rt.a"]);
+        let options = if n%2==0 { ["--dynamic-linker=/lib64/ld-linux-x86-64.so.2"] }
+            else { ["--fix-cortex-a53-843419","--dynamic-linker=/lib/ld-linux-aarch64.so.1"] };
+        let mut expected = options;
+        push(expected,"--allow-shlib-undefined");
+        test.equal(linux.options,expected);
+        let unknown = "target-"+int_text(n);
+        let err(a) = sdk_runtime_link(unknown,|| false) else { return err("missing directory"); };
+        test.equal(a,"missing platform runtime for "+unknown);
+        let err(b) = sdk_runtime_link(unknown,|| true) else { return err("unknown platform"); };
+        test.equal(b,"unsupported prebuilt target "+unknown);
+        ok(())
+    })
+}

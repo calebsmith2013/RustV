@@ -47,9 +47,7 @@ fn copy(source: &Path, dest: &Path) -> io::Result<()> {
 
 fn copy_pack(pack: &Pack, rust: &Path, out: &Path) -> Result<()> {
     let manifest = read(&pack.lib.join("sdk.version"))?;
-    if !manifest.lines().any(|s| s == "prebuilt-runtime")
-        || manifest.lines().any(|s| s == "host-toolchain")
-    {
+    if !crate::platform_runtime::profile(&manifest).exportable {
         return Err(format!(
             "{} needs a kit built with --prebuilt-runtime",
             pack.target

@@ -152,7 +152,7 @@ pub(super) fn sysroot() -> Result<PathBuf> {
 // A detached pack can supply the target standard library. The host
 // compiler and linker always come from the original toolchain.
 pub(super) fn target_sysroot(pack: &Path, manifest: &str) -> Option<PathBuf> {
-    manifest.lines().any(|line| line == "target-std").then(|| pack.join("target-std"))
+    super::platform_runtime::profile(manifest).local.then(|| pack.join("target-std"))
 }
 
 #[cfg(rv_scanner)]
@@ -747,9 +747,7 @@ pub(super) fn project_target(root: &Path, name: &std::ffi::OsStr) -> Result<()> 
         target_export::libraries(&root, name)?;
         root
     };
-    if !manifest.lines().any(|line| line == "prebuilt-runtime")
-        || manifest.lines().any(|line| line == "host-toolchain")
-    {
+    if !super::platform_runtime::profile(&manifest).exportable {
         return Err("the exported project target needs a prebuilt runtime".into());
     }
     super::platform_runtime::verify(&pack.lib, &pack.target, &manifest)?;

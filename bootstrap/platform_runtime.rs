@@ -15,8 +15,32 @@ pub fn lld(root: &Path) -> PathBuf {
         .join(format!("rust-lld{}", env::consts::EXE_SUFFIX))
 }
 
-fn linker(manifest: &str) -> Result<PathBuf> {
-    let root = if manifest.lines().any(|line| line == "host-toolchain") {
+pub(crate) struct Runtime {
+    pub prebuilt: bool,
+    pub host: bool,
+    pub local: bool,
+    pub exportable: bool,
+}
+
+#[cfg(rv_scanner)]
+pub(crate) fn profile(manifest: &str) -> Runtime {
+    let flags = super::scanner::rv_sdk_runtime(manifest.into());
+    Runtime {
+        prebuilt: flags.p_prebuilt, host: flags.p_host,
+        local: flags.p_local, exportable: flags.p_exportable,
+    }
+}
+
+#[cfg(not(rv_scanner))]
+pub(crate) fn profile(manifest: &str) -> Runtime {
+    let prebuilt = manifest.lines().any(|line| line == "prebuilt-runtime");
+    let host = manifest.lines().any(|line| line == "host-toolchain");
+    let local = manifest.lines().any(|line| line == "target-std");
+    Runtime { prebuilt, host, local, exportable: prebuilt && !host }
+}
+
+fn linker(host: bool) -> Result<PathBuf> {
+    let root = if host {
         super::targets::sysroot()?
     } else {
         super::driver_path()?
@@ -44,15 +68,9 @@ fn option(prefix: &str, path: &Path) -> OsString {
 /// A full runtime digest check belongs in doctor, outside the link hot path.
 pub fn verify(pack: &Path, target: &str, manifest: &str) -> Result<()> {
     use crate::sdk_digest::Sha256;
-    linker(manifest)?;
-    let mut files = std::collections::BTreeSet::new();
-    for line in manifest.lines() {
-        let Some((digest, name)) = line.split_once("  runtime/") else {
-            continue;
-        };
-        if Path::new(name).file_name() != Some(std::ffi::OsStr::new(name)) || !files.insert(name) {
-            return Err(format!("invalid runtime file name {name}"));
-        }
+    linker(profile(manifest).host)?;
+    let basename = |name: &str| Path::new(name).file_name() == Some(std::ffi::OsStr::new(name));
+    let verify_file = |name: &str, digest: &str| -> Result<()> {
         let path = pack.join("runtime").join(name);
         let mut file = fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut hash = Sha256::new();
@@ -60,20 +78,72 @@ pub fn verify(pack: &Path, target: &str, manifest: &str) -> Result<()> {
         if hash.finish() != digest {
             return Err(format!("runtime digest mismatch for {}", path.display()));
         }
+        Ok(())
+    };
+    #[cfg(rv_scanner)]
+    {
+        super::scanner::rv_sdk_runtime_inventory(
+            target.into(), manifest.into(), |name| basename(&name),
+            |name, digest| verify_file(&name, &digest),
+        )
     }
-    if !target.ends_with("-apple-darwin") && files.is_empty() {
-        return Err(format!("missing runtime inventory for {target}"));
+    #[cfg(not(rv_scanner))]
+    {
+        let mut files = std::collections::BTreeSet::new();
+        for line in manifest.lines() {
+            let Some((digest, name)) = line.split_once("  runtime/") else { continue };
+            if !basename(name) || !files.insert(name) {
+                return Err(format!("invalid runtime file name {name}"));
+            }
+            verify_file(name, digest)?;
+        }
+        if !target.ends_with("-apple-darwin") && files.is_empty() {
+            return Err(format!("missing runtime inventory for {target}"));
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 pub fn configure(backend: &mut Command, pack: &Path, target: &str) -> Result<bool> {
     let manifest = fs::read_to_string(pack.join("sdk.version")).map_err(|e| e.to_string())?;
-    if !manifest.lines().any(|line| line == "prebuilt-runtime") {
+    let runtime = profile(&manifest);
+    if !runtime.prebuilt {
         return Ok(false);
     }
-    let linker = linker(&manifest)?;
+    let linker = linker(runtime.host)?;
     let runtime = pack.join("runtime");
+    #[cfg(rv_scanner)]
+    {
+        let plan = super::scanner::rv_sdk_runtime_link(target.into(), || runtime.is_dir())?;
+        if plan.p_search {
+            backend.arg("-L").arg(option("native=", &runtime));
+        }
+        let executable = if plan.p_adapter {
+            let adapter = runtime.join(format!("windows-lld{}", env::consts::EXE_SUFFIX));
+            require(&adapter)?;
+            backend.env("RUSTV_NATIVE_LLD", linker);
+            adapter
+        } else {
+            linker
+        };
+        for flag in plan.p_options.into_vec() {
+            backend.arg("-C").arg(format!("link-arg={flag}"));
+        }
+        for name in plan.p_files.into_vec() {
+            let file = runtime.join(name);
+            require(&file)?;
+            backend.arg("-C").arg(option("link-arg=", &file));
+        }
+        backend.arg("-C").arg(option("linker=", &executable));
+        backend.arg("-C").arg(format!("linker-flavor={}", plan.p_flavor));
+        Ok(true)
+    }
+    #[cfg(not(rv_scanner))]
+    configure_seed(backend, target, linker, runtime)
+}
+
+#[cfg(not(rv_scanner))]
+fn configure_seed(backend: &mut Command, target: &str, linker: PathBuf, runtime: PathBuf) -> Result<bool> {
     let darwin = target.ends_with("-apple-darwin");
     if !darwin && !runtime.is_dir() {
         return Err(format!("missing platform runtime for {target}"));
