@@ -42,7 +42,39 @@ pub(super) enum Stored<'r> {
 }
 
 impl Repository {
-    // Resolve a revision using the engine's revision grammar.
+    // The RustV resolver requests one exact reference at a time. A
+    // symbolic ref must resolve before exposing its unpeeled target.
+    fn reference_id(&self, text name) -> result<option<Arc<[u8]>>, text> {
+        let reference = match self.find_reference(&name) {
+            ok(reference) => reference,
+            err(e) if e.missing() || e.code == ffi::GIT_EINVALIDSPEC as c_int => return ok(none()),
+            err(e) => return err(e.to_string()),
+        };
+        let id = match reference.target() {
+            some(id) => id,
+            none() => reference.resolve().map_err(|e| e.to_string())?.target()
+                .ok_or("missing Git reference target")?,
+        };
+        ok(some(Arc::from(id.as_bytes())))
+    }
+
+    // Load grafts only for expressions that actually need parents.
+    pub(super) fn revision_root(&self, &Database<'_> odb, &str name, bool commit) -> option<Arc<[u8]>> {
+        let read = std::cell::OnceCell::new();
+        rustv::rv__revision_root(name.to_owned(), commit, |key| self.reference_id(key),
+            |bytes, require| {
+                let id = Oid::from_bytes(&bytes).ok()?;
+                let (id, root) = odb.revision(id, require).ok()?;
+                some((Arc::from(id.as_bytes()), root))
+            },
+            |id| {
+                let parents = read.get_or_init(|| self.parent_reader().ok()).as_ref()?;
+                parents(id).ok()
+            },
+        )
+    }
+
+    // Preserve provider-specific revision forms and failure handling.
     pub(super) fn revparse_single(&self, &str revision) -> result<Object<'_>, Error> {
         let spec = string(revision)?;
         unsafe { owned(ffi::git_object_free, |out| ffi::git_revparse_single(out, self.raw, spec.as_ptr())) }

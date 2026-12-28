@@ -94,6 +94,14 @@ def exercise(app, work):
                                        cwd=objects, env=env, timeout=30)
 
     assert read("nested-plain", "plain") == b"-"
+    for revision in ("main", "refs/heads/main", "HEAD^0", "HEAD~0", "nested-release^{}",
+                     "nested-release^{commit}", "release^{commit}^{tree}", "entries^{tree}"):
+        assert read(revision, "dir/é 7") == b"=plain", revision
+    for revision in ("main^", "HEAD^1", "HEAD~", "HEAD~1", "nested-release^1^{tree}"):
+        assert read(revision, "plain") == b"=plain", revision
+        assert read(revision, "dir/é 7") == b"-", revision
+    for revision in ("main^2", "HEAD~~", "HEAD^2", "HEAD^{tree}^", "entries^{commit}"):
+        assert read(revision, "plain") == b"-", revision
     for revision in ("HEAD", tree, "release", "entries", "nested-release", "nested-entries", "HEAD^{tree}", "-"):
         assert read(revision, "dir/é 7") == b"=plain"
         assert read(revision, "dir/é 7", 4) == b"-"

@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Read common revision expressions over raw commits and trees. Reflogs,
+// abbreviations, path selectors and diagnostics stay with the provider.
+use std encoding;
+use std text as utf8;
+
+struct _RevisionPlan(text name, bool commit, bool tree, list<int> parents);
+
+// A caret selects one numbered parent. A tilde follows the first parent
+// repeatedly. Both zero forms peel to a commit without moving. Bound the
+// entire walk before consulting the repository, even for repeated tildes.
+fn _revision_plan(text expression) -> option<_RevisionPlan> {
+    let end = utf8.byte_len(expression);
+    if end==0 || end>4096 { return none(); }
+    let data = encoding.bytes(expression);
+    let mut at = 0;
+    while at<end {
+        let c = byte_at(data,at);
+        if c==94 || c==126 { break; }
+        if c<=32 || c==58 { return none(); }
+        at+=1;
+    }
+    if at==0 { return none(); }
+    let name = expression[..at];
+    if name=="@" || text_contains(name,"@{") || text_contains(name,"..") { return none(); }
+    let mut parents = list<int>();
+    let mut commit = false;
+    let mut tree = false;
+    while at<end {
+        let op = byte_at(data,at);
+        if op!=94 && op!=126 { return none(); }
+        at+=1;
+        if op==94 && at<end && byte_at(data,at)==123 {
+            let start = at;
+            while at<end && byte_at(data,at)!=125 { at+=1; }
+            if at==end { return none(); }
+            at+=1;
+            let kind = expression[start..at];
+            if kind=="{}" { continue; }
+            if kind=="{tree}" { tree=true; continue; }
+            if kind!="{commit}" || tree { return none(); }
+            commit=true;
+            continue;
+        }
+        if tree { return none(); }
+        commit=true;
+        let start = at;
+        let mut count = 0;
+        while at<end {
+            let digit = byte_at(data,at);
+            if digit<48 || digit>57 { break; }
+            count=count*10+(digit-48);
+            if count>4096 { return none(); }
+            at+=1;
+        }
+        if at==start { count=1; }
+        if count==0 { continue; }
+        if op==94 {
+            push(parents,count);
+        } else {
+            if count>4096-list_len(parents) { return none(); }
+            for i in 0..count { push(parents,1); }
+        }
+        if list_len(parents)>4096 { return none(); }
+    }
+    some(_RevisionPlan(name,commit,tree,parents))
+}
+
+// Exact IDs precede names. Look up a short name in Git's namespace
+// order. An inaccessible ref must never be silently shadowed by another.
+fn _revision_base(text name, mut fn(text) -> result<option<bytes>> lookup) -> option<bytes> {
+    if utf8.byte_len(name)==40 {
+        if let ok(id) = encoding.unhex(name) { return some(id); }
+    }
+    for key in [name,"refs/"+name,"refs/tags/"+name,"refs/heads/"+name,
+                "refs/remotes/"+name,"refs/remotes/"+name+"/HEAD"] {
+        let ok(found) = lookup(key) else { return none(); };
+        if is_some(found) { return found; }
+    }
+    none()
+}
+
+// The parent reader supplies shallow boundaries and grafts. Peel an
+// initial tag before selecting any parents. A stored parent must name
+// a commit directly, never a second implicit tag chain.
+fn _revision_root(text expression, bool require_commit, fn(text) -> result<option<bytes>> lookup,
+                  fn(bytes,bool) -> option<(bytes,bytes)> peel,
+                  mut fn(bytes) -> option<list<bytes>> parents) -> option<bytes> {
+    let plan = _revision_plan(expression)?;
+    if plan.tree && require_commit { return none(); }
+    let origin = _revision_base(plan.name,lookup)?;
+    let (tip,root) = peel(origin,require_commit || plan.commit)?;
+    if list_len(plan.parents)==0 { return some(root); }
+    let mut id = tip;
+    for pos in plan.parents {
+        let links = parents(id)?;
+        if pos>list_len(links) { return none(); }
+        id=links[pos-1];
+    }
+    let (target,tree) = peel(id,true)?;
+    if target!=id { return none(); }
+    some(tree)
+}

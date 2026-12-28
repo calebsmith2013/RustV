@@ -94,6 +94,9 @@ mod host {
     // Verify that the requested revision resolves to a commit.
     pub(super) fn rv_check_commit(PathBuf root, text revision) -> result<(), text> {
         let repo = open_repository(&root).map_err(|e| e.to_string())?;
+        if let ok(odb) = repo.odb() {
+            if repo.revision_root(&odb, &revision, true).is_some() { return ok(()); }
+        }
         if let ok(object) = repo.revparse_single(&revision) {
             object
                 .check_commit(&repo)
