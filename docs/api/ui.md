@@ -952,6 +952,74 @@ Return a preview with the candidate substituted for the original selection. Its 
 
 Replace the selected text with a completed conversion and collapse the selection after it. Empty text cancels. Reject excess text instead of clipping it. If the form, focus or selection differs from the original, or a pointer owns capture, discard the pending conversion. Numeric and date editors accept a draft for later validation. Retire the token after use.
 
+## Preview a conversion in a form
+
+An input method can send multiple provisional spellings before the
+user accepts a conversion. Show those updates in the field, then
+record just the accepted edit in the undo history. In this example
+the draft keeps its first city until confirmation.
+
+```rustv playground
+use std forms;
+use std layout;
+use std ui;
+
+fn main() -> result<unit> {
+    let data = forms.create([forms.input("place", "Place", "東京", 10)])?;
+    let field = ui.control("place", layout.Rect(0, 0, 150, 32));
+    let base = ui.focus(ui.panel(data, [field])?, some("place"))?;
+    let selected = ui.select_range(base, 2, 0)?;
+    let panel = ui.panel_preedit(selected, "なら", 0, 2)?;
+    let active = option_ok_or(ui.pending_composition(panel), "no preview")?;
+    print(ui.composition_line(active).value);
+    print(forms.value(ui.model(panel), "place")?);
+
+    let view = ui.view_preedit(ui.view(panel, [])?, "ならし", 0, 3)?;
+    let shown = ui.lines(ui.view_panel(view), "place", 12, 1)?;
+    print(shown[0].value);
+    let mut confirm = ui.key(ui.Key::Enter);
+    confirm.committed = "奈良市";
+    let saved = ui.view_step(view, confirm)?;
+    print(forms.value(ui.model(ui.view_panel(saved)), "place")?);
+    ok(())
+}
+```
+
+```text
+なら
+東京
+ならし
+奈良市
+```
+
+### `ui.panel_preedit`
+
+Show a candidate in the focused editor. The anchor and caret are Unicode
+scalar offsets in the candidate. Both can move independently. Cancel with
+`panel_preedit(panel, "", 0, 0)`. A preview changes the text returned by
+`ui.lines`. The form, its validation messages and the selection returned
+by `ui.selection` still describe the saved draft.
+
+When a conversion arrives, send its text in the event's `committed` field
+to `ui.step`. If Return arrives in that event, the text is accepted once
+and the form stays open. An overlong conversion returns an error. While
+a candidate is visible, the input method owns cursor and editing keys.
+Tab, loss of focus, pointer selection and an explicit selection change
+retire the preview.
+
+### `ui.view_preedit`
+
+Apply the same update to a view, keeping each pane's current scroll
+offset. A pending conversion survives `ui.resize_form`. Use
+`ui.view_step` for the completed text. Send an empty preview on
+cancellation, even if the editor no longer has focus.
+
+### `ui.pending_composition`
+
+Get the current composition from a panel or from `ui.view_panel(view)`.
+Use `ui.composition_span` to locate the provisional spelling for an
+underline. The result is empty after commit or cancellation.
+
 ## Describe a panel to assistive technology
 
 Send a platform bridge the controls in tab order. Rebuild its state when a panel changes. Hover alone produces no change. The application decides which platform events to announce.

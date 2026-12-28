@@ -315,10 +315,15 @@ Replay `0` to check the dialog and command limits in `core/ui/ui_overlay.rv`.
 
 Build the [Lantern SDK](lantern.md), test `examples/lantern/print_studio.rv`, then run it with `RUSTV_LANTERN_REPLAY=examples/lantern/print_studio.json` and a fresh `RUSTV_LANTERN_PREVIEW_FILE`. Expect `Saved Morning ferry / 12 prints` in isolated storage. Use the [web export](../docs/lantern.md#build-a-form-with-a-live-preview) to check the same recording. Rebuild the frontend before regenerating capabilities when a new helper imports a new standard module.
 
-`core/ui/ui_input.rv` separates an input method's provisional string
-from the panel. The token compares the focus, draft and selection before
-a single commit. Retire it on blur or cancellation even if an old state
-later returns. The accessible control list includes current draft
+In `core/ui/ui_input.rv`, `panel_preedit` and `view_preedit` keep the
+candidate and the original line in the panel. Keep the complete form
+out of that private record. Restore a token only when the field, draft
+and selection match. `lines` renders the candidate. `selection` keeps
+returning the original draft. A conversion and Return often arrive
+together, so `_keyboard` commits before checking for the default button.
+Resize retains a preview. Retire it on blur, pointer selection or
+cancellation. See `test_ui_preedit_delivery` in
+`tests/contracts/stdlib/ui_input.rv`. The accessible control list includes current draft
 values, so keep it inside the bridge. Platform event and screen-reader
 bindings are separate work. The manual shows how to record one commit
 in `history`. Recheck with `python3 tools/contracts.py stdlib.ui_input stdlib.forms_review --stage 2`.

@@ -74,6 +74,7 @@ fn resize_form(View previous, Display d) -> result<View> {
     p.focus = old.focus;
     p.anchor = old.anchor;
     p.caret = old.caret;
+    p.preview = old.preview;
     let mut view = _form_column(p,state)?;
     if let some(before) = viewport(previous,"@fields") {
         view = _refresh(_move(view,0,0,before.window.y));

@@ -20,6 +20,7 @@ fn select_range(mut Panel p, int anchor, int caret) -> result<Panel> {
     if p.capture != "" || anchor > n || caret > n {
         return err("selection unavailable or outside the field");
     }
+    p.preview = none();
     p.anchor = anchor;
     p.caret = caret;
     p.action = "";
@@ -76,6 +77,42 @@ fn composition_line(Composition state) -> editing.Line {
         range.anchor + part.anchor, range.anchor + part.caret)
 }
 
+// Present an IME update on the focused editor. An empty update cancels
+// the preview without touching the draft or requiring the old focus.
+fn panel_preedit(mut Panel p, text value, int anchor, int caret) -> result<Panel> {
+    if value == "" {
+        if anchor != 0 || caret != 0 { return err("invalid candidate selection"); }
+        p.preview = none();
+        return ok(p);
+    }
+    let state = preedit(compose(p)?,value,anchor,caret)?;
+    let original = state.original;
+    p.preview = some(_Preedit(state.name,original.value,original.anchor,original.caret,
+        value,anchor,caret));
+    p.action = "";
+    ok(p)
+}
+
+// Present a candidate inside a clipped or scrolling form. Keep the pane
+// offsets and the selection in the underlying draft unchanged.
+fn view_preedit(mut View v, text value, int anchor, int caret) -> result<View> {
+    v.panel = panel_preedit(v.panel,value,anchor,caret)?;
+    ok(v)
+}
+
+// Restore a composition only while its original selection still owns
+// the focus. A later edit must never inherit a stale candidate.
+fn pending_composition(Panel p) -> option<Composition> {
+    let some(edit) = p.preview else { return none(); };
+    if p.focus != edit.name || p.anchor != edit.anchor || p.caret != edit.caret {
+        return none();
+    }
+    let ok(state) = compose(p) else { return none(); };
+    if state.original.value != edit.original { return none(); }
+    let ok(updated) = preedit(state,edit.value,edit.left,edit.right) else { return none(); };
+    some(updated)
+}
+
 // Accept one conversion if the form, focus and selection are still current.
 // An empty conversion cancels. A failed conversion leaves the caller's panel intact.
 fn commit_composition(mut Panel p, Composition state, text committed) -> result<Panel> {
@@ -83,6 +120,7 @@ fn commit_composition(mut Panel p, Composition state, text committed) -> result<
        p.anchor != state.original.anchor || p.caret != state.original.caret {
         return err("composition belongs to an earlier edit");
     }
+    p.preview = none();
     if committed == "" { return ok(p); }
     let count = _ime_length(committed)?;
     let range = editing.ordered(state.original);

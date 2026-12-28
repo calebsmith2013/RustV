@@ -4,6 +4,7 @@ use std test;
 use std layout;
 use std forms;
 use std editing;
+use std text;
 
 fn input_panel() -> result<u.Panel> {
     let data = forms.create([
@@ -21,6 +22,46 @@ fn input_panel() -> result<u.Panel> {
 
 fn input_coordinates(editing.Line line) -> (text, int, int) {
     (line.value, line.anchor, line.caret)
+}
+
+// A visible input-method candidate stays outside the draft. Deliver a
+// conversion alongside Return to catch duplicate text and stray submits.
+fn test_ui_preedit_delivery() -> result<unit> {
+    let editor = u.select_range(u.focus(input_panel()?,some("name"))?,3,1)?;
+    let source = u.model(editor);
+    trials(|n| {
+        let candidate = ["とうきょう","🌱春","e\u{301}té","אבג"][n%4];
+        let size = text.char_count(candidate);
+        let index = (n / 4) % (size + 1);
+        let p = u.panel_preedit(editor,candidate,size,index)?;
+        let state = option_ok_or(u.pending_composition(p),"missing preview")?;
+        test.equal(u.composition_span(state),(1,1+size));
+        let line = u.lines(p,"name",24,1)?[0];
+        test.equal(line.value,"a"+candidate+"z");
+        test.equal((line.left,line.right,line.caret),(1+index,1+size,some(1+index)));
+        test.equal(u.model(p),source);
+        test.equal(input_coordinates(option_ok_or(u.selection(p),"lost draft")?),("aΩ🌱z",3,1));
+        test.equal(u.step(p,u.key(u.Key::Backspace))?,p);
+        test.equal(u.step(p,u.key(u.Key::Enter))?,p);
+        let cleared = u.panel_preedit(p,"",0,0)?;
+        test.equal(cleared,editor);
+        test.expect(is_none(u.pending_composition(u.step(p,u.key(u.Key::Tab))?)),"preview changed focus");
+        test.expect(is_none(u.pending_composition(u.select_range(p,1,1)?)),"stale selection");
+        test.expect(is_err(u.panel_preedit(p,candidate,0,size+1)),"invalid scalar offset");
+        test.expect(is_err(u.panel_preedit(p,"",1,0)),"invalid cancellation");
+        test.expect(is_err(u.step(p,u.typing("four"))),"overlong commit");
+        let mut commit = u.key(u.Key::Enter);
+        commit.committed = "東京";
+        let done = u.step(p,commit)?;
+        test.equal(forms.value(u.model(done),"name")?,"a東京z");
+        test.equal(u.action(done),none());
+        test.expect(is_none(u.pending_composition(done)),"preview survived commit");
+        let v = u.view_preedit(u.view(editor,[])?,candidate,size,index)?;
+        test.equal(u.view_panel(v),p);
+        test.equal(u.view_panel(u.view_step(v,commit)?),done);
+        test.equal(u.view_panel(u.view_preedit(v,"",0,0)?),editor);
+        ok(())
+    })
 }
 
 fn test_ui_candidate() -> result<unit> {
@@ -427,7 +468,14 @@ fn test_ui_display_reflow() -> result<unit> {
         test.equal(u.placements(fresh),u.placements(reflow));
         test.equal(u.viewport(fresh,"@fields"),u.viewport(reflow,"@fields"));
         test.equal(u.model(u.view_panel(fresh)),forms.instantiate(plan));
-        let changed = u.resize_form(zoomed,d)?;
+        let pending = u.view_preedit(zoomed,"Apr🌱",3,4)?;
+        let resized = u.resize_form(pending,d)?;
+        let draft = u.view_panel(resized);
+        let edit = option_ok_or(u.pending_composition(draft),"resize cancelled preedit")?;
+        test.equal(u.composition_line(edit).value,"Apr🌱");
+        test.equal(u.model(draft),u.model(p));
+        let changed = u.view_preedit(resized,"",0,0)?;
+        test.equal(changed,u.resize_form(zoomed,d)?);
         let active = u.view_panel(changed);
         test.equal(u.model(active),u.model(p));
         test.equal(input_coordinates(option_ok_or(u.selection(active),"missing selection")?),input_coordinates(before));

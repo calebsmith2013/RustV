@@ -19,6 +19,7 @@ Build a point-and-click panel. Import with `use std ui;`.
 | Fit a menu to a small window | `ui.layers`, `ui.set_front`, `ui.close_dialog` |
 | Pan and zoom a canvas | `ui.canvas`, `ui.fit_canvas`, `ui.projection` |
 | Resize two panes | `ui.split`, `ui.split_parts`, `ui.split_move` |
+| [Show provisional input](../../docs/api/ui.md#preview-a-conversion-in-a-form) | `ui.panel_preedit`, `ui.view_preedit`, `ui.pending_composition` |
 | Compose a word and undo it once | `ui.compose`, `ui.preedit`, `ui.commit_composition` |
 | Describe a panel to assistive technology | `ui.accessibility`, `ui.access_changes`, `ui.focus_issue` |
 

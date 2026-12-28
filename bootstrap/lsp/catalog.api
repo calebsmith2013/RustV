@@ -3407,6 +3407,8 @@ args	ui.motion_duration	d	millis
 args	ui.open_choices	d	name	width
 args	ui.open_menu	d	anchor	width	items	selected
 args	ui.panel	data	items
+args	ui.panel_preedit	p	value	anchor	caret
+args	ui.pending_composition	p
 args	ui.placements	v
 args	ui.pointer	x	y	pressed	down	released
 args	ui.popup	d
@@ -3438,6 +3440,7 @@ args	ui.view_hit	v	x	y
 args	ui.view_move	v	pane	x	y
 args	ui.view_page	v	horizontal	back
 args	ui.view_panel	v
+args	ui.view_preedit	v	value	anchor	caret
 args	ui.view_replace	previous	data	items	panes
 args	ui.view_scroll	v	x	y	horizontal	back	pixels
 args	ui.view_step	v	input

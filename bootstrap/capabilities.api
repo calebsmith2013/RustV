@@ -3800,6 +3800,8 @@ call	ui.motion_duration	FPSWB	-
 call	ui.open_choices	FPSWB	-
 call	ui.open_menu	FPSWB	-
 call	ui.panel	FPSWB	-
+call	ui.panel_preedit	FPSWB	-
+call	ui.pending_composition	FPSWB	-
 call	ui.placements	FPSWB	-
 call	ui.pointer	FPSWB	-
 call	ui.popup	FPSWB	-
@@ -3831,6 +3833,7 @@ call	ui.view_hit	FPSWB	-
 call	ui.view_move	FPSWB	-
 call	ui.view_page	FPSWB	-
 call	ui.view_panel	FPSWB	-
+call	ui.view_preedit	FPSWB	-
 call	ui.view_replace	FPSWB	-
 call	ui.view_scroll	FPSWB	-
 call	ui.view_step	FPSWB	-

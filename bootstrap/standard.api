@@ -3418,6 +3418,8 @@ ui	motion_duration	int	ui.Display	int
 ui	open_choices	result<ui.Desktop>	ui.Desktop	text	int
 ui	open_menu	result<ui.Desktop>	ui.Desktop	layout.Rect	int	list<ui.Command>	option<text>
 ui	panel	result<ui.Panel>	forms.Form	list<ui.Control>
+ui	panel_preedit	result<ui.Panel>	ui.Panel	text	int	int
+ui	pending_composition	option<ui.Composition>	ui.Panel
 ui	placements	list<ui.Placement>	ui.View
 ui	pointer	ui.Event	int	int	bool	bool	bool
 ui	popup	option<ui.Menu>	ui.Desktop
@@ -3449,6 +3451,7 @@ ui	view_hit	option<text>	ui.View	int	int
 ui	view_move	result<ui.View>	ui.View	text	int	int
 ui	view_page	ui.View	ui.View	bool	bool
 ui	view_panel	ui.Panel	ui.View
+ui	view_preedit	result<ui.View>	ui.View	text	int	int
 ui	view_replace	result<ui.View>	ui.View	forms.Form	list<ui.Control>	list<ui.Pane>
 ui	view_scroll	ui.View	ui.View	int	int	bool	bool	int
 ui	view_step	result<ui.View>	ui.View	ui.Event
