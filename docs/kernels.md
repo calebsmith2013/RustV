@@ -613,6 +613,32 @@ buffers example under QEMU. The file example returns status 31 and
 trace `EK`. It uses the kernel workspace only. Nothing persists on
 the EFI volume after a reboot.
 
+## Mount three filesystems
+
+[Mounted files](../examples/os/mounted_files.rv) gives a kernel one
+[path interface](api/native.md#mount-boot-fat-and-ram-files) to three
+volumes. The boot archive contains a file named `mode` with the five
+bytes `quiet` and a FAT image named `store.img`. The FAT file
+`Settings/Room mode.txt` contains the seven bytes `verbose`.
+The guest reads them as `/boot/mode` and `/disk/Settings/Room mode.txt`.
+It publishes a replacement under `/run/mode` in a private RAM volume.
+The old reader keeps its original contents. Both source files stay intact.
+
+Run `make check-os-standalone` on an x86-64 Linux host with QEMU and
+OVMF. The [test driver](../tests/programs/kernel/uefi_qemu.rv) creates
+the checksummed archive and FAT image with `std initrd` and `std fat`,
+boots with paging and a 64 KiB stack and expects status 43 with trace
+`EPK`. To reuse a prepared archive named `settings.cpio`, run
+
+```sh
+build/rustv-os examples/os/mounted_files.rv --emulator --paging \
+    --stack 65536 -r settings.cpio -o build/settings.efi
+```
+
+This example serves an in-memory disk image. Use the
+[sector reader](api/native.md#stream-a-fat-file-from-disk) to fetch
+data from a drive that exceeds the available memory.
+
 ## Read a VirtIO disk
 
 The [file reader](../examples/os/disk_file.rv) can open the same GPT partition and FAT file over either ATA or a transitional VirtIO block device. Compile the VirtIO entry and attach the EFI volume as a modern-only device so the guest probes just the data disk.

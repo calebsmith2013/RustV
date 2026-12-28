@@ -3614,6 +3614,23 @@ A snapshot of `int size`, `bool directory` and `bool linked` for an open file or
 
 A directory cursor and a name written into caller storage. Read `int next`, `int name_bytes`, `int size`, `bool directory` and `bool done`. Stop before reading the name when `done` is true.
 
+### `native.VfsPath`
+
+A [mounted path](api/native.md#mount-boot-fat-and-ram-files) has an
+`int volume`, two byte positions `int offset` and `int leaf`, and an
+`int depth` below the mount. Keep the original path for those offsets.
+
+### `native.VfsInfo`
+
+Read `int volume`, `int size`, `bool directory` and `bool writable`.
+Directories report zero size. Only the RAM mount accepts updates.
+
+### `native.VfsEntry`
+
+Read `int volume`, `int next`, `int name_bytes`, `int size`,
+`bool directory` and `bool done`. Stop when done. Otherwise read the name
+from the start of the output buffer and pass the next cursor back.
+
 ### `native.VirtioQueue`
 
 Byte offsets `int available`, `int used`, `int header` and `int payload` in a [split queue](api/native.md#read-a-virtio-block-queue). `int bytes` includes the requested payload. Use the layout returned by `native.virtio_queue`.

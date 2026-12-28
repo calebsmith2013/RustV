@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+// Keep disabled labels, near matches and ambiguous names outside the
+// routing table. Depth is measured below the selected mount.
+export fn test_kernel_vfs_routes(int n, native.View data, native.Buffer out,
+        native.Buffer work, native.Buffer report) -> int {
+    let labels = b"start:sd:state";
+    if !native.equal(native.vfs_name(labels,1),b"start") ||
+            !native.equal(native.vfs_name(labels,2),b"sd") ||
+            !native.equal(native.vfs_name(labels,3),b"state") ||
+            native.length(native.vfs_name(labels,4))!=0 ||
+            native.length(native.vfs_name(b"start::state",2))!=0 ||
+            native.length(native.vfs_name(b"start:sd:start",2))!=0 ||
+            native.vfs_path(labels,b"/")!=some(native.VfsPath(0,1,1,0)) ||
+            native.vfs_path(labels,b"/start")!=some(native.VfsPath(1,6,6,0)) ||
+            native.vfs_path(labels,b"/sd/notes")!=some(native.VfsPath(2,4,4,1)) ||
+            native.vfs_path(labels,b"/state/etc/mode")!=some(native.VfsPath(3,7,11,2)) ||
+            native.vfs_path(hex"3a3ae99baa",hex"2fe99baa2f78")!=some(native.VfsPath(3,5,5,1)) {
+        return violation(report,b"mount labels or positions");
+    }
+    if is_some(native.vfs_path(b"::",b"/")) ||
+            is_some(native.vfs_path(b"boot:disk",b"/boot")) ||
+            is_some(native.vfs_path(b"boot:disk:tmp:",b"/boot")) ||
+            is_some(native.vfs_path(b"boot:disk:boot",b"/disk")) ||
+            is_some(native.vfs_path(b"boot:../d:tmp",b"/tmp")) ||
+            is_some(native.vfs_path(b":.:tmp",b"/tmp")) ||
+            is_some(native.vfs_path(labels,b"start")) ||
+            is_some(native.vfs_path(labels,b"/startled")) ||
+            is_some(native.vfs_path(labels,b"//state")) ||
+            is_some(native.vfs_path(labels,b"/sd/")) ||
+            is_some(native.vfs_path(labels,b"/start/a//b")) ||
+            is_some(native.vfs_path(labels,b"/state/../start")) ||
+            is_some(native.vfs_path(labels,b"/state/a/./b")) ||
+            is_some(native.vfs_path(labels,b"/state/a\\b")) ||
+            is_some(native.vfs_path(labels,b"/state/a\0b")) ||
+            is_some(native.vfs_path(labels,hex"2f73642fc080")) {
+        return violation(report,b"invalid path accepted");
+    }
+    let depth = 1+n%70;
+    native.copy(out,0,b"/state",0,6);
+    for i in 0..depth { native.copy(out,6+2*i,b"/x",0,2); }
+    let path = native.slice(native.view(out),0,6+depth*2);
+    let found = native.vfs_path(labels,path);
+    if depth<=64 {
+        if found!=some(native.VfsPath(3,7,5+2*depth,depth)) { return violation(report,b"component count"); }
+    } else if is_some(found) { return violation(report,b"too deep"); }
+    let size = 60+n%8;
+    native.fill_u8(out,0,size,97);
+    native.copy(out,size,b"::log",0,5);
+    let names = native.slice(native.view(out),0,size+5);
+    if is_some(native.vfs_path(names,b"/log"))!=(size<=63) { return violation(report,b"mount width"); }
+    let count = n%5;
+    let visible = native.vfs_next(b"start::state",b"",b"",b"",b"/",count,work,native.region(out,0,0));
+    if count==0 {
+        if visible!=some(native.VfsEntry(1,1,5,0,true,false)) { return violation(report,b"first root"); }
+    } else if count<3 {
+        if visible!=some(native.VfsEntry(3,3,5,0,true,false)) ||
+                !native.equal(native.slice(native.view(work),0,5),b"state") { return violation(report,b"skip disabled"); }
+    } else if count==3 {
+        if visible!=some(native.VfsEntry(0,3,0,0,false,true)) { return violation(report,b"end"); }
+    } else if is_some(visible) { return violation(report,b"oversize cursor"); }
+    0
+}
+
+// A checksum archive has a conventional root, two siblings under an
+// implicit directory, one top-level file and a trailer.
+export fn test_kernel_vfs_archive(int n, native.View data, native.Buffer out,
+        native.Buffer work, native.Buffer report) -> int {
+    native.copy(out,0,b"07070200000001000041ed0000000000000000000000010000000000000000000000000000000000000000000000000000000200000000.\0",0,112);
+    native.copy(out,112,b"07070200000002000081a40000000000000000000000010000000000000003000000000000000000000000000000000000000600000126cfg/a\0abc\0",0,120);
+    native.copy(out,232,b"07070200000003000081a4000000000000000000000001000000000000000300000000000000000000000000000000000000060000012fcfg/b\0def\0",0,120);
+    native.copy(out,352,b"07070200000004000081a40000000000000000000000010000000000000003000000000000000000000000000000000000000400000137map\0\0\0end\0",0,120);
+    native.copy(out,472,b"07070200000005000000000000000000000000000000010000000000000000000000000000000000000000000000000000000b00000000TRAILER!!!\0\0\0\0",0,124);
+    let image = native.slice(native.view(out),0,596);
+    let space = b"boot::ram";
+    let empty = native.region(out,0,0);
+    let item = b"/boot/cfg/b";
+    let folder = b"/boot/cfg";
+    let read = native.region(work,5,11);
+    native.fill_u8(work,0,32,0xa5);
+    if native.vfs_info(space,image,b"",b"",b"/",empty)!=some(native.VfsInfo(0,0,true,false)) ||
+            native.vfs_info(space,image,b"",b"",b"/boot",empty)!=some(native.VfsInfo(1,0,true,false)) ||
+            native.vfs_info(space,image,b"",b"",folder,empty)!=some(native.VfsInfo(1,0,true,false)) ||
+            native.vfs_info(space,image,b"",b"",item,empty)!=some(native.VfsInfo(1,3,false,false)) ||
+            is_some(native.vfs_info(space,image,b"",b"",b"/boot/cf",empty)) ||
+            is_some(native.vfs_info(space,image,b"",b"",b"/boot/cfg/B",empty)) {
+        return violation(report,b"boot namespace");
+    }
+    let at = n%5;
+    let got = native.vfs_read(space,image,b"",b"",item,at,read,empty);
+    if at<=3 {
+        if got!=some(3-at) || !native.equal(native.slice(native.view(read),0,3-at),
+                native.slice(b"def",at,3-at)) { return violation(report,b"short archive read"); }
+    } else if is_some(got) { return violation(report,b"past archive end"); }
+    let copied = if at<3 { 3-at } else { 0 };
+    if native.u8(native.view(work),4)!=0xa5 || native.u8(native.view(read),copied)!=0xa5 ||
+            is_some(native.vfs_read(space,image,b"",b"",folder,0,read,empty)) ||
+            is_some(native.vfs_read(space,image,b"",b"",item,0,out,empty)) ||
+            is_some(native.vfs_read(space,image,b"",native.view(read),item,0,read,empty)) {
+        return violation(report,b"archive destination");
+    }
+    if native.vfs_next(space,image,b"",b"",b"/boot",0,read,empty)!=some(native.VfsEntry(1,2,3,0,true,false)) ||
+            !native.equal(native.slice(native.view(read),0,3),b"cfg") ||
+            native.vfs_next(space,image,b"",b"",b"/boot",2,read,empty)!=some(native.VfsEntry(1,4,3,3,false,false)) ||
+            !native.equal(native.slice(native.view(read),0,3),b"map") ||
+            native.vfs_next(space,image,b"",b"",b"/boot",4,read,empty)!=some(native.VfsEntry(1,4,0,0,false,true)) ||
+            native.vfs_next(space,image,b"",b"",folder,2,read,empty)!=some(native.VfsEntry(1,3,1,3,false,false)) ||
+            native.u8(native.view(read),0)!=98 ||
+            is_some(native.vfs_next(space,image,b"",b"",folder,5,read,empty)) ||
+            is_some(native.vfs_next(space,image,b"",b"",item,0,read,empty)) {
+        return violation(report,b"implicit directory or resume");
+    }
+    // Damage an unrelated file. A partial archive must not become visible.
+    native.put_u8(out,112+116+n%3,0);
+    if is_some(native.vfs_info(space,image,b"",b"",item,empty)) ||
+            is_some(native.vfs_read(space,image,b"",b"",item,0,read,empty)) ||
+            is_some(native.vfs_next(space,image,b"",b"",folder,0,read,empty)) ||
+            native.u8(native.view(read),0)!=98 { return violation(report,b"invalid checksum"); }
+    0
+}
+
+// Keep exactly two tickets open while reading and replacing by path.
+// Verify the old reader, the new name and failure atomicity independently.
+export fn test_kernel_vfs_updates(int n, native.View data, native.Buffer out,
+        native.Buffer work, native.Buffer report) -> int {
+    let some(size) = native.ram_bytes(5,2,64) else { return violation(report,b"size"); };
+    let state = native.region(out,0,size);
+    let live = native.view(state);
+    let space = b"boot:sd:tmp";
+    let target = b"/tmp/cfg/mode";
+    let pending = b"/tmp/update";
+    let empty = native.region(work,0,0);
+    let read = native.region(work,2000,128);
+    native.fill_u8(state,0,size,0);
+    if !native.ram_init(state,5,2,64,1+n%100) { return violation(report,b"format"); }
+    let some(folder) = native.vfs_create(space,state,b"/tmp/cfg",true) else { return violation(report,b"folder"); };
+    if !native.ram_close(state,folder) { return violation(report,b"close folder"); }
+    let some(old) = native.vfs_create(space,state,target,false) else { return violation(report,b"old"); };
+    let some(next) = native.vfs_create(space,state,pending,false) else { return violation(report,b"new"); };
+    let at = n%60;
+    if !native.ram_write(state,old,0,b"first") || !native.ram_write(state,next,at,b"next") ||
+            !native.copy(work,0,live,0,size) { return violation(report,b"contents"); }
+    if is_some(native.vfs_edit(space,state,target)) ||
+            is_some(native.vfs_create(space,state,b"/tmp/busy",false)) ||
+            is_some(native.vfs_create(space,state,b"/boot/missing",false)) ||
+            native.vfs_replace(space,state,pending,b"/sd/cfg/mode") ||
+            native.vfs_replace(space,state,b"/boot/mode",target) ||
+            native.vfs_replace(space,state,b"/tmp/cfg",pending) ||
+            native.vfs_replace(space,state,pending,b"/tmp/missing/name") ||
+            native.vfs_move(space,state,pending,target) ||
+            native.vfs_move(space,state,b"/tmp/cfg",b"/tmp/cfg/sub") ||
+            native.vfs_remove(space,state,b"/tmp/cfg") ||
+            native.vfs_remove(space,state,b"/tmp") ||
+            native.vfs_remove(space,state,b"/sd/x") ||
+            is_some(native.vfs_read(space,b"",b"",live,target,0,state,empty)) {
+        return violation(report,b"rejected mount operation");
+    }
+    if native.vfs_info(space,b"",b"",live,target,empty)!=some(native.VfsInfo(3,5,false,true)) ||
+            native.vfs_next(space,b"",b"",live,b"/tmp/cfg",0,read,empty)!=some(native.VfsEntry(3,2,4,5,false,false)) ||
+            !native.equal(native.slice(native.view(read),0,4),b"mode") ||
+            native.vfs_read(space,b"",b"",live,target,0,read,empty)!=some(5) ||
+            !native.equal(native.slice(native.view(read),0,5),b"first") ||
+            !native.equal(live,native.slice(native.view(work),0,size)) {
+        return violation(report,b"reads or failed edits changed state");
+    }
+    if !native.vfs_replace(space,state,pending,target) ||
+            native.ram_info(live,old)!=some(native.RamInfo(5,false,false)) ||
+            is_some(native.vfs_info(space,b"",b"",live,pending,empty)) ||
+            native.vfs_read(space,b"",b"",live,target,at,read,empty)!=some(4) ||
+            !native.equal(native.slice(native.view(read),0,4),b"next") ||
+            native.ram_read(live,old,0,read)!=some(5) ||
+            !native.equal(native.slice(native.view(read),0,5),b"first") ||
+            !native.ram_close(state,old) || !native.ram_close(state,next) {
+        return violation(report,b"replacement visibility");
+    }
+    if !native.vfs_move(space,state,target,b"/tmp/latest") ||
+            is_some(native.vfs_edit(space,state,b"/boot/latest")) ||
+            is_some(native.vfs_create(space,state,b"/sd/no",true)) ||
+            is_some(native.vfs_create(space,state,b"/tmp/latest/a",false)) ||
+            is_some(native.vfs_edit(space,state,b"/tmp/../sd/no")) ||
+            !native.vfs_remove(space,state,b"/tmp/cfg") {
+        return violation(report,b"move or wrong parent");
+    }
+    let some(reader) = native.vfs_edit(space,state,b"/tmp/latest") else { return violation(report,b"reopen"); };
+    if !native.vfs_remove(space,state,b"/tmp/latest") ||
+            is_some(native.vfs_edit(space,state,b"/tmp/latest")) ||
+            native.ram_read(live,reader,at,read)!=some(4) ||
+            !native.equal(native.slice(native.view(read),0,4),b"next") ||
+            !native.ram_close(state,reader) { return violation(report,b"unlink"); }
+    // The delimiter belongs to the mount table only. Every directory
+    // entry written through the VFS must be addressable by that name.
+    let path = b"/tmp/x:y";
+    let some(colon) = native.vfs_create(space,state,path,false) else { return violation(report,b"colon in file name"); };
+    if !native.ram_write(state,colon,0,b"xy") || !native.ram_close(state,colon) ||
+            native.vfs_next(space,b"",b"",live,b"/tmp",0,read,empty)!=some(native.VfsEntry(3,1,3,2,false,false)) ||
+            !native.equal(native.slice(native.view(read),0,3),b"x:y") ||
+            native.vfs_read(space,b"",b"",live,path,0,read,empty)!=some(2) ||
+            !native.equal(native.slice(native.view(read),0,2),b"xy") {
+        return violation(report,b"child name lookup");
+    }
+    let some(again) = native.vfs_edit(space,state,path) else { return violation(report,b"colon reopen"); };
+    if !native.ram_close(state,again) || !native.vfs_remove(space,state,path) {
+        return violation(report,b"colon removal");
+    }
+    0
+}

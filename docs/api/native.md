@@ -2992,6 +2992,151 @@ Release one open ticket. Copies of that handle become stale together.
 Independent opens keep their own tickets. Closing the last handle to
 an unlinked file clears the node and payload before reuse.
 
+## Mount boot, FAT and RAM files
+
+Give a [kernel](../kernels.md#mount-three-filesystems) one absolute
+path space. The labels in `b"boot:disk:run"` select the CPIO archive,
+the FAT image and a private RAM tree in that order. The same code can
+read `/boot/mode`, `/disk/Settings/Room mode.txt` and `/run/mode`.
+No mount operation reads a host path or writes to a disk.
+
+Omit a volume with an empty field and pass `b""` for its image.
+Keep at least one label. Each nonempty label must be distinct and use
+1 to 63 UTF-8 bytes, with no colon. Label matching is case-sensitive.
+The root lists configured mounts even if the supplied images are
+unavailable. The first lookup on a mount checks its backing storage.
+
+In the example only RAM is enabled. Start with fresh memory and a
+separate output buffer. A zero return leaves `fern` in the first four
+bytes of the output. Discard the workspace after the call.
+
+```rustv
+use native;
+
+// A fresh 608-byte workspace and four bytes of output suffice.
+export fn save_note(native.Buffer memory, native.Buffer out) -> int {
+    let labels = b"::tmp";
+    let some(size) = native.ram_bytes(2,2,64) else { return 1; };
+    if native.capacity(memory)<size || native.capacity(out)<4 ||
+            native.overlaps(native.view(memory),native.view(out)) { return 2; }
+    let ram = native.region(memory,0,size);
+    let tree = native.view(ram);
+    let scratch = native.region(out,0,0);
+    native.fill_u8(ram,0,48,0);
+    if !native.ram_init(ram,2,2,64,1) { return 3; }
+    if !native.equal(native.vfs_name(labels,3),b"tmp") ||
+            native.vfs_path(labels,b"/tmp/note")!=some(native.VfsPath(3,5,5,1)) {
+        return 4;
+    }
+    let some(file) = native.vfs_create(labels,ram,b"/tmp/new",false) else { return 5; };
+    if !native.ram_write(ram,file,0,b"fern") || !native.ram_close(ram,file) ||
+            !native.vfs_move(labels,ram,b"/tmp/new",b"/tmp/draft") ||
+            !native.vfs_replace(labels,ram,b"/tmp/draft",b"/tmp/note") { return 6; }
+    if native.vfs_info(labels,b"",b"",tree,b"/tmp/note",scratch)!=
+            some(native.VfsInfo(3,4,false,true)) { return 7; }
+    if native.vfs_next(labels,b"",b"",tree,b"/tmp",0,out,scratch)!=
+            some(native.VfsEntry(3,1,4,4,false,false)) { return 8; }
+    let some(reader) = native.vfs_edit(labels,ram,b"/tmp/note") else { return 9; };
+    if native.vfs_read(labels,b"",b"",tree,b"/tmp/note",0,out,scratch)!=some(4) ||
+            !native.vfs_remove(labels,ram,b"/tmp/note") ||
+            !native.ram_close(ram,reader) { return 10; }
+    0
+}
+```
+
+### `native.VfsPath`
+
+A checked path split. `volume` is 0 for the virtual root, 1 for the
+archive, 2 for FAT and 3 for RAM. `offset` and `leaf` are byte positions
+in the original path, marking the first relative component and the last
+component. Both equal the path length at a root. `depth` counts components
+below the mount.
+
+### `native.VfsInfo`
+
+The volume, file size, directory flag and whether this volume supports
+writes. A directory reports zero size. A writable volume may still be full.
+
+### `native.VfsEntry`
+
+The volume of a child, next cursor, byte count of its name, size,
+directory flag and end marker. Ignore the name buffer when `done` is true.
+
+### `native.vfs_name`
+
+Borrow the configured label for a volume number, without a slash. An
+invalid table, a disabled slot or an unknown volume gives an empty view.
+
+### `native.vfs_path`
+
+Check the mount labels and an absolute path before accessing storage.
+Use up to 4096 bytes in total and at most 64 components below a mount.
+Each component must be valid UTF-8. Archive components use up to 255 bytes,
+FAT up to 765 and RAM up to 88. Empty components, `.`, `..`, backslashes,
+ASCII controls and DEL are invalid. Only `/` ends in a slash. The
+underlying filesystem can impose additional restrictions. A successful
+split does not imply that the file exists.
+
+### `native.vfs_info`
+
+Read metadata for an existing file, directory or root. Supply
+`native.fat_name_bytes()` bytes of separate scratch space for FAT.
+The other volumes accept empty scratch space. Keep the images unchanged
+and serialize RAM operations across each call. A read-only lookup uses
+no RAM file handles.
+
+### `native.vfs_read`
+
+Read up to the output capacity from a regular file starting at a byte
+offset. Expect a short count near the end, zero at EOF and `none()`
+past EOF or for a bad path. The output and scratch buffers must be
+separate from each other, the path, labels and all images. The scratch
+area can change on failure. FAT uses the same scratch size as
+`vfs_info`. An archive lookup validates the entire archive first.
+
+### `native.vfs_next`
+
+Start at cursor zero. Pass back `next` with the same path and unmodified
+directory until `done`. Read only the first `name_bytes` from the output.
+A short name buffer fails without changing it. The same separation and
+scratch rules as `vfs_read` apply. Mounts appear in slot order, archive
+children in first appearance order, FAT entries in directory order and
+RAM entries in node order. An implicit archive directory appears once.
+Restart after editing the directory.
+
+### `native.vfs_edit`
+
+Open an existing RAM file or directory by absolute path. Use the returned
+handle with [RAM operations](#keep-files-in-ram) and close it exactly once
+with `native.ram_close`. Keep the labels and path outside the private
+volume for every modifying operation.
+
+### `native.vfs_create`
+
+Create and open a RAM file or directory below an existing directory.
+Choose `true` for a directory. A duplicate name, full handle table or
+missing parent returns `none()`. Parent directories are never created
+implicitly.
+
+### `native.vfs_remove`
+
+Unlink a RAM file or an empty, closed RAM directory. An already open
+file remains accessible through its handles until the last close.
+
+### `native.vfs_move`
+
+Move a RAM file or directory within the same volume. A distinct target
+must be unused. Moving a directory beneath itself fails.
+
+### `native.vfs_replace`
+
+Publish a prepared RAM file by moving it to a vacant path or replacing
+a regular file in the same RAM tree. The old file stays available to
+existing readers. Both paths are checked before any edit. A mount root,
+a read-only volume, a directory or a cross-volume request fails without
+changing either path. The operation requires one owner to serialize
+access and provides no persistence across restart.
+
 ## Read a VirtIO block queue
 
 The [x64 file reader](../kernels.md#read-a-virtio-disk) uses a returning callback. The kernel gets no raw pointers. A memory-backed transport can exercise the same split-ring format by providing physical addresses as integers. Read and write multibyte fields in little-endian order on every host. This example stages a read, simulates one device completion, validates it and asks to stop. Use the block transport's DMA fences and notifications on a real device.

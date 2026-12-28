@@ -167,6 +167,21 @@ test host. Run `make check-os-standalone` for two UEFI boots. The
 [RAM example](../examples/os/ram_files.rv) checks that a reader
 opened before replacement sees its original data.
 
+## One path namespace
+
+`core/native/native_vfs.rv` validates the three slot names and each
+absolute path before entering a backend. Root listing uses configured
+labels. Archive listing includes implicit directories and ignores the
+conventional CPIO root entry. FAT owns the name scratch space. Path
+operations in `native_ramfs.rv` share checked node operations with the
+handle API so a read or failed edit never consumes a ticket. Reject
+cross-volume replacements before any destination changes.
+
+Run `python3 tools/contracts.py kernel.vfs kernel.ramfs kernel.fat kernel.initrd --stage 2 --cases 256`.
+The FAT suite supplies a fragmented disk. `make check-os-standalone`
+also boots [a three-volume kernel](../examples/os/mounted_files.rv) from
+the archive created in `tests/programs/kernel/uefi_qemu.rv`.
+
 ## Firmware snapshots
 
 `core/native/native_acpi.rv` reads borrowed ACPI tables. `core/native/native_tables.rv` uses `native.acpi_request` to validate one source and destination at a time. The collector in `examples/os/compile.rv` and the bounded copy loop in `core/uefi/uefi.rv` run after boot services exit and before page setup. The handoff uses the zero-filled 512 KiB reservation immediately before the memory map so that the existing boot header, named archive and page permissions stay compatible. The adapter permits at most 520 calls for two passes over up to 256 entries plus the root reads. A failed root or skipped child is recoverable. Only firmware ranges validated against the final map can be copied. Keep raw addresses out of the RustV pointer API.

@@ -462,6 +462,9 @@ native	TableRead	-	eq
 native	Tick	-	eq
 native	U32Buffer	-
 native	U32View	-
+native	VfsEntry	-	eq
+native	VfsInfo	-	eq
+native	VfsPath	-	eq
 native	View	-
 native	VirtioDisk	-	eq
 native	VirtioQueue	-	eq

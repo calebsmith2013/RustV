@@ -1323,8 +1323,8 @@ fn boot_filesystem(path sdk, path root, path volume, path target, path log) -> r
     boot(volume,log,true,42,"EPK")
 }
 
-// Run both workspace examples after leaving firmware. The kernels simulate
-// device registers and a file tree. QEMU provides the exit port and trace.
+// Boot the register, RAM tree and three-volume examples after leaving
+// firmware. Only the private test directory receives the generated media.
 fn device_checks(path sdk, path esp, path target, path log) -> result<unit> {
     let source = path("examples/os/device_buffers.rv");
     if command(sdk,[source,path("--emulator"),path("-o"),target])?!=0 {
@@ -1335,7 +1335,21 @@ fn device_checks(path sdk, path esp, path target, path log) -> result<unit> {
     if command(sdk,[files,path("--emulator"),path("-o"),target])?!=0 {
         return err("RAM filesystem compilation failed");
     }
-    boot(esp,log,false,31,"EK")
+    boot(esp,log,false,31,"EK")?;
+    let store = fat.build(12,128,0,17,"SETTINGS",[
+        fat.Source("Settings/Room mode.txt",false,b"verbose")
+    ])?;
+    let archive = initrd.build([
+        initrd.file("mode",b"quiet"),initrd.file("store.img",store)
+    ],true)?;
+    let media = fs.join(esp,"settings.cpio");
+    write_fixture(media,archive)?;
+    let app = path("examples/os/mounted_files.rv");
+    if command(sdk,[app,path("--emulator"),path("--paging"),path("--stack"),path("65536"),
+            path("-r"),media,path("-o"),target])?!=0 {
+        return err("mounted files compilation failed");
+    }
+    boot(esp,log,false,43,"EPK")
 }
 
 fn main() -> result<unit> {

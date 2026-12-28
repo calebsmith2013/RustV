@@ -408,6 +408,9 @@ record	native.Surface	int width	int height	int pitch	int format	int size
 record	native.Symbol	int address	int size	int offset	int line
 record	native.TableRead	int physical	int offset	int size
 record	native.Tick	bool first	bool ready	int now	int deadline	int late	int count
+record	native.VfsEntry	int volume	int next	int name_bytes	int size	bool directory	bool done
+record	native.VfsInfo	int volume	int size	bool directory	bool writable
+record	native.VfsPath	int volume	int offset	int leaf	int depth
 record	native.VirtioDisk	bool opened	int sectors	int entries	int lba	int fault
 record	native.VirtioQueue	int available	int used	int header	int payload	int bytes
 record	native.VirtioReply

@@ -2230,6 +2230,9 @@ call	native.Redirection	--S--	host
 call	native.RegisterAccess	--S--	host
 call	native.SerialEvent	--S--	host
 call	native.SerialReply	--S--	host
+call	native.VfsEntry	--S--	host
+call	native.VfsInfo	--S--	host
+call	native.VfsPath	--S--	host
 call	native.VirtioDisk	--S--	host
 call	native.VirtioQueue	--S--	host
 call	native.Writer	--S--	host
@@ -2557,6 +2560,16 @@ call	native.utf8_count	--S--	host
 call	native.utf8_previous	--S--	host
 call	native.utf8_to_utf16_index	--S--	host
 call	native.utf8_width	--S--	host
+call	native.vfs_create	--S--	host
+call	native.vfs_edit	--S--	host
+call	native.vfs_info	--S--	host
+call	native.vfs_move	--S--	host
+call	native.vfs_name	--S--	host
+call	native.vfs_next	--S--	host
+call	native.vfs_path	--S--	host
+call	native.vfs_read	--S--	host
+call	native.vfs_remove	--S--	host
+call	native.vfs_replace	--S--	host
 call	native.view	--S--	host
 call	native.virtio_complete	--S--	host
 call	native.virtio_control	--S--	host

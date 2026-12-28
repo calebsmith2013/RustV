@@ -69,6 +69,7 @@ Use `use native;` for the host buffer operations in the public guide. The freest
 | Plan a byte range on a block device | `native.block_range`, `native.block_part`, `native.block_copy` |
 | [Check device registers](../../docs/api/native.md#check-device-registers) | `native.device_register`, `native.register_access`, `native.register_write` |
 | [Track device buffers](../../docs/api/native.md#track-device-buffers) | `native.dma_plan`, `native.dma_receive`, `native.dma_finish` |
+| [Mount boot, FAT and RAM files](../../docs/api/native.md#mount-boot-fat-and-ram-files) | `native.vfs_path`, `native.vfs_read`, `native.vfs_next`, `native.vfs_replace` |
 | [Keep files in RAM](../../docs/api/native.md#keep-files-in-ram) | `native.ram_init`, `native.ram_open`, `native.ram_replace` |
 | [Read a VirtIO block queue](../../docs/api/native.md#read-a-virtio-block-queue) | `native.virtio_queue`, `native.virtio_submit`, `native.virtio_complete` |
 | Inspect an ATA device | `native.ata_identify`, `native.ata_model`, `native.ata_serial` |
@@ -90,11 +91,11 @@ For kernels, start with [native_core.rv](native_core.rv) and the [OS examples](.
 
 ## Source files
 
-[`native_acpi.rv`](native_acpi.rv) [`native_apic.rv`](native_apic.rv) [`native_ata.rv`](native_ata.rv) [`native_atlas.rv`](native_atlas.rv) [`native_blocks.rv`](native_blocks.rv) [`native_boot.rv`](native_boot.rv) [`native_dma.rv`](native_dma.rv) [`native_ramfs.rv`](native_ramfs.rv) [`native_registers.rv`](native_registers.rv) [View all sources](.)
+[`native_acpi.rv`](native_acpi.rv) [`native_apic.rv`](native_apic.rv) [`native_ata.rv`](native_ata.rv) [`native_atlas.rv`](native_atlas.rv) [`native_blocks.rv`](native_blocks.rv) [`native_boot.rv`](native_boot.rv) [`native_dma.rv`](native_dma.rv) [`native_ramfs.rv`](native_ramfs.rv) [`native_vfs.rv`](native_vfs.rv) [`native_registers.rv`](native_registers.rv) [View all sources](.)
 
 ## Tests
 
-[`kernel.clock`](../../tests/contracts/kernel/clock.rv) · [`kernel.dma`](../../tests/contracts/kernel/dma.rv) · [`kernel.ramfs`](../../tests/contracts/kernel/ramfs.rv) · [`kernel.virtio`](../../tests/contracts/kernel/virtio.rv) · [`kernel.ata`](../../tests/contracts/kernel/ata.rv) · [`kernel.atlas`](../../tests/contracts/kernel/atlas.rv)
+[`kernel.clock`](../../tests/contracts/kernel/clock.rv) · [`kernel.dma`](../../tests/contracts/kernel/dma.rv) · [`kernel.ramfs`](../../tests/contracts/kernel/ramfs.rv) · [`kernel.vfs`](../../tests/contracts/kernel/vfs.rv) · [`kernel.virtio`](../../tests/contracts/kernel/virtio.rv) · [`kernel.ata`](../../tests/contracts/kernel/ata.rv) · [`kernel.atlas`](../../tests/contracts/kernel/atlas.rv)
 
 Run from the repository root after building stage 2.
 

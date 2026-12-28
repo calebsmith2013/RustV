@@ -3663,6 +3663,9 @@ call	native.Redirection	native.Redirection	int selector	int low	int high
 call	native.RegisterAccess	native.RegisterAccess	int address	int width	bool little	bool writing	int value
 call	native.SerialEvent	native.SerialEvent	bool opened	bool more	option<int> data	int errors
 call	native.SerialReply	native.SerialReply	native.Writer output	bool more	option<int> status
+call	native.VfsEntry	native.VfsEntry	int volume	int next	int name_bytes	int size	bool directory	bool done
+call	native.VfsInfo	native.VfsInfo	int volume	int size	bool directory	bool writable
+call	native.VfsPath	native.VfsPath	int volume	int offset	int leaf	int depth
 call	native.VirtioDisk	native.VirtioDisk	bool opened	int sectors	int entries	int lba	int fault
 call	native.VirtioQueue	native.VirtioQueue	int available	int used	int header	int payload	int bytes
 call	native.Writer	native.Writer	int size	bool failed
@@ -3990,6 +3993,16 @@ call	native.utf8_count	option<int>	native.View input
 call	native.utf8_previous	option<int>	native.View input	int offset
 call	native.utf8_to_utf16_index	option<int>	native.View input	int offset
 call	native.utf8_width	int	native.View input	int offset
+call	native.vfs_create	option<native.RamHandle>	native.View mounts	native.Buffer ram	native.View path	bool directory
+call	native.vfs_edit	option<native.RamHandle>	native.View mounts	native.Buffer ram	native.View path
+call	native.vfs_info	option<native.VfsInfo>	native.View mounts	native.View archive	native.View disk	native.View ram	native.View path	native.Buffer scratch
+call	native.vfs_move	bool	native.View mounts	native.Buffer ram	native.View source	native.View target
+call	native.vfs_name	native.View	native.View mounts	int volume
+call	native.vfs_next	option<native.VfsEntry>	native.View mounts	native.View archive	native.View disk	native.View ram	native.View folder	int cursor	native.Buffer name	native.Buffer scratch
+call	native.vfs_path	option<native.VfsPath>	native.View mounts	native.View path
+call	native.vfs_read	option<int>	native.View mounts	native.View archive	native.View disk	native.View ram	native.View path	int offset	native.Buffer output	native.Buffer scratch
+call	native.vfs_remove	bool	native.View mounts	native.Buffer ram	native.View path
+call	native.vfs_replace	bool	native.View mounts	native.Buffer ram	native.View source	native.View target
 call	native.view	native.View	native.Buffer b
 call	native.virtio_complete	native.View	native.View dma	int base	int entries	int index	int lba	int count
 call	native.virtio_control	option<int>	native.VirtioDisk event	native.VirtioReply reply	native.Buffer dma	int base

@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Boot with a file named mode and a FAT image named store.img. Copy a
+// default and its replacement into RAM without modifying either source.
+use native;
+
+// Status 43 means both mounted files and the previous RAM version survived.
+fn kernel(native.Buffer video, native.View boot, native.Buffer work) -> int {
+    let mounts = b"boot:disk:run";
+    let archive = native.boot_resource(boot);
+    let some(item) = native.initrd_find(archive,b"store.img") else { return 1; };
+    let disk = native.initrd_data(archive,item);
+    let some(bytes) = native.ram_bytes(4,3,64) else { return 2; };
+    let names = native.fat_name_bytes();
+    if native.capacity(work)<bytes+names+64 { return 3; }
+    let ram = native.region(work,0,bytes);
+    let scratch = native.region(work,bytes,names);
+    let read = native.region(work,bytes+names,64);
+    let input = native.view(read);
+    let tree = native.view(ram);
+    native.fill_u8(ram,0,48,0);
+    if !native.ram_init(ram,4,3,64,1) { return 4; }
+
+    // List the top level, then read from the boot archive.
+    let some(first) = native.vfs_next(mounts,archive,disk,tree,b"/",0,read,scratch) else { return 5; };
+    if first.volume!=1 || !native.equal(native.slice(input,0,first.name_bytes),b"boot") ||
+            native.vfs_read(mounts,archive,disk,tree,b"/boot/mode",0,read,scratch)!=some(5) ||
+            !native.equal(native.slice(input,0,5),b"quiet") { return 6; }
+    let mode = b"/run/mode";
+    let some(previous) = native.vfs_create(mounts,ram,mode,false) else { return 7; };
+    if !native.ram_write(ram,previous,0,native.slice(input,0,5)) { return 8; }
+
+    // Resolve a FAT long name using the same path interface.
+    let source = b"/disk/Settings/Room mode.txt";
+    let pending = b"/run/pending";
+    if native.vfs_read(mounts,archive,disk,tree,source,0,read,scratch)!=some(7) ||
+            !native.equal(native.slice(input,0,7),b"verbose") { return 9; }
+    let some(update) = native.vfs_create(mounts,ram,pending,false) else { return 10; };
+    if !native.ram_write(ram,update,0,native.slice(input,0,7)) ||
+            !native.ram_close(ram,update) ||
+            native.vfs_replace(mounts,ram,pending,source) ||
+            !native.vfs_replace(mounts,ram,pending,mode) { return 11; }
+    if native.ram_read(tree,previous,0,read)!=some(5) ||
+            !native.equal(native.slice(input,0,5),b"quiet") ||
+            !native.ram_close(ram,previous) { return 12; }
+    if native.vfs_read(mounts,archive,disk,tree,mode,0,read,scratch)!=some(7) ||
+            !native.equal(native.slice(input,0,7),b"verbose") ||
+            native.vfs_read(mounts,archive,disk,tree,source,0,read,scratch)!=some(7) ||
+            !native.equal(native.slice(input,0,7),b"verbose") ||
+            native.vfs_read(mounts,archive,disk,tree,b"/boot/mode",0,read,scratch)!=some(5) ||
+            !native.equal(native.slice(input,0,5),b"quiet") { return 13; }
+    43
+}

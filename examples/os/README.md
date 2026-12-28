@@ -6,8 +6,10 @@
 [Device buffers](device_buffers.rv) simulates a late completion and
 out-of-order delivery in a booted kernel. [RAM files](ram_files.rv)
 replaces a settings file while an earlier reader still uses it.
+[Mounted files](mounted_files.rv) combines a boot archive, a read-only
+FAT image and RAM under [one root](../../docs/kernels.md#mount-three-filesystems).
 Run `make check-os-standalone` to build the command SDK and exercise
-both examples with QEMU.
+all three examples with QEMU.
 [Disk survey](disk_survey.rv) and [the boot card](boot_card.rv)
 exercise image handling and startup information. [Pulse](pulse.rv) uses
 [returning timer and keyboard interrupts](../../docs/kernels.md#sleep-between-interrupts)

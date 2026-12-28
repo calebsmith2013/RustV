@@ -206,6 +206,7 @@ pub(super) fn native_algorithms(slices: bool, program: &str) -> Result<String> {
         (Path::new("core/native/native_frames.rv"), include_str!("../core/native/native_frames.rv")),
         (Path::new("core/native/native_heap.rv"), include_str!("../core/native/native_heap.rv")),
         (Path::new("core/native/native_ramfs.rv"), include_str!("../core/native/native_ramfs.rv")),
+        (Path::new("core/native/native_vfs.rv"), include_str!("../core/native/native_vfs.rv")),
         (Path::new("core/initrd/cpio.rv"), include_str!("../core/initrd/cpio.rv")),
         (Path::new("core/native/native_initrd.rv"), include_str!("../core/native/native_initrd.rv")),
         (Path::new("core/native/native_paging.rv"), include_str!("../core/native/native_paging.rv")),

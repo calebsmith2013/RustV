@@ -1,0 +1,387 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A small mount namespace for freestanding programs. Names are borrowed
+// from "archive:disk:ram" in this order. An empty field omits a volume.
+use native;
+
+// Byte positions in the original absolute path. Depth excludes the mount.
+copy struct VfsPath(int volume, int offset, int leaf, int depth);
+// A virtual root and all directory entries report a size of zero.
+copy struct VfsInfo(int volume, int size, bool directory, bool writable);
+// A directory cursor belongs to one unchanged volume and directory.
+copy struct VfsEntry(int volume, int next, int name_bytes, int size, bool directory, bool done);
+// Separator positions in a validated mount specification.
+copy struct _VfsMounts(int first, int second, int size);
+// The metadata and amount read by one lookup. No caller owns the source.
+copy struct _VfsAccess(VfsInfo info, int count);
+
+// Match each complete UTF-8 component. Do not normalize a parent, a
+// second separator or an alternate separator into a different mount.
+fn _vfs_component(native.View part, int limit) -> bool {
+    let size = native.length(part);
+    if size==0 || size>limit || native.equal(part,b".") || native.equal(part,b"..") ||
+            is_none(native.utf8_count(part)) { return false; }
+    for i in 0..size {
+        let c = native.u8(part,i);
+        if c<32 || c==127 || c==47 || c==92 { return false; }
+    }
+    true
+}
+
+// Select one of the three top-level labels after validating the table.
+fn _vfs_name(native.View mounts, _VfsMounts table, int volume) -> native.View {
+    if volume==1 { return native.slice(mounts,0,table.first); }
+    if volume==2 { return native.slice(mounts,table.first+1,table.second-table.first-1); }
+    if volume==3 { return native.slice(mounts,table.second+1,table.size-table.second-1); }
+    native.slice(mounts,0,0)
+}
+
+// Reject duplicates before looking up any label, regardless of its order.
+fn _vfs_mounts(native.View mounts) -> option<_VfsMounts> {
+    let size = native.length(mounts);
+    if size<3 || size>191 { return none(); }
+    let mut first = size;
+    let mut second = size;
+    for i in 0..size {
+        if native.u8(mounts,i)==58 {
+            if first==size { first = i; }
+            else if second==size { second = i; }
+            else { return none(); }
+        }
+    }
+    if second==size { return none(); }
+    let table = _VfsMounts(first,second,size);
+    for i in 1..4 {
+        let name = _vfs_name(mounts,table,i);
+        if native.length(name)==0 { continue; }
+        if !_vfs_component(name,63) { return none(); }
+        for j in 1..i {
+            if native.equal(name,_vfs_name(mounts,table,j)) { return none(); }
+        }
+    }
+    some(table)
+}
+
+// Borrow a mount label. Invalid tables, unknown volumes and disabled
+// mounts give an empty view. Slots 1, 2 and 3 select CPIO, FAT and RAM.
+fn vfs_name(native.View mounts, int volume) -> native.View {
+    let some(table) = _vfs_mounts(mounts) else { return native.slice(mounts,0,0); };
+    _vfs_name(mounts,table,volume)
+}
+
+// Resolve an absolute path syntactically without opening a device. Only
+// the first component selects a volume. A slash alone names the root.
+fn vfs_path(native.View mounts, native.View path) -> option<VfsPath> {
+    let table = _vfs_mounts(mounts)?;
+    let size = native.length(path);
+    if size==0 || size>4096 || native.u8(path,0)!=47 { return none(); }
+    if size==1 { return some(VfsPath(0,1,1,0)); }
+    let mut stop = 1;
+    while stop<size && native.u8(path,stop)!=47 { stop += 1; }
+    if stop==1 { return none(); }
+    let prefix = native.slice(path,1,stop-1);
+    let mut volume = 0;
+    for i in 1..4 {
+        if native.equal(prefix,_vfs_name(mounts,table,i)) { volume = i; }
+    }
+    if volume==0 { return none(); }
+    if stop==size { return some(VfsPath(volume,size,size,0)); }
+    let max_name = if volume==1 { 255 } else if volume==2 { 765 } else { 88 };
+    let offset = stop+1;
+    for depth in 1..65 {
+        let leaf = stop+1;
+        stop = leaf;
+        while stop<size && native.u8(path,stop)!=47 { stop += 1; }
+        if !_vfs_component(native.slice(path,leaf,stop-leaf),max_name) { return none(); }
+        if stop==size { return some(VfsPath(volume,offset,leaf,depth)); }
+    }
+    none()
+}
+
+// A scratch or output window must never modify a mount, a path or any
+// filesystem, including a volume other than the one selected by the path.
+fn _vfs_separate(native.View bytes, native.View mounts, native.View archive,
+        native.View disk, native.View ram, native.View path) -> bool {
+    !native.overlaps(bytes,mounts) && !native.overlaps(bytes,archive) &&
+        !native.overlaps(bytes,disk) && !native.overlaps(bytes,ram) &&
+        !native.overlaps(bytes,path)
+}
+
+// Shorten a final read at EOF without adding two untrusted values.
+fn _vfs_count(int size, int offset, int capacity) -> option<int> {
+    if offset>size { return none(); }
+    let left = size-offset;
+    some(if left<capacity { left } else { capacity })
+}
+
+// Try a component prefix, including the slash. The empty directory
+// prefix represents the root of the boot archive.
+fn _vfs_child_start(native.View name, native.View parent) -> option<int> {
+    let width = native.length(parent);
+    if width==0 { return some(0); }
+    if native.length(name)<=width || native.u8(name,width)!=47 ||
+            !native.equal(native.slice(name,0,width),parent) { return none(); }
+    some(width+1)
+}
+
+// Check all records before exposing any data. A path such as "etc/ui"
+// also establishes its parent "etc" even without a directory record.
+fn _vfs_archive(native.View data, native.View relative, bool read,
+        int offset, native.Buffer output) -> option<_VfsAccess> {
+    let entries = initrd_count(data)?;
+    let directory = _VfsAccess(VfsInfo(1,0,true,false),0);
+    if native.length(relative)==0 {
+        if read { return none(); }
+        return some(directory);
+    }
+    let mut cursor = 0;
+    for i in 0..entries {
+        let item = initrd_entry(data,cursor)?;
+        cursor = item.next;
+        let name = native.slice(data,item.name,item.width);
+        if native.equal(name,relative) {
+            if item.directory {
+                if read { return none(); }
+                return some(directory);
+            }
+            let info = VfsInfo(1,item.size,false,false);
+            if !read { return some(_VfsAccess(info,0)); }
+            let count = _vfs_count(item.size,offset,native.capacity(output))?;
+            if count>0 && !native.copy(output,0,data,item.offset+offset,count) { return none(); }
+            return some(_VfsAccess(info,count));
+        }
+        if !read && is_some(_vfs_child_start(name,relative)) { return some(directory); }
+    }
+    none()
+}
+
+// Resolve a mounted RAM path without borrowing a temporary handle.
+fn _vfs_ram(native.View data, _Ram fs, native.View relative) -> option<int> {
+    if native.length(relative)==0 { return some(0); }
+    _ram_resolve(data,fs,0,relative)
+}
+
+// Look up once for either metadata or a bounded read. A FAT lookup
+// always checks the file's full cluster chain before the first copy.
+fn _vfs_access(native.View mounts, native.View archive, native.View disk,
+        native.View ram, native.View path, native.Buffer scratch, bool read,
+        int offset, native.Buffer output) -> option<_VfsAccess> {
+    let route = vfs_path(mounts,path)?;
+    if read && (!_vfs_separate(native.view(output),mounts,archive,disk,ram,path) ||
+            native.overlaps(native.view(output),native.view(scratch))) { return none(); }
+    let relative = native.slice(path,route.offset,native.length(path)-route.offset);
+    if route.volume==0 {
+        if read { return none(); }
+        return some(_VfsAccess(VfsInfo(0,0,true,false),0));
+    }
+    if route.volume==1 { return _vfs_archive(archive,relative,read,offset,output); }
+    if route.volume==2 {
+        if !_vfs_separate(native.view(scratch),mounts,archive,disk,ram,path) { return none(); }
+        let file = fat_open(disk,relative,scratch)?;
+        let info = VfsInfo(2,if file.directory { 0 } else { file.size },file.directory,false);
+        if !read { return some(_VfsAccess(info,0)); }
+        if file.directory { return none(); }
+        let count = _vfs_count(file.size,offset,native.capacity(output))?;
+        if !fat_read(disk,file,offset,native.region(output,0,count)) { return none(); }
+        return some(_VfsAccess(info,count));
+    }
+    let fs = _ram_layout(ram)?;
+    let node = _vfs_ram(ram,fs,relative)?;
+    let directory = _ram_kind(ram,fs,node)?==2;
+    let size = native.u64(ram,_ram_at(fs,node)+24);
+    let info = VfsInfo(3,size,directory,true);
+    if !read { return some(_VfsAccess(info,0)); }
+    if directory { return none(); }
+    some(_VfsAccess(info,_ram_read_at(ram,fs,node,size,offset,output)?))
+}
+
+// Inspect a mounted file or directory. Only a FAT lookup uses scratch.
+fn vfs_info(native.View mounts, native.View archive, native.View disk,
+        native.View ram, native.View path, native.Buffer scratch) -> option<VfsInfo> {
+    let item = _vfs_access(mounts,archive,disk,ram,path,scratch,false,0,native.region(scratch,0,0))?;
+    some(item.info)
+}
+
+// Copy up to the output capacity from one regular file. Return zero at
+// EOF and none for an invalid path, excessive offset or overlapping buffer.
+fn vfs_read(native.View mounts, native.View archive, native.View disk,
+        native.View ram, native.View path, int offset, native.Buffer output,
+        native.Buffer scratch) -> option<int> {
+    let item = _vfs_access(mounts,archive,disk,ram,path,scratch,true,offset,output)?;
+    some(item.count)
+}
+
+// End markers carry no name. Repeating the last cursor is harmless.
+fn _vfs_end(int volume, int cursor) -> VfsEntry {
+    VfsEntry(volume,cursor,0,0,false,true)
+}
+
+// Copy exactly one validated component. A short name buffer is unchanged.
+fn _vfs_entry(int volume, int next, native.View name, int size, bool directory,
+        native.Buffer output) -> option<VfsEntry> {
+    let width = native.length(name);
+    if width==0 || width>native.capacity(output) ||
+            !native.copy(output,0,name,0,width) { return none(); }
+    some(VfsEntry(volume,next,width,if directory { 0 } else { size },directory,false))
+}
+
+// Enumerate one level, including implicit parent directories. A bounded
+// table of offsets into the archive records the first occurrence of each
+// child. Confirm names byte for byte on every collision.
+fn _vfs_archive_next(native.View data, native.View folder, int cursor,
+        native.Buffer output) -> option<VfsEntry> {
+    let entries = initrd_count(data)?;
+    if cursor>entries { return none(); }
+    let mut directory = native.length(folder)==0;
+    let mut names = array[0;2048];
+    let mut pos = 0;
+    for i in 0..entries {
+        let item = initrd_entry(data,pos)?;
+        pos = item.next;
+        let full = native.slice(data,item.name,item.width);
+        // A conventional CPIO root record describes the mount itself.
+        if item.directory && native.equal(full,b".") { continue; }
+        if native.equal(full,folder) {
+            if !item.directory { return none(); }
+            directory = true;
+            continue;
+        }
+        let some(first) = _vfs_child_start(full,folder) else { continue; };
+        directory = true;
+        let mut end = first;
+        let mut key = 0;
+        while end<item.width && native.u8(full,end)!=47 {
+            key = (key*33+native.u8(full,end))&2047;
+            end += 1;
+        }
+        let width = end-first;
+        let name = native.slice(full,first,width);
+        while names[key]!=0 {
+            let prior = names[key]-1;
+            let next = prior+width;
+            if next<native.length(data) && (native.u8(data,next)==47 || native.u8(data,next)==0) &&
+                    native.equal(native.slice(data,prior,width),name) { break; }
+            key = (key+1)&2047;
+        }
+        if names[key]!=0 { continue; }
+        if i>=cursor {
+            return _vfs_entry(1,i+1,name,item.size,item.directory || end<item.width,output);
+        }
+        names[key] = item.name+first+1;
+    }
+    if !directory { return none(); }
+    some(_vfs_end(1,entries))
+}
+
+// List one immediate child. Start at zero and pass back next on the
+// same unchanged directory. The virtual root lists enabled mounts.
+fn vfs_next(native.View mounts, native.View archive, native.View disk,
+        native.View ram, native.View folder, int cursor, native.Buffer name,
+        native.Buffer scratch) -> option<VfsEntry> {
+    let route = vfs_path(mounts,folder)?;
+    if !_vfs_separate(native.view(name),mounts,archive,disk,ram,folder) ||
+            native.overlaps(native.view(name),native.view(scratch)) { return none(); }
+    let relative = native.slice(folder,route.offset,native.length(folder)-route.offset);
+    if route.volume==0 {
+        if cursor>3 { return none(); }
+        let table = _vfs_mounts(mounts)?;
+        for i in cursor+1..4 {
+            let label = _vfs_name(mounts,table,i);
+            if native.length(label)>0 { return _vfs_entry(i,i,label,0,true,name); }
+        }
+        return some(_vfs_end(0,3));
+    }
+    if route.volume==1 { return _vfs_archive_next(archive,relative,cursor,name); }
+    if route.volume==2 {
+        if !_vfs_separate(native.view(scratch),mounts,archive,disk,ram,folder) { return none(); }
+        let dir = fat_open(disk,relative,scratch)?;
+        let item = fat_next(disk,dir,cursor,scratch)?;
+        if item.done { return some(_vfs_end(2,cursor)); }
+        return _vfs_entry(2,item.next,fat_name(native.view(scratch),item),item.size,item.directory,name);
+    }
+    let fs = _ram_layout(ram)?;
+    let node = _vfs_ram(ram,fs,relative)?;
+    if _ram_kind(ram,fs,node)!=some(2) { return none(); }
+    let item = _ram_list_at(ram,fs,node,cursor,name)?;
+    some(VfsEntry(3,item.next,item.name_bytes,item.size,item.directory,item.done))
+}
+
+// A mutating path must name the RAM mount and be independent of its
+// storage. Validate before allocating any file, handle or ticket.
+fn _vfs_writable(native.View mounts, native.View data, native.View path) -> option<VfsPath> {
+    if native.overlaps(data,mounts) || native.overlaps(data,path) { return none(); }
+    let route = vfs_path(mounts,path)?;
+    if route.volume!=3 { return none(); }
+    some(route)
+}
+
+// Resolve the parent of an existing or proposed leaf. A mount root
+// itself cannot be created, removed or replaced.
+fn _vfs_parent(native.View data, _Ram fs, VfsPath route, native.View path) -> option<int> {
+    if route.depth==0 { return none(); }
+    if route.depth==1 { return some(0); }
+    let parent = native.slice(path,route.offset,route.leaf-route.offset-1);
+    let node = _ram_resolve(data,fs,0,parent)?;
+    if _ram_kind(data,fs,node)!=some(2) { return none(); }
+    some(node)
+}
+
+// Open a RAM file or directory for the existing ram_* handle operations.
+// Read-only mounts are available through vfs_read and vfs_next instead.
+fn vfs_edit(native.View mounts, native.Buffer ram, native.View path) -> option<RamHandle> {
+    let data = native.view(ram);
+    let route = _vfs_writable(mounts,data,path)?;
+    let fs = _ram_layout(data)?;
+    let relative = native.slice(path,route.offset,native.length(path)-route.offset);
+    let node = _vfs_ram(data,fs,relative)?;
+    let slot = _ram_vacant(data,fs)?;
+    some(_ram_publish(ram,fs,slot,node))
+}
+
+// Create one new child in an existing RAM directory and open it.
+fn vfs_create(native.View mounts, native.Buffer ram, native.View path,
+        bool directory) -> option<RamHandle> {
+    let data = native.view(ram);
+    let route = _vfs_writable(mounts,data,path)?;
+    let fs = _ram_layout(data)?;
+    let parent = _vfs_parent(data,fs,route,path)?;
+    let name = native.slice(path,route.leaf,native.length(path)-route.leaf);
+    _ram_create_at(ram,fs,parent,name,directory)
+}
+
+// Remove a regular file or empty, closed directory. Existing file
+// handles continue to refer to the unlinked version.
+fn vfs_remove(native.View mounts, native.Buffer ram, native.View path) -> bool {
+    let data = native.view(ram);
+    let some(route) = _vfs_writable(mounts,data,path) else { return false; };
+    let some(fs) = _ram_layout(data) else { return false; };
+    let some(parent) = _vfs_parent(data,fs,route,path) else { return false; };
+    let name = native.slice(path,route.leaf,native.length(path)-route.leaf);
+    _ram_unlink_at(ram,fs,parent,name)
+}
+
+// Validate both routes before touching the RAM filesystem. In particular
+// never turn a cross-volume move into two independent operations.
+fn _vfs_move(native.View mounts, native.Buffer ram, native.View source,
+        native.View target, bool replace) -> bool {
+    let data = native.view(ram);
+    let some(a) = _vfs_writable(mounts,data,source) else { return false; };
+    let some(b) = _vfs_writable(mounts,data,target) else { return false; };
+    let some(fs) = _ram_layout(data) else { return false; };
+    let some(from) = _vfs_parent(data,fs,a,source) else { return false; };
+    let some(to) = _vfs_parent(data,fs,b,target) else { return false; };
+    let old = native.slice(source,a.leaf,native.length(source)-a.leaf);
+    let name = native.slice(target,b.leaf,native.length(target)-b.leaf);
+    _ram_move_at(ram,fs,from,old,to,name,replace)
+}
+
+// Move a RAM entry to a vacant path in the same volume.
+fn vfs_move(native.View mounts, native.Buffer ram, native.View source,
+        native.View target) -> bool {
+    _vfs_move(mounts,ram,source,target,false)
+}
+
+// Publish a prepared RAM file, preserving prior readers across replacement.
+fn vfs_replace(native.View mounts, native.Buffer ram, native.View source,
+        native.View target) -> bool {
+    _vfs_move(mounts,ram,source,target,true)
+}

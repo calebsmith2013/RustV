@@ -742,3 +742,53 @@ export fn test_kernel_fat_oem_names(int n, native.View data, native.Buffer out,
     if native.fat_next(image,root,2,scratch) != none() { return violation(report,b"control as padding"); }
     0
 }
+
+// Feed the same fragmented image through the shared namespace. One
+// call can cross both noncontiguous boundaries and end at a short EOF.
+export fn test_kernel_vfs_disk(int n, native.View data, native.Buffer out,
+        native.Buffer work, native.Buffer report) -> int {
+    let size = _fs_image(out,n);
+    let labels = b"boot:sd:tmp";
+    let file = b"/sd/logs/Report.Dat";
+    let image = native.view(out);
+    let scratch = native.region(work,0,800);
+    let dst = native.region(work,900,1600);
+    let at = n%size;
+    native.fill_u8(dst,0,1600,0xa5);
+    if native.vfs_info(labels,b"",image,b"",file,scratch)!=some(native.VfsInfo(2,size,false,false)) ||
+            native.vfs_info(labels,b"",image,b"",b"/sd",scratch)!=some(native.VfsInfo(2,0,true,false)) ||
+            native.vfs_read(labels,b"",image,b"",file,at,dst,scratch)!=some(size-at) ||
+            native.u8(native.view(dst),size-at)!=0xa5 {
+        return violation(report,b"mounted read or stat");
+    }
+    for i in at..size {
+        if native.u8(native.view(dst),i-at)!=(((n&255)+i*17+i/512)&255) {
+            return violation(report,b"mounted cluster order");
+        }
+    }
+    if native.vfs_read(labels,b"",image,b"",file,size,dst,scratch)!=some(0) ||
+            native.vfs_read(labels,b"",image,b"",b"/sd/EMPTY.BIN",0,dst,scratch)!=some(0) ||
+            is_some(native.vfs_read(labels,b"",image,b"",file,~0,dst,scratch)) ||
+            is_some(native.vfs_read(labels,b"",image,b"",b"/sd/logs",0,dst,scratch)) ||
+            is_some(native.vfs_read(labels,b"",image,b"",file,0,dst,native.region(work,0,799))) ||
+            is_some(native.vfs_info(labels,b"",image,b"",file,out)) ||
+            is_some(native.vfs_read(labels,b"",image,b"",file,0,work,scratch)) ||
+            is_some(native.vfs_read(labels,b"",image,b"",file,0,out,scratch)) {
+        return violation(report,b"mounted boundary");
+    }
+    if native.vfs_next(labels,b"",image,b"",b"/sd/logs",0,dst,scratch)!=
+            some(native.VfsEntry(2,4,10,size,false,false)) ||
+            !native.equal(native.slice(native.view(dst),0,10),b"REPORT.DAT") ||
+            is_some(native.vfs_next(labels,b"",image,b"",b"/sd/logs",0,native.region(dst,0,9),scratch)) ||
+            native.vfs_next(labels,b"",image,b"",b"/sd/logs",4,dst,scratch)!=
+            some(native.VfsEntry(2,4,0,0,false,true)) {
+        return violation(report,b"mounted directory");
+    }
+    _fs_link(out,4,2);
+    if is_some(native.vfs_read(labels,b"",image,b"",file,0,dst,scratch)) ||
+            is_some(native.vfs_info(labels,b"",image,b"",file,scratch)) ||
+            !native.equal(native.slice(native.view(dst),0,10),b"REPORT.DAT") {
+        return violation(report,b"fragment cycle changed output");
+    }
+    0
+}
