@@ -371,3 +371,35 @@ fn test_program_manifest_rejections() -> result<unit> {
     test.equal(_manifest_host(manifest_tree([root,group,row,name,host,off])?,2)?,["host","app.rs"]);
     ok(())
 }
+
+fn test_project_manifest_archive() -> result<unit> {
+    let root = manifest_table(0,"");
+    let package = manifest_table(0,"package");
+    let name = manifest_value(1,"name","notes");
+    let entry = manifest_value(1,"entry","src/lib.rv");
+    let sources = manifest_array(1,"sources");
+    let deps = manifest_table(0,"dependencies");
+    let empty = manifest_tree([root])?;
+    test.equal(archived_manifest(empty,manifest_quote),err("missing package"));
+    for fields in [[name,entry],[name,sources],[entry,sources]] {
+        let tree = manifest_tree([root,package,fields[0],fields[1]])?;
+        test.equal(archived_manifest(tree,manifest_quote),err("expected a complete library manifest"));
+    }
+    let table = manifest_tree([root,package,name,entry,sources,deps,
+                               manifest_table(5,"one"),manifest_value(6,"path","../dep-0001")])?;
+    test.equal(archived_manifest(table,manifest_quote),err("dependency must stay inside the archive"));
+    trials(|n| {
+        let digit = int_text(n%10);
+        let valid = "../dep-"+utf8.repeat(digit,4);
+        let values = [valid,"../dep-","../dep-000x","../dep-0é0","../dep-00000",
+                      "../../dep-0001","dep-0001",valid+"/lib.rv","../DEP-0001","../dep-42"];
+        let path = values[n%list_len(values)];
+        let tree = manifest_tree([root,package,name,entry,sources,deps,
+                                  manifest_value(5,"one",valid),manifest_value(5,"two",path)])?;
+        let expected = if path==valid { ok(()) }
+                       else if utf8.starts_with(path,"../dep-") { err("invalid archived dependency") }
+                       else { err("dependency must stay inside the archive") };
+        test.equal(archived_manifest(tree,manifest_quote),expected);
+        ok(())
+    })
+}

@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Relocatable, local RustV libraries. The compiler owns source selection
-//! and lock validation. Its existing native helper handles archive bytes.
+//! and lock validation. Both drivers use the RustV ZIP reader and writer.
+#[cfg(rv_prebuilt)]
+#[path = "library_files.rs"]
+mod files;
+
 use super::{
     assets, driver_path, frontend,
     json::quote,
@@ -149,7 +153,8 @@ fn names<'a>(values: impl IntoIterator<Item = &'a PathBuf>) -> Result<String> {
     Ok(format!("[{}]", items.join(", ")))
 }
 
-fn stage(project: &Project, payload: &Path) -> Result<()> {
+fn stage(project: &Project, payload: &Path) -> Result<Vec<String>> {
+    let mut entries = vec![format!("package/{}", lockfile::NAME)];
     let root = project.root.canonicalize().map_err(error)?;
     version(&project.units[&root])?;
     let mut ordered = project
@@ -212,6 +217,7 @@ fn stage(project: &Project, payload: &Path) -> Result<()> {
             manifest
         };
         fs::write(dir.join(MANIFEST), manifest).map_err(error)?;
+        entries.push(format!("{}/{MANIFEST}", labels[id]));
         let selected = files
             .iter()
             .chain(&assets)
@@ -220,6 +226,7 @@ fn stage(project: &Project, payload: &Path) -> Result<()> {
         for relative in selected {
             let path = unit.resource(relative)?;
             let dest = dir.join(relative);
+            entries.push(format!("{}/{}", labels[id], portable(relative)?));
             if relative == Path::new(lockfile::NAME) || dest.exists() {
                 return Err(format!("conflicting library file {}", relative.display()));
             }
@@ -239,7 +246,8 @@ fn stage(project: &Project, payload: &Path) -> Result<()> {
         lockfile::contents(&staged)?,
     )
     .map_err(error)?;
-    check(&staged)
+    check(&staged)?;
+    Ok(entries)
 }
 
 fn check(project: &Project) -> Result<()> {
@@ -270,8 +278,13 @@ fn export(mut args: Vec<OsString>) -> Result<()> {
     let work = Work::new(parent)?;
     let payload = work.0.join("contents");
     fs::create_dir(&payload).map_err(error)?;
-    stage(&project, &payload)?;
+    let entries = stage(&project, &payload)?;
+    #[cfg(not(rv_prebuilt))]
+    drop(entries);
     let output = work.0.join("library.zip");
+    #[cfg(rv_prebuilt)]
+    let digest = files::pack(&payload, entries, &output)?;
+    #[cfg(not(rv_prebuilt))]
     let digest = helper(&[OsStr::new("pack"), payload.as_os_str(), output.as_os_str()])?;
     fs::hard_link(&output, &file).map_err(|e| format!("cannot create {}: {e}", file.display()))?;
     let id = project.root.canonicalize().map_err(error)?;
@@ -286,9 +299,17 @@ fn export(mut args: Vec<OsString>) -> Result<()> {
 }
 
 fn verified(input: &Path, payload: &Path, pin: Option<&OsStr>) -> Result<(String, String, String)> {
-    let mut command = vec![OsStr::new("unpack"), input.as_os_str(), payload.as_os_str()];
-    command.extend(pin);
-    let digest = helper(&command)?;
+    #[cfg(rv_prebuilt)]
+    let digest = {
+        let pin = pin.map(|s| s.to_str().ok_or("expected UTF-8 archive option")).transpose()?;
+        files::unpack(input, payload, pin)?
+    };
+    #[cfg(not(rv_prebuilt))]
+    let digest = {
+        let mut command = vec![OsStr::new("unpack"), input.as_os_str(), payload.as_os_str()];
+        command.extend(pin);
+        helper(&command)?
+    };
     let base = payload.canonicalize().map_err(error)?;
     let project = Project::load(&base.join("package"))?;
     let mut expected = BTreeSet::from([String::from("package/RustV.lock")]);

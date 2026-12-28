@@ -107,6 +107,7 @@ build/sdk_image.rs: build/rustv0
 build/sdk_image-stage2.rs: build/rustv1
 	$(call compile_staged,build/rustv1 --emit-embedded-sdk)
 
+build/rustv1 build/rustv2 build/rustv-linux-driver: $(LIBRARY_CODEC)
 build/rustv1 build/rustv2: bootstrap/sdk_digest.rs build/digests.rs
 
 build/rustv1: $(COMPILER_SOURCES) $(STAGE1) build/manifest.rs build/sdk_image.rs

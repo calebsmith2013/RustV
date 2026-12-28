@@ -140,6 +140,15 @@ def check(kit, work):
     assert (project / "RustV.lock").read_bytes().startswith(b"# RustV dependency lock v1\n")
     run(compiler, "check", "--locked", project)
 
+    (lib / "RustV.toml").write_text(
+        '[package]\nname="words"\nentry="lib.rv"\nversion="1.0.0"\n', encoding="utf-8")
+    archive = work / "word library.zip"
+    exported = run(compiler, "library", "export", lib, "-o", archive)
+    pin = exported.stdout.split("SHA256 ")[1].strip()
+    assert len(pin) == 64
+    verified = run(compiler, "library", "verify", archive, "--sha256", pin)
+    assert pin in verified.stdout
+
     callbacks = ROOT / "tests/programs/concurrency/callback_tasks.rv"
     shutil.copyfile(callbacks, source)
     run(compiler, "build", source, "-o", app)

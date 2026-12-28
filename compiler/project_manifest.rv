@@ -307,3 +307,30 @@ fn program_manifest(ManifestTree tree, fn(text) -> text quote) -> result<text> {
     }
     ok(_manifest_stream(fields))
 }
+
+// Require an explicit package before expanding any archive entry. Ordinary
+// manifests allow path tables and sibling projects. An archived dependency
+// is a string identifying exactly one of the numbered dependency folders.
+fn archived_manifest(ManifestTree tree, fn(text) -> text quote) -> result<unit> {
+    project_manifest(tree,quote)?;
+    let some(package) = _manifest_key(tree,0,"package") else { return err("missing package"); };
+    for name in ["name","entry","sources"] {
+        if is_none(_manifest_key(tree,package,name)) {
+            return err("expected a complete library manifest");
+        }
+    }
+    if let some(deps) = _manifest_key(tree,0,"dependencies") {
+        for i in tree.children[deps] {
+            let value = tree.nodes[i];
+            if value.kind!=ManifestKind::StringValue || !utf8.starts_with(value.value,"../dep-") {
+                return err("dependency must stay inside the archive");
+            }
+            if utf8.byte_len(value.value)!=11 { return err("invalid archived dependency"); }
+            for j in 7..11 {
+                let c = text_byte_at(value.value,j);
+                if c<48 || c>57 { return err("invalid archived dependency"); }
+            }
+        }
+    }
+    ok(())
+}

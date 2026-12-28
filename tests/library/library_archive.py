@@ -163,6 +163,11 @@ fn test_config() -> bool { test_cfg.label() == "north" }
         ({**entries, "dep-xyz1/other.rv": b"bad"}, "invalid library directory"),
         ({**entries, "dep-9999/rustv.toml": b"bad"}, "invalid manifest name"),
         ({**entries, "package/Display.bin": b"case"}, "duplicate archive path"),
+        ({**entries, "package/RustV.toml": b'[package]\nname = "weather"\n'}, "complete library manifest"),
+        ({**entries, "package/RustV.toml": entries["package/RustV.toml"].replace(
+            b'"../dep-0001"', b'{path = "../dep-0001"}')}, "inside the archive"),
+        ({**entries, "package/RustV.toml": entries["package/RustV.toml"].replace(
+            b"../dep-0001", b"../dep-1")}, "invalid archived dependency"),
         ({**entries, "package/unselected": b"bad"}, "selected package files"),
         ({**entries, "package/RustV.toml": entries["package/RustV.toml"].replace(
             b"../dep-0001", b"../../outside")}, "inside the archive"),

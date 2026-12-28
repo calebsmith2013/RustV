@@ -2260,7 +2260,7 @@ mod scanner {
     // Keep the parser's table positions instead of converting through JSON.
     // Quoted strings, dates and booleans must stay distinct in the schema.
     #[cfg(all(rv_prebuilt, not(target_arch = "wasm32")))]
-    pub(super) fn manifest_fields(data: String, group: bool) -> Result<String, String> {
+    fn manifest_nodes(data: String) -> Result<rv_ManifestTree, String> {
         use manifest::rustv as toml;
         use rv_ManifestKind as Kind;
         let document = toml::rv_document(data)?;
@@ -2274,7 +2274,18 @@ mod scanner {
             };
             rv_ManifestNode(node.p_parent, node.p_key, kind, node.p_value)
         }).collect();
-        let tree = rv_manifest_tree(RvList::new(nodes))?;
+        rv_manifest_tree(RvList::new(nodes))
+    }
+
+    #[cfg(rv_prebuilt)]
+    pub(super) fn archived_manifest(data: String) -> Result<(), String> {
+        let tree = manifest_nodes(data)?;
+        rv_archived_manifest(tree, |name| format!("{name:?}"))
+    }
+
+    #[cfg(rv_prebuilt)]
+    pub(super) fn manifest_fields(data: String, group: bool) -> Result<String, String> {
+        let tree = manifest_nodes(data)?;
         let quote = |name: String| format!("{name:?}");
         if group { rv_program_manifest(tree, quote) } else { rv_project_manifest(tree, quote) }
     }

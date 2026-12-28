@@ -325,9 +325,11 @@ text and checks the selected files against the checksum inventory. Keep the
 seed and self-hosted manifests byte-identical. Check
 `python3 tools/contracts.py compiler.library_plan` and
 `python3 tests/library/library_archive.py`. The lock is generated
-in the staged layout. The `rustv-import` helper in
-`tools/rust-import/src/archive.rv` supplies file access and the seed
-manifest reader. `tools/rust-import/dependency.rv` uses the RustV TOML editor
+in the staged layout. The self-hosted driver passes the staged paths directly to the RustV
+codec. `bootstrap/library_files.rs` reads and writes bounded files.
+`archived_manifest` in `compiler/project_manifest.rv` checks the full schema
+and permits only explicit packages and numbered sibling dependencies.
+`tools/rust-import/src/archive.rv` supplies the seed reader. `tools/rust-import/dependency.rv` uses the RustV TOML editor
 to preserve the receiving project's dependency form and surrounding comments.
 The importer embeds `build/import_manifest.rs` without the compiler scanner. `core/compression/library_archive.rv` validates paths,
 enforces the remaining byte budget for each read and builds the checksum list.
