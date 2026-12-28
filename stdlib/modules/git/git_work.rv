@@ -108,11 +108,6 @@ impl StatusList<'_> {
         } else { (path, none()) };
         ok(Change { path, previous, flags: row.status as int })
     }
-
-    // Status reports revisit paths when comparing their original bytes.
-    pub(super) fn rows(&self) -> result<list<Change<'_>>, Error> {
-        (0..self.count()).map(|i| self.row(i)).collect()
-    }
 }
 
 // The caller keeps the backing status list alive for the returned borrow.

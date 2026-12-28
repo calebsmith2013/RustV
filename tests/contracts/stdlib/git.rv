@@ -747,15 +747,44 @@ fn test_status_order_and_budget() -> result<unit> {
         }
         let mut seen = list<int>();
         let report = _ordered_status("",limit,count,
-            |i| if classes[i]==1 { 128 } else { 129 },
-            |a,b| ranks[a]<ranks[b], |i| (1,none()),
+            |a,b| ok((129-classes[a],129-classes[b],ranks[a]<ranks[b])),
+            |i| ok((1,none())),
             |i| {
                 push(seen,i);
-                StatusPath("??",none(),none())
-            });
+                ok(StatusPath("??",none(),none()))
+            })?;
         test.equal(seen,expected);
         test.equal(list_len(report.changes),list_len(expected));
         test.equal(report.truncated,limit<4 || list_len(expected)<count);
+        ok(())
+    })
+}
+
+fn test_status_cursor_failures() -> result<unit> {
+    trials(|n| {
+        let position = n%9;
+        let issue = "entry " + int_text(position);
+        test.equal(_status_conflicts(10,|i| ok(if i==position { 32770 } else { 0 })),ok(true));
+        test.equal(_status_conflicts(10,|i| ok(128+i)),ok(false));
+        test.equal(_status_conflicts(10,|i| {
+            if i==position { return err(issue); }
+            ok(32768)
+        }),err(issue));
+        let count = 10+n%17;
+        let bad = _ordered_status("",MAX_INT,count,
+            |a,b| {
+                if b==position { return err(issue); }
+                ok((1,1,false))
+            },|i| err("size"),|i| err("name"));
+        test.expect(failed_with(bad,issue),"comparison failure");
+        let probe = |i| {
+            if i==position { return err(issue); }
+            ok(StatusPath("M ",some("ok"),none()))
+        };
+        test.expect(failed_with(_ordered_status("",MAX_INT,count,|a,b| ok((1,1,false)),
+            |i| ok((2,none())),probe),issue),"decode failure");
+        test.expect(failed_with(_ordered_status("",MAX_INT,count,|a,b| ok((1,1,false)),
+            |i| err(issue),|i| err("name")),issue),"size failure");
         ok(())
     })
 }
@@ -764,18 +793,18 @@ fn test_status_layout_and_conflicts() -> result<unit> {
     trials(|n| {
         let limit = [0,5,6,8,12,13,16,17,18,MAX_INT,n%64][n%11];
         let mut reads = 0;
-        let report = status_report("é",limit,1,|i| (3,some(4)),|i| {
+        let report = status_report("é",limit,1,|i| ok((3,some(4))),|i| {
             reads += 1;
-            StatusPath("R ",some("雪"),some("from"))
-        });
+            ok(StatusPath("R ",some("雪"),some("from")))
+        })?;
         let fits = limit >= 18;
         test.equal(report.truncated,!fits);
         test.equal(reads,if fits { 1 } else { 0 });
         test.equal(list_len(report.changes),reads);
-        let giant = status_report("",MAX_INT,1,|i| (0,some(MAX_INT)),|i| {
+        let giant = status_report("",MAX_INT,1,|i| ok((0,some(MAX_INT))),|i| {
             test.expect(false,"decoded oversized name");
-            StatusPath("",none(),none())
-        });
+            ok(StatusPath("",none(),none()))
+        })?;
         test.expect(giant.truncated,"prior name cannot wrap");
         let flags = _IndexState(true,true,true,true,true);
         let work = _WorkState(true,true,true);
