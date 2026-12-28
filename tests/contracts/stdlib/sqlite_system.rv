@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+host fn sqlite_text_copy(text value) -> result<option<text>>;
+
+fn test_sqlite_system() -> result<unit> {
+    trials(|n| {
+        let input = "表\0"+int_text(n)+"é"+text.repeat("q",draw(n,0)%257);
+        for value in ["",input] {
+            if let some(actual) = sqlite_text_copy(value)? {
+                test.equal(actual,value);
+            }
+        }
+        ok(())
+    })
+}

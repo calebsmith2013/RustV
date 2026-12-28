@@ -1,0 +1,22 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Check the standalone SQLite text binding in an in-memory database.
+use rustv_std::prelude::*;
+
+mod host {
+    pub use rustv_sqlite_system_device::rv_sqlite_text_copy;
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_sqlite_system()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_sqlite_system");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_sqlite_system");
+        std::process::ExitCode::SUCCESS
+    }))
+}

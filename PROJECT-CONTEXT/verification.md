@@ -4165,7 +4165,7 @@ point the copied HEAD at a new branch and budget eight bytes for framing
 in addition to the printed branch label and the untracked path.
 Run `python3 tools/contracts.py stdlib.git --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
 
-Use `python3 tools/contracts.py stdlib.service_providers stdlib.git_system --stage 2 --seed 1643137 --cases 256 --sdk-coverage --timeout 1800`
+Use `python3 tools/contracts.py stdlib.service_providers stdlib.git_system stdlib.sqlite_system --stage 2 --seed 1643137 --cases 256 --sdk-coverage --timeout 1800`
 to measure the provider bodies absent from the default SDK. Keep the
 adapter sources in `tools/contract_adapters.py` and the direct probe list
 in `tools/contracts.py` together. `tests/contract_runner.py` checks that
@@ -4175,6 +4175,10 @@ and uses the local HTTPS fixture. Only its child sees `SSL_CERT_FILE`.
 `tests/contracts/git_system_device.rv` includes the lowered `ready` body in
 separate modules to isolate its cached results, including failures. The
 optional linked check needs the Linux libgit2 1.9 shared library.
+The SQLite fixture measures the standalone SQL text copy token even when
+there is no system library. Lower the real command SDK driver for the linked
+test, overwrite the parameter before stepping and check empty strings and
+embedded NULs. Only the binding gets a second build with probes.
 
 In `test_tree_borrowed_ranges` end an exact 20-byte ID at `MAX_INT`.
 Replay inputs 0 through 19 for each short ID. The callbacks check the

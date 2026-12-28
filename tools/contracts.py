@@ -1585,6 +1585,7 @@ def source_coverage(root, suites, measurement):
     direct_native = {*pcm, *contract_adapters.SOURCES[contract_adapters.HOST_URL].values(),
                      *contract_adapters.SOURCES[contract_adapters.PROVIDERS].values(),
                      *contract_adapters.SOURCES[contract_adapters.SYSTEM_GIT].values(),
+                     *contract_adapters.SOURCES[contract_adapters.SYSTEM_SQLITE].values(),
                      *contract_coverage.CODEC_ADAPTERS.values(),
                      *contract_coverage.METRIC_ADAPTERS.values(), *contract_coverage.SYSTEM_ADAPTERS.values()}
     for path in source_files(root):

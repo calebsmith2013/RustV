@@ -942,7 +942,7 @@ trial. A passing trial establishes the stated behavior for the tested inputs.
 
 ### Check the Linux service and Git providers
 
-Run `python3 tools/contracts.py stdlib.service_providers stdlib.git_system --stage 2 --seed 1643137 --cases 256 --sdk-coverage --timeout 1800`.
+Run `python3 tools/contracts.py stdlib.service_providers stdlib.git_system stdlib.sqlite_system --stage 2 --seed 1643137 --cases 256 --sdk-coverage --timeout 1800`.
 The service test requires Linux with `openssl`, `libssl.so.3` and
 `libcrypto.so.3`. The full suite includes this test. Its TLS peers
 exchange bytes through in-memory queues using a temporary certificate.
@@ -953,6 +953,11 @@ The Git test runs nine version, thread support and startup scenarios on
 every input. It counts how often each provider call runs, including after
 a failed initialization. On Linux, if the loader finds `libgit2.so.1.9`,
 the test also checks startup against that library.
+
+The SQLite test checks the copy token on every host. With a thread-safe
+system SQLite 3.37 or newer on Linux, macOS or Windows, it runs an in-memory
+query and changes the original parameter before reading the result. It
+checks empty text, Unicode and embedded NUL bytes.
 
 ## Compare test results
 

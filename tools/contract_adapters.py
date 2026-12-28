@@ -40,6 +40,8 @@ FALLBACKS = "stdlib.host_fallbacks"
 PARQUET = "stdlib.parquet_records"
 GIT_TRANSPORT = "stdlib.git_transport_host"
 SYSTEM_GIT = "stdlib.git_system"
+SYSTEM_SQLITE = "stdlib.sqlite_system"
+SQLITE_DRIVER = "stdlib/sqlite_driver/lib.rv"
 GIT_EXPORTS = "stdlib.git_exports"
 HISTORY = "stdlib.git_history_host"
 JSON_DIRECT = "stdlib.json_direct"
@@ -83,7 +85,7 @@ DEVICES = {
     PIPE_QUEUE: "pipe_device", UNIX_HOST: "unix_device", PRIVATE: "private_device", BSD: "bsd_device",
     WINDOWS_POLL: "windows_poll_device", WINDOWS_FILES: "windows_files_device",
     SYSTEM: "system_devices", WATCH: "watch_device", SERVICE: "service_windows",
-    PROVIDERS: "openssl_device", SYSTEM_GIT: "git_system_device",
+    PROVIDERS: "openssl_device", SYSTEM_GIT: "git_system_device", SYSTEM_SQLITE: "sqlite_system_device",
     WIN_HOST: "windows_host_device", CONNECT: "connect_device",
 }
 PRIVATE_IO = ("core/io/io_prefix.rv", "core/io/io_send.rv")
@@ -124,6 +126,7 @@ HOST = {
     PARQUET: "tests/contracts/parquet_fixture.rv",
     GIT_TRANSPORT: "tests/contracts/git_transport_fixture.rv",
     SYSTEM_GIT: "tests/contracts/git_system_fixture.rv",
+    SYSTEM_SQLITE: "tests/contracts/sqlite_system_fixture.rv",
     GIT_EXPORTS: "tests/contracts/git_export_fixture.rv",
     HISTORY: "tests/contracts/git_history_fixture.rv",
     SOCKET: "tests/contracts/socket_fixture.rv",
@@ -225,6 +228,7 @@ SOURCES = {
     # The typed row API is part of the SDK. No separately linked copy.
     PARQUET: {},
     SYSTEM_GIT: {"git_system.rs": "stdlib/modules/git/git_system.rv"},
+    SYSTEM_SQLITE: {"sqlite_system.rs": "stdlib/sqlite_driver/system.rv"},
     GIT_TRANSPORT: {"git_lfs.rs": "stdlib/modules/git/lfs.rv",
                     "git_names.rs": "stdlib/modules/git/git.rv",
                     "git_engine.rs": "stdlib/modules/git/git_public.rv"},
@@ -292,6 +296,8 @@ def files(name):
         paths = {HOST[name], *SOURCES[name].values(), f"tests/contracts/{DEVICES[name]}.rv"}
         if name == PROVIDERS:
             paths.add(PROVIDER_IO)
+        if name == SYSTEM_SQLITE:
+            paths.add(SQLITE_DRIVER)
         if name == WIN_HOST:
             paths.update(f"core/{stem}.rv" for group in WIN_POLICIES.values() for stem in group)
         if name == WATCH:
@@ -476,6 +482,11 @@ def build(work, root, driver, suite, timeout, env, measured):
         # Reuse its real asynchronous I/O traits without double-counting them.
         child["RUSTV_CORE_DIR"] = str(work)
         (work / "socket_io.rs").write_text(lower(PROVIDER_IO), encoding="utf-8")
+    if name == SYSTEM_SQLITE:
+        # Measure the standalone binding directly. The shared driver
+        # already has an independent set of probes in the full SDK.
+        child["RUSTV_CORE_DIR"] = str(work)
+        (work / "sqlite_driver.rs").write_text(lower(SQLITE_DRIVER), encoding="utf-8")
     if name == FILE_WORKERS:
         run(driver, "emit-sync", "--inline", root / "core/hash/hash_files.rv", "-o", "plan.rs")
     if name == HOST_URL and not measured:
@@ -745,6 +756,8 @@ def build(work, root, driver, suite, timeout, env, measured):
             end = code.index("#[derive(Clone)]", start)
             code = code[start:end] + "".join(native_body(code, symbol) for symbol in
                                               ("read_more", "stopped", "parallel"))
+        if name == SYSTEM_SQLITE:
+            (work / "sqlite_token.rs").write_text(native_body(code, "SQLITE_TRANSIENT"), encoding="utf-8")
         if name == SYSTEM_GIT:
             # Each test double owns a fresh copy of the function-local
             # OnceLock. Keep the same measured body and thread flag.
@@ -812,6 +825,14 @@ def build(work, root, driver, suite, timeout, env, measured):
         crate = "rustv_" + stem
         device = work / f"lib{crate}.rlib"
         features = ["--cfg", 'feature="full"'] if name == WINDOWS_FILES else []
+        if name == SYSTEM_SQLITE:
+            from ctypes.util import find_library
+            import sys
+            linked = ((sys.platform == "linux" and find_library("sqlite3") == "libsqlite3.so.0")
+                      or (sys.platform == "darwin" and find_library("sqlite3"))
+                      or (sys.platform == "win32" and find_library("winsqlite3")))
+            if linked:
+                features.extend(("--cfg", "rustv_command_sdk", "--cfg", "linked_system_sqlite"))
         if name == SYSTEM_GIT:
             from ctypes.util import find_library
             import sys
