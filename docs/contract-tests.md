@@ -954,6 +954,13 @@ Each trial creates a local file after fetching, then checks that applying
 the plan preserves the file and leaves the branch unchanged. After the
 trials, a clean update must publish both files and reject a stale plan.
 The remote is a temporary directory on disk.
+The worktree trials check which registrations the reader resolves and
+opens. A missing registration skips both steps. A stale path skips the
+open, and a later valid checkout must still appear. The name tests
+compare 11-, 12- and 13-byte IDs and count symbolic lookups. For a report
+with two one-byte paths, a 13-byte budget must skip the second row's
+conflict query. A 14-byte budget must admit it exactly once.
+
 In `test_mirror_references` each input adds a stale branch to a separate
 bare backup. Mirroring must remove that branch and preserve the source
 commit at both ends, even on a repeated input.

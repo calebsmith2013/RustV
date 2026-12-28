@@ -571,33 +571,60 @@ fn test_worktree_registration_order() -> result<unit> {
     trials(|n| {
         let count = n%28;
         let main = if n%2==0 { some(path("main")) } else { none() };
-        let links = [for i in 0..count { path("tree-"+int_text(i)) }];
-        let describe = |root| {
-            if root==path("hidden") { return none(); }
-            some(("label",some("branch")))
-        };
+        let mut links = list<option<path>>();
+        let mut expected = list<path>();
+        let mut resolutions = list<path>();
+        let mut opens = list<path>();
+        if is_some(main) {
+            push(resolutions,path("main"));
+            push(opens,path("primary"));
+            push(expected,path("primary"));
+        }
+        for i in 0..count {
+            let state = draw(n,i)%5;
+            if state==0 { push(links,none()); continue; }
+            let root = if state==1 { path("stale") } else if state==2 { path("hidden") }
+                else { path("tree-雪-"+int_text(i)) };
+            push(links,some(root));
+            push(resolutions,root);
+            if state==1 { continue; }
+            push(opens,root);
+            if state!=2 { push(expected,root); }
+        }
+        // A missing registration must skip canonicalization. A stale
+        // directory must skip the open but leave later registrations visible.
+        let reads: task.Slot<int> = task.slot();
+        let checked: task.Slot<path> = task.slot();
+        let opened: task.Slot<path> = task.slot();
         let canonical = |root| {
+            let pos = task.slot_read(checked).revision;
+            test.expect(pos<list_len(resolutions),"extra path lookup");
+            test.equal(root,resolutions[pos]);
+            test.expect(task.slot_publish(checked,pos,root),"concurrent path lookup");
             if root==path("stale") { return none(); }
             if root==path("main") { return some(path("primary")); }
             some(root)
         };
+        let describe = |root| {
+            let pos = task.slot_read(opened).revision;
+            test.expect(pos<list_len(opens),"extra checkout open");
+            test.equal(root,opens[pos]);
+            test.expect(task.slot_publish(opened,pos,root),"concurrent checkout open");
+            if root==path("hidden") { return none(); }
+            some(("label",some("branch")))
+        };
         let entries = _worktree_list(main,count,|i| {
-            let state = (n+i)%5;
-            if state==0 { return none(); }
-            if state==1 { return some(path("stale")); }
-            if state==2 { return some(path("hidden")); }
-            some(links[i])
+            test.expect(i<count && task.slot_publish(reads,i,i),"registration index");
+            links[i]
         },canonical,describe);
-        let mut expected = list<path>();
-        if is_some(main) { push(expected,path("primary")); }
-        for i in 0..count {
-            if (n+i)%5>=3 { push(expected,links[i]); }
-        }
+        test.expect(is_none(_checkout_info(none(),canonical,describe)),"missing registration");
+        test.equal(task.slot_read(reads).revision,count);
+        test.equal(task.slot_read(checked).revision,list_len(resolutions));
+        test.equal(task.slot_read(opened).revision,list_len(opens));
         test.equal([for item in entries { item.root }],expected);
         for item in entries {
             test.equal((item.label,item.branch),("label",some("branch")));
         }
-        test.expect(is_none(_checkout_info(none(),canonical,describe)),"missing registration");
         ok(())
     })
 }
@@ -617,7 +644,19 @@ fn test_checkout_names_and_sizes() -> result<unit> {
     trials(|n| {
         let name = "feature/雪/" + int_text(n);
         let oid = "0123456789abcdef" + int_text(n);
-        test.equal(worktrees(some(name), some(oid), || none(), none()), (name, some(name)));
+        let queries: task.Slot<int> = task.slot();
+        let symbolic = || {
+            test.expect(task.slot_publish(queries,0,1),"duplicate symbolic lookup");
+            some("refs/heads/"+name)
+        };
+        test.equal(worktrees(some(name),some(oid),symbolic,none()),(name,some(name)));
+        for size in [12,13] {
+            let result = worktrees(none(),some(oid[..size]),symbolic,none());
+            test.equal(result,("0123456789ab",some("0123456789ab")));
+        }
+        test.equal(task.slot_read(queries).revision,0);
+        test.equal(worktrees(none(),some(oid[..11]),symbolic,none()),(name,some(name)));
+        test.equal(task.slot_read(queries).revision,1);
         test.equal(worktrees(none(), some(oid), || none(), none()), ("0123456789ab", some("0123456789ab")));
         test.equal(worktrees(none(), none(), || some("refs/heads/" + name), some("old")), (name, some(name)));
         test.equal(worktrees(none(), some("short"), || some("refs/tags/x"), some(name)), (name, none()));
@@ -828,15 +867,19 @@ fn test_conflict_stage_queries() -> result<unit> {
     trials(|n| {
         let mask = n%8;
         let limit = [0,4,8,9,13,14,MAX_INT][n%7];
+        let calls: task.Slot<int> = task.slot();
         let report = _ordered_status("",limit,2,|a,b| ok((1,32768,a<b)),
             |i| ok((1,none())),|i| {
                 let code = _visible_status(if i==0 { 2 } else { 32768+256 },|| {
                     if i==0 { return err("ordinary entry queried"); }
+                    test.expect(task.slot_publish(calls,0,i),"queried the conflict twice");
                     ok(((mask&1)!=0,(mask&2)!=0,(mask&4)!=0))
                 })?;
                 ok(StatusPath(code,none(),none()))
             })?;
         test.equal(list_len(report.changes),if limit<9 { 0 } else if limit<14 { 1 } else { 2 });
+        test.equal(task.slot_read(calls).value,if limit<14 { none() } else { some(1) });
+        test.equal(report.truncated,limit<14);
         if limit>=9 { test.equal(report.changes[0].code,"M "); }
         if limit>=14 { test.equal(report.changes[1].code,["UU","DD","AU","UD","UA","DU","AA","UU"][mask]); }
         let probe = _ordered_status("",limit,1,|a,b| ok((32768,32768,false)),

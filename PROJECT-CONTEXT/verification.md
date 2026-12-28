@@ -3656,6 +3656,13 @@ after editing Git or the assertion library. Keep `git_history` in
 local process callbacks. In `test_clone_retry_reports`, count attempts,
 record the 500 and 1,000 ms delays and check the last failure before
 allowing the fallback. No network or sleep is needed for this test.
+In `tests/contracts/stdlib/git.rv`, compare registration indices,
+canonical paths and opened checkouts with separate expected sequences.
+The callbacks share task slots because the Git API borrows them as
+immutable functions. Run `python3 tools/contracts.py stdlib.git --stage 2 --cases 256 --seed 1643137 --timeout 1800`.
+In the two-row conflict fixture, the second row needs a complete 14-byte
+report before its index lookup can run.
+
 The SDK exercises the real tree reader and
 rejects malformed revisions before invoking an engine. Keep the public
 calls in `test_git_workspace_refusals` and `test_git_local_fast_forward`
