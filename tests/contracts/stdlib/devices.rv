@@ -33,7 +33,22 @@ fn test_devices_scheduling_and_wrap() -> result<unit> {
             }
         }
     }
-    ok(())
+    trials(|n| {
+        let gap = 1+draw(n,0)%65535;
+        let start = 0x100000000-gap;
+        let span = gap*(1+draw(n,1)%1000)+draw(n,2)%gap;
+        let end = (start+span)&0xffffffff;
+        let timer = d.timer(start,gap,true)?;
+        let fired_many = d.poll(timer,end)?;
+        test.equal(d.elapsed(start,end),span);
+        test.equal(fired_many.count,span/gap);
+        test.equal(fired_many.remaining,some(gap-span%gap));
+        let fresh = d.restart(fired_many.timer,end);
+        test.equal(d.poll(fresh,end+gap-1)?.count,0);
+        test.equal(d.poll(fresh,end+gap)?.count,1);
+        test.expect(is_err(d.poll(fresh,end+0x80000000)),"ambiguous clock direction");
+        ok(())
+    })
 }
 
 fn test_devices_switches() -> result<unit> {
@@ -79,7 +94,26 @@ fn test_devices_switches() -> result<unit> {
     if is_ok(d.hysteresis(true, 9, 10, 10)) {
         return err("invalid thresholds");
     }
-    ok(())
+    trials(|n| {
+        let low = n%2 == 0;
+        let ms = 1+draw(n,0)%100;
+        let start = 0xffffffff-ms;
+        let input = d.button(start,low,low,ms)?;
+        let edge = d.sample(input,start+1,!low)?;
+        let waiting = d.sample(edge.button,0xffffffff,!low)?;
+        let pressed = d.sample(waiting.button,0,!low)?;
+        if waiting.down || !pressed.down || !pressed.pressed { return err("debounce at wrap"); }
+        let release = d.sample(pressed.button,1,low)?;
+        let end = d.sample(release.button,ms+1,low)?;
+        test.expect(end.released && !end.down,"release after debounce");
+        test.equal(end.duration,ms+1);
+        let off = draw(n,1)%65536;
+        let upper = off+ms;
+        test.equal(d.hysteresis(false,upper,off,upper)?,true);
+        test.equal(d.hysteresis(true,off,off,upper)?,false);
+        test.expect(is_err(d.hysteresis(true,off,upper,off)),"reversed thresholds");
+        ok(())
+    })
 }
 
 fn test_devices_encoder() -> result<unit> {
@@ -118,7 +152,29 @@ fn test_devices_encoder() -> result<unit> {
     if is_ok(d.encoder(true, true, 3)) {
         return err("bad resolution");
     }
-    ok(())
+    trials(|n| {
+        let steps = [1,2,4][n%3];
+        let cycle = [0,1,3,2];
+        let offset = draw(n,0)%4;
+        let first = cycle[offset];
+        let mut current = d.encoder((first&2)!=0,(first&1)!=0,steps)?;
+        let reverse = (n&4)!=0;
+        let direction = if reverse { 3 } else { 1 };
+        let sign = if reverse { d.Turn::Reverse } else { d.Turn::Forward };
+        let revolutions = 1+draw(n,1)%8;
+        for i in 1..(4*revolutions+1) {
+            let bits = cycle[(offset+i*direction)%4];
+            let tick = d.rotate(current,(bits&2)!=0,(bits&1)!=0);
+            let repeated = d.rotate(tick.encoder,(bits&2)!=0,(bits&1)!=0);
+            test.equal(tick.turn,if i%steps == 0 { sign } else { d.Turn::Still });
+            test.expect(!tick.missed && !repeated.missed && repeated.turn == d.Turn::Still,
+                "repeated phase counted");
+            current = repeated.encoder;
+        }
+        let lost = d.rotate(current,(first&2)==0,(first&1)==0);
+        test.expect(lost.missed && lost.turn == d.Turn::Still,"opposite phase accepted");
+        ok(())
+    })
 }
 
 fn test_devices_calibration_and_filtering() -> result<unit> {
@@ -158,7 +214,25 @@ fn test_devices_calibration_and_filtering() -> result<unit> {
         d.average(d.observe(state, 11)?) != some(27) {
         return err("window order and statistics");
     }
-    ok(())
+    trials(|n| {
+        let width = 1+draw(n,0)%16;
+        let limit = (1<<width)-1;
+        let duty = draw(n,1)%10001;
+        let value = d.pwm(duty,width)?;
+        test.equal(value,(duty*limit+5000)/10000);
+        test.equal(d.voltage(value,width,limit)?,value);
+        test.expect(is_err(d.voltage(limit+1,width,limit)),"one above ADC resolution");
+        let descending = d.calibration([(0,limit),(limit,0)])?;
+        test.equal(d.convert(descending,value),limit-value);
+        test.equal(d.scale(value,limit,0,0,limit)?,limit-value);
+        let count = 1+n%64;
+        let mut buffer = d.observe(d.window(count)?,top)?;
+        for _ in 0..count { buffer = d.observe(buffer,value)?; }
+        let result = option_ok_or(d.summarize(buffer),"missing full window")?;
+        test.equal((result.count,result.minimum,result.maximum,result.median),(count,value,value,value));
+        test.equal(d.average(buffer),some(value));
+        ok(())
+    })
 }
 
 fn test_devices_generated_counters() -> result<unit> {

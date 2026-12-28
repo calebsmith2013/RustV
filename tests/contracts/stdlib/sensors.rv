@@ -164,7 +164,25 @@ fn test_sensors_factory_data() -> result<unit> {
     test.expect(is_err(s.bme280_calibration(bank, hex"ffffffffffffff")), "erased humidity trim");
     let broken = buf.join([bank[0..6], hex"0000", bank[8..24]], b"");
     test.expect(is_err(s.bmp280_calibration(broken)), "pressure scale");
-    ok(())
+    trials(|n| {
+        let bmp = s.bmp280_calibration(bank_bytes)?;
+        let bme = s.bme280_calibration(bank,h)?;
+        let mut sample = burst;
+        sample[2] |= draw(n,0)%16;
+        sample[5] |= draw(n,1)%16;
+        let raw = [0,0x7fff,0x8000,0x8001,0xffff,draw(n,2)%65536][n%6];
+        let data = buf.concat(sample,encoding.uint_be(raw,2)?);
+        let dry = s.compensate(bmp,sample)?;
+        let wet = s.compensate(bme,data)?;
+        test.equal((dry.celsius,dry.pascals),(reference.celsius,reference.pascals));
+        test.equal((wet.celsius,wet.pascals),(dry.celsius,dry.pascals));
+        test.equal(is_none(wet.humidity),raw == 0x8000);
+        if let some(percent) = wet.humidity {
+            test.expect(percent >= 0f64 && percent <= 100f64,"humidity outside percent range");
+        }
+        test.expect(is_err(s.compensate(bme,data[..draw(n,3)%8])),"short climate reading");
+        ok(())
+    })
 }
 
 fn test_sensors_compensation() -> result<unit> {
@@ -255,8 +273,11 @@ fn test_sensors_forced_measurement() -> result<unit> {
 // All remaining coefficients are zero. This keeps the expected values
 // independent of the compensation polynomials and their intermediate state.
 fn test_sensors_raw_channel_limits() -> result<unit> {
-    let trim = s.bmp280_calibration(hex"004000400000008000000000000000000000000000000000")?;
     trials(|n| {
+        // With T2 = 16384 and T3 = 0, T1 shifts the zero by exactly 16 counts.
+        let zero = [0,1,16384,65535,draw(n,2)%65536][n%5];
+        let bank = buf.concat(encoding.uint_le(zero,2)?,hex"00400000008000000000000000000000000000000000");
+        let trim = s.bmp280_calibration(bank)?;
         let edges = [0,1,0x7ffff,0x80000,0x80001,0xffffe,0xfffff];
         let raw = draw(n,0)%1048576;
         let other = draw(n,1)%1048576;
@@ -270,7 +291,7 @@ fn test_sensors_raw_channel_limits() -> result<unit> {
                     continue;
                 }
                 let sample = reading?;
-                test.equal(sample.celsius,(math.real(temperature)-262144f64)/5120f64);
+                test.equal(sample.celsius,(math.real(temperature)-math.real(16*zero))/5120f64);
                 test.equal(sample.humidity,none());
                 if pressure == 0x80000 { test.equal(sample.pascals,none()); }
                 else {

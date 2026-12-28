@@ -3564,6 +3564,13 @@ build/contracts/test-lab --verify-checks stdlib.sensors stdlib.devices \
     stdlib.physics stdlib.modbus stdlib.mqtt stdlib.arduino build/contracts/devices.json
 ```
 
+Add `stdlib.firmware` to include sparse flash updates, reordered UF2
+blocks and Intel HEX records that cross a 64 KiB boundary. The tests
+read through the last byte in a 32-bit address space and reject a
+read that extends one byte farther. The [sensor trials](../tests/contracts/stdlib/sensors.rv)
+vary calibration and check the skipped sample marker separately on
+each pressure and temperature channel.
+
 At 256 outstanding MQTT messages, a publication without acknowledgment
 must leave all slots occupied. One acknowledgment allows exactly one
 more tracked message. Modbus requests may end at register 65,535.

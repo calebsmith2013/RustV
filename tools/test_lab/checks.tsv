@@ -168,6 +168,10 @@ Input	kernel.acpi	test_kernel_interrupt_controller	kernel.native.interrupt_hardw
 Input	kernel.clock	test_kernel_interrupt_report	kernel.native.interrupt_event kernel.native.interrupt_control	Reject reserved report bits and exit codes outside the seven-bit range
 Security	kernel.fault	test_kernel_pages_fault_layout	kernel.native.x64_interrupt_map kernel.native.x64_io_apic_map kernel.native.x64_fault_map	Keep stack guards and expose only the selected supervisor device pages without execution rights
 Limits	stdlib.uefi	test_uefi_table_bounds	uefi.link_faults	Check table sizes in a fault-enabled firmware image
+Integrity	stdlib.firmware	test_firmware_sparse_pages	firmware.image firmware.regions firmware.size firmware.entry firmware.read firmware.pages firmware.changed_pages	Coalesce adjacent regions across a page boundary and emit only the modified page
+Limits	stdlib.firmware	test_firmware_hex	firmware.image firmware.regions firmware.entry firmware.ihex firmware.read_ihex	Check the exact records when a payload crosses a 64 KiB address bank
+Input	stdlib.firmware	test_firmware_uf2	firmware.image firmware.uf2 firmware.read_uf2	Check a final four-byte block in reversed order and refuse repeated indexes
+Limits	stdlib.firmware	test_firmware_round_trips	firmware.image firmware.ihex firmware.read_ihex firmware.uf2 firmware.read_uf2 firmware.read	Transcode the last addressable bytes and reject a read one byte beyond the image
 Input	stdlib.firmware	test_firmware_bad_extents	firmware.image firmware.pages	Check invalid image extents before page generation
 Input	stdlib.firmware	test_firmware_uf2_fields	firmware.read_uf2	Check UF2 block fields before accepting an image
 Limits	stdlib.arduino	test_arduino_pins	arduino.profile arduino.pin arduino.serial	Check PWM pin sets, port limits and exact UART divisors for four boards
@@ -184,6 +188,10 @@ Input	stdlib.arduino	test_arduino_protocol_imports	arduino.compile	Compile reord
 Limits	stdlib.arduino	test_arduino_flash_and_ram	arduino.compile	Check flash and RAM budgets for board programs
 Input	stdlib.arduino	test_arduino_bus_checks	arduino.compile	Validate board bus configuration before emission
 Limits	stdlib.arduino	test_arduino_uart_limits	arduino.serial	Check UART parameter bounds
+Integrity	stdlib.modbus	test_modbus_vectors	modbus.read modbus.request modbus.parse_reply modbus.reply modbus.mask modbus.read_write modbus.write_one modbus.write_many modbus.exception	Check generated big-endian register replies and reject truncation
+Limits	stdlib.modbus	test_modbus_bank	modbus.apply	Replace exactly one register and keep the whole bank intact on a write past the end
+Integrity	stdlib.modbus	test_modbus_transports	modbus.crc16 modbus.update_crc modbus.rtu modbus.tcp modbus.parse_rtu modbus.parse_tcp modbus.confirm modbus.feed modbus.decoder modbus.finish	Compare RTU and TCP write echoes and reject incomplete or mixed receipts
+Input	stdlib.modbus	test_modbus_silence	modbus.serial modbus.receive modbus.parse_rtu modbus.rtu	Accumulate the exact quiet interval and accept a valid frame immediately after a discard
 Input	stdlib.modbus	test_modbus_limits	modbus.read modbus.write_many modbus.parse_request	Reject invalid register requests and oversized writes
 Integrity	stdlib.modbus	test_modbus_atomic_writes	modbus.apply	Keep register updates atomic on failed writes
 Limits	stdlib.mqtt	test_mqtt_control_packets	mqtt.connect mqtt.connack mqtt.ping mqtt.pong mqtt.disconnect mqtt.parse mqtt.publish mqtt.subscribe mqtt.suback mqtt.unsubscribe mqtt.receipt	Check control packet fields, nonzero 16-bit identifiers and exact frame lengths
@@ -1261,6 +1269,7 @@ Limits	stdlib.uefi	test_uefi_function_ranges	uefi.application uefi.function_at u
 Input	stdlib.uefi	test_uefi_archive_entry_selection	uefi.link uefi.summary	Select the named entry from an archive and reject invalid names
 Limits	stdlib.uefi	test_uefi_section_and_callback_limits	uefi.link uefi.link_acpi uefi.link_paged uefi.summary	Check section limits and reject invalid callback addresses
 Limits	stdlib.uefi	test_uefi_shared_slots_and_overflow	uefi.application uefi.link uefi.summary	Check reused relocation slots and reject an image too large for the target
+Limits	stdlib.sensors	test_sensors_factory_data	sensors.bmp280_calibration sensors.bme280_calibration sensors.compensate	Vary unused register bits and distinguish omitted humidity from a measured percentage
 Integrity	stdlib.sensors	test_sensors_sensirion	sensors.sensirion_crc sensors.sht3x sensors.sht3x_request sensors.sht4x sensors.sht4x_request sensors.sht4x_serial	Compare request bytes, CRCs, serial numbers and temperature and humidity conversion
 Integrity	stdlib.sensors	test_sensors_one_wire	sensors.ds18b20 sensors.ds18b20_serial sensors.ds18b20_wait sensors.one_wire_crc	Check one-wire serial and temperature packets, timing and truncated scratchpads
 Integrity	stdlib.sensors	test_sensors_compensation	sensors.compensate	Compare compensated pressure and humidity with physical ranges and skipped channels
@@ -1276,6 +1285,10 @@ Integrity	stdlib.sensor_trace	test_adc_stream_splits	sensors.trace_breaks sensor
 Input	stdlib.sensor_trace	test_adc_damage_recovery	sensors.trace_decode sensors.trace_export sensors.trace_finish sensors.trace_read	Account for damaged and oversized frames and resume at a complete reading
 Limits	stdlib.sensor_trace	test_adc_counter_edges	sensors.trace_breaks sensors.trace_decode	Distinguish missing records and counter wrap from a new sequence
 Limits	stdlib.sensor_trace	test_adc_recording_limits	sensors.trace_decode sensors.trace_export sensors.trace_finish sensors.trace_import sensors.trace_payload sensors.trace_read	Test recording capacity, invalid input lengths and duplicate samples
+Limits	stdlib.devices	test_devices_scheduling_and_wrap	devices.timer devices.poll devices.restart devices.elapsed	Check drift and restart deadlines after a wrap and reject half-cycle ambiguity
+Integrity	stdlib.devices	test_devices_switches	devices.button devices.sample devices.hysteresis	Debounce both signal polarities across rollover and switch at exact thresholds
+Integrity	stdlib.devices	test_devices_encoder	devices.rotate devices.encoder	Check both rotation directions from any starting phase with repeated and missed edges
+Limits	stdlib.devices	test_devices_calibration_and_filtering	devices.average devices.window devices.summarize devices.observe devices.voltage devices.pwm devices.convert devices.calibration devices.scale	Check converter endpoints and evict an extreme sample after exactly one full filter window
 Integrity	stdlib.devices	test_devices_generated_counters	devices.button devices.elapsed devices.hysteresis devices.poll devices.restart devices.sample devices.timer	Verify elapsed time, timer phase and button state around counter wrap
 Limits	stdlib.devices	test_devices_generated_filter_and_conversion	devices.average devices.calibration devices.convert devices.observe devices.pwm devices.scale devices.summarize devices.voltage devices.window	Compare ADC scaling, rolling averages and window statistics with an independent list
 Limits	stdlib.devices	test_devices_one_shot_and_saturation	devices.button devices.poll devices.restart devices.sample devices.timer	Fire one-shot timers once and check saturated press durations
@@ -1317,6 +1330,8 @@ Integrity	stdlib.arduino	test_arduino_generated_pin_programs	arduino.compile ard
 Limits	stdlib.arduino	test_arduino_generated_arrays	arduino.compile arduino.profile	Check flash and static memory use for generated array programs
 Input	stdlib.arduino	test_arduino_index_limits	arduino.compile arduino.profile	Detect invalid array indexes and verify memory budgets for valid subscripts
 Limits	stdlib.arduino	test_arduino_source_budgets	arduino.compile	Reject source over the byte limit and check diagnostic locations on smaller declarations
+Input	stdlib.arduino_math	test_avr_pattern_errors	arduino.compile	Check complete u16 ranges against a one-value gap and a shadowed arm
+Limits	stdlib.arduino_math	test_avr_pattern_storage	arduino.profile arduino.compile	Count the guard, payload and return address against the stack and SRAM limits
 Integrity	stdlib.arduino_math	test_avr_math_results	arduino.compile	Compare compiled integer calculations with the reference results
 Integrity	stdlib.net	test_net_datagrams	net.udp_send net.udp_receive	Compare the received datagram peer and bytes with the sender
 Limits	stdlib.net	test_net_ports_and_half_close	net.tcp_connect_detailed net.tcp_accept net.tcp_listen net.tcp_read net.tcp_read_detailed net.tcp_read_exact net.tcp_receive_frame net.tcp_finish net.tcp_write net.tcp_close net.udp_bind net.udp_send net.resolve	Reject invalid reads without losing a byte, preserve a reply after half close and check the UDP byte cap

@@ -25,7 +25,27 @@ fn test_firmware_sparse_pages() -> result<unit> {
         fw.read(high, 0xffffffff, 1, 0)? != b"Z" {
         return err("last byte of address space");
     }
-    ok(())
+    trials(|n| {
+        let width = 1<<(1+n%7);
+        let edge = (1+draw(n,0)%256)*width;
+        let fill = draw(n,1)%256;
+        let value = fill^255;
+        let mark = option_ok_or(buf.from_octets([value]),"marker")?;
+        let gap = option_ok_or(buf.from_octets([fill;width-1]),"padding")?;
+        let first = fw.Region(edge-1,mark);
+        let last = fw.Region(edge,mark);
+        let before = fw.image([first],none())?;
+        let full = fw.image([last,first],some(edge))?;
+        let joined = buf.concat(mark,mark);
+        test.equal((fw.entry(full),fw.size(full)),(some(edge),2));
+        test.equal(fw.regions(full),[fw.Region(edge-1,joined)]);
+        test.equal(fw.read(full,edge-1,2,fill)?,joined);
+        let left = fw.Region(edge-width,buf.concat(gap,mark));
+        let right = fw.Region(edge,buf.concat(mark,gap));
+        test.equal(fw.pages(full,width,fill)?,[left,right]);
+        test.equal(fw.changed_pages(before,full,width,fill)?,[right]);
+        ok(())
+    })
 }
 
 fn test_firmware_bad_extents() -> result<unit> {
@@ -56,6 +76,7 @@ fn test_firmware_bad_extents() -> result<unit> {
         test.equal(fw.changed_pages(empty,data,page,fill)?,full);
         test.equal(fw.changed_pages(data,data,page,fill)?,list<fw.Region>());
         let extra = buf.join([bytes_in,b"x"],b"");
+        test.expect(is_err(fw.ihex(data,256+n%256)),"record width above one byte");
         test.expect(is_err(fw.image([fw.Region(start,extra)],none())),"wrapped region");
         test.expect(is_err(fw.read(data,start,count+1,fill)),"wrapped read");
         for (width,byte) in [(page,256+fill),(3+2*(n%32767),fill),(MAX_INT,fill)] {
@@ -90,7 +111,23 @@ fn test_firmware_hex() -> result<unit> {
         ":0G000001FF", ":FF000001FF", ":00000101FE", ":0000000000\n:00000001FF"] {
         if is_ok(fw.read_ihex(bad)) { return err(f"accepted invalid HEX {bad}"); }
     }
-    ok(())
+    trials(|n| {
+        let count = 2+draw(n,0)%253;
+        let split = 1+draw(n,1)%(count-1);
+        let payload = sample_bytes(n,count);
+        let origin = 65536-split;
+        let image = fw.image([fw.Region(origin,payload)],some(origin))?;
+        let first = fw_line(0,origin,payload[..split])?;
+        let next = fw_line(0,0,payload[split..])?;
+        let entry = fw_line(5,0,encoding.uint_be(origin,4)?)?;
+        let source = first+"\n:020000040001F9\n"+next+"\n"+entry+"\n:00000001FF\n";
+        test.equal(fw.ihex(image,255)?,source);
+        let decoded = fw.read_ihex(source)?;
+        test.equal(fw.entry(decoded),some(origin));
+        test.equal(fw.regions(decoded),[fw.Region(origin,payload)]);
+        test.expect(is_err(fw.read_ihex(first+"\n"+next)),"missing end of file");
+        ok(())
+    })
 }
 
 fn test_firmware_uf2() -> result<unit> {
@@ -120,7 +157,23 @@ fn test_firmware_uf2() -> result<unit> {
         is_ok(fw.uf2(odd, none(), 256)) {
         return err("invalid UF2 extent");
     }
-    ok(())
+    trials(|n| {
+        let size = 4*(1+n%119);
+        let family = 1+draw(n,1)%0xffffffff;
+        let payload = sample_bytes(n,size+4);
+        let region = fw.Region(0x10000,payload);
+        let source = fw.image([region],none())?;
+        let file = fw.uf2(source,some(family),size)?;
+        test.equal(buf.len(file),1024);
+        test.equal(encoding.read_uint_le(file,16,4),some(size));
+        test.equal(encoding.read_uint_le(file,524,4),some(0x10000+size));
+        test.equal(encoding.read_uint_le(file,528,4),some(4));
+        test.equal((file[32..32+size],file[544..548]),(payload[..size],payload[size..]));
+        let reversed = fw.read_uf2(buf.concat(file[512..],file[..512]))?;
+        test.equal((reversed.family,reversed.image),(some(family),source));
+        test.expect(is_err(fw.read_uf2(buf.concat(file[..512],file[..512]))),"repeat block index");
+        ok(())
+    })
 }
 
 fn test_firmware_round_trips() -> result<unit> {
@@ -141,7 +194,19 @@ fn test_firmware_round_trips() -> result<unit> {
             return err(f"round trip {n}");
         }
     }
-    ok(())
+    trials(|n| {
+        let size = 4*(1+draw(n,0)%128);
+        let base = 0x100000000-size;
+        let payload = sample_bytes(n,size);
+        let original = fw.image([fw.Region(base,payload)],none())?;
+        let via_hex = fw.read_ihex(fw.ihex(original,1+draw(n,1)%255)?)?;
+        let via_uf2 = fw.read_uf2(fw.uf2(via_hex,none(),4*(1+draw(n,2)%119))?)?;
+        test.equal(via_uf2.image,original);
+        let offset = draw(n,3)%size;
+        test.equal(fw.read(via_uf2.image,base+offset,size-offset,255)?,payload[offset..]);
+        test.expect(is_err(fw.read(via_uf2.image,base+offset,size-offset+1,255)),"past final byte");
+        ok(())
+    })
 }
 
 fn test_firmware_generated_memory() -> result<unit> {

@@ -516,7 +516,18 @@ fn test_avr_pattern_errors() -> result<unit> {
     }
     let incomplete = "fn f(bool b) -> u16 { if b { 1u16 } } fn setup() {} fn cycle() {}";
     test.expect(is_err(a.compile(a.Board::Uno,incomplete)),"missing else on a return path");
-    ok(())
+    trials(|n| {
+        let split = 1+n%65534;
+        let x = draw(n,0)%65536;
+        let start = begin+f"match {x}u16 "+"{ "+f"0u16..{split}u16 "+"{} ";
+        let complete = start+f"{split}u16..=65535u16 "+"{} } }";
+        let gap = start+f"{split+1}u16..=65535u16 "+"{} } }";
+        let _ = a.compile(a.Board::Uno,complete)?;
+        test.expect(is_err(a.compile(a.Board::Uno,gap)),"missing u16 pattern");
+        let shadow = start+f"{split-1}u16 "+"{} _ {} } }";
+        test.expect(is_err(a.compile(a.Board::Uno,shadow)),"unreachable match arm");
+        ok(())
+    })
 }
 
 fn test_avr_pattern_storage() -> result<unit> {
@@ -535,7 +546,22 @@ fn test_avr_pattern_storage() -> result<unit> {
         test.expect(is_ok(a.compile(board,fill+int_text(count)+end)),"exact guard budget");
         test.expect(is_err(a.compile(board,fill+int_text(count+1)+end)),"guard exceeded SRAM");
     }
-    ok(())
+    trials(|n| {
+        let target = [a.Board::Uno,a.Board::Nano,a.Board::Duemilanove168,a.Board::Mega2560][n%4];
+        let x = draw(n,0)%65536;
+        let y = draw(n,1)%65536;
+        let head = "use std math; fn cycle() {} fn setup() { let samples = array[false; ";
+        let tail = "]; "+f"match math.checked_add({x}u16,{y}u16) "+
+            "{ some(v) if v > 0u16 {} _ {} } }";
+        let pc = if target == a.Board::Mega2560 { 3 } else { 2 };
+        let budget = (a.profile(target).ram-pc-7)/2;
+        let count = 1+draw(n,2)%budget;
+        let compiled = a.compile(target,head+int_text(count)+tail)?;
+        test.equal((compiled.stack,compiled.static_ram),(pc+5,2+2*count));
+        let beyond = budget+1+draw(n,3)%3;
+        test.expect(is_err(a.compile(target,head+int_text(beyond)+tail)),"guard overlaps stack");
+        ok(())
+    })
 }
 
 fn avr_expected_words(mut list<(int,int)> writes, int at, list<int> values) -> list<(int,int)> {

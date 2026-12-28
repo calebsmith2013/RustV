@@ -1217,6 +1217,14 @@ The test interpreter in `arduino_math.rv` handles SBRC followed
 by LDI for a status bit and COM for a byte complement. Check the
 data register read count as well as the returned value.
 
+Run `python3 tools/contracts.py stdlib.arduino_math stdlib.sensors stdlib.modbus stdlib.devices stdlib.firmware --stage 2 --seed 1643137 --cases 256 --sdk-coverage --timeout 1800`.
+In `test_sensors_raw_channel_limits`, keep T2 at 16,384 and T3 at zero.
+Each step in T1 then shifts the zero point by exactly 16 raw counts.
+Vary T1 separately from the pressure and temperature registers. In
+`test_avr_pattern_errors` compare a partition of all u16 values with a
+one-value gap and an unreachable arm. Keep the four-byte alignment in
+`test_firmware_round_trips` so both formats reach address 0xffffffff.
+
 For [the device checks](../docs/contract-tests.md#check-device-signals),
 include `sensor_trace`, `mqtt_session`, `arduino_compile`, `arduino_math`
 and `arduino_settings`.
