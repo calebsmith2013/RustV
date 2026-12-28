@@ -2173,3 +2173,6 @@ Input	compiler.check_plan	test_check_diagnostics	compiler.check_plan	Keep existi
 Input	compiler.workspace_plan	test_workspace_options	compiler.workspace_plan	Preserve the directory index and package operands and reject malformed workspace options
 Integrity	compiler.workspace_plan	test_workspace_names	compiler.workspace_member compiler.workspace_selection	Check all names under package filters and sort unknown package diagnostics
 Integrity	compiler.workspace_plan	test_workspace_visits	compiler.workspace_each	Run every package in order and list failures without stopping early
+Input	compiler.project_inputs	test_project_inputs	compiler.project_inputs	Keep build outputs separate from lock switches and native project operands
+Integrity	compiler.project_inputs	test_project_listing	compiler.project_listing	List entry, source and dependency paths in order
+Integrity	compiler.project_inputs	test_project_tests	compiler.project_tests	Count only new test paths and stop on lookup errors or source overflow

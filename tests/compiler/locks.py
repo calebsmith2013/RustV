@@ -73,6 +73,12 @@ with tempfile.TemporaryDirectory(prefix="RustV lock ") as tmp:
     assert "1 passed" in run("test", "--locked")
     run("build", "--locked", "-o", lock, error="aliases")
     run("run", "--locked", main, error="requires a project")
+    listing = run("sources", project)
+    assert run("sources", "--locked", project) == listing
+    assert run("sources", manifest, "--locked") == listing
+    run("sources", "--locked", main, main, "--locked", error="duplicate --locked")
+    run("sources", "--locked", main, main, error="requires a project")
+    run("build", "--locked", project, "-o", lock, error="aliases")
     # Runtime arguments never become build flags.
     assert run("run", "--", "--locked") == "azure!"
     moved = work / "another folder"

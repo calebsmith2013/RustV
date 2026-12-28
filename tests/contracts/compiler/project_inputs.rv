@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_project_inputs() -> result<unit> {
+    trials(|n| {
+        let name = "path"+int_text(n);
+        let building = n%2==0;
+        let mut flags = [name];
+        let location = if n%3==0 { flags=["--locked",name]; 1 } else { push(flags,"--locked"); 0 };
+        if building { push(flags,"-o"); push(flags,"--locked"); }
+        let some(plan) = project_inputs(flags,building,|i| flags[i]==name)? else {
+            return err("expected a locked project");
+        };
+        test.equal((plan.location,plan.locked,plan.end),(some(location),true,2));
+        for args in [[],["-o",name]] {
+            let some(current) = project_inputs(args,true,|i| false)? else { return err("missing current project"); };
+            test.equal((current.location,current.locked,current.end),(none::<int>(),false,0));
+        }
+        let some(root) = project_inputs([name],true,|i| true)? else { return err("missing directory"); };
+        test.equal((root.location,root.locked,root.end),(some(0),false,1));
+        for args in [[name],[name,"-o"],[name,"other"],["-o",name]] {
+            let explicit = project_inputs(args,false,|i| false)?;
+            test.expect(is_none(explicit),"file arguments became a project");
+        }
+        let err(duplicate) = project_inputs([name,"--locked",name,"--locked"],true,|i| false) else {
+            return err("accepted repeated lock");
+        };
+        test.equal(duplicate,"duplicate --locked");
+        for args in [["--locked",name],[name,"--locked","other"]] {
+            let err(message) = project_inputs(args,true,|i| false) else { return err("locked explicit files"); };
+            test.equal(message,"--locked requires a project directory or RustV.toml");
+        }
+        ok(())
+    })
+}
+
+fn test_project_listing() -> result<unit> {
+    trials(|n| {
+        let name = "demo"+int_text(n);
+        let mut rows = list<text>();
+        project_listing(name,0,0,|i| false,|i| "",|row| { push(rows,row); });
+        test.equal(rows,[name]);
+        let files = ["src/main.rv",name+" a.rv","../lib/a.rv"];
+        let mut lines = list<text>();
+        project_listing(name,3,2,|i| i==0,|i| files[i],|row| { push(lines,row); });
+        test.equal(lines,[name,"entry src/main.rv","source "+name+" a.rv","dependency ../lib/a.rv"]);
+        ok(())
+    })
+}
+
+fn test_project_tests() -> result<unit> {
+    trials(|n| {
+        let chosen = n%5;
+        test.equal(project_tests(1023,5,|i| ok(i==chosen)),ok([chosen]));
+        test.equal(project_tests(1024,5,|i| ok(false)),ok(list<int>()));
+        let mut seen = list<int>();
+        let full = project_tests(1023,8,|i| {
+            push(seen,i);
+            ok(i%2==1)
+        });
+        test.equal(seen,[0,1,2,3]);
+        test.equal(full,err("a project supports up to 1024 sources including tests"));
+        test.equal(project_tests(0,5,|i| err("bad path")),err("bad path"));
+        ok(())
+    })
+}

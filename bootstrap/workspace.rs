@@ -564,21 +564,29 @@ impl Project {
             .iter()
             .map(|p| canonical(p))
             .collect::<Result<BTreeSet<_>>>()?;
-        let mut result = Vec::new();
-        for path in paths {
-            if seen.insert(canonical(&path)?) {
-                #[cfg(rv_scanner)]
-                super::scanner::rv_project_source_limit((seen.len() - 1) as u64, true)?;
-                #[cfg(not(rv_scanner))]
-                if seen.len() > LIMIT {
-                    return Err(format!(
-                        "a project supports up to {LIMIT} sources including tests"
-                    ));
-                }
-                result.push(path);
-            }
+        #[cfg(rv_scanner)]
+        {
+            let indices = super::scanner::rv_project_tests(
+                seen.len() as u64, paths.len() as u64,
+                |i| Ok(seen.insert(canonical(&paths[i as usize])?)),
+            )?;
+            Ok(indices.into_vec().into_iter().map(|i| paths[i as usize].clone()).collect())
         }
-        Ok(result)
+        #[cfg(not(rv_scanner))]
+        {
+            let mut result = Vec::new();
+            for path in paths {
+                if seen.insert(canonical(&path)?) {
+                    if seen.len() > LIMIT {
+                        return Err(format!(
+                            "a project supports up to {LIMIT} sources including tests"
+                        ));
+                    }
+                    result.push(path);
+                }
+            }
+            Ok(result)
+        }
     }
 
     pub(super) fn load(path: &Path) -> Result<Self> {
@@ -671,6 +679,17 @@ pub(super) fn describe(args: &[OsString]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(rv_scanner)]
+fn describe_project(project: &Project) {
+    super::scanner::rv_project_listing(
+        project.name.clone(), project.files.len() as u64, project.owned as u64,
+        |i| project.files[i as usize] == project.entry,
+        |i| project.files[i as usize].display().to_string(),
+        |line| println!("{line}"),
+    );
+}
+
+#[cfg(not(rv_scanner))]
 fn describe_project(project: &Project) {
     println!("{}", project.name);
     for (index, file) in project.files.iter().enumerate() {
@@ -685,6 +704,31 @@ fn describe_project(project: &Project) {
     }
 }
 
+#[cfg(rv_scanner)]
+fn select(args: &[OsString], building: bool) -> Result<Option<(Project, usize)>> {
+    let flags = super::launch::option_words(args);
+    let Some(plan) = super::scanner::rv_project_inputs(flags, building, |i| {
+        let path = Path::new(&args[i as usize]);
+        path.is_dir() || path.file_name().is_some_and(|s| s == MANIFEST)
+    })? else {
+        return Ok(None);
+    };
+    let project = match plan.p_location {
+        Some(i) => Project::load(Path::new(&args[i as usize]))?,
+        None => Project::load(&current()?)?,
+    };
+    if plan.p_locked {
+        super::lockfile::verify(&project)?;
+    }
+    Ok(Some((project, plan.p_end as usize)))
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn resolve(args: &[OsString]) -> Result<Option<Project>> {
+    Ok(select(args, false)?.map(|(project, _)| project))
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn resolve(args: &[OsString]) -> Result<Option<Project>> {
     if let Some(i) = args.iter().position(|a| a == "--locked") {
         let mut rest = args.to_vec();
@@ -726,12 +770,18 @@ pub(super) fn expand(args: &mut Vec<OsString>, output: Option<&Path>) -> Result<
 
 // Called after consuming build flags (including the portable target options).
 pub(super) fn build(args: &mut Vec<OsString>) -> Result<Option<Project>> {
-    let end = if args.len() >= 3 && args[args.len() - 2] == "-o" {
-        args.len() - 2
-    } else {
-        args.len()
+    #[cfg(rv_scanner)]
+    let selected = select(&args[1..], true)?.map(|(p, end)| (p, end + 1));
+    #[cfg(not(rv_scanner))]
+    let selected = {
+        let end = if args.len() >= 3 && args[args.len() - 2] == "-o" {
+            args.len() - 2
+        } else {
+            args.len()
+        };
+        resolve(&args[1..end])?.map(|p| (p, end))
     };
-    if let Some(project) = resolve(&args[1..end])? {
+    if let Some((project, end)) = selected {
         if end == args.len() {
             let output = project.out(std::env::consts::EXE_SUFFIX)?;
             println!("Building {}", output.display());

@@ -1014,6 +1014,13 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+`compiler/project_inputs.rv` selects explicit files or a single project
+after removing a trailing build output pair. Preserve native operands by
+index. The host resolves paths and verifies the selected lock. It also
+supplies canonical identity for test discovery, so the source limit counts
+only distinct files. Check with `tests/compiler/{projects,locks}.py` and
+`tools/contracts.py compiler.project_inputs`.
+
 `compiler/workspace_plan.rv` consumes the package operand before
 interpreting `--locked` and `--workspace`. Pass indices back to
 `bootstrap/workspace/group.rs` to keep OS paths intact. Check every

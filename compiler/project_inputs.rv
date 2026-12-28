@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-only
+struct ProjectInputs(option<int> location, bool locked, int end);
+
+// Receive arguments without the command. Only build has a trailing
+// output pair. Its operand may have the same spelling as a switch.
+// Keep native path indices for both the project and any explicit output.
+fn project_inputs(list<text> flags, bool building, fn(int) -> bool project)
+        -> result<option<ProjectInputs>> {
+    let mut end = list_len(flags);
+    if building && end>=2 && flags[end-2]=="-o" { end-=2; }
+    let indices = [for i in 0..end { i }];
+    let (paths,locked) = _launch_switch(flags,indices,"--locked")?;
+    if list_len(paths)==0 { return ok(some(ProjectInputs(none(),locked,end))); }
+    if list_len(paths)==1 && project(paths[0]) {
+        return ok(some(ProjectInputs(some(paths[0]),locked,end)));
+    }
+    if locked { return err("--locked requires a project directory or RustV.toml"); }
+    ok(none())
+}
+
+// Emit the package name followed by its ordered files. An entry has
+// priority over the boundary between the local and dependency sources.
+fn project_listing(text name, int count, int owned, fn(int) -> bool entry,
+                   fn(int) -> text path, mut fn(text) -> unit write) -> unit {
+    write(name);
+    for i in 0..count {
+        let kind = if entry(i) { "entry" } else if i<owned { "source" } else { "dependency" };
+        write(kind+" "+path(i));
+    }
+}
+
+// The host checks canonical identity against the source set and all
+// earlier candidates. Charge only new paths against the shared limit.
+fn project_tests(int initial, int candidates, mut fn(int) -> result<bool> register)
+        -> result<list<int>> {
+    let mut selected = list<int>();
+    for i in 0..candidates {
+        if register(i)? {
+            project_source_limit(initial+list_len(selected),true)?;
+            push(selected,i);
+        }
+    }
+    ok(selected)
+}
