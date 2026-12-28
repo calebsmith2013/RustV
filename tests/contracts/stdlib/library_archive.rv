@@ -6,22 +6,48 @@ use std text;
 use std test;
 use sdk zip_writer;
 
-// Use a single stored DEFLATE block so the archive tests can inspect all
-// headers and payloads directly. The SDK tests also run the native codec.
+// Use stored DEFLATE blocks so the tests can inspect their headers. A
+// 64 KiB manifest needs two blocks. The SDK also reads the actual archive.
 fn check_file(bytes data) -> int { hash.crc32(data) }
+
+fn stored_header(int remaining) -> result<bytes> {
+    let more = remaining > 65535;
+    let count = if more { 65535 } else { remaining };
+    let flag = if more { hex"00" } else { hex"01" };
+    ok(buf.join([flag,e.uint_le(count,2)?,e.uint_le(65535-count,2)?],b""))
+}
 
 fn compress_file(bytes data, int level) -> result<bytes> {
     test.equal(level,6);
-    let size = buf.len(data);
-    if size > 65535 { return err("fixture needs multiple blocks"); }
-    ok(buf.join([hex"01",e.uint_le(size,2)?,e.uint_le(65535-size,2)?,data],b""))
+    let mut parts = list<bytes>();
+    let mut at = 0;
+    loop {
+        let left = buf.len(data)-at;
+        let count = if left>65535 { 65535 } else { left };
+        push(parts,stored_header(left)?);
+        push(parts,data[at..at+count]);
+        at += count;
+        if at==buf.len(data) { break; }
+    }
+    ok(buf.join(parts,b""))
 }
 
 fn expand_file(bytes data, int size) -> result<bytes> {
-    if size > 65535 || buf.len(data) != size+5 { return err("stored block length"); }
-    let raw = data[5..];
-    if compress_file(raw,6)? != data { return err("stored block header"); }
-    ok(raw)
+    let mut parts = list<bytes>();
+    let mut at = 0;
+    let mut left = size;
+    loop {
+        let count = if left>65535 { 65535 } else { left };
+        if buf.len(data)-at < count+5 { return err("stored block length"); }
+        if data[at..at+5] != stored_header(left)? { return err("stored block header"); }
+        at += 5;
+        push(parts,data[at..at+count]);
+        at += count;
+        left -= count;
+        if left==0 { break; }
+    }
+    if at!=buf.len(data) { return err("stored block length"); }
+    ok(buf.join(parts,b""))
 }
 
 fn test_zip_expansion_budget() -> result<unit> {
@@ -287,26 +313,11 @@ fn test_zip64_extra_fields() -> result<unit> {
 }
 
 fn test_zip_metadata() -> result<unit> {
-    // An empty member must be allowed with every combination of ZIP64
-    // fields, including a descriptor with a zero checksum and sizes.
-    for wide in 0..16 {
-        for form in 0..3 {
-            let (data,_,_) = zip_records("empty",b"",wide,form,b"")?;
-            test.equal(await_rust(zip_writer.read(data,1,buf.len(data)))?,[("empty",b"")]);
-        }
-    }
-    let comment = e.bytes(text.repeat("X",65535));
-    let exact = buf.join(_zip_parts([],65557,comment,0)?,b"");
-    test.equal(buf.len(exact),65557);
-    test.equal(list_len(unpack(exact,0,0,0,false,some(comment))?),0);
-    test.expect(is_err(_zip_parts([],65556,comment,0)),"one byte short");
-    test.expect(is_err(_zip_parts([],MAX_INT,comment,1)),"overlong reserved comment");
-    test.expect(is_err(_zip_parts([],MAX_INT,buf.concat(comment,b"!"),0)),"overlong comment");
-    test.expect(is_err(read(buf.concat(exact,b"!"),0,MAX_INT)),"trailing data");
     trials(|n| {
         let name = if n%2 == 0 { "a/b" } else { "a/雪" };
         let payload = sample_bytes(n,n%32);
         let (data,_,at) = zip_records(name,payload,0,0,b"")?;
+        test.equal(await_rust(zip_writer.read(data,1,buf.len(data)))?,[(name,payload)]);
         let mut plain = data;
         plain[7] = 0;
         plain[at+9] = 0;
@@ -351,7 +362,27 @@ fn test_zip_metadata() -> result<unit> {
             test.expect(is_err(read(bad,1,MAX_INT)),"invalid stored path");
         }
         ok(())
-    })
+    })?;
+
+    // Keep setup reads after the trials. The first generated ZIP
+    // read must start the worker regardless of host scheduling.
+    // An empty member must be allowed with every combination of ZIP64
+    // fields, including a descriptor with a zero checksum and sizes.
+    for wide in 0..16 {
+        for form in 0..3 {
+            let (data,_,_) = zip_records("empty",b"",wide,form,b"")?;
+            test.equal(await_rust(zip_writer.read(data,1,buf.len(data)))?,[("empty",b"")]);
+        }
+    }
+    let comment = e.bytes(text.repeat("X",65535));
+    let exact = buf.join(_zip_parts([],65557,comment,0)?,b"");
+    test.equal(buf.len(exact),65557);
+    test.equal(list_len(unpack(exact,0,0,0,false,some(comment))?),0);
+    test.expect(is_err(_zip_parts([],65556,comment,0)),"one byte short");
+    test.expect(is_err(_zip_parts([],MAX_INT,comment,1)),"overlong reserved comment");
+    test.expect(is_err(_zip_parts([],MAX_INT,buf.concat(comment,b"!"),0)),"overlong comment");
+    test.expect(is_err(read(buf.concat(exact,b"!"),0,MAX_INT)),"trailing data");
+    ok(())
 }
 
 fn test_zip_directory_limits() -> result<unit> {
@@ -485,4 +516,65 @@ fn test_library_callbacks() -> result<unit> {
         test.equal(problem,"unreadable project");
         ok(())
     })
+}
+
+fn test_library_callback_limits() -> result<unit> {
+    trials(|n| {
+        let name = "package/file-"+int_text(n);
+        let mut reads = 0;
+        // Reserve one of the 4,096 entries for the checksum list. Stop
+        // at the first callback so the accepted count needs no file I/O.
+        for count in [4095,4096,4097+n%8] {
+            let attempt = library_pack_files([name;count],|path,remaining| {
+                test.equal((path,remaining),(name,134217728));
+                reads += 1;
+                err("first read")
+            });
+            let err(issue) = attempt else { return err("unexpected files"); };
+            test.equal(issue,if count==4095 { "first read" } else { "library exceeds 4096 files" });
+            test.equal(reads,1);
+        }
+        let data = sample_bytes(n,n%72);
+        let archive = library_pack(library_sample(name,data))?;
+        test.expect(is_err(await_rust(zip_writer.read(archive,3,buf.len(archive)))),"entry count");
+        let files = await_rust(zip_writer.read(archive,4,buf.len(archive)))?;
+        test.equal(list_len(files),4);
+        let pin = e.sha256(archive);
+        let other = if pin==text.repeat("f",64) { text.repeat("0",64) } else { text.repeat("f",64) };
+        let wrong = library_open(archive,some(other),|input| {
+            reads += 1;
+            ok(())
+        });
+        let err(issue) = wrong else { return err("mismatched pin accepted"); };
+        test.equal(issue,"library SHA-256 does not match the supplied digest");
+        test.equal(reads,1);
+        ok(())
+    })?;
+
+    // Keep setup reads after the trials. The first generated ZIP
+    // read must start the worker regardless of host scheduling.
+    // Cross the 16-bit block boundary with a multibyte manifest. Check
+    // the archive in both readers before enforcing the manifest limit.
+    let exact = text.repeat("é",32768);
+    for source in [exact,exact+"x"] {
+        let bytes_in = e.bytes(source);
+        let archive = library_pack([entry("package/RustV.lock",b""),entry("package/RustV.toml",bytes_in)])?;
+        let public = await_rust(zip_writer.read(archive,3,buf.len(archive)))?;
+        test.equal(public[1],("package/RustV.toml",bytes_in));
+        let mut checked = list<text>();
+        let opened = library_open(archive,none(),|input| {
+            push(checked,input);
+            ok(())
+        });
+        if source==exact {
+            let (_,files) = opened?;
+            test.equal(files,public);
+            test.equal(checked,[exact]);
+        } else {
+            let err(issue) = opened else { return err("oversized manifest accepted"); };
+            test.equal(issue,"library manifest exceeds 64 KiB");
+            test.equal(checked,[]);
+        }
+    }
+    ok(())
 }

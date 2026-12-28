@@ -1843,10 +1843,18 @@ Run `python3 tools/contracts.py stdlib.library_archive stdlib.compression stdlib
 The compiler builds `core/compression/library_archive.rv` with the ZIP and digest
 sources. Register it in `TARGET_SOURCES` even for partial runs so an
 unselected archive remains visible. Keep `zip_layout` and `digest_blocks`
-users in one batch to avoid counting shared bodies twice. The test
-adapters use one stored DEFLATE block. The SDK reads the same bytes
-with the production codec. Reuse immutable buffers for the catalog limit
-and check the table before hashing or compression.
+users in one batch to avoid counting shared bodies twice.
+Reserve one entry for the checksum list.
+`test_library_callback_limits` requests 4,095 files, then 4,096 files.
+The first request must reach the file reader and the second must fail
+before the first read. The test adapters split stored DEFLATE blocks
+at 65,535 bytes and the SDK decodes the same archive with the production
+codec. Check both sides of the 64 KiB limit before calling the manifest
+parser. In `test_zip_metadata`, read each complete generated archive
+before altering its fields. Keep fixed descriptor checks after the input
+loop so setup cannot start a worker before the measured trials.
+Reuse immutable buffers for the catalog limit and check the table before
+hashing or compression.
 
 Run `python3 tools/contracts.py stdlib.service stdlib.service_state stdlib.vault stdlib.state_files stdlib.system stdlib.regex_budget --stage 2 --cases 256 --seed 410779 --sdk-coverage --timeout 1200`.
 In `tools/contracts.py`, batch the two `service_policy` users together and

@@ -4360,7 +4360,10 @@ The library tests compare the manifest, lockfile, dependency and ordered
 file checksums. They also build archives with a valid outer checksum and
 missing or stale file checksums. The catalog is checked at 4,096 files
 and 128 MiB and one file or byte beyond. The writer needs room for one
-more file to hold the checksums.
+more file to hold the checksums. For 4,095 requested files the first read
+can start. For 4,096 it must never start. Two archives contain a UTF-8
+manifest of 65,536 and 65,537 bytes respectively. The SDK must decompress
+both. Only the first can reach the manifest parser.
 
 ## Check the shared stream helpers
 
