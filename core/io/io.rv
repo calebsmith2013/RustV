@@ -184,6 +184,12 @@ fn with_writer(path file, mut fn(io.Writer) -> result<unit> invoke) -> result<un
     }
 }
 
+// Publish one complete file. An error from staging, writing or committing
+// leaves the caller free to keep editing and choose another destination.
+fn save_file(path file, bytes data) -> result<unit> {
+    with_writer(file, |output| io.write(output, data))
+}
+
 // The transport keeps one deadline around the entire operation. A busy
 // pipe is transient. A missing or refused endpoint completes the attempt.
 enum _Peer<T> { Missing, Refused, Busy, Ready(T) }

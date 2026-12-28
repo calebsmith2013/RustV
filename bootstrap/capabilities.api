@@ -1366,6 +1366,7 @@ call	io.read_remaining	FP---	-
 call	io.read_stdin	FP---	-
 call	io.read_until	FP---	-
 call	io.read_up_to	FP---	-
+call	io.save_file	FP-WB	-
 call	io.secret_line	FP---	-
 call	io.seek	FP---	-
 call	io.seek_tail	FP---	-
@@ -3215,10 +3216,15 @@ call	stats.trimmed_mean	FPSW-	-
 call	stats.weighted_mean	FPSW-	-
 call	stderr	FPSWB	-
 call	stdout_terminal	FP-WB	-
+call	storage.backup	FP-WB	-
+call	storage.backup_keys	FP-WB	-
+call	storage.backup_value	FP-WB	-
+call	storage.backup_versioned	FP-WB	-
 call	storage.best	FP-WB	-
 call	storage.keys	FP-WB	-
 call	storage.load	FP-WB	-
 call	storage.load_versioned	FP-WB	-
+call	storage.pack_versioned	FP-WB	-
 call	storage.persistent	FP-WB	-
 call	storage.remove	FP-WB	-
 call	storage.replace_versioned	FP-WB	-

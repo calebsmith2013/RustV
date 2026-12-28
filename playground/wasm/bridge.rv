@@ -825,10 +825,29 @@ async fn dispatch(&str op, &Value v) -> Reply {
     let c = &v[3];
     match op {
         _ if op.starts_with("bytes.") => await_rust(buffers::dispatch(op, v)),
+        // Use the compiled player's download policy without moving a second
+        // copy of the payload through the WebAssembly transfer buffer.
+        "io.save_file" => reply(crate::json_scan::rustv::rv__web_download(text(a)?, number(b)?)?.0),
         "restore-saves" => reply(crate::storage::restore(some(string(a)?))),
         "refresh-saves" => reply(crate::storage::refresh(string(a)?)),
         "take-saves" => reply(crate::storage::take_changes()),
         "storage.persistent" => reply(await_rust(crate::storage::rv_persistent())),
+        "storage.backup" => reply(await_rust(crate::storage::rv_backup(text(a)?))?),
+        "storage.pack_versioned" => reply(
+            await_rust(crate::storage::rv_pack_versioned(text(a)?, text(b)?, number(c)?, text(&v[4])?))?
+        ),
+        "storage.backup_keys" => reply(crate::storage::rv_backup_keys(text(a)?, text(b)?)
+            .await?
+            .elements()
+            .collect::<list<_>>()),
+        "storage.backup_value" => reply(
+            await_rust(crate::storage::rv_backup_value(text(a)?, text(b)?, text(c)?))?
+        ),
+        "storage.backup_versioned" => reply(
+            crate::storage::rv_backup_versioned(text(a)?, text(b)?, text(c)?, number(&v[4])?)
+                .await?
+                .map(|save| (save.p_version.to_string(), save.p_data))
+        ),
         "storage.load" => reply(await_rust(crate::storage::rv_load(text(a)?, text(b)?))?),
         "storage.load_versioned" => reply(
             crate::storage::rv_load_versioned(text(a)?, text(b)?, number(c)?)

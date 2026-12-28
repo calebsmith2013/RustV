@@ -14,6 +14,7 @@ Stream files, terminal input and local messages. Import with `use std io;`.
 | Read a file in chunks | `io.open`, `io.read_up_to`, `io.read_chunk` |
 | Reposition a reader | `io.skip`, `io.seek_tail`, `io.seek` |
 | Read a log as text | `io.open_text_file`, `io.tail_lines`, `io.read_remaining` |
+| [Save a file](../../docs/api/io.md#save-a-file) | `io.save_file` |
 | Publish output after validation | `io.stage`, `io.write`, `io.flush` |
 | Serve one local message | `io.local_bind`, `io.local_accept`, `io.local_timeout` |
 | Contact a local listener | `io.local_connect`, `io.local_exchange_line` |

@@ -8,6 +8,7 @@ Save progress and preferences. Import with `use std storage;`.
 | --- | --- |
 | Remember a player | `storage.save`, `storage.load`, `storage.keys` |
 | Beat a high score | `storage.best`, `storage.persistent` |
+| Inspect a downloaded draft | `storage.backup`, `storage.pack_versioned`, `storage.backup_keys`, `storage.backup_value`, `storage.backup_versioned` |
 | Upgrade a save | `storage.load_versioned`, `storage.save_versioned` |
 | Save only if the record is current | `storage.load_versioned`, `storage.replace_versioned` |
 

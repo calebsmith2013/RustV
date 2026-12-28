@@ -403,6 +403,16 @@ In `core/graph/graph.rv`, `reachable` includes zero steps. Transitive `closure` 
 
 ## Streaming file operations
 
+[`io.save_file`](../core/io/io.rv) stages one complete buffer with
+`with_writer`. This lets the same application recover from a failed save on
+disk or a rejected browser download. Keep the original `write_bytes`
+failure behavior for existing programs. In the browser validate the name
+and size with `_web_download` before replacing the pending offer. The
+compiled worker uses `web/runtime/game.rv`. The playground calls the same
+RustV policy through `playground/wasm/bridge.rv` and copies only the chosen
+payload in JavaScript. Check `python3 tools/contracts.py stdlib.io --stage 2`,
+`node tests/browser/web_console.cjs build/rustv1` and `make check-docs`.
+
 `core/io/io.rv` represents `Reader` and `Writer` as private optional handles. An absent handle denotes the process stream. A closed or expired file must keep its handle to prevent accidental fallback to stdin or stdout. `python3 tests/library/streams.py` checks the three terminal queries with separate redirections.
 
 The module runs native line, JSON Lines and chunk folds. Count lines from one and byte offsets from zero at the current cursor. Stop on an error before requesting another value. Reuse `io_stream.rs::bounded_line` for `fs.lines` and direct reads. A retained reader discards an oversized record through its delimiter to allow recovery. A producer that ends on error can stop immediately.
@@ -1341,6 +1351,20 @@ Native and compiled web builds share [the JSON API](../stdlib/modules/json/api.r
 ## Saves and desktop integration
 
 `core/storage/storage.rv` owns the ordered slot maps, name and size limits, high score comparison, schema checks and save serialization. It builds with the JSON scanner so both native and browser hosts use the same escapes and exact payload spans. `stdlib/modules/storage/adapter.rv` supplies the worker, session mutex, file lock, environment and atomic file publication. On native systems a per-namespace lock covers reading, comparing a score and atomically publishing the result. Use an absolute `RUSTV_STORAGE_DIR` in tests. Frame captures, recordings, replays and the editor have temporary storage. A standalone page publishes changes only after successful frames.
+
+[Backup readers](../docs/api/storage.md#inspect-a-downloaded-draft) share
+the session object in `core/runtime/storage_output.rv`. Preserve exact JSON
+fragments. Reject duplicate names after unescaping, even in namespaces the
+caller didn't request. Keep the 784 KiB encoded limit aligned with
+`web/runtime/saves.rv`. Compare decoded application and slot names before insertion. The browser used to keep the last duplicate. `tests/browser/game_storage.cjs` now checks that a malformed refresh leaves the last good state intact and an ambiguous initial save is never overwritten. Only `backup` needs live storage. `pack_versioned`
+builds a one-record download from the checked envelope. The editor's
+`playground/wasm/bridge.rv` and the compiled worker both use the native
+RustV adapter. Test with `python3 tools/contracts.py stdlib.storage stdlib.storage_session --stage 2`.
+
+Print Studio previews a file before replacing in-memory edits. Reuse its
+local recovery token, never a token from the download. Recompute conflicts
+against a current edition when saving. Run `make check-lantern` for
+`tests/programs/lantern/print_studio_save.rv`.
 
 `tools/docs_licenses.py` verifies each locked Playground archive before reading its license metadata. The worker and its notices build without the full SDK registry. Check with `python3 tests/sdk/worker_build.py`.
 

@@ -413,6 +413,25 @@ fn test_io_scope_expiry() -> result<unit> {
     })
 }
 
+// A one-shot export uses the same staged publication as a streaming writer.
+// A bad path must be recoverable. Reopening must return only committed data.
+fn test_io_save_file() -> result<unit> {
+    let temp = fs.temporary()?;
+    let output = fs.join(temp.path,"sample.bin");
+    let child = fs.join(output,"missing");
+    trials(|n| {
+        let data = sample_bytes(n,n % 257);
+        io.save_file(output,data)?;
+        test.equal(io.read_all(io.open(output)?,257)?,data);
+        test.expect(is_err(io.save_file(child,b"child")), "file cannot be a directory");
+        test.expect(is_err(io.save_file(temp.path,b"directory")), "directory cannot be a file");
+        test.equal(io.read_all(io.open(output)?,257)?,data);
+        io.save_file(output,b"")?;
+        test.equal(io.read_all(io.open(output)?,1)?,b"");
+        ok(())
+    })
+}
+
 fn test_io_failed_scope_cleanup() -> result<unit> {
     let dir = fs.temporary()?;
     let file = fs.join(dir.path,"destination");

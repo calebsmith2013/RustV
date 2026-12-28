@@ -174,6 +174,12 @@ pub mod io {
     pub use super::rv_stdout_terminal as rv_stderr_terminal;
     pub use super::rv_stdout_terminal as rv_stdin_terminal;
 
+    /// Offer one checked download. A failed offer leaves the program running.
+    pub async fn rv_save_file(std::path::PathBuf file, std::sync::Arc<[u8]> data) -> result<(), text> {
+        let path = file.into_os_string().into_string().map_err(|_| "expected a UTF-8 path")?;
+        web::try_offer_file(path, data)
+    }
+
     /// Read one UTF-8 line or return end of input without waiting for the host.
     pub async fn rv_read_line() -> result<option<text>, text> {
         ok(web::read_line())

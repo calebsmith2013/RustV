@@ -40,6 +40,27 @@ fn test_studio_reopen_and_review() -> result<unit> {
     let local = studio_edit(blank,"title","Ferry")?;
     let editing = studio_edit(local,"copies","")?;
     test.expect(is_none(storage.load(APP,"recovery")?),"recovery is opt-in");
+    let timed = studio_edit(editing,"note","Draft > Snow 雪")?;
+    let saved_work = f.undo(timed.journal);
+    let data = draft_file(saved_work)?;
+    test.equal(storage.backup_keys(data,APP)?,["recovery"]);
+    test.expect(is_none(storage.load(APP,"recovery")?),"file export never stores a live draft");
+    let chooser = files_panel()?;
+    test.equal(ui.focused(chooser.panel),some("source"));
+    test.expect(!ui.enabled(chooser.panel,"open"),"open requires a preview");
+    let ready = preview_draft(chooser,data)?;
+    test.expect(ui.enabled(ready.panel,"open"),"validated preview");
+    let received = option_ok_or(ready.ready,"missing preview")?;
+    test.equal(received,saved_work);
+    test.equal(f.redo(received),timed.journal);
+    let rejected = preview_draft(ready,data+"!")?;
+    test.expect(!ui.enabled(rejected.panel,"open") && is_none(rejected.ready),"stale preview");
+    for bad in [storage.pack_versioned(APP,"recovery",0,"{}")?,
+            storage.pack_versioned(APP,"recovery",2,"{}")?,
+            storage.pack_versioned(APP,"recovery",1,"{\"journal\":\"\"}")?,
+            storage.pack_versioned("another","recovery",1,"{}")?] {
+        test.expect(is_err(read_draft(bad)),"invalid file");
+    }
     let first = store_work(editing,true)?;
     let reopened = initial()?;
     test.expect(reopened.keeping && ui.enabled(reopened.panel,"undo"),"reopen history");
@@ -59,7 +80,25 @@ fn test_studio_reopen_and_review() -> result<unit> {
     test.equal(list_len(old.fields),1);
     test.equal(old.fields[0].name,"title");
     test.equal(old.fields[0].current,"Harbour");
+    let archived = draft_file(review.journal)?;
     let later = publish(studio_edit(other,"title","Jetty")?,[])?;
+    let untouched = storage.backup(APP)?;
+    let imported = open_draft(blank,read_draft(archived)?)?;
+    test.expect(is_none(imported.review) && !imported.keeping,"open copy in memory");
+    // Restore only edited controls. The other window's published note
+    // should survive both import and undo without entering our history.
+    test.equal(f.value(ui.model(imported.panel),"note")?,"Gallery");
+    test.equal(f.value(ui.model(imported.panel),"copies")?,"8");
+    test.equal(draft_file(imported.journal)?,archived);
+    let undone = f.undo(imported.journal);
+    test.equal(f.value(f.draft_form(undone),"copies")?,"");
+    test.equal(f.value(f.draft_form(undone),"note")?,"Gallery");
+    test.equal(draft_file(undone)?,draft_file(f.undo(review.journal))?);
+    test.expect(is_err(store_work(imported,true)),"download is not a live write token");
+    let compared = publish(imported,[])?;
+    let reopened_review = option_ok_or(compared.review,"missing comparison after import")?;
+    test.equal(reopened_review.fields[0].current,"Jetty");
+    test.equal(storage.backup(APP)?,untouched);
     let stale = publish(review,[(old.fields[0],true)])?;
     let again = option_ok_or(stale.review,"stale choice was accepted")?;
     test.equal(again.fields[0].current,"Jetty");

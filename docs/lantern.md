@@ -886,6 +886,35 @@ save or revert stops recovery writes and clears your copy if it is still
 current. The [draft API](api/forms.md#recover-unfinished-edits) also
 works without a window.
 
+### Open a draft file
+
+In [Print Studio](../examples/lantern/print_studio.rv), choose **Draft file**
+and **Save a copy**. The JSON contains edits, their original values and
+the undo and redo history. When you open it, untouched controls take their
+values from the latest local edition or from the form defaults. The file
+leaves the published edition and other storage slots out. A desktop
+build writes `print-studio-<id>.json` in the working directory. The name
+changes with the contents. If the file cannot be written, the dialog reports
+the problem and keeps your edits open. In a browser, choose the player's file download
+button. Keep a private copy if you plan to close the tab.
+
+1. Open that file or a [downloaded browser draft](lantern-web.md#save-across-tabs)
+   in a text editor. A browser draft needs a Print Studio recovery slot
+   created with **Keep draft**.
+2. Choose **Draft file** and paste the JSON text. In the browser, use the
+   text box under the game and press Enter. For a long file, send it in
+   order in parts of at most 1,024 characters, using shorter parts for emoji.
+3. Choose **Check draft**. Review the title and the number of undo and redo
+   steps. Editing the pasted text requires another check.
+4. **Open draft** replaces this window's working edits. **Cancel** leaves
+   them alone. Neither changes the saved edition or the previous recovery
+   slot. Choose **Keep draft** to store this copy, or **Save edition** to
+   compare it with the latest saved values. Old conflict choices never
+   carry over.
+
+See [Inspect a downloaded draft](api/storage.md#inspect-a-downloaded-draft)
+to add the same checks to your app.
+
 Export the app and its [sample input](../examples/lantern/print_studio.json) to a single local web page with the Lantern Web component.
 
 ```sh

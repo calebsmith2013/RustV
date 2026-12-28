@@ -155,3 +155,27 @@ fn test_storage_damaged_snapshots() -> result<unit> {
         ok(())
     })
 }
+
+// Read a consistent disk snapshot, then inspect it after a later write.
+fn test_storage_disk_backup() -> result<unit> {
+    isolated_storage()?;
+    let app = "trial-backup";
+    let data = "{\"count\":18446744073709551615}";
+    storage.save_versioned(app,"run",3,data)?;
+    let raw = storage.backup(app)?;
+    test.equal(raw,storage.pack_versioned(app,"run",3,data)?);
+    storage.save_versioned(app,"run",4,"false")?;
+    let old = option_ok_or(storage.backup_versioned(raw,app,"run",3)?,"backup record")?;
+    test.equal((old.version,old.data),(3,data));
+    test.expect(!storage.replace_versioned(app,"run",some(old),4,"true")?,"stale backup");
+    let next = storage.backup(app)?;
+    test.equal(storage.backup_keys(next,app)?,["run"]);
+    test.equal(storage.backup_value(next,app,"run")?,storage.load(app,"run")?);
+    let root = option_ok_or(env.get("RUSTV_CONTRACT_STORAGE"),"test directory")?;
+    let file = fs.checked_join(path(root),"rustv-saves/app-trial-backup.json")?;
+    let broken = "{\"run\":\"one\",\"r\\u0075n\":\"two\"}";
+    fs.replace_text_preserving_mode(file,broken)?;
+    test.expect(is_err(storage.backup(app)) && is_err(storage.save(app,"run","new")),"duplicate disk slot");
+    test.equal(fs.read_text_bounded(file,text.byte_len(broken))?,broken);
+    ok(())
+}

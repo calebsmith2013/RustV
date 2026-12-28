@@ -1072,7 +1072,7 @@ fn main() {
 
 ### `write_bytes`
 
-Replace a file from a byte buffer using a temporary sibling and a rename. Supply a text path with an existing parent. Write failures panic. Use `io.stage` and `io.commit` when you need recoverable errors.
+Replace a file from a byte buffer using a temporary sibling and a rename. Supply a text path with an existing parent. Write failures panic. Use [`io.save_file`](io.md#save-a-file) for recoverable errors or a staged writer for several writes.
 
 In a browser, the player offers the last file as a download. The player discards directories and uses `.bin` for unknown extensions. A download requires a click.
 

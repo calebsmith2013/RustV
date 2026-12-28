@@ -84,6 +84,12 @@ Check which storage mode the program started with. A persistent session can stil
 - A standalone [Lantern web game](../lantern-web.md) can store progress in the current browser for that page's origin and path. Successful frame updates publish changed values. Keep the same path to find existing saves. The player checks [updates from another tab](../lantern-web.md#save-across-tabs) between frames. A conflicting write displays a warning and offers a draft. Moving the HTML elsewhere does not transfer any saved progress.
 - Playground runs, native frame captures, recordings and replays start with empty temporary storage. Their changes stay in memory. A browser that blocks access to local storage also uses temporary saves.
 
+**Repair a hand-edited save.** Each application and slot name must appear
+once. Names are compared after decoding JSON escapes. If a file has two
+values for the same name, keep a separate copy, choose the value you want
+and remove the duplicate member before reopening. A player leaves an
+unreadable save in place and starts in temporary storage.
+
 ## Upgrade a save
 
 Use a separate slot for each adventure. Load with the highest version your game understands. Decode older data before you write a new version. An optional field lets this game read saves made before it counted stars.
@@ -175,3 +181,85 @@ write. A successful return from `replace_versioned` cannot guarantee that
 the page will have space or that another tab will not publish first.
 [Handle competing edits](datagrid.md#compare-concurrent-edits) in the app and
 [recover a draft](../lantern-web.md#save-across-tabs) if publication fails.
+
+## Inspect a downloaded draft
+
+A browser player can [download an unpublished save](../lantern-web.md#save-across-tabs).
+Open the JSON as text. The inspector checks the whole file, then reads only
+the namespace and key you choose. It never changes a live slot.
+
+This example prepares a one-record draft while a different version is
+already saved. You can compare the values before asking the user which one
+to keep.
+
+```rustv playground
+use std storage;
+
+fn main() -> result<unit> {
+    let app = "studio.demo";
+    storage.save_versioned(app,"order",1,"[3, 4]")?;
+    let current = storage.backup(app)?;
+    let file = storage.pack_versioned(app,"order",1,"[3, 7]")?;
+    for key in storage.backup_keys(file,app)? {
+        let draft = option_ok_or(storage.backup_versioned(file,app,key,1)?,"missing draft")?;
+        let saved = option_ok_or(storage.backup_versioned(current,app,key,1)?,"missing order")?;
+        print(key+" saved "+saved.data+" draft "+draft.data);
+    }
+    let note = option_unwrap_or(storage.backup_value(file,app,"note")?,"none");
+    print("note "+note);
+    storage.remove(app,"order")?;
+    ok(())
+}
+```
+
+```text
+order saved [3, 4] draft [3, 7]
+note none
+```
+
+For a form, decode the checked record and call
+[`forms.restore_draft`](forms.md#recover-unfinished-edits) with the current schema
+and expected scope. Compare edits with a fresh load. When the user accepts,
+pass that live value as the expected record to
+[`storage.replace_versioned`](#save-only-if-the-record-is-current). If the comparison
+fails, load again and repeat the review. [Print Studio](../lantern.md#open-a-draft-file)
+shows this workflow.
+
+### `storage.backup`
+
+`storage.backup(app)` returns `result<text>`. It takes one consistent copy
+of all slots under that application's lock. An empty application still has
+an entry, for example `{"studio":{}}`. Values stay as text. The browser
+player uses this same outer format and can include several applications.
+A local on-disk namespace file omits the outer object.
+
+### `storage.pack_versioned`
+
+`storage.pack_versioned(app,key,version,data)` returns `result<text>`
+containing one versioned slot. This works without storage access. It uses
+the same JSON validation and 32 KiB envelope limit as
+`storage.save_versioned`. Use it to share one record without including
+other slots. A form's undo history can include previously deleted values.
+Keep sensitive data out of exports.
+
+### `storage.backup_keys`
+
+`storage.backup_keys(raw,app)` returns `result<list<text>>` with slot
+names in ascending order. All three backup readers require the requested
+application to exist. They reject malformed JSON, invalid or duplicate
+names, non-text slots and downloads over 784 KiB. Decoded session limits
+still apply to every namespace, including those you didn't select.
+
+### `storage.backup_value`
+
+`storage.backup_value(raw,app,key)` returns `result<option<text>>`.
+Missing slots give `none()`. Empty strings give `some("")`. For a versioned
+slot this returns its complete envelope.
+
+### `storage.backup_versioned`
+
+`storage.backup_versioned(raw,app,key,supported)` returns
+`result<option<storage.Save>>`. It preserves the JSON fragment's internal
+spacing and number spelling. A missing slot gives `none()`. An invalid
+envelope or a version above `supported` is an error. Validate the record's
+contents for your application before using it.

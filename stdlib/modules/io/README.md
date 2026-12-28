@@ -3,6 +3,10 @@
 Handle ownership, local I/O and read and write operations connect
 [the RustV io sources](../../../core/io/README.md) to the native SDK.
 
+[`io.save_file`](../../../docs/api/io.md#save-a-file) uses the same
+staging and commit operations as a streamed write. The browser runtime
+offers the bytes to the user instead of opening a local file.
+
 - [Bounded reads and early stops](read_prefix.rv)
 - [First lines and bounded UTF-8 samples](sample_text.rv) for host and pressure reports
 - [`io_handle.rv`](io_handle.rv)

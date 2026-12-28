@@ -86,6 +86,17 @@ function checkWorkerLimits() {
         assert.equal(offered.file.name, wanted);
         assert.deepEqual([...offered.file.data], [0, 128, 255]);
     }
+    const recover = start("recover");
+    assert.equal(recover.status, 0, recover.error);
+    assert.match(recover.stdout, /8 MiB/);
+    assert.equal(recover.file.name, "first.bin");
+    assert.deepEqual([...recover.file.data], [255]);
+    const edge = start("edge");
+    assert.equal(edge.status, 0, edge.error);
+    assert.equal(edge.stdout, "saved\n");
+    assert.equal(edge.file.name, "next.bin");
+    assert.equal(edge.file.data.length, 8388608);
+    assert.equal(edge.file.data.at(-1), 102);
     const exact = start("size");
     assert.equal(exact.status, 0, exact.error);
     assert.equal(exact.file.data.length, 8388608);

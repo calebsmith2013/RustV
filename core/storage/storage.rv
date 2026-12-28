@@ -247,8 +247,13 @@ fn _read_slots(_Source src, int start) -> result<(int, _Slots)> {
     let mut slots = map<text, text>();
     while byte_at(src.data, at) != 125 {
         let (pos, key) = _key(src, at, true)?;
+        // Compare decoded names so JSON escapes cannot hide a second slot.
+        if map_contains(slots, key) { return err("duplicate saved slot"); }
+        if map_len(slots) >= 128 { return err("storage exceeds 128 slots"); }
+        _name(key)?;
         if byte_at(src.data, pos) != 34 { return err("expected stored text"); }
         let (end, value) = _quoted(src, pos, true)?;
+        _value_size(value)?;
         put(slots, key, value);
         at = _advance(src, end, 125)?;
     }
@@ -267,6 +272,9 @@ fn _read_saves(text input, option<text> namespace) -> result<_Saves> {
         let mut at = _opening(src, 123)?;
         while byte_at(src.data, at) != 125 {
             let (start, app) = _key(src, at, true)?;
+            if map_contains(saves, app) { return err("duplicate application in saved data"); }
+            if map_len(saves) >= 16 { return err("too many saved applications"); }
+            _name(app)?;
             let (end, slots) = _read_slots(src, start)?;
             put(saves, app, slots);
             at = _advance(src, end, 125)?;
@@ -284,6 +292,57 @@ fn _restore(text input, option<text> namespace) -> result<_Saves> {
     };
     _budget(saves)?;
     ok(saves)
+}
+
+// Encode a single namespace in the browser player's download format.
+fn _backup(text app, _Slots slots) -> text {
+    let mut session = map<text, _Slots>();
+    put(session, app, slots);
+    _session_object(session)
+}
+
+// Capture just the requested application's slots under its namespace lock.
+fn backup(text app) -> result<text> {
+    _name(app)?;
+    locked(app, |slots| ok((_backup(app,slots), none())))
+}
+
+// Build a one-record backup without reading or replacing a saved slot.
+// Use the same schema envelope and limits as a versioned write.
+fn pack_versioned(text app, text key, int version, text data) -> result<text> {
+    let value = _encoded_save(app, key, version, data)?;
+    let mut slots = map<text, text>();
+    put(slots, key, value);
+    ok(_backup(app, slots))
+}
+
+// Apply session limits to the entire input before exposing any one slot.
+// Match the browser's worst-case JSON escaping budget and leave live data alone.
+fn _backup_slots(text raw, text app) -> result<_Slots> {
+    _name(app)?;
+    if utf8.byte_len(raw) > 131072 * 6 + 16384 { return err("backup exceeds 784 KiB"); }
+    let saves = _restore(raw, none())?;
+    option_ok_or(map_get(saves, app), "backup does not contain that application")
+}
+
+// List the selected application's slot names in ascending order.
+fn backup_keys(text raw, text app) -> result<list<text>> {
+    let slots = _backup_slots(raw, app)?;
+    ok(map_keys(slots))
+}
+
+// Inspect one slot without reading or modifying the current application.
+fn backup_value(text raw, text app, text key) -> result<option<text>> {
+    _name(key)?;
+    let slots = _backup_slots(raw, app)?;
+    ok(map_get(slots, key))
+}
+
+// Preserve the exact JSON fragment and refuse unsupported schema versions.
+// The result describes the backup, never a token for the current live data.
+fn backup_versioned(text raw, text app, text key, int supported) -> result<option<Save>> {
+    let some(input) = backup_value(raw, app, key)? else { return ok(none()); };
+    ok(some(_envelope(input, supported)?))
 }
 
 // A local file contains just the selected namespace.

@@ -172,14 +172,30 @@ function sdkBindings(vm, def) {
         vm.refreshSaves = raw => request("refresh-saves", [raw], null).Ok;
         vm.takeSaves = () => request("take-saves", [], null).Ok;
     }
+    // Only the selected filename and size cross the RustV bridge. Keep
+    // the same copy and work accounting as the legacy write_bytes call.
+    def("io.save_file", "path bytes", (file, data, at) => {
+        const answer = request("io.save_file", [file.name, String(data.length)], at);
+        if ("Err" in answer) return err(answer.Err);
+        vm.tick(at, Math.ceil(data.length / 64));
+        vm.allocate(at, data.length);
+        vm.outputFile = {name: answer.Ok, data: data.slice()};
+        return ok(null);
+    });
     const changed = convert => value => {
         vm.checkSaves = true;
         return convert(value);
     };
     bind("storage.persistent", "");
     fallible("storage.load", "text text", optional());
-    fallible("storage.load_versioned", "text text int", optional(([version, data]) =>
-        new RecordValue("storage.Save", [["version", BigInt(version)], ["data", data]])));
+    const savedRecord = optional(([version, data]) =>
+        new RecordValue("storage.Save", [["version", BigInt(version)], ["data", data]]));
+    fallible("storage.load_versioned", "text text int", savedRecord);
+    fallible("storage.backup", "text");
+    fallible("storage.pack_versioned", "text text int text");
+    fallible("storage.backup_keys", "text text");
+    fallible("storage.backup_value", "text text text", optional());
+    fallible("storage.backup_versioned", "text text text int", savedRecord);
     fallible("storage.save_versioned", "text text int text", changed(identity));
     def("storage.replace_versioned", "text text option int text", (app, key, before, version, data, at) => {
         let expected = null;

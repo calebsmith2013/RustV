@@ -97,7 +97,7 @@ def generate(api, worker):
                  for name, *_ in rustv_exports(core_source(source))}
     csv = exports("stdlib/modules/csv/format.rv") | exports("stdlib/modules/csv/csv_typed.rv")
     csv.update(name for name, *_ in rustv_exports(ROOT / "core/csv/csv.rv"))
-    console = {"read_line", "write_text", "write_line", "stdin_terminal", "stdout_terminal", "stderr_terminal"}
+    console = {"read_line", "write_text", "write_line", "save_file", "stdin_terminal", "stdout_terminal", "stderr_terminal"}
     table = {"table", "accumulate", "merge", "describe", "histograms", "ranked"}
     snapshots = {"json.read_zstd", "json.store_zstd"}
     native_only = {"encoding.open_aes256_gcm", "color.random", "color.distinct",

@@ -142,6 +142,11 @@ full, or if the browser refuses a write, download **Current session** before
 closing the tab. Further changes in that session stay local. Drafts contain
 the program's saved slots. Unsaved text in an input control stays in the app.
 
+[Print Studio](lantern.md#open-a-draft-file) can open a downloaded draft
+and compare it with the latest edition. For your own application, use the
+[storage backup readers](api/storage.md#inspect-a-downloaded-draft) to
+validate the file and show a preview before committing any changes.
+
 ## Export from the terminal
 
 With the portable SDK and the offline manual, you can make a

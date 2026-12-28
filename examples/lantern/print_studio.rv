@@ -6,6 +6,9 @@ use std forms as f;
 use std layout as l;
 use std ui;
 use std storage;
+use std io;
+use std encoding;
+use std hash;
 use std json;
 use std math;
 use std text;
@@ -18,8 +21,9 @@ json struct Edition(text title, text palette, int height, bool border, int copie
 const SCOPE = "print-studio/edition/v1";
 json struct Recovery(text journal);
 struct Choices(list<f.Conflict> fields, list<(f.Conflict,bool)> decisions, ui.Panel panel);
+struct Files(ui.Panel panel, text status, option<f.Draft> ready);
 struct Studio(ui.Panel panel, bool dark, text status, f.Draft journal,
-    option<storage.Save> token, bool keeping, option<Choices> review);
+    option<storage.Save> token, bool keeping, option<Choices> review, option<Files> files);
 copy struct Inks(int sky, int sun, int far, int hill, int water, int dark, int light);
 
 fn schema() -> result<f.Form> {
@@ -48,6 +52,7 @@ fn controls(f.Form data) -> result<list<ui.Control>> {
     push(items,ui.button("undo","Undo",l.Rect(534,21,60,34)));
     push(items,ui.button("redo","Redo",l.Rect(600,21,60,34)));
     push(items,ui.button("keep","Keep draft",l.Rect(666,21,102,34)));
+    push(items,ui.button("files","Draft file",l.Rect(230,21,102,34)));
     ok(items)
 }
 
@@ -135,7 +140,108 @@ fn initial() -> result<Studio> {
     }
     let model = f.draft_form(journal);
     let panel = ui.panel(model,controls(model)?)?;
-    history_buttons(Studio(panel,false,message,journal,token,keeping,none()))
+    history_buttons(Studio(panel,false,message,journal,token,keeping,none(),none()))
+}
+
+// Use an explicit file action. Export only the working journal, never the
+// current edition, other slots or another window's pending decisions.
+fn draft_file(f.Draft journal) -> result<text> {
+    let data = json.encode_record(Recovery(f.encode_draft(journal)?))?;
+    storage.pack_versioned(APP,"recovery",1,data)
+}
+
+// A download can contain several applications. Ignore the edition in the
+// download and validate every history step against the local form schema.
+fn read_draft(text raw) -> result<f.Draft> {
+    let record = storage.backup_versioned(raw,APP,"recovery",1)?;
+    let slot = option_ok_or(record,"no Print Studio recovery slot")?;
+    if slot.version != 1 { return err("unsupported print draft version"); }
+    let saved = accepted(storage.load_versioned(APP,"edition",1)?)?;
+    option_ok_or(open_work(saved,slot)?,"the draft has already been cleared")
+}
+
+// Focus the JSON input immediately. A separate confirmation prevents a
+// paste or the browser's Return key from replacing the open form.
+fn files_panel() -> result<Files> {
+    let data = f.create([f.input("source","Draft JSON","",262144)])?;
+    let mut items = ui.fields(data,[l.Rect(92,201,616,64)])?;
+    push(items,ui.button("check","Check draft",l.Rect(92,324,166,41)));
+    push(items,ui.button("open","Open draft",l.Rect(271,324,166,41)));
+    push(items,ui.button("cancel","Cancel",l.Rect(568,324,140,41)));
+    push(items,ui.button("export","Save a copy",l.Rect(538,97,170,40)));
+    let panel = ui.focus(ui.panel(data,items)?,some("source"))?;
+    ok(Files(ui.enable(panel,"open",false)?,"Paste a file to check it before opening.",none()))
+}
+
+// Keep the original live token for a future explicit Keep draft. An
+// imported copy never grants permission to overwrite a newer recovery.
+fn open_draft(mut Studio s, f.Draft journal) -> result<Studio> {
+    let model = f.draft_form(journal);
+    s.panel = ui.panel(model,controls(model)?)?;
+    s.journal = journal;
+    s.keeping = false;
+    s.review = none();
+    s.files = none();
+    s.status = "Opened a copy. Keep draft to store it.";
+    history_buttons(s)
+}
+
+// The file dialog only previews a checked draft. Publishing it still goes
+// through the normal comparison and conditional write in publish().
+fn preview_draft(mut Files dialog, text raw) -> result<Files> {
+    match read_draft(raw) {
+        ok(journal) {
+            let (past,future) = f.history_size(journal);
+            let title = f.value(f.draft_form(journal),"title")?;
+            dialog.status = f"Ready    /    {title}    /    {past} undo, {future} redo";
+            dialog.ready = some(journal);
+        }
+        err(_) {
+            dialog.status = "Check the file. Paste a complete Print Studio draft.";
+            dialog.ready = none();
+        }
+    }
+    dialog.panel = ui.enable(dialog.panel,"open",is_some(dialog.ready))?;
+    ok(dialog)
+}
+
+// Invalidate a preview on any change to the pasted text, even if another
+// control also receives an action in the same input frame.
+fn advance_files(mut Studio s, mut Files dialog, art.Input event) -> result<Studio> {
+    let before = f.value(ui.model(dialog.panel),"source")?;
+    dialog.panel = art.panel_input(dialog.panel,event)?;
+    let raw = f.value(ui.model(dialog.panel),"source")?;
+    if before != raw {
+        dialog.ready = none();
+        dialog.panel = ui.enable(dialog.panel,"open",false)?;
+        let size = text.byte_len(raw);
+        dialog.status = f"{size} bytes    /    Check draft when the file is complete.";
+    }
+    let action = option_unwrap_or(ui.action(dialog.panel),"");
+    if action == "cancel" || art.pressed(event,"Escape") {
+        s.files = none();
+        return ok(s);
+    }
+    if action == "export" {
+        match draft_file(s.journal) {
+            ok(data) {
+                let bytes = encoding.bytes(data);
+                let id = text.take_chars(encoding.hex(hash.digest(hash.update(hash.blake3(),bytes))),16);
+                let file = path(f"print-studio-{id}.json");
+                dialog.status = match io.save_file(file,bytes) {
+                    ok(_) { "Copy ready. In the browser, choose Save file." }
+                    err(_) { "Could not save a copy. Your edits are still open." }
+                };
+            }
+            err(_) { dialog.status = "Could not prepare a copy. Your edits are still open."; }
+        }
+    }
+    if action == "check" { dialog = preview_draft(dialog,raw)?; }
+    if action == "open" {
+        if let some(journal) = dialog.ready { return open_draft(s,journal); }
+    }
+    s.files = some(dialog);
+    ok(s)
 }
 
 // Compare the current slot before replacing it.
@@ -366,6 +472,7 @@ fn editor_step(mut Studio s, art.Input event) -> result<Studio> {
         changed = true;
     }
     if action == "color" { s.dark = !s.dark; }
+    if action == "files" { s.files = some(files_panel()?); }
     if changed {
         s = history_buttons(s)?;
         s.status = if f.dirty(ui.model(s.panel)) { "Unsaved changes" } else { "Ready" };
@@ -430,13 +537,35 @@ fn draw_review(art.Frame page, Choices review) -> result<unit> {
     art.draw_panel(page,review.panel,style)
 }
 
+// Distinguish the current work from the file about to be opened.
+fn draw_files(art.Frame page, Files dialog) -> result<unit> {
+    let style = art.panel_style(false);
+    let face = art.typeface("comfortable",1);
+    art.clear(page,0x163841);
+    art.rounded_rect(page,49.0,44.0,702,432,8,0xf8f8f5)?;
+    art.text(page,92.0,80.0,2,"DRAFT FILE",style.ink)?;
+    art.label(page,92.0,116.0,"Save the current design and its edit history.",style.ink,face)?;
+    art.rect(page,92.0,163.0,616,1,0xc2d3ce)?;
+    art.label(page,92.0,177.0,"Paste the JSON text below. Long files can arrive in parts.",style.muted,face)?;
+    art.label(page,92.0,277.0,dialog.status,style.ink,face)?;
+    art.label(page,92.0,397.0,"Open draft replaces your edits in this window.",style.ink,face)?;
+    art.label(page,92.0,420.0,"Saved editions and kept drafts stay on this device.",style.muted,face)?;
+    art.draw_panel(page,dialog.panel,style)
+}
+
 // Advance the active panel, then draw the resulting model and live proof.
 fn frame(art.Frame page, art.Input event, Studio old) -> result<option<Studio>> {
     let mut s = old;
-    if let some(review) = old.review {
+    if let some(dialog) = old.files {
+        s = advance_files(old,dialog,event)?;
+    } else if let some(review) = old.review {
         s = advance_review(old,review,event)?;
     } else {
         s = editor_step(old,event)?;
+    }
+    if let some(dialog) = s.files {
+        draw_files(page,dialog)?;
+        return ok(some(s));
     }
     if let some(review) = s.review {
         draw_review(page,review)?;

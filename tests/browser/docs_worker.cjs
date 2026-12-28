@@ -563,6 +563,10 @@ require("./pearlight.cjs")(options => {
     const reply = run('fn main() { write_bytes("first", b"a"); write_bytes("next", hex"0080ff"); }');
     assert.deepEqual(reply.file, {name: "next", data: Uint8Array.of(0, 128, 255)}, reply.error);
     assert.equal(run('fn main() { write_bytes("empty", b""); }').file.data.length, 0);
+    const checked = run('use std io; fn main() -> result<unit> { io.save_file(path("desk/draft.bin"),hex"00ff") }');
+    assert.deepEqual(checked.file, {name: "draft.bin", data: Uint8Array.of(0, 255)}, checked.error);
+    const fallback = run('use std io; fn main() -> result<unit> { io.save_file(path("desk/.."),b"") }');
+    assert.deepEqual(fallback.file, {name: "rustv-output.bin", data: new Uint8Array()}, fallback.error);
     assert.equal(run("fn main() {}").file, undefined);
     const session = createRunner();
     const source = `

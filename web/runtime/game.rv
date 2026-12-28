@@ -89,20 +89,26 @@ pub fn write(&str text, bool error, bool newline) {
 
 // Keep the most recent write alive only until the host asks for the
 // next input slot. The browser offers a download on an explicit click.
-pub fn offer_file(text path, Arc<[u8]> data) {
+pub fn try_offer_file(text path, Arc<[u8]> data) -> result<(), text> {
+    // Validate before taking the slot. A failed replacement leaves the
+    // previous offer intact until the frame is delivered.
+    let file = messages::rv__web_download(path, len(data) as int)?;
     STATE.with_borrow_mut(|b| {
-        match messages::rv__web_download(path,len(data) as int) {
-            ok(file) => {
-                b.reply.p_file = some(file);
-                b.file = some(data);
-            }
-            err(reason) => {
-                b.reply.p_error = some(reason);
-                b.reply.p_file = none();
-                b.file = none();
-            }
-        }
+        b.reply.p_file = some(file);
+        b.file = some(data);
     });
+    ok(())
+}
+
+/// The original write_bytes operation reports errors through the frame.
+pub fn offer_file(text path, Arc<[u8]> data) {
+    if let err(reason) = try_offer_file(path, data) {
+        STATE.with_borrow_mut(|b| {
+            b.reply.p_error = some(reason);
+            b.reply.p_file = none();
+            b.file = none();
+        });
+    }
 }
 
 /// Borrow the pending download until the next reservation. Null means absent.

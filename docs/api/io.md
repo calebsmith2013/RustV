@@ -123,6 +123,42 @@ Read the remaining bytes and fail if they exceed `limit`. Detecting overflow con
 
 Send the exact bytes to standard output and flush. No decoding or line ending is added.
 
+## Save a file
+
+Use a path and a complete byte buffer. Handle an error in the current
+window so the user can keep working. On a desktop this example creates
+or replaces `notes.txt` in the working directory.
+
+```rustv playground
+use std io;
+
+fn main() {
+    match io.save_file(path("notes.txt"), b"Buy paper\n") {
+        ok(_) { print("Ready"); }
+        err(problem) { print(problem); }
+    }
+}
+```
+
+```text
+Ready
+```
+
+### `io.save_file`
+
+Return `result<unit>`. On native systems, publish the complete file
+using [a staged writer](#publish-output-after-validation). The parent
+directory must exist. An empty buffer produces an empty file. Use
+[`io.with_writer`](#publish-validated-output) to produce the contents in several steps.
+
+In the playground and compiled web apps, offer a download. Only the last
+path component is used. An empty or unusable name becomes
+`rustv-output.bin`. Success means the worker accepted the bytes. The user
+still needs to choose the download. The worker keeps the last successful
+offer in the current response. An offer over 8 MiB returns an error and
+leaves the previous offer intact. The playground also enforces its ordinary
+memory and execution limits.
+
 ## Copy a bounded prefix
 
 Pipe data into the program to copy up to 512 bytes. More input can remain unread. Pass the writer to other output routines before committing if you want to add a trailer.

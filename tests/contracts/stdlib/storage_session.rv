@@ -182,3 +182,90 @@ fn test_storage_replace_session() -> result<unit> {
         ok(())
     })
 }
+
+// A player download may contain several apps. Reading a backup must
+// neither consult nor replace the corresponding live keys.
+fn test_storage_backups() -> result<unit> {
+    temporary_storage()?;
+    let app = "player";
+    storage.save("neighbour","private","outside")?;
+    test.equal(storage.backup(app)?,"{\"player\":{}}");
+    test.equal(storage.backup_keys(storage.backup(app)?,app)?,[]);
+    trials(|n| {
+        let key = "slot-"+int_text(n);
+        let body = "[ "+int_text(n)+", 1.00e+7, \"雪\\u2603\", -0 ]";
+        let copy = storage.pack_versioned(app,key,n," \t"+body+"\n")?;
+        test.equal(storage.load(app,key)?,none());
+        test.equal(storage.backup_keys(copy,app)?,[key]);
+        test.equal(storage.backup_value(copy,app,"missing")?,none());
+        test.expect(is_none(storage.backup_versioned(copy,app,"missing",n)?),"absent backup slot");
+        let read = option_ok_or(storage.backup_versioned(copy,app,key,n)?,"missing backup")?;
+        test.equal((read.version,read.data),(n,body));
+        if n != 0 {
+            test.expect(is_err(storage.backup_versioned(copy,app,key,n-1)),"newer schema");
+        }
+
+        storage.save_versioned(app,key,n,body)?;
+        test.equal(storage.backup(app)?,copy);
+        let note = "quote: \"\nslash: \\ 🗺 "+int_text(draw(n,0));
+        storage.save(app,"note",note)?;
+        let both = storage.backup(app)?;
+        test.equal(storage.backup_keys(both,app)?,["note",key]);
+        test.expect(is_err(storage.backup_keys(both,"neighbour")),"included another application");
+        storage.save(app,"note","later")?;
+        test.equal(storage.backup_value(both,app,"note")?,some(note));
+        test.equal(storage.load(app,"note")?,some("later"));
+        test.expect(is_err(storage.backup_versioned(both,app,"note",n)),"not an envelope");
+        test.expect(storage.remove(app,key)? && storage.remove(app,"note")?,"clear trial slots");
+        ok(())
+    })?;
+    let mixed = "{\"other\":{},\"player\":{\"empty\":\"\",\"old\":\"[1,true]\"}}";
+    test.equal(storage.backup_value(mixed,app,"empty")?,some(""));
+    test.equal(storage.backup_keys(mixed,"other")?,[]);
+    let legacy = option_ok_or(storage.backup_versioned(mixed,app,"old",1)?,"legacy")?;
+    test.equal((legacy.version,legacy.data),(1,"true"));
+    test.equal(storage.load("neighbour","private")?,some("outside"));
+    ok(())
+}
+
+// Reject ambiguous names even when their JSON spelling differs. Validate
+// every namespace before exposing the requested value.
+fn test_storage_backup_limits() -> result<unit> {
+    temporary_storage()?;
+    let app = "desk";
+    storage.save(app,"slot","unchanged")?;
+    let before = storage.backup(app)?;
+    let large = text.repeat("é",16385);
+    for bad in ["","null","[]","{}","{\"desk\":1}",before+"x",
+            "{\"desk\":{},\"d\\u0065sk\":{}}",
+            "{\"desk\":{\"a\":\"1\",\"\\u0061\":\"2\"}}",
+            "{\"desk\":{},\"Other\":{}}","{\"desk\":{},\"other\":{\"!\":\"\"}}",
+            "{\"desk\":{},\"other\":{\"k\":\""+large+"\"}}",
+            "{\"desk\":{\"slot\":42}}","{\"desk\":{\"k\":\"\\uD800\"}}"] {
+        test.expect(is_err(storage.backup_keys(bad,app)) &&
+            is_err(storage.backup_value(bad,app,"slot")),"bad backup accepted");
+    }
+    test.expect(is_err(storage.backup("bad/name")) &&
+        is_err(storage.backup_keys(before,"BAD")) &&
+        is_err(storage.backup_value(before,app,"")) &&
+        is_err(storage.pack_versioned(app,"slot",1,"true false")) &&
+        is_err(storage.pack_versioned(app,"slot",1,"\""+large+"\"")),"invalid backup arguments");
+    let mut slots = "{\"desk\":{";
+    for i in 0..129 {
+        if i != 0 { text_append(slots,","); }
+        text_append(slots,"\""+int_text(i)+"\":\"\"");
+    }
+    test.expect(is_err(storage.backup_keys(slots+"}}",app)),"129th slot");
+    let mut apps = "{\"desk\":{}";
+    for i in 0..16 { text_append(apps,",\""+int_text(i)+"\":{}"); }
+    test.expect(is_err(storage.backup_keys(apps+"}",app)),"17th app");
+    let wide = text.repeat("x",32768);
+    let full = "{\"desk\":{\"a\":\""+wide+"\",\"b\":\""+wide+"\"},\"other\":{\"c\":\""+
+        wide+"\",\"d\":\""+wide+"\"}}";
+    test.expect(is_err(storage.backup_keys(full,app)),"combined session size");
+    let boundary = before+text.repeat(" ",802816-text.byte_len(before));
+    test.equal(storage.backup_keys(boundary,app)?,["slot"]);
+    test.expect(is_err(storage.backup_keys(boundary+" ",app)),"encoded size");
+    test.equal(storage.backup(app)?,before);
+    ok(())
+}

@@ -1366,6 +1366,7 @@ args	io.read_remaining	reader
 args	io.read_stdin	limit
 args	io.read_until	reader	delimiter	max_bytes
 args	io.read_up_to	reader	size
+args	io.save_file	file	data
 args	io.secret_line	prompt
 args	io.seek	reader	offset
 args	io.seek_tail	reader	length
@@ -2839,10 +2840,15 @@ args	stats.trimmed_mean	values	fraction
 args	stats.weighted_mean	values	weights
 args	stderr	message
 args	stdout_terminal
+args	storage.backup	app
+args	storage.backup_keys	raw	app
+args	storage.backup_value	raw	app	key
+args	storage.backup_versioned	raw	app	key	supported
 args	storage.best	app	key	score
 args	storage.keys	app
 args	storage.load	app	key
 args	storage.load_versioned	app	key	supported
+args	storage.pack_versioned	app	key	version	data
 args	storage.persistent
 args	storage.remove	app	key
 args	storage.replace_versioned	app	key	expected	version	data

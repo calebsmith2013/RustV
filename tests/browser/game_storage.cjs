@@ -12,8 +12,22 @@ module.exports = function saves(open) {
         assert.equal(first.saves, undefined);
         assert.equal(first.invalidSaves, undefined);
     }
-    const escaped = open({saves: '{"d\\u0065mo":{"visits":"3","\\u0076isits":"7","label":"\\ud83c\\udf75\\n"}}'});
+    const escaped = open({saves: '{"d\\u0065mo":{"\\u0076isits":"7","label":"\\ud83c\\udf75\\n"}}'});
     assert.deepEqual(escaped.first.saves, {demo: {visits: "8", label: "🍵\n"}});
+    // A backup reader and a live session must agree about which value
+    // the user saved. Never overwrite ambiguous JSON during recovery.
+    for (const invalid of ['{"demo":{"visits":"3","\\u0076isits":"7"}}',
+        '{"demo":{"visits":"3"},"d\\u0065mo":{"visits":"7"}}']) {
+        const rejected = open({saves: invalid}).first;
+        assert.equal(rejected.invalidSaves, true);
+        assert.equal(rejected.saves, undefined);
+        assert.equal(rejected.stdout, "practice 1\n");
+        const good = open({saves: snapshot});
+        const update = good.step({}, invalid);
+        assert.equal(update.invalidSaves, true);
+        assert.equal(update.saves, undefined);
+        assert.deepEqual(good.step({keys: ["Space"]}).saves, saved(9));
+    }
     const blank = open({saves: "{}"});
     assert.deepEqual(blank.first.saves, saved(1));
     const {first, step} = open({saves: snapshot});

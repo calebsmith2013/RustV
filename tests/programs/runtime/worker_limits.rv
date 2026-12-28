@@ -36,6 +36,14 @@ fn main() -> result<unit> {
         io.write_text(text.repeat("a",65533))?;
         io.write_line("猫")?;
         print("suppressed");
+    } else if mode == "recover" || mode == "edge" {
+        io.save_file(path("draft/first.bin"),hex"ff")?;
+        let block = text.repeat("0123456789abcdef",524288);
+        let data = if mode == "edge" { block } else { block + "x" };
+        match io.save_file(path("draft/next.bin"),encoding.bytes(data)) {
+            ok(_) { print("saved"); }
+            err(reason) { print(reason); }
+        }
     } else if mode == "size" || mode == "oversized" {
         write_bytes("old.bin",hex"ff");
         let block = text.repeat("0123456789abcdef",524288);

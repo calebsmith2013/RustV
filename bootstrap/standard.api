@@ -1454,6 +1454,7 @@ io	read_remaining	result<text>	io.TextReader
 io	read_stdin	result<bytes>	int
 io	read_until	result<option<bytes>>	io.Reader	int	int
 io	read_up_to	result<bytes>	io.Reader	int
+io	save_file	result<unit>	path	bytes
 io	secret_line	result<option<text>>	text
 io	seek	result<int>	io.Reader	int
 io	seek_tail	result<int>	io.Reader	int
@@ -2871,10 +2872,15 @@ stats	summary	option<stats.Summary>	stats.Series
 stats	table	result<stats.Table>	list<int>	bool	bool	bool
 stats	trimmed_mean	result<f64>	list<f64>	f64
 stats	weighted_mean	result<f64>	list<f64>	list<f64>
+storage	backup	result<text>	text
+storage	backup_keys	result<list<text>>	text	text
+storage	backup_value	result<option<text>>	text	text	text
+storage	backup_versioned	result<option<storage.Save>>	text	text	text	int
 storage	best	result<int>	text	text	int
 storage	keys	result<list<text>>	text
 storage	load	result<option<text>>	text	text
 storage	load_versioned	result<option<storage.Save>>	text	text	int
+storage	pack_versioned	result<text>	text	text	int	text
 storage	persistent	bool
 storage	remove	result<bool>	text	text
 storage	replace_versioned	result<bool>	text	text	option<storage.Save>	int	text

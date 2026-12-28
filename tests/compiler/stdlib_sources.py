@@ -164,6 +164,8 @@ def main():
     assert set(functions["storage"]["rustv"]) == {
         "storage.persistent", "storage.load", "storage.save", "storage.remove", "storage.keys",
         "storage.best", "storage.load_versioned", "storage.save_versioned", "storage.replace_versioned",
+        "storage.backup", "storage.backup_keys", "storage.backup_value",
+        "storage.backup_versioned", "storage.pack_versioned",
     }
     root = docs_api.ROOT / "core"
     assert dict(contract_coverage.sdk_symbols(root / "json/json_value.rv"))["keys"] == "keys"

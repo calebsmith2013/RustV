@@ -124,6 +124,42 @@ pub async fn rv_load(text app, text key) -> result<option<text>, text> {
     await_rust(worker(move || rules::rv_load(app, key)))
 }
 
+// Capture a consistent application snapshot without stalling the caller.
+pub async fn rv_backup(text app) -> result<text, text> {
+    await_rust(worker(move || rules::rv_backup(app)))
+}
+
+// Prepare a portable one-record backup without touching live storage.
+pub async fn rv_pack_versioned(
+    text app,
+    text key,
+    int version,
+    text data,
+) -> result<text, text> {
+    await_rust(worker(move || rules::rv_pack_versioned(app, key, version, data)))
+}
+
+// Expose validated backup keys in the SDK's list representation.
+pub async fn rv_backup_keys(text raw, text app) -> result<RvList<text>, text> {
+    worker(move || rules::rv_backup_keys(raw, app).map(|keys| RvList::from_shared(keys.into_shared())))
+        .await
+}
+
+// Inspect one text slot on a worker without opening the live namespace.
+pub async fn rv_backup_value(text raw, text app, text key) -> result<option<text>, text> {
+    await_rust(worker(move || rules::rv_backup_value(raw, app, key)))
+}
+
+// Decode the backed-up record while preserving its original JSON fragment.
+pub async fn rv_backup_versioned(
+    text raw,
+    text app,
+    text key,
+    int supported,
+) -> result<option<Save>, text> {
+    await_rust(worker(move || rules::rv_backup_versioned(raw, app, key, supported)))
+}
+
 // Return the sorted slot names through the native list interface.
 pub async fn rv_keys(text app) -> result<RvList<text>, text> {
     worker(move || rules::rv__list_slots(app).map(|keys| RvList::from_shared(keys.into_shared())))
