@@ -39,7 +39,24 @@ fn test_html_composition() -> result<unit> {
             return err(f"bad attribute {key}");
         }
     }
-    ok(())
+    trials(|n| {
+        let first = sample_text(n);
+        let last = sample_text(draw(n,0))+"&lt;";
+        let both = first+last;
+        let together = h.join([h.plain(first),h.plain(last)]);
+        test.equal(h.render(together),html_escaped(both));
+        test.equal(h.escape(both),h.escape(first)+h.escape(last));
+        let name = "data-field-"+int_text(n);
+        let pair = h.element("div",[(name,both)],[together,h.block("em",first)?])?;
+        let markup = "<div "+name+"=\""+html_escaped(both)+"\">"+html_escaped(both)+
+            "<em>"+html_escaped(first)+"</em></div>";
+        test.equal(h.render(pair),markup);
+        let page = h.render(h.page("en",last,[pair],none())?);
+        test.expect(text.ends_with(page,"<body>"+markup+"</body></html>"),"composed body");
+        let duplicate = h.element("div",[(name,first),("DATA-FIELD-"+int_text(n),last)],[]);
+        test.expect(is_err(duplicate),"case-folded attribute collision");
+        ok(())
+    })
 }
 
 fn test_html_local_links() -> result<unit> {
@@ -57,7 +74,21 @@ fn test_html_local_links() -> result<unit> {
             return err(f"bad link {value}");
         }
     }
-    ok(())
+    trials(|n| {
+        let address = f"/image/{n}?w=5&k=%E9%9B%AA";
+        let caption = sample_text(n);
+        let label = html_escaped(caption);
+        let href = html_escaped(address);
+        test.equal(h.render(h.link(address,caption)?),"<a href=\""+href+"\">"+label+"</a>");
+        let image = h.render(h.image(address,caption,1,1)?);
+        test.expect(text_contains(image,"src=\""+href+"\" alt=\""+label+"\""),"image attributes");
+        let css = h.render(h.page("en",caption,[h.plain(caption)],some(address))?);
+        test.expect(text_contains(css,"href=\""+href+"\""),"stylesheet URL");
+        let invalid = [address+"#x",address+"%",address+"\n",address+"%FF","/"+address][draw(n,1)%5];
+        if is_ok(h.link(invalid,caption)) || is_ok(h.image(invalid,caption,1,1)) ||
+            is_ok(h.page("en",caption,[],some(invalid))) { return err("inconsistent local path"); }
+        ok(())
+    })
 }
 
 fn test_html_forms_and_errors() -> result<unit> {
@@ -95,7 +126,25 @@ fn test_html_forms_and_errors() -> result<unit> {
         is_ok(h.form(data, "x", "//remote", "Save")) || is_ok(h.form(data, "x", "/", " ")) {
         return err("form validation");
     }
-    ok(())
+    trials(|n| {
+        let count = 1+draw(n,0)%12;
+        let entry = f.required(f.input("key","Name","",count));
+        let initial = f.create([entry])?;
+        let prefix = "edit"+int_text(n);
+        let label = "Taken <"+int_text(n)+"> & \"";
+        let value = text.repeat("a",count-1)+"&";
+        let saved = f.submit(f.edit(initial,"key",value)?);
+        let refused = f.reject(saved,"key",label)?;
+        let field = h.render(h.field(refused,"key",prefix)?);
+        let page = h.render(h.form(refused,prefix,"/save","Send")?);
+        test.expect(text_contains(page,field) && text_contains(field,html_escaped(label)) &&
+            text_contains(field,"value=\""+html_escaped(value)+"\"") &&
+            text_contains(field,"aria-describedby=\""+prefix+"-help-key\""),"linked form error");
+        let clean = h.render(h.field(saved,"key",prefix)?);
+        test.expect(!text_contains(clean,"aria-invalid") && !text_contains(clean,html_escaped(label)),
+            "rejection changed submitted form");
+        ok(())
+    })
 }
 
 // Each character is replaced once. Insert the ampersand escape first
@@ -230,7 +279,25 @@ fn test_html_upload_and_chart_caps() -> result<unit> {
     push(samples, 0f64);
     if list_len(pairs) != 4096 || pairs[0] != "4,8" || pairs[4095] != "16380,4" ||
         is_ok(h.sparkline("readings", samples, 16384, 12)) { return err("sparkline sample count"); }
-    ok(())
+    trials(|n| {
+        let count = 1+draw(n,0)%64;
+        let items = [for i in 0..count { ".T"+int_text(i) }];
+        let accepted = h.render(h.file_input("f","u","Files",items,false,false)?);
+        let normalized = text.ascii_lower(text_join(items,","));
+        test.expect(text_contains(accepted,"accept=\""+normalized+"\""),"file type order");
+        let mut repeated = items;
+        push(repeated,text.ascii_lower(items[draw(n,1)%count]));
+        test.expect(is_err(h.file_input("f","u","Files",repeated,false,false)),"duplicate type");
+        let width = 12+draw(n,2)%16373;
+        let line = h.render(h.sparkline("Pair",[0f64,math.real(count)],width,12)?);
+        let outline = f"4,8 {width-4},4";
+        let shapes = text_split(line,"points=\"");
+        test.equal(list_len(shapes),3);
+        test.equal(text.split_once(shapes[1],"\"")?[0],f"4,12 {outline} {width-4},12");
+        test.equal(text.split_once(shapes[2],"\"")?[0],outline);
+        test.expect(is_err(h.sparkline("Pair",[0f64,1f64],width,11)),"height below minimum");
+        ok(())
+    })
 }
 
 fn test_html_streaming_and_gauges() -> result<unit> {
@@ -252,7 +319,23 @@ fn test_html_streaming_and_gauges() -> result<unit> {
         is_ok(h.page_parts("en","Hi",some("//remote"))) {
         return err("invalid page parts or reading");
     }
-    ok(())
+    trials(|n| {
+        let title = "Ready "+sample_text(n);
+        let maximum = 1+n%100000;
+        let level = draw(n,1)%(maximum+1);
+        let step = h.progress(title,some(level),maximum)?;
+        let value = h.meter(title,math.real(level),0f64,math.real(maximum))?;
+        let sheet = if n%2 == 0 { some("/theme?x=1&y=2") } else { none() };
+        let (head,tail) = h.page_parts("en",title,sheet)?;
+        let page = h.page("en",title,[step,value],sheet)?;
+        test.equal(h.render(page),head+h.render(step)+h.render(value)+tail);
+        let beyond = maximum+1;
+        if is_ok(h.progress(title,some(beyond),maximum)) ||
+            is_ok(h.meter(title,math.real(beyond),0f64,math.real(maximum))) {
+            return err("reading above gauge maximum");
+        }
+        ok(())
+    })
 }
 
 fn test_html_generated_gauges() -> result<unit> {
@@ -344,7 +427,24 @@ fn test_html_media() -> result<unit> {
         is_ok(h.video(file,"A",0,1,none(),[])) || is_ok(h.video(file,"A",1,0,none(),[])) ||
         is_ok(h.audio(file," \t")) || is_ok(h.download(file,"")) ||
         is_ok(h.video(file,"",1,1,none(),[])) { return err("media limits"); }
-    ok(())
+    trials(|n| {
+        let count = 1+draw(n,0)%8;
+        let active = draw(n,1)%count;
+        let subtitles = [for i in 0..count { h.Captions("en",f"Take {i}",f"/{i}.vtt",i == active) }];
+        let movie = h.render(h.video(file,"Clip",320,180,none(),subtitles)?);
+        test.equal(list_len(text_split(movie,"<track ")),1+count);
+        test.equal(list_len(text_split(movie," default>")),2);
+        test.expect(text_contains(movie,f"label=\"Take {active}\" default>"),"selected subtitle");
+        let mut duplicate = subtitles;
+        push(duplicate,h.Captions("fr","French","/fr.vtt",true));
+        test.expect(is_err(h.video(file,"Clip",320,180,none(),duplicate)),"two default tracks");
+        let caption = "Clip "+sample_text(n);
+        let escaped = html_escaped(caption);
+        test.equal(h.render(h.download(file,caption)?),"<a href=\""+source+"\" download>"+escaped+"</a>");
+        let sound = h.render(h.audio(file,caption)?);
+        test.expect(text.ends_with(sound,"<a href=\""+source+"\">"+escaped+"</a></audio>"),"fallback link");
+        ok(())
+    })
 }
 
 fn test_html_media_attributes() -> result<unit> {
@@ -379,7 +479,24 @@ fn test_html_waveform() -> result<unit> {
         is_ok(h.waveform("x",levels,11,32)) || is_ok(h.waveform("x",levels,32,16385)) {
         return err("waveform limits");
     }
-    ok(())
+    trials(|n| {
+        let bins = 1+draw(n,0)%32;
+        let mut frames = list<f32>();
+        let mut expected_path = "";
+        for i in 0..bins {
+            let value = 1.0+math.from_int(draw(n,i+1)%8);
+            push(frames,value);
+            push(frames,-value);
+            expected_path += f"M{2+i*4} 0V2000";
+        }
+        let envelope = pcm.levels(frames,2,bins)?;
+        let width = 12+n%16373;
+        let image = h.render(h.waveform("Test",envelope,width,12)?);
+        test.expect(text_contains(image,"d=\""+expected_path+"\"") &&
+            text_contains(image,f"viewBox=\"0 0 {4*bins} 2000\""),"clipped stereo envelope");
+        test.expect(is_err(h.waveform("Test",envelope,width,16385)),"waveform exceeded height");
+        ok(())
+    })
 }
 
 fn test_html_media_limits() -> result<unit> {

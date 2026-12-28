@@ -3954,6 +3954,13 @@ positions in integer sixteenths and check clipping and label escaping.
 Replay `0` also checks the 4,096-column display limit, 64 caption tracks,
 128-byte language tags and 8,192-byte local addresses.
 
+Run `python3 tools/contracts.py stdlib.html --stage 2 --cases 256 --seed 1643137`
+to check the same generated URL in a link, an image and a page
+stylesheet. Form tests compare the submitted form with the rejected
+copy, including the text and target of the field error. Media tests
+check the selected subtitle, the fallback link and both ends of each
+clipped stereo column.
+
 ## Check color parsing and rotations
 
 ```sh

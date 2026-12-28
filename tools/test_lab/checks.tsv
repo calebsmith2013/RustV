@@ -21,6 +21,13 @@ Limits	stdlib.http	test_http_json_bytes_and_limits	http.bytes_body http.close ht
 Limits	stdlib.http_fetch	test_fetch_input_limits	http.get http.get_retry http.get_retry_all http.get_public_bytes http.get_text http.header http.link	Check link relations, redirects, response lengths, decoding errors and retry timeout overflow
 Security	stdlib.url	test_url_scope	url.scoped url.decode_segment url.segment	Reject malformed escapes and paths outside the intended scope and bound expansion of encoded segments
 Limits	stdlib.url_inputs	test_url_prefix_limits	url.network url.contains_network	Reject malformed prefix lengths and keep IPv4 and IPv6 wildcards separate
+Integrity	stdlib.html	test_html_composition	html.escape html.join html.plain html.block html.render html.element html.page	Compare separately escaped pieces and reject attribute names that coincide after folding case
+Input	stdlib.html	test_html_local_links	html.link html.image html.page html.plain html.render	Use the same path and query in a link, image and stylesheet and check rejected variants
+Integrity	stdlib.html	test_html_forms_and_errors	html.form html.field html.render	Keep submitted values intact when a server error is attached to a field
+Limits	stdlib.html	test_html_upload_and_chart_caps	html.file_input html.sparkline html.render	Check extension order, case-insensitive duplicates and exact chart endpoints at minimum height
+Limits	stdlib.html	test_html_streaming_and_gauges	html.page_parts html.progress html.meter html.page html.render	Compare streamed and whole pages and reject a reading one above each limit
+Integrity	stdlib.html	test_html_media	html.audio html.video html.download html.render	Select exactly one generated subtitle track and check the audio fallback and download links
+Limits	stdlib.html	test_html_waveform	html.waveform html.render	Verify clipping of every stereo bin and reject a waveform beyond the height limit
 Security	stdlib.html	test_html_generated_contexts	html.escape html.page html.form html.block html.image html.join html.link html.plain html.render	Check escaped text in joined blocks, image and link attributes, page titles and forms
 Input	stdlib.html	test_html_name_boundaries	html.element html.field html.file_input	Reject invalid names, oversized identifiers and duplicate attributes
 Input	stdlib.webapp	test_webapp_query_limits	webapp.query webapp.bind_form	Reject malformed URL encoding and over-budget form inputs

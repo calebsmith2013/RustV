@@ -4687,6 +4687,12 @@ For typed JSON the echo handler must return the original bytes. A single
 client slot exercises release on a size error before the next request.
 Read only the binary prefix before calling `http.read_json` and check the
 field path on a type mismatch.
+In `test_html_upload_and_chart_caps`, check both SVG point lists.
+The polygon closes along the baseline and the polyline contains
+only sample coordinates. The two-element input exercises both
+endpoints at the minimum height. In `test_html_waveform`, use
+opposite over-range values for each stereo frame and check the
+entire path. Run `python3 tools/contracts.py stdlib.html --stage 2 --cases 256 --seed 1643137 --sdk-coverage`.
 `test_html_numeric_controls` checks the transition from a maximum of
 2^53 − 1 to 2^53 in `core/html/html.rv`. Preserve the original decimal bytes
 and the escaped invalid draft. Replays 1 and 2 check the two sides.
