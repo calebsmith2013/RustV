@@ -23,6 +23,7 @@
 
 ## Host operations for command applications
 
+- `make check-standalone-sdk` exercises `sdk_path()` with and without `RUSTV_SDK`. `tests/sdk/standalone.py` selects a separate PDF inventory, then checks the Linux converter and snapshot protocols using `tools/contract_engines.py`. No display session or installed document renderer is needed for these tests. Actual conversion needs matching engines.
 - Cross-check the standalone libraries with `-Dwarnings` on FreeBSD and NetBSD as well as the distributed targets. The temporary entry adapter returns `Unsupported` for exclusive publication where no atomic move primitive is wired up. Never substitute a check followed by rename.
 - `std service` uses the same per-user state, JSON and process adapters in both SDKs. Keep `wait_readable` in `platform/unix_poll.rv` so a command can wait for startup without the display adapter. `make check-standalone-sdk` checks status in a relocated base kit. Exercise startup, rollback and removal with `python3 tests/library/service_schedule.py build/standalone-sdk/rustv`.
 - [Shared adapters](../stdlib/modules/bindings.list) include file I/O, clocks, logging, errors, tasks, digest streams, identifiers and record conversion. The manifest drives both SDKs and the portable builder. A filename maps to one `host_<stem>` regardless of directory. Keep the import graph in `command/files.rv` and platform guards in sync with the manifest. `mk/playground.mk` selects only the browser adapters.

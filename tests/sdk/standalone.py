@@ -163,6 +163,46 @@ def check(kit, work):
     run(compiler, "build", source, "-o", app)
     assert run(app).stdout == "Café / greet\n"
 
+    # The standalone compiler supplies the location helper. At runtime, a
+    # separate engine directory may provide its own converter inventory.
+    source.write_text("""use std document;
+use std desktop;
+fn main() -> result<unit> {
+    let kit = sdk_path();
+    print(document.capabilities(kit));
+    print(document.profile(kit)?);
+    if let ok(value) = document.extract(kit,"pdf",b"%PDF-demo") {
+        print(value);
+        desktop.snapshot(kit,"capture",path("render.png"))?;
+    } else if is_ok(desktop.snapshot(kit,"{}",path("render.png"))) {
+        return err("unexpected renderer");
+    }
+    ok(())
+}
+""", encoding="utf-8")
+    run(compiler, "build", source, "-o", app)
+    plain = isolated.copy()
+    plain.pop("RUSTV_SDK", None)
+    assert run(app, env=plain).stdout.splitlines() == ["unavailable (requires bwrap and prlimit)", "none"]
+    root = work / "external engines"
+    tools = root / "engines/usr/bin"
+    tools.mkdir(parents=True)
+    for name in ("bwrap", "prlimit", "pdftotext"):
+        tool = tools / name
+        tool.touch(mode=0o755)
+        tool.chmod(0o755)
+    inventory = root / "engines/usr/share/rustv-engine-packages.tsv"
+    inventory.parent.mkdir()
+    inventory.write_bytes(b"abc")
+    assert run(app, env=dict(plain, RUSTV_SDK=str(root))).stdout.splitlines() == [
+        "pdf=available, office=unavailable, ebook=unavailable", "pdf-a9993e364706"]
+    assert not (work / "render.png").exists()
+    if sys.platform == "linux":
+        import contract_engines
+        contract_engines.install(root)
+        assert run(app, env=dict(plain, RUSTV_SDK=str(root))).stdout.splitlines()[-1] == "PDF"
+        assert (work / "render.png").read_bytes() == b"\x89PNG\r\n\x1a\npayload"
+
     # Link the timer controls against the four base libraries. Read only a
     # temporary user directory and leave the login and scheduler state alone.
     home = work / "timer home"
