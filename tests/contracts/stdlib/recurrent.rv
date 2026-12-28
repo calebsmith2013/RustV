@@ -2,6 +2,7 @@
 use std autodiff as ad;
 use std math;
 use std tensor as t;
+use std test;
 
 fn sequence_values(list<int> dims, int shift) -> result<t.Tensor> {
     let mut count = 1;
@@ -85,7 +86,30 @@ fn test_recurrent_derivatives() -> result<unit> {
             }
         }
     }
-    ok(())
+    trials(|n| {
+        // Every gate is one half at zero. For a GRU, the derivative
+        // to the initial hidden state halves after each step. For an
+        // LSTM at zero cell state the output gate adds one more half.
+        let steps = 1+n%12;
+        let lstm = draw(n,0)%2==0;
+        let reverse = draw(n,1)%2==0;
+        let mut feed = sequence_inputs(lstm,steps,1,1,[steps])?;
+        for name,v in feed {
+            if name!="length" { put(feed,name,t.filled(t.shape(v),0f64)?); }
+        }
+        let model = sequence_model(lstm,reverse,feed)?;
+        let trace = ad.run(model,feed,"layer.hidden")?;
+        test.equal(ad.output(trace),t.filled([1,1],0f64)?);
+        let weight = math.real(1+draw(n,2)%31);
+        let d = ad.backward(trace,t.filled([1,1],weight)?)?;
+        let mut scale = weight;
+        for _ in 0..steps { scale *= 0.5f64; }
+        let hidden = if lstm { 0f64 } else { scale };
+        test.equal(t.data(ad.gradient(d,"h0")?),[hidden]);
+        if lstm { test.equal(t.data(ad.gradient(d,"c0")?),[scale/2f64]); }
+        test.equal(ad.gradient(d,"x")?,t.filled([1,steps,1],0f64)?);
+        ok(())
+    })
 }
 
 fn test_recurrent_generated() -> result<unit> {
@@ -124,43 +148,53 @@ fn test_recurrent_generated() -> result<unit> {
     });
 }
 
-fn test_recurrent_streaming() -> result<unit> {
-    for lstm in [false,true] {
-        let feed = sequence_inputs(lstm,9,3,5,[9,9])?;
-        let x = option_ok_or(map_get(feed,"x"),"input")?;
-        let weights = ad.Gates("wx","wh","bx","bh");
-        let base = ad.graph(map_keys(feed))?;
-        for reverse in [false,true] {
-            let model = if lstm {
-                ad.lstm(base,"scan","x","h0","c0",weights,none(),reverse)?
-            } else { ad.gru(base,"scan","x","h0",weights,none(),reverse)? };
-            let all = ad.run(model,feed,"scan")?;
-            let full = ad.carry(all,"scan")?;
-            if is_ok(ad.carry(all,"other")) || is_ok(ad.carry(ad.run(model,feed,"x")?,"scan")) {
-                return err("expected a recorded sequence");
-            }
-            let left = t.slice(x,1,0,6)?;
-            let right = t.slice(x,1,6,9)?;
-            let mut values = feed;
-            put(values,"x",if reverse { right } else { left });
-            let first = ad.run(model,values,"scan")?;
-            let carry = ad.carry(first,"scan")?;
-            put(values,"x",if reverse { left } else { right });
-            put(values,"h0",carry.hidden);
-            if let some(cell) = carry.cell { put(values,"c0",cell); }
-            let second = ad.run(model,values,"scan")?;
-            let chunks = if reverse { [ad.output(second),ad.output(first)] }
-                else { [ad.output(first),ad.output(second)] };
-            if t.concat(chunks,1)? != ad.output(all) || ad.carry(second,"scan")? != full ||
-                ad.output(ad.run(model,feed,"scan.hidden")?) != full.hidden {
-                return err("split scan did not resume exactly");
-            }
-            if let some(cell) = full.cell {
-                if ad.output(ad.run(model,feed,"scan.cell")?) != cell { return err("cell target"); }
-            }
-        }
+fn sequence_stream(bool lstm, bool reverse, int steps, int split, int inputs, int units)
+    -> result<unit> {
+    let feed = sequence_inputs(lstm,steps,inputs,units,[steps,steps])?;
+    let x = option_ok_or(map_get(feed,"x"),"input")?;
+    let weights = ad.Gates("wx","wh","bx","bh");
+    let base = ad.graph(map_keys(feed))?;
+    let model = if lstm {
+        ad.lstm(base,"scan","x","h0","c0",weights,none(),reverse)?
+    } else { ad.gru(base,"scan","x","h0",weights,none(),reverse)? };
+    let all = ad.run(model,feed,"scan")?;
+    let full = ad.carry(all,"scan")?;
+    if is_ok(ad.carry(all,"other")) || is_ok(ad.carry(ad.run(model,feed,"x")?,"scan")) {
+        return err("expected a recorded sequence");
+    }
+    let left = t.slice(x,1,0,split)?;
+    let right = t.slice(x,1,split,steps)?;
+    let mut values = feed;
+    put(values,"x",if reverse { right } else { left });
+    let first = ad.run(model,values,"scan")?;
+    let carry = ad.carry(first,"scan")?;
+    put(values,"x",if reverse { left } else { right });
+    put(values,"h0",carry.hidden);
+    if let some(cell) = carry.cell { put(values,"c0",cell); }
+    let second = ad.run(model,values,"scan")?;
+    let chunks = if reverse { [ad.output(second),ad.output(first)] }
+        else { [ad.output(first),ad.output(second)] };
+    if t.concat(chunks,1)? != ad.output(all) || ad.carry(second,"scan")? != full ||
+        ad.output(ad.run(model,feed,"scan.hidden")?) != full.hidden {
+        return err("split scan did not resume exactly");
+    }
+    if let some(cell) = full.cell {
+        if ad.output(ad.run(model,feed,"scan.cell")?) != cell { return err("cell target"); }
     }
     ok(())
+}
+
+fn test_recurrent_streaming() -> result<unit> {
+    for lstm in [false,true] {
+        for reverse in [false,true] {
+            sequence_stream(lstm,reverse,9,6,3,5)?;
+        }
+    }
+    trials(|n| {
+        let steps = 2+n%10;
+        let split = 1+draw(n,0)%(steps-1);
+        sequence_stream(draw(n,1)%2==0,draw(n,2)%2==0,steps,split,1+draw(n,3)%3,1+draw(n,4)%4)
+    })
 }
 
 fn test_recurrent_lengths() -> result<unit> {
@@ -185,7 +219,31 @@ fn test_recurrent_lengths() -> result<unit> {
             if ad.gradient(d,key)? != want { return err(f"unexpected gradient through {key}"); }
         }
     }
-    ok(())
+    trials(|n| {
+        let steps = 2+n%8;
+        let count = draw(n,0)%steps;
+        let lstm = draw(n,1)%2==0;
+        let reverse = draw(n,2)%2==0;
+        let mut feed = sequence_inputs(lstm,steps,1,2,[count*count])?;
+        let root = ad.square_root(ad.graph(map_keys(feed))?,"size","length")?;
+        let model = if lstm {
+            ad.lstm(root,"layer","x","h0","c0",weights,some("size"),reverse)?
+        } else { ad.gru(root,"layer","x","h0",weights,some("size"),reverse)? };
+        let trace = ad.run(model,feed,"layer")?;
+        let out = ad.output(trace);
+        test.equal(t.shape(out),[1,steps,2]);
+        test.equal(t.data(out)[2*count..],[0f64;2*(steps-count)]);
+        // A change to the first padded step must leave both states intact.
+        let x = ad.value(trace,"x")?;
+        put(feed,"x",t.with_value(x,[0,count,0],1e100f64)?);
+        let changed = ad.run(model,feed,"layer")?;
+        test.equal(ad.output(changed),out);
+        test.equal(ad.carry(changed,"layer")?,ad.carry(trace,"layer")?);
+        let d = ad.backward(trace,t.filled([1,steps,2],1f64)?)?;
+        test.equal(t.data(ad.gradient(d,"x")?)[count..],[0f64;steps-count]);
+        test.equal(t.data(ad.gradient(d,"length")?),[0f64]);
+        ok(())
+    })
 }
 
 fn test_recurrent_rejects_bad_shapes() -> result<unit> {
@@ -219,7 +277,33 @@ fn test_recurrent_rejects_bad_shapes() -> result<unit> {
     let big = sequence_inputs(true,65536,1,128,[1])?;
     let plan = sequence_model(true,false,big)?;
     if is_ok(ad.run(plan,big,"layer")) { return err("oversized state"); }
-    ok(())
+    trials(|n| {
+        let steps = 1+n%7;
+        let units = 1+draw(n,0)%4;
+        let reverse = draw(n,1)%2==0;
+        let lstm = draw(n,2)%2==0;
+        let feed = sequence_inputs(lstm,steps,2,units,[steps,steps])?;
+        let base = ad.graph(map_keys(feed))?;
+        let gates = ad.Gates("wx","wh","bx","bh");
+        let model = if lstm {
+            ad.lstm(base,"layer","x","h0","c0",gates,some("length"),reverse)?
+        } else { ad.gru(base,"layer","x","h0",gates,some("length"),reverse)? };
+        let mut bad = feed;
+        let at = draw(n,3)%2;
+        let lengths = option_ok_or(map_get(feed,"length"),"length vector")?;
+        for invalid in [math.real(steps+1),math.real(steps)-0.5f64,-1f64] {
+            put(bad,"length",t.with_value(lengths,[at],invalid)?);
+            test.expect(is_err(ad.run(model,bad,"layer")),"invalid length in a single row");
+        }
+        put(bad,"length",lengths);
+        let rows = units*(if lstm { 4 } else { 3 });
+        for extra in [rows-1,rows+1] {
+            put(bad,"wx",t.filled([extra,2],0f64)?);
+            test.expect(is_err(ad.run(model,bad,"layer")),"wrong number of gate rows");
+        }
+        test.equal(t.shape(ad.output(ad.run(model,feed,"layer")?)),[2,steps,units]);
+        ok(())
+    })
 }
 
 fn test_recurrent_shared_weights() -> result<unit> {
@@ -237,5 +321,29 @@ fn test_recurrent_shared_weights() -> result<unit> {
             sequence_difference(graph,feed,name,index,upstream,d)?;
         }
     }
-    ok(())
+    trials(|n| {
+        // Compare a single backward pass with the sum of both scans.
+        let steps = 1+n%7;
+        let width = 1+draw(n,0)%4;
+        let count = draw(n,1)%(steps+1);
+        let inputs = sequence_inputs(false,steps,width,width,[count])?;
+        let root = ad.graph(map_keys(inputs))?;
+        let first = ad.gru(root,"left","x","h0",gates,some("length"),false)?;
+        let both = ad.gru(first,"right","x","h0",gates,some("length"),true)?;
+        let combined = ad.concat(both,"all",["left","right"],2)?;
+        let left = sequence_values([1,steps,width],n%113)?;
+        let right = sequence_values([1,steps,width],draw(n,2)%113)?;
+        let trace = ad.run(combined,inputs,"all")?;
+        test.equal(ad.output(trace),t.concat([ad.value(trace,"left")?,ad.value(trace,"right")?],2)?);
+        let sum = ad.backward(trace,t.concat([left,right],2)?)?;
+        let dl = ad.backward(ad.run(combined,inputs,"left")?,left)?;
+        let dr = ad.backward(ad.run(combined,inputs,"right")?,right)?;
+        for key in ["wx","bx","h0","x"] {
+            let expected = t.add(ad.gradient(dl,key)?,ad.gradient(dr,key)?)?;
+            let actual = ad.gradient(sum,key)?;
+            test.equal(t.shape(actual),t.shape(expected));
+            for i,v in t.data(actual) { test.close64(v,t.data(expected)[i],1e-11f64); }
+        }
+        ok(())
+    })
 }

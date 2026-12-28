@@ -1731,6 +1731,13 @@ the shared prefix. The test compares forward values with a grouped
 convolution and checks individual image and filter derivatives. It also
 rejects duplicate inputs and names one byte over the limit.
 
+Run `python3 tools/contracts.py stdlib.recurrent stdlib.neural --stage 2 --from-input 0 --cases 128`
+to compare whole sequences with split scans in both directions.
+The [recurrent checks](../tests/contracts/stdlib/recurrent.rv) change the
+first padded input and check that neither the output nor the carried
+state changes. The dense classifier checks count correct predictions
+and each entry in the confusion matrix independently.
+
 Run `python3 tools/contracts.py stdlib.neural --cases 1024 --seed 827098`
 for the [dense network tests](../tests/contracts/stdlib/neural.rv).
 For a single hidden unit they calculate the input and parameter

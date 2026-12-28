@@ -432,6 +432,12 @@ offset. Keep the output shape and row order checks separate. The negative
 gather test in `test_tensor_invalid_shapes` supplies one valid index
 so only the invalid axis can cause rejection.
 
+Run `python3 tools/contracts.py stdlib.neural stdlib.recurrent --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+With zero parameters and inputs, each GRU step halves the previous
+state derivative. In an LSTM at zero the output gate multiplies the
+cell derivative by another half. Compare both with exact binary values
+in `test_recurrent_derivatives` before testing shared weights.
+
 Run `python3 tools/contracts.py stdlib.neural --cases 1024 --seed 827098`
 for dense network and optimizer bounds. Keep the `RVN1` and `RVA1`
 fixtures independent of `neural.encode` and `neural.checkpoint`.

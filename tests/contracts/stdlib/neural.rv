@@ -49,7 +49,37 @@ fn test_neural_derivatives() -> result<unit> {
             }
         }
     }
-    ok(())
+    trials(|seed| {
+        let rows = 1+seed%8;
+        let inputs = t.create([rows,1],[for i in 0..rows { math.real(draw(seed,i)%9)-4f64 }])?;
+        let labels = t.filled([rows,1],1f64)?;
+        let kind = n.Activation::Linear;
+        let model = n.initialize([1,1],kind,seed)?;
+        let coeff = n.parameters(model);
+        test.equal(n.widths(model),[1,1]);
+        test.equal(n.activation(model),kind);
+        test.equal(list_len(coeff),n.parameter_count([1,1])?);
+        test.equal(n.from_parameters([1,1],kind,coeff)?,model);
+        let changes = n.gradients(model,inputs,labels,n.Loss::Squared)?;
+        test.equal(t.shape(changes.inputs),[rows,1]);
+        test.equal(list_len(changes.parameters),2);
+        let mut dw = 0f64;
+        let mut db = 0f64;
+        let mut error = 0f64;
+        for i,item in t.data(inputs) {
+            let residual = coeff[0]*item+coeff[1]-1f64;
+            let slope = 2f64*residual/math.real(rows);
+            dw += slope*item;
+            db += slope;
+            error += residual*residual/math.real(rows);
+            test.close64(t.data(changes.inputs)[i],slope*coeff[0],1e-12f64);
+        }
+        test.close64(changes.parameters[0],dw,1e-12f64);
+        test.close64(changes.parameters[1],db,1e-12f64);
+        test.close64(changes.loss,error,1e-12f64);
+        test.close64(n.loss(model,inputs,labels,n.Loss::Squared)?,error,1e-12f64);
+        ok(())
+    })
 }
 
 fn test_neural_classification() -> result<unit> {
@@ -89,7 +119,44 @@ fn test_neural_classification() -> result<unit> {
     if a != b || n.updates(a) != 122 || n.updates(fit) != 120 {
         return err("resume tail batch");
     }
-    ok(())
+    trials(|seed| {
+        // Use the identity matrix as scores and vary both labels and
+        // predictions, including classes that never occur in the batch.
+        let count = 1+seed%17;
+        let size = 2+draw(seed,0)%6;
+        let truth = [for i in 0..count { draw(seed,1+i)%size }];
+        let guess = [for i in 0..count { draw(seed,1+count+i)%size }];
+        let features = n.one_hot(guess,size)?;
+        let wanted = n.one_hot(truth,size)?;
+        let mut weights = [0f64;size*size+size];
+        for i in 0..size { weights[i*size+i] = 1f64; }
+        let identity = n.from_parameters([size,size],n.Activation::Linear,weights)?;
+        test.equal(n.classify(identity,features)?,guess);
+        let mut hits = 0;
+        let mut cells = [0f64;size*size];
+        for i,v in guess {
+            cells[truth[i]*size+v] += 1f64;
+            if v==truth[i] { hits += 1; }
+        }
+        test.equal(n.confusion(truth,guess,size)?,t.create([size,size],cells)?);
+        test.close64(n.accuracy(truth,guess)?,math.real(hits)/math.real(count),1e-13f64);
+        let probs = n.probabilities(identity,features)?;
+        test.equal(t.shape(probs),[count,size]);
+        let denom = math.exp64(1f64)+math.real(size-1);
+        for j,v in t.data(probs) {
+            let mass = if j%size==guess[j/size] { math.exp64(1f64) } else { 1f64 };
+            test.close64(v,mass/denom,1e-13f64);
+        }
+        let fresh = n.adam(identity);
+        let next = n.step(fresh,features,wanted,method,0.01f64,1f64)?;
+        let copy = n.resume(n.checkpoint(next))?;
+        test.equal(n.decode(n.encode(n.model(copy)))?,n.model(next));
+        let batch = 1+draw(seed,2*count+1)%count;
+        let continued = n.epoch(copy,features,wanted,method,batch,0.01f64,1f64,seed)?;
+        test.equal(n.updates(continued),2+(count-1)/batch);
+        test.equal(n.updates(fresh),0);
+        ok(())
+    })
 }
 
 fn test_neural_regression_and_scaling() -> result<unit> {
@@ -129,7 +196,28 @@ fn test_neural_regression_and_scaling() -> result<unit> {
         !neural_close(n.loss(known, data, y, n.Loss::Squared)?, 0f64) {
         return err("linear output");
     }
-    ok(())
+    trials(|seed| {
+        // Learn the scale from two endpoints and transform unseen rows.
+        let middle = math.real(draw(seed,0)%1001)-500f64;
+        let radius = math.real(1+seed%64);
+        let fixed = math.real(draw(seed,1)%100);
+        let train = t.from_rows([[middle-radius,fixed],[middle+radius,fixed]])?;
+        let scale = n.fit_scaler(train)?;
+        let unseen = t.from_rows([[middle,fixed],[middle+3f64*radius,fixed]])?;
+        let z = n.standardize(scale,unseen)?;
+        test.equal(t.shape(z),[2,2]);
+        for i,v in [0f64,0f64,3f64,0f64] { test.close64(t.data(z)[i],v,1e-12f64); }
+        let back = n.unscale(scale,z)?;
+        for i,v in t.data(unseen) { test.close64(t.data(back)[i],v,1e-9f64); }
+        let target = t.create([2,1],[1f64,10f64])?;
+        let frozen = n.from_parameters([2,1],n.Activation::Linear,[3f64,0f64,1f64])?;
+        let pred = n.forward(frozen,z)?;
+        for i,v in t.data(target) { test.close64(t.data(pred)[i],v,1e-11f64); }
+        test.close64(n.loss(frozen,z,target,n.Loss::Squared)?,0f64,1e-18f64);
+        let exact = n.step(n.adam(frozen),z,pred,n.Loss::Squared,0.25f64,0f64)?;
+        test.equal(n.model(exact),frozen);
+        ok(())
+    })
 }
 
 fn test_neural_invalid_training() -> result<unit> {
@@ -157,7 +245,26 @@ fn test_neural_invalid_training() -> result<unit> {
     if n.loss(huge, t.filled([1, 1], 1f64)?, y, loss)? != 2000f64 {
         return err("unstable logits");
     }
-    ok(())
+    trials(|seed| {
+        let count = 1+seed%19;
+        let inputs = t.filled([count,2],1f64)?;
+        let mut labels = [0;count];
+        let truth = n.one_hot(labels,2)?;
+        let at = draw(seed,0)%count;
+        labels[at] = 2+draw(seed,1)%100;
+        test.expect(is_err(n.one_hot(labels,2)),"invalid label in batch");
+        test.expect(is_err(n.confusion([0;count],labels,2)),"invalid prediction in batch");
+        test.expect(is_err(n.accuracy(labels,[0;count+1])),"more predictions than rows");
+        let malformed = t.with_value(truth,[at,1],1f64)?;
+        let before = n.checkpoint(start);
+        test.expect(is_err(n.loss(net,inputs,malformed,loss)),"nonunit row mass");
+        test.expect(is_err(n.gradients(net,inputs,malformed,loss)),"bad gradient target");
+        test.expect(is_err(n.step(start,inputs,malformed,loss,0.01f64,1f64)),"bad update target");
+        test.expect(is_err(n.epoch(start,inputs,malformed,loss,1,0.01f64,1f64,seed)),"bad epoch target");
+        test.equal(n.checkpoint(start),before);
+        test.equal(n.updates(n.step(start,inputs,truth,loss,0.01f64,1f64)?),1);
+        ok(())
+    })
 }
 
 fn test_neural_checkpoint_validation() -> result<unit> {
@@ -196,7 +303,29 @@ fn test_neural_checkpoint_validation() -> result<unit> {
     if is_ok(n.resume(negative)) {
         return err("negative variance");
     }
-    ok(())
+    trials(|seed| {
+        let layers = 1+seed%6;
+        let dims = [for i in 0..layers+1 { 1+draw(seed,i)%4 }];
+        let model = n.initialize(dims,n.Activation::Tanh,seed)?;
+        let file = n.encode(model);
+        let state = n.adam(model);
+        let file_state = n.checkpoint(state);
+        let count = n.parameter_count(dims)?;
+        let prefix = 8+8*(layers+1);
+        test.equal(buf.len(file),prefix+8*count);
+        test.equal(buf.len(file_state),prefix+24*count+8);
+        let slot = draw(seed,layers+1)%count;
+        let mut first = file_state;
+        let mut second = file_state;
+        first[buf.len(file)+8+slot*8] = 1;
+        second[buf.len(file)+8+count*8+slot*8] = 1;
+        test.expect(is_err(n.resume(first)),"initial momentum must be zero");
+        test.expect(is_err(n.resume(second)),"initial variance must be zero");
+        test.expect(is_err(n.decode(file[..prefix+slot*8+7])),"truncated coefficient");
+        test.equal(n.resume(file_state)?,state);
+        test.equal(n.decode(file)?,model);
+        ok(())
+    })
 }
 
 fn test_neural_linear_classifier_and_recovery() -> result<unit> {
