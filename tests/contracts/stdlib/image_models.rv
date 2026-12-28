@@ -126,8 +126,8 @@ fn warp_value(t.Tensor source, t.Tensor matrix, t.Tensor upstream, bool align, b
 
 // Compare all six affine coefficients with independent central differences inside an open cell.
 fn test_affine_gradients() -> result<unit> {
-    let graph = ad.graph(["image","matrix"])?;
     trials(|n| {
+        let graph = ad.graph(["image","matrix"])?;
         let align = n%2 == 0;
         let border = n%4 < 2;
         let x = image_samples([2,2,2,2],n)?;
@@ -202,8 +202,8 @@ fn test_grid_edges() -> result<unit> {
 
 // Reject invalid geometry and nonfinite results before an invalid tensor reaches training.
 fn test_image_model_limits() -> result<unit> {
-    let graph = ad.graph(["x","w"])?;
     trials(|n| {
+        let graph = ad.graph(["x","w"])?;
         let v = math.real(n%13)+2f64;
         let x = t.filled([1,1,1,1],v)?;
         let one = t.filled([1],v)?;

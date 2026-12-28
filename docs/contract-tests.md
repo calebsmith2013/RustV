@@ -1896,6 +1896,18 @@ moments. Run `python3 tools/contracts.py stdlib.autodiff --stage 2 --replay 0`
 to restore 4,096 names sharing 16,777,216 logical elements. The next
 name and the next element must each be rejected.
 
+Run `python3 tools/contracts.py stdlib.lora stdlib.image_models stdlib.matrix stdlib.qr stdlib.stats_columns --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+In `test_minimize_frozen`, a frozen square root at zero must allow a
+step on the trainable term even though its own derivative is undefined.
+`test_stats_table_capacity` reads the last selected column from both
+table constructors and checks that the next index fails. QR inputs 0
+through 3 fill a version 1 symbol at each correction level. One more
+byte must change the width from 21 to 25 modules.
+For the matrix power check, the top right entry must equal the product
+of the two entries above the main diagonal times `k * (k - 1) / 2`.
+Input 2 gives the first nonzero value. A matrix with one entry at the
+largest finite value must survive power one and fail at power two.
+
 Run `python3 tools/contracts.py stdlib.image_models --stage 2 --from-input 0 --cases 85`
 to check [depthwise filters](../tests/contracts/stdlib/image_models.rv)
 with 255-byte graph names. Each input varies how many characters fit in

@@ -491,6 +491,15 @@ size check before the library allocates the activation tensors.
 For arithmetic overflow, matrix products fail value validation
 and elementwise operations report an arithmetic error.
 
+Run `python3 tools/contracts.py stdlib.lora stdlib.image_models stdlib.matrix stdlib.qr stdlib.stats_columns --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+In `test_minimize_frozen`, the trainable term is added to the square
+root of a frozen input. Its derivative stays one when that input goes
+from one to zero. Full differentiation at zero must still fail. Compare
+the complete updated Adam state across the two runs.
+`test_matrix_power_limits` uses a three-row upper triangular matrix.
+The two off-diagonal entries have magnitude at most eight. With an
+exponent below 2²⁰ all integer products fit the exact range of f64.
+
 Run `python3 tools/contracts.py stdlib.lora --stage 2 --cases 192 --seed 1463137 --sdk-coverage --timeout 1200`
 for the adapter tests. Compare a frozen square root at zero with the
 same update at one. The trainable derivative stays constant. For the

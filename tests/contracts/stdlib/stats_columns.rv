@@ -144,6 +144,18 @@ fn test_stats_table_capacity() -> result<unit> {
     trials(|n| {
         let copy = s.merge([near])?;
         let key = if n % 2 == 0 { b"a" } else { sample_bytes(n,2) };
+        let width = 1+n%16;
+        let columns = [for _ in 0..width { 0 }];
+        let fresh = s.histograms(columns,false,false)?;
+        let table = s.table(columns,false,false,true)?;
+        s.accumulate(fresh,[[key]])?;
+        s.accumulate(table,[[key]])?;
+        for current in [fresh,table] {
+            let last = s.ranked(current,width-1,false,1)?;
+            test.equal(list_len(last),1);
+            test.equal((last[0].value,last[0].count),(key,1));
+            test.expect(is_err(s.ranked(current,width,false,1)),"past the last selected column");
+        }
         s.accumulate(copy,[[key]])?;
         let err(update) = s.accumulate(copy,[[b"discard"]]) else { return err("row count wrapped"); };
         let err(combine) = s.merge([copy,one]) else { return err("merged count wrapped"); };

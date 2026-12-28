@@ -165,7 +165,10 @@ fn test_qr_capacity_and_reflection() -> result<unit> {
         let data = buffer.fill(length,octet)?;
         let full = qr.encode(data,level)?;
         test.equal(qr.version(full),1);
-        test.equal(qr.version(qr.encode(buffer.fill(length+1,octet)?,level)?),2);
+        test.equal(qr.size(full),21);
+        let larger = qr.encode(buffer.fill(length+1,octet)?,level)?;
+        test.equal(qr.version(larger),2);
+        test.equal(qr.size(larger),25);
         test.expect(is_err(qr.encode(buffer.fill(7090+n%32,49)?,level)), "global data cap");
         let scale = 3 + draw(n,2)%3;
         let positive = qr.image(full,4,scale,false)?;

@@ -96,6 +96,40 @@ fn test_lora_derivatives() -> result<unit> {
 // The full dW overflows even though dX, the only needed gradient, is finite.
 // Reversing through a frozen singular branch must not pollute an update.
 fn test_minimize_frozen() -> result<unit> {
+    trials(|n| {
+        let one = t.filled([],1f64)?;
+        let g = ad.matmul(ad.graph(["x","w","label"])?, "out","x","w")?;
+        let loss = ad.mean_squared_error(g,"loss","out","label")?;
+        let x = math.real(n%17);
+        let w = math.real(draw(n,2)%9);
+        let y = math.real(draw(n,3)%34);
+        let weight = t.filled([1,1],w)?;
+        let trace = ad.run(loss,map["x"=>t.filled([1,1],x)?,"w"=>weight,"label"=>t.filled([1,1],y)?],"loss")?;
+        let delta = x*w-y;
+        test.equal(t.data(ad.output(trace)),[delta*delta]);
+        let selected = ad.adam(map["w"=>weight])?;
+        let next = ad.minimize(selected,trace,0.01f64,0f64)?;
+        test.equal(ad.updates(next),1);
+        test.equal(ad.updates(selected),0);
+        if delta==0f64 || x==0f64 { test.equal(ad.parameters(next),ad.parameters(selected)); }
+        else { test.expect(ad.parameters(next)!=ad.parameters(selected),"missed weight update"); }
+        let train = t.filled([],math.real(draw(n,0)%129)/16f64)?;
+        let start = ad.adam(map["train"=>train])?;
+        let graph = ad.graph(["train","frozen"])?;
+        let root = ad.square_root(graph,"sqrt","frozen")?;
+        let sum = ad.add(root,"value","train","sqrt")?;
+        let safe = ad.run(sum,map["train"=>train,"frozen"=>one],"value")?;
+        let edge = ad.run(sum,map["train"=>train,"frozen"=>t.filled([],0f64)?],"value")?;
+        let rate = math.real(1+draw(n,1)%32)/256f64;
+        let clip = math.real(n%9)/4f64;
+        let expected = ad.step(start,ad.gradients(safe)?,rate,clip)?;
+        test.equal(ad.minimize(start,edge,rate,clip)?,expected);
+        test.expect(is_err(ad.gradients(edge)),"full derivative at zero");
+        test.expect(is_err(ad.minimize(start,edge,0f64,clip)),"zero rate");
+        test.equal(ad.updates(start),0);
+        test.equal(ad.parameters(start),map["train"=>train]);
+        ok(())
+    })?;
     let mut g = ad.graph(["x","w","label"])?;
     g = ad.matmul(g,"out","x","w")?;
     g = ad.mean_squared_error(g,"loss","out","label")?;
@@ -122,29 +156,46 @@ fn test_minimize_frozen() -> result<unit> {
     }
     // Changing a frozen leaf from one to zero makes its derivative
     // singular but leaves the derivative of the trainable input at one.
-    trials(|n| {
-        let train = t.filled([],math.real(draw(n,0)%129)/16f64)?;
-        let start = ad.adam(map["train"=>train])?;
-        let graph = ad.graph(["train","frozen"])?;
-        let root = ad.square_root(graph,"sqrt","frozen")?;
-        let sum = ad.add(root,"value","train","sqrt")?;
-        let safe = ad.run(sum,map["train"=>train,"frozen"=>one],"value")?;
-        let edge = ad.run(sum,map["train"=>train,"frozen"=>t.filled([],0f64)?],"value")?;
-        let rate = math.real(1+draw(n,1)%32)/256f64;
-        let clip = math.real(n%9)/4f64;
-        let expected = ad.step(start,ad.gradients(safe)?,rate,clip)?;
-        test.equal(ad.minimize(start,edge,rate,clip)?,expected);
-        test.expect(is_err(ad.gradients(edge)),"full derivative at zero");
-        test.expect(is_err(ad.minimize(start,edge,0f64,clip)),"zero rate");
-        test.equal(ad.updates(start),0);
-        test.equal(ad.parameters(start),map["train"=>train]);
-        ok(())
-    })
+    ok(())
 }
 
 // The first evaluation is unchanged even with dropout following the projection.
 // Reject reused inputs, generated-name collisions and unusable factor scales.
 fn test_lora_bounds() -> result<unit> {
+    trials(|n| {
+        let g = ad.matmul(ad.graph(["x","w","extra"])?, "z","x","w")?;
+        let rows = 1+draw(n,0)%6;
+        let cols = 1+draw(n,1)%6;
+        let limit = if rows < cols { rows } else { cols };
+        let rank = if n%2==0 { limit } else { 1+n%limit };
+        let scale = math.real(rank);
+        let matrix = tune_data([rows,cols],n)?;
+        let (left,right) = ad.lora_factors(matrix,rank,n)?;
+        test.equal(t.shape(left),[rows,rank]);
+        test.equal(right,t.filled([rank,cols],0f64)?);
+        test.equal(ad.merge_lora(matrix,left,right,scale)?,matrix);
+        test.expect(is_err(ad.lora_factors(matrix,limit+1,n)),"rank beyond smaller dimension");
+        test.expect(is_err(ad.lora_factors(matrix,MAX_INT,n)),"rank before allocation");
+        let mixed = ad.add(g,"other","z","w")?;
+        test.expect(is_err(ad.lora(mixed,["w"],scale)),"weight shared with an addition");
+        let adapted = ad.lora(g,["w"],scale)?;
+        let data = t.filled([1,rows],1f64)?;
+        let params = map["x"=>data,"w"=>matrix,"w.lora_a"=>left,"w.lora_b"=>right];
+        let original = map["x"=>data,"w"=>matrix];
+        test.equal(ad.output(ad.run(adapted,params,"z")?),ad.output(ad.run(g,original,"z")?));
+        let drop = ad.dropout(g,"out","z",0.4f64)?;
+        let tuned_drop = ad.lora(drop,["w"],scale)?;
+        test.equal(ad.output(ad.train(tuned_drop,params,"out",n)?),ad.output(ad.train(drop,original,"out",n)?));
+        // For two all-one factors and alpha == rank the update is
+        // exactly rank in every output cell.
+        let all = t.filled([rows,rank],1f64)?;
+        let ones = t.filled([rank,cols],1f64)?;
+        let updated = ad.merge_lora(matrix,all,ones,scale)?;
+        test.equal(t.shape(updated),[rows,cols]);
+        test.equal(t.data(updated),[for value in t.data(matrix) { value+scale }]);
+        test.expect(is_err(ad.merge_lora(matrix,all,t.filled([rank,cols+1],1f64)?,scale)),"factor too wide");
+        ok(())
+    })?;
     let seed = 37;
     let base = tune_data([3,2],0)?;
     let (a,b) = ad.lora_factors(base,2,seed)?;
@@ -179,37 +230,7 @@ fn test_lora_bounds() -> result<unit> {
             return err("bad alpha");
         }
     }
-    trials(|n| {
-        let rows = 1+draw(n,0)%6;
-        let cols = 1+draw(n,1)%6;
-        let limit = if rows < cols { rows } else { cols };
-        let rank = if n%2==0 { limit } else { 1+n%limit };
-        let scale = math.real(rank);
-        let matrix = tune_data([rows,cols],n)?;
-        let (left,right) = ad.lora_factors(matrix,rank,n)?;
-        test.equal(t.shape(left),[rows,rank]);
-        test.equal(right,t.filled([rank,cols],0f64)?);
-        test.equal(ad.merge_lora(matrix,left,right,scale)?,matrix);
-        test.expect(is_err(ad.lora_factors(matrix,limit+1,n)),"rank beyond smaller dimension");
-        test.expect(is_err(ad.lora_factors(matrix,MAX_INT,n)),"rank before allocation");
-        let adapted = ad.lora(g,["w"],scale)?;
-        let data = t.filled([1,rows],1f64)?;
-        let params = map["x"=>data,"w"=>matrix,"w.lora_a"=>left,"w.lora_b"=>right];
-        let original = map["x"=>data,"w"=>matrix];
-        test.equal(ad.output(ad.run(adapted,params,"z")?),ad.output(ad.run(g,original,"z")?));
-        let drop = ad.dropout(g,"out","z",0.4f64)?;
-        let tuned_drop = ad.lora(drop,["w"],scale)?;
-        test.equal(ad.output(ad.train(tuned_drop,params,"out",n)?),ad.output(ad.train(drop,original,"out",n)?));
-        // For two all-one factors and alpha == rank the update is
-        // exactly rank in every output cell.
-        let all = t.filled([rows,rank],1f64)?;
-        let ones = t.filled([rank,cols],1f64)?;
-        let updated = ad.merge_lora(matrix,all,ones,scale)?;
-        test.equal(t.shape(updated),[rows,cols]);
-        test.equal(t.data(updated),[for value in t.data(matrix) { value+scale }]);
-        test.expect(is_err(ad.merge_lora(matrix,all,t.filled([rank,cols+1],1f64)?,scale)),"factor too wide");
-        ok(())
-    })
+    ok(())
 }
 
 // Compare separate and merged inference, including projections on both sides
@@ -304,6 +325,37 @@ fn test_lora_decoder() -> result<unit> {
 // Check shape, dtype, provenance and optimizer checks with valid containers.
 // Each file is deliberately inconsistent in one way.
 fn test_lora_archive_bounds() -> result<unit> {
+    trials(|n| {
+        let c = tf.Config(7,4,4,2,1,6,0f64);
+        let model = tf.create(c,draw(n,3))?;
+        let p = tf.plan(c,2,[1])?;
+        let ids = t.indices([1,2],[n%7,draw(n,4)%7])?;
+        let prefix = text_join(["ü";127],"");
+        let base = tf.encode(model,"F64")?;
+        test.equal(tf.encode(tf.decode(base)?,"F64")?,base);
+        let identity = prefix+["0","A","z"][n%3];
+        let rank = 1+n%4;
+        let adapter = tf.adapt(p,model,identity,["projection"],rank,4f64,n)?;
+        test.expect(is_err(tf.adapt(p,model,identity+"x",["projection"],rank,4f64,n)),"256-byte identity");
+        let outside = if n%2==0 { 7 } else { 8+draw(n,0)%256 };
+        test.expect(is_err(tf.predict_adapter(adapter,t.indices([1,2],[n%7,outside])?)),"input vocabulary");
+        test.expect(is_err(tf.train_adapter(adapter,ids,t.indices([1,1],[outside])?,n,0.01f64,0f64)),"label vocabulary");
+        let dtype = ["F64","F32","F16","BF16"][draw(n,1)%4];
+        let checkpoint = tf.checkpoint_adapter(adapter)?;
+        test.expect(is_err(tf.decode(checkpoint)),"adapter checkpoint read as a base model");
+        test.expect(is_err(tf.load_adapter(p,model,identity,base)),"model read as adapter");
+        let loaded = tf.load_adapter(p,model,identity,checkpoint)?;
+        test.equal(tf.checkpoint_adapter(loaded)?,checkpoint);
+        let encoded = tf.encode_adapter(adapter,dtype)?;
+        let size = buf.len(encoded);
+        test.expect(size>8,"adapter header");
+        let cut = [0,7,8,draw(n,2)%size,size-1][n%5];
+        test.expect(is_err(tf.load_adapter(p,model,identity,encoded[..cut])),"truncated adapter");
+        test.expect(is_err(tf.load_adapter(p,model,identity,buf.concat(encoded,b"\0"))),"trailing adapter byte");
+        test.expect(is_err(tf.load_adapter(p,model,prefix+"!",encoded)),"other base id");
+        test.equal(tf.adapter_steps(tf.load_adapter(p,model,identity,encoded)?),0);
+        ok(())
+    })?;
     let c = tf.Config(7,4,4,2,1,6,0f64);
     let model = tf.create(c,10)?;
     let p = tf.plan(c,2,[1])?;
@@ -364,23 +416,5 @@ fn test_lora_archive_bounds() -> result<unit> {
         if is_ok(tf.load_adapter(p,model,id,bad)) { return err("invalid optimizer or parameter table"); }
     }
     let prefix = text_join(["ü";127],"");
-    trials(|n| {
-        let identity = prefix+["0","A","z"][n%3];
-        let rank = 1+n%4;
-        let adapter = tf.adapt(p,model,identity,["projection"],rank,4f64,n)?;
-        test.expect(is_err(tf.adapt(p,model,identity+"x",["projection"],rank,4f64,n)),"256-byte identity");
-        let outside = if n%2==0 { 7 } else { 8+draw(n,0)%256 };
-        test.expect(is_err(tf.predict_adapter(adapter,t.indices([1,2],[n%7,outside])?)),"input vocabulary");
-        test.expect(is_err(tf.train_adapter(adapter,ids,t.indices([1,1],[outside])?,n,0.01f64,0f64)),"label vocabulary");
-        let dtype = ["F64","F32","F16","BF16"][draw(n,1)%4];
-        let encoded = tf.encode_adapter(adapter,dtype)?;
-        let size = buf.len(encoded);
-        test.expect(size>8,"adapter header");
-        let cut = [0,7,8,draw(n,2)%size,size-1][n%5];
-        test.expect(is_err(tf.load_adapter(p,model,identity,encoded[..cut])),"truncated adapter");
-        test.expect(is_err(tf.load_adapter(p,model,identity,buf.concat(encoded,b"\0"))),"trailing adapter byte");
-        test.expect(is_err(tf.load_adapter(p,model,prefix+"!",encoded)),"other base id");
-        test.equal(tf.adapter_steps(tf.load_adapter(p,model,identity,encoded)?),0);
-        ok(())
-    })
+    ok(())
 }

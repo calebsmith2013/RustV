@@ -51,16 +51,9 @@ fn test_matrix_dimensions() -> result<unit> {
 }
 
 fn test_matrix_solver() -> result<unit> {
-    let singular = m.from_rows([[1f64, 2f64], [2f64, 4f64]])?;
-    test.expect(is_none(m.lu(singular)?) && is_err(m.inverse(singular)), "singular matrix");
-    test.expect(is_err(m.solve(singular, [1f64, 1f64])), "singular solve");
-    test.expect(is_err(m.least_squares(singular, [0f64])), "wrong target length");
-    let id = m.identity(2)?;
-    test.equal(m.power(id, MAX_INT)?, id);
-    for order in [[0,0], [1,MAX_INT], [1]] {
-        test.expect(is_err(m.solve_lu(m.LU(id, order, false), [1f64, 2f64])), "invalid permutation");
-    }
     trials(|n| {
+        let id = m.identity(2)?;
+        test.equal(m.power(id, n)?, id);
         let p = math.real(n % 17) + 2f64;
         let q = math.real(draw(n, 1) % 17) + 2f64;
         let a = m.from_rows([[1f64, p], [q, 1f64]])?;
@@ -75,7 +68,17 @@ fn test_matrix_solver() -> result<unit> {
         let over = m.from_rows([[1f64, p], [q, 1f64], [1f64, 1f64]])?;
         matrix_near(m.least_squares(over, [target[0], target[1], x+y])?, [x,y]);
         ok(())
-    })
+    })?;
+    let singular = m.from_rows([[1f64, 2f64], [2f64, 4f64]])?;
+    test.expect(is_none(m.lu(singular)?) && is_err(m.inverse(singular)), "singular matrix");
+    test.expect(is_err(m.solve(singular, [1f64, 1f64])), "singular solve");
+    test.expect(is_err(m.least_squares(singular, [0f64])), "wrong target length");
+    let id = m.identity(2)?;
+    test.equal(m.power(id, MAX_INT)?, id);
+    for order in [[0,0], [1,MAX_INT], [1]] {
+        test.expect(is_err(m.solve_lu(m.LU(id, order, false), [1f64, 2f64])), "invalid permutation");
+    }
+    ok(())
 }
 
 fn test_matrix_unit_vectors() -> result<unit> {
@@ -291,6 +294,22 @@ fn test_matrix_power_limits() -> result<unit> {
         for power in [0,n,MAX_INT] {
             test.equal(m.power(swap,power)?,if power%2==0 { id } else { swap });
         }
+        // With N strictly upper triangular in three dimensions, N³ is zero.
+        // (I+N)^k has an exact integer second diagonal term for these bounds.
+        let k = n%1048576;
+        let x = math.real(k);
+        let a = math.real(1+draw(n,0)%8);
+        let b = -math.real(1+draw(n,1)%8);
+        let shear = m.from_rows([[1f64,a,0f64],[0f64,1f64,b],[0f64,0f64,1f64]])?;
+        let corner = x*(x-1f64)/2f64*a*b;
+        test.equal(m.power(shear,k)?,m.from_rows([
+            [1f64,x*a,corner],[0f64,1f64,x*b],[0f64,0f64,1f64]
+        ])?);
+        // Do not square after the final bit. The input itself is finite.
+        let large = m.diagonal([math.from_bits64(0x7fefffffffffffff)])?;
+        test.equal(m.power(large,1)?,large);
+        test.expect(is_err(m.power(large,2)),"nonfinite power");
+        test.expect(is_err(m.power(m.Matrix(2,2,[1f64]),0)),"short square matrix");
         test.expect(is_err(m.power(m.zeros(1,2)?,0)),"non-square zero power");
         test.expect(is_err(m.scale(id,math.from_bits64(0x7ff0000000000000))),"infinite factor");
         ok(())
