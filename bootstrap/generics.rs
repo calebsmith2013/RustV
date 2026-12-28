@@ -79,6 +79,12 @@ pub(super) fn length_slot(words: &[String]) -> Option<usize> {
 
 // A dimension is an integer known at compile time. It does not add
 // obligations to the owner when a record is sent to another task.
+#[cfg(rv_scanner)]
+pub(super) fn length_bounds() -> Vec<String> {
+    super::scanner::rv_dimension_bounds().into_vec()
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn length_bounds() -> Vec<String> {
     ["send", "ord", "hash", "integer"].into_iter().map(str::to_owned).collect()
 }

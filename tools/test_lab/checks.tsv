@@ -2508,3 +2508,6 @@ Integrity	compiler.native_output	test_native_layout	compiler.native_layout	Check
 Integrity	compiler.native_output	test_native_kernel_frame	compiler.native_kernel_frame	Filter PNG and photo aliases in catalog order and keep the verification marker.
 Integrity	compiler.contract_types	test_contract_plan	compiler.method_bounds compiler.contract_plan	Compare trait method arity and bounds by position, ignoring the enclosing type's own constraints.
 Integrity	compiler.contract_types	test_contract_problem	compiler.contract_problem	Bind trait and implementation slots to the same receiver and stop at the first incompatible parameter or result.
+Integrity	compiler.signature_binding	test_signature_slots	compiler.dimension_bounds compiler.parameter_bounds compiler.signature_slots	Separate declaration bounds from fresh and explicit call arguments, including integer dimensions.
+Integrity	compiler.signature_binding	test_signature_receiver	compiler.signature_slots	Bind the enclosing type parameters before Self, including opaque traits, defaults and wrong method arity.
+Integrity	compiler.signature_binding	test_signature_checks	compiler.signature_checks	Apply argument checks before constraints and ignore bounds outside the known slots.

@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Graph IDs are local to one inference pass. Zero is the unknown type.
+eq struct SlotMember(bool opaque, int parameters);
+eq struct SlotLayout(list<int> variables, int receiver);
+eq enum SlotRequest {
+    Fresh, Parameter(text,list<text>), TraitArgument(text,int),
+    Receiver(list<int>), TraitSelf(text,list<int>), Activate(int), Arity(text)
+}
+eq enum SlotCheck { Argument(int,int), Bound(int,text) }
+
+// Compile-time integer dimensions do not add an obligation to the
+// enclosing record when sending a value to another task.
+fn dimension_bounds() -> list<text> { ["send","ord","hash","integer"] }
+
+// Keep declared constraints in source order. Dimensions always have
+// the built-in integer constraints regardless of their declaration site.
+fn parameter_bounds(int index, list<int> lengths, list<(int,text)> bounds) -> list<text> {
+    if list_contains(lengths,index) { return dimension_bounds(); }
+    let mut result_bounds = list<text>();
+    for (slot,name) in bounds {
+        if slot==index { push(result_bounds,name); }
+    }
+    result_bounds
+}
+
+// In a body the names denote fixed parameters. Each call instead owns
+// fresh inference variables, except at explicitly supplied positions.
+// Enclosing parameters come after method variables and Self comes last.
+fn signature_slots(text target, bool call, int count, list<text> names, list<int> lengths,
+                   list<(int,text)> bounds, option<SlotMember> member, list<int> explicit,
+                   int actual, mut fn(SlotRequest) -> int bind) -> SlotLayout {
+    let mut ids = list<int>();
+    if call {
+        for i in 0..count {
+            if i<list_len(explicit) && explicit[i]!=0 { push(ids,explicit[i]); }
+            else { push(ids,bind(SlotRequest::Fresh)); }
+        }
+    } else {
+        for i in 0..list_len(names) {
+            let required = parameter_bounds(i,lengths,bounds);
+            push(ids,bind(SlotRequest::Parameter(names[i],required)));
+        }
+    }
+    let some(method) = member else { return SlotLayout(ids,0); };
+    if call {
+        if list_len(explicit)!=0 {
+            let parts = text_split(target,".");
+            let issue = declaration_arity_issue(parts[list_len(parts)-1],count,list_len(explicit));
+            if issue!="" { bind(SlotRequest::Arity("method "+issue)); }
+        }
+        if method.opaque && method.parameters!=0 {
+            let mut owner = text_split(target,".")[0];
+            while let some(short) = utf8.strip_prefix(owner,"@") { owner=short; }
+            for i in 0..method.parameters { push(ids,bind(SlotRequest::TraitArgument(owner,i))); }
+        } else {
+            for i in 0..method.parameters { push(ids,bind(SlotRequest::Fresh)); }
+        }
+    }
+    let expected = bind(SlotRequest::Receiver(ids));
+    let mut receiver = if expected==0 { actual } else { expected };
+    if !call {
+        if receiver==0 && method.opaque {
+            if let some(rest) = utf8.strip_prefix(target,"@") {
+                let parts = text_split(rest,".");
+                if list_len(parts)>1 {
+                    let parameters = [for i in count..list_len(ids) { ids[i] }];
+                    receiver=bind(SlotRequest::TraitSelf(parts[0],parameters));
+                }
+            }
+        }
+        bind(SlotRequest::Activate(receiver));
+    }
+    push(ids,receiver);
+    SlotLayout(ids,receiver)
+}
+
+// Apply the generic arguments before their bounds. Constraints can also
+// refer to an enclosing parameter, even when the method has no arguments.
+fn signature_checks(int count, list<int> variables, list<(int,text)> bounds,
+                    mut fn(SlotCheck) -> unit record) {
+    for i in 0..list_len(variables) {
+        if i>=count { break; }
+        record(SlotCheck::Argument(i,variables[i]));
+    }
+    for (index,name) in bounds {
+        if index<list_len(variables) { record(SlotCheck::Bound(variables[index],name)); }
+    }
+}

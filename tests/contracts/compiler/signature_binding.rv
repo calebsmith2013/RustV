@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_signature_slots() -> result<unit> {
+    trials(|n| {
+        let value = n%100+100;
+        let bounds = [(0,"send"),(2,"T"),(0,"eq")];
+        let dimensions = ["send","ord","hash","integer"];
+        test.equal(dimension_bounds(),dimensions);
+        test.equal(parameter_bounds(0,[1],bounds),["send","eq"]);
+        test.equal(parameter_bounds(1,[1],bounds),dimensions);
+        let mut log = list<SlotRequest>();
+        let body = signature_slots("map",false,3,["T","N","U"],[1],bounds,none(),[5],value,|op| {
+            push(log,op);
+            list_len(log)
+        });
+        test.equal(log,[SlotRequest::Parameter("T",["send","eq"]),
+                        SlotRequest::Parameter("N",dimensions),SlotRequest::Parameter("U",["T"])]);
+        test.equal(body,SlotLayout([1,2,3],0));
+        let call = signature_slots("map",true,3,[],[],[],none(),[value,0],0,|op| {
+            push(log,op);
+            list_len(log)
+        });
+        test.equal(call,SlotLayout([value,4,5],0));
+        test.equal(list_last(log),some(SlotRequest::Fresh));
+        ok(())
+    })
+}
+
+fn test_signature_receiver() -> result<unit> {
+    trials(|n| {
+        let item = n%100+1;
+        let method = some(SlotMember(true,2));
+        let mut log = list<SlotRequest>();
+        let contract = signature_slots("@Read.get",false,1,["T","A","B"],[],[],method,[],0,|op| {
+            push(log,op);
+            if op==SlotRequest::Receiver([1,2,3]) { return 0; }
+            list_len(log)
+        });
+        test.equal(contract,SlotLayout([1,2,3,5],5));
+        test.equal(log,[SlotRequest::Parameter("T",[]),SlotRequest::Parameter("A",[]),
+                        SlotRequest::Parameter("B",[]),SlotRequest::Receiver([1,2,3]),
+                        SlotRequest::TraitSelf("Read",[2,3]),SlotRequest::Activate(5)]);
+        let mut requests = list<SlotRequest>();
+        let instance = signature_slots("@@Read.get",true,1,[],[],[],method,[item,9],item,|op| {
+            push(requests,op);
+            if list_len(requests)==4 { return 0; }
+            list_len(requests)
+        });
+        test.equal(instance,SlotLayout([item,2,3,item],item));
+        test.equal(requests,[SlotRequest::Arity("method get expects 1 type argument, got 2"),
+                             SlotRequest::TraitArgument("Read",0),SlotRequest::TraitArgument("Read",1),
+                             SlotRequest::Receiver([item,2,3])]);
+        for target in ["@Reader","Reader.get","@Reader.get"] {
+            let bound = signature_slots(target,false,0,[],[],[],some(SlotMember(true,0)),[],0,|op| {
+                if op==SlotRequest::TraitSelf("Reader",[]) { return item; }
+                0
+            });
+            test.equal(bound.receiver,if target=="@Reader.get" { item } else { 0 });
+        }
+        let mut actual = list<SlotRequest>();
+        let concrete = signature_slots("Table.get",true,1,[],[],[],some(SlotMember(false,1)),[item],7,|op| {
+            push(actual,op);
+            list_len(actual)+7
+        });
+        test.equal(actual,[SlotRequest::Fresh,SlotRequest::Receiver([item,8])]);
+        test.equal(concrete,SlotLayout([item,8,9],9));
+        for hidden in [true,false] {
+            let plain = some(SlotMember(hidden,0));
+            test.equal(signature_slots("Table.get",true,0,[],[],[],plain,[],0,|step| item),SlotLayout([item],item));
+            test.equal(signature_slots("Table.get",false,0,[],[],[],plain,[],item,|step| 0),SlotLayout([item],item));
+            test.equal(signature_slots("Table.get",false,0,[],[],[],plain,[],0,|step| item),SlotLayout([item],item));
+            test.equal(signature_slots("Table.get",false,0,[],[],[],plain,[],0,|step| 0),SlotLayout([0],0));
+        }
+        ok(())
+    })
+}
+
+fn test_signature_checks() -> result<unit> {
+    trials(|n| {
+        let mut checks = list<SlotCheck>();
+        signature_checks(1,[n,9,8],[(1,"text"),(3,"absent"),(0,"send")],|row| { push(checks,row); });
+        test.equal(checks,[SlotCheck::Argument(0,n),SlotCheck::Bound(9,"text"),SlotCheck::Bound(n,"send")]);
+        signature_checks(2,[n],[],|row| { push(checks,row); });
+        test.equal(list_last(checks),some(SlotCheck::Argument(0,n)));
+        test.equal(list_len(checks),4);
+        ok(())
+    })
+}

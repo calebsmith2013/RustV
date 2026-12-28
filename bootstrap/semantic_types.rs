@@ -1222,70 +1222,133 @@ impl Types {
             }
             return Interface::default();
         };
-        // A generic body must be valid for every T. Only a call introduces
-        // fresh variables. Never bind a declaration to its first use.
-        let mut variables = if site.is_some() {
-            (0..header.variables)
-                .map(|i| {
-                    slots
-                        .get(i)
-                        .copied()
-                        .filter(|id| *id != UNKNOWN)
-                        .unwrap_or_else(|| self.graph.fresh())
-                })
-                .collect::<Vec<_>>()
+        // Non-generic functions have neither slots nor a receiver to bind.
+        #[cfg(rv_scanner)]
+        let (variables, this) = if header.member.is_none() && header.variables == 0 &&
+            (site.is_some() || header.parameter_names.is_empty()) {
+            (Vec::new(), UNKNOWN)
         } else {
-            header.parameter_names.iter().enumerate().map(|(index, name)| {
-                let bounds = header.bounds.iter().filter(|(i, _)| *i == index)
-                    .map(|(_, bound)| bound.clone()).collect();
-                let id = self.graph.parameter(name, if header.lengths.contains(&index) {
-                    super::generics::length_bounds()
-                } else { bounds });
-                if !self.model.associated.is_empty() {
-                    let bounds = self.graph.parameter_bounds(id).to_vec();
-                    self.model.install_members(&mut self.graph, &self.rules, id, name, &bounds);
-                }
-                self.active.insert(name.clone(), id);
-                id
-            }).collect()
-        };
-        let mut this = UNKNOWN;
-        if let Some(member) = &header.member {
-            if let Some(pos) = site {
-                if !slots.is_empty() {
-                    let name = target.rsplit('.').next().unwrap_or(target);
-                    if let Err(issue) = super::declarations::check_arity(name, header.variables, slots.len()) {
-                        self.graph.note(pos, "E0107", format!("method {issue}"));
+            use super::scanner::{rv_signature_slots, rv_SlotMember, rv_SlotRequest as Request, RvList};
+            let call = site.is_some();
+            let method = header.member.as_ref().map(|member| rv_SlotMember {
+                p_parameters: member.parameters as u64,
+                p_opaque: matches!(member.receiver, Shape::Opaque),
+            });
+            let plan = rv_signature_slots(
+                if method.is_some() { target.to_owned() } else { String::new() },
+                call, header.variables as u64,
+                RvList::new(if call { Vec::new() } else { header.parameter_names.clone() }),
+                RvList::new(if call { Vec::new() } else { header.lengths.iter().map(|n| *n as u64).collect() }),
+                RvList::new(if call { Vec::new() } else { header.bounds.iter()
+                    .map(|(index, name)| (*index as u64, name.clone())).collect() }),
+                method, RvList::new(slots.to_vec()), receiver, |request| match request {
+                    Request::v_Fresh => self.graph.fresh(),
+                    Request::v_Parameter(name, bounds) => {
+                        let id = self.graph.parameter(&name, bounds.into_vec());
+                        if !self.model.associated.is_empty() {
+                            let bounds = self.graph.parameter_bounds(id).to_vec();
+                            self.model.install_members(&mut self.graph, &self.rules, id, &name, &bounds);
+                        }
+                        self.active.insert(name, id);
+                        id
                     }
-                }
-                if matches!(member.receiver, Shape::Opaque) && member.parameters > 0 {
-                    let contract = target.trim_start_matches('@').split('.').next().unwrap();
-                    variables.extend((0..member.parameters).map(|i|
-                        self.graph.trait_argument(pos, receiver, contract, i)));
-                } else {
-                    variables.extend((0..member.parameters).map(|_| self.graph.fresh()));
-                }
-            }
-            let expected = member.receiver.instance(&mut self.graph, &self.model, &variables);
-            this = if expected == UNKNOWN { receiver } else { expected };
-            if site.is_none() {
-                if this == UNKNOWN && matches!(member.receiver, Shape::Opaque) {
-                    if let Some((contract, _)) = target.strip_prefix('@').and_then(|s| s.split_once('.')) {
-                        this = self.graph.parameter("Self", vec![contract.into()]);
-                        self.model.install_members(&mut self.graph, &self.rules, this, "Self", &[contract.into()]);
-                        if member.parameters > 0 {
-                            self.graph.arguments.insert((this, contract.to_owned()), variables[header.variables..].to_vec());
+                    Request::v_TraitArgument(contract, i) =>
+                        self.graph.trait_argument(site.unwrap(), receiver, &contract, i as usize),
+                    Request::v_Receiver(ids) => header.member.as_ref().unwrap().receiver
+                        .instance(&mut self.graph, &self.model, ids.as_slice()),
+                    Request::v_TraitSelf(contract, ids) => {
+                        let id = self.graph.parameter("Self", vec![contract.clone()]);
+                        self.model.install_members(&mut self.graph, &self.rules, id, "Self", std::slice::from_ref(&contract));
+                        if header.member.as_ref().unwrap().parameters != 0 {
+                            self.graph.arguments.insert((id, contract), ids.into_vec());
+                        }
+                        id
+                    }
+                    Request::v_Activate(id) => { self.active.insert("Self".into(), id); id }
+                    Request::v_Arity(issue) => { self.graph.note(site.unwrap(), "E0107", issue); UNKNOWN }
+                },
+            );
+            (plan.p_variables.into_vec(), plan.p_receiver)
+        };
+        #[cfg(not(rv_scanner))]
+        let (variables, this) = {
+            // A generic body must be valid for every T. Only a call introduces
+            // fresh variables. Never bind a declaration to its first use.
+            let mut variables = if site.is_some() {
+                (0..header.variables)
+                    .map(|i| {
+                        slots
+                            .get(i)
+                            .copied()
+                            .filter(|id| *id != UNKNOWN)
+                            .unwrap_or_else(|| self.graph.fresh())
+                    })
+                    .collect::<Vec<_>>()
+            } else {
+                header.parameter_names.iter().enumerate().map(|(index, name)| {
+                    let bounds = header.bounds.iter().filter(|(i, _)| *i == index)
+                        .map(|(_, bound)| bound.clone()).collect();
+                    let id = self.graph.parameter(name, if header.lengths.contains(&index) {
+                        super::generics::length_bounds()
+                    } else { bounds });
+                    if !self.model.associated.is_empty() {
+                        let bounds = self.graph.parameter_bounds(id).to_vec();
+                        self.model.install_members(&mut self.graph, &self.rules, id, name, &bounds);
+                    }
+                    self.active.insert(name.clone(), id);
+                    id
+                }).collect()
+            };
+            let mut this = UNKNOWN;
+            if let Some(member) = &header.member {
+                if let Some(pos) = site {
+                    if !slots.is_empty() {
+                        let name = target.rsplit('.').next().unwrap_or(target);
+                        if let Err(issue) = super::declarations::check_arity(name, header.variables, slots.len()) {
+                            self.graph.note(pos, "E0107", format!("method {issue}"));
                         }
                     }
+                    if matches!(member.receiver, Shape::Opaque) && member.parameters > 0 {
+                        let contract = target.trim_start_matches('@').split('.').next().unwrap();
+                        variables.extend((0..member.parameters).map(|i|
+                            self.graph.trait_argument(pos, receiver, contract, i)));
+                    } else {
+                        variables.extend((0..member.parameters).map(|_| self.graph.fresh()));
+                    }
                 }
-                self.active.insert("Self".into(), this);
+                let expected = member.receiver.instance(&mut self.graph, &self.model, &variables);
+                this = if expected == UNKNOWN { receiver } else { expected };
+                if site.is_none() {
+                    if this == UNKNOWN && matches!(member.receiver, Shape::Opaque) {
+                        if let Some((contract, _)) = target.strip_prefix('@').and_then(|s| s.split_once('.')) {
+                            this = self.graph.parameter("Self", vec![contract.into()]);
+                            self.model.install_members(&mut self.graph, &self.rules, this, "Self", &[contract.into()]);
+                            if member.parameters > 0 {
+                                self.graph.arguments.insert((this, contract.to_owned()), variables[header.variables..].to_vec());
+                            }
+                        }
+                    }
+                    self.active.insert("Self".into(), this);
+                }
+                variables.push(this);
             }
-            variables.push(this);
-        }
+            (variables, this)
+        };
         if let Some(site) = site { self.graph.projection_site = site; }
         if !header.applications.is_empty() {
             self.model.apply_traits(&mut self.graph, site, &header.applications, &variables);
         }
+        #[cfg(rv_scanner)]
+        if let Some(site) = site.filter(|_| header.variables != 0 || !header.bounds.is_empty()) {
+            use super::scanner::{rv_signature_checks, rv_SlotCheck as Check, RvList};
+            let bounds = header.bounds.iter().map(|(i, name)| (*i as u64, name.clone())).collect();
+            rv_signature_checks(header.variables as u64, RvList::new(variables.clone()), RvList::new(bounds),
+                |item| match item {
+                    Check::v_Argument(index, id) => self.graph.generic_argument(site, index as usize, id, reference),
+                    Check::v_Bound(id, name) => self.graph.bound(site, id, &name, definition),
+                });
+        }
+        #[cfg(not(rv_scanner))]
         if let Some(site) = site {
             for (index, &slot) in variables.iter().take(header.variables).enumerate() {
                 self.graph.generic_argument(site, index, slot, reference);
