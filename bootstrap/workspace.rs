@@ -85,6 +85,30 @@ fn read_manifest(path: &Path) -> Result<Package> {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
     }
     let data = std::str::from_utf8(&out.stdout).map_err(|_| "invalid manifest data")?;
+    decode_manifest(data)
+}
+
+#[cfg(rv_scanner)]
+fn decode_manifest(data: &str) -> Result<Package> {
+    let fields = super::scanner::rv_project_fields(data.into())?;
+    Ok(Package {
+        resources: Resources {
+            version: fields.p_version,
+            assets: fields.p_assets.into_vec().into_iter().map(PathBuf::from).collect(),
+            licenses: fields.p_licenses.into_vec().into_iter().map(PathBuf::from).collect(),
+        },
+        members: fields.p_members.into_vec().into_iter().map(PathBuf::from).collect(),
+        name: fields.p_name,
+        entry: fields.p_entry.map(PathBuf::from),
+        explicit: fields.p_explicit,
+        extra: fields.p_sources.into_vec().into_iter().map(PathBuf::from).collect(),
+        dependencies: fields.p_dependencies.into_vec().into_iter()
+            .map(|(name, path)| (name, PathBuf::from(path))).collect(),
+    })
+}
+
+#[cfg(not(rv_scanner))]
+fn decode_manifest(data: &str) -> Result<Package> {
     let mut package = Package::default();
     let mut values = data.split_terminator('\0');
     while let Some(key) = values.next() {
@@ -118,6 +142,14 @@ pub(super) fn default_name(root: &Path) -> String {
         .file_name()
         .and_then(OsStr::to_str)
         .unwrap_or_default();
+    #[cfg(rv_scanner)]
+    { super::scanner::rv_project_default_name(raw.into()) }
+    #[cfg(not(rv_scanner))]
+    { seed_name(raw) }
+}
+
+#[cfg(not(rv_scanner))]
+fn seed_name(raw: &str) -> String {
     let mut name: String = raw
         .chars()
         .take(96)

@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The importer has validated the TOML schema. Preserve source order and
+// the difference between explicit sources and automatic discovery.
+use std text as utf8;
+
+struct ProjectFields(option<text> name, option<text> entry, option<text> version,
+                     list<text> members, list<text> assets, list<text> licenses,
+                     bool explicit, list<text> sources, list<(text,text)> dependencies);
+
+// Read NUL-terminated pairs in order. A dependency consumes the following
+// path pair before the next package field. Only the last NUL is optional.
+fn project_fields(text data) -> result<ProjectFields> {
+    let mut name = none::<text>();
+    let mut entry = none::<text>();
+    let mut version = none::<text>();
+    let mut members = list<text>();
+    let mut assets = list<text>();
+    let mut licenses = list<text>();
+    let mut sources = list<text>();
+    let mut explicit = false;
+    let mut dependencies = list<(text,text)>();
+    let fields = text_split(data,"\0");
+    let size = list_len(fields);
+    let end = if size>0 && fields[size-1]=="" { size-1 } else { size };
+    let mut i = 0;
+    while i<end {
+        if i+1==end { return err("incomplete manifest data"); }
+        let key = fields[i];
+        let value = fields[i+1];
+        i += 2;
+        if key=="member" { push(members,value); }
+        else if key=="name" { name = some(value); }
+        else if key=="entry" { entry = some(value); }
+        else if key=="version" { version = some(value); }
+        else if key=="asset" { push(assets,value); }
+        else if key=="license" { push(licenses,value); }
+        else if key=="source" { push(sources,value); }
+        else if key=="explicit" { explicit = true; }
+        else if key=="dependency" && i<end && fields[i]=="path" {
+            if i+1==end { return err("missing dependency path"); }
+            push(dependencies,(value,fields[i+1]));
+            i += 2;
+        } else { return err("incompatible rustv-import manifest protocol"); }
+    }
+    ok(ProjectFields(name,entry,version,members,assets,licenses,explicit,sources,dependencies))
+}
+
+// An unnamed package uses up to 96 Unicode scalars of its directory name.
+// Replace each unsupported scalar once, including a leading hyphen.
+fn project_default_name(text raw) -> text {
+    if raw=="" { return "app"; }
+    let mut name = "";
+    for c in utf8.iter_codepoints(raw) {
+        let alphanumeric = (c>=48 && c<=57) || (c>=65 && c<=90) || (c>=97 && c<=122);
+        if alphanumeric || (c==45 && name!="") { text_push_codepoint(name,c); }
+        else { name += "_"; }
+        if utf8.byte_len(name)==96 { break; }
+    }
+    name
+}

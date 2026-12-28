@@ -231,6 +231,7 @@
 
 ### Changed
 
+- The self-hosted compiler reads project manifest fields and derives unnamed package names in RustV. Project paths keep their native spelling. Each unsupported Unicode character still becomes one underscore in the default name.
 - The development compiler and Lantern now use [RustV record visitors](docs/portable-sdk.md#build-a-local-native-sdk-without-serde) for JSON, TOML and compressed snapshots by default. Rust hosts importing Serde should rebuild with `make serde-sdk` or `make compiler-lantern-serde` and use the driver in `build/serde-sdk` or `build/lantern-serde`.
 - [Linux desktop forms](docs/api/desktop.md#work-with-the-form) now use a compiled RustV renderer for previews, virtual sessions and framebuffers. Fields support grapheme selection, undo and redo. The guide shows how to read a name and display a greeting. Install the matching full SDK with its new `engines/usr/bin/rustv-desktop` program.
 - [Git LFS checkout](docs/api/lfs.md) and its SSH transport now run compiled RustV programs inside separate full Linux SDK sandboxes. When upgrading a custom installation, replace the `engines/` directory along with the SDK.

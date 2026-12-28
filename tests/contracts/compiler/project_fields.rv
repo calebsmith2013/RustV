@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text as utf8;
+
+fn test_project_importer_protocol() -> result<unit> {
+    let empty = project_fields("")?;
+    test.expect(is_none(empty.name) && is_none(empty.entry) && !empty.explicit,"empty project");
+    test.equal(empty.members,list<text>());
+    test.equal(empty.dependencies,list<(text,text)>());
+    let workspace = project_fields("member\0one\0member\0一/二\0")?;
+    test.equal(workspace.members,["one","一/二"]);
+    let wrong = "incompatible rustv-import manifest protocol";
+    for (data,message) in [("name","incomplete manifest data"),("name\0","incomplete manifest data"),
+            ("entry\0a\0name\0","incomplete manifest data"),("dependency\0a\0path\0","missing dependency path"),
+            ("dependency\0a\0path","missing dependency path"),("dependency\0a",wrong),
+            ("dependency\0a\0name\0b",wrong),("path\0a",wrong),("unknown\0x\0name",wrong)] {
+        let err(actual) = project_fields(data) else { return err("unexpected valid project"); };
+        test.equal(actual,message);
+    }
+    trials(|n| {
+        let leaf = "test "+int_text(n)+"/雪.rv";
+        let items = ["version","1.2.3","asset",leaf,"license","COPYING","name","first",
+                     "explicit","","source",leaf,"name","app","entry","main.rv","dependency","store",
+                     "path","../store","source","other.rv","dependency","lang","path","tools/"+leaf];
+        let suffix = if n%2==0 { "" } else { "\0" };
+        let fields = project_fields(text_join(items,"\0")+suffix)?;
+        test.equal(fields.name,some("app"));
+        test.equal(fields.version,some("1.2.3"));
+        test.equal(fields.entry,some("main.rv"));
+        test.equal(fields.assets,[leaf]);
+        test.equal(fields.licenses,["COPYING"]);
+        test.expect(fields.explicit,"explicit sources");
+        test.equal(fields.sources,[leaf,"other.rv"]);
+        test.equal(fields.dependencies,[("store","../store"),("lang","tools/"+leaf)]);
+        ok(())
+    })
+}
+
+fn test_project_default_names() -> result<unit> {
+    test.equal(project_default_name(""),"app");
+    test.equal(project_default_name("-9-a_b.雪🛠"),"_9-a_b___");
+    test.equal(project_default_name("--"),"_-");
+    trials(|n| {
+        let prefix = "A0-"+int_text(n)+"_";
+        let count = n%128;
+        let raw = prefix+utf8.repeat("🛠",count);
+        let room = 96-utf8.byte_len(prefix);
+        let expected = prefix+utf8.repeat("_",if count<room { count } else { room });
+        test.equal(project_default_name(raw),expected);
+        ok(())
+    })
+}
