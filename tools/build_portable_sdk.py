@@ -90,6 +90,9 @@ def source_emitter(seed, generated, env):
 def generate_frontend(translate):
     """Sources used by the compiler and the minimal native runtime."""
     translate("scanner", sorted((ROOT / "compiler").glob("*.rv")), "emit-sync", "--inline")
+    translate("manifest", [core_source(name) for name in (
+        "toml", "calendar", "toml_scalars", "toml_input", "toml_document",
+    )], "emit-sync", "--use-runtime", "crate::scanner")
     translate("sdk_image", [], "--emit-embedded-sdk")
     translate("mount_table", [core_source("mount_table")], "emit-sync")
     translate("unix_open", [core_source("unix_open")], "emit-sync", "--inline")

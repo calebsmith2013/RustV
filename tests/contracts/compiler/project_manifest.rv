@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text as utf8;
+
+fn manifest_quote(text value) -> text { "\""+value+"\"" }
+
+fn manifest_table(int parent, text key) -> ManifestNode {
+    ManifestNode(parent,key,ManifestKind::Table,"")
+}
+
+fn manifest_array(int parent, text key) -> ManifestNode {
+    ManifestNode(parent,key,ManifestKind::Array,"")
+}
+
+fn manifest_value(int parent, text key, text value) -> ManifestNode {
+    ManifestNode(parent,key,ManifestKind::StringValue,value)
+}
+
+fn test_project_manifest_packages() -> result<unit> {
+    let root = manifest_table(0,"");
+    let package = manifest_table(0,"package");
+    let list = manifest_array(1,"sources");
+    let basic = manifest_tree([root,package,list])?;
+    test.equal(_manifest_key(basic,1,"sources"),some(2));
+    test.equal(_manifest_key(basic,0,"missing"),none());
+    test.equal(_manifest_fields(basic,0,["package"],"manifest",manifest_quote),ok(()));
+    test.equal(_manifest_package(basic,1,manifest_quote)?,["explicit","yes"]);
+    test.equal(project_manifest(basic,manifest_quote)?,_manifest_stream(["explicit","yes"]));
+    test.equal(project_manifest(manifest_tree([root])?,manifest_quote)?,"");
+    test.expect(is_err(manifest_tree([])),"empty tree");
+    test.expect(is_err(manifest_tree([root,manifest_table(1,"loop")])),"circular parent");
+    let unknown = manifest_tree([root,package,manifest_array(1,"zz"),manifest_array(1,"aa")])?;
+    test.equal(project_manifest(unknown,manifest_quote),
+               err("unknown package key \"aa\". Expected name, version, entry, sources, assets, licenses"));
+    let wrong = manifest_tree([root,package,manifest_value(1,"sources","lib.rv")])?;
+    test.equal(project_manifest(wrong,manifest_quote),err("package.sources must be an array of .rv paths"));
+    trials(|n| {
+        let name = "work-"+int_text(n);
+        let source = "src/雪 "+int_text(n)+".rv";
+        let tree = manifest_tree([root,package,list,manifest_value(2,"",source),
+            manifest_array(1,"licenses"),manifest_value(4,"","COPYING"),
+            manifest_array(1,"assets"),manifest_value(6,"","file.png"),
+            manifest_value(1,"entry","src/main.rv"),manifest_value(1,"version","0.1"),
+            manifest_value(1,"name",name),manifest_table(0,"dependencies"),
+            manifest_table(11,"z"),manifest_value(12,"path","../other"),manifest_value(11,"a","dir")])?;
+        let deps = ["dependency","a","path","dir","dependency","z","path","../other"];
+        test.equal(_manifest_dependencies(tree,11,manifest_quote)?,deps);
+        let fields = project_fields(project_manifest(tree,manifest_quote)?)?;
+        test.equal((fields.name,fields.version,fields.entry),(some(name),some("0.1"),some("src/main.rv")));
+        test.equal(fields.sources,[source]);
+        test.equal(fields.assets,["file.png"]);
+        test.equal(fields.licenses,["COPYING"]);
+        test.equal(fields.dependencies,[("a","dir"),("z","../other")]);
+        ok(())
+    })
+}
+
+fn test_project_manifest_paths() -> result<unit> {
+    for key in ["name","_","x9","9-test",utf8.repeat("a",96)] {
+        test.expect(_manifest_name(key),key);
+    }
+    for key in ["","-bad","é","a/b","a b",utf8.repeat("a",97)] {
+        test.expect(!_manifest_name(key),key);
+    }
+    for key in ["","a\0","x\n","a\u{7f}"] {
+        test.expect(is_err(_manifest_string(manifest_value(0,"",key),"path")),"control or empty");
+    }
+    test.expect(!_manifest_relative("C:/test.rv") && _manifest_relative("../lib"),"relative path");
+    test.expect(!_manifest_parts("a//b") && _manifest_parts("dir/雪"),"resource components");
+    for file in ["./one.rv","/a.rv","../a.rv","a\\b.rv","a/../b.rv","t.txt"] {
+        test.expect(is_err(_manifest_source(manifest_value(0,"",file),"file",".rv")),file);
+    }
+    test.equal(_manifest_source(manifest_value(0,"","a/./b.rv"),"file",".rv")?,"a/./b.rv");
+    let root = manifest_table(0,"");
+    let deps = manifest_table(0,"dependencies");
+    let lib = manifest_table(1,"lib");
+    test.equal(project_manifest(manifest_tree([root,deps,lib])?,manifest_quote),
+               err("local dependencies need a path"));
+    let bad = manifest_tree([root,deps,lib,manifest_value(2,"git","bad")])?;
+    test.equal(project_manifest(bad,manifest_quote),err("unknown dependency key \"git\". Expected path"));
+    ok(())
+}
+
+fn test_project_manifest_workspace() -> result<unit> {
+    let root = manifest_table(0,"");
+    let group = manifest_table(0,"workspace");
+    let members = manifest_array(1,"members");
+    let pair = manifest_tree([root,group,members,manifest_value(2,"","b"),manifest_value(2,"","dir/a")])?;
+    test.equal(_manifest_members(pair,1,manifest_quote)?,["member","b","member","dir/a"]);
+    test.equal(project_manifest(pair,manifest_quote)?,"member\0b\0member\0dir/a\0");
+    let old = manifest_tree([root,group,manifest_table(1,"mounts")])?;
+    test.equal(project_manifest(old,manifest_quote),err("this is a Cargo migration workspace. Use rustv project check"));
+    for bad in ["/tmp","dir/../lib","a/","other\\lib","./a","C:dir"] {
+        let tree = manifest_tree([root,group,members,manifest_value(2,"",bad)])?;
+        test.equal(project_manifest(tree,manifest_quote),
+                   err("workspace.members needs relative directories inside the workspace"));
+    }
+    for count in [0,1,256,257] {
+        let mut nodes = [root,group,members];
+        for i in 0..count { push(nodes,manifest_value(2,"","lib"+int_text(i))); }
+        let group_fields = project_manifest(manifest_tree(nodes)?,manifest_quote);
+        test.equal(is_ok(group_fields),count>0 && count<=256);
+    }
+    ok(())
+}

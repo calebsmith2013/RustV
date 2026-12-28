@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A manifest only needs strings, booleans and the shape of the TOML tree.
+// Keep the reader's source order for arrays and lexical order for table keys.
+use std text as utf8;
+
+eq enum ManifestKind { Table, Array, StringValue, Boolean, Other }
+struct ManifestNode(int parent, text key, ManifestKind kind, text value);
+struct ManifestTree(list<ManifestNode> nodes, list<list<int>> children);
+
+// The TOML reader appends each node after its parent. Group child indices
+// once so that a large list of dependency tables takes a single pass.
+fn manifest_tree(list<ManifestNode> nodes) -> result<ManifestTree> {
+    if list_len(nodes)==0 || nodes[0].kind!=ManifestKind::Table {
+        return err("expected a manifest table");
+    }
+    let mut children = [for i in 0..list_len(nodes) { list<int>() }];
+    for i in 1..list_len(nodes) {
+        let parent = nodes[i].parent;
+        if parent>=i { return err("invalid manifest node order"); }
+        push(children[parent],i);
+    }
+    ok(ManifestTree(nodes,children))
+}
+
+// Return a field of a small schema table. The TOML reader rejects duplicates.
+fn _manifest_key(ManifestTree tree, int parent, text key) -> option<int> {
+    for i in tree.children[parent] {
+        if tree.nodes[i].key==key { return some(i); }
+    }
+    none()
+}
+
+// Report the first unknown table key in lexical order, even for dotted keys.
+fn _manifest_fields(ManifestTree tree, int parent, list<text> allowed, text section,
+                    fn(text) -> text quote) -> result<unit> {
+    let mut unknown = none::<text>();
+    for i in tree.children[parent] {
+        let key = tree.nodes[i].key;
+        if !list_contains(allowed,key) {
+            if let some(old) = unknown {
+                if old<key { continue; }
+            }
+            unknown = some(key);
+        }
+    }
+    if let some(bad) = unknown {
+        return err("unknown "+section+" key "+quote(bad)+". Expected "+text_join(allowed,", "));
+    }
+    ok(())
+}
+
+// Protocol fields must never contain their NUL separator.
+fn _manifest_string(ManifestNode item, text key) -> result<text> {
+    if item.kind!=ManifestKind::StringValue || item.value=="" || utf8.has_control(item.value) {
+        return err(key+" must be a nonempty string without control characters");
+    }
+    ok(item.value)
+}
+
+// Project, dependency and program names use the same 96-byte ASCII grammar.
+fn _manifest_name(text name) -> bool {
+    let size = utf8.byte_len(name);
+    if size==0 || size>96 { return false; }
+    for i in 0..size {
+        let c = text_byte_at(name,i);
+        if (c>=48 && c<=57) || (c>=65 && c<=90) || (c>=97 && c<=122) || c==95 { continue; }
+        if c!=45 || i==0 { return false; }
+    }
+    true
+}
+
+// Keep nonempty path spelling intact until the driver checks the filesystem.
+fn _manifest_relative(text path) -> bool {
+    !utf8.starts_with(path,"/") && !text_contains(path,"\\") && !text_contains(path,":")
+}
+
+// A resource or workspace member cannot contain redundant path components.
+fn _manifest_parts(text path) -> bool {
+    for part in text_split(path,"/") {
+        if part=="" || part=="." || part==".." { return false; }
+    }
+    true
+}
+
+// Like native Path components, source paths ignore inner dots and repeated
+// separators. A leading dot component and any parent component are invalid.
+fn _manifest_source(ManifestNode item, text key, text suffix) -> result<text> {
+    let path = _manifest_string(item,key)?;
+    if !_manifest_relative(path) || !utf8.ends_with(path,suffix) ||
+        path=="." || utf8.starts_with(path,"./") || list_contains(text_split(path,"/"),"..") {
+        return err(key+" needs a relative "+suffix+" file inside this project");
+    }
+    ok(path)
+}
+
+// Preserve the workspace directory order and the migration-project hint.
+fn _manifest_members(ManifestTree tree, int workspace, fn(text) -> text quote) -> result<list<text>> {
+    if tree.nodes[workspace].kind!=ManifestKind::Table { return err("expected a [workspace] table"); }
+    let members = _manifest_key(tree,workspace,"members");
+    if is_none(members) {
+        let mut migration = true;
+        for i in tree.children[workspace] {
+            let key = tree.nodes[i].key;
+            if key!="siblings" && key!="mounts" { migration = false; }
+        }
+        if migration { return err("this is a Cargo migration workspace. Use rustv project check"); }
+    }
+    _manifest_fields(tree,0,["workspace"],"workspace manifest",quote)?;
+    _manifest_fields(tree,workspace,["members"],"workspace",quote)?;
+    let limit = "workspace.members must list between 1 and 256 directories";
+    let some(group) = members else { return err(limit); };
+    let count = list_len(tree.children[group]);
+    if tree.nodes[group].kind!=ManifestKind::Array || count<1 || count>256 { return err(limit); }
+    let mut fields = list<text>();
+    for i in tree.children[group] {
+        let name = _manifest_string(tree.nodes[i],"workspace.members")?;
+        if !_manifest_relative(name) || !_manifest_parts(name) {
+            return err("workspace.members needs relative directories inside the workspace");
+        }
+        push(fields,"member");
+        push(fields,name);
+    }
+    ok(fields)
+}
+
+// Emit package fields in importer order. An empty source list disables
+// sibling discovery, so it still contributes the explicit marker.
+fn _manifest_package(ManifestTree tree, int package, fn(text) -> text quote) -> result<list<text>> {
+    if tree.nodes[package].kind!=ManifestKind::Table { return err("expected a [package] table"); }
+    _manifest_fields(tree,package,["name","version","entry","sources","assets","licenses"],"package",quote)?;
+    let mut fields = list<text>();
+    if let some(i) = _manifest_key(tree,package,"name") {
+        let name = _manifest_string(tree.nodes[i],"package.name")?;
+        if !_manifest_name(name) { return err("package.name needs a short name using letters, digits, _ or -"); }
+        push(fields,"name");
+        push(fields,name);
+    }
+    if let some(i) = _manifest_key(tree,package,"version") {
+        push(fields,"version");
+        push(fields,_manifest_string(tree.nodes[i],"package.version")?);
+    }
+    if let some(i) = _manifest_key(tree,package,"entry") {
+        push(fields,"entry");
+        push(fields,_manifest_source(tree.nodes[i],"package.entry",".rv")?);
+    }
+    for (key,field) in [("assets","asset"),("licenses","license")] {
+        let some(group) = _manifest_key(tree,package,key) else { continue; };
+        if tree.nodes[group].kind!=ManifestKind::Array {
+            return err("package."+key+" must be an array of relative paths");
+        }
+        for i in tree.children[group] {
+            let path = _manifest_source(tree.nodes[i],key,"")?;
+            if !_manifest_parts(path) { return err("use a relative file path for package."+key); }
+            push(fields,field);
+            push(fields,path);
+        }
+    }
+    if let some(group) = _manifest_key(tree,package,"sources") {
+        push(fields,"explicit");
+        push(fields,"yes");
+        if tree.nodes[group].kind!=ManifestKind::Array {
+            return err("package.sources must be an array of .rv paths");
+        }
+        for i in tree.children[group] {
+            push(fields,"source");
+            push(fields,_manifest_source(tree.nodes[i],"package.sources",".rv")?);
+        }
+    }
+    ok(fields)
+}
+
+// Dependency directories may be siblings of the project. The driver resolves
+// the resulting native paths and detects cycles by canonical identity.
+fn _manifest_dependencies(ManifestTree tree, int deps, fn(text) -> text quote) -> result<list<text>> {
+    if tree.nodes[deps].kind!=ManifestKind::Table { return err("expected a [dependencies] table"); }
+    let mut names = [for i in tree.children[deps] { (tree.nodes[i].key,i) }];
+    list_sort(names);
+    let mut fields = list<text>();
+    for (name,i) in names {
+        if !_manifest_name(name) { return err("invalid dependency name "+quote(name)); }
+        let mut slot = i;
+        if tree.nodes[i].kind==ManifestKind::Table {
+            _manifest_fields(tree,i,["path"],"dependency",quote)?;
+            let some(id) = _manifest_key(tree,i,"path") else { return err("local dependencies need a path"); };
+            slot = id;
+        }
+        let path = _manifest_string(tree.nodes[slot],name)?;
+        if !_manifest_relative(path) { return err("use a relative path for local dependency "+name); }
+        push(fields,"dependency");
+        push(fields,name);
+        push(fields,"path");
+        push(fields,path);
+    }
+    ok(fields)
+}
+
+// Match the seed's field stream, including the final delimiter.
+fn _manifest_stream(list<text> fields) -> text {
+    if list_len(fields)==0 { return ""; }
+    text_join(fields,"\0")+"\0"
+}
+
+// Check one RustV.toml without running a subprocess or loading Cargo.
+fn project_manifest(ManifestTree tree, fn(text) -> text quote) -> result<text> {
+    if let some(workspace) = _manifest_key(tree,0,"workspace") {
+        return ok(_manifest_stream(_manifest_members(tree,workspace,quote)?));
+    }
+    _manifest_fields(tree,0,["package","dependencies"],"manifest",quote)?;
+    let mut fields = list<text>();
+    if let some(package) = _manifest_key(tree,0,"package") {
+        fields = _manifest_package(tree,package,quote)?;
+    }
+    if let some(deps) = _manifest_key(tree,0,"dependencies") {
+        for item in _manifest_dependencies(tree,deps,quote)? { push(fields,item); }
+    }
+    ok(_manifest_stream(fields))
+}

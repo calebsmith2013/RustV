@@ -116,6 +116,24 @@ def check(kit, work):
             assert operation in issue.stderr and "standalone SDK" in issue.stderr, issue.stderr
         run(compiler, "check", "--fast", "--for", "full", source)
 
+    # The relocated kit has no rustv-import. Check manifests, local
+    # dependencies and explicit sources without a hidden tool dependency.
+    project = work / "project tree"
+    lib = work / "library"
+    project.mkdir()
+    lib.mkdir()
+    (project / "RustV.toml").write_text(
+        '[package]\nname="one"\nentry="entry.rv"\nsources=[]\n'
+        '[dependencies]\nwords={path="../library"}\n', encoding="utf-8")
+    (project / "entry.rv").write_text("fn main() { print(greeting()); }", encoding="utf-8")
+    (project / "other.rv").write_text("ignored", encoding="utf-8")
+    (lib / "lib.rv").write_text('fn greeting() -> text { "ready" }', encoding="utf-8")
+    assert not (sdk / "rustv-import").exists()
+    listing = run(compiler, "sources", project).stdout
+    assert listing.startswith("one\nentry ") and "dependency " in listing and "other.rv" not in listing
+    run(compiler, "build", project, "-o", app)
+    assert run(app).stdout.strip() == "ready"
+
     callbacks = ROOT / "tests/programs/concurrency/callback_tasks.rv"
     shutil.copyfile(callbacks, source)
     run(compiler, "build", source, "-o", app)

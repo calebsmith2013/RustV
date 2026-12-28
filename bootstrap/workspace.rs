@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! One deterministic source list for compiler commands, tools and the editor.
 //! Explicit file arguments stay explicit. Only directories opt into discovery.
-use super::{check_output, driver_path, package_scope::Packages, Result};
+use super::{check_output, package_scope::Packages, Result};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(not(rv_prebuilt))]
+use super::driver_path;
+#[cfg(not(rv_prebuilt))]
 use std::process::Command;
 
 mod group;
@@ -64,10 +67,34 @@ struct Package {
     dependencies: BTreeMap<String, PathBuf>,
 }
 
+// The compiler and importer accept the same maximum input. Read at most
+// one extra byte even if the file changes after the regular-file check.
+#[cfg(rv_prebuilt)]
+pub(super) fn read_toml(path: &Path) -> Result<String> {
+    use std::io::Read;
+    const LIMIT: u64 = 64 * 1024;
+    let error = |e: std::io::Error| format!("{}: {e}", path.display());
+    let mut data = String::new();
+    fs::File::open(path).map_err(error)?.take(LIMIT + 1)
+        .read_to_string(&mut data).map_err(error)?;
+    if data.len() as u64 > LIMIT {
+        return Err(format!("{} exceeds 64 KiB", path.display()));
+    }
+    super::scanner::manifest_fields(data).map_err(|msg| format!("{}: {msg}", path.display()))
+}
+
 fn read_manifest(path: &Path) -> Result<Package> {
     if !path.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
         return Err(format!("{} must be a regular file", path.display()));
     }
+    #[cfg(rv_prebuilt)]
+    { decode_manifest(&read_toml(path)?) }
+    #[cfg(not(rv_prebuilt))]
+    { imported_manifest(path) }
+}
+
+#[cfg(not(rv_prebuilt))]
+fn imported_manifest(path: &Path) -> Result<Package> {
     let tool =
         driver_path()?.with_file_name(format!("rustv-import{}", std::env::consts::EXE_SUFFIX));
     let out = Command::new(&tool)

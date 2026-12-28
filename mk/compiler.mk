@@ -82,6 +82,13 @@ $(STAGE1): $(COMPONENTS) build/rustv0
 $(STAGE2): $(COMPONENTS) build/rustv1
 	$(call compile_staged,build/rustv1 emit-sync --inline $(COMPONENTS))
 
+# Reuse the scanner's synchronous text runtime and the SDK's TOML parser.
+build/manifest.rs: $(MANIFEST_READER) build/rustv0
+	$(call compile_staged,build/rustv0 emit-sync --use-runtime crate::scanner $(MANIFEST_READER))
+
+build/manifest-stage2.rs: $(MANIFEST_READER) build/rustv1
+	$(call compile_staged,build/rustv1 emit-sync --use-runtime crate::scanner $(MANIFEST_READER))
+
 # The two stages independently lower the complete embedded library. Its
 # bodies are part of the compiler binary, never read from a user project.
 build/sdk_image.rs: build/rustv0
@@ -90,7 +97,7 @@ build/sdk_image.rs: build/rustv0
 build/sdk_image-stage2.rs: build/rustv1
 	$(call compile_staged,build/rustv1 --emit-embedded-sdk)
 
-build/rustv1: $(COMPILER_SOURCES) $(STAGE1) build/sdk_image.rs
+build/rustv1: $(COMPILER_SOURCES) $(STAGE1) build/manifest.rs build/sdk_image.rs
 	$(call compile_stage,)
 
 # The bundled compiler needs the system adapter before the SDK exists.
@@ -104,17 +111,18 @@ build/unix_open.rs: core/fs/unix_open.rv build/rustv0 $(GENERATOR_RULES)
 
 build/rustv-linux-driver: export RUSTV_CORE_DIR := $(abspath build)
 build/rustv-linux-driver: $(COMPILER_SOURCES) bootstrap/build_reuse.rs bootstrap/sdk_digest.rs \
-    build/host_sha256_stream.rs $(STAGE1) build/sdk_image.rs build/digests.rs build/unix_open.rs build/driver-sys/librustv_sys.rlib
+    build/host_sha256_stream.rs $(STAGE1) build/manifest.rs build/sdk_image.rs build/digests.rs build/unix_open.rs build/driver-sys/librustv_sys.rlib
 	$(call compile_stage,, -C opt-level=2 -C target-feature=+crt-static --cfg bundled_driver --extern rustv_sys=build/driver-sys/librustv_sys.rlib)
 
 build/rustv-linker: bootstrap/linux_linker.rs build/toolchain.id
 	$(call compile_staged,rustc --edition=2021 -C target-feature=+crt-static $<)
 
-build/rustv2: $(COMPILER_SOURCES) $(STAGE2) build/sdk_image-stage2.rs
+build/rustv2: $(COMPILER_SOURCES) $(STAGE2) build/manifest-stage2.rs build/sdk_image-stage2.rs
 	$(call compile_stage,-stage2)
 
 define compile_stage
 $(call compile_staged,RUSTV_SCANNER_RS="$(abspath build/scanner$(1).rs)" \
+RUSTV_MANIFEST_RS="$(abspath build/manifest$(1).rs)" \
 RUSTV_SDK_IMAGE_RS="$(abspath build/sdk_image$(1).rs)" \
 rustc --edition=2021 $(2) --cfg rv_scanner --cfg rv_prebuilt bootstrap/compiler.rs)
 endef

@@ -823,7 +823,9 @@ make standalone-libraries STANDALONE=build/commands-win64 \
 That directory contains the target libraries for linking applications.
 Use `make standalone-sdk` on the host to include the compiler.
 
-You can move the whole `build/standalone-sdk` directory. Its module list
+You can move the whole `build/standalone-sdk` directory. The compiler reads
+`RustV.toml` directly, including workspace members, local dependencies and
+explicit source lists. These commands work without `rustv-import`. Its module list
 covers imports available to commands, including `std task`, `std stats`,
 `std parallel`, `std log`, `std time`, `std env`, `std glob`, `std ids` and `std uuid`.
 Run `build/standalone-sdk/rustv run tests/programs/concurrency/local_services.rv`

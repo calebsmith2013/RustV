@@ -71,6 +71,13 @@ with tempfile.TemporaryDirectory(prefix="RustV projects ") as tmp:
     ]:
         manifest.write_text(original + value + "\n")
         run("check", root, error=error)
+    # The compiler stops after the first extra byte, including in the
+    # middle of an otherwise valid comment.
+    manifest.write_text("#" * 65537)
+    run("sources", root, error="exceeds 64 KiB")
+    manifest.write_text("#" * 65536)
+    assert run("sources", root).startswith("tea_room\n")
+    manifest.write_text(original)
     single = work / "plain"
     single.mkdir()
     (single / "main.rv").write_text('fn main() { print(tag()); }')

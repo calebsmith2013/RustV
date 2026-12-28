@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The importer has validated the TOML schema. Preserve source order and
+// The manifest reader has validated the TOML schema. Preserve source order and
 // the difference between explicit sources and automatic discovery.
 use std text as utf8;
 

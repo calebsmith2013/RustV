@@ -2246,6 +2246,36 @@ mod scanner {
     // one synchronous RustV module in the scope containing these adapters.
     include!(env!("RUSTV_SCANNER_RS"));
 
+    #[cfg(all(rv_prebuilt, not(target_arch = "wasm32")))]
+    mod manifest {
+        mod host {
+            pub fn rv_index_limit() -> u64 { usize::MAX as u64 }
+            pub fn rv_number_text(value: f64) -> String { value.to_string() }
+        }
+        include!(env!("RUSTV_MANIFEST_RS"));
+    }
+
+    // Keep the parser's table positions instead of converting through JSON.
+    // Quoted strings, dates and booleans must stay distinct in the schema.
+    #[cfg(all(rv_prebuilt, not(target_arch = "wasm32")))]
+    pub(super) fn manifest_fields(data: String) -> Result<String, String> {
+        use manifest::rustv as toml;
+        use rv_ManifestKind as Kind;
+        let document = toml::rv_document(data)?;
+        let nodes = document.p_nodes.into_vec().into_iter().map(|node| {
+            let kind = match node.p_kind {
+                toml::c_TABLE | toml::c_IMPLICIT | toml::c_DOTTED | toml::c_INLINE | toml::c_INNER => Kind::v_Table,
+                toml::c_ARRAY | toml::c_SERIES => Kind::v_Array,
+                toml::c_STRING => Kind::v_StringValue,
+                toml::c_LITERAL if matches!(node.p_value.as_str(), "true" | "false") => Kind::v_Boolean,
+                _ => Kind::v_Other,
+            };
+            rv_ManifestNode(node.p_parent, node.p_key, kind, node.p_value)
+        }).collect();
+        let tree = rv_manifest_tree(RvList::new(nodes))?;
+        rv_project_manifest(tree, |name| format!("{name:?}"))
+    }
+
     // The source has one owner between scans. Share its original vector
     // with RustV during the walk and restore it before reading any result.
     pub(super) fn with_words<T>(words: &mut Vec<String>, read: impl FnOnce(RvList<String>) -> T) -> T {
