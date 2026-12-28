@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! A compiler can create form and Lantern projects offline, even without
+//! A compiler can create application and game projects offline, even without
 //! the manual or example sources installed beside it.
 use super::super::{json, spelling};
 use super::Result;
@@ -224,6 +224,20 @@ impl Starter {
         files.push(("main.rv", self.source));
         create(root, files)
     }
+}
+
+/// The seed and self-hosted compiler install the same RustV examples.
+pub(super) fn application(key: &str) -> Option<(&'static [u8], &'static [u8])> {
+    Some(match key {
+        "--web" => (include_bytes!("../examples/web/harbor.rv"), include_bytes!("../examples/starters/web.md")),
+        "--ui" => (include_bytes!("../examples/lantern/night_pass.rv"), include_bytes!("../examples/starters/ui.md")),
+        "--ai" => (include_bytes!("../examples/shape_classifier.rv"), include_bytes!("../examples/starters/ai.md")),
+        "--sqlite" => (include_bytes!("../examples/database/lending.rv"), include_bytes!("../examples/starters/sqlite.md")),
+        "--iot" => (include_bytes!("../examples/iot/panel_meter.rv"), include_bytes!("../examples/starters/iot.md")),
+        "--os" => (include_bytes!("../examples/os/boot_card.rv"), include_bytes!("../examples/starters/os.md")),
+        "--arduino" => (include_bytes!("../examples/arduino/blink.rv"), include_bytes!("../examples/starters/arduino.md")),
+        _ => return None,
+    })
 }
 
 /// Keep the editor in its own source directory. Both applications use the

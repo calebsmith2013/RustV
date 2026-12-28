@@ -252,6 +252,11 @@ From the checkout, run the examples directly after `make compiler`. With the por
 
 ### Explore the 0.1.0 development SDK
 
+Start a working project without downloading a template. Run
+`rustv new --web harbor`, then `cd harbor` and `rustv run` to open
+a live dashboard at the printed address. The [project starters](docs/toolchain.md#start-an-application-offline)
+also cover desktop UI, neural networks, SQLite, Modbus, UEFI and Arduino.
+
 These applications use the compiler and libraries on `main`. Build them from the checkout. For windowed games and graphical tools, use the [Lantern SDK](docs/lantern.md) with its window and drawing support.
 
 | Application | Try it |

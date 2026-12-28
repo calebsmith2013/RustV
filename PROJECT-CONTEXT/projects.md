@@ -2,6 +2,21 @@
 
 See [RustV projects](../docs/toolchain.md#rustv-projects) for user-facing syntax.
 
+## Application starters
+
+`compiler/new_project.rv` selects a built-in application and keeps the
+destination as a native path. The seed in `bootstrap/launch.rs` and the
+self-hosted stages use `bootstrap/starters.rs` to install the original
+RustV program and its guide from `examples/starters/`. Publish the entry
+point last, using the same manifest, ignore and rollback rules as forms.
+Keep embedded files in `COMPILER_SOURCES` in `mk/inputs.mk`.
+
+Run `make check-app-starters` to compare all three stages including
+collisions and invalid flags. Exercise selection with
+`python3 tools/contracts.py compiler.new_project`. Run the generated
+host projects with `rustv test`. The board and kernel projects require
+`rustv-arduino` and `rustv-os`, respectively.
+
 ## Form Studio projects
 
 For paged layouts, `tools/form_studio/designer/controls.rv` records a

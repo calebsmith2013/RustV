@@ -200,6 +200,34 @@ When the music library declares `module notes;`, write
 chooses its own dependency keys. See [package imports](language.md#import-a-module-from-a-dependency)
 for resolving two libraries with the same module and type names.
 
+### Start an application offline
+
+A 0.1.0 development compiler carries seven example programs and their
+guides. Each command creates a directory with `RustV.toml`, a local
+`.gitignore`, `README.md` and an editable `main.rv`. Start with an empty
+directory. You can create projects without a network connection or a
+copy of the manual. Install the matching SDK to build and run them.
+
+| Make a project | First step inside it | What you can edit |
+| --- | --- | --- |
+| `rustv new --web harbor` | `rustv run` | A live [HTTP dashboard](web-forms.md) with a resumable stream |
+| `rustv new --ui visitors` | `rustv run` with Lantern | Fields, colors and scaling in a desktop visitor desk |
+| `rustv new --ai marks` | `rustv run -- marks.model` | Training, saving and evaluating a [neural network](learning.md) |
+| `rustv new --sqlite stock` | `rustv run -- stock.db init` | A transactional inventory and its audit history |
+| `rustv new --iot meter` | `rustv run` | [Modbus](api/modbus.md) registers and a simulated station |
+| `rustv new --os boot` | `rustv-os main.rv -o BOOTX64.EFI` | An [x86-64 UEFI boot report](kernels.md) |
+| `rustv new --arduino light` | `rustv-arduino uno main.rv blink.hex` | An [Uno blink program](boards.md) |
+
+Run `rustv test` in any of the first five projects. For Harbor, open
+the printed loopback address in two tabs. Pause one feed, wait for several
+readings and resume it. To design a form with a visual editor instead,
+see [Form Studio](#build-a-form-visually).
+
+![Night Pass with a live ticket preview, visitor form and display controls](assets/night-pass.png)
+
+The last two projects use dedicated SDK commands to produce images.
+Building an image does not write it to a physical device.
+
 ### Configure project settings
 
 From a project root or its `src` directory, open `rustv env`. Use **Ctrl+N** for a new name, **Enter** to replace the selected value, **Ctrl+K** to remove it, **Ctrl+O** to write and **Ctrl+X** to exit. Use the arrow keys to navigate. **Ctrl+U** clears the active field and **Ctrl+C** cancels it. Value fields start empty and display a mask. Pressing Enter with an empty field stores an empty value.

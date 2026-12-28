@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Test installed project files from the caller's checkout. Each compiler
+// gets a separate empty directory with the same final component.
+use std fs;
+use std process;
+use std test;
+
+// The starter has to work with spaces and Unicode in its destination.
+// Compare guides and programs to the source examples, including newlines.
+fn check_application(path driver, text name, text source) -> result<text> {
+    let folder = fs.temporary()?;
+    let app = fs.join(folder.path,"Demo Δ");
+    let create = ["new","--"+name,path_text(app)?];
+    let out = process.capture_command(driver,create)?;
+    test.expect(out.success,name+" "+out.stderr);
+    test.equal(list_len(fs.entries(app)?),4);
+    let manifest = fs.read_text_bounded(fs.join(app,"RustV.toml"),4096)?;
+    test.expect(text_contains(manifest,"[package]"),"missing project manifest");
+    let guide = fs.join(app,"README.md");
+    let program = fs.join(app,"main.rv");
+    let ignore = fs.join(app,".gitignore");
+    test.equal(fs.read_text_bounded(ignore,256)?,"/.env\n/.env.*\n!/.env.example\n");
+    test.equal(fs.read_text_bounded(guide,65536)?,
+               fs.read_text_bounded(path("examples/starters/"+name+".md"),65536)?);
+    test.equal(fs.read_text_bounded(program,1048576)?,fs.read_text_bounded(path(source),1048576)?);
+    let again = process.capture_command(driver,create)?;
+    test.expect(!again.success,"recreated an existing project");
+    test.equal(fs.read_text_bounded(fs.join(app,"RustV.toml"),4096)?,manifest);
+    ok(manifest)
+}
+
+// Force a collision with the last file written. Discard only the files
+// made in this attempt and keep an existing ignore file exactly as found.
+fn check_collision(path driver, text name) -> result<unit> {
+    let folder = fs.temporary()?;
+    let root = folder.path;
+    let program = fs.join(root,"main.rv");
+    let ignore = fs.join(root,".gitignore");
+    test.expect(fs.create_text(program,"existing code")?,"original entry");
+    test.expect(fs.create_text(ignore,"cache/\n")?,"original ignore rules");
+    let rejected = process.capture_command(driver,["new","--"+name,path_text(root)?])?;
+    test.expect(!rejected.success && text_contains(rejected.stderr,"main.rv"),"missed collision");
+    test.equal(list_len(fs.entries(root)?),2);
+    test.equal(fs.read_text_bounded(program,32)?,"existing code");
+    test.equal(fs.read_text_bounded(ignore,32)?,"cache/\n");
+    ok(())
+}
+
+// Require every stage to produce the same manifest and usage hints.
+fn main() -> result<unit> {
+    let drivers = args();
+    if list_len(drivers)==0 { return err("pass compiler paths"); }
+    for (name,source) in [
+        ("web","examples/web/harbor.rv"),
+        ("ui","examples/lantern/night_pass.rv"),
+        ("ai","examples/shape_classifier.rv"),
+        ("sqlite","examples/database/lending.rv"),
+        ("iot","examples/iot/panel_meter.rv"),
+        ("os","examples/os/boot_card.rv"),
+        ("arduino","examples/arduino/blink.rv")
+    ] {
+        let mut expected = "";
+        for i, file in drivers {
+            let driver = fs.canonical(file)?;
+            let manifest = check_application(driver,name,source)?;
+            if i==0 { expected = manifest; }
+            test.equal(manifest,expected);
+            check_collision(driver,name)?;
+            let flag = "--"+name;
+            let bad = process.capture_command(driver,["new",flag])?;
+            test.expect(!bad.success && text_contains(bad.stderr,"rustv new "+flag+" DIRECTORY"),
+                        name+" usage");
+            let option = process.capture_command(driver,["new",flag,"--list"])?;
+            test.expect(!option.success && text_contains(option.stderr,"expected a project directory"),
+                        name+" flag used as path");
+        }
+        print("Verified offline project --"+name);
+    }
+    ok(())
+}

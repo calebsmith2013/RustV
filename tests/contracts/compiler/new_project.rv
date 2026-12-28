@@ -34,6 +34,26 @@ fn test_project_forms() -> result<unit> {
     })
 }
 
+// Select the requested application independently of directory spelling.
+fn test_project_applications() -> result<unit> {
+    trials(|n| {
+        for key in ["--web","--ui","--ai","--sqlite","--iot","--os","--arduino"] {
+            let path = "sample "+int_text(n)+"-Δ";
+            let NewProject::Application(folder,which) = starter_case([key,path])? else {
+                return err("expected application");
+            };
+            test.equal(folder,1);
+            test.equal(which,key);
+            for invalid in [[key],[key,path,"extra"],[key,"--list"],[key,""]] {
+                let err(why) = starter_case(invalid) else { return err("accepted invalid application"); };
+                test.equal(why,if list_len(invalid)==2 { "expected a project directory" }
+                               else { "usage: rustv new "+key+" DIRECTORY" });
+            }
+        }
+        ok(())
+    })
+}
+
 fn test_project_templates() -> result<unit> {
     trials(|n| {
         let demo = (n & 1)!=0;
@@ -63,7 +83,7 @@ fn test_project_rejections() -> result<unit> {
     trials(|n| {
         let bad = ["","--","-invalid"][n%3];
         for (words,message) in [
-            ([],"usage: rustv new [--lib | --lantern | --form [--web] | --exercise NAME] DIRECTORY"),
+            ([],"usage: rustv new [--lib | --web | --ui | --ai | --sqlite | --iot | --os | --arduino | --lantern | --form [--web] | --exercise NAME] DIRECTORY"),
             (["--form",bad,"out"],"usage: rustv new --form [--web] DIRECTORY"),
             ([bad],"expected a project directory"),(["--form",bad],"expected a project directory"),
             (["--exercise",bad,"out"],"exercise"),(["--exercise","id",bad],"exercise"),

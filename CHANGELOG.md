@@ -9,6 +9,7 @@
 
 ### Added
 
+- Start [seven applications offline](docs/toolchain.md#start-an-application-offline) with `rustv new` and `--web`, `--ui`, `--ai`, `--sqlite`, `--iot`, `--os` or `--arduino`. Each project includes editable RustV source and its own guide. The five host applications include runnable tests.
 - Use the [Linux developer SDK](docs/toolchain.md#build-a-linux-developer-sdk) for Git operations with system libgit2 1.9. Run `make developer-sdk` on 64-bit Linux. [Build the combined kit](docs/toolchain.md#combine-lantern-and-the-linux-developer-sdk) with `make developer-lantern` to add Lantern, RustV-SDL, Arduino and UEFI tools. History queries and Git LFS checkouts still need the matching full SDK engine directory.
 - Build [Linux service applications](docs/toolchain.md#build-a-linux-service-sdk) without Cargo using `make service-sdk`. The kit includes PostgreSQL, MySQL, MariaDB, SQL Server, HTTPS, TLS sockets, secure WebSockets, cryptography and the Linux vault. Install the system OpenSSL 3 libraries and a CA bundle on the deployment host.
 - Upgrade an existing SQLite file through several [schema versions](docs/api/sqlite_store.md#upgrade-a-database-in-steps) with `sqlite_store.migration` and `sqlite_store.migrate`. All steps share one transaction and one resource budget. A failed upgrade leaves the original version, tables and rows intact.

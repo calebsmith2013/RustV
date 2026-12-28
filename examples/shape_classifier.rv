@@ -46,6 +46,20 @@ fn train() -> result<neural.Network> {
     ok(neural.model(training))
 }
 
+// Check a round trip against marks generated independently of training.
+fn test_held_out_marks() -> result<unit> {
+    let trained = train()?;
+    let restored = neural.decode(neural.encode(trained))?;
+    if restored != trained { return err("saved weights changed"); }
+    let (images,actual) = marks(209,2)?;
+    let predicted = neural.classify(restored,images)?;
+    if list_len(actual) != 54 || list_len(predicted) != 54 ||
+        neural.accuracy(actual,predicted)? < 0.95f64 {
+        return err("unexpected held-out predictions");
+    }
+    ok(())
+}
+
 fn main() -> result<unit> {
     let paths = args();
     if list_len(paths) > 1 {

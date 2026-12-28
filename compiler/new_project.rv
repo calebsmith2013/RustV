@@ -4,7 +4,7 @@
 use std text as utf8;
 
 enum NewProject<P,T> {
-    Plain(P,bool), Form(P,bool), Exercise(option<(text,P)>),
+    Plain(P,bool), Application(P,text), Form(P,bool), Exercise(option<(text,P)>),
     Catalog(bool), Lantern(P,T,bool,bool)
 }
 
@@ -15,6 +15,14 @@ fn new_project<P,T>(list<text> words, text usage, text exercise_usage,
         -> result<NewProject<P,T>> {
     let count = list_len(words);
     let first = if count==0 { "" } else { words[0] };
+    // The project directory might not have a UTF-8 spelling. Resolve it
+    // by position only after selecting an embedded application.
+    if first=="--web" || first=="--ui" || first=="--ai" || first=="--sqlite" ||
+       first=="--iot" || first=="--os" || first=="--arduino" {
+        if count!=2 { return err("usage: rustv new "+first+" DIRECTORY"); }
+        let some(root) = directory(1) else { return err("expected a project directory"); };
+        return ok(NewProject::Application(root,first));
+    }
     if first=="--exercise" {
         if count==2 && words[1]=="--list" { return ok(NewProject::Exercise(none())); }
         if count!=3 || words[1]=="" || utf8.starts_with(words[1],"-") {
@@ -32,7 +40,7 @@ fn new_project<P,T>(list<text> words, text usage, text exercise_usage,
     if first!="--lantern" {
         let library = count==2 && first=="--lib";
         if count!=1 && !library {
-            return err("usage: rustv new [--lib | --lantern | --form [--web] | --exercise NAME] DIRECTORY");
+            return err("usage: rustv new [--lib | --web | --ui | --ai | --sqlite | --iot | --os | --arduino | --lantern | --form [--web] | --exercise NAME] DIRECTORY");
         }
         let some(root) = directory(count-1) else { return err("expected a project directory"); };
         return ok(NewProject::Plain(root,library));

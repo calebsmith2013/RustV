@@ -5,6 +5,7 @@ from a built checkout. Each folder below explains how its inputs fit together.
 
 | Build something | Examples |
 | --- | --- |
+| Create an application with `rustv new` | [Offline starters](starters/README.md) |
 | Games, graphics and interactive programs | [Lantern](lantern/README.md) |
 | HTTP services and browser forms | [Web applications](web/README.md) |
 | Keep a local equipment inventory with SQLite | [Lending app](database/README.md) |

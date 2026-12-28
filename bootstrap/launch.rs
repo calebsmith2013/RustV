@@ -157,6 +157,7 @@ use super::scanner::rv_NewProject as NewProject;
 #[allow(non_camel_case_types)]
 enum NewProject<P, T> {
     v_Plain(P, bool),
+    v_Application(P, String),
     v_Form(P, bool),
     v_Exercise(Option<(String, P)>),
     v_Catalog(bool),
@@ -186,6 +187,10 @@ fn project_start(args: &[OsString]) -> Result<Start> {
 fn project_start(args: &[OsString]) -> Result<Start> {
     let dir = |path: &OsStr| directory(path).ok_or_else(|| "expected a project directory".to_owned());
     match args.first().and_then(|key| key.to_str()) {
+        Some(key) if starters::application(key).is_some() => match &args[1..] {
+            [path] => Ok(Start::v_Application(dir(path)?, key.to_owned())),
+            _ => Err(format!("usage: rustv new {key} DIRECTORY")),
+        },
         Some("--form") => match &args[1..] {
             [path] => Ok(Start::v_Form(dir(path)?, false)),
             [flag, path] if flag == "--web" => Ok(Start::v_Form(dir(path)?, true)),
@@ -217,7 +222,7 @@ fn project_start(args: &[OsString]) -> Result<Start> {
         _ => match args {
             [path] => Ok(Start::v_Plain(dir(path)?, false)),
             [flag, path] if flag == "--lib" => Ok(Start::v_Plain(dir(path)?, true)),
-            _ => Err("usage: rustv new [--lib | --lantern | --form [--web] | --exercise NAME] DIRECTORY".into()),
+            _ => Err("usage: rustv new [--lib | --web | --ui | --ai | --sqlite | --iot | --os | --arduino | --lantern | --form [--web] | --exercise NAME] DIRECTORY".into()),
         },
     }
 }
@@ -236,6 +241,11 @@ pub(super) fn new(args: &[OsString]) -> Result<()> {
                 starters::create(dir, vec![("main.rv", b"fn main() {\n    print(\"Hello, RustV!\");\n}\n")])?;
                 println!("Run with rustv run {dir:?}");
             }
+        }
+        Start::v_Application(dir, key) => {
+            let (source, guide) = starters::application(&key).ok_or("unknown project starter")?;
+            starters::create(&dir, vec![("README.md", guide), ("main.rv", source)])?;
+            println!("Created {key} project in {dir:?}. Read README.md for the build and run commands.");
         }
         Start::v_Form(dir, web) => {
             starters::create_form(&dir, web)?;

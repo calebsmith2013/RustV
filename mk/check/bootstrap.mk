@@ -68,7 +68,12 @@ check-bootstrap-fixtures: $(addprefix build/tests/,$(addsuffix .rs,$(BOOTSTRAP_F
 	build/test-digest-driver
 
 check-bootstrap: check-bootstrap-fixtures
-check-bootstrap: check-codecs
+
+.PHONY: check-app-starters
+check-app-starters: compiler build/rustv2
+	build/rustv1 run tests/programs/runtime/starters.rv -- build/rustv0 build/rustv1 build/rustv2
+
+check-bootstrap: check-codecs check-app-starters
 check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs build/sound.rs build/light_pass.rs build/lantern_api.rs bootstrap-report check-project-tools
 	cmp build/manifest.rs build/manifest-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::scanner $(MANIFEST_SOURCES) -o build/manifest-stage3.rs
