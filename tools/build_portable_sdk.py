@@ -41,14 +41,21 @@ CORE_MODULES = (
 
 
 def build_driver(output, env, host, *flags):
-    # Only the independent Rust seed needs the SHA-256 crate. Stage 1
-    # consumes the same generated RustV implementation as the SDK.
     for event in cargo_events("tools/portable-driver/Cargo.toml", BUILD / "portable-driver",
-                              env, "--target", host, "--release", *flags):
+                              env, "--target", host, *flags):
         if event.get("executable") and event["target"]["name"] == "rustv-portable-driver":
             shutil.copy2(event["executable"], output)
             return
     raise RuntimeError("missing portable driver")
+
+
+def build_seed(seed, generated, env, host):
+    """Use the Rust bootstrap to translate the portable seed's RustV digest."""
+    bootstrap = generated / ("bootstrap" + SUFFIX)
+    build_driver(bootstrap, env, host, "--no-default-features")
+    translate = source_emitter(bootstrap, generated, env)
+    translate("seed_digests", sdk_packages.SHA256_SOURCES, "emit-sync")
+    build_driver(seed, env, host, "--release")
 
 
 def build_drivers(sdk, target, host, version, *, headless=False):
@@ -58,15 +65,16 @@ def build_drivers(sdk, target, host, version, *, headless=False):
     env.pop("RUSTV_TARGET_DIR", None)
     env.pop("RUSTV_INCREMENTAL_DIR", None)
     seed = sdk / ("rustv0" + SUFFIX)
-    build_driver(seed, env, host)
     # Stable paths keep Cargo's tracking of the generated modules useful.
     generated = BUILD / "portable-generated" / host
     generated.mkdir(parents=True, exist_ok=True)
+    build_seed(seed, generated, env, host)
     translate = source_emitter(seed, generated, env)
     generate_frontend(translate)
     generate_library(generated, translate, headless=headless,
                      prepare_importer=lambda: install_importer(sdk, host, env))
-    build_driver(sdk / ("rustv1" + SUFFIX), env, host, "--no-default-features", "--features", "stage1")
+    build_driver(sdk / ("rustv1" + SUFFIX), env, host, "--release",
+                 "--no-default-features", "--features", "stage1")
     shutil.copy2(sdk / ("rustv1" + SUFFIX), sdk / ("rustv" + SUFFIX))
     return env
 

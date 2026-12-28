@@ -1,5 +1,7 @@
 # Portable linking
 
+The featureless `tools/portable-driver` build is an internal Rust compiler. `build_seed` uses it to emit `seed_digests.rs` before building the portable `rustv0`. Keep the generated seed file separate from `digests.rs` so stage 1 can include the rest of the SDK digest functions without replacing the seed input. Run `python3 tests/compiler/generated_sources.py` and `python3 tests/sdk/vendor_sources.py`.
+
 Use `source_emitter` to set `RUSTV_CORE_DIR` before building the importer. `generate_library` emits `import_manifest.rs`, `library_archive.rs` and `compression.rs` with the seed, then builds `rustv-import` before any `project lower` call. Both the portable and Gitbox builders use this order. The native core profile needs no importer. Run `python3 tests/compiler/generated_sources.py`.
 
 Both the RustV option parser in `compiler/portable_options.rv` and the

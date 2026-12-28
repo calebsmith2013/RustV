@@ -121,8 +121,8 @@ METRIC_SOURCES = [core_source(name) for name in ("metric_text", "io_prefix", "un
 COMPRESSION_SOURCES = [core_source(name)
                        for name in ("checksum", "deflate", "inflate", "gzip_write", "gzip_read")]
 ZIP_SOURCES = [core_source("zip_" + part) for part in ("layout", "writer", "reader")]
-LIBRARY_ARCHIVE_SOURCES = ZIP_SOURCES + [
-    core_source(name) for name in ("digest_blocks", "sha256", "sha256_api", "library_archive")]
+SHA256_SOURCES = [core_source(name) for name in ("digest_blocks", "sha256", "sha256_api")]
+LIBRARY_ARCHIVE_SOURCES = ZIP_SOURCES + SHA256_SOURCES + [core_source("library_archive")]
 
 
 def declarations(directory):

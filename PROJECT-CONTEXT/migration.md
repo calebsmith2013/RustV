@@ -947,11 +947,10 @@ Check padding, split input, file metadata and UTF-8 with
 after rebuilding the CLI.
 
 `bootstrap/sdk_digest.rs` uses the same RustV SHA-256 implementation for
-SDK components, runtime checks and cache receipts in later stages.
+SDK components, runtime checks and cache receipts in both portable drivers.
 `make check-bootstrap` compares generated code and tests cloned state,
-raw bytes and streaming with `tests/programs/formats/digest_driver.rs`. Only the independent
-portable seed enables the driver's `seed` feature. It and the Rust import
-tool still need `sha2`. The standalone GitBox adapter under
+raw bytes and streaming with `tests/programs/formats/digest_driver.rs`. The portable driver and Rust importer no longer depend on `sha2`.
+The standalone GitBox adapter under
 `ports/gitbox/compat` uses both hash crates. WebSocket upgrades now use the same RustV SHA-1 code.
 
 On Linux x86-64, five interleaved SHA-1 reads of a warm 32 MiB file gave a

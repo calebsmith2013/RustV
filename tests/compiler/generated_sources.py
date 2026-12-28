@@ -108,6 +108,29 @@ def importer_switch(work):
         assert run.stdout == root.name, (root.name, run.stdout)
 
 
+def portable_seed(work):
+    from unittest.mock import patch
+
+    builder = build_portable_sdk
+    host = "test-host"
+    generated = work / "portable-generated" / host
+    sdk = work / "kit"
+    sdk.mkdir()
+    seed = sdk / ("rustv0" + builder.SUFFIX)
+    bootstrap = generated / ("bootstrap" + builder.SUFFIX)
+    env = {}
+    with patch.object(builder, "build_driver") as build, patch.object(builder.subprocess, "run") as run:
+        builder.build_seed(seed, generated, env, host)
+        assert env["RUSTV_CORE_DIR"] == str(generated)
+        assert build.call_count == 2
+        assert build.call_args_list[0].args == (bootstrap, env, host, "--no-default-features")
+        assert build.call_args_list[1].args == (seed, env, host, "--release")
+        run.assert_called_once_with(
+            [bootstrap, "emit-sync", *sdk_packages.SHA256_SOURCES, "-o", generated / "seed_digests.rs"],
+            cwd=ROOT, env=env, check=True)
+    assert all(source.is_file() for source in sdk_packages.SHA256_SOURCES)
+
+
 def source_inputs():
     # Follow both includes and out-of-line modules, including cfg-specific
     # sources. A host-only dep-info file would miss the other platforms.
@@ -438,6 +461,8 @@ for name in ("libcore.rlib", "sdk-deps.list"):
 
 
 source_inputs()
+with tempfile.TemporaryDirectory(prefix="RustV portable seed ") as work:
+    portable_seed(Path(work))
 with tempfile.TemporaryDirectory(prefix="RustV visual interface ") as work:
     visual_interface(Path(work))
 with tempfile.TemporaryDirectory(prefix="RustV record profiles ") as work:
