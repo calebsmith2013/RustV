@@ -632,10 +632,10 @@ pub fn rv_worktrees(PathBuf root) -> TaskFuture<result<RvList<WorktreeInfo>, tex
     Box::pin(worker(move || {
         let seed = open_repository(&root).map_err(|e| e.to_string())?;
         let main = open_repository(&seed.commondir()).map_err(|e| e.to_string())?;
-        let set = main.registrations().map_err(|e| e.to_string())?;
+        let dirs = main.registrations(false)?;
         let entries = rustv::rv__worktree_list(
-            main.workdir(), set.count() as int,
-            |i| set.path(&main, i as usize),
+            main.workdir(), len(dirs.as_slice()) as int,
+            |i| driver::Repository::registered_root(dirs.as_slice().get(i as usize)?.clone()),
             |candidate| candidate.canonicalize().ok(),
             |worktree| {
                 let repo = open_repository(&worktree).ok()?;

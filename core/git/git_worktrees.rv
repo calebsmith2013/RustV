@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+
+// A registration can outlive its checkout. Keep it for the cleanup
+// decision even if its gitdir file no longer leads to a usable root.
+fn _registration_dirs(bool first, mut fn() -> result<option<path>> next,
+                      fn(path,text) -> result<bool> file) -> result<list<path>> {
+    let mut dirs = list<path>();
+    loop {
+        let some(dir) = next()? else { break; };
+        if !file(dir,"commondir")? { continue; }
+        if !file(dir,"gitdir")? { continue; }
+        if !file(dir,"HEAD")? { continue; }
+        push(dirs,dir);
+        if first { break; }
+    }
+    ok(dirs)
+}
+
+// A linked checkout has its own gitdir marker. Check it before
+// enumerating the shared registrations, even if that list is stale.
+fn _linked_checkouts(bool separate, fn() -> result<bool> marker,
+                     fn() -> result<list<path>> registrations) -> result<bool> {
+    if separate && marker()? { return ok(true); }
+    ok(list_len(registrations()?)!=0)
+}
+
+// Preserve raw Unix path bytes and leading space. Reject empty,
+// oversized and NUL-containing links before interpreting any path.
+fn _worktree_link(bytes data) -> option<bytes> {
+    let mut end = buf.len(data);
+    if end>65536 || buf.contains(data,0) { return none(); }
+    while end!=0 {
+        let c = data[end-1];
+        if c!=32 && (c<9 || c>13) { break; }
+        end-=1;
+    }
+    if end==0 { return none(); }
+    some(data[..end])
+}
+
+// Read both files before accepting a checkout. Relative paths are
+// interpreted from the registration directory, independent of cwd.
+fn _registered_root(path dir, fn(path,text) -> option<bytes> read,
+                    fn(path,bytes) -> option<path> parent) -> option<path> {
+    _worktree_link(read(dir,"commondir")?)?;
+    let link = _worktree_link(read(dir,"gitdir")?)?;
+    parent(dir,link)
+}

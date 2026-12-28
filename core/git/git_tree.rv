@@ -130,7 +130,7 @@ fn _checkout_info(option<path> candidate, fn(path) -> option<path> canonical,
 }
 
 // A bare repository need not have a primary worktree. Inspect linked
-// registrations one at a time in engine order, including after a miss.
+// registrations in directory order, including after a miss.
 fn _worktree_list(option<path> primary, int count, fn(int) -> option<path> linked,
                   fn(path) -> option<path> canonical,
                   fn(path) -> option<(text,option<text>)> describe) -> list<WorktreeInfo> {

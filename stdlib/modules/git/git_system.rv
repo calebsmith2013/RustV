@@ -80,8 +80,6 @@ pub struct git_status_list { [u8;0] opaque }
 pub struct git_transaction { [u8;0] opaque }
 #[repr(C)]
 pub struct git_tree { [u8;0] opaque }
-#[repr(C)]
-pub struct git_worktree { [u8;0] opaque }
 
 #[repr(C)]
 pub struct git_error {
@@ -420,8 +418,6 @@ unsafe extern "C" {
     pub fn git_repository_head(*mut *mut git_reference out, *mut git_repository repo) -> c_int;
     // Check whether HEAD points directly at an object.
     pub fn git_repository_head_detached(*mut git_repository repo) -> c_int;
-    // Identify a linked working tree.
-    pub fn git_repository_is_worktree(*const git_repository repo) -> c_int;
     // Open the repository's object database.
     pub fn git_repository_odb(*mut *mut git_odb out, *mut git_repository repo) -> c_int;
     // Open an existing repository at the supplied path.
@@ -445,8 +441,6 @@ unsafe extern "C" {
     // Capture a status snapshot using the caller's flags.
     pub fn git_status_list_new(*mut *mut git_status_list out, *mut git_repository repo,
         *const git_status_options opts) -> c_int;
-    // Release every string and the engine-owned pointer array.
-    pub fn git_strarray_free(*mut git_strarray values);
     // Apply the queued updates to locked references.
     pub fn git_transaction_commit(*mut git_transaction tx) -> c_int;
     // Release the owned transaction handle.
@@ -458,13 +452,4 @@ unsafe extern "C" {
     // Stage a target and its optional reflog metadata on a locked reference.
     pub fn git_transaction_set_target(*mut git_transaction tx, *const c_char refname,
         *const git_oid target, *const git_signature sig, *const c_char msg) -> c_int;
-    // Release the owned worktree handle.
-    pub fn git_worktree_free(*mut git_worktree wt);
-    // List registered linked worktree names.
-    pub fn git_worktree_list(*mut git_strarray out, *mut git_repository repo) -> c_int;
-    // Open a registered worktree by name.
-    pub fn git_worktree_lookup(*mut *mut git_worktree out, *mut git_repository repo,
-        *const c_char name) -> c_int;
-    // Borrow a registered worktree's filesystem path.
-    pub fn git_worktree_path(*const git_worktree wt) -> *const c_char;
 }

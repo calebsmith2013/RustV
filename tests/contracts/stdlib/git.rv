@@ -2573,3 +2573,72 @@ fn test_git_reference_chains() -> result<unit> {
         ok(())
     })
 }
+
+fn test_git_registration_dirs() -> result<unit> {
+    trials(|n| {
+        let paths = [path("incomplete"),path("first"),path("broken"),path("last"+int_text(n))];
+        for first in [true,false] {
+            let mut index = 0;
+            let dirs = _registration_dirs(first,|| {
+                let item = list_get(paths,index);
+                index+=1;
+                ok(item)
+            },|dir,key| {
+                if dir==paths[0] { return ok(key!="commondir"); }
+                if dir==paths[2] { return ok(key!="HEAD"); }
+                ok(true)
+            })?;
+            let expected = if first { [paths[1]] } else { [paths[1],paths[3]] };
+            test.equal(dirs,expected);
+            test.equal(index,if first { 2 } else { 5 });
+        }
+        test.equal(_registration_dirs(true,|| err("read"),|dir,key| ok(true)),err("read"));
+        test.equal(_registration_dirs(false,|| ok(some(paths[0])),|dir,key| err("inspect")),err("inspect"));
+        let mut count = 0;
+        test.equal(_registration_dirs(false,|| {
+            count+=1;
+            if count==1 { ok(some(paths[2])) } else { ok(none()) }
+        },|dir,key| ok(key!="gitdir")),ok(list<path>()));
+        test.equal(_linked_checkouts(false,|| err("marker"),|| ok(paths)),ok(true));
+        test.equal(_linked_checkouts(true,|| ok(true),|| err("unreadable")),ok(true));
+        test.equal(_linked_checkouts(true,|| ok(false),|| ok(list<path>())),ok(false));
+        test.equal(_linked_checkouts(true,|| err("marker"),|| ok(paths)),err("marker"));
+        test.equal(_linked_checkouts(false,|| ok(true),|| err("directory")),err("directory"));
+        ok(())
+    })
+}
+
+fn test_git_worktree_links() -> result<unit> {
+    trials(|n| {
+        let dir = path("d"+int_text(n));
+        let root = path("checkout");
+        test.equal(_worktree_link(b" ../tree/.git \t\r\n"),some(b" ../tree/.git"));
+        test.equal(_worktree_link(hex"ff2f2e6769740a"),some(hex"ff2f2e676974"));
+        for bad in [b"",b" \t\n",b"/checkout/.git\0alias"] {
+            test.equal(_worktree_link(bad),none());
+        }
+        let suffix = encoding.bytes(int_text(n));
+        let link = bytes.concat(b"../tree",suffix);
+        test.equal(_registered_root(dir,|d,key| {
+            test.equal(d,dir);
+            if key=="commondir" { some(b"../..\r\n") } else { some(bytes.concat(link,b"\n")) }
+        },|d,file| {
+            test.equal(d,dir);
+            test.equal(file,link);
+            some(root)
+        }),some(root));
+        for missing in ["commondir","gitdir"] {
+            test.equal(_registered_root(dir,|d,key| {
+                if key==missing { none() } else { some(b"../..") }
+            },|d,file| some(root)),none());
+        }
+        test.equal(_registered_root(dir,|d,key| some(b"bad\0"),|d,file| some(root)),none());
+        test.equal(_registered_root(dir,|d,key| some(link),|d,file| none()),none());
+        if n==0 {
+            let limit = encoding.bytes(text.repeat("x",65536));
+            test.equal(_worktree_link(limit),some(limit));
+            test.equal(_worktree_link(bytes.concat(limit,b"\n")),none());
+        }
+        ok(())
+    })
+}

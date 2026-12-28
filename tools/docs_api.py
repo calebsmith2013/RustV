@@ -343,6 +343,7 @@ def rustv_sources():
     yield "json", ROOT / "core/json/json_compact.rv"
     yield "lfs", ROOT / "core/lfs/lfs_checkout.rv"
     yield "git", ROOT / "core/git/git_tree.rv"
+    yield "git", ROOT / "core/git/git_worktrees.rv"
     yield "git", ROOT / "core/git/git_transport.rv"
     yield "git", ROOT / "core/git/git_update.rv"
     yield "git", ROOT / "core/git/git_status.rv"

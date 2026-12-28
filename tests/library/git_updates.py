@@ -40,6 +40,21 @@ def exercise(app, work):
     git(group, "worktree", "add", "-q", "--detach", str(detached))
     git(group, "worktree", "add", "-q", "--detach", str(stale))
     stale.rename(work / "unregistered location")
+    # Accept both kinds of pointer, including CRLF. Neither an incomplete
+    # registration nor an invalid link may hide a usable checkout.
+    registrations = group / ".git/worktrees"
+    reverse = Path(git(attached, "rev-parse", "--absolute-git-dir")) / "gitdir"
+    original = reverse.read_bytes()
+    relative = os.path.relpath(attached / ".git", reverse.parent)
+    reverse.write_bytes(os.fsencode(relative) + b"\r\n")
+    incomplete = registrations / "empty"
+    incomplete.mkdir()
+    (incomplete / "HEAD").write_bytes(b"")
+    broken = registrations / "broken"
+    broken.mkdir()
+    (broken / "HEAD").write_bytes(b"")
+    (broken / "commondir").write_bytes(b"../..\n")
+    (broken / "gitdir").write_bytes(os.fsencode(attached / ".git") + b"\0junk")
     for origin in (group, attached, detached):
         response = subprocess.check_output([app, "worktrees", "-"], cwd=origin, env=env,
                                            text=True, timeout=30)
@@ -48,6 +63,8 @@ def exercise(app, work):
         for path, label in ((group, "main"), (attached, "other"), (detached, tip[:12])):
             item, = [row for row in rows if os.path.samefile(row[0], path)]
             assert item[1:] == [label, label], item
+
+    reverse.write_bytes(original)
 
     # Linked worktrees have a local HEAD and shared branch references.
     for path in (group, attached, detached):

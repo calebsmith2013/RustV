@@ -2,34 +2,35 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Collect the worktree view while all borrowed path bytes are still valid.
 
-pub(super) struct Worktrees {
-    ffi::git_strarray names,
+// Read a worktree pointer without allocating for arbitrary file sizes.
+fn worktree_pointer(PathBuf dir, text file) -> option<Arc<[u8]>> {
+    let path = dir.join(file);
+    let info = path.metadata().ok()?;
+    if !info.is_file() || info.len() > 65536 { return none(); }
+    let mut raw = Vec::new();
+    crate::io::read_prefix(std::fs::File::open(path).ok()?, 65537, &mut raw).ok()?;
+    some(Arc::from(raw))
 }
 
-impl Worktrees {
-    // Each registration belongs to the list. Only its copied path may
-    // outlive the temporary worktree handle returned by the engine.
-    pub(super) fn path(&self, &Repository repo, usize i) -> option<PathBuf> {
-        if i >= self.names.count { return none(); }
-        let key = unsafe { *self.names.strings.add(i) };
-        unsafe { name(key) }.ok()?;
-        let tree = unsafe { owned(ffi::git_worktree_free, |out| {
-            ffi::git_worktree_lookup(out, repo.raw, key)
-        }) }.ok()?;
-        let p = unsafe { ffi::git_worktree_path(tree.raw) };
-        (!p.is_null()).then(|| unsafe { path_buf(p) })
-    }
-
-    // Keep the name array private to the adapter.
-    pub(super) fn count(&self) -> usize {
-        self.names.count
-    }
+// Keep paths native on Unix. Windows Git stores UTF-8 links on disk.
+fn worktree_parent(PathBuf dir, Arc<[u8]> link) -> option<PathBuf> {
+    #[cfg(unix)]
+    let name = {
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::OsStr::from_bytes(&link)
+    };
+    #[cfg(not(unix))]
+    let name = std::str::from_utf8(&link).ok()?;
+    dir.join(name).parent().map(Path::to_path_buf)
 }
 
-impl Drop for Worktrees {
-    // The engine allocated the entire name array, including its strings.
-    fn drop(&mut self) {
-        unsafe { ffi::git_strarray_free(&mut self.names); }
+// An absent marker is ordinary. Other filesystem failures must not
+// silently make a checkout appear eligible for removal.
+fn registration_file(PathBuf dir, text file) -> result<bool, text> {
+    match dir.join(file).metadata() {
+        ok(meta) => ok(meta.is_file()),
+        err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => ok(false),
+        err(e) => err(e.to_string()),
     }
 }
 
@@ -49,16 +50,31 @@ pub(super) struct Change<'a> {
 }
 
 impl Repository {
-    // List worktree names without requiring each registration to be usable.
-    pub(super) fn registrations(&self) -> result<Worktrees, Error> {
-        let mut set = Worktrees { names: ffi::git_strarray { strings: ptr::null_mut(), count: 0 } };
-        check(unsafe { ffi::git_worktree_list(&mut set.names, self.raw) })?;
-        ok(set)
+    // Visit registrations in directory order without dereferencing the
+    // gitdir pointers. Export checks can stop after the first match.
+    pub(super) fn registrations(&self, bool first) -> result<rustv::RvList<PathBuf>, text> {
+        let mut names = match std::fs::read_dir(self.commondir().join("worktrees")) {
+            ok(items) => some(items),
+            err(e) if e.kind() == std::io::ErrorKind::NotFound => none(),
+            err(e) => return err(e.to_string()),
+        };
+        rustv::rv__registration_dirs(first, || {
+            names.as_mut().and_then(|it| it.next()).transpose()
+                .map(|item| item.map(|e| e.path())).map_err(|e| e.to_string())
+        }, registration_file)
+    }
+
+    // Skip a broken registration without hiding any of its siblings.
+    pub(super) fn registered_root(PathBuf dir) -> option<PathBuf> {
+        rustv::rv__registered_root(dir, worktree_pointer, worktree_parent)
     }
 
     // A stale registration is enough to prevent cleanup.
     pub(super) fn linked(&self) -> result<bool, Error> {
-        ok(unsafe { ffi::git_repository_is_worktree(self.raw) } != 0 || self.registrations()?.names.count != 0)
+        let dir = self.path();
+        rustv::rv__linked_checkouts(dir != self.commondir(), || {
+            dir.join("gitdir").try_exists().map_err(|e| e.to_string())
+        }, || self.registrations(true)).map_err(Error::new)
     }
 
     // Reports keep untracked directories grouped. Updates inspect their

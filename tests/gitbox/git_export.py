@@ -56,6 +56,11 @@ def check(driver, work):
     other = work / "linked"
     git("worktree", "add", "-q", "-b", "other", str(other))
     expect("linked worktrees")
+    # Losing the directory does not release its registration for cleanup.
+    moved = work / "moved"
+    other.rename(moved)
+    expect("linked worktrees")
+    moved.rename(other)
     git("worktree", "remove", str(other))
     git("update-ref", "refs/notes/extra", base)
     expect("additional local Git references")
