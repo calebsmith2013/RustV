@@ -8,6 +8,23 @@ $(VISUAL_MODULES): build/visual/%.rs: native/visual/%.rv build/rustv-native $(GE
 	@mkdir -p $(@D)
 	$(call emit_source,build/rustv-native $<,,,stdout)
 
+# Keep the test modules together so the same relative imports work in
+# hosted builds, standalone kits and independent renderer checks.
+LANTERN_TESTS := build/tests/lantern
+$(LANTERN_TESTS)/%.rs: tests/programs/lantern/device/%.rv build/rustv-native $(GENERATOR_RULES) mk/playground.mk
+	@mkdir -p $(@D)
+	$(call emit_source,build/rustv-native $<,,,stdout)
+
+.PHONY: check-render-fixtures check-render-spans check-render-slices
+check-render-fixtures: check-render-spans check-render-slices
+check-render-spans: $(LANTERN_TESTS)/polygons.rs build/visual/polygons.rs
+	rustc --edition=2021 --test $< -o build/test-polygons
+	build/test-polygons
+
+check-render-slices: $(addprefix $(LANTERN_TESTS)/,mesh.rs ink.rs pixels.rs) build/sdl_slices.rs
+	rustc --edition=2021 --test $< -o build/test-mesh
+	build/test-mesh
+
 # The WebAssembly crate and its nested modules live together so relative
 # module paths resolve the same way in every SDK and documentation build.
 PLAYGROUND_BINDINGS := $(patsubst playground/wasm/%.rv,build/playground/%.rs,$(sort $(wildcard playground/wasm/*.rv)))

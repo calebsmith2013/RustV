@@ -21,10 +21,8 @@ check-web-builder: build/rustv0
 	rustc --edition=2024 --test build/test-web-builder.rs -o build/test-web-builder
 	build/test-web-builder
 
-check-docs: docs compiler check-web-builder
+check-docs: docs compiler check-web-builder check-render-spans
 	python3 tools/target_matrix.py --playground build/site/compiled/playground.json
-	rustc --edition=2021 --test tests/programs/lantern/polygons.rs -o build/test-polygons
-	build/test-polygons
 	python3 tests/sdk/docs_read.py
 	node tests/browser/sprites.cjs
 	node tests/browser/tiles.cjs

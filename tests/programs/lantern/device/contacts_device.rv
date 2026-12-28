@@ -1,9 +1,11 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Feed the installed SDL queue, then check the game callback and replay.
 //! Run in its own process. SDL and lantern.run both expect the main thread.
 use rustv_visual::{rv_Frame, rv_Input, rv_contacts, rv_gesture, rv_run, rv_window};
 use sdl3_sys::{events::*, pen::*, stdinc::SDL_free, touch::*, video::*};
 
+// Read the live logical window and its dimensions for normalized input.
 fn window() -> (SDL_WindowID, f32, f32) {
     // SAFETY: the game owns one live SDL window for the entire callback.
     unsafe {
@@ -19,14 +21,16 @@ fn window() -> (SDL_WindowID, f32, f32) {
     }
 }
 
-fn push(mut e: SDL_Event) {
+// Queue a copied device event for the next SDL pump.
+fn push(mut SDL_Event e) {
     // SAFETY: all event constructors below match their tagged union field
     // and SDL_PushEvent copies the event before this stack frame goes away.
     assert!(unsafe { SDL_PushEvent(&mut e) });
 }
 
-fn focus(id: SDL_WindowID, kind: SDL_EventType) {
-    push(SDL_Event {
+// Change focus on the selected window through the SDL queue.
+fn focus(SDL_WindowID id, SDL_EventType kind) {
+    r#push(SDL_Event {
         window: SDL_WindowEvent {
             r#type: kind,
             windowID: id,
@@ -35,8 +39,9 @@ fn focus(id: SDL_WindowID, kind: SDL_EventType) {
     });
 }
 
-fn touch(which: SDL_WindowID, kind: SDL_EventType, device: SDL_TouchID, x: f32, y: f32) {
-    push(SDL_Event {
+// Inject a finger sample for the given touch device and window.
+fn touch(SDL_WindowID which, SDL_EventType kind, SDL_TouchID device, f32 x, f32 y) {
+    r#push(SDL_Event {
         tfinger: SDL_TouchFingerEvent {
             r#type: kind,
             windowID: which,
@@ -50,9 +55,10 @@ fn touch(which: SDL_WindowID, kind: SDL_EventType, device: SDL_TouchID, x: f32, 
     });
 }
 
-async fn update(_: rv_Frame, event: rv_Input, replay: bool) -> Result<Option<bool>, String> {
-    let points = rv_contacts(event.clone()).await;
-    let gesture = rv_gesture(event.clone()).await;
+// Compare each recorded or replayed frame with the expected contact and gesture state.
+async fn update(rv_Frame _, rv_Input event, bool replay) -> result<option<bool>, text> {
+    let points = await_rust(rv_contacts(event.clone()));
+    let gesture = await_rust(rv_gesture(event.clone()));
     let (win, w, h) = window();
     let pen = SDL_PenID(40001);
     let state = SDL_PenInputFlags(
@@ -127,7 +133,7 @@ async fn update(_: rv_Frame, event: rv_Input, replay: bool) -> Result<Option<boo
                     (SDL_PEN_AXIS_XTILT, -35.0),
                     (SDL_PEN_AXIS_YTILT, 18.0),
                 ] {
-                    push(SDL_Event {
+                    r#push(SDL_Event {
                         paxis: SDL_PenAxisEvent {
                             r#type: SDL_EVENT_PEN_AXIS,
                             windowID: win,
@@ -140,7 +146,7 @@ async fn update(_: rv_Frame, event: rv_Input, replay: bool) -> Result<Option<boo
                         },
                     });
                 }
-                push(SDL_Event {
+                r#push(SDL_Event {
                     ptouch: SDL_PenTouchEvent {
                         r#type: SDL_EVENT_PEN_DOWN,
                         windowID: win,
@@ -164,7 +170,7 @@ async fn update(_: rv_Frame, event: rv_Input, replay: bool) -> Result<Option<boo
             assert_eq!((p.p_pressure, p.p_tilt_x, p.p_tilt_y), (0.75, -35.0, 18.0));
             assert!(p.p_kind == "pen" && p.p_eraser && p.p_barrel && p.p_pressed);
             if !replay {
-                push(SDL_Event {
+                r#push(SDL_Event {
                     pmotion: SDL_PenMotionEvent {
                         r#type: SDL_EVENT_PEN_MOTION,
                         windowID: win,
@@ -182,7 +188,7 @@ async fn update(_: rv_Frame, event: rv_Input, replay: bool) -> Result<Option<boo
             assert_eq!((gesture.p_dx, gesture.p_dy), (40.0, 22.5));
             assert!(!points.element(0).p_pressed);
             if !replay {
-                push(SDL_Event {
+                r#push(SDL_Event {
                     pproximity: SDL_PenProximityEvent {
                         r#type: SDL_EVENT_PEN_PROXIMITY_OUT,
                         windowID: win,
@@ -235,18 +241,19 @@ async fn update(_: rv_Frame, event: rv_Input, replay: bool) -> Result<Option<boo
             }
         }
         10 => {}
-        11 => return Ok(None),
+        11 => return ok(none()),
         _ => panic!("unexpected frame"),
     }
-    Ok(Some(replay))
+    ok(some(replay))
 }
 
+// Start a separate event loop for recording or replay under the dummy driver.
 fn main() {
     rustv_std::block_on(async {
-        let mut config = rv_window("Contact test".into(), 160, 90).await;
+        let mut config = await_rust(rv_window("Contact test".into(), 160, 90));
         config.p_scale = 3;
-        let play = std::env::var_os("RUSTV_LANTERN_REPLAY").is_some();
-        rv_run(config, play, update).await.unwrap();
+        let play = is_some(std::env::var_os("RUSTV_LANTERN_REPLAY"));
+        await_rust(rv_run(config, play, update)).unwrap();
         println!("Lantern contact checks passed (replay={play})");
     });
 }

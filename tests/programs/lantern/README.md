@@ -1,5 +1,9 @@
 # Lantern host programs
 
+[Renderer and input fixtures](device/README.md) compare SDK output with
+independent pixel calculations, SDL device events and recorded input.
+Use `make check-render-fixtures` for the offline rendering tests.
+
 [`developer.rv`](developer.rv) verifies a local revision and a saved
 signature, checks pixels and compiles UEFI and Uno images. Run
 `make check-developer-lantern` from a Git checkout with a commit.

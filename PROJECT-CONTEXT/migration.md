@@ -379,7 +379,7 @@ commit a prefix and integer writes require the full width. A failed
 audio push preserves the phase and tail in `core/sdl/sdl_audio_stream.rv`.
 Sprite copies request only the visible rectangles. The same mesh and
 palette checks apply to Lantern's ARGB tiles and browser RGBA buffers.
-Run `make check-standard` for the SDL tests, `tests/programs/lantern/mesh.rs` and the
+Run `make check-standard` for the SDL tests, `tests/programs/lantern/device/mesh.rv` and the
 other standard modules. Compare `tests/programs/media/sdl.rv`, `tests/programs/media/sdl_time.rv`,
 `tests/programs/media/sdl_pixels.rv` and `tests/programs/media/sdl_streams.rv` with the web targets.
 Keep each program under the 32 KiB playground source limit.

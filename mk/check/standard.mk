@@ -58,7 +58,7 @@ check-watch-events: compiler
 	build/test-watch-events
 
 .PHONY: check-standard check-interop
-check-standard: compiler check-serde-sdk build/rustv0 build/rustv2 build/sdl_slices.rs check-audio-device check-parquet-host check-watch-events
+check-standard: compiler check-serde-sdk build/rustv0 build/rustv2 check-render-slices check-audio-device check-parquet-host check-watch-events
 	python3 tests/stages/seeded.py
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/compression.rv
 	@set -eu; for stage in 0 1; do \
@@ -111,8 +111,6 @@ check-standard: compiler check-serde-sdk build/rustv0 build/rustv2 build/sdl_sli
 	build/test-streams
 	build/rustv1 build tests/programs/media/sdl_time.rv -o build/test-sdl-time
 	build/test-sdl-time
-	rustc --edition=2021 --test tests/programs/lantern/mesh.rs -o build/test-mesh
-	build/test-mesh
 	rustc --edition=2021 --test tests/programs/media/stamp.rs $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib -o build/test-stamp
 	build/test-stamp
 	rustc --edition=2021 --test tests/programs/storage/native_paths.rs $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib -o build/test-native-paths

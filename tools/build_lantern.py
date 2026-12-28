@@ -383,7 +383,7 @@ def test_contacts(sdk, visual, work):
         "rustc", "--edition=2021", "-L", visual, "-L", sdk, "-L", sdk / "stdlib-deps",
         "--extern", f"rustv_visual={visual / 'librustv_visual.rlib'}",
         "--extern", f"rustv_std={sdk / 'librustv_std.rlib'}",
-        "--extern", f"sdl3_sys={sdl}", ROOT / "tests/programs/lantern/contacts_device.rs", "-o", app,
+        "--extern", f"sdl3_sys={sdl}", BUILD / "tests/lantern/contacts_device.rs", "-o", app,
     ], check=True, cwd=ROOT)
     env = {k: v for k, v in os.environ.items() if not k.startswith("RUSTV_LANTERN_")}
     env.update(SDL_VIDEO_DRIVER="dummy", SDL_AUDIO_DRIVER="dummy")

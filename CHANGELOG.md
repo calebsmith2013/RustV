@@ -257,6 +257,7 @@
 
 ### Changed
 
+- Run `make check-render-fixtures` to check Lantern polygon spans, mesh sampling, blending and pixel conversions without Cargo. The renderer and contact fixtures now use native RustV. The polygon tests check clipped adjacent triangles for overlapping or missing pixels.
 - Desktop and browser builds use one RustV implementation for RGBA conversion, pixel access and sprite regions. A cropped update copies shared planes only after checking the rectangle and byte count.
 
 - PNG textures and embedded model images use the same RustV scanline and DEFLATE readers as `std raster`. The texture writer emits the same bytes directly into the final output buffer. [Texture tests](tests/contracts/stdlib/texture_planes.rv) check alpha, rectangle edits and renderer byte order. PNG trials compare every output byte across the 65,535-byte block boundary. The RustV PPM reader decodes text samples in place and preserves a binary image’s first pixel even when it starts with whitespace or a hash.

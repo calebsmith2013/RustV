@@ -1,8 +1,10 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! The SDL differential tests cover integer rasterization. Here we check
 //! the SDK's float rounding, scratch packing, colors and work limits.
 use super::{plane, rustv::*};
 
+// Describe native RGBA byte order using the corresponding packed pixel format.
 fn format() -> [u8; 32] {
     let id = if cfg!(target_endian = "little") {
         0x16762004
@@ -14,17 +16,20 @@ fn format() -> [u8; 32] {
     fmt
 }
 
-fn point(x: f32, y: f32) -> Vec<u8> {
+// Serialize an unaligned floating-point pair in the SDK's native order.
+fn point(f32 x, f32 y) -> list<u8> {
     [x.to_ne_bytes(), y.to_ne_bytes()].concat()
 }
 
-fn rect(x: f32, y: f32, w: u64, h: u64) -> Vec<u8> {
+// Append width and height to a native pair of rectangle coordinates.
+fn rect(f32 x, f32 y, int w, int h) -> list<u8> {
     let mut bytes = point(x, y);
     bytes.extend(w.to_ne_bytes());
     bytes.extend(h.to_ne_bytes());
     bytes
 }
 
+// Verify that a rejected operation cannot leave a partially painted surface.
 #[test]
 fn ink_rejects_incomplete_or_over_budget_batches_atomically() {
     let fmt = format();
@@ -35,7 +40,7 @@ fn ink_rejects_incomplete_or_over_budget_batches_atomically() {
     let far = point(-16384.0, 2.0);
     let line = [far.clone(), point(16384.0, 2.0)].concat();
     for (kind, mut batch, budget, expected) in [
-        (0, vec![], 11, 4),
+        (0, list![], 11, 4),
         (1, p.repeat(4097), 8192, 1),
         (1, p.repeat(2), 1, 4),
         (2, p.clone(), 10, 1),
@@ -46,9 +51,9 @@ fn ink_rejects_incomplete_or_over_budget_batches_atomically() {
         (3, [r.clone(), rect(0.0, 0.0, 5, u64::MAX)].concat(), 100, 3),
         (3, [r.clone(), rect(0.0, 0.0, 16385, 0)].concat(), 100, 3),
         (3, r.repeat(2), 23, 4),
-        (1, vec![0; 9], 10, 1),
-        (3, vec![0; 32], 10, 1),
-        (4, vec![], 10, 7),
+        (1, list![0; 9], 10, 1),
+        (3, list![0; 32], 10, 1),
+        (4, list![], 10, 7),
     ] {
         let code = rv_ink_draw(
             &mut data, page, &fmt, &mut batch, kind, 0xff804020, b"blend", budget,
@@ -96,7 +101,8 @@ fn ink_rejects_incomplete_or_over_budget_batches_atomically() {
     assert_eq!(data[48..], [0xa5; 7]);
 }
 
-fn mix(pixel: &mut [u8], ink: [u8; 4], mode: &str) {
+// Blend one pixel independently of the SDK rasterizer.
+fn mix(&mut [u8] pixel, [u8; 4] ink, &str mode) {
     let a = u32::from(ink[3]);
     for i in 0..4 {
         let src = u32::from(ink[i]);
@@ -118,6 +124,7 @@ fn mix(pixel: &mut [u8], ink: [u8; 4], mode: &str) {
     }
 }
 
+// Compare clipped primitives and each blend mode against a pixel-by-pixel reference.
 #[test]
 fn ink_matches_clipped_box_and_dot_sampler() {
     let modes = [
@@ -142,9 +149,9 @@ fn ink_matches_clipped_box_and_dot_sampler() {
     let mut reference = page;
     for round in 0..4096 {
         let color = std::array::from_fn(|_| pick(256) as u8);
-        let mode = modes[round % modes.len()];
+        let mode = modes[round % len(modes)];
         let kind = if round % 2 == 0 { 1 } else { 3 };
-        let mut batch = vec![];
+        let mut batch = list![];
         let mut visible = 0;
         for _ in 0..7 {
             let (x, y) = (pick(47) as f32 / 4.0 - 3.0, pick(45) as f32 / 4.0 - 3.0);

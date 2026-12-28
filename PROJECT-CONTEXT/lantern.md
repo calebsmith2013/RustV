@@ -1,5 +1,16 @@
 # Lantern in RustV
 
+## Renderer and device checks
+
+`mk/playground.mk` lowers five native RustV fixtures from
+`tests/programs/lantern/device/`. Preserve their sibling modules and
+paths to generated renderer sources from `build/tests/lantern/`.
+`make check-render-fixtures` checks SDL slices and polygon fills without
+a game kit. The rectangle test covers both diagonals and every pair of
+ordered bounds on each of two nine-coordinate grids. Keep the translated
+contact probe in `lantern-bindings` for record and replay in
+`tools/build_lantern.py`. Run `make check-lantern` for that check.
+
 ## Standalone game builds
 
 `make developer-lantern` selects the Linux service and Git libraries,

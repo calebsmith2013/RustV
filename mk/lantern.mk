@@ -13,7 +13,7 @@ compiler-lantern-direct: direct-sdk
 compiler-lantern-serde: serde-sdk
 # A verified SDK refresh only needs the generated engine inputs. Keep
 # that list here so every installer follows additions to native/visual.
-lantern-bindings: build/sound.rs build/light_pass.rs build/lantern_api.rs $(VISUAL_MODULES)
+lantern-bindings: build/sound.rs build/light_pass.rs build/lantern_api.rs $(VISUAL_MODULES) $(LANTERN_TESTS)/contacts_device.rs
 compiler-lantern compiler-lantern-direct compiler-lantern-serde: lantern-bindings \
     tools/build_lantern.py tools/rustv_sdl.py tools/game_sources.py stdlib/lantern.lock \
     stdlib/sdl.lock
