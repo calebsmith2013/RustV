@@ -1,5 +1,6 @@
 """Exercise native PNG decoding with independently constructed images."""
 import binascii
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -28,9 +29,11 @@ def fixture(color, samples, **kwargs):
     return b"\x89PNG\r\n\x1a\n" + b"".join(fields)
 
 
-with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+subprocess.run(["make", "-s", "build/texture_png.rs", "build/runtime_png_adapter.rs"], cwd=ROOT, check=True)
+with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
     exe = Path(tmp) / "decode"
-    subprocess.run(["rustc", "--edition=2021", ROOT / "tests/programs/media/png_decode.rs", "-o", exe], check=True)
+    subprocess.run(["rustc", "--edition=2021", ROOT / "tests/programs/media/png_decode.rs", "-o", exe],
+                   env=dict(os.environ, RUSTV_CORE_DIR=str(ROOT / "build")), check=True)
     cases = [
         (0, b"ab", dict(alpha=b"\0b", level=0), b"aaa\xffbbb\0"),
         (2, b"abcdef", dict(alpha=b"\0d\0e\0f", strategy=zlib.Z_FIXED), b"abc\xffdef\0"),
@@ -114,3 +117,60 @@ with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
                     data = b"\x89PNG\r\n\x1a\n" + b"".join(fields)
                     assert subprocess.check_output([exe], input=data) == expected, (color,depth,width,interlace)
     print("60 depth, color, size, and interlace combinations matched the expected RGBA bytes")
+
+
+    # Compare the entire texture writer with an independent unfiltered,
+    # stored-block encoder, including a block ending inside a pixel.
+    def stored(head, rows):
+        output = bytearray(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", b"\x78\x01"))
+        for start in range(0, len(rows), 65535):
+            block = rows[start:start+65535]
+            n = len(block)
+            body = struct.pack("<BHH", start + n == len(rows), n, n ^ 65535) + block
+            output.extend(chunk(b"IDAT", body))
+        output.extend(chunk(b"IDAT", struct.pack(">I", zlib.adler32(rows))))
+        output.extend(chunk(b"IEND", b""))
+        return bytes(output)
+
+    for channels, w, h in [(3, 28, 770), (3, 28, 771), (3, 28, 772),
+                           (4, 64, 254), (4, 64, 255), (4, 64, 256), (4, 16384, 4)]:
+        kind = 2 if channels == 3 else 6
+        head = struct.pack(">IIBBBBB", w, h, 8, kind, 0, 0, 0)
+        rows = b"".join(b"\0" + bytes((19*x + y) % 256 for x in range(channels*w)) for y in range(h))
+        raw = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head)
+        data = raw + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+        assert subprocess.check_output([exe, "--encode"], input=data) == stored(head, rows), (channels, w, h)
+    # An all-opaque RGBA file round trips through an RGB texture.
+    opaque = fixture(6, b"abc\xffdef\xff")
+    rgb = struct.pack(">IIBBBBB", 2, 1, 8, 2, 0, 0, 0)
+    assert subprocess.check_output([exe, "--encode"], input=opaque) == stored(rgb, b"\0abcdef")
+
+    def reject(file, reason):
+        result = subprocess.run([exe], input=file, capture_output=True)
+        assert result.returncode == 1 and reason in result.stderr, (result, reason)
+
+    reject(good[1:], b"invalid PNG signature")
+    reject(good[:-1], b"truncated PNG chunk")
+    reject(good + b"x", b"unknown or invalid critical PNG chunk")
+    reject(good[:29] + bytes([good[29] ^ 1]) + good[30:], b"invalid PNG CRC")
+    reject(fixture(6, b"12345678", bad_adler=True), b"invalid zlib checksum")
+    reject(fixture(3, b"\1\0", palette=b"abc"), b"PNG palette index out of bounds")
+    for w, h in [(0, 1), (1, 16385), (16385, 1), (8192, 8193)]:
+        bad = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+        reject(good[:8] + chunk(b"IHDR", bad) + good[33:], b"invalid PNG dimensions")
+    # Valid chunk checksums let damaged compressed blocks reach the
+    # shared inflater. Keep its public texture diagnostics specific.
+    streams = {
+        "": b"truncated deflate stream",
+        "07": b"reserved deflate block",
+        "0100000000": b"invalid stored block",
+        "0300": b"incorrect deflate length",
+        "05000000": b"incomplete deflate tree",
+        "030200": b"invalid deflate copy",
+        "1b0300": b"invalid or oversized deflate output",
+        "03fe0000": b"invalid deflate distance",
+    }
+    for body, reason in streams.items():
+        stream = bytes.fromhex("7801" + body + "00000000")
+        reject(good[:33] + chunk(b"IDAT", stream) + chunk(b"IEND", b""), reason)
+    print("Stored-block boundaries, opaque textures and rejected PNG files passed")

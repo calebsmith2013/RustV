@@ -22,7 +22,8 @@ fn _peek(native.View src, int pos) -> int {
 }
 
 // Validate code lengths and populate the short-code lookup and longer Huffman entries.
-fn _tree(native.Buffer tree, native.View lengths, bool distance, bool alphabet) -> bool {
+// Zero is success. Distinguish oversubscribed and incomplete trees.
+fn _tree(native.Buffer tree, native.View lengths, bool distance, bool alphabet) -> int {
     // [0,1024) holds 512 packed (symbol, width) pairs. At 1024 are
     // 16 rows of (count, first code, first symbol, next slot). At
     // 1152 are the symbols ordered by code length, then symbol number.
@@ -38,14 +39,14 @@ fn _tree(native.Buffer tree, native.View lengths, bool distance, bool alphabet) 
         }
     }
     // A block with literals only may omit all distance codes.
-    if used == 0 { return distance; }
+    if used == 0 { return if distance { 0 } else { 3 }; }
     let mut first = 0;
     let mut slots = 0;
     for width in 1..16 {
         let base = 1024 + width * 8;
         let count = native.u16(table, base);
         first *= 2;
-        if first + count > (1 << width) { return false; }
+        if first + count > (1 << width) { return 2; }
         native.put_u16(tree, base + 2, first);
         native.put_u16(tree, base + 4, slots);
         first += count;
@@ -54,7 +55,7 @@ fn _tree(native.Buffer tree, native.View lengths, bool distance, bool alphabet) 
     // Incomplete trees are invalid except for a single one-bit code
     // in the literal or distance alphabet.
     if first != 32768 && (alphabet || used != 1 || native.u16(table, 1032) != 1) {
-        return false;
+        return 3;
     }
     for symbol in 0..native.length(lengths) {
         let width = native.u8(lengths, symbol);
@@ -73,7 +74,7 @@ fn _tree(native.Buffer tree, native.View lengths, bool distance, bool alphabet) 
             native.put_u16(tree, 1152 + 2 * (native.u16(table, base + 4) + slot), symbol);
         }
     }
-    return true;
+    return 0;
 }
 
 // Decode a symbol and its bit width together, returning zero for an unassigned code.
@@ -100,19 +101,18 @@ fn _length_order(int i) -> int {
     return if (i & 1) == 0 { 6 + i / 2 } else { (19 - i) / 2 };
 }
 
-// The first tree starts after the three-bit block header. Positions
-// zero and one can therefore report invalid and incomplete trees.
+// Preserve the reason for a malformed dynamic tree alongside truncation.
 fn _dynamic(native.View src, mut int pos, native.Buffer sizes,
-            native.Buffer literal, native.Buffer distance) -> int {
+            native.Buffer literal, native.Buffer distance) -> result<int,int> {
     let bits = _peek(src, pos);
     let n = 257 + (bits & 31);
     let m = 1 + ((bits >> 5) & 31);
     let codes = 4 + ((bits >> 10) & 15);
     pos += 14;
     let end = 8 * native.length(src);
-    if pos > end { return 1; }
-    if n > 286 { return 0; }
-    if pos + 3 * codes > end { return 1; }
+    if pos > end { return err(1); }
+    if n > 286 { return err(5); }
+    if pos + 3 * codes > end { return err(1); }
 
     // Borrow the first tree for the alphabet of code lengths. Repeat
     // codes can span the boundary between literal and distance lengths.
@@ -122,20 +122,21 @@ fn _dynamic(native.View src, mut int pos, native.Buffer sizes,
         pos += 3;
     }
     let lengths = native.view(sizes);
-    if !_tree(literal, native.slice(lengths, 0, 19), false, true) { return 0; }
+    let alphabet = _tree(literal, native.slice(lengths, 0, 19), false, true);
+    if alphabet != 0 { return err(alphabet); }
     let mut index = 0;
     let mut previous = 0;
     while index < n + m {
-        if pos >= end { return 1; }
+        if pos >= end { return err(1); }
         let pair = _symbol(native.view(literal), _peek(src, pos));
-        if pair == 0 { return 0; }
+        if pair == 0 { return err(4); }
         pos += pair & 15;
         let symbol = pair >> 4;
         let mut count = 1;
         if symbol <= 15 {
             previous = symbol;
         } else if symbol == 16 {
-            if index == 0 { return 0; }
+            if index == 0 { return err(6); }
             count = 3 + (_peek(src, pos) & 3);
             pos += 2;
         } else if symbol == 17 {
@@ -147,15 +148,17 @@ fn _dynamic(native.View src, mut int pos, native.Buffer sizes,
             count = 11 + (_peek(src, pos) & 127);
             pos += 7;
         }
-        if pos > end { return 1; }
-        if count > n + m - index { return 0; }
+        if pos > end { return err(1); }
+        if count > n + m - index { return err(7); }
         native.fill_u8(sizes, index, count, previous);
         index += count;
     }
-    if native.u8(lengths, 256) == 0 ||
-       !_tree(literal, native.slice(lengths, 0, n), false, false) ||
-       !_tree(distance, native.slice(lengths, n, m), true, false) { return 0; }
-    return pos;
+    if native.u8(lengths, 256) == 0 { return err(8); }
+    let symbols = _tree(literal, native.slice(lengths, 0, n), false, false);
+    if symbols != 0 { return err(symbols); }
+    let offsets = _tree(distance, native.slice(lengths, n, m), true, false);
+    if offsets != 0 { return err(offsets); }
+    return ok(pos);
 }
 
 // Build the specified fixed literal, length and distance decoding tables.
@@ -192,30 +195,38 @@ copy struct InflateResult(int status, int end, int written);
 
 // Report an incomplete input stream with no successful result.
 fn _truncated() -> InflateResult { return InflateResult(5, 0, 0); }
-// Report an invalid DEFLATE stream.
-fn _broken() -> InflateResult { return InflateResult(1, 0, 0); }
-// Report that expansion would exceed the output limit.
-fn _over_limit() -> InflateResult { return InflateResult(2, 0, 0); }
+// The public codec keeps its three fields and status codes. Images also
+// distinguish malformed codes, invalid distances and size mismatches.
+// Keep the reason numeric so the freestanding decoder needs no strings.
+// Reasons 1 to 8 identify truncation and tree errors. Reasons 9 to 13
+// cover stored blocks, distances, copies, output and reserved headers.
+// The texture reader maps these values to text after PNG adds 32.
+copy struct _InflateStep(int status, int end, int written, int reason);
+
+// Stop without publishing a partial length or an input offset.
+fn _inflate_failure(int status, int reason) -> _InflateStep {
+    _InflateStep(status, 0, 0, reason)
+}
 
 // Decode literals, length and distance pairs and the end marker of a Huffman-coded block.
 fn _coded(native.View src, mut int pos, int origin, mut int written, int limit, int window,
-          native.Buffer output, native.View literal, native.View distance) -> InflateResult {
+          native.Buffer output, native.View literal, native.View distance) -> _InflateStep {
     let end = 8 * native.length(src);
     let capacity = native.capacity(output);
     while pos < end {
         let pair = _symbol(literal, _peek(src, pos));
-        if pair == 0 { return _broken(); }
+        if pair == 0 { return _inflate_failure(1,if end-pos<15 { 1 } else { 4 }); }
         pos += pair & 15;
-        if pos > end { return _truncated(); }
+        if pos > end { return _inflate_failure(5,1); }
         let symbol = pair >> 4;
         if symbol < 256 {
-            if written == limit { return _over_limit(); }
+            if written == limit { return _inflate_failure(2,12); }
             if written < capacity { native.put_u8(output, written, symbol); }
             written += 1;
             continue;
         }
-        if symbol == 256 { return InflateResult(0, pos, written); }
-        if symbol > 285 { return _broken(); }
+        if symbol == 256 { return _InflateStep(0, pos, written, 0); }
+        if symbol > 285 { return _inflate_failure(1,12); }
 
         let mut length = symbol - 254;
         if symbol == 285 {
@@ -226,12 +237,12 @@ fn _coded(native.View src, mut int pos, int origin, mut int written, int limit, 
             length = 3 + base + (_peek(src, pos) & ((1 << width) - 1));
             pos += width;
         }
-        if pos >= end { return _truncated(); }
+        if pos >= end { return _inflate_failure(5,1); }
         let back = _symbol(distance, _peek(src, pos));
-        if back == 0 { return _broken(); }
+        if back == 0 { return _inflate_failure(1,if end-pos<15 { 1 } else { 4 }); }
         pos += back & 15;
         let code = back >> 4;
-        if code > 29 { return _broken(); }
+        if code > 29 { return _inflate_failure(1,if pos>end { 1 } else { 10 }); }
         let mut age = code + 1;
         if code >= 4 {
             let width = (code >> 1) - 1;
@@ -239,30 +250,31 @@ fn _coded(native.View src, mut int pos, int origin, mut int written, int limit, 
             age = 1 + base + (_peek(src, pos) & ((1 << width) - 1));
             pos += width;
         }
-        if pos > end { return _truncated(); }
-        if age > window || age > written - origin { return _broken(); }
-        if length > limit - written { return _over_limit(); }
+        if pos > end { return _inflate_failure(5,1); }
+        if age > window || age > written - origin { return _inflate_failure(1,11); }
+        if length > limit - written { return _inflate_failure(2,11); }
         if written + length <= capacity { _expand(output, written, age, length); }
         written += length;
     }
-    return _truncated();
+    return _inflate_failure(5,1);
 }
 
 // Inflate a raw DEFLATE stream from the selected input offset within the supplied output and
 // workspace.
 export fn inflate(native.View src, int start, int origin, int limit,
                   native.Buffer output, native.Buffer work) -> InflateResult {
-    _inflate_window(src,start,origin,limit,32768,output,work)
+    let step = _inflate_window(src,start,origin,limit,32768,output,work);
+    InflateResult(step.status,step.end,step.written)
 }
 
 // A zlib header can advertise less history than raw DEFLATE permits.
 // Apply the same distance bound when counting and when copying bytes.
 fn _inflate_window(native.View src, int start, int origin, int limit, int window,
-                   native.Buffer output, native.Buffer work) -> InflateResult {
+                   native.Buffer output, native.Buffer work) -> _InflateStep {
     let size = native.length(src);
-    if start >= size { return _truncated(); }
+    if start >= size { return _inflate_failure(5,1); }
     if origin > limit || size > 0x1fffffffffffffff ||
-       native.capacity(work) < inflate_workspace() { return _broken(); }
+       native.capacity(work) < inflate_workspace() { return _inflate_failure(1,0); }
     let mut pos = start * 8;
     let mut written = origin;
     let sizes = native.region(work, 0, 320);
@@ -273,19 +285,19 @@ fn _inflate_window(native.View src, int start, int origin, int limit, int window
         let header = _peek(src, pos);
         let kind = (header >> 1) & 3;
         pos += 3;
-        if kind == 3 { return _broken(); }
+        if kind == 3 { return _inflate_failure(1,13); }
         // In the fixed alphabet symbol 256 is seven zero bits. Empty
         // blocks need no lookup tables. Preserve the next header's bits.
         if kind == 1 && (header & 0x3f8) == 0 {
             pos += 7;
-            if pos > 8 * size { return _truncated(); }
+            if pos > 8 * size { return _inflate_failure(5,1); }
         } else if kind == 0 {
             let at = (pos + 7) / 8;
             let count = _read16(src, at);
-            if at + 4 > size { return _truncated(); }
-            if (count ^ _read16(src, at + 2)) != 65535 { return _broken(); }
-            if at + 4 + count > size { return _truncated(); }
-            if count > limit - written { return _over_limit(); }
+            if at + 4 > size { return _inflate_failure(5,1); }
+            if (count ^ _read16(src, at + 2)) != 65535 { return _inflate_failure(1,9); }
+            if at + 4 + count > size { return _inflate_failure(5,if count>limit-written { 9 } else { 1 }); }
+            if count > limit - written { return _inflate_failure(2,9); }
             if written + count <= native.capacity(output) {
                 native.copy(output, written, src, at + 4, count);
             }
@@ -294,9 +306,10 @@ fn _inflate_window(native.View src, int start, int origin, int limit, int window
         } else {
             if kind == 2 {
                 fixed = false;
-                pos = _dynamic(src, pos, sizes, literal, distance);
-                if pos == 0 { return _broken(); }
-                if pos == 1 { return _truncated(); }
+                pos = match _dynamic(src, pos, sizes, literal, distance) {
+                    ok(bit) { bit }
+                    err(reason) { return _inflate_failure(if reason==1 { 5 } else { 1 },reason); }
+                };
             } else if !fixed {
                 _fixed_trees(sizes, literal, distance);
                 fixed = true;
@@ -307,7 +320,7 @@ fn _inflate_window(native.View src, int start, int origin, int limit, int window
             pos = decoded.end;
             written = decoded.written;
         }
-        if (header & 1) != 0 { return InflateResult(0, (pos + 7) / 8, written); }
+        if (header & 1) != 0 { return _InflateStep(0, (pos + 7) / 8, written, 0); }
     }
-    return _truncated();
+    return _inflate_failure(5,1);
 }

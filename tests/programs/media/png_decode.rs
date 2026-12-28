@@ -3,8 +3,7 @@
 #![allow(dead_code)]
 include!("../../../bootstrap/runtime.rs");
 include!("../../../bootstrap/texture.rs");
-include!("../../../bootstrap/inflate.rs");
-include!("../../../bootstrap/png.rs");
+include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_png_adapter.rs"));
 
 fn main() -> Result<(), String> {
     use std::io::Write;

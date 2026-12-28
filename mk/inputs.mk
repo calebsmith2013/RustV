@@ -166,7 +166,7 @@ SYSTEM_BINDINGS := build/rustv_sys.rs $(addprefix build/rustv_sys_,$(addsuffix .
 
 # Track only the bootstrap files included by native_runtime.rs and runtime.rs.
 # A frontend edit still regenerates the RustV modules below.
-RUNTIME_SOURCES := $(addprefix bootstrap/,native_runtime.rs runtime.rs snapshot_file.rs system.rs texture.rs inflate.rs png.rs \
+RUNTIME_SOURCES := $(addprefix bootstrap/,native_runtime.rs runtime.rs snapshot_file.rs system.rs texture.rs \
     seed_executor.rs scalar.rs pure.rs value_types.rs map_serde.rs collections.rs sets.rs maps.rs slices.rs \
     sorting.rs exit_status.rs)
 SDK_INPUTS := $(RUNTIME_SOURCES) $(wildcard stdlib/packages/*/Cargo.toml \

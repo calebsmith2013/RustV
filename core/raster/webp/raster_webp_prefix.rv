@@ -23,7 +23,7 @@ fn _wl_table(native.Buffer table, native.View sizes) -> result<unit,int> {
         native.put_u32(table, 0, 1 + last);
     } else {
         native.put_u32(table, 0, 0);
-        if !_tree(native.region(table, 4, native.capacity(table) - 4), sizes, false, true) {
+        if _tree(native.region(table, 4, native.capacity(table) - 4), sizes, false, true) != 0 {
             return err(71);
         }
     }

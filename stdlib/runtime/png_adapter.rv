@@ -1,0 +1,69 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Own the channel allocations while RustV validates and converts the file.
+mod png {
+    use super::Image;
+    use std::sync::Arc;
+
+    #[allow(unused, nonstandard_style)]
+    mod codec {
+        include!(concat!(env!("RUSTV_CORE_DIR"), "/texture_png.rs"));
+    }
+
+    use codec::native::{Buffer, View};
+
+    // Refuse sizes that do not fit this target before reserving memory.
+    fn storage(int size) -> result<Vec<u8>, text> {
+        let n = usize::try_from(size).map_err(|_| "PNG buffer too large")?;
+        let mut data = Vec::new();
+        data.try_reserve_exact(n).map_err(|_| "PNG buffer too large")?;
+        data.resize(n,0);
+        ok(data)
+    }
+
+    // Lend the file and three disjoint allocations to the shared decoder.
+    pub fn decode(&[u8] data) -> result<Image, text> {
+        let source = View::Read(data);
+        let layout = codec::rv_texture_layout(source)?;
+        let mut pixels = storage(layout.p_rgba)?;
+        let mut alpha = storage(layout.p_alpha)?;
+        let mut work = storage(layout.p_scratch)?;
+        let keep = codec::rv_texture_pixels(source,layout,Buffer::new(&mut pixels),
+            Buffer::new(&mut alpha),Buffer::new(&mut work))?;
+        drop(work);
+        let width = layout.p_info.p_w as usize;
+        let height = layout.p_info.p_h as usize;
+        pixels.truncate(width*height*3);
+        if !keep { alpha.clear(); }
+        ok(Image { width,height,rgb: Arc::from(pixels),alpha: Arc::from(alpha) })
+    }
+
+    // Copy the checked image into precisely the number of bytes encoded.
+    pub fn encode(&Image image) -> Vec<u8> {
+        let (w,h) = (image.width as int,image.height as int);
+        let size = codec::rv_texture_encoded_size(w,h,!image.alpha.is_empty());
+        let mut data = storage(size).expect("PNG buffer too large");
+        let used = codec::rv_texture_encode(w,h,View::Read(&image.rgb),View::Read(&image.alpha),
+                                             Buffer::new(&mut data));
+        assert_eq!(used,size,"invalid texture planes");
+        data
+    }
+}
+
+// Load and decode on a worker to keep file access off the executor.
+pub async fn rv_load_png(text path) -> Image {
+    worker(move || {
+        let bytes = read_asset_file(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        png::decode(&bytes).unwrap_or_else(|e| panic!("{path}: {e}"))
+    }).await
+}
+
+// Publish the final file as a shared byte buffer.
+pub async fn rv_encode_png(Image image) -> Arc<[u8]> {
+    worker(move || Arc::from(png::encode(&image))).await
+}
+
+// Decode an in-memory texture without copying the input bytes.
+pub async fn rv_decode_png(Arc<[u8]> data) -> result<Image, text> {
+    worker(move || png::decode(&data)).await
+}

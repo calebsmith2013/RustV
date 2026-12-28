@@ -10,6 +10,7 @@ host fn pixel_limit() -> int;
 
 // Restore the hosted decoder's diagnostics for PNG and EXR callers.
 fn _png_message(int code) -> text {
+    if code>=32 { return "invalid compressed image data"; }
     match code {
         1 { "invalid PNG header" }
         2 { "invalid PNG header checksum" }

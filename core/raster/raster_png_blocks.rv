@@ -53,7 +53,12 @@ fn _png_header(native.View data, int pixel_limit, bool high_byte) -> result<_Png
 
 // Inspect PNG chunks to collect the image layout and decoding metadata.
 fn _png_info(native.View data, int pixel_limit, bool high_byte) -> result<_Png,int> {
-    let mut info = _png_header(data, pixel_limit, high_byte)?;
+    _png_chunks(data,_png_header(data,pixel_limit,high_byte)?,false)
+}
+
+// Raster readers may see a PNG embedded in a larger file. Texture
+// loaders pass a complete file and require IEND to be the final chunk.
+fn _png_chunks(native.View data, mut _Png info, bool texture) -> result<_Png,int> {
     let size = native.length(data);
     let mut pos = 33;
     let mut finished = false;
@@ -69,7 +74,7 @@ fn _png_info(native.View data, int pixel_limit, bool high_byte) -> result<_Png,i
         match tag {
             // PLTE
             0x504c5445 {
-                if info.first != 0 || info.palette != 0 || info.alpha != 0 ||
+                if info.first != 0 || info.palette != 0 || (!texture && info.alpha != 0) ||
                     info.kind == 0 || info.kind == 4 || n == 0 || n % 3 != 0 || n > 768 ||
                     (info.kind == 3 && n / 3 > (1 << info.depth)) {
                     return err(9);
@@ -98,10 +103,12 @@ fn _png_info(native.View data, int pixel_limit, bool high_byte) -> result<_Png,i
             }
             // IEND
             0x49454e44 {
-                if info.packed < 6 || n != 0 { return err(12); }
+                if n != 0 || info.first == 0 || (texture && pos + 12 != size) ||
+                   (!texture && info.packed < 6) { return err(12); }
                 return ok(info);
             }
             _ {
+                if texture && tag == 0x49484452 { return err(1); }
                 if (tag & 0x20000000) == 0 { return err(13); }
             }
         }
@@ -261,9 +268,9 @@ fn _png_inflate(native.View compressed, native.Buffer raw, native.Buffer table) 
     let length = native.capacity(raw);
     let window = 1 << (8 + (header >> 12));
     let stream = _inflate_window(native.slice(compressed, 0, size - 4), 2, 0, length, window, raw, table);
-    if stream.status != 0 || stream.written != length || stream.end != size - 4 {
-        return err(19);
-    }
+    // Leave codes below 32 for PNG container and pixel diagnostics.
+    if stream.status != 0 { return err(32+stream.reason); }
+    if stream.written != length || stream.end != size - 4 { return err(46); }
     if native.adler32(native.view(raw)) != _be32(compressed, size - 4) {
         return err(20);
     }

@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Texture loading uses high-byte 16-bit conversion and requires a whole
+// PNG file. Embedded textures pass just the bytes of their GLB view.
+use native;
+
+// Keep texture diagnostics separate from those of std raster.
+fn _texture_error(int code) -> text {
+    match code {
+        1 { "invalid PNG header" }
+        2 | 8 { "invalid PNG CRC" }
+        3 | 4 | 5 { "invalid PNG sample format" }
+        6 | 21 { "invalid PNG dimensions" }
+        7 { "invalid PNG chunk length" }
+        9 { "invalid PNG palette" }
+        10 { "invalid PNG transparency" }
+        11 { "invalid PNG image data order" }
+        12 | 13 { "unknown or invalid critical PNG chunk" }
+        14 { "truncated PNG chunk" }
+        15 { "invalid PNG row filter" }
+        16 { "PNG palette index out of bounds" }
+        17 | 18 { "invalid zlib header" }
+        20 { "invalid zlib checksum" }
+        33 { "truncated deflate stream" }
+        34 { "oversubscribed deflate tree" }
+        35 { "incomplete deflate tree" }
+        36 { "invalid deflate code" }
+        37 { "invalid literal count" }
+        38 { "missing previous length" }
+        39 { "invalid code length run" }
+        40 { "missing end of block" }
+        41 { "invalid stored block" }
+        42 { "invalid deflate distance" }
+        43 { "invalid deflate copy" }
+        44 { "invalid or oversized deflate output" }
+        45 { "reserved deflate block" }
+        46 { "incorrect deflate length" }
+        _ { "invalid compressed image data" }
+    }
+}
+
+// Report the first bad chunk before reading its payload as a header.
+fn _texture_header(native.View data) -> result<_Png> {
+    if !_prefix(data,hex"89504e470d0a1a0a") { return err("invalid PNG signature"); }
+    let size = native.length(data);
+    if size<20 { return err("truncated PNG chunk"); }
+    let n = _be32(data,8);
+    if n>size-20 { return err("invalid PNG chunk length"); }
+    if n!=13 || _be32(data,12)!=0x49484452 {
+        if native.crc32(native.slice(data,12,4+n))!=_be32(data,16+n) {
+            return err("invalid PNG CRC");
+        }
+        if _be32(data,12)!=0x49484452 { return err("expected PNG header"); }
+        return err("invalid PNG header");
+    }
+    let header = match _png_header(data,134217728,true) {
+        ok(value) { value }
+        err(code) { return err(_texture_error(code)); }
+    };
+    if header.w>16384 || header.h>16384 { return err("invalid PNG dimensions"); }
+    match _png_chunks(data,header,true) {
+        ok(info) { ok(info) }
+        err(code) { err(_texture_error(code)) }
+    }
+}
+
+// Compute all host allocations from one checked layout.
+copy struct TextureLayout(_Png info, int rgba, int alpha, int scratch);
+
+// Opaque color types without a transparency key never need an alpha plane.
+fn texture_layout(native.View data) -> result<TextureLayout> {
+    let info = _texture_header(data)?;
+    if info.packed<6 { return err("invalid zlib header"); }
+    let count = info.w*info.h;
+    let alpha = info.kind==4 || info.kind==6 || info.alpha!=0;
+    ok(TextureLayout(info,4*count,if alpha { count } else { 0 },_png_scratch(data,info)))
+}
+
+// Compact the RGBA buffer in place. Each four-byte store preserves byte
+// order and ends before the next source pixel. Drop the final spare byte.
+fn texture_pixels(native.View data, TextureLayout layout, native.Buffer pixels,
+                  native.Buffer alpha, native.Buffer work) -> result<bool> {
+    if native.capacity(pixels)!=layout.rgba || native.capacity(alpha)!=layout.alpha ||
+       native.capacity(work)<layout.scratch { return err("invalid PNG workspace"); }
+    let err(code) = _png_unpack(data,layout.info,pixels,work) else {
+        let bytes = native.view(pixels);
+        let mut translucent = false;
+        for i in 0..layout.rgba/4 {
+            if layout.alpha!=0 {
+                let a = native.u8(bytes,4*i+3);
+                native.put_u8(alpha,i,a);
+                if a!=255 { translucent = true; }
+            }
+            native.put_u32(pixels,3*i,native.u32(bytes,4*i));
+        }
+        return ok(translucent);
+    };
+    err(_texture_error(code))
+}

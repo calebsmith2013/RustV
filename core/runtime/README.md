@@ -1,5 +1,10 @@
 # Shared runtime support
 
+The [PNG texture reader](texture_png.rv) uses the raster decoder with
+16-bit high-byte conversion. The [writer](texture_write.rv) emits the same
+unfiltered RGB or RGBA rows in stored blocks. The [texture adapter](../../stdlib/runtime/png_adapter.rv)
+owns the file and channel buffers.
+
 The GLB reader checks [file chunks and images](glb_file.rv), validates
 [mesh accessors](glb_mesh.rv) and reads [vertex data](glb_vertex.rv)
 from the original file. The [runtime adapter](../../stdlib/runtime/glb_adapter.rv)

@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Preserve the texture format's unfiltered scanlines and stored blocks.
+// RGB and alpha are separate planes. Opaque RGB images stay three-channel.
+use native;
+
+// Count the signature and fixed chunks, and 17 extra bytes for each
+// IDAT carrying a stored block. The dimensions come from a checked image.
+fn texture_encoded_size(int width, int height, bool alpha) -> int {
+    let channels = if alpha { 4 } else { 3 };
+    let raw = height*(1+width*channels);
+    75 + raw + 17*_stored_blocks(raw)
+}
+
+// Copy a contiguous portion of a scanline without building another row.
+// A block can end inside a pixel, including just before its alpha channel.
+fn _texture_span(native.View rgb, native.View alpha, int channels, int start,
+                 native.Buffer out, int offset, int count) {
+    if channels==3 {
+        native.copy(out,offset,rgb,start,count);
+        return;
+    }
+    for i in 0..count {
+        let pixel = (start+i)>>2;
+        let channel = (start+i)&3;
+        let sample = if channel==3 { native.u8(alpha,pixel) }
+                     else { native.u8(rgb,3*pixel+channel) };
+        native.put_u8(out,offset+i,sample);
+    }
+}
+
+// Fill a single DEFLATE block, inserting the filter byte at each row.
+fn _texture_block(native.View rgb, native.View alpha, int channels, int stride,
+                  native.Buffer out, int start, int size) {
+    let mut i = 0;
+    while i<size {
+        let row = (start+i)/stride;
+        let column = (start+i)%stride;
+        if column==0 {
+            native.put_u8(out,i,0);
+            i += 1;
+        } else {
+            let n = if stride-column<size-i { stride-column } else { size-i };
+            _texture_span(rgb,alpha,channels,row*(stride-1)+column-1,out,i,n);
+            i += n;
+        }
+    }
+}
+
+// Write the texture directly into its final allocation. Checksum each
+// block before framing it, then append the cumulative Adler-32 value.
+fn texture_encode(int width, int height, native.View rgb, native.View alpha, native.Buffer out) -> int {
+    let rgba = native.length(alpha)!=0;
+    let channels = if rgba { 4 } else { 3 };
+    let stride = 1+width*channels;
+    let total = height*stride;
+    let expected = texture_encoded_size(width,height,rgba);
+    if native.capacity(out)!=expected || native.length(rgb)!=width*height*3 ||
+        (rgba && native.length(alpha)!=width*height) { return 0; }
+    native.copy(out,0,hex"89504e470d0a1a0a",0,8);
+    native.copy(out,12,b"IHDR",0,4);
+    _put32(out,16,width);
+    _put32(out,20,height);
+    native.copy(out,24,hex"0802000000",0,5);
+    if rgba { native.put_u8(out,25,6); }
+    let first = _chunk_end(out,8,13);
+    native.copy(out,first+4,hex"494441547801",0,6);
+    let mut pos = _chunk_end(out,first,2);
+    let mut cursor = 0;
+    let mut checksum = 1;
+    while cursor<total {
+        let last = total-cursor<=65535;
+        let n = if last { total-cursor } else { 65535 };
+        native.copy(out,pos+4,b"IDAT",0,4);
+        native.put_u8(out,pos+8,if last { 1 } else { 0 });
+        _little16(out,pos+9,n);
+        _little16(out,pos+11,n^65535);
+        let block = native.region(out,pos+13,n);
+        _texture_block(rgb,alpha,channels,stride,block,cursor,n);
+        checksum = native.adler32_append(checksum,native.view(block));
+        pos = _chunk_end(out,pos,n+5);
+        cursor += n;
+    }
+    native.copy(out,pos+4,b"IDAT",0,4);
+    _put32(out,pos+8,checksum);
+    let end = _chunk_end(out,pos,4);
+    native.copy(out,end+4,b"IEND",0,4);
+    _chunk_end(out,end,0)
+}

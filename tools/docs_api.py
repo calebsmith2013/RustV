@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 STDLIB = ROOT / "stdlib/modules"
 SDK_PACKAGES = tuple(sdk_packages.GUIDES)
 TEXTURE_SOURCE = ROOT / "bootstrap/texture.rs"
-MEDIA_SOURCES = (TEXTURE_SOURCE, ROOT / "bootstrap/png.rs", ROOT / "stdlib/runtime/glb_adapter.rv")
+MEDIA_SOURCES = (TEXTURE_SOURCE, ROOT / "stdlib/runtime/png_adapter.rv", ROOT / "stdlib/runtime/glb_adapter.rv")
 
 
 def modules():

@@ -241,7 +241,7 @@ def source_inputs():
         package_native_sdk.generate_native(work, record, "core", prepare_importer)
         core_runtime = {"scanner", "manifest", "sdk_image", "mount_table", "unix_open", "compression",
                         "library_archive", "import_manifest", "native_builder", "rustv-import", "blocking_jobs", "child_jobs", "clock_session",
-                        "glb_reader", "ready_tasks", "timer_queue", "task_blocking", "task_budget", "task_children",
+                        "texture_png", "glb_reader", "ready_tasks", "timer_queue", "task_blocking", "task_budget", "task_children",
                         "task_serial", "task_timers", "task_session", "task_replay"}
         assert generated == core_runtime | sdk_packages.RUNTIME_HOST.keys(), generated
         for name in sdk_packages.RUNTIME_HOST:

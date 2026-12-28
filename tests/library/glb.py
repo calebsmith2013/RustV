@@ -64,7 +64,8 @@ def verify(exe, path):
     print(f"{path.name}: {len(actual)//12} vertex positions matched byte for byte")
 
 
-subprocess.run(["make", "-s", "build/glb_reader.rs", "build/runtime_glb_adapter.rs"], cwd=root, check=True)
+subprocess.run(["make", "-s", "build/glb_reader.rs", "build/runtime_glb_adapter.rs",
+                "build/texture_png.rs", "build/runtime_png_adapter.rs"], cwd=root, check=True)
 with tempfile.TemporaryDirectory(dir=root / "build") as folder:
     folder = Path(folder)
     exe = folder/"positions"
