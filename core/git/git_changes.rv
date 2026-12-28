@@ -229,7 +229,6 @@ fn _staged_changes(list<_StatusEntry> head, list<_StatusFile> files, int rename_
     let mut flags = map<bytes,int>();
     let mut added = map<bytes,text>();
     let mut removed = map<bytes,text>();
-    let mut split = 0;
     let mut stages = map<bytes,int>();
     for file in files {
         let first = set_insert(tracked,file.path);
@@ -252,7 +251,8 @@ fn _staged_changes(list<_StatusEntry> head, list<_StatusFile> files, int rename_
         if item.mode!=file.mode || item.oid!=file.oid {
             let kind = (item.mode & 0o170000)!=(file.mode & 0o170000);
             if kind && rename_limit!=0 {
-                split=split | if file.mode==0o120000 { 1 } else { 2 };
+                if file.mode==0o120000 { put(removed,item.path,item.oid); }
+                else { put(added,file.path,file.oid); }
             }
             put(flags,file.path,if kind { 16 } else { 2 });
         }
@@ -264,14 +264,17 @@ fn _staged_changes(list<_StatusEntry> head, list<_StatusFile> files, int rename_
             if item.mode!=0o120000 { put(removed,path,item.oid); }
         }
     }
-    // Rewriting a type change as two deltas can affect another match.
-    if split==3 || (split==1 && map_len(added)!=0) || (split==2 && map_len(removed)!=0) {
-        return none();
-    }
     let previous = _rename_pairs(removed,added,rename_limit,read)?;
     for key in map_keys(previous) {
-        map_take(flags,map_get(previous,key)?);
-        put(flags,key,8);
+        let source = map_get(previous,key)?;
+        let replaced = map_get(flags,source)?==16;
+        let occupied = map_get(flags,key)?==16;
+        // Two simultaneous type changes can exchange an old path and
+        // a new path in one delta. Preserve the provider's tie order.
+        if replaced && occupied { return none(); }
+        if replaced { put(flags,source,1); }
+        else { map_take(flags,source); }
+        put(flags,key,if occupied { 4 } else { 8 });
     }
     some(_StageChanges(tracked,flags,previous,stages))
 }
@@ -356,6 +359,45 @@ fn _checkout_clean(_StageChanges stage, list<_StatusFile> files, _CheckoutNames 
     some(true)
 }
 
+// A deleted symlink and the file renamed onto it have the same path.
+// Git keeps the checkout flags with the deletion. Preserve that pair
+// before sorting untracked paths last and charging each visible row.
+fn _replacement_report(text branch, int limit, _StageChanges stage, mut map<bytes,int> flags,
+                       list<bytes> extra) -> option<StatusReport> {
+    for path in extra { put(flags,path,128); }
+    let mut rows = list<(bytes,int,option<bytes>,int)>();
+    for rank, path in map_keys(flags) {
+        let bits = map_get(flags,path)?;
+        let previous = map_get(stage.previous,path);
+        if is_some(previous) && (bits&4)!=0 {
+            push(rows,(path,bits,none(),rank));
+            push(rows,(path,8,previous,rank));
+        } else {
+            push(rows,(path,bits,previous,rank));
+        }
+    }
+    let report = _ordered_status(branch,limit,list_len(rows),|i,j| {
+        let (_,a,_,left) = rows[i];
+        let (_,b,_,right) = rows[j];
+        ok((a,b,left<right))
+    },|i| {
+        let (path,_,prior,_) = rows[i];
+        if let some(old) = prior { return ok((buf.len(path),some(buf.len(old)))); }
+        ok((buf.len(path),none()))
+    },|i| {
+        let (path,bits,prior,_) = rows[i];
+        let code = _status_flags(bits,map_get(stage.stages,path));
+        let mut previous = none::<text>();
+        if let some(old) = prior {
+            if let ok(name) = encoding.text(old) { previous=some(name); }
+        }
+        if let ok(name) = encoding.text(path) { return ok(StatusPath(code,some(name),previous)); }
+        ok(StatusPath(code,none(),previous))
+    });
+    let ok(value) = report else { return none(); };
+    some(value)
+}
+
 // Changes precede untracked paths. Map and set keys are already in byte
 // order. Reuse the same record budget for staged and worktree reports.
 fn _checkout_status(text branch, int limit, _StageChanges stage, list<_StatusFile> files,
@@ -370,6 +412,11 @@ fn _checkout_status(text branch, int limit, _StageChanges stage, list<_StatusFil
         }
     }
     let extra = _untracked_paths(stage.tracked,visible,flags);
+    for path in map_keys(stage.previous) {
+        if (map_get(flags,path)?&4)==0 { continue; }
+        if visible.fold && list_len(extra)>0 { return none(); }
+        return _replacement_report(branch,limit,stage,flags,extra);
+    }
     let paths = [..map_keys(flags),..extra];
     let report = status_report(branch,limit,list_len(paths),|i| {
         let path = paths[i];

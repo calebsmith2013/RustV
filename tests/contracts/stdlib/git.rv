@@ -5111,6 +5111,44 @@ fn test_git_pattern_classes() -> result<unit> {
     })
 }
 
+fn test_git_split_rename() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let file = _StatusEntry(b"aa",id,0o100644);
+        let link = _StatusEntry(b"b","link",0o120000);
+        let moved = _StatusFile(b"b",id,0o100755,b"",0,false,false);
+        let replacement = _StatusFile(b"aa","link",0o120000,b"",0,false,false);
+        let names = _CheckoutNames([b"b"],map<bytes,bytes>(),false,false);
+        let some(source) = _staged_changes([file],[replacement,moved],1000,|oid| none())
+            else { return err("source replaced"); };
+        test.equal(map_get(source.flags,b"aa"),some(1));
+        test.equal(map_get(source.previous,b"b"),some(b"aa"));
+        let some(target) = _staged_changes([file,link],[moved],1000,|oid| none())
+            else { return err("target replaced"); };
+        let some(full) = _replacement_report("main",21,target,target.flags,[])
+            else { return err("split report"); };
+        test.equal(full.truncated,false);
+        test.equal(list_len(full.changes),2);
+        test.equal(full.changes[0].code,"D ");
+        test.equal(full.changes[0].path,some("b"));
+        test.equal(full.changes[0].previous,none::<text>());
+        test.equal(full.changes[1].code,"R ");
+        test.equal(full.changes[1].previous,some("aa"));
+        let budget = 8+n%14;
+        let some(short) = _checkout_status("main",budget,target,[moved],names,|entry| some(256))
+            else { return err("short report"); };
+        test.equal(short.truncated,budget<21);
+        test.equal(list_len(short.changes),if budget<13 { 0 } else if budget<21 { 1 } else { 2 });
+        if budget>=13 { test.equal(short.changes[0].code,"DM"); }
+        let some(unsorted) = _replacement_report("main",100,target,target.flags,[b"0",b"x"])
+            else { return err("untracked report"); };
+        test.equal(unsorted.changes[2].code,"??");
+        test.equal(unsorted.changes[3].path,some("x"));
+        test.expect(is_none(_staged_changes([file,link],[replacement,moved],1000,|oid| none())),"double split");
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;
