@@ -49,6 +49,9 @@ fn test_numeric_polynomials() -> result<unit> {
     trials(|n| {
         let x = math.real(n % 23) - 11f64;
         let y = math.real(draw(n, 1) % 23) - 11f64;
+        let point = num.Complex(x,y);
+        complex_near(num.conjugate(point),num.Complex(x,-y));
+        complex_near(num.complex_pow(point,2),num.Complex(x*x-y*y,2f64*x*y));
         let p = num.polynomial([-x, 1f64]);
         let q = num.polynomial([-y, 1f64]);
         let product = num.poly_mul(p,q);

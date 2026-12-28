@@ -1445,6 +1445,12 @@ same factor. A negative exact multiple must produce negative zero.
 When converting to single precision, check the two doubles adjacent
 to a tie as well as the tie itself.
 
+Run `python3 tools/contracts.py stdlib.math stdlib.decimal stdlib.numeric --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+The [math tests](../tests/contracts/stdlib/math.rv) feed the same signed
+inputs to checked and saturating operations. When a result overflows,
+the test checks which endpoint it reaches. The complex number tests
+compare a square with the real and imaginary parts computed separately.
+
 Run `python3 tools/contracts.py stdlib.numeric --stage 2 --seed 1184137 --cases 1024 --sdk-coverage --timeout 1200`.
 The [numerical tests](../tests/contracts/stdlib/numeric.rv) record the
 order and number of calls made by each integration rule. Replay `0`

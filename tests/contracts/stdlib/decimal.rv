@@ -85,6 +85,9 @@ fn test_decimal_limits() -> result<unit> {
         let step = d.from_units(units,0)?;
         let edge = d.parse("99999999999999999999999999999999999999")?;
         let inside = d.subtract(edge,step)?;
+        test.equal(d.compare(inside,edge),-1i64);
+        test.equal(d.compare(edge,inside),1i64);
+        test.equal(d.compare(inside,d.subtract(edge,step)?),0i64);
         let exact = d.Rounding::Exact;
         test.equal(d.add(inside,step)?,edge);
         test.equal(d.sum([edge,step,d.negate(edge)])?,step);
@@ -139,6 +142,10 @@ fn test_decimal_rounding() -> result<unit> {
         let sign = if draw(n,0)%2==0 { 1i64 } else { -1i64 };
         let odd = d.from_units(sign*(whole*2i64+1i64),0)?;
         let tie = d.from_units(sign*(whole*10i64+5i64),1)?;
+        let digits = int_text(n%1000000)+".5";
+        test.equal(d.format(tie),if sign<0i64 { "-"+digits } else { digits });
+        test.equal(d.format(d.negate(tie)),if sign>0i64 { "-"+digits } else { digits });
+        test.equal(d.negate(d.negate(tie)),tie);
         let down = d.from_units(sign*whole,0)?;
         let up = d.from_units(sign*(whole+1i64),0)?;
         let nearest = if whole%2i64==0i64 { down } else { up };

@@ -4625,6 +4625,12 @@ for the combined measurement. The polynomial trials use independent
 closed forms through degree 32. Preserve zero coefficients after
 multiplication only where the expected degree requires them.
 
+Run `python3 tools/contracts.py stdlib.math stdlib.decimal stdlib.numeric --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+The power tests use even binary exponents so the positive square
+roots are exact. Keep the sign check for the fractional power of a
+negative base separate. The decimal trials check the exact spelling
+of both signs of a half unit before testing rounding.
+
 Run `python3 tools/contracts.py stdlib.numeric --stage 2 --seed 1184137 --cases 1024 --sdk-coverage --timeout 1200`.
 In `tests/contracts/stdlib/numeric.rv`, trace callbacks to check sample
 reuse and the last affordable pair of evaluations. The extremal

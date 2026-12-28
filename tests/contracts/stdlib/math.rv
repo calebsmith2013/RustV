@@ -36,6 +36,34 @@ fn test_math_integer_policies() -> result<unit> {
     test.equal(m.rem_euclid_i64(low, -1i64), none());
     test.equal(m.div_i64(low, -1i64), none());
     trials(|n| {
+        let left = m.i64_from_bits(n);
+        let right = m.i64_from_bits(draw(n,1));
+        let plus = m.checked_add(left,right);
+        let minus = m.checked_sub(left,right);
+        let product = m.checked_mul(left,right);
+        test.equal(m.add_i64(left,right),plus);
+        test.equal(m.sub_i64(left,right),minus);
+        test.equal(m.mul_i64(left,right),product);
+        test.equal(m.div_i64(left,right),m.checked_div(left,right));
+        test.equal(m.rem_i64(left,right),m.checked_rem(left,right));
+        test.equal(m.div_euclid_i64(left,right),m.checked_div_euclid(left,right));
+        test.equal(m.rem_euclid_i64(left,right),m.checked_rem_euclid(left,right));
+        let edge = if left<0i64 { low } else { high };
+        test.equal(m.saturating_add(left,right),option_unwrap_or(plus,edge));
+        test.equal(m.saturating_sub(left,right),option_unwrap_or(minus,edge));
+        let limit = if (left<0i64)!=(right<0i64) { low } else { high };
+        test.equal(m.saturating_mul(left,right),option_unwrap_or(product,limit));
+        let count = draw(n,3)%65;
+        if count==64 {
+            test.equal(m.checked_shl(n,count),none());
+            test.equal(m.checked_shr(n,count),none());
+        } else {
+            test.equal(m.checked_shl(n,count),some(n<<count));
+            test.equal(m.checked_shr(n,count),some(n>>count));
+        }
+        let mut zeros = 0;
+        for pos in 0..64 { if (n>>pos)&1==0 { zeros += 1; } }
+        test.equal(m.count_zeros(left),zeros);
         let a = m.i64_from_bits(n);
         let b = m.i64_from_bits(draw(n, 2));
         test.equal(m.rotate_left(m.rotate_right(a, n), n), a);
@@ -252,6 +280,9 @@ fn test_math_short_floats() -> result<unit> {
         }
     }
     trials(|n| {
+        let magnitude = n&0x7fff;
+        test.equal(m.is_nan(m.from_half_bits(n)),magnitude>0x7c00);
+        test.equal(m.is_nan(m.from_bfloat_bits(n)),magnitude>0x7f80);
         let f = m.from_bits(n & 0xffffffff);
         test.expect(m.half_bits(f) <= 65535 && m.bfloat_bits(f) <= 65535, "16-bit encoding width");
         test.equal(m.bits(m.from_half_bits(n)),m.bits(m.from_half_bits(n & 65535)));
@@ -444,6 +475,12 @@ fn test_math_binary_precision() -> result<unit> {
     test.equal(m.bits(m.rem_euclid(1f32, 2f32)), 0x3f800000);
     test.expect(m.is_nan(m.rem_euclid(1f32, 0f32)), "zero divisor");
     trials(|n| {
+        let part = 1+n%255;
+        let divisor = 256f64;
+        let expected = m.real(256-part);
+        let neg = -m.real(part);
+        test.equal(m.rem_euclid64(neg,divisor),expected);
+        test.equal(m.widen(m.rem_euclid(m.narrow(neg),-256.0)),expected);
         let word = draw(n, 22) & 0xffffffff;
         let value = m.from_bits(word);
         let again = m.narrow(m.widen(value));
@@ -579,6 +616,8 @@ fn test_math_principal_root() -> result<unit> {
     test.equal(m.bits64(m.sqrt64(m.from_bits64(0x3ff0000000000001))), 0x3ff0000000000000);
     test.equal(m.bits64(m.sqrt64(m.from_bits64(0x3fffffffffffffff))), 0x3ff6a09e667f3bcc);
     trials(|n| {
+        let negative = m.from_bits64(0x8000000000000001+n%0x7fefffffffffffff);
+        test.expect(m.is_nan64(m.sqrt64(negative)),"negative square root");
         let whole = m.real(n & 0x3ffffff);
         test.equal(m.sqrt64(whole * whole), whole);
         let power = 1 + 2*(n % 1023);
@@ -601,6 +640,10 @@ fn test_math_scaled_norms() -> result<unit> {
     test.equal(m.is_infinite(m.hypot(m.narrow(-inf), 0.0)), true);
     test.equal(m.is_nan(m.hypot(m.narrow(nan), -1.0)), true);
     trials(|n| {
+        let qnan = m.from_bits64(0x7ff8000000000000|(n&0x7ffffffffffff));
+        let finite = m.real(n%1024);
+        test.expect(m.is_nan64(m.hypot64(finite,qnan)),"NaN and finite norm");
+        test.expect(m.is_nan(m.hypot(m.narrow(qnan),m.narrow(finite))),"NaN single norm");
         for exponent in [1, 572, 900, 1474, 2044, 1 + n % 2044] {
             let k = m.from_bits64(exponent << 52);
             test.equal(m.hypot64(-3f64*k, 4f64*k), 5f64*k);
@@ -639,6 +682,15 @@ fn test_math_logarithms() -> result<unit> {
     test.close64(m.ln64(m.from_bits64(1)), -744.4400719213812f64, 2e-13f64);
     test.close64(m.ln64(m.from_bits64(0x7fefffffffffffff)), 709.782712893384f64, 2e-13f64);
     trials(|n| {
+        let exponent = 1+n%254;
+        let single = m.from_bits(exponent<<23);
+        let exact = m.real(exponent)-127f64;
+        test.equal(m.widen(m.log2(single)),exact);
+        test.close64(m.widen(m.log10(single)),exact*0.3010299956639812f64,4e-6f64);
+        test.close64(m.widen(m.ln(single)),exact*0.6931471805599453f64,8e-6f64);
+        let step = m.from_bits(1+n%1024);
+        test.equal(m.bits(m.ln_1p(step)),m.bits(step));
+        test.expect(m.is_nan64(m.ln64(-m.widen(single))),"negative logarithm");
         let power = 1 + n % 2046;
         let binary = m.from_bits64(power << 52);
         test.equal(m.log2_64(binary), m.real(power)-1023f64);
@@ -678,6 +730,11 @@ fn test_math_exponentials() -> result<unit> {
     test.equal(m.exp_m1(1e-9), 1e-9);
     test.close(m.exp(1.0), 2.7182817, 0.0000003);
     trials(|n| {
+        let fraction = m.real(n%513)/512f64;
+        let exp = m.widen(m.exp(m.narrow(fraction)));
+        let delta = m.widen(m.exp_m1(m.narrow(fraction)));
+        test.close64(exp,m.exp64(fraction),3e-7f64);
+        test.close64(delta,m.exp_m1_64(fraction),2e-7f64);
         let x = m.real(n % 2048) / 64f64;
         let growth = m.exp64(x);
         test.close64(m.exp64(-x) * growth, 1f64, 5e-16f64);
@@ -712,6 +769,9 @@ fn test_math_inverse_angles() -> result<unit> {
     test.equal(m.acos(-1.0), m.pi());
     test.equal(m.asin(1.0), m.pi() / 2.0);
     trials(|n| {
+        let ratio = m.narrow(m.real(draw(n,1)%1025)/1024f64);
+        test.close64(m.widen(m.asin(ratio))+m.widen(m.acos(ratio)),m.widen(m.pi())/2f64,3e-7f64);
+        test.close64(m.widen(m.atan2(ratio,1.0)),m.atan2_64(m.widen(ratio),1f64),1e-7f64);
         let t = m.real(n % 1025) / 1024f64;
         test.close64(m.asin64(t) + m.acos64(t), pi / 2f64, 5e-16f64);
         test.close64(m.acos64(t) + m.acos64(-t), pi, 6e-16f64);
@@ -805,6 +865,13 @@ fn test_math_reduced_angles() -> result<unit> {
     test.close(m.cos(1.0), 0.5403023, 0.0000001);
     test.close(m.tan(1.0), 1.5574077, 0.0000002);
     trials(|n| {
+        let acute = m.narrow(m.real(n%1025)/2048f64);
+        let s1 = m.sin(acute);
+        let c1 = m.cos(acute);
+        test.close64(m.widen(s1)*m.widen(s1)+m.widen(c1)*m.widen(c1),1f64,2e-7f64);
+        test.close64(m.widen(m.tan(acute)),m.widen(s1)/m.widen(c1),2e-7f64);
+        let infinite = m.from_bits64(if n%2==0 { 0x7ff0000000000000 } else { 0xfff0000000000000 });
+        test.expect(m.is_nan64(m.sin64(infinite)),"infinite angle");
         let tail = n & 0xfffffffffffff;
         for index in 0..40 {
             let exponent = 1043 + 25*index + n % 25;
@@ -864,6 +931,9 @@ fn test_math_real_powers() -> result<unit> {
     test.close64(m.pow64(m.from_bits64(0x3ff0000000000001), 4503599627370496f64),
         2.718281828459045f64, 5e-16f64);
     trials(|n| {
+        let square = m.from_bits((1+2*(n%127))<<23);
+        test.equal(m.widen(m.pow(square,0.5)),m.sqrt64(m.widen(square)));
+        test.expect(m.is_nan(m.pow(-square,0.5)),"negative fractional power");
         let k = m.real(n % 1024);
         test.equal(m.bits64(m.pow64(2f64, k)), (1023 + n % 1024) << 52);
         let x = 0.75f64 + m.real(n % 1025) / 2048f64;
