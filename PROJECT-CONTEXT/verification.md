@@ -4297,6 +4297,12 @@ Retain a single source origin for line counts. Check both client certificate
 paths with `python3 tools/contracts.py stdlib.https --stage 2 --sdk-coverage`
 and `python3 tests/contract_runner.py`.
 
+In `test_https_mutual`, keep the accepted client alive until the server
+finishes its write half. The five reply bytes can arrive before
+`net.tcp_finish` returns. Check the following EOF, join the task and
+then close the client. Replay the earlier timing failure with
+`python3 tools/contracts.py stdlib.https --stage 2 --replay 4294967296 --sdk-coverage --timeout 1200`.
+
 For `core/database/mysql/mysql_rows.rv` run
 `python3 tools/contracts.py stdlib.mysql --stage 2 --seed 1190137 --cases 512 --sdk-coverage --timeout 1200`.
 The generator advances one bit at a time from bit two. Keep its cursor

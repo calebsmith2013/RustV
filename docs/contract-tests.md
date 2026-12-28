@@ -2349,7 +2349,9 @@ transaction or report success while the transaction is still open.
 The [mutual TLS checks](../tests/contracts/stdlib/https.rv) create
 temporary client identities. They exercise missing, untrusted and
 server-only certificates, server certificate replacement, handshake
-deadlines and database endpoint mismatches. For a live login, bound query
+deadlines and database endpoint mismatches. An accepted client must read
+exactly `ready` followed by EOF. The test keeps that connection open until
+the server task finishes. For a live login, bound query
 and transaction use the [database fixtures](../tests/stages/database/README.md#verify-client-certificates).
 
 ```sh

@@ -292,6 +292,10 @@ fn client_fixture(text issuer) -> result<TestIdentity> {
         fs.read_regular_bounded(path(prefix+"key.der"),8192)?))
 }
 
+fn close_mutual_client(result<net.Connection> connection) {
+    if let ok(peer) = connection { net.tcp_close(peer); }
+}
+
 // With TLS 1.3 a client can finish its handshake before the server reports
 // a rejected identity. The server result and first application bytes decide.
 fn mutual_exchange(net.ServerTls server, bytes root, option<net.ClientTls> client, bool allowed)
@@ -321,12 +325,16 @@ fn mutual_exchange(net.ServerTls server, bytes root, option<net.ClientTls> clien
         some(identity) { net.tcp_client_tls(raw,identity,HTTPS_WAIT) }
         none() { net.tcp_start_tls(raw,"127.0.0.1",some(root),HTTPS_WAIT) }
     };
+    // Reading the payload does not imply the server has finished its
+    // write half. Keep the client alive until the server task returns.
+    defer close_mutual_client(connection);
     test.expect(is_err(net.tcp_write(raw,b"x",HTTPS_WAIT)),"plaintext alias consumed");
     if let ok(peer) = connection {
         let reply = net.tcp_read_exact(peer,5,HTTPS_WAIT);
-        net.tcp_close(peer);
-        if allowed { test.equal(reply?,some(b"ready")); }
-        else { test.expect(is_err(reply) || reply == ok(none()),"rejected client read data"); }
+        if allowed {
+            test.equal(reply?,some(b"ready"));
+            test.equal(net.tcp_read(peer,1,HTTPS_WAIT)?,some(b""));
+        } else { test.expect(is_err(reply) || reply == ok(none()),"rejected client read data"); }
     } else { test.expect(!allowed,"trusted client handshake"); }
     let done = option_ok_or(task.next_timeout(jobs,HTTPS_WAIT)?,"waiting for TLS server")?;
     let result = option_ok_or(done,"missing server result")?;
