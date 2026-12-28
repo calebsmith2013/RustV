@@ -137,7 +137,7 @@ COMPILER_SOURCES += $(wildcard docs/tutorials/*.rv docs/tutorials/*.json docs/tu
 COMPONENTS := $(sort $(wildcard compiler/*.rv))
 MANIFEST_SOURCES := core/toml/toml.rv core/time/calendar.rv core/toml/toml_scalars.rv \
     core/toml/toml_input.rv core/toml/toml_document.rv core/toml/toml_edit.rv tools/rust-import/dependency.rv
-IMPORT_DOCUMENTS := $(MANIFEST_SOURCES) tools/rust-import/pack.rv
+IMPORT_DOCUMENTS := $(MANIFEST_SOURCES) tools/rust-import/pack.rv tools/rust-import/workspace.rv
 STAGE1 := build/scanner.rs
 STAGE2 := build/scanner-stage2.rs
 

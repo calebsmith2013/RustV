@@ -125,7 +125,11 @@ available target headers. Only the exact native binary runs.
 
 ### Native workspaces
 
-`tools/rust-import/src/manifest.rv` accepts a virtual `[workspace]` with explicit `members` for native RustV commands. Cargo migration retains its separate `siblings` and `mounts` protocol. `bootstrap/workspace/group.rs` checks member paths and names before invoking isolated project commands. `--package` selects by name. Keep `workspace::Project` responsible for dependencies and source order. `bootstrap/workspace/tree.rs` reads its edges directly and uses the lockfile path format for relocatable JSON.
+`tools/rust-import/src/manifest.rv` accepts a virtual `[workspace]` with explicit `members` for native RustV commands. Cargo migration retains its separate `siblings` and `mounts` protocol.
+`tools/rust-import/workspace.rv` reads the declarations and checks directory
+names. `src/project_workspace.rv` in that tool resolves the native paths and
+checks existing directories. Use `python3 tests/sdk/native_project.py build/rustv1`
+to verify workspace staging and preservation of the previous generation. `bootstrap/workspace/group.rs` checks member paths and names before invoking isolated project commands. `--package` selects by name. Keep `workspace::Project` responsible for dependencies and source order. `bootstrap/workspace/tree.rs` reads its edges directly and uses the lockfile path format for relocatable JSON.
 
 Each member owns its lock. `bootstrap/lockfile.rs` stages all selected updates before publishing per-file replacements. Locked suites verify the group first, then resolve and verify each package again in case earlier tests changed an input. Run `python3 tests/compiler/workspaces.py` for three-stage checks, retained source ownership, repeated dependencies, independent fixtures, failed publications, relocation and Git boundaries. See [the command reference](../docs/toolchain.md#work-with-several-packages).
 

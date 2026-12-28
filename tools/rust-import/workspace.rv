@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A Cargo migration workspace maps project directories, unlike an
+// application workspace which declares its member manifests.
+use std text as utf8;
+
+// Keep local names portable. The native adapter checks that the host
+// recognizes the result as an ordinary path component.
+fn project_directory(text name) -> bool {
+    name!="" && !utf8.starts_with(name,".") && !utf8.ends_with(name," ") &&
+        !utf8.ends_with(name,".") && !utf8.has_control(name) &&
+        !text_contains(name,"/") && !text_contains(name,"\\") && !text_contains(name,":")
+}
+
+// A project or mount must identify a single sibling by its name.
+fn _migration_name(_Item item) -> result<text> {
+    if item.kind!=STRING { return err("expected a project name in RustV.toml"); }
+    ok(item.value)
+}
+
+// Retain sibling order and use the document's ordered index for mount
+// names. The output is independent of the order of the two declarations.
+fn project_mounts(text source) -> result<list<(text,option<text>)>> {
+    let doc = document(source)?;
+    let missing = "RustV.toml needs a [workspace] table";
+    let some(id) = map_get(doc.names,(0,"workspace")) else { return err(missing); };
+    let group = doc.nodes[id];
+    if !_table(group.kind) && group.kind!=INLINE { return err(missing); }
+    let mut child = group.first;
+    while child!=0 {
+        let name = doc.nodes[child].key;
+        if name!="siblings" && name!="mounts" {
+            return err("RustV.toml accepts [workspace] siblings and mounts only");
+        }
+        child = doc.nodes[child].next;
+    }
+    if doc.nodes[0].count!=1 {
+        return err("RustV.toml accepts [workspace] siblings and mounts only");
+    }
+    let mut projects = list<(text,option<text>)>();
+    if let some(index) = map_get(doc.names,(id,"siblings")) {
+        let node = doc.nodes[index];
+        if !_sequence(node.kind) { return err("workspace.siblings must be an array"); }
+        for i in doc.indices[node.slot] {
+            push(projects,(_migration_name(doc.nodes[i])?,none()));
+        }
+    }
+    if let some(index) = map_get(doc.names,(id,"mounts")) {
+        let kind = doc.nodes[index].kind;
+        if !_table(kind) && kind!=INLINE && kind!=INNER {
+            return err("workspace.mounts must be a table");
+        }
+        for address, i in doc.names {
+            let (parent,slot) = address;
+            if parent==index { push(projects,(_migration_name(doc.nodes[i])?,some(slot))); }
+        }
+    }
+    ok(projects)
+}

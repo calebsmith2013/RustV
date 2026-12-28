@@ -18,10 +18,7 @@ pub(super) struct Stage {
 }
 
 fn local_name(&str name) -> result<&str, text> {
-    if is_empty(name)
-        || name.starts_with('.')
-        || name.ends_with([' ', '.'])
-        || name.chars().any(|c| c.is_control() || "/\\:".contains(c))
+    if !crate::documents::rustv::rv_project_directory(name.to_owned())
         || !matches!(
             Path::new(name).components().next(),
             Some(Component::Normal(_))
@@ -53,27 +50,11 @@ fn projects(&Path project) -> result<list<(PathBuf, PathBuf)>, text> {
     if !cfg.symlink_metadata().is_ok_and(|m| m.is_file()) {
         return err("RustV.toml must be a regular file".into());
     }
-    let config = read(&cfg)?
-        .parse::<toml::Table>()
+    let projects = crate::documents::rustv::rv_project_mounts(read(&cfg)?)
         .map_err(|e| format!("{}: {e}", cfg.display()))?;
-    let table = config
-        .get("workspace")
-        .and_then(toml::Value::as_table)
-        .ok_or("RustV.toml needs a [workspace] table")?;
-    if len(config) != 1
-        || table
-            .keys()
-            .any(|k| !matches!(k.as_str(), "siblings" | "mounts"))
-    {
-        return err("RustV.toml accepts [workspace] siblings and mounts only".into());
-    }
     let mut destinations = BTreeSet::from([name.clone()]);
-    let mut add = |value: &toml::Value, mount: option<&str>| -> result<(), text> {
-        let component = local_name(
-            value
-                .as_str()
-                .ok_or("expected a project name in RustV.toml")?,
-        )?;
+    for (value, mount) in projects.into_vec() {
+        let component = local_name(&value)?;
         let source = project.with_file_name(component);
         if !source.symlink_metadata().is_ok_and(|m| m.is_dir())
             || !source
@@ -88,30 +69,13 @@ fn projects(&Path project) -> result<list<(PathBuf, PathBuf)>, text> {
             ));
         }
         let target = match mount {
-            some(slot) => name.join(local_name(slot)?),
+            some(slot) => name.join(local_name(&slot)?),
             none() => PathBuf::from(component),
         };
         if !destinations.insert(target.clone()) {
             return err(format!("duplicate workspace target {}", target.display()));
         }
         push(mapping, (source, target));
-        ok(())
-    };
-    if let some(siblings) = table.get("siblings") {
-        for value in siblings
-            .as_array()
-            .ok_or("workspace.siblings must be an array")?
-        {
-            add(value, none())?;
-        }
-    }
-    if let some(mounts) = table.get("mounts") {
-        for (slot, value) in mounts
-            .as_table()
-            .ok_or("workspace.mounts must be a table")?
-        {
-            add(value, some(slot))?;
-        }
     }
     ok(mapping)
 }

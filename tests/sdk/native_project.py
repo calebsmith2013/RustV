@@ -572,6 +572,20 @@ def workspace(root, project):
     assert not (first.parent / dependency.name).exists()
     source.write_text(contents)
     manifest.write_text(package + '[dependencies]\nscore={path="scoring"}\n')
+    for invalid, problem in (
+        ('[workspace]\nsiblings = { value = "score" }', "siblings must be an array"),
+        ('[workspace]\nsiblings = [1]', "expected a project name"),
+        ('[workspace]\nmounts = ["score"]', "mounts must be a table"),
+        ('[workspace]\nmounts = { slot = false }', "expected a project name"),
+        ('[workspace]\nsiblings = ["a:b"]', "single project directory"),
+        ('[workspace]\nsiblings = ["bad."]', "single project directory"),
+        ('[workspace]\nsiblings = ["bad "]', "single project directory"),
+        ('[workspace]\nsiblings = ["bad\\tname"]', "single project directory"),
+    ):
+        settings.write_text(invalid)
+        issue = project("stage", app, fail=True)
+        assert (first / "scoring/src/lib.rs").exists()
+        assert problem.encode() in issue, issue
     for invalid in ['[workspace]\nsiblings=["../outside"]', '[workspace]\nsiblings=[".rustv"]',
                     '[workspace]\nsiblings=["score","score"]', '[workspace.mounts]\n".."="score"',
                     '[workspace]\nsiblings=["missing"]', '[workspace]\nrun="anything"',

@@ -10,7 +10,7 @@ translator can rebuild these modules. [The build list](../build.rv) and
 | Translate expressions and statements | [Control flow](control.rv), [iteration](iteration.rv), [ranges](ranges.rv), [numbers](numeric.rv) |
 | Translate data structures and paths | [Bytes](bytes.rv), [maps](maps.rv), [paths](paths.rv), [records](records.rv), [strings](strings.rv), [vectors](vectors.rv) |
 | Read a manifest or package a library | [Manifest](manifest.rv), [pack TOML](pack_toml.rv), [pack JSON conversion](../pack.rv), [archive](archive.rv) |
-| Convert a workspace | [Project driver](project.rv), [workspace](project_workspace.rv), [workers](project_workers.rv), [cache](project_cache.rv) |
+| Convert a workspace | [Project driver](project.rv), [workspace](project_workspace.rv), [workspace settings](../workspace.rv), [workers](project_workers.rv), [cache](project_cache.rv) |
 | Lower native syntax and preserve locations | [Headers](project_headers.rv), [syntax](project_syntax.rv), [diagnostics](project_diagnostics.rv) |
 
 Use [the control flow checks](../../../tests/interop/rust_import_control.py)
