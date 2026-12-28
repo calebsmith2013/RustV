@@ -240,6 +240,17 @@ Limits	stdlib.numeric	test_numeric_sample_budget	numeric.trapezoid numeric.simps
 Limits	stdlib.numeric	test_numeric_division_limits	numeric.complex_div numeric.complex_sqrt	Check representable quotients, reject nonfinite ones and preserve the sign of zero on the real axis
 Integrity	stdlib.numeric	test_numeric_long_division	numeric.poly_add numeric.poly_sub numeric.poly_mul numeric.poly_divide numeric.degree	Recover the expected quotient and bounded remainder and reject invalid divisors and overflow
 Limits	stdlib.numeric	test_numeric_root_limits	numeric.quadratic	Check closely spaced roots, scaled conjugate pairs and rejection of nonfinite results
+Limits	stdlib.syntax	test_syntax_spans	syntax.parse syntax.nodes syntax.field syntax.text syntax.children syntax.within	Check UTF-8 truncation, filtered query limits and exact preorder ranges in Rust blocks
+Input	stdlib.syntax	test_syntax_grammars	syntax.parse syntax.nodes syntax.text	Accept incomplete calls under each grammar and reject extended grammar keys
+Integrity	stdlib.syntax	test_java_declarations	syntax.parse syntax.nodes syntax.field syntax.text	Find generic class and method fields after varying numbers of Java comments
+Input	stdlib.syntax	test_syntax_edits	syntax.parse syntax.nodes	Keep recovered node ranges inside an edited document across all nine grammars
+Limits	stdlib.syntax	test_go_declarations	syntax.parse syntax.nodes syntax.text syntax.field syntax.within	Limit the declaration list and keep parameter names inside their Go function
+Integrity	stdlib.syntax	test_c_declarations	syntax.parse syntax.nodes syntax.field syntax.text	Verify byte truncation for numeric macro values and keep the following C function outside the directive
+Integrity	stdlib.syntax	test_cpp_delimiters	syntax.parse syntax.nodes syntax.field syntax.text syntax.within	Keep C++ raw delimiters and multiline contents in distinct fields
+Limits	stdlib.syntax	test_rust_delimiters	syntax.parse syntax.nodes syntax.text	Skip a short closing fence, truncate before a partial scalar and resume at the next Rust call
+Integrity	stdlib.syntax	test_javascript_semicolons	syntax.parse syntax.nodes syntax.text	Continue chained calls across newlines and separate the next JavaScript statement
+Integrity	stdlib.syntax	test_typescript_expressions	syntax.parse syntax.nodes syntax.within syntax.text	Isolate optional parameters in TypeScript interfaces from a later declaration
+Integrity	stdlib.syntax	test_python_indentation	syntax.parse syntax.nodes syntax.within syntax.field syntax.text	Check Python method names and line ranges and end each class exactly at the dedented sibling
 Integrity	stdlib.syntax_inputs	test_python_escape_boundaries	syntax.parse syntax.nodes syntax.text	Keep raw escapes and byte prefixes separate from the closing quote and following call
 Integrity	stdlib.syntax_inputs	test_python_format_spans	syntax.parse syntax.children syntax.within syntax.field syntax.text	Keep nested format expressions and escaped braces inside their own delimiter ranges
 Limits	stdlib.syntax_inputs	test_python_multiline_strings	syntax.parse syntax.nodes syntax.text	Track newlines inside triple quotes and truncate content only at UTF-8 character boundaries
@@ -1322,6 +1333,11 @@ Limits	stdlib.buffer	test_buffer_integer_edges	buffer.signed buffer.uint	Check s
 Integrity	stdlib.buffer	test_buffer_writer_sequences	buffer.append buffer.fill buffer.finish buffer.pad buffer.position buffer.write_uint buffer.writer	Preserve earlier writer snapshots and remaining space after rejected operations
 Limits	stdlib.buffer	test_buffer_page_edits	buffer.fill buffer.build buffer.patch buffer.copy_within buffer.splice	Check byte edits on either side of a fill page, empty edits at the end and a final source or destination past the limit
 Limits	stdlib.buffer	test_buffer_alignment_ceiling	buffer.align buffer.writer buffer.append buffer.position buffer.pad buffer.write_uint buffer.finish	Check the last aligned integer for every power of two and write both byte orders into padded full and one-byte-short buffers
+Input	stdlib.source	test_source_names	source.identifier source.tokenize	Insert digits, underscores, combining marks and non-ASCII look-alikes at variable positions in a name
+Limits	stdlib.source	test_source_scanner	source.tokenize	Distinguish UTF-8 offsets and scalar columns across CRLF comments, tabs, quoted text and inclusive ranges
+Integrity	stdlib.source	test_source_grouping	source.tokenize source.matching source.arguments	Check both partners and argument ranges in mixed nested groups and reject stray delimiters after a complete group
+Limits	stdlib.source	test_source_literals	source.integer source.unquote	Check separated binary magnitudes against the inclusive ceiling and decode Unicode scalar escapes
+Integrity	stdlib.source	test_source_rewrites	source.rename_tokens source.rewrite	Keep adjacent literal prefixes and comments intact while renaming a separated identifier and inserting at its end
 Input	stdlib.source	test_source_generated_names	source.identifier source.tokenize	Check keyword boundaries and ASCII identifier positions against explicit alphabets
 Integrity	stdlib.source	test_source_generated_offsets_and_edits	source.arguments source.integer source.matching source.quote source.rename_tokens source.rewrite source.tokenize source.unquote	Check byte ranges, scalar columns, parsed magnitudes and token edits against the original text
 Limits	stdlib.source	test_source_byte_limits	source.arguments source.integer source.matching source.quote source.rename_tokens source.rewrite source.tokenize source.unquote	Exercise source and output byte ceilings, token counts, 256-byte integers and malformed groups

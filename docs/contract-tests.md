@@ -1066,6 +1066,15 @@ index, value and reason with the expected draw. Replay `0` to put a
 smaller failure exactly at reduction attempt 4,096, then just beyond it.
 Only the first may change the saved counterexample.
 
+Run `python3 tools/contracts.py stdlib.source stdlib.syntax --stage 2 --from-input 0 --cases 256`.
+The [source tests](../tests/contracts/stdlib/source.rv) check punctuation
+inside quoted strings and nested arguments, control characters in names
+and binary integers at their caller-supplied limits. The [syntax tests](../tests/contracts/stdlib/syntax.rv)
+vary declaration counts, byte limits and indentation. They check the
+end of a class, expression or literal against the next sibling. Source inputs
+0 through 3 also check the Unicode scalar values immediately outside
+the surrogate range and reject both ends of that range.
+
 Run `python3 tools/contracts.py stdlib.regex_budget --stage 2 --from-input 0 --cases 16`
 to compare case-insensitive byte ranges against every byte and check
 the exact bytes left after deleting matches. The Unicode tests also

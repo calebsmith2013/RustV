@@ -495,6 +495,12 @@ native wrapper cannot express. They count separately from SDK probes.
 Run `python3 tools/contracts.py stdlib.test stdlib.tracing stdlib.error stdlib.source stdlib.buffer stdlib.regex stdlib.regex_budget --seed 1282137 --cases 256 --sdk-coverage`
 for the 79 public entries in these six modules. `test_runner_replay_limits`
 checks later draws and the inclusive 4,096-attempt reduction budget.
+Run `python3 tools/contracts.py stdlib.source stdlib.syntax --stage 2 --from-input 0 --cases 256`.
+Keep CRLF, tabs and combining marks in `test_source_scanner`. They separate
+byte offsets from scalar columns. In `test_source_literals`, inputs 0 to 3
+straddle the Unicode surrogate range. Use each grammar’s own fields to
+check declaration and expression boundaries in `stdlib.syntax`.
+
 `test_source_byte_limits` reserves input zero for full-size token tables
 and edits. Keep the extra byte in each retained prefix, gap and suffix
 when checking the 16 MiB output limit.

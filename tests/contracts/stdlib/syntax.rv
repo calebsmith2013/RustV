@@ -52,7 +52,22 @@ fn test_syntax_grammars() -> result<unit> {
         test.equal(syntax.text(root[0],~0),"f(");
     }
     test.expect(is_err(syntax.parse("Rust","")),"language keys are case-sensitive");
-    ok(())
+    trials(|n| {
+        let key = ["c","cpp","go","java","javascript","python","rust","typescript","tsx"][n%9];
+        let name = "call"+int_text(n);
+        let input = name+text.repeat("(",1+draw(n,0)%6);
+        let tree = syntax.parse(key,input)?;
+        let first = syntax.nodes(tree,[],1);
+        test.equal(list_len(first),1);
+        test.equal(syntax.text(first[0],MAX_INT),input);
+        let end = draw(n,1)%(text.byte_len(input)+1);
+        test.equal(syntax.text(first[0],end),text.take_chars(input,end));
+        test.equal(list_len(syntax.nodes(tree,[],0)),0);
+        for suffix in ["\0"," ","."+name] {
+            test.expect(is_err(syntax.parse(key+suffix,input)),"language key has a trailing character");
+        }
+        ok(())
+    })
 }
 
 fn test_java_declarations() -> result<unit> {
@@ -136,7 +151,31 @@ fn test_go_declarations() -> result<unit> {
     test.equal(list_len(syntax.nodes(tree, ["ERROR"], 1)), 0);
     let broken = syntax.parse("go", "package p;func f( {}")?;
     test.equal(list_len(syntax.nodes(broken, ["function_declaration"], 1)), 1);
-    ok(())
+    trials(|n| {
+        let count = 1+n%5;
+        let mut code = "package p\n";
+        let mut expected = list<text>();
+        for i in 0..count {
+            let title = "Pair"+int_text(i);
+            push(expected,title);
+            code += "func "+title+"(a, b int) int { return a }\n";
+        }
+        let result = syntax.parse("go",code)?;
+        let functions = syntax.nodes(result,["function_declaration"],MAX_INT);
+        test.equal(list_len(functions),count);
+        let limit = draw(n,1)%(count+2);
+        test.equal(list_len(syntax.nodes(result,["function_declaration"],limit)),if limit<count { limit } else { count });
+        for i,decl in functions {
+            let some(id) = syntax.field(decl,"name") else { return err("Go identifier"); };
+            test.equal(syntax.text(id,MAX_INT),expected[i]);
+            test.equal((decl.start_line,decl.end_line),(2+i,2+i));
+            let some(group) = syntax.field(decl,"parameters") else { return err("Go arguments"); };
+            let keys = syntax.within(group,["identifier"],MAX_INT);
+            test.equal(list_len(keys),2);
+            test.equal((syntax.text(keys[0],1),syntax.text(keys[1],1)),("a","b"));
+        }
+        ok(())
+    })
 }
 
 fn test_c_declarations() -> result<unit> {
@@ -161,7 +200,35 @@ fn test_c_declarations() -> result<unit> {
     test.equal(syntax.text(left, 1), "n");
     let incomplete = syntax.parse("c", "int f() { return 0 }")?;
     test.equal(list_len(syntax.nodes(incomplete, ["return_statement"], 1)), 1);
-    ok(())
+    trials(|n| {
+        let count = 1+n%6;
+        let mut prefix = "";
+        let mut words = list<text>();
+        for i in 0..count {
+            let word = int_text(draw(n,i)%65536);
+            push(words,word);
+            prefix += "#define V"+int_text(i)+" "+word+"\n";
+        }
+        let parsed = syntax.parse("c",prefix+"int f(void) { return V0; }\n")?;
+        let defs = syntax.nodes(parsed,["preproc_def"],MAX_INT);
+        test.equal(list_len(defs),count);
+        for i,def in defs {
+            let some(key) = syntax.field(def,"name") else { return err("C macro name"); };
+            let some(val) = syntax.field(def,"value") else { return err("C macro value"); };
+            test.equal(syntax.text(key,MAX_INT),"V"+int_text(i));
+            let names = syntax.within(def,[key.kind],MAX_INT);
+            test.equal(list_len(names),1);
+            test.equal(names[0].index,key.index);
+            let size = text.byte_len(words[i]);
+            test.equal(syntax.text(val,size),words[i]);
+            test.equal(syntax.text(val,size-1),text.take_chars(words[i],size-1));
+        }
+        let following = syntax.nodes(parsed,["function_definition"],1);
+        test.equal(list_len(following),1);
+        test.equal(following[0].start_line,count+1);
+        test.expect(defs[count-1].after<=following[0].index,"macro swallowed following definition");
+        ok(())
+    })
 }
 
 fn test_cpp_delimiters() -> result<unit> {
@@ -202,7 +269,22 @@ fn test_rust_delimiters() -> result<unit> {
     let deep = "fn f(){ " + text.repeat("g(", 1024) + "0" + text.repeat(")", 1024) + "; }";
     let nested = syntax.parse("rust", deep)?;
     test.equal(list_len(syntax.nodes(nested, ["call_expression"], ~0)), 1024);
-    ok(())
+    trials(|n| {
+        let depth = 1+n%8;
+        let hashes = text.repeat("#",depth);
+        let middle = "é\""+text.repeat("#",depth-1)+"雪"+int_text(n);
+        let literal = "r"+hashes+"\""+middle+"\""+hashes;
+        let src = "fn run(){ let s = "+literal+"; done(); }";
+        let parsed = syntax.parse("rust",src)?;
+        test.equal(list_len(syntax.nodes(parsed,["ERROR"],1)),0);
+        let sequence = syntax.nodes(parsed,["raw_string_literal","call_expression"],MAX_INT);
+        test.equal(list_len(sequence),2);
+        test.equal(syntax.text(sequence[0],MAX_INT),literal);
+        test.equal(syntax.text(sequence[0],depth+3),"r"+hashes+"\"");
+        test.equal(syntax.text(sequence[1],MAX_INT),"done()");
+        test.expect(sequence[0].after<=sequence[1].index,"raw literal reached following call");
+        ok(())
+    })
 }
 
 fn test_javascript_semicolons() -> result<unit> {
@@ -221,7 +303,28 @@ fn test_javascript_semicolons() -> result<unit> {
     test.equal(syntax.text(no, ~0), ".5");
     let chain = syntax.parse("javascript", "x\n .f(value ?? 0)\n .g(y?.z)")?;
     test.equal(list_len(syntax.nodes(chain, ["call_expression"], ~0)), 2);
-    ok(())
+    trials(|n| {
+        let count = 1+n%5;
+        let mut expr = "base";
+        let mut steps = list<text>();
+        for i in 0..count {
+            expr += "\n  .step"+int_text(i)+"("+int_text(draw(n,i)%100)+")";
+            push(steps,expr);
+        }
+        let parsed = syntax.parse("javascript",expr+"\nfinish()")?;
+        test.equal(list_len(syntax.nodes(parsed,["ERROR"],1)),0);
+        let calls = syntax.nodes(parsed,["call_expression"],MAX_INT);
+        test.equal(list_len(calls),count+1);
+        for i in 0..count {
+            test.equal(syntax.text(calls[i],MAX_INT),steps[count-1-i]);
+            test.equal(calls[i].end_line,1+count-i);
+            let some(args) = syntax.field(calls[i],"arguments") else { return err("call arguments"); };
+            test.equal(syntax.text(args,MAX_INT),"("+int_text(draw(n,count-1-i)%100)+")");
+        }
+        test.equal(syntax.text(calls[count],MAX_INT),"finish()");
+        test.expect(calls[0].after<=calls[count].index,"missing automatic semicolon");
+        ok(())
+    })
 }
 
 fn test_typescript_expressions() -> result<unit> {
@@ -242,7 +345,28 @@ fn test_typescript_expressions() -> result<unit> {
     test.equal(syntax.text(parts[0], ~0), "Hi ");
     test.equal(syntax.text(parts[1], ~0), "{name}");
     test.equal(syntax.text(parts[2], ~0), "!");
-    ok(())
+    trials(|n| {
+        let count = 1+n%4;
+        let mut decl = "interface Table<T> {\n";
+        for i in 0..count {
+            decl += " run"+int_text(i)+"(x"+int_text(i)+"?: T): number;\n";
+        }
+        decl += "}\n";
+        let parsed = syntax.parse("typescript",decl+"function end(s: number) { return s; }")?;
+        test.equal(list_len(syntax.nodes(parsed,["ERROR"],1)),0);
+        let entries = syntax.nodes(parsed,["interface_declaration","function_declaration"],MAX_INT);
+        test.equal(list_len(entries),2);
+        let some(title) = syntax.field(entries[0],"name") else { return err("interface title"); };
+        test.equal(syntax.text(title,MAX_INT),"Table");
+        let params = syntax.within(entries[0],["optional_parameter"],MAX_INT);
+        test.equal(list_len(params),count);
+        for i,param in params {
+            test.equal(syntax.text(param,MAX_INT),"x"+int_text(i)+"?: T");
+            test.equal(param.start_line,i+2);
+        }
+        test.equal(list_len(syntax.within(entries[1],["optional_parameter"],1)),0);
+        ok(())
+    })
 }
 
 fn test_python_indentation() -> result<unit> {
@@ -266,5 +390,27 @@ fn test_python_indentation() -> result<unit> {
     let strings = syntax.within(items[3], ["string"], 1);
     test.equal(list_len(strings), 1);
     test.equal(syntax.text(strings[0], ~0), "r'\\\\'");
-    ok(())
+    trials(|n| {
+        let step = text.repeat(" ",1+n%8);
+        let count = 1+draw(n,0)%4;
+        let mut code = "class Table:\n";
+        for i in 0..count {
+            code += step+"def read"+int_text(i)+"(self):\n"+step+step+"return "+int_text(i)+"\n";
+        }
+        let parsed = syntax.parse("python",code+"def finish():\n"+step+"return 0\n")?;
+        test.equal(list_len(syntax.nodes(parsed,["ERROR"],1)),0);
+        let classes = syntax.nodes(parsed,["class_definition"],1);
+        test.equal(list_len(classes),1);
+        let members = syntax.within(classes[0],["function_definition"],MAX_INT);
+        test.equal(list_len(members),count);
+        for i,member in members {
+            let some(label) = syntax.field(member,"name") else { return err("Python method"); };
+            test.equal(syntax.text(label,MAX_INT),"read"+int_text(i));
+            test.equal((member.start_line,member.end_line),(2+2*i,3+2*i));
+        }
+        let functions = syntax.nodes(parsed,["function_definition"],MAX_INT);
+        test.equal(list_len(functions),count+1);
+        test.equal(classes[0].after,functions[count].index);
+        ok(())
+    })
 }
