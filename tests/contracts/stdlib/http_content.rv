@@ -183,6 +183,20 @@ fn test_download_range_validator() -> result<unit> {
         let sample = sample_bytes(n,size);
         let at = 1+draw(n,0)%(size-1);
         let fields = f"Range: bytes={at}-\r\nIf-Range: ";
+        // All three date forms identify the same second. A neighboring
+        // second or the wrong weekday requires the entire representation.
+        let sec = (37+n%60)%60;
+        let seconds = if sec<10 { "0"+int_text(sec) } else { int_text(sec) };
+        let clock = "08:49:"+seconds;
+        let stamps = ["Sun, 06 Nov 1994 "+clock+" GMT","Sunday, 06-Nov-94 "+clock+" GMT",
+                      "Sun Nov  6 "+clock+" 1994","Mon, 06 Nov 1994 "+clock+" GMT"];
+        for i,stamp in stamps {
+            let hit = sec==37 && i<3;
+            let data = down_sample(fields+stamp+"\r\n",sample)?;
+            down_assert(data,if hit { "HTTP/1.1 206 " } else { "HTTP/1.1 200 " })?;
+            let body = if hit { sample[at..] } else { sample };
+            if down_body(data)?!=body { return err("wrong bytes for If-Range date"); }
+        }
         for (tag,status) in [("\"mix,1\"",206),("W/\"mix,1\"",200),(f"\"mix,{size}\"",200)] {
             let packet = down_sample(fields+tag+"\r\n",sample)?;
             down_assert(packet,f"HTTP/1.1 {status} ")?;

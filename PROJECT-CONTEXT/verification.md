@@ -4798,6 +4798,13 @@ In `http_request.rv` pass lower-case names as the transport does.
 connection per trial. Keep each reader's expected range independent
 of the bytes it returns, including malformed short and long replies.
 
+Keep the full four-event fixture inside `test_sse_exact_caps` on the
+first selected input so a single replay also checks the 4 MiB stream
+limit. Each event has 13 bytes of framing with its empty ID line.
+Vary the position of the three-byte character without changing the
+total byte count.
+Run `python3 tools/contracts.py stdlib.http_content stdlib.sse --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+
 Run `python3 tools/contracts.py stdlib.http_content stdlib.http_tus stdlib.http_store --stage 2 --seed 1643137 --cases 256 --sdk-coverage --timeout 1800`.
 In the file and store tests, create the temporary directory inside
 each input and run the fixed file examples afterwards. This exercises

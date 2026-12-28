@@ -76,6 +76,14 @@ fn test_sse_restart_and_limits() -> result<unit> {
         let wait = draw(n,0)%2147483648;
         let control = buf.join([sse.comment(id)?,sse.retry(wait)?,sse.block("note","ok",some(id))?],b"");
         let saved = sse.feed(sse.decoder(128,"")?,control)?;
+        // Empty, nondecimal and oversized delays must leave the last
+        // valid value unchanged. A field without a colon has no value.
+        let invalid = "retry:\nretry:-"+id+"\nretry:"+int_text(2147483648+wait)+"\nunknown\ndata\n\n";
+        let ignored = sse.feed(saved.next,encoding.bytes(invalid))?;
+        if ignored.events!=[sse.Event("message","",id)] || sse.retry_ms(ignored.next)!=some(wait) ||
+            is_ok(sse.block("note\r"+id,"not sent",none())) {
+            return err("invalid SSE control changed the stream");
+        }
         let tail = encoding.bytes("id: discarded\ndata:"+id+"\nretry: 0");
         let cut = draw(n,1)%(buf.len(tail)+1);
         let stopped = sse.feed(saved.next,tail[..cut])?;
@@ -141,39 +149,43 @@ fn test_sse_generated_byte_budgets() -> result<unit> {
 }
 
 fn test_sse_exact_caps() -> result<unit> {
-    let id = text.repeat("é", 4096);
-    let initial = sse.decoder(8192, id)?;
-    if is_ok(sse.decoder(8191, id)) || is_ok(sse.decoder(8193, id + "x")) ||
-        is_ok(sse.block("", "", some(id + "x"))) ||
-        is_ok(sse.feed(sse.decoder(9000, "")?, encoding.bytes("id:" + id + "x\n\n"))) ||
-        sse.retry(2147483647)? != b"retry: 2147483647\n\n" {
-        return err("SSE ID or retry cap");
-    }
-    let retried = sse.feed(initial, b"retry:2147483647\rretry:2147483648\nretry:\nretry:+1\n\n")?;
-    let rows = text.repeat(":\n", 4095);
-    let full = sse.feed(retried.next, encoding.bytes(rows + "data:a\n\n"))?;
-    if full.events != [sse.Event("message", "a", id)] || sse.retry_ms(full.next) != some(2147483647) ||
-        is_ok(sse.feed(initial, encoding.bytes(rows + ":\ndata:a\n\n"))) {
-        return err("SSE decoder line or retry cap");
-    }
-    let lines = text.repeat("\n", 4095);
-    if is_ok(sse.block("", lines, some(""))) || is_ok(sse.block("", lines + "\n", none())) ||
-        sse.feed(sse.decoder(32768, "")?, sse.block("", lines, none())?)?.events !=
-            [sse.Event("message", lines, "")] {
-        return err("SSE encoded line cap");
-    }
-
-    // Each encoded event has 13 framing bytes including an empty ID line.
-    let event = sse.Event("message", text.repeat("b", 1048576 - 13), "");
-    let stream = sse.encode([event, event, event, event])?;
-    let large = sse.decoder(1048576, "")?;
-    if buf.len(stream) != 4194304 || is_ok(sse.block("", event.data + "x", some(""))) ||
-        is_ok(sse.encode([event, event, event, event, sse.Event("", "", "")])) ||
-        sse.feed(large, stream)?.events != [event, event, event, event] ||
-        is_ok(sse.feed(large, buf.concat(stream, b"\n"))) { return err("SSE stream byte cap"); }
+    // Keep one full-size stream per run, including single-input replays.
+    let first = trial_inputs()?[0];
     trials(|n| {
         let pairs = draw(n,0)%257;
         let token = text.repeat("é",pairs)+text.repeat("a",8192-2*pairs);
+        if n==first {
+            let id = token;
+            let initial = sse.decoder(8192, id)?;
+            if is_ok(sse.decoder(8191, id)) || is_ok(sse.decoder(8193, id + "x")) ||
+                is_ok(sse.block("", "", some(id + "x"))) ||
+                is_ok(sse.feed(sse.decoder(9000, "")?, encoding.bytes("id:" + id + "x\n\n"))) ||
+                sse.retry(2147483647)? != b"retry: 2147483647\n\n" {
+                return err("SSE ID or retry cap");
+            }
+            let retried = sse.feed(initial, b"retry:2147483647\rretry:2147483648\nretry:\nretry:+1\n\n")?;
+            let rows = text.repeat(":\n", 4095);
+            let full = sse.feed(retried.next, encoding.bytes(rows + "data:a\n\n"))?;
+            if full.events != [sse.Event("message", "a", id)] || sse.retry_ms(full.next) != some(2147483647) ||
+                is_ok(sse.feed(initial, encoding.bytes(rows + ":\ndata:a\n\n"))) {
+                return err("SSE decoder line or retry cap");
+            }
+            let lines = text.repeat("\n", 4095);
+            if is_ok(sse.block("", lines, some(""))) || is_ok(sse.block("", lines + "\n", none())) ||
+                sse.feed(sse.decoder(32768, "")?, sse.block("", lines, none())?)?.events !=
+                    [sse.Event("message", lines, "")] {
+                return err("SSE encoded line cap");
+            }
+
+            // Each encoded event has 13 framing bytes including an empty ID line.
+            let event = sse.Event("message", text.repeat("b",n%257)+"雪"+text.repeat("b",1048576-16-n%257), "");
+            let stream = sse.encode([event, event, event, event])?;
+            let large = sse.decoder(1048576, "")?;
+            if buf.len(stream) != 4194304 || is_ok(sse.block("", event.data + "x", some(""))) ||
+                is_ok(sse.encode([event, event, event, event, sse.Event("", "", "")])) ||
+                sse.feed(large, stream)?.events != [event, event, event, event] ||
+                is_ok(sse.feed(large, buf.concat(stream, b"\n"))) { return err("SSE stream byte cap"); }
+        }
         let delay = 2147483647-n%256;
         let row = sse.Event("message","雪",token);
         let packet = sse.encode([row])?;

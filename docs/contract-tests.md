@@ -1344,6 +1344,14 @@ quoted link parameters. The [download tests](../tests/contracts/stdlib/http_cont
 compare multipart bytes in request order, including payloads that collide
 with every candidate boundary. They reject short and long reads and
 check file slices, conditional requests and worker counts on loopback.
+Run `python3 tools/contracts.py stdlib.http_content stdlib.sse --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+In `test_download_range_validator`, input 0 checks three ways of
+writing the same timestamp in `If-Range`. All three must return the
+same suffix with status 206. Input 1 moves the timestamp one second
+later and expects the complete body with status 200. The event
+stream tests also check that an invalid retry delay leaves the last
+valid interval intact.
+
 Run `python3 tools/contracts.py stdlib.http_request stdlib.http_content --stage 2 --seed 801233 --cases 512`.
 
 The [HTTP codec tests](../tests/contracts/stdlib/http_stream.rv) split
