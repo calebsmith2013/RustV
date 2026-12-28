@@ -3708,6 +3708,11 @@ Keep the signed negation and remainder inputs dynamic. A constant expression
 could fail at compile time and skip the runtime guard. The `last-valid`
 case also checks the last valid integer result and a whole UTF-8 character.
 Run `python3 tools/contracts.py stdlib.text language.guards --stage 2 --cases 256 --seed 983645 --sdk-coverage --timeout 1200`.
+Run `python3 tools/contracts.py language.guards --stage 2 --seed 2033137 --cases 256`.
+`guard_child` takes the byte width from the low two bits. Clear them in
+the parent and vary the slice length and needle independently. An empty
+iteration or a false search result must fail the test if the width check
+is skipped. Keep the child diagnostic, exit status and `past guard` checks.
 In `tests/contracts/stdlib/text.rv`, build the expected string from
 whole scalars with known encodings. Keep both a local view and a
 computed argument. A local view can use the borrowed path in

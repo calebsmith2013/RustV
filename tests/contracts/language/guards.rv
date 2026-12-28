@@ -31,6 +31,19 @@ fn guard_child(text op, int n) -> result<unit> {
         "list-write" { values[n] = 9; }
         "array-read" { print(int_text(fixed[n])); }
         "array-write" { fixed[n] = 5; }
+        "byte-windows" {
+            for part in bytes.windows(data[..(n/4%4)],n%4) { print(int_text(bytes.len(part))); }
+        }
+        "byte-chunks" {
+            for part in bytes.chunks(data[..(n/4%4)],n%4) { print(int_text(bytes.len(part))); }
+        }
+        "byte-exact" {
+            for part in bytes.chunks_exact(data[..(n/4%4)],n%4) { print(int_text(bytes.len(part))); }
+        }
+        "byte-search" {
+            let needle = if n%32<16 { b"" } else { b"z" };
+            if bytes.contains_window(data[..(n/4%4)],n%4,needle) { print("found"); }
+        }
         "byte-read" { print(int_text(bytes.index(data, n))); }
         "byte-write" { data[n] = 1; }
         "byte-value" { data[0] = n; }
@@ -72,6 +85,14 @@ fn guard_child(text op, int n) -> result<unit> {
                 guard_negate(-small) != small ||
                 letters[n%17..=n%17 + 3] != "🌱" || letters[n%17 + 4..] != "雪" {
                 return err("valid width or UTF-8 boundary");
+            }
+            let width = 1+n%3;
+            let needle = data[..width];
+            if !bytes.contains_window(data,width,needle) ||
+               list_len([for part in bytes.windows(data,width) { part }]) != 4-width ||
+               list_len([for part in bytes.chunks(data,width) { part }]) != (2+width)/width ||
+               list_len([for part in bytes.chunks_exact(data,width) { part }]) != 3/width {
+                return err("valid byte segments");
             }
             data[n%3] = 255;
             print(int_text(data[n%3]));
@@ -151,8 +172,25 @@ fn test_language_checked_failures() -> result<unit> {
         ("unsigned-sum", "overflow"), ("signed-sum", "overflow"), ("last-valid", "")
     ];
     for (op, diagnostic) in more { require_guard(op, MAX_INT, diagnostic)?; }
+    // A zero width must be rejected even for an empty input or a
+    // differently sized needle. Encode width in the low two bits.
+    let segments = [
+        ("byte-windows", "byte segment width must be non-zero"),
+        ("byte-chunks", "byte segment width must be non-zero"),
+        ("byte-exact", "byte segment width must be non-zero"),
+        ("byte-search", "window size must be non-zero")
+    ];
+    for (op,diagnostic) in segments {
+        require_guard(op,0,diagnostic)?;
+        require_guard(op,28,diagnostic)?;
+    }
+    for i in 0..3 { require_guard("last-valid",i,"")?; }
     require_guard("nested", 2, "byte index out of bounds")?;
     trials(|n| {
+        if n%16 == 0 {
+            let (op,diagnostic) = segments[draw(n,1)%4];
+            require_guard(op,draw(n,2) & (MAX_INT-3),diagnostic)?;
+        }
         if n%32 == 0 {
             require_guard("repeat-width", n, "repeat count exceeds platform size")?;
         }

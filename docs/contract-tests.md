@@ -1731,6 +1731,13 @@ which operands overflow a generic eight-bit addition. Each check requires
 the expected exit status and diagnostic. A crash, timeout or unexpected success fails the
 case. Valid controls must continue normally.
 
+Run `python3 tools/contracts.py language.guards --stage 2 --seed 2033137 --cases 256`
+to check how byte operations reject a zero width. `chunks`,
+`chunks_exact`, `windows` and `contains_window` must stop even for an
+empty input. The search must also reject a zero width before comparing
+it with a nonempty needle. Widths one through three are valid controls
+on the same three-byte input.
+
 Run `python3 tools/contracts.py language.guards --stage 2 --from-input 0 --cases 9`
 for all nine arithmetic paths. The child prints a marker each time it
 reads an operand. The parent checks the exact order, which reads were
