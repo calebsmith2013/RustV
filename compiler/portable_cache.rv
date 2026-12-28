@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Portable cache decisions are independent of file handles, OS string
+// encodings and the digest implementation used to record the inputs.
+use std text as utf8;
+
+eq enum CacheInputs { Disabled, Source, Translation }
+
+// Only an ordinary incremental application can reuse a link across edits
+// that leave both the generated code and the library selection unchanged.
+fn sdk_cache_inputs(bool force, bool alternate, bool incremental, bool host,
+                    bool native, bool shared, bool checking, bool lantern) -> CacheInputs {
+    if force || alternate { return CacheInputs::Disabled; }
+    if incremental && !host && !native && !shared && !checking && !lantern {
+        return CacheInputs::Translation;
+    }
+    CacheInputs::Source
+}
+
+// A tool override makes the link ineligible. Other relevant variables
+// contribute their original name and value bytes, in host sort order.
+fn sdk_cache_variable(text name) -> option<bool> {
+    let key = utf8.ascii_lower(name);
+    for prefix in ["ld_","dyld_","lld_","llvm_","rustc_","library_path","compiler_path","gcc_exec_prefix"] {
+        if utf8.starts_with(key,prefix) { return none(); }
+    }
+    some(key=="path" || key=="sdkroot" || key=="developer_dir" ||
+         key=="macosx_deployment_target" || key=="rustv_ca_bundle" ||
+         key=="rustflags" || key=="rustup_toolchain" || key=="rustup_home" ||
+         key=="source_date_epoch" || key=="lib" || key=="include" ||
+         key=="systemroot" || key=="zig" || utf8.starts_with(key,"zig_"))
+}
+
+// The root of the target pack is also a library search path. Include
+// every candidate there, even when it is absent from the package index.
+fn sdk_cache_library(text extension) -> bool {
+    extension=="rlib" || extension=="rmeta" || extension=="so" || extension=="a" ||
+    extension=="dylib" || extension=="lib" || extension=="dll"
+}
+
+struct CachePack(bool linker, list<text> before, list<text> after);
+
+// Keep the on-disk v1 order around the sorted top-level libraries.
+// Darwin packs use the prebuilt linker without a runtime directory.
+fn sdk_cache_pack(text target, text manifest, bool http) -> CachePack {
+    let linker = list_contains(utf8.lines(manifest),"prebuilt-runtime");
+    let mut before = list<text>();
+    if linker && !utf8.ends_with(target,"-apple-darwin") { push(before,"runtime"); }
+    push(before,"VERSION");
+    push(before,"stdlib-deps");
+    let mut after = list<text>();
+    if http {
+        push(after,"components/http/librustv_http.rlib");
+        push(after,"components/http/deps");
+    }
+    CachePack(linker,before,after)
+}

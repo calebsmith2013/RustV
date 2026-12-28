@@ -131,8 +131,14 @@ to link `examples/word_count.rv` on the old pack. Reproduce with
   `build/dll-tests` and `python3 tests/sdk/runtime_inputs.py`. The Windows
   export test checks imports from an external library and the project
   binary and rejects changes to either host tool on warm builds.
-- `bootstrap/portable_reuse.rs` includes runtime files and LLD in the
-  link input stamps. `rustv doctor` checks recorded runtime digests,
+- `compiler/portable_cache.rv` selects source or translation inputs, filters
+  environment variables and orders pack files around the sorted library
+  candidates. `bootstrap/portable_reuse.rs` keeps the stage 0 decisions,
+  raw OS strings, file metadata, v1 digests and atomic publication.
+  Keep LLD and runtime files in the same stamp order for existing entries.
+  Run `python3 tools/contracts.py compiler.portable_cache --stage 2` and
+  `python3 tests/sdk/portable_programs.py KIT` for real hits and misses.
+  `rustv doctor` checks recorded runtime digests,
   links every installed pack and only runs an exact host target.
   `doctor --quick` skips the sample links. Neither needs Cargo for
   a prebuilt runtime kit.

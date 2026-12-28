@@ -131,6 +131,30 @@ fn stamp(hash: &mut Sha256, path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+// Keep bootstrap policy independent of the self-hosted compiler.
+#[cfg(not(rv_scanner))]
+fn cache_variable(name: &str) -> Option<bool> {
+    let key = name.to_ascii_uppercase();
+    if [
+        "LD_", "DYLD_", "LLD_", "LLVM_", "RUSTC_", "LIBRARY_PATH", "COMPILER_PATH", "GCC_EXEC_PREFIX",
+    ]
+    .iter()
+    .any(|prefix| key.starts_with(prefix))
+    {
+        return None;
+    }
+    Some([
+        "PATH", "SDKROOT", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET", "RUSTV_CA_BUNDLE",
+        "RUSTFLAGS", "RUSTUP_TOOLCHAIN", "RUSTUP_HOME", "SOURCE_DATE_EPOCH", "LIB",
+        "INCLUDE", "SYSTEMROOT", "ZIG",
+    ].contains(&key.as_str()) || key.starts_with("ZIG_"))
+}
+
+#[cfg(rv_scanner)]
+fn cache_variable(name: &str) -> Option<bool> {
+    super::scanner::rv_sdk_cache_variable(name.into())
+}
+
 fn executable(value: &OsStr) -> Option<PathBuf> {
     let path = Path::new(value);
     if path.components().count() > 1 {
@@ -163,11 +187,28 @@ impl Cache {
         output: &Path,
         plan: &super::LinkPlan<'_>,
     ) -> Option<Self> {
-        if env::var_os("RUSTV_FORCE_REBUILD").is_some()
-            || env::var_os("RUSTV_INCREMENTAL_DIR").is_some_and(|s| !s.is_empty())
-        {
-            return None;
-        }
+        let force = env::var_os("RUSTV_FORCE_REBUILD").is_some();
+        let alternate = env::var_os("RUSTV_INCREMENTAL_DIR").is_some_and(|s| !s.is_empty());
+        let incremental = plan.portable.incremental.is_some();
+        #[cfg(rv_scanner)]
+        let translated = {
+            use super::scanner::{rv_sdk_cache_inputs, rv_CacheInputs::*};
+            match rv_sdk_cache_inputs(
+                force, alternate, incremental, plan.host, plan.native, plan.shared,
+                plan.checking, plan.libraries.lantern,
+            ) {
+                v_Disabled => return None,
+                v_Source => false,
+                v_Translation => true,
+            }
+        };
+        #[cfg(not(rv_scanner))]
+        let translated = {
+            if force || alternate {
+                return None;
+            }
+            incremental && !(plan.host || plan.native || plan.shared || plan.checking || plan.libraries.lantern)
+        };
         let mut hash = Sha256::new();
         let manifest = plan
             .portable
@@ -196,10 +237,7 @@ impl Cache {
         // Only ordinary incremental applications use the translated
         // input key. Translation, diagnostics and pack validation have
         // already run. Keep the source key for other link modes.
-        if plan.portable.incremental.is_some()
-            && !(plan.host || plan.native || plan.shared || plan.checking)
-            && !plan.libraries.lantern
-        {
+        if translated {
             translation_inputs(&mut hash, plan);
         } else {
             field(&mut hash, b"RustV source contents 1");
@@ -213,7 +251,7 @@ impl Cache {
             &mut hash,
             &[
                 u8::from(plan.optimize),
-                u8::from(plan.portable.incremental.is_some()),
+                u8::from(incremental),
             ],
         );
         field(&mut hash, plan.code.as_bytes());
@@ -235,40 +273,7 @@ impl Cache {
         let mut vars: Vec<_> = env::vars_os().collect();
         vars.sort_unstable();
         for (key, value) in vars {
-            let key_text = key.to_str()?.to_ascii_uppercase();
-            if [
-                "LD_",
-                "DYLD_",
-                "LLD_",
-                "LLVM_",
-                "RUSTC_",
-                "LIBRARY_PATH",
-                "COMPILER_PATH",
-                "GCC_EXEC_PREFIX",
-            ]
-            .iter()
-            .any(|s| key_text.starts_with(s))
-            {
-                return None;
-            }
-            if [
-                "PATH",
-                "SDKROOT",
-                "DEVELOPER_DIR",
-                "MACOSX_DEPLOYMENT_TARGET",
-                "RUSTV_CA_BUNDLE",
-                "RUSTFLAGS",
-                "RUSTUP_TOOLCHAIN",
-                "RUSTUP_HOME",
-                "SOURCE_DATE_EPOCH",
-                "LIB",
-                "INCLUDE",
-                "SYSTEMROOT",
-            ]
-            .contains(&key_text.as_str())
-                || key_text.starts_with("ZIG_")
-                || key_text == "ZIG"
-            {
+            if cache_variable(key.to_str()?)? {
                 field(&mut hash, key.as_encoded_bytes());
                 field(&mut hash, value.as_encoded_bytes());
             }
@@ -295,13 +300,29 @@ impl Cache {
         field(&mut hash, target.as_bytes());
         let manifest = fs::read_to_string(lib.join("sdk.version")).ok()?;
         field(&mut hash, manifest.as_bytes());
-        if manifest.lines().any(|line| line == "prebuilt-runtime") {
-            stamp(&mut hash, &super::platform_runtime::lld(&self.sysroot)).ok()?;
-            if !target.ends_with("-apple-darwin") {
-                stamp(&mut hash, &lib.join("runtime")).ok()?;
+        #[cfg(rv_scanner)]
+        let (linker, before, after) = {
+            let pack = super::scanner::rv_sdk_cache_pack(target.into(), manifest.clone(), self.http);
+            (pack.p_linker, pack.p_before.into_vec(), pack.p_after.into_vec())
+        };
+        #[cfg(not(rv_scanner))]
+        let (linker, before, after) = {
+            let linker = manifest.lines().any(|line| line == "prebuilt-runtime");
+            let mut before = Vec::new();
+            if linker && !target.ends_with("-apple-darwin") {
+                before.push("runtime");
             }
+            before.extend(["VERSION", "stdlib-deps"]);
+            let mut after = Vec::new();
+            if self.http {
+                after.extend(["components/http/librustv_http.rlib", "components/http/deps"]);
+            }
+            (linker, before, after)
+        };
+        if linker {
+            stamp(&mut hash, &super::platform_runtime::lld(&self.sysroot)).ok()?;
         }
-        for file in ["VERSION", "stdlib-deps"] {
+        for file in before {
             stamp(&mut hash, &lib.join(file)).ok()?;
         }
         // The entire pack root is a rustc search path. An extra candidate
@@ -309,10 +330,12 @@ impl Cache {
         let mut libraries = Vec::new();
         for file in fs::read_dir(lib).ok()? {
             let path = file.ok()?.path();
-            if matches!(
-                path.extension().and_then(OsStr::to_str),
-                Some("rlib" | "rmeta" | "so" | "a" | "dylib" | "lib" | "dll")
-            ) {
+            let extension = path.extension().and_then(OsStr::to_str).unwrap_or("");
+            #[cfg(rv_scanner)]
+            let candidate = super::scanner::rv_sdk_cache_library(extension.into());
+            #[cfg(not(rv_scanner))]
+            let candidate = matches!(extension, "rlib" | "rmeta" | "so" | "a" | "dylib" | "lib" | "dll");
+            if candidate {
                 libraries.push(path);
             }
         }
@@ -320,10 +343,8 @@ impl Cache {
         for library in libraries {
             stamp(&mut hash, &library).ok()?;
         }
-        if self.http {
-            for name in ["components/http/librustv_http.rlib", "components/http/deps"] {
-                stamp(&mut hash, &lib.join(name)).ok()?;
-            }
+        for file in after {
+            stamp(&mut hash, &lib.join(file)).ok()?;
         }
         if lib.join("packages").try_exists().ok()? {
             stamp(&mut hash, &lib.join("packages")).ok()?;

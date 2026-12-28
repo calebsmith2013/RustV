@@ -34,14 +34,15 @@ def edit_file_list(driver, work, target, native):
     modules = cache / "rustv-incremental/edit" / target / "rustv-app"
     env = cache_environment(target)
 
-    def build(sources, value, *, hit=False, manifest="app.toml", incremental=True):
+    def build(sources, value, *, hit=False, manifest="app.toml", incremental=True, **settings):
         file = work / manifest
         file.write_text(f'[[program]]\nname = "edit"\nsources = [{sources}]\n', encoding="utf-8")
         args = [driver, "build", "--programs", file, "--out-dir", output,
                 "--target", target, "--cache-dir", cache]
         if incremental:
             args.append("--incremental")
-        result = subprocess.run(args, cwd=work, env=env, capture_output=True, timeout=180, text=True)
+        result = subprocess.run(args, cwd=work, env={**env, **settings},
+                                capture_output=True, timeout=180, text=True)
         if value is None:
             assert result.returncode != 0 and "unfinished.rv" in result.stderr, result.stderr
             assert not exe.exists()
@@ -63,6 +64,15 @@ def edit_file_list(driver, work, target, native):
     build(original, b"41", hit=True)
     link, = links.glob("*.rvc")
     module, = modules.iterdir()
+    # An ignored name leaves the entry intact. A compiler override
+    # bypasses reads and writes. A tracked setting participates in the key.
+    build(original, b"41", hit=True, RUSTV_TEST_LABEL="ignored")
+    build(original, b"41", RUSTC_RUSTV_TEST_LABEL="override")
+    build(original, b"41", hit=True)
+    build(original, b"41", ZIG_RUSTV_TEST_LABEL="first")
+    build(original, b"41", hit=True, ZIG_RUSTV_TEST_LABEL="first")
+    build(original, b"41", ZIG_RUSTV_TEST_LABEL="second")
+
     first = work / "added.rv"
     first.write_text("fn extra() -> int { return 1; }\n", encoding="utf-8")
     helper.write_text("fn value() -> int { return 41 + extra(); }\n", encoding="utf-8")

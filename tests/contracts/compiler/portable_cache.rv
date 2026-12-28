@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_cache_mode_selection() -> result<unit> {
+    trials(|n| {
+        let mode = sdk_cache_inputs(n%2==1,n/2%2==1,n/4%2==1,n/8%2==1,
+                                    n/16%2==1,n/32%2==1,n/64%2==1,n/128%2==1);
+        let expected = if n%4!=0 { CacheInputs::Disabled }
+                       else if n%256==4 { CacheInputs::Translation }
+                       else { CacheInputs::Source };
+        test.equal(mode==expected,true);
+        ok(())
+    })
+}
+
+fn test_cache_environment_names() -> result<unit> {
+    trials(|n| {
+        let suffix = int_text(n);
+        for prefix in ["LD_","DyLd_","lLD_","LLVM_","rustc_","Library_path","COMPILER_PATH","gcc_exec_prefix"] {
+            test.equal(sdk_cache_variable(prefix),none());
+            test.equal(sdk_cache_variable(prefix+suffix),none());
+            test.equal(sdk_cache_variable(suffix+prefix),some(false));
+        }
+        for key in ["path","SDKROOT","Developer_Dir","macosx_DEPLOYMENT_target","rustv_CA_bundle",
+                    "RUSTFLAGS","RUSTUP_TOOLCHAIN","rustup_home","SOURCE_DATE_EPOCH","Lib",
+                    "include","SystemRoot","ZIG"] {
+            test.equal(sdk_cache_variable(key),some(true));
+            test.equal(sdk_cache_variable(key+suffix),some(false));
+        }
+        test.equal(sdk_cache_variable("ziG_"+suffix),some(true));
+        for name in ["","RUSTC","ZIGZAG","PATH_","HOME","TMPDIR","_LD_","KEY","zİg"] {
+            test.equal(sdk_cache_variable(name),some(false));
+        }
+        ok(())
+    })
+}
+
+fn test_cache_library_candidates() -> result<unit> {
+    trials(|n| {
+        let extension = ["rlib","rmeta","so","a","dylib","lib","dll"][n%7];
+        test.equal(sdk_cache_library(extension),true);
+        for other in ["","."+extension,"a"+extension,extension+int_text(n),"RLIB","dLl","exe","o","dll.a"] {
+            test.equal(sdk_cache_library(other),false);
+        }
+        ok(())
+    })
+}
+
+fn test_cache_pack_dependencies() -> result<unit> {
+    trials(|n| {
+        let mac = n%2==1;
+        let http = n/2%2==1;
+        let target = if mac { "aarch64-apple-darwin" } else { "x86_64-linux-"+int_text(n) };
+        let runtime = n/4%2==1;
+        let marker = if runtime { "prebuilt-runtime" } else { "prebuilt-runtime " };
+        let manifest = "portable\nprebuilt-runtime-extra\n"+marker+"\r\nhost\n";
+        let pack = sdk_cache_pack(target,manifest,http);
+        test.equal(pack.linker,runtime);
+        test.equal(pack.before,if runtime && !mac { ["runtime","VERSION","stdlib-deps"] }
+                               else { ["VERSION","stdlib-deps"] });
+        test.equal(pack.after,if http { ["components/http/librustv_http.rlib","components/http/deps"] }
+                              else { list<text>() });
+        test.equal(sdk_cache_pack(target,"prebuilt-runtime",http).linker,true);
+        test.equal(sdk_cache_pack(target," prebuilt-runtime\n",http).linker,false);
+        ok(())
+    })
+}
