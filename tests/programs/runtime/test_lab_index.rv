@@ -193,6 +193,20 @@ fn test_lab_check_verification() -> result<unit> {
     let mut run = plan;
     run.passed = some(true);
     run.results = some(map["first" => single, "pair" => both]);
+    test.equal(compiler_trial_calls(run),ok(3));
+    let mut sample = single;
+    sample.trial_hits = some([]);
+    let mut partial = run;
+    partial.results = some(map["first" => sample, "pair" => both]);
+    test.equal(compiler_trial_calls(partial),
+               err("No trial hit for compiler.a in compiler.demo/first at demo.rv:1"));
+    sample.inputs = some(0);
+    partial.results = some(map["first" => sample, "pair" => both]);
+    test.equal(compiler_trial_calls(partial),err("No input trials for compiler.demo/first"));
+    sample = both;
+    sample.trial_hits = none();
+    partial.results = some(map["first" => single, "pair" => sample]);
+    test.equal(compiler_trial_calls(partial),err("Missing trial hits for compiler.demo/pair"));
     let mut shown = catalog;
     shown.seconds = some(1.0f64);
     shown.suites = [run];
@@ -821,7 +835,8 @@ fn check_target_coverage(Report catalog, Report run, Coverage coverage) -> resul
     ok(())
 }
 
-fn check_compiler_paths(Report catalog, Report partial, text rules) -> result<unit> {
+fn check_compiler_paths(Report original, Report partial, text rules) -> result<unit> {
+    let mut catalog = original;
     let first = FunctionCoverage("compiler.a","compiler/parse.rv",3,2,2,2,2,[],[],
                                  some(2),some([]),some(2),some([]));
     let mut second = first;
@@ -845,7 +860,18 @@ fn check_compiler_paths(Report catalog, Report partial, text rules) -> result<un
     let mut other = partial.suites[0];
     other.name = "compiler.other";
     run.suites = [partial.suites[0],other];
+    test.equal(verify_compiler(catalog,run,rules),err("No input trials for compiler.pair/fixed"));
+    // The focused suite may include a fixed example. Give it a complete
+    // input sequence before testing the compiler's line and branch gates.
+    let pair = ["compiler.a","compiler.b"];
+    let hits = Check(true,none(),"",some(pair),some(4),some(pair),none());
+    for i in 0..2 {
+        catalog.suites[i].properties = some(["both","fixed"]);
+        run.suites[i].properties = some(["both","fixed"]);
+        run.suites[i].results = some(map["both" => hits,"fixed" => hits]);
+    }
     let summary = verify_compiler(catalog,run,rules)?;
+    test.expect(text_contains(summary,"4 with inputs, 4 references reached"),"compiler case totals");
     test.expect(text_contains(summary,"4/4 lines, 4/4 outcomes"),"missing compiler path totals");
     let mut stale = run;
     stale.source_id = none();

@@ -3398,6 +3398,12 @@ reviewed calls. A helper test can disappear without losing a named
 call. Compare each measured function against its trial totals because
 a fixed example can cover a path no generated input reaches. The
 compiler fixture in `tests/test_lab.py` checks this distinction.
+Use `missed_case_sites` in `evidence.rv` for both the compiler gate
+and **Case gaps**. Compare references to the same case’s `trial_hits`.
+A missing phase in an older report is unknown. An empty measured list
+can have gaps even when the case has no entries to expand. In `lab.js`
+keep links to missing functions out of the execution counts. Test with
+`python3 tests/test_lab.py --browser`.
 Keep the function headings and **Review trial gaps** in `view.rv`
 consistent with the trial filters in `lab.js`.
 

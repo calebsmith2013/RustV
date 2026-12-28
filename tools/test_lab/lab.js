@@ -108,7 +108,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // opened cases alone when clearing the filter.
     const term = $('#search-box').value.trim().toLowerCase();
     for (const group of item.panel.querySelectorAll('.entries')) {
-      let found = false;
+      let found = $('#status').value === 'case-gaps' && !!group.querySelector('.case-gap');
       for (const chip of group.querySelectorAll('.chips code')) {
         const match = term.length > 1 && chip.textContent.toLowerCase().includes(term);
         chip.classList.toggle('match', match);
@@ -138,7 +138,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const status = $('#status').value;
     for (const r of rows) {
       const match = status === 'all' || status === r.state || status === r.kind ||
-        (status === 'gaps' && r.gaps);
+        (status === 'gaps' && r.gaps) || (status === 'case-gaps' && r.caseGaps);
       const hide = (group !== 'all' && group !== r.area) || !match || !r.search.includes(term);
       if (r.row.hidden !== hide) r.row.hidden = hide;
     }
@@ -573,8 +573,9 @@ document.addEventListener('DOMContentLoaded', () => {
       for (const button of row.panel.querySelectorAll('.lookup')) {
         if (button.textContent !== name) continue;
         const phase = button.closest('.chips').dataset.phase;
-        // A review links to the function without contributing a hit or a source site.
-        if (phase === 'review') continue;
+        // Review and gap links do not record executions. The case site
+        // still supplies a location for a call with no measured hits.
+        if (phase === 'review' || phase === 'missed') continue;
         if (phase === 'direct') direct = true;
         else {
           const entry = button.closest('li');
@@ -1023,7 +1024,8 @@ document.addEventListener('DOMContentLoaded', () => {
       const calls = new Set(Array.from(panel.querySelectorAll(':scope > .chips code'),
                                        code => code.textContent.toLowerCase()));
       return {...row.dataset, row, nameButton, panel, box: row.querySelector('input'),
-              calls, gaps: !!panel.querySelector('.call-gap'), search: [row.dataset.name, ...terms].join(' ').toLowerCase()};
+              calls, gaps: !!panel.querySelector('.call-gap'), caseGaps: !!panel.querySelector('.case-gap'),
+              search: [row.dataset.name, ...terms].join(' ').toLowerCase()};
     });
     loadDirectory();
     locations.clear();

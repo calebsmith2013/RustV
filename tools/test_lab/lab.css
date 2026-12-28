@@ -502,7 +502,8 @@ pre { white-space: pre-wrap; font-size: 12px; background: #fff4f3; color: #9f293
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 11px; }
 .chips code { background: #f3f6f8; border: 1px solid #e4e9ec; border-radius: 5px; color: #435363; padding: 3px 7px; font-size: 11.5px; }
 .call-count { margin-top: 5px; color: var(--muted); font-size: 12px; }
-.chips code.call-gap { order: -1; color: #754107; border: 1px dashed #c08a2d; background: #fff5de; }
+.case-gap { color: #754107; background: #fff5de; border-radius: 4px; padding: 2px 4px; margin-right: 4px; }
+.chips[data-phase=missed] code, .chips code.call-gap { order: -1; color: #754107; border: 1px dashed #c08a2d; background: #fff5de; }
 .notes { order: 9; font-size: 12px; color: var(--muted); margin-top: 15px; }
 dialog { width: min(93%,540px); background: white; color: var(--ink); border: none; padding: 28px; border-radius: 18px; box-shadow: 0 20px 75px #04141f4d; }
 dialog::backdrop { background: #0b242f65; }

@@ -41,6 +41,13 @@ fn read_rules(text source) -> list<Rule> {
     rows
 }
 
+// A suite may reach an entry in one test while a different test only
+// uses it in setup. Keep the source site for the latter's diagnostic.
+fn missed_case_sites(list<CaseSite> sites, list<text> hits) -> list<CaseSite> {
+    let reached = set_from(hits);
+    [for site in sites if !set_contains(reached,site.name) { site }]
+}
+
 // Validate the reviewed targets against references in this exact case.
 // An unrelated call to the same function in a different case is insufficient.
 fn linked_rule(Rule rule, Suite suite) -> bool {

@@ -683,6 +683,30 @@ async function testCoverage(page) {
     assert.equal(await missing.locator("h3 span").textContent(), "103");
     await page.setViewportSize({width: 1280, height: 800});
 
+    await page.goto(pathToFileURL("case-gaps.html").href);
+    await page.selectOption("#status", "gaps");
+    assert.equal(await page.textContent("#suite-count"), "0");
+    await page.selectOption("#status", "case-gaps");
+    assert.equal(await page.textContent("#suite-count"), "1");
+    const missed = page.locator(".inspector:visible .entries[open] .chips[data-phase=missed]");
+    assert.deepEqual(await missed.locator(".lookup").allTextContents(), ["postgres.connect", "postgres.execute"]);
+    for (const [n, phase, location] of [[0, "unmeasured", "Source only"], [1, "outside", "Outside trials"]]) {
+        await missed.nth(n).locator(".lookup").click();
+        assert.equal(await page.textContent("#function-suites ." + phase), location);
+        assert.equal(await page.locator("#function-suites .trial").count(), 1);
+        assert.equal(await page.locator("#function-suites li").count(), 2);
+        await page.keyboard.press("Escape");
+    }
+    for (const width of [1280, 390, 320]) {
+        await page.setViewportSize({width, height: 640});
+        assert.ok(await missed.evaluateAll(nodes => nodes.every(node => {
+            const block = node.closest(".entries");
+            return block.scrollWidth <= block.clientWidth + 1;
+        })), width);
+    }
+    await page.setViewportSize({width: 1280, height: 800});
+    await page.selectOption("#status", "all");
+    assert.equal(await missed.count(), 0);
     await page.goto(pathToFileURL("linked.html").href);
     await inspect(page, "bytes.len");
     assert.match(await page.textContent("#function-summary"), /2 tests reference it · 1 matched during trials/);

@@ -140,7 +140,11 @@ Before a run, Test Lab labels cases as **Property** or **Fixed example**.
 Use **All properties** to find suites where every test takes generated
 inputs. **Has examples** finds suites with at least one fixed example.
 **Trial gaps** shows measured suites where an input trial has yet to reach
-a named function. Older reports can lack the case classifications.
+a named function. **Case gaps** opens individual tests whose inputs
+missed a function they reference. Another test in the same suite may
+have reached it. Select the highlighted name for the call site and the
+results from other tests. Reports without trial hit lists or source
+references cannot show these gaps.
 
 Search for a module, function or test name. Select a row to inspect its
 test cases and direct calls. Check the boxes for the suites to run.
@@ -573,7 +577,10 @@ build/contracts/test-lab --verify-compiler build/contracts/compiler-only.json
 This also works with a larger report that includes the compiler.
 Test Lab checks every compiler suite, each property's input sequence
 length and the reviewed calls for every listed compiler function. It
-requires input trials to reach all measured compiler lines and branch
+also requires at least one input in each compiler test and a trial hit
+in that test for each of its referenced functions. The diagnostic names
+the function, test and source line. It requires input trials to reach
+all measured compiler lines and branch
 outcomes. It lists functions with gaps even if fixed examples reached
 those paths. Open the same report in Test Lab and choose **Review trial
 gaps** in the compiler section to see the missed locations.

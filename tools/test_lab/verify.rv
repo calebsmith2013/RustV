@@ -448,9 +448,28 @@ fn verify_suites(list<text> selected, Report catalog, Report report, text manife
     if failed { err(summary) } else { ok(summary) }
 }
 
-// Compiler-only runs can check all measured paths before a full SDK
-// run. Keep fixed examples, unreviewed cases and private suites in the
-// plan even when every reviewed function already has a passing trial.
+// suite_input_counts has already matched the plan and checked sequence
+// lengths. A reviewed hit elsewhere cannot stand in for a case's own
+// references, including calls made through a shared test helper.
+fn compiler_trial_calls(Suite run) -> result<int> {
+    let some(rows) = run.results else { return err("Missing compiler results for "+run.name); };
+    let some(links) = run.references else { return err("Missing compiler references for "+run.name); };
+    let mut total = 0;
+    for name in run.cases {
+        let label = run.name+"/"+name;
+        let some(row) = map_get(rows,name) else { return err("Missing result for "+label); };
+        if option_unwrap_or(row.inputs,0)==0 { return err("No input trials for "+label); }
+        let some(sites) = map_get(links,name) else { return err("Missing references for "+label); };
+        let some(hits) = row.trial_hits else { return err("Missing trial hits for "+label); };
+        for site in missed_case_sites(sites,hits) {
+            return err(f"No trial hit for {site.name} in {label} at {run.source}:{site.line}");
+        }
+        total += list_len(sites);
+    }
+    ok(total)
+}
+
+// Check every compiler case, including those without a manifest row.
 fn verify_compiler(Report catalog, Report report, text manifest) -> result<text> {
     let width = trial_width(catalog,report)?;
     let some(cov) = report.coverage else { return err("Missing compiler coverage."); };
@@ -461,10 +480,14 @@ fn verify_compiler(Report catalog, Report report, text manifest) -> result<text>
     let summary = verify_checks(["compiler"],catalog,report,manifest)?;
     let runs = map[for suite in report.suites if text.starts_with(suite.name,"compiler.") { (suite.name,suite) }];
     let mut checked = 0;
+    let mut calls = 0;
+    let mut cases = 0;
     for plan in catalog.suites {
         if !text.starts_with(plan.name,"compiler.") { continue; }
         let some(run) = map_get(runs,plan.name) else { return err("Missing suite " + plan.name); };
         suite_input_counts(plan,run,width)?;
+        calls += compiler_trial_calls(run)?;
+        cases += list_len(run.cases);
         checked += 1;
     }
     if checked==0 || checked!=map_len(runs) { return err("Compiler suites differ from the catalog."); }
@@ -486,7 +509,8 @@ fn verify_compiler(Report catalog, Report report, text manifest) -> result<text>
     let lines = option_unwrap_or(cov.trial_lines,0);
     let branches = option_unwrap_or(cov.trial_taken,0);
     let totals = f"Compiler trials  {lines}/{cov.lines} lines, {branches}/{cov.branches} outcomes";
-    review_summary(summary+"\n"+totals,gaps)
+    let references = f"Compiler cases  {cases} with inputs, {calls} references reached during their trials";
+    review_summary(summary+"\n"+references+"\n"+totals,gaps)
 }
 
 // A coverage report alone cannot tell us if a suite with no public

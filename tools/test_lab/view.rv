@@ -222,9 +222,18 @@ fn case_row(text name, option<Check> item, bool archived, option<bool> property,
     }
     if let some(entries) = check.hits {
         let count = list_len(entries);
-        if count > 0 {
+        let mut missed = list<text>();
+        if option_unwrap_or(check.inputs,0)>0 && list_len(sites)>0 {
+            if let some(hits) = check.trial_hits {
+                missed = [for site in missed_case_sites(sites,hits) { site.name }];
+            }
+        }
+        let gaps = list_len(missed);
+        if count>0 || gaps>0 {
+            let note = if gaps==0 { "" } else { f"<b class='case-gap'>{gaps} missed</b>" };
             heading = "<details class='entries'><summary>" + heading +
-                f"<span class='reach-count'>{count} reached{icon("right")}</span></summary>" +
+                f"<span class='reach-count'>{note}{count} reached{icon("right")}</span></summary>" +
+                hit_group("References missed during input trials","missed",missed) +
                 case_entries(check,entries) + "</details>";
         }
     }

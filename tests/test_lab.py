@@ -249,6 +249,13 @@ def verify_review_command(work, original):
             compiler_names.update(name for name in names if name.startswith("compiler."))
             math_names.update(name for name in names if name.startswith("math."))
     assert len(compiler_names) > 1 and len(math_names) > 1
+    # Keep one additional test outside the review manifest. A hit from a
+    # listed test must not substitute for its own missing trial evidence.
+    subject = next(s for s in cases if s.startswith("compiler."))
+    target = next(iter(cases[subject].values()))[0]
+    extra = "test_extra_compiler_call"
+    assert extra not in cases[subject]
+    cases[subject][extra] = [target]
     suites = []
     for suite, refs in cases.items():
         sites = {case: [dict(name=name, line=1) for name in names] for case, names in refs.items()}
@@ -339,6 +346,17 @@ def verify_review_command(work, original):
                 assert paths[0]["name"] in result.stderr and "1 missed outcome" in result.stderr
             else:
                 assert f"Compiler trials  {count}/{count} lines" in result.stdout
+                selected = [s for s in suites if s["name"].startswith("compiler.")]
+                calls = sum(len(sites) for s in selected for sites in s["references"].values())
+                assert f"{calls} references reached during their trials" in result.stdout
+                row = next(s for s in selected if s["name"] == subject)["results"][extra]
+                row["trial_hits"] = []
+                report.write_text(json.dumps(dict(catalog, coverage=coverage)), encoding="utf-8")
+                denied = subprocess.run([LAB, "--verify-compiler", report], cwd=work,
+                                        capture_output=True, text=True, timeout=45)
+                assert denied.returncode and f"No trial hit for {target} in {subject}/{extra}" in denied.stderr, denied
+                row["trial_hits"] = [target]
+                report.write_text(json.dumps(dict(catalog, coverage=coverage)), encoding="utf-8")
             targets = [paths[0]["name"], paths[1]["name"]]
             measured = subprocess.run([LAB, "--verify-coverage", "compiler", *targets, report], cwd=work,
                                       capture_output=True, text=True, timeout=45)
@@ -554,6 +572,23 @@ def verify_safety_trials(work, original):
         assert (work / "build/contracts/index.html").read_text(encoding="utf-8") == page
         if "--browser" in sys.argv:
             (work / "safety-trials.html").write_text(page, encoding="utf-8")
+        # The report lacks phase data for transactions. Count only the
+        # measured misses in the session and row tests.
+        assert page.count("class='case-gap'") == 2
+        assert "1 missed</b>" in page and "2 missed</b>" in page
+        # Reach every suite entry but miss one in setup and one in an
+        # empty case. Both links must keep their original case evidence.
+        full = {name: dict(row, trial_hits=row["hits"]) for name, row in results.items()}
+        full["test_postgres_session"] = results["test_postgres_session"]
+        full["test_postgres_authentication"] = dict(passed=True, inputs=3, hits=[], trial_hits=[], detail="")
+        run = dict(shown, suites=[dict(suite, passed=True, results=full)])
+        source.write_text(json.dumps(run), encoding="utf-8")
+        subprocess.run([LAB, "--export", source], cwd=work, check=True, capture_output=True, timeout=45)
+        page = (work / "build/contracts/index.html").read_text(encoding="utf-8")
+        assert page.count("class='case-gap'") == 2 and "class='call-gap'" not in page
+        assert page.count("data-phase='missed'") == 2 and "0 reached" in page
+        if "--browser" in sys.argv:
+            (work / "case-gaps.html").write_text(page, encoding="utf-8")
         # A property can fail before its first input or have no result.
         # Only a catalog with a property list can identify fixed examples.
         fixed = "test_postgres_transactions"
