@@ -1397,6 +1397,13 @@ fn test_storage_restore() -> result<unit> {
         test.equal(map_len(saves),2);
         let slots = option_ok_or(map_get(saves,"a"),"missing namespace")?;
         test.equal(map_get(slots,key),some(value));
+        // A download includes one named namespace even if others are open.
+        let single = _backup("a",slots);
+        test.equal(single,"{\"a\":" + file + "}");
+        let restored = _restore(single,none())?;
+        test.equal(map_len(restored),1);
+        test.equal(_save_file(restored,"a"),file);
+        test.expect(is_none(map_get(restored,"z")),"retained unrelated namespace");
         test.equal(_save_file(saves,"a"),file);
         test.equal(_save_file(saves,"z"),"{}");
         test.equal(_save_file(saves,"missing"),"{}");
@@ -1414,6 +1421,14 @@ fn test_storage_restore() -> result<unit> {
         test.equal(_save_file(saves,"a"),file);
         ok(())
     })
+}
+
+// Parse-time limits have a precise cause. The session restore API
+// deliberately reports a single error for every invalid document.
+fn storage_rejected(text input, text reason) -> result<unit> {
+    let err(issue) = _read_saves(input,none()) else { return err("accepted " + reason); };
+    test.equal(issue,reason);
+    storage_limit(input,"invalid saved data for session")
 }
 
 fn storage_limit(text input, text message) -> result<unit> {
@@ -1441,7 +1456,7 @@ fn test_storage_restore_bounds() -> result<unit> {
     }
     storage_limit(split + "!\"}}","session storage exceeds 128 KiB")?;
     storage_limit(joined + "!\"}}","storage exceeds 128 KiB")?;
-    storage_limit("{\"a\":{\"b\":\"" + full + "!\"}}","storage value exceeds 32 KiB")?;
+    storage_rejected("{\"a\":{\"b\":\"" + full + "!\"}}","storage value exceeds 32 KiB")?;
     trials(|n| {
         let tag = "k" + int_text(n);
         let mut apps = list<text>();
@@ -1456,8 +1471,14 @@ fn test_storage_restore_bounds() -> result<unit> {
         test.equal(map_len(_restore(group + "}",none())?),16);
         let saved = _restore(row + "}}",none())?;
         test.equal(map_len(option_ok_or(map_get(saved,"a"),"missing row")?),128);
-        storage_limit(group + ",\"extra\":{}}","a session can use up to 16 storage namespaces")?;
-        storage_limit(row + ",\"extra\":\"\"}}","storage exceeds 128 slots")?;
+        storage_rejected(group + ",\"extra\":{}}","too many saved applications")?;
+        storage_rejected(row + ",\"extra\":\"\"}}","storage exceeds 128 slots")?;
+        // Escaped and literal keys name the same decoded record.
+        let escaped = "\\u006b" + int_text(n);
+        storage_rejected("{\"" + tag + "\":{},\"" + escaped + "\":{}}",
+            "duplicate application in saved data")?;
+        storage_rejected("{\"a\":{\"" + tag + "\":\"x\",\"" + escaped + "\":\"y\"}}",
+            "duplicate saved slot")?;
         let key = text.repeat("k",64);
         let full_name = "{\"" + key + "\":{\"" + key + "\":\"\"}}";
         test.equal(_session_object(_restore(full_name,none())?),full_name);

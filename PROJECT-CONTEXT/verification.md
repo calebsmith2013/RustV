@@ -522,8 +522,13 @@ Run `python3 tools/contracts.py stdlib.state_files stdlib.storage --stage 2 --ca
 The `state_files` suite links the reader, budget and output functions
 from `core/storage/storage.rv` alongside the JSON reader. It exercises
 the browser's nested snapshot format directly. The native SDK only
-restores one namespace per file. In `test_storage_damaged_snapshots`
-let the host create its private file, then preserve its mode on each
+restores one namespace per file. In `tools/contracts.py`, link the reader through
+`_backup` and include `_save_file` separately. The intervening versioned
+backup functions depend on the full SDK. Check parse errors through
+`_read_saves` and the generic invalid session message through `_restore`.
+Aggregate byte limits still report their specific errors.
+
+In `test_storage_damaged_snapshots` let the host create its private file, then preserve its mode on each
 replacement so a permissions error cannot mask a decoding error.
 
 Run `python3 tools/contracts.py stdlib.storage stdlib.storage_session --stage 2 --cases 64 --seed 985101`

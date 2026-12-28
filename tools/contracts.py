@@ -318,7 +318,8 @@ FRAGMENTS = {
     # Exercise the browser snapshot reader without linking the host lock or disk adapter.
     "storage": (("use std text as utf8;", "use local slot_list;"),
                 ("type _Slots =", "host fn locked"),
-                ("fn _name(", "fn _update<"), ("fn _read_slots(", None)),
+                ("fn _name(", "fn _update<"), ("fn _read_slots(", "fn backup("),
+                ("fn _save_file(", None)),
     "object_id": (("use std random;", "use std task;"), ("fn _suffix(", "fn object_id(")),
     "io_read": (("use std error;", "host fn invalid_size("), ("const MAX_BYTES =", None)),
     # Share the writer's field constructors and the reader's value

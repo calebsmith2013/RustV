@@ -5260,6 +5260,11 @@ with nested session data and single-namespace files. The tests count
 decoded UTF-8 bytes, compare exact output and check the first byte,
 slot or namespace over each limit.
 
+The same tests export one application from a two-application session
+and read it back in isolation. They reject duplicate application and slot
+names even when the second spelling uses a JSON escape. They check the
+specific parsing error and the error visible to callers restoring a session.
+
 The [session tests](../tests/contracts/stdlib/storage_session.rv) run
 separately in the same temporary storage mode that a game recording uses.
 Use this suite for larger trial counts. It checks scores, malformed and
