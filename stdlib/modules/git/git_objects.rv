@@ -151,6 +151,7 @@ impl Repository {
     fn revision_pair(&self, &Database<'_> odb, &str name, bool commit) -> option<(Arc<[u8]>, Arc<[u8]>)> {
         let read = std::cell::OnceCell::new();
         let revision = rustv::rv__revision_selector(name.to_owned(),
+            || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().map(|t| t.as_secs()),
             |key| self.file_reference(odb, key),
             |branch| self.upstream_name(&branch).ok().flatten(),
             |log, position, checkout| {

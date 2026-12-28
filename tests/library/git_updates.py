@@ -536,6 +536,20 @@ def exercise(app, work):
         assert read("timeline@{" + date + "}:dir", "é 7") == b"=plain", date
     for date in ("2017-07-14T02:39:59Z", "2023-11-14T22:13:20Z", "2147483648"):
         assert read("timeline@{" + date + "}", "dir/é 7") == b"-", date
+    # Two days leave enough margin to test the live clock without
+    # depending on the exact second or the machine's timezone.
+    import time
+    current = int(time.time())
+    history.write_bytes("".join(
+        f"{before} {after} Fixture <f@example.test> {when} +0130\tmove\n"
+        for before, after, when in [(tip, seed, current - 14 * 86400),
+                                     (seed, tip, current - 2 * 86400),
+                                     (tip, seed, current - 3 * 3600)]
+    ).encode("ascii"))
+    for date in ("yesterday", "one day ago", "4.hours.ago", "one day 3 hours ago"):
+        assert read("timeline@{" + date + "}", "dir/é 7") == b"=plain", date
+    for date in ("now", "two hours ago", "last week", "8.days.ago"):
+        assert read("timeline@{" + date + "}", "dir/é 7") == b"-", date
     # Let one entry span more than two windows and put the selected
     # change beyond two MiB. Setting a date before the whole log selects
     # the oldest new ID. A long run of commits does not count as a move.

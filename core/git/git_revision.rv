@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Read common revision expressions over raw commits and trees. Relative dates,
+// Read common revision expressions over raw commits and trees. Local dates,
 // incomplete object inventories and diagnostics stay with the provider.
 use std bytes as buf;
 use std encoding;
@@ -218,7 +218,8 @@ fn _reflog_query(int size, int position, bool checkout, mut fn(int,int) -> optio
 // upstream selector needs a resolved local branch before consulting the
 // tracking configuration. Neither form accepts an abbreviated object ID.
 // Use a full ID for the remaining peel and parent operators.
-fn _revision_selector(text expression, fn(text) -> result<option<(text,_RefTarget)>> read,
+fn _revision_selector(text expression, fn() -> option<int> now,
+                      fn(text) -> result<option<(text,_RefTarget)>> read,
                       fn(text) -> option<bytes> tracking,
                       fn(text,int,bool) -> option<text> history) -> option<text> {
     if utf8.byte_len(expression)>4096 { return none(); }
@@ -243,7 +244,7 @@ fn _revision_selector(text expression, fn(text) -> result<option<(text,_RefTarge
         return some(from+rest);
     }
     let upstream = kind=="u" || kind=="upstream";
-    let position = if upstream { 0 } else { _reflog_date(kind)? };
+    let position = if upstream { 0 } else { _log_position(kind,now)? };
     let keys = if name=="" { ["HEAD"] } else { _revision_refs(name) };
     for key in keys {
         let ok(value) = read(key) else { return none(); };
