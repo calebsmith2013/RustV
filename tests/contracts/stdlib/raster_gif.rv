@@ -30,6 +30,24 @@ fn test_gif_packets() -> result<unit> {
 }
 
 fn test_gif_palette() -> result<unit> {
+    trials(|n| {
+        // An odd step visits every value in an eight-bit channel exactly once.
+        let size = [1,2,3,127,128,129,255,256,1+draw(n,0)%256][n%9];
+        let start = draw(n,1)%256;
+        let stride = 1+2*(draw(n,2)%128);
+        let entries = [for i in 0..size {
+            let red = (start+stride*i)%256;
+            (red<<24) | ((255-red)<<16) | (i<<8) | 255
+        }];
+        let samples = [for i in 0..size*3 { entries[(i+i/size)%size] }];
+        let grid = image_from_pixels(size,3,samples)?;
+        let encoded = raster.encode(grid,"gif")?;
+        let restored = raster.decode(encoded)?;
+        test.equal((image_width(restored),image_height(restored)),(size,3));
+        test.equal(image_bytes(restored),image_bytes(grid));
+        test.equal(raster.encode(grid,"gif")?,encoded);
+        ok(())
+    })?;
     let mut colors = list<int>();
     for i in 0..256 { push(colors,(i << 24) | 255); }
     let exact = image_from_pixels(16,16,colors)?;

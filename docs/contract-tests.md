@@ -4274,6 +4274,14 @@ build their own rows and compare the entire RGBA image in both axis
 orders and all four directions. They check short packets, repeat counts
 that cross the end of a row and malformed resolution lines.
 
+Run `python3 tools/contracts.py stdlib.raster_gif stdlib.raster_pnm stdlib.raster_tiff stdlib.raster_jpeg stdlib.raster_webp stdlib.raster_vp8 --stage 2 --cases 256 --seed 1643137`
+for image format boundaries. The [GIF tests](../tests/contracts/stdlib/raster_gif.rv)
+reorder palette entries and compare every pixel. In binary Netpbm, a
+line break or `#` after the header can be a sample. The TIFF tests
+insert a PackBits no-op between two literal runs and check where each
+sample lands after rotation. The WebP tests compare color and alpha
+separately, including fully transparent pixels.
+
 Run `python3 tools/contracts.py stdlib.raster stdlib.raster_jpeg stdlib.raster_png stdlib.raster_qoi stdlib.raster_svg_input --stage 2 --cases 192 --seed 1292137 --sdk-coverage --timeout 1200 --report build/contracts/raster-review.json`.
 Use `build/contracts/test-lab --verify-checks stdlib.raster build/contracts/raster-review.json`
 to review all 16 raster functions. The [pixel tests](../tests/contracts/stdlib/raster.rv)

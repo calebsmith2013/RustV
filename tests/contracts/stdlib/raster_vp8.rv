@@ -4,6 +4,29 @@ use std raster;
 use std test;
 
 fn test_vp8() -> result<unit> {
+    let compressed = vp8_compressed_alpha();
+    trials(|n| {
+        // Replace the compressed 17 by 21 alpha plane with its exact raw ramp.
+        let plane = [for i in 0..357 { 1+4*(i%17)+3*(i/17) }];
+        let mut alpha = option_ok_or(bytes.from_octets(plane),"alpha ramp")?;
+        let at = draw(n,0)%357;
+        let value = n%256;
+        alpha[at] = value;
+        let mut file = bytes.join([compressed[..34],hex"6601000000",alpha,compressed[56..]],b"");
+        let size = bytes.len(file)-8;
+        file[4] = size%256;
+        file[5] = size/256;
+        let mut exact = image_bytes(raster.decode_as(compressed,"webp")?);
+        for i in 0..357 { test.equal(exact[4*i+3],plane[i]); }
+        exact[4*at+3] = value;
+        let unfiltered = raster.decode(file)?;
+        test.equal((image_width(unfiltered),image_height(unfiltered)),(17,21));
+        test.equal(image_bytes(unfiltered),exact);
+        test.equal(image_bytes(raster.decode_as(file,"webp")?),exact);
+        file[34] = 0x65;
+        test.expect(is_err(raster.decode(file)),"raw plane missing its last byte");
+        ok(())
+    })?;
     // Independent libwebp samples with raw and VP8L-compressed alpha.
     let raw = bytes.join([
         hex"524946465000000057454250565038580a00000010000000020000020000414c50480a000000001f",
@@ -11,7 +34,6 @@ fn test_vp8() -> result<unit> {
         hex"5a6fc57def170000"
     ],b"");
     test.equal(image_bytes(raster.decode(raw)?),hex"0000001f0001002e0506003d0a0c043f0e0f084e13140d5d14150e5f1718116e1c1d167d");
-    let compressed = vp8_compressed_alpha();
     let decoded = raster.decode_as(compressed,"webp")?;
     test.equal(image_pixel(decoded,0,0),0x08050001);
     test.equal(image_pixel(decoded,9,0),0x4b201c25);
@@ -75,8 +97,34 @@ fn vp8_animation() -> bytes {
 
 fn test_vp8_frame() -> result<unit> {
     let (frame,pixels) = vp8_rgb();
-    test.equal(image_bytes(raster.decode(frame)?),pixels);
     let animation = vp8_animation();
+    trials(|n| {
+        // Loop count and duration do not change which first frame is displayed.
+        let mut timed = animation;
+        let duration = n%16777216;
+        let loops = draw(n,0)%65536;
+        timed[42] = loops%256;
+        timed[43] = loops/256;
+        timed[64] = duration%256;
+        timed[65] = (duration/256)%256;
+        timed[66] = duration/65536;
+        let canvas = raster.decode(timed)?;
+        test.equal((image_width(canvas),image_height(canvas)),(9,7));
+        let mut expected = [0;9*7*4];
+        for j in 0..3 {
+            for k in 0..20 { expected[4*((j+2)*9+2)+k] = pixels[20*j+k]; }
+        }
+        test.equal(image_bytes(canvas),option_ok_or(bytes.from_octets(expected),"canvas")?);
+        let i = draw(n,1)%15;
+        let source = image_bytes(raster.decode(frame)?);
+        let dest = image_bytes(canvas);
+        let offset = 4*((2+i/5)*9+2+i%5);
+        test.equal(dest[offset..offset+4],source[4*i..4*i+4]);
+        test.equal(image_pixel(canvas,7,2+i/5),0);
+        test.equal(image_pixel(canvas,2+i%5,5),0);
+        ok(())
+    })?;
+    test.equal(image_bytes(raster.decode(frame)?),pixels);
     let first = raster.decode(animation)?;
     for y in 0..7 {
         for x in 0..9 {

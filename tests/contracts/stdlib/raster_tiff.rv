@@ -18,6 +18,27 @@ fn tiff_gray(int compression, bytes body) -> result<bytes> {
 }
 
 fn test_tiff_strips() -> result<unit> {
+    trials(|n| {
+        let samples = sample_bytes(n,6);
+        let split = 1+draw(n,0)%5;
+        let before = encoding.uint_be(split-1,1)?;
+        let after = encoding.uint_be(5-split,1)?;
+        // PackBits literal packets need not end at the row boundary.
+        let strip = bytes.join([before,samples[..split],hex"80",after,samples[split..]],b"");
+        let base = raster.decode(tiff_gray(1,samples)?)?;
+        let expanded = raster.decode(tiff_gray(32773,strip)?)?;
+        test.equal(image_bytes(expanded),image_bytes(base));
+        test.equal((image_width(expanded),image_height(expanded)),(2,3));
+        for y in 0..3 {
+            for x in 0..2 {
+                let value = samples[(1-x)*3+y];
+                test.equal(image_pixel(expanded,x,y),value*0x01010100+255);
+            }
+        }
+        let short = strip[..bytes.len(strip)-1];
+        test.expect(is_err(raster.decode(tiff_gray(32773,short)?)),"truncated literal");
+        ok(())
+    })?;
     let plain = hex"102030102030";
     // LZW codes 256, 16, 32, 48, 258, 48, 257, most significant bit first.
     let lzw = hex"800404030810c202";

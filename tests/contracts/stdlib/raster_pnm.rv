@@ -5,6 +5,24 @@ use std raster;
 use std test;
 
 fn test_netpbm_samples() -> result<unit> {
+    trials(|n| {
+        // Once the raster begins, '#' and whitespace are ordinary channel values.
+        let first = [9,10,13,32,35,0,255,n%256][n%8];
+        let second = draw(n,0)%256;
+        let third = draw(n,1)%256;
+        let ascii = encoding.bytes(f"P3\n1 1\n255\n{first} # red\n{second} {third}\n");
+        let raw = option_ok_or(bytes.from_octets([first,second,third]),"invalid color")?;
+        let prefix = b"P6\n1 1\n255\n";
+        let exact = (first<<24) | (second<<16) | (third<<8) | 255;
+        for file in [ascii,bytes.concat(prefix,raw)] {
+            let pixel = raster.decode(file)?;
+            test.equal((image_width(pixel),image_height(pixel)),(1,1));
+            test.equal(image_pixel(pixel,0,0),exact);
+        }
+        let cut = draw(n,2)%3;
+        test.expect(is_err(raster.decode(bytes.concat(prefix,raw[..cut]))),"incomplete color");
+        ok(())
+    })?;
     let rows = b"P1\n# small\n3 2\n010\n1 0 1\n";
     let mask = hex"ffffffff000000ffffffffff000000ffffffffff000000ff";
     test.equal(image_bytes(raster.decode(rows)?),mask);

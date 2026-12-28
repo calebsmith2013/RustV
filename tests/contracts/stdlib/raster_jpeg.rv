@@ -43,6 +43,25 @@ fn jpeg_gradient() -> (bytes,bytes,bytes) {
 
 fn test_jpeg_scans() -> result<unit> {
     let (progressive,restarted,expected) = jpeg_gradient();
+    trials(|n| {
+        let source = if n%2 == 0 { progressive } else { restarted };
+        // A length-delimited comment can include marker bytes, even an EOI.
+        let note = bytes.concat(hex"ffd9ffda",sample_bytes(n,draw(n,0)%97));
+        let count = encoding.uint_be(bytes.len(note)+2,2)?;
+        let header = bytes.join([hex"ffd8fffe",count,note],b"");
+        let annotated = bytes.concat(header,source[2..]);
+        let direct = raster.decode(annotated)?;
+        let named = raster.decode_as(annotated,"jpg")?;
+        test.equal((image_width(direct),image_height(direct)),(19,11));
+        test.equal(image_bytes(direct),image_bytes(named));
+        for i in 0..209 {
+            let shade = image_pixel(direct,i%19,i/19)>>24;
+            test.expect(jpeg_close(shade,expected[i],1),"comment changed grayscale sample");
+        }
+        let cut = 6+draw(n,1)%bytes.len(note);
+        test.expect(is_err(raster.decode(header[..cut])),"short comment");
+        ok(())
+    })?;
     for file in [progressive,restarted] {
         let frame = raster.decode(file)?;
         test.equal(image_width(frame),19);
@@ -285,12 +304,6 @@ fn test_jpeg_predictive() -> result<unit> {
         hex"f20fd1fe9efdf8f1afc87f48c5fc87f8d913ffd9"
     ],b"");
     let pixels = hex"1860c0ff000102ff7f80ffff010103ffff1012ff000000ff";
-    for file in [restarted,split,high,reversible] {
-        let picture = raster.decode(file)?;
-        test.equal((image_width(picture),image_height(picture)),(3,2));
-        test.equal(image_bytes(picture),pixels);
-    }
-
     let interval = option_ok_or(bytes.find(restarted,hex"ffdd"),"restart length")?;
     let reset = option_ok_or(bytes.find(restarted,hex"ffd0"),"first restart")?;
     let scan = option_ok_or(bytes.find(restarted,hex"ffda"),"scan header")?;
@@ -308,8 +321,17 @@ fn test_jpeg_predictive() -> result<unit> {
         test.expect(is_err(raster.decode(input)),"malformed predictive JPEG");
         let cut = draw(n,0)%bytes.len(reversible);
         test.expect(is_err(raster.decode_as(reversible[..cut],"jpeg")),"partial reversible JPEG");
+        // A rejected scan must leave the next complete image decodable.
+        let valid = [restarted,split,high,reversible][draw(n,1)%4];
+        test.equal(image_bytes(raster.decode(valid)?),pixels);
         ok(())
-    })
+    })?;
+    for file in [restarted,split,high,reversible] {
+        let picture = raster.decode(file)?;
+        test.equal((image_width(picture),image_height(picture)),(3,2));
+        test.equal(image_bytes(picture),pixels);
+    }
+    ok(())
 }
 
 // A complete one-pixel JPEG. The two one-bit Huffman codes both read

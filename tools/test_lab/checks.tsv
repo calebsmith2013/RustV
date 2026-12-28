@@ -1737,6 +1737,7 @@ Integrity	stdlib.raster_png	test_texture_png_blocks	raster.decode	Check RGB and 
 Integrity	stdlib.raster_png	test_indexed_png_passes	raster.decode	Reconstruct interlaced palette pixels from independent pass positions
 Integrity	stdlib.raster_png	test_png_sample_precision	raster.decode raster.decode_as	Compare transparent keys at the original sample precision before reducing channels
 Limits	stdlib.raster_png	test_png_structure_and_bounds	raster.decode raster.decode_as	Enforce PNG header order and row storage bounds on independent chunks
+Integrity	stdlib.raster_jpeg	test_jpeg_scans	raster.decode raster.decode_as	Preserve both scan types with marker bytes inside comments and reject incomplete comments
 Input	stdlib.raster_jpeg	test_jpeg_marker_bounds	raster.decode raster.decode_as	Respect JPEG marker lengths even when comments contain end-of-image bytes
 Input	stdlib.raster_jpeg	test_jpeg_scan_edits	raster.decode_as	Keep the image dimensions bounded when scanning edited grayscale data
 Input	stdlib.raster_qoi	test_qoi_mutated_payload	raster.decode raster.decode_as raster.encode	Mutate QOI payloads and require a second lossless round trip for legal edits
@@ -2082,9 +2083,13 @@ Integrity	stdlib.raster_svg_filters	test_svg_filter_color_matrix	raster.decode_s
 Integrity	stdlib.raster_svg_geometry	test_svg_switch_viewport	raster.decode_svg	Select one eligible switch child and clip its percent-sized tile to the generated viewport
 Limits	stdlib.raster_jpeg	test_jpeg_scan_count	raster.decode raster.decode_as	Decode an image with 512 progressive scans and reject the next independent refinement
 Limits	stdlib.raster_jpeg	test_jpeg_precision_edges	raster.decode raster.decode_as	Accept a category-16 difference at full precision and reject an oversized sample or missing frame delimiter
+Integrity	stdlib.raster_webp	test_webp_writer	raster.encode raster.decode raster.decode_as	Decode every generated lossless image by header and by name and preserve its size and RGBA samples
+Input	stdlib.raster_webp	test_webp_lossless	raster.decode raster.decode_as	Ignore the VP8L alpha hint, preserve color under transparent samples and reject nonzero versions
 Limits	stdlib.raster_webp	test_webp_copy_limits	raster.decode raster.decode_as	Allow overlapping lossless copies ending at the last pixel and reject a missing predecessor or one extra pixel
 Input	stdlib.raster_webp	test_webp_prefix_limits	raster.decode	Check the last available pixel bit and reject short codes, oversized runs, repeated symbols and invalid table counts
 Input	stdlib.raster_webp	test_webp_chunk_order	raster.decode raster.decode_as	Check VP8X dimensions and reject incomplete frames, misplaced chunks and mismatched image headers
+Integrity	stdlib.raster_vp8	test_vp8	raster.decode raster.decode_as	Substitute a raw alpha plane for a compressed ramp and change one chosen sample without changing color
+Integrity	stdlib.raster_vp8	test_vp8_frame	raster.decode	Vary frame duration and loop count and compare the first frame with a separately built canvas
 Integrity	stdlib.raster_vp8	test_vp8_alpha_filters	raster.decode	Reconstruct generated opacity planes and distinguish a missing sample from a reserved alpha method
 Limits	stdlib.raster_vp8	test_vp8_canvas_bounds	raster.decode	Compare every canvas pixel and distinguish a displaced or oversized frame from invalid animation metadata
 Limits	stdlib.raster_vp8	test_vp8_partitions	raster.decode raster.decode_as	Check striped rows in two, four and eight partitions and reject a short table, header, mode, token or residual partition
@@ -2212,6 +2217,7 @@ Limits	stdlib.http_fetch	test_fetch_limit_stops_retries	http.get_retry_all http.
 Limits	stdlib.http_fetch	test_fetch_retry_intervals	http.get_retry_all	Reject malformed request values and overflowing delays after open, read and status failures
 Integrity	stdlib.arduino_compile	test_board_serial_plan	arduino.plan_pins	Track both serial pins to the first call, distinguish input from observation and enforce the digital bank limit
 Integrity	stdlib.arduino_compile	test_board_pwm_ownership	arduino.plan_pins	Check every PWM pin against its timer and verify both conflicting uses and the first remaining suggestion
+Integrity	stdlib.raster_gif	test_gif_palette	raster.encode raster.decode	Round-trip a permuted palette through all 256 colors and compare repeat encodings
 Limits	stdlib.raster_gif	test_gif_screen_and_extensions	raster.decode_as	Place an offset frame on a clear screen and check local colors, control lifetime and invalid extension boundaries
 Limits	stdlib.raster_dds	test_dds_row_pitch	raster.decode raster.decode_as	Compare padded rows under legacy and DX10 channel layouts and reject incomplete pixels, invalid masks and short strides
 Limits	stdlib.parquet_pages	test_parquet_column_locations	parquet.inspect parquet.read_page	Match column paths and offsets to the schema and data section before inspecting or reading a column
@@ -2245,7 +2251,9 @@ Integrity	kernel.zstd_literals	test_kernel_zstd_literal_bits	kernel.zstd_decode_
 Limits	kernel.zstd_literals	test_kernel_zstd_literal_streams	kernel.zstd_decode_space	Check four literal streams with uneven lengths, missing markers and guards around the output
 Limits	kernel.zstd_literals	test_kernel_zstd_literal_lengths	kernel.zstd_block_size kernel.zstd_decode_space	Compare stored and repeated literals at size field transitions through the largest block
 Integrity	kernel.photo_scans	test_kernel_photo_ink	kernel.native.photo_layout kernel.native.photo_decode	Compare baseline CMYK, inverted CMYK and YCCK against rounded opaque pixels with exact output and scratch bounds
+Limits	stdlib.raster_tiff	test_tiff_strips	raster.decode	Split PackBits literals across a row with a no-op between packets and check rotated grayscale values
 Input	stdlib.raster_tiff	test_tiff_directory_fields	raster.decode raster.decode_as	Compare gray pixels in either byte order and reject zero counts and invalid types on all 17 directory fields
+Input	stdlib.raster_pnm	test_netpbm_samples	raster.decode	Treat binary line endings and hash bytes as color samples and reject a short pixel
 Limits	stdlib.raster_tiff	test_tiff_layout_values	raster.decode raster.decode_as	Reject unsupported planes, orientations, bit widths, codecs and mixed channel formats through either TIFF entry point
 Limits	stdlib.raster_tiff	test_tiff_directory_limits	raster.decode raster.decode_as	Reject short directories, repeated tags, empty strips, invalid BigTIFF headers and incorrect channel counts
 Limits	stdlib.raster_tiff	test_tiff_tile_budgets	raster.decode raster.decode_as	Validate tile counts and padding before following block offsets at the exact image budget and one tile over

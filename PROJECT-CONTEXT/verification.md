@@ -955,6 +955,14 @@ in `stdlib/texture_planes.rv` computes expected pixels in RustV. Include
 transparent edits and edits that restore opacity. Use a child process
 for rejected PPM files because the loader terminates on invalid data.
 
+Run `python3 tools/contracts.py stdlib.raster_gif stdlib.raster_pnm stdlib.raster_tiff stdlib.raster_jpeg stdlib.raster_webp stdlib.raster_vp8 --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+In `test_jpeg_scans`, a marker inside a length-delimited comment is
+part of its payload. Compare the decoded samples with the reference
+shades and reject a short comment. In `test_vp8`, preserve RGB when
+substituting a raw alpha plane. Use a separate reference canvas in
+`test_vp8_frame` so that duration and loop count cannot affect the
+first visible frame.
+
 Run `python3 tools/contracts.py stdlib.raster stdlib.raster_jpeg stdlib.raster_png stdlib.raster_qoi stdlib.raster_svg_input --stage 2 --cases 192 --seed 1292137 --sdk-coverage --timeout 1200`
 for the Test Lab raster checks. In `test_raster_nearest_centers`, maintain
 both a tie at 26 to 11 and the near miss at 16,383 to 16,384. These

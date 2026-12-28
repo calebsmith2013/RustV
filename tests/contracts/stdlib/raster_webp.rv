@@ -22,6 +22,32 @@ fn webp_fixtures() -> (bytes,bytes,bytes) {
 
 fn test_webp_lossless() -> result<unit> {
     let (indexed,expected,gradient) = webp_fixtures();
+    trials(|n| {
+        // Bit 28 is an alpha-use hint. The pixel data alone determines opacity.
+        let palette = n%2 == 0;
+        let mut file = if palette { indexed } else { gradient };
+        file[24] = file[24]^16;
+        let loaded = raster.decode(file)?;
+        let named = raster.decode_as(file,"webp")?;
+        test.equal(image_bytes(loaded),image_bytes(named));
+        if palette {
+            test.equal((image_width(loaded),image_height(loaded)),(6,2));
+            test.equal(image_bytes(loaded),expected);
+        } else {
+            test.equal((image_width(loaded),image_height(loaded)),(23,19));
+            let x = draw(n,0)%23;
+            for y in 0..19 {
+                let r = (12*x+3*y)%256;
+                let g = (x+11*y)%256;
+                let b = (13*x+17*y)%256;
+                let a = (5*x+9*y)%256;
+                test.equal(image_pixel(loaded,x,y),(r<<24)|(g<<16)|(b<<8)|a);
+            }
+        }
+        file[24] = file[24] | ((1+draw(n,1)%7)<<5);
+        test.expect(is_err(raster.decode(file)),"nonzero VP8L version");
+        ok(())
+    })?;
     test.equal(image_bytes(raster.decode(indexed)?),expected);
     let decoded = raster.decode_as(gradient,"webp")?;
     for y in 0..19 {
@@ -40,10 +66,6 @@ fn test_webp_lossless() -> result<unit> {
 }
 
 fn test_webp_writer() -> result<unit> {
-    let tile = image_from_pixels(127,129,[0x40302000;127 * 129])?;
-    let repeated = raster.encode(tile,"webp")?;
-    test.expect(bytes.len(repeated) < 256,"repeated pixels");
-    test.equal(image_bytes(raster.decode(repeated)?),image_bytes(tile));
     trials(|n| {
         let w = 1 + draw(n,0) % 47;
         let h = 1 + draw(n,1) % 31;
@@ -53,9 +75,17 @@ fn test_webp_writer() -> result<unit> {
         let file = raster.encode(source,"WEBP")?;
         test.equal(file[8..16],b"WEBPVP8L");
         test.equal(bytes.len(file) % 2,0);
+        let detected = raster.decode(file)?;
+        test.equal((image_width(detected),image_height(detected)),(w,h));
+        test.equal(image_bytes(detected),image_bytes(source));
         test.equal(image_bytes(raster.decode_as(file,"webp")?),image_bytes(source));
         ok(())
-    })
+    })?;
+    let tile = image_from_pixels(127,129,[0x40302000;127 * 129])?;
+    let repeated = raster.encode(tile,"webp")?;
+    test.expect(bytes.len(repeated) < 256,"repeated pixels");
+    test.equal(image_bytes(raster.decode(repeated)?),image_bytes(tile));
+    ok(())
 }
 
 fn test_webp_repeated_runs() -> result<unit> {
