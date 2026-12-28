@@ -308,6 +308,25 @@ def exercise(app, work):
         actual = subprocess.check_output([app, "report", "4096"], cwd=status_dir, env=env, timeout=30)
         assert actual == b"all\0" + initial + expected, (actual, expected)
 
+    # An emulated link stores its literal target even when checkout
+    # filters would otherwise rewrite the file.
+    git(status_dir, "config", "core.symlinks", "false")
+    git(status_dir, "config", "core.trustctime", "false")
+    target = status_dir / "pointer"
+    target.write_bytes(b"$Id: spell $\r\n")
+    oid = git(status_dir, "hash-object", "-w", "--no-filters", "pointer")
+    git(status_dir, "update-index", "--add", "--cacheinfo", f"120000,{oid},pointer")
+    (status_dir / ".git/info/attributes").write_bytes(b"pointer text ident\n")
+    flagged_status(b"A  pointer\0")
+    target.write_bytes(b"$Id: other $\r\n")
+    flagged_status(b"AM pointer\0")
+    target.unlink()
+    flagged_status(b"AD pointer\0")
+    git(status_dir, "reset", "-q", "--hard", "HEAD")
+    (status_dir / ".git/info/attributes").unlink()
+    git(status_dir, "config", "core.symlinks", "true")
+    git(status_dir, "config", "--unset", "core.trustctime")
+
     # A staged edit can still be paired with the deleted path. The
     # unstaged edit belongs in the second column of the same row.
     (status_dir / "source").write_bytes(b"first\nsecond\nthird\n")

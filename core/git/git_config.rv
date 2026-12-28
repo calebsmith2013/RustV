@@ -273,7 +273,7 @@ struct _GitSettings(map<bytes,option<bytes>> entries, set<bytes> remotes,
 // A branch name may contain dots or slashes. Match the exact suffix.
 fn _config_relevant(bytes key) -> bool {
     if key==b"core.filemode" || key==b"core.autocrlf" || key==b"core.attributesfile" ||
-       key==b"core.symlinks" { return true; }
+       key==b"core.symlinks" || key==b"core.trustctime" { return true; }
     if key==b"core.excludesfile" { return true; }
     if key==b"diff.renamelimit" { return true; }
     if key==b"diff.ignoresubmodules" { return true; }

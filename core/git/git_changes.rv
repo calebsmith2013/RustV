@@ -9,9 +9,11 @@ struct _StatusFile(bytes path, text oid, int mode, bytes stat, int stage, bool a
 struct _StageChanges(set<bytes> tracked, map<bytes,int> flags, map<bytes,bytes> previous,
                      map<bytes,int> stages, set<bytes> links);
 
+eq struct _WorkPolicy(bool permissions, bool symlinks, bool automatic, bool trust_ctime);
+
 // A missing mode policy trusts the execute bit by default. Both true and
 // input normalize automatic text on the way into the object database.
-fn _status_policy(_GitSettings config) -> option<(bool,bool,bool)> {
+fn _status_policy(_GitSettings config) -> option<_WorkPolicy> {
     let mut automatic = false;
     if let some(raw) = map_get(config.entries,b"core.autocrlf") {
         let input = _index_match(option_unwrap_or(raw,b""),b"input",true);
@@ -21,7 +23,9 @@ fn _status_policy(_GitSettings config) -> option<(bool,bool,bool)> {
     if let some(raw) = map_get(config.entries,b"core.symlinks") { symlinks=_config_boolean(raw)?; }
     let mut modes = true;
     if let some(raw) = map_get(config.entries,b"core.filemode") { modes=_config_boolean(raw)?; }
-    some((modes,symlinks,automatic))
+    let mut trust_ctime = true;
+    if let some(raw) = map_get(config.entries,b"core.trustctime") { trust_ctime=_config_boolean(raw)?; }
+    some(_WorkPolicy(modes,symlinks,automatic,trust_ctime))
 }
 
 // Remove the contents of the first expanded $Id$ before line cleaning.
@@ -284,11 +288,12 @@ fn _staged_changes(list<_StatusEntry> head, list<_StatusFile> files, int rename_
 // A file at least as new as its index may have changed inside one
 // timestamp tick. Request its blob ID even if the cached fields match.
 // Compare ctime, mtime, inode, uid and gid as unsigned 32-bit values.
-fn _cached_stat(bytes data, list<int> fields, option<(int,int)> stamp) -> bool {
+fn _cached_stat(bytes data, list<int> fields, option<(int,int)> stamp, bool trust_ctime) -> bool {
     if list_len(fields)!=7 { return false; }
     let some((seconds,nanos)) = stamp else { return false; };
     if fields[2]>seconds || (fields[2]==seconds && fields[3]>=nanos) { return false; }
-    for i in 0..7 {
+    let first = if trust_ctime { 0 } else { 2 };
+    for i in first..7 {
         let at = if i<4 { i*4 } else if i==4 { 20 } else { i*4+8 };
         if encoding.read_uint_be(data,at,4)!=some(fields[i]&4294967295) { return false; }
     }
@@ -297,16 +302,19 @@ fn _cached_stat(bytes data, list<int> fields, option<(int,int)> stamp) -> bool {
 
 // Match the worktree column. A directory replacing a tracked file is
 // reported as a deletion and can also have an untracked folder entry.
-fn _work_flags(_StatusFile file, bool permissions, int mode, int size, list<int> fields,
+fn _work_flags(_StatusFile file, _WorkPolicy policy, int mode, int size, list<int> fields,
                option<(int,int)> stamp, fn(bytes) -> option<text> digest) -> option<int> {
-    let kind = mode & 0o170000;
+    let mut kind = mode & 0o170000;
     if mode==0 || kind==0o040000 { return some(512); }
     if file.skip { return some(0); }
     if kind!=0o100000 && kind!=0o120000 { return none(); }
+    // An emulated link is an ordinary file with the target as its
+    // content. Its execute bit is immaterial, just like a real link's.
+    if !policy.symlinks && file.mode==0o120000 && kind==0o100000 { kind=0o120000; }
     if kind!=(file.mode & 0o170000) { return some(1024); }
-    if permissions && kind==0o100000 && (mode & 0o100)!=(file.mode & 0o100) { return some(256); }
+    if policy.permissions && kind==0o100000 && (mode & 0o100)!=(file.mode & 0o100) { return some(256); }
     let length = encoding.read_uint_be(file.stat,36,4)?;
-    if length==size && _cached_stat(file.stat,fields,stamp) { return some(0); }
+    if length==size && _cached_stat(file.stat,fields,stamp,policy.trust_ctime) { return some(0); }
     if length!=0 && length!=size { return some(256); }
     let header = _blob_header(size);
     if digest(header)?==file.oid { return some(0); }

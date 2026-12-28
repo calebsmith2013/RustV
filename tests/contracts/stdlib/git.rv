@@ -4343,19 +4343,20 @@ fn test_git_status_index() -> result<unit> {
     trials(|n| {
         let mut entries = map<bytes,option<bytes>>();
         let config = |values| _GitSettings(values,set<bytes>(),list<(bytes,option<bytes>)>());
-        test.equal(_status_policy(config(entries)),some((true,true,false)));
+        test.equal(_status_policy(config(entries)),some(_WorkPolicy(true,true,false,true)));
         put(entries,b"core.filemode",some(b"off"));
-        test.equal(_status_policy(config(entries)),some((false,true,false)));
+        test.equal(_status_policy(config(entries)),some(_WorkPolicy(false,true,false,true)));
         put(entries,b"core.symlinks",some(b"off"));
+        put(entries,b"core.trustctime",some(b"no"));
         for value in [b"true",b"input",b"Input",b"1",b"false"] {
             put(entries,b"core.autocrlf",some(value));
-            test.equal(_status_policy(config(entries)),some((false,false,value!=b"false")));
+            test.equal(_status_policy(config(entries)),some(_WorkPolicy(false,false,value!=b"false",false)));
         }
         for (name,value) in [(b"core.autocrlf",b"bad"),(b"core.symlinks",b"bad"),
-                              (b"core.filemode",b"junk")] {
+                              (b"core.filemode",b"junk"),(b"core.trustctime",b"bad")] {
             let mut changed = entries;
             put(changed,name,some(value));
-            test.equal(_status_policy(config(changed)),none::<(bool,bool,bool)>());
+            test.equal(_status_policy(config(changed)),none::<_WorkPolicy>());
             test.expect(_config_relevant(name),"needed Git configuration");
         }
         let data = encoding.uint_be(n,8)?;
@@ -4436,30 +4437,33 @@ fn test_git_work_flags() -> result<unit> {
             encoding.uint_be(seconds,4)?,encoding.uint_be(4,4)?,hex"0000000000000005000081a4",
             hex"000000060000000700000007"],b"");
         let fields = [1,2,seconds,4,5,6,7];
-        test.expect(_cached_stat(stamp,fields,clock),"older matching fields");
-        test.expect(!_cached_stat(stamp,fields,some((seconds,4))),"racy timestamp");
-        test.expect(!_cached_stat(stamp,fields,some((seconds-1,8))),"newer timestamp");
-        test.expect(!_cached_stat(stamp,fields,none()),"no timestamp");
+        test.expect(_cached_stat(stamp,fields,clock,true),"older matching fields");
+        test.expect(!_cached_stat(stamp,fields,some((seconds,4)),true),"racy timestamp");
+        test.expect(!_cached_stat(stamp,fields,some((seconds-1,8)),true),"newer timestamp");
+        test.expect(!_cached_stat(stamp,fields,none(),true),"no timestamp");
         for i in 0..7 {
             let mut changed = fields;
             changed[i]=changed[i]+10;
-            test.expect(!_cached_stat(stamp,changed,clock),"stat changed");
+            test.expect(!_cached_stat(stamp,changed,clock,true),"stat changed");
+            test.equal(_cached_stat(stamp,changed,clock,false),i<2);
         }
         let file = _StatusFile(b"normal","hash",0o100644,stamp,0,false,false);
+        let policy = _WorkPolicy(true,true,false,true);
+        let relaxed = _WorkPolicy(false,true,false,false);
         let empty = |header| none::<text>();
-        test.equal(_work_flags(file,true,0,0,[],clock,empty),some(512));
-        test.equal(_work_flags(file,true,0o040000,0,[],clock,empty),some(512));
-        test.equal(_work_flags(file,true,0o120000,7,fields,clock,empty),some(1024));
-        test.equal(_work_flags(file,true,0o100755,7,fields,clock,empty),some(256));
-        test.equal(_work_flags(file,false,0o100755,7,fields,clock,empty),some(0));
-        test.equal(_work_flags(file,true,0o100644,6,fields,clock,empty),some(256));
-        test.equal(_work_flags(file,true,0o100644,7,[],clock,empty),none::<int>());
-        test.equal(_work_flags(file,true,0o100644,7,[],clock,|header| some("new")),some(256));
-        test.equal(_work_flags(file,true,0o100644,7,[],clock,|header| {
+        test.equal(_work_flags(file,policy,0,0,[],clock,empty),some(512));
+        test.equal(_work_flags(file,policy,0o040000,0,[],clock,empty),some(512));
+        test.equal(_work_flags(file,policy,0o120000,7,fields,clock,empty),some(1024));
+        test.equal(_work_flags(file,policy,0o100755,7,fields,clock,empty),some(256));
+        test.equal(_work_flags(file,relaxed,0o100755,7,fields,clock,empty),some(0));
+        test.equal(_work_flags(file,policy,0o100644,6,fields,clock,empty),some(256));
+        test.equal(_work_flags(file,policy,0o100644,7,[],clock,empty),none::<int>());
+        test.equal(_work_flags(file,policy,0o100644,7,[],clock,|header| some("new")),some(256));
+        test.equal(_work_flags(file,policy,0o100644,7,[],clock,|header| {
             if header==b"blob 7\0" { return some("hash"); }
             none()
         }),some(0));
-        test.equal(_work_flags(file,true,0o010000,7,fields,clock,empty),none::<int>());
+        test.equal(_work_flags(file,policy,0o010000,7,fields,clock,empty),none::<int>());
         ok(())
     })
 }
@@ -4522,7 +4526,7 @@ fn test_git_unmerged_index() -> result<unit> {
         let skip = _StatusFile(name,"b",0o100644,b"",0,false,true);
         for mode in [0,0o040000,0o100644,0o120000] {
             let expected = if mode==0 || mode==0o040000 { 512 } else { 0 };
-            test.equal(_work_flags(skip,true,mode,n,[],none(),|header| none()),some(expected));
+            test.equal(_work_flags(skip,_WorkPolicy(true,true,false,true),mode,n,[],none(),|header| none()),some(expected));
         }
         ok(())
     })
@@ -5207,6 +5211,26 @@ fn test_git_nested_checkout() -> result<unit> {
         test.equal(_link_clean(plain,[tracked],visible,true,|file| some(0)),some(false));
         test.equal(_link_clean(plain,[tracked],visible,false,|file| some(0)),some(true));
         test.equal(_link_clean(plain,[tracked],visible,false,|file| some(256)),some(false));
+        ok(())
+    })
+}
+
+fn test_git_emulated_links() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let link = _StatusFile(b"link",id,0o120000,encoding.bytes(text.repeat("\0",40)),0,false,false);
+        let plain = _WorkPolicy(true,false,true,true);
+        let real = _WorkPolicy(true,true,false,true);
+        let same = |header| if header==b"blob 5\0" { some(id) } else { none::<text>() };
+        let edit = |header| some("other");
+        for mode in [0o100644,0o100755,0o120000] {
+            test.equal(_work_flags(link,plain,mode,5,[],none(),same),some(0));
+            test.equal(_work_flags(link,plain,mode,5,[],none(),edit),some(256));
+            let flags = if mode==0o120000 { 0 } else { 1024 };
+            test.equal(_work_flags(link,real,mode,5,[],none(),same),some(flags));
+        }
+        test.equal(_work_flags(link,plain,0o040000,0,[],none(),same),some(512));
+        test.equal(_work_flags(link,plain,0,0,[],none(),same),some(512));
         ok(())
     })
 }
