@@ -80,6 +80,7 @@ fn test_uefi_symbol_addresses() -> result<unit> {
         return err("firmware record and resource");
     }
     trials(|n| {
+        let policy = uefi.defaults();
         // Store a link to the entry itself in each of the six available
         // slots. Moving the loader moves both the target and the slot.
         let slot = 8*(n%6);
@@ -90,7 +91,7 @@ fn test_uefi_symbol_addresses() -> result<unit> {
         for i,image in [normal,io] {
             let start = 8192+4096*i;
             test.equal(uefi.summary(image).entry,start);
-            let contents = uefi.application(image,options,b"")?;
+            let contents = uefi.application(image,policy,b"")?;
             let parsed = pe.parse(contents)?;
             let address = pe.header(parsed).base+start;
             test.equal(uefi_word(parsed,contents,start+slot,8)?,address);
@@ -170,12 +171,14 @@ fn test_uefi_memory_settings() -> result<unit> {
         if is_ok(uefi.application(kernel, bad, b"")) { return err("invalid boot memory options"); }
     }
     trials(|n| {
+        let built = uefi.link(uefi_object(list<elf.Relocation>(), "g"+int_text(n))?,"rv_kernel")?;
+        test.equal(uefi.summary(built),uefi.summary(kernel));
         let workspace = 4096*[0,1,16383,16384][n%4];
         let stack = 4096*[16,17,2047,2048][draw(n,1)%4];
         let map_size = 4096*[1,2,1023,1024][draw(n,2)%4];
         let debug = n%2==0;
         let preset = uefi.Options(workspace,stack,map_size,debug);
-        let file = uefi.application(kernel,preset,b"")?;
+        let file = uefi.application(built,preset,b"")?;
         let header = pe.header(pe.parse(file)?);
         // The extra pages increase the image size without growing the file.
         test.equal(buf.len(file),buf.len(a));
@@ -453,10 +456,13 @@ fn test_uefi_paged_entry() -> result<unit> {
         return err("paging storage, section alignment or activation");
     }
     trials(|n| {
+        let basic = uefi.link(obj,"main")?;
+        let staged = uefi.link_paged(obj,"main","prepare")?;
+        test.equal(uefi.summary(basic),uefi.summary(staged));
         let size = if n<20 { 3919+n } else { draw(n,0)%193 };
         let payload = sample_bytes(n,size);
-        let simple = uefi.application(flat,options,payload)?;
-        let reserved = uefi.application(paged,options,payload)?;
+        let simple = uefi.application(basic,options,payload)?;
+        let reserved = uefi.application(staged,options,payload)?;
         let parsed = pe.parse(reserved)?;
         let layout = pe.header(parsed);
         // The flat record follows 16 bytes of globals. The paged record
@@ -661,14 +667,20 @@ fn test_uefi_symbols() -> result<unit> {
     test.equal(data[base+payload..base+payload+5],b"hello");
     test.equal(uefi.application(image,options,b"hello")?,plain);
     trials(|n| {
+        let source = uefi.link(obj,"rv_kernel")?;
+        let at = n%97;
+        let target = if at<48 { some(first) } else if at>=64 && at<96 { some(second) }
+                     else { none::<uefi.Function>() };
+        test.equal(uefi.function_at(source,uefi.summary(source).entry+at),target);
+        let policy = uefi.defaults();
         let high = 1+draw(n,0)%0xffffffff;
         let low = 1+draw(n,1)%0xffffffff;
         let k = ("kernel","entry.rv",high);
         let d = ("dive","dive.rv",low);
-        let both = uefi.with_symbols(image,[k,d])?;
+        let both = uefi.with_symbols(source,[k,d])?;
         let shuffled = uefi.with_symbols(image,[d,("absent","unused.rv",1),k])?;
         let payload_bytes = sample_bytes(n,n%19);
-        let packaged = uefi.application(both,options,payload_bytes)?;
+        let packaged = uefi.application(both,policy,payload_bytes)?;
         test.equal(packaged,uefi.application(shuffled,options,payload_bytes)?);
         let parsed = pe.parse(packaged)?;
         test.equal(uefi_word(parsed,packaged,header+184,4)?,high);

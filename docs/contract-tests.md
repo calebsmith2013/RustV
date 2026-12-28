@@ -1774,7 +1774,10 @@ python3 tools/contracts.py stdlib.initrd kernel.initrd --stage 2 --seed 1167137 
 Run `python3 tools/contracts.py stdlib.initrd stdlib.elf stdlib.pe stdlib.uefi --stage 2 --from-input 0 --cases 256 --timeout 1800`
 to check 255-byte path components, four-byte archive alignment, all
 eight bits of an ELF32 relocation type and the last complete 32-bit
-pointer in a PE section. The [UEFI tests](../tests/contracts/stdlib/uefi.rv)
+pointer in a PE section. The PE reader also checks whether a range
+ends on the last byte with file data or crosses into padding. The
+archive test reads a nested file and rejects a read of its parent
+directory. The [UEFI tests](../tests/contracts/stdlib/uefi.rv)
 also check source line records and memory reservations. Inputs 0 to
 19 place the end of a boot resource on both sides of the page boundaries
 for the flat and paged layouts.

@@ -2432,7 +2432,10 @@ In `test_uefi_paged_entry`, the flat boot record starts at 0x4010 and
 the paged record at 0x5000. With 3,921 through 3,936 resource bytes
 they end on the same page. Keep the image base relocation alongside
 the entry self-reference in `test_uefi_symbol_addresses`. The trials
-inspect in-memory files without executing their contents.
+inspect in-memory files without executing their contents. Check PE
+header offsets and section offsets independently. Reject the first
+byte in the virtual section that has no file data. Check UEFI
+entry names against the address relative to each generated image.
 
 Keep this scan independent of Make and the public registry. The two
 functions in `core/music/notes.rv` have distinct music and kernel probes but

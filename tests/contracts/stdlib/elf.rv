@@ -53,6 +53,12 @@ fn test_elf_round_trip_both_byte_orders() -> result<unit> {
             let image = elf.parse(raw)?;
             let info = elf.sections(image);
             test.equal(elf.header(image).little,little);
+            test.equal(list_len(elf.segments(image)),0);
+            test.expect(is_err(elf.plan(image,0,reserve+size)),"relocatable image as a program");
+            for index in [1,2,list_len(info),MAX_INT] {
+                test.expect(is_err(elf.symbols(image,index)),"expected symbol section");
+                test.expect(is_err(elf.relocations(image,index)),"expected relocation section");
+            }
             test.equal(elf.find(image,".data"),some(1));
             test.equal(elf.find(image,".bss"),some(2));
             test.equal((info[1].alignment,info[2].alignment),(align,align));
@@ -91,6 +97,7 @@ fn test_elf32_sections_and_rel() -> result<unit> {
         let at = draw(n,0)%4;
         let record = b.patch(file,[b.uint(92,at,4,true)?,b.uint(96,256+kind,4,true)?])?;
         let parsed = elf.parse(record)?;
+        test.equal(elf.header(parsed).bits,32);
         let expected = elf.Relocation(1,at,1,kind,none());
         test.equal(elf.relocations(parsed,4)?,[expected]);
         test.equal(elf.symbols(parsed,3)?[1].name,"fn");

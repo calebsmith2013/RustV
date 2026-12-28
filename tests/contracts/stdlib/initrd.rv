@@ -55,6 +55,17 @@ fn test_initrd_roundtrip() -> result<unit> {
         let archive = initrd.parse(raw[..required])?;
         let some(found) = initrd.stat(archive,name) else { return err("missing single file"); };
         test.equal((found.size,found.checked,found.inode),(size,checked,1));
+        test.equal(initrd.entries(archive),[found]);
+        test.equal(initrd.read(archive,name)?,body);
+        let dir = "dir" + int_text(n);
+        let child = dir + "/" + name;
+        let nested = initrd.build([initrd.file(child,body),initrd.directory(dir)],checked)?;
+        let tree = initrd.parse(nested)?;
+        let entries = initrd.entries(tree);
+        test.equal(list_len(entries),2);
+        test.equal((entries[0].name,entries[0].directory,entries[1].name),(dir,true,child));
+        test.expect(is_err(initrd.read(tree,dir)),"directory returned file data");
+        test.equal(initrd.read(tree,child)?,body);
         let split = draw(n,2)%(size+1);
         let first = initrd.read_range(archive,name,0,split)?;
         let last = initrd.read_range(archive,name,split,size-split)?;

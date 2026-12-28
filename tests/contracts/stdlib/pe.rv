@@ -14,6 +14,27 @@ fn pe_fixture() -> result<bytes> {
 }
 
 fn test_pe_sections_and_relocations() -> result<unit> {
+    trials(|n| {
+        let file = pe_fixture()?;
+        let exe = pe.parse(file)?;
+        let h = pe.header(exe);
+        let parts = pe.sections(exe);
+        test.equal((h.bits,h.header_size,h.entry),(64,512,4096));
+        test.equal(pe.relocations(exe)?,[8192,8200,12288]);
+        let start = draw(n,0)%512;
+        let count = 1+draw(n,1)%(512-start);
+        test.equal(pe.offset(exe,start,count),some(start));
+        test.equal(pe.offset(exe,start,513-start),none::<int>());
+        let pos = n%3;
+        test.equal(pe.offset(exe,4096+pos,3-pos),some(512+pos));
+        test.equal(pe.offset(exe,4096+pos,4-pos),none::<int>());
+        // File padding cannot extend the logical end of the code.
+        test.equal(pe.offset(exe,4099+draw(n,2)%509,1),none::<int>());
+        let gap = 16384+draw(n,3)%4096;
+        test.equal(pe.offset(exe,gap,1),none::<int>());
+        test.equal(pe.offset(exe,8192,n),if n<=parts[1].stored { some(1024) } else { none::<int>() });
+        ok(())
+    })?;
     let file = pe_fixture()?;
     let exe = pe.parse(file)?;
     let h = pe.header(exe);
@@ -33,21 +54,7 @@ fn test_pe_sections_and_relocations() -> result<unit> {
         encoding.read_uint_le(file, option_ok_or(pe.offset(exe, 12288, 8), "unmapped pointer")?, 8) != some(0x402100) {
         return err("address conversion into padding or zero fill");
     }
-    trials(|n| {
-        let start = draw(n,0)%512;
-        let count = 1+draw(n,1)%(512-start);
-        test.equal(pe.offset(exe,start,count),some(start));
-        test.equal(pe.offset(exe,start,513-start),none::<int>());
-        let pos = n%3;
-        test.equal(pe.offset(exe,4096+pos,3-pos),some(512+pos));
-        test.equal(pe.offset(exe,4096+pos,4-pos),none::<int>());
-        // File padding cannot extend the logical end of the code.
-        test.equal(pe.offset(exe,4099+draw(n,2)%509,1),none::<int>());
-        let gap = 16384+draw(n,3)%4096;
-        test.equal(pe.offset(exe,gap,1),none::<int>());
-        test.equal(pe.offset(exe,8192,n),if n<=parts[1].stored { some(1024) } else { none::<int>() });
-        ok(())
-    })
+    ok(())
 }
 
 fn test_pe32_highlow() -> result<unit> {
@@ -70,6 +77,7 @@ fn test_pe32_highlow() -> result<unit> {
         let delta = if n<5 { 508+n } else { draw(n,0)%512 };
         let field = b.uint(584,0x3000+delta,2,true)?;
         let image = pe.parse(b.patch(file,[field])?)?;
+        test.equal(pe.header(image).bits,32);
         if delta<=508 {
             test.equal(pe.relocations(image)?,[4096+delta]);
             test.equal(pe.offset(image,4096+delta,4),some(512+delta));
@@ -124,6 +132,21 @@ fn test_pe_reject_invalid_layout() -> result<unit> {
 }
 
 fn test_pe_reject_truncated_directories() -> result<unit> {
+    trials(|n| {
+        let file = pe_fixture()?;
+        let table = pe.sections(pe.parse(file)?)[2].offset;
+        let cut = draw(n,0)%buf.len(file);
+        test.expect(is_err(pe.parse(file[..cut])),"truncated stored extent");
+        let overlap = 1+n%7;
+        let second = b.uint(table+10,0xa000+overlap,2,true)?;
+        let image = pe.parse(b.patch(file,[second])?)?;
+        test.expect(is_err(pe.relocations(image)),"overlapping relocation entries");
+        let first = b.uint(table+8,0xa008,2,true)?;
+        let next = b.uint(table+10,0xa000,2,true)?;
+        let reversed = pe.parse(b.patch(file,[first,next])?)?;
+        test.equal(pe.relocations(reversed)?,[8192,8200,12288]);
+        ok(())
+    })?;
     let file = pe_fixture()?;
     for length in [0, 63, 64, 172, 511, buf.len(file) - 1] {
         if is_ok(pe.parse(file[..length])) { return err("truncated image"); }
@@ -139,19 +162,7 @@ fn test_pe_reject_truncated_directories() -> result<unit> {
         b.uint(260, 17, 4, true)?, b.uint(452, 512, 4, true)?, b.uint(304, 0, 4, true)?] {
         if is_ok(pe.parse(b.patch(file, [bad])?)) { return err("bad PE header"); }
     }
-    trials(|n| {
-        let cut = draw(n,0)%buf.len(file);
-        test.expect(is_err(pe.parse(file[..cut])),"truncated stored extent");
-        let overlap = 1+n%7;
-        let second = b.uint(table+10,0xa000+overlap,2,true)?;
-        let image = pe.parse(b.patch(file,[second])?)?;
-        test.expect(is_err(pe.relocations(image)),"overlapping relocation entries");
-        let first = b.uint(table+8,0xa008,2,true)?;
-        let next = b.uint(table+10,0xa000,2,true)?;
-        let reversed = pe.parse(b.patch(file,[first,next])?)?;
-        test.equal(pe.relocations(reversed)?,[8192,8200,12288]);
-        ok(())
-    })
+    ok(())
 }
 
 fn test_pe_generated_sections() -> result<unit> {
