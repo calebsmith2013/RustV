@@ -20,16 +20,8 @@ fn booking_service() -> result<w.Service> {
 }
 
 fn test_webapp_client_roundtrip() -> result<unit> {
-    let api = booking_service()?;
-    let route = w.dispatch(w.routes(api), "PUT", "/rooms/3")?;
-    test.equal(route.status, w.Status::MethodNotAllowed);
-    let empty = w.arguments();
-    let fixed = w.client(api, "latest", empty)?;
-    test.equal(fixed, w.Request("GET", "/rooms/current", "", "", ""));
-    test.equal(w.receive(api, fixed)?, w.Call("latest", empty));
-    let head = w.Request("HEAD", "/rooms/current", "", "", "");
-    test.equal(w.receive(api, head)?.name, "latest");
     trials(|n| {
+        let api = booking_service()?;
         let id = if n == 0 { ~0 } else { n };
         let mut args = w.arguments();
         put(args.numbers, "id", id);
@@ -55,10 +47,53 @@ fn test_webapp_client_roundtrip() -> result<unit> {
         test.expect(text_contains(label.path, "c%20%2B%23"), "escaped path");
         test.equal(w.receive(api, label)?.args, key);
         ok(())
-    })
+    })?;
+    let api = booking_service()?;
+    let route = w.dispatch(w.routes(api), "PUT", "/rooms/3")?;
+    test.equal(route.status, w.Status::MethodNotAllowed);
+    let empty = w.arguments();
+    let fixed = w.client(api, "latest", empty)?;
+    test.equal(fixed, w.Request("GET", "/rooms/current", "", "", ""));
+    test.equal(w.receive(api, fixed)?, w.Call("latest", empty));
+    let head = w.Request("HEAD", "/rooms/current", "", "", "");
+    test.equal(w.receive(api, head)?.name, "latest");
+    ok(())
 }
 
 fn test_webapp_client_boundaries() -> result<unit> {
+    trials(|n| {
+        let api = booking_service()?;
+        let kind = "application/x-www-form-urlencoded";
+        let id = if n == 0 { MAX_INT } else { n };
+        let target = "/rooms/" + int_text(id);
+        let count = n % 21;
+        let valid = w.Arguments(map["name" => "five"], map["id" => id, "count" => count], map<text, bool>());
+        let right = "name=five&count=" + int_text(count);
+        test.equal(w.client(api, "save", valid)?, w.Request("POST", target, "", kind, right));
+        test.equal(w.receive(api, w.Request("POST", target, "", kind, right))?.args, valid);
+        for value in [int_text(21 + count), "0" + int_text(count), int_text(MAX_INT) + int_text(n)] {
+            let bad = w.Request("POST", target, "", kind, "name=five&count=" + value);
+            test.expect(is_err(w.receive(api, bad)), "noncanonical or oversized count");
+        }
+        let mut overlap = valid;
+        put(overlap.strings, "count", int_text(count));
+        test.expect(is_err(w.client(api, "save", overlap)), "same name in multiple maps");
+        test.expect(is_err(w.receive(api, w.Request("POST", target, "", kind, right + "&c%6Funt=2"))), "escaped duplicate");
+        let symbol = if n % 2 == 0 { "🌱" } else { "🦊" };
+        let escape = if n % 2 == 0 { "%F0%9F%8C%B1" } else { "%F0%9F%A6%8A" };
+        // Six four-byte scalars take 72 bytes after form escaping.
+        // Both names fit the scalar limit, only the first fits the body.
+        let title = text_join([symbol; 6], "") + "abc";
+        let body = "name=" + text_join([escape; 6], "") + "abc";
+        let mut entry = w.Arguments(map["name" => title], map["id" => id], map<text, bool>());
+        let exact = w.Request("POST", target, "", kind, body);
+        test.equal(w.client(api, "save", entry)?, exact);
+        test.equal(w.receive(api, exact)?.args, entry);
+        put(entry.strings, "name", title + "d");
+        test.expect(is_err(w.client(api, "save", entry)), "oversized client body");
+        test.expect(is_err(w.receive(api, w.Request("POST", target, "", kind, body + "d"))), "oversized service body");
+        ok(())
+    })?;
     let api = booking_service()?;
     let mut args = w.arguments();
     test.expect(is_err(w.client(api, "miss", args)), "unknown endpoint");
@@ -93,37 +128,7 @@ fn test_webapp_client_boundaries() -> result<unit> {
     let call = w.receive(api, clean)?;
     test.equal(map_get(call.args.strings, "name"), some("Tom & Jo"));
     test.equal(map_get(call.args.flags, "active"), some(false));
-    trials(|n| {
-        let id = if n == 0 { MAX_INT } else { n };
-        let target = "/rooms/" + int_text(id);
-        let count = n % 21;
-        let valid = w.Arguments(map["name" => "five"], map["id" => id, "count" => count], map<text, bool>());
-        let right = "name=five&count=" + int_text(count);
-        test.equal(w.client(api, "save", valid)?, w.Request("POST", target, "", kind, right));
-        test.equal(w.receive(api, w.Request("POST", target, "", kind, right))?.args, valid);
-        for value in [int_text(21 + count), "0" + int_text(count), int_text(MAX_INT) + int_text(n)] {
-            let bad = w.Request("POST", target, "", kind, "name=five&count=" + value);
-            test.expect(is_err(w.receive(api, bad)), "noncanonical or oversized count");
-        }
-        let mut overlap = valid;
-        put(overlap.strings, "count", int_text(count));
-        test.expect(is_err(w.client(api, "save", overlap)), "same name in multiple maps");
-        test.expect(is_err(w.receive(api, w.Request("POST", target, "", kind, right + "&c%6Funt=2"))), "escaped duplicate");
-        let symbol = if n % 2 == 0 { "🌱" } else { "🦊" };
-        let escape = if n % 2 == 0 { "%F0%9F%8C%B1" } else { "%F0%9F%A6%8A" };
-        // Six four-byte scalars take 72 bytes after form escaping.
-        // Both names fit the scalar limit, only the first fits the body.
-        let title = text_join([symbol; 6], "") + "abc";
-        let body = "name=" + text_join([escape; 6], "") + "abc";
-        let mut entry = w.Arguments(map["name" => title], map["id" => id], map<text, bool>());
-        let exact = w.Request("POST", target, "", kind, body);
-        test.equal(w.client(api, "save", entry)?, exact);
-        test.equal(w.receive(api, exact)?.args, entry);
-        put(entry.strings, "name", title + "d");
-        test.expect(is_err(w.client(api, "save", entry)), "oversized client body");
-        test.expect(is_err(w.receive(api, w.Request("POST", target, "", kind, body + "d"))), "oversized service body");
-        ok(())
-    })
+    ok(())
 }
 
 fn test_webapp_service_schema() -> result<unit> {
@@ -217,13 +222,13 @@ fn test_webapp_service_declarations() -> result<unit> {
 }
 
 fn test_webapp_service_binding() -> result<unit> {
-    let route = w.Route("search","GET","/search");
-    let term = w.Param("q",w.Location::Query,w.Format::String,true,1,8192);
-    let form = w.Param("name",w.Location::Form,w.Format::String,true,1,64);
-    let edit = w.Endpoint(w.Route("save","POST","/save"),[form],128);
-    let api = w.service([w.Endpoint(route,[term],0),edit])?;
-    let media = "application/x-www-form-urlencoded";
     trials(|n| {
+        let route = w.Route("search","GET","/search");
+        let term = w.Param("q",w.Location::Query,w.Format::String,true,1,8192);
+        let form = w.Param("name",w.Location::Form,w.Format::String,true,1,64);
+        let edit = w.Endpoint(w.Route("save","POST","/save"),[form],128);
+        let api = w.service([w.Endpoint(route,[term],0),edit])?;
+        let media = "application/x-www-form-urlencoded";
         let digits = int_text(n);
         let mut args = w.arguments();
         put(args.strings,"q",digits+"#");
@@ -331,6 +336,37 @@ fn test_webapp_json_exchange() -> result<unit> {
 }
 
 fn test_webapp_json_boundaries() -> result<unit> {
+    trials(|n| {
+        let api = library_api()?;
+        let media = "application/json";
+        let base = "{\"title\":\"hey\",\"count\":1";
+        let value = int_text(n);
+        let args = w.Arguments(map["title"=>"hey"],map["id"=>1,"count"=>n],map<text,bool>());
+        let request = w.client(api,"issue",args)?;
+        test.equal(w.receive(api,request)?.args,args);
+        let identity = text.repeat(" ",8184)+"identity";
+        let fields = [("Content-Encoding",identity),("Content-Type",media)];
+        test.equal(w.service_media(fields)?,media);
+        test.equal(w.service_media([("content-encoding",identity+" ")]),
+            err("unsupported service content encoding"));
+        test.equal(w.service_media([("Content-Type",media),("content-type",value)]),
+            err("invalid service content type"));
+        let bad_reply = w.Arguments(map["title"=>value],map["count"=>n],map["title"=>false]);
+        test.expect(is_err(w.reply(api,"issue",201,bad_reply)),"field in two reply maps");
+        for bad in ["0" + value, "-" + value, "+" + value, value + "e0", value + ".0", "\"" + value + "\"",
+            "18446744073709551616" + value, value + ",\"\\u0063ount\":" + value] {
+            let body = "{\"title\":\"hey\",\"count\":" + bad + "}";
+            test.expect(is_err(w.receive(api, w.Request("POST", "/books/1", "", media, body))), "invalid count");
+            test.expect(is_err(w.decode_reply(api, "issue", w.Reply(201, media, body))), "invalid result count");
+        }
+        let padded = base + "}" + text.repeat(" ", 127 - text.byte_len(base));
+        test.equal(text.byte_len(padded), 128);
+        test.expect(is_ok(w.decode_reply(api, "issue", w.Reply(201, media, padded))), "inclusive limit");
+        let bigger = padded + text.repeat(" ", 1 + n % 80);
+        test.expect(is_err(w.receive(api, w.Request("POST", "/books/1", "", media, bigger))), "oversized request");
+        test.expect(is_err(w.decode_reply(api, "issue", w.Reply(201, media, bigger))), "oversized reply");
+        ok(())
+    })?;
     let api = library_api()?;
     let media = "application/json";
     let base = "{\"title\":\"hey\",\"count\":1";
@@ -365,31 +401,7 @@ fn test_webapp_json_boundaries() -> result<unit> {
     test.expect(is_err(w.reply(api, "issue", 204, wrong)), "arguments on bodyless response");
     put(wrong.numbers, "id", 1);
     test.expect(is_err(w.client(api, "issue", wrong)), "wrong map for input field");
-    trials(|n| {
-        let value = int_text(n);
-        let identity = text.repeat(" ",8184)+"identity";
-        let fields = [("Content-Encoding",identity),("Content-Type",media)];
-        test.equal(w.service_media(fields)?,media);
-        test.equal(w.service_media([("content-encoding",identity+" ")]),
-            err("unsupported service content encoding"));
-        test.equal(w.service_media([("Content-Type",media),("content-type",value)]),
-            err("invalid service content type"));
-        let bad_reply = w.Arguments(map["title"=>value],map["count"=>n],map["title"=>false]);
-        test.expect(is_err(w.reply(api,"issue",201,bad_reply)),"field in two reply maps");
-        for bad in ["0" + value, "-" + value, "+" + value, value + "e0", value + ".0", "\"" + value + "\"",
-            "18446744073709551616" + value, value + ",\"\\u0063ount\":" + value] {
-            let body = "{\"title\":\"hey\",\"count\":" + bad + "}";
-            test.expect(is_err(w.receive(api, w.Request("POST", "/books/1", "", media, body))), "invalid count");
-            test.expect(is_err(w.decode_reply(api, "issue", w.Reply(201, media, body))), "invalid result count");
-        }
-        let padded = base + "}" + text.repeat(" ", 127 - text.byte_len(base));
-        test.equal(text.byte_len(padded), 128);
-        test.expect(is_ok(w.decode_reply(api, "issue", w.Reply(201, media, padded))), "inclusive limit");
-        let bigger = padded + text.repeat(" ", 1 + n % 80);
-        test.expect(is_err(w.receive(api, w.Request("POST", "/books/1", "", media, bigger))), "oversized request");
-        test.expect(is_err(w.decode_reply(api, "issue", w.Reply(201, media, bigger))), "oversized reply");
-        ok(())
-    })
+    ok(())
 }
 
 fn test_webapp_json_limits() -> result<unit> {
@@ -446,6 +458,15 @@ fn test_webapp_json_limits() -> result<unit> {
     test.expect(is_err(w.responses(api, "write", codes)), "endpoint status cap");
     test.expect(is_err(w.responses(api, "write", [w.Response(200, "Values", fields, 4096)])), "property cap");
     trials(|n| {
+        let content = text.repeat("x",1+n%5);
+        let body = "{\"value\":\""+content+"\"}";
+        let parsed = w.receive(ready,w.Request("PATCH","/status","","application/json",body));
+        if n%5==4 {
+            test.expect(is_err(parsed),"17-byte request");
+        } else {
+            let received = parsed?;
+            test.equal(map_get(received.args.strings,"value"),some(content));
+        }
         let escaped = text.repeat("\"", 3 + n % 6);
         let invalid = w.Arguments(map["value" => escaped], map<text, int>(), map<text, bool>());
         test.expect(is_err(w.client(ready, "write", invalid)), "escaped request bytes");
@@ -538,6 +559,20 @@ fn test_webapp_documents() -> result<unit> {
 // Validation is symmetric. A string spelling that decodes to a known
 // name is subject to the same duplicate and presence checks.
 fn test_webapp_document_boundaries() -> result<unit> {
+    let bad = ["-1","true","01","\"1\"","1.0","1e0","18446744073709551616","0,","1 1","0,1,2,3","0] ["];
+    trials(|n| {
+        let api = shipment_api()?;
+        let value = bad[n%list_len(bad)];
+        let array = "["+value+"]";
+        let result = w.Arguments(map["codes"=>array],map<text,int>(),map<text,bool>());
+        test.expect(is_err(w.reply(api,"ship",201,result)),"bad reply");
+        test.expect(is_err(w.decode_reply(api,"ship",w.Reply(201,"application/json",array))),"bad answer");
+        let order = "{\"lines\":[{\"label\":\"x\",\"code\":"+value+"}]}";
+        let data = w.Arguments(map["order"=>order],map["id"=>1],map<text,bool>());
+        test.expect(is_err(w.client(api,"ship",data)),"invalid outgoing document");
+        test.expect(is_err(w.receive(api,w.Request("POST","/orders/1","","application/json",order))),"bad number");
+        ok(())
+    })?;
     let api = shipment_api()?;
     let item = "{\"code\":1,\"label\":\"λ\"}";
     let valid = "{\"lines\":["+item+"]}";
@@ -565,24 +600,31 @@ fn test_webapp_document_boundaries() -> result<unit> {
     let wrong = w.Arguments(map["order"=>valid],map["id"=>0,"order"=>3],map<text,bool>());
     test.expect(is_err(w.client(api,"ship",wrong)),"duplicate typed body");
     test.expect(is_err(w.reply(api,"ship",201,w.arguments())),"missing document");
-    let bad = ["-1","true","01","\"1\"","1.0","1e0","18446744073709551616","0,","1 1","0,1,2,3","0] ["];
-    trials(|n| {
-        let value = bad[n%list_len(bad)];
-        let array = "["+value+"]";
-        let result = w.Arguments(map["codes"=>array],map<text,int>(),map<text,bool>());
-        test.expect(is_err(w.reply(api,"ship",201,result)),"bad reply");
-        test.expect(is_err(w.decode_reply(api,"ship",w.Reply(201,"application/json",array))),"bad answer");
-        let order = "{\"lines\":[{\"label\":\"x\",\"code\":"+value+"}]}";
-        let data = w.Arguments(map["order"=>order],map["id"=>1],map<text,bool>());
-        test.expect(is_err(w.client(api,"ship",data)),"invalid outgoing document");
-        test.expect(is_err(w.receive(api,w.Request("POST","/orders/1","","application/json",order))),"bad number");
-        ok(())
-    })
+    ok(())
 }
 
 // Check encoded size, decoded scalar count and aggregate number of values
 // independently. Each list has its own count, including a nested empty one.
 fn test_webapp_document_limits() -> result<unit> {
+    trials(|n| {
+        let flag = w.json_scalar(w.Format::Boolean,0,1)?;
+        let count = n%20;
+        let values = w.json_array(flag,0,32)?;
+        let elements = [for i in 0..count { if i%2==0 { "true" } else { "false" } }];
+        let body = "["+text_join(elements,",")+"]";
+        let fits = w.Document("values",values,text.byte_len(body),count+1);
+        w.validate_document(fits,body)?;
+        let key = "k"+int_text(n);
+        let wrapper = w.json_object([w.Member(key,true,values)])?;
+        let nested_body = "{\""+key+"\":"+body+"}";
+        let bytes = text.byte_len(nested_body);
+        w.validate_document(w.Document("wrapped",wrapper,bytes,count+2),nested_body)?;
+        test.expect(is_err(w.validate_document(w.Document("wrapped",wrapper,bytes,count+1),nested_body)),
+            "object not charged to value budget");
+        test.expect(is_err(w.validate_document(w.Document("values",values,512,count),body)),"one value short");
+        test.expect(is_err(w.validate_document(fits," "+body)),"one byte over");
+        ok(())
+    })?;
     let flag = w.json_scalar(w.Format::Boolean,0,1)?;
     let name = w.json_scalar(w.Format::String,1,1)?;
     let row = w.json_array(flag,0,4)?;
@@ -619,28 +661,36 @@ fn test_webapp_document_limits() -> result<unit> {
     test.expect(is_err(w.validate_document(doc,"{\"f63\":true,\"f63\":false}")),"high duplicate bit");
     push(fields,w.Member("extra",false,flag));
     test.expect(is_err(w.json_object(fields)),"member cap");
-    trials(|n| {
-        let count = n%20;
-        let values = w.json_array(flag,0,32)?;
-        let elements = [for i in 0..count { if i%2==0 { "true" } else { "false" } }];
-        let body = "["+text_join(elements,",")+"]";
-        let fits = w.Document("values",values,text.byte_len(body),count+1);
-        w.validate_document(fits,body)?;
-        let key = "k"+int_text(n);
-        let wrapper = w.json_object([w.Member(key,true,values)])?;
-        let nested_body = "{\""+key+"\":"+body+"}";
-        let bytes = text.byte_len(nested_body);
-        w.validate_document(w.Document("wrapped",wrapper,bytes,count+2),nested_body)?;
-        test.expect(is_err(w.validate_document(w.Document("wrapped",wrapper,bytes,count+1),nested_body)),
-            "object not charged to value budget");
-        test.expect(is_err(w.validate_document(w.Document("values",values,512,count),body)),"one value short");
-        test.expect(is_err(w.validate_document(fits," "+body)),"one byte over");
-        ok(())
-    })
+    ok(())
 }
 
 // Reject ambiguous or impossible definitions before routing any traffic.
 fn test_webapp_document_declarations() -> result<unit> {
+    trials(|n| {
+        let flag = w.json_scalar(w.Format::Boolean,0,1)?;
+        let outputs = w.responses(booking_service()?,"tag",[w.Response(201,"Created",[],0)])?;
+        // The declaration and wire value agree at both ends of the
+        // unsigned range. A second attachment cannot replace it.
+        let item = w.json_scalar(w.Format::Unsigned,n,n)?;
+        let object = w.json_object([w.Member("value",true,item)])?;
+        let list_shape = w.json_array(object,1,1)?;
+        let raw = "[{\"value\":"+int_text(n)+"}]";
+        let reply_doc = w.Document("row",list_shape,text.byte_len(raw),3);
+        let service = w.response_document(outputs,"tag",201,reply_doc)?;
+        let values = w.Arguments(map["row"=>raw],map<text,int>(),map<text,bool>());
+        let reply = w.reply(service,"tag",201,values)?;
+        test.equal(reply,w.Reply(201,"application/json",raw));
+        test.equal(w.decode_reply(service,"tag",reply)?,values);
+        test.expect(is_err(w.response_document(service,"tag",201,reply_doc)),"second response document");
+        let size = n%1048573+4;
+        let d = w.Document("body",flag,size,1);
+        let attached = w.request_document(outputs,"tag",d)?;
+        let args = w.Arguments(map["body"=>"true","key"=>"key"],map<text,int>(),map<text,bool>());
+        test.equal(w.receive(attached,w.client(attached,"tag",args)?)?.args,args);
+        test.expect(is_err(w.request_document(attached,"tag",d)),"repeated attachment");
+        test.expect(is_err(w.client(outputs,"tag",args)),"original service was mutated");
+        ok(())
+    })?;
     let flag = w.json_scalar(w.Format::Boolean,0,1)?;
     let doc = w.Document("body",flag,5,1);
     let base = booking_service()?;
@@ -686,27 +736,5 @@ fn test_webapp_document_declarations() -> result<unit> {
     let mut group = w.service(endpoints)?;
     for i in 0..8 { group = w.request_document(group,"r"+int_text(i),w.Document("request",full,1024,128))?; }
     test.expect(is_err(w.request_document(group,"r8",doc)),"aggregate service schema limit");
-    trials(|n| {
-        // The declaration and wire value agree at both ends of the
-        // unsigned range. A second attachment cannot replace it.
-        let item = w.json_scalar(w.Format::Unsigned,n,n)?;
-        let object = w.json_object([w.Member("value",true,item)])?;
-        let list_shape = w.json_array(object,1,1)?;
-        let raw = "[{\"value\":"+int_text(n)+"}]";
-        let reply_doc = w.Document("row",list_shape,text.byte_len(raw),3);
-        let service = w.response_document(outputs,"tag",201,reply_doc)?;
-        let values = w.Arguments(map["row"=>raw],map<text,int>(),map<text,bool>());
-        let reply = w.reply(service,"tag",201,values)?;
-        test.equal(reply,w.Reply(201,"application/json",raw));
-        test.equal(w.decode_reply(service,"tag",reply)?,values);
-        test.expect(is_err(w.response_document(service,"tag",201,reply_doc)),"second response document");
-        let size = n%1048573+4;
-        let d = w.Document("body",flag,size,1);
-        let attached = w.request_document(outputs,"tag",d)?;
-        let args = w.Arguments(map["body"=>"true","key"=>"key"],map<text,int>(),map<text,bool>());
-        test.equal(w.receive(attached,w.client(attached,"tag",args)?)?.args,args);
-        test.expect(is_err(w.request_document(attached,"tag",d)),"repeated attachment");
-        test.expect(is_err(w.client(outputs,"tag",args)),"original service was mutated");
-        ok(())
-    })
+    ok(())
 }

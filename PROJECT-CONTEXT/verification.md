@@ -1398,6 +1398,11 @@ orientations after each key. At scale 1/d only multiples of d remain
 visible. Keep the chosen pixel far enough from both edges to avoid
 confusing scroll clamping with zoom rounding.
 
+Run `python3 tools/contracts.py stdlib.webapp_service stdlib.http_service --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+`test_http_service_documents` sends the invalid controls on the first
+selected input. Use `trial_inputs()?[0]` so a replay or a run starting
+midstream still sends them. Each draw gets a fresh listener and group.
+
 Run `python3 tools/contracts.py stdlib.webapp_service --stage 2 --seed 1441137 --cases 96 --sdk-coverage --timeout 1200`.
 `test_webapp_service_binding` compares typed arguments and requests in both
 directions. Keep the 8,192-byte query in input zero. Check raw and

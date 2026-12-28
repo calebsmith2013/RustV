@@ -42,37 +42,44 @@ fn desk_route(http.Request request) -> result<http.Reply> {
 fn desk_run(http.Listener listener) -> result<unit> { http.serve(listener, 0, desk_route) }
 
 fn test_http_service_exchange() -> result<unit> {
-    let api = desk_api()?;
-    let server = http.listen("127.0.0.1:0", 4096)?;
-    let jobs: task.Group<result<unit>> = task.group();
-    task.submit(jobs, server, desk_run);
-    let transport = http.client(2, 15000)?;
-    let origin = "http://" + server.address;
-    let search = w.Arguments(map["item" => "a &+%字", "query" => "+?# &"], map<text, int>(), map<text, bool>());
-    let lookup = http.service_call(api, origin + "/", "find", search)?;
-    let first = http.send(transport, lookup, 2048)?;
-    test.equal(first.status, 200);
-    test.equal(first.body, "a &+%字 +?# &");
-    let args = w.Arguments(map["text" => "Sky + 🌱"], map["id" => ~0], map["open" => false]);
-    let save = http.service_call(api, origin, "save", args)?;
-    let created = http.send(transport, save, 2048)?;
-    test.equal(created.status, 201);
-    test.equal(created.body, "18446744073709551615 closed Sky + 🌱");
-    let wrong = http.set_header(save, "Content-Encoding", "gzip")?;
-    test.equal(http.send(transport, wrong, 2048)?.status, 400);
-    let invalid = http.set_header(save, "Content-Type", "application/json")?;
-    test.equal(http.send(transport, invalid, 2048)?.status, 400);
-    let duplicate = http.query(save, "open", "false");
-    test.equal(http.send(transport, duplicate, 2048)?.status, 400);
-    let partial = http.bytes_body(http.request("POST", origin + "/job/1?open=false")?, hex"ff");
-    let binary = http.set_header(partial, "Content-Type", "application/x-www-form-urlencoded")?;
-    test.equal(http.send(transport, binary, 2048)?.status, 400);
-    let spec = http.send(transport, http.request("GET", origin + "/api.json")?, 8192)?;
-    test.equal(http.header(spec, "content-type"), some("application/json"));
-    test.equal(spec.body, w.openapi(api, "Desk", "1")?);
-    let value = option_ok_or(json.pointer(json.parse(spec.body)?, "/paths/~1job~1{id}/post/operationId"), "op")?;
-    test.equal(json.text(value), some("save"));
-    let checks = trials(|n| {
+    let first_input = trial_inputs()?[0];
+    trials(|n| {
+        let api = desk_api()?;
+        let server = http.listen("127.0.0.1:0", 4096)?;
+        let jobs: task.Group<result<unit>> = task.group();
+        defer task.cancel_group(jobs);
+        task.submit(jobs, server, desk_run);
+        let transport = http.client(2, 15000)?;
+        let origin = "http://" + server.address;
+        if n==first_input {
+            let search = w.Arguments(map["item" => "a &+%字", "query" => "+?# &"], map<text, int>(), map<text, bool>());
+            let lookup = http.service_call(api, origin + "/", "find", search)?;
+            let first = http.send(transport, lookup, 2048)?;
+            test.equal(first.status, 200);
+            test.equal(first.body, "a &+%字 +?# &");
+            let args = w.Arguments(map["text" => "Sky + 🌱"], map["id" => ~0], map["open" => false]);
+            let save = http.service_call(api, origin, "save", args)?;
+            let created = http.send(transport, save, 2048)?;
+            test.equal(created.status, 201);
+            test.equal(created.body, "18446744073709551615 closed Sky + 🌱");
+            let wrong = http.set_header(save, "Content-Encoding", "gzip")?;
+            test.equal(http.send(transport, wrong, 2048)?.status, 400);
+            let invalid = http.set_header(save, "Content-Type", "application/json")?;
+            test.equal(http.send(transport, invalid, 2048)?.status, 400);
+            let duplicate = http.query(save, "open", "false");
+            test.equal(http.send(transport, duplicate, 2048)?.status, 400);
+            let partial = http.bytes_body(http.request("POST", origin + "/job/1?open=false")?, hex"ff");
+            let binary = http.set_header(partial, "Content-Type", "application/x-www-form-urlencoded")?;
+            test.equal(http.send(transport, binary, 2048)?.status, 400);
+            let spec = http.send(transport, http.request("GET", origin + "/api.json")?, 8192)?;
+            test.equal(http.header(spec, "content-type"), some("application/json"));
+            test.equal(spec.body, w.openapi(api, "Desk", "1")?);
+            let value = option_ok_or(json.pointer(json.parse(spec.body)?, "/paths/~1job~1{id}/post/operationId"), "op")?;
+            test.equal(json.text(value), some("save"));
+            let unknown = http.request("GET",origin+"/missing/"+int_text(n))?;
+            let missing = http.send(transport,unknown,9)?;
+            test.equal((missing.status,missing.body),(404,"Not found"));
+        }
         let id = 1 + n % 999999;
         let name = "+&字 " + int_text(id);
         let flag = n % 2 == 0;
@@ -85,9 +92,7 @@ fn test_http_service_exchange() -> result<unit> {
         test.equal(http.send(transport, http.query(saving, "open", "false"), 2048)?.status, 400);
         test.expect(is_ok(http.service_description(api, name, "1")), "generated spec");
         ok(())
-    });
-    task.cancel_group(jobs);
-    checks
+    })
 }
 
 // Compare the router's method list with the reply received on the wire.
@@ -98,7 +103,7 @@ fn test_http_service_routing() -> result<unit> {
         let server = http.listen("127.0.0.1:0",0)?;
         let jobs: task.Group<result<unit>> = task.group();
         defer task.cancel_group(jobs);
-        task.submit(jobs,server,|site| http.serve(site,3,desk_route));
+        task.submit(jobs,server,|site| http.serve(site,5,desk_route));
         let origin = "http://"+server.address;
         let client = http.client(1,15000)?;
         let key = int_text(n);
@@ -119,27 +124,44 @@ fn test_http_service_routing() -> result<unit> {
             let expected = if status==404 { list<text>() } else { ["GET","HEAD","OPTIONS"] };
             test.equal(route.allowed,expected);
         }
+        let lookup = http.request("GET",origin+path+"?query=ok")?;
+        let found = http.send(client,lookup,text.byte_len(key)+3)?;
+        test.equal((found.status,found.body),(200,key+" ok"));
+        let spec = http.send(client,http.request("GET",origin+"/api.json")?,8192)?;
+        test.equal(spec.body,w.openapi(desk_api()?,"Desk","1")?);
         let some(done) = task.next(jobs)? else { return err("route server stopped"); };
         done
     })
 }
 
 fn test_http_service_headers() -> result<unit> {
-    let server = http.listen("127.0.0.1:0", 4096)?;
-    let jobs: task.Group<result<unit>> = task.group();
-    task.submit(jobs, server, desk_run);
-    let kind = "Content-Type: application/x-www-form-urlencoded\r\n";
-    let coding = "Content-Encoding: identity\r\n";
-    for fields in [kind + kind, kind + coding + coding, kind + "Content-Type: \r\n"] {
-        let peer = net.tcp_connect(server.address, 15000)?;
-        let raw = "POST /job/1?open=true HTTP/1.1\r\nHost: " + server.address +
-            "\r\nContent-Length: 6\r\n" + fields + "Connection: close\r\n\r\ntext=A";
-        net.tcp_write(peer, encoding.bytes(raw), 15000)?;
-        let data = option_ok_or(net.tcp_read_exact(peer, 12, 15000)?, "no status")?;
-        test.equal(encoding.text(data)?, "HTTP/1.1 400");
-        net.tcp_close(peer);
-    }
-    let checks = trials(|n| {
+    let first_input = trial_inputs()?[0];
+    trials(|n| {
+        let server = http.listen("127.0.0.1:0", 4096)?;
+        let jobs: task.Group<result<unit>> = task.group();
+        defer task.cancel_group(jobs);
+        task.submit(jobs, server, desk_run);
+        let kind = "Content-Type: application/x-www-form-urlencoded\r\n";
+        let coding = "Content-Encoding: identity\r\n";
+        if n==first_input {
+            for fields in [kind + kind, kind + coding + coding, kind + "Content-Type: \r\n"] {
+                let peer = net.tcp_connect(server.address, 15000)?;
+                let raw = "POST /job/1?open=true HTTP/1.1\r\nHost: " + server.address +
+                    "\r\nContent-Length: 6\r\n" + fields + "Connection: close\r\n\r\ntext=A";
+                net.tcp_write(peer, encoding.bytes(raw), 15000)?;
+                let data = option_ok_or(net.tcp_read_exact(peer, 12, 15000)?, "no status")?;
+                test.equal(encoding.text(data)?, "HTTP/1.1 400");
+                net.tcp_close(peer);
+            }
+            let transport = http.client(1,15000)?;
+            let origin = "http://" + server.address;
+            let spec = http.send(transport,http.request("GET",origin+"/api.json")?,8192)?;
+            test.equal(http.header(spec,"content-type"),some("application/json"));
+            test.equal(spec.body,w.openapi(desk_api()?,"Desk","1")?);
+            let unknown = http.request("GET",origin+"/missing/"+int_text(n))?;
+            let missing = http.send(transport,unknown,9)?;
+            test.equal((missing.status,missing.body),(404,"Not found"));
+        }
         let number = int_text(1 + n % 10000);
         let media = "cOnTeNt-TyPe: application/x-www-form-urlencoded\r\n";
         let identity = "Content-Encoding: IdEnTiTy\r\n";
@@ -159,9 +181,7 @@ fn test_http_service_headers() -> result<unit> {
         net.tcp_close(peer);
         test.equal(status, some(encoding.bytes("HTTP/1.1 " + expected)));
         ok(())
-    });
-    task.cancel_group(jobs);
-    checks
+    })
 }
 
 fn test_http_service_origins() -> result<unit> {
@@ -227,30 +247,34 @@ fn order_handler(http.Request request) -> result<http.Reply> {
 fn order_run(http.Listener listener) -> result<unit> { http.serve(listener, 0, order_handler) }
 
 fn test_http_service_json() -> result<unit> {
-    let api = order_service()?;
-    let server = http.listen("127.0.0.1:0", 4096)?;
-    let jobs: task.Group<result<unit>> = task.group();
-    task.submit(jobs, server, order_run);
-    let transport = http.client(2, 15000)?;
-    let origin = "http://" + server.address;
-    let empty = w.Arguments(map["label" => "sample"], map["units" => 0], map<text, bool>());
-    let call = http.service_call(api, origin, "order", empty)?;
-    let done = http.send(transport, call, 256)?;
-    test.equal(done.status, 204);
-    test.equal(http.header(done, "content-type"), none());
-    test.equal(http.service_result(api, "order", done)?, w.arguments());
-    test.expect(is_err(http.service_reply(api, "order", 201, w.arguments())), "missing response fields");
-    test.expect(is_err(http.service_reply(api, "order", 202, empty)), "unexpected status");
-    let invalid = http.set_header(call, "Content-Type", "text/plain")?;
-    let rejected = http.send(transport, invalid, 256)?;
-    test.equal(rejected.status, 400);
-    test.expect(is_err(http.service_result(api, "order", rejected)), "undeclared failure");
-    let retired = w.Arguments(map["label" => "retired"], map["units" => 1], map<text, bool>());
-    let item = http.send(transport, http.service_call(api, origin, "order", retired)?, 256)?;
-    test.equal(item.status, 422);
-    let error = http.service_result(api, "order", item)?;
-    test.equal(map_get(error.strings, "reason"), some("item unavailable"));
-    let checks = trials(|n| {
+    let first_input = trial_inputs()?[0];
+    trials(|n| {
+        let api = order_service()?;
+        let server = http.listen("127.0.0.1:0", 4096)?;
+        let jobs: task.Group<result<unit>> = task.group();
+        defer task.cancel_group(jobs);
+        task.submit(jobs, server, order_run);
+        let transport = http.client(2, 15000)?;
+        let origin = "http://" + server.address;
+        if n==first_input {
+            let empty = w.Arguments(map["label" => "sample"], map["units" => 0], map<text, bool>());
+            let call = http.service_call(api, origin, "order", empty)?;
+            let done = http.send(transport, call, 256)?;
+            test.equal(done.status, 204);
+            test.equal(http.header(done, "content-type"), none());
+            test.equal(http.service_result(api, "order", done)?, w.arguments());
+            test.expect(is_err(http.service_reply(api, "order", 201, w.arguments())), "missing response fields");
+            test.expect(is_err(http.service_reply(api, "order", 202, empty)), "unexpected status");
+            let invalid = http.set_header(call, "Content-Type", "text/plain")?;
+            let rejected = http.send(transport, invalid, 256)?;
+            test.equal(rejected.status, 400);
+            test.expect(is_err(http.service_result(api, "order", rejected)), "undeclared failure");
+            let retired = w.Arguments(map["label" => "retired"], map["units" => 1], map<text, bool>());
+            let item = http.send(transport, http.service_call(api, origin, "order", retired)?, 256)?;
+            test.equal(item.status, 422);
+            let error = http.service_result(api, "order", item)?;
+            test.equal(map_get(error.strings, "reason"), some("item unavailable"));
+        }
         let count = if n == 0 { ~0 } else { n };
         let label = "Desk \"📒\" " + int_text(n);
         let args = w.Arguments(map["label" => label], map["units" => count], map<text, bool>());
@@ -261,9 +285,7 @@ fn test_http_service_json() -> result<unit> {
         test.equal(http.service_result(api, "order", message)?, args);
         test.expect(is_err(http.service_result(api, "missing", message)), "schema belongs to a different operation");
         ok(())
-    });
-    task.cancel_group(jobs);
-    checks
+    })
 }
 
 // Use a nested record as input and a bare array as output. Each side
@@ -297,23 +319,27 @@ fn batch_run(http.Listener listener) -> result<unit> { http.serve(listener,0,bat
 
 // Exercise a real network path as well as rejection before sending.
 fn test_http_service_documents() -> result<unit> {
-    let api = batch_service()?;
-    let server = http.listen("127.0.0.1:0",4096)?;
-    let transport = http.client(2,15000)?;
-    let origin = "http://"+server.address;
-    let jobs: task.Group<result<unit>> = task.group();
-    task.submit(jobs,server,batch_run);
-    for body in ["{\"codes\":[1,2,3,4]}","{\"codes\":[1],\"codes\":[2]}","{\"codes\":[-1]}"] {
-        let call = http.text_body(http.request("POST",origin+"/batch")?,body);
-        let invalid = http.set_header(call,"Content-Type","application/json")?;
-        let rejected = http.send(transport,invalid,128)?;
-        test.equal(rejected.status,400);
-        test.equal(rejected.body,"invalid order");
-        let args = w.Arguments(map["order"=>body],map<text,int>(),map<text,bool>());
-        test.expect(is_err(http.service_call(api,origin,"batch",args)),"invalid service call");
-        test.expect(is_err(http.service_result(api,"batch",rejected)),"undeclared status");
-    }
-    let checks = trials(|n| {
+    let first_input = trial_inputs()?[0];
+    trials(|n| {
+        let api = batch_service()?;
+        let server = http.listen("127.0.0.1:0",4096)?;
+        let transport = http.client(2,15000)?;
+        let origin = "http://"+server.address;
+        let jobs: task.Group<result<unit>> = task.group();
+        defer task.cancel_group(jobs);
+        task.submit(jobs,server,batch_run);
+        if n==first_input {
+            for body in ["{\"codes\":[1,2,3,4]}","{\"codes\":[1],\"codes\":[2]}","{\"codes\":[-1]}"] {
+                let call = http.text_body(http.request("POST",origin+"/batch")?,body);
+                let invalid = http.set_header(call,"Content-Type","application/json")?;
+                let rejected = http.send(transport,invalid,128)?;
+                test.equal(rejected.status,400);
+                test.equal(rejected.body,"invalid order");
+                let args = w.Arguments(map["order"=>body],map<text,int>(),map<text,bool>());
+                test.expect(is_err(http.service_call(api,origin,"batch",args)),"invalid service call");
+                test.expect(is_err(http.service_result(api,"batch",rejected)),"undeclared status");
+            }
+        }
         let codes = [0,n,~0];
         let mut args = w.arguments();
         put(args.strings,"order",json.encode_record(BatchOrder(codes))?);
@@ -330,7 +356,5 @@ fn test_http_service_documents() -> result<unit> {
         let body = option_ok_or(map_get(result.strings,"accepted"),"missing response")?;
         test.equal(json.decode::<list<int>>(body)?,if original { codes } else { swapped });
         ok(())
-    });
-    task.cancel_group(jobs);
-    checks
+    })
 }

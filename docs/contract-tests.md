@@ -2573,6 +2573,11 @@ buttons over a field near each end of the coordinate range. The shared
 edge belongs to the right button. Disabling a button must leave its
 rectangle inactive even when a field is underneath.
 
+Run `python3 tools/contracts.py stdlib.webapp_service stdlib.http_service --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+Each generated POST goes to a fresh loopback listener. A single replay
+also tries an oversized list, duplicate keys and a negative code. The
+server must reject each bad order and accept the next valid order.
+
 The [service trials](../tests/contracts/stdlib/webapp_service.rv)
 compare generated titles and versions with the OpenAPI output. They
 check content encoding at 8,192 and 8,193 bytes and count each enclosing
