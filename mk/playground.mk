@@ -76,9 +76,13 @@ build/librustv_visual_check.rmeta build/librustv_visual_check.rlib &: tools/lant
     build/lantern_api.rs build/librustv_lantern.rlib $(GENERATOR_RULES) mk/playground.mk
 	$(call compile_visual_check,$(STD_FLAGS))
 
-$(DIRECT_KIT)/librustv_visual_check.rmeta $(DIRECT_KIT)/librustv_visual_check.rlib &: tools/lantern_interface.py $(VISUAL_MODULES) \
-    build/lantern_api.rs $(DIRECT_KIT)/librustv_lantern.rlib $(GENERATOR_RULES) mk/playground.mk
-	$(call compile_visual_check,$(DIRECT_FLAGS))
+define record_visual_check
+$(1)/librustv_visual_check.rmeta $(1)/librustv_visual_check.rlib &: tools/lantern_interface.py $(VISUAL_MODULES) \
+    build/lantern_api.rs $(1)/librustv_lantern.rlib $(GENERATOR_RULES) mk/playground.mk
+	$$(call compile_visual_check,$$(call record_flags,$(1)))
+endef
+$(eval $(call record_visual_check,$(DIRECT_KIT)))
+$(eval $(call record_visual_check,$(SERDE_KIT)))
 
 build/lantern_art.rs: core/lantern/lantern_art.rv core/lantern/lantern_math.rv core/lantern/lantern_burst.rv \
     core/lantern/lantern_sparks.rv build/rustv0 $(GENERATOR_RULES) mk/playground.mk

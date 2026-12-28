@@ -257,10 +257,13 @@ def profile_outputs(root):
     copy_rules(root)
     (root / "tools").mkdir()
     (root / "build/direct-sdk").mkdir(parents=True)
+    (root / "build/serde-sdk").mkdir()
     (root / "tools/build_std.py").write_text("""from pathlib import Path
 import os
 import sys
 base = Path("build/direct-sdk") if "--direct-records" in sys.argv else Path("build")
+if "--serde-records" in sys.argv:
+    base = Path("build/serde-sdk")
 for name in ("libcore.rlib", "sdk-deps.list"):
     (base / name).write_text(os.environ.get("CARGO_BUILD_BUILD_DIR", "default"))
 """)
@@ -269,7 +272,7 @@ for name in ("libcore.rlib", "sdk-deps.list"):
     shared = root / "probe.mk"
     shared.write_text('runtime.rs:\n\t@printf "%s" "$$CARGO_BUILD_BUILD_DIR" > $@\n')
     command = ["make", "-s", "-B", "-j2", "-f", "Makefile", "-f", "probe.mk",
-               "build/direct-sdk/sdk-deps.list", "build/libcore.rlib",
+               "build/direct-sdk/sdk-deps.list", "build/serde-sdk/sdk-deps.list", "build/libcore.rlib",
                "RUST_HOST=test", "COMPILER_SOURCES=", "SDK_INPUTS=runtime.rs", "CORE_MODULES=",
                "SDK_ARTIFACTS=build/libcore.rlib build/sdk-deps.list", "SDK_SUPPORT="]
     env = {k: v for k, v in ENV.items() if k != "CARGO_BUILD_BUILD_DIR"}
@@ -282,6 +285,7 @@ for name in ("libcore.rlib", "sdk-deps.list"):
             assert (root / "build" / name).read_text() == (external or "default")
             expected = external or str(root.resolve() / "build/cargo")
             assert (root / "build/direct-sdk" / name).read_text() == expected
+            assert (root / "build/serde-sdk" / name).read_text() == expected
 
 
 def exercise(root):

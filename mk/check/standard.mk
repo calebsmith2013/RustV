@@ -58,7 +58,7 @@ check-watch-events: compiler
 	build/test-watch-events
 
 .PHONY: check-standard check-interop
-check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs check-audio-device check-parquet-host check-watch-events
+check-standard: compiler check-serde-sdk build/rustv0 build/rustv2 build/sdl_slices.rs check-audio-device check-parquet-host check-watch-events
 	python3 tests/stages/seeded.py
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/compression.rv
 	@set -eu; for stage in 0 1; do \
@@ -186,7 +186,7 @@ check-standard: compiler build/rustv0 build/rustv2 build/sdl_slices.rs check-aud
 	python3 tests/stages/structured_errors.py
 	python3 tests/stages/detailed_errors.py
 	python3 tests/stages/json_stream.py
-	python3 tests/library/json_snapshots.py
+	python3 tests/sdk/direct_records.py build
 	python3 tests/stages/csv_typed.py
 	python3 tests/stages/schema_migration.py
 	python3 tests/stages/text_storage.py

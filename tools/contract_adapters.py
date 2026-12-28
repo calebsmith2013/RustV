@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Link the portable input runner with private native RustV adapters."""
+import json
 import os
+from pathlib import Path
 import re
 import subprocess
 
@@ -298,6 +300,38 @@ def dependency(sdk, crate):
     return library
 
 
+def record_libraries(root, sdk, run):
+    """Use the host kit as a pair, or build only the optional test dependencies."""
+    crates = ("serde", "serde_json")
+    selected = {name: dependency(sdk, name) for name in crates}
+    if any(selected.values()):
+        if not all(selected.values()):
+            raise ValueError("incomplete Serde host SDK")
+        return [arg for name, file in selected.items() for arg in ("--extern", f"{name}={file}")]
+
+    # Direct-record SDKs ship neither library. Keep these two Cargo targets
+    # in the test cache and use only files reported for this invocation.
+    events = run("cargo", "build", "--offline", "--locked", "--config", root / "build/vendor.toml",
+                 "--manifest-path", root / "stdlib/Cargo.toml", "--target-dir", root / "build/contracts/records",
+                 "--config", "profile.dev.opt-level=0", "-p", "serde", "-p", "serde_json",
+                 "--message-format=json-render-diagnostics")
+    search = set()
+    for event in map(json.loads, events.splitlines()):
+        if event["reason"] != "compiler-artifact":
+            continue
+        target = event["target"]
+        for filename in event["filenames"]:
+            path = Path(filename)
+            if path.suffix == ".rlib" or "proc-macro" in target["kind"]:
+                search.add(path.parent)
+            if target["name"] in crates and path.suffix == ".rlib":
+                selected[target["name"]] = path
+    if not all(selected.values()):
+        raise ValueError("Cargo did not report the Serde test libraries")
+    flags = [arg for name, file in selected.items() for arg in ("--extern", f"{name}={file}")]
+    return flags + [arg for directory in sorted(search) for arg in ("-L", f"dependency={directory}")]
+
+
 def build(work, root, driver, suite, timeout, env, measured):
     sdk = driver.parent
     name = suite["name"]
@@ -362,11 +396,9 @@ def build(work, root, driver, suite, timeout, env, measured):
         flags += ["--cfg", 'feature="full"']
         if name == JSON_SERDE:
             flags += ["--cfg", 'feature="serde-records"']
-            for crate in ("serde", "serde_json"):
-                library = dependency(sdk, crate)
-                if library is None:
-                    raise ValueError(f"{name} requires {crate} from the full SDK")
-                flags += ["--extern", f"{crate}={library}"]
+            # The source snapshot contains RustV fixtures. The pinned Cargo
+            # workspace and offline registry live beside the test runner.
+            flags += record_libraries(contract_coverage.ROOT, sdk, run)
         child["RUSTV_CORE_DIR"] = str(work)
 
         def kernels(parts):

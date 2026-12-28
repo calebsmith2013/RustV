@@ -37,12 +37,16 @@ def storage_manifest(port, destination):
 
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--direct-records", action="store_true",
-                    help="stage a local native RustV SDK without Serde in build/direct-sdk")
-direct = parser.parse_args().direct_records
+profile = parser.add_mutually_exclusive_group()
+profile.add_argument("--direct-records", action="store_true",
+                     help="stage a separate native RustV SDK in build/direct-sdk")
+profile.add_argument("--serde-records", action="store_true",
+                     help="stage Rust host compatibility libraries in build/serde-sdk")
+options = parser.parse_args()
+direct = not options.serde_records
 root = Path(__file__).resolve().parents[1]
 build = root / "build"
-sdk = build / "direct-sdk" if direct else build
+sdk = build / "serde-sdk" if options.serde_records else build / "direct-sdk" if options.direct_records else build
 deps = sdk / "stdlib-deps"
 deps.mkdir(parents=True, exist_ok=True)
 libgit2_source, source_files = prepare(root, build)
@@ -83,9 +87,9 @@ env = {
 }
 # The SDK's selector is implemented by its vendored libgit2.
 env.pop("LIBGIT2_NO_VENDOR", None)
-# The direct profile only installs local libraries. Its source mirror
-# and license notices remain in the shared build directory.
-artifacts = [] if direct else [str(path.relative_to(build)) for path in source_files]
+# The release SDK carries the complete offline source mirror and notices.
+# Both additional local kits reference the same shared build directory.
+artifacts = [str(path.relative_to(build)) for path in source_files] if sdk == build else []
 saw_libgit2 = False
 compiled = set()
 host = sdk_packages.HostLibraries(direct)

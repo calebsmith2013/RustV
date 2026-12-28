@@ -217,9 +217,12 @@ For Win64, set `STANDALONE` to a separate build directory. Run
 `rustv_command_sdk` to select the named pipe backend. Normal Cargo builds
 keep the socket watcher. Run the native console and pipe checks on Windows.
 
-Run `make check-direct-sdk` to compile the workspace without Serde and run
-typed records and compressed snapshots with `build/direct-sdk/rustv`.
-`tools/build_std.py --direct-records` rejects Serde build artifacts.
+`make compiler` builds RustV records by default. Run
+`python3 tests/sdk/direct_records.py build` to check typed records,
+compressed snapshots and the installed dependencies. The offline source
+mirror includes archives for optional consumers. `make check-direct-sdk`
+tests the separately staged `build/direct-sdk/rustv`. Both builds use
+`sdk_packages.DIRECT_FEATURES` and reject compiled Serde artifacts.
 The first line of its private host manifest is `records direct` so the driver
 still rejects missing libraries in an unmarked host kit. The RustV reader in
 `compiler/targets.rv` validates the full list before opening any artifact.
@@ -230,19 +233,15 @@ Keep the four exact targets in `test_compiler_loop_sources` inside
 for all six lines and all five match outcomes during trials.
 
 Check `python3 tools/contracts.py compiler.dispatch` and compare the
-`synchronous::host_tests` seed in `bootstrap/synchronous.rs`. Build the normal
-profile with `make compiler` and check `python3 tests/library/json_snapshots.py`
-for Rust host interoperability. The targets share generated sources and
-keep separate library identities and search paths. When building both,
-Cargo can reuse compatible intermediates in `build/cargo` via
-[build.build-dir](https://doc.rust-lang.org/cargo/reference/config.html#buildbuild-dir).
-The direct profile still uses `build/direct-sdk/cargo` as its target
-directory. Keep that distinction when collecting top-level libraries
-after Cargo releases its lock. `python3 tests/compiler/generated_sources.py`
-checks that an explicitly selected cache survives and that the default
-setting stays local to the direct library recipe. To check reuse, run
-`make compiler` then `make check-direct-sdk`. Cargo's second build should
-skip matching packages such as the native crypto provider.
+`synchronous::host_tests` seed in `bootstrap/synchronous.rs`. Use `make check-serde-sdk`
+for Rust hosts and the compressed JSON visitor tests. This installs a
+separate `build/serde-sdk` through `tools/build_std.py --serde-records`.
+The two optional kits use the shared `build/cargo` intermediates
+through [build.build-dir](https://doc.rust-lang.org/cargo/reference/config.html#buildbuild-dir)
+with separate Cargo target directories, final libraries and manifests.
+`python3 tests/compiler/generated_sources.py` checks that a caller's
+cache survives and that profile settings stay local to the library
+recipes. Build `make compiler` then `make check-serde-sdk` to check reuse.
 
 `tools/package_native_sdk.py` also defaults to direct records for target-native
 Gitbox builds. Use `--serde-records` for Rust hosts that import Serde. The
@@ -665,9 +664,11 @@ bounded slice. Check the exact prefix and both guards even on short writes.
 The adapter measures the linked bodies separately from SDK calls.
 
 Run `python3 tools/contracts.py stdlib.json_serde --stage 2 --cases 256 --sdk-coverage --timeout 1200`
-for the other record ABI. Resolve both libraries from `sdk-deps.list`
-when present so a leftover Cargo artifact cannot select a different
-Serde version. The [native fixture](../tests/contracts/serde_fixture.rv)
+for the other record ABI. Resolve both host libraries from `sdk-deps.list`
+when present. With direct records, `tools/contract_adapters.py` builds
+only those two targets with the pinned offline workspace and reads the
+artifact paths from Cargo. Never mix one dependency from each profile or
+add the test dependencies to the SDK. The [native fixture](../tests/contracts/serde_fixture.rv)
 links the real reader, serializer and visitor implementations. It also
 supplies the explicit option and borrowed byte callbacks of non-JSON
 hosts. For 128-bit values use the original decimal token. The dynamic

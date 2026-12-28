@@ -91,6 +91,10 @@ The Linux SDK uses the full glibc profile. `tools/rustv_sdl.py` compares each em
 
 For the pinned Linux engine `tools/build_lantern.py` uses `src/sdk_build.rv` with RustV-SDL's `SDL3-rustv`. It builds the engine with `rustv` and `gltf-import` without invoking Cargo. Keep the library cache keyed by the engine source manifest, compiler, importer, backend version, binding digest and SDL sources. `python3 tests/sdk/sdl_cache.py` checks two source changes and restoration with Cargo disabled. The Emscripten game renderer uses the engine's GLES interface.
 
+`make compiler-lantern` installs the standard RustV record profile under
+`build/lantern-local`. Rust hosts that still require Serde use
+`make compiler-lantern-serde` with `build/serde-sdk` and
+`build/lantern-serde`. Run `make check-lantern-serde` to test that path.
 `make compiler-lantern-direct` uses the distinct `build/direct-sdk`
 library set and installs `build/lantern-direct`. `tools/build_lantern.py`
 checks the direct manifest, translates the paths in the library digests

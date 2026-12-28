@@ -457,27 +457,33 @@ pick up the edit or rebuild the whole manifest.
 
 ## Build a local native SDK without Serde
 
-From a source checkout with the native [build prerequisites](getting-started.md#build-from-source),
-run `make direct-sdk`. This builds the native compiler and standard modules
-under `build/direct-sdk/`. RustV programs use the local host
-toolchain. No release archive is created.
+The [source build](getting-started.md#build-from-source) uses RustV field
+visitors by default. Typed JSON, CSV, TOML and bounded Zstandard snapshots
+work with the development compiler.
 
 ```sh
-build/direct-sdk/rustv run tests/programs/types/typed_json.rv
-make check-direct-sdk
+make compiler
+build/rustv1 run tests/programs/types/typed_json.rv
+python3 tests/sdk/direct_records.py build
 ```
 
-The local kit includes typed JSON, CSV, TOML and bounded Zstandard snapshots.
-Generated records use RustV field visitors. Use `make compiler` for Rust hosts
-that implement Serde traits or exchange `serde_json::Value`. Keep generated
-Rust modules and libraries from the same profile together. Both kits can
-coexist. They share source generation and the offline mirror, with separate
-library directories and Cargo build caches.
+Choose a separate directory for each host interface.
 
-For games and windowed apps, [build Lantern with direct records](lantern.md#build-lantern-without-serde)
-with `make compiler-lantern-direct`. Its driver and visual binding live in
-`build/lantern-direct/`. Run `make check-lantern-direct` to exercise the
-same profile with the pinned engine and RustV-SDL.
+| Build | Compiler | When to use it |
+| --- | --- | --- |
+| `make compiler` | `build/rustv1` | RustV programs and native hosts using RustV records |
+| `make direct-sdk` | `build/direct-sdk/rustv` | A separate local copy of the native record profile |
+| `make serde-sdk` | `build/serde-sdk/rustv` | An existing Rust host implementing Serde traits or exchanging `serde_json::Value` |
+
+Run `make check-direct-sdk` and `make check-serde-sdk` to test the two
+local kits. They share source generation, compatible build intermediates
+and the offline source mirror. Each has its own installed libraries and
+identity. Rebuild your generated modules with the matching SDK when
+switching profiles.
+
+For games and windowed apps, [build Lantern](lantern.md#build-lantern-without-serde)
+with `make compiler-lantern`. Hosts that import Serde use
+`make compiler-lantern-serde`.
 
 ## Prepare the host SDK
 

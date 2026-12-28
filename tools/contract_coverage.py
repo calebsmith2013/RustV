@@ -657,6 +657,9 @@ def compile_sdk(sdk, stage):
     command = ["cargo", "build", "--offline", "--locked", "--config", BUILD / "vendor.toml",
                "--config", "paths=" + json.dumps([str(patched)]), "--config", "profile.dev.opt-level=0",
                "--manifest-path", ROOT / "stdlib/Cargo.toml", "--target-dir", target,
+               # Match the installed compiler's record visitors. Shared runtime
+               # support remains available to the timer and worker fixtures.
+               *docs_api.sdk_packages.DIRECT_FEATURES,
                "--message-format=json-render-diagnostics", "--features",
                "rustv_temp/contract-probes,rustv_sqlite/contract-probes,"
                "clock_metrics/rustv_std,host_metrics/rustv_std,"

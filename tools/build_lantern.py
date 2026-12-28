@@ -21,6 +21,7 @@ BUILD = ROOT / "build"
 SOURCE = BUILD / "lantern-src"
 LOCAL = BUILD / "lantern-local"
 DIRECT = BUILD / "lantern-direct"
+SERDE = BUILD / "lantern-serde"
 DEFAULT_REVISION = game_sources.lantern_revision()
 REVISION = os.environ.get("LANTERN_ENGINE_REVISION", DEFAULT_REVISION)
 
@@ -320,21 +321,19 @@ def compile_engine(folder, *, compiler=None, upstream_sdl=False):
     lantern_package.stamp(folder, SOURCE, REVISION, before)
 
 
-def snapshot_sdk(staging, *, direct=False):
+def snapshot_sdk(staging, profile=None):
     """Pin complete library inodes so later SDK rebuilds cannot mix ABIs."""
-    kit = BUILD / "direct-sdk" if direct else BUILD
+    kit = BUILD / f"{profile}-sdk" if profile else BUILD
     version = (kit / "sdk.version").read_text()
     entries = (kit / "sdk-deps.list").read_text().splitlines()
-    if direct:
-        # Local kits include their source directory in each checksum.
-        # A relocated engine SDK has the libraries directly under its root.
+    if profile:
+        # Relocated kits have the libraries directly under their root.
         if not all(name.startswith(("stdlib-deps/", "packages/")) for name in entries):
-            raise RuntimeError("unexpected entry in direct Lantern SDK")
-        if any(Path(name).name.startswith(("libserde", "serde")) for name in entries):
-            raise RuntimeError("unexpected Serde library in direct Lantern SDK")
-        if "  build/direct-sdk/packages/host-libraries.txt" not in version:
-            raise RuntimeError("expected direct Lantern SDK checksums")
-        version = version.replace("  build/direct-sdk/", "  build/")
+            raise RuntimeError("unexpected entry in local Lantern SDK")
+        prefix = f"  build/{profile}-sdk/"
+        if prefix + "packages/host-libraries.txt" not in version:
+            raise RuntimeError(f"expected {profile} Lantern SDK checksums")
+        version = version.replace(prefix, "  build/")
     libraries = [name for name in entries if name.startswith(("stdlib-deps/", "packages/"))]
     if any(len(Path(name).parts) != 2 or ".." in Path(name).parts for name in libraries):
         raise RuntimeError("unexpected SDK library path")
@@ -353,14 +352,20 @@ def snapshot_sdk(staging, *, direct=False):
             shutil.copy2(kit / name, target)
     for name in ("rustv", "rustv1", "rustv-import", "cargo_build.py", "native_pack.py",
                  "native_pack.rv", "native_libraries.py", "native_test.rv"):
-        source = "rustv" if direct and name == "rustv1" else name
-        shutil.copy2(kit / source, staging / name)
-    if direct:
-        host = (staging / "packages/host-libraries.txt").read_text().splitlines()
+        shutil.copy2(kit / name, staging / name)
+    host = (staging / "packages/host-libraries.txt").read_text().splitlines()
+    if profile == "serde":
+        if not {"serde", "serde_json"} <= {row.split()[0] for row in host if row}:
+            raise RuntimeError("expected the Serde record host manifest")
+    else:
         if not host or host[0] != "records direct" or any(
                 row.startswith(("serde ", "serde_json ")) for row in host[1:]):
             raise RuntimeError("expected the direct record host manifest")
-        (staging / "sdk-deps.list").write_text("\n".join(entries) + "\n")
+        if any(Path(name).name.startswith(("libserde", "serde")) for name in libraries):
+            raise RuntimeError("unexpected Serde library in direct Lantern SDK")
+    # The host's full source mirror stays in the parent build directory.
+    installed = [name for name in entries if name.startswith(("stdlib-deps/", "packages/"))]
+    (staging / "sdk-deps.list").write_text("\n".join(installed) + "\n")
     for line in version.splitlines():
         digest, sep, name = line.partition("  build/")
         if sep and name not in libraries:
@@ -416,8 +421,8 @@ def bind_engine(staging, visual):
     return binding
 
 
-def build(repository, test=False, *, direct=False):
-    destination = DIRECT if direct else LOCAL
+def build(repository, test=False, *, profile=None):
+    destination = {None: LOCAL, "direct": DIRECT, "serde": SERDE}[profile]
     export(Path(repository or default_repository()).resolve())
     with tempfile.TemporaryDirectory(dir=BUILD) as directory:
         staging = Path(directory) / "sdk"
@@ -428,7 +433,7 @@ def build(repository, test=False, *, direct=False):
         # Cargo and cross builds can use the staged SDK after it moves.
         rustv_sdl.include_sources(staging / "sources/rustv-sdl")
         lantern_package.platform_http_sources(staging / "sources/winhttp", stage=True)
-        base_version = snapshot_sdk(staging, direct=direct)
+        base_version = snapshot_sdk(staging, profile)
         binding = bind_engine(staging, visual)
         if test:
             probe = Path(directory) / "test-visual"
@@ -464,7 +469,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("repository", nargs="?", default=os.getenv("LANTERN_ENGINE_DIR"))
     parser.add_argument("--test", action="store_true", help="run the native device tests before installing")
-    parser.add_argument("--direct-records", action="store_true",
-                        help="install the Serde-free record profile in build/lantern-direct")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--direct-records", action="store_const", dest="profile", const="direct",
+                       help="install a separate native record profile in build/lantern-direct")
+    modes.add_argument("--serde-records", action="store_const", dest="profile", const="serde",
+                       help="install the Rust host profile in build/lantern-serde")
     options = parser.parse_args()
-    build(options.repository, options.test, direct=options.direct_records)
+    build(options.repository, options.test, profile=options.profile)

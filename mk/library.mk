@@ -701,43 +701,49 @@ build/sdk.version: $(GENERATOR_RULES) $(SDK_PACKAGES) $(HOST_MANIFEST) $(addpref
     build/toolchain.id
 	$(call sdk_identity,$(SDK_PACKAGES),$(HOST_MANIFEST),build)
 
-# The native RustV kit shares generated sources and matching dependency
-# builds with the host-compatible kit. Its installed libraries, Cargo
-# final outputs, dependency list and SDK fingerprint stay separate.
+# The development compiler uses native records. A relocatable direct kit
+# stays available alongside a Serde kit for existing Rust hosts. All three
+# share generated sources and matching Cargo intermediates. A profile must
+# own its final outputs, installed libraries, checksums and dependency list.
 DIRECT_KIT := build/direct-sdk
-DIRECT_OUTPUTS := $(patsubst build/%,$(DIRECT_KIT)/%,$(SDK_ARTIFACTS))
-DIRECT_PACKAGES := $(patsubst build/%,$(DIRECT_KIT)/%,$(SDK_PACKAGES))
-DIRECT_HOSTS := $(DIRECT_KIT)/packages/host-libraries.txt
-DIRECT_HELPERS := $(patsubst build/%,$(DIRECT_KIT)/%,$(SDK_HELPERS)) $(DIRECT_KIT)/rustv-import
-DIRECT_FLAGS := --extern rustv_std=$(DIRECT_KIT)/librustv_std.rlib -L $(DIRECT_KIT) -L $(DIRECT_KIT)/stdlib-deps
+SERDE_KIT := build/serde-sdk
+record_flags = --extern rustv_std=$(1)/librustv_std.rlib -L $(1) -L $(1)/stdlib-deps
 
-.PHONY: direct-sdk check-direct-sdk
-direct-sdk: $(DIRECT_KIT)/rustv $(DIRECT_KIT)/sdk.version $(DIRECT_HELPERS)
+# Parameter 1 is the record profile, parameter 2 the staging directory.
+# Keep the Cargo cache setting local to collection. Exporting it to the
+# compiler or importer prerequisites would mix independent workspaces.
+define record_kit
+.PHONY: $(1)-sdk
+$(1)-sdk: $(2)/rustv $(2)/rustv1 $(2)/sdk.version \
+    $(patsubst build/%,$(2)/%,$(SDK_HELPERS)) $(2)/rustv-import
 
+$(2)/rustv: build/rustv1
+	mkdir -p $$(@D)
+	cp $$< $$@.new && mv -f $$@.new $$@
+
+$(patsubst build/%,$(2)/%,$(SDK_HELPERS)) $(2)/rustv1 $(2)/rustv-import: $(2)/%: build/%
+	mkdir -p $$(@D)
+	cp $$< $$@.new && mv -f $$@.new $$@
+
+ifeq ($(origin CARGO_BUILD_BUILD_DIR),undefined)
+$(patsubst build/%,$(2)/%,$(SDK_ARTIFACTS)): private export CARGO_BUILD_BUILD_DIR := $(abspath build/cargo)
+endif
+$(patsubst build/%,$(2)/%,$(SDK_ARTIFACTS)) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
+	$$(call collect_sdk,--$(1)-records,$(patsubst build/%,$(2)/%,$(SDK_ARTIFACTS)))
+
+$(2)/librustv_lantern.rlib: build/lantern.rs $(2)/librustv_std.rlib $(2)/librustv_modules.rlib
+	$$(call compile_lantern,$$(call record_flags,$(2)))
+
+$(2)/sdk.version: $(GENERATOR_RULES) $(patsubst build/%,$(2)/%,$(SDK_PACKAGES)) $(2)/packages/host-libraries.txt \
+    $(addprefix $(2)/,$(SDK_LIBS)) build/toolchain.id
+	$$(call sdk_identity,$(patsubst build/%,$(2)/%,$(SDK_PACKAGES)),$(2)/packages/host-libraries.txt,$(2))
+endef
+$(eval $(call record_kit,direct,$(DIRECT_KIT)))
+$(eval $(call record_kit,serde,$(SERDE_KIT)))
+
+.PHONY: check-direct-sdk check-serde-sdk
 check-direct-sdk: direct-sdk
 	python3 tests/sdk/direct_records.py $(DIRECT_KIT)
 
-$(DIRECT_KIT)/rustv: build/rustv1
-	mkdir -p $(@D)
-	cp $< $@.new && mv -f $@.new $@
-
-$(DIRECT_HELPERS): $(DIRECT_KIT)/%: build/%
-	mkdir -p $(@D)
-	cp $< $@.new && mv -f $@.new $@
-
-# Cargo fingerprints each intermediate by features and locks the build
-# directory while writing it. Keep the direct --target-dir private so
-# staging one profile cannot replace the other's final library names.
-# Do not pass this setting down to the compiler or importer prerequisites.
-ifeq ($(origin CARGO_BUILD_BUILD_DIR),undefined)
-$(DIRECT_OUTPUTS): private export CARGO_BUILD_BUILD_DIR := $(abspath build/cargo)
-endif
-$(DIRECT_OUTPUTS) &: $(SDK_INPUTS) $(CORE_MODULES) $(SDK_SUPPORT)
-	$(call collect_sdk,--direct-records,$(DIRECT_OUTPUTS))
-
-$(DIRECT_KIT)/librustv_lantern.rlib: build/lantern.rs $(DIRECT_KIT)/librustv_std.rlib $(DIRECT_KIT)/librustv_modules.rlib
-	$(call compile_lantern,$(DIRECT_FLAGS))
-
-$(DIRECT_KIT)/sdk.version: $(GENERATOR_RULES) $(DIRECT_PACKAGES) $(DIRECT_HOSTS) \
-    $(addprefix $(DIRECT_KIT)/,$(SDK_LIBS)) build/toolchain.id
-	$(call sdk_identity,$(DIRECT_PACKAGES),$(DIRECT_HOSTS),$(DIRECT_KIT))
+check-serde-sdk: serde-sdk
+	python3 tests/library/json_snapshots.py $(SERDE_KIT)

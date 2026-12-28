@@ -1910,8 +1910,11 @@ destination and any unused space must remain unchanged.
 python3 tools/contracts.py stdlib.json_direct --stage 2 --cases 256 --sdk-coverage --timeout 1200
 ```
 
-The [Serde tests](../tests/contracts/stdlib/json_serde.rv) use the full
-SDK's Serde and serde_json dependencies. They compare records decoded
+The [Serde tests](../tests/contracts/stdlib/json_serde.rv) use the matching
+pair of libraries from a Serde host SDK. With the default SDK, Test Lab
+builds only those optional targets and their dependencies offline under
+`build/contracts/records`. The installed SDK stays unchanged.
+The tests compare records decoded
 from bytes, a tree and the packed representation. They also check
 typed map keys, missing variant payloads and signed and unsigned 128-bit
 integers at their exact decimal limits. A large integer goes straight

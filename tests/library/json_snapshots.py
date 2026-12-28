@@ -38,7 +38,7 @@ for project in ("web", "web/console", "playground"):
     assert not {p["name"] for p in lock["package"]} & excluded, project
 
 
-for folder in sys.argv[1:] or [ROOT / "build"]:
+for folder in sys.argv[1:] or [ROOT / "build/serde-sdk"]:
     with tempfile.TemporaryDirectory() as directory:
         probe(Path(folder).resolve(), Path(directory))
     print("Checked host record fields, Lantern replays, JSON output, raw values, split tokens and bounded snapshots")

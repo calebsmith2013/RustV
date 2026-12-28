@@ -4,18 +4,21 @@
 # The ordinary compiler stays offline and needs neither native submodule.
 # Restrict the default to Lantern targets so docs-only builds stay independent.
 LANTERN_SOURCE = $(or $(strip $(LANTERN_ENGINE_DIR)),$(CURDIR)/stdlib/lantern)
-.PHONY: lantern-bindings compiler-lantern compiler-lantern-direct sdk-linux-lantern check-lantern check-lantern-direct
+.PHONY: lantern-bindings compiler-lantern compiler-lantern-direct compiler-lantern-serde sdk-linux-lantern \
+    check-lantern check-lantern-direct check-lantern-serde
 # Keep the native record ABI paired with its visual binding. Both profiles
 # use the same locked engine and SDL source tree.
 compiler-lantern: compiler
 compiler-lantern-direct: direct-sdk
+compiler-lantern-serde: serde-sdk
 # A verified SDK refresh only needs the generated engine inputs. Keep
 # that list here so every installer follows additions to native/visual.
 lantern-bindings: build/sound.rs build/light_pass.rs build/lantern_api.rs $(VISUAL_MODULES)
-compiler-lantern compiler-lantern-direct: lantern-bindings \
+compiler-lantern compiler-lantern-direct compiler-lantern-serde: lantern-bindings \
     tools/build_lantern.py tools/rustv_sdl.py tools/game_sources.py stdlib/lantern.lock \
     stdlib/sdl.lock
-	python3 tools/build_lantern.py "$(LANTERN_SOURCE)" $(if $(filter compiler-lantern-direct,$@),--direct-records) $(LANTERN_BINDING_TESTS)
+	python3 tools/build_lantern.py "$(LANTERN_SOURCE)" \
+	    $(patsubst compiler-lantern-%,--%-records,$(filter compiler-lantern-%,$@)) $(LANTERN_BINDING_TESTS)
 
 # Exercise the installed applications and their independent editor.
 .PHONY: check-form-studio
@@ -25,14 +28,16 @@ check-form-studio: compiler-lantern
 	build/rustv1 run tests/programs/lantern/form_studio_cli.rv -- build/lantern-local/rustv1
 
 # Keep both installations on the same game, rendering and save checks.
-check-lantern check-lantern-direct: LANTERN_BINDING_TESTS := --test
+check-lantern check-lantern-direct check-lantern-serde: LANTERN_BINDING_TESTS := --test
+check-lantern-serde: LANTERN_CHECK_KIT := build/lantern-serde
+check-lantern-serde: compiler-lantern-serde
 check-lantern-direct: LANTERN_CHECK_KIT := build/lantern-direct
 check-lantern-direct: compiler-lantern-direct
 check-lantern: LANTERN_CHECK_KIT := build/lantern-local
 check-lantern: compiler-lantern check-form-studio
-check-lantern check-lantern-direct:
-	$(LANTERN_CHECK_KIT)/rustv1 run tests/programs/lantern/sdk_profile.rv -- $(LANTERN_CHECK_KIT) $(if $(filter check-lantern-direct,$@),direct,serde)
-	$(if $(filter check-lantern-direct,$@),python3 tests/sdk/direct_records.py $(LANTERN_CHECK_KIT))
+check-lantern check-lantern-direct check-lantern-serde:
+	$(LANTERN_CHECK_KIT)/rustv1 run tests/programs/lantern/sdk_profile.rv -- $(LANTERN_CHECK_KIT) $(if $(filter check-lantern-serde,$@),serde,direct)
+	$(if $(filter check-lantern-serde,$@),python3 tests/library/json_snapshots.py,python3 tests/sdk/direct_records.py) $(LANTERN_CHECK_KIT)
 	python3 tests/sdk/lantern_build.py "$(LANTERN_SOURCE)" $(LANTERN_CHECK_KIT)
 	python3 tests/sdk/sdl_sources.py
 	python3 tests/sdk/launch.py $(LANTERN_CHECK_KIT)

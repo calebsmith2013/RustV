@@ -582,6 +582,38 @@ with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
         assert dependency(sdk, crate) == host
         manifest.unlink()
 
+    # An SDK with direct records has no host pair. Its test dependencies
+    # must come from the current Cargo messages, never a stale SDK glob.
+    resolve = contracts.contract_adapters.record_libraries
+    manifest.write_text("", encoding="utf-8")
+    def record_build(*command):
+        assert "--offline" in command and "--locked" in command
+        assert command.count("-p") == 2
+        return "\n".join(json.dumps({
+            "reason": "compiler-artifact", "target": {"name": name, "kind": [kind]},
+            "filenames": [str(sdk / folder / file)]
+        }) for name, kind, folder, file in (
+            ("serde", "lib", "records", "libserde.rlib"),
+            ("serde_json", "lib", "records", "libserde_json.rlib"),
+            ("serde_derive", "proc-macro", "cache", "libserde_derive.so"),
+        ))
+    flags = resolve(ROOT, sdk, record_build)
+    for name in ("serde", "serde_json"):
+        assert f"{name}={sdk / 'records' / ('lib' + name + '.rlib')}" in flags
+    assert f"dependency={sdk / 'cache'}" in flags
+    manifest.write_text("stdlib-deps/libserde-abcd.rlib\n", encoding="utf-8")
+    try:
+        resolve(ROOT, sdk, None)
+    except ValueError as problem:
+        assert "incomplete" in str(problem)
+    else:
+        raise AssertionError("mixed Serde profiles")
+    with manifest.open("a", encoding="utf-8") as out:
+        out.write("stdlib-deps/libserde_json-abcd.rlib\n")
+    flags = resolve(ROOT, sdk, None)
+    assert flags == ["--extern", f"serde={deps / 'libserde-abcd.rlib'}",
+                     "--extern", f"serde_json={deps / 'libserde_json-abcd.rlib'}"]
+
 # Only the fallback body may run under the simulator. A host-specific
 # replacement, a partial block or the next item must not receive credit.
 portable_wait = '''async fn on_socket() {

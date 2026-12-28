@@ -14,7 +14,9 @@ assert libraries[0] == "records direct"
 assert [line.split()[0] for line in libraries[1:]] == ["url"]
 for entry in FILES:
     assert (SDK / entry).is_file(), entry
-    assert not Path(entry).name.startswith(("libserde", "serde")), entry
+    # The standard SDK also ships source archives for optional Rust hosts.
+    if entry.startswith(("stdlib-deps/", "packages/")):
+        assert not Path(entry).name.startswith(("libserde", "serde")), entry
 assert not list((SDK / "stdlib-deps").glob("*serde*"))
 assert not any(entry.startswith("stdlib-deps/") and "tokio" in entry for entry in FILES)
 assert any("libgitbox_storage.rlib" in entry for entry in FILES)
