@@ -1350,6 +1350,14 @@ both sides fit four 20-pixel rows and the menu opens below. Compare
 Escape and both Tab directions with a plain release from the same
 capture. The right edge is outside the menu even if it is on screen.
 
+Run `python3 tools/contracts.py stdlib.datagrid stdlib.ui_canvas --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+In `test_canvas_fit_and_resize`, the final pixel can be larger than
+the viewport. Check its visible corner and compare End with the
+maximum offset separately. Keep the one-pixel header in the rejection
+cases in `test_table_geometry`. Valid rows need at least two pixels.
+Use `test_table_scrollbar` for counts near the maximum integer so the
+test checks the thumb without materializing rows.
+
 Run `python3 tools/contracts.py stdlib.ui_canvas --stage 2 --seed 428651 --cases 2048`.
 Keep `fit_canvas`, `canvas_center` and `canvas_resize` in generated trials.
 An aspect-preserving fit fills one axis. Subtract one from the projected

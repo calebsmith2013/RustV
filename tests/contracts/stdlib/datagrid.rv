@@ -51,7 +51,32 @@ fn test_table_geometry() -> result<unit> {
     test.equal(d.hit(empty,5,28),none());
     test.equal(d.page(empty,true,false),empty);
     test.equal(d.step(empty,ui.key(ui.Key::All)),empty);
-    ok(())
+    trials(|n| {
+        let count = 5+n%60;
+        let grid = table_fixture(count)?;
+        let columns = d.columns(grid);
+        let row = 2+draw(n,0)%31;
+        let capacity = 1+draw(n,1)%4;
+        let box = l.Rect(1,2,156,row*(capacity+1));
+        test.expect(is_err(d.create(box,1,columns,count)),"one-pixel header");
+        let sized = d.resize(grid,box,row,count)?;
+        test.equal(d.window(sized),d.window(d.create(box,row,columns,count)?));
+        test.equal(d.window(sized).capacity,capacity);
+        let col = draw(n,2)%3;
+        let title = d.headers(sized)[col];
+        let target = d.Cell(capacity-1,col);
+        let bottom = option_ok_or(d.bounds(sized,target),"last visible cell")?;
+        test.equal((bottom.x,bottom.width),(title.x,title.width));
+        test.equal(d.hit(sized,bottom.x,bottom.y+row-1),some(target));
+        test.equal(d.hit(sized,bottom.x,bottom.y+row),none());
+        test.expect(is_err(d.select(sized,d.Cell(count,col),false)),"one row past end");
+        let current = d.focus(d.select(sized,target,false)?,true);
+        let forward = d.page(current,true,false);
+        test.expect(d.window(forward).end<=count,"page beyond last row");
+        test.equal(d.step(current,ui.key(ui.Key::Idle)),current);
+        test.expect(is_err(d.create(box,row,[d.Column("empty",l.fixed(0),false)],count)),"empty track");
+        ok(())
+    })
 }
 
 fn test_table_pick_and_order() -> result<unit> {
@@ -79,7 +104,26 @@ fn test_table_pick_and_order() -> result<unit> {
     test.equal(d.order([~0,1,~0,0,9,0],false),[3,5,1,4,0,2]);
     test.equal(d.order(list<text>(),false),list<int>());
     test.equal(d.order([0,0,0],true),[0,1,2]);
-    ok(())
+    trials(|n| {
+        let count = 5+n%37;
+        let col = draw(n,0)%2;
+        let grid = table_fixture(count)?;
+        let x = if col==0 { 3+draw(n,1)%60 } else { 63+draw(n,1)%50 };
+        let down = d.step(grid,ui.pointer(x,5,true,true,false));
+        test.expect(d.focused(down) && d.captured(down),"sortable header");
+        let released = d.step(down,ui.pointer(x,24,false,false,true));
+        test.equal(d.sorting(released),some(d.Sort(col,false)));
+        test.equal(d.sorting(d.step(down,ui.pointer(x,25,false,false,true))),none());
+        let cell = d.Cell(count-1,col);
+        let last = d.select(d.focus(grid,true),cell,false)?;
+        let ordered = d.sort(last,some(d.Sort(col,true)))?;
+        test.equal(d.window(ordered).first,0);
+        test.expect(is_none(d.active(ordered)) && is_none(d.selected(ordered)),"sort retained rows");
+        let a = draw(n,2)%100;
+        let expected = if n%2==0 { [2,0,3,1] } else { [1,0,3,2] };
+        test.equal(d.order([a+1,a+2,a,a+1],n%2==1),expected);
+        ok(())
+    })
 }
 
 fn test_table_selection_and_focus() -> result<unit> {
@@ -126,7 +170,29 @@ fn test_table_selection_and_focus() -> result<unit> {
     test.equal(d.active(d.page(next,true,false)),some(d.Cell(5,0)));
     test.equal(d.active(d.page(next,false,false)),some(d.Cell(0,0)));
     test.equal(d.active(d.clear(column)),none());
-    ok(())
+    trials(|n| {
+        let count = 8+n%32;
+        let grid = table_fixture(count)?;
+        let row = draw(n,0)%4;
+        let col = draw(n,1)%3;
+        let x = [4,64,114][col];
+        let y = 25+20*row;
+        let target = d.Cell(row,col);
+        let drag = d.step(grid,ui.pointer(x,y,true,true,false));
+        test.expect(d.captured(drag) && d.focused(drag),"cell grab");
+        test.equal(d.hovered(drag),some(target));
+        let release = d.step(drag,ui.pointer(x,y,false,false,true));
+        let range = option_ok_or(d.selected(release),"missing single cell")?;
+        test.expect(d.includes(range,target) && !d.includes(range,d.Cell(row+1,col)),"selection end");
+        test.equal(d.opened(d.step(release,ui.key(ui.Key::Enter))),some(target));
+        let forward = d.page(release,true,true);
+        let dest = d.Cell(row+4,col);
+        test.equal(d.active(forward),some(dest));
+        test.expect(is_some(d.bounds(forward,dest)) && d.window(forward).first<=row+4,"page visibility");
+        let crop = d.resize(forward,l.Rect(0,0,156,104),20,row+4)?;
+        test.expect(is_none(d.active(crop)) && is_none(d.selected(d.clear(forward))),"stale selection");
+        ok(())
+    })
 }
 
 fn test_table_scrollbar() -> result<unit> {
@@ -159,7 +225,25 @@ fn test_table_scrollbar() -> result<unit> {
     let smallest = d.create(l.Rect(~0 - 17,~0 - 4,17,4),2,[d.Column("",l.fixed(1),false)],~0)?;
     test.equal(d.window(smallest).thumb.height,1);
     test.equal(d.hit(smallest,~0 - 17,~0 - 1),some(d.Cell(0,0)));
-    ok(())
+    trials(|n| {
+        let count = if n%2==0 { MAX_INT-n%64 } else { 9+n%90 };
+        let grid = table_fixture(count)?;
+        let top = d.window(grid).thumb;
+        let press = d.step(grid,ui.pointer(top.x,top.y,true,true,false));
+        test.expect(d.captured(press),"scrollbar press");
+        let last = d.step(press,ui.pointer(top.x,MAX_INT,false,false,true));
+        test.expect(!d.captured(last),"released scroll thumb");
+        test.equal((d.window(last).first,d.window(last).end),(count-4,count));
+        test.equal(d.window(d.scroll(last,false,MAX_INT)).first,0);
+        test.equal(d.window(d.offset(grid,MAX_INT)).first,count-4);
+        test.equal(d.hit(last,113,104),some(d.Cell(count-1,2)));
+        let selected = d.step(last,ui.key(ui.Key::All));
+        test.equal(option_ok_or(d.selected(selected),"no range")?.end_row,count);
+        test.equal(d.active(d.page(selected,true,true)),some(d.Cell(count-1,2)));
+        let tiny = d.create(l.Rect(0,0,17,4),2,[d.Column("x",l.fixed(1),false)],count)?;
+        test.equal(d.window(tiny).capacity,1);
+        ok(())
+    })
 }
 
 fn test_table_pixel_map() -> result<unit> {

@@ -101,7 +101,35 @@ fn test_canvas_fit_and_resize() -> result<unit> {
         is_err(ui.canvas_zoom(view,0,0,0,1)) && is_err(ui.canvas_zoom(view,0,0,1,~0)) &&
         is_err(ui.canvas_resize(view,l.Rect(~0,0,1,1))) && is_err(ui.fit_canvas(large,l.Size(0,1))),
         "invalid dimensions");
-    ok(())
+    trials(|n| {
+        let width = 2+n%26;
+        let height = 2+draw(n,0)%24;
+        let scale = 2+draw(n,1)%7;
+        let box = l.Rect(7,9,width*scale,height*scale);
+        let dims = l.Size(width,height);
+        let fitted = ui.fit_canvas(box,dims)?;
+        let direct = ui.canvas(box,dims,scale,1)?;
+        test.equal(ui.projection(fitted).screen,box);
+        test.equal(ui.canvas_box(fitted,l.Rect(0,0,width,height)),some(box));
+        let x = box.x+box.width-1;
+        let y = box.y+box.height-1;
+        test.equal(ui.canvas_hit(fitted,x,y),some((width-1,height-1)));
+        test.equal(ui.canvas_hit(direct,x+1,y),none());
+        test.equal(ui.canvas_step(fitted,ui.pointer(x,y,true,true,false)),fitted);
+        let close = ui.canvas_zoom(direct,x,y,2*scale,1)?;
+        let clipped = ui.canvas_resize(close,l.Rect(0,0,box.width/2,box.height/2))?;
+        let bottom = ui.canvas_center(clipped,width-1,height-1)?;
+        // At high zoom even one pixel can be wider than the window.
+        // Its center and the last possible scroll position then differ.
+        let edge = ui.canvas_move(clipped,MAX_INT,MAX_INT);
+        test.equal(ui.canvas_hit(bottom,box.width/2-1,box.height/2-1),some((width-1,height-1)));
+        test.equal(ui.canvas_step(bottom,ui.key(ui.Key::End)),edge);
+        test.equal(ui.projection(edge).left,width*2*scale-box.width/2);
+        test.equal(ui.projection(edge).top,height*2*scale-box.height/2);
+        test.equal(ui.canvas_step(bottom,ui.key(ui.Key::Home)),ui.canvas_move(clipped,0,0));
+        test.expect(is_err(ui.canvas_center(bottom,width,height-1)),"past last source column");
+        ok(())
+    })
 }
 
 
@@ -162,7 +190,31 @@ fn test_split_resize_and_keys() -> result<unit> {
         is_err(ui.split(r,true,0,0,0,0)) && is_err(ui.split(r,false,80,0,0,0)) &&
         is_err(ui.split(r,false,1,~0,1,0)) && is_err(ui.split(r,true,1,0,~0,1)) &&
         is_err(ui.split(l.Rect(9,~0,100,40),true,1,0,0,0)),"invalid split dimensions");
-    ok(())
+    trials(|n| {
+        let first = 1+n%16;
+        let second = 1+draw(n,0)%16;
+        let bar = 1+draw(n,1)%8;
+        let spare = 2+draw(n,2)%60;
+        let minimum = first+bar+second;
+        let across = n%2==0;
+        let dim = minimum+spare;
+        let box = l.Rect(3,4,dim,dim);
+        let model = ui.split(box,across,bar,first,second,first+spare/2)?;
+        let start = ui.split_parts(ui.split_step(model,ui.key(ui.Key::Home)));
+        let end = ui.split_parts(ui.split_step(model,ui.key(ui.Key::End)));
+        let limit = ui.split_resize(model,l.Rect(0,0,minimum,minimum))?;
+        let panels = ui.split_parts(limit);
+        if across {
+            test.equal((start.first.width,end.second.width),(first,second));
+            test.equal((panels.first.width,panels.second.width),(first,second));
+        } else {
+            test.equal((start.first.height,end.second.height),(first,second));
+            test.equal((panels.first.height,panels.second.height),(first,second));
+        }
+        test.equal(ui.split_resize(limit,box)?,model);
+        test.expect(is_err(ui.split_resize(model,l.Rect(0,0,minimum-1,minimum-1))),"one short");
+        ok(())
+    })
 }
 
 fn test_canvas_size_limits() -> result<unit> {

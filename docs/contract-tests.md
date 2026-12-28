@@ -5387,6 +5387,14 @@ Shift+Tab dismisses it and moves focus forward or backward. Escape keeps focus
 in place. A release on the right edge only drops capture, while a
 new press there closes the menu.
 
+Run `python3 tools/contracts.py stdlib.datagrid stdlib.ui_canvas --stage 2 --cases 256 --seed 1643137`
+for [grid](../tests/contracts/stdlib/datagrid.rv) and canvas boundaries.
+The grid tests release the pointer just outside a header and beyond
+the scrollbar. They also check that shrinking a table removes the
+active cell when its row disappears. In the canvas tests a split pane
+must fit both minimum sizes and the divider, reject one pixel less
+and restore the original position when resized back.
+
 Run `python3 tools/contracts.py stdlib.ui_canvas --stage 2 --seed 428651 --cases 2048`
 to check aspect ratios and pointer positions after resizing. The
 [canvas tests](../tests/contracts/stdlib/ui_canvas.rv) center a source
