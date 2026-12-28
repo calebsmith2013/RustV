@@ -30,6 +30,23 @@ For the compiler run `make build/rustv2 && python3 tools/bootstrap_report.py`. T
 
 The compiler checks target support in `compiler/targets.rv` with a Rust seed in `bootstrap/capabilities.rs`. RustV chooses the target list, diagnostic hints, editor descriptions and capability rows. The host reads installed pack metadata, quotes JSON strings and orders catalog entries. `python3 tests/stages/capabilities.py` compares the complete text and JSON output of all three stages without an SDK. Run `python3 tools/contracts.py compiler.dispatch` for target masks, bundle diagnostics and component hints.
 
+### Tracked source and import tests
+
+`git ls-files '*.rs' ':!bootstrap/**'` should print no paths. Run
+`make check-layout` with the changes staged to enforce the boundary.
+This checks filenames in the parent Git index. It does not count Rust
+syntax in native adapters, generated files, the source mirror, other
+languages in build and test tools, or separate repositories.
+
+The [five import fixtures](../tests/programs/interop/README.md) use
+native RustV declarations. `make check-interop` builds each original
+Rust input in a temporary directory via `project lower`. The SHA-256
+pins in [import_source.rv](../tests/programs/interop/import_source.rv)
+come from the independent Rust files at `69b21b9b`. Preserve LF checkout
+for these inputs. Only change a pin after reviewing the corresponding
+Rust reference independently. Run the six `rust_import*.py` commands
+in [the suite](../mk/check/suites.mk) for a focused check.
+
 ## Bootstrap adapter generation
 
 `mk/compiler.mk` builds `build/rustv-native` with the stage-zero compiler,

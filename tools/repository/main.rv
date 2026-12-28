@@ -48,6 +48,9 @@ fn main() -> result<unit> {
     let mut count = 0;
     let mut sources = 0;
     for file in names {
+        if rust_outside_bootstrap(file) {
+            push(issues, "Tracked Rust source outside bootstrap · " + file);
+        }
         if !library_source(file) { continue; }
         sources += 1;
         let ok(raw) = fs.read_regular_bounded(path(file), 4194304) else {

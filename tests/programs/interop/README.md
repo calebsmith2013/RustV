@@ -16,11 +16,17 @@ check verification order, publication and name collisions. Run both with `make c
 The optional [projection comparison](native_projection.rv) runs against
 the full importer with `make compare-native-builder`.
 
-The native import drivers translate the following Rust inputs. They exercise byte storage, paths, records and sets.
+The import comparisons start from native RustV source. The
+[fixture driver](import_source.rv) runs `project lower` and checks the
+SHA-256 digest against each original Rust input before creating a temporary
+Rust file. A changed projection fails before the compiler comparison.
+The [drivers](../../interop/) compare the imported programs with separate
+`rustc` builds. Run `make check-interop`.
 
-- [`rust_import_bytes.rs`](rust_import_bytes.rs)
-- [`rust_import_paths.rs`](rust_import_paths.rs)
-- [`rust_import_records.rs`](rust_import_records.rs)
-- [`rust_import_sets.rs`](rust_import_sets.rs)
+- [JSON and Parquet byte ranges](rust_import_bytes.rv)
+- [Document error classification](rust_import_gitbox.rv)
+- [Paths and filenames](rust_import_paths.rv)
+- [Named records](rust_import_records.rv)
+- [Ordered sets](rust_import_sets.rv)
 
 [Program index](../README.md) · [Test drivers](../../README.md)

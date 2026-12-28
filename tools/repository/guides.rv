@@ -4,6 +4,12 @@
 use std text;
 use std url;
 
+// Limit tracked Rust files to the seed. Generated Rust inputs for
+// interop tests live in build output or a temporary workspace.
+fn rust_outside_bootstrap(text file) -> bool {
+    text.ends_with(text.ascii_lower(file), ".rs") && !text.starts_with(file, "bootstrap/")
+}
+
 // A gitlink counts as an entry in its parent's directory. Each project
 // checks its own tree, including documentation-only folders.
 fn required_guides(list<text> paths) -> result<list<text>> {

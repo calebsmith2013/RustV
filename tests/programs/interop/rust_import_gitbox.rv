@@ -1,6 +1,7 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Gitbox ac2fcf9 src/parquet_export.rs
-fn document_failure_category(error: &str) -> &'static str {
+fn document_failure_category(&str error) -> &'static str {
     if error.contains("unavailable") || error.contains("outside the sandboxed system runtime") {
         "missing_tool"
     } else if error.contains("timeout") {

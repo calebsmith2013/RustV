@@ -257,7 +257,10 @@ fn main() {
     expected_maps = subprocess.check_output([work / 'reference'])
     for binary in ('candidate', 'direct'):
         assert subprocess.check_output([work / binary]) == expected_maps
-    sets = (Path(__file__).resolve().parents[1] / "programs/interop/rust_import_sets.rs").resolve()
+    programs = Path(__file__).resolve().parents[1] / "programs/interop"
+    sets = work / "rust_import_sets.rs"
+    subprocess.run([compiler, "run", programs / "import_source.rv", "--", compiler,
+                    programs / "rust_import_sets.rv", sets], check=True)
     subprocess.run(['rustc', '--edition=2021', sets, '-o', work / 'reference'], check=True)
     rv.write_bytes(subprocess.check_output([importer, sets]))
     assert "set_union(" in rv.read_text() and "set<text>" in rv.read_text()

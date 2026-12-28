@@ -6,14 +6,14 @@ import subprocess
 import tempfile
 
 HERE = Path(__file__).resolve().parents[1]
-FIXTURE = HERE / "programs/interop/rust_import_bytes.rs"
+PROGRAMS = HERE / "programs/interop"
 
 
 def output(*cmd):
     return subprocess.check_output(cmd)
 
 
-def run(importer, compiler, upstream):
+def run(fixture, importer, compiler, upstream):
     if upstream:
         for module, names in (
             ("app", ("skip_json_whitespace", "json_string_end", "json_value_end")),
@@ -26,7 +26,7 @@ def run(importer, compiler, upstream):
                 if name == "binary_synopsis_language":
                     flags += ["--function", "binary_format_hint"]
                 actual = output(importer, *flags, upstream / f"src/{module}.rs")
-                assert actual == output(importer, *flags, FIXTURE), name
+                assert actual == output(importer, *flags, fixture), name
     prefix = b"version https://git-lfs.github.com/spec/v1\n"
     cases = [
         b"", b'""', b'"', b'abc"xyz"', b'"a\\"b"', b'"\\', b'"a\\\\"', b'"x"extra',
@@ -51,7 +51,7 @@ def run(importer, compiler, upstream):
 
         # The native runner uses the source fixture unchanged.
         ref = root / "reference.rs"
-        ref.write_text(FIXTURE.read_text() + r'''
+        ref.write_text(fixture.read_text() + r'''
 fn main() {
     let buf = std::fs::read(std::env::args_os().nth(1).unwrap()).unwrap();
     let mut rest = &buf[..];
@@ -94,7 +94,7 @@ fn main() {
 }
 ''')
         rust = root / "helpers.rs"
-        shutil.copyfile(FIXTURE, rust)
+        shutil.copyfile(fixture, rust)
         output(compiler, "build", cli, rust, "-o", root / "candidate")
         native = output(root / "reference", data)
         candidate = output(root / "candidate")
@@ -152,4 +152,9 @@ if __name__ == "__main__":
     p.add_argument("compiler", type=Path)
     p.add_argument("--upstream", type=Path)
     args = p.parse_args()
-    run(args.importer.resolve(), args.compiler.resolve(), args.upstream)
+    compiler = args.compiler.resolve()
+    with tempfile.TemporaryDirectory() as tmp:
+        fixture = Path(tmp) / "rust_import_bytes.rs"
+        subprocess.run([compiler, "run", PROGRAMS / "import_source.rv", "--", compiler,
+                        PROGRAMS / "rust_import_bytes.rv", fixture], check=True)
+        run(fixture, args.importer.resolve(), compiler, args.upstream)
