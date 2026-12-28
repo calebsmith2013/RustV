@@ -1238,6 +1238,12 @@ They compare spelling suggestions with an independent Unicode edit distance,
 check the exact output of help and version requests and reject incomplete
 patterns without exiting the test process.
 
+Run `python3 tools/contracts.py stdlib.graph stdlib.grid stdlib.strokes --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+Each input closes a chain of two to five nodes and checks that the
+longest path query rejects the cycle. The grid test removes one cell
+before rotation. The stroke test resamples a stroke at three
+positions and checks which timestamp survives a pause at the turn.
+
 Each standard library module has its own suite. For example, the
 [graph tests](../tests/contracts/stdlib/graph.rv) compare paths against
 distances computed independently on five nodes. For acyclic graphs they

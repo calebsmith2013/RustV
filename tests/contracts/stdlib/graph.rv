@@ -53,6 +53,15 @@ fn test_graph_edges() -> result<unit> {
         test.expect(!g.has_node(removed, MAX_INT), "removed node");
         test.equal(g.edges(removed), [for (a,b) in edges if a != MAX_INT && b != MAX_INT { (a,b) }]);
         test.equal(g.edges(subset), g.edges(removed));
+        let last = keys[n%4];
+        test.equal(g.reachable(removed,last,MAX_INT),false);
+        test.equal(g.shortest_path(removed,MAX_INT,last),none::<list<int>>());
+        let size = 2+n%4;
+        let chain = g.directed([for i in 1..size { (keys[i-1],keys[i]) }]);
+        test.equal(g.longest_path(chain)?,keys[..size]);
+        test.equal(g.shortest_path(chain,0,keys[size-1]),some(keys[..size]));
+        test.equal(g.reachable(chain,keys[size-1],0),false);
+        test.expect(is_err(g.longest_path(g.connect(chain,keys[size-1],0))),"closed chain");
         test.equal(g.edges(g.union(graph, subset)), edges);
         test.equal(g.edges(g.intersection(graph, subset)), g.edges(subset));
         test.equal(g.edges(g.disconnect(graph, 0, 1)), [for pair in edges if pair != (0,1) { pair }]);

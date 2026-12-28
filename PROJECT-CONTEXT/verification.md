@@ -4385,6 +4385,12 @@ small independent reference models (see `stdlib/graph.rv` for all-pairs
 distances and `stdlib/ranges.rv` for scheduling). In `test_graph_dag_paths`
 the low ten bits select edges in topological order. Keep the node keys out
 of numeric order so that the longest path tie check exercises key ordering.
+Run `python3 tools/contracts.py stdlib.graph stdlib.grid stdlib.strokes --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+When a stroke pauses at a corner, a distance sample there must use
+the last point at the corner. The time sample can be inside the pause.
+Keep both timestamps in the input stroke and check that appending the
+last segment leaves the original points unchanged.
+
 Run `python3 tools/contracts.py stdlib.graph --stage 2 --cases 1024 --seed 1240137 --sdk-coverage --timeout 1200`.
 Use `--from-input 0 --cases 81` for all size and subset combinations in
 `test_graph_dense_limits`. In `test_graph_path_limits` a descending chain

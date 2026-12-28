@@ -17,6 +17,11 @@ fn test_grid_bounds() -> result<unit> {
         test.equal(g.from_rows(rows)?, board);
         test.expect(g.valid(board), "generated invalid grid");
         test.equal(g.valid(g.Grid(n,h,board.cells)), n==w);
+        let uniform = g.filled(w,h,n)?;
+        let turned = if n%2==0 { g.Grid(w,h,[n; w*h]) } else { g.Grid(h,w,[n; w*h]) };
+        test.equal(g.rotated(uniform,n)?,turned);
+        test.expect(is_err(g.filled(w,0,n)),"zero height");
+        test.expect(is_err(g.rotated(g.Grid(w,h,board.cells[..w*h-1]),n)),"one cell short");
         test.equal(g.rows(board)?, rows);
         test.equal(g.from_cells(w, [for i in 0..w * h { i }])?, board);
         let columns = [for x in 0..w { [for y in 0..h { y*w+x }] }];

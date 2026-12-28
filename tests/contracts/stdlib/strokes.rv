@@ -40,6 +40,11 @@ fn test_stroke_time_and_distance() -> result<unit> {
         let pts = [pen(x,0,first),pen(x+8,0,first+8),
                    pen(x+8,0,first+8+pause),pen(x+8,8,first+16+pause)];
         let line = s.stroke(pts)?;
+        let prefix = s.stroke(pts[..3])?;
+        test.equal(s.append(prefix,pts[3])?,line);
+        test.equal(s.points(prefix),pts[..3]);
+        test.equal(s.bounds(line),s.Bounds(math.real(x),0f64,math.real(x+8),8f64));
+        test.equal(s.points(s.resample(line,3)?),[pts[0],pts[2],pts[3]]);
         test.equal(s.at_distance(line,8f64),some(pts[2]));
         let dt = draw(n,2)%(17+pause);
         let at = if dt<8 { pen(x+dt,0,first+dt) }
@@ -83,6 +88,14 @@ fn test_stroke_pressure() -> result<unit> {
         let peak = s.Point(2f64,7f64,scale,tick+8);
         let end = s.Point(2f64,7f64,0f64,tick+16);
         let held = s.stroke([start,peak,end])?;
+        test.equal(s.at_distance(held,0f64),some(start));
+        test.equal(s.at_distance(held,scale),none::<s.Point>());
+        let tap = s.stroke([peak])?;
+        let nearest = s.nearest(tap,5f64,11f64)?;
+        test.equal(nearest.point,peak);
+        test.equal(nearest.gap,5f64);
+        let fitted = s.fit(tap,s.Bounds(0f64,0f64,8f64,4f64))?;
+        test.equal(s.points(fitted),[s.Point(4f64,2f64,scale,tick+8)]);
         let table = s.points(s.resample(held,17)?);
         test.equal(list_len(table),17);
         for i,point in table {
@@ -124,6 +137,10 @@ fn test_stroke_smoothing_and_fit() -> result<unit> {
         let result = s.smooth(source,passes)?;
         let midpoint = s.Point(32f64,math.real(height)/math.real(1<<passes),0.5f64,1);
         test.equal(s.points(result),[start,midpoint,end]);
+        test.equal(s.bounds(result),s.Bounds(0f64,0f64,64f64,midpoint.y));
+        let at_peak = s.nearest(result,midpoint.x,midpoint.y)?;
+        test.equal(at_peak.point,midpoint);
+        test.equal(at_peak.gap,0f64);
         let left = draw(n,1)%100;
         let top = draw(n,2)%100;
         let frame = s.Bounds(math.real(left),math.real(top),math.real(left+128),math.real(top+128));
@@ -259,6 +276,12 @@ fn test_stroke_errors() -> result<unit> {
         let point = s.Point(edge,-edge,math.real(draw(n,0)%17)/16f64,tick);
         let valid = s.stroke([point])?;
         let extra = math.real(1+draw(n,1)%4096);
+        let flat = s.Bounds(0f64,0f64,extra,0f64);
+        test.expect(is_err(s.fit(valid,flat)) && is_err(s.clip(valid,flat)),"zero height");
+        test.expect(is_err(s.smooth(valid,33+n%32)),"smoothing pass limit");
+        test.expect(is_err(s.simplify(valid,extra,-extra)),"negative pressure weight");
+        test.expect(is_err(s.nearest(valid,limit+extra,0f64)),"query outside bounds");
+        test.equal(s.at_distance(valid,-extra),none::<s.Point>());
         for bad in [s.Point(limit+extra,0f64,0f64,tick),s.Point(0f64,-limit-extra,0f64,tick),
                     s.Point(edge,0f64,1f64,tick-1),s.Point(0f64,0f64,-1f64/extra,tick)] {
             test.expect(is_err(s.append(valid,bad)),"append past coordinate, pressure or time bound");
