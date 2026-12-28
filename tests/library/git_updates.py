@@ -71,6 +71,31 @@ def exercise(app, work):
         output = subprocess.check_output([app, "tree", "-"], cwd=objects, env=env, timeout=30)
         assert output.decode("utf-8").splitlines() == expected, (packed, output, expected)
 
+    # Look up files by commit, tree, annotated tag and index. The index
+    # can change independently. Never follow a symlink or a submodule.
+    tree = git(objects, "rev-parse", "HEAD^{tree}")
+    git(objects, "tag", "-a", "-m", "release", "release", "HEAD")
+    git(objects, "tag", "-a", "-m", "tree", "entries", tree)
+    (objects / "plain").write_bytes(b"\xffA\0")
+    git(objects, "add", "plain")
+
+    def read(revision, name, limit=5):
+        return subprocess.check_output([app, "read", revision, name, str(limit)],
+                                       cwd=objects, env=env, timeout=30)
+
+    for revision in ("HEAD", tree, "release", "entries", "HEAD^{tree}", "-"):
+        assert read(revision, "dir/é 7") == b"=plain"
+        assert read(revision, "dir/é 7", 4) == b"-"
+    assert read("-", "plain", 3) == "=�A\0".encode()
+    assert read("-", "plain", 2) == b"-"
+    assert read("HEAD", "plain") == b"=plain"
+    assert read("HEAD", "link") == b"=plain"
+    assert read("HEAD:bin", "runner") == b"=plain"
+    for wrong in ("bin", "module", "missing", "bin//runner", "bin/./runner",
+                  "bin/../plain", "bin/runner/", "link/runner", "plain/runner"):
+        assert read("HEAD", wrong) == b"-", wrong
+    assert read(blob, "plain") == b"-"
+
     git(work, "init", "-q", "-b", "main", str(upstream))
     base = commit(upstream, "base")
     git(work, "clone", "-q", str(upstream), str(clone))

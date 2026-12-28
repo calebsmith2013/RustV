@@ -86,24 +86,31 @@ impl Object<'_> {
         ok(())
     }
 
-    // A path lookup returns an allocated entry, unlike an indexed tree read.
-    pub(super) fn path_id(&self, &Path path) -> result<Oid, Error> {
-        let path = tree_path(path)?;
+    // A revision can directly name a tree, a commit or a nested tag.
+    // A commit already has its root ID. Avoid materializing the root tree.
+    pub(super) fn root_id(&self) -> option<Oid> {
         unsafe {
-            let tree = owned(ffi::git_object_free, |out| {
-                ffi::git_object_peel(out, self.raw, ffi::GIT_OBJECT_TREE)
-            })?;
-            let entry = owned(ffi::git_tree_entry_free, |out| {
-                ffi::git_tree_entry_bypath(out, tree.raw.cast(), path.as_ptr())
-            })?;
-            ok(Oid::copy(ffi::git_tree_entry_id(entry.raw)))
+            let peeled;
+            let object = if ffi::git_object_type(self.raw) == ffi::GIT_OBJECT_TAG {
+                peeled = owned(ffi::git_object_free, |out| {
+                    ffi::git_object_peel(out, self.raw, ffi::GIT_OBJECT_ANY)
+                }).ok()?;
+                peeled.raw
+            } else {
+                self.raw
+            };
+            match ffi::git_object_type(object) {
+                ffi::GIT_OBJECT_COMMIT => some(Oid::copy(ffi::git_commit_tree_id(object.cast()))),
+                ffi::GIT_OBJECT_TREE => some(Oid::copy(ffi::git_object_id(object))),
+                _ => none(),
+            }
         }
     }
 }
 
 // The SDK accepts a relative path of normal components for both lookups.
 // Native separators in a Windows checkout denote Git's slash separator.
-fn tree_path(&Path path) -> result<CString, Error> {
+pub(super) fn tree_path(&Path path) -> result<CString, Error> {
     #[cfg(windows)]
     return string(path.to_str().ok_or_else(|| Error::new("invalid Windows path".into()))?.replace('\\', "/"));
     #[cfg(not(windows))]
@@ -167,6 +174,16 @@ impl Tree<'_> {
             return err("invalid Git tree size".into());
         }
         ok(unsafe { slice::from_raw_parts(raw.cast(), size) })
+    }
+
+    // Compare the requested component without allocating its peers.
+    pub(super) fn member(&self, &[u8] name) -> option<(Arc<[u8]>, bool)> {
+        if unsafe { ffi::git_odb_object_type(self.raw) } != ffi::GIT_OBJECT_TREE { return none(); }
+        let data = self.data().ok()?;
+        rustv::rv__tree_member(len(data) as int, |i| data[i as usize] as int,
+            |i, j| &data[i as usize..j as usize] == name,
+            |i, j| Arc::from(&data[i as usize..j as usize]),
+        )
     }
 
     // RustV validates the complete tree once and advances the byte cursor.

@@ -168,6 +168,50 @@ fn test_tree_object_limits() -> result<unit> {
     })
 }
 
+fn test_tree_path_components() -> result<unit> {
+    let first = hex"000102030405060708090a0b0c0d0e0f10111213";
+    let last = hex"1415161718191a1b1c1d1e1f2021222324252627";
+    let sibling = bytes.concat(hex"31303036343420ff00",last);
+    let parent = bytes.concat(bytes.concat(sibling,b"40000 folder\0"),first);
+    trials(|n| {
+        let name = "leaf-☃-"+int_text(n);
+        let file = bytes.concat(encoding.bytes("100644 "+name+"\0"),last);
+        let body = bytes.concat(parent,file);
+        let leaf = encoding.bytes(name);
+        let count = bytes.len(body);
+        let read = |i| bytes.index(body,i);
+        let equal = |i,j| body[i..j]==leaf;
+        let take = |i,j| body[i..j];
+        test.equal(_tree_member(count,read,equal,take),some((last,false)));
+        test.equal(_tree_member(count,read,|i,j| body[i..j]==b"folder",take),some((first,true)));
+        test.expect(is_none(_tree_member(count,read,|i,j| false,take)),"absent child");
+        test.expect(is_none(_tree_member(count-1,read,|i,j| true,take)),"invalid tail after a match");
+        let path = encoding.bytes("folder/"+name);
+        let member = |tree,i,j| {
+            if tree==b"root" && path[i..j]==b"folder" { return some((first,true)); }
+            if tree==first && path[i..j]==leaf { return some((last,false)); }
+            none()
+        };
+        test.equal(_tree_path(b"root","folder/"+name,member),some(last));
+        for bad in ["","/a","a/","a//b","a/b"] {
+            let result = _tree_path(first,bad,|tree,i,j| some((last,bad=="a//b")));
+            test.expect(is_none(result),"invalid tree component");
+        }
+        ok(())
+    })
+}
+
+fn test_deep_tree_path() -> result<unit> {
+    let mut key = "x";
+    for i in 0..14 { key = key+"/"+key; }
+    let result = _tree_path(b"id",key,|tree,i,j| {
+        if i%2!=0 || j!=i+1 { return none(); }
+        some((tree,true))
+    });
+    test.equal(result,some(b"id"));
+    ok(())
+}
+
 fn test_git_tree_limits() -> result<unit> {
     let some(root) = env.path("RUSTV_CONTRACT_GIT") else { return err("missing Git fixture"); };
     let repo = git.open(root)?;

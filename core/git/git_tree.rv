@@ -302,3 +302,37 @@ fn _tree_record(int at, int size, fn(int) -> int read,
                        span.mode,span.mode==0o040000);
     ok(some((child,span.end)))
 }
+
+// Remember just the matching entry. A malformed suffix invalidates even
+// an earlier match. Compare raw names so other entries need no decoding.
+fn _tree_member(int size, fn(int) -> int read, fn(int,int) -> bool equal,
+                fn(int,int) -> bytes id) -> option<(bytes,bool)> {
+    let mut at = 0;
+    let mut found = none::<_TreeSpan>();
+    while at<size {
+        let ok(span) = _tree_span(at,size,read) else { return none(); };
+        if is_none(found) && equal(span.name,span.nul) { found = some(span); }
+        at = span.end;
+    }
+    let span = found?;
+    some((id(span.nul+1,span.end),span.mode==0o040000))
+}
+
+// Walk one component at a time. The callback borrows its name from the
+// input and drops the current tree before opening the next one.
+fn _tree_path(bytes root, text path, fn(bytes,int,int) -> option<(bytes,bool)> find) -> option<bytes> {
+    let size = utf8.byte_len(path);
+    let mut tree = root;
+    let mut start = 0;
+    while start<size {
+        let mut end = start;
+        while end<size && text_byte_at(path,end)!=47 { end += 1; }
+        if end==start { return none(); }
+        let (key,directory) = find(tree,start,end)?;
+        if end==size { return some(key); }
+        if !directory { return none(); }
+        tree = key;
+        start = end+1;
+    }
+    none()
+}

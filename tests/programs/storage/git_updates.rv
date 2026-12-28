@@ -26,6 +26,15 @@ fn main() -> result<unit> {
             }
         }
     }
+    if mode == "read" {
+        let revision = if address=="-" { none() } else { some(address) };
+        let key = path_text(argv[2])?;
+        let some(limit) = text.parse_u64(path_text(argv[3])?) else { return err("bad limit"); };
+        if let some(value) = git.snapshot_text(path("."),revision,key,limit) {
+            return io.write_text("=" + value);
+        }
+        return io.write_text("-");
+    }
     if mode == "report" {
         let some(limit) = text.parse_u64(address) else { return err("bad limit"); };
         let report = git.status_report(path("."),limit)?;
