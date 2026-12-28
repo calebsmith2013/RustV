@@ -13,6 +13,8 @@ passes a phase, an expected origin and a transport as separate arguments.
 The helper prints one status. A pending update names the original and
 fetched revisions so the caller can recheck both before advancing.
 
+The [RustV transport](transport/) supplies `rustv-lfs-ssh` for SSH downloads.
+Run `make check-lfs-transport` for command and stream checks.
 Run `make check-lfs-checkout` for offline checks against temporary local
 repositories. `make check-sdk-linux-full` also tests the packaged tools.
 

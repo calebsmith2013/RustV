@@ -1,0 +1,162 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! The checkout and OpenSSH run in separate namespaces. Send the two
+//! data streams to the process that owns the selected network endpoint.
+//! This is the Linux amd64 ABI used by the full SDK image.
+use std::ffi::c_void;
+use std::io::{self,Read};
+use std::mem::size_of;
+use std::os::fd::{AsRawFd,FromRawFd,OwnedFd};
+use std::os::unix::net::UnixStream;
+use std::ptr::null_mut;
+use std::time::Duration;
+
+#[repr(C)]
+struct Buffer { *mut u8 data, usize length }
+
+#[repr(C)]
+struct Rights {
+    usize size,
+    i32 level,
+    i32 kind,
+    [i32;2] stream,
+}
+
+#[repr(C)]
+struct Message {
+    *mut c_void address,
+    u32 address_length,
+    *mut Buffer buffers,
+    usize count,
+    *mut Rights control,
+    usize capacity,
+    i32 flags,
+}
+
+unsafe extern "C" {
+    fn sendmsg(i32 fd,*const Message header,i32 flags) -> isize;
+    fn recvmsg(i32 fd,*mut Message header,i32 flags) -> isize;
+}
+
+const SOL_SOCKET: i32 = 1;
+const SCM_RIGHTS: i32 = 1;
+const NO_SIGNAL: i32 = 0x4000;
+const CLOSE_ON_EXEC: i32 = 0x40000000;
+const CONTROL_TRUNCATED: i32 = 8;
+
+// The message borrows a fixed-size buffer and exactly one aligned control
+// block. Both live in the caller until the synchronous system call returns.
+fn header(&mut Buffer byte,&mut Rights transfer) -> Message {
+    Message {
+        address:null_mut(),address_length:0,buffers:byte,count:1,
+        control:transfer,capacity:size_of::<Rights>(),flags:0,
+    }
+}
+
+// Retry interrupted system calls. A clean EOF without an operation byte is
+// an incomplete request, so it cannot launch a Git operation.
+fn once(mut impl FnMut() -> isize call) -> io::Result<()> {
+    loop {
+        match call() {
+            1 => return ok(()),
+            -1 => {
+                let issue = io::Error::last_os_error();
+                if issue.kind()!=io::ErrorKind::Interrupted { return err(issue); }
+            }
+            _ => return err(io::Error::other("incomplete transport request")),
+        }
+    }
+}
+
+// Passing a descriptor copies it into the receiving process. Git retains
+// ownership of the original streams until it receives the exit code.
+fn send(&UnixStream connection,u8 operation,[i32;2] streams) -> io::Result<()> {
+    let mut code = operation;
+    let mut data = Buffer { data:&mut code,length:1 };
+    let mut rights = Rights { size:size_of::<Rights>(),level:SOL_SOCKET,kind:SCM_RIGHTS,stream:streams };
+    let msg = header(&mut data,&mut rights);
+    once(|| unsafe { sendmsg(connection.as_raw_fd(),&msg,NO_SIGNAL) })
+}
+
+// One status byte is the complete response, including nonzero exit codes.
+pub fn request(&mut UnixStream connection,u8 operation) -> io::Result<u8> {
+    connection.set_write_timeout(some(Duration::from_secs(10)))?;
+    connection.set_read_timeout(some(Duration::from_secs(925)))?;
+    send(connection,operation,[0,1])?;
+    let mut status = [0u8;1];
+    connection.read_exact(&mut status)?;
+    ok(status[0])
+}
+
+// Receive both streams with close-on-exec set atomically. Adopt each
+// kernel-installed descriptor before validation so rejected requests,
+// including truncated ancillary messages, close every installed copy.
+pub fn receive(&UnixStream connection) -> io::Result<(u8,OwnedFd,OwnedFd)> {
+    connection.set_read_timeout(some(Duration::from_secs(10)))?;
+    let mut code = 0u8;
+    let mut data = Buffer { data:&mut code,length:1 };
+    let mut rights = Rights { size:0,level:0,kind:0,stream:[-1;2] };
+    let mut msg = header(&mut data,&mut rights);
+    once(|| unsafe { recvmsg(connection.as_raw_fd(),&mut msg,CLOSE_ON_EXEC) })?;
+    let invalid = || io::Error::other("expected two transport streams");
+    if rights.level!=SOL_SOCKET || rights.kind!=SCM_RIGHTS { return err(invalid()); }
+    let [input,output] = rights.stream.map(|fd| {
+        if fd<0 { none() } else { some(unsafe { OwnedFd::from_raw_fd(fd) }) }
+    });
+    if msg.flags&CONTROL_TRUNCATED!=0 || rights.size!=size_of::<Rights>() ||
+        msg.capacity!=size_of::<Rights>() { return err(invalid()); }
+    ok((code,input.ok_or_else(invalid)?,output.ok_or_else(invalid)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    // Send through socket pairs only. Each transferred stream still connects
+    // to the right peer after the original sender drops its own copies.
+    #[test]
+    fn stream_ownership() {
+        assert_eq!(size_of::<Message>(),56);
+        assert_eq!(size_of::<Rights>(),24);
+        let (client,server) = UnixStream::pair().unwrap();
+        let (mut left,incoming) = UnixStream::pair().unwrap();
+        let (outgoing,mut right) = UnixStream::pair().unwrap();
+        send(&client,b'T',[incoming.as_raw_fd(),outgoing.as_raw_fd()]).unwrap();
+        drop((incoming,outgoing));
+        let (code,a,b) = receive(&server).unwrap();
+        assert_eq!(code,b'T');
+        let mut input = UnixStream::from(a);
+        let mut output = UnixStream::from(b);
+        left.write_all(b"sample").unwrap();
+        drop(left);
+        let mut data = list![];
+        input.read_to_end(&mut data).unwrap();
+        output.write_all(&data).unwrap();
+        drop(output);
+        data.clear();
+        right.read_to_end(&mut data).unwrap();
+        assert_eq!(data,b"sample");
+    }
+
+    // Neither plain bytes nor an incomplete stream pair are requests.
+    #[test]
+    fn require_both_streams() {
+        let (mut client,server) = UnixStream::pair().unwrap();
+        client.write_all(b"A").unwrap();
+        assert!(receive(&server).is_err());
+        let (mut other,endpoint) = UnixStream::pair().unwrap();
+        let mut byte = b'G';
+        let mut data = Buffer { data:&mut byte,length:1 };
+        let mut rights = Rights { size:size_of::<Rights>()-4,level:SOL_SOCKET,kind:SCM_RIGHTS,
+            stream:[endpoint.as_raw_fd(),-1] };
+        let msg = header(&mut data,&mut rights);
+        once(|| unsafe { sendmsg(client.as_raw_fd(),&msg,NO_SIGNAL) }).unwrap();
+        drop(endpoint);
+        assert!(receive(&server).is_err());
+        other.set_read_timeout(some(Duration::from_secs(2))).unwrap();
+        assert_eq!(other.read(&mut [0u8;1]).unwrap(),0);
+        drop(client);
+        assert!(receive(&server).is_err());
+    }
+}

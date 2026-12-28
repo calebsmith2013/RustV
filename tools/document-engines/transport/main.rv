@@ -1,0 +1,145 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Private transport for the full Linux SDK. Git runs in the checkout
+//! sandbox. Only the separate server sees the selected SSH trust settings.
+mod origin;
+mod command;
+mod pipes;
+use origin::Origin;
+use std::io::{self,Write};
+use std::os::unix::net::{UnixListener,UnixStream};
+use std::process::{Command,ExitCode,Stdio};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Instant,Duration};
+
+const WORKERS: usize = 8;
+
+// Construct every flag from the owner's validated origin and fixed options.
+// The server never reads an argument vector or command text from a checkout.
+fn download(&Origin origin,u8 code,bool identity) -> option<Command> {
+    let operation = command::rustv::rv_remote(code as u64,origin.path.clone());
+    if operation.is_empty() { return none(); }
+    let mut cmd = Command::new("/usr/bin/ssh");
+    cmd.args(["-F","/dev/null","-T","-p",&origin.port.to_string(),
+        "-o","BatchMode=yes","-o","StrictHostKeyChecking=yes",
+        "-o","UserKnownHostsFile=/tmp/known_hosts","-o","GlobalKnownHostsFile=/dev/null",
+        "-o","ForwardAgent=no","-o","ClearAllForwardings=yes",
+        "-o","PasswordAuthentication=no","-o","ConnectTimeout=20"]);
+    if identity { cmd.args(["-o","IdentitiesOnly=yes","-i","/tmp/identity"]); }
+    cmd.args(["-l",&origin.user,"--",&origin.host,&operation]);
+    some(cmd)
+}
+
+// Wait for the selected SSH process, reaping it on every exit path.
+fn wait(&mut Command cmd,Duration budget) -> io::Result<u8> {
+    let mut child = cmd.spawn()?;
+    let deadline = Instant::now()+budget;
+    loop {
+        match child.try_wait() {
+            ok(some(status)) => return ok(status.code().and_then(|n| u8::try_from(n).ok()).unwrap_or(1)),
+            ok(none()) if Instant::now()<deadline => thread::sleep(Duration::from_millis(20)),
+            outcome => {
+                let _ = child.kill();
+                let _ = child.wait();
+                outcome?;
+                return err(io::Error::new(io::ErrorKind::TimedOut,"transport deadline"));
+            }
+        }
+    }
+}
+
+// A single request carries one operation byte and a pair of data streams.
+// Suppress child diagnostics because a URL or private path can occur there.
+fn transfer(&Origin origin,&UnixStream socket,bool identity) -> io::Result<u8> {
+    let (code,input,output) = pipes::receive(socket)?;
+    let mut cmd = download(origin,code,identity).ok_or_else(|| io::Error::other("unknown operation"))?;
+    cmd.stdin(Stdio::from(input)).stdout(Stdio::from(output)).stderr(Stdio::null());
+    wait(&mut cmd,Duration::from_secs(900))
+}
+
+// Git may keep its first channel open while LFS starts a download. Use a
+// fixed worker count so neither request serializes all later transfers.
+fn serve(Origin origin,UnixListener listener,bool identity) -> io::Result<()> {
+    let shared = Arc::new((origin,listener));
+    let mut workers = list![];
+    for _ in 0..WORKERS {
+        let server = shared.clone();
+        workers.push(thread::Builder::new().spawn(move || {
+            for peer in server.1.incoming() {
+                let mut peer = match peer {
+                    ok(peer) => peer,
+                    err(e) if e.kind()==io::ErrorKind::Interrupted => continue,
+                    err(_) => break,
+                };
+                let code = transfer(&server.0,&peer,identity).unwrap_or(1);
+                let _ = peer.write_all(&[code]);
+            }
+        })?);
+    }
+    for worker in workers { let _ = worker.join(); }
+    ok(())
+}
+
+// The serving process inherits a listener on stdin from the SDK launcher.
+// The checkout side can only request a validated read for its single origin.
+fn run() -> option<u8> {
+    let args = std::env::args_os().skip(1).map(|arg| arg.into_string().ok()).collect::<option<list<_>>>()?;
+    if args.first().is_some_and(|flag| flag=="--rustv-serve") {
+        let [_,address] = args.as_slice() else { return none(); };
+        let origin = Origin::parse(address)?;
+        let identity = std::env::var_os("RUSTV_LFS_IDENTITY").is_some_and(|p| p=="/tmp/identity");
+        // Own a fresh duplicate. A direct invocation without a listening
+        // socket must fail before spawning any transport processes.
+        use std::os::fd::AsFd;
+        let fd = io::stdin().as_fd().try_clone_to_owned().ok()?;
+        let listener = UnixListener::from(fd);
+        listener.local_addr().ok()?;
+        serve(origin,listener,identity).ok()?;
+        return some(0);
+    }
+    let origin = Origin::parse(&std::env::var("RUSTV_LFS_REMOTE").ok()?)?;
+    let op = origin.request(&args)?;
+    let mut socket = UnixStream::connect("/tmp/rustv-ssh/transport").ok()?;
+    pipes::request(&mut socket,op).ok()
+}
+
+// Keep diagnostics independent of private paths, addresses and command text.
+fn main() -> ExitCode { ExitCode::from(run().unwrap_or(1)) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Verify the exact destination, command and trust controls without
+    // connecting to a server or inspecting the user's configuration.
+    #[test]
+    fn fixed_downloads() {
+        let repo = Origin::parse("ssh://git@localhost:2121/team/demo.git").unwrap();
+        for code in 0..=255 {
+            let command = download(&repo,code,false);
+            if !matches!(code,b'G'|b'T'|b'A') { assert!(command.is_none()); continue; }
+            let command = command.unwrap();
+            let args = command.get_args().map(|s| s.to_str().unwrap()).collect::<list<_>>();
+            assert_eq!(&args[..5],&["-F","/dev/null","-T","-p","2121"]);
+            for flag in ["StrictHostKeyChecking=yes","ForwardAgent=no","PasswordAuthentication=no",
+                         "BatchMode=yes","ClearAllForwardings=yes","UserKnownHostsFile=/tmp/known_hosts"] {
+                assert!(args.contains(&flag));
+            }
+            assert!(!args.contains(&"/tmp/identity"));
+            assert_eq!(&args[args.len()-5..args.len()-1],&["-l","git","--","localhost"]);
+            assert!(args.last().unwrap().contains(" /team/demo.git"));
+        }
+        let with_file = download(&repo,b'G',true).unwrap();
+        assert!(with_file.get_args().any(|s| s=="IdentitiesOnly=yes"));
+    }
+
+    // Exercise a successful child, status propagation and deadline cleanup.
+    #[test]
+    fn child_status() {
+        assert_eq!(wait(&mut Command::new("/bin/true"),Duration::from_secs(3)).unwrap(),0);
+        assert_eq!(wait(&mut Command::new("/bin/false"),Duration::from_secs(3)).unwrap(),1);
+        let issue = wait(Command::new("/bin/sleep").arg("10"),Duration::from_millis(25)).unwrap_err();
+        assert_eq!(issue.kind(),io::ErrorKind::TimedOut);
+    }
+}

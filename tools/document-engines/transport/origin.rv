@@ -1,0 +1,154 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Parse the repository selected by the application. The Git invocation is
+//! checked against it, and cannot supply a second host or remote command.
+use crate::command::rustv::rv_operation;
+use std::net::Ipv6Addr;
+
+pub struct Origin {
+    pub text user,
+    pub text host,
+    pub u16 port,
+    pub text path,
+}
+
+// Match a whole host name or bracketed IPv6 address. The port belongs to
+// the authority in an ssh URL and is never inferred from a path component.
+fn host(&str name) -> option<text> {
+    if let some(ip) = name.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        return ip.parse::<Ipv6Addr>().ok().map(|addr| addr.to_string());
+    }
+    if name.contains(':') { return name.parse::<Ipv6Addr>().ok().map(|addr| addr.to_string()); }
+    if !name.as_bytes().first()?.is_ascii_alphanumeric() ||
+        !name.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c,b'.'|b'-')) {
+        return none();
+    }
+    some(name.to_ascii_lowercase())
+}
+
+// Require a decimal TCP port in range, without signs or surrounding spaces.
+fn port(&str number) -> option<u16> {
+    if !number.bytes().all(|c| c.is_ascii_digit()) { return none(); }
+    number.parse::<u16>().ok().filter(|&n| n!=0)
+}
+
+// Split a URL authority without treating an IPv6 segment as a port.
+fn authority(&str value) -> option<(text,u16)> {
+    let (name,suffix) = if value.starts_with('[') {
+        value.split_at(value.find(']')?+1)
+    } else { value.split_at(value.find(':').unwrap_or(value.len())) };
+    let number = if suffix.is_empty() { 22 } else { port(suffix.strip_prefix(':')?)? };
+    some((host(name)?,number))
+}
+
+// Keep the leading slash for URL clones. A relative scp repository must
+// stay relative when passed to the remote Git service.
+fn repository(&str path) -> bool {
+    let rest = path.strip_prefix('/').unwrap_or(path);
+    rest.as_bytes().first().is_some_and(|c| c.is_ascii_alphanumeric() || matches!(*c,b'_'|b'~'|b'.')) &&
+        rest.bytes().all(|c| c.is_ascii_alphanumeric() || b"_./~+-".contains(&c)) &&
+        rest.split('/').all(|part| !matches!(part,""|"."|".."))
+}
+
+impl Origin {
+    // Recognize the two spellings used by Git. A missing URL user means git.
+    pub fn parse(&str address) -> option<Self> {
+        let (user,host,port,path) = if let some(url) = address.strip_prefix("ssh://") {
+            let (identity,path) = url.split_at(url.find('/')?);
+            let (user,server) = identity.split_once('@').unwrap_or(("git",identity));
+            let (name,number) = authority(server)?;
+            (user,name,number,path)
+        } else {
+            let (user,server) = address.split_once('@')?;
+            let n = if server.starts_with('[') { server.find(']')?+1 } else { server.find(':')? };
+            let (server,rest) = server.split_at(n);
+            (user,host(server)?,22,rest.strip_prefix(':')?)
+        };
+        if !repository(path) || !user.bytes().all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c)) ||
+            !(user.as_bytes().first()?.is_ascii_alphanumeric() || user.starts_with('_')) {
+            return none();
+        }
+        some(Self { user:user.into(),host,port,path:path.into() })
+    }
+
+    // Git may advertise its protocol and supply a port. No other SSH
+    // arguments are forwarded, even when the displayed host is correct.
+    pub fn request(&self,&[text] input) -> option<u8> {
+        let mut args = input;
+        let mut number = none();
+        let mut sent = false;
+        while let some(flag) = args.first() {
+            match flag.as_str() {
+                "-o" if !sent && args.get(1)?=="SendEnv=GIT_PROTOCOL" => {
+                    sent = true;
+                    args = &args[2..];
+                }
+                "-p" if number.is_none() => {
+                    number = some(port(args.get(1)?)?);
+                    args = &args[2..];
+                }
+                "--" => { args = &args[1..]; break; }
+                _ => break,
+            }
+        }
+        let [identity,line] = args else { return none(); };
+        if number.unwrap_or(22)!=self.port { return none(); }
+        let (user,server) = identity.split_once('@').unwrap_or(("git",identity.as_str()));
+        if user!=self.user || host(server)?!=self.host { return none(); }
+        let code = rv_operation(line.clone(),self.path.clone());
+        if code==0 { none() } else { some(code as u8) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Parse a table of valid origins and compare all three download requests.
+    #[test]
+    fn allowed_forms() {
+        for (address,user,host,port,path) in [
+            ("ssh://git@example.org:2222/team/project.git","git","example.org",2222,"/team/project.git"),
+            ("ssh://EXAMPLE.ORG/project","git","example.org",22,"/project"),
+            ("user-1@host:team/demo.git","user-1","host",22,"team/demo.git"),
+            ("git@[::1]:team/demo.git","git","::1",22,"team/demo.git"),
+            ("ssh://_git@[::1]:1134/tools/a+b","_git","::1",1134,"/tools/a+b"),
+        ] {
+            let target = Origin::parse(address).unwrap();
+            assert_eq!((target.user.as_str(),target.host.as_str(),target.port,target.path.as_str()),(user,host,port,path));
+            for (verb,ending,code) in [("git-upload-pack","",b'G'),("git-lfs-authenticate"," download",b'A'),
+                                      ("git-lfs-transfer"," download",b'T')] {
+                for quote in ["","'","\""] {
+                    let request = [String::from("-o"),"SendEnv=GIT_PROTOCOL".into(),"-p".into(),port.to_string(),
+                        "--".into(),format!("{user}@{host}"),format!("{verb} {quote}{path}{quote}{ending}")];
+                    assert_eq!(target.request(&request).unwrap(),code);
+                }
+            }
+        }
+    }
+
+    // The operation must agree with the configured host, user, port and path.
+    #[test]
+    fn scope_and_validation() {
+        for address in ["","git@host:","ssh://host:0/demo","ssh://a:b@host/repo","git@host:./repo",
+                        "ssh://user@host:65536/demo","git@host:dir/../other","git@host:/name with spaces",
+                        "ssh://host/repo?size=2","ssh://host/repo#main","git@host:demo//a","ssh://[::1/repo",
+                        "git@host:Δ","ssh://host:23/","file:///demo","ssh://git@-host/repo"] {
+            assert!(Origin::parse(address).is_none(),"{address}");
+        }
+        let origin = Origin::parse("git@host:demo.git").unwrap();
+        for args in [
+            list!["git@other","git-upload-pack demo.git"],
+            list!["other@host","git-upload-pack demo.git"],
+            list!["git@host","git-upload-pack other.git"],
+            list!["-p","23","git@host","git-upload-pack demo.git"],
+            list!["git@host","git-lfs-transfer demo.git upload"],
+            list!["-o","SendEnv=LANG","git@host","git-upload-pack demo.git"],
+            list!["git@host","git-upload-pack demo.git","extra"],
+            list!["git@host",""],list!["-p"],list![],
+        ] {
+            let args = args.into_iter().map(str::to_owned).collect::<list<_>>();
+            assert!(origin.request(&args).is_none());
+        }
+    }
+}

@@ -172,12 +172,15 @@ fn ssh_bridge(&Path root, &str expected) -> result<SshBridge, text> {
     use std::os::{
         fd::OwnedFd,
         unix::{
-            fs::{FileTypeExt, PermissionsExt},
+            fs::FileTypeExt,
             net::UnixListener,
         },
     };
     if !root.join("usr/bin/ssh").is_file() {
         return err("installed SDK does not include OpenSSH".into());
+    }
+    if !root.join("usr/bin/rustv-lfs-ssh").is_file() {
+        return err("SSH Git LFS needs the matching full Linux SDK with rustv-lfs-ssh".into());
     }
     let known = std::env::var_os("RUSTV_SSH_KNOWN_HOSTS").map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".ssh/known_hosts")))
@@ -189,10 +192,6 @@ fn ssh_bridge(&Path root, &str expected) -> result<SshBridge, text> {
     }
 
     let directory = rustv_temp::Entry::scratch().map_err(|e| e.to_string())?;
-    let helper = directory.path().join("ssh");
-    std::fs::write(&helper, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/git/lfs_ssh.py"))).map_err(|e| e.to_string())?;
-    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o555))
-        .map_err(|e| e.to_string())?;
     let listener =
         UnixListener::bind(directory.path().join("transport")).map_err(|e| e.to_string())?;
     let mut server = engine_sandbox(root);
@@ -201,10 +200,7 @@ fn ssh_bridge(&Path root, &str expected) -> result<SshBridge, text> {
     server
         .args(["--uid", "0", "--gid", "0", "--ro-bind"])
         .arg(known)
-        .arg("/tmp/known_hosts")
-        .arg("--ro-bind")
-        .arg(&helper)
-        .arg("/tmp/ssh-helper");
+        .arg("/tmp/known_hosts");
     if let some(identity) = super::git::selected_ssh_identity()? {
         server.arg("--ro-bind").arg(identity).args(["/tmp/identity","--setenv","RUSTV_LFS_IDENTITY","/tmp/identity"]);
     } else if let some(path) = std::env::var_os("SSH_AUTH_SOCK") {
@@ -228,9 +224,7 @@ fn ssh_bridge(&Path root, &str expected) -> result<SshBridge, text> {
     let server = server
         .args([
             "--",
-            "/usr/bin/python3",
-            "-I",
-            "/tmp/ssh-helper",
+            "/usr/bin/rustv-lfs-ssh",
             "--rustv-serve",
             expected,
         ])
@@ -282,7 +276,7 @@ fn run(
                 "/tmp/rustv-ssh",
                 "--setenv",
                 "GIT_SSH_COMMAND",
-                "/tmp/rustv-ssh/ssh",
+                "/usr/bin/rustv-lfs-ssh",
                 "--setenv",
                 "GIT_SSH_VARIANT",
                 "ssh",

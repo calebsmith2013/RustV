@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory(prefix="rustv-sdk-release-") as temp:
     sdk = Path(temp)
     subprocess.run(["tar", "-xzf", archive, "-C", sdk], check=True)
     assert (sdk / "engines/usr/bin/pdftotext").is_file()
-    for name in ("rustv-lfs", "rustv-desktop"):
+    for name in ("rustv-lfs", "rustv-lfs-ssh", "rustv-desktop"):
         helper = sdk / "engines/usr/bin" / name
         assert helper.is_file() and os.access(helper, os.X_OK)
         assert helper.read_bytes() == (tests.parent / "build" / name).read_bytes()

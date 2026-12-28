@@ -748,6 +748,15 @@ fast-forward plans, `python3 tests/sdk/package_engines.py` for archive
 placement and `make check-sdk-linux-full` for installed checks. Git,
 Git LFS and Bubblewrap remain external programs in the full image.
 
+The [SSH transport](../tools/document-engines/transport/) runs as
+`/usr/bin/rustv-lfs-ssh` in the full SDK. The checkout process receives
+no SSH identity or agent mount. The server holds the selected origin and
+accepts a download code and two streams on a private Unix socket. Keep
+the code mapping and command reconstruction together. OpenSSH remains
+an external program. Run `make check-lfs-transport` for stream ownership
+and process lifetime, then `make check-sdk-linux-full` for the three
+disposable SSH and LFS fixtures.
+
 ### Walking directory trees
 
 `core/fs/tree_walk.rv` replaces direct uses of `walkdir` in `directory_tree`

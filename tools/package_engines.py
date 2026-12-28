@@ -17,7 +17,7 @@ private_state = {
 # CVE-2026-131842 in the Debian version shipped by the 0.0.9 full SDK.
 # RustV programs come from this build, even if a future image includes
 # another program under one of the same names.
-helpers = ("rustv-lfs", "rustv-desktop")
+helpers = ("rustv-lfs", "rustv-lfs-ssh", "rustv-desktop")
 excluded_engine_files = {f"{prefix}/{name}" for prefix in ("usr/bin", "bin")
                          for name in ("pdfdetach", *helpers)}
 

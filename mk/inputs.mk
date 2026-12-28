@@ -165,7 +165,6 @@ RUNTIME_SOURCES := $(addprefix bootstrap/,native_runtime.rs runtime.rs snapshot_
 SDK_INPUTS := $(RUNTIME_SOURCES) $(wildcard ports/gitbox/storage/*.rs stdlib/packages/*/Cargo.toml \
     stdlib/packages/*/*.rs) $(wildcard stdlib/*/Cargo.toml) \
     native/Cargo.toml stdlib/Cargo.toml stdlib/Cargo.lock \
-    stdlib/modules/git/lfs_ssh.py \
     tools/build_std.py tools/prepare_libgit2.py $(wildcard tools/patches/libgit2-*.patch)
 SDK_INPUTS += bootstrap/native_test.rs
 

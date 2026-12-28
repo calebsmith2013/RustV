@@ -20,7 +20,7 @@ with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     (root / "tools").mkdir()
     (root / "build").mkdir()
-    for name in ("rustv-lfs", "rustv-desktop"):
+    for name in ("rustv-lfs", "rustv-lfs-ssh", "rustv-desktop"):
         (root / "build" / name).write_bytes(b"compiled " + name.encode())
     script = root / "tools/package_engines.py"
     shutil.copyfile(source, script)
@@ -33,6 +33,7 @@ with tempfile.TemporaryDirectory() as temp:
         with tarfile.open(destination, "w") as archive:
             for name in ("./usr/bin/pdfdetach", "./bin/pdfdetach",
                          "./usr/bin/rustv-lfs", "./bin/rustv-lfs",
+                         "./usr/bin/rustv-lfs-ssh", "./bin/rustv-lfs-ssh",
                          "./usr/bin/rustv-desktop", "./bin/rustv-desktop",
                          "./usr/bin/pdftotext", "./usr/share/doc/pdfdetach"):
                 add_file(archive, name, name.encode())
@@ -43,7 +44,7 @@ with tempfile.TemporaryDirectory() as temp:
     with tarfile.open(root / "build/rustv-linux-full-sdk.tar.gz", "r:gz") as archive:
         names = set(archive.getnames())
         assert "VERSION" in names
-        for name in ("rustv-lfs", "rustv-desktop"):
+        for name in ("rustv-lfs", "rustv-lfs-ssh", "rustv-desktop"):
             helper = "engines/usr/bin/" + name
             assert archive.getnames().count(helper) == 1 and "engines/bin/" + name not in names
             assert archive.getmember(helper).mode == 0o755

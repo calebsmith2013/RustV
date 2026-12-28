@@ -2,7 +2,7 @@
 
 Use the full Linux SDK and an existing checkout with its own `.git` directory. Supply the exact expected origin URL. A status such as `dirty` or `origin_mismatch` is a successful inspection that prevented an update. See [Git operations](git.md) for repository access.
 
-When upgrading, use the `engines/` directory from the same full Linux SDK as your compiler. The sandbox runs the included `usr/bin/rustv-lfs` helper. An older directory without that program produces an error before updating the checkout.
+When upgrading, use the `engines/` directory from the same full Linux SDK as your compiler. The sandbox runs the included `usr/bin/rustv-lfs` helper. SSH network phases also use `usr/bin/rustv-lfs-ssh`. If either required program is missing, the SDK returns an error before that phase runs.
 
 ## Check a checkout before updating
 
@@ -59,6 +59,8 @@ Run a single LFS phase with credentials restricted to the expected HTTPS origin.
 Update and hydrate a checkout with an HTTPS credential pair. Pass true for a newly cloned repository and false to fetch changes first. The returned status describes whether the checkout advanced.
 
 ## Inspect an SSH checkout
+
+Use `git@host:team/project.git` or `ssh://git@host:2222/team/project.git`. Bracket IPv6 addresses. The checkout and transport must agree on the SSH user, host, port and path. Use simple repository components containing ASCII letters, digits or `_ . ~ + -`. Avoid whitespace, empty segments and relative traversal. The SDK runs OpenSSH separately from the checkout and requires host key verification.
 
 Supply a checkout configured for the exact SSH URL. The check phase reports readiness without fetching content. Network phases require the Linux SDK’s SSH support and the user’s configured host and identity information.
 

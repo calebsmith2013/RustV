@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Only a single operation byte crosses the bridge. Both sides construct
+// their command from the repository selected before the checkout runs.
+fn remote(int code, text path) -> text {
+    match code {
+        71 { f"git-upload-pack {path}" }
+        65 { f"git-lfs-authenticate {path} download" }
+        84 { f"git-lfs-transfer {path} download" }
+        _ { "" }
+    }
+}
+
+// Git quotes its path, while LFS may send it as a bare word. A validated
+// repository name has no quotes, backslashes, whitespace or expansions.
+fn operation(text line, text repository) -> int {
+    for path in [repository, "'" + repository + "'", "\"" + repository + "\""] {
+        for code in [71,65,84] {
+            if line == remote(code,path) { return code; }
+        }
+    }
+    return 0;
+}
