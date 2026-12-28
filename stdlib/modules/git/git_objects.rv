@@ -113,11 +113,11 @@ impl Repository {
     }
 
     // Resolve message groups before applying any trailing parent or tree steps.
-    pub(super) fn revision_root(&self, &Database<'_> odb, &str name, bool commit) -> option<Arc<[u8]>> {
+    pub(super) fn revision_value(&self, &Database<'_> odb, &str name) -> option<rustv::rv__RevisionValue> {
         let selected = rustv::rv__message_revision(name.to_owned(),
-            |base| self.revision_pair(odb, &base, true).map(|(id, _)| id),
+            |base| self.revision_item(odb, &base, true).map(|item| item.p_id),
             |start, pattern| self.message_search(odb, start, pattern))?;
-        self.revision_pair(odb, &selected, commit).map(|(_, tree)| tree)
+        self.revision_item(odb, &selected, false)
     }
 
     // Compile once per search. The engine receives raw bytes, since the
@@ -148,7 +148,7 @@ impl Repository {
     }
 
     // Load grafts only for expressions that actually need parents.
-    fn revision_pair(&self, &Database<'_> odb, &str name, bool commit) -> option<(Arc<[u8]>, Arc<[u8]>)> {
+    fn revision_item(&self, &Database<'_> odb, &str name, bool commit) -> option<rustv::rv__RevisionValue> {
         let read = std::cell::OnceCell::new();
         let revision = rustv::rv__revision_selector(name.to_owned(),
             || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().map(|t| t.as_secs()),
@@ -168,11 +168,7 @@ impl Repository {
             |key| self.file_reference(odb, key.clone()).map(|found| found.map(|(_, tip)| tip.p_id))
                 .or_else(|_| self.reference_id(key)),
             |dir, low, high| odb.abbreviation(dir, low, high),
-            |bytes, require| {
-                let id = Oid::from_bytes(&bytes).ok()?;
-                let (id, root) = odb.revision(id, require).ok()?;
-                some((Arc::from(id.as_bytes()), root))
-            },
+            |id| rustv::rv__revision_value(id, |raw, expected| odb.revision_object(raw, expected)).ok(),
             |id| {
                 let parents = read.get_or_init(|| self.parent_reader().ok()).as_ref()?;
                 parents(id).ok()
@@ -270,15 +266,16 @@ impl Database<'_> {
     // has finished checking the kind and extracting the next field.
     fn read_revision(&self, Arc<[u8]> id, bool require_commit)
             -> result<(Arc<[u8]>, Arc<[u8]>), text> {
-        rustv::rv__revision_target(id, require_commit,
-            |raw, expected| {
-                let id = Oid::from_bytes(&raw).map_err(|e| e.to_string())?;
-                let object = self.read_object(id).map_err(|e| e.to_string())?;
-                let kind = object.kind;
-                let data = object.data();
-                rustv::rv__revision_object(expected, kind as int, len(data) as int,
-                    |i| data[i as usize] as int)
-            })
+        rustv::rv__revision_target(id, require_commit, |raw, expected| self.revision_object(raw, expected))
+    }
+
+    // Share kind checks and tag decoding between snapshots and history.
+    fn revision_object(&self, Arc<[u8]> raw, int expected) -> result<(int,int,Arc<[u8]>), text> {
+        let id = Oid::from_bytes(&raw).map_err(|e| e.to_string())?;
+        let object = self.read_object(id).map_err(|e| e.to_string())?;
+        let data = object.data();
+        rustv::rv__revision_object(expected, object.kind as int, len(data) as int,
+            |i| data[i as usize] as int)
     }
 }
 

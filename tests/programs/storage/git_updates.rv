@@ -40,6 +40,12 @@ fn main() -> result<unit> {
             }
         }
     }
+    if mode == "require-commit" {
+        let err(why) = git.show_commit(path("."), path("."), address, []) else {
+            return err("accepted non-commit");
+        };
+        return io.write_text(why);
+    }
     if mode == "read" {
         let revision = if address=="-" { none() } else { some(address) };
         let key = path_text(argv[2])?;

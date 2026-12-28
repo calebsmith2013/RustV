@@ -24,7 +24,7 @@ pub fn rv_snapshot_text(
             limit,
             |name| {
                 let id = rustv::rv__revision_directory(name.clone(),
-                    |base| repo.revision_root(&odb, &base, false),
+                    |base| repo.revision_value(&odb, &base).filter(|object| object.p_kind != 3).map(|object| object.p_root),
                     |tree, i, j| {
                         let object = odb.read_object(Oid::from_bytes(&tree).ok()?).ok()?;
                         object.member(&name.as_bytes()[i as usize..j as usize])

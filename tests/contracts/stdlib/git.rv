@@ -2709,7 +2709,7 @@ fn test_git_revision_plan() -> result<unit> {
         test.equal((root.commit,root.tree,root.parents),(false,true,list<(int,int)>()));
         for invalid in ["","~","@^",":a","a:x","x y","a..b","x@{0}","x^{}x","x^{",
                         "a^{}^{tag}","b^0^{tag}","b~^{tag}","a^{commit}^{tag}","b^{tree}^{tag}",
-                        "a^{blob}","b^/","c^{tree}~","a^{tree}^{commit}","a~2147483647~","x^2147483648","a~4294967296"] {
+                        "a^{blob}^","a^{blob}^{tree}","a^{tree}^{blob}","a^{commit}^{blob}","b^/","c^{tree}~","a^{tree}^{commit}","a~2147483647~","x^2147483648","a~4294967296"] {
             test.expect(is_none(_revision_plan(invalid)),"unexpected direct revision "+invalid);
         }
         ok(())
@@ -2746,9 +2746,9 @@ fn test_git_revision_parents() -> result<unit> {
         let name = "tag"+int_text(n);
         let lookup = |key| ok(some(b"tag"));
         let short = |dir,low,high| none::<bytes>();
-        let peel = |id,commit| {
-            if id==b"tag" { return some((b"tip",b"today")); }
-            some((id,b"previous"))
+        let peel = |id| {
+            if id==b"tag" { return some(_RevisionValue(1,b"tip",b"today")); }
+            some(_RevisionValue(1,id,b"previous"))
         };
         let mut visited = list<bytes>();
         let root = _revision_root(name+"^2~",false,lookup,short,peel,|id| {
@@ -2756,19 +2756,19 @@ fn test_git_revision_parents() -> result<unit> {
             if id==b"tip" { return some([b"first",b"other"]); }
             some([b"base"])
         });
-        test.equal(root,some((b"base",b"previous")));
+        test.equal(root,some(_RevisionValue(1,b"base",b"previous")));
         test.equal(visited,[b"tip",b"other"]);
-        test.equal(_revision_root(name+"^{tag}",false,lookup,short,peel,|id| none()),some((b"tip",b"today")));
+        test.equal(_revision_root(name+"^{tag}",false,lookup,short,peel,|id| none()),some(_RevisionValue(1,b"tip",b"today")));
         test.equal(_revision_root(name+"^{tag}^1",true,lookup,short,peel,|id| some([b"base"])),
-            some((b"base",b"previous")));
+            some(_RevisionValue(1,b"base",b"previous")));
         test.equal(_revision_root(name+"^{tag}",false,|key| ok(some(b"tip")),short,peel,|id| none()),
-            none::<(bytes,bytes)>());
-        test.equal(_revision_root(name+"^0",true,lookup,short,peel,|id| none()),some((b"tip",b"today")));
-        test.equal(_revision_root(name+"^{tree}",true,lookup,short,peel,|id| none()),none::<(bytes,bytes)>());
+            none::<_RevisionValue>());
+        test.equal(_revision_root(name+"^0",true,lookup,short,peel,|id| none()),some(_RevisionValue(1,b"tip",b"today")));
+        test.equal(_revision_root(name+"^{tree}",true,lookup,short,peel,|id| none()),none::<_RevisionValue>());
         for invalid in ["HEAD^","HEAD~2","HEAD^2"] {
-            test.equal(_revision_root(invalid,false,lookup,short,peel,|id| some([])),none::<(bytes,bytes)>());
+            test.equal(_revision_root(invalid,false,lookup,short,peel,|id| some([])),none::<_RevisionValue>());
         }
-        test.equal(_revision_root(name+"^",false,lookup,short,peel,|id| some([b"tag"])),none::<(bytes,bytes)>());
+        test.equal(_revision_root(name+"^",false,lookup,short,peel,|id| some([b"tag"])),none::<_RevisionValue>());
         ok(())
     })
 }
@@ -3010,7 +3010,7 @@ fn test_git_abbreviation_ranges() -> result<unit> {
             ok(none())
         },abbreviated),some(high));
         test.equal(_revision_root(prefix+"^0",false,|key| ok(none()),abbreviated,
-            |id,commit| if commit { some((id,id)) } else { none() },|id| none()),some((low,low)));
+            |id| some(_RevisionValue(1,id,id)),|id| none()),some(_RevisionValue(1,low,low)));
         let names = ["temporary",text.repeat("z",38),text.repeat("0",38),encoding.hex(low)[2..]];
         let mut i = 0;
         let id = _abbreviated_id(dir,low,high,1,|store| some(2),|store| {
@@ -4731,7 +4731,7 @@ fn test_git_long_parent_steps() -> result<unit> {
         let cycle = [b"a",b"b",b"c"];
         let mut visits = 0;
         let picked = _revision_root(spec,true,|key| ok(some(b"start")),
-            |dir,low,high| none(),|id,commit| some((id,b"root")),|id| {
+            |dir,low,high| none(),|id| some(_RevisionValue(1,id,b"root")),|id| {
                 visits+=1;
                 if visits>32 { return none(); }
                 if id==b"start" { return some([b"a"]); }
@@ -4739,11 +4739,11 @@ fn test_git_long_parent_steps() -> result<unit> {
                 if id==b"b" { return some([b"c",b"a"]); }
                 some([b"a",b"b"])
             });
-        test.equal(picked,some((cycle[hops%3],b"root")));
+        test.equal(picked,some(_RevisionValue(1,cycle[hops%3],b"root")));
         test.expect(visits<=32,"bounded cyclic walk");
         let missing = _revision_root("HEAD~2147483647",false,|key| ok(some(b"x")),
-            |dir,low,high| none(),|id,commit| some((id,b"root")),|id| none());
-        test.equal(missing,none::<(bytes,bytes)>());
+            |dir,low,high| none(),|id| some(_RevisionValue(1,id,b"root")),|id| none());
+        test.equal(missing,none::<_RevisionValue>());
         ok(())
     })
 }
@@ -5231,6 +5231,44 @@ fn test_git_emulated_links() -> result<unit> {
         }
         test.equal(_work_flags(link,plain,0o040000,0,[],none(),same),some(512));
         test.equal(_work_flags(link,plain,0,0,[],none(),same),some(512));
+        ok(())
+    })
+}
+
+fn test_git_revision_kinds() -> result<unit> {
+    trials(|n| {
+        let key = encoding.uint_be(n,8)?;
+        let first = bytes.concat(b"tag",key);
+        let second = bytes.concat(b"alias",key);
+        let blob = _RevisionValue(3,key,b"");
+        let tree = _RevisionValue(2,b"tree",b"tree");
+        let commit = _RevisionValue(1,b"tip",b"tree");
+        let mut visited = list<(bytes,int)>();
+        let picked = _revision_value(first,|id,kind| {
+            push(visited,(id,kind));
+            if id==first { return ok((4,4,second)); }
+            if id==second { return ok((4,3,key)); }
+            ok((3,0,b""))
+        });
+        test.equal(picked,ok(blob));
+        test.equal(visited,[(first,0),(second,4),(key,3)]);
+        let lookup = |name| ok(some(first));
+        let short = |a,b,c| none::<bytes>();
+        let parents = |id| some([b"tip"]);
+        for name in ["rev","rev^{}","rev^{tag}","rev^{blob}","rev^{tag}^{}^{blob}^{blob}"] {
+            test.equal(_revision_root(name,false,lookup,short,|id| some(blob),parents),some(blob));
+            test.equal(_revision_root(name,true,lookup,short,|id| some(blob),parents),none::<_RevisionValue>());
+        }
+        for name in ["rev^0","rev~1","rev^{tree}","rev^{commit}"] {
+            test.equal(_revision_root(name,false,lookup,short,|id| some(blob),parents),none::<_RevisionValue>());
+        }
+        test.equal(_revision_root("rev^{blob}",false,lookup,short,|id| some(tree),parents),none::<_RevisionValue>());
+        test.equal(_revision_root("rev^{blob}",false,lookup,short,|id| some(commit),parents),none::<_RevisionValue>());
+        for name in ["rev^{tree}","rev~^{tree}","rev^{commit}^{tree}","rev^{tree}^{}"] {
+            test.equal(_revision_root(name,false,lookup,short,|id| some(commit),parents),some(tree));
+        }
+        test.equal(_revision_root("rev",false,lookup,short,|id| some(tree),parents),some(tree));
+        test.equal(_revision_root("rev",true,lookup,short,|id| some(tree),parents),none::<_RevisionValue>());
         ok(())
     })
 }

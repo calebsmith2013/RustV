@@ -95,7 +95,10 @@ mod host {
     pub(super) fn rv_check_commit(PathBuf root, text revision) -> result<(), text> {
         let repo = open_repository(&root).map_err(|e| e.to_string())?;
         let odb = repo.odb();
-        if repo.revision_root(&odb, &revision, true).is_some() { return ok(()); }
+        if let some(object) = repo.revision_value(&odb, &revision) {
+            if object.p_kind != 1 { return err("revision must refer to a commit".into()); }
+            return ok(());
+        }
         if let some(root) = repo.parsed_root(&odb, &revision, true) {
             root.map_err(|_| "revision must refer to a commit")?;
         }

@@ -5,7 +5,7 @@ use std bytes as buf;
 use std encoding;
 use std text as utf8;
 
-struct _RevisionPlan(text name, bool tag, bool commit, bool tree, list<(int,int)> parents);
+struct _RevisionPlan(text name, bool tag, bool commit, bool tree, bool blob, list<(int,int)> parents);
 
 // A caret selects one numbered parent. A tilde follows the first parent
 // repeatedly. Both zero forms peel to a commit without moving. Keep
@@ -13,7 +13,7 @@ struct _RevisionPlan(text name, bool tag, bool commit, bool tree, list<(int,int)
 fn _revision_plan(text expression) -> option<_RevisionPlan> {
     let end = utf8.byte_len(expression);
     if end==0 || end>4096 { return none(); }
-    if expression=="@" { return some(_RevisionPlan("HEAD",false,false,false,[])); }
+    if expression=="@" { return some(_RevisionPlan("HEAD",false,false,false,false,[])); }
     let data = encoding.bytes(expression);
     let mut at = 0;
     while at<end {
@@ -31,6 +31,7 @@ fn _revision_plan(text expression) -> option<_RevisionPlan> {
     let mut peeled = false;
     let mut commit = false;
     let mut tree = false;
+    let mut blob = false;
     while at<end {
         let op = byte_at(data,at);
         if op!=94 && op!=126 { return none(); }
@@ -49,12 +50,14 @@ fn _revision_plan(text expression) -> option<_RevisionPlan> {
             }
             peeled=true;
             if kind=="{}" { continue; }
+            if kind=="{blob}" && !tree && !commit { blob=true; continue; }
+            if blob { return none(); }
             if kind=="{tree}" { tree=true; continue; }
             if kind!="{commit}" || tree { return none(); }
             commit=true;
             continue;
         }
-        if tree { return none(); }
+        if tree || blob { return none(); }
         peeled=true;
         commit=true;
         let start = at;
@@ -77,7 +80,7 @@ fn _revision_plan(text expression) -> option<_RevisionPlan> {
             push(parents,(1,run));
         }
     }
-    some(_RevisionPlan(name,tag,commit,tree,parents))
+    some(_RevisionPlan(name,tag,commit,tree,blob,parents))
 }
 
 // Express an odd or even number of hex digits as an inclusive byte range.
@@ -313,17 +316,19 @@ fn _revision_base(text name, mut fn(text) -> result<option<bytes>> lookup,
 // a commit directly, never a second implicit tag chain.
 fn _revision_root(text expression, bool require_commit, fn(text) -> result<option<bytes>> lookup,
                   fn(text,bytes,bytes) -> option<bytes> abbreviated,
-                  fn(bytes,bool) -> option<(bytes,bytes)> peel,
-                  mut fn(bytes) -> option<list<bytes>> parents) -> option<(bytes,bytes)> {
+                  fn(bytes) -> option<_RevisionValue> peel,
+                  mut fn(bytes) -> option<list<bytes>> parents) -> option<_RevisionValue> {
     let plan = _revision_plan(expression)?;
-    if plan.tree && require_commit { return none(); }
+    if (plan.tree || plan.blob) && require_commit { return none(); }
     let origin = _revision_base(plan.name,lookup,abbreviated)?;
-    let (tip,root) = peel(origin,require_commit || plan.commit)?;
+    let mut selected = peel(origin)?;
     // Only a tag can change the ID during a successful peel. A tag
     // cycle fails in the object reader, before it can return a tip.
-    if plan.tag && tip==origin { return none(); }
-    if list_len(plan.parents)==0 { return some((tip,root)); }
-    let mut id = tip;
+    if plan.tag && selected.id==origin { return none(); }
+    if (require_commit || plan.commit) && selected.kind!=1 { return none(); }
+    if plan.blob && selected.kind!=3 { return none(); }
+    if plan.tree && selected.kind==3 { return none(); }
+    let mut id = selected.id;
     for (pos,steps) in plan.parents {
         // A graft can introduce a cycle. Compare with a checkpoint at
         // doubling intervals and skip whole laps after an exact repeat.
@@ -345,9 +350,12 @@ fn _revision_root(text expression, bool require_commit, fn(text) -> result<optio
             }
         }
     }
-    let (target,tree) = peel(id,true)?;
-    if target!=id { return none(); }
-    some((target,tree))
+    if list_len(plan.parents)!=0 {
+        selected=peel(id)?;
+        if selected.kind!=1 || selected.id!=id { return none(); }
+    }
+    if plan.tree { return some(_RevisionValue(2,selected.root,selected.root)); }
+    some(selected)
 }
 
 // Resolve the tree selected by a snapshot revision. Only the first colon

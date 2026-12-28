@@ -59,26 +59,40 @@ fn _revision_object(int expected, int kind, int size, fn(int) -> int read)
     ok((kind,0,b""))
 }
 
-// Resolve a reference to a commit and its tree, or to a standalone tree
-// for a file lookup. Reject a cycle before asking for the same tag twice.
-fn _revision_target(bytes origin, bool require_commit,
-                     mut fn(bytes,int) -> result<(int,int,bytes)> load) -> result<(bytes,bytes)> {
+// Keep the actual object kind until the caller decides whether the
+// selected object must be a commit, a directory or an ordinary blob.
+eq struct _RevisionValue(int kind, bytes id, bytes root);
+
+// Reject a cycle before asking for the same tag twice. The expected
+// object kind from each tag applies only to its immediate target.
+fn _revision_value(bytes origin, mut fn(bytes,int) -> result<(int,int,bytes)> load)
+        -> result<_RevisionValue> {
     let mut id = origin;
     let mut expected = 0;
     let mut seen = set<bytes>();
     loop {
         let (kind,declared,value) = load(id,expected)?;
-        if kind==1 { return ok((id,value)); }
-        if kind==2 && !require_commit { return ok((id,id)); }
         if kind!=4 {
-            let code = if expected==0 { -12i64 } else { -19i64 };
-            let name = encoding.hex(origin);
-            return err(_git_report(11,code,
-                f"the git_object of id '{name}' can not be successfully peeled into a commit (git_object_t=1)."));
+            let root = if kind==2 { id } else { value };
+            return ok(_RevisionValue(kind,id,root));
         }
         set_insert(seen,id);
         if set_contains(seen,value) { return err(_tag_error("cyclic tag chain")); }
-        id = value;
-        expected = declared;
+        id=value;
+        expected=declared;
     }
+}
+
+// Resolve a reference to a commit and its tree, or to a standalone tree
+// for a file lookup. Keep the distinct errors for tag and direct objects.
+fn _revision_target(bytes origin, bool require_commit,
+                     mut fn(bytes,int) -> result<(int,int,bytes)> load) -> result<(bytes,bytes)> {
+    let selected = _revision_value(origin,|id,kind| load(id,kind))?;
+    if selected.kind==1 || (selected.kind==2 && !require_commit) {
+        return ok((selected.id,selected.root));
+    }
+    let code = if selected.id==origin { -12i64 } else { -19i64 };
+    let name = encoding.hex(origin);
+    err(_git_report(11,code,
+        f"the git_object of id '{name}' can not be successfully peeled into a commit (git_object_t=1)."))
 }
