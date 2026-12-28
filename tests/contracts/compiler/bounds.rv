@@ -352,3 +352,98 @@ fn test_compiler_method_candidates() -> result<unit> {
         ok(())
     })
 }
+
+// Declare parents after their children and place an independent node
+// beside the chain. The first child receives all 64 requirement bits.
+fn test_inherited_bit_limits() -> result<unit> {
+    trials(|n| {
+        let mut parents = list<list<int>>();
+        let mut bits = list<int>();
+        let mut expected = list<int>();
+        for i in 0..64 {
+            let mut row = list<int>();
+            if i<63 { push(row,i+1); }
+            if i<62 && ((n >> i) & 1) == 1 { push(row,i+2); }
+            push(parents,row);
+            push(bits,1<<i);
+            push(expected,MAX_INT<<i);
+        }
+        push(parents,[]);
+        push(bits,n);
+        push(expected,n);
+        let (got,path) = inherited_bounds(parents,bits);
+        test.equal(got,expected);
+        test.equal(path,[]);
+        // One self-reference must invalidate the entire result without
+        // reporting descendants as members of the cycle.
+        parents[63] = [63];
+        let (partial,loop_path) = inherited_bounds(parents,bits);
+        test.equal(partial,[]);
+        test.equal(loop_path,[63,63]);
+        test.equal(inherited_bounds([],[]),(list<int>(),list<int>()));
+        ok(())
+    })
+}
+
+fn test_associated_type_limits() -> result<unit> {
+    trials(|n| {
+        let size = 1+n%24;
+        let names = [for i in 0..size { "Part"+int_text(i) }];
+        let reversed = [for i in 0..size { names[size-1-i] }];
+        let owner = "Shape"+int_text(n);
+        test.equal(check_associated(owner,names,reversed).message,"");
+        let cut = draw(n,1)%size;
+        let mut given = reversed[..cut];
+        let missing = check_associated(owner,names,given);
+        test.equal((missing.index,missing.message),(cut,"missing associated type Part0 for trait "+owner));
+        push(given,"Extra");
+        let extra = check_associated(owner,names,given);
+        test.equal((extra.index,extra.message),(cut,"associated type Extra is not part of trait "+owner));
+        let repeated = [..reversed,names[cut],"Extra"];
+        let duplicate = check_associated(owner,names,repeated);
+        test.equal((duplicate.index,duplicate.message),(size,"duplicate associated type "+names[cut]+" for "+owner));
+        let methods = [for item in names { Requirement(item,[item],false) }];
+        let some(last) = required_method(methods,names[size-1]) else { return err("last requirement lost"); };
+        test.equal((last.name,last.labels),(names[size-1],[names[size-1]]));
+        test.expect(is_none(required_method(methods,"Extra")),"unknown method");
+        let projection = projection_type(names,owner,size-1);
+        test.equal((projection.next,projection.code),(size,"rv_"+owner+"::rv_"+names[size-1]));
+        for pos in [size,size+1,MAX_INT] {
+            let bad = projection_type(names,owner,pos);
+            test.equal((bad.next,bad.code,bad.error),(size,"","unexpected end of file"));
+        }
+        let wrong = projection_type([..names,")","Tail"],"Self",size);
+        test.equal((wrong.next,wrong.error),(size+1,"expected identifier, got )"));
+        ok(())
+    })
+}
+
+fn test_parameter_tail_limits() -> result<unit> {
+    trials(|n| {
+        let name = "T"+int_text(n);
+        let prefix = ["skip";n%8];
+        let first = list_len(prefix);
+        let tokens = [..prefix,"eq","+","show","+","ord",",","Body"];
+        for size in 0..list_len(tokens)+1 {
+            let part = parse_bounds(tokens[..size],first,name,false,[]);
+            let complete = size==first+1 || size==first+3 || size>=first+5;
+            test.equal(part.error=="",complete);
+            test.equal(part.next,if size>=first+5 { first+5 } else { size });
+        }
+        let stale = parse_bounds(tokens,MAX_INT,name,false,[]);
+        test.equal((stale.next,stale.error),(list_len(tokens),"unexpected end of file"));
+        for bound in ["integer","ord","hash"] {
+            let BoundProof::Conflict = bound_proof("float",bound) else { return err("float mismatch"); };
+            let BoundProof::Conflict = bound_proof(bound,"float") else { return err("reverse mismatch"); };
+            let BoundRule::Reject(_) = bound_rule("f64",bound,false,false) else { return err("float bound"); };
+            let BoundRule::Accept = bound_rule("i64",bound,false,false) else { return err("integer bound"); };
+            let message = "the \x60"+bound+"\x60 bound on "+name+" excludes \x60float\x60";
+            test.equal(parameter_problem(name,["show",bound],"float"),message);
+            for pair in [["float","+",bound],[bound,"+","float"]] {
+                let bad = parse_bounds([..prefix,..pair,",","Body"],first,name,false,[]);
+                test.equal((bad.next,bad.error),(first+3,"float cannot be combined with integer, ord or hash for "+name));
+            }
+        }
+        ok(())
+    })
+}

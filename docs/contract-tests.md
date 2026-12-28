@@ -5402,6 +5402,21 @@ Other trials truncate callback types and assignments at every token
 and check how many tokens the compiler consumed. Reusing an input
 after an append must prevent the compiler from moving that input.
 
+## Check callback cycles and trait requirements
+
+Run `python3 tools/contracts.py compiler.callbacks compiler.bounds --stage 2 --cases 256 --seed 2071137 --measure-stdlib --timeout 1800`.
+The [callback tests](../tests/contracts/compiler/callbacks.rv) close
+part of a call chain into a cycle and check exactly which functions
+belong to it. Replay `18446744073709551615` for the 1,025-node chain.
+They also truncate each token sequence and check how the compiler
+forwards mutable callbacks and read-only callbacks.
+
+The [trait tests](../tests/contracts/compiler/bounds.rv) declare
+parents after children and check all 64 bits of inherited requirements.
+A self-reference must identify just the cycle. The tests also check
+diagnostic positions for missing and repeated associated types and
+stop at the first incompatible bound.
+
 ## Check declaration types and bounds
 
 ```sh

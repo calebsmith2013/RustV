@@ -315,3 +315,137 @@ fn test_callback_signatures() -> result<unit> {
         ok(())
     })
 }
+
+// Tail vertices can reach a cycle without being members. Edges to a
+// missing vertex, including the first past the end, must be ignored.
+fn test_callback_cycle_limits() -> result<unit> {
+    trials(|n| {
+        let count = if n == MAX_INT { 1025 } else { 5+n%60 };
+        let first = 1 + draw(n,1)%(count-3);
+        let last = first + 1 + draw(n,2)%(count-first-2);
+        let mut graph = list<list<int>>();
+        let mut expected = list<bool>();
+        for i in 0..count {
+            let mut row = [count,MAX_INT];
+            if i+1 < count { push(row,i+1); }
+            if i == last {
+                push(row,first);
+                push(row,first);
+            }
+            push(graph,row);
+            push(expected,i>=first && i<=last);
+        }
+        test.equal(callback_cycles(graph),expected);
+        // Closing the chain joins both tails to the component.
+        graph[count-1] = [0];
+        test.equal(callback_cycles(graph),[true;count]);
+        test.equal(callback_cycles([[MAX_INT,1,1],[2],[MAX_INT,2,3]]),[false,false,true]);
+        ok(())
+    })
+}
+
+fn test_callback_edge_limits() -> result<unit> {
+    trials(|n| {
+        let body = n%11;
+        let prefix = ["skip";body];
+        let id = "apply"+int_text(n);
+        let tokens = [..prefix,"{",id,"(",")","@{",id,":",":","<","T",">","@}",
+                      "obj",".",id,"(",")","mod",":",":",id,"(",")","}",id,"("];
+        // Every prefix is a possible stopping point while editing.
+        // Resolve just the unqualified ordinary and generic call heads.
+        for size in 0..list_len(tokens)+1 {
+            let words = tokens[..size];
+            let actual = callback_edges(words,body,|pos| {
+                test.expect(pos<size,"lookup beyond token slice");
+                if words[pos]==id { some(pos) } else { none() }
+            });
+            let mut wanted = list<int>();
+            if size>=body+3 { push(wanted,body+1); }
+            if size>=body+8 { push(wanted,body+5); }
+            test.equal(actual,wanted);
+        }
+        test.equal(callback_edges(tokens,MAX_INT,|i| some(i)),[]);
+        let uses = [..prefix,"{","{",id,"}","}",id];
+        let at = body+2;
+        for size in 0..list_len(uses)+1 {
+            test.equal(callback_once(uses[..size],body,at,id),size>=body+5);
+        }
+        test.expect(!callback_once(uses,body,MAX_INT,id),"past the last use");
+        test.expect(!callback_value(tokens,MAX_INT,true,true,true),"past the last token");
+        ok(())
+    })
+}
+
+fn test_callback_forwarding_limits() -> result<unit> {
+    trials(|n| {
+        let name = "run_"+int_text(n);
+        let param = "p_"+name;
+        let never = || { test.expect(false,"unexpected move check"); false };
+        // Passing a parameter directly does not construct a tuple.
+        test.equal(callback_pass(name,MAX_INT,false,false,true,false,|| true),(param,false));
+        test.equal(callback_pass(name,MAX_INT,false,true,false,false,never),("&"+param,false));
+        for action in [false,true] {
+            let loan = if action { "&mut *"+param } else { "&mut "+param };
+            test.equal(callback_loan(name,action),loan);
+            test.equal(callback_pass(name,MAX_INT,true,false,true,action,never),(loan,false));
+        }
+        // Straddle decimal argument widths with complete emitted text.
+        let arity = [0,1,10,11,100,101][n%6];
+        let mut names = "";
+        let mut slots = "";
+        for i in 0..arity {
+            if i!=0 { names += ","; slots += ","; }
+            names += "arg"+int_text(i);
+            slots += "_";
+        }
+        test.equal(_callback_names(arity),names);
+        let tuple = if arity==0 { "()" } else { "("+names+",)" };
+        test.equal(native_callback(name,arity),"async |"+names+"| "+param+".rv_invoke("+tuple+").await");
+        test.equal(sync_callback(name,arity,true),"&mut "+param+" as &mut dyn FnMut("+slots+") -> _");
+        ok(())
+    })
+}
+
+fn test_callback_relay_limits() -> result<unit> {
+    trials(|n| {
+        let name = "rv_visit"+int_text(n);
+        let count = [0,1,2,3,10,11,32][n%7];
+        let mut params = list<(text,text,bool,option<bool>)>();
+        let mut outer = "";
+        let mut inner = "";
+        let mut args = "";
+        for i in 0..count {
+            let param = "p_"+int_text(i);
+            let ty = "T"+int_text(i);
+            if i!=0 { outer += ","; inner += ","; args += ","; }
+            let choice = (i+n%3)%3;
+            if choice==0 {
+                push(params,(param,ty,true,none()));
+                outer += param+": "+ty;
+                inner += "mut "+param+": "+ty;
+                args += param;
+            } else {
+                let write = choice==1;
+                push(params,(param,ty,false,some(write)));
+                let decl = if write { param+": &mut "+ty } else { param+": std::sync::Arc<"+ty+">" };
+                let arg = if write { "&mut "+param } else { "std::sync::Arc::new("+param+")" };
+                test.equal(relay_parameter(param,ty,write),(decl,arg));
+                let want = if write { param } else { "std::sync::Arc::clone(&"+param+")" };
+                test.equal(relay_callback(param,int_text(i),true,write),want);
+                outer += if write { "mut "+param+": "+ty } else { param+": "+ty };
+                inner += decl;
+                args += arg;
+            }
+        }
+        let alias = "__relay_"+name;
+        let entry = name+"("+outer+")";
+        let expected = "{ "+alias+"("+args+").await }";
+        test.equal(relay_signature(name,"","",params),(alias,entry,alias+"("+inner+")",expected));
+        let output = "Option<T>";
+        let header = "fn "+entry+" -> impl std::future::Future<Output="+output+"> + Send";
+        test.equal(send_definition("async fn",entry,output,none()),header+";\n");
+        test.equal(send_definition("async fn",entry,output,some(expected)),
+            header+" { async move { let result: "+output+" = "+expected+"; result } }");
+        ok(())
+    })
+}

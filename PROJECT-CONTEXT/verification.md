@@ -2677,6 +2677,13 @@ parameter count. `argument_steps` reports the count itself for a stale or
 duplicate position. `bootstrap/named_arguments.rs` checks this before
 looking up a parameter name. Keep the seed and RustV renderers aligned.
 
+Use `python3 tools/contracts.py compiler.callbacks compiler.bounds --stage 2 --cases 256 --seed 2071137 --measure-stdlib --timeout 1800`
+for the callback and trait limits. `test_callback_cycle_limits` adds a
+back edge to a path with two tails, then closes the whole chain. The
+callback graph permits missing vertices. `inherited_bounds` expects
+resolved parent indices and one mask per node. Keep those fixtures
+separate and exercise bit 63 with a valid parent.
+
 Run `python3 tools/contracts.py compiler.callbacks compiler.calls compiler.control compiler.graphs --seed 4887125 --cases 1024`
 for callback classification, single-use forwarding and direct calls. The
 scan in `compiler/calls.rv` includes both braces in its 128 tokens. Keep

@@ -434,6 +434,9 @@ Limits	compiler.bounds	test_compiler_contract_labels	compiler.check_contract	Che
 Integrity	compiler.bounds	test_compiler_concrete_bounds	compiler.bound_rule	Distinguish concrete and inferred element requirements for each supported bound
 Input	compiler.bounds	test_compiler_bound_suggestions	compiler.bound_proof compiler.parameter_problem compiler.projection_type compiler.required_method	Resolve a method and associated type and check the exact suggested bound for the generated parameter
 Input	compiler.bounds	test_compiler_requirement_implications	compiler.bound_proof compiler.parameter_problem compiler.parse_bounds	Distinguish implied, missing and incompatible requirements and locate the conflicting bound
+Limits	compiler.bounds	test_inherited_bit_limits	compiler.inherited_bounds	Propagate all 64 bits in reverse declaration order and return only the self-cycle when it blocks descendants
+Limits	compiler.bounds	test_associated_type_limits	compiler.check_associated compiler.projection_type compiler.required_method	Preserve declaration positions at the last item, on duplicate and missing names and beyond the final token
+Limits	compiler.bounds	test_parameter_tail_limits	compiler.parse_bounds compiler.bound_proof compiler.parameter_problem compiler.bound_rule	Check truncated bound lists and reject conflicting float requirements in either order without consuming the next item
 Limits	compiler.graphs	test_compiler_stale_call_edges	compiler.call_body compiler.direct_calls	Preserve a stale callee in the scan and prevent expansion through an invalid graph edge
 Limits	compiler.graphs	test_compiler_call_budget	compiler.direct_calls	Check both the cost of a leaf and the combined cost of expanding a call at the size limit
 Limits	compiler.graphs	test_compiler_stale_dependencies	compiler.dependent_bodies	Reconsider every body if a changed node or a reachable dependency is out of range
@@ -457,6 +460,10 @@ Integrity	compiler.closures	test_closure_captures	compiler.closure_captures	Keep
 Limits	compiler.closures	test_closure_capture_lifetimes	compiler.closure_captures	Move a one-use callback, share a borrowed parameter and stop before a capture can escape
 Limits	compiler.callbacks	test_callback_input_diagnostics	compiler.callback_issue	Check the precise arity and write permission diagnostic while skipping unrelated name lookups
 Integrity	compiler.callbacks	test_callback_emission_ranges	compiler._callback_names compiler.callback_issue compiler.callback_loan compiler.callback_pass compiler.native_callback compiler.sync_callback	Check argument order, borrowed callback signatures and no use scan for direct mutable loans even with the maximum count
+Limits	compiler.callbacks	test_callback_cycle_limits	compiler.callback_cycles	Mark only the cyclic interval of a long call chain and ignore duplicate and out-of-range edges
+Limits	compiler.callbacks	test_callback_edge_limits	compiler.callback_edges compiler.callback_once compiler.callback_value	Stop at token slice boundaries and distinguish unqualified calls, qualified references and incomplete uses
+Limits	compiler.callbacks	test_callback_forwarding_limits	compiler._callback_names compiler.callback_loan compiler.callback_pass compiler.native_callback compiler.sync_callback	Check zero and multi-digit tuple layouts and pass a borrowed or movable handler without allocating arguments
+Limits	compiler.callbacks	test_callback_relay_limits	compiler.relay_callback compiler.relay_parameter compiler.relay_signature compiler.send_definition	Preserve the order, borrowing and ownership of zero through 32 mixed parameters in callback wrappers
 Limits	compiler.declarations	test_embedded_text_dependencies	compiler.needs_text	Request only the needed embedded text symbols and reject a repeated or unnecessary lookup
 Limits	compiler.source_sites	test_compiler_source_positions	compiler.source_positions	Keep Unicode scalar columns in evaluation order for nested calls and repeated token offsets.
 Integrity	compiler.source_sites	test_compiler_source_tables	compiler.source_table	Preserve file quoting and empty table behavior for frames, explicit errors and assertions.
