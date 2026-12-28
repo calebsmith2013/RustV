@@ -2495,3 +2495,5 @@ Integrity	compiler.module_runtime	test_runtime_iterators	compiler.runtime_text c
 Integrity	compiler.native_output	test_native_scalar_source	compiler.native_scalar_source	Keep the hosted math boundary and select the square root alias only when referenced.
 Integrity	compiler.native_output	test_native_layout	compiler.native_layout	Check C and slice module order, record exports and optional math and kernels.
 Integrity	compiler.native_output	test_native_kernel_frame	compiler.native_kernel_frame	Filter PNG and photo aliases in catalog order and keep the verification marker.
+Integrity	compiler.contract_types	test_contract_plan	compiler.method_bounds compiler.contract_plan	Compare trait method arity and bounds by position, ignoring the enclosing type's own constraints.
+Integrity	compiler.contract_types	test_contract_problem	compiler.contract_problem	Bind trait and implementation slots to the same receiver and stop at the first incompatible parameter or result.

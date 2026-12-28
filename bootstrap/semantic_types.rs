@@ -1057,6 +1057,50 @@ impl Types {
         Shape::read(words, &names, Some(&self.imports)).instance(&mut self.graph, &self.model, &slots)
     }
 
+    #[cfg(rv_scanner)]
+    pub fn signature_problem(
+        &self, owner: &str, contract: &str, method: &str, labels: &[String],
+    ) -> Option<String> {
+        use super::scanner::{rv_contract_plan, rv_contract_problem, rv_ContractHeader, RvList};
+        let find = |name| self.model.functions.get(&super::methods::key(name, method));
+        let want = find(contract)?;
+        let have = find(owner)?;
+        let describe = |header: &Header| rv_ContractHeader {
+            p_variables: header.variables as u64,
+            p_inputs: header.params.len() as u64,
+            p_bounds: RvList::new(header.bounds.iter()
+                .map(|(slot, name)| (*slot as u64, name.clone())).collect()),
+        };
+        let plan = match rv_contract_plan(contract.into(), method.into(), describe(want), describe(have),
+            have.member.as_ref().map(|member| member.parameters as u64)) {
+            Err(message) => return Some(message),
+            Ok(plan) => plan?,
+        };
+        let member = have.member.as_ref()?;
+        let mut graph = Graph::default();
+        let mut atoms = |names: &RvList<String>| names.as_slice().iter()
+            .map(|name| graph.atom(name)).collect::<Vec<_>>();
+        let shared = atoms(&plan.p_shared);
+        let parameters = atoms(&plan.p_owner);
+        let slots = [shared.as_slice(), parameters.as_slice()].concat();
+        let this = member.receiver.instance(&mut graph, &self.model, &slots);
+        let arguments = self.model.implementations.get(owner).and_then(|set| set.get(contract))
+            .into_iter().flat_map(|instance| &instance.args)
+            .map(|arg| arg.instance(&mut graph, &self.model, &parameters)).collect();
+        rv_contract_problem(plan, RvList::new(labels.to_vec()), RvList::new(shared),
+            RvList::new(parameters), RvList::new(arguments), this,
+            |i, output, required, supplied| {
+                let position = |header: &Header, slots: &RvList<Id>, graph: &mut Graph| {
+                    let ty = if output { &header.output } else { &header.params[i as usize] };
+                    ty.instance(graph, &self.model, slots.as_slice())
+                };
+                let expected = position(want, &required, &mut graph);
+                let actual = position(have, &supplied, &mut graph);
+                graph.mismatch(expected, actual)
+            })
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn signature_problem(
         &self, owner: &str, contract: &str, method: &str, labels: &[String],
     ) -> Option<String> {

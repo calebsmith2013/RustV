@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_contract_plan() -> result<unit> {
+    trials(|n| {
+        let name = "read"+int_text(n);
+        let method = "method Source."+name;
+        let a = ContractHeader(2,2,[(1,"hash"),(0,"number"),(1,"eq"),(2,"ord")]);
+        let b = ContractHeader(2,3,[(0,"number"),(1,"eq"),(1,"hash")]);
+        test.equal(method_bounds(a),[(0,"number"),(1,"eq"),(1,"hash")]);
+        test.equal(method_bounds(b),method_bounds(a));
+        test.equal(contract_plan("Source",name,a,b,some(1)),
+                   ok(some(ContractPlan(method,["T0","T1"],["V0"],2))));
+        test.equal(contract_plan("Source",name,b,a,some(0)),
+                   ok(some(ContractPlan(method,["T0","T1"],[],2))));
+        test.equal(contract_plan("Source",name,a,b,none()),ok(none::<ContractPlan>()));
+        let empty = ContractHeader(0,0,[]);
+        test.equal(contract_plan("Source",name,empty,empty,some(0)),
+                   ok(some(ContractPlan(method,[],[],0))));
+        test.equal(contract_plan("Source",name,a,empty,none()),
+                   err(method+" expects 2 type parameters, got 0"));
+        for other in [[(1,"eq")],[(0,"number"),(1,"eq"),(1,"hash"),(1,"hash")],
+                      [(1,"number"),(0,"eq"),(1,"hash")]] {
+            test.equal(contract_plan("Source",name,a,ContractHeader(2,2,other),some(1)),
+                       err(method+" has different generic bounds from the trait"));
+        }
+        ok(())
+    })
+}
+
+fn test_contract_problem() -> result<unit> {
+    trials(|n| {
+        let plan = ContractPlan("method V.render",["T0"],["V0","V1"],2);
+        let labels = ["size","value"];
+        let mut calls = list<(int,bool,list<int>,list<int>)>();
+        let result = contract_problem(plan,labels,[11],[12,13],[21],n,|i,output,left,right| {
+            push(calls,(i,output,left,right));
+            none()
+        });
+        test.equal(result,none::<text>());
+        let a = [11,21,n];
+        let b = [11,12,13,n];
+        test.equal(calls,[(0,false,a,b),(1,false,a,b),(2,true,a,b)]);
+        for failure in [0,1,2] {
+            let mut hits = 0;
+            let error = contract_problem(plan,labels,[],[],[],n,|i,output,left,right| {
+                hits+=1;
+                if i>=failure { return some(("int","text")); }
+                none()
+            });
+            let part = ["parameter size","parameter value","return type"][failure];
+            test.equal(error,some("method V.render "+part+" expects `int`, found `text`"));
+            test.equal(hits,failure+1);
+        }
+        ok(())
+    })
+}

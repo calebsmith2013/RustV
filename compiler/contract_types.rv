@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Type checking follows the trait's member and argument label checks.
+// Declarations can spell a type parameter differently at each site.
+struct ContractHeader(int variables, int inputs, list<(int,text)> bounds);
+eq struct ContractPlan(text label, list<text> shared, list<text> owner, int inputs);
+
+// Only bounds declared by the method belong to its signature. Preserve
+// the slot and multiplicity but ignore the order of the constraints.
+fn method_bounds(ContractHeader header) -> list<(int,text)> {
+    let mut bounds = list<(int,text)>();
+    for (i,name) in header.bounds {
+        if i<header.variables { push(bounds,(i,name)); }
+    }
+    list_sort_unstable(bounds);
+    bounds
+}
+
+// Compare arity before asking for a receiver. Keep the method variables
+// common to both headers and allocate separate enclosing type variables.
+fn contract_plan(text contract, text method, ContractHeader want, ContractHeader have,
+                 option<int> parameters) -> result<option<ContractPlan>> {
+    let label = "method "+contract+"."+method;
+    if want.variables!=have.variables {
+        return err(label+" expects "+int_text(want.variables)+" type parameters, got "+int_text(have.variables));
+    }
+    let some(count) = parameters else { return ok(none()); };
+    if method_bounds(want)!=method_bounds(have) {
+        return err(label+" has different generic bounds from the trait");
+    }
+    let shared = [for i in 0..want.variables { "T"+int_text(i) }];
+    let owner = [for i in 0..count { "V"+int_text(i) }];
+    let inputs = if want.inputs<have.inputs { want.inputs } else { have.inputs };
+    ok(some(ContractPlan(label,shared,owner,inputs)))
+}
+
+// Trait arguments specialize the contract. The implementation uses its
+// own parameters instead. Both environments end with the same Self type.
+// Check the output only after every paired input has matched.
+fn contract_problem(ContractPlan plan, list<text> labels, list<int> shared, list<int> owner,
+                    list<int> arguments, int receiver,
+                    mut fn(int,bool,list<int>,list<int>) -> option<(text,text)> mismatch) -> option<text> {
+    let required = [..shared,..arguments,receiver];
+    let supplied = [..shared,..owner,receiver];
+    for i in 0..plan.inputs+1 {
+        let some((expected,actual)) = mismatch(i,i==plan.inputs,required,supplied) else { continue; };
+        let field = if i<list_len(labels) { "parameter "+labels[i] } else { "return type" };
+        return some(plan.label+" "+field+" expects `"+expected+"`, found `"+actual+"`");
+    }
+    none()
+}
