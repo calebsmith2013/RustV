@@ -34,6 +34,11 @@ def exercise(app, work):
     # A stale sibling must never hide the remaining valid registrations.
     group = work / "checkouts"
     git(work, "init", "-q", "-b", "main", str(group))
+    def branch_line(root):
+        raw = subprocess.check_output([app, "report", "4096"], cwd=root, env=env, timeout=30)
+        return raw.split(b"\0")[1].decode()
+
+    assert branch_line(group) == "## No commits yet on main"
     tip = commit(group, "start")
     attached, detached, stale = (work / name for name in ("linked repo", "snapshot", "stale"))
     git(group, "worktree", "add", "-q", "-b", "other", str(attached))
@@ -66,6 +71,8 @@ def exercise(app, work):
 
     reverse.write_bytes(original)
 
+    assert branch_line(attached) == "## other"
+    assert branch_line(detached) == "## HEAD (no branch)"
     # Linked worktrees have a local HEAD and shared branch references.
     for path in (group, attached, detached):
         head = git(path, "rev-parse", "HEAD")
@@ -350,6 +357,9 @@ def exercise(app, work):
             assert actual == marker + wanted.replace(b"\xff", b"<invalid>"), (limit, actual, wanted)
 
     report()
+    git(clone, "update-ref", "-d", "refs/remotes/origin/main")
+    assert branch_line(clone) == "## main...origin/main [gone]"
+    git(clone, "update-ref", "refs/remotes/origin/main", base)
     git(clone, "mv", "base", "renamed 雪")
     (clone / "untracked").write_bytes(b"added")
     if os.name == "posix" and sys.platform != "darwin":

@@ -476,7 +476,7 @@ fn inspect_fetch(
         let path = repo.workdir().ok_or_else(|| Error::new("expected a working tree".into()))?;
         transport.transfer(false, address, &path, fetch).map_err(Error::new)?;
     } else { fetch()?; }
-    let upstream = match branch.upstream() {
+    let upstream = match repo.upstream(&branch_ref) {
         ok(branch) => some(branch),
         err(err) if err.missing() => none(),
         err(err) => return err(err),
@@ -521,7 +521,7 @@ fn apply_fetched(&FastForward plan, &driver::Repository repo) -> result<text, te
     rustv::rv_apply_update(
         local,
         || {
-            let upstream = current.upstream().map_err(message)?;
+            let upstream = repo.upstream(&plan.branch).map_err(message)?;
             ok(upstream.name().map_err(message)? == plan.tracking
                 && upstream.target() == some(plan.target))
         },

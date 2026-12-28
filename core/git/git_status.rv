@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Render porcelain v1 status without splitting a path or a rename pair.
 use std text as utf8;
+use std encoding;
 
 struct StatusPath(text code, option<text> path, option<text> previous);
 struct StatusReport(text branch, list<StatusPath> changes, bool truncated);
@@ -27,6 +28,15 @@ fn _branch_line(text branch, text upstream, option<(int,int)> distance) -> text 
         details += "behind " + int_text(behind);
     }
     line + " [" + details + "]"
+}
+
+// No configured upstream and a configured but missing upstream have
+// different status lines. Ask for graph distances only for a usable name.
+fn _tracking_line(text branch, option<bytes> upstream,
+                  fn(text) -> result<option<(int,int)>> distance) -> result<text> {
+    let some(raw) = upstream else { return ok(branch); };
+    let ok(name) = encoding.text(raw) else { return ok("unknown branch"); };
+    ok(_branch_line(branch,name,distance(name)?))
 }
 
 // Interpret the rename detection setting, defaulting to enabled.

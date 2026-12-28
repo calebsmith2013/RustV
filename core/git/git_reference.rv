@@ -3,6 +3,16 @@ use std bytes as buf;
 use std encoding;
 use std text as utf8;
 
+// Work on the namespace before decoding any name. An invalid tail still
+// counts as a local branch and must not be displayed as a detached ID.
+fn _ref_prefix(bytes name) -> (bool,int) {
+    if buf.starts_with(name,b"refs/heads/") { return (true,11); }
+    if buf.starts_with(name,b"refs/tags/") { return (false,10); }
+    if buf.starts_with(name,b"refs/remotes/") { return (false,13); }
+    if buf.starts_with(name,b"refs/") { return (false,5); }
+    (false,0)
+}
+
 // Direct file lookups accept HEAD and normal components under refs.
 // Treat an unsupported spelling as a request for provider resolution.
 fn _ref_name(text name) -> bool {

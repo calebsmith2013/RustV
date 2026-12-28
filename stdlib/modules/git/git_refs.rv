@@ -28,11 +28,16 @@ fn read_buffer(impl FnOnce(*mut ffi::git_buf) -> c_int load) -> result<list<u8>,
 impl Repository {
     // Resolve HEAD, preserving unborn-branch errors.
     pub(super) fn head(&self) -> result<Reference<'_>, Error> {
-        unsafe { owned(ffi::git_reference_free, |out| ffi::git_repository_head(out, self.raw)) }
+        let head = self.find_reference("HEAD")?;
+        if is_some(head.target()) { return ok(head); }
+        head.resolve().map_err(|mut issue| {
+            if issue.missing() { issue.code = ffi::GIT_EUNBORNBRANCH as c_int; }
+            issue
+        })
     }
 
     // Look up the exact reference, including a symbolic HEAD.
-    pub(super) fn find_reference(&self, &str key) -> result<Reference<'_>, Error> {
+    pub(super) fn find_reference(&self, impl AsRef<[u8]> key) -> result<Reference<'_>, Error> {
         let key = string(key)?;
         unsafe { owned(ffi::git_reference_free, |out| ffi::git_reference_lookup(out, self.raw, key.as_ptr())) }
     }
@@ -46,6 +51,12 @@ impl Repository {
     pub(super) fn upstream_name(&self, &str branch) -> result<list<u8>, Error> {
         let branch = string(branch)?;
         read_buffer(|out| unsafe { ffi::git_branch_upstream_name(out, self.raw, branch.as_ptr()) })
+    }
+
+    // Re-read the configured name for each lookup, including after the
+    // transaction has locked the local and remote-tracking refs.
+    pub(super) fn upstream(&self, &str branch) -> result<Reference<'_>, Error> {
+        self.find_reference(self.upstream_name(branch)?)
     }
 
     // Fetch from the exact configured remote or report a missing upstream.
@@ -134,9 +145,15 @@ impl<'r> Iterator for References<'r> {
 }
 
 impl<'r> Reference<'r> {
+    // Classification never needs bytes beyond the longest prefix.
+    fn prefix(&self) -> (bool, int) {
+        let raw = self.name_bytes();
+        rustv::rv__ref_prefix(Arc::from(&raw[..len(raw).min(13)]))
+    }
+
     // Identify a local branch without interpreting its display name.
     pub(super) fn is_branch(&self) -> bool {
-        unsafe { ffi::git_reference_is_branch(self.raw) == 1 }
+        self.prefix().0
     }
 
     // Keep the exact name for namespace checks, including non-UTF-8 tails.
@@ -151,7 +168,8 @@ impl<'r> Reference<'r> {
 
     // Return a branch label for display.
     pub(super) fn shorthand(&self) -> result<&str, Error> {
-        unsafe { name(ffi::git_reference_shorthand(self.raw)) }
+        let offset = self.prefix().1 as usize;
+        std::str::from_utf8(&self.name_bytes()[offset..]).map_err(|e| Error::new(e.to_string()))
     }
 
     // Direct references do not have a symbolic target.
@@ -169,11 +187,6 @@ impl<'r> Reference<'r> {
     // Follow a symbolic target before a mirror update or object read.
     pub(super) fn resolve(&self) -> result<Reference<'r>, Error> {
         unsafe { owned(ffi::git_reference_free, |out| ffi::git_reference_resolve(out, self.raw)) }
-    }
-
-    // Resolve the current tracking branch, including after a fetch.
-    pub(super) fn upstream(&self) -> result<Reference<'r>, Error> {
-        unsafe { owned(ffi::git_reference_free, |out| ffi::git_branch_upstream(out, self.raw)) }
     }
 }
 

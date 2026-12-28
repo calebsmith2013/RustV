@@ -29,23 +29,19 @@ fn branch_line(&Repository repo) -> result<text, Error> {
         return ok("HEAD (no branch)".into());
     }
     let line = head.shorthand()?.to_owned();
-    let ok(upstream) = repo.upstream_name(head.name()?) else {
-        return ok(line);
-    };
-    let ok(full_name) = std::str::from_utf8(&upstream) else {
-        return ok("unknown branch".into());
-    };
-    let distance = match repo.find_reference(full_name) {
-        ok(target) => {
-            let odb = repo.odb()?;
-            let (ahead, behind) = repo
-                .graph_ahead_behind(head.peel_to_commit(&odb)?, target.peel_to_commit(&odb)?)?;
-            some((ahead, behind))
-        }
-        err(error) if error.missing() => none(),
-        err(error) => return err(error),
-    };
-    ok(rustv::rv__branch_line(line, full_name.to_owned(), distance))
+    let upstream = repo.upstream_name(head.name()?).ok().map(std::sync::Arc::from);
+    rustv::rv__tracking_line(line, upstream, |name| {
+        let target = match repo.find_reference(&name) {
+            ok(target) => target,
+            err(issue) if issue.missing() => return ok(none()),
+            err(issue) => return err(issue.to_string()),
+        };
+        let message = |e: Error| e.to_string();
+        let odb = repo.odb().map_err(message)?;
+        let local = head.peel_to_commit(&odb).map_err(message)?;
+        let tracking = target.peel_to_commit(&odb).map_err(message)?;
+        repo.graph_ahead_behind(local, tracking).map(Some).map_err(message)
+    }).map_err(Error::new)
 }
 
 // Combine branch information and bounded working tree status entries.

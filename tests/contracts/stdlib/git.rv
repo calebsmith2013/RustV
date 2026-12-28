@@ -2681,3 +2681,39 @@ fn test_git_head_attachment() -> result<unit> {
         ok(())
     })
 }
+
+fn test_git_ref_labels() -> result<unit> {
+    trials(|n| {
+        let label = encoding.bytes("topic/"+int_text(n));
+        for (prefix,branch,width) in [(b"refs/heads/",true,11),(b"refs/tags/",false,10),
+                                      (b"refs/remotes/",false,13),(b"refs/",false,5)] {
+            for tail in [label,hex"ff",b""] {
+                test.equal(_ref_prefix(bytes.concat(prefix,tail)),(branch,width));
+            }
+        }
+        test.equal(_ref_prefix(b"refs/headset/main"),(false,5));
+        test.equal(_ref_prefix(b"refs/heads"),(false,5));
+        test.equal(_ref_prefix(b"HEAD"),(false,0));
+        test.equal(_ref_prefix(b"other/refs/heads/main"),(false,0));
+        ok(())
+    })
+}
+
+fn test_git_tracking_lines() -> result<unit> {
+    trials(|n| {
+        let branch = "feature/"+int_text(n);
+        let key = "refs/remotes/server/"+branch;
+        let remote = some(encoding.bytes(key));
+        let prefix = branch+"...server/"+branch;
+        test.equal(_tracking_line(branch,none(),|name| err("unused")),ok(branch));
+        test.equal(_tracking_line(branch,some(hex"ff"),|name| err("unused")),ok("unknown branch"));
+        test.equal(_tracking_line(branch,remote,|name| {
+            test.equal(name,key);
+            ok(none())
+        }),ok(prefix+" [gone]"));
+        test.equal(_tracking_line(branch,remote,|name| ok(some((0,0)))),ok(prefix));
+        test.equal(_tracking_line(branch,remote,|name| ok(some((1,2)))),ok(prefix+" [ahead 1, behind 2]"));
+        test.equal(_tracking_line(branch,remote,|name| err("graph")),err("graph"));
+        ok(())
+    })
+}

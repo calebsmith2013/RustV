@@ -283,8 +283,6 @@ const _: () = {
 
 #[link(name = "libgit2.so.1.9", kind = "dylib", modifiers = "+verbatim")]
 unsafe extern "C" {
-    // Open the upstream reference for a local branch.
-    pub fn git_branch_upstream(*mut *mut git_reference out, *const git_reference branch) -> c_int;
     // Write the full upstream reference name to a buffer.
     pub fn git_branch_upstream_name(*mut git_buf out, *mut git_repository repo, *const c_char refname) -> c_int;
     // Write the configured upstream remote to a buffer.
@@ -358,8 +356,6 @@ unsafe extern "C" {
         *const git_oid id) -> c_int;
     // Release the owned reference handle.
     pub fn git_reference_free(*mut git_reference reference);
-    // Test whether a reference belongs to the local branch namespace.
-    pub fn git_reference_is_branch(*const git_reference reference) -> c_int;
     // Release the owned reference iterator handle.
     pub fn git_reference_iterator_free(*mut git_reference_iterator iter);
     // Start visiting repository references.
@@ -373,8 +369,6 @@ unsafe extern "C" {
     pub fn git_reference_next(*mut *mut git_reference out, *mut git_reference_iterator iter) -> c_int;
     // Return a direct reference by following symbolic targets.
     pub fn git_reference_resolve(*mut *mut git_reference out, *const git_reference reference) -> c_int;
-    // Borrow the reference's display name.
-    pub fn git_reference_shorthand(*const git_reference reference) -> *const c_char;
     // Borrow the target name of a symbolic reference.
     pub fn git_reference_symbolic_target(*const git_reference reference) -> *const c_char;
     // Borrow the object ID of a direct reference.
@@ -413,8 +407,6 @@ unsafe extern "C" {
     pub fn git_repository_config(*mut *mut git_config out, *mut git_repository repo) -> c_int;
     // Release the owned repository handle.
     pub fn git_repository_free(*mut git_repository repo);
-    // Open the reference selected by HEAD.
-    pub fn git_repository_head(*mut *mut git_reference out, *mut git_repository repo) -> c_int;
     // Open the repository's object database.
     pub fn git_repository_odb(*mut *mut git_odb out, *mut git_repository repo) -> c_int;
     // Open an existing repository at the supplied path.
