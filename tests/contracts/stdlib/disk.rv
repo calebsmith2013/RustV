@@ -60,7 +60,38 @@ fn test_disk_gpt_dimensions() -> result<unit> {
     if disk.partitions(built)[0].start != 2048 || disk.content(built, 1)? != esp {
         return err("ESP alignment");
     }
-    ok(())
+    trials(|n| {
+        let sectors = 1+draw(n,0)%8;
+        let image = b.fill(512*sectors,draw(n,1)%256)?;
+        // Even an otherwise complete partition cannot end mid-sector.
+        let cut = 1+draw(n,2)%511;
+        test.expect(is_err(disk.efi_disk(image[..buf.len(image)-cut],DISK_ID,DISK_BOOT)),"partial ESP sector");
+        let guid = disk.encode_guid(text.upper(DISK_BOOT))?;
+        test.equal(disk.decode_guid(guid)?,DISK_BOOT);
+        let mut changed = guid;
+        let offset = n%16;
+        changed[offset] ^= 1 << (draw(n,3)%8);
+        let id = disk.decode_guid(changed)?;
+        test.equal(disk.encode_guid(id)?,changed);
+        // Keep large aligned images on edge inputs. Check the payload
+        // and the protective entry on small GPT images for other draws.
+        let full = n <= 8;
+        let at = if full { 2048 } else { 34 };
+        let length = if full { sectors+4096 } else { sectors+67 };
+        let entry = disk.Partition(1,disk.efi_type(),id,"EFI System",at,sectors,0);
+        let encoded = if full { disk.efi_disk(image,DISK_ID,id)? }
+            else { disk.build(512,length,DISK_ID,[disk.Volume(entry,image)])? };
+        let volume = disk.parse(encoded,512)?;
+        test.equal(disk.header(volume).sectors,length);
+        test.equal(disk.partitions(volume),[entry]);
+        let protection = disk.mbr(encoded,512)?;
+        test.equal(list_len(protection),1);
+        test.equal((protection[0].kind,protection[0].sectors),(238,length-1));
+        test.equal(disk.content(volume,1)?,image);
+        test.equal(disk.sectors(encoded,512,at,sectors)?,image);
+        test.expect(is_err(disk.sectors(encoded,512,length,1)),"read after disk end");
+        ok(())
+    })
 }
 
 fn test_disk_recovery() -> result<unit> {
@@ -83,7 +114,28 @@ fn test_disk_recovery() -> result<unit> {
     let second = disk.build(512, 128, DISK_ID, [disk.Volume(disk_boot(), b"first")])?;
     let mixed = b.patch(disk_in, [b.Patch(95 * 512, second[95 * 512..])])?;
     if is_ok(disk.parse(mixed, 512)) { return err("conflicting valid GPTs"); }
-    ok(())
+    trials(|n| {
+        let block = 512<<(draw(n,0)%4);
+        let source = disk_example(block)?;
+        let table = 16384;
+        let primary = 2*block;
+        let alternate = 127*block-table;
+        let position = draw(n,1)%table;
+        let change = 1<<(n%8);
+        let mut damaged = source;
+        let first = if n%2 == 0 { primary } else { alternate };
+        let last = if n%2 == 0 { alternate } else { primary };
+        damaged[first+position] ^= change;
+        let surviving = disk.parse(damaged,block)?;
+        let info = disk.header(surviving);
+        test.equal((info.primary,info.backup),(first != primary,first != alternate));
+        test.equal(disk.partitions(surviving),[disk_boot(),disk_data()]);
+        test.equal(disk.content(surviving,7)?[..6],b"second");
+        damaged[last+position] ^= change;
+        test.expect(is_err(disk.parse(damaged,block)),"both partition tables changed");
+        test.expect(disk.mbr(damaged,block)?[0].sectors == 127,"unrelated MBR changed");
+        ok(())
+    })
 }
 
 fn test_disk_reject_malformed() -> result<unit> {
@@ -117,7 +169,8 @@ fn test_disk_reject_malformed() -> result<unit> {
         let block = 513 + 2*(draw(n,0)%1792);
         test.expect(is_err(disk.parse(fs[..buf.len(fs)-drop],512)),"partial last sector");
         test.expect(is_err(disk.parse(fs,block)),"odd sector size");
-        let mut bad = part;
+        let mut bad = disk_boot();
+        test.equal(bad.kind,part.kind);
         bad.start = MAX_INT-n%16;
         bad.sectors = 17+draw(n,1)%64;
         test.expect(is_err(disk.build(512,128,DISK_ID,[disk.Volume(bad,b"x")])),"wrapped extent");
@@ -155,12 +208,14 @@ fn test_disk_gpt_metadata_with_valid_checksums() -> result<unit> {
     trials(|n| {
         let bad_label = b.uint(second+56,0xdc00+n%1024,2,true)?;
         let collision = b.uint(second+32,48+draw(n,0)%8,8,true)?;
-        for field in [bad_label,collision] {
-            test.expect(is_err(disk.parse(disk_changed(raw,field)?,512)),"bad checksummed entry");
+        let sample = disk_example(512)?;
+        let same_id = b.Patch(second+16,disk.encode_guid(DISK_BOOT)?);
+        for field in [bad_label,collision,same_id] {
+            test.expect(is_err(disk.parse(disk_changed(sample,field)?,512)),"bad checksummed entry");
         }
         // A valid change with the same checksums and missing backup must survive.
         let start = 56+draw(n,1)%30;
-        let updated = disk.parse(disk_changed(raw,b.uint(second+32,start,8,true)?)?,512)?;
+        let updated = disk.parse(disk_changed(sample,b.uint(second+32,start,8,true)?)?,512)?;
         test.equal((disk.header(updated).primary,disk.header(updated).backup),(true,false));
         let mut data = disk_data();
         data.start = start;
@@ -186,7 +241,35 @@ fn test_disk_legacy_mbr() -> result<unit> {
         b.uint(486, 5, 4, true)?, b.uint(490, 11, 4, true)?] {
         if is_ok(disk.mbr(b.patch(m, [bad])?, 512)) { return err("invalid MBR extent"); }
     }
-    ok(())
+    trials(|n| {
+        let sizes = [for i in 0..4 { 1+draw(n,i)%9 }];
+        let blocks = 1+sizes[0]+sizes[1]+sizes[2]+sizes[3];
+        let mut changes = [b.Patch(510,hex"55aa")];
+        let mut want = list<(int,int,int,int,bool)>();
+        let mut sector = 1;
+        for i in 0..4 {
+            let pos = 446+16*i;
+            let active = i == n%4;
+            push(changes,b.uint(pos,if active { 128 } else { 0 },1,true)?);
+            push(changes,b.uint(pos+4,12+i,1,true)?);
+            push(changes,b.uint(pos+8,sector,4,true)?);
+            push(changes,b.uint(pos+12,sizes[i],4,true)?);
+            push(want,(i+1,12+i,sector,sizes[i],active));
+            sector += sizes[i];
+        }
+        let table = b.build(512*blocks,0,changes)?;
+        let entries = disk.mbr(table,512)?;
+        test.equal(list_len(entries),4);
+        for i,item in entries {
+            test.equal((item.slot,item.kind,item.start,item.sectors,item.active),want[i]);
+        }
+        let index = 1+draw(n,4)%3;
+        let overlap = b.patch(table,[b.uint(454+16*index,entries[index].start-1,4,true)?])?;
+        test.expect(is_err(disk.mbr(overlap,512)),"adjacent extents overlap by one sector");
+        let long = b.patch(table,[b.uint(506,sizes[3]+1,4,true)?])?;
+        test.expect(is_err(disk.mbr(long,512)),"last partition exceeds disk");
+        ok(())
+    })
 }
 
 fn test_disk_generated_extents() -> result<unit> {

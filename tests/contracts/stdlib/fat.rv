@@ -4,6 +4,7 @@ use std buffer as b;
 use std bytes as buf;
 use std encoding;
 use std text;
+use std test;
 
 fn fat_files() -> list<fat.Source> {
     [
@@ -57,7 +58,33 @@ fn test_fat_widths_and_long_names() -> result<unit> {
             }
         } else if g.root_cluster != 0 || g.root_entries == 0 { return err("fixed root"); }
     }
-    ok(())
+    trials(|n| {
+        // Position the surrogate pair on either side of a 13-unit
+        // boundary, or split it across the two long-name records.
+        let stem = text.repeat("x",11+n%3)+"🌱"+int_text(draw(n,0));
+        let name = stem+".txt";
+        let data = encoding.u64_le(n);
+        let inputs = [fat.Source("DIR/"+name,false,data),fat.Source("DIR/"+stem+".bin",false,b"end")];
+        let (width,total) = if n == 0 { (32,67584) }
+            else if n == 1 { (16,8192) } else { (12,64) };
+        let hidden = draw(n,1)%4096;
+        let raw = fat.build(width,total,hidden,n&0xffffffff,"CHECK",inputs)?;
+        let volume = fat.parse(raw)?;
+        let geometry = fat.geometry(volume);
+        test.equal((geometry.bits,geometry.sectors,geometry.hidden),(width,total,hidden));
+        let listed = fat.list_dir(volume,"dir")?;
+        test.equal(list_len(listed),2);
+        test.equal(listed[0].name,name);
+        test.expect(listed[0].alias != listed[1].alias,"duplicate short names");
+        test.equal(fat.read(volume,"DIR/"+listed[0].alias)?,data);
+        test.equal(fat.read(volume,"dir/"+listed[1].alias)?,b"end");
+        let offset = draw(n,2)%9;
+        test.equal(fat.read_range(volume,"dir/"+name,offset,8-offset)?,data[offset..]);
+        let counts = fat.check(volume)?;
+        test.equal((counts.files,counts.directories,counts.bytes_used),(2,2,11));
+        test.equal((counts.free+counts.allocated,counts.lost,counts.bad),(geometry.clusters,0,0));
+        ok(())
+    })
 }
 
 fn test_fat_fragmented_and_broken_chains() -> result<unit> {
@@ -103,6 +130,20 @@ fn test_fat_fragmented_and_broken_chains() -> result<unit> {
         return err("inconsistent mirror");
     }
     trials(|n| {
+        // Rebuild on boundary inputs and a sample of later draws. Check
+        // both the original chain and one damaged link in both mirrors.
+        if n <= 2 || n%32 == 0 {
+            let serial = n%0x100000000;
+            let fresh = fat.build(16,8192,0,serial,"",[fat.Source("FIRST",false,content)])?;
+            let clean = fat.parse(fresh)?;
+            test.equal(fat.geometry(clean).serial,serial);
+            test.equal(fat.read(clean,"FIRST")?,content);
+            test.equal(fat.check(clean)?.allocated,3);
+            let link = [0,1,2,3,0xfff0,0xfff7,0xffff][draw(n,2)%7];
+            let bad = fat.parse(b.patch(fresh,[b.uint(table+6,link,2,true)?,
+                b.uint(other+6,link,2,true)?])?)?;
+            test.expect(is_err(fat.read(bad,"FIRST")) && is_err(fat.check(bad)),"damaged FAT16 link");
+        }
         let size = buf.len(content);
         let offset = n%(size+1);
         let count = draw(n,0)%(size-offset+1);
@@ -151,7 +192,27 @@ fn test_fat_directory_limits() -> result<unit> {
         is_ok(fat.build(12, 2880, 0, 0, "FILES", [fat.Source("dir", true, b"x")])) {
         return err("duplicate, invalid source or overfull FAT volume");
     }
-    ok(())
+    trials(|n| {
+        // Every short name consumes one slot. Two additional entries
+        // represent the directory itself and its parent.
+        let count = [13,14,15,29,30,31,1+draw(n,0)%40][n%7];
+        let rows = [for i in 0..count { fat.Source(f"LOGS/F{i}.BIN",false,encoding.u64_le(i)) }];
+        let volume = fat.parse(fat.build(12,96,0,n&0xffffffff,"LIMIT",rows)?)?;
+        let folder_entry = fat.stat(volume,"logs")?;
+        let clusters = fat.chain(volume,folder_entry.cluster)?;
+        test.equal(list_len(clusters),(2+count+15)/16);
+        let entries = fat.list_dir(volume,"logs")?;
+        test.equal(list_len(entries),count);
+        let index = draw(n,1)%count;
+        let selected = f"logs/f{index}.bin";
+        test.equal(entries[index].name,f"F{index}.BIN");
+        test.equal(fat.read(volume,selected)?,encoding.u64_le(index));
+        let offset = draw(n,2)%9;
+        test.equal(fat.read_range(volume,selected,offset,8-offset)?,encoding.u64_le(index)[offset..]);
+        test.expect(is_err(fat.read_range(volume,selected,offset,9-offset)),"past directory file");
+        test.expect(is_err(fat.read(volume,selected+"/more")),"file cannot be a parent");
+        ok(())
+    })
 }
 
 fn test_fat_corrupt_metadata() -> result<unit> {
@@ -180,8 +241,11 @@ fn test_fat_corrupt_metadata() -> result<unit> {
         return err("invalid writer geometry");
     }
     trials(|n| {
-        let cut = n%buf.len(raw);
-        if is_ok(fat.parse(raw[..cut])) { return err("partial FAT12 image accepted"); }
+        let sectors = 40+draw(n,1)%80;
+        let small = fat.build(12,sectors,0,0,"FILES",[fat.Source("My long name",false,b"ok")])?;
+        test.equal(fat.geometry(fat.parse(small)?).sectors,sectors);
+        let cut = n%buf.len(small);
+        if is_ok(fat.parse(small[..cut])) { return err("partial FAT12 image accepted"); }
         let offset = draw(n,0)%3;
         if fat.read_range(recovered,alias,offset,2-offset)? != b"ok"[offset..] ||
             is_ok(fat.read_range(recovered,alias,offset,3-offset)) ||
@@ -202,7 +266,28 @@ fn test_fat_active_copy() -> result<unit> {
         is_ok(fat.parse(b.patch(bytes_in, [b.uint(44, 0xffffffff, 4, true)?])?)) {
         return err("FAT32 active table or root");
     }
-    ok(())
+    // Build the large variants once. Break only the inactive copy, then
+    // select it separately to establish that it cannot be read.
+    let layout = fat.geometry(fat.parse(bytes_in)?);
+    let second = first+512*layout.fat_sectors;
+    let primary = b.patch(bytes_in,[b.uint(40,0x80,2,true)?,b.uint(second,0,4,true)?])?;
+    let broken_first = b.patch(other,[b.uint(40,0x80,2,true)?])?;
+    let broken_last = b.patch(primary,[b.uint(40,0x81,2,true)?])?;
+    trials(|n| {
+        let short = 65536-draw(n,2)%1024;
+        fat_failure(fat.build(32,short,0,1,"BOOT",[]),"volume cannot fit the selected FAT width")?;
+        let (valid,broken) = if n%2 == 0 { (primary,broken_last) } else { (other,broken_first) };
+        let volume = fat.parse(valid)?;
+        test.equal(fat.geometry(volume),layout);
+        test.equal(fat.read(volume,"BOOT")?,b"abc");
+        let start = draw(n,0)%4;
+        let count = draw(n,1)%(4-start);
+        let expected = b"abc";
+        test.equal(fat.read_range(volume,"boot",start,count)?,expected[start..start+count]);
+        test.expect(is_err(fat.read_range(volume,"BOOT",start,4-start)),"past selected copy");
+        test.expect(is_err(fat.parse(broken)),"used inactive copy after selecting a broken table");
+        ok(())
+    })
 }
 
 fn test_fat_generated_files_and_ranges() -> result<unit> {
@@ -257,11 +342,11 @@ fn test_fat_oem_names() -> result<unit> {
         "áíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐"+
         "└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀"+
         "αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u{a0}");
-    let base = fat.build(12,64,0,5,"",[fat.Source("AX.BY",false,b"first"),fat.Source("A.B",false,b"second")])?;
-    let g = fat.geometry(fat.parse(base)?);
-    let root = (g.reserved + g.copies * g.fat_sectors) * g.sector_size;
-    if list_len(table) != 128 || base[root..root+11] != b"AX      BY " { return err("short name fixture"); }
     trials(|n| {
+        let base = fat.build(12,64,0,n%0x100000000,"",[fat.Source("AX.BY",false,b"first"),fat.Source("A.B",false,b"second")])?;
+        let g = fat.geometry(fat.parse(base)?);
+        let root = (g.reserved + g.copies * g.fat_sectors) * g.sector_size;
+        if list_len(table) != 128 || base[root..root+11] != b"AX      BY " { return err("short name fixture"); }
         let mut patches = [b.Patch(root+1,hex"ff"),b.Patch(root+9,hex"ff"),
                            b.Patch(43,hex"58ff202020202020202020")];
         let shift = draw(n,0)%128;
@@ -343,11 +428,11 @@ fn test_fat_header_decisions() -> result<unit> {
 fn test_fat_fragmented_ranges() -> result<unit> {
     let head = b.fill(512,17)?;
     let mid = b.fill(512,34)?;
-    let base = fat.build(12,40,0,0,"",[fat.Source("LOG.BIN",false,b.fill(1536,0)?)])?;
-    let root = 3*512;
-    let start = 17*512;
-    if base[root..root+11] != b"LOG     BIN" { return err("fixed root position"); }
     trials(|n| {
+        let base = fat.build(12,40,0,n%0x100000000,"",[fat.Source("LOG.BIN",false,b.fill(1536,0)?)])?;
+        let root = 3*512;
+        let start = 17*512;
+        if base[root..root+11] != b"LOG     BIN" { return err("fixed root position"); }
         let tail = b.fill(1+n%512,51)?;
         let data = buf.join([head,mid,tail],b"");
         let size = buf.len(data);
@@ -378,13 +463,13 @@ fn test_fat_fragmented_ranges() -> result<unit> {
 
 fn test_fat_orphaned_names() -> result<unit> {
     let file = "Long name Ω.txt";
-    let base = fat.build(12,40,0,1,"",[fat.Source(file,false,b"data"),
-                                    fat.Source("TAIL",false,b"next")])?;
-    let root = 3*512;
-    let short = root+64;
-    let alias = fat.stat(fat.parse(base)?,file)?.alias;
-    if base[root]!=66 || base[root+32]!=1 || alias==file { return err("expected two name slots"); }
     trials(|n| {
+        let base = fat.build(12,40,0,n%0x100000000,"",[fat.Source(file,false,b"data"),
+                                        fat.Source("TAIL",false,b"next")])?;
+        let root = 3*512;
+        let short = root+64;
+        let alias = fat.stat(fat.parse(base)?,file)?.alias;
+        if base[root]!=66 || base[root+32]!=1 || alias==file { return err("expected two name slots"); }
         // Break one part of the long name. No damaged sequence may
         // rename the following entry or make the short name unreadable.
         let changes = [b.uint(root,229,1,true)?,b.uint(root+32,229,1,true)?,

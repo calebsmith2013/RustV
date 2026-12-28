@@ -157,9 +157,15 @@ Integrity	stdlib.physics	test_physics_joints	physics.connect physics.disconnect 
 Integrity	stdlib.physics	test_physics_symmetric	physics.contact physics.block physics.disc	Reverse a generated contact and move the shapes apart by its measured depth
 Limits	stdlib.physics	test_physics_capacity	physics.insert physics.remove physics.bodies physics.body physics.connect physics.disconnect physics.joints	Refill any unused body or joint slot and remove only the incident joint at capacity
 Input	stdlib.physics	test_physics_rejections	physics.insert physics.advance physics.connect	Reject invalid bodies, steps and joints
+Limits	stdlib.disk	test_disk_gpt_dimensions	disk.efi_disk disk.encode_guid disk.decode_guid disk.efi_type disk.build disk.parse disk.partitions disk.mbr disk.content disk.header disk.sectors	Reject a short final boot sector and compare the aligned payload to both partition and sector reads
+Integrity	stdlib.disk	test_disk_recovery	disk.build disk.parse disk.header disk.partitions disk.content disk.mbr	Damage one GPT array at a generated bit, check the surviving copy, then reject a matching change to the other
+Limits	stdlib.disk	test_disk_legacy_mbr	disk.mbr	Use all four slots up to the final sector, then reject a one-sector overlap and a one-sector overrun
 Input	stdlib.disk	test_disk_reject_malformed	disk.parse	Reject malformed partition data
 Integrity	stdlib.disk	test_disk_gpt_metadata_with_valid_checksums	disk.parse	Validate partition metadata even when checksums agree
 Input	stdlib.elf	test_elf_reject_corrupt_headers	elf.parse	Reject corrupt object headers before loading sections
+Integrity	stdlib.fat	test_fat_widths_and_long_names	fat.build fat.parse fat.geometry fat.list_dir fat.read fat.read_range fat.check	Split a surrogate pair across name records and preserve distinct aliases and allocation totals
+Limits	stdlib.fat	test_fat_directory_limits	fat.build fat.parse fat.stat fat.chain fat.list_dir fat.read fat.read_range	Count directory clusters from short-name slots and check reads at and beyond the file extent
+Integrity	stdlib.fat	test_fat_active_copy	fat.parse fat.geometry fat.read fat.read_range	Read through damage in an inactive FAT32 table and refuse the same bytes once that table is selected
 Input	stdlib.fat	test_fat_corrupt_metadata	fat.parse fat.read	Check damaged volume and directory metadata
 Integrity	stdlib.fat	test_fat_fragmented_and_broken_chains	fat.chain fat.read_range	Detect broken file chains during reads
 Input	stdlib.uefi	test_uefi_link_rejects_unsupported_input	uefi.link	Reject unsupported objects before creating a firmware image

@@ -1691,8 +1691,13 @@ The generated-only run previously missed version reporting, hex color
 parsing and FAT32 free-space hints. Keep `stdlib.cli` version messages
 bounded and verify the exact text before reporting. `stdlib.fat_info`
 links `_fsinfo` from `core/fat/fat.rv` so each draw can test full and nearly
-full layouts in 512 bytes. `stdlib.fat` checks the full volume and backup
-on fixed inputs. Keep the 40-sector FAT12 image for generated tests.
+full layouts in 512 bytes. In `test_fat_active_copy`, build the large FAT32
+images once and switch the selected table on each draw. Corrupt only
+the inactive copy, then select the damaged copy to verify rejection.
+`test_disk_recovery` changes corresponding bits in the two GPT
+arrays and checks each surviving copy before rejecting both. Run
+`python3 tools/contracts.py stdlib.disk stdlib.fat --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+Keep the 40-sector FAT12 image for generated tests.
 It has 23 data clusters after the reserved sector, two copies of the
 table and 14 root sectors. Exercise FAT32 boot errors on input zero
 to avoid building a large volume on every draw. Reproduce with

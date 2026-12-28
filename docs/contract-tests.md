@@ -1677,6 +1677,15 @@ links independently of the writer and compare reads across both breaks.
 They also fill the last cluster, add one excess byte, check the 255-unit
 UTF-16 name limit and damage long names next to a second file. A damaged
 name must leave both short names and file contents intact.
+In [disk tests](../tests/contracts/stdlib/disk.rv), check a generated
+partition ending at the last usable sector, an overlap and a one-sector
+overrun. The recovery test changes one bit of either GPT partition
+array before applying the same change to its mirror. The FAT tests
+split a Unicode character across two long-name records, read through a
+fragmented FAT16 chain and check both FAT32 table choices. In
+`test_fat_active_copy` use `--replay 0` for the first table and
+`--replay 1` for the second.
+
 The [FAT32 sector tests](../tests/contracts/stdlib/fat_info.rv) also check
 the free count, next available cluster, signatures and reserved bytes
 when the volume has one free cluster or none.
