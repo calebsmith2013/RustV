@@ -2322,3 +2322,68 @@ fn test_git_pack_streams() -> result<unit> {
         ok(())
     })
 }
+
+fn test_git_delta_sizes() -> result<unit> {
+    trials(|n| {
+        let value = 128+n%16000;
+        let some(groups) = bytes.from_octets([0,128 | (value&127),value>>7]) else {
+            return err("cannot encode delta size");
+        };
+        test.equal(_delta_size(groups,1,value),some((value,3)));
+        test.equal(_delta_size(groups,1,value-1),none::<(int,int)>());
+        test.equal(_delta_size(hex"80",0,9999),none::<(int,int)>());
+        test.equal(_delta_size(hex"80808080808080808000",0,9999),none::<(int,int)>());
+        let raw = encoding.bytes(text.repeat("ab",32768));
+        test.equal(_delta_part(raw,hex"80",0,65536),some((raw,1)));
+        test.equal(_delta_part(raw,hex"920102",0,2),some((b"ab",3)));
+        test.equal(_delta_part(raw,hex"81ff",0,65536),none::<(bytes,int)>());
+        test.equal(_delta_part(raw,hex"940102",0,2),none::<(bytes,int)>());
+        for cut in 0..8 {
+            let part = hex"ff00000000010000";
+            test.equal(_delta_part(raw,part[..cut],0,9),none::<(bytes,int)>());
+        }
+        ok(())
+    })
+}
+
+fn test_git_delta_application() -> result<unit> {
+    trials(|n| {
+        let label = encoding.bytes(int_text(n));
+        let len = bytes.len(label);
+        let some(prefix) = bytes.from_octets([6,6+len,0x91,3,3,len]) else {
+            return err("cannot encode literal size");
+        };
+        let delta = bytes.join([prefix,label,hex"9003"],b"");
+        let want = bytes.join([b"def",label,b"abc"],b"");
+        test.equal(_apply_delta(b"abcdef",delta,6+len),some(want));
+        test.equal(_apply_delta(b"abcdef",delta,5+len),none::<bytes>());
+        test.equal(_apply_delta(b"",hex"0000",0),some(b""));
+        for bad in [b"",hex"060000",hex"0500",hex"06039002",hex"06019002",
+                    hex"06030261",hex"0601026162",hex"060190",hex"06018107",hex"0601910601"] {
+            test.equal(_apply_delta(b"abcdef",bad,10),none::<bytes>());
+        }
+        ok(())
+    })
+}
+
+fn test_git_delta_offsets() -> result<unit> {
+    trials(|n| {
+        let offset = 140+n%64;
+        let some(distance) = bytes.from_octets([128,offset-140]) else {
+            return err("cannot encode backwards offset");
+        };
+        let wire = bytes.join([hex"63",distance,hex"7801ab01020304"],b"");
+        let table = _PackIndex(b"",0,0,offset+bytes.len(wire));
+        let entry = _pack_entry(table,offset,12,|at,len| none(),
+            |at,len| some(wire[at-offset..at-offset+len]),
+            |data,end,limit,cap| some((3,3,b"abc",0x01020304)));
+        test.equal(entry,some((6,b"abc",12)));
+        for invalid in [hex"63007801ff00000000",hex"63017801ff00000000",hex"7312"] {
+            let small = _PackIndex(b"",0,0,12+bytes.len(invalid));
+            test.equal(_pack_entry(small,12,12,|at,len| none(),
+                |at,len| some(invalid[at-12..at-12+len]),|data,end,limit,cap| none()),
+                none::<(int,bytes,int)>());
+        }
+        ok(())
+    })
+}
