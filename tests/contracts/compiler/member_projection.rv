@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_member_projection() -> result<unit> {
+    trials(|n| {
+        let id = n%2048+20;
+        let mut events = list<MemberAction>();
+        let ignore = |step: MemberAction| { test.expect(false,"unexpected graph operation"); 9 };
+        test.equal(member_projection(none(),none(),ignore),0);
+        test.equal(member_projection(some("Cell"),some(id),ignore),id);
+        test.equal(member_projection(some("?"),some(0),ignore),0);
+        test.equal(member_projection(some("?"),none(),|step| {
+            push(events,step);
+            7
+        }),7);
+        test.equal(member_projection(some("Cell"),none(),|step| {
+            push(events,step);
+            match step {
+                MemberAction::Matches { 1 }
+                MemberAction::Defer { 7 }
+                MemberAction::Store(value) { value }
+                MemberAction::Instantiate { id }
+            }
+        }),id);
+        test.equal(events,[MemberAction::Defer,MemberAction::Matches,MemberAction::Store(0),
+                           MemberAction::Instantiate,MemberAction::Store(id)]);
+        for count in [0,2] {
+            let mut history = list<MemberAction>();
+            test.equal(member_projection(some("Pair"),none(),|step| {
+                push(history,step);
+                count
+            }),0);
+            test.equal(history,[MemberAction::Matches]);
+        }
+        ok(())
+    })
+}
+
+fn test_member_bindings() -> result<unit> {
+    trials(|n| {
+        let owner = "Param"+int_text(n);
+        let id = n%1024+1;
+        let mut source = [("Extra",["send"]),("Value",["ord","eq"]),("Value",list<text>())];
+        let mut values = map<text,int>();
+        let mut parameters = list<(text,list<text>)>();
+        member_bindings(owner,|| list_pop(source),|step| {
+            match step {
+                MemberBinding::Allocate(name,bounds) {
+                    push(parameters,(name,bounds));
+                    id+list_len(parameters)
+                }
+                MemberBinding::Contains(name) { if is_some(map_get(values,name)) { 1 } else { 0 } }
+                MemberBinding::Save(name,value) { put(values,name,value); 0 }
+            }
+        });
+        test.equal(parameters,[(owner+"::Value",list<text>()),(owner+"::Value",["ord","eq"]),(owner+"::Extra",["send"])]);
+        test.equal(map_get(values,"Extra"),some(id+3));
+        test.equal(map_get(values,"Value"),some(0));
+        ok(())
+    })
+}
+
+fn test_projection_problem() -> result<unit> {
+    trials(|n| {
+        let owner = "T"+int_text(n);
+        let mut reads = list<int>();
+        test.equal(projection_problem(owner,"Item",none(),|value| { push(reads,value); value }),
+            some(ProjectionProblem::Unbound("associated type "+owner+"::Item needs Self or a bounded type parameter")));
+        test.equal(projection_problem(owner,"Item",some(0),|value| { push(reads,value); value }),
+            some(ProjectionProblem::Ambiguous("no unique associated type Item on "+owner)));
+        let id = n%1024+1;
+        test.equal(projection_problem(owner,"Item",some(id),|value| { push(reads,value); value }),none::<ProjectionProblem>());
+        test.equal(reads,[0,id]);
+        ok(())
+    })
+}

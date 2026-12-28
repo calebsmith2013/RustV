@@ -2541,3 +2541,6 @@ Integrity	compiler.trait_binding	test_receiver_slots	compiler.receiver_slots	Mat
 Integrity	compiler.trait_binding	test_apply_trait_slots	compiler.apply_trait_slots	Install associated types in declarations and check projections before trait arguments at a call.
 Integrity	compiler.generics	test_generic_close	compiler.generic_close compiler.after_arguments compiler.implementation_owner	Skip nested argument lists, result arrows and parenthesized expressions without crossing a shortened header.
 Integrity	compiler.generics	test_generic_header	compiler.generic_header	Identify only outer parameter names, dimensions, constraints and applied traits at their source positions.
+Integrity	compiler.member_projection	test_member_projection	compiler.member_projection	Use cached IDs before deferring or selecting a unique implementation and guard recursive projections.
+Integrity	compiler.member_projection	test_member_bindings	compiler.member_bindings	Preserve inherited member bounds and mark duplicate names as ambiguous.
+Integrity	compiler.member_projection	test_projection_problem	compiler.projection_problem	Distinguish an unbound owner from an ambiguous or missing associated type.

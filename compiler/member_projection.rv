@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The type graph owns the IDs. Zero is its unknown type. An entry
+// containing zero still shadows implementations during a recursive read.
+eq enum MemberAction { Defer, Matches, Store(int), Instantiate }
+
+// A cached member may be an explicit binding, a previous projection or
+// the recursion guard. A variable needs a deferred read. Only a unique
+// implementation may supply a concrete shape.
+fn member_projection(option<text> owner, option<int> cached, mut fn(MemberAction) -> int graph) -> int {
+    let some(name) = owner else { return 0; };
+    if let some(id) = cached { return id; }
+    if name=="?" { return graph(MemberAction::Defer); }
+    if graph(MemberAction::Matches)!=1 { return 0; }
+    graph(MemberAction::Store(0));
+    let value = graph(MemberAction::Instantiate);
+    graph(MemberAction::Store(value));
+    value
+}
+
+// Inherited declarations each receive their own type parameter. When
+// two contracts declare the same name the unqualified read is ambiguous.
+// Allocate even in that case to preserve the original graph numbering.
+eq enum MemberBinding { Allocate(text,list<text>), Contains(text), Save(text,int) }
+
+// Use the graph for duplicate detection, including earlier declarations
+// on the same receiver. Keep every bound on the allocated parameter.
+fn member_bindings(text receiver, mut fn() -> option<(text,list<text>)> next,
+                   mut fn(MemberBinding) -> int graph) {
+    while let some((name,bounds)) = next() {
+        let id = graph(MemberBinding::Allocate(receiver+"::"+name,bounds));
+        let value = if graph(MemberBinding::Contains(name))!=0 { 0 } else { id };
+        graph(MemberBinding::Save(name,value));
+    }
+}
+
+eq enum ProjectionProblem { Unbound(text), Ambiguous(text) }
+
+// A missing owner has a different diagnostic from a missing or
+// ambiguous member. Never create a graph entry for an unknown owner.
+fn projection_problem(text owner, text name, option<int> source,
+                      mut fn(int) -> int resolve) -> option<ProjectionProblem> {
+    let some(id) = source else {
+        return some(ProjectionProblem::Unbound("associated type "+owner+"::"+name+" needs Self or a bounded type parameter"));
+    };
+    if resolve(id)==0 {
+        return some(ProjectionProblem::Ambiguous("no unique associated type "+name+" on "+owner));
+    }
+    none()
+}

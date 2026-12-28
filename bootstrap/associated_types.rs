@@ -106,6 +106,19 @@ impl Types {
         check_associated(contract, required, supplied)
     }
 
+    #[cfg(rv_scanner)]
+    pub fn check_projection(&mut self, pos: usize, owner: &str, name: &str) {
+        use super::super::scanner::{rv_projection_problem, rv_ProjectionProblem as Problem};
+        let problem = rv_projection_problem(owner.into(), name.into(), self.active.get(owner).copied(),
+            |id| self.model.associated_type(&mut self.graph, pos, id, name));
+        match problem {
+            Some(Problem::v_Unbound(message)) => self.graph.note(pos, "E0223", message),
+            Some(Problem::v_Ambiguous(message)) => self.graph.note(pos, "E0220", message),
+            None => (),
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn check_projection(&mut self, pos: usize, owner: &str, name: &str) {
         let Some(&id) = self.active.get(owner) else {
             self.graph.note(
@@ -127,6 +140,30 @@ impl Types {
 }
 
 impl Model {
+    #[cfg(rv_scanner)]
+    pub(super) fn install_members(
+        &self, graph: &mut Graph, rules: &Rules, id: Id, name: &str, bounds: &[String],
+    ) {
+        use super::super::scanner::{rv_member_bindings, rv_MemberBinding as Binding, RvList};
+        if self.associated.is_empty() || bounds.is_empty() { return; }
+        let mut items = rules.parents.walk(bounds.iter().map(String::as_str))
+            .filter_map(|contract| self.associated.get(contract))
+            .flatten();
+        rv_member_bindings(name.into(),
+            || items.next().map(|(key, bounds)| (key.clone(), RvList::new(bounds.clone()))),
+            |step| match step {
+                Binding::v_Allocate(label, requirements) =>
+                    graph.parameter(&label, requirements.into_vec()),
+                Binding::v_Contains(key) => graph.associated.contains_key(&(id, key)) as u64,
+                Binding::v_Save(key, ty) => {
+                    graph.associated.insert((id, key), ty);
+                    UNKNOWN
+                }
+            },
+        );
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn install_members(
         &self,
         graph: &mut Graph,
@@ -153,6 +190,35 @@ impl Model {
         }
     }
 
+    #[cfg(rv_scanner)]
+    pub(super) fn associated_type(&self, graph: &mut Graph, pos: usize, source: Id, name: &str) -> Id {
+        use super::super::scanner::{rv_member_projection, rv_MemberAction as Action};
+        let key = (source, name.to_owned());
+        let cached = graph.associated.get(&key).copied();
+        let owner = graph.parts(source).map(|(kind, _)| kind.to_owned());
+        let mut selected = None;
+        rv_member_projection(owner.clone(), cached, |action| match action {
+            Action::v_Defer => graph.defer_read(pos, source, Read::Associated(name.to_owned())),
+            Action::v_Matches => {
+                let mut choices = owner.as_ref().and_then(|kind| self.implementations.get(kind))
+                    .into_iter().flat_map(|all| all.values())
+                    .filter_map(|data| data.associated.get(name).map(|shape| (data, shape)));
+                selected = choices.next();
+                selected.is_some() as u64 + choices.next().is_some() as u64
+            }
+            Action::v_Store(id) => {
+                graph.associated.insert(key.clone(), id);
+                UNKNOWN
+            }
+            Action::v_Instantiate => {
+                let (data, shape) = selected.expect("one associated type implementation");
+                let slots = super::trait_types::instance_slots(&data.target, source, graph, data.parameters);
+                shape.instance(graph, self, &slots)
+            }
+        })
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn associated_type(
         &self,
         graph: &mut Graph,
