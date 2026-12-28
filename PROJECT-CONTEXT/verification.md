@@ -1777,6 +1777,12 @@ CSV tab stops count printable scalars and fall back to bytes for one
 malformed field. Include the CSV suite to measure `_tab_width` and
 `_print_width` in `core/unicode/unicode_width.rv`.
 
+Run `python3 tools/contracts.py stdlib.cli --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+In `test_cli_paths_and_commands`, take the first input from
+`trial_inputs()` so a single replay still reads the host arguments
+and writes the version report. Keep `{name}` in the short help template
+to compare the display name with the one in the generated manual.
+
 For changes to `_take_value` or `_switches` in `core/cli/cli_parse.rv`,
 run `python3 tools/contracts.py stdlib.cli --stage 2 --cases 256 --seed 408618`.
 Check both `--key --quiet=value` and `--name --quiet` in the detached

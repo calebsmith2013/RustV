@@ -1686,6 +1686,12 @@ The tests compare complete diagnostics when an option is misspelled or
 belongs to a child command. They also try the suggested `--` escape and
 check that the parser returns the original filename.
 
+Run `python3 tools/contracts.py stdlib.cli --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+Try both `copy` and `cp` with a Unicode filename, a destination that
+starts with a dash after `--`, or conflicting file and standard input
+options. The tests check the parsed paths and make sure a hidden flag
+stays out of all five shell completion scripts.
+
 The [CLI tests](../tests/contracts/stdlib/cli.rv) also check how short
 and long help handle empty sections and an unmatched brace. They check
 the last available choice, report the full exit status and keep hidden
