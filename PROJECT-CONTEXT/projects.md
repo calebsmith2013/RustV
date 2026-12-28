@@ -291,9 +291,13 @@ The importer sends `emit-sync --for-cargo` only when staging ordinary RustV file
 
 ### Package imports
 
-`bootstrap/workspace.rs` assigns each canonical dependency its first route
-of manifest keys in sorted traversal order. The lock preserves old aliases
-unless the same key names different paths. `bootstrap/package_scope.rs`
+`bootstrap/workspace.rs` resolves canonical OS paths and walks dependencies
+in sorted order. `compiler/project_graph.rv` uses the first route assigned
+to each path to identify matching targets. Manifest keys cannot contain
+dots. Preserve short lock aliases unless one key names multiple targets.
+Check source ownership before counting unique files. A cycle takes priority
+over the depth and package limits. Run `python3 tools/contracts.py compiler.project_graph`
+and `python3 tests/compiler/projects.py build/rustv1`. `bootstrap/package_scope.rs`
 resolves named modules before record rules and binding. The compiler,
 editor and documentation index qualify only collisions. Explicit files
 are one package. Files without module headers retain global visibility

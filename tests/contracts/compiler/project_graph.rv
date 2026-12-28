@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_project_routes() -> result<unit> {
+    test.equal(project_bindings([]),[]);
+    let edges = [("","lib","lib"),("a","lib","a.lib"),("b","lib","lib"),("c","lib","c.lib"),
+                 ("a","b","b"),("","b","b"),("d","other","lib")];
+    test.equal(project_bindings(edges),["lib","a.lib","b.lib","c.lib","b","b","other"]);
+    trials(|n| {
+        let key = "data-"+int_text(n);
+        let first = project_route("",key);
+        test.equal(first,key);
+        let target = project_route("base",key);
+        test.equal(target,"base."+key);
+        let peer = "group."+int_text(n);
+        let repeated = [("base",key,target),(peer,key,target)];
+        test.equal(project_bindings(repeated),[key,key]);
+        let conflict = [("base",key,target),(peer,key,first)];
+        test.equal(project_bindings(conflict),[target,peer+"."+key]);
+        ok(())
+    })
+}
+
+fn test_project_walk() -> result<unit> {
+    let problem = "too many nested local dependencies";
+    test.equal(project_visit(false,63,255,|| []),ok(()));
+    test.equal(project_visit(false,64,255,|| []),err(problem));
+    test.equal(project_visit(false,63,256,|| []),err(problem));
+    test.equal(project_visit(true,64,256,|| ["app","a","b","a"]),
+               err("local dependency cycle: app -> a -> b -> a"));
+    test.equal(project_source_limit(1023,true),ok(()));
+    test.equal(project_source_limit(1024,true),err("a project supports up to 1024 sources including tests"));
+    trials(|n| {
+        let count = 1022+n%5;
+        let path = "src/雪-"+int_text(n)+".rv";
+        let origin = if n%2==0 { "" } else { "lib.other" };
+        test.equal(project_source(false,some("b"),origin,count,|| path),
+                   err("expected a regular source inside the package: "+path));
+        test.equal(project_source(true,some(origin),origin,count,|| path),ok(false));
+        test.equal(project_source(true,some("b"),origin,count,|| path),
+                   err("source belongs to two packages: "+path));
+        let added = project_source(true,none(),origin,count,|| path);
+        if count<1024 { test.equal(added,ok(true)); }
+        else { test.equal(added,err("a project supports up to 1024 sources")); }
+        test.equal(is_ok(project_source_limit(count,true)),is_ok(added));
+        ok(())
+    })
+}

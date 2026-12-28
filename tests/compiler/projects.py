@@ -61,6 +61,8 @@ with tempfile.TemporaryDirectory(prefix="RustV projects ") as tmp:
     assert run("run", cwd=sub) == "42"
     (work / "counter/RustV.toml").write_text('[dependencies]\nback = "../tea room"\n')
     run("check", root, error="cycle")
+    chain = [root.resolve(), (work / "counter").resolve(), root.resolve()]
+    run("sources", root, error="local dependency cycle: " + " -> ".join(map(str, chain)))
     for value, error in [
         ('name = "bad"', "duplicate"),
         ('entry = "../counter/lib.rv"', "relative"),
@@ -78,6 +80,17 @@ with tempfile.TemporaryDirectory(prefix="RustV projects ") as tmp:
     manifest.write_text("#" * 65536)
     assert run("sources", root).startswith("tea_room\n")
     manifest.write_text(original)
+    # Canonical aliases in an explicit source list count as one input.
+    limit = work / "source count"
+    limit.mkdir()
+    (limit / "main.rv").write_text("fn main() {}")
+    (limit / "part.rv").write_text("")
+    (limit / "src").mkdir()
+    (limit / "src/extra.rv").write_text("")
+    (limit / "RustV.toml").write_text(
+        '[package]\nsources=["part.rv","part.rv","src//extra.rv","src/./extra.rv"]\n')
+    listing = run("sources", limit)
+    assert listing.count("part.rv") == listing.count("extra.rv") == 1
     single = work / "plain"
     single.mkdir()
     (single / "main.rv").write_text('fn main() { print(tag()); }')

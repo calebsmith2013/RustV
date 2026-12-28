@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The native driver resolves file identities and follows edges in order.
+// Manifest keys cannot contain dots. The first route assigned to a
+// canonical target is therefore also a stable identity for that target.
+
+// Keep direct dependencies unqualified, including a second alias in the
+// root that resolves to an already known package.
+fn project_route(text origin, text key) -> text {
+    if origin=="" { return key; }
+    origin+"."+key
+}
+
+// Each edge carries the origin, local name and first route of its target.
+// Preserve the short spelling in old lockfiles when all uses of a key
+// refer to the same target. Qualify only ambiguous transitive aliases.
+fn project_bindings(list<(text,text,text)> edges) -> list<text> {
+    let mut first = map<text,text>();
+    let mut ambiguous = set<text>();
+    for (origin,key,target) in edges {
+        if let some(previous) = map_get(first,key) {
+            if previous!=target { set_insert(ambiguous,key); }
+        } else {
+            put(first,key,target);
+        }
+    }
+    let mut labels = list<text>();
+    for (origin,key,target) in edges {
+        let name = if set_contains(ambiguous,key) { project_route(origin,key) } else { key };
+        push(labels,name);
+    }
+    labels
+}
+
+// Diagnose the cycle before applying the two independent traversal limits.
+// Render native paths only when they appear in the error.
+fn project_visit(bool active, int depth, int packages, fn() -> list<text> cycle) -> result<unit> {
+    if active { return err("local dependency cycle: "+text_join(cycle()," -> ")); }
+    if depth>=64 || packages>=256 { return err("too many nested local dependencies"); }
+    ok(())
+}
+
+// Adding the same file twice in its own package is harmless, even at the
+// source limit. A second owner would break privacy and lock verification.
+fn project_source(bool regular, option<text> previous, text route, int count,
+                  fn() -> text path) -> result<bool> {
+    if !regular { return err("expected a regular source inside the package: "+path()); }
+    if let some(owner) = previous {
+        if owner!=route { return err("source belongs to two packages: "+path()); }
+        return ok(false);
+    }
+    project_source_limit(count,false)?;
+    ok(true)
+}
+
+// Count unique sources, including dependency files and any extra test files.
+fn project_source_limit(int count, bool testing) -> result<unit> {
+    if count<1024 { return ok(()); }
+    let suffix = if testing { " including tests" } else { "" };
+    err("a project supports up to 1024 sources"+suffix)
+}

@@ -16,6 +16,7 @@ pub(super) use group::Group;
 pub(super) mod tree;
 
 const MANIFEST: &str = "RustV.toml";
+#[cfg(not(rv_scanner))]
 const LIMIT: usize = 1024;
 
 #[derive(Default)]
@@ -336,6 +337,23 @@ struct Graph {
 }
 
 impl Graph {
+    // Keep paths in the driver. RustV sees the canonical target's first
+    // route and returns one label per edge in the original traversal order.
+    #[cfg(rv_scanner)]
+    fn bindings(&self) -> BTreeMap<String, PathBuf> {
+        let mut paths = Vec::new();
+        let mut edges = Vec::new();
+        for (from, entries) in &self.edges {
+            for (name, path) in entries {
+                paths.push(path);
+                edges.push((self.routes[from].clone(), name.clone(), self.routes[path].clone()));
+            }
+        }
+        let names = super::scanner::rv_project_bindings(super::scanner::RvList::new(edges));
+        names.into_vec().into_iter().zip(paths.into_iter().cloned()).collect()
+    }
+
+    #[cfg(not(rv_scanner))]
     fn bindings(&self) -> BTreeMap<String, PathBuf> {
         let mut by_name = BTreeMap::<&str, BTreeSet<&PathBuf>>::new();
         for edges in self.edges.values() {
@@ -360,45 +378,61 @@ impl Graph {
 
     fn add(&mut self, path: PathBuf, base: &Path, owner: &Path) -> Result<()> {
         let id = canonical(&path)?;
-        if !id.starts_with(base) || !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
-            return Err(format!(
-                "expected a regular source inside the package: {}",
-                path.display()
-            ));
-        }
         let route = &self.routes[owner];
-        if self.sources.contains(&id) && self.packages.owner(&id) != route {
-            return Err(format!(
-                "source belongs to two packages: {}",
-                path.display()
-            ));
+        let regular = id.starts_with(base) && path.symlink_metadata().is_ok_and(|m| m.is_file());
+        let previous = self.sources.contains(&id).then(|| self.packages.owner(&id));
+        #[cfg(rv_scanner)]
+        if !super::scanner::rv_project_source(
+            regular, previous.map(str::to_owned), route.clone(), self.files.len() as u64,
+            || path.display().to_string(),
+        )? {
+            return Ok(());
+        }
+        #[cfg(not(rv_scanner))]
+        {
+            if !regular {
+                return Err(format!(
+                    "expected a regular source inside the package: {}",
+                    path.display()
+                ));
+            }
+            if let Some(old) = previous {
+                if old != route {
+                    return Err(format!("source belongs to two packages: {}", path.display()));
+                }
+                return Ok(());
+            }
+            if self.files.len() >= LIMIT {
+                return Err(format!("a project supports up to {LIMIT} sources"));
+            }
         }
         if !route.is_empty() {
             self.dependencies.insert(id.clone());
             self.packages.owners.insert(id.clone(), route.clone());
         }
-        if self.sources.insert(id) {
-            if self.files.len() >= LIMIT {
-                return Err(format!("a project supports up to {LIMIT} sources"));
-            }
-            self.files.push(path);
-        }
+        self.sources.insert(id);
+        self.files.push(path);
         Ok(())
     }
 
     fn visit(&mut self, root: &Path, candidate: Option<&Path>) -> Result<(String, PathBuf, usize)> {
         let id = canonical(root)?;
-        if self.active.contains(&id) {
-            let mut chain: Vec<_> = self
-                .active
-                .iter()
-                .map(|p| p.display().to_string())
-                .collect();
-            chain.push(id.display().to_string());
-            return Err(format!("local dependency cycle: {}", chain.join(" -> ")));
-        }
-        if self.active.len() >= 64 || self.seen.len() >= 256 {
-            return Err("too many nested local dependencies".into());
+        let active = self.active.contains(&id);
+        let cycle = || self.active.iter().chain(std::iter::once(&id))
+            .map(|p| p.display().to_string()).collect::<Vec<_>>();
+        #[cfg(rv_scanner)]
+        super::scanner::rv_project_visit(
+            active, self.active.len() as u64, self.seen.len() as u64,
+            || super::scanner::RvList::new(cycle()),
+        )?;
+        #[cfg(not(rv_scanner))]
+        {
+            if active {
+                return Err(format!("local dependency cycle: {}", cycle().join(" -> ")));
+            }
+            if self.active.len() >= 64 || self.seen.len() >= 256 {
+                return Err("too many nested local dependencies".into());
+            }
         }
         self.active.push(id.clone());
         self.routes.entry(id.clone()).or_default();
@@ -471,6 +505,9 @@ impl Graph {
                 .insert(dep.clone(), target.clone());
             let origin = self.routes[&id].clone();
             let route = self.routes.entry(target.clone()).or_insert_with(|| {
+                #[cfg(rv_scanner)]
+                { super::scanner::rv_project_route(origin.clone(), dep.clone()) }
+                #[cfg(not(rv_scanner))]
                 if origin.is_empty() {
                     dep.clone()
                 } else {
@@ -530,6 +567,9 @@ impl Project {
         let mut result = Vec::new();
         for path in paths {
             if seen.insert(canonical(&path)?) {
+                #[cfg(rv_scanner)]
+                super::scanner::rv_project_source_limit((seen.len() - 1) as u64, true)?;
+                #[cfg(not(rv_scanner))]
                 if seen.len() > LIMIT {
                     return Err(format!(
                         "a project supports up to {LIMIT} sources including tests"
