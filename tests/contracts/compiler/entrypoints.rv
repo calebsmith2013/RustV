@@ -122,6 +122,23 @@ fn test_compiler_native_imports() -> result<unit> {
     }
     trials(|n| {
         let local = commands[n%list_len(commands)];
+        // A provider supplied by the service kit uses workers even when
+        // the source for that module has already been embedded.
+        let provider = ["crypto","vault","mysql","postgres","mssql"][n%5];
+        let imported = (provider,n%2==0);
+        let with_services = program_options(17);
+        let plain_kit = program_options(0);
+        let (code,provider_path,provider_only) = native_headers(with_services,[imported],false,false);
+        test.equal((code,provider_path,provider_only),("#![forbid(unsafe_code)]\nuse rustv_std::prelude::parallel::*;\n","",true));
+        let (other,_,included) = native_headers(plain_kit,[imported],false,false);
+        test.equal(included,n%2==0);
+        test.equal(text_contains(other,"parallel::"),!included);
+        let remote = if n%3==0 { "lfs" } else { "git" };
+        for pair in [[imported,(remote,false)],[(remote,false),imported]] {
+            let (provider_header,path,available) = native_headers(with_services,pair,false,false);
+            test.equal((provider_header,available),(code,false));
+            test.equal(text_contains(path,"async fn rv_sdk_path()"),remote=="lfs");
+        }
         test.expect(command_module(local) && !command_module("vault"),"command classification");
         let excluded = "vault";
         for child in [0,3] {

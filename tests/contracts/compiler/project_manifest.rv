@@ -78,7 +78,20 @@ fn test_project_manifest_paths() -> result<unit> {
                err("local dependencies need a path"));
     let bad = manifest_tree([root,deps,lib,manifest_value(2,"git","bad")])?;
     test.equal(project_manifest(bad,manifest_quote),err("unknown dependency key \"git\". Expected path"));
-    ok(())
+    trials(|n| {
+        let width = [1,95,96,97,1+draw(n,0)%128][n%5];
+        let key = utf8.repeat("a",width);
+        test.equal(_manifest_name(key),width<=96);
+        let dir = "雪/"+int_text(n);
+        let path = dir+"/src.rv";
+        test.expect(_manifest_relative(path) && _manifest_parts(path),"relative source path");
+        test.expect(!_manifest_relative("/"+path) && !_manifest_parts(dir+"/../a"),"nonlocal path");
+        test.equal(_manifest_source(manifest_value(0,"",path),"file",".rv")?,path);
+        test.expect(is_err(_manifest_string(manifest_value(0,"",path+"\0"),"file")),"NUL in a field");
+        let spec = manifest_tree([root,deps,lib,manifest_value(2,"path",dir)])?;
+        test.equal(project_manifest(spec,manifest_quote)?,"dependency\0lib\0path\0"+dir+"\0");
+        ok(())
+    })
 }
 
 fn test_project_manifest_workspace() -> result<unit> {
@@ -101,7 +114,16 @@ fn test_project_manifest_workspace() -> result<unit> {
         let group_fields = project_manifest(manifest_tree(nodes)?,manifest_quote);
         test.equal(is_ok(group_fields),count>0 && count<=256);
     }
-    ok(())
+    trials(|n| {
+        let dir = "group_"+int_text(n)+"/雪";
+        let tree = manifest_tree([root,group,members,manifest_value(2,"",dir)])?;
+        test.equal(_manifest_members(tree,1,manifest_quote)?,["member",dir]);
+        test.equal(project_manifest(tree,manifest_quote)?,"member\0"+dir+"\0");
+        let invalid = manifest_tree([root,group,members,manifest_value(2,"",dir+"/..")])?;
+        test.expect(is_err(_manifest_members(invalid,1,manifest_quote)),"member leaves its directory");
+        test.expect(is_err(project_manifest(invalid,manifest_quote)),"invalid member was emitted");
+        ok(())
+    })
 }
 
 fn test_manifest_tree_limits() -> result<unit> {
@@ -369,7 +391,19 @@ fn test_program_manifest_rejections() -> result<unit> {
     test.equal(_manifest_host(manifest_tree([root,group,row,name,host,flag])?,2),err("deny-warnings needs a boolean"));
     let off = ManifestNode(2,"deny-warnings",ManifestKind::Boolean,"false");
     test.equal(_manifest_host(manifest_tree([root,group,row,name,host,off])?,2)?,["host","app.rs"]);
-    ok(())
+    trials(|n| {
+        let suffix = n%12;
+        let prefix = if n%2==0 { "com" } else { "lpt" };
+        let key = prefix+int_text(suffix);
+        let reserved = suffix>=1 && suffix<=9;
+        test.equal(_manifest_device(key),reserved);
+        let item = manifest_value(2,"name",utf8.upper(key));
+        let file = "host"+int_text(n)+".rs";
+        let model = manifest_tree([root,group,row,item,manifest_value(2,"rust-host",file)])?;
+        test.equal(_manifest_host(model,2)?,["host",file]);
+        test.equal(is_err(program_manifest(model,manifest_quote)),reserved);
+        ok(())
+    })
 }
 
 fn test_project_manifest_archive() -> result<unit> {

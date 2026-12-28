@@ -23,7 +23,23 @@ fn test_borrowed_view_reads() -> result<unit> {
                     "evaluate computed view");
         test.expect(is_none(read_value(read_operation(reader, 1), reader, [view], "")), "missing offset");
     }
-    ok(())
+    trials(|n| {
+        let name = "p_offset" + int_text(n);
+        let variable = ReadToken("offset",name,false,false,false,"");
+        for kind in ["byte","scalar"] {
+            let reader = "rustv_modules::text::rv_view_"+kind;
+            let args = [view,comma,variable];
+            let expected = "rustv_modules::text::View::read_"+kind+"(&p_value,"+name+")";
+            test.equal(read_value(read_operation(reader,2),reader,args,name),some(expected));
+            for count in [0,1,3,MAX_INT] {
+                test.equal(read_value(read_operation(reader,count),reader,args,name),none());
+            }
+            let op = read_operation(reader,2);
+            test.equal(read_value(op,reader,[..args,open,close],name+"()"),none());
+            test.equal(read_value(op,reader,[view,open,close,comma,variable],name),none());
+        }
+        ok(())
+    })
 }
 
 fn test_compiler_view_offsets() -> result<unit> {

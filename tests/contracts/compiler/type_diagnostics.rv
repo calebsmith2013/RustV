@@ -28,7 +28,24 @@ fn test_compiler_type_spelling() -> result<unit> {
     test.equal(conflict_labels((1,2),(3,4),|i| some(int_text(i)),|i| "x"),("1","2"));
     test.equal(conflict_labels((1,2),(1,2),|i| none(),|i| type_outline("fn",i)),
         ("fn(…) -> …","fn(…) -> …"));
-    ok(())
+    trials(|n| {
+        let name = "T"+int_text(n);
+        let label = "option<"+name+">";
+        test.equal(type_spelling("option",[name]),label);
+        test.equal(type_outline("tuple",n),"tuple with "+int_text(n)+" elements");
+        let shape = |i| if i==1 { ("option",1) } else { (name,0) };
+        for budget in [0,1,2,3] {
+            let printed = display_type(1,budget,|i| i,shape,|id,k| {
+                test.equal((id,k),(1,0));
+                2
+            });
+            test.equal(printed,if budget<2 { none() } else { some(label) });
+        }
+        let fallback = conflict_labels((1,2),(3,4),
+            |i| if i==2 || i==4 { none() } else { some(name) },|i| type_outline("tuple",n));
+        test.equal(fallback,(name,"tuple with "+int_text(n)+" elements"));
+        ok(())
+    })
 }
 
 fn test_compiler_type_difference() -> result<unit> {

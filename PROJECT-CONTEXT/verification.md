@@ -2875,6 +2875,15 @@ table and the field count because aliases share a positional slot.
 Keep truncated comparisons in `trials` so the out-of-range returns
 are exercised with generated inputs.
 
+Compare compiler references against the trial hits of the same case.
+A hit from a fixed example or a different test can hide a missing trial.
+Run `python3 tools/contracts.py compiler --stage 2 --cases 256 --seed 1643137 --measure-stdlib --timeout 1800 --report build/contracts/compiler-only.json`.
+For a smaller replay use `compiler.headers compiler.literals compiler.syntax`.
+A function header has length parameter owner zero. The byte escape test
+checks the ASCII cutoff at 127 and the pattern tests straddle depth 96.
+Use `compiler.entrypoints` to check both orders of a service import and
+a module that requires the full SDK, with the provider present or absent.
+
 Run `python3 tools/contracts.py compiler.transfers compiler.reads --seed 961711 --cases 1024`
 and `python3 tests/stages/value_transfers.py`. The return and last-input scans
 in `compiler/transfers.rv` include a token at distance 64. The local-list

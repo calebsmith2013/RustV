@@ -160,6 +160,12 @@ fn test_compiler_nested_exits() -> result<unit> {
         test.equal(flow_fallthrough([block, kind, stop, close, close]), [4]);
     }
     trials(|n| {
+        let depth = n%24;
+        let mut nested = [block,FlowAction::Repeat];
+        for i in 0..depth { push(nested,block); }
+        push(nested,FlowAction::BreakLoop);
+        for i in 0..depth+2 { push(nested,close); }
+        test.equal(flow_fallthrough(nested),[2*depth+4]);
         let size = n % 32 + 1;
         let mut rules = [for i in 1..size {
             LayoutRule(i - 1, i, [])
@@ -219,7 +225,22 @@ fn test_compiler_shared_layout_targets() -> result<unit> {
     let duplicate = solve_layout(1, 2, [LayoutRule(0, 1, []), LayoutRule(0, 1, []), LayoutRule(0, 2, [0])]);
     test.equal(duplicate.active, [true, true]);
     test.equal(list_len(duplicate.cycle), 0);
-    ok(())
+    trials(|n| {
+        let width = 1+n%32;
+        let mut rows = list<LayoutRule>();
+        for i in 0..width {
+            push(rows,LayoutRule(i,width,[]));
+            push(rows,LayoutRule(i,width,[]));
+        }
+        // Multiple paths to the same completed node do not make a cycle.
+        test.equal(layout_cycle(width+1,rows,[0;2*width]),list<int>());
+        let mut gates = [LayoutRule(0,1,[]),LayoutRule(0,1,[])];
+        for slot in 1..width { push(gates,LayoutRule(0,slot+1,[slot-1])); }
+        let solved = solve_layout(1,width,gates);
+        test.equal(solved.active,[true;width]);
+        test.equal(solved.cycle,list<int>());
+        ok(())
+    })
 }
 
 fn test_compiler_scalar_wrapper() -> result<unit> {

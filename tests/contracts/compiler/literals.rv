@@ -19,6 +19,8 @@ fn test_compiler_integer_literals() -> result<unit> {
         else { return err("overflow by one"); };
     trials(|n| {
         let spelling = int_text(n);
+        let kind = ["i8","i16","i32","i64","u8","u16","u32","int"][n%8];
+        test.expect(integer_type(kind) && !integer_type(kind+"x"+spelling),"complete integer suffix");
         let size = text.byte_len(spelling);
         for literal in [spelling, f"0x{n:x}", f"0b{n:b}", f"0o{n:o}"] {
             let Magnitude::Number(value) = parse_magnitude(literal, n) else { return err("exact limit"); };
@@ -216,6 +218,12 @@ fn test_compiler_escape_context() -> result<unit> {
         test.expect(is_err(format_tail(invalid, false)), "format style");
     }
     trials(|n| {
+        let quoted = "\"雪"+int_text(n)+"\"";
+        let source = encoding.bytes("f\"{ "+quoted+" }\"");
+        let spans = nested_strings(source,1);
+        test.equal(list_len(spans),1);
+        test.equal((spans[0].start,spans[0].end),(4,4+text.byte_len(quoted)));
+        test.equal(list_len(nested_strings(source,0)),0);
         let Escape::Value(saved) = escape_step(Escape::Value(n % 128), 256)? else {
             return err("completed escape");
         };
@@ -252,6 +260,23 @@ fn test_compiler_literal_suffixes() -> result<unit> {
     test.equal(list_len(inner), 1);
     test.equal((inner[0].start, inner[0].end), (7, 16));
     trials(|n| {
+        let value = n%256;
+        let digits = "0123456789abcdef";
+        let Escape::Low(high) = escape_step(Escape::High,text_byte_at(digits,value/16))?
+            else { return err("first hex digit"); };
+        test.equal(high,value/16);
+        let decoded = escape_step(Escape::Low(high),text_byte_at(digits,value%16));
+        if value<128 {
+            let Escape::Value(octet) = decoded? else { return err("second hex digit"); };
+            test.equal(octet,value);
+        } else {
+            test.expect(is_err(decoded),"accepted a non-ASCII hex escape");
+        }
+        let Magnitude::Overflow = parse_magnitude(int_text(n)+"1",n)
+            else { return err("excess final digit"); };
+        let source = encoding.bytes("f\"{ f\"{ \""+int_text(n)+"\" }\" }\"");
+        test.equal(list_len(nested_strings(source,1)),0);
+        test.equal(list_len(nested_strings(source,2)),1);
         let width = int_text(1 + n % 1024);
         let precision = "." + int_text(n % 21);
         for tail in ["", precision + "e", precision + "E", precision + "%"] {
@@ -276,6 +301,16 @@ fn test_compiler_escape_delimiters() -> result<unit> {
     trials(|n| {
         let prefix = "// 雪" + int_text(n) + "\n";
         let start = text.byte_len(prefix);
+        let (code,want) = [(110,10),(114,13),(116,9),(48,0),(34,34),(92,92)][n%6];
+        let Escape::Value(decoded) = escape_step(Escape::Start,code)?
+            else { return err("incomplete escape"); };
+        test.equal(decoded,want);
+        let body = "call(\"雪}:"+int_text(n)+"\")";
+        let field = encoding.bytes(prefix+body+":04}");
+        let colon = start+text.byte_len(body);
+        test.equal(interpolation_end(field,start),some((colon+3,some(colon))));
+        test.equal(interpolation_end(field[..colon+3],start),none());
+        test.equal(list_len(nested_strings(field,2)),0);
         let count = draw(n, 1) % 35;
         let raw = encoding.bytes(prefix + "\"é" + text.repeat("\\", count) + "\"!");
         let spans = scan_tokens(raw);

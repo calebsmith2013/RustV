@@ -43,6 +43,9 @@ fn test_compiler_type_tokens() -> result<unit> {
     }
     trials(|n| {
         let name = "item_" + int_text(n);
+        let spec = parse_type_parameters([name,",","const","N",">"],0,"A",false,false,false,[]);
+        test.equal((spec.names,spec.next,spec.error),(["rv_"+name,"rv_N"],5,""));
+        test.equal(tuple_type([name]),"("+name+",)");
         test.equal(type_name_at([name], 0).code, name);
         let bad = int_text(n);
         let invalid = type_name_at(["Row", bad, name], 1);
@@ -178,6 +181,13 @@ fn test_compiler_nested_type_grammar() -> result<unit> {
                   "list", "<", "(", "int", ",", "text", ")", ">", "items", ")"];
     test.equal(signature_layout(params, 0, list_len(params)).names, ["pair", "items"]);
     trials(|n| {
+        let label = "T"+int_text(n);
+        let declared = parse_type_parameters([label,",",">"],0,"Row",false,false,false,[]);
+        test.equal((declared.names,declared.next,declared.error),(["rv_"+label],3,""));
+        let input = ["list","<","(","int",",","int",")",">",label,")"];
+        test.equal(signature_layout(input,0,list_len(input)).names,[label]);
+        let init = ["f","(",label,",","x",")",",","y"];
+        test.equal(default_end(init,0,list_len(init)),6);
         let k = n % (list_len(callback) + 1);
         let partial = parse_type(callback[..k], 0, std, packages, aliases, n % 2 == 0, false, 0);
         test.expect(partial.next <= k, "callback parser advanced past EOF");
@@ -322,6 +332,10 @@ fn test_compiler_malformed_generics_and_callbacks() -> result<unit> {
         let at = n % 11;
         let prefix = [";"; at];
         let ty = "Value" + int_text(n);
+        let incomplete = [..prefix,"fn","(","}",")"];
+        let rejected = parse_signature(incomplete,at,[],[],aliases,false,false);
+        test.expect(rejected.output.error!="" && rejected.output.next==at+3,"callback error offset");
+        test.equal(signature_layout([..prefix,";","int",ty,")"],at,at+4).count,0);
         // Do not consume the following bound or accept a duplicate
         // whose first occurrence had a different kind.
         let duplicate = [..prefix, "const", ty, ",", ty, ":", "eq", ">"];
@@ -354,6 +368,14 @@ fn test_compiler_module_type_edges() -> result<unit> {
     test.equal((missing.output.next, missing.output.error), (2, "unexpected end of file"));
     trials(|n| {
         let name = "Row" + int_text(n);
+        let at = n%9;
+        let prefix = [";";at];
+        let arguments = [..prefix,name,"<","y",",","other"];
+        test.equal(default_end(arguments,at,list_len(arguments)),at+3);
+        let short = parse_signature([..prefix,")","-"],at,[],[],aliases,false,false);
+        test.equal((short.output.next,short.output.error),(at+2,"unexpected end of file"));
+        let ty = parse_type([..prefix,"int"],at,[],[],aliases,false,false,97);
+        test.equal((ty.next,ty.error),(at+1,"type nesting exceeds 96 levels"));
         let depth = n % 9;
         let mut tokens = [":", name];
         for _ in 0..depth { push(tokens, "<"); push(tokens, "Box"); }

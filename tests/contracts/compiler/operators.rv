@@ -60,6 +60,10 @@ fn test_compiler_operator_order() -> result<unit> {
     test.expect(plan_operation(Opcode::Equal, false, true, false).rule == OperandRule::Same, "tag equality");
     test.expect(plan_operation(Opcode::Add, false, false, false).rule == OperandRule::Sum, "addition");
     trials(|n| {
+        let selected = n%list_len(ops);
+        let scalar = draw(n,0)%2==0;
+        test.equal(binary_operator(ops[selected]),levels[selected]);
+        test.equal(plan_operation(ops[selected],true,false,scalar).snapshot,!scalar);
         let count = n % 30;
         let priorities = [for i in 0..count { draw(n, i) % 9 + 1 }];
         let order = reductions(priorities);
@@ -272,6 +276,14 @@ fn test_compiler_operator_tokens() -> result<unit> {
     }
     test.expect(!assignment_at(["x","&=","y"],0), "scanner splits mask assignments");
     return trials(|n| {
+        let mask_index = draw(n,3)%3;
+        let mask = ["&","|","^"][mask_index];
+        let bit = bit_update(operator_chars(mask),assign,empty);
+        test.expect(bit==some((ops[5+mask_index],2)),"split mask update");
+        let offset = n%11;
+        let input = [..[";";offset],"x",mask,"=","y"];
+        test.expect(assignment_at(input,offset),"missing split assignment");
+        test.expect(!assignment_at(input[..offset+2],offset),"missing mask delimiter");
         let index = n % list_len(names);
         let name = names[index];
         let suffix = if draw(n, 0) % 2 == 0 { "let" } else { "lets" };

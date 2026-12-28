@@ -578,6 +578,12 @@ outcomes. It lists functions with gaps even if fixed examples reached
 those paths. Open the same report in Test Lab and choose **Review trial
 gaps** in the compiler section to see the missed locations.
 
+Every compiler case includes generated inputs. For example, run
+`python3 tools/contracts.py compiler.headers compiler.literals compiler.syntax --seed 1643137 --cases 256`
+to check header recovery, byte escapes and pattern depth. The tests check
+the value returned on success and the position or diagnostic on refusal.
+Use `--replay` with the reported input to repeat the same checks.
+
 The compiler group includes the [native adapter generator](../tools/native/README.md).
 Run `python3 tools/contracts.py compiler.native_builder --stage 2 --cases 256`
 to focus on its source transformations. The tests check byte offsets around

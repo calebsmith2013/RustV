@@ -53,6 +53,9 @@ fn test_compiler_primary() -> result<unit> {
     trials(|n| {
         let raw = sample_bytes(n, n % 30);
         let hex = encoding.hex(raw);
+        let token = "\"" + hex + "\"";
+        test.equal(literal_code(["if",token],1,token,"==",false),token);
+        test.equal(literal_code(["if",token],1,token,"==",true),"String::from("+token+")");
         let some(code) = byte_expression("\"" + hex + "\"", true, false) else { return err("hex spelling"); };
         test.equal(text.byte_len(code), text.byte_len("std::sync::Arc::<[u8]>::from(&b\"\"[..])") + 4 * (n % 30));
         test.expect(is_none(byte_expression("\"" + hex + "0\"", true, false)), "half byte");
@@ -120,6 +123,10 @@ fn test_compiler_records() -> result<unit> {
     test.equal(source_unit(0, "", [], []), "mod source_0 { use super::*;\n\n}\n");
     trials(|n| {
         let id = "X" + int_text(n);
+        let declaration = ["struct",id,"(","list","<","int",">","x",",","text","y",")",";"];
+        let end = n%(list_len(declaration)+1);
+        let layout = if end==list_len(declaration) { some([7,10]) } else { none() };
+        test.equal(record_layout(declaration[..end]),layout);
         let restricted = n % 2 == 0;
         test.equal(render_sdk_alias(id, "-"), "pub type " + id + " = rv_" + id + ";\n");
         test.equal(render_sdk_alias(id, "T=text"), "pub type " + id + "<T> = rv_" + id + "<T>;\n");
@@ -192,6 +199,9 @@ fn test_compiler_literal_and_pattern_heads() -> result<unit> {
     trials(|n| {
         let literal = "\"" + int_text(n) + "\"";
         test.equal(byte_expression(literal, false, true), some("rustv_modules::native::literal(" + literal + ".as_bytes())"));
+        let parsed = parse_pattern_head([literal],0,n%97,false,false,false);
+        let PatternHead::Literal = parsed.form else { return err("literal pattern"); };
+        test.equal(parsed.next,1);
         let Primary::Code(value) = parse_primary([literal], 0, false, false, false).form
         else {
             return err("string");
@@ -285,7 +295,28 @@ fn test_compiler_expression_disambiguation() -> result<unit> {
     }
     let record = render_record("R", "", false, false, "", "", [], [], []);
     test.expect(text_contains(record, "pub async fn rv_R()"), "async constructor");
-    ok(())
+    trials(|n| {
+        let offset = n%16;
+        let pad = [";";offset];
+        let name = "A"+int_text(n);
+        let number = int_text(draw(n,0));
+        let assignment = [..pad,name,"[",number,"]",".","field","^","=",number];
+        test.expect(assignment_at(assignment,offset),"split update");
+        test.expect(!assignment_at(assignment[..offset+7],offset),"missing equals");
+        let collection = [..pad,"<","list","<",name,">",">","["];
+        test.expect(collection_at(collection,offset,true),"typed collection");
+        test.expect(!collection_at(collection[..offset+6],offset,true),"missing list opener");
+        let quoted = "\""+name+"\"";
+        test.equal(literal_code(["+",quoted,"=="],1,quoted,"==",false),"String::from("+quoted+")");
+        let value = parse_primary([..pad,number],offset,false,false,false);
+        let Primary::Number = value.form else { return err("numeric primary"); };
+        test.equal(value.next,offset+1);
+        test.equal(record_layout(["struct",name,"(","int","x",")",";"]),some([4]));
+        test.equal(record_layout(["struct",name,"(","int","x",")"]),none());
+        let output = render_record(name,"",false,false,"","",[],[],[]);
+        test.expect(text_contains(output,"pub async fn rv_"+name+"()"),"constructor spelling");
+        ok(())
+    })
 }
 
 fn test_compiler_keyword_positions() -> result<unit> {
@@ -308,7 +339,27 @@ fn test_compiler_keyword_positions() -> result<unit> {
     let PatternHead::Failure(message) = parse_pattern_head(["_"], 0, 97, false, false, false).form
         else { return err("pattern too deep"); };
     test.equal(message, "pattern nesting exceeds 96 levels");
-    ok(())
+    trials(|n| {
+        let at = n%32;
+        let pad = [";";at];
+        let bare = parse_statement([..pad,"return",";"],at,false);
+        let Statement::Return(has_value) = bare.form else { return err("bare return"); };
+        test.equal((has_value,bare.next),(false,at+2));
+        let expression = parse_primary([..pad,"if"],at,false,false,false);
+        let Primary::Conditional = expression.form else { return err("if at offset"); };
+        test.equal(expression.next,at+1);
+        for depth in [95,96,97,n] {
+            let item = parse_pattern_head([..pad,"_"],at,depth,false,false,false);
+            test.equal(item.next,at+1);
+            if depth<=96 {
+                let PatternHead::Any = item.form else { return err("valid pattern depth"); };
+            } else {
+                let PatternHead::Failure(why) = item.form else { return err("deep pattern accepted"); };
+                test.equal(why,"pattern nesting exceeds 96 levels");
+            }
+        }
+        ok(())
+    })
 }
 
 fn test_compiler_enum_shapes() -> result<unit> {

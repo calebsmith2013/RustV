@@ -52,6 +52,9 @@ fn test_compiler_unification() -> result<unit> {
     test.equal(list_len(cycle.conflicts), 1);
     test.equal(cycle.links, identity);
     trials(|n| {
+        let target = 3+n%3;
+        let verdict = [BindingCheck::Recursive,BindingCheck::Valid,BindingCheck::Opaque][target-3];
+        test.expect(can_bind_type(terms,parts,identity,1,target)==verdict,"binding through a list slot");
         let size = n % 129;
         let conflicts = [for i in 0..size { TypeEdge(2, 3, Projection::Direct) }];
         let answer = infer_types(terms, parts, conflicts);
@@ -106,6 +109,9 @@ fn test_compiler_shared_graphs() -> result<unit> {
         let ids = [for i in 0..list_len(terms) {
             i
         }];
+        let pair_index = n%2;
+        test.equal(projected_type(terms[left],parts,Projection::Tuple(pair_index)),left-2);
+        test.equal(projected_type(terms[left],parts,Projection::Tuple(2)),0);
         test.expect(can_bind_type(terms, parts, ids, 1, left) == BindingCheck::Recursive, "nested cycle");
         test.expect(can_bind_type(terms, parts, ids, 1, right) == BindingCheck::Valid, "valid nested tuple");
         let mut hidden = parts;
@@ -153,6 +159,15 @@ fn test_compiler_solver_edges() -> result<unit> {
     let ready = infer_types(terms, parts, [TypeEdge(2, 7, Projection::Tuple(0))]);
     test.equal((ready.links[2], list_len(ready.waiting)), (5, 0));
     trials(|n| {
+        let variable = 1+n%4;
+        test.expect(can_bind_type(terms,parts,ids,variable,7)==BindingCheck::Valid,"tuple binding");
+        let batch = [TypeEdge(7,8,Projection::Direct),TypeEdge(5,variable,Projection::Direct)];
+        let solved = infer_types(terms,parts,batch);
+        test.equal(list_len(solved.conflicts),1);
+        test.equal(solved.conflicts[0].edge,0);
+        for slot in 1..5 {
+            test.equal(type_root(solved.links,slot),if slot==variable { 5 } else { slot });
+        }
         let items = [0, n, 23];
         let list_type = TypeTerm(TypeKind::List, 1, 1);
         test.equal(projected_type(bytes_type, [], Projection::Item(n)), n);

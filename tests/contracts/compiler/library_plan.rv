@@ -36,12 +36,15 @@ fn test_library_layout() -> result<unit> {
     trials(|n| {
         let index = n%9999+1;
         let folder = library_folder(index);
+        let license = "License-"+folder+".txt";
+        test.expect(library_notice(license),"include the packaged license");
+        test.expect(!library_notice(folder+"-"+license),"foreign notice prefix");
         test.equal(utf8.byte_len(folder),8);
         test.expect(utf8.ends_with(folder,int_text(index)),folder);
-        let plan = LibraryPlan("lib",some("1.0.3"),"lib.rv",["a.rv","b.rv"],["é.txt"],["COPYING"],[("dep",folder)]);
+        let plan = LibraryPlan("lib",some("1.0.3"),"lib.rv",["a.rv","b.rv"],["é.txt"],[license],[("dep",folder)]);
         test.equal(library_manifest(plan,archive_string),"[package]\nname = \"lib\"\nversion = \"1.0.3\"\n"+
             "entry = \"lib.rv\"\nsources = [\"a.rv\", \"b.rv\"]\nassets = [\"é.txt\"]\n"+
-            "licenses = [\"COPYING\"]\n\n[dependencies]\n\"dep\" = \"../"+folder+"\"\n");
+            "licenses = [\""+license+"\"]\n\n[dependencies]\n\"dep\" = \"../"+folder+"\"\n");
         ok(())
     })
 }

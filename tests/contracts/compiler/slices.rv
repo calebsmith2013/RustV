@@ -19,7 +19,22 @@ fn test_borrowed_text_ranges() -> result<unit> {
     let input = [words, open, end, close];
     test.equal(read_slice(input, empty, [end]), some("String::as_str(RvList::element_ref(&p_words,p_end))"));
     test.expect(is_none(read_slice([words, open, end], empty, empty)), "incomplete subscript");
-    ok(())
+    trials(|n| {
+        let local = n%2 == 0;
+        let place = "p_words"+int_text(n);
+        let list = ReadToken("words",place,true,true,local,"");
+        let index = ReadToken(int_text(n),"",false,false,false,int_text(n)+"u64");
+        let receiver = [list,open,index,close];
+        let method = if local { "slice_ref" } else { "element_ref" };
+        let text = "String::as_str(RvList::"+method+"(&"+place+","+int_text(n)+"u64))";
+        test.equal(read_slice(receiver,[index],[end]),some(text));
+        for stop in [2,3] {
+            test.equal(read_slice(receiver[..stop],[index],[end]),none());
+        }
+        test.equal(read_slice(receiver,call,[end]),none());
+        test.equal(read_slice(receiver,[index],call),none());
+        ok(())
+    })
 }
 
 fn test_generated_borrowed_ranges() -> result<unit> {

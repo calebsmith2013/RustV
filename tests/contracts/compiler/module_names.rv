@@ -38,7 +38,23 @@ fn test_local_spans() -> result<unit> {
     }
     test.equal(module_display("no prefix"), "no prefix");
     test.equal(module_display("__rv_local_bad __rv_local_1_a_x"), "__rv_local_bad a.x");
-    ok(())
+    trials(|n| {
+        let module = "雪"+int_text(n);
+        let len = utf8.byte_len(module);
+        let prefix = "__rv_local_";
+        let label = int_text(len)+"_";
+        let text = prefix+label+module+"_open";
+        let start = utf8.byte_len(prefix);
+        let first = start+utf8.byte_len(label);
+        test.equal(module_span(text,start),some((first,first+len)));
+        test.equal(module_display(text),module+".open");
+        for width in [len-1,len+1,MAX_INT] {
+            let bad = prefix+int_text(width)+"_"+module+"_open";
+            test.equal(module_span(bad,start),none());
+            test.equal(module_display(bad),bad);
+        }
+        ok(())
+    })
 }
 
 fn test_local_names() -> result<unit> {

@@ -14,6 +14,12 @@ fn test_compiler_trait_interfaces() -> result<unit> {
     test.equal(projection_type(["Item"], "T", 0).code, "rv_T::rv_Item");
     test.expect(projection_type([], "Self", 0).error != "", "missing associated name");
     trials(|n| {
+        let field = "Item"+int_text(n);
+        let owner = if n%2==0 { "Self" } else { "T"+int_text(draw(n,0)) };
+        let qualifier = if owner=="Self" { owner } else { "rv_"+owner };
+        let projected = projection_type(["::",field],owner,1);
+        test.equal((projected.code,projected.next,projected.error),(qualifier+"::rv_"+field,2,""));
+        test.expect(projection_type([field],owner,1).error!="","absent associated type");
         let count = n % 19;
         let names = [for i in 0..count { "Item" + int_text(i) }];
         test.equal(check_associated("Row", names, names).message, "");
@@ -49,6 +55,15 @@ fn test_compiler_generic_constraints() -> result<unit> {
     let BoundRule::Reject(_) = bound_rule("f64", "ord", false, false) else { return err("ordered float"); };
     let BoundRule::Accept = bound_rule("text", "add", false, false) else { return err("text addition"); };
     trials(|n| {
+        let key = "T"+int_text(n);
+        let pos = n%12;
+        let list = [..[";";pos],"integer","+","send"];
+        let bounds = parse_bounds(list,pos,key,false,[]);
+        test.equal((bounds.code,bounds.next,bounds.error),(" + RvInteger + Send + Sync + 'static",pos+3,""));
+        test.expect(parse_bounds(list[..pos+2],pos,key,false,[]).error!="","missing right bound");
+        let required = ["number","ord","hash","eq"][draw(n,0)%4];
+        let BoundProof::Implied = bound_proof("integer",required) else { return err("integer constraint"); };
+        test.equal(parameter_problem(key,["integer"],required),"");
         let size = n % 15 + 1;
         let mut parents = [for i in 0..size { if i == 0 { list<int>() } else { [i - 1] } }];
         let masks = [for i in 0..size { 1 << i }];
@@ -157,6 +172,12 @@ fn test_compiler_inherited_requirements() -> result<unit> {
         };
     }
     trials(|n| {
+        let label = "id"+int_text(n);
+        let expected = [Requirement(label,[],false)];
+        let supplied = [Requirement(label,["x"],false)];
+        test.equal(check_contract("Key",expected,supplied).message,"method Key."+label+" expects 0 arguments");
+        let (from,to) = [("integer","number"),("float","add"),("hash","eq")][n%3];
+        let BoundProof::Implied = bound_proof(from,to) else { return err("inherited requirement"); };
         // The final node cannot run until both branches of the diamond
         // have propagated the common parent and their distinct masks.
         let (masks, cycle) = inherited_bounds([[], [0], [0], [1, 2]], [n, 1, 2, 4]);

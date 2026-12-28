@@ -39,6 +39,18 @@ fn test_compiler_borrowed_reads() -> result<unit> {
                some("String::as_str(&p_s).lines().map(str::to_owned)"));
     test.expect(is_none(read_text_loop("rustv_modules::text::rv_lines", binding_tokens(["i"]))), "mutable input");
     trials(|n| {
+        let place = "p_word" + int_text(n);
+        let local = n%2 == 0;
+        let single = [ReadToken("word",place,!local,true,local,"")];
+        let element = if local { "slice_ref" } else { "element_ref" };
+        let index = int_text(n) + "u64";
+        test.equal(read_list(local,place,index),"RvList::"+element+"(&"+place+","+index+")");
+        let borrowed = "String::as_str(&"+place+")";
+        test.equal(read_piece(false,single,0,1),some(borrowed));
+        test.equal(read_buffer(false,"rustv_modules::text::rv_byte_len",single),
+                   some("("+borrowed+".len() as u64)"));
+        let lines = read_text_loop("rustv_modules::text::rv_iter_lines",single);
+        test.equal(lines,if local { none() } else { some(borrowed+".lines().map(str::to_owned)") });
         let end = n % 7;
         let partial = tokens[..end];
         test.expect(read_end(partial, 0, end) <= end && read_comma(partial, 0, end) <= end, "end of read");
@@ -60,6 +72,8 @@ fn test_compiler_joins_and_comparisons() -> result<unit> {
     test.expect(is_none(read_join([])), "empty operands");
     test.equal(read_join(binding_tokens(["s", ",", "\"-\""])), some("RvList::<String>::as_slice(&p_s).join(\"-\")"));
     trials(|n| {
+        let numeral = int_text(n);
+        test.expect(read_literal(numeral) && !read_literal("x"+numeral),"literal versus identifier");
         let count = n % 67;
         let mut words = ["["];
         for i in 0..count {
@@ -151,6 +165,11 @@ fn test_compiler_transfer_limits() -> result<unit> {
     test.equal(final_input(body, 7, 1), 11);
     test.equal(final_input(body, 7, 6), 0);
     trials(|n| {
+        for stale in [list_len(target),MAX_INT - n%3] {
+            test.equal(return_end(target,stale,true,|s| false),0);
+            test.equal(local_list(target,0,stale),0);
+            test.equal(local_list(target,stale,0),0);
+        }
         let stop = n % (list_len(target) + 1);
         test.equal(rebind_argument(target[..stop], 0), if stop == list_len(target) { 2 } else { 0 });
         let op = ["{", "@{", "}", "|", "||"][n % 5];
@@ -246,6 +265,11 @@ fn test_compiler_read_targets() -> result<unit> {
     test.equal(read_text_loop(text_mod + "iter_words", single), some(borrowed + ".split_whitespace().map(str::to_owned)"));
     trials(|n| {
         let value = int_text(n);
+        let projected = binding_tokens(["s",".",value,",","i"]);
+        test.equal(read_join(projected),
+                   some("RvList::<String>::as_slice(&p_s."+value+").join(String::as_str(&p_i))"));
+        test.equal(read_pair(true,"rv_list_get",projected,"p_i"),
+                   some("RvRead::rv_list_get(&p_s."+value+",p_i)"));
         let tokens = binding_tokens(["s", ".", value]);
         test.equal(read_field("p_s", tokens, 1, 3), some("p_s." + value));
         test.equal(read_reference(tokens, 0, 3), some("&p_s." + value));
@@ -312,7 +336,27 @@ fn test_compiler_comparison_neighbors() -> result<unit> {
         let start = list_len(prefix);
         test.equal(read_comparison(words, start, start + 1, |i| words[i] == "s"), valid);
     }
-    ok(())
+    trials(|n| {
+        let offset = n%19;
+        let local = "v"+int_text(n);
+        let op = ["==","!=","<",">"][draw(n,0)%4];
+        let before = [";";offset];
+        let file = [..before,"if",local,op,"other","{"];
+        // Only ask for the other operand's binding, in source coordinates.
+        for bound in [true,false] {
+            test.equal(read_comparison(file,offset+1,offset+2,|i| {
+                test.equal(i,offset+3);
+                bound
+            }),bound);
+            test.equal(read_comparison(file,offset+3,offset+4,|i| {
+                test.equal(i,offset+1);
+                bound
+            }),bound);
+        }
+        let computed = [..before,"if",local,op,"other","(",")","{"];
+        test.expect(!read_comparison(computed,offset+1,offset+2,|i| true),"call as a neighbor");
+        ok(())
+    })
 }
 
 fn test_compiler_unsafe_reads_keep_snapshot() -> result<unit> {
@@ -334,7 +378,24 @@ fn test_compiler_unsafe_reads_keep_snapshot() -> result<unit> {
     test.equal(read_pair(true, "rv_text_byte_at", binding_tokens(["]", ",", "0"]), "0"), none());
     test.equal(read_pair(false, "rv_list_contains", right, "x"), none());
     test.expect(!read_comparison(["(", "value", "==", "unknown", ")"], 1, 2, |i| false), "unbound word");
-    ok(())
+    trials(|n| {
+        let call = "produce" + int_text(n);
+        let args = [call,"(",int_text(draw(n,0)),")"];
+        let expr = binding_tokens(args);
+        let pair = binding_tokens(["s",",",..args]);
+        let lookup = binding_tokens(["s","[",..args,"]"]);
+        test.expect(!read_offset(expr,0,4),"borrowed a computed offset");
+        test.equal(read_reference(lookup,0,list_len(lookup)),none());
+        test.equal(read_text_loop("rustv_modules::text::rv_iter_words",expr),none());
+        test.equal(read_json("get",pair,2),none());
+        test.equal(read_join(pair),none());
+        test.equal(read_piece(n%2==0,expr,0,4),none());
+        test.equal(read_buffer(false,"rv_text_contains",pair),none());
+        test.equal(read_pair(true,"rv_list_get",pair,call+"()"),none());
+        let other = ["return","s","==",..args,";"];
+        test.expect(!read_comparison(other,1,2,|i| false),"computed comparison operand");
+        ok(())
+    })
 }
 
 fn test_compiler_rejects_incomplete_moves() -> result<unit> {
@@ -360,6 +421,11 @@ fn test_compiler_rejects_incomplete_moves() -> result<unit> {
         for stop in at..list_len(append) {
             test.equal(final_input(append[..stop], at, 0), 0);
         }
+        let returned = [..prefix,"tools",".","put","(",name,")",";","}"];
+        for stop in at..list_len(returned) {
+            test.equal(return_end(returned[..stop],at,true,|s| s=="tools"),0);
+        }
+        test.equal(return_end(returned,at,true,|s| s=="tools"),at+6);
         test.equal(rebind_argument(update, at), at + 6);
         test.equal(final_input(append, at, 0), at + 4);
         let mut used = append;
@@ -423,6 +489,12 @@ fn test_compiler_read_cutoffs() -> result<unit> {
             let changed = [..pieces[..first],..value,..pieces[last..],..end];
             test.equal(read_join(binding_tokens(changed)),none());
         }
+        let key = "k"+int_text(at);
+        let member = binding_tokens(["s",",","s",".",key]);
+        test.equal(read_json("get",member,2),
+                   some("rustv_modules::json::Value::get(&p_s, String::as_str(&p_s.p_"+key+")).cloned()"));
+        test.equal(read_json("get",member[..4],2),none());
+        test.equal(rebind_argument(["s","=",key,";"],0),0);
         let computed = [..pieces,"]",",","s",".","sep","(",")"];
         test.equal(read_join(binding_tokens(computed)),none());
         ok(())

@@ -74,7 +74,21 @@ fn test_project_entry_order() -> result<unit> {
     for name in ["test.rv","a.Test.rv","a_test.rv.bak",".test","a.test.RV"] {
         test.expect(!project_test_file(name),name);
     }
-    ok(())
+    trials(|n| {
+        let name = "suite_雪"+int_text(n);
+        let file = name+if n%2==0 { "_test.rv" } else { ".test.rv" };
+        test.expect(project_test_file(file) && !project_test_file(file+".bak"),"exact test suffix");
+        let first = draw(n,0)%5;
+        let mut seen = list<text>();
+        let result = project_entry(|path| {
+            push(seen,path);
+            list_len(seen)>first
+        });
+        let stop = if first<4 { first+1 } else { 4 };
+        test.equal(seen,candidates[..stop]);
+        test.equal(result,if first<4 { some(candidates[first]) } else { none() });
+        ok(())
+    })
 }
 
 fn test_project_repository_boundary() -> result<unit> {

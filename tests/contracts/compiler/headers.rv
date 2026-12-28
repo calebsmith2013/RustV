@@ -76,6 +76,10 @@ fn test_compiler_lengths() -> result<unit> {
     test.equal(length_uses(["Row", "<", "int", ",", "_", ">"], |key| some(1)), list<(int, int)>());
     test.expect(!decimal_length("") && !decimal_length("1_0"), "nondecimal length");
     trials(|n| {
+        let depth = 1+n%24;
+        let group = [..["{";depth],..["}";depth],";"];
+        test.equal(length_scope(group,0),2*depth-1);
+        test.equal(length_scope(group[..2*depth-1],0),2*depth-1);
         test.equal(decimal_length(int_text(n)), n <= 0xffffffff);
         let input = header_noise(n);
         let size = list_len(input);
@@ -109,6 +113,10 @@ fn test_compiler_defaults_and_predicates() -> result<unit> {
     test.expect(where_clauses(header[..10])[0].error != "", "empty predicate");
     test.expect(where_predicates(header, 1, 7, 15).error != "", "non-generic header");
     trials(|n| {
+        let extra = n%16;
+        let nested_bound = [..["<";extra],"T",..[">";extra],",","U"];
+        test.equal(bound_end(nested_bound,0,list_len(nested_bound)),2*extra+1);
+        test.equal(bound_end(nested_bound,0,MAX_INT),list_len(nested_bound));
         let words = header_noise(n);
         let end = list_len(words);
         if end > 0 {
@@ -139,6 +147,8 @@ fn test_compiler_diagnostic_positions() -> result<unit> {
     let Recovery::Remove(start, stop) = recovery_plan(broken, 0, 5, 4, false) else { return err("unused"); };
     test.equal((start, stop), (1, 5));
     trials(|n| {
+        let word = ["let","continue","return","spawn"][n%4];
+        test.expect(statement_start(word) && !statement_start(word+int_text(n)),"keyword suffix");
         let mut input = ["{"];
         list_extend(input, header_noise(n));
         let end = list_len(input);
@@ -171,6 +181,15 @@ fn test_compiler_header_recovery() -> result<unit> {
     trials(|n| {
         let first = "T" + int_text(n);
         let name = "V" + int_text(n);
+        let declared = ["fn",first,"<","const",name,">","(",")","{","}"];
+        let ok(params) = length_parameters(declared) else { return err("function length parameter"); };
+        test.equal(list_len(params),1);
+        test.equal((params[0].owner,params[0].name,params[0].slot),(0,4,0));
+        let condition = ["while",name,"||",name,"{","}"];
+        test.equal(flow_warnings(condition),[(1,5)]);
+        let invalid = ["{","let",name,"=",";",name,";","}"];
+        let Recovery::Body = recovery_plan(invalid,0,7,4,false)
+            else { return err("removed a binding needed later"); };
         let header = ["<", first, ",", name, ">", "where", first, ":", "eq", ",", name, ":", "send", "{"];
         let clause = where_predicates(header, 0, 5, 13);
         test.equal(clause.error, "");
@@ -216,7 +235,27 @@ fn test_compiler_partial_headers_and_recovery() -> result<unit> {
     else {
         return err("incomplete binding");
     };
-    ok(())
+    trials(|n| {
+        let name = "T"+int_text(n);
+        let depth = 1+n%16;
+        let row = ["{",name,..["(";depth],"int",..[")";depth],"}"];
+        let close = list_len(row)-2;
+        let cut = 3+draw(n,0)%(close-2);
+        for (stop,want) in [(cut,cut),(close,close),(close+2,close)] {
+            let variants = variant_spans(row[..stop],0);
+            test.equal(list_len(variants),1);
+            test.equal((variants[0].name,variants[0].close),(1,want));
+        }
+        let bad = ["fn","f","<","const",name,":","int",">","(",")","{","}"];
+        test.expect(is_err(length_parameters(bad)),"annotated length parameter");
+        let unfinished = where_predicates(["<",name,">","where",name,":"],0,3,6);
+        test.expect(unfinished.error!="" && unfinished.end<=6,"missing predicate");
+        let broken = ["{","let","mut",name,"=",";","return","0",";","}"];
+        let Recovery::Remove(a,b) = recovery_plan(broken,0,9,5,false)
+            else { return err("unused mutable declaration"); };
+        test.equal((a,b),(1,6));
+        ok(())
+    })
 }
 
 fn test_compiler_nested_header_delimiters() -> result<unit> {
@@ -235,5 +274,29 @@ fn test_compiler_nested_header_delimiters() -> result<unit> {
     let Recovery::Remove(a, b) = recovery_plan(["{", "f", "(", ")", ";", "}"], 0, 5, 2, false)
         else { return err("bad expression"); };
     test.equal((a, b), (1, 5));
-    ok(())
+    trials(|n| {
+        let name = "R"+int_text(n);
+        let count = 1+n%16;
+        let mut array = ["array","<"];
+        for i in 0..count { list_extend(array,["map","<","int",","]); }
+        push(array,"text");
+        list_extend(array,[">";count]);
+        push(array,",");
+        let value = list_len(array);
+        list_extend(array,[int_text(n),">",";"]);
+        test.equal(array_lengths(array),[(value,value+1)]);
+        test.equal(after_arguments(array,1,list_len(array)),value+2);
+        let item = ["trait",name,"{","fn","f","(",")","{","}","}"];
+        test.equal(definition_ranges(item),[(1,9)]);
+        let nested_impl = ["impl","<","const",name,">","Row","<",name,">","{","}"];
+        let ok(lengths) = length_parameters(nested_impl) else { return err("nested length"); };
+        test.equal(list_len(lengths),1);
+        test.equal((lengths[0].name,lengths[0].slot),(3,0));
+        let body = ["{",name,"(",")",";","}"];
+        test.equal(flow_warnings(body),list<(int,int)>());
+        let Recovery::Remove(first,last) = recovery_plan(body,0,5,2,false)
+            else { return err("bad call"); };
+        test.equal((first,last),(1,5));
+        ok(())
+    })
 }

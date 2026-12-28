@@ -25,7 +25,29 @@ fn test_deferred_chains() -> result<unit> {
         test.equal(retry.changed,last);
         test.equal(retry.pending,[0,1]);
     }
-    ok(())
+    trials(|n| {
+        // Equal source positions visit the field before its projection.
+        // Only blocked fields survive, even at the last position.
+        let count = 1+n%32;
+        let start = MAX_INT-(count-1);
+        let resolved = draw(n,0)%count;
+        let mut visited = list<(int,option<int>)>();
+        let result = deferred_reads(count,count,|i| start+i,|i| start+i,|edge,field| {
+            push(visited,(edge,field));
+            if field==some(resolved) { return ReadProgress::Resolved; }
+            ReadProgress::Blocked
+        });
+        test.equal(list_len(visited),2*count);
+        let mut pending = list<int>();
+        for i in 0..count {
+            test.equal(visited[2*i],(start+i,some(i)));
+            test.equal(visited[2*i+1],(start+i,none::<int>()));
+            if i!=resolved { push(pending,i); }
+        }
+        test.equal(result.pending,pending);
+        test.expect(result.changed,"a field resolved");
+        ok(())
+    })
 }
 
 fn test_deferred_order() -> result<unit> {

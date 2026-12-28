@@ -46,6 +46,8 @@ fn test_compiler_callbacks() -> result<unit> {
                 "named callback");
     test.expect(!callback_once(["{", "f", "\"{f}\"", "}"], 0, 1, "f"), "formatted use");
     trials(|n| {
+        let item = "T"+int_text(n);
+        test.equal(closure_input("list","",[item],false),"RvList<"+item+">");
         let count = n % 12;
         let mut words = ["{"];
         for i in 0..count { push(words, "x"); }
@@ -158,6 +160,18 @@ fn test_compiler_callbacks_and_fallbacks() -> result<unit> {
         "Box::pin(rustv_std::trace::located(&__RUSTV_SITES[6], T::__defaults_rv_f::<X>(x,y))).await");
     trials(|n| {
         let id = "T" + int_text(n);
+        let field = "apply"+int_text(n);
+        let at = n%12;
+        let options = [..[contract;at],direct];
+        let MethodChoice::Use(selected) = select_method(false,false,options)
+            else { return err("concrete callback not selected"); };
+        test.equal(selected,at);
+        test.expect(callback_value([field],0,true,false,false),"callback value");
+        test.expect(callback_once(["{",field,"}"],0,1,field),"single callback");
+        let MethodInput::Opaque = method_input(call,n) else { return err("invented argument type"); };
+        let some(plan) = check_method(call,2,true,false,true) else { return err("two arguments"); };
+        test.expect(is_none(check_method(call,3+at,true,false,true)),"accepted excess arguments");
+        test.equal(method_expression(plan,id,field,"","x,y","",0),id+"::__defaults_rv_"+field+"(x,y)");
         for (name, target) in [("set", "RvSet"), ("box", "RvBox"), ("option", "Option")] {
             let actual = closure_input(name, "", [id], false);
             test.equal(actual, target + "<" + id + ">");
@@ -188,6 +202,10 @@ fn test_compiler_callback_sources() -> result<unit> {
     }
     trials(|n| {
         let name = "Action" + int_text(n);
+        let earlier = [associated;n%8+1];
+        let MethodChoice::Missing = select_method(false,false,earlier)
+            else { return err("an associated function supplied a receiver"); };
+        test.expect(!callback_once(["{",name,name,"}"],0,1,name),"callback used twice");
         test.expect(callback_value([name], 0, true, false, false), "local closure");
         test.expect(callback_value([name, "(", ")"], 0, false, true, true), "factory");
         test.equal(closure_input("custom", name, [], false), name);

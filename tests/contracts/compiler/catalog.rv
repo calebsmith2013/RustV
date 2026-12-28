@@ -111,6 +111,12 @@ fn test_catalog_callback_positions() -> result<unit> {
             (shape,v & 8 != 0)
         },|position,arity,write| { push(found,(position,arity,write)); });
         test.equal((found,fields),(expected,count));
+        // A constructor reports the missing fields even with a spelling hint.
+        let owner = "module"+int_text(n);
+        let name = if count==0 { "Empty" } else { "Slots"+int_text(count) };
+        let label = owner+"."+name;
+        test.equal(catalog_reference(owner,name,some("slots")),
+                   "construct `"+label+"` with its fields before using it as a value");
         ok(())
     })
 }
