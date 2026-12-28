@@ -125,8 +125,10 @@ fn _pack_header(bytes data, int limit) -> option<(int,int,int)> {
     let mut at = 1;
     let mut shift = 4;
     while octet>=128 {
-        if at==buf.len(data) || shift>57 { return none(); }
+        if at==buf.len(data) { return none(); }
         octet = byte_at(data,at);
+        // The tenth byte has only four payload bits and no continuation.
+        if shift==60 && octet>15 { return none(); }
         size=size | ((octet&127)<<shift);
         at+=1;
         shift+=7;

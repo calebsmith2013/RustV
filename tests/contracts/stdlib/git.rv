@@ -2384,17 +2384,18 @@ fn test_git_loose_identity() -> result<unit> {
         },|data,end,limit,cap| {
             test.equal((data,end,limit),(wire,3,33554432));
             some((end,bytes.len(raw),raw,0x01020304))
-        },|image| {
+        },|header,image| {
+            test.equal(header,b"");
             test.equal(image,raw);
             name
         });
         test.equal(correct,some((3,raw,7)));
         for key in [id,b"bad"] {
             let mismatch = _loose_object(key,|dir,file,budget| some(wire),
-                |data,end,limit,cap| some((end,bytes.len(raw),raw,0x01020304)),|image| "wrong");
+                |data,end,limit,cap| some((end,bytes.len(raw),raw,0x01020304)),|header,image| "wrong");
             test.equal(mismatch,none::<(int,bytes,int)>());
         }
-        test.equal(_loose_object(id,|dir,file,budget| none(),|data,end,limit,cap| none(),|image| name),
+        test.equal(_loose_object(id,|dir,file,budget| none(),|data,end,limit,cap| none(),|header,image| name),
             none::<(int,bytes,int)>());
         ok(())
     })
@@ -3313,6 +3314,40 @@ fn test_git_interleaved_index() -> result<unit> {
         test.expect(is_none(_pack_index(length,4294967316,|at,size| some(version),pack)),"v1 has no signature");
         let bad = bytes.concat(hex"0000000200000001",image[8..1032]);
         test.expect(is_none(_pack_index(length,4294967316,|at,size| some(bad),pack)),"fanout shrank");
+        ok(())
+    })
+}
+
+fn test_git_binary_loose() -> result<unit> {
+    trials(|n| {
+        let size = n%1024;
+        let some(head) = bytes.from_octets([0xb0 | (size&15),size>>4]) else { return err("size"); };
+        let name = text.repeat("47",20);
+        let id = encoding.unhex(name)?;
+        let wire = bytes.concat(head,hex"78010001020304");
+        let data = encoding.bytes(text.repeat("x",size));
+        let read_binary = |dir,file,budget| some(wire);
+        test.equal(_loose_binary(wire,size),some((3,size,2)));
+        test.equal(_loose_size(id,read_binary,|input| none()),some((3,size)));
+        let inflate_binary = |raw,end,limit,cap| {
+            test.equal((raw,end,limit),(hex"78010001020304",3,size));
+            some((end,size,data,0x01020304))
+        };
+        let obj = _loose_object(id,read_binary,inflate_binary,|header,body| {
+            test.equal(header,encoding.bytes("blob "+int_text(size)+"\0"));
+            test.equal(body,data);
+            name
+        });
+        test.equal(obj,some((3,data,0)));
+        test.equal(_loose_object(id,read_binary,inflate_binary,|header,body| "bad"),none::<(int,bytes,int)>());
+        let wrong = _loose_object(id,|d,f,l| some(hex"3478010001020304"),
+            |w,e,l,c| some((e,1,b"a",0x01020304)),|header,body| name);
+        test.equal(wrong,none::<(int,bytes,int)>());
+        test.equal(_loose_binary(hex"bfffffffffffffffff0f",~0),some((3,~0,10)));
+        for bad in [b"",hex"30",hex"6080",hex"7078",hex"7801",hex"1819",hex"b080",
+                    hex"bfffffffffffffffff10",hex"bfffffffffffffffff8000"] {
+            test.equal(_loose_binary(bad,~0),none::<(int,int,int)>());
+        }
         ok(())
     })
 }

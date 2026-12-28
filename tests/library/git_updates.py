@@ -361,6 +361,20 @@ def exercise(app, work):
             result = subprocess.check_output([app, "blob", oid], cwd=store, env=env, timeout=30)
             assert result == body.hex().encode(), oid
 
+    # Older loose files store an uncompressed type and length followed
+    # by the compressed body. Use a different object directory so the
+    # earlier pack cannot mask an invalid loose read.
+    loose = work / "binary loose"
+    git(work, "init", "-q", "-b", "main", str(loose))
+    for body, header in [(b"", b"\x30"), (b"test", b"\x34"), (original, b"\xb0\x10")]:
+        oid = hashlib.sha1(b"blob %d\0" % len(body) + body).hexdigest()
+        path = loose / ".git/objects" / oid[:2] / oid[2:]
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(header + zlib.compress(body))
+        assert blob_size(loose, oid) == str(len(body)).encode()
+        result = subprocess.check_output([app, "blob", oid], cwd=loose, env=env, timeout=30)
+        assert result == body.hex().encode(), oid
+
     # Compare reachability with Git itself, including criss-cross merges,
     # redundant parents, disconnected roots and reversed commit timestamps.
     graph = work / "histories"

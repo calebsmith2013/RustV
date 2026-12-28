@@ -254,8 +254,7 @@ pub(super) fn tree_path(&Path path) -> result<CString, Error> {
     path_string(path)
 }
 
-// Feed the existing RustV SHA-1 implementation directly from a loose
-// object or index prefix without allocating another copy of the file.
+// Hash the index prefix without allocating another copy of the file.
 fn object_digest(&[u8] data, int end) -> text {
     use crate::encoding::digests::rustv as digest;
     digest::rv__sha1_hex(digest::rv__sha1_feed(digest::rv__sha1_start(), end,
@@ -480,7 +479,7 @@ impl Database<'_> {
                 some(Arc::from(packed))
             },
             inflate_object,
-            |data| object_digest(&data, len(data) as int),
+            packed_digest,
         )?;
         some(Stored::Decoded(kind as ffi::git_object_t, data, offset as usize))
     }
