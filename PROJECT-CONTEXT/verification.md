@@ -4391,6 +4391,14 @@ down in the query so the terminal response is independent of listener
 state. Replay `0` at both hop limits and one hop beyond each. Keep
 `http.query` and `http.header_values` inside the generated round trip.
 A fixed example of both calls left two entries without trial hits.
+`test_fetch_connection_reuse` accepts one connection for two replies.
+Use an empty first body and a multibyte one. In `fetch_head`, bound each
+read by the remaining space and handle `some(b"")` as EOF. An incomplete
+header otherwise leaves the test peer reading forever. Replay 0, 1 and 2
+in `test_fetch_header_budget` for early EOF, 8,192 bytes and the first
+byte over. In `test_http_service_routing`, compare the reply on the wire
+with the ordered methods from `dispatch`. Run both suites with
+`python3 tools/contracts.py stdlib.http_fetch stdlib.http_service --stage 2 --cases 256 --seed 1643137`.
 The raw peer in `fetch_peer` checks each GET target and request field.
 Only the final attempt carries `X-Final`. For an excess byte, send a
 valid response on the next connection so an accidental retry succeeds

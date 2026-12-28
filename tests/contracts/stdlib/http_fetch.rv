@@ -72,12 +72,17 @@ fn test_fetch_policies() -> result<unit> {
 // All network calls stay on one private loopback listener. The query
 // is ASCII, so its length is independent of the final three UTF-8 bytes.
 fn test_fetch_input_limits() -> result<unit> {
-    let server = http.listen("127.0.0.1:0",1024)?;
-    let jobs: task.Group<result<unit>> = task.group();
-    task.submit(jobs,server,|site| http.serve(site,0,fetch_route));
-    let root = "http://"+server.address;
     let headers = map<text,text>();
-    let checks = trials(|n| {
+    let jobs: task.Group<result<unit>> = task.group();
+    let mut root = "";
+    // Start the readiness driver inside the input loop. Starting a server
+    // during setup can race the first trial's call measurements.
+    let checks = trial_group(trial_inputs()?,|n| {
+        if root=="" {
+            let server = http.listen("127.0.0.1:0",1024)?;
+            task.submit(jobs,server,|site| http.serve(site,0,fetch_route));
+            root = "http://"+server.address;
+        }
         let count = draw(n,0)%80;
         let field = text.repeat("a",count)+int_text(n%10);
         let source = root+"/utf8?"+field;
@@ -129,11 +134,14 @@ fn test_fetch_input_limits() -> result<unit> {
 // The two convenience APIs use different hop budgets. Spend the entire
 // budget once per standard run, keeping routine generated chains short.
 fn test_fetch_redirect_counts() -> result<unit> {
-    let server = http.listen("127.0.0.1:0",1024)?;
     let jobs: task.Group<result<unit>> = task.group();
-    task.submit(jobs,server,|site| http.serve(site,0,fetch_route));
-    let base = "http://"+server.address+"/hop?";
-    let checks = trials(|n| {
+    let mut base = "";
+    let checks = trial_group(trial_inputs()?,|n| {
+        if base=="" {
+            let server = http.listen("127.0.0.1:0",1024)?;
+            task.submit(jobs,server,|site| http.serve(site,0,fetch_route));
+            base = "http://"+server.address+"/hop?";
+        }
         let hops = if n == 0 { [10,11,50,51] } else { [draw(n,0)%4] };
         for count in hops {
             let target = base+int_text(count);
@@ -188,17 +196,98 @@ fn test_fetch_query_values() -> result<unit> {
     })
 }
 
+fn fetch_head(net.Connection peer) -> result<bytes> {
+    let mut head = b"";
+    while is_none(bytes.find(head,b"\r\n\r\n")) {
+        let left = 8192-bytes.len(head);
+        if left==0 { return err("fetch header too long"); }
+        let size = if left>1024 { 1024 } else { left };
+        let some(part) = net.tcp_read(peer,size,10000)? else { return err("request timed out"); };
+        if bytes.len(part)==0 { return err("short fetch request"); }
+        head = bytes.concat(head,part);
+    }
+    ok(head)
+}
+
+// A partial request followed by EOF cannot make progress. At the other
+// boundary the reader may consume the last allowed byte, but no more.
+fn test_fetch_header_budget() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(room);
+    trials(|n| {
+        let client = net.tcp_connect(room.address,10000)?;
+        defer net.tcp_close(client);
+        let some(peer) = net.tcp_accept(room,10000)? else { return err("missing peer"); };
+        defer net.tcp_close(peer);
+        let prefix = "GET /"+int_text(n)+" HTTP/1.1\r\nX-Field: ";
+        let mode = n%3;
+        let head = if mode==0 { prefix+text.repeat("x",draw(n,0)%128) }
+            else { prefix+text.repeat("x",8187+mode-text.byte_len(prefix))+"\r\n\r\n" };
+        let wire = encoding.bytes(head);
+        net.tcp_write(client,wire,10000)?;
+        net.tcp_finish(client,10000)?;
+        let observed = fetch_head(peer);
+        if mode==0 { test.equal(observed,err("short fetch request")); }
+        else if mode==1 {
+            test.equal(bytes.len(wire),8192);
+            test.equal(observed,ok(wire));
+        } else {
+            test.equal(bytes.len(wire),8193);
+            test.equal(observed,err("fetch header too long"));
+            test.equal(net.tcp_read(peer,1,10000)?,some(b"\n"));
+        }
+        ok(())
+    })
+}
+
+// Two complete, length-delimited replies must share one connection.
+// The peer only accepts once, so a fresh connection cannot fake reuse.
+fn pooled_fetch_peer(net.Listener room, text tag, text body) -> result<unit> {
+    let some(peer) = net.tcp_accept(room,10000)? else { return err("missing pooled request"); };
+    defer net.tcp_close(peer);
+    for i in 0..2 {
+        let head = fetch_head(peer)?;
+        let path = "/pool/"+tag+"/"+int_text(i);
+        if !bytes.starts_with(head,encoding.bytes("GET "+path+" HTTP/1.1\r\n")) {
+            return err("wrong request on pooled connection");
+        }
+        let content = if i==0 { body } else { "done-"+tag };
+        let mode = if i==0 { "keep-alive" } else { "close" };
+        let reply = "HTTP/1.1 200 OK\r\nConnection: "+mode+"\r\nContent-Length: " +
+            int_text(text.byte_len(content))+"\r\n\r\n"+content;
+        net.tcp_write(peer,encoding.bytes(reply),10000)?;
+    }
+    net.tcp_finish(peer,10000)
+}
+
+fn test_fetch_connection_reuse() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(room);
+    trials(|n| {
+        let tag = int_text(n);
+        let body = if n%3==0 { "" } else { text.repeat("水",1+n%37)+tag };
+        let last = "done-"+tag;
+        let jobs: task.Group<result<unit>> = task.group();
+        defer task.cancel_group(jobs);
+        task.submit(jobs,room,|site| pooled_fetch_peer(site,tag,body));
+        let client = http.client(1,10000)?;
+        let root = "http://"+room.address+"/pool/"+tag+"/";
+        let first = http.open(client,http.request("GET",root+"0")?,text.byte_len(body))?;
+        test.equal(http.header_values(first,"connection"),["keep-alive"]);
+        test.equal(http.read_text(first)?,body);
+        let next = http.send(client,http.request("GET",root+"1")?,text.byte_len(last))?;
+        test.equal((next.status,next.body),(200,last));
+        let some(done) = task.next(jobs)? else { return err("pooled peer stopped"); };
+        done
+    })
+}
+
 // Each accept serves exactly one request. Read to the end of the header
 // before closing so a short response is a normal end of stream.
 fn fetch_peer(net.Listener room, text tag, bytes message) -> result<unit> {
     let some(peer) = net.tcp_accept(room,10000)? else { return err("missing fetch request"); };
     defer net.tcp_close(peer);
-    let mut head = b"";
-    while is_none(bytes.find(head,b"\r\n\r\n")) {
-        let some(part) = net.tcp_read(peer,1024,10000)? else { return err("short fetch request"); };
-        head = bytes.concat(head,part);
-        if bytes.len(head)>8192 { return err("fetch header too long"); }
-    }
+    let head = fetch_head(peer)?;
     if !bytes.starts_with(head,encoding.bytes("GET /retry?"+tag+" HTTP/1.1\r\n")) ||
         is_none(bytes.find(head,encoding.bytes("\r\nx-sample: "+tag+"\r\n"))) {
         return err("request target or sample changed");

@@ -287,6 +287,7 @@ Limits	stdlib.webapp_service	test_webapp_document_limits	webapp.validate_documen
 Integrity	stdlib.webapp_service	test_webapp_document_declarations	webapp.request_document webapp.response_document webapp.json_scalar webapp.json_object webapp.json_array	Reject conflicting or impossible declarations, including closed statuses and aggregate schemas
 Integrity	stdlib.http_service	test_http_service_documents	http.service_call http.bind_service http.service_reply http.service_result	Round trip a nested record and a list over loopback with independent request and response budgets
 Integrity	stdlib.http_service	test_http_service_json	http.service_call http.bind_service http.service_reply http.service_result	Validate JSON replies on loopback including exact integers, typed failures and an empty 204 response
+Integrity	stdlib.http_service	test_http_service_routing	http.route_reply http.send http.header http.dispatch	Compare missing routes, method errors and OPTIONS replies with their exact body budgets and allowed methods
 Integrity	stdlib.http_service	test_http_service_exchange	http.service_call http.bind_service http.service_description	Exchange typed requests and descriptions on loopback and reject malformed bodies
 Input	stdlib.http_service	test_http_service_headers	http.bind_service	Reject duplicate content types and ambiguous body encodings on an actual connection
 Input	stdlib.http_service	test_http_service_origins	http.service_call	Refuse embedded credentials, path and fragment delimiters, controls and noncanonical origins
@@ -1884,6 +1885,7 @@ Integrity	kernel.render	test_kernel_stamp_windows	kernel.stamp_plan	Count clippe
 Limits	kernel.render	test_kernel_stamp_limits	kernel.stamp_plan	Check full and empty frames, nonfinite positions and cleared geometry for all six stamp failures
 Limits	stdlib.decimal	test_decimal_scale_edges	decimal.parse decimal.format decimal.scale decimal.compare decimal.add decimal.subtract decimal.rescale decimal.sum decimal.from_units decimal.divide	Move the decimal point through a 38-digit coefficient and reject the 257th byte and overflowing scales
 Integrity	stdlib.decimal	test_decimal_discarded_digits	decimal.rescale decimal.divide decimal.multiply_to decimal.remainder decimal.units	Compare rounding to integer quotients and signed remainders for all modes and discarded digits
+Integrity	stdlib.http_fetch	test_fetch_connection_reuse	http.client http.open http.header_values http.read_text http.send	Reuse one loopback connection after a complete empty or UTF-8 body and keep the next reply separate
 Integrity	stdlib.http_fetch	test_fetch_retry_inputs	http.get_retry_all http.header	Check the request, exact UTF-8 byte budget and final reply across early closes, short bodies and retryable statuses
 Limits	stdlib.http_fetch	test_fetch_opaque_fields	http.get http.header	Keep opaque first values from exposing later text and reject malformed names, control bytes and opaque framing fields
 Limits	stdlib.http_fetch	test_fetch_limit_stops_retries	http.get_retry_all http.get	Stop at the first excess byte with and without a length field and leave the next response for a new request

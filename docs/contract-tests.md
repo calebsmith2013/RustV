@@ -2257,6 +2257,14 @@ valid requests, ambiguous content fields, duplicate parameters and
 invalid UTF-8 through a real loopback connection. Origin rejection is
 checked during call construction, before any network I/O.
 
+Run `python3 tools/contracts.py stdlib.http_fetch stdlib.http_service --stage 2`
+to check connection reuse and routing on loopback. One peer accepts two
+requests on a single connection. The client has exactly enough room for
+each reply, including an empty body or multibyte text. The peer checks
+its own 8,192-byte request header limit and stops on early EOF. Service
+tests check the response body and `Allow` header for a missing route,
+a method mismatch and an `OPTIONS` request.
+
 ## Check web request limits
 
 ```sh

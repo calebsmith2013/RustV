@@ -90,6 +90,40 @@ fn test_http_service_exchange() -> result<unit> {
     checks
 }
 
+// Compare the router's method list with the reply received on the wire.
+// The caller grants just enough body space for each route status.
+fn test_http_service_routing() -> result<unit> {
+    let routes = w.routes(desk_api()?);
+    trials(|n| {
+        let server = http.listen("127.0.0.1:0",0)?;
+        let jobs: task.Group<result<unit>> = task.group();
+        defer task.cancel_group(jobs);
+        task.submit(jobs,server,|site| http.serve(site,3,desk_route));
+        let origin = "http://"+server.address;
+        let client = http.client(1,15000)?;
+        let key = int_text(n);
+        let path = "/find/"+key;
+        let matched = w.dispatch(routes,"GET",path)?;
+        test.expect(is_err(http.route_reply(matched)),"matched route needs its handler");
+        for (method,target,status,body) in [
+            ("GET","/missing/"+key,404,"Not found"),
+            ("POST",path,405,"Method not allowed"),
+            ("OPTIONS",path,204,"")
+        ] {
+            let request = http.request(method,origin+target)?;
+            let response = http.send(client,request,text.byte_len(body))?;
+            test.equal((response.status,response.body),(status,body));
+            let allow = if status==404 { none() } else { some("GET, HEAD, OPTIONS") };
+            test.equal(http.header(response,"allow"),allow);
+            let route = w.dispatch(routes,method,target)?;
+            let expected = if status==404 { list<text>() } else { ["GET","HEAD","OPTIONS"] };
+            test.equal(route.allowed,expected);
+        }
+        let some(done) = task.next(jobs)? else { return err("route server stopped"); };
+        done
+    })
+}
+
 fn test_http_service_headers() -> result<unit> {
     let server = http.listen("127.0.0.1:0", 4096)?;
     let jobs: task.Group<result<unit>> = task.group();
