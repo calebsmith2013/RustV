@@ -261,13 +261,9 @@ fn _unpack_pass(native.View source, _Png info, native.Buffer raw, native.Buffer 
 fn _png_inflate(native.View compressed, native.Buffer raw, native.Buffer table) -> result<unit,int> {
     let size = native.length(compressed);
     if size < 6 { return err(17); }
-    let header = _be16(compressed, 0);
-    if (header >> 12) > 7 || ((header >> 8) & 15) != 8 || (header & 32) != 0 || header % 31 != 0 {
-        return err(18);
-    }
     let length = native.capacity(raw);
-    let window = 1 << (8 + (header >> 12));
-    let stream = _inflate_window(native.slice(compressed, 0, size - 4), 2, 0, length, window, raw, table);
+    let stream = inflate_zlib_payload(native.slice(compressed, 0, size - 4), length, raw, table);
+    if stream.status == 3 { return err(18); }
     // Leave codes below 32 for PNG container and pixel diagnostics.
     if stream.status != 0 { return err(32+stream.reason); }
     if stream.written != length || stream.end != size - 4 { return err(46); }

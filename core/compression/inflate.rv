@@ -187,7 +187,7 @@ fn _expand(native.Buffer output, int written, int distance, int length) {
 }
 
 // Status 0 means success, 1 invalid DEFLATE, 2 output limit, 3 bad
-// gzip header, 4 checksum or size mismatch, 5 premature EOF and 6 an
+// gzip or zlib header, 4 checksum or size mismatch, 5 premature EOF and 6 an
 // oversized header field. A short allocation turns the rest into a
 // counting pass. Repeat with the exact allocation to obtain the bytes.
 // The limit applies to both passes.
@@ -279,6 +279,19 @@ fn _inflate_window(native.View src, int start, int origin, int limit, int window
     _inflate_blocks(src,start,origin,limit,window,output,work,false)
 }
 
+// Decode from a zlib header through the last DEFLATE block. The caller
+// checks the trailer at step.end and decides whether more input may follow.
+// Apply the advertised history bound when measuring and when writing.
+export fn inflate_zlib_payload(native.View src, int limit, native.Buffer output,
+                               native.Buffer work) -> _InflateStep {
+    if native.length(src)<2 { return _inflate_failure(5,1); }
+    let header = (native.u8(src,0)<<8) | native.u8(src,1);
+    if (header>>12)>7 || ((header>>8)&15)!=8 || (header&32)!=0 || header%31!=0 {
+        return _inflate_failure(3,0);
+    }
+    let window = 1 << (8+(header>>12));
+    _inflate_window(src,2,0,limit,window,output,work)
+}
 // Read a small header without consuming the rest of a DEFLATE stream.
 // The return value is the initialized prefix length. Zero means empty
 // output or failure. This does not verify the full stream or its trailer.

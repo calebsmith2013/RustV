@@ -4,16 +4,17 @@
 use std bytes as buf;
 use std encoding;
 
-// Recognize zlib with a 32 KiB DEFLATE window and no dictionary.
+// Zlib method 8 with a 256-byte to 32 KiB history and no dictionary.
+// A header-only read produces at most 32 bytes, below every such limit.
 fn _git_zlib_header(bytes input) -> bool {
-    if buf.len(input)<6 || byte_at(input,0)!=120 { return false; }
+    if buf.len(input)<6 { return false; }
+    let cmf = byte_at(input,0);
     let flags = byte_at(input,1);
-    (flags&32)==0 && (0x7800+flags)%31==0
+    (cmf&0x8f)==8 && (flags&32)==0 && ((cmf<<8)+flags)%31==0
 }
 
 // Check a zlib frame around raw DEFLATE. The shared inflater can measure
 // beyond a short destination without allocating the declared object size.
-// Only the default 32 KiB window is valid for this fast path.
 fn _git_zlib(bytes packed, int limit,
              mut fn(bytes,int,int,int) -> option<(int,int,bytes,int)> inflate) -> option<bytes> {
     let size = buf.len(packed);
@@ -69,9 +70,9 @@ fn _loose_header(bytes image) -> option<(int,int)> {
 }
 
 // Early loose objects have the uncompressed binary header of a pack
-// entry followed by a zlib stream. Keep smaller zlib windows and streams
-// with dictionaries on the provider path even when the first byte could
-// be mistaken for an object type. Loose entries cannot be deltas.
+// entry followed by a zlib stream. Do not mistake an ordinary zlib
+// header (even one requesting a dictionary) for a binary entry.
+// Loose entries cannot be deltas.
 fn _loose_binary(bytes wire, int limit) -> option<(int,int,int)> {
     if buf.len(wire)<2 { return none(); }
     if (byte_at(wire,0)&0x8f)==8 && encoding.read_uint_be(wire,0,2)?%31==0 {

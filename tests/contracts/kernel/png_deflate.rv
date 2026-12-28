@@ -207,6 +207,22 @@ export fn test_kernel_png_window(int n, native.View data, native.Buffer out,
     if native.png_decode(invalid,false,pixels,table) || !guard(pixels,0) {
         return violation(report,b"read past advertised zlib window");
     }
+    // Sizing and a short allocation must enforce the same history as
+    // a full decode. The final match at distance 257 needs 512 bytes.
+    let room = n%261;
+    let dst = native.region(pixels,0,room);
+    let bad = native.inflate_zlib_payload(native.slice(invalid,41,9),260,dst,table);
+    if bad.status!=1 || bad.reason!=11 || bad.written!=0 || bad.end!=0 {
+        return violation(report,b"zlib history while counting");
+    }
+    let valid = native.inflate_zlib_payload(native.slice(wider,41,9),260,dst,table);
+    if valid.status!=0 || valid.end!=9 || valid.written!=260 || !guard(pixels,room) {
+        return violation(report,b"bounded zlib history");
+    }
+    if native.inflate_zlib_payload(hex"08",260,dst,table).status!=5 ||
+       native.inflate_zlib_payload(hex"7820",260,dst,table).status!=3 {
+        return violation(report,b"zlib header validation");
+    }
     if !native.png_decode(edge,true,pixels,table) || !native.png_decode(wider,false,pixels,table) ||
        !guard(native.region(work,pos-16,16),0) || !guard(native.region(work,pos+1036,16),0) {
         return violation(report,b"valid zlib distance");

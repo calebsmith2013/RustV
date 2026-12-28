@@ -3446,3 +3446,31 @@ fn test_git_alternate_prefix() -> result<unit> {
         ok(())
     })
 }
+
+fn test_git_zlib_windows() -> result<unit> {
+    trials(|n| {
+        for info in 0..8 {
+            let cmf = (info<<4) | 8;
+            let level = (n%4)<<6;
+            let flags = level+(31-((cmf<<8)+level)%31)%31;
+            let some(frame) = bytes.from_octets([cmf,flags,3,0,0,0,0,1]) else {
+                return err("window flags");
+            };
+            test.expect(_git_zlib_header(frame),"legal zlib window");
+            test.equal(_git_zlib(frame,0,|data,end,limit,cap| {
+                test.equal(data,frame);
+                test.equal((end,limit,cap),(4,0,0));
+                some((end,0,b"",1))
+            }),some(b""));
+            test.equal(_loose_binary(frame,~0),none::<(int,int,int)>());
+            let some(bad) = bytes.from_octets([cmf,flags^1,3,0,0,0,0,1]) else {
+                return err("invalid flags");
+            };
+            test.expect(!_git_zlib_header(bad),"bad check bits");
+        }
+        for frame in [hex"881c030000000001",hex"0706030000000001",hex"7820030000000001"] {
+            test.expect(!_git_zlib_header(frame),"unsupported zlib header");
+        }
+        ok(())
+    })
+}

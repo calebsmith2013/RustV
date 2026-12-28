@@ -509,7 +509,7 @@ fn inflate_object(Arc<[u8]> packed, int end, int limit, int capacity)
     use crate::compression::deflate;
     let mut work = crate::compression::buffer(deflate::rv_inflate_workspace()).ok()?;
     let mut out = crate::compression::buffer(capacity).ok()?;
-    let step = deflate::rv_inflate(&packed[..end as usize], 2, 0, limit, &mut out, &mut work);
+    let step = deflate::rv_inflate_zlib_payload(&packed[..end as usize], limit, &mut out, &mut work);
     if step.p_status != 0 { return none(); }
     if step.p_written > capacity {
         return some((step.p_end, step.p_written, Arc::from([]), 0));

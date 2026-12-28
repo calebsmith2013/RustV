@@ -353,6 +353,10 @@ def exercise(app, work):
     # 127 bytes, then a reference delta selects that intermediate object.
     import hashlib
 
+    def frame(data, window):
+        stream = zlib.compressobj(wbits=window)
+        return stream.compress(data) + stream.flush()
+
     def blob_id(data):
         return hashlib.sha1(b"blob 256\0" + data).digest()
 
@@ -364,8 +368,8 @@ def exercise(app, work):
     assert 128 <= distance < 16512
     backwards = bytes([0x80 | ((distance >> 7) - 1), distance & 127])
     change = b"\x80\x02\x80\x02\x90\x23\x05hello\x91\x28\xd8"
-    first = b"\x6f" + backwards + zlib.compress(change)
-    second = b"\x79" + blob_id(middle) + zlib.compress(b"\x80\x02\x80\x02\x01Z\x91\x01\xff")
+    first = b"\x6f" + backwards + frame(change, 9)
+    second = b"\x79" + blob_id(middle) + frame(b"\x80\x02\x80\x02\x01Z\x91\x01\xff", 13)
     data = b"PACK\0\0\0\x02\0\0\0\x03" + base_entry + first + second
     trailer = hashlib.sha1(data)
     store = work / "packed"
@@ -396,6 +400,19 @@ def exercise(app, work):
         assert blob_size(loose, oid) == str(len(body)).encode()
         result = subprocess.check_output([app, "blob", oid], cwd=loose, env=env, timeout=30)
         assert result == body.hex().encode(), oid
+
+    # Each compressed header advertises its own history limit. Test
+    # complete reads and header-only queries on the same object path.
+    body = original * 12
+    image = b"blob %d\0" % len(body) + body
+    oid = hashlib.sha1(image).hexdigest()
+    path = loose / ".git/objects" / oid[:2] / oid[2:]
+    path.parent.mkdir(exist_ok=True)
+    for window in range(9, 16):
+        path.write_bytes(frame(image, window))
+        assert blob_size(loose, oid) == str(len(body)).encode()
+        result = subprocess.check_output([app, "blob", oid], cwd=loose, env=env, timeout=30)
+        assert result == body.hex().encode(), window
 
     # Compare reachability with Git itself, including criss-cross merges,
     # redundant parents, disconnected roots and reversed commit timestamps.
