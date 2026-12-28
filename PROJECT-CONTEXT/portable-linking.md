@@ -290,6 +290,14 @@ under `target-std/lib/rustlib/<target>/lib` and adds the `target-std`
 manifest line. Keep the full target directory, including self-contained
 runtime objects. The compiler, LLD and input importer stay in the host kit.
 
+`compiler/portable_packs.rv` also consumes `rustv-import --programs`
+fields in order. It selects programs, checks named libraries in each
+target pack and shares the job limit across programs and targets.
+`bootstrap/programs.rs` keeps native path checks, omitted input protection,
+workers and publication, plus the seed implementation. Run
+`python3 tools/contracts.py compiler.portable_packs --stage 2` and compare
+the portable seed and self-hosted drivers with the same project.
+
 `compiler/portable_packs.rv` preserves the order of explicit targets and
 sorts discovered packs. It validates HTTP, graphics, Lantern and package
 requirements in order before staging a link. Preserve original OS names

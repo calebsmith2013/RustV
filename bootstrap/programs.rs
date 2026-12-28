@@ -29,6 +29,27 @@ struct Program {
     config: rust_host::Config,
 }
 
+impl Program {
+    fn add_file(&mut self, root: &Path, value: &str, host: bool) -> Result<()> {
+        let path = root.join(value);
+        let file = path
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        if !file.starts_with(root) || !file.is_file() {
+            return Err(format!(
+                "expected a file inside the project: {}",
+                path.display()
+            ));
+        }
+        if host {
+            self.host = Some(path);
+        } else {
+            self.sources.push(path);
+        }
+        Ok(())
+    }
+}
+
 fn read(driver: &Path, manifest: &Path) -> Result<(PathBuf, Vec<Program>)> {
     if !manifest.symlink_metadata().is_ok_and(|m| m.is_file()) {
         return Err(format!(
@@ -48,6 +69,34 @@ fn read(driver: &Path, manifest: &Path) -> Result<(PathBuf, Vec<Program>)> {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
     }
     let data = std::str::from_utf8(&output.stdout).map_err(|_| "invalid program data")?;
+    let programs = decode(root, data)?;
+    Ok((manifest, programs))
+}
+
+#[cfg(rv_scanner)]
+fn decode(root: &Path, data: &str) -> Result<Vec<Program>> {
+    use super::super::scanner::{rv_sdk_program_fields, rv_SdkProgramField as Field};
+    let mut programs = Vec::<Program>::new();
+    rv_sdk_program_fields(data.into(), |field, value| {
+        if let Field::v_Name = field {
+            programs.push(Program { name: value, ..Program::default() });
+            return Ok(());
+        }
+        let program = programs.last_mut().ok_or("missing program name")?;
+        match field {
+            Field::v_Host => program.add_file(root, &value, true)?,
+            Field::v_Source => program.add_file(root, &value, false)?,
+            Field::v_Crate => program.config.add(value.into())?,
+            Field::v_Strict => program.config.strict = true,
+            Field::v_Name => unreachable!(),
+        }
+        Ok(())
+    })?;
+    Ok(programs)
+}
+
+#[cfg(not(rv_scanner))]
+fn decode(root: &Path, data: &str) -> Result<Vec<Program>> {
     let mut fields = data.split_terminator('\0');
     let mut programs = Vec::new();
     while let Some(key) = fields.next() {
@@ -61,23 +110,7 @@ fn read(driver: &Path, manifest: &Path) -> Result<(PathBuf, Vec<Program>)> {
         }
         let program = programs.last_mut().ok_or("missing program name")?;
         match key {
-            "host" | "source" => {
-                let path = root.join(value);
-                let file = path
-                    .canonicalize()
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
-                if !file.starts_with(root) || !file.is_file() {
-                    return Err(format!(
-                        "expected a file inside the project: {}",
-                        path.display()
-                    ));
-                }
-                if key == "host" {
-                    program.host = Some(path);
-                } else {
-                    program.sources.push(path);
-                }
-            }
+            "host" | "source" => program.add_file(root, value, key == "host")?,
             "crate" => program.config.add(value.into())?,
             "strict" => program.config.strict = true,
             _ => return Err("incompatible program manifest protocol".into()),
@@ -86,7 +119,7 @@ fn read(driver: &Path, manifest: &Path) -> Result<(PathBuf, Vec<Program>)> {
     if programs.is_empty() {
         return Err("empty program manifest".into());
     }
-    Ok((manifest, programs))
+    Ok(programs)
 }
 
 // Selected programs check their own sources and embedded files at link time.
@@ -130,17 +163,36 @@ impl Options {
     pub(crate) fn build_programs(&self, manifest: &Path, flags: &[OsString]) -> Result<()> {
         let driver = driver_path()?;
         let (canonical, programs) = read(&driver, manifest)?;
-        for name in &self.selected {
-            if !programs.iter().any(|p| &p.name == name) {
-                return Err(format!(
-                    "unknown program {name:?} in {}",
-                    manifest.display()
-                ));
+        #[cfg(rv_scanner)]
+        let (programs, omitted) = {
+            use super::super::scanner::{rv_sdk_program_selection, RvList};
+            let include = rv_sdk_program_selection(
+                RvList::new(programs.iter().map(|p| p.name.clone()).collect()),
+                RvList::new(self.selected.iter().cloned().collect()),
+                manifest.display().to_string(),
+                |name| format!("{name:?}"),
+            )?;
+            let mut selected = Vec::new();
+            let mut omitted = Vec::new();
+            for (program, enabled) in programs.into_iter().zip(include.into_vec()) {
+                if enabled { selected.push(program); } else { omitted.push(program); }
             }
-        }
-        let (programs, omitted): (Vec<_>, Vec<_>) = programs
-            .into_iter()
-            .partition(|p| self.selected.is_empty() || self.selected.contains(&p.name));
+            (selected, omitted)
+        };
+        #[cfg(not(rv_scanner))]
+        let (programs, omitted): (Vec<_>, Vec<_>) = {
+            for name in &self.selected {
+                if !programs.iter().any(|p| &p.name == name) {
+                    return Err(format!(
+                        "unknown program {name:?} in {}",
+                        manifest.display()
+                    ));
+                }
+            }
+            programs
+                .into_iter()
+                .partition(|p| self.selected.is_empty() || self.selected.contains(&p.name))
+        };
         let packs = self.packs(driver.parent().ok_or("missing compiler directory")?, false)?;
         let out = self.dir.as_ref().ok_or(USAGE)?;
         fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
@@ -160,6 +212,13 @@ impl Options {
                 Default::default()
             };
             for program in &programs {
+                #[cfg(rv_scanner)]
+                super::super::scanner::rv_sdk_program_libraries(
+                    program.name.clone(), pack.target.clone(),
+                    super::super::scanner::RvList::new(program.config.crates().values().cloned().collect()),
+                    |name| matches!(crates.get(&name), Some(Some(_))),
+                )?;
+                #[cfg(not(rv_scanner))]
                 for name in program.config.crates().values() {
                     if !matches!(crates.get(name), Some(Some(_))) {
                         return Err(format!(
@@ -187,13 +246,21 @@ impl Options {
         let existing: Arc<[PathBuf]> = existing.into();
         let cached = self.incremental.is_some() || self.cache.is_some();
         let stage = Work::stage(&out, cached.then_some(&canonical))?;
-        let budget = self.jobs.unwrap_or_else(|| {
-            thread::available_parallelism()
-                .map_or(1, usize::from)
-                .min(3)
-        });
-        let workers = (budget / packs.len()).max(1).min(programs.len());
-        let jobs = (budget / workers).min(packs.len());
+        let available = || thread::available_parallelism().map_or(1, usize::from);
+        #[cfg(rv_scanner)]
+        let (workers, jobs) = {
+            let (workers, jobs) = super::super::scanner::rv_sdk_program_jobs(
+                self.jobs.map(|n| n as u64), programs.len() as u64, packs.len() as u64,
+                || available() as u64,
+            );
+            (workers as usize, jobs as usize)
+        };
+        #[cfg(not(rv_scanner))]
+        let (workers, jobs) = {
+            let budget = self.jobs.unwrap_or_else(|| available().min(3));
+            let workers = (budget / packs.len()).max(1).min(programs.len());
+            (workers, (budget / workers).min(packs.len()))
+        };
         let next = AtomicUsize::new(0);
         let worker = || -> Result<()> {
             while let Some(program) = programs.get(next.fetch_add(1, Ordering::Relaxed)) {

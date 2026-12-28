@@ -144,3 +144,73 @@ fn test_pack_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_program_manifest_fields() -> result<unit> {
+    test.equal(sdk_program_fields("",|key,value| ok(())),err("empty program manifest"));
+    test.equal(sdk_program_fields("host\0file.rs\0",|key,value| ok(())),err("missing program name"));
+    test.equal(sdk_program_fields("program\0a\0extra",|key,value| ok(())),err("incomplete program data"));
+    test.equal(sdk_program_fields("program\0a\0extra\0b",|key,value| ok(())),
+               err("incompatible program manifest protocol"));
+    trials(|n| {
+        let id = "group-"+int_text(n);
+        let file = "lib/雪 "+int_text(n)+".rv";
+        let data = "program\0"+id+"\0host\0a.rs\0crate\0sdk@1\0strict\0\0source\0"+file+"\0program\0b";
+        let mut values = list<text>();
+        let mut fields = list<SdkProgramField>();
+        let terminator = if n%2==0 { "\0" } else { "" };
+        sdk_program_fields(data+terminator,|field,value| {
+            push(values,value);
+            push(fields,field);
+            ok(())
+        })?;
+        test.equal(values,[id,"a.rs","sdk@1","",file,"b"]);
+        test.expect(fields==[SdkProgramField::Name,SdkProgramField::Host,SdkProgramField::Crate,
+            SdkProgramField::Strict,SdkProgramField::Source,SdkProgramField::Name],"field order");
+        let mut seen = 0;
+        let limit = 1+draw(n,0)%6;
+        let result = sdk_program_fields(data+"\0unknown\0x",|key,value| {
+            seen+=1;
+            if seen==limit { return err("source error"); }
+            ok(())
+        });
+        test.equal(result,err("source error"));
+        test.equal(seen,limit);
+        ok(())
+    })
+}
+
+fn test_program_selection_and_budget() -> result<unit> {
+    trials(|n| {
+        let group = "tools-"+int_text(n);
+        let names = ["z",group,"a"];
+        test.equal(sdk_program_selection(names,[],"list",|s| s),ok([true,true,true]));
+        test.equal(sdk_program_selection(names,["a","z"],"list",|s| s),ok([true,false,true]));
+        test.equal(sdk_program_selection(names,[group,"b","c"],"list",|s| "["+s+"]"),
+                   err("unknown program [b] in list"));
+        let mut asked = list<text>();
+        let pick = draw(n,0)%4;
+        test.equal(sdk_program_libraries(group,"host",names,|name| {
+            push(asked,name);
+            list_len(asked)!=pick
+        }),if pick==0 { ok(()) } else { err(group+" on host: missing or ambiguous SDK crate "+names[pick-1]) });
+        test.equal(list_len(asked),if pick==0 { 3 } else { pick });
+        let count = 1+draw(n,1)%45;
+        let packs = 1+draw(n,2)%12;
+        let cap = 1+draw(n,3)%64;
+        let mut calls = 0;
+        test.equal(_sdk_job_budget(some(cap),|| { calls+=1; 0 }),cap);
+        test.equal(_sdk_job_budget(none(),|| cap),if cap>3 { 3 } else { cap });
+        let (workers,links) = sdk_program_jobs(some(cap),count,packs,|| { calls+=1; 0 });
+        test.equal(calls,0);
+        test.expect(workers>0 && links>0 && workers<=count && links<=packs && workers*links<=cap,"shared budget");
+        test.expect(workers==count || (workers+1)*packs>cap,"parallel program count");
+        test.expect(links==packs || workers*(links+1)>cap,"parallel link count");
+        let automatic = if cap>3 { 3 } else { cap };
+        test.equal(sdk_program_jobs(none(),count,packs,|| { calls+=1; cap }),
+                   sdk_program_jobs(some(automatic),count,packs,|| 0));
+        test.equal(calls,1);
+        test.equal(sdk_program_jobs(none(),0,packs,|| cap),(0,0));
+        test.equal(sdk_program_jobs(some(cap),count,0,|| 0),(0,0));
+        ok(())
+    })
+}

@@ -64,10 +64,81 @@ fn sdk_exe_suffix(text target, text name) -> bool {
 }
 
 // An explicit --jobs limit is already checked by the option parser.
+fn _sdk_job_budget(option<int> requested, mut fn() -> int available) -> int {
+    if let some(n) = requested { return n; }
+    let total = available();
+    if total>3 { 3 } else { total }
+}
+
+// Limit a single program to its number of independent link steps.
 fn sdk_link_jobs(option<int> requested, int count, mut fn() -> int available) -> int {
-    let limit = if let some(n) = requested { n } else {
-        let total = available();
-        if total>3 { 3 } else { total }
-    };
+    let limit = _sdk_job_budget(requested,available);
     if count<limit { count } else { limit }
+}
+
+// A portable manifest is read by rustv-import. Consume its NUL-delimited
+// fields in order, so an unreadable source wins over a later protocol error.
+eq enum SdkProgramField { Name, Host, Source, Crate, Strict }
+
+// Dispatch one pair at a time without converting any OS path to text.
+fn sdk_program_fields(text data, mut fn(SdkProgramField,text) -> result<unit> apply) -> result<unit> {
+    if data=="" { return err("empty program manifest"); }
+    let fields = text_split(data,"\0");
+    let end = if utf8.ends_with(data,"\0") { list_len(fields)-1 } else { list_len(fields) };
+    let mut started = false;
+    let mut i = 0;
+    while i<end {
+        if i+1==end { return err("incomplete program data"); }
+        let key = fields[i];
+        if key=="program" { started = true; }
+        if !started { return err("missing program name"); }
+        let field = if key=="program" { SdkProgramField::Name }
+            else if key=="source" { SdkProgramField::Source }
+            else if key=="host" { SdkProgramField::Host }
+            else if key=="crate" { SdkProgramField::Crate }
+            else if key=="strict" { SdkProgramField::Strict }
+            else { return err("incompatible program manifest protocol"); };
+        apply(field,fields[i+1])?;
+        i+=2;
+    }
+    ok(())
+}
+
+// Retain manifest order in both groups. An omitted program still protects
+// its source and embedded assets from being replaced by a selected output.
+fn sdk_program_selection(list<text> names, list<text> requested, text manifest,
+                         fn(text) -> text quoted) -> result<list<bool>> {
+    if list_len(requested)==0 { return ok([for name in names { true }]); }
+    let mut known = set<text>();
+    for name in names { set_insert(known,name); }
+    let mut selected = set<text>();
+    for name in requested {
+        if !set_contains(known,name) { return err("unknown program "+quoted(name)+" in "+manifest); }
+        set_insert(selected,name);
+    }
+    ok([for name in names { set_contains(selected,name) }])
+}
+
+// A pack must resolve every named host library before any link starts.
+fn sdk_program_libraries(text program, text target, list<text> crates,
+                         mut fn(text) -> bool available) -> result<unit> {
+    for name in crates {
+        if !available(name) {
+            return err(program+" on "+target+": missing or ambiguous SDK crate "+name);
+        }
+    }
+    ok(())
+}
+
+// Reserve at least one worker for each active program. Divide the rest
+// over its target links without exceeding the shared concurrency limit.
+fn sdk_program_jobs(option<int> requested, int programs, int targets,
+                    mut fn() -> int available) -> (int,int) {
+    if programs==0 || targets==0 { return (0,0); }
+    let budget = _sdk_job_budget(requested,available);
+    if budget==0 { return (0,0); }
+    let count = budget/targets;
+    let workers = if count==0 { 1 } else if count>programs { programs } else { count };
+    let jobs = budget/workers;
+    (workers,if jobs>targets { targets } else { jobs })
 }
