@@ -128,7 +128,7 @@ pub fn rv_blob(Repository repo, text oid) -> TaskFuture<result<Arc<[u8]>, text>>
                 let id = Oid::from_bytes(&key).map_err(|e| e.to_string())?;
                 let odb = repo.odb();
                 let blob = odb.read_blob(id)?;
-                ok(Arc::from(blob.data()?))
+                ok(blob.into_data())
             },
             invalid_oid,
         )

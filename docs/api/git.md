@@ -75,7 +75,7 @@ Read the declared byte length of a blob from the object database before allocati
 
 ### `git.blob`
 
-Load a blob’s complete raw contents by object ID. Pass the full ID returned by `git.head`. For compatibility, the built-in SHA-1 reader pads a shorter hexadecimal value with trailing zeroes and looks up that exact ID. A commit or tree ID cannot be read as a blob. An LFS-managed blob can hold pointer text.
+Load a blob’s complete raw contents by object ID. Pass the full ID returned by `git.head`. For compatibility, the built-in SHA-1 reader pads a shorter hexadecimal value with trailing zeroes and looks up that exact ID. A commit or tree ID cannot be read as a blob. An LFS-managed blob can hold pointer text. RustV verifies the complete object ID and length before returning data. A successful size check alone cannot detect a damaged payload. If a local object fails verification, restore it from a known good copy.
 
 ### `git.is_lfs_pointer`
 

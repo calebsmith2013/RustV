@@ -347,7 +347,7 @@ fn _packed_size(_PackIndex table, bytes id, fn(int,int) -> option<bytes> index,
     let mut seen = set<int>();
     let mut length = none::<int>();
     let limit = ~0;
-    for depth in 0..table.count+1 {
+    for depth in 0..table.count {
         if !set_insert(seen,offset) { return none(); }
         let (kind,size,at,base) = _pack_location(table,offset,limit,index,pack)?;
         if base==0 { return some((kind,option_unwrap_or(length,size))); }

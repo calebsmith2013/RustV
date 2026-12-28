@@ -157,8 +157,8 @@ impl Repository {
         ok(move |key: Arc<[u8]>| {
             let id = Oid::from_bytes(&key).map_err(|e| e.to_string())?;
             let object = database.read_object(id).map_err(|e| e.to_string())?;
-            let kind = object.kind();
-            let data = object.data()?;
+            let kind = object.kind;
+            let data = object.data();
             let replacement = rustv::rv_map_get(grafts.clone(), key);
             let (_, parents) = rustv::rv__commit_headers(kind == ffi::GIT_OBJECT_COMMIT,
                 len(data) as int, |i| data[i as usize] as int, replacement)?;

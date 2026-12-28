@@ -45,7 +45,7 @@ pub fn rv_snapshot_text(
             },
             |key| {
                 let blob = odb.read_blob(Oid::from_bytes(&key).ok()?).ok()?;
-                some(super::driver::lossy(blob.data().ok()?))
+                some(super::driver::lossy(blob.data()))
             },
         )
     }))

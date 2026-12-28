@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Read loose objects in the common directory. The engine
-// handles other stores and reports corrupt or unavailable objects.
+// Read loose objects in the common directory and linked stores.
+// Share the same absence and verification rules with packed objects.
 use std bytes as buf;
 use std encoding;
 

@@ -11,7 +11,7 @@ use std::{
     ffi::{c_char, c_int, CStr, CString},
     marker::PhantomData,
     path::{Path, PathBuf},
-    ptr, slice,
+    ptr,
 };
 
 #[derive(Debug, Clone)]

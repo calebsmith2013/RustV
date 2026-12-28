@@ -2578,16 +2578,21 @@ fn test_git_delta_queries() -> result<unit> {
         let id = encoding.bytes(text.repeat("\0",20));
         let index = |at,len| {
             if at==1032 { return some(id); }
-            if at==1056 { return some(hex"00000014"); }
+            if at==1080 { return some(hex"00000014"); }
             none()
         };
-        let table = _PackIndex(bytes.join([b"12345678",hex"00000001"],b""),1,0,30,false);
+        let table = _PackIndex(bytes.join([b"12345678",hex"00000001"],b""),2,0,30,false);
         let file = bytes.join([encoding.bytes(text.repeat("x",12)),hex"3578010000000000",
             hex"65087801001122334455"],b"");
         let pack = |at,len| some(file[at..at+len]);
         let some(header) = bytes.from_octets([5,128 | (n%128),2]) else { return err("bad size"); };
         test.equal(_pack_location(table,20,32,index,pack),some((6,5,22,12)));
         test.equal(_packed_size(table,id,index,pack,|wire| some(header)),some((3,256+n%128)));
+        let short = _PackIndex(table.fanout,1,0,30,false);
+        let truncated = |at,len| index(if at==1056 { 1080 } else { at },len);
+        test.equal(_packed_size(short,id,truncated,pack,|wire| some(header)),none::<(int,int)>());
+        test.equal(_packed_object(short,id,truncated,pack,|data,end,limit,cap| none(),|p,b| ""),
+            none::<(int,bytes)>());
         for invalid in [b"",hex"01",hex"0280",hex"028080808000"] {
             test.equal(_packed_size(table,id,index,pack,|wire| some(invalid)),none::<(int,int)>());
         }

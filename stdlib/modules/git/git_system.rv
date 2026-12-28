@@ -34,7 +34,6 @@ pub const GIT_FETCH_PRUNE: c_uint = 1;
 pub const GIT_OBJECT_BLOB: c_int = 3;
 pub const GIT_OBJECT_COMMIT: c_int = 1;
 pub const GIT_OBJECT_TREE: c_int = 2;
-pub const GIT_OBJECT_TAG: c_int = 4;
 pub const GIT_OID_SHA1_SIZE: usize = 20;
 pub const GIT_PROXY_OPTIONS_VERSION: c_uint = 1;
 pub const GIT_REMOTE_CALLBACKS_VERSION: c_uint = 1;
@@ -55,10 +54,6 @@ pub struct git_cred { [u8;0] opaque }
 pub struct git_index { [u8;0] opaque }
 #[repr(C)]
 pub struct git_object { [u8;0] opaque }
-#[repr(C)]
-pub struct git_odb { [u8;0] opaque }
-#[repr(C)]
-pub struct git_odb_object { [u8;0] opaque }
 #[repr(C)]
 pub struct git_remote { [u8;0] opaque }
 #[repr(C)]
@@ -306,19 +301,6 @@ unsafe extern "C" {
     // Open a typed object by its full ID. Release the result with git_object_free.
     pub fn git_object_lookup(*mut *mut git_object object, *mut git_repository repo,
         *const git_oid id, git_object_t kind) -> c_int;
-    // Return the resolved object's type tag.
-    // Release the owned odb handle.
-    pub fn git_odb_free(*mut git_odb db);
-    // Read a reference-counted object from the repository database.
-    pub fn git_odb_read(*mut *mut git_odb_object out, *mut git_odb db, *const git_oid id) -> c_int;
-    // Release an object returned by the database reader.
-    pub fn git_odb_object_free(*mut git_odb_object object);
-    // Borrow payload bytes for the lifetime of the owning object.
-    pub fn git_odb_object_data(*mut git_odb_object object) -> *const c_void;
-    // Return the uncompressed byte length of the borrowed payload.
-    pub fn git_odb_object_size(*mut git_odb_object object) -> usize;
-    // Distinguish a tree, commit, tag or blob before interpreting bytes.
-    pub fn git_odb_object_type(*mut git_odb_object object) -> git_object_t;
     // Start a transport with the supplied callback table.
     pub fn git_remote_connect(*mut git_remote remote, c_uint direction,
         *const git_remote_callbacks callbacks, *const git_proxy_options proxy_opts,
@@ -349,8 +331,6 @@ unsafe extern "C" {
     pub fn git_repository_commondir(*const git_repository repo) -> *const c_char;
     // Release the owned repository handle.
     pub fn git_repository_free(*mut git_repository repo);
-    // Open the repository's object database.
-    pub fn git_repository_odb(*mut *mut git_odb out, *mut git_repository repo) -> c_int;
     // Open an existing repository at the supplied path.
     pub fn git_repository_open(*mut *mut git_repository out, *const c_char path) -> c_int;
     // Borrow this worktree's metadata path.

@@ -593,6 +593,18 @@ def exercise(app, work):
     missing = "1234567890" * 4
     assert b"cannot read header for (" + missing.encode() + b")" in blob_size(loose, missing)
     assert b"null OID cannot exist" in blob_size(loose, "0" * 40)
+    # Full reads must authenticate the contents even after a successful
+    # header read. Distinguish a damaged copy from a completely absent ID.
+    def load(key):
+        return subprocess.check_output([app, "blob", key], cwd=loose, env=env, timeout=30)
+
+    assert load(key) == padded.hex().encode()
+    assert b"no match for id (" + missing.encode() + b")" in load(missing)
+    assert b"null OID cannot exist" in load("0" * 40)
+    for damaged in (wire[:-1], wire[:-1] + bytes([wire[-1] ^ 1]),
+                    zlib.compress(b"blob 3\0bad"), zlib.compress(b"blob 4\0pad")):
+        path.write_bytes(damaged)
+        assert b"cannot verify Git object (" + key.encode() + b")" in load(key)
     path.write_bytes(b"broken header")
     assert b"cannot verify Git object" in blob_size(loose, key)
 
