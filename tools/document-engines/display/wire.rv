@@ -1,0 +1,185 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! The layout, action and update messages have no platform-specific values.
+//! Use the installed RustV JSON implementation for every string and number.
+use rustv_modules::json::{Value, rv_parse};
+use rustv_std::block_on;
+use std::collections::BTreeSet;
+
+pub const LIMIT: usize = 1 << 20;
+
+// Parse a complete line under the same per-event budget as std desktop.
+fn parse(&str packet) -> result<Value, text> {
+    if packet.len() > LIMIT { return err("desktop message exceeds one MiB".into()); }
+    block_on(rv_parse(packet.to_owned()))
+}
+
+// Require plain text before using a string in any native display call.
+fn string(&Value value) -> result<text, text> {
+    value.as_str().filter(|s| !s.contains('\0')).map(str::to_owned)
+        .ok_or_else(|| "expected desktop text without NUL".into())
+}
+
+// Locate one mandatory member and identify omissions in the diagnostic.
+fn member<'a>(&'a Value object, &str key) -> result<&'a Value, text> {
+    object.get(key).ok_or_else(|| format!("missing desktop member {key}"))
+}
+
+// Read a required string from a form or an update.
+fn label(&Value object, &str key) -> result<text, text> {
+    string(member(object,key)?)
+}
+
+// Accept only an array of strings. Reject a nested or malformed choice.
+fn strings(&Value value) -> result<list<text>, text> {
+    value.as_array().ok_or("expected an array of labels")?.iter().map(string).collect()
+}
+
+// Tuple widths are part of the protocol. Duplicate keys would otherwise
+// make the named fields in an action ambiguous.
+fn rows(&Value object, &str key, &[usize] widths) -> result<list<list<text>>, text> {
+    let mut seen = BTreeSet::new();
+    let mut output = list![];
+    for row in member(object,key)?.as_array().ok_or("expected a desktop table")? {
+        let parts = strings(row)?;
+        if !widths.contains(&parts.len()) || parts[0].is_empty() || !seen.insert(parts[0].clone()) {
+            return err(format!("invalid or repeated {key} entry"));
+        }
+        output.push(parts);
+    }
+    ok(output)
+}
+
+pub struct Tray {
+    pub text service,
+    pub text id,
+    pub text description,
+    pub text icon,
+}
+
+pub struct Sheet {
+    pub text open,
+    pub text title,
+    pub list<list<text>> actions,
+}
+
+pub struct Form {
+    pub text title,
+    pub list<list<text>> fields,
+    pub list<list<text>> checks,
+    pub list<list<text>> actions,
+    pub list<text> columns,
+    pub option<text> summary,
+    pub option<Tray> tray,
+    pub option<Sheet> sheet,
+}
+
+// The icon id is also used as a basename inside the private icon directory.
+fn tray(&Value data) -> result<Tray, text> {
+    let id = label(data,"id")?;
+    if id.is_empty() || id.len()>240 || id=="." || id==".." ||
+        id.contains('/') || id.contains('\\') || id.chars().any(char::is_control) {
+        return err("expected a tray icon basename".into());
+    }
+    ok(Tray { id, service: label(data,"service")?, description: label(data,"description")?,
+              icon: data.get("icon").map(string).transpose()?.unwrap_or_default() })
+}
+
+// The sheet opens on an existing form action and drives its own commands.
+fn sheet(&Value data) -> result<Sheet, text> {
+    ok(Sheet { open: label(data,"open")?, title: label(data,"title")?,
+               actions: rows(data,"actions",&[2])? })
+}
+
+// Decode the form once. Keep display text as data throughout rendering.
+pub fn form(&str source) -> result<Form, text> {
+    let data = parse(source)?;
+    let fields = rows(&data,"fields",&[3,4])?;
+    for field in &fields {
+        if field.len()==4 && field[3]!="directory" {
+            return err("expected a directory field".into());
+        }
+    }
+    ok(Form {
+        title: label(&data,"title")?, fields,
+        checks: rows(&data,"checks",&[2,4])?, actions: rows(&data,"actions",&[2])?,
+        columns: strings(member(&data,"columns")?)?,
+        summary: data.get("summary").map(string).transpose()?,
+        tray: data.get("tray").map(tray).transpose()?,
+        sheet: data.get("sheet").map(sheet).transpose()?,
+    })
+}
+
+pub struct Choices {
+    pub text location,
+    pub bool parent,
+    pub list<text> children,
+}
+
+// The application supplies the listing. No display helper walks the host.
+pub fn choices(&str source) -> result<Choices, text> {
+    let value = parse(source)?;
+    let parent = member(&value,"parent")?;
+    let parent = parent.as_bool().unwrap_or_else(|| parent.as_str().is_some_and(|s| !s.is_empty()));
+    ok(Choices { location: label(&value,"location")?, parent,
+                 children: strings(member(&value,"children")?)? })
+}
+
+// Every display update consists of exactly three strings.
+pub fn message(&str source) -> result<[text;3], text> {
+    strings(&parse(source)?)?.try_into().map_err(|_| "expected a command and two arguments".into())
+}
+
+// Serialize with the same escaping rules as the SDK's dynamic JSON encoder.
+fn quote(&str item) -> text {
+    Value::from(item.to_owned()).to_string()
+}
+
+// Build a single complete event before writing any bytes to the session.
+pub fn event<'a>(&str action, impl Iterator<Item=(&'a str,&'a str)> fields,
+                  impl Iterator<Item=(&'a str,bool)> checks) -> result<text, text> {
+    let mut out = format!("{{\"action\":{},\"fields\":{{",quote(action));
+    for (index,(key,value)) in fields.enumerate() {
+        if index>0 { out.push(','); }
+        out.push_str(&quote(key));
+        out.push(':');
+        out.push_str(&quote(value));
+        if out.len()>=LIMIT { return err("desktop fields exceed event budget".into()); }
+    }
+    out.push_str("},\"checks\":{");
+    for (index,(key,on)) in checks.enumerate() {
+        if index>0 { out.push(','); }
+        out.push_str(&quote(key));
+        out.push_str(if on { ":true" } else { ":false" });
+    }
+    out.push_str("}}");
+    if out.len()>=LIMIT { return err("desktop action exceeds event budget".into()); }
+    ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Quotes, line breaks and Unicode remain one action with named values.
+    #[test]
+    fn event_round_trip() {
+        let data = event("read", [("source","a\"b\n夜")].into_iter(), [("ready",true)].into_iter()).unwrap();
+        assert!(!data.contains('\n'));
+        let decoded = parse(&data).unwrap();
+        assert_eq!(decoded.pointer("/fields/source").unwrap().as_str().unwrap(), "a\"b\n夜");
+        assert!(decoded.pointer("/checks/ready").unwrap().as_bool().unwrap());
+        assert!(event("send",[("x","a".repeat(LIMIT).as_str())].into_iter(),std::iter::empty()).is_err());
+    }
+
+    // A malformed event cannot be interpreted as an empty update.
+    #[test]
+    fn strict_command_widths() {
+        assert!(message("[\"line\",\"one\"]").is_err());
+        assert!(message("[\"line\",\"one\",false]").is_err());
+        assert!(message("[\"line\",\"\\u0000\",\"\"]").is_err());
+        let commands = message("[\"line\",\"one\",\"\"]").unwrap();
+        assert_eq!(commands[1],"one");
+        assert!(tray(&parse("{\"id\":\"../outside\",\"service\":\"test.app\",\"description\":\"x\"}").unwrap()).is_err());
+    }
+}

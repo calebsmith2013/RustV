@@ -1,0 +1,393 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Display-independent form state. Pointer, keyboard and tray actions go
+//! through the same handlers, including the disabled and modal checks.
+use crate::canvas::{Canvas, Rect};
+use crate::edit::{Edit, Key};
+use crate::wire::{self, Choices, Form};
+use std::collections::{BTreeMap, VecDeque};
+use std::time::Instant;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Previous, Next, Options, More, MoreSheet,
+    Field(usize), Browse(usize), Check(usize), Action(usize), Close,
+    Show, Quit, Activity, Table, Log, Split,
+    Folder(usize), Parent, Choose, Cancel,
+    Sheet(usize), Dismiss, Text,
+}
+use Target::*;
+
+#[derive(Clone, Copy)]
+pub struct Hit {
+    pub Rect area,
+    pub Target target,
+}
+
+pub struct Picker {
+    pub usize field,
+    pub Choices choices,
+    pub usize scroll,
+}
+
+pub struct App {
+    pub Form form,
+    pub list<Edit> edits,
+    pub list<bool> checked,
+    pub text summary,
+    pub text status,
+    pub usize jobs,
+    pub bool active,
+    pub bool exit,
+    pub bool activity,
+    pub bool sheet,
+    pub list<text> details,
+    pub option<Picker> picker,
+    pub list<[text;3]> rows,
+    BTreeMap<text,usize> by_key,
+    usize row_bytes,
+    pub VecDeque<text> log,
+    usize log_bytes,
+    pub usize row_start,
+    pub usize log_back,
+    pub usize field_start,
+    pub usize option_start,
+    pub usize action_page,
+    pub usize sheet_page,
+    pub usize sheet_start,
+    pub i32 split_y,
+    pub usize table_count,
+    pub usize log_count,
+    pub list<Hit> hits,
+    pub option<Target> focus,
+    pub option<Target> hover,
+    option<Target> pressed,
+    option<(usize,Instant)> previous,
+    text clipboard,
+    pub VecDeque<text> outgoing,
+}
+
+const TABLE_LIMIT: usize = 32 * wire::LIMIT;
+const MAX_ROWS: usize = 65536;
+pub const FOLDER_LINES: usize = 15;
+pub const SHEET_LINES: usize = 16;
+
+impl App {
+    // A tray starts collapsed until either its button or bus is activated.
+    pub fn new(Form form,bool snapshot) -> result<Self,text> {
+        let tray = form.tray.is_some();
+        let edits = form.fields.iter().map(|f| Edit::new(f[2].clone())).collect::<result<list<_>,_>>()?;
+        let summary = form.summary.clone().unwrap_or_default();
+        let checked = list![false;form.checks.len()];
+        let active = snapshot || !tray;
+        ok(Self { form, edits, checked, summary, active, activity:!tray, jobs:0,
+            exit:false, sheet:false, details:list![], picker:none(), rows:list![],
+            by_key:BTreeMap::new(), row_bytes:0, log:VecDeque::new(), log_bytes:0,
+            row_start:0, log_back:0, field_start:0, option_start:0, action_page:0,
+            sheet_page:0, sheet_start:0, split_y:452, table_count:1, log_count:1,
+            hits:list![], focus:none(), hover:none(), pressed:none(), previous:none(),
+            clipboard:String::new(), outgoing:VecDeque::new(),
+            status:if tray { "Idle".into() } else { "Ready".into() } })
+    }
+
+    // Do not retain pointer captures across a visibility or dialog change.
+    fn reset_input(&mut self) {
+        self.hits.clear();
+        self.focus = none();
+        self.hover = none();
+        self.pressed = none();
+        self.previous = none();
+    }
+
+    // Restore the most recent form values and results.
+    pub fn show(&mut self) {
+        if !self.active { self.reset_input(); }
+        self.active = true;
+    }
+
+    // Hide to the tray or terminate a standalone session.
+    pub fn toggle(&mut self) {
+        if !self.active { self.show(); }
+        else if self.form.tray.is_some() {
+            self.reset_input();
+            self.active = false;
+            self.sheet = false;
+            self.picker = none();
+        } else { self.exit = true; }
+    }
+
+    // Keep the tail visible unless the user is inspecting an older entry.
+    pub fn append(&mut self,&str message) {
+        for line in message.split('\n') {
+            if self.log_back!=0 { self.log_back+=1; }
+            self.log_bytes+=line.len();
+            self.log.push_back(line.to_owned());
+            while self.log.len()>2000 || self.log_bytes>8*wire::LIMIT {
+                if let some(old) = self.log.pop_front() { self.log_bytes-=old.len(); }
+            }
+        }
+        self.log_back = self.log_back.min(self.log.len().saturating_sub(self.log_count));
+    }
+
+    // Updating an existing row preserves its position and its other cells.
+    fn cell(&mut self,text name,text value,usize column) -> result<(),text> {
+        if let some(&at) = self.by_key.get(&name) {
+            let old = &mut self.rows[at][column];
+            let total = self.row_bytes-old.len()+value.len();
+            if total>TABLE_LIMIT { return err("desktop table byte limit".into()); }
+            self.row_bytes = total;
+            *old = value;
+        } else if column==1 {
+            let total = self.row_bytes+name.len()*2+value.len();
+            if self.rows.len()>=MAX_ROWS || total>TABLE_LIMIT { return err("desktop table capacity".into()); }
+            self.by_key.insert(name.clone(),self.rows.len());
+            self.row_bytes = total;
+            self.rows.push([name,value,String::new()]);
+        }
+        ok(())
+    }
+
+    // Apply a complete update from the application without evaluating text.
+    pub fn receive(&mut self,&str line) -> result<(),text> {
+        let [kind,a,b] = wire::message(line)?;
+        match kind.as_str() {
+            "directories" => {
+                let field = self.form.fields.iter().position(|f| f[0]==a && f.len()==4)
+                    .ok_or("unknown desktop directory field")?;
+                let choices = wire::choices(&b)?;
+                self.reset_input();
+                self.picker = some(Picker { field, choices, scroll:0 });
+            }
+            "line" => self.append(&a),
+            "row" => self.cell(a,b,1)?,
+            "row_detail" => self.cell(a,b,2)?,
+            "summary" => self.summary = a,
+            "sheet_text" => {
+                self.details = a.split('\n').map(str::to_owned).collect();
+                self.sheet_start = 0;
+            }
+            "job_done" => {
+                self.jobs = self.jobs.saturating_sub(1);
+                self.status = if self.jobs==0 { "Idle".into() } else { "Running".into() };
+                self.append(&a);
+            }
+            "activate" => self.show(),
+            "quit" => self.exit = true,
+            "done" => { self.status = a; self.jobs = 0; }
+            _ => {}
+        }
+        ok(())
+    }
+
+    // Route folder navigation to the application, which owns the directory.
+    fn browse(&mut self,usize field,&str path) -> result<(),text> {
+        let entries = [("field",self.form.fields[field][0].as_str()),("path",path)];
+        let command = wire::event("directory",entries.into_iter(),std::iter::empty())?;
+        self.outgoing.push_back(command);
+        if self.form.tray.is_some() { self.jobs = self.jobs.saturating_add(1); }
+        ok(())
+    }
+
+    // Opening the auxiliary sheet and sending an action are one operation.
+    fn action(&mut self,text name) -> result<(),text> {
+        if name=="clear" {
+            self.rows.clear();
+            self.row_bytes = 0;
+            self.by_key.clear();
+            self.log.clear();
+            self.log_bytes = 0;
+            self.log_back = 0;
+            self.row_start = 0;
+            self.summary = self.form.summary.clone().unwrap_or_default();
+            if self.form.tray.is_none() { self.status = "Ready".into(); }
+            return ok(());
+        }
+        let fields = self.form.fields.iter().zip(&self.edits).map(|(f,e)| (f[0].as_str(),e.value()));
+        let checks = self.form.checks.iter().zip(&self.checked).map(|(f,c)| (f[0].as_str(),*c));
+        let packet = wire::event(&name,fields,checks)?;
+        if self.form.sheet.as_ref().is_some_and(|s| name==s.open) {
+            self.sheet = true;
+            self.reset_input();
+        }
+        self.outgoing.push_back(packet);
+        self.jobs = self.jobs.saturating_add(1);
+        self.status = "Running".into();
+        ok(())
+    }
+
+    // Only visible and enabled controls enter the keyboard traversal order.
+    pub fn enabled(&self,Target target) -> bool {
+        match target {
+            Action(_) => self.jobs==0 || self.form.tray.is_some(),
+            Parent => self.picker.as_ref().is_some_and(|p| p.choices.parent),
+            Previous => self.field_start>0,
+            Next => self.field_start+10<self.form.fields.len(),
+            Split => false,
+            _ => true,
+        }
+    }
+
+    // Dispatch a button or list entry, using the field chosen on this visit.
+    fn activate(&mut self,Target target,bool keyboard) -> result<(),text> {
+        if !self.enabled(target) { return ok(()); }
+        match target {
+            Previous | Next | Options | More | MoreSheet => {
+                let next = |current:usize,n:usize,items:usize| if current+n<items { current+n } else { 0 };
+                match target {
+                    Previous => self.field_start = self.field_start.saturating_sub(10),
+                    Next => self.field_start+=10,
+                    Options => self.option_start = next(self.option_start,8,self.form.checks.len()),
+                    More => self.action_page = next(self.action_page,10,self.form.actions.len()),
+                    MoreSheet => {
+                        if let some(s) = &self.form.sheet { self.sheet_page = next(self.sheet_page,5,s.actions.len()); }
+                    }
+                    _ => {}
+                }
+                self.reset_input();
+            }
+            Close => self.toggle(),
+            Show => self.show(),
+            Quit => self.exit = true,
+            Activity => self.activity = !self.activity,
+            Action(i) => self.action(self.form.actions[i][0].clone())?,
+            Check(i) => {
+                self.checked[i] = !self.checked[i];
+                if self.form.checks[i].len()==4 {
+                    self.action(self.form.checks[i][if self.checked[i] { 2 } else { 3 }].clone())?;
+                }
+            }
+            Browse(i) => {
+                let path = self.edits[i].value().to_owned();
+                self.browse(i,if path.is_empty() { "." } else { &path })?;
+            }
+            Folder(_) | Parent => {
+                let some(p) = &self.picker else { return ok(()); };
+                let base = std::path::Path::new(&p.choices.location);
+                let path = if let Folder(i) = target {
+                    let twice = self.previous.is_some_and(|(index,time)| index==i && time.elapsed().as_millis()<500);
+                    self.previous = some((i,Instant::now()));
+                    if !keyboard && !twice { return ok(()); }
+                    base.join(&p.choices.children[i])
+                } else { base.parent().unwrap_or(base).to_path_buf() };
+                self.browse(p.field,&path.to_string_lossy())?;
+            }
+            Choose | Cancel => {
+                if let some(p) = self.picker.take() {
+                    if target==Choose { self.edits[p.field].choose(&p.choices.location); }
+                    self.reset_input();
+                    self.focus = some(Field(p.field));
+                }
+            }
+            Sheet(i) => {
+                if let some(sheet) = &self.form.sheet { self.action(sheet.actions[i][0].clone())?; }
+            }
+            Dismiss => { self.sheet = false; self.reset_input(); }
+            _ => {}
+        }
+        ok(())
+    }
+
+    // Resolve the topmost control under this pixel.
+    fn hit(&self,i32 x,i32 y) -> option<Target> {
+        self.hits.iter().rev().find(|item| item.area.contains(x,y)).map(|item| item.target)
+    }
+
+    // Convert pointer pixels to shaped text and extend an existing selection.
+    fn select(&mut self,&mut Canvas image,usize i,i32 x,bool extend) {
+        if let some(hit) = self.hits.iter().find(|h| h.target==Field(i)) {
+            let edit = &mut self.edits[i];
+            let point = image.index(edit.value(),x-hit.area.x-7+edit.offset);
+            edit.select(point,extend);
+        }
+    }
+
+    // Pointer capture remains on the original field throughout a drag.
+    pub fn motion(&mut self,&mut Canvas image,i32 x,i32 y) -> bool {
+        let old = self.hover;
+        self.hover = self.hit(x,y);
+        match self.pressed {
+            some(Field(i)) => self.select(image,i,x,true),
+            some(Split) => self.split_y = y.clamp(190,594),
+            _ => return old!=self.hover,
+        }
+        true
+    }
+
+    // Activate a button only if both edges of a click belong to it.
+    pub fn button(&mut self,&mut Canvas image,i32 x,i32 y,bool down,bool shift) -> result<(),text> {
+        let target = self.hit(x,y);
+        self.hover = target;
+        if down {
+            self.pressed = target;
+            self.focus = target.filter(|&t| self.enabled(t));
+            if let some(Field(i)) = self.focus { self.select(image,i,x,shift); }
+        } else if let some(t) = self.pressed.take() {
+            if target==some(t) { self.activate(t,false)?; }
+        }
+        ok(())
+    }
+
+    // Apply a signed, clamped step. Log positions count back from the tail.
+    fn scroll(&mut self,option<Target> target,i32 step) {
+        let change = |n:usize,total:usize,visible:usize,by:i32| {
+            n.saturating_add_signed(by as isize).min(total.saturating_sub(visible))
+        };
+        if let some(p) = &mut self.picker {
+            p.scroll = change(p.scroll,p.choices.children.len(),FOLDER_LINES,step);
+        } else if self.sheet {
+            self.sheet_start = change(self.sheet_start,self.details.len(),SHEET_LINES,step);
+        } else if target==some(Log) {
+            self.log_back = change(self.log_back,self.log.len(),self.log_count,step.saturating_neg());
+        } else {
+            self.row_start = change(self.row_start,self.rows.len(),self.table_count,step);
+        }
+    }
+
+    // Wheel scrolling follows the hovered pane even when editing a field.
+    pub fn wheel(&mut self,i32 x,i32 y,i32 amount) { self.scroll(self.hit(x,y),amount); }
+
+    // Tab order is the render order. Disabled controls are skipped.
+    fn advance(&mut self,bool reverse) {
+        let items = self.hits.iter().map(|h| h.target).filter(|&t| self.enabled(t)).collect::<list<_>>();
+        let n = items.len();
+        if n==0 { return; }
+        let at = items.iter().position(|&t| some(t)==self.focus);
+        let next = if reverse { (at.unwrap_or(0)+n-1)%n } else { at.map_or(0,|i| (i+1)%n) };
+        self.focus = some(items[next]);
+    }
+
+    // Standard editing shortcuts stay local. Enter and Space operate buttons.
+    pub fn key(&mut self,Key key,bool shift,bool ctrl) -> result<(),text> {
+        if key==Key::Tab { self.advance(shift); return ok(()); }
+        if key==Key::Escape {
+            if self.picker.is_some() { self.activate(Cancel,true)?; }
+            else if self.sheet { self.activate(Dismiss,true)?; }
+            else { self.focus = none(); }
+            return ok(());
+        }
+        if let some(Field(i)) = self.focus {
+            if self.edits[i].input(key,shift,ctrl,&mut self.clipboard) { return ok(()); }
+        }
+        if matches!(key,Key::Enter|Key::Character(' ')) {
+            if let some(t) = self.focus { self.activate(t,true)?; }
+            return ok(());
+        }
+        let by = match key {
+            Key::Up => -1, Key::Down => 1, Key::PageUp => -10, Key::PageDown => 10,
+            Key::Home => -i32::MAX, Key::End => i32::MAX,
+            _ => return ok(()),
+        };
+        if let some(p) = &mut self.picker {
+            let n = p.choices.children.len();
+            if n==0 { return ok(()); }
+            let i = match self.focus {
+                some(Folder(at)) => at.saturating_add_signed(by as isize).min(n-1),
+                _ if key==Key::End => n-1,
+                _ => p.scroll,
+            };
+            p.scroll = p.scroll.min(i).max((i+1).saturating_sub(FOLDER_LINES));
+            self.focus = some(Folder(i));
+        } else { self.scroll(self.focus,by); }
+        ok(())
+    }
+}

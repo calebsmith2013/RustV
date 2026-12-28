@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Divide a row into equal-width controls. Use both partition edges so
+// rounding never loses the last pixel or makes adjacent controls overlap.
+fn partition(int width, int index, int count) -> int {
+    if count == 0 { return 0; }
+    if index >= count { return width; }
+    return (width * index) / count;
+}
+
+// Map a point in a scaled framebuffer to its source pixel. The dimensions
+// are bounded to 16384 before this routine is called.
+fn source_pixel(int position, int span, int source) -> int {
+    if span == 0 || source == 0 { return 0; }
+    if position >= span { return source-1; }
+    return (position * source) / span;
+}
+
+// Keep the thumb visible even for large result sets and reach both ends.
+fn thumb_size(int height, int visible, int total) -> int {
+    if visible >= total || height <= 15 { return height; }
+    let size = partition(height,visible,total);
+    if size < 15 { return 15; }
+    return size;
+}

@@ -1,0 +1,360 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! One in-memory surface drives the private X11 display, PNG previews
+//! and the console framebuffer. Pango shapes the same UTF-8 on all three.
+use std::ffi::{c_char,c_void};
+use std::ptr;
+
+pub const WIDTH: i32 = 1040;
+pub const HEIGHT: i32 = 720;
+pub type Handle = *mut c_void;
+
+// The Linux image already supplies these C ABIs. Name the runtime files
+// directly so building the SDK does not need development symlinks.
+#[link(name="libcairo.so.2", kind="dylib", modifiers="+verbatim")]
+unsafe extern "C" {
+    fn cairo_image_surface_create(i32 format,i32 width,i32 height) -> Handle;
+    fn cairo_image_surface_get_data(Handle surface) -> *const u8;
+    fn cairo_image_surface_get_stride(Handle surface) -> i32;
+    pub fn cairo_surface_status(Handle surface) -> i32;
+    pub fn cairo_surface_destroy(Handle surface);
+    pub fn cairo_surface_flush(Handle surface);
+    pub fn cairo_create(Handle surface) -> Handle;
+    pub fn cairo_destroy(Handle cr);
+    pub fn cairo_status(Handle cr) -> i32;
+    pub fn cairo_set_source_surface(Handle cr, Handle surface, f64 x, f64 y);
+    pub fn cairo_paint(Handle cr);
+    fn cairo_set_source_rgba(Handle cr, f64 r, f64 g, f64 b, f64 a);
+    fn cairo_new_sub_path(Handle cr);
+    fn cairo_close_path(Handle cr);
+    fn cairo_move_to(Handle cr, f64 x, f64 y);
+    fn cairo_line_to(Handle cr, f64 x, f64 y);
+    fn cairo_set_line_width(Handle cr, f64 width);
+    fn cairo_rectangle(Handle cr, f64 x, f64 y, f64 w, f64 h);
+    fn cairo_arc(Handle cr, f64 x, f64 y, f64 r, f64 from, f64 to);
+    fn cairo_fill(Handle cr);
+    fn cairo_stroke(Handle cr);
+    fn cairo_save(Handle cr);
+    fn cairo_restore(Handle cr);
+    fn cairo_clip(Handle cr);
+    fn cairo_scale(Handle cr, f64 x, f64 y);
+    fn cairo_image_surface_create_from_png(*const c_char path) -> Handle;
+    fn cairo_image_surface_get_width(Handle surface) -> i32;
+    fn cairo_image_surface_get_height(Handle surface) -> i32;
+    fn cairo_surface_write_to_png_stream(Handle surface,
+        unsafe extern "C" fn(Handle,*const u8,u32)->i32 write, Handle data) -> i32;
+}
+
+#[link(name="libpangocairo-1.0.so.0", kind="dylib", modifiers="+verbatim")]
+unsafe extern "C" {
+    fn pango_cairo_create_layout(Handle cr) -> Handle;
+    fn pango_cairo_show_layout(Handle cr, Handle layout);
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct Cursor { i32 x, i32 y, i32 w, i32 h }
+
+#[link(name="libpango-1.0.so.0", kind="dylib", modifiers="+verbatim")]
+unsafe extern "C" {
+    fn pango_font_description_from_string(*const c_char name) -> Handle;
+    fn pango_font_description_free(Handle font);
+    fn pango_layout_set_text(Handle layout,*const c_char data,i32 length);
+    fn pango_layout_set_font_description(Handle layout,Handle font);
+    fn pango_layout_set_width(Handle layout,i32 width);
+    fn pango_layout_set_ellipsize(Handle layout,i32 mode);
+    fn pango_layout_set_single_paragraph_mode(Handle layout,i32 setting);
+    fn pango_layout_get_pixel_size(Handle layout,*mut i32 width,*mut i32 height);
+    fn pango_layout_get_cursor_pos(Handle layout,i32 index,*mut Cursor strong,*mut Cursor weak);
+    fn pango_layout_xy_to_index(Handle layout,i32 x,i32 y,*mut i32 index,*mut i32 trailing) -> i32;
+}
+
+#[link(name="libgobject-2.0.so.0", kind="dylib", modifiers="+verbatim")]
+unsafe extern "C" {
+    pub fn g_object_unref(Handle object);
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Rect { pub i32 x, pub i32 y, pub i32 w, pub i32 h }
+
+// Negative spans have no visible or clickable area.
+pub fn rect(i32 x, i32 y, i32 w, i32 h) -> Rect {
+    Rect { x,y,w:w.max(0),h:h.max(0) }
+}
+
+impl Rect {
+    // Half-open edges leave exactly one target at a shared boundary.
+    pub fn contains(self, i32 x, i32 y) -> bool {
+        x>=self.x && y>=self.y && x<self.x+self.w && y<self.y+self.h
+    }
+
+    // Positive padding moves all edges inward.
+    pub fn pad(self,i32 x,i32 y) -> Self {
+        rect(self.x+x,self.y+y,self.w-2*x,self.h-2*y)
+    }
+}
+
+pub struct Canvas {
+    Handle surface,
+    Handle cr,
+    Handle layout,
+    Handle font,
+    Handle bold,
+}
+
+// A PNG icon is owned independently of the window surface.
+pub struct Icon(Handle);
+impl Drop for Icon {
+    // The loader returns one owned reference even for a decoder error.
+    fn drop(&mut self) { unsafe { cairo_surface_destroy(self.0) } }
+}
+
+impl Icon {
+    // Accept only an icon-sized PNG before asking Cairo to allocate a bitmap.
+    pub fn load(&str filename, &[u8] png) -> result<Self,text> {
+        if png.len()<24 || !png.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") ||
+            ![16,20].iter().all(|&offset| {
+                let n = u32::from_be_bytes(png[offset..offset+4].try_into().unwrap());
+                (1..=1024).contains(&n)
+            }) {
+            return err("invalid desktop icon dimensions".into());
+        }
+        let path = std::ffi::CString::new(filename).map_err(|e| e.to_string())?;
+        std::fs::write(filename,png).map_err(|e| e.to_string())?;
+        let image = Icon(unsafe { cairo_image_surface_create_from_png(path.as_ptr()) });
+        if unsafe { cairo_surface_status(image.0) }!=0 { return err("invalid desktop icon".into()); }
+        ok(image)
+    }
+}
+
+impl Drop for Canvas {
+    // Release dependencies before their backing image, including on error.
+    fn drop(&mut self) {
+        unsafe {
+            if !self.layout.is_null() { g_object_unref(self.layout); }
+            for font in [self.font,self.bold] {
+                if !font.is_null() { pango_font_description_free(font); }
+            }
+            cairo_destroy(self.cr);
+            cairo_surface_destroy(self.surface);
+        }
+    }
+}
+
+// This callback borrows a single output vector only during the synchronous
+// write. A failed reserve tells Cairo to abort without unwinding across C.
+unsafe extern "C" fn png_chunk(Handle state,*const u8 data,u32 n) -> i32 {
+    if n==0 { return 0; }
+    if state.is_null() || data.is_null() { return 11; }
+    let buffer = unsafe { &mut *state.cast::<list<u8>>() };
+    if buffer.try_reserve(n as usize).is_err() { return 11; }
+    buffer.extend_from_slice(unsafe { std::slice::from_raw_parts(data,n as usize) });
+    0
+}
+
+impl Canvas {
+    // RGB24 represents each opaque pixel in a native-endian 32-bit word.
+    pub fn new() -> result<Self,text> {
+        unsafe {
+            let surface = cairo_image_surface_create(1,WIDTH,HEIGHT);
+            let cr = cairo_create(surface);
+            let mut this = Self { surface, cr, layout:ptr::null_mut(),font:ptr::null_mut(),bold:ptr::null_mut() };
+            if cairo_status(cr)!=0 { return err("cannot allocate desktop image".into()); }
+            this.layout = pango_cairo_create_layout(cr);
+            this.font = pango_font_description_from_string(c"DejaVu Sans 10".as_ptr());
+            this.bold = pango_font_description_from_string(c"DejaVu Sans Bold 10".as_ptr());
+            if this.layout.is_null() || this.font.is_null() || this.bold.is_null() {
+                return err("cannot prepare desktop text".into());
+            }
+            pango_layout_set_single_paragraph_mode(this.layout,1);
+            ok(this)
+        }
+    }
+
+    // Return all PNG bytes only after Cairo has completed the stream.
+    pub fn png(&self) -> result<list<u8>,text> {
+        let mut data = list![];
+        let addr: *mut list<u8> = &mut data;
+        if unsafe { cairo_surface_write_to_png_stream(self.surface,png_chunk,addr.cast()) }!=0 {
+            return err("cannot encode desktop preview".into());
+        }
+        ok(data)
+    }
+
+    // Borrow the immutable native BGRX rows for the lifetime of this frame.
+    pub fn pixels(&self) -> result<&[u8],text> {
+        unsafe {
+            cairo_surface_flush(self.surface);
+            let data = cairo_image_surface_get_data(self.surface);
+            let stride = cairo_image_surface_get_stride(self.surface);
+            if data.is_null() || stride!=WIDTH*4 { return err("unexpected image stride".into()); }
+            ok(std::slice::from_raw_parts(data,(HEIGHT*stride) as usize))
+        }
+    }
+
+    // The caller owns a live Cairo context for the target window.
+    pub unsafe fn display(&self,Handle target) {
+        unsafe {
+            cairo_set_source_surface(target,self.surface,0.,0.);
+            cairo_paint(target);
+        }
+    }
+
+    // Use 24-bit sRGB colors with a separate opacity.
+    fn color(&mut self,u32 rgb,f64 alpha) {
+        let channel = |shift:u32| ((rgb>>shift)&255) as f64/255.;
+        unsafe { cairo_set_source_rgba(self.cr,channel(16),channel(8),channel(0),alpha); }
+    }
+
+    // Paint a translucent rectangular overlay, used for modal sheets.
+    pub fn tint(&mut self,Rect r,u32 rgb,f64 alpha) {
+        self.color(rgb,alpha);
+        unsafe {
+            cairo_rectangle(self.cr,r.x.into(),r.y.into(),r.w.into(),r.h.into());
+            cairo_fill(self.cr);
+        }
+    }
+
+    // Paint a filled, optionally rounded rectangle clipped to its own span.
+    pub fn fill(&mut self,Rect r,u32 rgb,i32 radius) {
+        let radius = radius.clamp(0,r.w.min(r.h)/2) as f64;
+        if radius==0. { self.tint(r,rgb,1.); return; }
+        self.color(rgb,1.);
+        let left = r.x as f64+radius;
+        let top = r.y as f64+radius;
+        let right = (r.x+r.w) as f64-radius;
+        let bottom = (r.y+r.h) as f64-radius;
+        unsafe {
+            cairo_new_sub_path(self.cr);
+            let delta = std::f64::consts::FRAC_PI_2;
+            for (x,y,k) in [(right,top,-1.),(right,bottom,0.),(left,bottom,1.),(left,top,2.)] {
+                cairo_arc(self.cr,x,y,radius,k*delta,(k+1.)*delta);
+            }
+            cairo_close_path(self.cr);
+            cairo_fill(self.cr);
+        }
+    }
+
+    // Draw a two-segment check mark in the current button.
+    pub fn tick(&mut self,Rect r,u32 color) {
+        self.color(color,1.);
+        unsafe {
+            cairo_set_line_width(self.cr,2.);
+            let x = r.x as f64;
+            let y = r.y as f64;
+            cairo_move_to(self.cr,x+3.,y+8.);
+            cairo_line_to(self.cr,x+6.5,y+11.5);
+            cairo_line_to(self.cr,x+13.,y+4.5);
+            cairo_stroke(self.cr);
+        }
+    }
+
+    // Scale an icon into its box without changing subsequent drawing calls.
+    pub fn icon(&mut self,&Icon image,Rect r) {
+        unsafe {
+            cairo_save(self.cr);
+            let w = cairo_image_surface_get_width(image.0);
+            let h = cairo_image_surface_get_height(image.0);
+            let scale = (r.w as f64 / w as f64).min(r.h as f64 / h as f64);
+            cairo_scale(self.cr,scale,scale);
+            cairo_set_source_surface(self.cr,image.0,r.x as f64/scale,r.y as f64/scale);
+            cairo_paint(self.cr);
+            cairo_restore(self.cr);
+        }
+    }
+
+    // Pango owns its copy of the supplied text after this call.
+    fn prepare(&mut self,&str value,i32 width,bool strong) -> (i32,i32) {
+        let (mut w,mut h) = (0,0);
+        unsafe {
+            pango_layout_set_font_description(self.layout,if strong { self.bold } else { self.font });
+            pango_layout_set_text(self.layout,value.as_ptr().cast(),value.len() as i32);
+            pango_layout_set_width(self.layout,if width<0 { -1 } else { width*1024 });
+            pango_layout_set_ellipsize(self.layout,if width<0 { 0 } else { 3 });
+            pango_layout_get_pixel_size(self.layout,&mut w,&mut h);
+        }
+        (w,h)
+    }
+
+    // Render the prepared layout on a vertically centered baseline.
+    fn draw(&mut self,Rect r,i32 x,i32 height,u32 color) {
+        self.color(color,1.);
+        unsafe {
+            cairo_move_to(self.cr,x.into(),(r.y+(r.h-height)/2).into());
+            pango_cairo_show_layout(self.cr,self.layout);
+        }
+    }
+
+    // Fit controls to the actual shaped font, including wide Unicode text.
+    pub fn measure(&mut self,&str value) -> i32 { self.prepare(value,-1,false).0 }
+
+    // Labels fit to a single line. Centering respects the shaped text width.
+    pub fn label(&mut self,Rect r,&str value,u32 color,bool strong,bool center) {
+        if value.is_empty() || r.w==0 || r.h==0 { return; }
+        let (width,height) = self.prepare(value,r.w,strong);
+        let x = r.x + if center { (r.w-width)/2 } else { 0 };
+        self.draw(r,x,height,color);
+    }
+
+    // Convert a valid byte boundary to a shaped caret position.
+    fn caret_x(&self,usize index) -> i32 {
+        let mut pos = Cursor::default();
+        unsafe { pango_layout_get_cursor_pos(self.layout,index as i32,&mut pos,ptr::null_mut()); }
+        pos.x/1024
+    }
+
+    // Resolve a pointer against the full text, including the scrolled part.
+    pub fn index(&mut self,&str value,i32 x) -> usize {
+        self.prepare(value,-1,false);
+        let (mut index,mut trailing) = (0,0);
+        unsafe { pango_layout_xy_to_index(self.layout,x.saturating_mul(1024),0,&mut index,&mut trailing); }
+        let pos = index.clamp(0,value.len() as i32) as usize;
+        let some(rest) = value.get(pos..) else { return value.len(); };
+        rest.char_indices().nth(trailing.max(0) as usize).map_or(value.len(), |(i,_)| pos+i)
+    }
+
+    // Keep the active caret visible and clip the selection to the field.
+    pub fn edit(&mut self,Rect r,&str value,usize point,usize anchor,bool active,&mut i32 offset) {
+        let (width,height) = self.prepare(value,-1,false);
+        let caret = self.caret_x(point);
+        if active {
+            *offset = (*offset).min(caret).max(caret-r.w+2).max(0);
+        } else { *offset = 0; }
+        *offset = (*offset).min((width-r.w+2).max(0));
+        unsafe {
+            cairo_save(self.cr);
+            cairo_rectangle(self.cr,r.x.into(),r.y.into(),r.w.into(),r.h.into());
+            cairo_clip(self.cr);
+        }
+        let x = r.x-*offset;
+        if active {
+            let other = self.caret_x(anchor);
+            self.fill(rect(x+caret.min(other),r.y+1,(caret-other).abs(),r.h-2),0xcce9fe,0);
+        }
+        self.draw(r,x,height,0x1e364a);
+        if active { self.fill(rect(x+caret,r.y+2,1,r.h-4),0x0a5987,0); }
+        unsafe { cairo_restore(self.cr); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Exercise the real font layout and output codec without a display.
+    #[test]
+    fn headless_render() {
+        let mut image = Canvas::new().unwrap();
+        image.fill(rect(0,0,WIDTH,HEIGHT),0xf1f5fa,0);
+        image.fill(rect(20,20,90,40),0x123456,6);
+        image.label(rect(20,20,90,40),"Café",0xffffff,false,true);
+        let mut offset = 0;
+        image.edit(rect(200,100,80,24),"Edit a long label",17,0,true,&mut offset);
+        assert!(offset>0);
+        assert_eq!(&image.pixels().unwrap()[..3], &[0xfa,0xf5,0xf1]);
+        let bytes = image.png().unwrap();
+        assert_eq!(&bytes[..8],b"\x89PNG\r\n\x1a\n");
+        assert_eq!(image.index("Ångström",0),0);
+        assert_eq!(image.index("Ångström",1000),"Ångström".len());
+    }
+}

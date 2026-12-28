@@ -33,11 +33,20 @@ check-lfs-checkout: build/rustv-lfs
 	GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
 	    build/rustv1 test tools/document-engines/checkout.rv tests/programs/gitbox/lfs_checkout.rv
 
-build/rustv-linux-full-sdk.tar.gz: build/rustv-linux-sdk.tar.gz build/rustv-lfs tools/package_engines.py \
+DISPLAY_SOURCES := $(wildcard tools/document-engines/display/*.rv)
+build/rustv-desktop: $(DISPLAY_SOURCES) build/rustv1 build/rustv-import build/sdk.version
+	build/rustv1 build -O --native-host tools/document-engines/display -o $@
+
+.PHONY: check-desktop-renderer
+check-desktop-renderer: build/rustv-desktop
+	build/rustv1 build --native-host tools/document-engines/display --test -o build/rustv-desktop-test
+	build/rustv-desktop-test --test-threads=1
+
+build/rustv-linux-full-sdk.tar.gz: build/rustv-linux-sdk.tar.gz build/rustv-lfs build/rustv-desktop tools/package_engines.py \
     tools/document-engines/Dockerfile
 	python3 tools/package_engines.py
 
 .PHONY: check-sdk-linux-full
-check-sdk-linux-full: sdk-linux-full check-lfs-checkout
+check-sdk-linux-full: sdk-linux-full check-lfs-checkout check-desktop-renderer
 	python3 tests/sdk/package_engines.py
 	python3 tests/sdk/full_sdk.py build/rustv-linux-full-sdk.tar.gz

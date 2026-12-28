@@ -1,0 +1,145 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Bounded, line-oriented communication with the app and the two private
+//! services. All file descriptors are inherited or created in the sandbox.
+use crate::{app::App,wire::LIMIT};
+use std::io::{self,Read,Write};
+use std::os::fd::AsRawFd;
+use std::process::{Child,Command,Stdio};
+use std::time::{Duration,Instant};
+
+#[repr(C)]
+struct Poll {
+    i32 fd,
+    i16 events,
+    i16 returned,
+}
+
+unsafe extern "C" {
+    fn poll(*mut Poll entries,usize count,i32 timeout) -> i32;
+    fn kill(i32 pid,i32 signal) -> i32;
+}
+
+// Limit each wait to keep keyboard, pointer and display updates responsive.
+pub fn ready(i32 fd,i32 timeout) -> result<bool,text> {
+    let mut entry = Poll { fd,events:1,returned:0 };
+    let n = unsafe { poll(&mut entry,1,timeout) };
+    if n<0 {
+        let e = io::Error::last_os_error();
+        if e.kind()==io::ErrorKind::Interrupted { return ok(false); }
+        return err(e.to_string());
+    }
+    if entry.returned & 40 != 0 { return err("display descriptor unavailable".into()); }
+    // A hangup must be read to drain the pipe and observe EOF.
+    ok(entry.returned & 17 != 0)
+}
+
+pub struct Daemon(Child);
+
+impl Daemon {
+    // One short line acknowledges startup. A stalled or partial response
+    // must also obey the timeout, including the wait for the final newline.
+    pub fn start(&mut Command cmd,u64 seconds) -> result<(Self,text),text> {
+        let child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+        let mut daemon = Self(child);
+        let mut reader = daemon.0.stdout.take().ok_or("missing service pipe")?;
+        let until = Instant::now()+Duration::from_secs(seconds);
+        let mut line = list![];
+        loop {
+            let remaining = until.saturating_duration_since(Instant::now()).as_millis();
+            if remaining==0 || line.len()>=1024 { return err("desktop service did not start".into()); }
+            if !ready(reader.as_raw_fd(),remaining.min(100) as i32)? { continue; }
+            let mut byte = [0u8;1];
+            reader.read_exact(&mut byte).map_err(|e| format!("desktop service startup failed: {e}"))?;
+            if byte[0]==b'\n' { break; }
+            line.push(byte[0]);
+        }
+        let answer = String::from_utf8(line).map_err(|e| e.to_string())?;
+        if answer.is_empty() { return err("empty desktop service reply".into()); }
+        ok((daemon,answer))
+    }
+}
+
+impl Drop for Daemon {
+    // Allow socket cleanup on normal shutdown and reap every child on error.
+    fn drop(&mut self) {
+        if let ok(none()) = self.0.try_wait() {
+            unsafe { kill(self.0.id() as i32,15); }
+            for _ in 0..20 {
+                if let ok(some(_)) = self.0.try_wait() { return; }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let _ = self.0.kill();
+        }
+        let _ = self.0.wait();
+    }
+}
+
+#[derive(Default)]
+pub struct Input(list<u8>);
+
+impl Input {
+    // A read may contain many lines, one UTF-8 fragment, or both.
+    fn extend(&mut self,&mut App app,&[u8] bytes) -> result<bool,text> {
+        let mut changed = false;
+        for part in bytes.split_inclusive(|&b| b==b'\n') {
+            if self.0.len()+part.len()>LIMIT { return err("desktop update exceeds one MiB".into()); }
+            self.0.extend_from_slice(part);
+            if part.ends_with(b"\n") {
+                let packet = std::str::from_utf8(&self.0).map_err(|e| e.to_string())?;
+                app.receive(packet)?;
+                self.0.clear();
+                changed = true;
+                if app.exit { break; }
+            }
+        }
+        ok(changed)
+    }
+
+    // Close on EOF. Reject an interrupted message instead of applying it.
+    pub fn read(&mut self,&mut App app,i32 timeout) -> result<bool,text> {
+        if !ready(0,timeout)? { return ok(false); }
+        let mut block = [0u8;65536];
+        let n = io::stdin().read(&mut block).map_err(|e| e.to_string())?;
+        if n==0 {
+            if !self.0.is_empty() { return err("incomplete desktop update".into()); }
+            app.exit = true;
+            return ok(false);
+        }
+        self.extend(app,&block[..n])
+    }
+}
+
+// Flush complete events so an application waiting for a click can respond.
+pub fn flush(&mut App app) -> result<(),text> {
+    if app.outgoing.is_empty() { return ok(()); }
+    let mut out = io::stdout().lock();
+    while let some(line) = app.outgoing.pop_front() {
+        writeln!(out,"{line}").map_err(|e| e.to_string())?;
+    }
+    out.flush().map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire;
+
+    // Test every possible split, including the middle of a decoded scalar.
+    #[test]
+    fn fragmented_updates() {
+        let layout = r#"{"title":"test","fields":[],"checks":[],"actions":[],"columns":[]}"#;
+        let updates = "[\"line\",\"☕\",\"\"]\n[\"done\",\"ok\",\"\"]\n".as_bytes();
+        for i in 0..=updates.len() {
+            let mut input = Input::default();
+            let mut app = App::new(wire::form(layout).unwrap(),true).unwrap();
+            input.extend(&mut app,&updates[..i]).unwrap();
+            input.extend(&mut app,&updates[i..]).unwrap();
+            assert_eq!(app.log[0],"☕");
+            assert_eq!(app.status,"ok");
+            assert!(input.0.is_empty());
+            input.0.resize(LIMIT,b' ');
+            assert!(input.extend(&mut app,b"\n").is_err());
+        }
+    }
+}

@@ -1,0 +1,172 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! The display lives in the SDK mount and network namespaces. The only
+//! viewer endpoint is an owner-only Unix socket inside the selected session.
+use crate::app::App;
+use crate::canvas::*;
+use crate::{keys,session::Daemon};
+use std::ffi::{CString,c_char};
+use std::process::Command;
+use std::ptr;
+
+// XKeyEvent and XButtonEvent have a common prefix through state. Their
+// detail slot is a keycode or button respectively. Motion uses no detail.
+#[repr(C)]
+struct Input {
+    i32 kind,
+    usize serial,
+    i32 synthetic,
+    Handle display,
+    usize window,
+    usize root,
+    usize child,
+    usize time,
+    i32 x,
+    i32 y,
+    i32 root_x,
+    i32 root_y,
+    u32 state,
+    u32 detail,
+    i32 same_screen,
+}
+
+// Xlib reserves 24 native longs for one event, including alignment.
+type Event = [usize;24];
+
+#[link(name="libX11.so.6",kind="dylib",modifiers="+verbatim")]
+unsafe extern "C" {
+    fn XOpenDisplay(*const c_char name) -> Handle;
+    fn XCloseDisplay(Handle display) -> i32;
+    fn XDefaultScreen(Handle display) -> i32;
+    fn XRootWindow(Handle display,i32 screen) -> usize;
+    fn XDefaultVisual(Handle display,i32 screen) -> Handle;
+    fn XCreateSimpleWindow(Handle display,usize parent,i32 x,i32 y,u32 width,u32 height,
+                           u32 border,usize line,usize background) -> usize;
+    fn XSelectInput(Handle display,usize window,isize mask) -> i32;
+    fn XStoreName(Handle display,usize window,*const c_char name) -> i32;
+    fn XMapRaised(Handle display,usize window) -> i32;
+    fn XSetInputFocus(Handle display,usize window,i32 revert,usize time) -> i32;
+    fn XFlush(Handle display) -> i32;
+    fn XPending(Handle display) -> i32;
+    fn XNextEvent(Handle display,*mut Event event) -> i32;
+    fn XLookupString(*mut Input event,*mut c_char buffer,i32 capacity,*mut usize symbol,Handle compose) -> i32;
+    fn XRefreshKeyboardMapping(*mut Event event) -> i32;
+}
+
+#[link(name="libcairo.so.2",kind="dylib",modifiers="+verbatim")]
+unsafe extern "C" {
+    fn cairo_xlib_surface_create(Handle display,usize drawable,Handle visual,i32 width,i32 height) -> Handle;
+}
+
+pub struct Display {
+    Handle display,
+    Handle surface,
+    Daemon _server,
+}
+
+impl Display {
+    // TigerVNC selects an unused display in the isolated namespace. Disable
+    // both TCP listeners and clipboard transfer before accepting a viewer.
+    pub fn new(&str title) -> result<Self,text> {
+        let mut cmd = Command::new("/usr/bin/Xtigervnc");
+        let size = format!("{WIDTH}x{HEIGHT}");
+        cmd.args(["-displayfd","1","-nolisten","tcp","-localhost","-rfbport","-1",
+                  "-rfbunixpath","/work/session/display.sock","-rfbunixmode","0600",
+                  "-SecurityTypes","None","-geometry",&size,"-depth","24",
+                  "-AcceptCutText=0","-SendCutText=0","-ac"]);
+        let (server,number) = Daemon::start(&mut cmd,10)?;
+        let n = number.parse::<u16>().map_err(|_| "invalid display number")?;
+        let address = CString::new(format!(":{n}")).map_err(|e| e.to_string())?;
+        let name = CString::new(title).map_err(|e| e.to_string())?;
+        unsafe {
+            let d = XOpenDisplay(address.as_ptr());
+            if d.is_null() { return err("could not open private X11 display".into()); }
+            let mut this = Self { display:d,surface:ptr::null_mut(),_server:server };
+            let screen = XDefaultScreen(d);
+            let root = XRootWindow(d,screen);
+            let window = XCreateSimpleWindow(d,root,0,0,WIDTH as u32,HEIGHT as u32,0,0,0);
+            // KeyPress, ButtonPress, ButtonRelease, PointerMotion, Exposure.
+            XSelectInput(d,window,1|4|8|64|32768);
+            XStoreName(d,window,name.as_ptr());
+            XMapRaised(d,window);
+            XSetInputFocus(d,window,1,0);
+            XFlush(d);
+            this.surface = cairo_xlib_surface_create(d,window,XDefaultVisual(d,screen),WIDTH,HEIGHT);
+            if this.surface.is_null() || cairo_surface_status(this.surface)!=0 {
+                return err("could not attach X11 surface".into());
+            }
+            ok(this)
+        }
+    }
+
+    // Drop the drawing context after each paint to release its borrowed
+    // source before the next desktop frame is rendered into that surface.
+    pub fn paint(&self,&Canvas image) -> result<(),text> {
+        unsafe {
+            let cr = cairo_create(self.surface);
+            image.display(cr);
+            let status = cairo_status(cr);
+            cairo_destroy(cr);
+            if status!=0 { return err("X11 paint failed".into()); }
+            cairo_surface_flush(self.surface);
+            XFlush(self.display);
+        }
+        ok(())
+    }
+
+    // Limit each turn to leave time for incoming status updates and redraws.
+    pub fn events(&mut self,&mut App app,&mut Canvas image) -> result<bool,text> {
+        let mut redraw = false;
+        for _ in 0..128 {
+            if unsafe { XPending(self.display) }==0 { break; }
+            let mut event = [0usize;24];
+            unsafe { XNextEvent(self.display,&mut event); }
+            let kind = unsafe { *event.as_ptr().cast::<i32>() };
+            if kind==12 { redraw = true; continue; }
+            if kind==34 {
+                unsafe { XRefreshKeyboardMapping(&mut event); }
+                continue;
+            }
+            if !matches!(kind,2|4|5|6) { continue; }
+            let input = unsafe { &mut *event.as_mut_ptr().cast::<Input>() };
+            let shift = input.state&1!=0;
+            let ctrl = input.state&4!=0;
+            let (x,y) = (input.x,input.y);
+            match kind {
+                2 => {
+                    let mut bytes = [0 as c_char;64];
+                    let mut symbol = 0usize;
+                    unsafe {
+                        XLookupString(input,bytes.as_mut_ptr(),bytes.len() as i32,&mut symbol,ptr::null_mut());
+                    }
+                    if let some(key) = keys::decode(symbol as u32) {
+                        app.key(key,shift,ctrl)?;
+                        redraw = true;
+                    }
+                }
+                4 | 5 if input.detail==1 => {
+                    app.button(image,x,y,kind==4,shift)?;
+                    redraw = true;
+                }
+                4 if matches!(input.detail,4|5) => {
+                    app.wheel(x,y,if input.detail==4 { -3 } else { 3 });
+                    redraw = true;
+                }
+                6 => redraw |= app.motion(image,x,y),
+                _ => {}
+            }
+            if app.exit || app.hits.is_empty() || !app.outgoing.is_empty() { break; }
+        }
+        ok(redraw)
+    }
+}
+
+impl Drop for Display {
+    // The drawing surface must be released before closing its X connection.
+    fn drop(&mut self) {
+        unsafe {
+            if !self.surface.is_null() { cairo_surface_destroy(self.surface); }
+            XCloseDisplay(self.display);
+        }
+    }
+}

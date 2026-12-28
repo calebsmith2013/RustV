@@ -1,0 +1,279 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! A single private session bus hosts the StatusNotifier item and watcher.
+//! GIO handles authentication, signature validation, introspection, dispatch
+//! and property replies. No connection is made to the user's desktop bus.
+use crate::{canvas::{Handle,g_object_unref},session::Daemon,wire::Tray};
+use std::ffi::{CStr,CString,c_char};
+use std::os::unix::fs::PermissionsExt;
+use std::process::Command;
+use std::ptr::{null,null_mut};
+use std::sync::{Arc,Mutex,atomic::{AtomicBool,Ordering}};
+
+const ITEM: &CStr = c"org.kde.StatusNotifierItem";
+const WATCHER: &CStr = c"org.kde.StatusNotifierWatcher";
+const XML: &CStr = cr#"<node>
+  <interface name="org.kde.StatusNotifierItem">
+    <method name="Activate"><arg type="i"/><arg type="i"/></method>
+    <method name="SecondaryActivate"><arg type="i"/><arg type="i"/></method>
+    <method name="ContextMenu"><arg type="i"/><arg type="i"/></method>
+    <method name="Scroll"><arg type="i"/><arg type="s"/></method>
+    <property name="Category" type="s" access="read"/>
+    <property name="Id" type="s" access="read"/>
+    <property name="Title" type="s" access="read"/>
+    <property name="Status" type="s" access="read"/>
+    <property name="WindowId" type="u" access="read"/>
+    <property name="IconName" type="s" access="read"/>
+    <property name="IconThemePath" type="s" access="read"/>
+    <property name="OverlayIconName" type="s" access="read"/>
+    <property name="AttentionIconName" type="s" access="read"/>
+    <property name="AttentionMovieName" type="s" access="read"/>
+    <property name="ItemIsMenu" type="b" access="read"/>
+    <property name="ToolTip" type="(sa(iiay)ss)" access="read"/>
+  </interface>
+  <interface name="org.kde.StatusNotifierWatcher">
+    <method name="RegisterStatusNotifierItem"><arg type="s"/></method>
+    <method name="RegisterStatusNotifierHost"><arg type="s"/></method>
+    <property name="RegisteredStatusNotifierItems" type="as" access="read"/>
+    <property name="IsStatusNotifierHostRegistered" type="b" access="read"/>
+    <property name="ProtocolVersion" type="i" access="read"/>
+  </interface>
+</node>"#;
+
+type Name = *const c_char;
+
+// The reserved fields must be zeroed for the GDBusInterfaceVTable ABI.
+#[repr(C)]
+struct Vtable {
+    Handle call,
+    Handle get,
+    Handle set,
+    [Handle;8] padding,
+}
+
+#[link(name="libgio-2.0.so.0",kind="dylib",modifiers="+verbatim")]
+unsafe extern "C" {
+    fn g_dbus_is_name(Name name) -> i32;
+    fn g_dbus_node_info_new_for_xml(Name xml,Handle error) -> Handle;
+    fn g_dbus_node_info_lookup_interface(Handle node,Name name) -> Handle;
+    fn g_dbus_node_info_unref(Handle node);
+    fn g_dbus_connection_new_for_address_sync(Name address,i32 flags,Handle observer,Handle cancel,Handle error) -> Handle;
+    fn g_dbus_connection_call_sync(Handle conn,Name bus,Name path,Name face,Name method,Handle args,
+                                   Name reply,i32 flags,i32 timeout,Handle cancel,Handle error) -> Handle;
+    fn g_dbus_connection_register_object(Handle conn,Name path,Handle interface,*const Vtable table,
+                                         Handle data,Handle release,Handle error) -> u32;
+    fn g_dbus_connection_unregister_object(Handle conn,u32 id) -> i32;
+    fn g_dbus_connection_close_sync(Handle conn,Handle cancel,Handle error) -> i32;
+    fn g_dbus_method_invocation_return_value(Handle invocation,Handle params);
+    fn g_dbus_method_invocation_return_dbus_error(Handle invocation,Name code,Name reason);
+}
+
+#[link(name="libglib-2.0.so.0",kind="dylib",modifiers="+verbatim")]
+unsafe extern "C" {
+    fn g_variant_new_string(Name value) -> Handle;
+    fn g_variant_new_boolean(i32 value) -> Handle;
+    fn g_variant_new_uint32(u32 value) -> Handle;
+    fn g_variant_new_int32(i32 value) -> Handle;
+    fn g_variant_new_tuple(*const Handle fields,usize size) -> Handle;
+    fn g_variant_new_array(Name kind,*const Handle elements,usize size) -> Handle;
+    fn g_variant_new_strv(*const Name values,isize size) -> Handle;
+    fn g_variant_get_child_value(Handle value,usize index) -> Handle;
+    fn g_variant_get_string(Handle value,*mut usize size) -> Name;
+    fn g_variant_get_uint32(Handle value) -> u32;
+    fn g_variant_is_object_path(Name name) -> i32;
+    fn g_variant_unref(Handle value);
+    fn g_main_context_iteration(Handle context,i32 block) -> i32;
+}
+
+struct State {
+    CString id,
+    CString title,
+    CString description,
+    Mutex<list<CString>> items,
+    AtomicBool toggle,
+}
+
+// Authorize only a bus name or the sender's own object path. Bound retained
+// names so a stream of watcher messages cannot consume unbounded memory.
+fn register(&State state,&CStr sender,&CStr input) -> bool {
+    if input.to_bytes().len()>1024 { return false; }
+    let entry = if input.to_bytes().starts_with(b"/") {
+        if unsafe { g_variant_is_object_path(input.as_ptr()) }==0 { return false; }
+        format!("{}{}",sender.to_string_lossy(),input.to_string_lossy())
+    } else {
+        if unsafe { g_dbus_is_name(input.as_ptr()) }==0 { return false; }
+        format!("{}/StatusNotifierItem",input.to_string_lossy())
+    };
+    let ok(name) = CString::new(entry) else { return false; };
+    let ok(mut entries) = state.items.lock() else { return false; };
+    if entries.contains(&name) { return true; }
+    if entries.len()>=1024 { return false; }
+    entries.push(name);
+    true
+}
+
+// GIO dispatches only the methods and signatures declared in XML. A scroll
+// acknowledges the call without changing visibility. Coalesce paired toggles.
+unsafe extern "C" fn method(Handle _connection,Name sender,Name _path,Name _interface,Name name,
+                            Handle args,Handle invocation,Handle data) {
+    unsafe {
+        let state = &*data.cast::<State>();
+        match CStr::from_ptr(name).to_bytes() {
+            b"Activate" | b"SecondaryActivate" | b"ContextMenu" => {
+                state.toggle.fetch_xor(true,Ordering::AcqRel);
+            }
+            b"RegisterStatusNotifierItem" => {
+                let arg = g_variant_get_child_value(args,0);
+                let value = CStr::from_ptr(g_variant_get_string(arg,null_mut()));
+                let valid = register(state,CStr::from_ptr(sender),value);
+                g_variant_unref(arg);
+                if !valid {
+                    g_dbus_method_invocation_return_dbus_error(invocation,
+                        c"org.freedesktop.DBus.Error.InvalidArgs".as_ptr(),c"invalid tray item".as_ptr());
+                    return;
+                }
+            }
+            _ => {}
+        }
+        g_dbus_method_invocation_return_value(invocation,null_mut());
+    }
+}
+
+// Return a floating reference. GIO consumes it for Get and GetAll.
+unsafe extern "C" fn property(Handle _conn,Name _sender,Name _path,Name _interface,Name name,
+                              Handle _error,Handle data) -> Handle {
+    unsafe {
+        let state = &*data.cast::<State>();
+        match CStr::from_ptr(name).to_bytes() {
+            b"Category" => g_variant_new_string(c"ApplicationStatus".as_ptr()),
+            b"Id" | b"IconName" => g_variant_new_string(state.id.as_ptr()),
+            b"Title" => g_variant_new_string(state.title.as_ptr()),
+            b"Status" => g_variant_new_string(c"Active".as_ptr()),
+            b"WindowId" => g_variant_new_uint32(0),
+            b"IconThemePath" => g_variant_new_string(c"/work/icons".as_ptr()),
+            b"ItemIsMenu" => g_variant_new_boolean(0),
+            b"IsStatusNotifierHostRegistered" => g_variant_new_boolean(1),
+            b"ProtocolVersion" => g_variant_new_int32(0),
+            b"RegisteredStatusNotifierItems" => {
+                let items = state.items.lock().unwrap_or_else(|e| e.into_inner());
+                let names = items.iter().map(|s| s.as_ptr()).collect::<list<_>>();
+                g_variant_new_strv(names.as_ptr(),names.len() as isize)
+            }
+            b"ToolTip" => {
+                let parts = [
+                    g_variant_new_string(state.id.as_ptr()),
+                    g_variant_new_array(c"(iiay)".as_ptr(),null(),0),
+                    g_variant_new_string(state.title.as_ptr()),
+                    g_variant_new_string(state.description.as_ptr()),
+                ];
+                g_variant_new_tuple(parts.as_ptr(),parts.len())
+            }
+            _ => g_variant_new_string(c"".as_ptr()),
+        }
+    }
+}
+
+// Each registered object owns one strong reference until GIO finishes any
+// outstanding callbacks and invokes its destroy notification.
+unsafe extern "C" fn release(Handle data) {
+    unsafe { drop(Arc::from_raw(data.cast::<State>())); }
+}
+
+pub struct Bus {
+    Handle conn,
+    Handle node,
+    list<u32> registrations,
+    Arc<State> state,
+    Daemon _daemon,
+}
+
+impl Bus {
+    // Start a single private message bus and register both interfaces before
+    // reporting readiness. Neither the address nor XML comes from a form.
+    pub fn new(&Tray tray,&str title,bool shared) -> result<Self,text> {
+        let string = |s:&str| CString::new(s).map_err(|e| e.to_string());
+        let service = string(&tray.service)?;
+        if tray.service.starts_with(':') || unsafe { g_dbus_is_name(service.as_ptr()) }==0 {
+            return err("invalid tray service name".into());
+        }
+        let first = string(&format!("{}/StatusNotifierItem",tray.service))?;
+        let state = Arc::new(State { id:string(&tray.id)?,title:string(title)?,description:string(&tray.description)?,
+            items:Mutex::new(list![first]),toggle:AtomicBool::new(false) });
+        let path = if shared { "/work/session/bus.sock" } else { "/work/bus.sock" };
+        let address = format!("unix:path={path}");
+        let config = format!(r#"<busconfig>
+<type>session</type><listen>{address}</listen><auth>EXTERNAL</auth>
+<policy context="default">
+  <allow user="*"/><allow own="*"/><allow send_destination="*"/><allow receive_sender="*"/>
+</policy></busconfig>"#);
+        std::fs::write("/work/session-bus.conf",config).map_err(|e| e.to_string())?;
+        let mut cmd = Command::new("/usr/bin/dbus-daemon");
+        cmd.args(["--config-file=/work/session-bus.conf","--nofork","--print-address=1"]);
+        let (daemon,_) = Daemon::start(&mut cmd,5)?;
+        std::fs::set_permissions(path,std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+        let address = string(&address)?;
+        unsafe {
+            // AUTHENTICATION_CLIENT | MESSAGE_BUS_CONNECTION
+            let conn = g_dbus_connection_new_for_address_sync(address.as_ptr(),1|8,null_mut(),null_mut(),null_mut());
+            if conn.is_null() { return err("private tray bus connection failed".into()); }
+            let node = g_dbus_node_info_new_for_xml(XML.as_ptr(),null_mut());
+            let mut this = Self { conn,node,registrations:list![],state,_daemon:daemon };
+            if node.is_null() { return err("invalid tray interface".into()); }
+            this.add(c"/StatusNotifierItem",ITEM,&service)?;
+            this.add(c"/StatusNotifierWatcher",WATCHER,WATCHER)?;
+            ok(this)
+        }
+    }
+
+    // Register a path before publishing the name. Require primary ownership
+    // immediately to avoid a queued service posing as an active one.
+    fn add(&mut self,&CStr path,&CStr face,&CStr name) -> result<(),text> {
+        unsafe {
+            let interface = g_dbus_node_info_lookup_interface(self.node,face.as_ptr());
+            if interface.is_null() { return err("missing tray interface".into()); }
+            let table = Vtable { call:method as Handle, get:property as Handle, set:null_mut(),
+                                 padding:[null_mut();8] };
+            let data = Arc::into_raw(self.state.clone()) as Handle;
+            let id = g_dbus_connection_register_object(self.conn,path.as_ptr(),interface,&table,
+                                                        data,release as Handle,null_mut());
+            if id==0 {
+                release(data);
+                return err("tray object registration failed".into());
+            }
+            self.registrations.push(id);
+            let args = [g_variant_new_string(name.as_ptr()),g_variant_new_uint32(4)];
+            let params = g_variant_new_tuple(args.as_ptr(),args.len());
+            let bus = c"org.freedesktop.DBus".as_ptr();
+            let response = g_dbus_connection_call_sync(self.conn,bus,c"/org/freedesktop/DBus".as_ptr(),bus,
+                c"RequestName".as_ptr(),params,c"(u)".as_ptr(),0,2000,null_mut(),null_mut());
+            if response.is_null() { return err("tray service request failed".into()); }
+            let code = g_variant_get_child_value(response,0);
+            let primary = g_variant_get_uint32(code)==1;
+            g_variant_unref(code);
+            g_variant_unref(response);
+            if !primary { return err("tray service name is occupied".into()); }
+        }
+        ok(())
+    }
+
+    // Process a bounded number of callbacks per input frame.
+    pub fn poll(&self) -> bool {
+        for _ in 0..32 {
+            if unsafe { g_main_context_iteration(null_mut(),0) }==0 { break; }
+        }
+        self.state.toggle.swap(false,Ordering::AcqRel)
+    }
+}
+
+impl Drop for Bus {
+    // Unexport before closing the connection and reaping the bus process.
+    fn drop(&mut self) {
+        unsafe {
+            for id in self.registrations.drain(..) { g_dbus_connection_unregister_object(self.conn,id); }
+            if !self.node.is_null() { g_dbus_node_info_unref(self.node); }
+            g_dbus_connection_close_sync(self.conn,null_mut(),null_mut());
+            g_object_unref(self.conn);
+        }
+        self.poll();
+    }
+}

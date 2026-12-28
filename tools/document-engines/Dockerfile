@@ -11,5 +11,6 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     tigervnc-standalone-server && rm -rf /var/lib/apt/lists/* && \
     dpkg-query -W > /usr/share/rustv-runtime-packages.tsv
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    openssh-client dbus-daemon python3-jeepney && rm -rf /var/lib/apt/lists/* && \
+    openssh-client dbus-daemon libglib2.0-0t64 libcairo2 libpangocairo-1.0-0 \
+    libx11-6 libxkbcommon0 xkb-data && rm -rf /var/lib/apt/lists/* && \
     dpkg-query -W > /usr/share/rustv-runtime-packages.tsv

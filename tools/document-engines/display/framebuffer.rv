@@ -1,0 +1,259 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! The console path writes visible scanlines only. Validate the kernel's
+//! packed pixel format, virtual offsets and byte extent before any write.
+use crate::canvas::{Canvas,HEIGHT,WIDTH};
+use crate::geometry::rustv::rv_source_pixel;
+use std::fs::{File,OpenOptions};
+use std::os::{fd::AsRawFd,unix::fs::{FileExt,FileTypeExt,OpenOptionsExt}};
+
+#[repr(C)]
+#[derive(Default)]
+struct Fixed {
+    [u8;16] id,
+    usize memory,
+    u32 length,
+    u32 kind,
+    u32 aux,
+    u32 visual,
+    [u16;3] pan,
+    u32 stride,
+    usize mmio,
+    u32 mmio_len,
+    u32 accel,
+    u16 capabilities,
+    [u16;2] reserved,
+}
+
+#[repr(C)]
+#[derive(Clone,Copy,Default)]
+struct Channel { u32 offset, u32 length, u32 reversed }
+
+#[repr(C)]
+#[derive(Default)]
+struct Mode {
+    u32 width,
+    u32 height,
+    u32 virtual_width,
+    u32 virtual_height,
+    u32 left,
+    u32 top,
+    u32 bits,
+    u32 grayscale,
+    Channel red,
+    Channel green,
+    Channel blue,
+    Channel alpha,
+    u32 nonstandard,
+    [u32;19] timing,
+}
+
+unsafe extern "C" {
+    pub fn ioctl(i32 fd,usize request,*mut std::ffi::c_void data) -> i32;
+}
+
+// The caller binds just these devices into a private /dev. Check them
+// again here so a misconfigured direct launch cannot write regular files.
+pub fn device(&str path,&str prefix,bool output) -> result<File,text> {
+    let number = path.strip_prefix(prefix).ok_or("invalid desktop device prefix")?;
+    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return err("expected numbered desktop device".into());
+    }
+    // O_NOFOLLOW, plus O_NONBLOCK for evdev.
+    let flags = 0x20000 | if output { 0 } else { 0x800 };
+    let file = OpenOptions::new().custom_flags(flags).read(!output).write(output).open(path)
+        .map_err(|e| e.to_string())?;
+    if !file.metadata().map_err(|e| e.to_string())?.file_type().is_char_device() {
+        return err("expected a display character device".into());
+    }
+    ok(file)
+}
+
+impl Channel {
+    // Validate before shifting. A zero-length channel is allowed for alpha only.
+    fn mask(self,u32 bits,bool optional) -> result<u32,text> {
+        if self.length==0 && optional { return ok(0); }
+        if !(1..=16).contains(&self.length) || self.offset>bits-self.length || self.reversed!=0 {
+            return err("invalid framebuffer color channel".into());
+        }
+        ok(((1<<self.length)-1)<<self.offset)
+    }
+
+    // Generate a lookup table that rounds eight-bit color to the native field.
+    fn values(self) -> [u32;256] {
+        std::array::from_fn(|v| ((v as u32*((1<<self.length)-1)+127)/255)<<self.offset)
+    }
+}
+
+struct Layout {
+    u64 start,
+    usize stride,
+    usize size,
+    list<usize> columns,
+    list<usize> rows,
+    [u32;256] red,
+    [u32;256] green,
+    [u32;256] blue,
+    u32 alpha,
+    bool direct,
+}
+
+impl Layout {
+    // Require truecolor, packed, non-overlapping RGB with a bounded viewport.
+    fn new(&Fixed info,&Mode mode) -> result<Self,text> {
+        let (w,h,b) = (mode.width,mode.height,mode.bits);
+        if info.kind!=0 || info.visual!=2 || mode.nonstandard!=0 || mode.grayscale!=0 ||
+            !matches!(b,16|24|32) || !(1..=16384).contains(&w) || !(1..=16384).contains(&h) ||
+            w*h>33554432 {
+            return err("unsupported truecolor framebuffer mode".into());
+        }
+        let end_x = mode.left.checked_add(w).ok_or("framebuffer x extent overflow")?;
+        let end_y = mode.top.checked_add(h).ok_or("framebuffer y extent overflow")?;
+        let size = b/8;
+        let line_end = end_x as u64*size as u64;
+        if end_x>mode.virtual_width || end_y>mode.virtual_height || line_end>info.stride as u64 ||
+            (end_y-1) as u64*info.stride as u64+line_end>info.length as u64 {
+            return err("framebuffer viewport outside memory".into());
+        }
+        let alpha = mode.alpha.mask(b,true)?;
+        let mut used = alpha;
+        for channel in [mode.red,mode.green,mode.blue] {
+            let mask = channel.mask(b,false)?;
+            if used&mask!=0 { return err("overlapping framebuffer channels".into()); }
+            used|=mask;
+        }
+        let source = |i:u32,n:u32,span:i32| rv_source_pixel(i as u64,n as u64,span as u64) as usize;
+        let columns = (0..w).map(|x| source(x,w,WIDTH)*4).collect();
+        let rows = (0..h).map(|y| source(y,h,HEIGHT)*WIDTH as usize*4).collect();
+        let start = mode.top as u64*info.stride as u64+mode.left as u64*size as u64;
+        let direct = w==WIDTH as u32 && b==32 && mode.red.offset==16 && mode.green.offset==8 &&
+            mode.blue.offset==0 && mode.red.length==8 && mode.green.length==8 && mode.blue.length==8 &&
+            (alpha==0 || alpha==0xff000000);
+        ok(Self { start,stride:info.stride as usize,size:size as usize,columns,rows,
+                  red:mode.red.values(),green:mode.green.values(),blue:mode.blue.values(),alpha,direct })
+    }
+
+    // Write each visible scanline at its exact physical byte offset. Never
+    // touch virtual pages, row padding, or memory outside the viewport.
+    fn write(&self,&[u8] image,mut impl FnMut(u64,&[u8]) -> result<(),text> save) -> result<(),text> {
+        if image.len()!=WIDTH as usize*HEIGHT as usize*4 { return err("invalid desktop pixels".into()); }
+        let mut line = list![0u8;self.columns.len()*self.size];
+        let mut previous = usize::MAX;
+        for (y,&from) in self.rows.iter().enumerate() {
+            let offset = self.start+y as u64*self.stride as u64;
+            if self.direct {
+                save(offset,&image[from..from+line.len()])?;
+                continue;
+            }
+            if previous!=from {
+                for (out,&x) in line.chunks_exact_mut(self.size).zip(&self.columns) {
+                    let i = x+from;
+                    let rgb = self.blue[image[i] as usize] | self.green[image[i+1] as usize] |
+                              self.red[image[i+2] as usize] | self.alpha;
+                    out.copy_from_slice(&rgb.to_le_bytes()[..self.size]);
+                }
+                previous = from;
+            }
+            save(offset,&line)?;
+        }
+        ok(())
+    }
+}
+
+pub struct Framebuffer { File file, Layout layout }
+
+impl Framebuffer {
+    // Query fixed and variable geometry through Linux fbdev. No mode change.
+    pub fn new(&str path) -> result<Self,text> {
+        let file = device(path,"/dev/fb",true)?;
+        let mut mode = Mode::default();
+        let mut fixed = Fixed::default();
+        let fd = file.as_raw_fd();
+        unsafe {
+            if ioctl(fd,0x4600,std::ptr::from_mut(&mut mode).cast())<0 ||
+                ioctl(fd,0x4602,std::ptr::from_mut(&mut fixed).cast())<0 {
+                return err(std::io::Error::last_os_error().to_string());
+            }
+        }
+        ok(Self { file,layout:Layout::new(&fixed,&mode)? })
+    }
+
+    // Write through the device descriptor, without mapping kernel memory.
+    pub fn paint(&self,&Canvas image) -> result<(),text> {
+        self.layout.write(image.pixels()?,|offset,row| {
+            self.file.write_all_at(row,offset).map_err(|e| e.to_string())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Exercise RGB565, BGR24 and 32-bit padded rows without opening devices.
+    #[test]
+    fn scanlines_and_padding() {
+        assert_eq!(std::mem::size_of::<Mode>(),160);
+        assert_eq!(std::mem::size_of::<Fixed>(),80);
+        let mut mode = Mode { width:2,height:2,virtual_width:5,virtual_height:5,left:1,top:1,
+            bits:16,red:Channel {offset:11,length:5,reversed:0},green:Channel {offset:5,length:6,reversed:0},
+            blue:Channel {offset:0,length:5,reversed:0},..Mode::default() };
+        let fixed = Fixed { visual:2,length:100,stride:20,..Fixed::default() };
+        let mut pixels = list![0u8;WIDTH as usize*HEIGHT as usize*4];
+        pixels[2] = 255;
+        pixels[WIDTH as usize*2+1] = 255;
+        pixels[WIDTH as usize*HEIGHT as usize*2] = 255;
+        for bits in [16,24,32] {
+            if bits>16 {
+                mode.red = Channel {offset:16,length:8,reversed:0};
+                mode.green = Channel {offset:8,length:8,reversed:0};
+                mode.blue = Channel {offset:0,length:8,reversed:0};
+                if bits==32 { mode.alpha = Channel {offset:24,length:8,reversed:0}; }
+            }
+            mode.bits = bits;
+            let d = Layout::new(&fixed,&mode).unwrap();
+            let mut memory = [0x55u8;100];
+            d.write(&pixels,|pos,bytes| {
+                memory[pos as usize..pos as usize+bytes.len()].copy_from_slice(bytes);
+                ok(())
+            }).unwrap();
+            let i = 20+d.size;
+            assert!(memory[..i].iter().all(|&b| b==0x55));
+            assert!(memory[i+2*d.size..i+20].iter().all(|&b| b==0x55));
+            match bits {
+                16 => {
+                    assert_eq!(&memory[i..i+4],&[0,248,224,7]);
+                    assert_eq!(&memory[i+20..i+22],&[31,0]);
+                }
+                24 => assert_eq!(&memory[i..i+6],&[0,0,255,0,255,0]),
+                _ => assert_eq!(&memory[i..i+8],&[0,0,255,255,0,255,0,255]),
+            }
+        }
+    }
+
+    // Corrupt metadata cannot trigger an excessive allocation, an invalid
+    // shift or a write past video memory.
+    #[test]
+    fn invalid_modes() {
+        let mut mode = Mode { width:1,height:1,virtual_width:1,virtual_height:1,bits:24,
+            red:Channel {offset:16,length:8,reversed:0},green:Channel {offset:8,length:8,reversed:0},
+            blue:Channel {offset:0,length:8,reversed:0},..Mode::default() };
+        let mut info = Fixed { visual:2,length:3,stride:3,..Fixed::default() };
+        assert!(Layout::new(&info,&mode).is_ok());
+        info.length = 2;
+        assert!(Layout::new(&info,&mode).is_err());
+        info.length = 3;
+        for offset in [0,8,17,32,u32::MAX] {
+            mode.red.offset = offset;
+            assert!(Layout::new(&info,&mode).is_err());
+        }
+        mode.red.offset = 16;
+        for length in [0,9,17,32,u32::MAX] {
+            mode.red.length = length;
+            assert!(Layout::new(&info,&mode).is_err());
+        }
+        mode.red.length = 8;
+        mode.top = u32::MAX;
+        assert!(Layout::new(&info,&mode).is_err());
+    }
+}

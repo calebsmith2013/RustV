@@ -21,12 +21,12 @@ fn test_desktop_bindings() -> result<unit> {
         let key = "/dev/input/event" + int_text(n);
         let pointer = "/dev/input/event" + int_text(n % 7);
         let basic = open(fb, "", "")?;
-        test.equal((basic.mode, basic.platform), ("interactive", "linuxfb:fb=" + fb));
+        test.equal((basic.mode, basic.framebuffer), ("interactive", fb));
         test.equal(basic.devices, ["--dev-bind", fb, fb]);
         let full = open(fb, key, pointer)?;
         test.equal(full.devices, ["--dev-bind", fb, fb, "--dir", "/dev/input",
-                    "--dev-bind", key, key, "--setenv", "QT_QPA_EVDEV_KEYBOARD_PARAMETERS", key,
-                    "--dev-bind", pointer, pointer, "--setenv", "QT_QPA_EVDEV_MOUSE_PARAMETERS", pointer]);
+                    "--dev-bind", key, key, "--setenv", "RUSTV_KEYBOARD", key,
+                    "--dev-bind", pointer, pointer, "--setenv", "RUSTV_POINTER", pointer]);
         let mouse = open(fb, "", pointer)?;
         test.equal(mouse.devices, [..full.devices[..5],..full.devices[11..]]);
         let keys = open(fb, key, "")?;
@@ -42,7 +42,7 @@ fn test_desktop_bindings() -> result<unit> {
         };
         let offscreen = n%3 == 2;
         test.equal(display.mode, if offscreen { "snapshot" } else { "virtual" });
-        test.equal(display.platform, if offscreen { "offscreen" } else { "xcb" });
+        test.equal(display.framebuffer, "");
         test.equal(display.recover, n%3 == 1);
         test.equal(list_len(display.devices),0);
 

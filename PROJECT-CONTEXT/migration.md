@@ -718,6 +718,23 @@ Run `python3 tests/stages/file_ops.py` after building all three stages and
 The portable workflow sets `RUSTV_CORE_DIR` to the host's generated
 sources for the package tests.
 
+### Linux desktop
+
+`core/desktop/desktop.rv` validates numbered devices. The [session adapter](../stdlib/modules/desktop/)
+passes those bindings and the layout to the [RustV display](../tools/document-engines/display/).
+Ship the compiled program alongside the engines so each sandbox can start
+without mounting the compiler. No Python interpreter or Qt binding handles
+desktop forms. Linux still supplies the framebuffer and evdev ABIs, and the
+full image supplies X11, TigerVNC, D-Bus, Cairo, Pango, XKB and GIO.
+The sandbox has a private bus, owner-only viewer sockets, no TCP display
+listener and a local edit clipboard. Keep X11 and framebuffer rendering
+on the same logical canvas to preserve pointer and snapshot coordinates.
+
+Run `make check-desktop-renderer`, `python3 tests/sdk/package_engines.py`
+and `python3 tools/contracts.py stdlib.desktop stdlib.desktop_input`.
+The framebuffer tests use in-memory buffers and synthetic reports.
+Run `make check-sdk-linux-full` for the installed Gitbox sessions.
+
 ### Git LFS checkout
 
 `stdlib/modules/git/lfs.rv` supplies the Linux sandbox and runs

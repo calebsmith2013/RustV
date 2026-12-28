@@ -120,6 +120,9 @@ fn command(
     option<&Path> directory,
 ) -> io::Result<Command> {
     let root = fs::canonicalize(sdk.join("engines"))?;
+    if !root.join("usr/bin/rustv-desktop").is_file() {
+        return err(io::Error::other("desktop needs the matching full Linux SDK with rustv-desktop"));
+    }
     let libs = root.join("usr/lib/x86_64-linux-gnu");
     let mut c = Command::new(libs.join("ld-linux-x86-64.so.2"));
     c.arg("--library-path")
@@ -157,11 +160,8 @@ fn command(
             "XDG_RUNTIME_DIR",
             "/work",
             "--setenv",
-            "QT_QPA_FB_NO_LIBINPUT",
-            "1",
-            "--setenv",
-            "QT_QPA_PLATFORM",
-            &display.p_platform,
+            "RUSTV_FRAMEBUFFER",
+            &display.p_framebuffer,
         ])
         .args(display.p_devices.into_vec());
     if let some(dir) = directory {
@@ -173,14 +173,7 @@ fn command(
     session_identity(&mut c)?;
     c.args([
         "--",
-        "/usr/bin/python3",
-        "-I",
-        "-c",
-        concat!(
-            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/platform/desktop_tray.py")),
-            "\n",
-            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/platform/desktop.py"))
-        ),
+        "/usr/bin/rustv-desktop",
         &layout,
         &display.p_mode,
     ]);

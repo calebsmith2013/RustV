@@ -3,7 +3,7 @@
 // device names can appear in the framebuffer and input bindings.
 use std text;
 
-struct _Display(text mode, text platform, bool recover, list<text> devices);
+struct _Display(text mode, text framebuffer, bool recover, list<text> devices);
 
 // Require the expected device prefix followed by a nonempty decimal number.
 fn _device(text name, text prefix) -> result<unit> {
@@ -23,24 +23,24 @@ fn open(text framebuffer, text keyboard, text pointer) -> result<_Display> {
         push(args, "--dir");
         push(args, "/dev/input");
     }
-    for (device, key) in [(keyboard, "QT_QPA_EVDEV_KEYBOARD_PARAMETERS"),
-                          (pointer, "QT_QPA_EVDEV_MOUSE_PARAMETERS")] {
+    for (device, key) in [(keyboard, "RUSTV_KEYBOARD"),
+                          (pointer, "RUSTV_POINTER")] {
         if device == "" { continue; }
         _device(device, "/dev/input/event")?;
         for field in ["--dev-bind", device, device, "--setenv", key, device] {
             push(args, field);
         }
     }
-    ok(_Display("interactive", "linuxfb:fb=" + framebuffer, false, args))
+    ok(_Display("interactive", framebuffer, false, args))
 }
 
 // The host creates and locks the owner-only directory. Only an explicit
 // resume can reclaim a directory containing inactive sockets.
-fn virtual() -> _Display { _Display("virtual", "xcb", false, []) }
-// Describe a virtual XCB display that can resume a session.
-fn resume_virtual() -> _Display { _Display("virtual", "xcb", true, []) }
+fn virtual() -> _Display { _Display("virtual", "", false, []) }
+// Describe a virtual display that can resume a session.
+fn resume_virtual() -> _Display { _Display("virtual", "", true, []) }
 // Select the offscreen display settings for a snapshot.
-fn _offscreen() -> _Display { _Display("snapshot", "offscreen", false, []) }
+fn _offscreen() -> _Display { _Display("snapshot", "", false, []) }
 
 // Return the maximum event line size of one MiB.
 fn _event_limit() -> int { 1 << 20 }

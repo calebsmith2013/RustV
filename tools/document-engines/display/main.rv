@@ -1,0 +1,98 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+mod wire;
+mod canvas;
+mod edit;
+mod app;
+mod geometry;
+mod view;
+mod session;
+mod keys;
+mod x11;
+mod bus;
+mod framebuffer;
+mod console;
+#[cfg(test)]
+mod tests;
+
+enum Output {
+    Virtual(x11::Display),
+    Local(Box<console::Console>),
+}
+
+impl Output {
+    // Both targets feed the same form state and keyboard editor.
+    fn events(&mut self,&mut app::App state,&mut canvas::Canvas image) -> result<bool,text> {
+        match self {
+            Self::Virtual(display) => display.events(state,image),
+            Self::Local(console) => console.events(state,image),
+        }
+    }
+
+    // Keep cursor composition local to the framebuffer backend.
+    fn paint(&self,&mut canvas::Canvas image) -> result<(),text> {
+        match self {
+            Self::Virtual(display) => display.paint(image),
+            Self::Local(console) => console.paint(image),
+        }
+    }
+}
+
+// The optional icon is bounded and decoded inside the sandbox only.
+fn tray_icon(&app::App state) -> result<option<canvas::Icon>,text> {
+    let some(tray) = &state.form.tray else { return ok(none()); };
+    if tray.icon.is_empty() { return ok(none()); }
+    let bytes = rustv_std::block_on(rustv_modules::encoding::rv_decode64(tray.icon.clone()))?;
+    std::fs::create_dir_all("/work/icons").map_err(|e| e.to_string())?;
+    let path = format!("/work/icons/{}.png",tray.id);
+    canvas::Icon::load(&path,&bytes).map(|image| some(image))
+}
+
+// Run a single display on the pipes supplied by std desktop.
+fn main() -> result<(), text> {
+    let args = std::env::args().collect::<list<_>>();
+    if args.len()!=3 { return err("expected layout and display mode".into()); }
+    let form = wire::form(&args[1])?;
+    let mut state = app::App::new(form,args[2]=="snapshot")?;
+    let mut image = canvas::Canvas::new()?;
+    if args[2]=="snapshot" {
+        view::render(&mut image,&mut state,none());
+        std::io::Write::write_all(&mut std::io::stdout().lock(),&image.png()?).map_err(|e| e.to_string())?;
+        return ok(());
+    }
+    let mut display = match args[2].as_str() {
+        "virtual" => Output::Virtual(x11::Display::new(&state.form.title)?),
+        "interactive" => Output::Local(Box::new(console::Console::new()?)),
+        _ => return err("unknown display mode".into()),
+    };
+    let icon = tray_icon(&state)?;
+    let tray = state.form.tray.as_ref().map(|t| bus::Bus::new(t,&state.form.title,args[2]=="virtual")).transpose();
+    let tray = match tray {
+        ok(value) => value,
+        err(error) => {
+            state.append(&error);
+            state.show();
+            none()
+        }
+    };
+    view::render(&mut image,&mut state,icon.as_ref());
+    display.paint(&mut image)?;
+    let mut input = session::Input::default();
+    state.outgoing.push_back(r#"{"ready":true}"#.into());
+    session::flush(&mut state)?;
+    while !state.exit {
+        let mut redraw = display.events(&mut state,&mut image)?;
+        if tray.as_ref().is_some_and(|bus| bus.poll()) {
+            state.toggle();
+            redraw = true;
+        }
+        session::flush(&mut state)?;
+        if state.exit { break; }
+        redraw |= input.read(&mut state,if redraw { 0 } else { 16 })?;
+        if redraw && !state.exit {
+            view::render(&mut image,&mut state,icon.as_ref());
+            display.paint(&mut image)?;
+        }
+    }
+    ok(())
+}

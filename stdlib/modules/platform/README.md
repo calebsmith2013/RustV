@@ -1,8 +1,9 @@
 # Operating system integration
 
-The platform adapters cover [desktop helpers](desktop.py),
-[tray actions](desktop_tray.py), [service integration](service_shell.rv)
-and [private state](private_state.rv). Windows uses separate
+The platform adapters cover [service integration](service_shell.rv)
+and [private state](private_state.rv). The [desktop module](../desktop/)
+runs the full SDK's [RustV display](../../../tools/document-engines/display/).
+Windows uses separate
 [argument](windows_arguments.rv) and [state](private_state_windows.rv)
 handling. [File and pipe ownership checks](windows_private.rv) share
 [native declarations](windows_security.rv) across Windows profiles.

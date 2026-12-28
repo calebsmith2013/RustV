@@ -1,0 +1,141 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Drive logical input and the real headless renderer together.
+use crate::{app::App, app::Target::*, canvas::Canvas, edit::Key, wire, view::render};
+
+const FORM: &str = r#"{"title":"Workspace","fields":[["folder","Project folder","/projects/demos","directory"],["remote","Backup remote template",""]],"checks":[["dry","Dry run"],["lfs","LFS"],["prune","Prune report"],["service","Install background sync service","install","remove"]],"actions":[["check","Check"],["list","Refresh"],["sync","Sync now"],["manage","Settings"],["clear","Clear"]],"columns":["Project","State","Path or message"],"summary":"Three projects ready to sync","tray":{"id":"display","service":"org.rustv.Display","description":"Monitor the active workspace"},"sheet":{"open":"manage","title":"Settings","actions":[["apply","Apply settings"],["reload","Reload"]]}}"#;
+
+// Render before and after a click, exactly as an interactive loop does.
+fn click(&mut App app,&mut Canvas c,i32 x,i32 y) {
+    render(c,app,none());
+    app.button(c,x,y,true,false).unwrap();
+    app.button(c,x,y,false,false).unwrap();
+    render(c,app,none());
+}
+
+// A click on a sheet cannot activate the underlying form. The tray also
+// retains running jobs while the application is hidden and shown again.
+#[test]
+fn tray_and_modal_actions() {
+    let mut app = App::new(wire::form(FORM).unwrap(),false).unwrap();
+    let mut c = Canvas::new().unwrap();
+    assert!(!app.active);
+    click(&mut app,&mut c,94,30);
+    assert!(app.active);
+    click(&mut app,&mut c,257,104);
+    assert!(app.outgoing.pop_front().unwrap().contains(r#""action":"list""#));
+    click(&mut app,&mut c,602,104);
+    assert!(app.sheet);
+    click(&mut app,&mut c,93,104);
+    assert_eq!(app.jobs,2);
+    click(&mut app,&mut c,345,132);
+    assert_eq!(app.jobs,3);
+    app.receive(r#"["sheet_text","Updated\nSettings",""]"#).unwrap();
+    assert_eq!(app.details,["Updated","Settings"]);
+    click(&mut app,&mut c,678,132);
+    assert!(!app.sheet);
+    click(&mut app,&mut c,253,76);
+    assert!(app.outgoing.back().unwrap().contains(r#""action":"install""#));
+    assert!(app.outgoing.back().unwrap().contains(r#""service":true"#));
+    click(&mut app,&mut c,253,76);
+    assert!(app.outgoing.back().unwrap().contains(r#""action":"remove""#));
+    click(&mut app,&mut c,949,104);
+    assert!(!app.active && !app.exit);
+    app.receive(r#"["activate","",""]"#).unwrap();
+    assert!(app.active);
+    assert_eq!(app.jobs,5);
+    for _ in 0..6 { app.receive(r#"["job_done","complete",""]"#).unwrap(); }
+    assert_eq!(app.status,"Idle");
+    app.receive(r#"["quit","",""]"#).unwrap();
+    assert!(app.exit);
+}
+
+// Folder selection follows the current field across repeated dialogs.
+#[test]
+fn choose_and_cancel() {
+    let mut form = wire::form(FORM).unwrap();
+    form.fields[1].push("directory".into());
+    let mut app = App::new(form,true).unwrap();
+    let mut c = Canvas::new().unwrap();
+    click(&mut app,&mut c,987,22);
+    assert!(app.outgoing.back().unwrap().contains(r#""path":"/projects/demos""#));
+    app.receive(r#"["directories","folder","{\"location\":\"/new\",\"parent\":true,\"children\":[\"one\",\"two\"]}"]"#).unwrap();
+    render(&mut c,&mut app,none());
+    app.key(Key::End,false,false).unwrap();
+    app.key(Key::Enter,false,false).unwrap();
+    assert!(app.outgoing.back().unwrap().contains("/new/two"));
+    click(&mut app,&mut c,548,526);
+    assert_eq!(app.edits[0].value(),"/new");
+    click(&mut app,&mut c,987,50);
+    assert!(app.outgoing.back().unwrap().contains(r#""path":".""#));
+    app.receive(r#"["directories","remote","{\"location\":\"/else\",\"parent\":true,\"children\":[]}"]"#).unwrap();
+    app.key(Key::Escape,false,false).unwrap();
+    assert_eq!(app.edits[1].value(),"");
+    app.receive(r#"["directories","remote","{\"location\":\"/else\",\"parent\":true,\"children\":[]}"]"#).unwrap();
+    click(&mut app,&mut c,548,526);
+    assert_eq!(app.edits[1].value(),"/else");
+    assert_eq!(app.edits[0].value(),"/new");
+    assert!(app.receive(r#"["directories","absent","{}"]"#).is_err());
+}
+
+// Non-tray buttons are disabled until done and support keyboard activation.
+#[test]
+fn keyboard_and_results() {
+    let mut form = wire::form(FORM).unwrap();
+    form.tray = none();
+    let mut app = App::new(form,false).unwrap();
+    let mut c = Canvas::new().unwrap();
+    render(&mut c,&mut app,none());
+    app.key(Key::Tab,false,false).unwrap();
+    assert_eq!(app.focus.unwrap(),Field(0));
+    app.key(Key::Character('a'),false,true).unwrap();
+    app.key(Key::Character('雪'),false,false).unwrap();
+    for _ in 0..7 { app.key(Key::Tab,false,false).unwrap(); }
+    assert_eq!(app.focus.unwrap(),Action(0));
+    app.key(Key::Enter,false,false).unwrap();
+    click(&mut app,&mut c,257,104);
+    assert_eq!(app.outgoing.len(),1);
+    assert!(app.outgoing[0].contains("雪"));
+    app.receive(r#"["row_detail","missing","detail"]"#).unwrap();
+    app.receive(r#"["row","first","queued"]"#).unwrap();
+    app.receive(r#"["row_detail","first","saved"]"#).unwrap();
+    app.receive(r#"["row","first","complete"]"#).unwrap();
+    app.receive(r#"["done","Ready",""]"#).unwrap();
+    assert_eq!(app.rows.len(),1);
+    assert_eq!(app.rows[0],["first","complete","saved"]);
+    for i in 0..2100 { app.append(&i.to_string()); }
+    assert_eq!(app.log.len(),2000);
+    render(&mut c,&mut app,none());
+    app.wheel(140,611,-4);
+    assert_eq!(app.log_back,4);
+    app.append("new line");
+    assert_eq!(app.log_back,5);
+    click(&mut app,&mut c,749,104);
+    assert!(app.log.is_empty() && app.rows.is_empty());
+    click(&mut app,&mut c,959,104);
+    assert!(app.exit);
+}
+
+// Force every paged section to consume its maximum vertical allocation.
+#[test]
+fn long_layout_and_split() {
+    let mut form = wire::form(FORM).unwrap();
+    for i in 0..21 {
+        let id = format!("entry-{i}");
+        form.fields.push([id.clone(),id.clone(),String::new()].into());
+        form.actions.push([id.clone(),id.clone()].into());
+        form.checks.push([id.clone(),"long caption ".repeat(25)].into());
+    }
+    let mut app = App::new(form,true).unwrap();
+    let mut c = Canvas::new().unwrap();
+    app.activity = true;
+    app.split_y = 190;
+    render(&mut c,&mut app,none());
+    for t in [Next,Options,More,Split] {
+        let r = app.hits.iter().find(|h| h.target==t).unwrap().area;
+        click(&mut app,&mut c,r.x+2,r.y+1);
+    }
+    assert_eq!((app.field_start,app.option_start,app.action_page),(10,8,10));
+    assert!(app.table_count>=1 && app.log_count>=1);
+    assert!(app.hits.iter().all(|h| h.area.h>0 && h.area.y+h.area.h<=720));
+}

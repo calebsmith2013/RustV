@@ -15,3 +15,9 @@ fetched revisions so the caller can recheck both before advancing.
 
 Run `make check-lfs-checkout` for offline checks against temporary local
 repositories. `make check-sdk-linux-full` also tests the packaged tools.
+
+[The desktop program](display/) draws previews and interactive forms.
+`make check-desktop-renderer` builds it with the native RustV compiler
+and exercises layout, input, rendering and the display protocol.
+The full SDK runs it in the same private filesystem as the display
+server and publishes local viewer and tray sockets in the session directory.

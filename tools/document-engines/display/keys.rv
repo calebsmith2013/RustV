@@ -1,0 +1,47 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Both backends deliver XKB key symbols, including shifted characters.
+use crate::edit::Key;
+
+#[link(name="libxkbcommon.so.0",kind="dylib",modifiers="+verbatim")]
+unsafe extern "C" {
+    fn xkb_keysym_to_utf32(u32 symbol) -> u32;
+}
+
+// Translate navigation keys before considering printable Unicode text.
+pub fn decode(u32 symbol) -> option<Key> {
+    let value = match symbol {
+        0xff08 => Key::Backspace,
+        0xff09 | 0xfe20 | 0xff89 => Key::Tab,
+        0xff0d | 0xff8d => Key::Enter,
+        0xff1b => Key::Escape,
+        0xff50 | 0xff95 => Key::Home,
+        0xff51 | 0xff96 => Key::Left,
+        0xff52 | 0xff97 => Key::Up,
+        0xff53 | 0xff98 => Key::Right,
+        0xff54 | 0xff99 => Key::Down,
+        0xff55 | 0xff9a => Key::PageUp,
+        0xff56 | 0xff9b => Key::PageDown,
+        0xff57 | 0xff9c => Key::End,
+        0xffff | 0xff9f => Key::Delete,
+        _ => {
+            let scalar = unsafe { xkb_keysym_to_utf32(symbol) };
+            Key::Character(char::from_u32(scalar).filter(|ch| !ch.is_control())?)
+        }
+    };
+    some(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Keypad input and non-Latin printable keys must reach the same editor.
+    #[test]
+    fn unicode_keys() {
+        assert_eq!(decode(0xff8d).unwrap(),Key::Enter);
+        assert_eq!(decode(0x010096ea).unwrap(),Key::Character('雪'));
+        assert_eq!(decode(0x41).unwrap(),Key::Character('A'));
+        assert!(decode(0xffe1).is_none());
+    }
+}

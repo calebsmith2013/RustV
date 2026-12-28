@@ -1,0 +1,263 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Input is restricted to explicitly selected devices in the display's
+//! private /dev. No device enumeration, global grabs or event forwarding.
+use crate::app::App;
+use crate::canvas::{Canvas,Handle,WIDTH,HEIGHT,rect};
+use crate::framebuffer::{Framebuffer,device,ioctl};
+use crate::keys;
+use std::ffi::c_char;
+use std::fs::File;
+use std::io::{ErrorKind,Read};
+use std::os::fd::AsRawFd;
+use std::ptr::null_mut;
+
+#[link(name="libxkbcommon.so.0",kind="dylib",modifiers="+verbatim")]
+unsafe extern "C" {
+    fn xkb_context_new(i32 flags) -> Handle;
+    fn xkb_context_unref(Handle context);
+    fn xkb_keymap_new_from_names(Handle context,Handle names,i32 flags) -> Handle;
+    fn xkb_keymap_unref(Handle keymap);
+    fn xkb_state_new(Handle keymap) -> Handle;
+    fn xkb_state_unref(Handle state);
+    fn xkb_state_update_key(Handle state,u32 key,i32 direction) -> u32;
+    fn xkb_state_key_get_one_sym(Handle state,u32 key) -> u32;
+    fn xkb_state_mod_name_is_active(Handle state,*const c_char name,u32 components) -> i32;
+}
+
+struct Keyboard(Handle);
+
+impl Keyboard {
+    // Build the standard evdev keymap from the SDK's installed XKB tables.
+    fn new() -> result<Self,text> {
+        unsafe {
+            let context = xkb_context_new(2);
+            if context.is_null() { return err("keyboard context unavailable".into()); }
+            let keymap = xkb_keymap_new_from_names(context,null_mut(),0);
+            xkb_context_unref(context);
+            if keymap.is_null() { return err("missing keyboard layout".into()); }
+            let state = xkb_state_new(keymap);
+            xkb_keymap_unref(keymap);
+            if state.is_null() { return err("keyboard state unavailable".into()); }
+            ok(Self(state))
+        }
+    }
+
+    // Include both the left and right modifier keys and active locks.
+    fn active(&self,&std::ffi::CStr name) -> bool {
+        unsafe { xkb_state_mod_name_is_active(self.0,name.as_ptr(),8)>0 }
+    }
+
+    // Kernel repeats already represent held keys. Avoid counting them as
+    // additional presses in XKB, which would leave a modifier stuck down.
+    fn key(&mut self,&mut App app,u16 code,i32 value) -> result<(),text> {
+        if code>=256 || !(0..=2).contains(&value) { return ok(()); }
+        let key = code as u32+8;
+        unsafe {
+            if value!=2 { xkb_state_update_key(self.0,key,value); }
+            if value!=0 {
+                let symbol = xkb_state_key_get_one_sym(self.0,key);
+                if let some(k) = keys::decode(symbol) {
+                    app.key(k,self.active(c"Shift"),self.active(c"Control"))?;
+                }
+            }
+        }
+        ok(())
+    }
+}
+
+impl Drop for Keyboard {
+    // XKB retains its own references to the context and map until here.
+    fn drop(&mut self) { unsafe { xkb_state_unref(self.0); } }
+}
+
+#[derive(Clone,Copy)]
+struct Axis { i32 first, i32 last }
+
+impl Axis {
+    // EVIOCGABS for ABS_X and ABS_Y. Relative devices may lack both.
+    fn read(&File file,usize id) -> option<Self> {
+        let mut info = [0i32;6];
+        let status = unsafe { ioctl(file.as_raw_fd(),0x80184540+id,info.as_mut_ptr().cast()) };
+        if status<0 || info[2]<=info[1] { return none(); }
+        some(Self { first:info[1],last:info[2] })
+    }
+
+    // Normalize absolute input, including devices with a negative minimum.
+    fn at(self,i32 value,i32 size) -> i32 {
+        let delta = value.clamp(self.first,self.last) as i64-self.first as i64;
+        ((size-1) as i64*delta/(self.last as i64-self.first as i64)) as i32
+    }
+}
+
+struct Pointer {
+    i32 x,
+    i32 y,
+    option<Axis> horizontal,
+    option<Axis> vertical,
+    option<bool> click,
+    i32 wheel,
+    bool moved,
+}
+
+impl Pointer {
+    // Start in the center until a complete input report arrives.
+    fn new(&File file) -> Self {
+        Self { x:WIDTH/2,y:HEIGHT/2,horizontal:Axis::read(file,0),vertical:Axis::read(file,1),
+               click:none(),wheel:0,moved:false }
+    }
+
+    // Batch motion before the button edge, as touch reports can send
+    // BTN_TOUCH before the two coordinates belonging to the same contact.
+    fn update(&mut self,u16 kind,u16 code,i32 value) {
+        match (kind,code) {
+            (1,0x110|0x14a) if value==0 || value==1 => self.click = some(value==1),
+            (2,0) => { self.x = self.x.saturating_add(value).clamp(0,WIDTH-1); self.moved = true; }
+            (2,1) => { self.y = self.y.saturating_add(value).clamp(0,HEIGHT-1); self.moved = true; }
+            (2,8) => self.wheel = self.wheel.saturating_sub(value.saturating_mul(3)),
+            (3,0) => if let some(axis) = self.horizontal { self.x = axis.at(value,WIDTH); self.moved = true; }
+            (3,1) => if let some(axis) = self.vertical { self.y = axis.at(value,HEIGHT); self.moved = true; }
+            _ => {}
+        }
+    }
+
+    // SYN_REPORT commits a complete pointer update to the shared controls.
+    fn send(&mut self,&mut App app,&mut Canvas canvas,bool shift) -> result<bool,text> {
+        let changed = self.moved || self.wheel!=0 || self.click.is_some();
+        if self.moved { app.motion(canvas,self.x,self.y); }
+        if let some(down) = self.click.take() { app.button(canvas,self.x,self.y,down,shift)?; }
+        if self.wheel!=0 { app.wheel(self.x,self.y,self.wheel); }
+        self.moved = false;
+        self.wheel = 0;
+        ok(changed)
+    }
+
+    // A small high-contrast pointer is composited only for the framebuffer.
+    fn draw(&self,&mut Canvas canvas) {
+        for i in 0..15 {
+            let width = 1+i.min(14-i/2);
+            canvas.fill(rect(self.x,self.y+i,width,1),0x081728,0);
+            if i>1 && i<13 { canvas.fill(rect(self.x+1,self.y+i,width-2,1),0xffffff,0); }
+        }
+    }
+}
+
+struct Device { File file, bool lost }
+
+impl Device {
+    // Empty paths disable that input source.
+    fn open(&str path) -> result<option<Self>,text> {
+        if path.is_empty() { return ok(none()); }
+        ok(some(Self { file:device(path,"/dev/input/event",false)?, lost:false }))
+    }
+
+    // The Linux x86-64 input_event ABI is a timeval followed by two u16 and
+    // one i32. Decode only complete records and reject a disconnected device.
+    fn read(&mut self,mut impl FnMut(u16,u16,i32) -> result<bool,text> handle) -> result<bool,text> {
+        let mut buffer = [0u8;24*64];
+        let n = match self.file.read(&mut buffer) {
+            ok(n) if n>0 && n%24==0 => n,
+            ok(_) => return err("incomplete desktop input record".into()),
+            err(e) if matches!(e.kind(),ErrorKind::WouldBlock|ErrorKind::Interrupted) => return ok(false),
+            err(e) => return err(e.to_string()),
+        };
+        let mut change = false;
+        for event in buffer[..n].chunks_exact(24) {
+            let kind = u16::from_ne_bytes([event[16],event[17]]);
+            let code = u16::from_ne_bytes([event[18],event[19]]);
+            let value = i32::from_ne_bytes(event[20..24].try_into().unwrap());
+            if (kind,code)==(0,3) { self.lost = true; }
+            if self.lost {
+                if (kind,code)==(0,0) { self.lost = false; }
+                continue;
+            }
+            change |= handle(kind,code,value)?;
+        }
+        ok(change)
+    }
+}
+
+pub struct Console {
+    Framebuffer screen,
+    option<(Device,Keyboard)> keys,
+    option<(Device,Pointer)> pointer,
+}
+
+impl Console {
+    // The application has already selected the devices to bind. Revalidate
+    // the three paths on this side of the process boundary as well.
+    pub fn new() -> result<Self,text> {
+        let path = |key:&str| std::env::var(key).unwrap_or_default();
+        let screen = Framebuffer::new(&path("RUSTV_FRAMEBUFFER"))?;
+        let keys = match Device::open(&path("RUSTV_KEYBOARD"))? {
+            some(file) => some((file,Keyboard::new()?)),
+            none() => none(),
+        };
+        let pointer = Device::open(&path("RUSTV_POINTER"))?.map(|file| {
+            let cursor = Pointer::new(&file.file);
+            (file,cursor)
+        });
+        ok(Self { screen,keys,pointer })
+    }
+
+    // Process only a bounded batch of events before yielding to app updates.
+    pub fn events(&mut self,&mut App app,&mut Canvas canvas) -> result<bool,text> {
+        let mut redraw = false;
+        let mut shift = false;
+        if let some((file,keys)) = &mut self.keys {
+            redraw |= file.read(|kind,code,value| {
+                if kind!=1 { return ok(false); }
+                keys.key(app,code,value)?;
+                ok(true)
+            })?;
+            shift = keys.active(c"Shift");
+        }
+        if let some((file,pointer)) = &mut self.pointer {
+            redraw |= file.read(|kind,code,value| {
+                if (kind,code)==(0,0) { return pointer.send(app,canvas,shift); }
+                pointer.update(kind,code,value);
+                ok(false)
+            })?;
+        }
+        ok(redraw)
+    }
+
+    // Redraws originate from a fresh frame, so the pointer leaves no trail.
+    pub fn paint(&self,&mut Canvas image) -> result<(),text> {
+        if let some((_,pointer)) = &self.pointer { pointer.draw(image); }
+        self.screen.paint(image)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{view,wire};
+
+    // Inject Linux input records in memory. Real devices stay unopened.
+    #[test]
+    fn pointer_and_modifiers() {
+        let form = wire::form(r#"{"title":"t","fields":[["a","input",""]],"checks":[],"actions":[],"columns":[]}"#).unwrap();
+        let mut app = App::new(form,false).unwrap();
+        let mut canvas = Canvas::new().unwrap();
+        view::render(&mut canvas,&mut app,none());
+        let mut p = Pointer { x:0,y:0,horizontal:some(Axis {first:0,last:1039}),
+            vertical:some(Axis {first:-4,last:715}),click:none(),wheel:0,moved:false };
+        for down in [1,0] {
+            p.update(1,0x14a,down);
+            p.update(3,0,253);
+            p.update(3,1,18);
+            p.send(&mut app,&mut canvas,false).unwrap();
+        }
+        let mut keyboard = Keyboard::new().unwrap();
+        for (key,edge) in [(42,1),(30,1),(30,2),(30,0),(42,0),(48,1),(48,0)] {
+            keyboard.key(&mut app,key,edge).unwrap();
+        }
+        assert_eq!(app.edits[0].value(),"AAb");
+        p.update(2,0,i32::MAX);
+        p.update(2,1,i32::MIN);
+        assert_eq!((p.x,p.y),(WIDTH-1,0));
+        let axis = Axis { first:i32::MIN,last:i32::MAX };
+        assert_eq!(axis.at(i32::MAX,WIDTH),WIDTH-1);
+    }
+}

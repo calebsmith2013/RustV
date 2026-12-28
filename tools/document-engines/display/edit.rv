@@ -1,0 +1,206 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! A field stores UTF-8 byte offsets for Pango and edits whole graphemes
+//! using the SDK's Unicode tables. Clipboard text stays in this process.
+use rustv_modules::unicode;
+use rustv_std::block_on;
+use std::collections::VecDeque;
+
+const FIELD_BYTES: usize = 65536;
+const HISTORY_BYTES: usize = 262144;
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Key {
+    Character(char), Left, Right, Up, Down, Home, End, Delete, Backspace, Tab,
+    Enter, Escape, PageUp, PageDown,
+}
+
+#[derive(Clone, Default)]
+struct Line {
+    text value,
+    usize point,
+    usize anchor,
+}
+
+#[derive(Default)]
+pub struct Edit {
+    Line line,
+    list<usize> stops,
+    VecDeque<Line> undo,
+    VecDeque<Line> redo,
+    pub i32 offset,
+}
+
+impl Edit {
+    // Put the caret at the end of the supplied field, without adding history.
+    pub fn new(text value) -> result<Self,text> {
+        if value.len()>FIELD_BYTES { return err("desktop field exceeds 65536 bytes".into()); }
+        let mut this = Self::default();
+        this.line.point = value.len();
+        this.line.anchor = value.len();
+        this.line.value = value;
+        this.boundaries();
+        ok(this)
+    }
+
+    // ASCII fields need no extra index. A combining mark inserted at a
+    // boundary can merge the following text into a single new grapheme.
+    fn boundaries(&mut self) {
+        self.stops.clear();
+        if self.line.value.is_ascii() { return; }
+        self.stops.push(0);
+        let mut index = 0;
+        for item in block_on(unicode::rv_graphemes(self.line.value.clone())).into_vec() {
+            index += item.len();
+            self.stops.push(index);
+        }
+        self.line.point = self.stop(self.line.point);
+        self.line.anchor = self.stop(self.line.anchor);
+    }
+
+    // Clamp pointer input to a valid trailing boundary.
+    fn stop(&self,usize i) -> usize {
+        if self.stops.is_empty() { return i.min(self.line.value.len()); }
+        let at = self.stops.partition_point(|&n| n<i);
+        self.stops.get(at).copied().unwrap_or(self.line.value.len())
+    }
+
+    // Locate a neighboring grapheme, or skip runs of words and spaces.
+    fn step(&self,bool right,bool word) -> usize {
+        let value = &self.line.value;
+        let cursor = self.line.point;
+        if word {
+            if right {
+                let tail = &value[cursor..];
+                let spaces = tail.trim_start_matches(|c:char| !c.is_whitespace());
+                return self.stop(value.len()-spaces.trim_start().len());
+            }
+            let s = value[..cursor].trim_end();
+            return self.stop(s.trim_end_matches(|c:char| !c.is_whitespace()).len());
+        }
+        if self.stops.is_empty() {
+            if right { return (cursor+1).min(value.len()); }
+            return cursor.saturating_sub(1);
+        }
+        let i = self.stops.partition_point(|&n| n<cursor);
+        if right { self.stops.get(i+1).copied().unwrap_or(value.len()) }
+        else { self.stops[i.saturating_sub(1)] }
+    }
+
+    // Selection rendering and event serialization share the same value.
+    pub fn value(&self) -> &str { &self.line.value }
+
+    // Return the active edge of a forward or backward selection.
+    pub fn point(&self) -> usize { self.line.point }
+
+    // Return the fixed edge of the selection.
+    pub fn anchor(&self) -> usize { self.line.anchor }
+
+    // Move to a pointer position, optionally extending the old selection.
+    pub fn select(&mut self,usize pos,bool extend) {
+        self.line.point = self.stop(pos);
+        if !extend { self.line.anchor = self.line.point; }
+    }
+
+    // Bound both the number of edits and the total retained field bytes.
+    fn remember(&mut VecDeque<Line> stack,Line item) {
+        stack.push_back(item);
+        let mut total: usize = stack.iter().map(|s| s.value.len()).sum();
+        while stack.len()>64 || total>HISTORY_BYTES {
+            total -= stack.pop_front().unwrap().value.len();
+        }
+    }
+
+    // Replace an explicit byte range. Decline oversized replacements
+    // atomically, leaving the current selection and history untouched.
+    fn replace(&mut self,usize start,usize end,&str inserted) {
+        if self.line.value.len()-(end-start)+inserted.len()>FIELD_BYTES { return; }
+        if self.line.value[start..end]!=*inserted {
+            Self::remember(&mut self.undo,self.line.clone());
+            self.redo.clear();
+            self.line.value.replace_range(start..end,inserted);
+        }
+        self.line.point = start+inserted.len();
+        self.line.anchor = self.line.point;
+        self.boundaries();
+    }
+
+    // Preserve the previous edit for Undo when choosing a folder.
+    pub fn choose(&mut self,&str value) { self.replace(0,self.value().len(),value); }
+
+    // Dispatch key events and return whether this field consumed the key.
+    pub fn input(&mut self,Key key,bool shift,bool ctrl,&mut text clipboard) -> bool {
+        let a = self.line.point.min(self.line.anchor);
+        let b = self.line.point.max(self.line.anchor);
+        match key {
+            Key::Home => self.select(0,shift),
+            Key::End => self.select(self.value().len(),shift),
+            Key::Left | Key::Right => {
+                let right = key==Key::Right;
+                let to = if a!=b && !shift && !ctrl { if right { b } else { a } }
+                    else { self.step(right,ctrl) };
+                self.select(to,shift);
+            }
+            Key::Backspace | Key::Delete => {
+                let near = if a==b { self.step(key==Key::Delete,ctrl) } else { a };
+                self.replace(a.min(near),b.max(near),"");
+            }
+            Key::Character(c) if ctrl => match c.to_ascii_lowercase() {
+                'a' => { self.line.anchor = 0; self.line.point = self.value().len(); }
+                'c' | 'x' if a!=b => {
+                    *clipboard = self.value()[a..b].to_owned();
+                    if c.eq_ignore_ascii_case(&'x') { self.replace(a,b,""); }
+                }
+                'v' => self.replace(a,b,clipboard),
+                'z' | 'y' => {
+                    let redo = shift || c.eq_ignore_ascii_case(&'y');
+                    let next = if redo { self.redo.pop_back() } else { self.undo.pop_back() };
+                    if let some(next) = next {
+                        let stack = if redo { &mut self.undo } else { &mut self.redo };
+                        Self::remember(stack,std::mem::replace(&mut self.line,next));
+                        self.boundaries();
+                    }
+                }
+                _ => return false,
+            }
+            Key::Character(c) if !c.is_control() => self.replace(a,b,c.encode_utf8(&mut [0;4])),
+            _ => return false,
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A family emoji and an accented scalar must each take one Backspace.
+    #[test]
+    fn clusters_and_undo() {
+        let mut edit = Edit::new("xA\u{301}👩‍👧".into()).unwrap();
+        let mut copy = String::new();
+        edit.input(Key::Backspace,false,false,&mut copy);
+        assert_eq!(edit.value(),"xA\u{301}");
+        edit.input(Key::Backspace,false,false,&mut copy);
+        assert_eq!(edit.value(),"x");
+        edit.input(Key::Character('z'),false,true,&mut copy);
+        assert_eq!(edit.value(),"xA\u{301}");
+        edit.input(Key::Character('z'),true,true,&mut copy);
+        assert_eq!(edit.value(),"x");
+    }
+
+    // Select backward, cut, paste and reject an over-budget replacement.
+    #[test]
+    fn bounded_selection() {
+        let mut edit = Edit::new("first second".into()).unwrap();
+        let mut copy = String::new();
+        edit.input(Key::Left,true,true,&mut copy);
+        edit.input(Key::Character('x'),false,true,&mut copy);
+        assert_eq!(edit.value(),"first ");
+        assert_eq!(copy,"second");
+        edit.input(Key::Character('v'),false,true,&mut copy);
+        assert_eq!(edit.value(),"first second");
+        edit.choose(&"x".repeat(FIELD_BYTES+1));
+        assert_eq!(edit.value(),"first second");
+    }
+}

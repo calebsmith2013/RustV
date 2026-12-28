@@ -44,15 +44,17 @@ if "/usr/bin/prlimit" in args:
         assert "--headless" in converter and converter[-1] == "/work/document.rtf"
         print("RTF", end="")
 elif args[-1] == "snapshot":
-    assert args[args.index("QT_QPA_PLATFORM") + 1] == "offscreen"
+    assert args[-4:-2] == ["--", "/usr/bin/rustv-desktop"]
+    assert args[args.index("RUSTV_FRAMEBUFFER") + 1] == ""
     sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\npayload" if args[-2] == "capture" else b"bad")
 else:
-    platform = args[args.index("QT_QPA_PLATFORM") + 1]
+    assert args[-4:-2] == ["--", "/usr/bin/rustv-desktop"]
+    framebuffer = args[args.index("RUSTV_FRAMEBUFFER") + 1]
     if args[-1] == "interactive":
-        assert platform == "linuxfb:fb=/dev/fb23"
-        assert args[args.index("QT_QPA_EVDEV_KEYBOARD_PARAMETERS") + 1] == "/dev/input/event4"
+        assert framebuffer == "/dev/fb23"
+        assert args[args.index("RUSTV_KEYBOARD") + 1] == "/dev/input/event4"
     else:
-        assert args[-1] == "virtual" and platform == "xcb"
+        assert args[-1] == "virtual" and framebuffer == ""
         folder = Path(args[args.index("--bind") + 1])
         assert folder.is_dir() and folder.stat().st_mode & 0o077 == 0
     print('{"ready":true}', flush=True)
@@ -68,3 +70,5 @@ def install(sdk):
     loader.parent.mkdir(parents=True)
     loader.write_text(f"#!{sys.executable}\n" + LOADER)
     loader.chmod(0o700)
+    (usr / "bin").mkdir(exist_ok=True)
+    (usr / "bin/rustv-desktop").touch()

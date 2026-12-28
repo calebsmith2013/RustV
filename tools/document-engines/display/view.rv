@@ -1,0 +1,294 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Draw and record input regions in one pass. No display-specific widget
+//! state is required, so the interactive and snapshot layouts are identical.
+use crate::app::{App, Hit, Target, FOLDER_LINES, SHEET_LINES};
+use crate::app::Target::*;
+use crate::canvas::{Canvas, Icon, Rect, HEIGHT, WIDTH, rect};
+use crate::geometry::rustv::{rv_partition,rv_thumb_size};
+
+const BG: u32 = 0xf1f5f9;
+const INK: u32 = 0x142e48;
+const MUTED: u32 = 0x4a627a;
+const LINE: u32 = 0xc2d0df;
+const BLUE: u32 = 0x105fb5;
+const PALE: u32 = 0xe2f0ff;
+const WHITE: u32 = 0xffffff;
+const CONTENT: i32 = WIDTH-24;
+
+// Partition without a rounding gap at the far edge of a row.
+fn part(i32 width,usize i,usize n) -> i32 {
+    rv_partition(width as u64,i as u64,n as u64) as i32
+}
+
+// Register the actual rectangle used for pointer and tab navigation.
+fn add(&mut App app,Rect area,Target target) {
+    app.hits.push(Hit { area,target });
+}
+
+// A thin outline is visible at rest, stronger when the control has focus.
+fn card(&mut Canvas c,Rect r,u32 bg,bool focused) {
+    c.fill(r,if focused { BLUE } else { LINE },5);
+    let edge = if focused { 2 } else { 1 };
+    c.fill(r.pad(edge,edge),bg,5-edge);
+}
+
+// Use a separate focus ring on the primary action, including in dialogs.
+fn button(&mut Canvas c,&mut App app,Rect r,Target t,&str name,bool primary) {
+    let hover = app.hover==some(t);
+    let focus = app.focus==some(t);
+    let enabled = app.enabled(t);
+    if primary && enabled {
+        c.fill(r,if focus { INK } else { BLUE },5);
+        let tone = if hover { 0x08488f } else { BLUE };
+        c.fill(r.pad(2,2),tone,4);
+        c.label(r.pad(6,0),name,WHITE,true,true);
+    } else {
+        card(c,r,if !enabled { BG } else if hover { PALE } else { WHITE },focus);
+        c.label(r.pad(6,0),name,if enabled { INK } else { 0x697d92 },false,true);
+    }
+    add(app,r,t);
+}
+
+// Leave the entire caption clickable, including for touch or coarse pointing.
+fn check(&mut Canvas c,&mut App app,Rect r,Target t,&str label,bool on) {
+    if app.focus==some(t) || app.hover==some(t) { c.fill(r,PALE,4); }
+    let box_r = rect(r.x+1,r.y+(r.h-16)/2,16,16);
+    card(c,box_r,if on { BLUE } else { WHITE },app.focus==some(t) || on);
+    if on { c.tick(box_r,WHITE); }
+    c.label(rect(r.x+22,r.y,r.w-22,r.h),label,INK,false,false);
+    add(app,r,t);
+}
+
+// Place a proportional indicator inside the panel for a scrollable result.
+fn thumb(&mut Canvas c,Rect r,usize start,usize visible,usize total) {
+    if visible>=total || r.h<=15 { return; }
+    let height = rv_thumb_size(r.h as u64,visible as u64,total as u64) as i32;
+    let y = r.y+part(r.h-height,start,total-visible);
+    c.fill(rect(r.x+r.w-6,y,4,height),0x8ca5bf,2);
+}
+
+// Field pages preserve an area for the results, even on very long forms.
+fn fields(&mut Canvas c,&mut App app) -> i32 {
+    let mut y = 10;
+    let n = app.form.fields.len();
+    let start = app.field_start;
+    let end = (start+10).min(n);
+    let label_width = app.form.fields.iter().map(|f| f[1].chars().count()).max().unwrap_or(0);
+    let label_width = (label_width as i32*8+14).clamp(104,302);
+    for i in start..end {
+        let field = &app.form.fields[i];
+        c.label(rect(12,y,label_width-6,24),&field[1],MUTED,false,false);
+        let browse = field.len()==4;
+        let r = rect(12+label_width,y,CONTENT-label_width-if browse { 92 } else { 0 },24);
+        let focused = app.focus==some(Field(i));
+        card(c,r,WHITE,focused);
+        let edit = &mut app.edits[i];
+        let mut offset = edit.offset;
+        c.edit(r.pad(7,2),edit.value(),edit.point(),edit.anchor(),focused,&mut offset);
+        edit.offset = offset;
+        add(app,r,Field(i));
+        if browse { button(c,app,rect(WIDTH-98,y,86,24),Browse(i),"Browse…",false); }
+        y+=28;
+    }
+    if n>10 {
+        button(c,app,rect(12,y,90,24),Previous,"Previous",false);
+        button(c,app,rect(108,y,90,24),Next,"Next",false);
+        c.label(rect(208,y,300,24),&format!("Fields {}–{} of {}",start+1,end,n),MUTED,false,false);
+        y+=28;
+    }
+    y
+}
+
+// Flow checkboxes to fit their captions, and page exceptionally long groups.
+fn options(&mut Canvas c,&mut App app,i32 top) -> i32 {
+    let mut y = top;
+    let n = app.form.checks.len();
+    if n==0 { return y; }
+    let mut x = 12;
+    let start = app.option_start;
+    for i in start..(start+8).min(n) {
+        let label = app.form.checks[i][1].clone();
+        let width = (23+c.measure(&label)).min(492);
+        if x+width>WIDTH-12 { x = 12; y+=24; }
+        check(c,app,rect(x,y,width,21),Check(i),&label,app.checked[i]);
+        x+=width+4;
+    }
+    y+=25;
+    if n>8 {
+        button(c,app,rect(12,y,126,24),Options,"More options",false);
+        c.label(rect(150,y,320,24),&format!("Options {}–{} of {}",start+1,(start+8).min(n),n),MUTED,false,false);
+        y+=28;
+    }
+    y
+}
+
+// Main and auxiliary actions use identical, evenly distributed buttons.
+fn actions(&mut Canvas c,&mut App app,Rect row,bool sheet) {
+    let (n,start,columns) = if sheet {
+        (app.form.sheet.as_ref().unwrap().actions.len(),app.sheet_page,5)
+    } else { (app.form.actions.len(),app.action_page,10) };
+    let page = (n-start).min(columns);
+    let more = n>columns;
+    let count = page+1+usize::from(more);
+    for i in 0..count {
+        let left = part(row.w+6,i,count);
+        let right = part(row.w+6,i+1,count);
+        let r = rect(row.x+left,row.y,right-left-6,row.h);
+        if i==count-1 {
+            button(c,app,r,if sheet { Dismiss } else { Close },"Close",false);
+        } else if i==page {
+            button(c,app,r,if sheet { MoreSheet } else { More },"More…",false);
+        } else {
+            let k = start+i;
+            let (id,label) = if sheet {
+                (Sheet(k),app.form.sheet.as_ref().unwrap().actions[k][1].clone())
+            } else { (Action(k),app.form.actions[k][1].clone()) };
+            button(c,app,r,id,&label,i==0);
+        }
+    }
+}
+
+// The first column is the stable key. Updates can fill the next two cells.
+fn table(&mut Canvas c,&mut App app,Rect r) {
+    let body = rect(r.x+1,r.y+25,r.w-2,r.h-26);
+    card(c,r,WHITE,app.focus==some(Table));
+    c.fill(rect(r.x+2,r.y+2,r.w-4,23),0xe7eef7,3);
+    let n = app.form.columns.len().max(1);
+    let edge = |i:usize| match (n,i) {
+        (2,1) | (3,1) => 420,
+        (3,2) => 596,
+        _ => part(body.w,i,n),
+    };
+    let cell = |i:usize,y:i32| rect(body.x+edge(i)+9,y,edge(i+1)-edge(i)-17,23);
+    for (i,name) in app.form.columns.iter().enumerate() {
+        c.label(cell(i,r.y+1),name,INK,true,false);
+    }
+    app.table_count = (body.h/24).max(1) as usize;
+    app.row_start = app.row_start.min(app.rows.len().saturating_sub(app.table_count));
+    for (i,row) in app.rows.iter().skip(app.row_start).take(app.table_count).enumerate() {
+        let y = body.y+i as i32*24;
+        if i%2==1 { c.fill(rect(body.x+1,y,body.w-2,24),0xf6f9fc,0); }
+        for (k,value) in row.iter().take(n).enumerate() {
+            c.label(cell(k,y),value,if k==1 { BLUE } else { INK },false,false);
+        }
+    }
+    if app.rows.is_empty() && body.h>84 {
+        let cx = body.x+body.w/2;
+        let cy = body.y+body.h/2;
+        for i in 0..3 {
+            c.fill(rect(cx-15,cy-28+i*8,5,4),0xa3b9d1,1);
+            c.fill(rect(cx-7,cy-28+i*8,21,4),0xa3b9d1,1);
+        }
+        c.label(rect(body.x,cy,body.w,24),"No rows yet",MUTED,false,true);
+    }
+    thumb(c,body,app.row_start,app.table_count,app.rows.len());
+    add(app,r,Table);
+}
+
+// History scrolls relative to the last line so live output follows the tail.
+fn history(&mut Canvas c,&mut App app,Rect r) {
+    let body = r.pad(2,5);
+    card(c,r,WHITE,app.focus==some(Log));
+    app.log_count = (body.h/20).max(1) as usize;
+    app.log_back = app.log_back.min(app.log.len().saturating_sub(app.log_count));
+    let start = app.log.len().saturating_sub(app.log_back+app.log_count);
+    for (i,line) in app.log.iter().skip(start).take(app.log_count).enumerate() {
+        c.label(rect(body.x+9,body.y+i as i32*20,body.w-20,20),line,INK,false,false);
+    }
+    thumb(c,body,start,app.log_count,app.log.len());
+    add(app,r,Log);
+}
+
+// Preserve the user's split position when toggling the log on and off.
+fn results(&mut Canvas c,&mut App app,i32 top) {
+    let tray = app.form.tray.is_some();
+    let bottom = if tray { HEIGHT-58 } else { HEIGHT-34 };
+    let split = if app.activity { app.split_y.clamp(top+59,bottom-55) } else { bottom };
+    table(c,app,rect(12,top,CONTENT,split-top));
+    if app.activity {
+        let tone = if app.hover==some(Split) { BLUE } else { 0xaec0d3 };
+        c.fill(rect(WIDTH/2-27,split+4,54,3),tone,1);
+        add(app,rect(12,split,CONTENT,11),Split);
+        history(c,app,rect(12,split+11,CONTENT,bottom-split-11));
+    }
+    if tray { check(c,app,rect(12,bottom+4,134,22),Activity,"Activity log",app.activity); }
+    c.fill(rect(13,HEIGHT-18,8,8),if app.jobs==0 { 0x138367 } else { BLUE },4);
+    c.label(rect(28,HEIGHT-26,WIDTH-226,23),&app.status,MUTED,false,false);
+    let count = app.rows.len();
+    let label = if count==1 { "1 row".into() } else { format!("{count} rows") };
+    c.label(rect(WIDTH-120,HEIGHT-26,108,23),&label,MUTED,false,true);
+}
+
+// Start an overlay with a fresh set of hit regions to block clicks through it.
+fn overlay(&mut Canvas c,&mut App app,Rect r,&str title) {
+    app.hits.clear();
+    c.tint(rect(0,0,WIDTH,HEIGHT),0x112c49,0.33);
+    c.fill(rect(r.x+1,r.y+4,r.w,r.h),0x738597,10);
+    c.fill(r,WHITE,10);
+    c.label(rect(r.x+14,r.y+5,r.w-28,24),title,INK,true,false);
+}
+
+// Show the application's auxiliary commands and multiline status.
+fn sheet(&mut Canvas c,&mut App app) {
+    let title = app.form.sheet.as_ref().unwrap().title.clone();
+    overlay(c,app,rect(260,84,520,420),&title);
+    actions(c,app,rect(272,118,496,27),true);
+    let body = rect(272,155,496,335);
+    card(c,body,BG,app.focus==some(Text));
+    for (i,line) in app.details.iter().skip(app.sheet_start).take(SHEET_LINES).enumerate() {
+        c.label(rect(282,162+20*i as i32,476,20),line,INK,false,false);
+    }
+    thumb(c,body.pad(1,3),app.sheet_start,SHEET_LINES,app.details.len());
+    add(app,body,Text);
+}
+
+// Folder names are opaque labels received through the update pipe.
+fn folders(&mut Canvas c,&mut App app) {
+    overlay(c,app,rect(220,96,600,460),"Choose a folder");
+    let p = app.picker.as_ref().unwrap();
+    c.label(rect(234,129,572,25),&p.choices.location,BLUE,false,false);
+    let body = rect(234,159,572,341);
+    card(c,body,BG,false);
+    for (i,name) in p.choices.children.iter().enumerate().skip(p.scroll).take(FOLDER_LINES) {
+        let r = rect(239,164+(i-p.scroll) as i32*22,558,22);
+        if app.focus==some(Folder(i)) { c.fill(r,PALE,4); }
+        else if app.hover==some(Folder(i)) { c.fill(r,WHITE,4); }
+        c.fill(rect(r.x+7,r.y+6,8,4),0x5585bc,1);
+        c.fill(rect(r.x+7,r.y+8,15,9),0x5585bc,2);
+        c.label(rect(r.x+31,r.y,r.w-37,22),name,INK,false,false);
+        app.hits.push(Hit { area:r, target:Folder(i) });
+    }
+    thumb(c,body.pad(1,3),p.scroll,FOLDER_LINES,p.choices.children.len());
+    button(c,app,rect(234,512,163,28),Parent,"Parent folder",false);
+    button(c,app,rect(441,512,158,28),Choose,"Use this folder",true);
+    button(c,app,rect(683,512,123,28),Cancel,"Cancel",false);
+}
+
+// Render one full logical frame. Only the platform layer scales the pixels.
+pub fn render(&mut Canvas c,&mut App app,option<&Icon> icon) {
+    app.hits.clear();
+    c.fill(rect(0,0,WIDTH,HEIGHT),BG,0);
+    if !app.active {
+        let title = app.form.title.clone();
+        card(c,rect(6,6,294,46),WHITE,false);
+        if let some(icon) = icon { c.icon(icon,rect(14,13,32,32)); }
+        button(c,app,rect(54,14,159,30),Show,&title,true);
+        button(c,app,rect(219,14,73,30),Quit,"Quit",false);
+        if let some(tray) = &app.form.tray {
+            c.label(rect(12,58,WIDTH-24,24),&tray.description,MUTED,false,false);
+        }
+        return;
+    }
+    let y = fields(c,app);
+    let mut y = options(c,app,y);
+    actions(c,app,rect(12,y,CONTENT,26),false);
+    y+=31;
+    if app.form.summary.is_some() {
+        c.label(rect(16,y,CONTENT-8,24),&app.summary,MUTED,false,false);
+        y+=27;
+    }
+    results(c,app,y);
+    if app.sheet { sheet(c,app); }
+    if app.picker.is_some() { folders(c,app); }
+}
