@@ -284,3 +284,31 @@ fn test_storage_backup_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_storage_session_snapshot_names() -> result<unit> {
+    temporary_storage()?;
+    let app = "desk";
+    storage.save(app,"slot","original")?;
+    let before = storage.backup(app)?;
+    trials(|n| {
+        let tail = int_text(n);
+        let key = "k"+text.repeat("a",63-text.byte_len(tail))+tail;
+        let body = "[ "+tail+", \"雪\" ]";
+        let copy = storage.pack_versioned(app,key,n,body)?;
+        test.equal(storage.backup_keys(copy,app)?,[key]);
+        test.equal(storage.backup_value(copy,app,key)?,some("{\"version\":"+tail+",\"data\":"+body+"}"));
+        test.expect(is_err(storage.pack_versioned(app,key+"x",n,body)) &&
+            is_err(storage.backup_value(copy,app,key+"x")),"65-byte slot name");
+        // Both spellings decode to the same 64-byte key. The duplicate
+        // invalidates the download even when it is in a different app.
+        let pair = "\""+key+"\":\"1\",\"\\u006b"+key[1..]+"\":\"2\"";
+        let local = "{\"desk\":{"+pair+"}}";
+        let other = "{\"desk\":{\"slot\":\"valid\"},\"other\":{"+pair+"}}";
+        for bad in [local,other,copy[..(text.byte_len(copy)-1)],copy+"null"] {
+            test.expect(is_err(storage.backup_keys(bad,app)) &&
+                is_err(storage.backup_value(bad,app,"slot")),"invalid backup returned a value");
+        }
+        test.equal(storage.backup(app)?,before);
+        ok(())
+    })
+}

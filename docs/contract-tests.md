@@ -5190,6 +5190,10 @@ older saves, 128 slots per namespace and the combined byte limit across
 Check `storage.replace_versioned` in both modes. Change only a schema
 version, replace `1e1` with `10` and delete the slot between reading
 and writing. All three edits invalidate the first writer's expectation.
+On disk, a change in JSON whitespace alone also makes a backup stale.
+The session tests check names at 64 and 65 bytes. A duplicated name can
+use a literal letter and its JSON escape. The reader must reject the
+entire backup even if the duplicate is in a different namespace.
 Run `python3 tests/stages/storage.py` to have thirteen separate processes
 try to claim one empty disk slot. Exactly one should report success.
 

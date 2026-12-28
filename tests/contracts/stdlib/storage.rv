@@ -186,3 +186,28 @@ fn test_storage_disk_backup() -> result<unit> {
         ok(())
     })
 }
+
+fn test_storage_disk_snapshot_bytes() -> result<unit> {
+    isolated_storage()?;
+    let app = "snapshot-bytes";
+    trials(|n| {
+        let key = "run-"+int_text(n);
+        let body = "[ \"雪\", "+int_text(n)+" ]";
+        let compact = "[\"雪\","+int_text(n)+"]";
+        test.expect(storage.replace_versioned(app,key,none(),n,body)?,"new disk slot");
+        let snapshot = storage.backup(app)?;
+        test.equal(snapshot,storage.pack_versioned(app,key,n,body)?);
+        test.equal(storage.backup_keys(snapshot,app)?,[key]);
+        let value = "{\"version\":"+int_text(n)+",\"data\":"+body+"}";
+        test.equal(storage.backup_value(snapshot,app,key)?,some(value));
+        let record = option_ok_or(storage.backup_versioned(snapshot,app,key,n)?,"missing disk slot")?;
+        test.equal((record.version,record.data),(n,body));
+        // The values compare equal as JSON but their stored bytes differ.
+        test.expect(storage.replace_versioned(app,key,some(record),n,compact)?,"matching backup");
+        test.expect(!storage.replace_versioned(app,key,some(record),n,"false")?,"stale JSON spelling");
+        test.equal(storage.backup(app)?,storage.pack_versioned(app,key,n,compact)?);
+        test.equal(storage.backup_value(snapshot,app,key)?,some(value));
+        test.expect(storage.remove(app,key)?,"remove trial key");
+        ok(())
+    })
+}

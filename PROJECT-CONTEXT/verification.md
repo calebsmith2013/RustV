@@ -520,6 +520,13 @@ Compare parsed versions and the raw payload fragment to preserve integer
 precision, spacing and numeric spelling. A session lock protects one
 player. Browser tabs can hold separate copies of the same saved state.
 
+In `test_storage_disk_snapshot_bytes`, preserve the exact bytes of the
+payload returned by `backup_versioned`. A writer with the same version
+but a different JSON spelling must lose the comparison. The companion
+`test_storage_session_snapshot_names` exercises 64 and 65 byte names
+and duplicate names in both the requested namespace and a sibling.
+Run both storage suites with `--cases 256 --seed 1643137`.
+
 Run `python3 tools/contracts.py stdlib.structured_text --stage 2 --replay 17212244852232635858 --sdk-coverage`.
 Duplicating part of a numeric ID produced `1721227212244852232635858`.
 Previously, reading its own JSON output shifted the last bit of the
