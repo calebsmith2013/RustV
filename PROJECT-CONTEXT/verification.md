@@ -623,6 +623,14 @@ but a different JSON spelling must lose the comparison. The companion
 and duplicate names in both the requested namespace and a sibling.
 Run both storage suites with `--cases 256 --seed 1643137`.
 
+Run `python3 tools/contracts.py stdlib.json stdlib.json_roundtrip --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+Keep owned temporaries in the checks for `json.get`, `json.int` and
+`json.is_null`. A borrowed value can go straight to the method on
+`Value`, bypassing the module function during trials. In
+`test_json_rounding_boundaries`, adjacent binary64 numbers above
+2⁵³ are two units apart. The odd integer between them is a tie and
+the low bit of the lower magnitude selects the even result.
+
 Run `python3 tools/contracts.py stdlib.structured_text --stage 2 --replay 17212244852232635858 --sdk-coverage`.
 Duplicating part of a numeric ID produced `1721227212244852232635858`.
 Previously, reading its own JSON output shifted the last bit of the

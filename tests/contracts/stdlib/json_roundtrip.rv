@@ -75,7 +75,24 @@ fn test_json_rounding_boundaries() -> result<unit> {
     }
     test.equal(json.int(json.parse("9007199254740993")?), some(9007199254740993));
     test.equal(json.int(json.parse("9007199254740993.0")?), none());
-    ok(())
+    trials(|n| {
+        // Adjacent doubles have a gap of two in this binade. An odd
+        // integer is an exact midpoint, even with trailing decimal zeros.
+        let lower = draw(n,0)%1048576;
+        let midpoint = 9007199254740993+2*lower;
+        let negative = n%2 == 1;
+        let sign = if negative { 0x8000000000000000 } else { 0 };
+        let start = if negative { "-" } else { "" };
+        let lower_bits = sign | (0x4340000000000000+lower);
+        let decimal = start+int_text(midpoint)+"."+text.repeat("0",1+draw(n,1)%1024);
+        check_json_double(decimal,lower_bits+lower%2)?;
+        check_json_double(decimal+"1",lower_bits+1)?;
+        let integer = json.parse(int_text(midpoint))?;
+        test.equal(json.int(integer),some(midpoint));
+        test.equal(json.int(json.parse(decimal)?),none());
+        test.expect(is_err(json.decode::<int>(decimal)),"decimal read as integer");
+        ok(())
+    })
 }
 
 fn test_json_real_roundtrip() -> result<unit> {
@@ -121,6 +138,8 @@ fn test_json_saved_reals() -> result<unit> {
         let count = bytes.len(fs.read_bounded(file, 512)?);
         if count == 0 || count > 512 { return err("snapshot length"); }
         let copy = saved_reals(file, count, 256)?;
+        let plain = json.decode::<list<f64>>(json.encode_record(values)?)?;
+        if [for number in plain { math.bits64(number) }] != words { return err("JSON decimal rounding"); }
         if list_len(copy) != list_len(words) { return err("snapshot count"); }
         for i, number in copy {
             if math.bits64(number) != words[i] { return err("snapshot rounding"); }

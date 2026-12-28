@@ -2282,6 +2282,13 @@ check where an ignored field ends and whether the decoder reaches the
 next field. A malformed array still has to fail even when the record
 doesn't use it.
 
+Run `python3 tools/contracts.py stdlib.json stdlib.json_roundtrip --stage 2 --cases 256 --seed 1643137`
+to check error columns after numbers of varying widths, a trailing
+comma in a tuple, and escaped strings around 8 KiB. For a decimal
+exactly halfway between two binary64 values, the test appends up to
+1,024 zeros and then a single `1`. Only the final digit should move
+the value past the midpoint.
+
 The [number tests](../tests/contracts/stdlib/json_roundtrip.rv) check
 the bits of halfway values, subnormals and negative zero, and reject
 overflow. A direct `f32` read rounds the input digits once. A real

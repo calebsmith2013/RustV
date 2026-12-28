@@ -105,7 +105,25 @@ fn test_json_field_diagnostics() -> result<unit> {
         test.equal(json.decode_at::<int>(object, json.pointer_text([key])),
                    err("$[" + quoted + "]: expected int, found bool"));
     }
-    ok(())
+    trials(|n| {
+        let digits = int_text(n);
+        let prefix = "{\"code\":" + digits;
+        let row = json.decode::<DiagnosticRow>(prefix + ",\"valid\":true}")?;
+        test.equal((row.code,row.valid),(n,true));
+        let missing = prefix + "}";
+        test.equal(json_row_error(missing)?,
+            "$.valid: missing field `valid` at line 1 column "+int_text(text.byte_len(missing)));
+        let duplicate = prefix + ",\"code\"";
+        test.equal(json_row_error(duplicate + ":0,\"valid\":false}")?,
+            "$.code: duplicate field `code` at line 1 column "+int_text(text.byte_len(duplicate)));
+        let name = "id/~" + digits + sample_text(n);
+        let label = json.encode(json.value(name)?);
+        let value = json.parse("{" + label + ":false}")?;
+        let address = json.pointer_text([name]);
+        test.equal(json.decode_at::<bool>(value,address)?,false);
+        test.equal(json.decode_at::<int>(value,address),err("$["+label+"]: expected int, found bool"));
+        ok(())
+    })
 }
 
 fn test_json_path_bounds() -> result<unit> {
@@ -282,6 +300,7 @@ fn test_json_output() -> result<unit> {
                      key + ",\n      \"note\": null,\n      \"title\": " + quoted + "\n    }\n  ]\n}";
         test.equal(json.encode_record_pretty(data)?, direct);
         test.equal(json.encode_pretty(data)?, sorted);
+        test.equal(json.encode_pretty(json.parse(direct)?)?,sorted);
         test.equal(json.encode_pretty(json.value(data)?)?, sorted);
         let decoded: JsonGroup = json.decode(direct)?;
         test.equal(decoded.rows[0].title, title);
@@ -392,6 +411,8 @@ fn test_record_value() -> result<unit> {
 
         let signed = math.i64_from_bits(n);
         let integer = json.value(signed)?;
+        test.equal(json.int(json.value(n)?),some(n));
+        test.equal(json.is_null(json.value(if n%2==0 { none() } else { some(n) })?),n%2==0);
         test.equal(json.encode(integer), f"{signed}");
         if signed >= 0i64 { test.equal(json.int(integer), some(n)); }
         else { test.equal(json.int(integer), none()); }
@@ -423,6 +444,8 @@ fn test_typed_json_rows() -> result<unit> {
         let next = "{\"code\":" + digits + ",\"valid\":false}";
         let eol = if n % 2 == 0 { "\r\n" } else { "\n" };
         let prefix = " \t" + eol + one + eol + "\r\t" + eol;
+        let blank = json.buffer();
+        test.expect(is_none(json.next_record::<DiagnosticRow>(blank)?),"record before text");
         let rows = json.decode_lines::<DiagnosticRow>(prefix + next)?;
         test.equal(list_len(rows), 2);
         test.expect(rows[0].valid && !rows[1].valid, "record flags");
@@ -476,6 +499,10 @@ fn test_json_typed_input() -> result<unit> {
         let raw = "\r\n\t" + wire + " \t";
         let via_bytes = json.decode_bytes::<JsonVisitorRow>(encoding.bytes(raw))?;
         let via_text = json.decode::<JsonVisitorRow>(raw)?;
+        let lines = json.decode_lines::<JsonVisitorRow>(raw+"\r\n"+wire)?;
+        test.equal(list_len(lines),2);
+        test.equal((lines[0].code,lines[1].names),(code,via_text.names));
+        test.expect(is_err(json.decode_lines::<JsonVisitorRow>(wire+"\n"+wire+"!")),"extra JSONL byte");
         test.equal(via_bytes.code,code);
         test.equal(via_text.names,via_bytes.names);
         test.equal(via_text.names,[none(),some(label)]);
@@ -499,7 +526,21 @@ fn test_json_typed_delimiters() -> result<unit> {
     test.equal(json.decode::<result<int,text>>("\"Ok\""),err("$.Ok: expected newtype variant, found null"));
     test.equal(json.decode::<result<int,text>>("{}"),err("$: expected value at line 1 column 2"));
     test.equal(json.decode::<result<int,text>>("{\"Ok\":7,\"Err\":\"more\"}"),err("$: expected value at line 1 column 7"));
-    ok(())
+    trials(|n| {
+        let spaces = text.repeat(" ",draw(n,0)%32);
+        let flag = n%2 == 0;
+        let item = if flag { "true" } else { "false" };
+        let start = "[" + spaces + int_text(n) + "," + item;
+        test.equal(json.decode::<(int,bool)>(start+"]")?,(n,flag));
+        let bad = start+","+spaces+"]";
+        test.equal(json.decode::<(int,bool)>(bad),
+            err("$: trailing comma at line 1 column " + int_text(text.byte_len(bad))));
+        let valid = "{\"Ok\":" + int_text(n);
+        test.equal(json.decode::<result<int,text>>(valid+"}")?,ok(n));
+        test.expect(is_err(json.decode::<result<int,text>>(valid+",\"Err\":\"extra\"}")),"two variants");
+        test.expect(is_err(json.decode::<result<int,text>>(valid)),"missing final delimiter");
+        ok(())
+    })
 }
 
 fn test_json_object_keys() -> result<unit> {
@@ -520,6 +561,8 @@ fn test_json_object_keys() -> result<unit> {
         let key = draw(n,0);
         let wire = "{\"" + int_text(key) + "\":true}";
         let values: map<int,bool> = json.decode_bytes(encoding.bytes(wire))?;
+        test.equal(json.decode::<map<int,bool>>(wire)?,values);
+        test.expect(is_err(json.decode::<map<int,bool>>("{\"-"+int_text(1+key%1000)+"\":true}")),"signed map key");
         test.equal(map_get(values,key),some(true));
         ok(())
     })
@@ -559,7 +602,26 @@ fn test_json_tree_delimiters() -> result<unit> {
                err("$: expected string or map, found list"));
     test.equal(json.from_value::<result<int,text>>(json.parse("{}")?),
                err("$: expected map with a single key, found object"));
-    ok(())
+    trials(|n| {
+        let digits = int_text(n);
+        let pair = json.parse("["+digits+",true]")?;
+        test.equal(json.from_value::<(int,bool)>(pair)?,(n,true));
+        let more = 1+draw(n,0)%11;
+        let wide = json.parse("["+digits+",true"+text.repeat(",null",more)+"]")?;
+        test.equal(json.from_value::<(int,bool)>(wide),
+            err("$: expected fewer elements in array, found invalid length "+int_text(2+more)));
+        let message = sample_text(n);
+        let quoted = json.encode(json.value(message)?);
+        let problem = "\"Err\":"+quoted;
+        let success = "\"Ok\":"+digits;
+        let both = if n%2 == 0 { problem+","+success } else { success+","+problem };
+        let invalid = json.parse("{"+both+"}")?;
+        test.equal(json.from_value::<result<int,text>>(invalid),
+            err("$: expected map with a single key, found object"));
+        let single = json.parse("{"+problem+"}")?;
+        test.equal(json.from_value::<result<int,text>>(single)?,err(message));
+        ok(())
+    })
 }
 
 fn test_json_tree_keys() -> result<unit> {
@@ -575,6 +637,9 @@ fn test_json_tree_keys() -> result<unit> {
         let key = draw(n,0);
         let obj = json.parse("{\"" + int_text(key) + "\":true}")?;
         let values: map<int,bool> = json.from_value(obj)?;
+        let nested = json.parse("{\"rows\":[{\""+int_text(key)+"\":true}]}")?;
+        test.equal(json.decode_at::<map<int,bool>>(nested,"/rows/0")?,values);
+        test.expect(is_err(json.decode_at::<map<int,bool>>(nested,"/rows/1")),"missing map");
         test.equal(map_get(values,key),some(true));
         ok(())
     })
@@ -632,5 +697,25 @@ fn test_json_string_spans() -> result<unit> {
             else { return err("accepted invalid escape"); };
         test.expect(text_contains(escape, "escape"), "bad escape has priority");
     }
-    ok(())
+    trials(|n| {
+        let size = [0,1,8190,8191,8192,8193,draw(n,0)%9216][n%7];
+        let lead = text.repeat("b",size);
+        let name = lead + "雪" + sample_text(n);
+        let encoded = json.encode_record(name)?;
+        let raw = encoding.bytes(encoded);
+        test.equal(json.decode::<text>(encoded)?,name);
+        test.equal(json.text(json.parse_bytes(raw)?),some(name));
+        let object = json.parse("{" + encoded + ":" + encoded + "}")?;
+        let some(field) = json.get(object,name) else { return err("escaped name lost"); };
+        test.equal(json.text(field),some(name));
+        test.equal(json.get(json.parse("{" + encoded + ":" + encoded + "}")?,name),some(field));
+        test.expect(is_none(json.get(object,name+"!")),"name suffix");
+        let cut = draw(n,1)%bytes.len(raw);
+        test.expect(is_err(json.parse_bytes(raw[..cut])),"unterminated string");
+        let lead_bytes = encoding.bytes("\"" + lead);
+        let bad = bytes.concat(lead_bytes,hex"ff22");
+        let err(message) = json.parse_bytes(bad) else { return err("invalid UTF-8 accepted"); };
+        test.equal(message,"invalid unicode code point at line 1 column "+int_text(size+2));
+        ok(())
+    })
 }
