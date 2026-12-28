@@ -275,6 +275,7 @@ fn _config_relevant(bytes key) -> bool {
     if key==b"core.filemode" || key==b"core.autocrlf" || key==b"core.attributesfile" ||
        key==b"core.symlinks" { return true; }
     if key==b"core.excludesfile" { return true; }
+    if key==b"diff.renamelimit" { return true; }
     if key==b"status.renames" || key==b"diff.renames" || key==b"core.ignorecase" { return true; }
     if key==b"fetch.prune" || (buf.starts_with(key,b"remote.") && buf.ends_with(key,b".prune")) { return true; }
     buf.starts_with(key,b"branch.") && (buf.ends_with(key,b".remote") || buf.ends_with(key,b".merge"))
@@ -327,10 +328,10 @@ fn _config_ignore_case(_GitSettings config) -> bool {
     _config_enabled(value)
 }
 
-// A numeric Git boolean accepts a signed decimal, leading-zero octal or
+// A numeric Git option accepts a signed decimal, leading-zero octal or
 // hexadecimal value. Apply the binary suffix in a 64-bit word before the
 // signed 32-bit check. A malformed value leaves case folding disabled.
-fn _config_number(text value) -> option<bool> {
+fn _config_integer(text value) -> option<int> {
     let size = utf8.byte_len(value);
     let mut at = 0;
     while at<size {
@@ -373,12 +374,17 @@ fn _config_number(text value) -> option<bool> {
         };
         number=number<<shift;
     }
-    if number==0 { return some(false); }
+    if number==0 { return some(0); }
     // Negate without underflow in checked builds. A signed 32-bit value
     // is either at the low end or the sign-extended high end of a word.
     if neg { number=18446744073709551615-number+1; }
-    if number<=2147483647 || number>=18446744071562067968 { return some(true); }
+    if number<=2147483647 || number>=18446744071562067968 { return some(number); }
     none()
+}
+
+// Numeric booleans use the same integer rules as resource limits.
+fn _config_number(text value) -> option<bool> {
+    some(_config_integer(value)?!=0)
 }
 
 // A malformed value is not equivalent to a valid zero for options

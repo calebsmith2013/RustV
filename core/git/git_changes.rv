@@ -216,11 +216,10 @@ fn _status_index(option<bytes> data, fn(int) -> text digest) -> option<list<_Sta
     some(files)
 }
 
-// Pair a deletion with an addition only if both identify the same
-// unique object. Ambiguous pairs and similarity scoring require the
-// rename reader. Pure additions and removals are independent.
-fn _staged_changes(list<_StatusEntry> head, list<_StatusFile> files, bool rename)
-                   -> option<_StageChanges> {
+// Preserve separate additions and deletions until the complete set
+// of sources and destinations is known. Symlinks cannot form pairs.
+fn _staged_changes(list<_StatusEntry> head, list<_StatusFile> files, int rename_limit,
+                   fn(text) -> option<bytes> read) -> option<_StageChanges> {
     let mut tracked = set<bytes>();
     let mut old = map<bytes,_StatusEntry>();
     for item in head {
@@ -228,7 +227,9 @@ fn _staged_changes(list<_StatusEntry> head, list<_StatusFile> files, bool rename
         put(old,item.path,item);
     }
     let mut flags = map<bytes,int>();
-    let mut added = list<_StatusFile>();
+    let mut added = map<bytes,text>();
+    let mut removed = map<bytes,text>();
+    let mut split = 0;
     let mut stages = map<bytes,int>();
     for file in files {
         let first = set_insert(tracked,file.path);
@@ -245,36 +246,32 @@ fn _staged_changes(list<_StatusEntry> head, list<_StatusFile> files, bool rename
         let some(item) = map_take(old,file.path) else {
             if file.assume { continue; }
             put(flags,file.path,1);
-            if rename { push(added,file); }
+            if rename_limit!=0 && file.mode!=0o120000 { put(added,file.path,file.oid); }
             continue;
         };
         if item.mode!=file.mode || item.oid!=file.oid {
             let kind = (item.mode & 0o170000)!=(file.mode & 0o170000);
+            if kind && rename_limit!=0 {
+                split=split | if file.mode==0o120000 { 1 } else { 2 };
+            }
             put(flags,file.path,if kind { 16 } else { 2 });
         }
     }
-    let mut previous = map<bytes,bytes>();
-    let mut removed = map<text,bytes>();
     for path in map_keys(old) {
         put(flags,path,4);
-        if list_len(added)==0 { continue; }
-        let item = map_get(old,path)?;
-        if map_contains(removed,item.oid) { return none(); }
-        put(removed,item.oid,path);
-    }
-    if map_len(removed)>0 {
-        let mut unmatched = false;
-        let mut seen = set<text>();
-        for file in added {
-            if !set_insert(seen,file.oid) { return none(); }
-            let some(name) = map_take(removed,file.oid) else { unmatched=true; continue; };
-            let item = map_get(old,name)?;
-            if (item.mode & 0o170000)!=(file.mode & 0o170000) { return none(); }
-            map_take(flags,name);
-            put(flags,file.path,8);
-            put(previous,file.path,name);
+        if rename_limit!=0 {
+            let item = map_get(old,path)?;
+            if item.mode!=0o120000 { put(removed,path,item.oid); }
         }
-        if unmatched && map_len(removed)>0 { return none(); }
+    }
+    // Rewriting a type change as two deltas can affect another match.
+    if split==3 || (split==1 && map_len(added)!=0) || (split==2 && map_len(removed)!=0) {
+        return none();
+    }
+    let previous = _rename_pairs(removed,added,rename_limit,read)?;
+    for key in map_keys(previous) {
+        map_take(flags,map_get(previous,key)?);
+        put(flags,key,8);
     }
     some(_StageChanges(tracked,flags,previous,stages))
 }

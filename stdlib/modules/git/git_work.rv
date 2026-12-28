@@ -383,7 +383,7 @@ fn checkout_change(&Path root, rustv::rv__StatusFile file, &Database<'_> odb,
 impl Repository {
     // Share validated index and checkout data. The caller decides
     // whether to render a report or check every file without a limit.
-    fn checkout_inputs(&self, &Database<'_> odb, bool rename)
+    fn checkout_inputs(&self, &Database<'_> odb, int rename_limit)
             -> option<(rustv::RvList<rustv::rv__StatusFile>, rustv::rv__StageChanges,
                        rustv::rv__CheckoutNames, rustv::rv__Attributes, option<(int,int)>)> {
         #[cfg(unix)]
@@ -405,7 +405,13 @@ impl Repository {
             err(_) if self.head().err()?.unborn() => rustv::RvList::new(Vec::new()),
             err(_) => return none(),
         };
-        let staged = rustv::rv__staged_changes(head, files.clone(), rename)?;
+        let staged = rustv::rv__staged_changes(head, files.clone(), rename_limit, |oid| {
+            let key = rustv::rv__object_id(oid, super::invalid_oid).ok()?;
+            let id = Oid::from_bytes(&key).ok()?;
+            let (size, kind) = odb.read_header(id).ok()?;
+            if size > 8388608 || kind != ffi::GIT_OBJECT_BLOB { return none(); }
+            some(odb.read_blob(id).ok()?.into_data())
+        })?;
         let mut sources = CheckoutAttributes::default();
         let visible = self.visible_files(staged.p_tracked.clone(), rustv::RvSet::new(), true, &mut sources)?;
         let info = ref_file(self.commondir(), "info/attributes", 2097152).ok()?.unwrap_or_else(|| Arc::from([]));
@@ -421,12 +427,12 @@ impl Repository {
     }
 
     // Assemble only a complete comparison. The provider handles filters,
-    // submodules and non-exact rename detection.
-    pub(super) fn checkout_report(&self, text branch, int limit, bool rename, (bool,bool,bool) policy)
+    // submodules and comparisons outside the rename scan limits.
+    pub(super) fn checkout_report(&self, text branch, int limit, int rename_limit, (bool,bool,bool) policy)
             -> option<rustv::rv_StatusReport> {
         let root = self.workdir()?;
         let odb = self.odb();
-        let (files, staged, visible, attributes, stamp) = self.checkout_inputs(&odb, rename)?;
+        let (files, staged, visible, attributes, stamp) = self.checkout_inputs(&odb, rename_limit)?;
         rustv::rv__checkout_status(branch, limit, staged, files, visible,
             |file| checkout_change(&root, file, &odb, policy, &attributes, stamp))
     }
@@ -437,7 +443,7 @@ impl Repository {
         let policy = rustv::rv__status_policy(self.config().ok()?)?;
         let root = self.workdir()?;
         let odb = self.odb();
-        let (files, staged, visible, attributes, stamp) = self.checkout_inputs(&odb, false)?;
+        let (files, staged, visible, attributes, stamp) = self.checkout_inputs(&odb, 0)?;
         let cache = if cleanup { none() } else { stamp };
         rustv::rv__checkout_clean(staged, files, visible, cleanup,
             |file| checkout_change(&root, file, &odb, policy, &attributes, cache))

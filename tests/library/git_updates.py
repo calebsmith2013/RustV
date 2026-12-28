@@ -267,6 +267,24 @@ def exercise(app, work):
         actual = subprocess.check_output([app, "report", "4096"], cwd=status_dir, env=env, timeout=30)
         assert actual == b"all\0" + initial + expected, (actual, expected)
 
+    # A staged edit can still be paired with the deleted path. The
+    # unstaged edit belongs in the second column of the same row.
+    (status_dir / "source").write_bytes(b"first\nsecond\nthird\n")
+    git(status_dir, "add", "source")
+    git(status_dir, "commit", "-qm", "rename source")
+    git(status_dir, "mv", "source", "destination")
+    (status_dir / "destination").write_bytes(b"first\nsecond\nchanged\n")
+    git(status_dir, "add", "destination")
+    flagged_status(b"R  destination\0source\0")
+    (status_dir / "destination").write_bytes(b"changed after staging")
+    flagged_status(b"RM destination\0source\0")
+    git(status_dir, "config", "status.renames", "false")
+    flagged_status(b"AM destination\0D  source\0")
+    git(status_dir, "config", "--unset", "status.renames")
+    git(status_dir, "reset", "-q", "--hard", "HEAD")
+    git(status_dir, "rm", "-q", "source")
+    git(status_dir, "commit", "-qm", "remove source")
+
     for flag, removed in (("assume-unchanged", b""), ("skip-worktree", b" D edit\0")):
         git(status_dir, "update-index", "--" + flag, "edit")
         (status_dir / "edit").write_bytes(b"changed")

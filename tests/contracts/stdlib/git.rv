@@ -4394,32 +4394,35 @@ fn test_git_staged_changes() -> result<unit> {
         let file = |name,oid| _StatusFile(encoding.bytes(name),oid,0o100644,b"",0,false,false);
         let base = |name,oid| _StatusEntry(encoding.bytes(name),oid,0o100644);
         let old = [base("a",hash),base("edit","old"),base("same","s"),base("mode","m"),
-                   _StatusEntry(b"link","l",0o120000)];
+                   _StatusEntry(b"link","l",0o100644)];
         let current = [file("b",hash),file("edit","new"),file("same","s"),
                        _StatusFile(b"mode","m",0o100755,b"",0,false,false),file("link","l")];
-        let some(changes) = _staged_changes(old,current,true) else { return err("missing staged files"); };
+        let some(changes) = _staged_changes(old,current,1000,|_object| none()) else { return err("missing staged files"); };
         test.equal(set_values(changes.tracked),[b"b",b"edit",b"link",b"mode",b"same"]);
-        test.equal(map_keys(changes.flags),[b"b",b"edit",b"link",b"mode"]);
+        test.equal(map_keys(changes.flags),[b"b",b"edit",b"mode"]);
         test.equal(map_get(changes.flags,b"b"),some(8));
         test.equal(map_get(changes.previous,b"b"),some(b"a"));
         test.equal(map_get(changes.flags,b"mode"),some(2));
-        test.equal(map_get(changes.flags,b"link"),some(16));
-        let some(split) = _staged_changes(old,current,false) else { return err("disabled renames"); };
+        test.equal(map_get(changes.flags,b"link"),none::<int>());
+        let some(kind) = _staged_changes([_StatusEntry(b"link","l",0o120000)],[file("link","l")],1000,|_object| none())
+            else { return err("type change"); };
+        test.equal(map_get(kind.flags,b"link"),some(16));
+        let some(split) = _staged_changes(old,current,0,|_object| none()) else { return err("disabled renames"); };
         test.equal(map_get(split.flags,b"a"),some(4));
         test.equal(map_get(split.flags,b"b"),some(1));
         test.equal(map_len(split.previous),0);
         let first = base("a",hash);
         let added = file("b",hash);
         let other = file("c","new");
-        test.expect(is_none(_staged_changes([first],[other],true)),"similarity may be needed");
-        test.expect(is_none(_staged_changes([first,first],[],false)),"duplicate HEAD path");
-        test.expect(is_none(_staged_changes([first,base("z",hash)],[added],true)),"ambiguous source");
-        test.expect(is_none(_staged_changes([first],[added,file("c",hash)],true)),"ambiguous target");
-        test.expect(is_none(_staged_changes([first],[added,added],true)),"duplicate index path");
-        test.expect(is_some(_staged_changes([_StatusEntry(hex"ff",hash,0o100644)],[],true)),"raw path");
-        test.expect(is_none(_staged_changes([_StatusEntry(b"sub",hash,0o160000)],[],true)),"gitlink");
-        test.expect(is_none(_staged_changes([_StatusEntry(b"x",hash,0o120000)],[added],true)),"link rename");
-        let some(both) = _staged_changes([first],[other,added],true) else { return err("rename and add"); };
+        test.expect(is_none(_staged_changes([first],[other],1000,|_object| none())),"similarity may be needed");
+        test.expect(is_none(_staged_changes([first,first],[],0,|_object| none())),"duplicate HEAD path");
+        test.expect(is_some(_staged_changes([first,base("z",hash)],[added],1000,|_object| none())),"duplicate source");
+        test.expect(is_some(_staged_changes([first],[added,file("c",hash)],1000,|_object| none())),"duplicate target");
+        test.expect(is_none(_staged_changes([first],[added,added],1000,|_object| none())),"duplicate index path");
+        test.expect(is_some(_staged_changes([_StatusEntry(hex"ff",hash,0o100644)],[],1000,|_object| none())),"raw path");
+        test.expect(is_none(_staged_changes([_StatusEntry(b"sub",hash,0o160000)],[],1000,|_object| none())),"gitlink");
+        test.expect(is_some(_staged_changes([_StatusEntry(b"x",hash,0o120000)],[added],1000,|_object| none())),"ignored link");
+        let some(both) = _staged_changes([first],[other,added],1000,|object_name| some(encoding.bytes(object_name))) else { return err("rename and add"); };
         test.equal(map_get(both.flags,b"c"),some(1));
         ok(())
     })
@@ -4468,7 +4471,7 @@ fn test_git_checkout_status() -> result<unit> {
                     _StatusEntry(b"d/t","t",0o100644),_StatusEntry(b"x","x",0o100644)];
         let files = [_StatusFile(b"b","changed",0o100644,b"",0,false,false),_StatusFile(b"c","a",0o100644,b"",0,false,false),
                      _StatusFile(b"d/t","t",0o100644,b"",0,false,false)];
-        let some(stage) = _staged_changes(head,files,true) else { return err("stage"); };
+        let some(stage) = _staged_changes(head,files,1000,|_object| none()) else { return err("stage"); };
         let paths = _CheckoutNames([b"b",b"c",b"d/s/y",b"d/s/z",b"d/t",b"d/u",b"i/j",b"x",encoding.bytes("é")],map<bytes,bytes>(),false,false);
         test.equal(_untracked_paths(stage.tracked,paths,stage.flags),[b"d/s/",b"d/u",b"i/",encoding.bytes("é")]);
         let work = |file| if file.path==b"b" { some(512) } else if file.path==b"c" { some(256) } else { some(0) };
@@ -4501,7 +4504,7 @@ fn test_git_unmerged_index() -> result<unit> {
             for i in 0..3 {
                 if (bits & (1<<i))!=0 { push(files,conflict(i+1)); }
             }
-            let some(stage) = _staged_changes(base,files,true) else { return err("stages"); };
+            let some(stage) = _staged_changes(base,files,1000,|_object| none()) else { return err("stages"); };
             test.equal(map_get(stage.stages,name),some(bits));
             let some(report) = _checkout_status("main",1000,stage,files,
                 _CheckoutNames([name,b"other"],map<bytes,bytes>(),false,false),|file| none())
@@ -4511,10 +4514,10 @@ fn test_git_unmerged_index() -> result<unit> {
             test.equal(report.changes[0].code,["","DD","AU","UD","UA","DU","AA","UU"][bits]);
         }
         for invalid in [[clean,conflict(1)],[conflict(1),clean],[conflict(3),conflict(3)]] {
-            test.expect(is_none(_staged_changes(base,invalid,false)),"mixed or repeated stage");
+            test.expect(is_none(_staged_changes(base,invalid,0,|_object| none())),"mixed or repeated stage");
         }
         let ignored = _StatusFile(name,"b",0o100644,b"",0,true,false);
-        let some(assumed) = _staged_changes(base,[ignored],true) else { return err("assume unchanged"); };
+        let some(assumed) = _staged_changes(base,[ignored],1000,|_object| none()) else { return err("assume unchanged"); };
         test.equal(map_get(assumed.flags,name),some(2));
         let skip = _StatusFile(name,"b",0o100644,b"",0,false,true);
         for mode in [0,0o040000,0o100644,0o120000] {
@@ -4551,7 +4554,7 @@ fn test_git_raw_paths() -> result<unit> {
             test.expect(is_none(_checkout_tree_entries(root,|oid| some(data))),"invalid tree");
         }
         let file = _StatusFile(b"new",encoding.hex(id),0o100644,b"",0,false,false);
-        let some(stage) = _staged_changes([entries[1]],[file],true) else { return err("raw rename"); };
+        let some(stage) = _staged_changes([entries[1]],[file],1000,|_object| none()) else { return err("raw rename"); };
         let some(report) = _checkout_status("main",1000,stage,[file],
             _CheckoutNames([raw],map<bytes,bytes>(),false,false),|entry| some(0))
             else { return err("raw report"); };
@@ -4610,7 +4613,7 @@ fn test_git_status_spelling() -> result<unit> {
         let key = bytes.concat(b"Dir/Item",tail);
         let actual = bytes.concat(b"dir/item",tail);
         let file = _StatusFile(key,"hash",0o100644,b"",0,false,false);
-        let some(stage) = _staged_changes([], [file],false) else { return err("staged"); };
+        let some(stage) = _staged_changes([], [file],0,|_object| none()) else { return err("staged"); };
         let some(names) = _visible_files(stage.tracked,set<bytes>(),true,true,b"*.OUT",b"",|prefix| {
             if prefix==b"" { return some((b"",[(b"dir",true,false)])); }
             some((b"",[(bytes.concat(b"item",tail),false,false),(b"extra",false,false),(b"log.out",false,false)]))
@@ -4640,8 +4643,8 @@ fn test_git_clean_preflight() -> result<unit> {
         let actual = encoding.bytes("File"+int_text(n));
         let files = [_StatusFile(path,"x",0o100644,b"",0,false,false)];
         let head = [_StatusEntry(path,"x",0o100644)];
-        let some(stage) = _staged_changes(head,files,false) else { return err("known names"); };
-        let some(added) = _staged_changes([],files,false) else { return err("addition"); };
+        let some(stage) = _staged_changes(head,files,0,|_object| none()) else { return err("known names"); };
+        let some(added) = _staged_changes([],files,0,|_object| none()) else { return err("addition"); };
         let mut listing = _CheckoutNames([path],map<bytes,bytes>(),true,false);
         test.equal(_checkout_file(files[0],listing).path,path);
         put(listing.spelling,path,actual);
@@ -5017,6 +5020,68 @@ fn test_git_relative_dates() -> result<unit> {
         test.equal(_log_words("  2days.3\thours "),some(["2","days","3","hours"]));
         test.equal(_log_count("six"),some(6));
         test.equal(_log_duration("second"),some(1));
+        ok(())
+    })
+}
+
+fn test_git_similarity() -> result<unit> {
+    trials(|n| {
+        let suffix = encoding.bytes(int_text(n));
+        let a = _rename_signature(bytes.concat(b"alpha\nbravo\n",suffix));
+        let b = _rename_signature(bytes.concat(b"\talpha\r\n    charlie\n",suffix));
+        test.equal(_rename_score(a,b),some(66));
+        test.equal(_rename_score(_rename_signature(b""),_rename_signature(b" \t")),some(100));
+        test.equal(_rename_score(_rename_signature(b""),_rename_signature(b"\n")),some(0));
+        test.equal(_rename_score(_rename_signature(b"a\0 b"),_rename_signature(b"a\0b")),some(50));
+        test.equal(_rename_overlap([1,2,2],[2,2,3,4]),57);
+        test.equal(_rename_sample([1],3,true),[3,1]);
+        let mut sample = list<int>();
+        for i in 0..127 { sample=_rename_sample(sample,i,true); }
+        test.equal(list_len(_rename_sample(sample,127,true)),127);
+        test.equal(list_len(_rename_sample(sample,0,true)),126);
+        let mut entries = map<bytes,option<bytes>>();
+        let config = |values| _GitSettings(values,set<bytes>(),list<(bytes,option<bytes>)>());
+        test.equal(_rename_limit(config(entries),false),0);
+        test.equal(_rename_limit(config(entries),true),1000);
+        put(entries,b"diff.renamelimit",some(b"0x10"));
+        test.equal(_rename_limit(config(entries),true),16);
+        put(entries,b"diff.renamelimit",some(b"2K"));
+        test.equal(_rename_limit(config(entries),true),2048);
+        test.equal(_config_integer("010"),some(8));
+        test.expect(_config_relevant(b"diff.renamelimit"),"retain limit");
+        ok(())
+    })
+}
+
+fn test_git_rename_matching() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let old = ["first","other",id];
+        let next = ["second",id];
+        let edges = _rename_edges(old,next,1000,|key| {
+            if key=="first" { return some(_rename_signature(b"a\nb\n")); }
+            if key=="second" { return some(_rename_signature(b"a\nc\n")); }
+            some(_rename_signature(encoding.bytes(key)))
+        });
+        test.equal(edges,some([(0,0,50),(2,1,100)]));
+        let some(pairs) = _rename_assign([b"a",b"b"],[b"c",b"d"],[(0,0,60),(1,0,50),(0,1,75)])
+            else { return err("displaced pair"); };
+        test.equal(map_get(pairs,b"c"),some(b"b"));
+        test.equal(map_get(pairs,b"d"),some(b"a"));
+        let mut sources = map<bytes,text>();
+        put(sources,b"z",id);
+        put(sources,b"a",id);
+        let mut targets = map<bytes,text>();
+        put(targets,b"c",id);
+        put(targets,b"b",id);
+        let some(exact) = _rename_pairs(sources,targets,1000,|oid| none())
+            else { return err("duplicates"); };
+        test.equal(map_get(exact,b"b"),some(b"a"));
+        test.equal(map_get(exact,b"c"),some(b"z"));
+        put(targets,b"d","next");
+        let some(changed) = _rename_pairs(sources,targets,1000,|oid| some(encoding.bytes(oid)))
+            else { return err("edited"); };
+        test.equal(map_len(changed),2);
         ok(())
     })
 }
