@@ -334,7 +334,6 @@ unsafe extern "C" {
     pub fn git_object_lookup(*mut *mut git_object object, *mut git_repository repo,
         *const git_oid id, git_object_t kind) -> c_int;
     // Return the resolved object's type tag.
-    pub fn git_object_type(*const git_object object) -> git_object_t;
     // Release the owned odb handle.
     pub fn git_odb_free(*mut git_odb db);
     // Read a reference-counted object from the repository database.

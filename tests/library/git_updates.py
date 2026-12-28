@@ -235,6 +235,15 @@ def exercise(app, work):
     git(objects, "worktree", "remove", str(sibling))
     git(objects, "branch", "-D", "logged")
 
+    # Message selectors use the provider's parser. Check the resulting
+    # commit, root tree, nested directory and non-directory blob by ID.
+    assert read("HEAD^{/objects}", "dir/é 7") == b"=plain"
+    assert read("HEAD^{/plain}", "dir/é 7") == b"-"
+    assert read(":/objects", "dir/é 7") == b"=plain"
+    assert read("HEAD^{/objects}^{tree}", "plain") == b"=plain"
+    assert read("HEAD^{/objects}:dir", "é 7") == b"=plain"
+    assert read("HEAD^{/objects}:plain", "plain") == b"-"
+
     # A packed commit, a tree and a loose annotated tag. Odd nibble
     # counts and uppercase spellings must preserve the same selection.
     tag = git(objects, "rev-parse", "release")

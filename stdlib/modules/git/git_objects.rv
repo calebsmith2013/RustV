@@ -29,7 +29,6 @@ impl Oid {
 }
 
 pub(super) type Reference<'r> = Handle<'r, ffi::git_reference>;
-pub(super) type Object<'r> = Handle<'r, ffi::git_object>;
 pub(super) struct Database<'r> {
     &'r Repository repository,
     std::cell::OnceCell<result<Handle<'r, ffi::git_odb>, Error>> provider,
@@ -141,10 +140,20 @@ impl Repository {
         )
     }
 
-    // Preserve provider-specific revision forms and failure handling.
-    pub(super) fn revparse_single(&self, &str revision) -> result<Object<'_>, Error> {
-        let spec = string(revision)?;
-        unsafe { owned(ffi::git_object_free, |out| ffi::git_revparse_single(out, self.raw, spec.as_ptr())) }
+    // Let the provider parse an unsupported expression, then release
+    // its object before checking the ID with the usual RustV readers.
+    // An unknown name and a resolved non-commit have different behavior
+    // for history queries. Only the latter is an error here.
+    pub(super) fn parsed_root(&self, &Database<'_> odb, &str revision, bool commit)
+            -> option<result<Arc<[u8]>, text>> {
+        let spec = string(revision).ok()?;
+        let id = unsafe {
+            let object = owned(ffi::git_object_free, |out| {
+                ffi::git_revparse_single(out, self.raw, spec.as_ptr())
+            }).ok()?;
+            Oid::copy(ffi::git_object_id(object.raw))
+        };
+        some(odb.revision(id, commit).map(|(_, root)| root))
     }
 
     // Set up the RustV readers first. A direct hit does not require a
@@ -199,34 +208,6 @@ impl Reference<'_> {
     // A direct commit needs one read, including its root field.
     pub(super) fn snapshot(&self, &Database<'_> odb) -> result<(Oid, Arc<[u8]>), text> {
         odb.revision(self.revision(odb.repository).map_err(|e| e.to_string())?, true)
-    }
-}
-
-impl Object<'_> {
-    // Revision expressions were parsed by the provider. Only a tag needs
-    // further traversal to check its final kind.
-    pub(super) fn check_commit(&self, &Repository repo) -> result<(), text> {
-        match unsafe { ffi::git_object_type(self.raw) } {
-            ffi::GIT_OBJECT_COMMIT => ok(()),
-            ffi::GIT_OBJECT_TAG => {
-                let id = unsafe { Oid::copy(ffi::git_object_id(self.raw)) };
-                repo.odb().revision(id, true)?;
-                ok(())
-            }
-            _ => err("revision must refer to a commit".into()),
-        }
-    }
-
-    // A tree already names itself and a checked commit only needs its
-    // first field. Read tag chains from the object database in RustV.
-    pub(super) fn root_id(&self, &Database<'_> odb) -> option<Arc<[u8]>> {
-        let id = unsafe { Oid::copy(ffi::git_object_id(self.raw)) };
-        match unsafe { ffi::git_object_type(self.raw) } {
-            ffi::GIT_OBJECT_COMMIT => odb.commit_root(id).ok(),
-            ffi::GIT_OBJECT_TREE => some(Arc::from(id.as_bytes())),
-            ffi::GIT_OBJECT_TAG => odb.revision(id, false).ok().map(|(_, root)| root),
-            _ => none(),
-        }
     }
 }
 
@@ -549,14 +530,6 @@ impl ObjectStore {
 }
 
 impl Database<'_> {
-    // Read the fixed-size root field of a previously resolved commit.
-    fn commit_root(&self, Oid id) -> result<Arc<[u8]>, text> {
-        let object = self.read_object(id).map_err(|e| e.to_string())?;
-        let commit = object.kind() == ffi::GIT_OBJECT_COMMIT;
-        let data = object.data()?;
-        rustv::rv__commit_root(commit, len(data) as int, |i| data[i as usize] as int)
-    }
-
     // Read an immutable object from either loose or packed storage.
     pub(super) fn read_object(&self, Oid id) -> result<Stored<'_>, Error> {
         if let some(value) = self.primary.object(id) { return ok(value); }
