@@ -98,8 +98,8 @@ fn _commit_root(bool commit, int size, fn(int) -> int read) -> result<bytes> {
 
 // Validate the entire ancestry header through the committer. Direct
 // snapshots and grafted commits can discard each parent as it is read.
-fn _commit_fields(bool commit, int size, fn(int) -> int read, bool collect)
-        -> result<(bytes,list<bytes>)> {
+fn _commit_details(bool commit, int size, fn(int) -> int read, bool collect)
+        -> result<(bytes,list<bytes>,int,int)> {
     let root = _commit_root(commit,size,read)?;
     let mut at = 46;
     let mut parents = list<bytes>();
@@ -116,7 +116,17 @@ fn _commit_fields(bool commit, int size, fn(int) -> int read, bool collect)
         at=next;
         if !_commit_word(at,size,b"author ",read) { break; }
     }
-    _commit_ident(at,size,b"committer ",read)?;
+    let (next,negative,seconds) = _commit_ident(at,size,b"committer ",read)?;
+    // Bias signed Unix seconds into ascending unsigned order.
+    let origin = 1<<63;
+    let stamp = if negative { origin-seconds } else { origin+seconds };
+    ok((root,parents,next,stamp))
+}
+
+// A tree or parent read does not need to inspect the message.
+fn _commit_fields(bool commit, int size, fn(int) -> int read, bool collect)
+        -> result<(bytes,list<bytes>)> {
+    let (root,parents,_,_) = _commit_details(commit,size,read,collect)?;
     ok((root,parents))
 }
 

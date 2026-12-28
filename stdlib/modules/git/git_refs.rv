@@ -144,15 +144,20 @@ impl Repository {
     // Snapshot the two override tables once per graph traversal. As in the
     // object provider, grafts belong to the common repository and shallow
     // roots to its active Git directory. Reopen after a fetch.
-    pub(super) fn parent_reader(&self)
-            -> result<impl Fn(Arc<[u8]>) -> result<rustv::RvList<Arc<[u8]>>, text> + '_, Error> {
+    fn parent_overrides(&self) -> result<rustv::RvMap<Arc<[u8]>, rustv::RvList<Arc<[u8]>>>, Error> {
         let table = |path: PathBuf| match std::fs::read(path) {
             ok(data) => ok(Arc::from(data)),
             err(e) if e.kind() == std::io::ErrorKind::NotFound => ok(Arc::from([])),
             err(e) => err(Error::new(e.to_string())),
         };
-        let grafts = rustv::rv__commit_grafts(table(self.path().join("shallow"))?,
-            table(self.commondir().join("info").join("grafts"))?).map_err(Error::new)?;
+        rustv::rv__commit_grafts(table(self.path().join("shallow"))?,
+            table(self.commondir().join("info").join("grafts"))?).map_err(Error::new)
+    }
+
+    // Keep one object inventory while reading each reachable commit.
+    pub(super) fn parent_reader(&self)
+            -> result<impl Fn(Arc<[u8]>) -> result<rustv::RvList<Arc<[u8]>>, text> + '_, Error> {
+        let grafts = self.parent_overrides()?;
         let database = self.odb();
         ok(move |key: Arc<[u8]>| {
             let id = Oid::from_bytes(&key).map_err(|e| e.to_string())?;

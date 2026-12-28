@@ -282,12 +282,12 @@ fn _revision_base(text name, mut fn(text) -> result<option<bytes>> lookup,
 fn _revision_root(text expression, bool require_commit, fn(text) -> result<option<bytes>> lookup,
                   fn(text,bytes,bytes) -> option<bytes> abbreviated,
                   fn(bytes,bool) -> option<(bytes,bytes)> peel,
-                  mut fn(bytes) -> option<list<bytes>> parents) -> option<bytes> {
+                  mut fn(bytes) -> option<list<bytes>> parents) -> option<(bytes,bytes)> {
     let plan = _revision_plan(expression)?;
     if plan.tree && require_commit { return none(); }
     let origin = _revision_base(plan.name,lookup,abbreviated)?;
     let (tip,root) = peel(origin,require_commit || plan.commit)?;
-    if list_len(plan.parents)==0 { return some(root); }
+    if list_len(plan.parents)==0 { return some((tip,root)); }
     let mut id = tip;
     for pos in plan.parents {
         let links = parents(id)?;
@@ -296,7 +296,7 @@ fn _revision_root(text expression, bool require_commit, fn(text) -> result<optio
     }
     let (target,tree) = peel(id,true)?;
     if target!=id { return none(); }
-    some(tree)
+    some((target,tree))
 }
 
 // Resolve the tree selected by a snapshot revision. Only the first colon
@@ -305,13 +305,16 @@ fn _revision_root(text expression, bool require_commit, fn(text) -> result<optio
 fn _revision_directory(text expression, fn(text) -> option<bytes> root,
                        fn(bytes,int,int) -> option<(bytes,bool)> find) -> option<bytes> {
     if utf8.byte_len(expression)>4096 { return none(); }
-    let ok(parts) = utf8.split_once(expression,":") else { return root(expression); };
+    if utf8.starts_with(expression,":/") { return root(expression); }
+    let stop = _directory_split(expression)?;
+    if stop==utf8.byte_len(expression) { return root(expression); }
+    let base = expression[..stop];
     // The provider treats @ as HEAD only when it is the whole input.
-    if parts[0]=="" || parts[0]=="@" { return none(); }
-    let tree = root(parts[0])?;
-    let path = parts[1];
+    if base=="" || base=="@" { return none(); }
+    let tree = root(base)?;
+    let offset = stop+1;
+    let path = expression[offset..];
     if path=="" { return some(tree); }
-    let offset = utf8.byte_len(parts[0])+1;
     let key = option_unwrap_or(utf8.strip_suffix(path,"/"),path);
     _tree_path(tree,key,|id,i,j| {
         let (child,directory) = find(id,offset+i,offset+j)?;

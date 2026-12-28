@@ -2729,14 +2729,14 @@ fn test_git_revision_parents() -> result<unit> {
             if id==b"tip" { return some([b"first",b"other"]); }
             some([b"base"])
         });
-        test.equal(root,some(b"previous"));
+        test.equal(root,some((b"base",b"previous")));
         test.equal(visited,[b"tip",b"other"]);
-        test.equal(_revision_root(name+"^0",true,lookup,short,peel,|id| none()),some(b"today"));
-        test.equal(_revision_root(name+"^{tree}",true,lookup,short,peel,|id| none()),none::<bytes>());
+        test.equal(_revision_root(name+"^0",true,lookup,short,peel,|id| none()),some((b"tip",b"today")));
+        test.equal(_revision_root(name+"^{tree}",true,lookup,short,peel,|id| none()),none::<(bytes,bytes)>());
         for invalid in ["HEAD^","HEAD~2","HEAD^2"] {
-            test.equal(_revision_root(invalid,false,lookup,short,peel,|id| some([])),none::<bytes>());
+            test.equal(_revision_root(invalid,false,lookup,short,peel,|id| some([])),none::<(bytes,bytes)>());
         }
-        test.equal(_revision_root(name+"^",false,lookup,short,peel,|id| some([b"tag"])),none::<bytes>());
+        test.equal(_revision_root(name+"^",false,lookup,short,peel,|id| some([b"tag"])),none::<(bytes,bytes)>());
         ok(())
     })
 }
@@ -2978,7 +2978,7 @@ fn test_git_abbreviation_ranges() -> result<unit> {
             ok(none())
         },abbreviated),some(high));
         test.equal(_revision_root(prefix+"^0",false,|key| ok(none()),abbreviated,
-            |id,commit| if commit { some((id,id)) } else { none() },|id| none()),some(low));
+            |id,commit| if commit { some((id,id)) } else { none() },|id| none()),some((low,low)));
         let names = ["temporary",text.repeat("z",38),text.repeat("0",38),encoding.hex(low)[2..]];
         let mut i = 0;
         let id = _abbreviated_id(dir,low,high,1,|store| some(2),|store| {
@@ -4027,6 +4027,111 @@ fn test_git_timestamp_selection() -> result<unit> {
         test.equal(_revision_selector(selector,current,|s| none(),history),some(b+"^"));
         test.equal(_revision_selector("main"+selector,current,|s| none(),history),some(b+"^"));
         test.equal(_revision_selector("main@{2147483648}",current,|s| none(),history),none::<text>());
+        ok(())
+    })
+}
+
+fn test_git_message_parse() -> result<unit> {
+    trials(|n| {
+        let raw = encoding.bytes(text.repeat("m",20));
+        let id = encoding.hex(raw);
+        let name = "élément-"+int_text(n);
+        test.expect(_message_pattern("^obj.*(cts|ect)?"),"portable pattern");
+        for unsupported in ["","abc$","\\btest","[0-9]","(?i)x","(*SKIP)","a++","a*+","x{9}","a\0b"] {
+            test.expect(!_message_pattern(unsupported),"unsupported pattern");
+        }
+        let resolve = |base| if base==name || base==id { some(raw) } else { none() };
+        let global = _message_revision(":/from: source",resolve,|start,pattern| {
+            test.equal(start,none::<bytes>());
+            test.equal(pattern,"from: source");
+            some(raw)
+        });
+        test.equal(global,some(id));
+        let mut calls = list<text>();
+        let chain = name+"^{/^first}^{/recent: message}~3";
+        let local = _message_revision(chain,resolve,|start,pattern| {
+            test.equal(start,some(raw));
+            push(calls,pattern);
+            some(raw)
+        });
+        test.equal(local,some(id+"~3"));
+        test.equal(calls,["^first","recent: message"]);
+        let miss = |start,pattern| none::<bytes>();
+        test.equal(_message_revision(name+"~",resolve,miss),some(name+"~"));
+        for bad in ["^{/x}","@^{/x}","HEAD^{/}","HEAD^{/x}b",":/","x^{/bad",name+"^{/absent}"] {
+            test.equal(_message_revision(bad,resolve,miss),none::<text>());
+        }
+        test.equal(_directory_split(chain+":dir:leaf"),some(text.byte_len(chain)));
+        test.equal(_directory_split(name+"^{/bad:"),none::<int>());
+        let folder = _revision_directory(chain+":dir",|expr| if expr==chain { some(raw) } else { none() },
+            |tree,i,j| {
+                test.equal((i,j),(text.byte_len(chain)+1,text.byte_len(chain)+4));
+                some((b"dir",true))
+            });
+        test.equal(folder,some(b"dir"));
+        test.equal(_revision_directory(":/abc:def",|expr| some(raw),|tree,i,j| none()),some(raw));
+        ok(())
+    })
+}
+
+fn test_git_message_entry() -> result<unit> {
+    trials(|n| {
+        let label = "new "+int_text(n);
+        let name = text.repeat("2a",20);
+        let id = encoding.unhex(name)?;
+        let signed = n%0x8000000000000000;
+        let stamp = if n%2==1 { "-"+int_text(signed) } else { int_text(signed) };
+        let key = if n%2==1 { (1<<63)-signed } else { (1<<63)+signed };
+        let who = " A <a@x> "+stamp+" -0200\n";
+        let source = "tree "+name+"\nparent "+name+"\nauthor"+who+"committer"+who;
+        let data = encoding.bytes(source+"gpgsig header\n body\n ending\n\n\n"+label+"\0tail\n");
+        let read = |i| byte_at(data,i);
+        let size = bytes.len(data);
+        let matched = |start,end| data[start..end]==encoding.bytes(label);
+        test.equal(_message_entry(1,size,read,none(),matched),
+                   ok(_MessageEntry::Commit(key,true,[id])));
+        test.equal(_message_entry(1,size,read,some([]),matched),
+                   ok(_MessageEntry::Commit(key,true,[])));
+        test.equal(_message_entry(1,text.byte_len(source),read,none(),matched),
+                   ok(_MessageEntry::Commit(key,false,[id])));
+        test.equal(_message_entry(3,size,read,none(),matched),ok(_MessageEntry::Other));
+        test.expect(is_err(_message_entry(1,44,read,none(),matched)),"invalid commit");
+        for kind in ["commit","tag","tree","blob"] {
+            let tag = encoding.bytes("object "+name+"\ntype "+kind+"\ntag v\n\nbody\n");
+            let target = if kind=="commit" || kind=="tag" { _MessageEntry::Tag(id) }
+                         else { _MessageEntry::Other };
+            test.equal(_message_entry(4,bytes.len(tag),|i| byte_at(tag,i),none(),matched),ok(target));
+        }
+        ok(())
+    })
+}
+
+fn test_git_message_walk() -> result<unit> {
+    trials(|n| {
+        let age = n%1000;
+        let mut seen = list<bytes>();
+        let selected = _message_walk([b"top",b"tag",b"blob"],|id| {
+            push(seen,id);
+            if id==b"top" { return some(_MessageEntry::Commit(age+2,true,[b"a",b"b"])); }
+            if id==b"tag" { return some(_MessageEntry::Tag(b"top")); }
+            if id==b"a" { return some(_MessageEntry::Commit(age,false,[b"base"])); }
+            if id==b"b" { return some(_MessageEntry::Commit(age+3,false,[b"base"])); }
+            if id==b"base" { return some(_MessageEntry::Commit(age+5,true,[])); }
+            some(_MessageEntry::Other)
+        });
+        test.equal(selected,some(b"base"));
+        test.equal(seen,[b"blob",b"tag",b"top",b"a",b"b",b"base"]);
+        let tied = |id| some(_MessageEntry::Commit(age,true,[]));
+        test.equal(_message_walk([b"a",b"b"],tied),none::<bytes>());
+        test.equal(_message_walk([b"a",b"a"],tied),some(b"a"));
+        test.equal(_message_walk([b"loop"],|id| some(_MessageEntry::Tag(id))),none::<bytes>());
+        test.equal(_message_walk([b"tip"],|id| none()),none::<bytes>());
+        let order = _message_walk([b"t"],|id| {
+            if id==b"t" { return some(_MessageEntry::Commit(age+1,false,[b"a",b"b",b"c"])); }
+            some(_MessageEntry::Commit(age,true,[]))
+        });
+        test.equal(order,some(b"c"));
+        test.equal(_message_walk([b"t"],|id| some(_MessageEntry::Commit(age,false,[id]))),none::<bytes>());
         ok(())
     })
 }

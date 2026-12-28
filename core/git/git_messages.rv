@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Match verified commit messages, following both parents of a merge
+// and respecting the graph's graft and shallow overrides.
+use std bytes as buf;
+use std encoding;
+use std text as utf8;
+
+// Accept the regular expression syntax shared by both Git profiles.
+// Escapes, character classes, end anchors and extended group syntax
+// differ across matchers. Leave such patterns to the repository parser.
+fn _message_pattern(text pattern) -> bool {
+    if pattern=="" || text_contains(pattern,"(?") || text_contains(pattern,"(*") { return false; }
+    let raw = encoding.bytes(pattern);
+    for i in 0..buf.len(raw) {
+        let c = byte_at(raw,i);
+        if c==0 || c==36 || c==91 || c==92 || c==93 || c==123 || c==125 { return false; }
+        if c==43 && i>0 {
+            let before = byte_at(raw,i-1);
+            if before==42 || before==43 || before==63 { return false; }
+        }
+    }
+    true
+}
+
+// A global search takes the rest of the expression. A caret search
+// starts at the preceding commit and preserves the next parent or peel.
+// Resolving another search always consumes at least one complete group.
+fn _message_revision(mut text name, fn(text) -> option<bytes> resolve,
+                     mut fn(option<bytes>,text) -> option<bytes> search) -> option<text> {
+    if utf8.byte_len(name)>4096 { return none(); }
+    if let some(pattern) = utf8.strip_prefix(name,":/") {
+        if !_message_pattern(pattern) { return none(); }
+        return some(encoding.hex(search(none(),pattern)?));
+    }
+    loop {
+        let ok(parts) = utf8.split_once(name,"^{/") else { return some(name); };
+        let ok(tail) = utf8.split_once(parts[1],"}") else { return none(); };
+        if parts[0]=="" || parts[0]=="@" || !_message_pattern(tail[0]) { return none(); }
+        let rest = tail[1];
+        if rest!="" && !utf8.starts_with(rest,"^") && !utf8.starts_with(rest,"~") { return none(); }
+        let start = resolve(parts[0])?;
+        let id = search(some(start),tail[0])?;
+        name=encoding.hex(id)+rest;
+    }
+}
+
+// A colon in a search group belongs to its pattern. Colons in a path
+// are literal once the first separator outside such a group is found.
+fn _directory_split(text expression) -> option<int> {
+    let data = encoding.bytes(expression);
+    let end = buf.len(data);
+    let mut i = 0;
+    while i<end {
+        if byte_at(data,i)==58 { return some(i); }
+        if byte_at(data,i)==94 && end-i>=3 && data[i..i+3]==b"^{/" {
+            i+=3;
+            while i<end && byte_at(data,i)!=125 { i+=1; }
+            if i==end { return none(); }
+        }
+        i+=1;
+    }
+    some(end)
+}
+
+eq enum _MessageEntry {
+    Other, Tag(bytes), Commit(int,bool,list<bytes>)
+}
+
+// Extra headers, including continued signatures, end at the blank
+// line. Skip leading newlines and stop at the first NUL in the message.
+fn _message_entry(int kind, int size, fn(int) -> int read, option<list<bytes>> replacement,
+                  fn(int,int) -> bool matches) -> result<_MessageEntry> {
+    if kind==4 {
+        let (declared,id) = _tag_target(size,read)?;
+        return ok(if declared==1 || declared==4 { _MessageEntry::Tag(id) } else { _MessageEntry::Other });
+    }
+    if kind!=1 { return ok(_MessageEntry::Other); }
+    let (tree,parents,after,stamp) = _commit_details(true,size,read,is_none(replacement))?;
+    let edges = option_unwrap_or(replacement,parents);
+    _parent_count(list_len(edges))?;
+    let mut at = after;
+    while at<size && read(at)!=10 {
+        while at<size && read(at)!=10 { at+=1; }
+        if at<size { at+=1; }
+    }
+    while at<size && read(at)==10 { at+=1; }
+    let mut end = at;
+    while end<size && read(end)!=0 { end+=1; }
+    ok(_MessageEntry::Commit(stamp,matches(at,end),edges))
+}
+
+struct _SearchCommit(bytes id, int time, bool hit, list<bytes> parents);
+struct _MessageHit(bytes id, int time, bool hit);
+
+// Visit each parent once. Keep the walk in descending time order,
+// inserting a later discovery after earlier commits with equal times.
+// The separate output heap handles clock skew across generations and
+// gives equal timestamps the same traversal order as Git's time walk.
+fn _message_walk(mut list<bytes> tips, mut fn(bytes) -> option<_MessageEntry> read) -> option<bytes> {
+    let mut seen = set<bytes>();
+    let mut ready = list<_SearchCommit>();
+    let mut order = list<_MessageHit>();
+    // Glob pushes prepend reference tips. Reverse here and again for
+    // the pending stack so the first discovered parent is processed first.
+    list_reverse(tips);
+    for target in tips {
+        let mut id = target;
+        let mut tags = set<bytes>();
+        loop {
+            if !set_insert(tags,id) { return none(); }
+            if set_contains(seen,id) { break; }
+            match read(id)? {
+                _MessageEntry::Other { break; }
+                _MessageEntry::Tag(next) { id=next; }
+                _MessageEntry::Commit(stamp,hit,parents) {
+                    set_insert(seen,id);
+                    push(ready,_SearchCommit(id,stamp,hit,parents));
+                    break;
+                }
+            }
+        }
+    }
+    let multiple = list_len(ready)>1;
+    list_reverse(ready);
+    while let some(node) = list_pop(ready) {
+        for id in node.parents {
+            if !set_insert(seen,id) { continue; }
+            let _MessageEntry::Commit(stamp,hit,parents) = read(id)? else { return none(); };
+            let mut at = list_len(ready);
+            while at>0 && ready[at-1].time>=stamp { at-=1; }
+            list_insert(ready,at,_SearchCommit(id,stamp,hit,parents));
+        }
+        let mut pos = list_len(order);
+        push(order,_MessageHit(node.id,node.time,node.hit));
+        while pos>0 {
+            let owner = (pos-1)/2;
+            if order[owner].time>=node.time { break; }
+            list_swap(order,owner,pos);
+            pos=owner;
+        }
+    }
+    while list_len(order)>0 {
+        let current = list_swap_remove(order,0);
+        if current.hit {
+            // Ref enumeration order can differ across filesystems.
+            // For tied matches from multiple roots keep native ordering.
+            if multiple {
+                for other in order {
+                    if other.hit && other.time==current.time { return none(); }
+                }
+            }
+            return some(current.id);
+        }
+        let mut pos = 0;
+        loop {
+            let mut child = 2*pos+1;
+            if child>=list_len(order) { break; }
+            if child+1<list_len(order) && order[child+1].time>order[child].time { child+=1; }
+            if order[pos].time>=order[child].time { break; }
+            list_swap(order,child,pos);
+            pos=child;
+        }
+    }
+    none()
+}

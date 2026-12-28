@@ -311,7 +311,7 @@ def exercise(app, work):
     assert read("timeline@{1500000000}~", "dir/é 7") == b"-"
     git(objects, "branch", "-D", "timeline")
 
-    # Message selectors use the provider's parser. Check the resulting
+    # Message selectors use the RustV history walk. Check the resulting
     # commit, root tree, nested directory and non-directory blob by ID.
     assert read("HEAD^{/objects}", "dir/é 7") == b"=plain"
     assert read("HEAD^{/plain}", "dir/é 7") == b"-"
@@ -319,6 +319,11 @@ def exercise(app, work):
     assert read("HEAD^{/objects}^{tree}", "plain") == b"=plain"
     assert read("HEAD^{/objects}:dir", "é 7") == b"=plain"
     assert read("HEAD^{/objects}:plain", "plain") == b"-"
+    assert read("HEAD^{/^obj.*s}:dir", "é 7") == b"=plain"
+    assert read("HEAD^{/(obj|plain)}^{/plain}", "dir/é 7") == b"-"
+    assert read("HEAD^{/objects}~", "dir/é 7") == b"-"
+    assert read("HEAD~^{/objects}", "dir/é 7") == b"-"
+    assert read("HEAD^{/does-not-exist}", "dir/é 7") == b"-"
 
     # A packed commit, a tree and a loose annotated tag. Odd nibble
     # counts and uppercase spellings must preserve the same selection.

@@ -112,8 +112,43 @@ impl Repository {
         ok(some(Arc::from(id.as_bytes())))
     }
 
-    // Load grafts only for expressions that actually need parents.
+    // Resolve message groups before applying any trailing parent or tree steps.
     pub(super) fn revision_root(&self, &Database<'_> odb, &str name, bool commit) -> option<Arc<[u8]>> {
+        let selected = rustv::rv__message_revision(name.to_owned(),
+            |base| self.revision_pair(odb, &base, true).map(|(id, _)| id),
+            |start, pattern| self.message_search(odb, start, pattern))?;
+        self.revision_pair(odb, &selected, commit).map(|(_, tree)| tree)
+    }
+
+    // Compile once per search. The engine receives raw bytes, since the
+    // commit message need not be UTF-8 and a dot selects one byte.
+    fn message_search(&self, &Database<'_> odb, option<Arc<[u8]>> start, text pattern) -> option<Arc<[u8]>> {
+        use crate::regex_text::engine;
+        let pattern = engine::rv_compile_bytes(format!("(?-u:{pattern})"), false, false, false).ok()?;
+        let tips = if let some(id) = start {
+            vec![id]
+        } else {
+            let mut tips = Vec::new();
+            for reference in self.references().ok()? {
+                let (_, id) = reference.observed(self).ok()?;
+                tips.push(id);
+            }
+            tips
+        };
+        let overrides = self.parent_overrides().ok()?;
+        rustv::rv__message_walk(rustv::RvList::new(tips), |key| {
+            let id = Oid::from_bytes(&key).ok()?;
+            let stored = odb.read_object(id).ok()?;
+            let data = stored.data();
+            rustv::rv__message_entry(stored.kind as int, len(data) as int,
+                |i| data[i as usize] as int, rustv::rv_map_get(overrides.clone(), key),
+                |i, j| engine::rv_matches_bytes(pattern.clone(), Arc::from(&data[i as usize..j as usize])),
+            ).ok()
+        })
+    }
+
+    // Load grafts only for expressions that actually need parents.
+    fn revision_pair(&self, &Database<'_> odb, &str name, bool commit) -> option<(Arc<[u8]>, Arc<[u8]>)> {
         let read = std::cell::OnceCell::new();
         let revision = rustv::rv__revision_selector(name.to_owned(),
             |key| self.file_reference(odb, key),
