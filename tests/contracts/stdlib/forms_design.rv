@@ -106,14 +106,27 @@ fn test_forms_design_invalid() -> result<unit> {
     test.equal(f.encode_design(empty)?,header);
     test.expect(is_err(f.design("","Save",[],[])),"empty title");
     test.expect(is_err(f.design("Booking","Go\nnow",[],[])),"multiline caption");
-    let big = text.repeat("x",1048577);
-    test.expect(is_err(f.decode_design(big)),"input byte limit");
-    let full = f.design("A","Save",[f.input("name",big,"",50)],[])?;
-    test.expect(is_err(f.encode_design(full)),"output byte limit");
-    test.expect(is_err(f.decode_design(text.repeat("\n",65537))),"row limit");
-    test.expect(is_err(f.decode_design(text.repeat("\t",11))),"column limit");
+    let first = trial_inputs()?[0];
     trials(|n| {
         let current = f.encode_design(design_example(n)?)?;
+        test.expect(is_err(f.decode_design(current+text.repeat("\t",11+n%3))),"column limit");
+        if n==first {
+            // Use a one-byte label to measure the fixed header, quoting and
+            // field bytes. Replace it with a label filling the remaining space.
+            let small = f.design("A","Save",[f.input("name","x","",50)],[])?;
+            let room = 1048577-text.byte_len(f.encode_design(small)?);
+            let label = text.repeat("🌊",room/4)+text.repeat("x",room%4);
+            let full = f.design("A","Save",[f.input("name",label,"",50)],[])?;
+            let exact = f.encode_design(full)?;
+            test.equal(text.byte_len(exact),1048576);
+            test.equal(f.decode_design(exact)?,full);
+            test.expect(is_err(f.decode_design(exact+"x")),"input byte limit");
+            let over = f.design("A","Save",[f.input("name",label+"x","",50)],[])?;
+            test.expect(is_err(f.encode_design(over)),"output byte limit");
+            let big = f.design("A","Save",[f.input("name",text.repeat("x",1048577),"",50)],[])?;
+            test.expect(is_err(f.encode_design(big)),"label byte limit");
+            test.expect(is_err(f.decode_design(text.repeat("\n",65537))),"row limit");
+        }
         let width = text.char_count(current);
         test.expect(is_err(f.decode_design(text.take_chars(current,n % (width-1)))),"truncated input");
         for bad in ["",header+"extra\n",text_replace(current,"form\t1\t","form\t2\t"),

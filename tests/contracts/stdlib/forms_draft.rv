@@ -119,6 +119,11 @@ fn test_draft_conflicts() -> result<unit> {
         test.equal(f.draft_conflicts(restored,saved)?,conflicts);
         let disputed = local != "2" && other != "2" && local != other;
         test.equal(list_len(conflicts),if disputed { 1 } else { 0 });
+        if disputed {
+            let latest = f.commit(f.edit(base,"count",int_text(100+n%100))?)?;
+            test.expect(is_err(f.merge_draft(edits,latest,[(conflicts[0],true)])),"outdated choice");
+            test.expect(is_err(f.merge_draft(edits,saved,[])),"unresolved conflict");
+        }
         let keep = draw(n,9)%2 == 0;
         let chosen = [for item in conflicts { (item,keep) }];
         let result_form = f.merge_draft(edits,saved,chosen)?;
@@ -159,6 +164,7 @@ fn test_draft_conflicts() -> result<unit> {
 // Treat saved text as untrusted. A partial write, unknown name, duplicate
 // baseline, disabled field or oversized row must never produce a form.
 fn test_draft_limits() -> result<unit> {
+    let first = trial_inputs()?[0];
     trials(|n| {
         let base = journal_base()?;
         let journal = f.start_draft(base,"test",1+n%256)?;
@@ -168,6 +174,31 @@ fn test_draft_limits() -> result<unit> {
         test.expect(is_err(f.draft_conflicts(journal,held)),"changed field access");
         test.expect(is_err(f.restore_draft(held,"test",doc)),"disabled draft target");
         let saved = f.restore_draft(base,"test",doc)?;
+        let size = n%65;
+        let scope = text.repeat("🌱",size)+text.repeat("s",256-4*size);
+        let scoped = f.start_draft(base,scope,256)?;
+        test.equal(f.restore_draft(base,scope,f.encode_draft(scoped)?)?,scoped);
+        test.expect(is_err(f.start_draft(base,scope+"s",256)),"scope over 256 bytes");
+        test.expect(is_err(f.start_draft(base,scope,257+n%512)),"too much history");
+        test.expect(is_err(f.start_draft(f.draft_form(edited),scope,1)),"unsaved initial values");
+        test.expect(is_err(f.draft_edit(journal,"absent"+int_text(n),"x")),"missing field");
+        test.expect(is_err(f.draft_edit(f.start_draft(held,scope,1)?,"title","x")),"disabled field");
+
+        let step = "edit\ttitle\t";
+        for altered in [text_replace(doc,"draft\t1\t","draft\t0\t"),
+                        text_replace(doc,"\"test\"","\"other\""),
+                        text_replace(doc,step,"edit\tnote\t"),text_replace(doc,step,"edit\tunknown\t"),
+                        text_replace(doc,step,"write\ttitle\t"),text_replace(doc,step,step+"\""),
+                        doc+"\t\t\t\t\t\t\t\n",doc+"\u{1}\n"] {
+            test.expect(is_err(f.restore_draft(base,"test",altered)),"malformed header or edit");
+        }
+        if n==first {
+            test.expect(is_err(f.restore_draft(base,"test",text.repeat("\n",4354))),"row cap");
+            let large = text.repeat("x",1048576);
+            test.expect(is_err(f.draft_edit(journal,"title",large+"x")),"oversized input");
+            test.expect(is_err(f.encode_draft(f.draft_edit(journal,"title",large)?)),"encoded size");
+            test.expect(is_err(f.restore_draft(base,"test",large+"\n")),"size before splitting");
+        }
         let raw = f.value(f.draft_form(saved),"title")?;
         test.equal(raw,f.value(f.draft_form(edited),"title")?);
         let short = text.take_chars(doc,n%text.char_count(doc));
@@ -210,10 +241,6 @@ fn test_draft_limits() -> result<unit> {
         text_replace(header,"\t2\t1\t1\t1","\t1\t1\t1\t2")+row+action+action] {
         test.expect(is_err(f.restore_draft(base,"test",corrupt)),"invalid draft");
     }
-    let large = text.repeat("x",1048576);
-    test.expect(is_err(f.draft_edit(journal,"title",large+"x")),"oversized input");
-    test.expect(is_err(f.encode_draft(f.draft_edit(journal,"title",large)?)),"encoded size");
-    test.expect(is_err(f.restore_draft(base,"test",large+"\n")),"size before splitting");
     ok(())
 }
 

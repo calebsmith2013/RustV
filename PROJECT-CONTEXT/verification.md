@@ -4856,6 +4856,12 @@ malformed dates and invalid controls. In `core/forms/forms.rv`, a field can
 only enter the private visited set after a successful lookup. A missing
 name in `forms.message` returns before the second lookup.
 
+In `test_forms_design_invalid` measure the encoded size of a
+one-byte label before filling the remainder of the 1 MiB allowance.
+Include framing and the final newline. Use the first selected input
+for this large fixture so a single replay exercises the same limit.
+Run `python3 tools/contracts.py stdlib.forms_draft stdlib.forms_design stdlib.forms_pages stdlib.forms_review --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+
 Run `python3 tools/contracts.py stdlib.forms_draft stdlib.forms_pages stdlib.forms_review --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
 `test_draft_recovery` changes an untouched field on the saved form
 before recovery. Compare the merged values with the original local

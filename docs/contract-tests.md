@@ -2583,6 +2583,12 @@ Use `--replay 0` for the 4,096-field and 4,096-choice limits. The same
 input checks a 262,144-character string of multibyte text, then adds
 one character. Field names have a separate 128-byte limit.
 
+Run `python3 tools/contracts.py stdlib.forms_draft stdlib.forms_design stdlib.forms_pages stdlib.forms_review --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+The form tests encode and restore a design of exactly 1 MiB and
+check both reading and writing one byte more. The draft trials use
+scopes of 256 and 257 bytes. They also replay a choice against a
+record changed by a second editor and expect a new review.
+
 Run `python3 tools/contracts.py stdlib.forms_draft stdlib.forms_pages stdlib.forms_review --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
 The [recovery tests](../tests/contracts/stdlib/forms_draft.rv) edit a
 title or note locally, then change the saved account. Restoring the draft

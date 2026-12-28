@@ -49,6 +49,18 @@ fn test_forms_relations() -> result<unit> {
         let strict = f.Rule("first", f.Relation::Before, "last", "Not increasing");
         test.equal(f.valid(f.apply_rules(both, [strict])?), x < y);
         let mismatch = f.edit(base, "other", "春" + int_text(n))?;
+        let unknown = "unknown"+int_text(n);
+        test.expect(is_err(f.local_issue(base,unknown)),"missing field");
+        test.expect(is_err(f.apply_rules(base,[f.Rule("first",f.Relation::Equal,unknown,"Missing")])),"missing destination");
+        test.expect(is_err(f.apply_rules(base,[f.Rule("first",f.Relation::Equal,"first","Same")])),"self comparison");
+        let different = f.Rule("guest",f.Relation::Different,"other","Use different names");
+        test.equal(f.issues(f.apply_rules(base,[different])?),[f.Issue("other",different.message)]);
+        test.equal(f.issues(f.apply_rules(mismatch,[different])?),[]);
+        let last_day = ["2028-02-27","2028-02-28","2028-02-29"][n%3];
+        let dated = f.edit(base,"checkout",last_day)?;
+        let through = f.Rule("arrival",f.Relation::AtMost,"checkout","Check dates");
+        test.equal(f.valid(f.apply_rules(dated,[through])?),n%3!=0);
+        test.equal(f.valid(f.apply_rules(dated,[dates])?),n%3==2);
         test.equal(f.issues(f.apply_rules(mismatch, constraints)?), [f.Issue("other", same.message)]);
         ok(())
     })?;

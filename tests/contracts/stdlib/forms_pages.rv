@@ -28,6 +28,8 @@ fn test_page_boundaries() -> result<unit> {
         let mut starts = list<int>();
         for i in 1..5 { if draw(n,i)%2 != 0 { push(starts,i); } }
         let plan = f.with_page_breaks(simple,starts)?;
+        let extra = [for i in 0..6+n%5 { i+1 }];
+        test.equal(f.with_page_breaks(simple,extra),err("too many page breaks"));
         let serialized = f.encode_design(plan)?;
         test.equal(f.decode_design(serialized)?,plan);
         test.equal(f.decode_design(f.encode_design(f.with_page_breaks(plan,[])?)?)?,simple);
@@ -215,6 +217,18 @@ fn test_page_input() -> result<unit> {
         let complete = [("@keep.name","Sam " + int_text(n)),("@keep.note",""),("@keep.alias","X"),
                         ("@page","1"),("copy","X")];
         test.expect(f.bind_page(plan,complete)?.complete,"complete retained values");
+        test.expect(is_err(f.advance_page(plan,f.create([])?,n%2,false)),"foreign form");
+        for field in [("@page",int_text(n%2)),("@keep.name","Sam"),("name","different"),
+                      ("copy","X"),("@back",int_text(2+n%100)),("@keep.unknown","")] {
+            let mut twice = complete;
+            push(twice,field);
+            test.expect(is_err(f.bind_page(plan,twice)),"extra or duplicated page field");
+        }
+        for page in ["0"+int_text(n),int_text(2+n%1000),"+1"] {
+            let mut invalid = complete;
+            invalid[3] = ("@page",page);
+            test.expect(is_err(f.bind_page(plan,invalid)),"invalid page number");
+        }
         let mut partial = list<(text,text)>();
         for i,item in complete { if i != n%3 { push(partial,item); } }
         test.expect(is_err(f.bind_page(plan,partial)),"missing retained value");
