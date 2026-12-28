@@ -661,8 +661,8 @@ pub fn rv_worktrees(PathBuf root) -> TaskFuture<result<RvList<WorktreeInfo>, tex
 pub fn rv_working_files(PathBuf root) -> TaskFuture<result<RvList<text>, text>> {
     Box::pin(worker(move || {
         let repo = open_repository(&root).map_err(|e| e.to_string())?;
-        let names = repo.indexed_names()?;
-        if let some(paths) = repo.visible_files(names.clone()) {
+        let (names, links) = repo.indexed_names()?;
+        if let some(paths) = repo.visible_files(names.clone(), links) {
             return ok(RvList::from_shared(paths.into_shared()));
         }
         let status = repo.statuses(Scan::Files).map_err(|e| e.to_string())?;

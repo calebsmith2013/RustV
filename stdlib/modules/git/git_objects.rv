@@ -302,9 +302,9 @@ impl Repository {
     }
 
     // The empty checkout can have no index yet.
-    pub(super) fn indexed_names(&self) -> result<rustv::RvSet<text>, text> {
+    pub(super) fn indexed_names(&self) -> result<(rustv::RvSet<text>, rustv::RvSet<text>), text> {
         let some(data) = self.index_bytes().map_err(|e| e.to_string())? else {
-            return ok(rustv::RvSet::new());
+            return ok((rustv::RvSet::new(), rustv::RvSet::new()));
         };
         rustv::rv__index_names(data.clone(), |end| object_digest(&data, end))
     }

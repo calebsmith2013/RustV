@@ -197,13 +197,18 @@ fn _index_lookup(bytes data, bytes wanted, bool fold, fn(int) -> text digest)
 }
 
 // Deduplicate repeated merge stages in the same set that will receive
-// untracked files. Keep scanning after a path that is not valid UTF-8.
-fn _index_names(bytes data, fn(int) -> text digest) -> result<set<text>> {
+// untracked files. Also retain gitlinks, whose mode is sixteen bytes
+// before the object ID. Skip names with invalid UTF-8.
+fn _index_names(bytes data, fn(int) -> text digest) -> result<(set<text>,set<text>)> {
     let mut names = set<text>();
+    let mut links = set<text>();
     _index_entries(data,digest,|name,stage,at| {
-        if let ok(path) = encoding.text(name) { set_insert(names,path); }
+        if let ok(path) = encoding.text(name) {
+            set_insert(names,path);
+            if encoding.read_uint_be(data,at-16,4)==some(0o160000) { set_insert(links,path); }
+        }
     })?;
-    ok(names)
+    ok((names,links))
 }
 
 // Materialize only the conflict stage bits. File names retain their exact

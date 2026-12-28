@@ -219,6 +219,21 @@ def exercise(app, work):
                 b"src/.gitignore\0src/doc\0src/note.out\0src/root\0")
     assert subprocess.check_output([app, "names", "-"], cwd=listing, env=env, timeout=30) == expected
 
+    # A gitlink remains one entry. A tracked path replaced by an ordinary
+    # directory retains both the old index name and its new visible files.
+    replaced = listing / "gone"
+    replaced.mkdir()
+    (replaced / "extra").write_bytes(b"untracked")
+    head = git(listing, "rev-parse", "HEAD")
+    git(listing, "update-index", "--add", "--cacheinfo", f"160000,{head},module")
+    for name in ("module", "embedded", "no-files"):
+        git(listing, "init", "-q", name)
+    for name in ("module/local", "embedded/chunk", "no-files/temp.out"):
+        (listing / name).write_bytes(b"file")
+    expected = expected.replace(b"gone\0", b"embedded/\0gone\0gone/extra\0")
+    expected = expected.replace(b"log.out\0", b"log.out\0module\0")
+    assert subprocess.check_output([app, "names", "-"], cwd=listing, env=env, timeout=30) == expected
+
     # Check the same tree as loose and packed objects, including the mode,
     # path and ID of a submodule, symlink and executable without a checkout.
     objects = work / "objects"

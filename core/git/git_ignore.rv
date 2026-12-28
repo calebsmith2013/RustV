@@ -105,15 +105,19 @@ fn _global_ignore(option<bytes> setting, option<bytes> home, list<bytes> bases,
     none()
 }
 
-// Keep tracked files even if deleted or ignored. Visit the remaining
-// directories iteratively with just their ancestor scopes. Nested
-// repositories and index/file type changes need the full status reader.
-fn _visible_files(mut set<text> names, bool fold, bytes global, bytes local,
+// Keep tracked files even after deletion. When a normal file becomes
+// a directory, also list any untracked files now beneath it. A tracked
+// gitlink always represents the complete submodule at that path.
+fn _visible_files(mut set<text> names, set<text> links, bool fold, bytes global, bytes local,
                   mut fn(bytes) -> option<(bytes,list<(bytes,bool,bool)>)> read) -> option<list<text>> {
     let mut scopes = list<_IgnoreScope>();
     for data in [global,local] {
         let rules = _ignore_rules(data,fold)?;
         if list_len(rules)>0 { push(scopes,_IgnoreScope(0,rules)); }
+    }
+    let mut modules = set<text>();
+    for entry in set_values(links) {
+        set_insert(modules,if fold { utf8.ascii_lower(entry) } else { entry });
     }
     let mut known = set<text>();
     // An ignored subtree containing indexed paths still gets visited.
@@ -128,32 +132,52 @@ fn _visible_files(mut set<text> names, bool fold, bytes global, bytes local,
             if text_byte_at(path,end)==47 && !set_insert(parents,path[..end]) { break; }
         }
     }
-    let mut work = [(b"",list_len(scopes),false)];
-    while let some((prefix,depth,excluded)) = list_pop(work) {
+    let mut work = [(b"",list_len(scopes),false,none::<text>())];
+    while let some((prefix,depth,excluded,outer)) = list_pop(work) {
+        if let some(folder) = outer {
+            if set_contains(names,folder) { continue; }
+        }
         list_truncate(scopes,depth);
         let (data,entries) = read(prefix)?;
         let rules = _ignore_rules(data,fold)?;
         if list_len(rules)>0 { push(scopes,_IgnoreScope(buf.len(prefix),rules)); }
         let inherited = if prefix==b"" { _ignored(scopes,b"",b"",true,fold,false) } else { excluded };
-        for (name,dir,link_dir) in entries {
-            if _index_match(name,b".git",true) {
-                if prefix!=b"" && name==b".git" { return none(); }
-                continue;
+
+        // A nested repository is a single folder only when the outer
+        // index has no descendants here. Do not report an empty checkout
+        // or a directory with nothing but ignored files and Git metadata.
+        let mut group = outer;
+        if prefix!=b"" && is_none(group) {
+            for (name,dir,link_dir) in entries {
+                if name!=b".git" { continue; }
+                let ok(folder) = encoding.text(prefix) else { return none(); };
+                let path = folder[..utf8.byte_len(folder)-1];
+                if !set_contains(parents,if fold { utf8.ascii_lower(path) } else { path }) {
+                    group=some(folder);
+                }
+                break;
             }
+        }
+        for (name,dir,link_dir) in entries {
+            if _index_match(name,b".git",true) { continue; }
             if name==b"" || name==b"." || name==b".." || buf.contains(name,47) { return none(); }
             let key = buf.concat(prefix,name);
             let ok(file) = encoding.text(key) else { continue; };
             let path = if fold { utf8.ascii_lower(file) } else { file };
-            if set_contains(names,file) || (fold && set_contains(known,path)) {
-                if dir { return none(); }
-                continue;
-            }
+            if set_contains(modules,path) { continue; }
+            if !dir && (set_contains(names,file) || (fold && set_contains(known,path))) { continue; }
             let ignored = _ignored(scopes,key,name,dir || link_dir,fold,inherited);
             if dir {
                 if !ignored || set_contains(parents,path) {
-                    push(work,(buf.concat(key,b"/"),list_len(scopes),ignored));
+                    push(work,(buf.concat(key,b"/"),list_len(scopes),ignored,group));
                 }
-            } else if !ignored { set_insert(names,file); }
+            } else if !ignored {
+                if let some(folder) = group {
+                    set_insert(names,folder);
+                    break;
+                }
+                set_insert(names,file);
+            }
         }
     }
     some(set_values(names))

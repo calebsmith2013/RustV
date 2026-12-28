@@ -163,7 +163,7 @@ fn checkout_entries(&Path root, Arc<[u8]> prefix)
     for item in std::fs::read_dir(dir).ok()? {
         let entry = item.ok()?;
         let kind = entry.file_type().ok()?;
-        if !kind.is_file() && !kind.is_dir() && !kind.is_symlink() { return none(); }
+        if !kind.is_file() && !kind.is_dir() && !kind.is_symlink() { continue; }
         let raw = path_string(Path::new(&entry.file_name())).ok()?;
         // On Unix and MinGW a slash rule consults target metadata for
         // symlinks. Enumeration still treats the link itself as a leaf.
@@ -176,7 +176,8 @@ fn checkout_entries(&Path root, Arc<[u8]> prefix)
 
 impl Repository {
     // Read one set of global and per-repository excludes per listing.
-    pub(super) fn visible_files(&self, rustv::RvSet<text> names) -> option<rustv::RvList<text>> {
+    pub(super) fn visible_files(&self, rustv::RvSet<text> names, rustv::RvSet<text> links)
+            -> option<rustv::RvList<text>> {
         let root = self.workdir()?;
         let config = self.config().ok()?;
         let fold = rustv::rv__config_ignore_case(config.clone());
@@ -190,7 +191,7 @@ impl Repository {
             none() => none(),
         };
         let local = ref_file(self.commondir(), "info/exclude", 2097152).ok()?;
-        rustv::rv__visible_files(names, fold,
+        rustv::rv__visible_files(names, links, fold,
             global.unwrap_or_else(|| Arc::from([])), local.unwrap_or_else(|| Arc::from([])),
             |prefix| checkout_entries(&root, prefix))
     }
