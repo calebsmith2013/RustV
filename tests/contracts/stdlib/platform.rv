@@ -104,7 +104,25 @@ fn test_glob_prefix_positions() -> result<unit> {
     let (_,again) = next(after);
     test.equal(again?,none());
     test.equal(_arguments("root*.txt",4,false,true),[path("Apple.TXT"),path("pear.txt"),path("é.txt")]);
-    ok(())
+    trials(|n| {
+        let part = ["λ","雪","🌙"][n%3];
+        let count = 1+draw(n,0)%24;
+        let head = "\\\\srv\\"+text.repeat(part,count);
+        let width = text.byte_len(head);
+        let scalars = 6+count;
+        let slash = if draw(n,1)%2==0 { "\\" } else { "/" };
+        let pattern = head+slash+"*.rv";
+        test.equal(text.char_count(head),scalars);
+        test.equal(_root(pattern,true,width,true),(path(head+slash),scalars+1));
+        test.equal(_root(pattern,true,width,false),(path(head),scalars));
+        test.equal(_root(pattern,true,width-1,false),(path("."),MAX_INT));
+        let cursor = open(pattern,true,width-1,false,true)?;
+        let (left,absent) = next(some(cursor));
+        test.equal(absent?,none());
+        let (_,end) = next(left);
+        test.equal(end?,none());
+        ok(())
+    })
 }
 
 // The platform passes the prefix in bytes. The matcher must skip

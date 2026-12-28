@@ -59,6 +59,7 @@ Security	stdlib.postgres	test_postgres_session	postgres.connect postgres.execute
 Input	stdlib.postgres	test_postgres_row_bounds	postgres.data_row postgres.columns	Reject truncated rows, invalid UTF-8 and mismatched column metadata
 Integrity	stdlib.postgres	test_postgres_transactions	postgres.transaction postgres.query	Compare a single command with a transaction and observe a commit only after every command succeeds
 Security	stdlib.mysql	test_mysql_session	mysql.connect mysql.execute	Refuse cleartext authentication exchange and local file requests
+Limits	stdlib.mysql	test_mysql_lengths	mysql.execute_packet mysql.data_row	Check byte counts at 250, 251, 65535 and 65536 with UTF-8 text and reject short and trailing fields
 Input	stdlib.mysql	test_mysql_rows	mysql.column mysql.data_row	Reject truncated rows, malformed fields, invalid dates and nonfinite floats
 Integrity	stdlib.mysql	test_mysql_bindings	mysql.prepare_packet mysql.execute_packet	Separate parameter bytes and null flags from the statement
 Integrity	stdlib.mysql	test_mysql_transactions	mysql.transaction mysql.query	Check fixed transaction boundaries, prepared application commands and refusal of invalid transaction status
@@ -1624,6 +1625,7 @@ Integrity	stdlib.error	test_error_system_cause_and_description	error.at error.de
 Integrity	stdlib.error	test_error_trace_sites	error.at error.cause error.code error.depth error.here error.into_text error.location error.message error.new error.position error.trace error.with_code	Check call-site information and cause fields before and after tracing
 Limits	stdlib.test	test_runner_replay_limits	test.check test.each test.integers test.property test.shrink_int test.table	Replay a later failure, reject empty runs and check candidate 4096 and the first excluded candidate
 Integrity	stdlib.test	test_assertion_diagnostics	test.close test.close64 test.equal test.expect test.not_equal	Compare assertion results at exact float tolerances and one representable step below
+Limits	stdlib.test	test_fixture_names	test.fixture test.fixture_bytes	Verify both readers return exact UTF-8 and embedded zeros and reject absolute names and parent components
 Security	stdlib.test	test_fixture_contents	test.fixture test.fixture_bytes	Read exact fixture bytes and reject invalid text, missing files and paths outside the fixture root
 Integrity	stdlib.regex	test_regex_literals	regex.compile regex.escape regex.find regex.is_match	Match quoted metacharacters as literals and check byte offsets
 Input	stdlib.regex	test_regex_template_boundaries	regex.replace	Check replacement template references and literal dollar signs

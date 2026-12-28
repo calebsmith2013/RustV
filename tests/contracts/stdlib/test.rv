@@ -76,6 +76,20 @@ fn test_assertion_diagnostics() -> result<unit> {
 }
 
 fn test_fixture_names() -> result<unit> {
+    trials(|n| {
+        let index = n%3;
+        let file = int_text(index)+".txt";
+        let name = "samples/"+file;
+        let expected = ["","λ\0z\n","line one\r\nlast"][index];
+        test.equal(test.fixture(name)?,expected);
+        test.equal(test.fixture_bytes(name)?,encoding.bytes(expected));
+        let reason = "expected a relative path inside tests/fixtures";
+        for bad in ["samples/../"+name,"../"+name,"/"+name,"samples/"+int_text(n)+"/../"+file] {
+            test.equal(test.fixture(bad),err(reason));
+            test.equal(test.fixture_bytes(bad),err(reason));
+        }
+        ok(())
+    })?;
     for name in ["", ".", "..", "../file", "inside/../file", "/absolute"] {
         test.equal(test.fixture(name), err("expected a relative path inside tests/fixtures"));
         test.equal(test.fixture_bytes(name), err("expected a relative path inside tests/fixtures"));

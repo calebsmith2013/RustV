@@ -51,7 +51,22 @@ fn test_mysql_lengths() -> result<unit> {
         let row = wire.concat(hex"0000", packet[18..]);
         test.equal(mysql.data_row(row, [mysql.Column("v", 253, false)])?, [some(value)]);
     }
-    ok(())
+    trials(|n| {
+        let size = [3,249,250,251,252,65534,65535,65536,65537,3+draw(n,0)%4096][n%10];
+        let value = "雪"+text.repeat("z",size-3);
+        let tag = if size<=250 { [size] } else if size<=65535 {
+            [252,size%256,size/256]
+        } else { [253,size%256,(size/256)%256,size/65536] };
+        let code = option_ok_or(wire.from_octets(tag),"length bytes")?;
+        let packet = mysql.execute_packet(n%65535+1,[some(value)])?;
+        test.equal(packet[18..],wire.concat(code,encoding.bytes(value)));
+        let row = wire.concat(hex"0000",packet[18..]);
+        let columns = [mysql.Column("word",253,false)];
+        test.equal(mysql.data_row(row,columns)?,[some(value)]);
+        test.expect(is_err(mysql.data_row(row[..wire.len(row)-1],columns)),"short string");
+        test.expect(is_err(mysql.data_row(wire.concat(row,hex"00"),columns)),"trailing field byte");
+        ok(())
+    })
 }
 
 // Cover aliases, signed and unsigned values, multibyte text, temporal
@@ -190,6 +205,37 @@ fn my_server(MyFixture script) -> result<unit> {
 // refusal path, a wrong sequence number and rejection of LOCAL INFILE.
 fn test_mysql_session() -> result<unit> {
     let command = db.Statement("DO 1", []);
+    trials(|n| {
+        let empty = db.Config(0,"me","demo",0);
+        let invalid = [db.Statement("",[some(int_text(n))])];
+        test.expect(is_err(mysql.transaction(empty,"",invalid)),"empty statement reached transport");
+        if n%16==0 {
+            let room = net.tcp_listen("127.0.0.1:0")?;
+            let jobs = task.group();
+            task.submit(jobs,MyFixture(room,0),my_server);
+            let server = db.local(parse_int(text_split(room.address,":")[1])?,"me","demo",MY_MS+n%997)?;
+            test.equal(mysql.query(server,"fixture_password",command)?,db.Table([],[],2));
+            let some(done) = task.next(jobs)? else { return err("unjoined query"); };
+            done?;
+        }
+        // Vary the server error, wrong sequence and disabled file request.
+        // A second alias must observe the same closed connection.
+        let scenario = 2+n%3;
+        let listener = net.tcp_listen("127.0.0.1:0")?;
+        let pending = task.group();
+        task.submit(pending,MyFixture(listener,scenario),my_server);
+        let addr = db.local(parse_int(text_split(listener.address,":")[1])?,"me","demo",MY_MS)?;
+        let link = mysql.connect(addr,"fixture_password")?;
+        let alias = link;
+        let err(issue) = mysql.execute(link,command,MY_MS+n%997) else { return err("accepted response"); };
+        if scenario == 3 { test.equal(issue, "invalid MySQL packet header"); }
+        test.expect(!text_contains(issue,"private_sentinel"), "server detail");
+        test.expect(is_err(net.tcp_write(alias,b"ignored",MY_MS)), "stale alias");
+        mysql.close(alias);
+        let some(joined) = task.next(pending)? else { return err("missing peer"); };
+        joined?;
+        ok(())
+    })?;
     for i in 0..5 {
         let room = net.tcp_listen("127.0.0.1:0")?;
         let jobs = task.group();
@@ -214,25 +260,7 @@ fn test_mysql_session() -> result<unit> {
     let empty = db.Config(0, "me", "demo", 0);
     test.expect(is_err(mysql.transaction(empty, "", [])), "empty transaction");
     test.expect(is_err(mysql.transaction(empty, "", [db.Statement("", [])])), "invalid transaction");
-    trials(|n| {
-        // Vary the server error, wrong sequence and disabled file request.
-        // A second alias must observe the same closed connection.
-        let scenario = 2+n%3;
-        let listener = net.tcp_listen("127.0.0.1:0")?;
-        let pending = task.group();
-        task.submit(pending,MyFixture(listener,scenario),my_server);
-        let addr = db.local(parse_int(text_split(listener.address,":")[1])?,"me","demo",MY_MS)?;
-        let link = mysql.connect(addr,"fixture_password")?;
-        let alias = link;
-        let err(issue) = mysql.execute(link,command,MY_MS+n%997) else { return err("accepted response"); };
-        if scenario == 3 { test.equal(issue, "invalid MySQL packet header"); }
-        test.expect(!text_contains(issue,"private_sentinel"), "server detail");
-        test.expect(is_err(net.tcp_write(alias,b"ignored",MY_MS)), "stale alias");
-        mysql.close(alias);
-        let some(joined) = task.next(pending)? else { return err("missing peer"); };
-        joined?;
-        ok(())
-    })
+    ok(())
 }
 
 // Vary the session path and timeout while asserting how far the peer

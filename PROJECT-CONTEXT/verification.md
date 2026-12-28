@@ -4749,6 +4749,14 @@ finishes its write half. The five reply bytes can arrive before
 then close the client. Replay the earlier timing failure with
 `python3 tools/contracts.py stdlib.https --stage 2 --replay 4294967296 --sdk-coverage --timeout 1200`.
 
+Run `python3 tools/contracts.py stdlib.mysql stdlib.test stdlib.ready_tasks stdlib.platform --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+`test_mysql_lengths` checks both length prefix transitions on the
+encoded byte count, including a three-byte character. The loopback
+session uses input 0 for a successful query. In `test_fixture_names`
+read a valid fixture before checking the corresponding rejected paths.
+The same run checks replay queue ordering and Windows glob prefix
+positions without starting a native Windows process.
+
 For `core/database/mysql/mysql_rows.rv` run
 `python3 tools/contracts.py stdlib.mysql --stage 2 --seed 1190137 --cases 512 --sdk-coverage --timeout 1200`.
 The generator advances one bit at a time from bit two. Keep its cursor

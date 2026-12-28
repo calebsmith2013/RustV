@@ -164,5 +164,33 @@ fn test_replay_turn() -> result<unit> {
         };
         test.expect(correct,"invalid replay turn");
     }
-    ok(())
+    trials(|n| {
+        // Drain all ready jobs before polling a timer. An empty poll
+        // parks until another notification resets the checked flag.
+        let mut pending = draw(n,0)%9;
+        let mut active = draw(n,1)%4;
+        let mut checked = false;
+        for step in 0..48 {
+            let turn = match _replay_turn(pending>0,active>0,checked) {
+                _ReplayTurn::Run { "run" }
+                _ReplayTurn::Park { "park" }
+                _ReplayTurn::Advance { "advance" }
+            };
+            if pending>0 {
+                test.equal(turn,"run");
+                pending -= 1;
+                active += 1;
+                checked = false;
+            } else if active>0 || checked {
+                test.equal(turn,"park");
+                if active>0 { active -= 1; }
+                else { pending = 1+draw(n,step+2)%5; }
+                checked = false;
+            } else {
+                test.equal(turn,"advance");
+                checked = true;
+            }
+        }
+        ok(())
+    })
 }

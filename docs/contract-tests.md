@@ -2857,6 +2857,13 @@ metadata names gets its own 1,024-byte limit.
 python3 tools/contracts.py stdlib.mysql --stage 2 --seed 1190137 --cases 512
 ```
 
+Run `python3 tools/contracts.py stdlib.mysql stdlib.test stdlib.ready_tasks stdlib.platform --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+Replay 2 and 3 to compare 250 and 251 bytes in a MySQL string. Replay
+6 and 7 for 65,535 and 65,536 bytes. The trials inspect the prefix
+before reading back the value. A truncated string or an extra trailing
+byte must fail. The same command checks that reading test fixtures as
+bytes preserves embedded zeros and CRLF line endings.
+
 The [SQL Server tests](../tests/contracts/stdlib/mssql.rv) build TDS packets
 and check decoded numbers, null cells, UTF-16 values and packet order.
 The SQL API test reserves a loopback address. It checks cursor decoding
