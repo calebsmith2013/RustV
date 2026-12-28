@@ -3463,6 +3463,12 @@ limit is reproducible. The first error and
 seven reparses in `bootstrap/recovery.rs` bound the returned spans.
 Reproduce with `python3 tools/contracts.py language.diagnostics --replay 1`.
 
+Run `python3 tools/contracts.py compiler.abi --stage 2 --from-input 0 --cases 9`.
+In `test_native_kernel_plan`, keep both image adapter flags inside
+`trials`. The fixed names exercise both branches during setup only.
+Vary each spelling independently and add exact names to the intrinsic
+table one at a time to isolate the two decisions.
+
 Run `python3 tools/contracts.py compiler.abi --stage 2 --cases 512 --seed 918808`.
 Use `--from-input 0 --cases 33` for all generated arities. The ABI
 checks compare the complete argument sequence and distinguish a static

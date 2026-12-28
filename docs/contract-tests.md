@@ -6887,6 +6887,11 @@ the reported source comment with `--cases 1`.
 
 ## Check native record layouts
 
+Run `python3 tools/contracts.py compiler.abi --stage 2 --from-input 0 --cases 9`
+to cover all nine pairs of PNG and photo prefixes. The test requests
+each adapter separately and both together. It then registers either
+name or both as built-ins and checks which adapters remain necessary.
+
 Run `python3 tools/contracts.py compiler.abi --stage 2 --cases 512 --seed 918808`.
 Use `--from-input 0 --cases 33` to check each parameter count from
 zero through 32. The tests compare entire C declarations and wrappers,

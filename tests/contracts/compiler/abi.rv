@@ -29,6 +29,16 @@ fn test_native_kernel_plan() -> result<unit> {
         push(refs,extra+"_more");
         test.equal(native_kernel_plan(entries,refs,false),standard);
         test.equal(native_kernel_plan(entries,refs,true),all);
+        let image = ["Png","rv_Png","rv_png_"][n%3]+extra;
+        let photo = ["Photo","rv_Photo","rv_photo_"][n/3%3]+extra;
+        test.equal(native_kernel_plan(entries,[image,extra],false),(true,true,false));
+        test.equal(native_kernel_plan(entries,[extra,photo],false),(true,false,true));
+        let pair = if n%2 == 0 { [image,photo] } else { [photo,image] };
+        test.equal(native_kernel_plan(entries,pair,false),all);
+        // An exact intrinsic suppresses only its own adapter.
+        test.equal(native_kernel_plan(entries+image+"\n",pair,false),(true,false,true));
+        test.equal(native_kernel_plan(entries+photo+"\n",pair,false),(true,true,false));
+        test.equal(native_kernel_plan(entries+image+"\n"+photo+"\n",pair,false),skip);
         ok(())
     })
 }
