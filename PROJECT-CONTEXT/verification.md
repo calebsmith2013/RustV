@@ -2465,6 +2465,13 @@ and linker must agree after export. Check the exact callback prefix in
 `test_runtime_inventory_limits`, including the failed file. The tests
 use synthetic manifests and do not require the selected target toolchains.
 
+Run `python3 tools/contracts.py compiler.project_fields --stage 2 --cases 256 --seed 1643137 --measure-stdlib --timeout 1800`
+to check the import protocol and project discovery. The callbacks in
+`tests/contracts/compiler/project_fields.rv` stand in for directory I/O.
+Keep the visit counts and order assertions. A correct answer alone can
+hide reads beyond the first hit or past the search budget. Only the
+bounded callback fixture uses `MAX_INT` for the search depth.
+
 Keep `test_program_final_field` and `test_program_job_limits` in
 `tests/contracts/compiler/portable_packs.rv` alongside the generated
 manifest and selection tests. Verify the value delivered at the final

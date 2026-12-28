@@ -5714,6 +5714,21 @@ must stay the same and JSON output must retain every byte of padding.
 Adding one byte or supplying an unknown schema must produce a diagnostic,
 a failing exit status and no output on stdout.
 
+## Check project discovery
+
+Run `python3 tools/contracts.py compiler.project_fields --stage 2 --cases 256 --measure-stdlib --timeout 1800`.
+The [project tests](../tests/contracts/compiler/project_fields.rv) feed
+the compiler manifest fields separated by NUL bytes. They distinguish an
+explicitly empty dependency path from a missing one and check the final
+field with and without a trailing separator.
+
+The tests record which entry points and directories the compiler asks
+about. They check that a zero search budget makes no queries, that a
+manifest on a repository boundary wins and that the search stops at
+the first match even with the largest budget. They also truncate both
+test filename suffixes at every byte and check the 96-byte project name
+limit with a mix of ASCII and Unicode characters.
+
 ## Check runtime selection
 
 ```sh

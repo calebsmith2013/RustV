@@ -103,3 +103,92 @@ fn test_project_repository_boundary() -> result<unit> {
         ok(())
     })
 }
+
+fn test_project_last_field() -> result<unit> {
+    trials(|n| {
+        let prefix = "member\0child-"+int_text(n)+"\0";
+        let dep = prefix+"dependency\0lib\0";
+        let invalid = "incompatible rustv-import manifest protocol";
+        for (data,reason) in [(prefix+"entry\0","incomplete manifest data"),
+                (dep,invalid),(dep+"name\0other",invalid),
+                (dep+"path","missing dependency path"),(dep+"path\0","missing dependency path")] {
+            let err(actual) = project_fields(data) else { return err("accepted missing field"); };
+            test.equal(actual,reason);
+        }
+        let empty = project_fields(dep+"path\0\0")?;
+        test.equal(empty.dependencies,[("lib","")]);
+        test.equal(empty.members,["child-"+int_text(n)]);
+        test.expect(!empty.explicit,"implicit source list");
+        let path = "../store 雪/"+int_text(n);
+        for ending in ["","\0"] {
+            let full = project_fields(dep+"path\0"+path+ending)?;
+            test.equal(full.dependencies,[("lib",path)]);
+            test.equal(full.members,empty.members);
+        }
+        ok(())
+    })
+}
+
+fn test_project_entry_limits() -> result<unit> {
+    let candidates = ["main.rv","src/main.rv","lib.rv","src/lib.rv"];
+    trials(|n| {
+        let stop = n%5;
+        let mut visited = list<text>();
+        let found = project_entry(|name| {
+            push(visited,name);
+            list_len(visited)>stop
+        });
+        if stop == 4 {
+            test.equal(found,none());
+            test.equal(visited,candidates);
+        } else {
+            test.equal(found,some(candidates[stop]));
+            test.equal(visited,candidates[..stop+1]);
+        }
+        let leaf = "雪"+int_text(n);
+        for suffix in ["_test.rv",".test.rv"] {
+            for cut in 0..utf8.byte_len(suffix)+1 {
+                test.equal(project_test_file(leaf+suffix[..cut]),cut==utf8.byte_len(suffix));
+            }
+            for tail in ["\0"," ",".bak",leaf] {
+                test.expect(!project_test_file(leaf+suffix+tail),"suffix must end the name");
+            }
+        }
+        test.equal(project_default_name(""),"app");
+        let pad = utf8.repeat("a",90+n%3);
+        let raw = "-AZ9-"+pad+"🛠雪Z";
+        let expected = "_AZ9-"+pad+"__Z";
+        test.equal(project_default_name(raw),expected[..96]);
+        ok(())
+    })
+}
+
+fn test_project_search_limits() -> result<unit> {
+    trials(|n| {
+        let absent = none::<bool>();
+        let mut visits = list<int>();
+        // The manifest at a repository boundary wins. A later ancestor
+        // must never be queried, even with the largest traversal budget.
+        let stop = n%9;
+        let found = project_root(MAX_INT,false,false,false,|i| {
+            push(visits,i);
+            i>=stop
+        },|i| i>=stop,|i| absent);
+        test.equal(found,some(stop));
+        test.equal(visits,[for i in 0..stop+1 { i }]);
+        let mut manifests = 0;
+        let mut boundaries = 0;
+        let mut entries = 0;
+        test.equal(project_root(0,false,false,true,|i| { manifests += 1; true },
+                    |i| { boundaries += 1; true },|i| { entries += 1; some(true) }),none());
+        test.equal((manifests,boundaries,entries),(0,0,0));
+        let here = n%2==0;
+        let roots = [some(true),some(here)];
+        let source = project_root(2,true,false,true,|i| false,|i| false,|i| roots[i]);
+        test.equal(source,if here { some(1) } else { some(0) });
+        test.equal(project_root(2,false,true,true,|i| false,|i| false,|i| roots[i]),some(1));
+        test.equal(project_root(2,true,false,true,|i| false,|i| i==0,|i| roots[i]),some(0));
+        test.equal(project_root(2,false,false,true,|i| i==1,|i| false,|i| roots[i]),some(0));
+        ok(())
+    })
+}
