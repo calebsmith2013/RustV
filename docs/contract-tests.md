@@ -1155,6 +1155,13 @@ and above both SHT4x cutoffs and verify the first failing checksum when
 both words are damaged. For BMP280 and BME280 they check read lengths,
 reserved bytes and overlong calibration blocks.
 
+Run `python3 tools/contracts.py stdlib.mqtt_session stdlib.parquet_nested stdlib.crypto stdlib.vault --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+Compare the same MQTT publication in a new session and one with a
+full queue. For an all-or-nothing vault merge, input 0 pairs a valid
+1,024-byte name with one byte too many. Check that the file bytes are
+unchanged before retrying the valid name on its own. Merging the
+same value again must report zero changes.
+
 Run `python3 tools/contracts.py stdlib.mqtt stdlib.mqtt_session --stage 2 --seed 231772 --cases 512`
 to exercise [MQTT sessions](../tests/contracts/stdlib/mqtt_session.rv)
 without a network. The tests supply broker replies and timestamps,

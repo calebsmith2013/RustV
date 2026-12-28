@@ -67,28 +67,10 @@ fn test_hkdf_sha256() -> result<unit> {
 }
 
 fn test_crypto_request_limits() -> result<unit> {
-    test.equal(crypto.random_bytes(0)?,b"");
-    for size in [16777217,0x100000000,0xffffffffffffffff] {
-        test.equal(crypto.random_bytes(size),err("random byte request exceeds 16 MiB"));
-    }
     let key = repeat_octet(9,32);
     let nonce = repeat_octet(0,12);
     let tag = repeat_octet(0,16);
     let sizes: result<bytes> = err("invalid AES-256-GCM key, nonce or tag length");
-    for size in [0,1,31,33,64] {
-        let bad = repeat_octet(0,size);
-        let err(seed) = crypto.signing_key_from_seed(bad) else { return err("seed width"); };
-        test.equal(seed,"Ed25519 needs a 32-byte seed");
-        let err(reason) = crypto.seal(bad,b"",b"") else { return err("key width"); };
-        test.equal(reason,"AES-256-GCM needs a 32-byte key");
-        test.equal(crypto.open(bad,nonce,tag,b""),sizes);
-    }
-    for size in [0,1,11,13,16] {
-        test.equal(encoding.open_aes256_gcm(key,repeat_octet(1,size),tag,b""),sizes);
-    }
-    for size in 0..16 {
-        test.equal(crypto.open(key,nonce,tag[..size],b""),sizes);
-    }
     // Exercise the provider through its public API. Lengths and the
     // contents recovered by the caller are the observable results.
     trials(|n| {
@@ -108,15 +90,35 @@ fn test_crypto_request_limits() -> result<unit> {
         test.equal(crypto.open(wrong,nonce,tag,b""),sizes);
         test.equal(crypto.open(key,nonce,tag[..n%16],b""),sizes);
         ok(())
-    })
+    })?;
+    test.equal(crypto.random_bytes(0)?,b"");
+    for size in [16777217,0x100000000,0xffffffffffffffff] {
+        test.equal(crypto.random_bytes(size),err("random byte request exceeds 16 MiB"));
+    }
+    for size in [0,1,31,33,64] {
+        let bad = repeat_octet(0,size);
+        let err(seed) = crypto.signing_key_from_seed(bad) else { return err("seed width"); };
+        test.equal(seed,"Ed25519 needs a 32-byte seed");
+        let err(reason) = crypto.seal(bad,b"",b"") else { return err("key width"); };
+        test.equal(reason,"AES-256-GCM needs a 32-byte key");
+        test.equal(crypto.open(bad,nonce,tag,b""),sizes);
+    }
+    for size in [0,1,11,13,16] {
+        test.equal(encoding.open_aes256_gcm(key,repeat_octet(1,size),tag,b""),sizes);
+    }
+    for size in 0..16 {
+        test.equal(crypto.open(key,nonce,tag[..size],b""),sizes);
+    }
+    ok(())
 }
 
 fn test_crypto_provider_roundtrip() -> result<unit> {
-    let key = crypto.random_bytes(32)?;
     let fresh = crypto.signing_key()?;
     let proof = crypto.sign(fresh,b"")?;
     test.expect(crypto.verify(crypto.public_key(fresh),b"",proof),"fresh signing key");
     trials(|n| {
+        let key = crypto.random_bytes(32)?;
+        test.equal(bytes.len(key),32);
         let signer = if n%2==1 { crypto.signing_key()? }
                      else { crypto.signing_key_from_seed(repeat_octet(n%256,32))? };
         let alias = signer;

@@ -24,12 +24,12 @@ fn parquet_entries(int seed, int count) -> result<text> {
 }
 
 fn test_parquet_nested_windows() -> result<unit> {
-    let tmp = fs.temporary()?;
-    let file = fs.join(tmp.path,"nested.parquet");
-    let group = p.record("entry",[p.int64("n",false),p.large_utf8("label",true),
-                                   p.boolean("flag",true)],true);
-    let columns = [p.utf8("id",false),p.large_list("entries",group,true),p.boolean("active",false)];
     trials(|n| {
+        let tmp = fs.temporary()?;
+        let file = fs.join(tmp.path,"nested.parquet");
+        let group = p.record("entry",[p.int64("n",false),p.large_utf8("label",true),
+                                       p.boolean("flag",true)],true);
+        let columns = [p.utf8("id",false),p.large_list("entries",group,true),p.boolean("active",false)];
         let mut rows = list<text>();
         let mut projected = list<text>();
         let count = 5 + draw(n,1)%8;
@@ -72,10 +72,10 @@ fn test_parquet_nested_windows() -> result<unit> {
 // Cross whole-byte and hybrid level run boundaries with no dependence
 // on the writer's choice of an RLE or a packed run.
 fn test_parquet_boolean_lanes() -> result<unit> {
-    let tmp = fs.temporary()?;
-    let file = fs.join(tmp.path,"flags.parquet");
-    let columns = [p.large_list("flags",p.boolean("v",true),false)];
     trials(|n| {
+        let tmp = fs.temporary()?;
+        let file = fs.join(tmp.path,"flags.parquet");
+        let columns = [p.large_list("flags",p.boolean("v",true),false)];
         let widths = [0,1,2,7,8,9,15,16,17,31,32,33,63,64,65,127,128,129,255,256,257];
         let mut rows = list<text>();
         for width in [widths[n%list_len(widths)],n%258] {

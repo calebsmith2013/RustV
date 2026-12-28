@@ -1360,6 +1360,12 @@ and the row count as three big-endian words. In `test_text_decimal_precision`,
 pass `text.byte_len` as a callback too. A direct call can lower to an
 intrinsic and leave the SDK function untested.
 
+Run `python3 tools/contracts.py stdlib.mqtt_session stdlib.parquet_nested stdlib.crypto stdlib.vault --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+Keep the fresh send and receive controls in the MQTT queue tests.
+They distinguish rejection at the session limit from an invalid packet.
+Build the nested Parquet fixtures within the input loop. Check the
+provider's returned key length on each draw before the round trip.
+
 Run `python3 tools/contracts.py stdlib.mqtt stdlib.mqtt_session --stage 2 --seed 231772 --cases 512 --sdk-coverage`.
 The packet tests build independent length prefixes and use 16 filters
 to reach a one-MiB body. The limit on 4,096 completed packets applies

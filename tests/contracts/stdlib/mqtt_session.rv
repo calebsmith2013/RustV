@@ -189,6 +189,9 @@ fn test_mqtt_pending_entries() -> result<unit> {
     trials(|n| {
         let id = 1+n%256;
         let extra = m.parse(m.publish(sample,257,false)?)?;
+        let fresh = mqtt_ready(n%2==0,0,n)?;
+        test.equal(m.in_flight(m.receive(fresh,extra,n)?.client),(0,1));
+        test.equal(m.in_flight(m.send(fresh,sample,n)?.client),(1,0));
         test.equal(m.in_flight(full),(256,256));
         test.expect(is_err(m.receive(full,extra,n)) && is_err(m.send(full,sample,n)),
                     "pending limit");
@@ -245,6 +248,9 @@ fn test_mqtt_shared_byte_budget() -> result<unit> {
         let large = m.Message(topic,payload,2,false);
         let exact = m.Message(topic,payload[..30],2,false);
         let too_big = m.parse(m.publish(large,id,false)?)?;
+        let empty = mqtt_ready(false,0,n)?;
+        test.equal(m.in_flight(m.send(empty,large,n)?.client),(1,0));
+        test.equal(m.in_flight(m.receive(empty,too_big,n)?.client),(0,1));
         test.expect(is_err(m.send(base,large,n)) && is_err(m.receive(base,too_big,n)),
                     "one byte past combined budget");
         let final_in = m.parse(m.publish(exact,id,false)?)?;
@@ -342,6 +348,8 @@ fn test_mqtt_identifier_rollover() -> result<unit> {
         let ack = mqtt_code(m.Kind::PubAck,1)?;
         let client = if free { m.receive(base,ack,n)?.client } else { base };
         let value = m.Message("b",sample_bytes(n,n%17),1,n%4 < 2);
+        let fresh = mqtt_ready(false,0,n)?;
+        test.equal(m.send(fresh,value,n)?.issued,1);
         let last = m.send(client,value,n)?;
         test.equal(last.issued,65535);
         test.equal(m.parse(last.writes[0])?.id,65535);
@@ -363,12 +371,12 @@ fn test_mqtt_identifier_rollover() -> result<unit> {
 }
 
 fn test_mqtt_edited_publication() -> result<unit> {
-    let online = mqtt_ready(false,0,0)?;
     let flags = "invalid PUBLISH QoS, identifier or duplicate flag";
     let id_error = "expected a nonzero 16-bit packet identifier";
     let topic = "expected a nonempty topic name without wildcards";
     let bad_topic = text.repeat("t",65536);
     trials(|n| {
+        let online = mqtt_ready(false,0,0)?;
         let id = 1+n%65535;
         let data = sample_bytes(n,n%33);
         let good = m.Message("a/雪",data,2,false);
@@ -411,9 +419,9 @@ fn test_mqtt_edited_publication() -> result<unit> {
 }
 
 fn test_mqtt_edited_payload_limit() -> result<unit> {
-    let online = mqtt_ready(false,0,0)?;
     let payload = encoding.bytes(text.repeat("x",1048576));
     trials(|n| {
+        let online = mqtt_ready(false,0,n)?;
         // Two length bytes, the UTF-8 topic and, for QoS 1 or 2,
         // two identifier bytes all count towards the remaining length.
         let qos = n%3;

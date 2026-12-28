@@ -53,11 +53,14 @@ fn test_vault_transactions() -> result<unit> {
         let state = fs.read_bounded(contents,9*1024*1024)?;
         let over = tag+"!";
         test.expect(is_err(vault.set(root,over,suffix)), "1025-byte name");
+        test.expect(is_err(vault.merge(root,map[tag=>suffix,over=>suffix])), "batch key over 1024 bytes");
+        test.equal(vault.get(root,tag)?,none::<text>());
         test.equal(vault.get(root,over)?,none::<text>());
         test.expect(!vault.delete(root,over)?, "removed invalid name");
         test.expect(fs.read_bounded(contents,9*1024*1024)?==state, "rejected edit changed storage");
         if n%16==0 {
             vault.set(root,tag,suffix)?;
+            test.equal(vault.merge(root,map[tag=>suffix])?,0);
             test.equal(vault.get(root,tag)?,some(suffix));
             test.expect(vault.delete(root,tag)?, "missing exact-length entry");
             test.equal(vault.get(root,tag)?,none::<text>());
