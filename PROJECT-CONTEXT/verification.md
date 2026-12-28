@@ -2429,6 +2429,14 @@ in `tools/test_lab/checks.tsv`. Its first four inputs cover test mode
 and output presence. Reject incomplete native and SDL commands while
 leaving the alternate Lantern form for its own parser.
 
+Keep `test_program_final_field` and `test_program_job_limits` in
+`tests/contracts/compiler/portable_packs.rv` alongside the generated
+manifest and selection tests. Verify the value delivered at the final
+NUL and the number of callbacks before the first error. Check the
+budget with zero work, zero reported capacity and maximum counts
+without multiplying unbounded dimensions. The CLI still accepts only
+one through 64 jobs. The larger values exercise the planner directly.
+
 Run `python3 tools/contracts.py compiler.portable_options compiler.portable_packs --stage 2 --from-input 0 --cases 256 --measure-stdlib --timeout 1200`.
 The portable argument tests distinguish an opaque OS argument from a
 missing option value. Once forwarding starts, every index must refer

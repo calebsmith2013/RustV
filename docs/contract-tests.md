@@ -5633,6 +5633,13 @@ reject a second target without an output directory. They also verify
 which archives the linker requests, when it stops and how it limits
 parallel work for empty, small and large target lists.
 
+The program manifest tests check both forms of the last field. A missing
+value is an error. A second NUL after the key supplies an empty value.
+The selected programs must stay in manifest order even if a request is
+repeated. The job tests check the exact number of workers and links just
+below, at and just above the budget for another parallel program. The
+largest counts are arithmetic inputs. The tests start no build workers.
+
 ```sh
 python3 tools/contracts.py compiler.portable_options compiler.portable_packs \
     --stage 2 --from-input 0 --cases 256 --measure-stdlib --timeout 1200 \

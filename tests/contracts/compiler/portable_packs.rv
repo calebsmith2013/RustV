@@ -214,3 +214,67 @@ fn test_program_selection_and_budget() -> result<unit> {
         ok(())
     })
 }
+
+fn test_program_final_field() -> result<unit> {
+    trials(|n| {
+        let count = n%33;
+        let names = [for i in 0..count { "雪-"+int_text(i) }];
+        let expected = [for i in 0..count { i%2==0 }];
+        let requested = [for i,name in names if i%2==0 { name }];
+        test.equal(sdk_program_selection(names,[..requested,..requested],"input",|name| name),ok(expected));
+        let missing = "雪-"+int_text(count);
+        test.equal(sdk_program_selection(names,[..requested,missing],"input",|name| name),
+                   err("unknown program "+missing+" in input"));
+
+        let mut looked = list<text>();
+        test.equal(sdk_program_libraries("tool","here",names,|name| {
+            push(looked,name);
+            true
+        }),ok(()));
+        test.equal(looked,names);
+
+        // An empty final value needs its own terminator after the key.
+        let sources = text_join([for name in names { "source\0"+name+"\0" }],"");
+        let prefix = "program\0tool\0"+sources+"strict\0";
+        let mut seen = list<text>();
+        let short = sdk_program_fields(prefix,|field,value| { push(seen,value); ok(()) });
+        test.equal(short,err("incomplete program data"));
+        test.equal(seen,["tool",..names]);
+        let mut full = list<text>();
+        sdk_program_fields(prefix+"\0",|field,value| { push(full,value); ok(()) })?;
+        test.equal(full,["tool",..names,""]);
+        ok(())
+    })
+}
+
+fn test_program_job_limits() -> result<unit> {
+    trials(|n| {
+        let top = 18446744073709551615;
+        let mut calls = 0;
+        for (programs,targets) in [(0,top),(top,0),(0,0)] {
+            test.equal(sdk_program_jobs(none(),programs,targets,|| { calls+=1; top }),(0,0));
+        }
+        test.equal(calls,0);
+        test.equal(sdk_program_jobs(none(),top,top,|| { calls+=1; 0 }),(0,0));
+        test.equal(calls,1);
+        test.equal(sdk_program_jobs(none(),top,top,|| top),(1,3));
+        test.equal(_sdk_job_budget(none(),|| 0),0);
+        test.equal(_sdk_job_budget(none(),|| top),3);
+        test.equal(_sdk_job_budget(some(top),|| 0),top);
+        for budget in [1,n,top] {
+            let active = if budget==0 { 0 } else { 1 };
+            test.equal(sdk_program_jobs(some(budget),top,top,|| 0),(active,budget));
+            test.equal(sdk_program_jobs(some(budget),top,1,|| 0),(budget,active));
+            test.equal(sdk_program_jobs(some(budget),1,top,|| 0),(active,budget));
+            test.equal(sdk_link_jobs(some(budget),top,|| 0),budget);
+        }
+        // A full new worker fits exactly at a multiple of the target count.
+        let programs = 2+n%63;
+        let targets = 2+draw(n,0)%63;
+        let full = programs*targets;
+        test.equal(sdk_program_jobs(some(full-1),programs,targets,|| 0),(programs-1,targets));
+        test.equal(sdk_program_jobs(some(full),programs,targets,|| 0),(programs,targets));
+        test.equal(sdk_program_jobs(some(full+1),programs,targets,|| 0),(programs,targets));
+        ok(())
+    })
+}
