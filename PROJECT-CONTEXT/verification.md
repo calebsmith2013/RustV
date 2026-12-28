@@ -1388,6 +1388,9 @@ original track. Calculate its local pixel before applying insets.
 Run `python3 tools/contracts.py stdlib.ui stdlib.strokes --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
 In `test_ui_nested_clip_and_capture` the cropped slider begins six
 units left of the screen. Releasing at screen zero gives value six.
+In `test_ui_pane_navigation`, moving `strip` to (0, 0) hides `site`.
+Type into the focused field, replace the panel and check both windows.
+The hit at (84, 132) alone cannot verify the two scroll offsets.
 Keep the diagonal stroke’s odd tick span to check half-tick rounding.
 
 Run `python3 tools/contracts.py stdlib.ui --stage 2 --from-input 0 --cases 342 --sdk-coverage --timeout 1200`

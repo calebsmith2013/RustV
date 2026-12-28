@@ -22,6 +22,30 @@ fn ui_fixture() -> result<ui.Panel> {
 }
 
 fn test_ui_focus_and_commit() -> result<unit> {
+    trials(|n| {
+        let start = ui_fixture()?;
+        let tab = ui.key(ui.Key::Tab);
+        let enter = ui.key(ui.Key::Enter);
+        let size = n%15;
+        let input = ui_copies("雪",size);
+        let field = ui.focus(start,some("name"))?;
+        let edited = ui.step(field,ui.typing(input))?;
+        let kept_focus = ui.replace(edited,ui.model(edited),ui.controls(edited))?;
+        test.equal(ui.focused(kept_focus),some("name"));
+        let row = 10+n%20;
+        test.equal(ui.hit(kept_focus,110,row),some("name"));
+        test.equal(ui.hit(kept_focus,111,row),none::<text>());
+        let unknown = ui.control("absent"+int_text(n),l.Rect(0,0,1,1));
+        test.expect(is_err(ui.panel(ui.model(edited),[unknown])),"unknown field");
+        let sent = ui.step(kept_focus,enter)?;
+        let kept = if size>12 { 12 } else { size };
+        test.equal(f.value(ui.model(sent),"name")?,ui_copies("雪",kept));
+        test.equal(is_some(f.message(ui.model(sent),"name")),size==0);
+        test.equal(ui.action(sent),if size==0 { none::<text>() } else { some("ok") });
+        test.equal(ui.action(ui.step(sent,tab)?),none::<text>());
+        test.equal(f.value(ui.model(start),"name")?,"");
+        ok(())
+    })?;
     let start = ui_fixture()?;
     let tab = ui.key(ui.Key::Tab);
     let mut back = tab;
@@ -67,23 +91,32 @@ fn test_ui_focus_and_commit() -> result<unit> {
         is_ok(ui.panel(f.create(list<f.Field>())?, [ui.control("ghost", l.Rect(0, 0, 1, 1))])) {
         return err("schema mismatch");
     }
-    trials(|n| {
-        let size = n%15;
-        let input = ui_copies("雪",size);
-        let field = ui.focus(start,some("name"))?;
-        let edited = ui.step(field,ui.typing(input))?;
-        let sent = ui.step(edited,enter)?;
-        let kept = if size>12 { 12 } else { size };
-        test.equal(f.value(ui.model(sent),"name")?,ui_copies("雪",kept));
-        test.equal(is_some(f.message(ui.model(sent),"name")),size==0);
-        test.equal(ui.action(sent),if size==0 { none::<text>() } else { some("ok") });
-        test.equal(ui.action(ui.step(sent,tab)?),none::<text>());
-        test.equal(f.value(ui.model(start),"name")?,"");
-        ok(())
-    })
+    ok(())
 }
 
 fn test_ui_pointer_and_choices() -> result<unit> {
+    trials(|n| {
+        let start = ui_fixture()?;
+        let initial = ui.focus(start,some("level"))?;
+        let key = if n%2==0 { ui.Key::Left } else { ui.Key::Right };
+        let moved = ui.step(initial,ui.key(key))?;
+        let expected = if n%2==0 { 10 } else { 30 };
+        test.equal(f.number(ui.model(moved),"level")?,expected);
+        test.equal(ui.slider_position(moved,"level")?,expected);
+        test.equal(ui.slider_position(start,"level")?,20);
+        let x = 10+draw(n,0)%30;
+        let y = 140+draw(n,1)%20;
+        let pressed = ui.step(start,ui.pointer(x,y,true,true,false))?;
+        test.equal(ui.captured(pressed),some("help"));
+        let dx = [9,10,39,40,x,MAX_INT][n%6];
+        let dy = [139,140,159,160,y][draw(n,2)%5];
+        let inside = dx>=10 && dx<40 && dy>=140 && dy<160;
+        let released = ui.step(pressed,ui.pointer(dx,dy,false,false,true))?;
+        test.equal(ui.captured(released),none::<text>());
+        test.equal(ui.action(released),if inside { some("help") } else { none::<text>() });
+        test.equal(ui.hovered(released),ui.hit(start,dx,dy));
+        ok(())
+    })?;
     let mut p = ui_fixture()?;
     p = ui.step(p, ui.pointer(15, 145, true, true, false))?;
     if ui.captured(p) != some("help") || ui.hovered(p) != some("help") ||
@@ -151,24 +184,36 @@ fn test_ui_pointer_and_choices() -> result<unit> {
             return err("slider precision");
         }
     }
-    trials(|n| {
-        let start = ui_fixture()?;
-        let x = 10+draw(n,0)%30;
-        let y = 140+draw(n,1)%20;
-        let pressed = ui.step(start,ui.pointer(x,y,true,true,false))?;
-        test.equal(ui.captured(pressed),some("help"));
-        let dx = [9,10,39,40,x,MAX_INT][n%6];
-        let dy = [139,140,159,160,y][draw(n,2)%5];
-        let inside = dx>=10 && dx<40 && dy>=140 && dy<160;
-        let released = ui.step(pressed,ui.pointer(dx,dy,false,false,true))?;
-        test.equal(ui.captured(released),none::<text>());
-        test.equal(ui.action(released),if inside { some("help") } else { none::<text>() });
-        test.equal(ui.hovered(released),ui.hit(start,dx,dy));
-        ok(())
-    })
+    ok(())
 }
 
 fn test_ui_selection() -> result<unit> {
+    trials(|n| {
+        let before = ui_copies("🌱",n%4);
+        let mid = ui_copies("é",1+draw(n,0)%5);
+        let after = ui_copies("雪",draw(n,1)%4);
+        let field = ui.focus(ui_fixture()?,some("name"))?;
+        let full = ui.step(field,ui.typing(before+mid+after))?;
+        let line = ui.lines(full,"name",12,1)?;
+        test.equal(line[0].value,before+mid+after);
+        let lo = n%4;
+        let hi = lo+1+draw(n,0)%5;
+        test.equal(ui.line_index(line,lo,0),some(lo));
+        test.equal(ui.line_index(line,MAX_INT,0),some(hi+draw(n,1)%4));
+        test.equal(ui.line_index(line,lo,1),some(hi+draw(n,1)%4));
+        let reverse = draw(n,2)%2==1;
+        let mut press = ui.pointer(24,18,true,true,false);
+        let mut lift = ui.pointer(25,18,false,false,true);
+        press.caret = some(if reverse { hi } else { lo });
+        lift.caret = some(if reverse { lo } else { hi });
+        let marked = ui.step(ui.step(full,press)?,lift)?;
+        let range = option_ok_or(ui.selection(marked),"selection missing")?;
+        test.equal(editing.selected(range),mid);
+        let replaced = ui.step(marked,ui.typing("λ"))?;
+        test.equal(f.value(ui.model(replaced),"name")?,before+"λ"+after);
+        test.equal(f.value(ui.model(full),"name")?,before+mid+after);
+        ok(())
+    })?;
     let mut p = ui.focus(ui_fixture()?, some("name"))?;
     p = ui.step(p, ui.typing("Joë 🦀"))?;
     let short = ui.lines(p, "name", 3, 1)?;
@@ -224,27 +269,7 @@ fn test_ui_selection() -> result<unit> {
         is_ok(ui.lines(p, "level", 1, 1)) {
         return err("invalid view");
     }
-    trials(|n| {
-        let before = ui_copies("🌱",n%4);
-        let mid = ui_copies("é",1+draw(n,0)%5);
-        let after = ui_copies("雪",draw(n,1)%4);
-        let field = ui.focus(ui_fixture()?,some("name"))?;
-        let full = ui.step(field,ui.typing(before+mid+after))?;
-        let lo = n%4;
-        let hi = lo+1+draw(n,0)%5;
-        let reverse = draw(n,2)%2==1;
-        let mut press = ui.pointer(24,18,true,true,false);
-        let mut lift = ui.pointer(25,18,false,false,true);
-        press.caret = some(if reverse { hi } else { lo });
-        lift.caret = some(if reverse { lo } else { hi });
-        let marked = ui.step(ui.step(full,press)?,lift)?;
-        let range = option_ok_or(ui.selection(marked),"selection missing")?;
-        test.equal(editing.selected(range),mid);
-        let replaced = ui.step(marked,ui.typing("λ"))?;
-        test.equal(f.value(ui.model(replaced),"name")?,before+"λ"+after);
-        test.equal(f.value(ui.model(full),"name")?,before+mid+after);
-        ok(())
-    })
+    ok(())
 }
 
 fn test_ui_replacement_and_cursor_bounds() -> result<unit> {
@@ -303,8 +328,8 @@ fn test_ui_replacement_and_cursor_bounds() -> result<unit> {
 }
 
 fn test_ui_keyboard_navigation() -> result<unit> {
-    let initial = ui_fixture()?;
     trials(|n| {
+        let initial = ui_fixture()?;
         let order = ["name", "notify", "level", "mode", "count", "memo", "help", "cancel", "ok"];
         let mut p = ui.step(initial, ui.key(ui.Key::Tab))?;
         let mut index = 0;
@@ -616,8 +641,8 @@ fn test_ui_wrapped_selection() -> result<unit> {
 }
 
 fn test_ui_keyboard_edits() -> result<unit> {
-    let initial = ui_fixture()?;
     trials(|n| {
+        let initial = ui_fixture()?;
         let a = 1+n%4;
         let b = 1+draw(n,0)%4;
         let one = ui_copies("é",a);
@@ -690,6 +715,28 @@ fn ui_region(ui.View v, text name) -> result<ui.Viewport> {
 }
 
 fn test_ui_nested_clip_and_capture() -> result<unit> {
+    trials(|n| {
+        let outer = ui.view_move(ui_nested()?, "deck", 40, 60)?;
+        let view = ui.view_move(outer, "strip", 40, 20)?;
+        test.equal(ui.placements(view)[0].visible, l.Rect(34, 50, 81, 20));
+        let x = draw(n,0)%81;
+        let y = draw(n,1)%20;
+        let event = ui.pointer(34+x,50+y,true,true,false);
+        let local = option_ok_or(ui.view_target(view,event),"cropped slider")?;
+        test.equal((local.x,local.y),(40+x,10+y));
+        let grabbed = ui.view_step(view,event)?;
+        test.equal(f.number(ui.model(ui.view_panel(grabbed)),"mix")?,40+x);
+        test.equal(ui.view_scroll(grabbed,34+x,50+y,n%2==0,false,n),grabbed);
+        let end = if n%2==0 { 0 } else { MAX_INT };
+        let done = ui.view_step(grabbed,ui.pointer(end,MAX_INT,false,false,true))?;
+        test.equal(ui.view_captured(done),false);
+        test.equal(ui.action(ui.view_panel(done)),none::<text>());
+        test.equal(ui.hovered(ui.view_panel(done)),none::<text>());
+        // The cropped slider starts six units left of screen zero.
+        test.equal(f.number(ui.model(ui.view_panel(done)),"mix")?,if end==0 { 6 } else { 120 });
+        test.equal(ui.view_hit(view,115,50+y),none::<text>());
+        ok(())
+    })?;
     let start = ui_nested()?;
     let controls = ui.placements(start);
     test.equal(list_len(controls), 3);
@@ -723,25 +770,41 @@ fn test_ui_nested_clip_and_capture() -> result<unit> {
     let hold = ui.view_step(start, ui.pointer(31, 42, true, true, false))?;
     let miss = ui.view_step(hold, ui.pointer(31, 70, false, false, true))?;
     test.equal(ui.action(ui.view_panel(miss)), none());
-    trials(|n| {
-        let x = draw(n,0)%81;
-        let y = draw(n,1)%20;
-        let event = ui.pointer(34+x,50+y,true,true,false);
-        let local = option_ok_or(ui.view_target(view,event),"cropped slider")?;
-        test.equal((local.x,local.y),(40+x,10+y));
-        let grabbed = ui.view_step(view,event)?;
-        test.equal(f.number(ui.model(ui.view_panel(grabbed)),"mix")?,40+x);
-        let end = if n%2==0 { 0 } else { MAX_INT };
-        let done = ui.view_step(grabbed,ui.pointer(end,MAX_INT,false,false,true))?;
-        test.equal(ui.view_captured(done),false);
-        // The cropped slider starts six units left of screen zero.
-        test.equal(f.number(ui.model(ui.view_panel(done)),"mix")?,if end==0 { 6 } else { 120 });
-        test.equal(ui.view_hit(view,115,50+y),none::<text>());
-        ok(())
-    })
+    ok(())
 }
 
 fn test_ui_pane_navigation() -> result<unit> {
+    trials(|n| {
+        let start = ui_nested()?;
+        let tab = ui.key(ui.Key::Tab);
+        let clicked = ui.view_step(start,ui.pointer(35+n%8,215,true,false,true))?;
+        test.equal(ui.action(ui.view_panel(clicked)),none::<text>());
+        test.equal(ui.placements(clicked)[0].visible,l.Rect(84,132,86,28));
+        let hidden = ui.view_move(clicked,"strip",0,0)?;
+        test.equal(ui_region(hidden,"strip")?.window,l.Rect(0,0,104,96));
+        test.equal(ui.view_hit(hidden,84,132),none::<text>());
+        let input = ui_copies("東",1+n%3);
+        let typed = ui.view_step(hidden,ui.typing(input))?;
+        let p = ui.view_panel(typed);
+        let same = ui.view_replace(typed,ui.model(p),ui.controls(p),ui_panes())?;
+        test.equal(f.value(ui.model(ui.view_panel(same)),"site")?,input);
+        test.equal(ui.view_hit(same,84,132),some("site"));
+        test.equal(ui_region(same,"strip")?.window,l.Rect(72,162,104,96));
+        test.equal(ui_region(same,"deck")?.window,l.Rect(8,46,140,120));
+        let names = ["site","mix","lamp","top","go"];
+        let from = n%5;
+        let key = names[from];
+        let current = ui.view_focus(start,some(key))?;
+        let mut previous = ui.key(ui.Key::Tab);
+        previous.shift = true;
+        let before = ui.view_step(current,previous)?;
+        test.equal(ui.focused(ui.view_panel(before)),some(names[(from+4)%5]));
+        let restored = ui.view_step(before,tab)?;
+        test.equal(ui.focused(ui.view_panel(restored)),some(key));
+        test.expect(is_err(ui.view_focus(restored,some("absent"+int_text(n)))),"unknown focus target");
+        test.equal(ui.focused(ui.view_panel(start)),none::<text>());
+        ok(())
+    })?;
     let start = ui_nested()?;
     let tab = ui.key(ui.Key::Tab);
     let focus = ui.view_step(start, tab)?;
@@ -776,24 +839,31 @@ fn test_ui_pane_navigation() -> result<unit> {
     let next = ui.view_step(together, tab)?;
     test.equal(ui.focused(ui.view_panel(next)), some("top"));
     test.equal(ui.view_hit(next, 30, 40), some("top"));
-    trials(|n| {
-        let names = ["site","mix","lamp","top","go"];
-        let from = n%5;
-        let key = names[from];
-        let current = ui.view_focus(start,some(key))?;
-        let mut previous = ui.key(ui.Key::Tab);
-        previous.shift = true;
-        let before = ui.view_step(current,previous)?;
-        test.equal(ui.focused(ui.view_panel(before)),some(names[(from+4)%5]));
-        let restored = ui.view_step(before,tab)?;
-        test.equal(ui.focused(ui.view_panel(restored)),some(key));
-        test.expect(is_err(ui.view_focus(restored,some("absent"+int_text(n)))),"unknown focus target");
-        test.equal(ui.focused(ui.view_panel(start)),none::<text>());
-        ok(())
-    })
+    ok(())
 }
 
 fn test_ui_pane_wheel_and_drag() -> result<unit> {
+    trials(|n| {
+        let v = ui_nested()?;
+        let mouse = 40+draw(n,0)%44;
+        let grabbed = ui.view_step(v,ui.pointer(175,mouse,true,true,false))?;
+        test.expect(ui.view_captured(grabbed),"vertical thumb press");
+        test.expect(ui.scrollbars(grabbed)[0].dragging,"thumb not marked");
+        let cancelled = ui.view_step(grabbed,ui.key(ui.Key::Escape))?;
+        test.equal(ui.view_captured(cancelled),false);
+        let page = ui.view_page(cancelled,false,false);
+        let up = ui.view_scroll(page,40,mouse,false,true,MAX_INT);
+        test.equal(ui_region(up,"deck")?.window.y,0);
+        let target = if n%2==0 { MAX_INT } else { 0 };
+        let moved = ui.view_step(grabbed,ui.pointer(n,target,false,true,false))?;
+        let end = if n%2==0 { 210 } else { 0 };
+        test.equal(ui_region(moved,"deck")?.window.y,end);
+        let done = ui.view_step(moved,ui.pointer(n,target,false,false,true))?;
+        test.equal(ui.view_captured(done),false);
+        test.equal(ui_region(done,"deck")?.window.y,end);
+        test.equal(ui_region(v,"deck")?.window.y,0);
+        ok(())
+    })?;
     let v = ui_nested()?;
     let scrolled = ui.view_scroll(v, 93, 127, false, false, 302);
     test.equal(ui_region(scrolled, "strip")?.window.y, 204);
@@ -823,23 +893,41 @@ fn test_ui_pane_wheel_and_drag() -> result<unit> {
     let left = ui.view_step(v, ui.pointer(46, 160, true, true, false))?;
     let right = ui.view_step(left, ui.pointer(~0, 160, false, false, true))?;
     test.equal(ui_region(right, "deck")?.window.x, 140);
-    trials(|n| {
-        let mouse = 40+draw(n,0)%44;
-        let grabbed = ui.view_step(v,ui.pointer(175,mouse,true,true,false))?;
-        test.expect(ui.view_captured(grabbed),"vertical thumb press");
-        let target = if n%2==0 { MAX_INT } else { 0 };
-        let moved = ui.view_step(grabbed,ui.pointer(n,target,false,true,false))?;
-        let end = if n%2==0 { 210 } else { 0 };
-        test.equal(ui_region(moved,"deck")?.window.y,end);
-        let done = ui.view_step(moved,ui.pointer(n,target,false,false,true))?;
-        test.equal(ui.view_captured(done),false);
-        test.equal(ui_region(done,"deck")?.window.y,end);
-        test.equal(ui_region(v,"deck")?.window.y,0);
-        ok(())
-    })
+    ok(())
 }
 
 fn test_ui_pane_reject_invalid_trees() -> result<unit> {
+    trials(|n| {
+        let v = ui_nested()?;
+        test.expect(is_err(ui.view_move(v,"absent"+int_text(n),n,n)),"unknown pane");
+        let empty = ui.panel(f.create(list<f.Field>())?,list<ui.Control>())?;
+        let width = 32 + n % 100;
+        let height = 32 + draw(n, 1) % 100;
+        let x = draw(n, 2) % 1000;
+        let y = draw(n, 3) % 1000;
+        let size = l.Size(width, height);
+        let first = ui.Pane("left", "", l.Rect(x, y, width, height), size, list<text>());
+        let next = l.Rect(x + width, y, width, height);
+        let second = ui.Pane("right", "", next, size, list<text>());
+        let valid = ui.view(empty, [first, second])?;
+        test.equal(ui_region(valid, "right")?.window, l.Rect(0, 0, width, height));
+        test.equal(ui.view_panel(valid),empty);
+        test.equal(list_len(ui.scrollbars(valid)),0);
+        for bad_x in [x, x + width - 1, MAX_INT - width + 1] {
+            let mut overlap = second;
+            overlap.bounds = l.Rect(bad_x, y, width, height);
+            test.expect(is_err(ui.view(empty, [first, overlap])), "overlap or overflow");
+        }
+        let mut nested = second;
+        nested.parent = "left";
+        nested.bounds = l.Rect(0, 0, width, height);
+        test.expect(is_ok(ui.view(empty, [first, nested])), "child exactly fits");
+        nested.bounds = l.Rect(0, 1, width, height);
+        test.expect(is_err(ui.view(empty, [first, nested])), "child exceeds bottom");
+        nested.parent = "right";
+        test.expect(is_err(ui.view(empty, [first, nested])), "self parent");
+        ok(())
+    })?;
     let v = ui_nested()?;
     let p = ui.view_panel(v);
     let tree = ui_panes();
@@ -880,51 +968,26 @@ fn test_ui_pane_reject_invalid_trees() -> result<unit> {
     let b = ui.Pane("b", "", l.Rect(109, 109, 10, 10), l.Size(10, 10), list<text>());
     test.equal(is_err(ui.view(empty, [a, b])), true);
     test.equal(ui_region(ui.view(empty, [a])?, "a")?.window, l.Rect(0, 0, 88, 88));
-    trials(|n| {
-        let width = 32 + n % 100;
-        let height = 32 + draw(n, 1) % 100;
-        let x = draw(n, 2) % 1000;
-        let y = draw(n, 3) % 1000;
-        let size = l.Size(width, height);
-        let first = ui.Pane("left", "", l.Rect(x, y, width, height), size, list<text>());
-        let next = l.Rect(x + width, y, width, height);
-        let second = ui.Pane("right", "", next, size, list<text>());
-        let valid = ui.view(empty, [first, second])?;
-        test.equal(ui_region(valid, "right")?.window, l.Rect(0, 0, width, height));
-        for bad_x in [x, x + width - 1, MAX_INT - width + 1] {
-            let mut overlap = second;
-            overlap.bounds = l.Rect(bad_x, y, width, height);
-            test.expect(is_err(ui.view(empty, [first, overlap])), "overlap or overflow");
-        }
-        let mut nested = second;
-        nested.parent = "left";
-        nested.bounds = l.Rect(0, 0, width, height);
-        test.expect(is_ok(ui.view(empty, [first, nested])), "child exactly fits");
-        nested.bounds = l.Rect(0, 1, width, height);
-        test.expect(is_err(ui.view(empty, [first, nested])), "child exceeds bottom");
-        nested.parent = "right";
-        test.expect(is_err(ui.view(empty, [first, nested])), "self parent");
-        ok(())
-    })
+    ok(())
 }
 
 fn test_ui_pane_full_integer_extent() -> result<unit> {
-    let item = ui.button("end", "End", l.Rect(~0 - 17, ~0 - 20, 17, 20));
-    let panel = ui.panel(f.create(list<f.Field>())?, [item])?;
-    let root = ui.Pane("area", "", l.Rect(~0 - 100, ~0 - 90, 100, 90), l.Size(~0, ~0), ["end"]);
-    let v = ui.view_focus(ui.view(panel, [root])?, some("end"))?;
-    test.equal(ui_region(v, "area")?.window, l.Rect(~0 - 88, ~0 - 78, 88, 78));
-    test.equal(ui.placements(v)[0].visible, l.Rect(~0 - 29, ~0 - 32, 17, 20));
-    test.equal(ui.view_hit(v, ~0 - 13, ~0 - 13), some("end"));
-    test.equal(ui.view_hit(v, ~0 - 12, ~0 - 13), none());
-    let step = ui.view_step(v, ui.pointer(~0 - 14, ~0 - 14, true, false, true))?;
-    test.equal(ui.action(ui.view_panel(step)), some("end"));
-    let bar = ui.scrollbars(v)[0];
-    test.equal(bar.thumb, some(l.Rect(~0 - 12, ~0 - 24, 12, 12)));
-    let down = ui.view_step(v, ui.pointer(~0 - 2, ~0 - 18, true, true, false))?;
-    let low = ui.view_step(down, ui.pointer(0, 0, false, false, true))?;
-    test.equal(ui_region(low, "area")?.window.y, 0);
     trials(|n| {
+        let item = ui.button("end", "End", l.Rect(~0 - 17, ~0 - 20, 17, 20));
+        let panel = ui.panel(f.create(list<f.Field>())?, [item])?;
+        let root = ui.Pane("area", "", l.Rect(~0 - 100, ~0 - 90, 100, 90), l.Size(~0, ~0), ["end"]);
+        let v = ui.view_focus(ui.view(panel, [root])?, some("end"))?;
+        test.equal(ui_region(v, "area")?.window, l.Rect(~0 - 88, ~0 - 78, 88, 78));
+        test.equal(ui.placements(v)[0].visible, l.Rect(~0 - 29, ~0 - 32, 17, 20));
+        test.equal(ui.view_hit(v, ~0 - 13, ~0 - 13), some("end"));
+        test.equal(ui.view_hit(v, ~0 - 12, ~0 - 13), none());
+        let step = ui.view_step(v, ui.pointer(~0 - 14, ~0 - 14, true, false, true))?;
+        test.equal(ui.action(ui.view_panel(step)), some("end"));
+        let bar = ui.scrollbars(v)[0];
+        test.equal(bar.thumb, some(l.Rect(~0 - 12, ~0 - 24, 12, 12)));
+        let down = ui.view_step(v, ui.pointer(~0 - 2, ~0 - 18, true, true, false))?;
+        let low = ui.view_step(down, ui.pointer(0, 0, false, false, true))?;
+        test.equal(ui_region(low, "area")?.window.y, 0);
         let dx = n%32;
         let dy = draw(n,1)%36;
         let x = MAX_INT-dx;
@@ -973,8 +1036,8 @@ fn test_ui_pane_local_projection() -> result<unit> {
 }
 
 fn test_ui_scroll_transfer() -> result<unit> {
-    let v = ui_nested()?;
     trials(|n| {
+        let v = ui_nested()?;
         let horizontal = (n&1) == 0;
         let room = if horizontal { 136 } else { 204 };
         let outer = if horizontal { 140 } else { 210 };
@@ -1032,8 +1095,8 @@ fn test_ui_scroll_transfer() -> result<unit> {
 }
 
 fn test_ui_slider_inset() -> result<unit> {
-    let v = ui_nested()?;
     trials(|n| {
+        let v = ui_nested()?;
         let inset = n%60;
         let x = draw(n,1)%96;
         let click = ui.pointer(74+x,121,true,false,true);
@@ -1156,6 +1219,28 @@ fn ui_active(ui.Desktop d) -> result<text> {
 }
 
 fn test_ui_dialog_focus_and_close() -> result<unit> {
+    trials(|n| {
+        let field = ui.dispatch(ui_desktop()?,ui.key(ui.Key::Tab),0)?;
+        let root = ui.dispatch(field,ui.typing("!"),1)?;
+        let menu = ui.open_menu(root,l.Rect(6,25,34,18),120,ui_commands(),none())?;
+        let escape = ui.key(ui.Key::Escape);
+        let d = ui.dispatch(menu,escape,n)?;
+        test.equal(ui.focused(ui_window(d)),some("name"));
+        test.equal(is_some(ui.popup(d)),false);
+        let v = ui.view(ui_fixture()?,list<ui.Pane>())?;
+        let label = "doc"+int_text(n);
+        let value = ui_copies("λ",1+draw(n,1)%12);
+        let opened = ui.push_dialog(d,label,v)?;
+        let changed = ui.dispatch(opened,ui.typing(value),n)?;
+        let dismissed = if n%2==0 { ui.dispatch(changed,escape,n)? } else { ui.close_dialog(changed)? };
+        let ended = option_ok_or(ui.closed(dismissed),"missing closed layer")?;
+        test.equal(ended.name,label);
+        test.equal(f.value(ui.model(ui.view_panel(ended.view)),"name")?,value);
+        test.equal(f.value(ui.model(ui_window(dismissed)),"name")?,"!");
+        test.equal(list_len(ui.layers(dismissed)),1);
+        test.equal(ui.front(changed).name,label);
+        ok(())
+    })?;
     let mut d = ui.dispatch(ui_desktop()?,ui.key(ui.Key::Tab),0)?;
     d = ui.dispatch(d,ui.typing("Résumé"),1)?;
     d = ui.dispatch(d,ui.key(ui.Key::All),2)?;
@@ -1186,23 +1271,32 @@ fn test_ui_dialog_focus_and_close() -> result<unit> {
     test.equal(f.value(ui.model(ui_window(d)),"name")?,"!");
     test.equal(is_none(ui.closed(d)),true);
     test.equal(is_err(ui.close_dialog(d)),true);
-    trials(|n| {
-        let label = "doc"+int_text(n);
-        let value = ui_copies("λ",1+draw(n,1)%12);
-        let opened = ui.push_dialog(d,label,v)?;
-        let changed = ui.dispatch(opened,ui.typing(value),n)?;
-        let dismissed = if n%2==0 { ui.dispatch(changed,escape,n)? } else { ui.close_dialog(changed)? };
-        let ended = option_ok_or(ui.closed(dismissed),"missing closed layer")?;
-        test.equal(ended.name,label);
-        test.equal(f.value(ui.model(ui.view_panel(ended.view)),"name")?,value);
-        test.equal(f.value(ui.model(ui_window(dismissed)),"name")?,"!");
-        test.equal(list_len(ui.layers(dismissed)),1);
-        test.equal(ui.front(changed).name,label);
-        ok(())
-    })
+    ok(())
 }
 
 fn test_ui_menu_keyboard() -> result<unit> {
+    trials(|n| {
+        let d = ui_desktop()?;
+        let indices = [0,2,3,4];
+        let commands = ui_commands();
+        let pos = n%4;
+        let current = commands[indices[pos]];
+        let opened = ui.open_menu(d,l.Rect(5,10,50,18),100,commands,some(current.name))?;
+        let tracked = ui.dispatch(opened,ui.pointer(6,29,false,false,false),n)?;
+        let named = ui.dispatch(tracked,ui.typing("écr"),n)?;
+        test.equal(ui_active(named)?,"file");
+        let reverse = draw(n,0)%2==0;
+        let move = if reverse { ui.Key::Up } else { ui.Key::Down };
+        let step = if reverse { 3 } else { 1 };
+        let next = commands[indices[(pos+step)%4]];
+        let moved = ui.dispatch(opened,ui.key(move),n)?;
+        test.equal(ui_active(moved)?,next.name);
+        let chosen = ui.dispatch(moved,ui.key(ui.Key::Enter),n)?;
+        test.equal(ui.chosen(chosen),some(next));
+        test.equal(is_some(ui.popup(chosen)),false);
+        test.equal(ui_active(opened)?,current.name);
+        ok(())
+    })?;
     let d = ui_desktop()?;
     let mut m = ui.open_menu(d,l.Rect(153,120,7,20),120,ui_commands(),some("hold"))?;
     test.equal(ui_popup(m)?.bounds,l.Rect(40,20,120,100));
@@ -1241,27 +1335,31 @@ fn test_ui_menu_keyboard() -> result<unit> {
     test.equal(is_none(ui.popup(m)),true);
     m = ui.dispatch(m,ui.key(ui.Key::Idle),12)?;
     test.equal(is_none(ui.chosen(m)),true);
-    trials(|n| {
-        let indices = [0,2,3,4];
-        let commands = ui_commands();
-        let pos = n%4;
-        let current = commands[indices[pos]];
-        let opened = ui.open_menu(d,l.Rect(5,10,50,18),100,commands,some(current.name))?;
-        let reverse = draw(n,0)%2==0;
-        let move = if reverse { ui.Key::Up } else { ui.Key::Down };
-        let step = if reverse { 3 } else { 1 };
-        let next = commands[indices[(pos+step)%4]];
-        let moved = ui.dispatch(opened,ui.key(move),n)?;
-        test.equal(ui_active(moved)?,next.name);
-        let chosen = ui.dispatch(moved,ui.key(ui.Key::Enter),n)?;
-        test.equal(ui.chosen(chosen),some(next));
-        test.equal(is_some(ui.popup(chosen)),false);
-        test.equal(ui_active(opened)?,current.name);
-        ok(())
-    })
+    ok(())
 }
 
 fn test_ui_menu_capture() -> result<unit> {
+    trials(|n| {
+        let d = ui_desktop()?;
+        let m = ui.open_menu(d,l.Rect(9,0,70,10),90,ui_commands(),some("cut"))?;
+        let index = [0,2,3,4][n%4];
+        let px = 9+draw(n,0)%90;
+        let py = 10+index*20+draw(n,1)%20;
+        let pick = ui.pointer(px,py,true,true,false);
+        test.expect(is_none(ui.desktop_target(m,pick)),"popup leaked a target");
+        let held = ui.dispatch(m,pick,n)?;
+        let closed = ui.dispatch(held,ui.key(ui.Key::Escape),n)?;
+        test.equal(is_some(ui.popup(closed)),false);
+        test.equal(ui.focused(ui_window(closed)),none::<text>());
+        test.equal(ui.chosen(held),none::<ui.Command>());
+        let release = ui.pointer(px,py,false,false,true);
+        let complete = ui.dispatch(held,release,n)?;
+        test.equal(ui.chosen(complete),some(ui_commands()[index]));
+        let cancelled = ui.dispatch(ui.cancel(held),release,n)?;
+        test.equal(ui.chosen(cancelled),none::<ui.Command>());
+        test.equal(ui.action(ui_window(cancelled)),none::<text>());
+        ok(())
+    })?;
     let d = ui_desktop()?;
     let m = ui.open_menu(d,l.Rect(9,0,70,10),90,ui_commands(),some("cut"))?;
     let outside = ui.pointer(14,145,true,false,true);
@@ -1286,23 +1384,34 @@ fn test_ui_menu_capture() -> result<unit> {
     let tab = ui.dispatch(over,ui.key(ui.Key::Tab),7)?;
     test.equal(ui.focused(ui_window(tab)),some("cancel"));
     test.equal(is_none(ui.popup(tab)),true);
-    trials(|n| {
-        let index = [0,2,3,4][n%4];
-        let px = 9+draw(n,0)%90;
-        let py = 10+index*20+draw(n,1)%20;
-        let held = ui.dispatch(m,ui.pointer(px,py,true,true,false),n)?;
-        test.equal(ui.chosen(held),none::<ui.Command>());
-        let release = ui.pointer(px,py,false,false,true);
-        let complete = ui.dispatch(held,release,n)?;
-        test.equal(ui.chosen(complete),some(ui_commands()[index]));
-        let cancelled = ui.dispatch(ui.cancel(held),release,n)?;
-        test.equal(ui.chosen(cancelled),none::<ui.Command>());
-        test.equal(ui.action(ui_window(cancelled)),none::<text>());
-        ok(())
-    })
+    ok(())
 }
 
 fn test_ui_choice_menu() -> result<unit> {
+    trials(|n| {
+        let d = ui_desktop()?;
+        let width = 1+draw(n,0)%500;
+        let tap = ui.pointer(10+n%101,70+draw(n,1)%20,true,false,true);
+        let tapped = ui.dispatch(d,tap,n)?;
+        test.equal(ui_popup(tapped)?.field,some("mode"));
+        test.equal(ui.focused(ui_window(tapped)),some("mode"));
+        let panel = ui_window(d);
+        let blocked = f.enable(ui.model(panel),"mode",false)?;
+        let view = ui.view_replace(ui.front(d).view,blocked,ui.controls(panel),list<ui.Pane>())?;
+        test.expect(is_err(ui.open_choices(ui.set_front(d,view),"mode",width)),"disabled choice");
+        let opened = ui.open_choices(d,"mode",width)?;
+        let bounds = ui_popup(opened)?.bounds;
+        test.expect(bounds.width>=1 && bounds.width<=160 && bounds.x<=160-bounds.width,"choice width");
+        let k = if n%2==0 { ui.Key::Home } else { ui.Key::End };
+        let moved = ui.dispatch(opened,ui.key(k),n)?;
+        let saved = ui.dispatch(moved,ui.key(ui.Key::Enter),n)?;
+        let expected = if n%2==0 { "a" } else { "b" };
+        test.equal(f.value(ui.model(ui_window(saved)),"mode")?,expected);
+        let cancelled = ui.dispatch(moved,ui.key(ui.Key::Escape),n)?;
+        test.equal(f.value(ui.model(ui_window(cancelled)),"mode")?,"");
+        test.equal(is_some(ui.chosen(cancelled)),false);
+        ok(())
+    })?;
     let d = ui_desktop()?;
     let pos = ui.pointer(19,81,true,true,false);
     let press = ui.dispatch(d,pos,0)?;
@@ -1334,24 +1443,36 @@ fn test_ui_choice_menu() -> result<unit> {
     let disabled = f.enable(ui.model(p),"mode",false)?;
     let v = ui.view_replace(ui.front(d).view,disabled,ui.controls(p),list<ui.Pane>())?;
     test.equal(is_err(ui.open_choices(ui.set_front(d,v),"mode",100)),true);
-    trials(|n| {
-        let width = 1+draw(n,0)%500;
-        let opened = ui.open_choices(d,"mode",width)?;
-        let bounds = ui_popup(opened)?.bounds;
-        test.expect(bounds.width>=1 && bounds.width<=160 && bounds.x<=160-bounds.width,"choice width");
-        let k = if n%2==0 { ui.Key::Home } else { ui.Key::End };
-        let moved = ui.dispatch(opened,ui.key(k),n)?;
-        let saved = ui.dispatch(moved,ui.key(ui.Key::Enter),n)?;
-        let expected = if n%2==0 { "a" } else { "b" };
-        test.equal(f.value(ui.model(ui_window(saved)),"mode")?,expected);
-        let cancelled = ui.dispatch(moved,ui.key(ui.Key::Escape),n)?;
-        test.equal(f.value(ui.model(ui_window(cancelled)),"mode")?,"");
-        test.equal(is_some(ui.chosen(cancelled)),false);
-        ok(())
-    })
+    ok(())
 }
 
 fn test_ui_menu_edges() -> result<unit> {
+    trials(|n| {
+        let d = ui_desktop()?;
+        let nested = ui_nested()?;
+        let moved = ui.view_move(nested,"deck",n,draw(n,2))?;
+        test.equal(ui.view_bounds(moved),ui.view_bounds(nested));
+        let width = 2+draw(n,0)%96;
+        let height = 20+draw(n,1)%96;
+        let left = MAX_INT-width;
+        let top = MAX_INT-height;
+        let viewport = ui.desktop_resize(d,l.Rect(left,top,width,height),10)?;
+        let anchor = l.Rect(MAX_INT-1,MAX_INT-1,1,1);
+        let drop = ui.open_menu(viewport,anchor,width+1,ui_commands(),none())?;
+        let frame = ui_popup(drop)?.bounds;
+        let page = ui.desktop_page(drop,false,n%2==0);
+        let scroll = ui.desktop_scroll(page,frame.x,frame.y,false,n%2!=0,n);
+        let clicked = ui.dispatch(scroll,ui.pointer(0,0,true,false,true),n)?;
+        let dismissed = ui.dispatch(scroll,ui.key(ui.Key::Escape),n)?;
+        test.equal(ui.chosen(clicked),none::<ui.Command>());
+        test.equal(ui.chosen(dismissed),none::<ui.Command>());
+        test.equal(is_some(ui.popup(dismissed)),false);
+        test.equal((frame.x,frame.width),(left,width));
+        test.expect(frame.y>=top && frame.height<=height && frame.y<=MAX_INT-frame.height,"menu below desktop");
+        test.expect(is_err(ui.open_menu(viewport,l.Rect(MAX_INT-1,top,2,1),width,ui_commands(),none())),
+                    "anchor beyond coordinate limit");
+        ok(())
+    })?;
     let d = ui_desktop()?;
     test.equal(ui.view_bounds(ui.front(d).view),some(l.Rect(10,10,101,150)));
     let empty = ui.view(ui.panel(f.create(list<f.Field>())?,list<ui.Control>())?,list<ui.Pane>())?;
@@ -1388,24 +1509,31 @@ fn test_ui_menu_edges() -> result<unit> {
     test.equal(ui_active(ui.dispatch(unavailable,ui.key(ui.Key::Down),0)?)?,"");
     let last = ui.dispatch(unavailable,ui.key(ui.Key::Space),1)?;
     test.equal(is_some(ui.popup(last)) && is_none(ui.chosen(last)),true);
-    trials(|n| {
-        let width = 2+draw(n,0)%96;
-        let height = 20+draw(n,1)%96;
-        let left = MAX_INT-width;
-        let top = MAX_INT-height;
-        let viewport = ui.desktop_resize(d,l.Rect(left,top,width,height),10)?;
-        let anchor = l.Rect(MAX_INT-1,MAX_INT-1,1,1);
-        let drop = ui.open_menu(viewport,anchor,width+1,ui_commands(),none())?;
-        let frame = ui_popup(drop)?.bounds;
-        test.equal((frame.x,frame.width),(left,width));
-        test.expect(frame.y>=top && frame.height<=height && frame.y<=MAX_INT-frame.height,"menu below desktop");
-        test.expect(is_err(ui.open_menu(viewport,l.Rect(MAX_INT-1,top,2,1),width,ui_commands(),none())),
-                    "anchor beyond coordinate limit");
-        ok(())
-    })
+    ok(())
 }
 
 fn test_ui_desktop_limits() -> result<unit> {
+    trials(|n| {
+        let d = ui_desktop()?;
+        let flat = l.Rect(n,0,0,10);
+        test.expect(is_err(ui.desktop_resize(d,flat,10)),"empty desktop");
+        let item = ui_commands()[n%5];
+        test.expect(is_err(ui.open_menu(d,l.Rect(1,1,3,4),80,[item,item],none())),"duplicate command");
+        let v = ui.front(d).view;
+        let mut stack = d;
+        for i in 0..15 { stack = ui.push_dialog(stack,f"dialog-{i}",v)?; }
+        let id = draw(n,0)%15;
+        test.expect(is_err(ui.push_dialog(stack,"dialog-"+int_text(id),v)),"duplicate dialog in stack");
+        let label = "last"+int_text(n);
+        let maximum = ui.push_dialog(stack,label,v)?;
+        test.equal(list_len(ui.layers(maximum)),17);
+        test.equal(ui.front(maximum).name,label);
+        test.expect(is_err(ui.push_dialog(maximum,label+"x",v)),"seventeenth dialog");
+        let back = ui.close_dialog(maximum)?;
+        test.equal(ui.front(back).name,"dialog-14");
+        test.equal(option_ok_or(ui.closed(back),"missing dialog")?.name,label);
+        ok(())
+    })?;
     let d = ui_desktop()?;
     let b = l.Rect(0,0,30,0);
     let item = ui_commands()[0];
@@ -1425,24 +1553,12 @@ fn test_ui_desktop_limits() -> result<unit> {
     let pop = ui.close_dialog(stack)?;
     test.equal(is_err(ui.push_dialog(pop,"dialog-0",v)),true);
     test.equal(list_len(ui.layers(pop)),16);
-    trials(|n| {
-        let id = draw(n,0)%15;
-        test.expect(is_err(ui.push_dialog(pop,"dialog-"+int_text(id),v)),"duplicate dialog in stack");
-        let label = "last"+int_text(n);
-        let maximum = ui.push_dialog(pop,label,v)?;
-        test.equal(list_len(ui.layers(maximum)),17);
-        test.equal(ui.front(maximum).name,label);
-        test.expect(is_err(ui.push_dialog(maximum,label+"x",v)),"seventeenth dialog");
-        let back = ui.close_dialog(maximum)?;
-        test.equal(ui.front(back).name,"dialog-14");
-        test.equal(option_ok_or(ui.closed(back),"missing dialog")?.name,label);
-        ok(())
-    })
+    ok(())
 }
 
 fn test_ui_menu_position_and_routing() -> result<unit> {
-    let fixture = ui_desktop()?;
     trials(|n| {
+        let fixture = ui_desktop()?;
         let rows = 1 + draw(n,1)%51;
         let width = 1 + draw(n,2)%120;
         let height = rows + draw(n,3)%370;
@@ -1480,6 +1596,28 @@ fn test_ui_menu_position_and_routing() -> result<unit> {
 }
 
 fn test_ui_desktop_slider_and_cancel() -> result<unit> {
+    trials(|n| {
+        let d = ui_desktop()?;
+        let gap = n%50;
+        let y = 50+draw(n,1)%20;
+        let pressed = ui.pointer(10+gap,y,true,true,false);
+        let target = option_ok_or(ui.desktop_target(d,pressed),"slider missing")?;
+        test.equal((target.item.name,target.x,target.y),("level",gap,y-50));
+        let active = ui.dispatch_inset(d,pressed,n,gap)?;
+        test.equal(f.number(ui.model(ui_window(active)),"level")?,0);
+        let lift = ui.pointer(110-gap,y,false,false,true);
+        let released = ui.dispatch_inset(active,lift,n,gap)?;
+        let aborted_drag = ui.dispatch_inset(ui.cancel(active),lift,n,gap)?;
+        test.equal(f.number(ui.model(ui_window(released)),"level")?,100);
+        test.equal(f.number(ui.model(ui_window(aborted_drag)),"level")?,0);
+        test.equal(ui.captured(ui_window(released)),none::<text>());
+        let opened = ui.open_menu(released,l.Rect(1,1,3,4),80,ui_commands(),none())?;
+        let cancelled = ui.cancel(opened);
+        test.expect(is_none(ui.popup(cancelled)) && is_none(ui.chosen(cancelled)),"cancelled menu");
+        test.equal(ui.focused(ui_window(cancelled)),some("level"));
+        test.expect(is_err(ui.dispatch_inset(d,pressed,n,50+draw(n,2)%100)),"slider inset consumes track");
+        ok(())
+    })?;
     let d = ui_desktop()?;
     let point = ui.pointer(19,60,true,true,false);
     let hit = option_ok_or(ui.desktop_target(d,point),"missing slider")?;
@@ -1500,21 +1638,7 @@ fn test_ui_desktop_slider_and_cancel() -> result<unit> {
     let aborted = ui.cancel(opened);
     test.equal(is_none(ui.popup(aborted)) && is_none(ui.chosen(aborted)),true);
     test.equal(ui.focused(ui_window(aborted)),some("level"));
-    trials(|n| {
-        let gap = n%50;
-        let y = 50+draw(n,1)%20;
-        let pressed = ui.pointer(10+gap,y,true,true,false);
-        let active = ui.dispatch_inset(d,pressed,n,gap)?;
-        test.equal(f.number(ui.model(ui_window(active)),"level")?,0);
-        let lift = ui.pointer(110-gap,y,false,false,true);
-        let released = ui.dispatch_inset(active,lift,n,gap)?;
-        let aborted_drag = ui.dispatch_inset(ui.cancel(active),lift,n,gap)?;
-        test.equal(f.number(ui.model(ui_window(released)),"level")?,100);
-        test.equal(f.number(ui.model(ui_window(aborted_drag)),"level")?,0);
-        test.equal(ui.captured(ui_window(released)),none::<text>());
-        test.expect(is_err(ui.dispatch_inset(d,pressed,n,50+draw(n,2)%100)),"slider inset consumes track");
-        ok(())
-    })
+    ok(())
 }
 
 fn test_ui_modal_stack() -> result<unit> {
@@ -1574,10 +1698,10 @@ fn test_ui_modal_stack() -> result<unit> {
 }
 
 fn test_ui_menu_input_limits() -> result<unit> {
-    let d = ui_desktop()?;
-    let anchor = l.Rect(10,10,24,12);
-    let commands = ui_commands();
     trials(|n| {
+        let d = ui_desktop()?;
+        let anchor = l.Rect(10,10,24,12);
+        let commands = ui_commands();
         let open = ui.open_menu(d,anchor,80,commands,some("open"))?;
         let from = if n%2 == 0 { MAX_INT-701 } else { 1000 };
         let c = ui.dispatch(open,ui.typing("C"),from)?;
@@ -1628,9 +1752,9 @@ fn test_ui_menu_input_limits() -> result<unit> {
 // Tab must dismiss the modal menu before interpreting the pointer
 // release. Only a clean Tab event reaches the underlying controls.
 fn test_ui_menu_tab_order() -> result<unit> {
-    let names = ["name","notify","level","mode","count","memo","help","cancel","ok"];
-    let initial = ui.view(ui_fixture()?,list<ui.Pane>())?;
     trials(|n| {
+        let names = ["name","notify","level","mode","count","memo","help","cancel","ok"];
+        let initial = ui.view(ui_fixture()?,list<ui.Pane>())?;
         let index = n%list_len(names);
         let reverse = (n/list_len(names))%2==1;
         let step = if reverse { list_len(names)-1 } else { 1 };

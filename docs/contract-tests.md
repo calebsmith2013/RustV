@@ -4145,7 +4145,10 @@ including when the pen moves from right to left.
 The [panel trials](../tests/contracts/stdlib/ui.rv) drive keyboard and
 pointer events without a display. They check that disabled controls
 block clicks, lost capture cancels an action, and a selection still
-indexes Unicode scalars after wrapping or replacing the form.
+indexes Unicode scalars after wrapping or replacing the form. Type
+into a focused field while it is out of view. After replacing the panel,
+check the field contents and hit target as well as the scroll positions
+of both panes.
 The [input trials](../tests/contracts/stdlib/ui_input.rv) disable a held
 button and enable it again before release. Check that a fresh press is
 required and that a disabled default submit ignores Enter. The
