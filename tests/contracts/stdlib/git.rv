@@ -3740,6 +3740,62 @@ fn test_git_pack_catalog() -> result<unit> {
     })
 }
 
+fn test_git_header_window() -> result<unit> {
+    trials(|n| {
+        let key = encoding.bytes(text.repeat("a",20));
+        let tail = 1+n%1000;
+        let raw = bytes.concat(hex"7801",encoding.bytes(text.repeat("x",2046+tail)));
+        let length = bytes.len(raw);
+        let header = encoding.bytes("blob "+int_text(n)+"\0");
+        let read = |limit| some(raw[..limit]);
+        let initial = raw[..1024];
+        let enough = |wire| if bytes.len(wire)==length { some(header) } else { none::<bytes>() };
+        test.equal(_header_window(initial,length,read,enough),some(header));
+        test.equal(_header_window(initial,length-1,read,enough),none::<bytes>());
+        test.equal(_header_window(b"x",length,read,enough),none::<bytes>());
+        test.equal(_header_window(initial,length,|k| none(),enough),none::<bytes>());
+        let source_header = |d,f,limit| some(if limit<length { raw[..limit] } else { raw });
+        test.equal(_loose_size(key,source_header,enough),some((3,n)));
+        test.equal(_delta_size(hex"ffffffffffffffffff01",0,~0),some((~0,10)));
+        test.equal(_delta_size(hex"ffffffffffffffffff02",0,~0),none::<(int,int)>());
+        test.equal(_delta_size(hex"80808080808080808000",0,~0),none::<(int,int)>());
+        ok(())
+    })
+}
+
+fn test_git_object_lookup() -> result<unit> {
+    trials(|n| {
+        let id = encoding.bytes(text.repeat("Z",20));
+        let hexid = encoding.hex(id);
+        let miss = |i| none::<int>();
+        let yes = |i| true;
+        let direct = _object_lookup(id,true,|| none(),|i| some(n),yes);
+        test.equal(direct,_ObjectRead::Found(n));
+        let slot = n%19+1;
+        let mut order = list<int>();
+        let got = _object_lookup(id,false,|| some(20),|i| {
+            push(order,i);
+            if i==slot { return some(n); }
+            none::<int>()
+        },|i| false);
+        test.equal(got,_ObjectRead::Found(n));
+        test.equal(order,[for i in 0..slot+1 { i }]);
+        let zero = hex"0000000000000000000000000000000000000000";
+        test.equal(_object_lookup(zero,true,|| none(),|i| some(n),yes),
+            _ObjectRead::Missing("odb: cannot read object: null OID cannot exist"));
+        test.equal(_object_lookup(id,true,|| none(),miss,yes),
+            _ObjectRead::Unreadable("cannot read alternate object directories"));
+        test.equal(_object_lookup(id,false,|| some(1),miss,|i| i==0),
+            _ObjectRead::Unreadable("cannot verify Git object ("+hexid+")"));
+        for header in [false,true] {
+            let what = if header { "cannot read header for" } else { "no match for id" };
+            test.equal(_object_lookup(id,header,|| some(0),miss,yes),
+                _ObjectRead::Missing("object not found - "+what+" ("+hexid+")"));
+        }
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

@@ -208,9 +208,10 @@ fn _packed_identity(int kind, bytes data, bytes id, fn(bytes,bytes) -> text dige
 fn _delta_size(bytes data, mut int at, int limit) -> option<(int,int)> {
     let mut length = 0;
     let mut shift = 0;
-    while at<buf.len(data) && shift<=57 {
+    while at<buf.len(data) && shift<=63 {
         let c = byte_at(data,at);
         at+=1;
+        if shift==63 && c!=1 { return none(); }
         length=length | ((c&127)<<shift);
         if length>limit { return none(); }
         if c<128 { return some((length,at)); }
@@ -272,7 +273,7 @@ fn _pack_location(_PackIndex table, int offset, int limit, fn(int,int) -> option
                   fn(int,int) -> option<bytes> pack) -> option<(int,int,int,int)> {
     if offset<12 || offset>=table.end { return none(); }
     let left = table.end-offset;
-    let head = pack(offset,if left<9 { left } else { 9 })?;
+    let head = pack(offset,if left<10 { left } else { 10 })?;
     let (kind,size,start) = _pack_header(head,limit)?;
     if start>=left { return none(); }
     let mut at = offset+start;
@@ -294,16 +295,16 @@ fn _pack_location(_PackIndex table, int offset, int limit, fn(int,int) -> option
 }
 
 // Only the requested delta's two size fields need decompression.
-// The base links supply its kind. Stop on cycles and cap the number
-// of links just as for full object reads.
+// The base links supply its kind. An offset can be visited once
+// and there cannot be more distinct bases than indexed objects.
 fn _packed_size(_PackIndex table, bytes id, fn(int,int) -> option<bytes> index,
                 fn(int,int) -> option<bytes> pack,
                 fn(bytes) -> option<bytes> prefix) -> option<(int,int)> {
     let mut offset = _pack_offset(table,id,index)?;
     let mut seen = set<int>();
     let mut length = none::<int>();
-    let limit = 0x0fffffffffffffff;
-    for depth in 0..65 {
+    let limit = ~0;
+    for depth in 0..table.count+1 {
         if !set_insert(seen,offset) { return none(); }
         let (kind,size,at,base) = _pack_location(table,offset,limit,index,pack)?;
         if base==0 { return some((kind,option_unwrap_or(length,size))); }
@@ -311,7 +312,7 @@ fn _packed_size(_PackIndex table, bytes id, fn(int,int) -> option<bytes> index,
             let available = table.end-at;
             let wire = pack(at,if available<1024 { available } else { 1024 })?;
             if !_git_zlib_header(wire) { return none(); }
-            let header = prefix(wire)?;
+            let header = _header_window(wire,available,|count| pack(at,count),prefix)?;
             let (original,next) = _delta_size(header,0,limit)?;
             let (result_size,end) = _delta_size(header,next,limit)?;
             if end>size { return none(); }

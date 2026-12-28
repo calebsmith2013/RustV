@@ -509,12 +509,33 @@ fn header_prefix(Arc<[u8]> data) -> option<Arc<[u8]>> {
 }
 
 impl ObjectStore {
+    // Distinguish a complete miss from a malformed or inaccessible
+    // object. Check the index without loading a body or a delta chain.
+    fn absent(&self, Oid id) -> bool {
+        let key = Arc::<[u8]>::from(id.as_bytes());
+        let hex = rustv::rv_commit(key.clone());
+        let loose = self.objects.join(&hex[..2]).join(&hex[2..]);
+        match loose.symlink_metadata() {
+            err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            _ => return false,
+        }
+        let files = self.pack_inventory();
+        if !files.catalog.p_complete { return false; }
+        let contains = rustv::rv__pack_match(files.catalog.clone(), |i, path| {
+            files.visit(i, path, |pack| {
+                rustv::rv__pack_offset(pack.table.clone(), key.clone(),
+                    |at, size| pack_range(&pack.index, at, size)).map(|_| true)
+            }).unwrap_or_else(|| some(true))
+        });
+        contains.is_none()
+    }
+
     // Return only metadata. Payload consumers always use read_object.
     fn header(&self, Oid id) -> option<(usize, ffi::git_object_t)> {
         let key = Arc::<[u8]>::from(id.as_bytes());
         let loose = rustv::rv__loose_size(key.clone(), |dir, name, limit| {
             let path = self.objects.join(dir).join(name);
-            if !path.symlink_metadata().ok()?.is_file() { return none(); }
+            if !path.metadata().ok()?.is_file() { return none(); }
             let file = std::fs::File::open(path).ok()?;
             let mut packed = Vec::new();
             crate::io::read_prefix(file, limit, &mut packed).ok()?;
@@ -593,19 +614,36 @@ impl Database<'_> {
         ok(object)
     }
 
+    // A repack can invalidate a cached path during a long traversal.
+    // Reopen the inventory once when a previous read populated it.
+    fn lookup<T: Clone>(&self, Oid id, bool header, impl Fn(&ObjectStore) -> option<T> read)
+            -> result<T, Error> {
+        use rustv::rv__ObjectRead as Outcome;
+        let probe = |db: &Database<'_>| {
+            let store = |index| {
+                if index == 0 { return some(&db.primary); }
+                db.alternates()?.get(index as usize - 1)
+            };
+            rustv::rv__object_lookup(Arc::from(id.as_bytes()), header,
+                || db.alternates().map(|dirs| len(dirs) as int),
+                |i| read(store(i)?),
+                |i| store(i).is_some_and(|dir| dir.absent(id)))
+        };
+        let cached = self.primary.packs.get().is_some();
+        let mut answer = probe(self);
+        if cached && !matches!(answer, Outcome::v_Found(_)) {
+            answer = probe(&self.repository.odb());
+        }
+        match answer {
+            Outcome::v_Found(value) => ok(value),
+            Outcome::v_Missing(detail) => err(Error { code: ffi::GIT_ENOTFOUND as c_int, domain: 9, detail }),
+            Outcome::v_Unreadable(detail) => err(Error { code: -1, domain: 9, detail }),
+        }
+    }
+
     // Read the length and type without allocating the object's contents.
     pub(super) fn read_header(&self, Oid id) -> result<(usize, ffi::git_object_t), Error> {
-        if let some(value) = self.primary.header(id) { return ok(value); }
-        if let some(stores) = self.alternates() {
-            for store in stores {
-                if let some(value) = store.header(id) { return ok(value); }
-            }
-        }
-        let fallback = self.provider()?;
-        let mut size = 0;
-        let mut kind = ffi::GIT_OBJECT_INVALID;
-        check(unsafe { ffi::git_odb_read_header(&mut size, &mut kind, fallback.raw, &id.raw()) })?;
-        ok((size, kind))
+        self.lookup(id, true, |store| store.header(id))
     }
 }
 

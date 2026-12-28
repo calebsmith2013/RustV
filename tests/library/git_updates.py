@@ -553,6 +553,24 @@ def exercise(app, work):
         result = subprocess.check_output([app, "blob", oid], cwd=loose, env=env, timeout=30)
         assert result == body.hex().encode(), oid
 
+    # The first compressed input window can contain only empty stored
+    # blocks. A size query still stops after decoding a header prefix.
+    padded = b"pad"
+    image = b"blob 3\0" + padded
+    key = hashlib.sha1(image).hexdigest()
+    path = loose / ".git/objects" / key[:2] / key[2:]
+    path.parent.mkdir(exist_ok=True)
+    wire = zlib.compress(image)
+    delayed = wire[:2] + b"\x00\x00\x00\xff\xff" * 900 + wire[2:]
+    assert zlib.decompress(delayed) == image
+    path.write_bytes(delayed)
+    assert blob_size(loose, key) == b"3"
+    missing = "1234567890" * 4
+    assert b"cannot read header for (" + missing.encode() + b")" in blob_size(loose, missing)
+    assert b"null OID cannot exist" in blob_size(loose, "0" * 40)
+    path.write_bytes(b"broken header")
+    assert b"cannot verify Git object" in blob_size(loose, key)
+
     # Each compressed header advertises its own history limit. Test
     # complete reads and header-only queries on the same object path.
     body = original * 12

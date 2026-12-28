@@ -83,6 +83,50 @@ fn _loose_binary(bytes wire, int limit) -> option<(int,int,int)> {
     some((kind,size,at))
 }
 
+// A stream may contain empty DEFLATE blocks before the first header
+// byte. Start with one KiB and retry only if more input is available.
+// Never allocate using a length claimed by the object.
+fn _header_window(mut bytes wire, int available, fn(int) -> option<bytes> read,
+                  fn(bytes) -> option<bytes> prefix) -> option<bytes> {
+    let mut window = 1024;
+    loop {
+        if let some(data) = prefix(wire) { return some(data); }
+        if buf.len(wire)<window || window>=available { return none(); }
+        let extra = available-window;
+        window+=if extra<window { extra } else { window };
+        wire=read(window)?;
+    }
+}
+
+// Only a complete inventory justifies a missing-object result. An
+// existing object that failed to decode must still block operations
+// such as checkout cleanup.
+eq enum _ObjectRead<T> { Found(T), Missing(text), Unreadable(text) }
+
+// Ask for alternates only on a primary miss. Recheck the stores for
+// unreadable entries only after exhausting every possible good copy.
+fn _object_lookup<T>(bytes id, bool header, fn() -> option<int> alternates,
+                     mut fn(int) -> option<T> read, fn(int) -> bool absent) -> _ObjectRead<T> {
+    if id==hex"0000000000000000000000000000000000000000" {
+        return _ObjectRead::Missing("odb: cannot read object: null OID cannot exist");
+    }
+    if let some(value) = read(0) { return _ObjectRead::Found(value); }
+    let some(count) = alternates() else {
+        return _ObjectRead::Unreadable("cannot read alternate object directories");
+    };
+    for i in 0..count {
+        if let some(value) = read(i+1) { return _ObjectRead::Found(value); }
+    }
+    let key = encoding.hex(id);
+    for i in 0..count+1 {
+        if !absent(i) {
+            return _ObjectRead::Unreadable("cannot verify Git object ("+key+")");
+        }
+    }
+    let detail = if header { "cannot read header for" } else { "no match for id" };
+    _ObjectRead::Missing("object not found - "+detail+" ("+key+")")
+}
+
 // Read just the binary header or a short compressed prefix. Leave
 // payload validation to full reads.
 fn _loose_size(bytes id, fn(text,text,int) -> option<bytes> open,
@@ -90,8 +134,10 @@ fn _loose_size(bytes id, fn(text,text,int) -> option<bytes> open,
     if buf.len(id)!=20 { return none(); }
     let hex = encoding.hex(id);
     let wire = open(hex[..2],hex[2..],1024)?;
-    let (kind,size,at) = if _git_zlib_header(wire) { _loose_fields(prefix(wire)?)? }
-        else { _loose_binary(wire,~0)? };
+    let (kind,size,at) = if _git_zlib_header(wire) {
+        let data = _header_window(wire,~0,|size| open(hex[..2],hex[2..],size),prefix)?;
+        _loose_fields(data)?
+    } else { _loose_binary(wire,~0)? };
     some((kind,size))
 }
 
