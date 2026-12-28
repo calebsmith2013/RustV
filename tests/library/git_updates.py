@@ -270,6 +270,14 @@ def exercise(app, work):
         index.write_bytes(before[:-1] + bytes([before[-1] ^ 1]))
         assert read("-", "plain", 3) == b"-"
         index.write_bytes(before)
+    # Preserve the distinction between a bare key and an empty value.
+    local_config = objects / ".git/config"
+    config_bytes = local_config.read_bytes()
+    for setting, enabled in (("", True), (" =", False), (" = YES", True), (" = Off", False),
+                             (" = -1", True), (" = 0x10", True), (" = 0k", False), (" = 2M", True)):
+        local_config.write_bytes(config_bytes + f"\n[core]\nignorecase{setting}\n".encode())
+        assert read("-", "PLAIN", 3) == ("=�A\0".encode() if enabled else b"-"), setting
+    local_config.write_bytes(config_bytes)
     git(objects, "config", "core.ignorecase", "true")
     assert read("-", "PLAIN", 3) == "=�A\0".encode()
     git(objects, "update-index", "--no-skip-worktree", "plain")

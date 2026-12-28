@@ -5,26 +5,6 @@ pub(super) type References<'r> = Handle<'r, ffi::git_reference_iterator>;
 pub(super) type Transaction<'r> = Handle<'r, ffi::git_transaction>;
 pub(super) type Config<'r> = Handle<'r, ffi::git_config>;
 
-struct Buffer {
-    ffi::git_buf buf,
-}
-
-impl Drop for Buffer {
-    // Dispose an engine-owned buffer even when conversion to text fails.
-    fn drop(&mut self) {
-        unsafe { ffi::git_buf_dispose(&mut self.buf); }
-    }
-}
-
-// The callback writes to an initially empty git_buf. Copy only initialized
-// bytes, even for a value with an embedded NUL or an invalid branch name.
-fn read_buffer(impl FnOnce(*mut ffi::git_buf) -> c_int load) -> result<list<u8>, Error> {
-    let mut data = Buffer { buf: ffi::git_buf { ptr: ptr::null_mut(), reserved: 0, size: 0 } };
-    check(load(&mut data.buf))?;
-    if data.buf.size == 0 { return ok(Vec::new()); }
-    ok(unsafe { slice::from_raw_parts(data.buf.ptr.cast(), data.buf.size) }.to_vec())
-}
-
 impl Repository {
     // Resolve HEAD, preserving unborn-branch errors.
     pub(super) fn head(&self) -> result<Reference<'_>, Error> {
@@ -236,10 +216,28 @@ impl Config<'_> {
         unsafe { owned(ffi::git_config_free, |out| ffi::git_config_open_ondisk(out, file.as_ptr())) }
     }
 
-    // Copy the raw value before the provider releases its temporary.
-    fn get_bytes(&self, &str key) -> result<list<u8>, Error> {
+    // Copy the value while the entry is owned. A null value means a
+    // bare key. An absent key instead produces a lookup error.
+    fn value(&self, &str key) -> result<option<list<u8>>, Error> {
         let key = string(key)?;
-        read_buffer(|out| unsafe { ffi::git_config_get_string_buf(out, self.raw, key.as_ptr()) })
+        let entry = unsafe { owned(ffi::git_config_entry_free, |out| {
+            ffi::git_config_get_entry(out, self.raw, key.as_ptr())
+        })? };
+        let raw = unsafe { (*entry.raw).value };
+        ok((!raw.is_null()).then(|| unsafe { CStr::from_ptr(raw) }.to_bytes().to_vec()))
+    }
+
+    // String settings, including raw branch names, treat bare keys as empty.
+    fn get_bytes(&self, &str key) -> result<list<u8>, Error> {
+        ok(self.value(key)?.unwrap_or_default())
+    }
+
+    // The index compares bytes exactly when the policy cannot be read.
+    fn ignore_case(&self) -> bool {
+        match self.value("core.ignorecase") {
+            ok(value) => rustv::rv__config_enabled(value.map(Arc::from)),
+            err(_) => false,
+        }
     }
 
     // Text settings must be valid UTF-8.

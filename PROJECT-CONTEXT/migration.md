@@ -93,7 +93,9 @@ system headers when changing the library version. Use the driver only after
 `initialize()` checks the version and thread support. Preserve the engine's
 process-wide lifetime as workers can still hold references at shutdown.
 Both providers read the index through `core/git/git_index.rv`. The system
-driver reads `core.ignorecase` from libgit2 and needs no index-entry ABI.
+driver copies the raw value from a `git_config_entry`. RustV interprets
+`core.ignorecase`, distinguishing a bare key from an empty value and
+accepting numeric booleans. No index-entry ABI is needed.
 Keep the private DEFLATE re-export available to the two Git providers.
 Command and service builds without Git share `feature="full"` and must
 also build with `-Dwarnings`.

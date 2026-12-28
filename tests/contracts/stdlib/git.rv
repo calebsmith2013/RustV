@@ -3259,3 +3259,23 @@ fn test_git_status_head() -> result<unit> {
         ok(())
     })
 }
+
+fn test_git_config_booleans() -> result<unit> {
+    trials(|n| {
+        let value = int_text(n%1023+1);
+        test.expect(_config_enabled(none()),"bare key");
+        test.expect(!_config_enabled(some(hex"ff")),"invalid text");
+        test.expect(_config_nonzero(value),"positive decimal");
+        test.expect(!_config_nonzero("0"),"numeric zero");
+        for yes in ["true","YES","On","  01","\t-2","+7","0x7f","-0XFF","07K","2m","1g",
+                    "-2G","2147483647","-2147483648",value,"+"+value+"K","-"+value+"M"] {
+            test.expect(_config_enabled(some(encoding.bytes(yes))),"disabled "+yes);
+        }
+        for no in ["","OFF","fALse","No","0","0m","-0x0","0X","0009","123 "," yes","TRUE ",
+                   " ","+","-","1kb","x1","1xx","09","1a","0x1z","G","2g","2147483648",
+                   "-2147483649","9223372036854775808","-9223372036854775809",value+"!"] {
+            test.expect(!_config_enabled(some(encoding.bytes(no))),"enabled "+no);
+        }
+        ok(())
+    })
+}

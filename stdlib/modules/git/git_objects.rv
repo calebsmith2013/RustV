@@ -293,10 +293,7 @@ impl Repository {
         let data = self.index_bytes().ok()??;
         let path = tree_path(path).ok()?;
         let config = self.config().ok()?;
-        let key = string("core.ignorecase").ok()?;
-        let mut flag = 0;
-        let code = unsafe { ffi::git_config_get_bool(&mut flag, config.raw, key.as_ptr()) };
-        let insensitive = code == 0 && flag != 0;
+        let insensitive = config.ignore_case();
         rustv::rv__index_lookup(data.clone(), Arc::from(path.as_bytes()), insensitive,
             |end| object_digest(&data, end)).ok()?
     }

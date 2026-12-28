@@ -88,10 +88,13 @@ pub struct git_error {
 #[repr(C)]
 pub struct git_oid { pub [u8;GIT_OID_SHA1_SIZE] id }
 #[repr(C)]
-pub struct git_buf {
-    pub *mut c_char ptr,
-    pub usize reserved,
-    pub usize size,
+pub struct git_config_entry {
+    pub *const c_char name,
+    pub *const c_char value,
+    pub *const c_char backend_type,
+    pub *const c_char origin_path,
+    pub c_uint include_depth,
+    pub c_int level,
 }
 #[repr(C)]
 pub struct git_strarray {
@@ -241,8 +244,8 @@ const _: () = {
     assert!(size_of::<git_error>()==16 && align_of::<git_error>()==8);
     assert!(offset_of!(git_error,klass)==8);
     assert!(size_of::<git_oid>()==20 && align_of::<git_oid>()==1);
-    assert!(size_of::<git_buf>()==24 && align_of::<git_buf>()==8);
-    assert!(offset_of!(git_buf,size)==16);
+    assert!(size_of::<git_config_entry>()==40 && align_of::<git_config_entry>()==8);
+    assert!(offset_of!(git_config_entry,value)==8 && offset_of!(git_config_entry,level)==36);
     assert!(size_of::<git_strarray>()==16 && align_of::<git_strarray>()==8);
     assert!(offset_of!(git_strarray,count)==8);
     assert!(size_of::<git_remote_head>()==64 && align_of::<git_remote_head>()==8);
@@ -283,8 +286,6 @@ const _: () = {
 
 #[link(name = "libgit2.so.1.9", kind = "dylib", modifiers = "+verbatim")]
 unsafe extern "C" {
-    // Release an engine-allocated buffer and reset its fields.
-    pub fn git_buf_dispose(*mut git_buf buffer);
     // Initialize a complete checkout configuration for the requested version.
     pub fn git_checkout_init_options(*mut git_checkout_options opts, c_uint version) -> c_int;
     // Apply a tree or tree-like object under the supplied checkout policy.
@@ -297,10 +298,10 @@ unsafe extern "C" {
     pub fn git_clone_init_options(*mut git_clone_options opts, c_uint version) -> c_int;
     // Release the owned config handle.
     pub fn git_config_free(*mut git_config cfg);
-    // Read the repository's case-matching policy as a C boolean.
-    pub fn git_config_get_bool(*mut c_int out, *const git_config cfg, *const c_char name) -> c_int;
-    // Copy a configuration string into an owned buffer.
-    pub fn git_config_get_string_buf(*mut git_buf out, *const git_config cfg, *const c_char name) -> c_int;
+    // Read an entry without collapsing a bare key into an empty value.
+    pub fn git_config_get_entry(*mut *mut git_config_entry out, *const git_config cfg, *const c_char name) -> c_int;
+    // Release the entry and its string storage.
+    pub fn git_config_entry_free(*mut git_config_entry entry);
     // Open one configuration file without loading other levels.
     pub fn git_config_open_ondisk(*mut *mut git_config out, *const c_char path) -> c_int;
     // Ask the engine for an SSH agent credential.
