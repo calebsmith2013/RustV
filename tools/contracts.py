@@ -1181,6 +1181,21 @@ def git_fixture(root):
         '[core]\n\tbare = false\n[remote "origin"]\n\turl = ../history.git\n', encoding="ascii")
     (checkout / "untracked").write_bytes(b"local\n")
 
+    # Keep the two-entry HEAD and the checkout histories unchanged. Return
+    # a separate commit for the snapshot reader, with raw bytes as stored.
+    samples = [
+        ("empty", b""),
+        ("invalid", b"\x80\xbf\xc0\xff"),
+        ("overlong", b"\xe0\x80\x80\xed\xa0\x80"),
+        ("partial", b"\xe2\x82X\xf0\x9f\x8c"),
+        ("plain", b"\r\n\xe2\x82\xac"),
+        ("🌍", b"A\xf0\x9f\x8c\x8d\0B"),
+    ]
+    files = b"".join(b"100644 " + name.encode("utf-8") + b"\0" + store("blob", data)
+                     for name, data in samples)
+    directory = store("tree", files)
+    return revision(store("tree", "40000 雪\0".encode("utf-8") + directory), "Byte samples").hex()
+
 
 def eeprom_directory(suites, fallback):
     # Verifying each simulated byte requires a separate file commit.
@@ -1374,7 +1389,7 @@ def run_batch(suites, args, measurement=None, root=ROOT):
                 contract_engines.install(display)
                 env["RUSTV_CONTRACT_DISPLAY"] = str(display)
         if any(suite["name"] == "stdlib.git" for suite in suites):
-            git_fixture(work / "history.git")
+            env["RUSTV_CONTRACT_GIT_TEXT"] = git_fixture(work / "history.git")
             env["RUSTV_CONTRACT_GIT"] = str(work / "history.git")
             env["RUSTV_CONTRACT_CHECKOUT"] = str(work / "dirty-checkout")
             env["RUSTV_CONTRACT_FORWARD"] = str(work / "forward-checkout")

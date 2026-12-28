@@ -3691,6 +3691,18 @@ immutable functions. Run `python3 tools/contracts.py stdlib.git --stage 2 --case
 In the two-row conflict fixture, the second row needs a complete 14-byte
 report before its index lookup can run.
 
+In `test_tree_borrowed_ranges` end an exact 20-byte ID at `MAX_INT`.
+Replay inputs 0 through 19 for each short ID. The callbacks check the
+boundaries of the header, name and ID separately. Keep the byte samples
+from `git_fixture` in a detached commit so the checkout and mirror tests
+retain their two-file history. `test_git_snapshot_bytes` checks both
+paths through the SDK's lossy decoder and the raw blob byte limit.
+
+Replay `python3 tools/contracts.py stdlib.git --stage 2 --replay 18446744073709551614`.
+This unsigned input cannot be used directly as the magnitude of a negative
+signed timestamp. Check its rejection and reduce the magnitude only for
+the valid commit sample in `test_commit_header_reader`.
+
 The SDK exercises the real tree reader and
 rejects malformed revisions before invoking an engine. Keep the public
 calls in `test_git_workspace_refusals` and `test_git_local_fast_forward`

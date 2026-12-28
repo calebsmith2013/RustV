@@ -134,6 +134,55 @@ fn test_tree_cursor() -> result<unit> {
     })
 }
 
+fn test_tree_borrowed_ranges() -> result<unit> {
+    trials(|n| {
+        let filename = if n%2==0 { encoding.bytes("snow 雪") } else { hex"ff" };
+        let expected = if n%2==0 { some("snow 雪") } else { none() };
+        let mode = b"100644 ";
+        let name = bytes.len(mode);
+        let nul = name+bytes.len(filename);
+        let oid = sample_bytes(n,20);
+        let prefix = bytes.concat(bytes.concat(mode,filename),b"\0");
+        // Position the record so an exact ID ends at the greatest offset.
+        // The three readers must each stay within their own slice.
+        let start = MAX_INT-(nul+21);
+        let read = |i| {
+            test.expect(i>=start && i<=start+nul,"read outside the tree header");
+            bytes.index(prefix,i-start)
+        };
+        let decode = |a,b| {
+            test.equal((a,b),(start+name,start+nul));
+            let ok(value) = encoding.text(prefix[a-start..b-start]) else { return none(); };
+            some(value)
+        };
+        let copy = |a,b| {
+            test.equal((a,b),(start+nul+1,MAX_INT));
+            oid
+        };
+        let some((child,end)) = _tree_record(start,MAX_INT,read,decode,copy)? else {
+            return err("exact tree record was lost");
+        };
+        test.equal((end,child.name,child.oid),(MAX_INT,expected,oid));
+        test.equal((child.directory,child.mode),(false,0o100644));
+        let kept = n%20;
+        let short = _tree_record(start,start+nul+1+kept,read,
+            |a,b| { test.expect(false,"decoded a truncated record"); none() },
+            |a,b| { test.expect(false,"copied a short ID"); b"" });
+        let err(issue) = short else { return err("short tree record accepted"); };
+        test.equal(issue,_tree_error("can't parse OID"));
+        // A later incomplete entry invalidates an earlier match, before
+        // the object ID callback can return it to the path walker.
+        let row = bytes.concat(prefix,oid);
+        let both = bytes.concat(row,row);
+        let cut = 2*bytes.len(row)-(20-kept);
+        let bad = _tree_member(cut,|i| bytes.index(both,i),
+            |a,b| both[a..b]==filename,
+            |a,b| { test.expect(false,"copied before checking the tail"); b"" });
+        test.expect(is_none(bad),"matched before checking the tail");
+        ok(())
+    })
+}
+
 fn test_tree_object_limits() -> result<unit> {
     _validate_tree(true,0,|i| 0)?;
     test.equal(_tree_error("can't parse filemode"),"failed to parse tree: can't parse filemode; class=Tree (14)");
@@ -1145,6 +1194,30 @@ fn test_read_object_ids_and_bounds() -> result<unit> {
     })
 }
 
+fn test_git_snapshot_bytes() -> result<unit> {
+    let some(root) = env.path("RUSTV_CONTRACT_GIT") else { return err("missing Git fixture"); };
+    let some(revision) = env.get("RUSTV_CONTRACT_GIT_TEXT") else { return err("missing byte samples"); };
+    // The limit counts original blob bytes. Decoding may expand each
+    // invalid byte to a three-byte replacement character.
+    let samples = [("empty",0,""),("invalid",4,"����"),("overlong",6,"������"),
+                   ("partial",6,"�X�"),("plain",5,"\r\n€"),("🌍",7,"A🌍\0B")];
+    trials(|n| {
+        let (leaf,size,expected) = samples[n%list_len(samples)];
+        let path = "雪/"+leaf;
+        for limit in [size,size+1,n] {
+            let actual = git.snapshot_text(root,some(revision),path,limit);
+            let wanted = if limit<size { none() } else { some(expected) };
+            test.equal(actual,wanted);
+            if let some(value) = actual {
+                test.expect(text.byte_len(value)<=3*size,"replacement output exceeds the byte bound");
+            }
+        }
+        if size>0 { test.equal(git.snapshot_text(root,some(revision),path,size-1),none()); }
+        test.equal(git.snapshot_text(root,some(revision),path+"/missing",MAX_INT),none());
+        ok(())
+    })
+}
+
 fn test_git_object_policy() -> result<unit> {
     trials(|n| {
         let length = 1 + n%40;
@@ -1803,8 +1876,23 @@ fn test_commit_header_reader() -> result<unit> {
         test.expect(is_err(_commit_headers(true,bytes.len(data),|i| byte_at(data,i),some([]))),"graft hid invalid commit");
     }
     trials(|n| {
+        // The input spans all unsigned values. The timestamp is signed,
+        // so only a negative sign admits a magnitude of exactly 2^63.
+        let limit = 1<<63;
+        for (sign,bound) in [("",limit-1),("+",limit-1),("-",limit)] {
+            let raw = sign+int_text(n);
+            let size = text.byte_len(raw);
+            test.equal(_commit_seconds(0,size,|i| {
+                test.expect(i<size,"read past the timestamp");
+                text_byte_at(raw,i)
+            }),n<=bound);
+            for value in [bound-1,bound,bound+1] {
+                let digits = sign+int_text(value);
+                test.equal(_commit_seconds(0,text.byte_len(digits),|i| text_byte_at(digits,i)),value<=bound);
+            }
+        }
         let seconds = if n%3==0 { "+9223372036854775807" }
-            else if n%3==1 { "-9223372036854775808" } else { "-"+int_text(n) };
+            else if n%3==1 { "-9223372036854775808" } else { "-"+int_text(n%limit) };
         test.expect(_commit_seconds(0,text.byte_len(seconds),|i| text_byte_at(seconds,i)),"valid timestamp");
         let hash = text.repeat("0",40-text.byte_len(int_text(n)))+int_text(n);
         let other = encoding.unhex(hash)?;

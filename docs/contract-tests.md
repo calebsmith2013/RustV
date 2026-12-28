@@ -968,6 +968,17 @@ compare 11-, 12- and 13-byte IDs and count symbolic lookups. For a report
 with two one-byte paths, a 13-byte budget must skip the second row's
 conflict query. A 14-byte budget must admit it exactly once.
 
+The tree reader tests also check a 20-byte object ID ending at the
+largest offset. Each shorter ID must fail before the reader copies
+the name or ID. The snapshot tests read files under a Unicode directory.
+For example, four invalid bytes decode to four replacement characters
+occupying twelve UTF-8 bytes. A four-byte limit must admit the file and
+a three-byte limit must reject it.
+
+The commit tests try each sign with the full input and compare acceptance
+against the signed 64-bit range. Only a negative sign may precede the
+magnitude 9,223,372,036,854,775,808.
+
 In `test_mirror_references` each input adds a stale branch to a separate
 bare backup. Mirroring must remove that branch and preserve the source
 commit at both ends, even on a repeated input.
