@@ -631,6 +631,8 @@ toml	Query	-	none
 tracing	Filter	-	eq
 tracing	Span	-	eq
 transformer	Adapter	-	eq
+transformer	Batch	-	eq
+transformer	BatchInfo	-	eq
 transformer	Cache	-	eq
 transformer	Config	-	eq
 transformer	Model	-	eq

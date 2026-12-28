@@ -506,6 +506,45 @@ fn main() -> result<unit> {
 
 Apply scaled dot-product attention. Query and key share their last dimension `d`. Key and value share their sequence length on the preceding axis. Leading batch or head dimensions must match exactly. For each query, divide dot products by `sqrt(d)` and use softmax weights to combine value vectors. Causal mode requires equal sequence lengths and includes the current token. Only one score row is kept at a time. Running time is quadratic for self-attention.
 
+## Attend across cache pages
+
+A decoder can score only the new positions. Here three values occupy two
+pages. The first query sees the first two values. The last sees all three.
+Equal scores give each **token** the same weight.
+
+```rustv playground
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let q = t.filled([2,1],0f64)?;
+    let keys = [t.filled([2,1],0f64)?,t.filled([1,1],0f64)?];
+    let values = [t.create([2,1],[2f64,4f64])?,t.create([1,1],[12f64])?];
+    let context = t.paged_attention(q,keys,values,true)?;
+    for value in t.data(context) { print(f"{value:.0}"); }
+    ok(())
+}
+```
+
+```text
+3
+6
+```
+
+### `tensor.paged_attention`
+
+Pass queries of shape `[..., queries, depth]` and 1 to 4096 chronological
+pairs of key and value tensors. A page holds `[..., rows, depth]` keys and
+`[..., rows, channels]` values. Only `rows` can vary between pages. All
+leading axes must match the query exactly. The output has shape
+`[..., queries, channels]`. The complete key table, complete value table
+and output must each fit the tensor limit of 16,777,216 elements.
+
+Each query uses one softmax across all visible keys. With `causal = true`,
+queries occupy the final positions in the history, including the current
+token. For five keys and two queries, the first sees four keys and the
+second sees five. More queries than keys is an error in this mode. With
+`false`, each query sees every key.
+
 ## Filter an image
 
 A filter can compare neighboring pixels. Here a single channel and one filter produce the horizontal difference at each adjacent pair. Pool the strongest response.

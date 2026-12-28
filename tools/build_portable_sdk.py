@@ -217,12 +217,14 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
             sources.append(ROOT / "core/tensor/tensor_spatial.rv")
             sources.append(ROOT / "core/tensor/tensor_views.rv")
             sources.append(ROOT / "core/tensor/tensor_sparse.rv")
+            sources.append(ROOT / "core/tensor/tensor_attention.rv")
         if name == "autodiff":
             sources.append(ROOT / "core/tensor/autodiff_ops.rv")
             sources.append(ROOT / "core/tensor/autodiff_recurrent.rv")
             sources.append(ROOT / "core/autodiff/autodiff_lora.rv")
         if name == "transformer":
             sources.append(ROOT / "core/transformer/transformer_lora.rv")
+            sources.append(ROOT / "core/transformer/transformer_batch.rv")
         if name == "disk":
             sources.append(ROOT / "core/uefi/disk_tables.rv")
         if name == "fat":

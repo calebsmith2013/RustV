@@ -68,7 +68,7 @@ COMPILER_SOURCES += core/sensors/sensors.rv core/arduino/sensors_trace.rv
 COMPILER_SOURCES += core/decimal/decimal.rv
 COMPILER_SOURCES += core/datagrid/datagrid.rv core/datagrid/datagrid_edits.rv
 COMPILER_SOURCES += core/tokenizer/tokenizer.rv
-COMPILER_SOURCES += core/transformer/transformer.rv core/transformer/transformer_lora.rv
+COMPILER_SOURCES += core/transformer/transformer.rv core/transformer/transformer_lora.rv core/transformer/transformer_batch.rv
 COMPILER_SOURCES += core/http_stream/http_stream.rv core/time/calendar.rv core/time/utc.rv core/http/http_date.rv \
     core/http/http_content.rv core/http/http_response.rv core/http/http_tus.rv
 COMPILER_SOURCES += core/dsp/dsp.rv
@@ -100,7 +100,7 @@ COMPILER_SOURCES += core/layout/layout.rv
 COMPILER_SOURCES += core/forms/forms.rv core/forms/forms_review.rv core/forms/forms_design.rv core/forms/forms_pages.rv core/forms/forms_draft.rv
 COMPILER_SOURCES += core/navigation/navigation.rv
 COMPILER_SOURCES += core/neural/neural.rv
-COMPILER_SOURCES += core/tensor/tensor.rv core/tensor/tensor_quantized.rv core/tensor/tensor_spatial.rv core/tensor/tensor_views.rv core/tensor/tensor_sparse.rv
+COMPILER_SOURCES += core/tensor/tensor.rv core/tensor/tensor_quantized.rv core/tensor/tensor_spatial.rv core/tensor/tensor_views.rv core/tensor/tensor_sparse.rv core/tensor/tensor_attention.rv
 COMPILER_SOURCES += core/numeric/numeric.rv
 COMPILER_SOURCES += core/stats/stats.rv core/stats/stats_series.rv
 COMPILER_SOURCES += core/grid/grid.rv

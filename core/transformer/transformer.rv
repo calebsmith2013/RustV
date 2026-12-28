@@ -249,15 +249,19 @@ fn length(Cache state) -> int { state.used }
 // cache.
 fn logits(Cache state) -> option<tensor.Tensor> { state.scores }
 
-// Append one valid token, returning an updated cache.
-fn push_token(Cache state, int id) -> result<Cache> {
-    let m = state.model;
+// A page contains all decoder layers for the same contiguous token range.
+eq struct _Page(list<tensor.Tensor> keys, list<tensor.Tensor> values);
+
+// Score one token. Previously completed pages are read in order. Only
+// the final page can grow, and a full page is never concatenated again.
+fn _decode_token(_Weights m, int used, int id, list<_Page> pages, bool extend)
+        -> result<(_Page,tensor.Tensor)> {
     let c = m.setup;
-    if state.used >= c.context { return err("decoder context is full"); }
+    if used >= c.context { return err("decoder context is full"); }
     if id >= c.vocabulary { return err("token outside vocabulary"); }
-    if (state.used+1) * c.layers * c.width * 2 > 16777216 { return err("decoder cache is too large"); }
+    if (used+1) * c.layers * c.width * 2 > 16777216 { return err("decoder cache is too large"); }
     let tokens = _row(m,"embedding",id)?;
-    let positions = _row(m,"position",state.used)?;
+    let positions = _row(m,"position",used)?;
     let mut x = tensor.add(tokens,positions)?;
     let mut keys = list<tensor.Tensor>();
     let mut values = list<tensor.Tensor>();
@@ -267,21 +271,41 @@ fn push_token(Cache state, int id) -> result<Cache> {
         let q = _heads(m,y,prefix+"q")?;
         let mut k = _heads(m,y,prefix+"k")?;
         let mut v = _heads(m,y,prefix+"v")?;
-        if state.used != 0 {
-            k = tensor.concat([state.keys[i],k],1)?;
-            v = tensor.concat([state.values[i],v],1)?;
+        let complete = if extend { list_len(pages)-1 } else { list_len(pages) };
+        if extend {
+            k = tensor.concat([pages[complete].keys[i],k],1)?;
+            v = tensor.concat([pages[complete].values[i],v],1)?;
         }
         push(keys,k);
         push(values,v);
         // There are no future positions in the cache.
-        let z = tensor.reshape(tensor.attention(q,k,v,false)?,[1,c.width])?;
+        let context = if complete==0 { tensor.attention(q,k,v,false)? } else {
+            let mut past_keys = list<tensor.Tensor>();
+            let mut past_values = list<tensor.Tensor>();
+            for index in 0..complete {
+                push(past_keys,pages[index].keys[i]);
+                push(past_values,pages[index].values[i]);
+            }
+            push(past_keys,k);
+            push(past_values,v);
+            tensor.paged_attention(q,past_keys,past_values,false)?
+        };
+        let z = tensor.reshape(context,[1,c.width])?;
         let sum = tensor.add(x,_linear(m,z,prefix+"o")?)?;
         let up = _linear(m,tensor.layer_norm(sum,1e-5f64)?,prefix+"up")?;
         let hidden = tensor.map_values(up,|a| math.max64(0f64,a))?;
         x = tensor.add(sum,_linear(m,hidden,prefix+"down")?)?;
     }
     let scores = _linear(m,tensor.layer_norm(x,1e-5f64)?,"projection")?;
-    ok(Cache(m,state.used+1,keys,values,some(tensor.reshape(scores,[c.vocabulary])?)))
+    ok((_Page(keys,values),tensor.reshape(scores,[c.vocabulary])?))
+}
+
+// Append one valid token to the single-sequence contiguous cache.
+fn push_token(Cache state, int id) -> result<Cache> {
+    let mut past = list<_Page>();
+    if state.used!=0 { push(past,_Page(state.keys,state.values)); }
+    let (page,scores) = _decode_token(state.model,state.used,id,past,state.used!=0)?;
+    ok(Cache(state.model,state.used+1,page.keys,page.values,some(scores)))
 }
 
 // Supply a cache, maximum number of new tokens, sampling parameters `k`, `p` and temperature, a

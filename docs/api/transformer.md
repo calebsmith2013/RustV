@@ -246,6 +246,117 @@ Return the latest rank-one vector of scores for the next token, or `none()` for 
 
 Supply a cache, maximum number of new tokens, [sampling parameters](tensor.md#rank-and-sample-classes) `k`, `p` and temperature, a seed and an optional stop token. A positive count requires a prompt. Reserve room for the full count in the context. The returned cache and new token list both include the stop token if reached. Reusing the seed continues draws at the current absolute position.
 
+## Share a prompt between requests
+
+Imagine two requests beginning with the same three words. Process those
+words once, fork the prompt and append each destination. A page holds two
+tokens, so the requests can keep sharing their first page. After the first
+request finishes, the second can spend the freed page on a reply.
+
+```rustv playground
+use std transformer as tf;
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let model = tf.create(tf.Config(7,6,8,2,1,12,0f64),13)?;
+    let (first,a) = tf.batch_open(tf.batch(model,2,3)?,[0,1,2])?;
+    let (pair,b) = tf.batch_fork(first,a)?;
+    print(f"{tf.batch_info(pair).shared} pages shared");
+    let routes = tf.batch_step(pair,[(a,3),(b,4)])?;
+    let info = tf.batch_info(routes);
+    let expected = tf.BatchInfo(2,8,2,3,3,3,1);
+    if info!=expected { return err("unexpected page counts"); }
+    print(f"{info.occupied} in use, {info.shared} shared");
+    let scores = tf.batch_logits(routes,b)?;
+    print(f"{t.size(scores)} choices");
+    let alone = tf.batch_close(routes,a)?;
+    let (next,ids) = tf.batch_sample(alone,[(b,42)],3,0.9f64,0.7f64)?;
+    print(f"{list_len(ids)} generated, {tf.batch_length(next,b)?} in context");
+    let packed = tf.quantized_batch(tf.quantize(model,4,4)?,2,3)?;
+    print(f"{tf.batch_info(packed).allocated} pages before the first prompt");
+    ok(())
+}
+```
+
+```text
+2 pages shared
+3 in use, 1 shared
+7 choices
+1 generated, 5 in context
+0 pages before the first prompt
+```
+
+### `transformer.batch`
+
+Create an empty batch for one model. Choose a page size between one token
+and the context length, and a capacity of 1 to 4096 pages.
+`2 × layers × width × page_size × capacity` must be at most 16,777,216
+key and value elements. Each live request also keeps its own vocabulary
+scores. Keep the returned batch as the current state. Retaining an older
+snapshot keeps its data alive separately.
+
+### `transformer.quantized_batch`
+
+Create the same pool for a four-bit or eight-bit model. The decoder reads
+the packed matrices directly. Key and value pages still use floating point.
+
+### `transformer.batch_open`
+
+Validate and read a nonempty prompt. Return the updated batch and a fresh
+positive sequence ID. Keep at most 256 sequences active. Use each ID with
+the batch that issued it and subsequent states of that batch.
+
+### `transformer.batch_fork`
+
+Return the batch and a new ID sharing a live sequence's prefix and scores.
+A write to a shared partial page copies that page. A full page stays shared
+until all but one owner have closed.
+
+### `transformer.batch_info`
+
+Read live sequence and logical token counts, page size and capacity.
+`allocated` counts all slots created so far, including slots available for
+reuse. `occupied` counts slots with at least one owner and `shared` counts
+those with multiple owners.
+
+### `transformer.BatchInfo`
+
+Describe expected statistics in field order for a comparison or test.
+Pass the sequence count, token count, page size, capacity, allocated,
+occupied and shared page counts. Constructing a report leaves the batch
+unchanged.
+
+### `transformer.batch_length`
+
+Return the number of prompt and continuation tokens for a live sequence.
+
+### `transformer.batch_logits`
+
+Read one score per vocabulary entry for the next token of a live sequence.
+An unknown or closed ID returns an error.
+
+### `transformer.batch_step`
+
+Advance any nonempty subset by one token each. Supply distinct
+`(sequence, token)` pairs. The decoder checks the entire round for valid
+IDs, space in the context and available pages before scoring the requests
+in order. Unlisted sequences keep their positions and scores. On failure
+the original batch remains usable.
+
+### `transformer.batch_sample`
+
+Supply distinct sequences as `(sequence, seed)` pairs followed by
+[the sampling settings](tensor.md#rank-and-sample-classes) `k`, `p` and
+temperature. Return the advanced batch and one generated token ID per
+pair in input order. Each seed uses its sequence's own absolute position,
+so reordering requests leaves each draw unchanged. Check the returned
+tokens for your stop marker before scheduling the next round.
+
+### `transformer.batch_close`
+
+Retire an ID and release its references. The last owner clears the page
+for reuse. Closing the same ID twice is an error.
+
 ## Save and load weights
 
 Save the tokenizer or word list separately. Loading a file reconstructs the architecture and weights. To resume training with the same moments and step count, keep an [optimizer checkpoint](autodiff.md) as well.

@@ -12,6 +12,10 @@ Run `python3 tools/contracts.py stdlib.modbus_gateway --stage 2` for the
 [serial gateway](modbus_gateway.rv). It checks queue limits, client
 isolation, frame boundaries, lost responses and transport recovery.
 
+Use `python3 tools/contracts.py stdlib.paged_decoder --stage 2` to compare
+[paged inference](paged_decoder.rv) with contiguous attention and independent
+decoders. The tests fork requests, cancel them and reuse the released pages.
+
 The [socket tests](socket_io.rv) check that the committed prefix survives
 cancelled and failed reads, partial writes and write shutdown.
 

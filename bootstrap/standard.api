@@ -3050,6 +3050,7 @@ tensor	maximum	result<tensor.Tensor>	tensor.Tensor	int
 tensor	mean	result<tensor.Tensor>	tensor.Tensor	int
 tensor	multiply	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor
 tensor	nonzeros	int	tensor.Sparse
+tensor	paged_attention	result<tensor.Tensor>	tensor.Tensor	list<tensor.Tensor>	list<tensor.Tensor>	bool
 tensor	permute	result<tensor.Tensor>	tensor.Tensor	list<int>
 tensor	pixel_shuffle	result<tensor.Tensor>	tensor.Tensor	int
 tensor	pixel_unshuffle	result<tensor.Tensor>	tensor.Tensor	int
@@ -3262,10 +3263,20 @@ tracing	filter	result<tracing.Filter>	text
 tracing	open	option<text>	tracing.Filter	tracing.Span
 tracing	record	tracing.Span	tracing.Span	text	text
 tracing	span	result<tracing.Span>	int	option<tracing.Span>	text	text	text	int	map<text, text>
+transformer	BatchInfo	transformer.BatchInfo	int	int	int	int	int	int	int
 transformer	Config	transformer.Config	int	int	int	int	int	int	f64
 transformer	adapt	result<transformer.Adapter>	transformer.Plan	transformer.Model	text	list<text>	int	f64	int
 transformer	adapter_steps	int	transformer.Adapter
 transformer	adapter_weights	map<text, tensor.Tensor>	transformer.Adapter
+transformer	batch	result<transformer.Batch>	transformer.Model	int	int
+transformer	batch_close	result<transformer.Batch>	transformer.Batch	int
+transformer	batch_fork	result<(transformer.Batch, int)>	transformer.Batch	int
+transformer	batch_info	transformer.BatchInfo	transformer.Batch
+transformer	batch_length	result<int>	transformer.Batch	int
+transformer	batch_logits	result<tensor.Tensor>	transformer.Batch	int
+transformer	batch_open	result<(transformer.Batch, int)>	transformer.Batch	list<int>
+transformer	batch_sample	result<(transformer.Batch, list<int>)>	transformer.Batch	list<(int, int)>	int	f64	f64
+transformer	batch_step	result<transformer.Batch>	transformer.Batch	list<(int, int)>
 transformer	cache	result<transformer.Cache>	transformer.Model	list<int>
 transformer	checkpoint_adapter	result<bytes>	transformer.Adapter
 transformer	config	transformer.Config	transformer.Model
@@ -3290,6 +3301,7 @@ transformer	predict	result<tensor.Tensor>	transformer.Plan	transformer.Model	ten
 transformer	predict_adapter	result<tensor.Tensor>	transformer.Adapter	tensor.Tensor
 transformer	push_token	result<transformer.Cache>	transformer.Cache	int
 transformer	quantize	result<transformer.QuantizedModel>	transformer.Model	int	int
+transformer	quantized_batch	result<transformer.Batch>	transformer.QuantizedModel	int	int
 transformer	quantized_cache	result<transformer.Cache>	transformer.QuantizedModel	list<int>
 transformer	quantized_config	transformer.Config	transformer.QuantizedModel
 transformer	quantized_weights	map<text, tensor.Quantized>	transformer.QuantizedModel

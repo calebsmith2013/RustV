@@ -144,6 +144,7 @@ check-standard: compiler check-serde-sdk build/rustv0 build/rustv2 build/sdl_sli
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/tensor.rv tests/contracts/stdlib/tensor_quantized.rv tests/contracts/stdlib/spatial.rv tests/contracts/stdlib/neural.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/autodiff.rv tests/contracts/stdlib/recurrent.rv tests/contracts/stdlib/safetensors.rv tests/contracts/stdlib/tokenizer.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/transformer.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/paged_decoder.rv
 	build/rustv1 check --fast examples/ai/ink.rv examples/ai/learn_ink.rv
 	build/rustv1 test examples/ai/ink.rv examples/ai/ink_test.rv
 	build/rustv1 check --fast examples/ai/loupe.rv examples/ai/loupe_samples.rv examples/ai/learn_loupe.rv

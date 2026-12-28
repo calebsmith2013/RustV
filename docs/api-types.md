@@ -1277,6 +1277,14 @@ A reusable computation graph for a configuration, sequence length and selected o
 
 A [decoder tuning session](api/transformer.md#fine-tune-a-decoder) with a fixed base model, a plan and named low-rank factors. Read the factors with `transformer.adapter_weights` and the update count with `transformer.adapter_steps`.
 
+### `transformer.Batch`
+
+One decoder and a bounded pool of key and value pages for [several prompts](api/transformer.md#share-a-prompt-between-requests). Create a batch with `transformer.batch` or `transformer.quantized_batch` and pass the returned state into the next operation.
+
+### `transformer.BatchInfo`
+
+A snapshot from [`transformer.batch_info`](api/transformer.md#share-a-prompt-between-requests). `int sequences` and `int tokens` count live requests and their logical tokens. `int page_size` is in tokens. `int capacity`, `int allocated`, `int occupied` and `int shared` count pages, with each shared page counted once.
+
 ### `transformer.Cache`
 
 A decoder’s saved keys and values for a single prompt. Read the token count with `transformer.length` and the latest scores with `transformer.logits`.

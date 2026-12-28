@@ -91,6 +91,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.parquet_nested": ("parquet",),
     "stdlib.parquet_pages": ("parquet",),
     "stdlib.lora": ("autodiff", "transformer"),
+    "stdlib.paged_decoder": ("tensor", "transformer"),
     "stdlib.quantized": ("tensor", "transformer"),
     "stdlib.raster_farbfeld": ("raster",),
     "stdlib.raster_tga": ("raster",),

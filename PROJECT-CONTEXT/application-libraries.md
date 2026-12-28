@@ -158,6 +158,22 @@ or storage format.
 
 [Flagwatch](../docs/text-models.md#train-and-check-flagwatch) uses a fixed split by assignment before generating prompt variants. Rebuild the fixture with the documented trainer. The bundled F32 file has two known held-out misses. If intentionally retraining, check `examples/ai/flags_test.rv`, the M shortcut and score in `examples/ai/flag_lab.rv`, the guide and the screenshot together. Re-run `examples/ai/flag_lab.json` in Lantern after changes.
 
+### Paged decoding
+
+`core/transformer/transformer_batch.rv` shares the single-token projection
+path with `Cache`. Pool ownership counts belong to one immutable batch state.
+Full pages can stay shared. A partial tail needs one fewer copy when all
+owners advance in one round. Check this before advancing any sequence.
+Sample at the individual sequence position to preserve seeded output across
+reordering and cancellation. Slots can be reused but IDs never repeat along
+a state history. The CPU implementation evaluates the requests in order.
+`core/tensor/tensor_attention.rv` normalizes across the visible prefix of
+all pages so boundaries cannot change the result.
+
+Run `rustv run examples/ai/dispatch.rv` and
+`python3 tools/contracts.py stdlib.paged_decoder stdlib.transformer stdlib.tensor --stage 2 --cases 256`.
+The comparisons use full attention, independent dense caches and packed caches.
+
 ### Low-rank adapters
 
 `core/autodiff/autodiff_lora.rv` rewrites every right-hand product of a

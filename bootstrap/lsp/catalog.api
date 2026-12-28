@@ -3022,6 +3022,7 @@ args	tensor.maximum	x	axis
 args	tensor.mean	x	axis
 args	tensor.multiply	a	b
 args	tensor.nonzeros	matrix
+args	tensor.paged_attention	query	keys	values	causal
 args	tensor.permute	x	axes
 args	tensor.pixel_shuffle	x	factor
 args	tensor.pixel_unshuffle	x	factor
@@ -3251,10 +3252,20 @@ args	tracing.filter	directives
 args	tracing.open	rules	scope
 args	tracing.record	scope	key	value
 args	tracing.span	id	parent	target	level	name	start	fields
+args	transformer.BatchInfo	sequences	tokens	page_size	capacity	allocated	occupied	shared
 args	transformer.Config	vocabulary	context	width	heads	layers	hidden	dropout
 args	transformer.adapt	p	base	identity	targets	rank	alpha	seed
 args	transformer.adapter_steps	adapter
 args	transformer.adapter_weights	adapter
+args	transformer.batch	model	page_size	capacity
+args	transformer.batch_close	state	sequence
+args	transformer.batch_fork	state	sequence
+args	transformer.batch_info	state
+args	transformer.batch_length	state	sequence
+args	transformer.batch_logits	state	sequence
+args	transformer.batch_open	state	prompt
+args	transformer.batch_sample	state	requests	k	p	temperature
+args	transformer.batch_step	state	inputs
 args	transformer.cache	model	prompt
 args	transformer.checkpoint_adapter	adapter
 args	transformer.config	model
@@ -3279,6 +3290,7 @@ args	transformer.predict	p	m	ids
 args	transformer.predict_adapter	adapter	ids
 args	transformer.push_token	state	id
 args	transformer.quantize	model	bits	group
+args	transformer.quantized_batch	model	page_size	capacity
 args	transformer.quantized_cache	model	prompt
 args	transformer.quantized_config	model
 args	transformer.quantized_weights	model

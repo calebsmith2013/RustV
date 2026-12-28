@@ -3415,6 +3415,7 @@ call	tensor.maximum	FPSWB	-
 call	tensor.mean	FPSWB	-
 call	tensor.multiply	FPSWB	-
 call	tensor.nonzeros	FPSWB	-
+call	tensor.paged_attention	FPSWB	-
 call	tensor.permute	FPSWB	-
 call	tensor.pixel_shuffle	FPSWB	-
 call	tensor.pixel_unshuffle	FPSWB	-
@@ -3644,10 +3645,20 @@ call	tracing.filter	FPSWB	-
 call	tracing.open	FPSWB	-
 call	tracing.record	FPSWB	-
 call	tracing.span	FPSWB	-
+call	transformer.BatchInfo	FPSWB	-
 call	transformer.Config	FPSWB	-
 call	transformer.adapt	FPSWB	-
 call	transformer.adapter_steps	FPSWB	-
 call	transformer.adapter_weights	FPSWB	-
+call	transformer.batch	FPSWB	-
+call	transformer.batch_close	FPSWB	-
+call	transformer.batch_fork	FPSWB	-
+call	transformer.batch_info	FPSWB	-
+call	transformer.batch_length	FPSWB	-
+call	transformer.batch_logits	FPSWB	-
+call	transformer.batch_open	FPSWB	-
+call	transformer.batch_sample	FPSWB	-
+call	transformer.batch_step	FPSWB	-
 call	transformer.cache	FPSWB	-
 call	transformer.checkpoint_adapter	FPSWB	-
 call	transformer.config	FPSWB	-
@@ -3672,6 +3683,7 @@ call	transformer.predict	FPSWB	-
 call	transformer.predict_adapter	FPSWB	-
 call	transformer.push_token	FPSWB	-
 call	transformer.quantize	FPSWB	-
+call	transformer.quantized_batch	FPSWB	-
 call	transformer.quantized_cache	FPSWB	-
 call	transformer.quantized_config	FPSWB	-
 call	transformer.quantized_weights	FPSWB	-

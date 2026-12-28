@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A batch owns one model and one bounded pool of key/value pages. A
+// sequence stores its ordered page numbers and its own next-token scores.
+use std tensor;
+use std math;
+use std random;
+
+eq struct _Slot(int owners, _Page data);
+eq struct _Sequence(list<int> slots, int used, option<tensor.Tensor> scores);
+eq struct Batch(private _Weights model, private int page_size, private int capacity,
+    private int last, private list<_Slot> pool, private list<int> free,
+    private map<int,_Sequence> sequences);
+eq struct BatchInfo(int sequences, int tokens, int page_size, int capacity,
+    int allocated, int occupied, int shared);
+
+// Reserve a maximum number of physical pages, allocating on first use.
+// The largest possible K/V table must fit the single-cache element budget.
+fn _batch(_Weights model, int page_size, int capacity) -> result<Batch> {
+    let c = model.setup;
+    if page_size==0 || page_size>c.context || capacity==0 || capacity>4096 {
+        return err("invalid decoder page size or capacity");
+    }
+    if capacity>16777216/(2*c.layers*c.width*page_size) {
+        return err("decoder page pool exceeds 16777216 elements");
+    }
+    ok(Batch(model,page_size,capacity,0,list<_Slot>(),list<int>(),map<int,_Sequence>()))
+}
+
+// Start a paged inference batch with dense weights and no live prompts.
+fn batch(Model model, int page_size, int capacity) -> result<Batch> {
+    _batch(_Weights(model.setup,model.values,map<text,tensor.Quantized>()),page_size,capacity)
+}
+
+// Start a paged batch using packed projections directly.
+fn quantized_batch(QuantizedModel model, int page_size, int capacity) -> result<Batch> {
+    _batch(_Weights(model.setup,map<text,tensor.Tensor>(),model.values),page_size,capacity)
+}
+
+// Count logical tokens once per sequence and occupied pages once per slot.
+// Allocated slots include empty slots available for immediate reuse.
+fn batch_info(Batch state) -> BatchInfo {
+    let mut tokens = 0;
+    let mut shared = 0;
+    for _,line in state.sequences { tokens += line.used; }
+    for slot in state.pool { if slot.owners>1 { shared += 1; } }
+    let allocated = list_len(state.pool);
+    BatchInfo(map_len(state.sequences),tokens,state.page_size,state.capacity,
+        allocated,allocated-list_len(state.free),shared)
+}
+
+// Read one active sequence's prefix length. Closed IDs stay invalid.
+fn batch_length(Batch state, int sequence) -> result<int> {
+    let line = option_ok_or(map_get(state.sequences,sequence),"unknown decoder sequence")?;
+    ok(line.used)
+}
+
+// Read the next-token vector of one live sequence without advancing it.
+fn batch_logits(Batch state, int sequence) -> result<tensor.Tensor> {
+    let line = option_ok_or(map_get(state.sequences,sequence),"unknown decoder sequence")?;
+    option_ok_or(line.scores,"decoder sequence has no prompt")
+}
+
+// Issue a new sequence number without recycling a cancelled request ID.
+fn _next_sequence(Batch state) -> result<int> {
+    if map_len(state.sequences)>=256 { return err("decoder batch already has 256 sequences"); }
+    if state.last==18446744073709551615 { return err("decoder sequence identifiers exhausted"); }
+    ok(state.last+1)
+}
+
+// Append on an exclusively owned tail, split a shared tail or start the
+// next page. Reads of other sequences never see a partially written page.
+fn _advance(mut Batch state, int sequence, int token) -> result<Batch> {
+    let mut line = option_ok_or(map_take(state.sequences,sequence),"unknown decoder sequence")?;
+    let extend = line.used%state.page_size!=0;
+    let mut history = list<_Page>();
+    for index in line.slots { push(history,state.pool[index].data); }
+    let (data,scores) = _decode_token(state.model,line.used,token,history,extend)?;
+    let mut target: option<int> = none();
+    if extend {
+        let tail = option_ok_or(list_pop(line.slots),"missing decoder page")?;
+        let slot = state.pool[tail];
+        if slot.owners==1 { target = some(tail); }
+        else { state.pool[tail] = _Slot(slot.owners-1,slot.data); }
+    }
+    if is_none(target) { target = list_pop(state.free); }
+    let index = option_unwrap_or(target,list_len(state.pool));
+    let updated = _Slot(1,data);
+    if index==list_len(state.pool) {
+        if index==state.capacity { return err("decoder page pool is full"); }
+        push(state.pool,updated);
+    } else { state.pool[index] = updated; }
+    push(line.slots,index);
+    line.used += 1;
+    line.scores = some(scores);
+    put(state.sequences,sequence,line);
+    ok(state)
+}
+
+// Admit a nonempty prompt after checking every ID and the page budget.
+// No caller state changes if any projection or allocation check fails.
+fn batch_open(mut Batch state, list<int> prompt) -> result<(Batch,int)> {
+    let sequence = _next_sequence(state)?;
+    let count = list_len(prompt);
+    if count==0 || count>state.model.setup.context { return err("invalid decoder prompt length"); }
+    let available = state.capacity-list_len(state.pool)+list_len(state.free);
+    if (count+state.page_size-1)/state.page_size>available { return err("decoder page pool is full"); }
+    for id in prompt {
+        if id>=state.model.setup.vocabulary { return err("token outside vocabulary"); }
+    }
+    state.last = sequence;
+    put(state.sequences,sequence,_Sequence(list<int>(),0,none()));
+    for id in prompt { state = _advance(state,sequence,id)?; }
+    ok((state,sequence))
+}
+
+// Share a prefix and its scores with a new sequence. The first diverging
+// append obtains a private tail if the last page is still shared.
+fn batch_fork(mut Batch state, int sequence) -> result<(Batch,int)> {
+    let line = option_ok_or(map_get(state.sequences,sequence),"unknown decoder sequence")?;
+    let next = _next_sequence(state)?;
+    for index in line.slots {
+        let slot = state.pool[index];
+        state.pool[index] = _Slot(slot.owners+1,slot.data);
+    }
+    state.last = next;
+    put(state.sequences,next,line);
+    ok((state,next))
+}
+
+// Release a prompt's references. Drop all tensors when the last owner
+// leaves. Clear the slot before putting its index on the free list.
+fn batch_close(mut Batch state, int sequence) -> result<Batch> {
+    let line = option_ok_or(map_take(state.sequences,sequence),"unknown decoder sequence")?;
+    for index in line.slots {
+        let slot = state.pool[index];
+        if slot.owners==1 {
+            state.pool[index] = _Slot(0,_Page(list<tensor.Tensor>(),list<tensor.Tensor>()));
+            push(state.free,index);
+        } else { state.pool[index] = _Slot(slot.owners-1,slot.data); }
+    }
+    ok(state)
+}
+
+// Check an entire round before running the model. When every owner of
+// a shared partial page advances, the final owner can reuse that page.
+fn _check_round(Batch state, list<(int,int)> inputs, bool tokens) -> result<unit> {
+    if list_len(inputs)==0 || list_len(inputs)>256 { return err("expected 1 to 256 decoder inputs"); }
+    let mut seen = set<int>();
+    let mut writers = map<int,int>();
+    let mut needed = 0;
+    for (sequence,value) in inputs {
+        if set_contains(seen,sequence) { return err("duplicate decoder sequence"); }
+        set_insert(seen,sequence);
+        let line = option_ok_or(map_get(state.sequences,sequence),"unknown decoder sequence")?;
+        if line.used==state.model.setup.context { return err("decoder context is full"); }
+        if tokens && value>=state.model.setup.vocabulary { return err("token outside vocabulary"); }
+        if line.used%state.page_size==0 { needed += 1; }
+        else {
+            let tail = line.slots[list_len(line.slots)-1];
+            let count = option_unwrap_or(map_get(writers,tail),0)+1;
+            put(writers,tail,count);
+            if count<state.pool[tail].owners { needed += 1; }
+        }
+    }
+    if needed>state.capacity-list_len(state.pool)+list_len(state.free) {
+        return err("decoder page pool is full");
+    }
+    ok(())
+}
+
+// Apply one (sequence, token) pair per chosen sequence, as one operation.
+// Unlisted sequences keep their exact scores, length and page references.
+fn batch_step(mut Batch state, list<(int,int)> inputs) -> result<Batch> {
+    _check_round(state,inputs,true)?;
+    for (sequence,id) in inputs { state = _advance(state,sequence,id)?; }
+    ok(state)
+}
+
+// Sample once per (sequence, seed) pair and return IDs in request order.
+// Each draw uses the sequence's own position, independent of scheduling.
+fn batch_sample(mut Batch state, list<(int,int)> requests, int k, f64 p, f64 temperature)
+        -> result<(Batch,list<int>)> {
+    _check_round(state,requests,false)?;
+    let mut ids = list<int>();
+    for (sequence,seed) in requests {
+        let scores = batch_logits(state,sequence)?;
+        let draw = math.widen(random.unit_at(seed,batch_length(state,sequence)?));
+        let id = tensor.sample(scores,k,p,temperature,[draw])?[0];
+        state = _advance(state,sequence,id)?;
+        push(ids,id);
+    }
+    ok((state,ids))
+}

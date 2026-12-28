@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A tiny parcel sorter. Learn the last word of "send this box north"
+// and "send this box south", then serve both routes on three pages.
+use std transformer as tf;
+use std tensor as t;
+use std autodiff as ad;
+
+// The two examples use positions 0 through 3 and predict at position 3.
+// Repetition deliberately teaches just these two routes.
+fn train_sorter() -> result<tf.Model> {
+    let c = tf.Config(7,6,8,2,1,12,0f64);
+    let model = tf.create(c,13)?;
+    let plan = tf.plan(c,4,[3])?;
+    let ids = t.indices([2,4],[0,1,2,3, 0,1,2,4])?;
+    let labels = t.indices([2,1],[5,6])?;
+    let mut state = ad.adam(tf.weights(model))?;
+    for step in 0..32 {
+        let (next,_) = tf.train(plan,state,ids,labels,step,0.02f64,1f64)?;
+        state = next;
+    }
+    tf.from_weights(c,ad.parameters(state))
+}
+
+// A shared prompt needs two pages. Completing both routes copies the
+// shared tail once. Finishing a route frees space for another parcel.
+fn main() -> result<unit> {
+    let words = ["send","this","box","north","south","rail","ferry"];
+    let model = train_sorter()?;
+    let (base,north) = tf.batch_open(tf.batch(model,2,3)?,[0,1,2])?;
+    let (pair,south) = tf.batch_fork(base,north)?;
+    let prefix = tf.batch_info(pair);
+    print(f"{prefix.tokens} logical tokens share {prefix.shared} pages");
+    let routes = tf.batch_step(pair,[(south,4),(north,3)])?;
+    let info = tf.batch_info(routes);
+    print(f"{info.occupied} pages in use, {info.shared} shared");
+    for (request,destination) in [(north,3),(south,4)] {
+        let scores = tf.batch_logits(routes,request)?;
+        let single = tf.cache(model,[0,1,2,destination])?;
+        if tf.logits(single)!=some(scores) { return err("different route scores"); }
+        let choice = t.argmax(scores,0)?[0];
+        if choice!=destination+2 { return err("missed training route"); }
+        print(f"{words[destination]} by {words[choice]}");
+    }
+    let active = tf.batch_close(routes,south)?;
+    let (more,next) = tf.batch_open(active,[0,1])?;
+    if tf.batch_info(more).allocated!=info.allocated { return err("expected page reuse"); }
+    print(f"Parcel {next} reused the released page");
+    ok(())
+}

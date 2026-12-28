@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Page boundaries are storage details. Scores, normalization and the value
+// reduction all follow chronological token order across those boundaries.
+use std math;
+
+// Check the entire table before touching a score. One page can be shorter
+// than its neighbours. Flattening either table must still fit a tensor.
+fn _page_shape(Tensor query, list<Tensor> keys, list<Tensor> values, bool causal)
+        -> result<(list<int>,int)> {
+    let rank_q = rank(query);
+    if rank_q<2 || list_len(keys)==0 || list_len(keys)>4096 || list_len(keys)!=list_len(values) {
+        return err("expected 1 to 4096 paired attention pages and a query matrix");
+    }
+    let mut shape_out = query.dims;
+    let mut key_count = 0;
+    let mut value_count = 0;
+    let mut steps = 0;
+    for page,key in keys {
+        let value = values[page];
+        if rank(key)!=rank_q || rank(value)!=rank_q {
+            return err("attention page ranks differ");
+        }
+        for axis in 0..rank_q-2 {
+            if key.dims[axis]!=query.dims[axis] || value.dims[axis]!=query.dims[axis] {
+                return err("attention page batch or head dimensions differ");
+            }
+        }
+        if page==0 { shape_out[rank_q-1] = value.dims[rank_q-1]; }
+        if key.dims[rank_q-1]!=query.dims[rank_q-1] || value.dims[rank_q-1]!=shape_out[rank_q-1] ||
+                key.dims[rank_q-2]!=value.dims[rank_q-2] {
+            return err("incompatible attention page shapes");
+        }
+        key_count += size(key);
+        value_count += size(value);
+        if key_count>16777216 || value_count>16777216 {
+            return err("attention page table exceeds the tensor limit");
+        }
+        steps += key.dims[rank_q-2];
+    }
+    if causal && query.dims[rank_q-2]>steps { return err("more causal queries than cached positions"); }
+    let _ = _size(shape_out)?;
+    ok((shape_out,steps))
+}
+
+// Compute one globally normalized row without visiting future tokens.
+// Normalizing separately within each page would change the prediction.
+fn _page_weights(Tensor query, list<Tensor> keys, int group, int row, int count)
+        -> result<(list<f64>,f64)> {
+    let n = rank(query);
+    let depth = query.dims[n-1];
+    let start = (group*query.dims[n-2]+row)*depth;
+    let scale = 1f64 / math.sqrt64(math.real(depth));
+    let mut weights = list<f64>();
+    let mut high = 0f64;
+    for key in keys {
+        let width = key.dims[n-2];
+        let base = group*width*depth;
+        for t in 0..width {
+            if list_len(weights)==count { break; }
+            let mut dot = 0f64;
+            for i in 0..depth { dot += query.values[start+i] * key.values[base+t*depth+i]; }
+            let score = dot * scale;
+            if !math.finite64(score) { return err("nonfinite attention score"); }
+            if list_len(weights)==0 || score>high { high = score; }
+            push(weights,score);
+        }
+        if list_len(weights)==count { break; }
+    }
+    let mut total = 0f64;
+    for t in 0..count {
+        weights[t] = math.exp64(weights[t]-high);
+        total += weights[t];
+    }
+    ok((weights,total))
+}
+
+// Attend over paired key and value tensors without concatenating them.
+// Causal queries describe the final query-length positions of the cache.
+fn paged_attention(Tensor query, list<Tensor> keys, list<Tensor> values, bool causal)
+        -> result<Tensor> {
+    let (dims,steps) = _page_shape(query,keys,values,causal)?;
+    let n = rank(query);
+    let rows = query.dims[n-2];
+    let depth = query.dims[n-1];
+    let channels = dims[n-1];
+    let mut out = list<f64>();
+    for group in 0..size(query)/(rows*depth) {
+        for row in 0..rows {
+            let count = if causal { steps-rows+row+1 } else { steps };
+            let (weights,total) = _page_weights(query,keys,group,row,count)?;
+            let start = list_len(out);
+            for _ in 0..channels { push(out,0f64); }
+            let mut token = 0;
+            for value in values {
+                let width = value.dims[n-2];
+                let base = group*width*channels;
+                for t in 0..width {
+                    if token==count { break; }
+                    let fraction = weights[token]/total;
+                    for i in 0..channels {
+                        out[start+i] += fraction * value.values[base+t*channels+i];
+                    }
+                    token += 1;
+                }
+                if token==count { break; }
+            }
+        }
+    }
+    _checked(dims,out)
+}

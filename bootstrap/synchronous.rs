@@ -424,6 +424,7 @@ fn compile_imports(
                 inputs.push((Path::new("core/tensor/tensor_spatial.rv"), include_str!("../core/tensor/tensor_spatial.rv")));
                 inputs.push((Path::new("core/tensor/tensor_views.rv"), include_str!("../core/tensor/tensor_views.rv")));
                 inputs.push((Path::new("core/tensor/tensor_sparse.rv"), include_str!("../core/tensor/tensor_sparse.rv")));
+                inputs.push((Path::new("core/tensor/tensor_attention.rv"), include_str!("../core/tensor/tensor_attention.rv")));
             }
             if name == "autodiff" {
                 inputs.push((Path::new("core/tensor/autodiff_ops.rv"), include_str!("../core/tensor/autodiff_ops.rv")));
@@ -432,6 +433,7 @@ fn compile_imports(
             }
             if name == "transformer" {
                 inputs.push((Path::new("core/transformer/transformer_lora.rv"), include_str!("../core/transformer/transformer_lora.rv")));
+                inputs.push((Path::new("core/transformer/transformer_batch.rv"), include_str!("../core/transformer/transformer_batch.rv")));
             }
             if name == "disk" {
                 inputs.push((Path::new("core/uefi/disk_tables.rv"), include_str!("../core/uefi/disk_tables.rv")));

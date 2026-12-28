@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std tensor as t;
+use std transformer as tf;
+use std test;
+use std math;
+
+// Splitting a table at arbitrary positions must not change the softmax.
+// Use different key and value depths and a causal suffix without padding.
+fn test_paged_attention() -> result<unit> {
+    trials(|n| {
+        let groups = 1+draw(n,1)%3;
+        let steps = 3+draw(n,2)%6;
+        let depth = 1+draw(n,3)%5;
+        let channels = 1+draw(n,4)%4;
+        let first = 1+draw(n,5)%(steps-2);
+        let last = first+1+draw(n,6)%(steps-first-1);
+        let start = draw(n,7)%steps;
+        let q = t.create([groups,steps,depth],
+            [for i in 0..groups*steps*depth { math.real(draw(n,10+i)%17)-8f64 }])?;
+        let k = t.create([groups,steps,depth],
+            [for i in 0..groups*steps*depth { math.real(draw(n,160+i)%17)-8f64 }])?;
+        let v = t.create([groups,steps,channels],
+            [for i in 0..groups*steps*channels { math.real(draw(n,320+i)%59)-29f64 }])?;
+        let keys = [t.slice(k,1,0,first)?,t.slice(k,1,first,last)?,t.slice(k,1,last,steps)?];
+        let values = [t.slice(v,1,0,first)?,t.slice(v,1,first,last)?,t.slice(v,1,last,steps)?];
+        let query = t.slice(q,1,start,steps)?;
+        for causal in [true,false] {
+            let full = t.attention(q,k,v,causal)?;
+            test.equal(t.paged_attention(query,keys,values,causal)?,t.slice(full,1,start,steps)?);
+        }
+        ok(())
+    })
+}
+
+// Reject unmatched pairs, incompatible axes and nonfinite score arithmetic.
+// A masked future key cannot affect the row's maximum or cause an overflow.
+fn test_paged_shape_limits() -> result<unit> {
+    let one = t.create([1,1],[1f64])?;
+    let two = t.create([2,1],[1f64,2f64])?;
+    let wide = t.create([1,2],[2f64,3f64])?;
+    let huge = t.create([1,1],[1e300f64])?;
+    let empty = list<t.Tensor>();
+    test.expect(is_err(t.paged_attention(huge,[huge],[one],false)),"nonfinite score");
+    let pages = [for _ in 0..4097 { one }];
+    test.expect(is_err(t.paged_attention(one,pages,pages,false)),"page count limit");
+    let tall = t.filled([4097,1],0f64)?;
+    let long = t.filled([1,4096],0f64)?;
+    test.expect(is_err(t.paged_attention(tall,[one],[long],false)),"output budget");
+    let masked = t.create([2,1],[1e300f64,0f64])?;
+    let gated = t.paged_attention(masked,[one,huge],[one,one],true)?;
+    test.equal(t.data(gated),[1f64,1f64]);
+    trials(|n| {
+        let causal = n%2==0;
+        test.expect(is_err(t.paged_attention(one,empty,empty,causal)),"empty pages");
+        test.expect(is_err(t.paged_attention(one,[one,two],[one],causal)),"unmatched tables");
+        test.expect(is_err(t.paged_attention(one,[one],[two],causal)),"token axes");
+        test.expect(is_err(t.paged_attention(one,[wide],[one],causal)),"key depth");
+        test.expect(is_err(t.paged_attention(one,[one,one],[one,wide],causal)),"value depth");
+        test.expect(is_err(t.paged_attention(two,[one],[one],true)),"incomplete causal history");
+        let heads = 2+draw(n,1)%8;
+        let q = t.create([heads,1,1],[for _ in 0..heads { 1f64 }])?;
+        let bad = t.create([1,1,1],[0f64])?;
+        test.expect(is_err(t.paged_attention(q,[q,bad],[q,bad],causal)),"head count");
+        test.expect(is_err(t.paged_attention(q,[one],[one],causal)),"rank");
+        ok(())
+    })
+}
+
+// Match every interleaved step to two independent contiguous caches.
+// Forking a partial page can require one copy even if both writers advance.
+fn test_decoder_page_sharing() -> result<unit> {
+    trials(|n| {
+        let page = 1+draw(n,1)%4;
+        let heads = 1+draw(n,2)%2;
+        let c = tf.Config(7,10,4,heads,1+n%2,5,0f64);
+        let model = tf.create(c,n)?;
+        let prompt = [draw(n,3)%7,draw(n,4)%7,draw(n,5)%7];
+        let (started,a) = tf.batch_open(tf.batch(model,page,16)?,prompt)?;
+        let (shared,b) = tf.batch_fork(started,a)?;
+        let info = tf.batch_info(shared);
+        test.equal(info.sequences,2);
+        test.equal(info.tokens,6);
+        test.equal(info.shared,(3+page-1)/page);
+        test.equal(info.occupied,info.shared);
+        let mut lines = shared;
+        let mut left = tf.cache(model,prompt)?;
+        let mut right = left;
+        for step in 0..3 {
+            let x = draw(n,6+step)%7;
+            let y = (x+1)%7;
+            let order = if n%2==0 { [(a,x),(b,y)] } else { [(b,y),(a,x)] };
+            lines = tf.batch_step(lines,order)?;
+            left = tf.push_token(left,x)?;
+            right = tf.push_token(right,y)?;
+            test.equal(some(tf.batch_logits(lines,a)?),tf.logits(left));
+            test.equal(some(tf.batch_logits(lines,b)?),tf.logits(right));
+            test.equal(tf.batch_length(lines,a)?,tf.length(left));
+            test.equal(tf.batch_length(lines,b)?,tf.length(right));
+        }
+        test.equal(tf.batch_info(shared),info);
+        test.equal(tf.batch_info(lines).shared,3/page);
+        test.equal(tf.batch_logits(shared,a)?,tf.batch_logits(shared,b)?);
+        let alone = tf.batch_close(lines,a)?;
+        test.equal(tf.batch_info(alone).shared,0);
+        test.equal(some(tf.batch_logits(alone,b)?),tf.logits(right));
+        test.expect(is_err(tf.batch_logits(alone,a)),"retired request ID");
+        let freed = tf.batch_close(alone,b)?;
+        test.equal(tf.batch_info(freed).occupied,0);
+        let (next,d) = tf.batch_open(freed,[5])?;
+        test.expect(d>b && b>a,"fresh sequence");
+        test.equal(tf.batch_info(next).allocated,tf.batch_info(freed).allocated);
+        test.equal(some(tf.batch_logits(next,d)?),tf.logits(tf.cache(model,[5])?));
+        ok(())
+    })
+}
+
+// Sampling uses the position of the individual request. Reorder prompts,
+// cancel one and reuse its pages while the survivor continues generating.
+fn test_decoder_packed_rounds() -> result<unit> {
+    trials(|n| {
+        let c = tf.Config(9,9,4,2,1,7,0f64);
+        let model = tf.quantize(tf.create(c,n)?,if n%2==0 { 4 } else { 8 },1+draw(n,3)%4)?;
+        let (first,a) = tf.batch_open(tf.quantized_batch(model,2,6)?,[0,2,4])?;
+        let (both,b) = tf.batch_open(first,[1])?;
+        let x = draw(n,1);
+        let y = draw(n,2);
+        let (next,ids) = tf.batch_sample(both,[(b,y),(a,x)],5,0.91f64,0.8f64)?;
+        let (left,xs) = tf.generate(tf.quantized_cache(model,[0,2,4])?,1,5,0.91f64,0.8f64,x,none())?;
+        let (right,ys) = tf.generate(tf.quantized_cache(model,[1])?,1,5,0.91f64,0.8f64,y,none())?;
+        test.equal(ids,[ys[0],xs[0]]);
+        test.equal(some(tf.batch_logits(next,a)?),tf.logits(left));
+        test.equal(some(tf.batch_logits(next,b)?),tf.logits(right));
+        let closed = tf.batch_close(next,a)?;
+        let (replaced,d) = tf.batch_open(closed,[8,7])?;
+        test.equal(tf.batch_info(replaced).allocated,tf.batch_info(next).allocated);
+        let (end,tokens) = tf.batch_sample(replaced,[(d,x),(b,y)],5,0.91f64,0.8f64)?;
+        let (survivor,more) = tf.generate(right,1,5,0.91f64,0.8f64,y,none())?;
+        test.equal(tokens[1],more[0]);
+        test.equal(some(tf.batch_logits(end,b)?),tf.logits(survivor));
+        test.equal(tf.batch_length(end,d)?,3);
+        ok(())
+    })
+}
+
+// Exhaust a known pool, then reclaim it. Every rejection must leave both
+// the original scores and the ability to accept the next legal round intact.
+fn test_decoder_round_limits() -> result<unit> {
+    let model = tf.create(tf.Config(5,5,4,1,1,6,0f64),33)?;
+    let large = tf.create(tf.Config(5,128,32,2,1,6,0f64),33)?;
+    let exact = tf.batch(large,128,2048)?;
+    test.equal(tf.batch_info(exact).allocated,0);
+    test.expect(is_err(tf.batch(large,128,2049)),"element budget");
+    let (seed,original) = tf.batch_open(tf.batch(model,1,1)?,[2])?;
+    let mut crowded = seed;
+    for _ in 1..256 {
+        let (next,_) = tf.batch_fork(crowded,original)?;
+        crowded = next;
+    }
+    test.equal(tf.batch_info(crowded),tf.BatchInfo(256,256,1,1,1,1,1));
+    test.expect(is_err(tf.batch_fork(crowded,original)),"sequence limit");
+    let smaller = tf.batch_close(crowded,original)?;
+    let (full_again,latest) = tf.batch_fork(smaller,256)?;
+    test.equal(latest,257);
+    test.expect(is_err(tf.batch_logits(full_again,original)),"retired sequence reused");
+    test.expect(is_err(tf.batch_step(full_again,[for i in 1..258 { (i,0) }])),"round size");
+    let full = tf.batch(model,2,2)?;
+    let (first,a) = tf.batch_open(full,[0])?;
+    let (second,b) = tf.batch_fork(first,a)?;
+    let (third,c) = tf.batch_fork(second,a)?;
+    let before = tf.batch_logits(first,a)?;
+    test.expect(is_err(tf.batch(model,0,4)) && is_err(tf.batch(model,6,1)),"page width");
+    test.expect(is_err(tf.batch(model,1,0)) && is_err(tf.batch(model,1,4097)),"page count");
+    test.expect(is_err(tf.batch_open(full,[])) && is_err(tf.batch_open(full,[5])),"invalid prompt");
+    test.expect(is_err(tf.batch_open(full,[0,1,2,3,4])),"prompt page budget");
+    test.expect(is_err(tf.batch_open(full,[0,1,2,3,4,0])),"prompt context");
+    test.expect(is_err(tf.batch_step(first,[])),"empty round");
+    test.expect(is_err(tf.batch_sample(first,[(a,1)],1,1f64,-1f64)),"temperature");
+    let (last,z) = tf.batch_open(tf.batch(model,1,5)?,[1,1,1,1,1])?;
+    test.expect(is_err(tf.batch_step(last,[(z,0)])),"full context");
+    trials(|n| {
+        let value = draw(n,1)%5;
+        test.expect(is_err(tf.batch_step(third,[(a,value),(b,1),(c,2)])),"shared tail budget");
+        test.expect(is_err(tf.batch_step(second,[(b,value),(a,5+n%100)])),"token range");
+        test.expect(is_err(tf.batch_step(second,[(a,value),(a,value)])),"duplicate token");
+        test.expect(is_err(tf.batch_sample(second,[(a,n),(a,1)],1,1f64,1f64)),"duplicate sample");
+        test.expect(is_err(tf.batch_step(second,[(a,value),(c,1)])),"unknown request");
+        let alone = tf.batch_close(second,b)?;
+        test.expect(is_err(tf.batch_close(alone,b)) && is_err(tf.batch_fork(alone,b)),"cancelled ID");
+        test.expect(is_err(tf.batch_length(alone,b)),"cancelled length");
+        test.equal(tf.batch_logits(second,a)?,before);
+        let filled = tf.batch_step(second,[(a,value),(b,0)])?;
+        test.equal(tf.batch_info(filled),tf.BatchInfo(2,4,2,2,2,2,0));
+        test.expect(is_err(tf.batch_step(filled,[(b,value)])),"page exhaustion");
+        let recovered = tf.batch_step(tf.batch_close(filled,a)?,[(b,value)])?;
+        test.equal(tf.batch_info(recovered).allocated,2);
+        test.equal(tf.batch_length(recovered,b)?,3);
+        ok(())
+    })
+}

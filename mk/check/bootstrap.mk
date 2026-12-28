@@ -197,7 +197,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/plot.rs build/plot-stage2.rs
 	build/rustv2 emit-module --sdk-module dsp core/dsp/dsp.rv -o build/dsp-stage2.rs
 	cmp build/dsp.rs build/dsp-stage2.rs
-	build/rustv2 emit-module --sdk-module transformer core/transformer/transformer.rv core/transformer/transformer_lora.rv -o build/transformer-stage2.rs
+	build/rustv2 emit-module --sdk-module transformer core/transformer/transformer.rv core/transformer/transformer_lora.rv core/transformer/transformer_batch.rv -o build/transformer-stage2.rs
 	cmp build/transformer.rs build/transformer-stage2.rs
 	build/rustv2 emit-module --sdk-module http_stream core/http_stream/http_stream.rv core/time/calendar.rv core/time/utc.rv core/http/http_date.rv core/http/http_content.rv core/http/http_response.rv core/http/http_tus.rv -o build/http_stream-stage2.rs
 	cmp build/http_stream.rs build/http_stream-stage2.rs
@@ -276,7 +276,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/net.rs build/net-stage2.rs
 	build/rustv2 emit-module --sdk-module neural core/neural/neural.rv -o build/neural-stage2.rs
 	cmp build/neural.rs build/neural-stage2.rs
-	build/rustv2 emit-module --sdk-module tensor core/tensor/tensor.rv core/tensor/tensor_quantized.rv core/tensor/tensor_spatial.rv core/tensor/tensor_views.rv core/tensor/tensor_sparse.rv -o build/tensor-stage2.rs
+	build/rustv2 emit-module --sdk-module tensor core/tensor/tensor.rv core/tensor/tensor_quantized.rv core/tensor/tensor_spatial.rv core/tensor/tensor_views.rv core/tensor/tensor_sparse.rv core/tensor/tensor_attention.rv -o build/tensor-stage2.rs
 	cmp build/tensor.rs build/tensor-stage2.rs
 	build/rustv2 emit-module --sdk-module numeric core/numeric/numeric.rv -o build/numeric-stage2.rs
 	cmp build/numeric.rs build/numeric-stage2.rs
