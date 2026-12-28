@@ -14,14 +14,20 @@ def probe(sdk, work):
     hosts = (sdk / "packages/host-libraries.txt").read_text().splitlines()
     entries = dict(line.split() for line in hosts)
     app = work / ("snapshots.exe" if os.name == "nt" else "snapshots")
-    command = ["rustc", "--edition=2021", ROOT / "tests/programs/formats/json_snapshots.rs",
+    driver = sdk / ("rustv1.exe" if os.name == "nt" else "rustv1")
+    for name in ("record_wire_host", "replay_reference", "replay_json", "json_snapshots"):
+        probe = ROOT / "tests/programs/formats" / (name + ".rv")
+        (work / (name + ".rs")).write_bytes(subprocess.check_output(
+            [driver, "project", "lower", probe], timeout=90))
+    for source in ("replay_format.rs", "replay_keys.rs"):
+        (work / source).write_bytes((ROOT / "build/visual" / source).read_bytes())
+    command = ["rustc", "--edition=2021", work / "json_snapshots.rs",
                "-o", app, "-L", f"dependency={sdk}", "-L", f"dependency={sdk / 'stdlib-deps'}"]
     for name in ("rustv_modules", "rustv_std"):
         command.extend(["--extern", f"{name}={sdk / f'lib{name}.rlib'}"])
     for name in ("serde", "serde_json"):
         command.extend(["--extern", f"{name}={sdk / 'stdlib-deps' / entries[name]}"])
     records = work / "records.rs"
-    driver = sdk / ("rustv1.exe" if os.name == "nt" else "rustv1")
     subprocess.run([driver, "emit-module", ROOT / "tests/programs/formats/record_wire.rv", "-o", records],
                    check=True, timeout=60)
     subprocess.run(command, env={**os.environ, "RUSTV_RECORDS": str(records)}, check=True, timeout=180)

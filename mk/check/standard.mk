@@ -57,6 +57,12 @@ check-watch-events: compiler
 	    --extern rustv_modules=build/librustv_modules.rlib -o build/test-watch-events
 	build/test-watch-events
 
+.PHONY: check-stamp
+check-stamp: compiler build/tests/media/stamp.rs
+	rustc --edition=2021 --test build/tests/media/stamp.rs $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib -o build/test-stamp
+	build/test-stamp
+
+check-standard: check-stamp
 .PHONY: check-standard check-interop
 check-standard: compiler check-serde-sdk build/rustv0 build/rustv2 check-render-slices check-audio-device check-parquet-host check-watch-events
 	python3 tests/stages/seeded.py
@@ -111,8 +117,6 @@ check-standard: compiler check-serde-sdk build/rustv0 build/rustv2 check-render-
 	build/test-streams
 	build/rustv1 build tests/programs/media/sdl_time.rv -o build/test-sdl-time
 	build/test-sdl-time
-	rustc --edition=2021 --test tests/programs/media/stamp.rs $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib -o build/test-stamp
-	build/test-stamp
 	rustc --edition=2021 --test tests/programs/storage/native_paths.rs $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib -o build/test-native-paths
 	build/test-native-paths
 	python3 tests/sdk/lantern_package.py

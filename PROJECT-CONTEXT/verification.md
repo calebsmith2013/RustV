@@ -83,6 +83,15 @@ fixture both with and without `rv_scanner`. `check-bootstrap` depends
 on this target. See the prerequisites in `mk/check/bootstrap.mk` when
 adding a new comparison.
 
+`make check-stamp`, `python3 tests/library/png.py`, `python3 tests/library/glb.py`
+and `node tests/browser/voice_parity.cjs` use the same rule. The voice test
+compares samples across native and WebAssembly targets. Run
+`python3 tests/stages/audio.py` and `python3 tests/stages/integer_math.py`
+for host output and arithmetic. `make check-serde-sdk` lowers the native
+snapshot and replay sources with the kit being checked. Copy both generated
+replay files into its temporary directory. The format module includes
+`replay_keys.rs` by name.
+
 ## Runtime and value bindings
 
 Use `python3 tools/contracts.py stdlib.runtime_dispatch stdlib.serial_dispatch --stage 2 --sdk-coverage`

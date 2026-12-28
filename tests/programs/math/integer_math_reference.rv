@@ -1,18 +1,19 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Use wide arithmetic for expected results, including MIN / -1. A positive
 // product of two unsigned inputs can exceed i128::MAX, so use u128 for it.
 use rustv::{rv_bits, rv_changes, rv_divide};
 
-fn unsigned(a: u64, b: u64) {
+fn unsigned(int a, int b) {
     let (x, y) = (i128::from(a), i128::from(b));
     let (add, sub, mul, distance) = rv_changes(a, b);
     let change = |v: i128| {
         let fit = u64::try_from(v).ok();
         (
             fit,
-            v.clamp(0, u64::MAX as i128) as u64,
-            v as u64,
-            (v as u64, fit.is_none()),
+            v.clamp(0, u64::MAX as i128) as int,
+            v as int,
+            (v as int, is_none(fit)),
         )
     };
     assert_eq!(add, change(x + y));
@@ -25,17 +26,18 @@ fn unsigned(a: u64, b: u64) {
         mul,
         (fit, fit.unwrap_or(u64::MAX), v as u64, (v as u64, fit.is_none()))
     );
-    let q = (b != 0).then(|| (x / y) as u64);
-    let r = (b != 0).then(|| (x % y) as u64);
+    let q = (b != 0).then(|| (x / y) as int);
+    let r = (b != 0).then(|| (x % y) as int);
     assert_eq!(rv_divide(a, b), (q, r, q, r));
 }
 
-fn signed(a: i64, b: i64) {
+// Use wide signed arithmetic at overflow and division boundaries.
+fn signed(i64 a, i64 b) {
     let (x, y) = (i128::from(a), i128::from(b));
     let change = |v: i128| {
         let fit = i64::try_from(v).ok();
         let sat = v.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
-        (fit, sat, v as i64, (v as i64, fit.is_none()))
+        (fit, sat, v as i64, (v as i64, is_none(fit)))
     };
     assert_eq!(
         rv_changes(a, b),
@@ -46,29 +48,30 @@ fn signed(a: i64, b: i64) {
             (x - y).unsigned_abs() as u64
         )
     );
-    let expected = if y == 0 || i64::try_from(x / y).is_err() {
-        (None, None, None, None)
+    let expected = if y == 0 || is_err(i64::try_from(x / y)) {
+        (none(), none(), none(), none())
     } else {
         let r = (x % y + y.abs()) % y.abs();
         (
-            Some((x / y) as i64),
-            Some((x % y) as i64),
-            Some(((x - r) / y) as i64),
-            Some(r as i64),
+            some((x / y) as i64),
+            some((x % y) as i64),
+            some(((x - r) / y) as i64),
+            some(r as i64),
         )
     };
     assert_eq!(rv_divide(a, b), expected);
 }
 
-fn bits(a: u64, count: u64) {
+// Compare bit operations and shifts across the full word.
+fn bits(int a, int count) {
     let double = (u128::from(a) << 64) | u128::from(a);
-    let left = (double >> (64 - count % 64)) as u64;
-    let right = (double >> (count % 64)) as u64;
+    let left = (double >> (64 - count % 64)) as int;
+    let right = (double >> (count % 64)) as int;
     let digits = format!("{a:064b}");
-    let ones = digits.matches('1').count() as u64;
-    let leading = digits.find('1').unwrap_or(64) as u64;
-    let reversed = digits.chars().rev().collect::<String>();
-    let trailing = reversed.find('1').unwrap_or(64) as u64;
+    let ones = digits.matches('1').count() as int;
+    let leading = unwrap_or(digits.find('1'), 64) as int;
+    let reversed = digits.chars().rev().collect::<text>();
+    let trailing = unwrap_or(reversed.find('1'), 64) as int;
     let reverse = u64::from_str_radix(&reversed, 2).unwrap();
     let swap = u64::from_le_bytes(a.to_be_bytes());
     let shl = (count < 64).then(|| a << count);
@@ -106,16 +109,18 @@ fn bits(a: u64, count: u64) {
     );
 }
 
-fn measure(x: u64, y: u64) {
+// Check high products, integer distances and scaled arithmetic with wide inputs.
+fn measure(int x, int y) {
     let (a, b) = (u128::from(x), u128::from(y));
-    let high = ((a * b) >> 64) as u64;
-    let root = (a * a).checked_add(b * b).map(|v| v.isqrt() as u64);
+    let high = ((a * b) >> 64) as int;
+    let root = (a * a).checked_add(b * b).map(|v| v.isqrt() as int);
     for d in [0, 1, high, high + 1, x, y, u64::MAX] {
         let scaled = (a * b).checked_div(u128::from(d)).and_then(|v| u64::try_from(v).ok());
         assert_eq!(rustv::rv_measure(x, y, d), (x.isqrt(), root, scaled), "{x}, {y}, {d}");
     }
 }
 
+// Compare all 65,536 binary16 and bfloat16 inputs with their binary32 encodings.
 fn short_formats() {
     for word in 0..=0xffffu32 {
         let (half, half_back, bfloat, bfloat_back) = rustv::rv_short_formats(u64::from(word));
@@ -137,6 +142,7 @@ fn short_formats() {
     }
 }
 
+// Compare floor, ceiling, rounding and extrema at floating-point boundaries.
 fn rounding() {
     macro_rules! check {
         ($x:expr, $y:expr, $integral:ident) => {{
@@ -250,7 +256,7 @@ macro_rules! compare_width {
     }};
 }
 
-fn narrow_widths(inputs: &[u64]) {
+fn narrow_widths(&[int] inputs) {
     for x in 0u16..256 {
         for y in 0u16..256 {
             compare_width!(u8, x, y);
@@ -280,8 +286,9 @@ fn narrow_widths(inputs: &[u64]) {
     }
 }
 
+// Exercise conversions between numeric types.
 fn casts() {
-    let integers = |n: u64| {
+    let integers = |n: int| {
         let i = n as i64;
         let got = rustv::rv_integer_casts(n, i);
         assert_eq!(got, (n as f32, n as f64, i as f32, i as f64), "{n:#x}");
@@ -299,7 +306,7 @@ fn casts() {
             }
         }
     }
-    for n in [0, 1, i64::MAX as u64, 1 << 63, u64::MAX] {
+    for n in [0, 1, i64::MAX as int, 1 << 63, u64::MAX] {
         integers(n);
     }
     // Cover both signs, all exponents and bits near the binary32 rounding threshold.
@@ -324,7 +331,8 @@ fn casts() {
     }
 }
 
-fn remainders(a: u64, b: u64) {
+// Compare binary32 and binary64 remainders across raw bit patterns.
+fn remainders(int a, int b) {
     let (x, d) = (f32::from_bits(a as u32), f32::from_bits(b as u32));
     let (y, e) = (f64::from_bits(a), f64::from_bits(b));
     let (r, s) = rustv::rv_remainders(x, d, y, e);
@@ -335,7 +343,7 @@ fn remainders(a: u64, b: u64) {
 
 // Compare adjacent representable values, including the subnormal range.
 // Match sign, zero and infinity exactly and ignore the payload of a NaN.
-fn elementary_close(label: &str, x: f64, actual: f64, expected: f64, steps: u64) {
+fn elementary_close(&str label, f64 x, f64 actual, f64 expected, int steps) {
     if expected.is_nan() && actual.is_nan() {
         return;
     }
@@ -346,9 +354,10 @@ fn elementary_close(label: &str, x: f64, actual: f64, expected: f64, steps: u64)
     assert!(exact || near, "{label}({x:?}): {actual:?}, expected {expected:?}");
 }
 
+// Exercise elementary functions on ordinary and exceptional inputs.
 fn elementary() {
     for step in -128..=128 {
-        let x = f64::from_bits((1f64.to_bits() as i64 + step) as u64);
+        let x = f64::from_bits((1f64.to_bits() as i64 + step) as int);
         for y in [0.25, -3.5, 4096.0, 1e12, -1e14, 1e16, -1e16, 1e17, -1e17] {
             elementary_close("pow", x, rustv::rv_power(x, y), x.powf(y), 3);
         }
@@ -388,6 +397,7 @@ fn elementary() {
     }
 }
 
+// Run deterministic boundary and generated arithmetic comparisons.
 fn main() {
     elementary();
     rounding();
@@ -395,13 +405,13 @@ fn main() {
     short_formats();
     rustv::rv_main().unwrap();
     let sign = 1 << 63;
-    let mut inputs = vec![0, 1, 2, 3, 63, 64, 65, 1 << 32, sign - 1, sign, sign + 1, !1, !0];
+    let mut inputs = list![0, 1, 2, 3, 63, 64, 65, 1 << 32, sign - 1, sign, sign + 1, !1, !0];
     let mut state = 0x7350_e2ab_1304_9dedu64;
     for _ in 0..51 {
         state ^= state << 13;
         state ^= state >> 7;
         state ^= state << 17;
-        inputs.push(state);
+        push(inputs, state);
     }
     narrow_widths(&inputs);
     for &a in &inputs {

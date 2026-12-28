@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Exercise the public host protocol without a JSON text intermediary.
 #![allow(nonstandard_style, dead_code)]
@@ -8,10 +9,12 @@ use serde::de::{
 
 include!(env!("RUSTV_RECORDS"));
 
-fn read<K: IntoDeserializer<'static, Error>>(key: K) -> Result<rv_Wire<u64>, Error> {
+// Decode a generated generic record with the supplied field key.
+fn read<K: IntoDeserializer<'static, Error>>(K key) -> result<rv_Wire<int>, Error> {
     rv_Wire::deserialize(MapDeserializer::new([(key, 42u64)].into_iter()))
 }
 
+// Compare field names and numeric field indices in the same wire format.
 pub fn check() {
     for row in [read(0u64), read(b"old".as_slice()), read("a\n")] {
         let row = row.unwrap();
@@ -31,10 +34,10 @@ pub fn check() {
         .unwrap()
         .to_string()
         .contains("unknown field"));
-    let missing: rv_Wire<Option<u64>> = serde_json::from_str("{}").unwrap();
+    let missing: rv_Wire<option<int>> = serde_json::from_str("{}").unwrap();
     assert_eq!((missing.p_value, missing.p_extra), (None, 7));
     assert!(serde_json::from_str::<rv_Wire<()>>("{}").is_err());
-    let short: rv_Wire<u64> = serde_json::from_str("[42]").unwrap();
+    let short: rv_Wire<int> = serde_json::from_str("[42]").unwrap();
     assert_eq!(short.p_extra, 7);
     let empty: rv_Blank = serde_json::from_str("[]").unwrap();
     assert_eq!(serde_json::to_string(&empty).unwrap(), "{}");

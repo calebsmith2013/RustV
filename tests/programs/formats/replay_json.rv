@@ -1,9 +1,10 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Exercise the real desktop and browser schema without starting an engine.
 use rustv_modules::json::{read_message, write_message};
 
 #[allow(dead_code)]
-#[path = "../../../build/visual/replay_format.rs"]
+#[path = "replay_format.rs"]
 mod replay;
 
 #[path = "replay_reference.rs"]
@@ -11,7 +12,7 @@ mod reference;
 
 // Compare the generated records to the frozen version 1 schema. Exercise
 // both numeric readers and the exact sparse field order of each frame.
-fn compare(tape: &replay::Tape, expected: &reference::Tape) {
+fn compare(&replay::Tape tape, &reference::Tape expected) {
     assert_eq!((tape.p_version, tape.p_width, tape.p_height),
                (u64::from(expected.version), expected.width, expected.height));
     let rows = tape.p_frames.as_slice();
@@ -26,6 +27,7 @@ fn compare(tape: &replay::Tape, expected: &reference::Tape) {
 }
 
 
+// Compare current replay files with the retained version 1 schema.
 pub fn check() {
     for source in [
         r#"{"a":true,"b":[null,18446744073709551615,-9223372036854775808,3.75,"雪\n😀"]}"#,
@@ -46,7 +48,7 @@ pub fn check() {
     let previous: reference::Tape = serde_json::from_str(sample).unwrap();
     compare(&tape, &previous);
     let mut invalid = rustv_modules::json::replay::empty();
-    invalid.p_ticks = Some(0);
+    invalid.p_ticks = some(0);
     assert!(replay::encode(invalid).is_err());
     write_message(&mut encoded, &previous).unwrap();
     assert_eq!(encoded, serde_json::to_vec(&previous).unwrap());
@@ -116,7 +118,7 @@ pub fn check() {
         let value = reference::Step { x, ..reference::Step::default() };
         let mut frame = rustv_modules::json::replay::empty();
         frame.p_x = x;
-        encoded.clear();
+        clear(encoded);
         write_message(&mut encoded, &value).unwrap();
         assert_eq!(replay::encode(frame).unwrap().as_bytes(), encoded);
         let native: reference::Step = serde_json::from_slice(&encoded).unwrap();

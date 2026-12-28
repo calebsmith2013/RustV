@@ -30,10 +30,11 @@ def fixture(color, samples, **kwargs):
 
 
 subprocess.run(["make", "-s", "build/texture_pixels.rs", "build/runtime_texture_adapter.rs",
-                "build/texture_png.rs", "build/runtime_png_adapter.rs"], cwd=ROOT, check=True)
+                "build/texture_png.rs", "build/runtime_png_adapter.rs",
+                "build/tests/media/png_decode.rs"], cwd=ROOT, check=True)
 with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
     exe = Path(tmp) / "decode"
-    subprocess.run(["rustc", "--edition=2021", ROOT / "tests/programs/media/png_decode.rs", "-o", exe],
+    subprocess.run(["rustc", "--edition=2021", ROOT / "build/tests/media/png_decode.rs", "-o", exe],
                    env=dict(os.environ, RUSTV_CORE_DIR=str(ROOT / "build")), check=True)
     cases = [
         (0, b"ab", dict(alpha=b"\0b", level=0), b"aaa\xffbbb\0"),

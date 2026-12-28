@@ -9,10 +9,12 @@ mod asset_reader {
 mod json {
     use super::asset_reader as reader;
 
+    // Return 256 at end of input so every possible byte stays distinct.
     fn byte(&[u8] data, int i) -> int {
         data.get(i as usize).map_or(256, |&b| b as int)
     }
 
+    // Quote trace text with the compiler's JSON escaping and copy unescaped spans.
     pub(super) fn quote(&str source) -> text {
         reader::rv_driver_quote(
             |i| byte(source.as_bytes(), i),

@@ -68,9 +68,12 @@ fn main() -> result<unit> {
 
 def test(work):
     app = work / ("samples" + SUFFIX)
-    probe = ROOT / "tests/programs/media/audio_output.rs"
+    program = ROOT / "tests/programs/media/audio_output.rv"
+    probe = work / "audio_output.rs"
+    probe.write_bytes(subprocess.check_output([STAGES[0], "project", "lower", program], timeout=90))
     subprocess.run(["rustc", "--edition=2021", "-L", "build", "-L", "build/stdlib-deps",
                     "--extern", "rustv_modules=build/librustv_modules.rlib", probe, "-o", app],
+                   env=dict(os.environ, RUSTV_AUDIO_RS=str(ROOT / "build/audio.rs")),
                    check=True, cwd=ROOT, timeout=120)
     path = work / "recording.wav"
     for raw, samples in recordings():

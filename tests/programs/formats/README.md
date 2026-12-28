@@ -2,6 +2,7 @@
 
 Archive, packet, encryption and delimited-record fixtures.
 
+- [Snapshot comparisons](json_snapshots.rv) check [wire records](record_wire_host.rv) and [replays](replay_json.rv) against a [version 1 schema](replay_reference.rv). Run `make check-serde-sdk`.
 - [Compiler receipt digests](digest_driver.rv) check cloned state and streamed writes. Run `make check-bootstrap-fixtures`.
 - [`archive_writer.rv`](archive_writer.rv)
 - [`binary_packets.rv`](binary_packets.rv)

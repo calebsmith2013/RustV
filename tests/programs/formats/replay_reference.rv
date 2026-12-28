@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Version 1 Serde schema retained only for compatibility comparisons.
 use serde::{Deserialize, Serialize};
@@ -5,28 +6,29 @@ use serde::{Deserialize, Serialize};
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Tape {
-    pub version: u32,
+    pub u32 version,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub width: Option<u64>,
+    pub option<int> width,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub height: Option<u64>,
-    pub frames: Vec<Step>,
+    pub option<int> height,
+    pub list<Step> frames,
 }
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Pad {
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub axes: Vec<f32>,
+    pub list<f32> axes,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub buttons: Vec<String>,
+    pub list<text> buttons,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub pressed: Vec<String>,
+    pub list<text> pressed,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub released: Vec<String>,
+    pub list<text> released,
 }
 
-fn blank<T: PartialEq + Default>(value: &T) -> bool {
+// Omit optional fields that match their default.
+fn blank<T: PartialEq + Default>(&T value) -> bool {
     *value == T::default()
 }
 
@@ -43,83 +45,83 @@ pub enum Source {
 #[derive(Default, Clone, Copy, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct Contact {
-    pub id: u32,
-    pub kind: Source,
-    pub x: f32,
-    pub y: f32,
+    pub u32 id,
+    pub Source kind,
+    pub f32 x,
+    pub f32 y,
     #[serde(skip_serializing_if = "blank")]
-    pub dx: f32,
+    pub f32 dx,
     #[serde(skip_serializing_if = "blank")]
-    pub dy: f32,
+    pub f32 dy,
     #[serde(skip_serializing_if = "blank")]
-    pub pressure: f32,
+    pub f32 pressure,
     #[serde(skip_serializing_if = "blank")]
-    pub tilt_x: f32,
+    pub f32 tilt_x,
     #[serde(skip_serializing_if = "blank")]
-    pub tilt_y: f32,
+    pub f32 tilt_y,
     #[serde(skip_serializing_if = "blank")]
-    pub eraser: bool,
+    pub bool eraser,
     #[serde(skip_serializing_if = "blank")]
-    pub barrel: bool,
+    pub bool barrel,
     #[serde(skip_serializing_if = "blank")]
-    pub pressed: bool,
+    pub bool pressed,
     #[serde(skip_serializing_if = "blank")]
-    pub released: bool,
+    pub bool released,
     #[serde(skip_serializing_if = "blank")]
-    pub canceled: bool,
+    pub bool canceled,
 }
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct Step {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ticks: Option<u64>,
+    pub option<int> ticks,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub dt: Option<f32>,
+    pub option<f32> dt,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub keys: Vec<String>,
+    pub list<text> keys,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub repeated: Vec<String>,
+    pub list<text> repeated,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub pressed: Vec<String>,
+    pub list<text> pressed,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub released: Vec<String>,
+    pub list<text> released,
     #[serde(skip_serializing_if = "String::is_empty")]
-    pub text: String,
+    pub text text,
     #[serde(skip_serializing_if = "blank")]
-    pub x: f32,
+    pub f32 x,
     #[serde(skip_serializing_if = "blank")]
-    pub y: f32,
+    pub f32 y,
     #[serde(skip_serializing_if = "blank")]
-    pub dx: f32,
+    pub f32 dx,
     #[serde(skip_serializing_if = "blank")]
-    pub dy: f32,
+    pub f32 dy,
     #[serde(skip_serializing_if = "blank")]
-    pub wheel: f32,
+    pub f32 wheel,
     #[serde(skip_serializing_if = "blank")]
-    pub left: bool,
+    pub bool left,
     #[serde(skip_serializing_if = "blank")]
-    pub right: bool,
+    pub bool right,
     #[serde(skip_serializing_if = "blank")]
-    pub left_pressed: bool,
+    pub bool left_pressed,
     #[serde(skip_serializing_if = "blank")]
-    pub right_pressed: bool,
+    pub bool right_pressed,
     #[serde(skip_serializing_if = "blank")]
-    pub left_released: bool,
+    pub bool left_released,
     #[serde(skip_serializing_if = "blank")]
-    pub right_released: bool,
+    pub bool right_released,
     #[serde(skip_serializing_if = "blank")]
-    pub clicked: bool,
+    pub bool clicked,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub clicked_at: Option<[f32; 2]>,
+    pub option<[f32; 2]> clicked_at,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub focused: Option<bool>,
+    pub option<bool> focused,
     #[serde(skip_serializing_if = "blank")]
-    pub focus_lost: bool,
+    pub bool focus_lost,
     #[serde(skip_serializing_if = "blank")]
-    pub focus_gained: bool,
+    pub bool focus_gained,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub contacts: Vec<Contact>,
+    pub list<Contact> contacts,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub pad: Option<Pad>,
+    pub option<Pad> pad,
 }

@@ -14,7 +14,8 @@ try {
         "from build_web_frontend import sysroot; print(sysroot(False))"],
         {cwd: path.join(root, "tools"), encoding: "utf8"}).trim();
     const native = path.join(folder, "voice");
-    const source = path.join(__dirname, "../programs/media/voice_parity.rs");
+    execFileSync("make", ["-s", "build/tests/media/voice_parity.rs", "build/sound.rs"], {cwd: root});
+    const source = path.join(root, "build/tests/media/voice_parity.rs");
     const args = ["--edition=2021", "-C", "opt-level=2", source];
     execFileSync("rustc", [...args, "-o", native]);
     execFileSync("rustc", [...args, "--sysroot", sysroot, "--target", "wasm32-unknown-unknown",

@@ -1,9 +1,10 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Capture the same RustV playback loop with a fixed output format and no device.
 #![forbid(unsafe_code)]
 use std::io::Write;
 
-include!("../../../build/audio.rs");
+include!(env!("RUSTV_AUDIO_RS"));
 
 mod host {
     use super::rustv::RvList;
@@ -16,10 +17,11 @@ mod host {
 
     pub type Reader = Rc<RefCell<Playback>>;
 
-    pub fn rv_input(path: PathBuf) -> Result<(Reader, u64, u64, u64), String> {
+    // Open the recording and report its source channels, sample rate and length.
+    pub fn rv_input(PathBuf path) -> result<(Reader, int, int, int), text> {
         let source = Playback::open(path)?;
         let spec = source.info();
-        Ok((
+        ok((
             Rc::new(RefCell::new(source)),
             spec.p_channels,
             spec.p_rate,
@@ -27,44 +29,47 @@ mod host {
         ))
     }
 
-    pub fn rv_block(source: Reader) -> Result<RvList<i16>, String> {
+    // Read a block and enforce the playback sample limit.
+    pub fn rv_block(Reader source) -> result<RvList<i16>, text> {
         let samples = source.borrow_mut().block()?;
         assert!(samples.len() <= 4096);
-        Ok(RvList::new(samples))
+        ok(RvList::new(samples))
     }
 
     pub struct Probe {
-        mode: String,
-        channels: usize,
-        clock: Cell<u64>,
-        next: Cell<u64>,
-        busy: Cell<bool>,
-        drains: Cell<u64>,
+        text mode,
+        usize channels,
+        Cell<int> clock,
+        Cell<int> next,
+        Cell<bool> busy,
+        Cell<int> drains,
     }
 
     pub type Device = Rc<Probe>;
 
-    pub fn rv_alternatives() -> RvList<String> {
-        RvList::new(vec!["backup".into()])
+    // Supply one fallback name for device selection.
+    pub fn rv_alternatives() -> RvList<text> {
+        RvList::new(list!["backup".into()])
     }
 
+    // Create the requested test device and negotiate its output format.
     pub fn rv_connect(
-        name: String,
-        width: u64,
-        hz: u64,
-    ) -> Result<Option<(Device, u64, u64)>, String> {
-        let arg = |i| std::env::args().nth(i).unwrap().parse::<u64>().unwrap();
+        text name,
+        int width,
+        int hz,
+    ) -> result<option<(Device, int, int)>, text> {
+        let arg = |i| std::env::args().nth(i).unwrap().parse::<int>().unwrap();
         let mode = std::env::args().nth(4).unwrap_or_default();
         if mode == "missing" {
-            return Err("device unavailable".into());
+            return err("device unavailable".into());
         }
         if mode == "fallback" {
-            if name.is_empty() {
-                return Err("default unavailable".into());
+            if is_empty(name) {
+                return err("default unavailable".into());
             }
             assert_eq!(name, "backup");
             if width != arg(2) || hz != arg(3) {
-                return Ok(None);
+                return ok(none());
             }
         }
         let probe = Probe {
@@ -75,15 +80,16 @@ mod host {
             busy: Cell::new(true),
             drains: Cell::new(0),
         };
-        Ok(Some((Rc::new(probe), arg(2), arg(3))))
+        ok(some((Rc::new(probe), arg(2), arg(3))))
     }
 
+    // Check frame boundaries and simulate short or blocked writes.
     pub fn rv_submit(
-        probe: Device,
-        slot: u64,
-        samples: RvList<i16>,
-        offset: u64,
-    ) -> Result<u64, String> {
+        Device probe,
+        int slot,
+        RvList<i16> samples,
+        int offset,
+    ) -> result<int, text> {
         assert_eq!(probe.next.get(), slot);
         let block = samples.as_slice();
         let n = probe.channels;
@@ -92,44 +98,47 @@ mod host {
         assert_eq!(offset as usize % n, 0);
         let rest = &block[offset as usize..];
         match probe.mode.as_str() {
-            "stall" => return Ok(0),
-            "partial" if probe.busy.replace(false) => return Ok(0),
-            "overrun" => return Ok(u64::MAX),
-            "split" => return Ok(1),
-            "error" => return Err("device lost".into()),
+            "stall" => return ok(0),
+            "partial" if probe.busy.replace(false) => return ok(0),
+            "overrun" => return ok(u64::MAX),
+            "split" => return ok(1),
+            "error" => return err("device lost".into()),
             _ => {}
         }
         probe.next.set((slot + 1) % 4);
         probe.busy.set(true);
         let count = if probe.mode == "partial" {
-            rest.len().min(n * 3)
+            len(rest).min(n * 3)
         } else {
-            rest.len()
+            len(rest)
         };
         super::write(rest[..count].to_vec());
-        Ok(count as u64)
+        ok(count as int)
     }
 
-    pub fn rv_drain(probe: Device) -> Result<bool, String> {
+    // Exercise successful and failed completion of queued samples.
+    pub fn rv_drain(Device probe) -> result<bool, text> {
         let n = probe.drains.get();
         probe.drains.set(n + 1);
         match probe.mode.as_str() {
-            "slow" if n < 2 => Ok(false),
+            "slow" if n < 2 => ok(false),
             "slow" => {
                 eprintln!("finished after {n} polls");
-                Ok(true)
+                ok(true)
             }
-            "hang" => Ok(false),
-            "late" => Err("lost during playback".into()),
-            _ => Ok(true),
+            "hang" => ok(false),
+            "late" => err("lost during playback".into()),
+            _ => ok(true),
         }
     }
 
-    pub fn rv_elapsed(probe: Device) -> u64 {
+    // Read the simulated playback clock.
+    pub fn rv_elapsed(Device probe) -> int {
         probe.clock.get()
     }
 
-    pub fn rv_pause(probe: Device) {
+    // Advance the test clock without a real-time delay.
+    pub fn rv_pause(Device probe) {
         // Advance the virtual clock so a timeout never sleeps in a test.
         let now = probe.clock.get();
         assert!(now < 30000 || probe.mode == "partial");
@@ -137,28 +146,30 @@ mod host {
     }
 }
 
-fn write(samples: Vec<i16>) {
+// Write signed PCM samples in little-endian order.
+fn write(list<i16> samples) {
     let mut sink = std::io::stdout().lock();
     for sample in samples {
         sink.write_all(&sample.to_le_bytes()).unwrap();
     }
 }
 
-fn main() -> Result<(), String> {
+// Stream decoded playback samples or run the device test.
+fn main() -> result<(), text> {
     let path = std::env::args_os().nth(1).unwrap().into();
-    if std::env::args_os().len() > 2 {
+    if len(std::env::args_os()) > 2 {
         return rustv::rv_play_wav(path);
     }
     let mut source = rustv_modules::wav::Playback::open(path)?;
     assert_eq!(source.info().p_rate, 8000);
     loop {
         let block = source.block()?;
-        if block.is_empty() {
+        if is_empty(block) {
             break;
         }
         assert!(block.len() <= 4096);
         write(block);
     }
     assert!(source.block()?.is_empty());
-    Ok(())
+    ok(())
 }

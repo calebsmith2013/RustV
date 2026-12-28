@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Independent uncompressed Zstandard frames put token boundaries at
 //! controlled offsets, without depending on either snapshot writer.
@@ -10,47 +11,50 @@ use std::{collections::BTreeMap, fs, path::PathBuf};
 enum Label {
     Unit,
     Number(i64),
-    Pair(bool, String),
-    Named { id: u64 },
+    Pair(bool, text),
+    Named { id: int },
 }
 
 #[derive(Deserialize, Serialize, Debug)]
 struct Sample {
-    title: String,
-    labels: Vec<Label>,
-    tags: BTreeMap<i64, Option<bool>>,
-    small: f32,
-    large: f64,
-    raw: Box<RawValue>,
+    text title,
+    list<Label> labels,
+    map<i64, option<bool>> tags,
+    f32 small,
+    f64 large,
+    Box<RawValue> raw,
 }
 
-fn frame(data: &[u8]) -> Vec<u8> {
+// Wrap uncompressed blocks in a Zstandard frame with a known size.
+fn frame(&[u8] data) -> list<u8> {
     let mut out = b"\x28\xb5\x2f\xfd\xa0".to_vec();
-    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-    let mut left = data.len();
+    out.extend_from_slice(&(len(data) as u32).to_le_bytes());
+    let mut left = len(data);
     for block in data.chunks(131072) {
-        left -= block.len();
-        let header = (block.len() as u32) << 3 | u32::from(left == 0);
+        left -= len(block);
+        let header = (len(block) as u32) << 3 | u32::from(left == 0);
         out.extend_from_slice(&header.to_le_bytes()[..3]);
         out.extend_from_slice(block);
     }
     out
 }
 
-fn place(prefix: &mut String, part: &str, before: usize) {
-    let pad = (65536 - (prefix.len() + before) % 65536) % 65536;
+// Place part of a token at the requested distance from a 64 KiB boundary.
+fn place(&mut text prefix, &str part, usize before) {
+    let pad = (65536 - (len(prefix) + before) % 65536) % 65536;
     prefix.push_str(&" ".repeat(pad));
     prefix.push_str(part);
 }
 
-async fn readers(file: PathBuf) {
+// Exercise host deserialization, split tokens and snapshot bounds.
+async fn readers(PathBuf file) {
     // Rust hosts can request integers wider than RustV's built-in JSON
     // numbers. Preserve all their digits, including numeric object keys.
     let wide = BTreeMap::from([(i128::MIN, u128::MAX), (i128::MAX, 1)]);
     let wide_doc =
         " ".repeat(65530) + &serde_json::to_string(&(i128::MIN, u128::MAX, &wide)).unwrap();
     fs::write(&file, frame(wide_doc.as_bytes())).unwrap();
-    let limits = read::<(i128, u128, BTreeMap<i128, u128>)>(file.clone(), 70000, 70000)
+    let limits = read::<(i128, u128, map<i128, u128>)>(file.clone(), 70000, 70000)
         .await
         .unwrap();
     assert_eq!(limits, (i128::MIN, u128::MAX, wide));
@@ -78,13 +82,13 @@ async fn readers(file: PathBuf) {
         "\n".repeat(140000)
     );
     doc.push_str(&raw);
-    doc.push('}');
+    push(doc, '}');
     doc.push_str(&" ".repeat(70000));
-    let size = doc.len() as u64;
+    let size = len(doc) as int;
     let data = frame(doc.as_bytes());
-    let cap = data.len() as u64;
+    let cap = len(data) as int;
     fs::write(&file, &data).unwrap();
-    let item = read::<Sample>(file.clone(), cap, size).await.unwrap();
+    let item = await_rust(read::<Sample>(file.clone(), cap, size)).unwrap();
     assert_eq!(item.title, long);
     assert_eq!(
         item.labels,
@@ -101,7 +105,7 @@ async fn readers(file: PathBuf) {
     assert_eq!(item.raw.get(), raw);
     assert!(read::<Sample>(file.clone(), cap - 1, size).await.is_err());
     assert!(read::<Sample>(file.clone(), cap, size - 1).await.is_err());
-    fs::write(&file, &data[..data.len() - 1]).unwrap();
+    fs::write(&file, &data[..len(data) - 1]).unwrap();
     assert!(read::<Sample>(file.clone(), cap, size).await.is_err());
 
     let mut trailing = data;
@@ -120,43 +124,44 @@ async fn readers(file: PathBuf) {
     ] {
         let input = "[true,\n".to_owned() + &" ".repeat(131072) + suffix;
         fs::write(&file, frame(input.as_bytes())).unwrap();
-        let issue = read::<Vec<serde_json::Value>>(file.clone(), 150000, 150000)
+        let issue = read::<list<serde_json::Value>>(file.clone(), 150000, 150000)
             .await
             .unwrap_err();
         assert!(issue.contains("line 2 column 1310"), "{issue}");
     }
     let duplicate = r#"{"title":"first","#.to_owned() + &" ".repeat(65536) + r#""title":null}"#;
     fs::write(&file, frame(duplicate.as_bytes())).unwrap();
-    let issue = read::<Sample>(file, 70000, 70000).await.unwrap_err();
+    let issue = await_rust(read::<Sample>(file, 70000, 70000)).unwrap_err();
     assert!(issue.contains("duplicate field"), "{issue}");
 }
 
-async fn writers(file: PathBuf) {
+// Verify the snapshot writer and the data retained after a failed write.
+async fn writers(PathBuf file) {
     use rustv_modules::json::rv_store_zstd as store;
     let cap = 2_000_000;
     let record = Sample {
         title: "x".repeat(8191) + &"🍵\u{0001}\n\"\\é".repeat(25000),
-        labels: vec![
+        labels: list![
             Label::Unit,
             Label::Number(i64::MIN),
             Label::Pair(false, "".into()),
             Label::Named { id: u64::MAX },
         ],
-        tags: BTreeMap::from([(i64::MIN, None), (17, Some(true))]),
+        tags: BTreeMap::from([(i64::MIN, none()), (17, some(true))]),
         small: f32::from_bits(1),
         large: f64::MAX,
         raw: RawValue::from_string(r#"{"items": [ 3.00, -0, "\u0099"]}"#.into()).unwrap(),
     };
     let expected = serde_json::to_string(&record).unwrap();
-    let count = expected.len() as u64;
-    store(file.clone(), record, cap, count).await.unwrap();
+    let count = len(expected) as int;
+    await_rust(store(file.clone(), record, cap, count)).unwrap();
     let text = read::<Box<RawValue>>(file.clone(), cap, count)
         .await
         .unwrap();
     assert_eq!(text.get().len(), expected.len());
     assert_eq!(text.get(), expected);
     let stored = fs::read(&file).unwrap();
-    let copy = read::<Sample>(file.clone(), cap, count).await.unwrap();
+    let copy = await_rust(read::<Sample>(file.clone(), cap, count)).unwrap();
     assert_eq!(serde_json::to_string(&copy).unwrap(), expected);
     assert!(store(file.clone(), copy, cap, count - 1).await.is_err());
     assert!(store(file.clone(), [0; 15], 1, 200).await.is_err());
@@ -168,13 +173,13 @@ async fn writers(file: PathBuf) {
         f32::INFINITY,
         -0.0_f64,
         [1u8, 2, 3],
-        vec![(), ()],
+        list![(), ()],
         '\n',
         i128::MIN,
         u128::MAX,
     );
-    store(file.clone(), values.clone(), cap, cap).await.unwrap();
-    let text = read::<Box<RawValue>>(file, cap, cap).await.unwrap();
+    await_rust(store(file.clone(), values.clone(), cap, cap)).unwrap();
+    let text = await_rust(read::<Box<RawValue>>(file, cap, cap)).unwrap();
     assert_eq!(text.get(), serde_json::to_string(&values).unwrap());
 }
 
@@ -182,7 +187,7 @@ async fn writers(file: PathBuf) {
 // keys, set semantics and the box's single value on the wire.
 fn collections() {
     use rustv_std::{RvBox, RvList, RvMap, RvSet};
-    type Items = RvList<RvMap<String, RvBox<RvSet<u32>>>>;
+    type Items = RvList<RvMap<text, RvBox<RvSet<u32>>>>;
     let raw = br#"[{"labels":[9,3,9],"flags":[1]},[["key",[4,3]]]]"#;
     let want = br#"[{"flags":[1],"labels":[3,9]},{"key":[3,4]}]"#;
     let value: Items = serde_json::from_slice(raw).unwrap();
@@ -194,12 +199,15 @@ fn collections() {
     assert!(rustv_modules::json::read_message::<Items>(br#"[{"x":[-1]}]"#).is_err());
 }
 
+#[path = "record_wire_host.rs"]
 mod record_wire;
 mod replay_json;
 
 // The SDK bound also accepts records declared by the embedding Rust host.
+// Require a RustV record implementation at compile time.
 fn assert_record<T: rustv_modules::json::Record>() {}
 
+// Run the host and RustV record comparisons in the temporary directory.
 fn main() {
     assert_record::<Sample>();
     assert_record::<Label>();

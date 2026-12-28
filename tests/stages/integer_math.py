@@ -115,8 +115,10 @@ fn main() -> result<unit> { print(int_text(parse_int("one"))); ok(()) }
     program(work, shadow, "one\n")
     if len(STAGES) > 1:
         host = emit(work, SOURCE)
+        reference = SOURCE.with_name("integer_math_reference.rv")
         with host.open("ab") as stream:
-            stream.write(b"\n" + SOURCE.with_suffix(".rs").read_bytes())
+            stream.write(b"\n" + subprocess.check_output(
+                [STAGES[0], "project", "lower", reference], timeout=90))
         app = work / ("checks" + SUFFIX)
         subprocess.run(["rustc", "--edition=2021", "-Dwarnings", host, "-o", app],
                        check=True, timeout=120)

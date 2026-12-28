@@ -822,7 +822,7 @@ Even for powers of two, skip the logarithm only when the product of the
 binary exponent and `y` is an exact multiple of one half.
 Tiny errors in `ln(x)` can otherwise grow to hundreds of output units
 near the limits of the exponent range. Keep tests around both neighbors
-of one in `tests/programs/math/integer_math.rs`.
+of one in `tests/programs/math/integer_math_reference.rv`.
 
 The slice and static library generators share `scalar_prelude` in
 `bootstrap/abi.rs`. An unqualified `sqrt` pulls in `math_algorithms`

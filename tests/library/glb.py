@@ -66,11 +66,12 @@ def verify(exe, path):
 
 subprocess.run(["make", "-s", "build/glb_reader.rs", "build/runtime_glb_adapter.rs",
                 "build/texture_pixels.rs", "build/runtime_texture_adapter.rs",
-                "build/texture_png.rs", "build/runtime_png_adapter.rs"], cwd=root, check=True)
+                "build/texture_png.rs", "build/runtime_png_adapter.rs",
+                "build/tests/media/glb_positions.rs"], cwd=root, check=True)
 with tempfile.TemporaryDirectory(dir=root / "build") as folder:
     folder = Path(folder)
     exe = folder/"positions"
-    subprocess.run(["rustc", "--edition=2021", root/"tests/programs/media/glb_positions.rs", "-o", exe],
+    subprocess.run(["rustc", "--edition=2021", root/"build/tests/media/glb_positions.rs", "-o", exe],
                    env=dict(os.environ, RUSTV_CORE_DIR=str(root / "build")), check=True)
     blob = bytes(8) + struct.pack("<fffIfff", -4.5, 10, 21.5, 999, 30, 42, -1)
     doc = {"asset":{"version":"2.0"}, "buffers":[{"byteLength":len(blob)}],
