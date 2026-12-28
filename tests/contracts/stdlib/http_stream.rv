@@ -47,7 +47,27 @@ fn test_http_stream_request() -> result<unit> {
     if empty.method != "OPTIONS" || empty.path != "*" { return err("server options"); }
     let _ = wire_boundaries(b"GET / HTTP/1.1\r\nHost: 127.0.0.1:0\r\n\r\n",b"")?;
     if is_ok(wire.parse(data,7)) || is_ok(wire.decoder(16777217)) { return err("truncated or large"); }
-    ok(())
+    trials(|n| {
+        let label = int_text(n);
+        let path = "/parts/%E9%9B%AA/"+label;
+        let tag = f"no={n:x}&q=%3f";
+        let size = 1+draw(n,0)%41;
+        let payload = sample_bytes(n,size);
+        let line = f"PATCH {path}?{tag} HTTP/1.1\r\nHost: unit\r\n";
+        let fields = f"X-Key: {label}\r\nX-Key: last\r\nContent-Length: 0{size}\r\n\r\n";
+        let packet = buf.concat(encoding.bytes(line+fields),payload);
+        let parsed = wire.parse(packet,size)?;
+        test.equal((parsed.path,parsed.query,parsed.body),(path,tag,payload));
+        test.equal(webapp.segments(parsed.path)?,["parts","雪",label]);
+        test.equal(wire.header(parsed,"x-KEY"),some(label));
+        test.equal(wire.headers(parsed,"X-Key"),[label,"last"]);
+        test.equal(list_len(wire.trailers(parsed)),0);
+        let cut = buf.len(packet)-1;
+        let prior = wire_parts(wire.decoder(size)?,packet[..cut])?;
+        test.equal(wire.request(prior),none::<wire.Request>());
+        test.equal(wire.request(wire_parts(prior,packet[cut..])?),some(parsed));
+        ok(())
+    })
 }
 
 fn test_http_stream_chunks() -> result<unit> {
@@ -68,7 +88,23 @@ fn test_http_stream_chunks() -> result<unit> {
     for partial in [b"1",b"1\r",b"1\r\n",b"1\r\n!\r",b"0\r\n",b"0\r\n\r"] {
         if is_ok(wire.parse(buf.concat(first,partial),13)) { return err("truncated chunk"); }
     }
-    ok(())
+    trials(|n| {
+        let count = 1+n%63;
+        let payload = sample_bytes(n,count);
+        let line = encoding.bytes(f"{count:x};id=\"{n};x\"\r\n");
+        let tail = encoding.bytes(f"\r\n0\r\nX-Note: {n}\r\n\r\n");
+        let packet = buf.join([first,line,payload,tail],b"");
+        let parsed = wire.parse(packet,count)?;
+        test.equal(parsed.body,payload);
+        test.equal(wire.header(parsed,"x-note"),none::<text>());
+        test.equal(wire.trailers(parsed),[("x-note",int_text(n))]);
+        let at = buf.len(first)+draw(n,0)%buf.len(line);
+        let prefix = wire_parts(wire.decoder(count)?,packet[..at])?;
+        test.equal(wire.request(wire_parts(prefix,packet[at..])?),some(parsed));
+        test.equal(wire.feed(wire.decoder(count-1)?,packet),err(413));
+        test.expect(is_err(wire.parse(packet[..buf.len(packet)-1],count)),"unfinished trailer");
+        ok(())
+    })
 }
 
 fn test_http_stream_errors() -> result<unit> {
@@ -100,7 +136,19 @@ fn test_http_stream_errors() -> result<unit> {
         wire.feed(good,b"Content-Length: 18446744073709551615\r\n\r\n") != err(413) {
         return err("wrong rejection status");
     }
-    ok(())
+    trials(|n| {
+        let port = n%65536;
+        let row = encoding.bytes(f"GET /id/{n} HTTP/1.1\r\nHost: unit:");
+        let pending = wire_parts(wire.decoder(0)?,row)?;
+        let end = encoding.bytes(f"{port}\r\n\r\n");
+        let high = port+65536;
+        test.equal(wire.feed(pending,encoding.bytes(f"{high}\r\n\r\n")),err(400));
+        test.equal(wire.feed(pending,encoding.bytes(f"{port}\r\nHost: unit\r\n\r\n")),err(400));
+        let parsed = option_ok_or(wire.request(wire_parts(pending,end)?),"valid port")?;
+        test.equal(wire.header(parsed,"host"),some(f"unit:{port}"));
+        test.equal(parsed.body,b"");
+        ok(())
+    })
 }
 
 fn test_http_stream_bounds() -> result<unit> {
@@ -120,7 +168,20 @@ fn test_http_stream_bounds() -> result<unit> {
     let mut chunked = wire_parts(prefix,b"Transfer-Encoding: chunked\r\n\r\n")?;
     chunked = wire_parts(chunked,b"1;tag=")?;
     if wire.feed(chunked,long) != err(400) { return err("chunk line limit"); }
-    ok(())
+    trials(|n| {
+        let label = int_text(n);
+        let line = encoding.bytes(f"X-Id: {label}\r\n");
+        let cut = draw(n,0)%buf.len(line);
+        let begin = wire_parts(wire.decoder(0)?,b"GET / HTTP/1.1\r\nHost: local\r\n")?;
+        let fields = buf.join([b"Y: 0\r\n";98],b"");
+        let partial = wire_parts(wire_parts(begin,fields)?,line[..cut])?;
+        let complete = wire_parts(partial,line[cut..])?;
+        test.equal(wire.feed(complete,line),err(431));
+        let req = option_ok_or(wire.request(wire_parts(complete,b"\r\n")?),"lost last header")?;
+        test.equal(wire.headers(req,"x-id"),[label]);
+        test.equal(list_len(wire.headers(req,"Y")),98);
+        ok(())
+    })
 }
 
 fn test_http_stream_responses() -> result<unit> {
@@ -156,7 +217,24 @@ fn test_http_stream_responses() -> result<unit> {
     let largest = buf.join([for _ in 0..1024 { block }],b"");
     if !buf.starts_with(wire.chunk(largest)?,b"100000\r\n") ||
         is_ok(wire.chunk(buf.concat(largest,b"!"))) { return err("chunk limit"); }
-    ok(())
+    trials(|n| {
+        let count = 1+n%127;
+        let payload = sample_bytes(n,count);
+        let base = if n%2==0 { wire.stream(200,"text/plain")? } else { wire.events()? };
+        let tagged = wire.with_header(base,"X-Run",int_text(n))?;
+        test.expect(wire.streaming(tagged),"lost streaming flag");
+        let prefix = wire.start(tagged,false,draw(n,0)%86400)?;
+        let frame = wire.chunk(payload)?;
+        test.equal(frame,buf.join([encoding.bytes(f"{count:x}"),payload,b""],b"\r\n"));
+        let packet = buf.join([prefix,frame,wire.finish()],b"");
+        let decoded = wire.response(packet,"GET",count)?;
+        test.equal(wire.response_header(decoded.head,"x-run"),some(int_text(n)));
+        test.equal(decoded.body,payload);
+        test.expect(is_err(wire.response(packet,"GET",count-1)),"body exceeds byte limit");
+        let code = [204,205,304][n%3];
+        test.expect(is_err(wire.reply(code,"text/plain",payload)),"status permits no body");
+        ok(())
+    })
 }
 
 fn test_http_stream_fixed_fragments() -> result<unit> {
@@ -319,7 +397,21 @@ fn test_http_stream_reply_budgets() -> result<unit> {
     let max_reply = wire.reply(200,"text/plain",body)?;
     if !buf.ends_with(wire.start(max_reply,true,0)?,b"Content-Length: 16777216\r\n\r\n") ||
         is_ok(wire.reply(200,"text/plain",buf.concat(body,b"!"))) { return err("fixed body cap"); }
-    ok(())
+    trials(|n| {
+        let width = 1+n%128;
+        let key = text.repeat("K",width);
+        let tag = int_text(draw(n,0));
+        let value = text.repeat("v",8192-4-width-text.byte_len(tag))+tag;
+        let reply = wire.reply(200,"text/plain",b"ok")?;
+        let exact = wire.with_header(reply,key,value)?;
+        let stamp = draw(n,1)%3600;
+        let sent = wire.start(exact,false,stamp)?;
+        test.equal(buf.len(sent),buf.len(wire.start(reply,false,stamp)?)+8192);
+        test.expect(is_some(buf.find(sent,encoding.bytes(key+": "+value+"\r\n"))),"clipped header");
+        test.expect(is_err(wire.with_header(reply,key,value+"!")),"extra header byte");
+        test.equal(buf.len(wire.start(reply,true,stamp)?)+2+8192,buf.len(sent));
+        ok(())
+    })
 }
 
 fn rx_sample() -> bytes {
@@ -349,7 +441,22 @@ fn test_rx_batch() -> result<unit> {
     test.equal(is_err(wire.response(raw,"GET",4)),true);
     test.equal(is_err(wire.response(buf.concat(raw,b"next"),"GET",5)),true);
     test.equal(is_err(wire.receiver("bad verb",1)),true);
-    ok(())
+    trials(|n| {
+        let tag = int_text(n);
+        let size = 1+draw(n,0)%43;
+        let bytes = sample_bytes(n,size);
+        let early = f"HTTP/1.1 103 Early Hints\r\nX-Id: early-{tag}\r\n\r\n";
+        let fields = f"HTTP/1.1 200 OK\r\nX-Id: {tag}\r\nx-id: last\r\nContent-Length: {size}\r\n\r\n";
+        let packet = buf.concat(encoding.bytes(early+fields),bytes);
+        let reply = wire.response(packet,"GET",size)?;
+        test.equal(list_len(reply.interim),1);
+        test.equal(wire.response_header(reply.interim[0],"x-id"),some("early-"+tag));
+        test.equal(wire.response_headers(reply.head,"X-Id"),[tag,"last"]);
+        test.equal(reply.body,bytes);
+        test.expect(is_err(wire.response(packet,"GET",size-1)),"one byte above the body budget");
+        test.expect(is_err(wire.receiver("GET "+tag,size)),"space in method");
+        ok(())
+    })
 }
 
 fn test_rx_every_cut() -> result<unit> {
@@ -377,7 +484,21 @@ fn test_rx_every_cut() -> result<unit> {
     }
     test.equal(wire.end_response(state)?.reusable,false);
     test.equal(data,hex"41424300ff");
-    ok(())
+    trials(|n| {
+        let size = 1+draw(n,0)%65;
+        let payload = sample_bytes(n,size);
+        let prefix = encoding.bytes(f"HTTP/1.1 200 OK\r\nContent-Length: {size}\r\n\r\n");
+        let response = buf.concat(prefix,payload);
+        let cut = draw(n,1)%buf.len(response);
+        let first = wire.receive(wire.receiver("GET",size)?,response[..cut])?;
+        test.expect(is_err(wire.end_response(first.state)),"premature end");
+        let last = wire.receive(first.state,buf.concat(response[cut..],tail))?;
+        test.equal(last.state.received,size);
+        test.equal(buf.concat(first.data,last.data),payload);
+        test.equal(last.rest,tail);
+        test.equal(wire.response(last.rest,"GET",0)?.head.status,204);
+        ok(())
+    })
 }
 
 fn test_rx_no_body_and_transitions() -> result<unit> {
@@ -402,7 +523,22 @@ fn test_rx_no_body_and_transitions() -> result<unit> {
     test.equal(is_err(wire.receive(old,b"HTTP/1.1 204 Empty\r\nContent-Length: 0\r\n\r\n")),true);
     test.equal(is_err(wire.receive(old,b"HTTP/1.1 100 Wait\r\nTransfer-Encoding: chunked\r\n\r\n")),true);
     test.equal(is_err(wire.response(b"HTTP/1.1 205 Reset\r\nContent-Length: 1\r\n\r\nx","GET",8)),true);
-    ok(())
+    trials(|n| {
+        let length = 1+n%100;
+        let payload = sample_bytes(n,length);
+        let fields = encoding.bytes(f"HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n");
+        let packet = buf.concat(fields,payload);
+        for verb in ["HEAD","CONNECT"] {
+            let result = wire.receive(wire.receiver(verb,0)?,packet)?;
+            test.equal((result.data,result.rest),(b"",payload));
+            test.equal(result.state.received,0);
+            test.equal(result.state.switched,verb=="CONNECT");
+            test.equal(result.state.reusable,verb=="HEAD");
+            test.expect(result.state.complete,"bodyless response incomplete");
+        }
+        test.equal(wire.response(packet,"GET",length)?.body,payload);
+        ok(())
+    })
 }
 
 fn test_rx_lengths_and_eof() -> result<unit> {
@@ -425,7 +561,29 @@ fn test_rx_lengths_and_eof() -> result<unit> {
     for value in ["4, 3","-2","4x","5","0,","0 0","","18446744073709551616"] {
         test.equal(is_err(wire.receive(seed,encoding.bytes(f"HTTP/1.1 200 OK\r\nContent-Length: {value}\r\n\r\n"))),true);
     }
-    ok(())
+    trials(|n| {
+        let length = 1+n%97;
+        let payload = sample_bytes(n,length);
+        let cut = draw(n,0)%length;
+        let start = wire.receiver("GET",length)?;
+        let short = buf.concat(b"HTTP/1.0 200 OK\r\n\r\n",payload[..cut]);
+        let prior = wire.receive(start,short)?;
+        test.equal(wire.end_response(prior.state)?.received,cut);
+        let rest = wire.receive(prior.state,payload[cut..])?;
+        test.equal(buf.concat(prior.data,rest.data),payload);
+        test.expect(!rest.state.complete && !rest.state.reusable,"close-delimited response");
+        test.equal(wire.end_response(rest.state)?.received,length);
+        test.expect(is_err(wire.receive(rest.state,b"!")),"exceeded close-delimited body limit");
+        // Repeated values must have the same decimal spelling.
+        let mixed = encoding.bytes(f"HTTP/1.1 200 OK\r\nContent-Length: {length}, 0{length}\r\n\r\n");
+        test.equal(wire.receive(start,mixed),err("conflicting response lengths"));
+        let sizes = f"0{length}, 0{length}";
+        let line = encoding.bytes(f"HTTP/1.1 200 OK\r\nContent-Length: {sizes}\r\n\r\n");
+        let declared = wire.receive(start,buf.concat(line,payload[..cut]))?;
+        test.expect(is_err(wire.end_response(declared.state)),"short declared body");
+        test.equal(wire.receive(declared.state,payload[cut..])?.data,payload[cut..]);
+        ok(())
+    })
 }
 
 fn test_rx_refuse_bad_framing() -> result<unit> {
@@ -452,7 +610,22 @@ fn test_rx_refuse_bad_framing() -> result<unit> {
     test.equal(is_err(wire.receive(zero,buf.join([b"HTTP/1.1 102 Processing\r\n\r\n";17],b""))),true);
     let large = buf.concat(b"HTTP/1.1 200 OK\r\n",buf.join([b"X: value\r\n";101],b""));
     test.equal(is_err(wire.receive(zero,large)),true);
-    ok(())
+    trials(|n| {
+        let count = 1+draw(n,0)%128;
+        let more = count+1;
+        let text = f"HTTP/1.1 200 OK\r\nContent-Length: {count}\r\n";
+        let parsed = wire.receive(wire.receiver("POST",more)?,encoding.bytes(text))?;
+        let different = encoding.bytes(f"Content-Length: {more}\r\n\r\n");
+        test.expect(is_err(wire.receive(parsed.state,different)),"two different body lengths");
+        test.expect(is_err(wire.receive(parsed.state,b"Transfer-Encoding: chunked\r\n\r\n")),
+                    "body length and chunk framing together");
+        let body = sample_bytes(n,count);
+        let same = encoding.bytes(f"Content-Length: {count}\r\n\r\n");
+        let accepted = wire.receive(parsed.state,buf.concat(same,body))?;
+        test.equal(accepted.data,body);
+        test.expect(wire.end_response(accepted.state)?.complete,"equal body lengths");
+        ok(())
+    })
 }
 
 fn rx_shorter(int a, int b) -> int { if a<b { a } else { b } }
@@ -516,7 +689,21 @@ fn test_rx_metadata_limits() -> result<unit> {
     let early = wire.receive(r,b"HTTP/1.1 103 Hints\r\nConnection: close\r\n\r\n")?.state;
     let reply = wire.receive(early,b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")?;
     test.equal(reply.state.complete && !reply.state.reusable,true);
-    ok(())
+    trials(|n| {
+        let count = 1+n%16;
+        let marker = draw(n,0)%count;
+        let close = n%2==0;
+        let keep = b"HTTP/1.1 103 Early Hints\r\n\r\n";
+        let quit = b"HTTP/1.1 103 Early Hints\r\nConnection: close\r\n\r\n";
+        let hints = buf.join([for i in 0..count { if close && i==marker { quit } else { keep } }],b"");
+        let pending = wire.receive(wire.receiver("GET",0)?,hints)?;
+        test.expect(is_err(wire.end_response(pending.state)),"missing final response");
+        let final = wire.receive(pending.state,b"HTTP/1.1 204 Done\r\n\r\n")?;
+        test.expect(final.state.complete,"missing final header");
+        test.equal(final.state.reusable,!close);
+        test.equal(final.state.received,0);
+        ok(())
+    })
 }
 
 fn test_rx_message_boundary() -> result<unit> {
@@ -829,7 +1016,27 @@ fn test_incoming_splits() -> result<unit> {
         test.equal(wire.receive_request(next.next,b"x"),err(400));
     }
     test.equal(wire.feed(wire.decoder(5)?,head),err(417));
-    ok(())
+    trials(|seed| {
+        let count = 1+seed%47;
+        let payload = sample_bytes(seed,count);
+        let id = int_text(draw(seed,0));
+        let start = buf.concat(head,encoding.bytes(f"{count:x};id={id}\r\n"));
+        let framing = encoding.bytes(f"\r\n0\r\nX-End: {id}\r\n\r\n");
+        // Only the streaming upload path can send an interim reply.
+        test.equal(wire.feed(wire.decoder(count)?,start),err(417));
+        let prior = incoming_read(wire.incoming(count),start)?;
+        test.expect(prior.send_continue && !prior.complete,"missing continue");
+        let split = draw(seed,1)%(count+1);
+        let block = incoming_read(prior.next,payload[..split])?;
+        test.equal((block.offset,block.data),(0,payload[..split]));
+        test.equal(wire.end_request(block.next),err(400));
+        let done = incoming_read(block.next,buf.concat(payload[split..],framing))?;
+        test.expect(done.complete && !done.send_continue,"trailer completion");
+        test.equal((done.offset,done.data),(split,payload[split..]));
+        let ok(final) = wire.end_request(done.next) else { return err("incomplete upload"); };
+        test.equal(wire.trailers(final),[("x-end",id)]);
+        ok(())
+    })
 }
 
 fn test_incoming_limits() -> result<unit> {
@@ -858,7 +1065,25 @@ fn test_incoming_limits() -> result<unit> {
     test.equal(wire.receive_request(first.next,b"2\r\n"),err(413));
     let last = incoming_read(first.next,b"1\r\nc\r\n0\r\n\r\n")?;
     test.expect(last.complete && last.offset == 2 && last.data == b"c","lost progress");
-    ok(())
+    trials(|n| {
+        let count = 1+draw(n,0)%128;
+        let limit = count+1;
+        let declaration = encoding.bytes(f"Expect: 100-continue\r\nContent-Length: {limit}\r\n\r\n");
+        let begin = buf.concat(head,declaration);
+        test.equal(wire.receive_request(wire.incoming(count),begin),err(413));
+        let interim = incoming_read(wire.incoming(limit),begin)?;
+        test.expect(interim.send_continue && !interim.complete,"exact announced length");
+        let payload = sample_bytes(n,limit);
+        let prior = incoming_read(interim.next,payload[..count])?;
+        test.equal(prior.data,payload[..count]);
+        test.equal(wire.end_request(prior.next),err(400));
+        test.equal(wire.receive_request(prior.next,b"XX"),err(400));
+        let done = incoming_read(prior.next,payload[count..])?;
+        test.equal((done.offset,done.data),(count,payload[count..]));
+        test.expect(done.complete && !done.send_continue,"last announced byte");
+        test.expect(is_ok(wire.end_request(done.next)),"exact-length upload");
+        ok(())
+    })
 }
 
 fn test_incoming_generated() -> result<unit> {

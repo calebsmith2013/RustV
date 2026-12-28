@@ -4630,6 +4630,12 @@ Form lengths apply to decoded scalars. Multipart limits count wire and
 payload bytes separately. SSE charges inherited IDs on every delivery.
 Keep the large line, event and byte limits in fixed cases so generated
 trials can vary fragment offsets without allocating megabytes per input.
+Run `python3 tools/contracts.py stdlib.http_stream --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+In `test_rx_lengths_and_eof` use identical decimal spellings for the
+accepted pair. A single leading zero on just one length must fail.
+In `test_incoming_splits` compare the same request on the buffered
+decoder and the streaming path. Only the latter supports 100 Continue.
+
 In `test_stream_generated_exchange`, reuse the listener across trials,
 wait for the worker summary and check whether the client saw a final
 chunk. Compare `http_stream.start` with independent wire bytes including

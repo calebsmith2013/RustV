@@ -2769,6 +2769,12 @@ python3 tools/contracts.py stdlib.http_stream --replay 0
 python3 tools/contracts.py stdlib.http_stream --replay 1
 ```
 
+Run `python3 tools/contracts.py stdlib.http_stream --stage 2 --replay 0`
+to compare the length fields `1, 01` and `01, 01`. Only the second
+pair has matching decimal spellings. An end of stream before the
+declared length must fail. For a body framed by connection close, the
+same end of stream must finish the body at the observed byte count.
+
 The [response tests](../tests/contracts/stdlib/http_stream.rv) split
 messages at generated positions, join the fragments and compare the
 body and unconsumed bytes with the originals. They check premature EOF,
