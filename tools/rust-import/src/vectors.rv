@@ -1,62 +1,63 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 
-pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
+pub(super) fn expr(&Body b, &Expr e) -> option<result<Value>> {
     match e {
-        Expr::Call(c) if c.attrs.is_empty() && c.args.is_empty() => {
-            let Expr::Path(p) = &*c.func else { return None };
-            if !p.attrs.is_empty() || p.qself.is_some() || p.path.leading_colon.is_some() {
-                return None;
+        Expr::Call(c) if is_empty(c.attrs) && is_empty(c.args) => {
+            let Expr::Path(p) = &*c.func else { return none() };
+            if !is_empty(p.attrs) || is_some(p.qself) || is_some(p.path.leading_colon) {
+                return none();
             }
             let mut segments = p.path.segments.iter();
             let vector = segments.next()?;
             let constructor = segments.next()?;
-            if segments.next().is_some()
+            if is_some(segments.next())
                 || vector.ident != "Vec"
                 || constructor.ident != "new"
-                || !constructor.arguments.is_empty()
+                || !is_empty(constructor.arguments)
             {
-                return None;
+                return none();
             }
             match &vector.arguments {
-                syn::PathArguments::None => Some(Ok(Value {
+                syn::PathArguments::None => some(ok(Value {
                     code: "[]".into(),
                     ty: Ty::Vec(Box::new(Ty::Unknown)),
                 })),
-                syn::PathArguments::AngleBracketed(params) if params.args.len() == 1 => {
+                syn::PathArguments::AngleBracketed(params) if len(params.args) == 1 => {
                     let syn::GenericArgument::Type(ty) = &params.args[0] else {
-                        return None;
+                        return none();
                     };
-                    Some(rust_type(ty, &b.registry.imports).map(|element| Value {
+                    some(rust_type(ty, &b.registry.imports).map(|element| Value {
                         code: format!("list<{}>()", element.rv()),
                         ty: Ty::Vec(Box::new(element)),
                     }))
                 }
-                _ => None,
+                _ => none(),
             }
         }
-        Expr::Macro(m) if m.attrs.is_empty() && m.mac.path.is_ident("vec") => Some((|| {
+        Expr::Macro(m) if is_empty(m.attrs) && m.mac.path.is_ident("vec") => some((|| {
             // Only a top-level semicolon separates the repeated element
             // from its count. Nested vec! and block tokens stay intact.
             if m.mac.tokens.clone().into_iter().any(
                 |token| matches!(token, proc_macro2::TokenTree::Punct(p) if p.as_char() == ';'),
             ) {
-                let repeat = |input: syn::parse::ParseStream<'_>| -> Result<(Expr, Expr)> {
+                let repeat = |input: syn::parse::ParseStream<'_>| -> result<(Expr, Expr)> {
                     let element = input.parse()?;
                     input.parse::<Token![;]>()?;
-                    Ok((element, input.parse()?))
+                    ok((element, input.parse()?))
                 };
                 let (element, count) = repeat.parse2(m.mac.tokens.clone())?;
                 let value = b.expr(&element)?;
                 let length = b.expected(&count, &Ty::Usize)?;
-                return Ok(Value {
+                return ok(Value {
                     code: format!("[{}; {}]", value.code, length.code),
                     ty: Ty::Vec(Box::new(value.ty)),
                 });
             }
             let args =
                 Punctuated::<Expr, Token![,]>::parse_terminated.parse2(m.mac.tokens.clone())?;
-            let values = args.iter().map(|a| b.expr(a)).collect::<Result<Vec<_>>>()?;
+            let values = args.iter().map(|a| b.expr(a)).collect::<result<list<_>>>()?;
             let ty = values
                 .iter()
                 .find(|v| !matches!(v.ty, Ty::IntLiteral | Ty::Unknown))
@@ -65,7 +66,7 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
             if !values.iter().all(|v| ty.accepts(&v.ty)) {
                 return fail(m, "mixed vector element types");
             }
-            Ok(Value {
+            ok(Value {
                 code: format!(
                     "[{}]",
                     values
@@ -77,16 +78,16 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
                 ty: Ty::Vec(Box::new(ty)),
             })
         })()),
-        Expr::MethodCall(m) if m.attrs.is_empty() && m.turbofish.is_none() => {
-            if (m.method == "copied" || m.method == "cloned") && m.args.is_empty() {
+        Expr::MethodCall(m) if is_empty(m.attrs) && is_none(m.turbofish) => {
+            if (m.method == "copied" || m.method == "cloned") && is_empty(m.args) {
                 let read = method(&m.receiver, "first", 0)
                     .or_else(|| method(&m.receiver, "last", 0))
                     .or_else(|| method(&m.receiver, "get", 1))?;
                 let list = b.expr(&read.receiver).ok()?;
                 let Ty::Vec(element) = list.ty else {
-                    return None;
+                    return none();
                 };
-                return Some((|| {
+                return some((|| {
                     if m.method == "copied" && !element.copy_scalar() {
                         return fail(m, "vector copied() requires a scalar element");
                     }
@@ -96,30 +97,30 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
                     } else {
                         format!("list_{}({})", read.method, list.code)
                     };
-                    Ok(Value {
+                    ok(Value {
                         code,
                         ty: Ty::Option(element),
                     })
                 })());
             }
             let method = m.method.to_string();
-            if method == "to_vec" && m.args.is_empty() {
+            if method == "to_vec" && is_empty(m.args) {
                 let Expr::Index(i) = &*m.receiver else {
-                    return None;
+                    return none();
                 };
                 let Expr::Range(r) = &*i.index else {
-                    return None;
+                    return none();
                 };
-                if !i.attrs.is_empty() {
-                    return None;
+                if !is_empty(i.attrs) {
+                    return none();
                 }
-                return Some((|| {
+                return some((|| {
                     let source = b.expr(&i.expr)?;
                     if !matches!(source.ty, Ty::Vec(_)) {
                         return fail(i, "expected a vector slice");
                     }
                     let bounds = ranges::Slice::parse(b, r)?;
-                    Ok(Value {
+                    ok(Value {
                         code: format!("({})[{}]", source.code, bounds.spelling()),
                         ty: source.ty,
                     })
@@ -130,31 +131,31 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
                 "push" | "pop" | "insert" | "remove" | "swap" | "reverse" | "swap_remove"
                 | "split_off" | "extend" | "truncate" | "clear" | "sort" | "sort_unstable"
                 | "dedup" => true,
-                _ => return None,
+                _ => return none(),
             };
             let receiver = b.expr(&m.receiver).ok()?;
             let Ty::Vec(element) = receiver.ty else {
-                return None;
+                return none();
             };
             if mutates {
-                if let Err(error) = require_mutable_vector(b, m, &element) {
-                    return Some(Err(error));
+                if let err(error) = require_mutable_vector(b, m, &element) {
+                    return some(err(error));
                 }
             }
-            Some(vector_method(b, m, &method, &receiver.code, element))
+            some(vector_method(b, m, &method, &receiver.code, element))
         }
-        _ => None,
+        _ => none(),
     }
 }
 
 fn vector_method(
-    b: &Body,
-    m: &syn::ExprMethodCall,
-    method: &str,
-    list: &str,
-    element: Box<Ty>,
-) -> Result<Value> {
-    let (code, ty) = match (method, m.args.len()) {
+    &Body b,
+    &syn::ExprMethodCall m,
+    &str method,
+    &str list,
+    Box<Ty> element,
+) -> result<Value> {
+    let (code, ty) = match (method, len(m.args)) {
         ("len", 0) => (format!("list_len({list})"), Ty::Usize),
         ("is_empty", 0) => (format!("(list_len({list}) == 0)"), Ty::Bool),
         ("sort" | "sort_unstable" | "is_sorted", 0) => {
@@ -189,7 +190,7 @@ fn vector_method(
             let Expr::Reference(item) = &m.args[0] else {
                 return fail(&m.args[0], "vector contains expects &value");
             };
-            if !item.attrs.is_empty() || item.mutability.is_some() {
+            if !is_empty(item.attrs) || is_some(item.mutability) {
                 return fail(item, "expected an immutable reference");
             }
             let value = b.expected(&item.expr, &element)?;
@@ -234,16 +235,16 @@ fn vector_method(
         }
         _ => return fail(m, "unsupported vector method arguments"),
     };
-    Ok(Value { code, ty })
+    ok(Value { code, ty })
 }
 
-fn require_mutable_vector(b: &Body, m: &syn::ExprMethodCall, element: &Ty) -> Result<()> {
+fn require_mutable_vector(&Body b, &syn::ExprMethodCall m, &Ty element) -> result<()> {
     let local = match &*m.receiver {
         Expr::Path(p) => p
             .path
             .get_ident()
             .and_then(|id| b.vars.get(&id.to_string())),
-        _ => None,
+        _ => none(),
     };
     if !local.is_some_and(|binding| binding.mutable) {
         return fail(&m.receiver, "vector updates require a mutable local");
@@ -251,5 +252,5 @@ fn require_mutable_vector(b: &Body, m: &syn::ExprMethodCall, element: &Ty) -> Re
     if *element == Ty::Unknown {
         return fail(&m.receiver, "give the vector an explicit element type");
     }
-    Ok(())
+    ok(())
 }

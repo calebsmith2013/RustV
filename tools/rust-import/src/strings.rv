@@ -1,61 +1,62 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 
-pub(super) fn pattern(b: &Body, expr: &Expr) -> Result<String> {
+pub(super) fn pattern(&Body b, &Expr expr) -> result<text> {
     let v = b.expr(expr)?;
     if matches!(v.ty, Ty::Text | Ty::StaticText | Ty::Char) {
-        Ok(v.code)
+        ok(v.code)
     } else {
         fail(expr, "expected a string or character separator")
     }
 }
 
 // Rust coerces &String to &str when appending to a String.
-pub(super) fn suffix(b: &Body, arg: &Expr) -> Result<String> {
+pub(super) fn suffix(&Body b, &Expr arg) -> result<text> {
     if let Expr::Reference(r) = arg {
-        if r.attrs.is_empty() && r.mutability.is_none() {
+        if is_empty(r.attrs) && is_none(r.mutability) {
             let value = b.expr(&r.expr)?;
             if value.ty.owned_string() {
-                return Ok(value.code);
+                return ok(value.code);
             }
         }
         return fail(arg, "expected a borrowed string");
     }
-    Ok(b.expected(arg, &Ty::Text)?.code)
+    ok(b.expected(arg, &Ty::Text)?.code)
 }
 
-pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
+pub(super) fn expr(&Body b, &Expr e) -> option<result<Value>> {
     if let Expr::Call(c) = e {
         if let Expr::Path(p) = &*c.func {
-            if c.attrs.is_empty()
-                && p.attrs.is_empty()
-                && p.qself.is_none()
-                && c.args.is_empty()
+            if is_empty(c.attrs)
+                && is_empty(p.attrs)
+                && is_none(p.qself)
+                && is_empty(c.args)
                 && matches!(
                     path_name(&p.path).as_str(),
                     "String::new" | "std::string::String::new"
                 )
             {
-                return Some(Ok(Value {
+                return some(ok(Value {
                     code: "\"\"".into(),
                     ty: Ty::String,
                 }));
             }
         }
     }
-    let Expr::MethodCall(m) = e else { return None };
-    if !m.attrs.is_empty() || m.turbofish.is_some() {
-        return None;
+    let Expr::MethodCall(m) = e else { return none() };
+    if !is_empty(m.attrs) || is_some(m.turbofish) {
+        return none();
     }
     let op = m.method.to_string();
-    if op == "count" && m.args.is_empty() {
+    if op == "count" && is_empty(m.args) {
         let chars = method(&m.receiver, "chars", 0)?;
-        return Some((|| {
+        return some((|| {
             let value = b.expr(&chars.receiver)?;
             if !value.ty.owned_string() {
                 return fail(chars, "expected a string");
             }
-            Ok(sdk(b, "text", "char_count", &[&value.code], Ty::Usize))
+            ok(sdk(b, "text", "char_count", &[&value.code], Ty::Usize))
         })());
     }
     if !matches!(
@@ -80,21 +81,21 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
             | "push"
             | "clear"
     ) {
-        return None;
+        return none();
     }
     let v = b.expr(&m.receiver).ok()?;
-    if v.ty == Ty::Char && op == "to_string" && m.args.is_empty() {
-        return Some(Ok(Value {
+    if v.ty == Ty::Char && op == "to_string" && is_empty(m.args) {
+        return some(ok(Value {
             code: v.code,
             ty: Ty::String,
         }));
     }
     if !v.ty.owned_string() {
-        return None;
+        return none();
     }
-    let n = m.args.len();
-    Some((|| {
-        Ok(match (op.as_str(), n) {
+    let n = len(m.args);
+    some((|| {
+        ok(match (op.as_str(), n) {
             ("find" | "rfind", 1) => {
                 let needle = pattern(b, &m.args[0])?;
                 sdk(
@@ -182,10 +183,10 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
                         let Lit::Char(c) = &l.lit else {
                             return fail(el, "expected a character literal");
                         };
-                        if !l.attrs.is_empty() || !c.suffix().is_empty() {
+                        if !is_empty(l.attrs) || !is_empty(c.suffix()) {
                             return fail(el, "unsupported character literal");
                         }
-                        points.push((c.value() as u32).to_string());
+                        push(points, (c.value() as u32).to_string());
                     }
                     sdk(
                         b,

@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Read and stage files, validate manifests and edit TOML. The shared
 //! RustV library codec owns archive layout, path rules and checksums.
@@ -8,27 +9,29 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::Path;
 
-#[path = "../../../bootstrap/values/zip_members.rs"]
-mod host;
+mod host {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../bootstrap/values/zip_members.rs"));
+}
 include!(concat!(env!("RUSTV_CORE_DIR"), "/library_archive.rs"));
 
 use self::rustv as hashes;
-#[path = "../../../bootstrap/values/host_sha256_stream.rs"]
-mod stream;
+mod stream {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../bootstrap/values/host_sha256_stream.rs"));
+}
 pub(crate) use stream::Sha256;
 
-type Result<T> = std::result::Result<T, String>;
+type Result<T> = std::result::Result<T, text>;
 
-fn error(e: impl std::fmt::Display) -> String {
+fn error(impl std::fmt::Display e) -> text {
     e.to_string()
 }
 
 fn contents(
-    root: &Path,
-    folder: &Path,
-    files: &mut BTreeMap<String, std::path::PathBuf>,
-    limit: usize,
-) -> Result<()> {
+    &Path root,
+    &Path folder,
+    &mut map<text, std::path::PathBuf> files,
+    usize limit,
+) -> result<()> {
     for entry in fs::read_dir(folder).map_err(error)? {
         let entry = entry.map_err(error)?;
         let path = entry.path();
@@ -39,55 +42,55 @@ fn contents(
             .ok_or("archive paths must be UTF-8")?
             .replace(std::path::MAIN_SEPARATOR, "/");
         if !rustv::rv_library_name(name.clone()) {
-            return Err(format!("invalid archive path {name:?}"));
+            return err(format!("invalid archive path {name:?}"));
         }
         let kind = entry.file_type().map_err(error)?;
         if kind.is_dir() {
             contents(root, &path, files, limit)?;
         } else if kind.is_file() {
-            if files.len() >= limit {
-                return Err("library exceeds 4096 files".into());
+            if len(files) >= limit {
+                return err("library exceeds 4096 files".into());
             }
             files.insert(name, path);
         } else {
-            return Err(format!("expected a regular archive file {name}"));
+            return err(format!("expected a regular archive file {name}"));
         }
     }
-    Ok(())
+    ok(())
 }
 
-fn bounded(reader: impl Read, remaining: &mut u64) -> Result<Vec<u8>> {
+fn bounded(impl Read reader, &mut int remaining) -> result<list<u8>> {
     let mut data = Vec::new();
     reader
         .take(*remaining + 1)
         .read_to_end(&mut data)
         .map_err(error)?;
     *remaining = remaining
-        .checked_sub(data.len() as u64)
+        .checked_sub(len(data) as int)
         .ok_or("archive size limit exceeded")?;
-    Ok(data)
+    ok(data)
 }
 
-fn pack(root: &Path, output: &Path) -> Result<String> {
+fn pack(&Path root, &Path output) -> result<text> {
     let mut files = BTreeMap::new();
     let (count, mut remaining, _) = rustv::rv_library_limits();
     contents(root, root, &mut files, count as usize - 1)?;
-    let mut entries = Vec::with_capacity(files.len());
+    let mut entries = Vec::with_capacity(len(files));
     for (name, path) in files {
         let data = bounded(File::open(path).map_err(error)?, &mut remaining)?;
-        entries.push(rustv::rv_entry(name, data.into()));
+        push(entries, rustv::rv_entry(name, data.into()));
     }
     let archive = rustv::rv_library_pack(rustv::RvList::new(entries))?;
     let mut file = File::create_new(output).map_err(error)?;
     file.write_all(&archive).map_err(error)?;
-    Ok(rustv::rv_sha256(archive))
+    ok(rustv::rv_sha256(archive))
 }
 
 // Reject paths leaving the extracted project *before* the driver starts
 // resolving manifests. Every edge names a sibling in this archive.
-fn check_manifest(data: &[u8]) -> Result<()> {
-    if data.len() > 65536 {
-        return Err("library manifest exceeds 64 KiB".into());
+fn check_manifest(&[u8] data) -> result<()> {
+    if len(data) > 65536 {
+        return err("library manifest exceeds 64 KiB".into());
     }
     let text = std::str::from_utf8(data).map_err(error)?;
     manifest::parse(text)?;
@@ -100,37 +103,37 @@ fn check_manifest(data: &[u8]) -> Result<()> {
         .iter()
         .all(|key| package.contains_key(*key))
     {
-        return Err("expected a complete library manifest".into());
+        return err("expected a complete library manifest".into());
     }
-    if let Some(deps) = table.get("dependencies").and_then(toml::Value::as_table) {
+    if let some(deps) = table.get("dependencies").and_then(toml::Value::as_table) {
         for path in deps.values() {
             let name = path
                 .as_str()
                 .and_then(|p| p.strip_prefix("../dep-"))
                 .ok_or("dependency must stay inside the archive")?;
-            if name.len() != 4 || !name.bytes().all(|c| c.is_ascii_digit()) {
-                return Err("invalid archived dependency".into());
+            if len(name) != 4 || !name.bytes().all(|c| c.is_ascii_digit()) {
+                return err("invalid archived dependency".into());
             }
         }
     }
-    Ok(())
+    ok(())
 }
 
-fn unpack(input: &Path, root: &Path, expected: Option<&str>) -> Result<String> {
+fn unpack(&Path input, &Path root, option<&str> expected) -> result<text> {
     let (_, _, mut budget) = rustv::rv_library_limits();
     let file = File::open(input).map_err(error)?;
     if !file.metadata().map_err(error)?.is_file() {
-        return Err("expected a library ZIP file".into());
+        return err("expected a library ZIP file".into());
     }
     let data = bounded(file, &mut budget)?;
     let (actual, entries) = rustv::rv_library_unpack(data.into(), expected.map(str::to_owned))?;
-    let mut files = Vec::with_capacity(entries.len());
+    let mut files = Vec::with_capacity(len(entries));
     for entry in entries.into_vec() {
         let name = std::str::from_utf8(&entry.p_name).map_err(error)?;
         if matches!(name.split_once('/'), Some((_, "RustV.toml"))) {
             check_manifest(&entry.p_data)?;
         }
-        files.push((name.to_owned(), entry.p_data));
+        push(files, (name.to_owned(), entry.p_data));
     }
     // Extract only regular files into a new directory under private staging.
     // Never invoke a system unzip command or restore ZIP metadata.
@@ -142,13 +145,13 @@ fn unpack(input: &Path, root: &Path, expected: Option<&str>) -> Result<String> {
             .and_then(|mut f| f.write_all(&bytes))
             .map_err(error)?;
     }
-    Ok(actual)
+    ok(actual)
 }
 
-fn attach(path: &Path, key: &str, target: &str, replace: bool) -> Result<()> {
+fn attach(&Path path, &str key, &str target, bool replace) -> result<()> {
     use toml_edit::{value, DocumentMut, Item, Table};
     if !manifest::package_name(key) {
-        return Err("invalid dependency key".into());
+        return err("invalid dependency key".into());
     }
     let raw = fs::read_to_string(path).map_err(error)?;
     let mut document = raw.parse::<DocumentMut>().map_err(error)?;
@@ -157,13 +160,13 @@ fn attach(path: &Path, key: &str, target: &str, replace: bool) -> Result<()> {
         .or_insert(Item::Table(Table::new()))
         .as_table_like_mut()
         .ok_or("expected a dependencies table")?;
-    if let Some(item) = deps.get_mut(key) {
+    if let some(item) = deps.get_mut(key) {
         if !replace {
-            return Err(format!(
+            return err(format!(
                 "dependency {key} already exists. Use --as NAME or --replace"
             ));
         }
-        if let Some(table) = item.as_table_like_mut() {
+        if let some(table) = item.as_table_like_mut() {
             table.insert("path", value(target));
         } else {
             *item = value(target);
@@ -174,10 +177,10 @@ fn attach(path: &Path, key: &str, target: &str, replace: bool) -> Result<()> {
     let text = document.to_string();
     manifest::parse(&text)?;
     print!("{text}");
-    Ok(())
+    ok(())
 }
 
-pub fn run(args: &[OsString]) -> Result<()> {
+pub fn run(&[OsString] args) -> result<()> {
     let string = |i: usize| {
         args[i]
             .to_str()
@@ -185,24 +188,24 @@ pub fn run(args: &[OsString]) -> Result<()> {
     };
     let value = match args {
         [_, dir, out] if string(0)? == "pack" => pack(dir.as_ref(), out.as_ref())?,
-        [_, file, dir, ..] if args.len() <= 4 && string(0)? == "unpack" => {
-            let expected = if args.len() == 4 {
-                Some(string(3)?)
+        [_, file, dir, ..] if len(args) <= 4 && string(0)? == "unpack" => {
+            let expected = if len(args) == 4 {
+                some(string(3)?)
             } else {
-                None
+                none()
             };
             unpack(file.as_ref(), dir.as_ref(), expected)?
         }
-        [_, file, _, _, ..] if args.len() <= 5 && string(0)? == "attach" => {
+        [_, file, _, _, ..] if len(args) <= 5 && string(0)? == "attach" => {
             return attach(
                 file.as_ref(),
                 string(2)?,
                 string(3)?,
-                args.len() == 5 && string(4)? == "--replace",
+                len(args) == 5 && string(4)? == "--replace",
             )
         }
-        _ => return Err("expected archive pack, unpack or attach".into()),
+        _ => return err("expected archive pack, unpack or attach".into()),
     };
     println!("{value}");
-    Ok(())
+    ok(())
 }

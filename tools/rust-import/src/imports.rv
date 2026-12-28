@@ -1,9 +1,10 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 
 // Return whether every branch names an accepted import. Collect explicit
 // names even in mixed groups when translating selected functions.
-fn visit(tree: &UseTree, prefix: &str, named: &mut impl FnMut(&str) -> bool) -> bool {
+fn visit(&UseTree tree, &str prefix, &mut impl FnMut(&str) -> bool named) -> bool {
     match tree {
         UseTree::Path(p) => visit(&p.tree, &format!("{prefix}{}::", p.ident), named),
         UseTree::Group(g) => {
@@ -18,8 +19,8 @@ fn visit(tree: &UseTree, prefix: &str, named: &mut impl FnMut(&str) -> bool) -> 
     }
 }
 
-pub(super) fn supported(item: &ItemUse) -> bool {
-    item.attrs.is_empty()
+pub(super) fn supported(&ItemUse item) -> bool {
+    is_empty(item.attrs)
         && visit(&item.tree, "", &mut |path| {
             matches!(
                 path,
@@ -34,17 +35,17 @@ pub(super) fn supported(item: &ItemUse) -> bool {
 }
 
 pub(super) struct Imports {
-    btree_map: bool,
-    btree_set: bool,
+    bool btree_map,
+    bool btree_set,
 }
 
 impl Imports {
-    pub(super) fn collect(file: &syn::File) -> Self {
+    pub(super) fn collect(&syn::File file) -> Self {
         let mut btree_map = false;
         let mut btree_set = false;
         for item in &file.items {
             if let Item::Use(u) = item {
-                if u.attrs.is_empty() {
+                if is_empty(u.attrs) {
                     visit(&u.tree, "", &mut |path| {
                         btree_map |= path == "std::collections::BTreeMap";
                         btree_set |= path == "std::collections::BTreeSet";
@@ -59,11 +60,11 @@ impl Imports {
         }
     }
 
-    pub(super) fn is_btree_map(&self, path: &str, absolute: bool) -> bool {
+    pub(super) fn is_btree_map(&self, &str path, bool absolute) -> bool {
         path == "std::collections::BTreeMap" || (self.btree_map && !absolute && path == "BTreeMap")
     }
 
-    pub(super) fn is_btree_set(&self, path: &str, absolute: bool) -> bool {
+    pub(super) fn is_btree_set(&self, &str path, bool absolute) -> bool {
         path == "std::collections::BTreeSet" || (self.btree_set && !absolute && path == "BTreeSet")
     }
 }

@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 
@@ -7,16 +8,16 @@ enum Element {
 }
 
 impl Element {
-    fn copied(self, at: impl Spanned) -> Result<Ty> {
+    fn copied(self, impl Spanned at) -> result<Ty> {
         match self {
-            Self::Borrowed(ty) if ty.copy_scalar() => Ok(ty),
+            Self::Borrowed(ty) if ty.copy_scalar() => ok(ty),
             _ => fail(at, "copying a loop element requires a borrowed scalar"),
         }
     }
 
-    fn cloned(self, at: impl Spanned) -> Result<Ty> {
+    fn cloned(self, impl Spanned at) -> result<Ty> {
         match self {
-            Self::Borrowed(ty) => Ok(ty),
+            Self::Borrowed(ty) => ok(ty),
             _ => fail(at, "cloning a loop element requires a borrowed value"),
         }
     }
@@ -24,11 +25,11 @@ impl Element {
 
 // Recover the element type while stripping iterator adapters that preserve
 // visit order. References to bytes have the same RustV representation as u8.
-fn source(b: &Body, expr: &Expr, indexed: bool) -> Result<(String, Element)> {
+fn source(&Body b, &Expr expr, bool indexed) -> result<(text, Element)> {
     if !indexed && matches!(expr, Expr::Range(_)) {
         return ranges::integer_loop(b, expr).map(|(code, ty)| (code, Element::Value(ty)));
     }
-    if let Some(call) = method(expr, "chunks", 1)
+    if let some(call) = method(expr, "chunks", 1)
         .or_else(|| method(expr, "chunks_exact", 1))
         .or_else(|| method(expr, "windows", 1))
     {
@@ -36,9 +37,9 @@ fn source(b: &Body, expr: &Expr, indexed: bool) -> Result<(String, Element)> {
         let width = b.expected(&call.args[0], &Ty::Usize)?;
         b.module("bytes");
         let code = format!("bytes.{}({}, {})", call.method, data.code, width.code);
-        return Ok((code, Element::Value(Ty::Bytes)));
+        return ok((code, Element::Value(Ty::Bytes)));
     }
-    if let Some(call) = method(expr, "lines", 0)
+    if let some(call) = method(expr, "lines", 0)
         .or_else(|| method(expr, "split_whitespace", 0))
         .or_else(|| method(expr, "split", 1))
     {
@@ -52,7 +53,7 @@ fn source(b: &Body, expr: &Expr, indexed: bool) -> Result<(String, Element)> {
             borrowed(b, &input, expr, Ty::Text)?
         };
         b.module("text");
-        let code = if let Some(separator) = call.args.first() {
+        let code = if let some(separator) = call.args.first() {
             let separator = strings::pattern(b, separator)?;
             format!("text.iter_split({}, {separator})", input.code)
         } else if call.method == "lines" {
@@ -60,11 +61,11 @@ fn source(b: &Body, expr: &Expr, indexed: bool) -> Result<(String, Element)> {
         } else {
             format!("text.iter_words({})", input.code)
         };
-        return Ok((code, Element::Value(ty)));
+        return ok((code, Element::Value(ty)));
     }
     let copied_or_cloned = method(expr, "copied", 0).or_else(|| method(expr, "cloned", 0));
     let iter = copied_or_cloned.map_or(expr, |m| &*m.receiver);
-    if let Some(call) = method(iter, "keys", 0)
+    if let some(call) = method(iter, "keys", 0)
         .or_else(|| method(iter, "values", 0))
         .or_else(|| method(iter, "into_keys", 0))
         .or_else(|| method(iter, "into_values", 0))
@@ -83,7 +84,7 @@ fn source(b: &Body, expr: &Expr, indexed: bool) -> Result<(String, Element)> {
         } else {
             Element::Value(ty)
         };
-        let item = if let Some(adapter) = copied_or_cloned {
+        let item = if let some(adapter) = copied_or_cloned {
             let ty = if adapter.method == "copied" {
                 item.copied(expr)?
             } else {
@@ -93,13 +94,13 @@ fn source(b: &Body, expr: &Expr, indexed: bool) -> Result<(String, Element)> {
         } else {
             item
         };
-        return Ok((format!("{view}({})", table.code), item));
+        return ok((format!("{view}({})", table.code), item));
     }
     let borrowed_iter = method(iter, "iter", 0);
     let owned_iter = method(iter, "into_iter", 0);
     let iterator = borrowed_iter.or(owned_iter);
     let set_iter = maps::set_iter(b, iter).transpose()?;
-    if (indexed || copied_or_cloned.is_some()) && iterator.is_none() && set_iter.is_none() {
+    if (indexed || is_some(copied_or_cloned)) && is_none(iterator) && is_none(set_iter) {
         return fail(
             expr,
             "enumerate(), copied() and cloned() require an iterator",
@@ -109,16 +110,16 @@ fn source(b: &Body, expr: &Expr, indexed: bool) -> Result<(String, Element)> {
     // `&xs` borrows a collection for the duration of the loop. A byte-array
     // literal such as `&[0, 1]` is handled by the ordinary byte-slice parser.
     let borrowed_collection = match base {
-        Expr::Reference(r) if r.attrs.is_empty() && r.mutability.is_none() => b
+        Expr::Reference(r) if is_empty(r.attrs) && is_none(r.mutability) => b
             .expr(&r.expr)
             .ok()
             .filter(|v| matches!(v.ty, Ty::Vec(_) | Ty::Set(_))),
-        _ => None,
+        _ => none(),
     };
-    let by_ref = borrowed_collection.is_some() || borrowed_iter.is_some() || set_iter.is_some();
+    let by_ref = is_some(borrowed_collection) || is_some(borrowed_iter) || is_some(set_iter);
     let value = match borrowed_collection.or(set_iter) {
-        Some(v) => v,
-        None => b.expr(base)?,
+        some(v) => v,
+        none() => b.expr(base)?,
     };
     let item = match value.ty {
         Ty::Bytes => Element::Borrowed(Ty::Byte),
@@ -131,7 +132,7 @@ fn source(b: &Body, expr: &Expr, indexed: bool) -> Result<(String, Element)> {
             )
         }
     };
-    let item = if let Some(adapter) = copied_or_cloned {
+    let item = if let some(adapter) = copied_or_cloned {
         let ty = if adapter.method == "copied" {
             item.copied(expr)?
         } else {
@@ -141,25 +142,25 @@ fn source(b: &Body, expr: &Expr, indexed: bool) -> Result<(String, Element)> {
     } else {
         item
     };
-    Ok((value.code, item))
+    ok((value.code, item))
 }
 
 fn binding(
-    scope: &mut Body,
-    pat: &Pat,
-    item: Element,
-    names: &mut BTreeSet<String>,
-) -> Result<String> {
+    &mut Body scope,
+    &Pat pat,
+    Element item,
+    &mut set<text> names,
+) -> result<text> {
     if matches!(pat, Pat::Wild(w) if w.attrs.is_empty()) {
-        return Ok(scope.fresh());
+        return ok(scope.fresh());
     }
     let (pat, ty) = match (pat, item) {
         (Pat::Reference(r), Element::Value(Ty::ByteRef))
-            if r.attrs.is_empty() && r.mutability.is_none() =>
+            if is_empty(r.attrs) && is_none(r.mutability) =>
         {
             (&*r.pat, Ty::Byte)
         }
-        (Pat::Reference(r), item) if r.attrs.is_empty() && r.mutability.is_none() => {
+        (Pat::Reference(r), item) if is_empty(r.attrs) && is_none(r.mutability) => {
             (&*r.pat, item.copied(pat)?)
         }
         (_, Element::Value(ty)) => (pat, ty),
@@ -173,7 +174,7 @@ fn binding(
         }
     };
     let id = control::simple_pat(pat)?;
-    if id.mutability.is_some() {
+    if is_some(id.mutability) {
         return fail(id, "expected an immutable loop binding");
     }
     if !names.insert(id.ident.to_string()) {
@@ -182,12 +183,12 @@ fn binding(
     scope.bind(&id.ident, ty, false)
 }
 
-pub(super) fn for_loop(b: &Body, f: &syn::ExprForLoop, indent: &str) -> Result<String> {
+pub(super) fn for_loop(&Body b, &syn::ExprForLoop f, &str indent) -> result<text> {
     let enumerate = method(&f.expr, "enumerate", 0);
     let expr = enumerate.map_or(&*f.expr, |m| &*m.receiver);
     let indices = method(&f.expr, "char_indices", 0);
-    let indexed = enumerate.is_some() || indices.is_some();
-    let (sequence, ty) = if let Some(chars) = indices.or_else(|| method(expr, "chars", 0)) {
+    let indexed = is_some(enumerate) || is_some(indices);
+    let (sequence, ty) = if let some(chars) = indices.or_else(|| method(expr, "chars", 0)) {
         let text = b.expr(&chars.receiver)?;
         if !text.ty.owned_string() {
             return fail(&chars.receiver, "expected text for character iteration");
@@ -203,7 +204,7 @@ pub(super) fn for_loop(b: &Body, f: &syn::ExprForLoop, indent: &str) -> Result<S
     let mut each = String::new();
     let bindings = if indexed {
         match &*f.pat {
-            Pat::Tuple(pair) if pair.attrs.is_empty() && pair.elems.len() == 2 => {
+            Pat::Tuple(pair) if is_empty(pair.attrs) && len(pair.elems) == 2 => {
                 let index = binding(
                     &mut scope,
                     &pair.elems[0],
@@ -211,7 +212,7 @@ pub(super) fn for_loop(b: &Body, f: &syn::ExprForLoop, indent: &str) -> Result<S
                     &mut names,
                 )?;
                 let item = binding(&mut scope, &pair.elems[1], ty, &mut names)?;
-                if enumerate.is_some() && method(expr, "chars", 0).is_some() {
+                if is_some(enumerate) && is_some(method(expr, "chars", 0)) {
                     // Rust enumerate counts scalars. The native text loop's pair
                     // binding supplies UTF-8 offsets, so keep a separate ordinal.
                     let counter = scope.fresh();
@@ -224,7 +225,7 @@ pub(super) fn for_loop(b: &Body, f: &syn::ExprForLoop, indent: &str) -> Result<S
                     format!("{index}, {item}")
                 }
             }
-            Pat::Wild(w) if w.attrs.is_empty() => scope.fresh(),
+            Pat::Wild(w) if is_empty(w.attrs) => scope.fresh(),
             _ => {
                 return fail(
                     &f.pat,
@@ -235,8 +236,8 @@ pub(super) fn for_loop(b: &Body, f: &syn::ExprForLoop, indent: &str) -> Result<S
     } else {
         binding(&mut scope, &f.pat, ty, &mut names)?
     };
-    let body = scope.block(&f.body, &format!("{indent}    "), None)?;
-    Ok(format!(
+    let body = scope.block(&f.body, &format!("{indent}    "), none())?;
+    ok(format!(
         "{prelude}{indent}for {bindings} in {sequence} {{\n{each}{body}{indent}}}\n"
     ))
 }

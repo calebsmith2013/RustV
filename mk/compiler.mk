@@ -19,6 +19,16 @@ build/rustv-import: $(IMPORT_INPUTS) build/toolchain.id build/vendor.toml
 	install -m 755 build/rust-import-target/$(RUST_HOST)/release/rustv-import "$$staged"; \
 	mv -f "$$staged" "$@"
 
+# Use the newly built importer to check each source that precedes it.
+# The executable never reads the seed or its own source at run time.
+.PHONY: check-import-seed
+bootstrap compiler direct-sdk serde-sdk build/rustv-linux-driver: | check-import-seed
+check-import-seed: build/rustv-import
+	@set -eu; for part in build entry src/project_headers src/project_syntax; do \
+	    build/rustv-import --project lower "tools/rust-import/$$part.rv" | \
+	        cmp "bootstrap/importer/$${part##*/}.rs" -; \
+	done
+
 # A seed built by rustc alone must still emit engine modules. Check the
 # checked-in projections with the importer once it is available.
 ENGINE_HOSTS := build/host_engine.rs build/host_canvas.rs

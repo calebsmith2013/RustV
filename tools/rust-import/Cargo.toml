@@ -4,6 +4,15 @@ version = "0.1.0-dev"
 edition = "2021"
 license = "GPL-3.0-only"
 publish = false
+build = "../../bootstrap/importer/build.rs"
+
+[[bin]]
+name = "rustv-import"
+path = "../../bootstrap/importer/entry.rs"
+
+[build-dependencies]
+proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }
+syn = { version = "=2.0.119", features = ["full", "visit"] }
 
 [dependencies]
 proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }

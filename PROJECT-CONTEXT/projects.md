@@ -125,7 +125,7 @@ available target headers. Only the exact native binary runs.
 
 ### Native workspaces
 
-`tools/rust-import/src/manifest.rs` accepts a virtual `[workspace]` with explicit `members` for native RustV commands. Cargo migration retains its separate `siblings` and `mounts` protocol. `bootstrap/workspace/group.rs` checks member paths and names before invoking isolated project commands. `--package` selects by name. Keep `workspace::Project` responsible for dependencies and source order. `bootstrap/workspace/tree.rs` reads its edges directly and uses the lockfile path format for relocatable JSON.
+`tools/rust-import/src/manifest.rv` accepts a virtual `[workspace]` with explicit `members` for native RustV commands. Cargo migration retains its separate `siblings` and `mounts` protocol. `bootstrap/workspace/group.rs` checks member paths and names before invoking isolated project commands. `--package` selects by name. Keep `workspace::Project` responsible for dependencies and source order. `bootstrap/workspace/tree.rs` reads its edges directly and uses the lockfile path format for relocatable JSON.
 
 Each member owns its lock. `bootstrap/lockfile.rs` stages all selected updates before publishing per-file replacements. Locked suites verify the group first, then resolve and verify each package again in case earlier tests changed an input. Run `python3 tests/compiler/workspaces.py` for three-stage checks, retained source ownership, repeated dependencies, independent fixtures, failed publications, relocation and Git boundaries. See [the command reference](../docs/toolchain.md#work-with-several-packages).
 
@@ -154,7 +154,7 @@ The portable case also checks whole-link validity and replacement.
 The [multi-program command](../docs/portable-sdk.md#build-several-programs)
 uses a separate TOML file with explicit inputs. Keep ordinary RustV.toml
 discovery and the Cargo migration workspace independent. The installed
-manifest reader in `tools/rust-import/src/manifest.rs` checks fields,
+manifest reader in `tools/rust-import/src/manifest.rv` checks fields,
 relative paths and portable program names. It returns NUL-delimited
 records to `bootstrap/programs.rs`. Only the portable driver dispatches
 the native builds. Reuse the existing compile and target paths for all
@@ -187,9 +187,25 @@ alias handling and failures before publication.
 - `bootstrap/testing.rs` discovers functions through the shared token scanner. The compiler accepts a generated entry point only through the internal `run_args` call. The harness runs one child per case at the package root. Keep ordinary build caches separate from test executables. Run `python3 tests/compiler/test_runner.py build/rustv1` for examples, process isolation, dependency selection and benchmarks. The installed SDK check also exercises the library starter.
 - Only test executables receive assertion locations. `bootstrap/parser.rs` records the original token before resolving an alias. `bootstrap/source_sites.rs` converts token offsets to Unicode columns per file for test assertions and explicit error sites. The installed panic hook in `bootstrap/test_assertions.rs` looks up the current assertion only while its future is polled. Keep the default panic report for other failures and `RUSTV_RAW_ERRORS=1`. Check `tests/compiler/test_runner.py` and `tests/compiler/lesson_checks.py` for cross-file assertions and downloaded exercises.
 
+### Native importer bootstrap
+
+The [RustV importer](../tools/rust-import/README.md) uses Cargo for its
+native syntax and TOML dependencies. Its [seed](../bootstrap/importer/README.md)
+lowers the modules listed in `tools/rust-import/build.rv` into a private
+`OUT_DIR` before the helper is available. Keep the RustV syntax sources
+readable by the preceding seed. The generated archive and compression
+inputs still come from the independent compiler. Cargo's host build
+script needs no target executable when cross-compiling.
+
+Run `make check-import-seed` to compare the four bootstrap files after
+building the helper. The `importer_rebuilds_its_sources` test also compares
+the seed and installed grammar on all importer modules. When adding a
+module, update the explicit list, the count in `src/main.rv` and the
+[source map](../tools/rust-import/src/README.md).
+
 ### Cargo dependency locks
 
-The explicit `project generate-lockfile` command in `tools/rust-import/src/project.rs` resolves dependencies with the workspace staging guard held. It publishes only the generated root Cargo.lock into the source tree, including for projects without a RustV.toml. Pending files use the reserved `.rustv-Cargo.lock-` prefix in the project root so publication stays on the destination filesystem; Cargo staging excludes them. An initially absent lock is published without replacement using exclusive rename on Linux, macOS and Windows, with hard-link fallback on Unix; an existing lock is rechecked immediately before replacement (external writers are not locked). Temporary builds and reusable staging share manifest path rebasing and workspace boundaries, and all Cargo actions use the source working directory for Cargo configuration. Non-UTF-8 root names use synthetic staging names and relative Cargo paths; a temporary build needs a UTF-8 target directory. Keep the Cargo argument list narrow so callers cannot redirect the resolver to a different manifest. Run `python3 tests/sdk/native_project.py build/rustv1` for successful generation, resolution errors, native siblings and locked rebuilds. Include the lockfile tests in strict lint checks with `cargo clippy --locked --manifest-path tools/rust-import/Cargo.toml --target-dir build/rust-import-target --all-targets -- -D warnings`.
+The explicit `project generate-lockfile` command in `tools/rust-import/src/project.rv` resolves dependencies with the workspace staging guard held. It publishes only the generated root Cargo.lock into the source tree, including for projects without a RustV.toml. Pending files use the reserved `.rustv-Cargo.lock-` prefix in the project root so publication stays on the destination filesystem; Cargo staging excludes them. An initially absent lock is published without replacement using exclusive rename on Linux, macOS and Windows, with hard-link fallback on Unix; an existing lock is rechecked immediately before replacement (external writers are not locked). Temporary builds and reusable staging share manifest path rebasing and workspace boundaries, and all Cargo actions use the source working directory for Cargo configuration. Non-UTF-8 root names use synthetic staging names and relative Cargo paths; a temporary build needs a UTF-8 target directory. Keep the Cargo argument list narrow so callers cannot redirect the resolver to a different manifest. Run `python3 tests/sdk/native_project.py build/rustv1` for successful generation, resolution errors, native siblings and locked rebuilds. Include the lockfile tests in strict lint checks with `cargo clippy --locked --manifest-path tools/rust-import/Cargo.toml --target-dir build/rust-import-target --all-targets -- -D warnings`.
 
 On x86-64 and ARM64 Linux musl, exclusive publication invokes the kernel's
 `renameat2` syscall because musl may not export the libc wrapper. Other musl
@@ -208,7 +224,7 @@ native-generated lockfile with standalone generation and locked builds.
 ### Mixed Cargo diagnostics
 
 Native project import, emission, verification and staging use
-[`project_workers.rs`](../tools/rust-import/src/project_workers.rs).
+[`project_workers.rv`](../tools/rust-import/src/project_workers.rv).
 The driver discovers paths and rejects collisions before workers read
 and convert files. Each worker owns its syntax trees and each synchronous
 translation uses a separate temporary directory. Results are joined in
@@ -217,7 +233,7 @@ workers. `RUSTV_PROJECT_JOBS` selects 1–32 independently of Cargo.
 The serial and parallel comparisons in `tests/sdk/native_project.py` cover
 mixed-module output bytes, error order and preservation of earlier stages.
 
-For reusable projects, [the stage index](../tools/rust-import/src/project_cache.rs)
+For reusable projects, [the stage index](../tools/rust-import/src/project_cache.rv)
 stores a hash of the importer binary followed by sorted hashes of
 length-delimited native inputs and their generated bytes. It lives in
 `.rustv/generated/.rustv-native-v1`, outside every Cargo package. Publish
@@ -229,7 +245,7 @@ Only native lowering is a pure function of one file. Keep running
 timestamps after content changes, missing outputs, stale importer hashes,
 failed conversions and a truncated cache.
 
-[`project_syntax.rs`](../tools/rust-import/src/project_syntax.rs) checks
+[`project_syntax.rv`](../tools/rust-import/src/project_syntax.rv) checks
 an import by lowering the generated module and comparing every byte with
 the input. Retain the parsed body on the same worker while restoring
 declarations. Reuse its spans only for exactly equal text. Reparse changed
@@ -247,7 +263,7 @@ Cargo's working-directory change. On macOS the system may alias `/var` to `/priv
 
 `project import SOURCE -o PORT --keep-lowered` retains the checked
 `rebuilt` string returned by `project_syntax::import_pair`. After the
-whole batch succeeds, `project.rs` writes only those modules under
+whole batch succeeds, `project.rv` writes only those modules under
 `PORT/.rustv/lowered`. Do not consult the snapshot on subsequent builds
 or use it as a stage index. `tests/sdk/native_project.py` compares the two
 representations, checks that editing a snapshot cannot change emission
@@ -295,7 +311,7 @@ with the project.
 canonical dependency, ordered by dependency route. Each manifest lists
 its sources, resources and sibling edges explicitly. The lock is generated
 in the staged layout. The `rustv-import` helper in
-`tools/rust-import/src/archive.rs` handles file access, manifest parsing
+`tools/rust-import/src/archive.rv` handles file access, manifest parsing
 and TOML edits. `core/compression/library_archive.rv` validates paths, enforces limits
 and builds the checksum list. It compiles with the SDK ZIP reader, writer
 and SHA-256 code in `build/library_archive.rs`. The shared `stdlib/packages/zip_writer/member.rv`
@@ -417,7 +433,7 @@ the build step runs no tests and the consumer uses no Cargo registry.
 
 ## Native dependency packs
 
-In [the project driver](../tools/rust-import/src/project.rs), route
+In [the project driver](../tools/rust-import/src/project.rv), route
 `prepare` and `build` with an explicit `--pack` through the installed
 `native_pack.py` and `native_pack.rv` helpers. Exporting or consuming
 workspace libraries also uses `native_libraries.py`. Hold the workspace
@@ -426,7 +442,7 @@ for relative options. Arguments after the Cargo separator still pass
 to Cargo. A missing helper must stop the command without a Cargo build.
 
 On Python 3.9 and 3.10 the helper passes one UTF-8 manifest or lockfile
-on stdin to the kit's [TOML reader](../tools/rust-import/src/pack_toml.rs)
+on stdin to the kit's [TOML reader](../tools/rust-import/src/pack_toml.rv)
 using `rustv-import --pack-toml`. It reuses the importer's TOML parser and
 the bootstrap JSON string encoder. Reject TOML values the packed
 manifest writer cannot round-trip. Python 3.11+ uses `tomllib`. Neither

@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
 
@@ -58,7 +59,7 @@ impl Ty {
             Self::Unknown => "unknown".into(),
         }
     }
-    pub(super) fn accepts(&self, actual: &Self) -> bool {
+    pub(super) fn accepts(&self, &Self actual) -> bool {
         match (self, actual) {
             (_, Self::Unknown) => true,
             (Self::Option(a), Self::Option(b))
@@ -70,21 +71,21 @@ impl Ty {
             _ => self == actual,
         }
     }
-    pub(super) fn unify(&self, other: &Ty) -> Option<Self> {
+    pub(super) fn unify(&self, &Ty other) -> option<Self> {
         match (self, other) {
-            (Self::Unknown, t) | (t, Self::Unknown) => Some(t.clone()),
-            (Self::Option(a), Self::Option(b)) => Some(Self::Option(Box::new(a.unify(b)?))),
-            (Self::Vec(a), Self::Vec(b)) => Some(Self::Vec(Box::new(a.unify(b)?))),
-            (Self::Set(a), Self::Set(b)) => Some(Self::Set(Box::new(a.unify(b)?))),
+            (Self::Unknown, t) | (t, Self::Unknown) => some(t.clone()),
+            (Self::Option(a), Self::Option(b)) => some(Self::Option(Box::new(a.unify(b)?))),
+            (Self::Vec(a), Self::Vec(b)) => some(Self::Vec(Box::new(a.unify(b)?))),
+            (Self::Set(a), Self::Set(b)) => some(Self::Set(Box::new(a.unify(b)?))),
             (Self::Map(a, b), Self::Map(c, d)) => {
-                Some(Self::Map(Box::new(a.unify(c)?), Box::new(b.unify(d)?)))
+                some(Self::Map(Box::new(a.unify(c)?), Box::new(b.unify(d)?)))
             }
             (Self::Result(a, b), Self::Result(c, d)) => {
-                Some(Self::Result(Box::new(a.unify(c)?), Box::new(b.unify(d)?)))
+                some(Self::Result(Box::new(a.unify(c)?), Box::new(b.unify(d)?)))
             }
-            (a, b) if a.accepts(b) => Some(a.clone()),
-            (a, b) if b.accepts(a) => Some(b.clone()),
-            _ => None,
+            (a, b) if a.accepts(b) => some(a.clone()),
+            (a, b) if b.accepts(a) => some(b.clone()),
+            _ => none(),
         }
     }
     pub(super) fn has_borrowed_result(&self) -> bool {
@@ -153,94 +154,94 @@ impl Ty {
     }
 }
 
-pub(super) fn rust_type(ty: &Type, imports: &Imports) -> Result<Ty> {
-    if let Some(result) = bytes::rust_type(ty) {
+pub(super) fn rust_type(&Type ty, &Imports imports) -> result<Ty> {
+    if let some(result) = bytes::rust_type(ty) {
         return result;
     }
-    if let Some(result) = paths::rust_type(ty) {
+    if let some(result) = paths::rust_type(ty) {
         return result;
     }
     if let Type::Reference(r) = ty {
-        if r.mutability.is_none()
+        if is_none(r.mutability)
             && matches!(&*r.elem,Type::Path(t) if t.qself.is_none() && t.path.is_ident("str"))
         {
             return match &r.lifetime {
-                Some(l) if l.ident == "static" => Ok(Ty::StaticText),
-                None => Ok(Ty::Text),
+                some(l) if l.ident == "static" => ok(Ty::StaticText),
+                none() => ok(Ty::Text),
                 _ => fail(ty, "named lifetimes are unsupported"),
             };
         }
-        if r.lifetime.is_none() && r.mutability.is_none() && matches!(&*r.elem, Type::Path(_)) {
-            if let Ok(Ty::Named(n)) = rust_type(&r.elem, imports) {
-                return Ok(Ty::NamedRef(n));
+        if is_none(r.lifetime) && is_none(r.mutability) && matches!(&*r.elem, Type::Path(_)) {
+            if let ok(Ty::Named(n)) = rust_type(&r.elem, imports) {
+                return ok(Ty::NamedRef(n));
             }
         }
     }
     if matches!(ty,Type::Tuple(t) if t.elems.is_empty()) {
-        return Ok(Ty::Unit);
+        return ok(Ty::Unit);
     }
     if let Type::Path(t) = ty {
-        if t.qself.is_none() {
+        if is_none(t.qself) {
             let segments = t
                 .path
                 .segments
                 .iter()
                 .map(|s| s.ident.to_string())
-                .collect::<Vec<_>>()
+                .collect::<list<_>>()
                 .join("::");
-            if let Some(last) = t.path.segments.last() {
+            if let some(last) = t.path.segments.last() {
                 if let syn::PathArguments::AngleBracketed(args) = &last.arguments {
                     let elem = |n| match args.args.iter().nth(n) {
-                        Some(syn::GenericArgument::Type(t)) => rust_type(t, imports).map(Box::new),
+                        some(syn::GenericArgument::Type(t)) => rust_type(t, imports).map(Box::new),
                         _ => fail(args, "expected a type argument"),
                     };
                     match segments.as_str() {
-                        "Vec" | "std::vec::Vec" if args.args.len() == 1 => {
-                            return Ok(Ty::Vec(elem(0)?))
+                        "Vec" | "std::vec::Vec" if len(args.args) == 1 => {
+                            return ok(Ty::Vec(elem(0)?))
                         }
-                        path if args.args.len() == 2
-                            && imports.is_btree_map(path, t.path.leading_colon.is_some()) =>
+                        path if len(args.args) == 2
+                            && imports.is_btree_map(path, is_some(t.path.leading_colon)) =>
                         {
                             let key = elem(0)?;
                             if !key.ordered_key() {
                                 return fail(args, "unsupported ordered map key type");
                             }
-                            return Ok(Ty::Map(key, elem(1)?));
+                            return ok(Ty::Map(key, elem(1)?));
                         }
-                        path if args.args.len() == 1
-                            && imports.is_btree_set(path, t.path.leading_colon.is_some()) =>
+                        path if len(args.args) == 1
+                            && imports.is_btree_set(path, is_some(t.path.leading_colon)) =>
                         {
                             let item = elem(0)?;
                             if !item.ordered_key() {
                                 return fail(args, "unsupported ordered set element type");
                             }
-                            return Ok(Ty::Set(item));
+                            return ok(Ty::Set(item));
                         }
                         "Option" | "std::option::Option" | "core::option::Option"
-                            if args.args.len() == 1 =>
+                            if len(args.args) == 1 =>
                         {
-                            return Ok(Ty::Option(elem(0)?))
+                            return ok(Ty::Option(elem(0)?))
                         }
                         "Result" | "std::result::Result" | "core::result::Result"
-                            if args.args.len() == 2 =>
+                            if len(args.args) == 2 =>
                         {
-                            return Ok(Ty::Result(elem(0)?, elem(1)?))
+                            return ok(Ty::Result(elem(0)?, elem(1)?))
                         }
                         _ => (),
                     }
                 }
             }
-            if let Some(id) = t.path.get_ident() {
+            if let some(id) = t.path.get_ident() {
                 let s = id.to_string();
                 return match s.as_str() {
-                    "bool" => Ok(Ty::Bool),
-                    "char" => Ok(Ty::Char),
-                    "u64" => Ok(Ty::Int),
-                    "i64" => Ok(Ty::I64),
-                    "f32" => Ok(Ty::F32),
-                    "f64" => Ok(Ty::F64),
-                    "String" => Ok(Ty::String),
-                    _ if s.as_bytes()[0].is_ascii_uppercase() => Ok(Ty::Named(name(id)?)),
+                    "bool" => ok(Ty::Bool),
+                    "char" => ok(Ty::Char),
+                    "u64" => ok(Ty::Int),
+                    "i64" => ok(Ty::I64),
+                    "f32" => ok(Ty::F32),
+                    "f64" => ok(Ty::F64),
+                    "String" => ok(Ty::String),
+                    _ if s.as_bytes()[0].is_ascii_uppercase() => ok(Ty::Named(name(id)?)),
                     _ => fail(ty, "unsupported Rust type"),
                 };
             }

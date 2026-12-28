@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Value types declared in the Rust source. Resolve only types used by selected
 //! functions so a module can be ported while it still contains unsupported types.
@@ -6,12 +7,12 @@ use syn::{Attribute, Fields, Generics, Member, Path, PathArguments};
 
 enum Payload {
     Unit,
-    Tuple(Vec<Ty>),
-    Named(Vec<(String, Ty)>),
+    Tuple(list<Ty>),
+    Named(list<(text, Ty)>),
 }
 
 impl Payload {
-    fn read(fields: &Fields, imports: &Imports) -> Result<Self> {
+    fn read(&Fields fields, &Imports imports) -> result<Self> {
         let mut names = BTreeSet::new();
         let mut named = Vec::new();
         let mut tuple = Vec::new();
@@ -21,24 +22,24 @@ impl Payload {
             if ty.has_named_ref() {
                 return fail(field, "borrowed named types are unsupported in fields");
             }
-            if let Some(id) = &field.ident {
+            if let some(id) = &field.ident {
                 let n = name(id)?;
                 if !names.insert(n.clone()) {
                     return fail(id, "duplicate field");
                 }
-                named.push((n, ty));
+                push(named, (n, ty));
             } else {
-                tuple.push(ty);
+                push(tuple, ty);
             }
         }
-        Ok(match fields {
+        ok(match fields {
             Fields::Unit => Self::Unit,
             Fields::Named(_) => Self::Named(named),
             Fields::Unnamed(_) => Self::Tuple(tuple),
         })
     }
 
-    fn render(&self) -> String {
+    fn render(&self) -> text {
         match self {
             Self::Unit => String::new(),
             Self::Tuple(types) => format!(
@@ -50,15 +51,15 @@ impl Payload {
     }
 }
 
-fn render_fields(fields: &[(String, Ty)]) -> String {
+fn render_fields(&[(text, Ty)] fields) -> text {
     fields
         .iter()
         .map(|(n, t)| format!("{} {n}", t.rv()))
-        .collect::<Vec<_>>()
+        .collect::<list<_>>()
         .join(", ")
 }
 
-fn check_attrs(attrs: &[Attribute], derive_allowed: bool) -> Result<()> {
+fn check_attrs(&[Attribute] attrs, bool derive_allowed) -> result<()> {
     for attr in attrs {
         if attr.path().is_ident("doc") {
             continue;
@@ -88,15 +89,15 @@ fn check_attrs(attrs: &[Attribute], derive_allowed: bool) -> Result<()> {
             "unsupported type, representation, field or derive attribute",
         );
     }
-    Ok(())
+    ok(())
 }
 
 enum Definition {
-    Struct(Vec<(String, Ty)>),
-    Enum(Vec<(String, Payload)>),
+    Struct(list<(text, Ty)>),
+    Enum(list<(text, Payload)>),
 }
 
-fn plain_type(id: &Ident, attrs: &[Attribute], generics: &Generics) -> Result<()> {
+fn plain_type(&Ident id, &[Attribute] attrs, &Generics generics) -> result<()> {
     let n = name(id)?;
     if !n.starts_with(|c: char| c.is_ascii_uppercase()) {
         return fail(
@@ -125,44 +126,44 @@ fn plain_type(id: &Ident, attrs: &[Attribute], generics: &Generics) -> Result<()
             "type name conflicts with a built-in type or constructor",
         );
     }
-    if !generics.params.is_empty() || generics.where_clause.is_some() {
+    if !is_empty(generics.params) || is_some(generics.where_clause) {
         return fail(generics, "generic data type declarations are unsupported");
     }
     check_attrs(attrs, true)
 }
 
-fn read_struct(s: &syn::ItemStruct, imports: &Imports) -> Result<Definition> {
+fn read_struct(&syn::ItemStruct s, &Imports imports) -> result<Definition> {
     plain_type(&s.ident, &s.attrs, &s.generics)?;
     match Payload::read(&s.fields, imports)? {
-        Payload::Named(fields) => Ok(Definition::Struct(fields)),
+        Payload::Named(fields) => ok(Definition::Struct(fields)),
         _ => fail(s, "expected a struct with named fields"),
     }
 }
 
-fn read_enum(e: &syn::ItemEnum, imports: &Imports) -> Result<Definition> {
+fn read_enum(&syn::ItemEnum e, &Imports imports) -> result<Definition> {
     plain_type(&e.ident, &e.attrs, &e.generics)?;
     let mut variants = Vec::new();
     for v in &e.variants {
         check_attrs(&v.attrs, false)?;
-        if v.discriminant.is_some() {
+        if is_some(v.discriminant) {
             return fail(v, "explicit enum discriminants are unsupported");
         }
         let id = name(&v.ident)?;
         if variants.iter().any(|(n, _)| n == &id) {
             return fail(v, "duplicate enum variant");
         }
-        variants.push((id, Payload::read(&v.fields, imports)?));
+        push(variants, (id, Payload::read(&v.fields, imports)?));
     }
-    Ok(Definition::Enum(variants))
+    ok(Definition::Enum(variants))
 }
 
 pub(super) struct Registry {
-    pub(super) imports: Imports,
-    defs: BTreeMap<String, Result<Definition>>,
+    pub(super) Imports imports,
+    map<text, result<Definition>> defs,
 }
 
 impl Registry {
-    pub(super) fn collect(file: &syn::File) -> Result<Self> {
+    pub(super) fn collect(&syn::File file) -> result<Self> {
         let imports = Imports::collect(file);
         let mut defs = BTreeMap::new();
         for item in &file.items {
@@ -186,10 +187,10 @@ impl Registry {
         // including running a destructor whenever a value leaves a scope.
         for item in &file.items {
             if let Item::Impl(implementation) = item {
-                if implementation.trait_.is_some() {
+                if is_some(implementation.trait_) {
                     if let Type::Path(t) = &*implementation.self_ty {
-                        if let Some(last) = t.path.segments.last() {
-                            if let Some(def) = defs.get_mut(&last.ident.to_string()) {
+                        if let some(last) = t.path.segments.last() {
+                            if let some(def) = defs.get_mut(&last.ident.to_string()) {
                                 *def = fail(
                                     implementation,
                                     "types with manual trait implementations are unsupported",
@@ -200,14 +201,14 @@ impl Registry {
                 }
             }
         }
-        Ok(Self { defs, imports })
+        ok(Self { defs, imports })
     }
 
-    pub(super) fn type_named(&self, name: &str) -> bool {
+    pub(super) fn type_named(&self, &str name) -> bool {
         self.defs.contains_key(name)
     }
 
-    fn definition(&self, n: &str) -> Result<&Definition> {
+    fn definition(&self, &str n) -> result<&Definition> {
         self.defs
             .get(n)
             .ok_or_else(|| {
@@ -220,28 +221,28 @@ impl Registry {
             .map_err(Clone::clone)
     }
 
-    fn payload(&self, n: &str, v: &str, at: impl Spanned) -> Result<&Payload> {
+    fn payload(&self, &str n, &str v, impl Spanned at) -> result<&Payload> {
         if let Definition::Enum(variants) = self.definition(n)? {
-            if let Some((_, p)) = variants.iter().find(|(name, _)| name == v) {
-                return Ok(p);
+            if let some((_, p)) = variants.iter().find(|(name, _)| name == v) {
+                return ok(p);
             }
         }
         fail(at, "unknown enum variant")
     }
 
-    fn fields(&self, n: &str, variant: Option<&str>, at: &Path) -> Result<&[(String, Ty)]> {
-        if let Some(v) = variant {
+    fn fields(&self, &str n, option<&str> variant, &Path at) -> result<&[(text, Ty)]> {
+        if let some(v) = variant {
             if let Payload::Named(f) = self.payload(n, v, at)? {
-                return Ok(f);
+                return ok(f);
             }
         } else if let Definition::Struct(f) = self.definition(n)? {
-            return Ok(f);
+            return ok(f);
         }
         fail(at, "expected named fields")
     }
 
-    pub(super) fn emit_for(&self, tys: &[Ty], all: bool) -> Result<String> {
-        fn visit_ty(t: &Ty, names: &mut BTreeSet<String>) {
+    pub(super) fn emit_for(&self, &[Ty] tys, bool all) -> result<text> {
+        fn visit_ty(&Ty t, &mut set<text> names) {
             match t {
                 Ty::Named(n) | Ty::NamedRef(n) => {
                     names.insert(n.clone());
@@ -263,7 +264,7 @@ impl Registry {
         }
         let mut written = BTreeSet::new();
         let mut out = String::new();
-        while let Some(n) = pending.pop_first() {
+        while let some(n) = pending.pop_first() {
             if !written.insert(n.clone()) {
                 continue;
             }
@@ -296,26 +297,26 @@ impl Registry {
                 }
             }
         }
-        Ok(out)
+        ok(out)
     }
 }
 
-fn segments(reg: &Registry, path: &Path) -> Option<(String, Option<String>)> {
-    if path.leading_colon.is_some()
-        || !(1..=2).contains(&path.segments.len())
+fn segments(&Registry reg, &Path path) -> option<(text, option<text>)> {
+    if is_some(path.leading_colon)
+        || !(1..=2).contains(&len(path.segments))
         || path
             .segments
             .iter()
             .any(|s| !matches!(s.arguments, PathArguments::None))
     {
-        return None;
+        return none();
     }
     let n = path.segments[0].ident.to_string();
     reg.type_named(&n)
         .then(|| (n, path.segments.get(1).map(|s| s.ident.to_string())))
 }
 
-fn field<'a>(fields: &'a [(String, Ty)], member: &Member) -> Result<(String, &'a Ty)> {
+fn field<'a>(&'a [(text, Ty)] fields, &Member member) -> result<(text, &'a Ty)> {
     let Member::Named(id) = member else {
         return fail(member, "expected a named field");
     };
@@ -324,23 +325,23 @@ fn field<'a>(fields: &'a [(String, Ty)], member: &Member) -> Result<(String, &'a
         .iter()
         .find(|(f, _)| f == &n)
         .ok_or_else(|| Error::new(id.span(), format!("unknown field {n}")))?;
-    Ok((n, ty))
+    ok((n, ty))
 }
 
-pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
+pub(super) fn expr(&Body b, &Expr e) -> option<result<Value>> {
     match e {
-        Expr::Reference(r) if r.attrs.is_empty() && r.mutability.is_none() => {
+        Expr::Reference(r) if is_empty(r.attrs) && is_none(r.mutability) => {
             let value = b.expr(&r.expr).ok()?;
-            let Ty::Named(n) = value.ty else { return None };
-            Some(Ok(Value {
+            let Ty::Named(n) = value.ty else { return none() };
+            some(ok(Value {
                 code: value.code,
                 ty: Ty::NamedRef(n),
             }))
         }
-        Expr::Struct(s) if s.attrs.is_empty() && s.qself.is_none() => {
+        Expr::Struct(s) if is_empty(s.attrs) && is_none(s.qself) => {
             let (n, v) = segments(b.registry, &s.path)?;
-            Some((|| {
-                if s.rest.is_some() {
+            some((|| {
+                if is_some(s.rest) {
                     return fail(s, "struct update syntax is unsupported");
                 }
                 let fields = b.registry.fields(&n, v.as_deref(), &s.path)?;
@@ -353,47 +354,47 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
                     if !seen.insert(key.clone()) {
                         return fail(f, "duplicate field initializer");
                     }
-                    values.push(format!("{key}: {}", b.expected(&f.expr, t)?.code));
+                    push(values, format!("{key}: {}", b.expected(&f.expr, t)?.code));
                 }
-                if seen.len() != fields.len() {
+                if len(seen) != len(fields) {
                     return fail(s, "missing field initializer");
                 }
                 let prefix = v.map_or(n.clone(), |v| format!("{n}::{v}"));
-                Ok(Value {
+                ok(Value {
                     code: format!("{prefix}::{{ {} }}", values.join(", ")),
                     ty: Ty::Named(n),
                 })
             })())
         }
-        Expr::Path(p) if p.attrs.is_empty() && p.qself.is_none() => {
-            let (n, Some(v)) = segments(b.registry, &p.path)? else {
-                return None;
+        Expr::Path(p) if is_empty(p.attrs) && is_none(p.qself) => {
+            let (n, some(v)) = segments(b.registry, &p.path)? else {
+                return none();
             };
-            Some((|| {
+            some((|| {
                 if !matches!(b.registry.payload(&n, &v, p)?, Payload::Unit) {
                     return fail(p, "variant requires payload");
                 }
-                Ok(Value {
+                ok(Value {
                     code: format!("{n}::{v}"),
                     ty: Ty::Named(n),
                 })
             })())
         }
-        Expr::Call(c) if c.attrs.is_empty() => {
+        Expr::Call(c) if is_empty(c.attrs) => {
             let Expr::Path(ref p) = *c.func else {
-                return None;
+                return none();
             };
-            if !p.attrs.is_empty() || p.qself.is_some() {
-                return None;
+            if !is_empty(p.attrs) || is_some(p.qself) {
+                return none();
             }
-            let (n, Some(v)) = segments(b.registry, &p.path)? else {
-                return None;
+            let (n, some(v)) = segments(b.registry, &p.path)? else {
+                return none();
             };
-            Some((|| {
+            some((|| {
                 let Payload::Tuple(fields) = b.registry.payload(&n, &v, p)? else {
                     return fail(c, "expected tuple variant");
                 };
-                if c.args.len() != fields.len() {
+                if len(c.args) != len(fields) {
                     return fail(c, "wrong number of variant arguments");
                 }
                 let values = c
@@ -401,15 +402,15 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
                     .iter()
                     .zip(fields)
                     .map(|(e, t)| b.expected(e, t).map(|v| v.code))
-                    .collect::<Result<Vec<_>>>()?;
-                Ok(Value {
+                    .collect::<result<list<_>>>()?;
+                ok(Value {
                     code: format!("{n}::{v}({})", values.join(", ")),
                     ty: Ty::Named(n),
                 })
             })())
         }
-        Expr::Field(f) if f.attrs.is_empty() && matches!(f.member, Member::Named(_)) => {
-            Some((|| {
+        Expr::Field(f) if is_empty(f.attrs) && matches!(f.member, Member::Named(_)) => {
+            some((|| {
                 let value = b.expr(&f.base)?;
                 let (n, borrowed) = match &value.ty {
                     Ty::Named(n) => (n, false),
@@ -439,61 +440,61 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
                         "only Copy scalar fields can be read through a borrowed struct",
                     );
                 }
-                Ok(Value {
+                ok(Value {
                     code: format!("({}).{key}", value.code),
                     ty: ty.clone(),
                 })
             })())
         }
-        _ => None,
+        _ => none(),
     }
 }
 
-pub(super) type Bindings = Vec<(String, Ty)>;
+pub(super) type Bindings = list<(text, Ty)>;
 
 pub(super) fn pattern(
-    reg: &Registry,
-    constants: &constants::Constants,
-    pat: &Pat,
-    ty: &Ty,
-) -> Option<Result<(String, Bindings)>> {
+    &Registry reg,
+    &constants::Constants constants,
+    &Pat pat,
+    &Ty ty,
+) -> option<result<(text, Bindings)>> {
     let Ty::Named(n) = ty else {
-        return None;
+        return none();
     };
     fn bind(
-        constants: &constants::Constants,
-        p: &Pat,
-        t: &Ty,
-        bindings: &mut Bindings,
-    ) -> Result<String> {
+        &constants::Constants constants,
+        &Pat p,
+        &Ty t,
+        &mut Bindings bindings,
+    ) -> result<text> {
         match p {
-            Pat::Wild(w) if w.attrs.is_empty() => Ok("_".into()),
+            Pat::Wild(w) if is_empty(w.attrs) => ok("_".into()),
             Pat::Ident(i)
-                if i.attrs.is_empty()
-                    && i.by_ref.is_none()
-                    && i.mutability.is_none()
-                    && i.subpat.is_none() =>
+                if is_empty(i.attrs)
+                    && is_none(i.by_ref)
+                    && is_none(i.mutability)
+                    && is_none(i.subpat) =>
             {
                 let id = constants.payload_binding(&i.ident)?;
                 if bindings.iter().any(|(k, _)| k == &id) {
                     return fail(i, "duplicate pattern binding");
                 }
-                bindings.push((id.clone(), t.clone()));
-                Ok(parameter_spelling(&id))
+                push(bindings, (id.clone(), t.clone()));
+                ok(parameter_spelling(&id))
             }
             _ => fail(p, "expected a binding or _ in a variant payload"),
         }
     }
-    Some((|| {
+    some((|| {
         if let Pat::Wild(w) = pat {
-            if w.attrs.is_empty() {
-                return Ok(("_".into(), vec![]));
+            if is_empty(w.attrs) {
+                return ok(("_".into(), list![]));
             }
         }
         let path = match pat {
-            Pat::Path(p) if p.qself.is_none() && p.attrs.is_empty() => &p.path,
-            Pat::TupleStruct(p) if p.qself.is_none() && p.attrs.is_empty() => &p.path,
-            Pat::Struct(p) if p.qself.is_none() && p.attrs.is_empty() => &p.path,
+            Pat::Path(p) if is_none(p.qself) && is_empty(p.attrs) => &p.path,
+            Pat::TupleStruct(p) if is_none(p.qself) && is_empty(p.attrs) => &p.path,
+            Pat::Struct(p) if is_none(p.qself) && is_empty(p.attrs) => &p.path,
             _ => return fail(pat, "expected a named data type pattern"),
         };
         let (owner, variant) = segments(reg, path).ok_or_else(|| {
@@ -505,10 +506,10 @@ pub(super) fn pattern(
         let prefix = variant
             .as_ref()
             .map_or(owner.clone(), |v| format!("{owner}::{v}"));
-        let mut bindings = vec![];
+        let mut bindings = list![];
         let code = match pat {
             Pat::Path(p) => {
-                let Some(v) = variant.as_deref() else {
+                let some(v) = variant.as_deref() else {
                     return fail(p, "expected a unit variant");
                 };
                 if !matches!(reg.payload(n, v, p)?, Payload::Unit) {
@@ -517,13 +518,13 @@ pub(super) fn pattern(
                 prefix
             }
             Pat::TupleStruct(p) => {
-                let Some(v) = variant.as_deref() else {
+                let some(v) = variant.as_deref() else {
                     return fail(p, "expected a tuple variant");
                 };
                 let Payload::Tuple(types) = reg.payload(n, v, p)? else {
                     return fail(p, "expected a tuple variant");
                 };
-                if p.elems.len() != types.len() {
+                if len(p.elems) != len(types) {
                     return fail(p, "wrong number of payload patterns");
                 }
                 let args = p
@@ -531,7 +532,7 @@ pub(super) fn pattern(
                     .iter()
                     .zip(types)
                     .map(|(a, t)| bind(constants, a, t, &mut bindings))
-                    .collect::<Result<Vec<_>>>()?;
+                    .collect::<result<list<_>>>()?;
                 format!("{prefix}({})", args.join(", "))
             }
             Pat::Struct(p) => {
@@ -547,19 +548,19 @@ pub(super) fn pattern(
                         return fail(f, "duplicate field pattern");
                     }
                 }
-                let mut parts = vec![];
+                let mut parts = list![];
                 for (k, _) in fields {
                     let binding = match named.remove(k) {
-                        Some(binding) => binding,
-                        None if p.rest.is_some() => "_".into(),
-                        None => return fail(p, "missing field pattern"),
+                        some(binding) => binding,
+                        none() if is_some(p.rest) => "_".into(),
+                        none() => return fail(p, "missing field pattern"),
                     };
-                    parts.push(format!("{k}: {binding}"));
+                    push(parts, format!("{k}: {binding}"));
                 }
                 format!("{prefix}::{{ {} }}", parts.join(", "))
             }
             _ => unreachable!(),
         };
-        Ok((code, bindings))
+        ok((code, bindings))
     })())
 }

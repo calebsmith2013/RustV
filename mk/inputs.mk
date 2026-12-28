@@ -179,8 +179,9 @@ VENDOR_INPUTS := tools/vendor_sdk.py web/Cargo.lock web/console/Cargo.lock stdli
     tools/rust-import/Cargo.lock playground/Cargo.lock tools/portable-driver/Cargo.lock \
     ports/gitbox/compat/Cargo.lock stdlib/vendor/graphics.lock stdlib/vendor/crates.txt stdlib/vendor/retired.sha256 \
     $(wildcard stdlib/vendor/receipts.sha256 stdlib/vendor/*.crate)
-IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rs) tools/rust-import/Cargo.toml tools/rust-import/Cargo.lock \
-    bootstrap/json.rs
+IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rv bootstrap/importer/*.rs) \
+    tools/rust-import/build.rv tools/rust-import/entry.rv tools/rust-import/Cargo.toml \
+    tools/rust-import/Cargo.lock bootstrap/json.rs
 IMPORT_INPUTS += bootstrap/values/zip_members.rs bootstrap/values/host_sha256_stream.rs build/library_archive.rs build/compression.rs
 
 # Modules built by the shared emit-module rule in mk/library.mk.

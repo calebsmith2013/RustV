@@ -1,56 +1,57 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use super::*;
-pub(super) fn rust_type(t: &Type) -> Option<Result<Ty>> {
+pub(super) fn rust_type(&Type t) -> option<result<Ty>> {
     let (typ, borrowed) = match t {
-        Type::Reference(r) if r.mutability.is_none() && r.lifetime.is_none() => (&*r.elem, true),
+        Type::Reference(r) if is_none(r.mutability) && is_none(r.lifetime) => (&*r.elem, true),
         t => (t, false),
     };
-    let Type::Path(p) = typ else { return None };
-    if p.qself.is_some() {
-        return None;
+    let Type::Path(p) = typ else { return none() };
+    if is_some(p.qself) {
+        return none();
     }
-    Some(Ok(match (borrowed, path_name(&p.path).as_str()) {
+    some(ok(match (borrowed, path_name(&p.path).as_str()) {
         (true, "Path" | "std::path::Path") => Ty::Path,
         (false, "PathBuf" | "std::path::PathBuf") => Ty::PathBuf,
         (true, "OsStr" | "std::ffi::OsStr") => Ty::OsStr,
         (false, "OsString" | "std::ffi::OsString") => Ty::OsString,
-        _ => return None,
+        _ => return none(),
     }))
 }
 
-fn text(ty: &Ty) -> bool {
+fn text(&Ty ty) -> bool {
     matches!(ty, Ty::String | Ty::Text | Ty::StaticText)
 }
-fn native_path(ty: &Ty) -> bool {
+fn native_path(&Ty ty) -> bool {
     matches!(ty, Ty::Path | Ty::PathBuf)
 }
-fn os_name(ty: &Ty) -> bool {
+fn os_name(&Ty ty) -> bool {
     matches!(ty, Ty::OsStr | Ty::OsString)
 }
-fn option(ty: Ty) -> Ty {
+fn option(Ty ty) -> Ty {
     Ty::Option(Box::new(ty))
 }
 
-fn path_arg(value: Value, at: &Expr) -> Result<String> {
+fn path_arg(Value value, &Expr at) -> result<text> {
     if text(&value.ty) {
-        return Ok(format!("path({})", value.code));
+        return ok(format!("path({})", value.code));
     }
     if native_path(&value.ty) || os_name(&value.ty) {
-        return Ok(value.code);
+        return ok(value.code);
     }
     fail(at, "expected a native path or text")
 }
 
-fn formatted(b: &Body, m: &syn::ExprMacro) -> Result<Value> {
+fn formatted(&Body b, &syn::ExprMacro m) -> result<Value> {
     let args = Punctuated::<Expr, Token![,]>::parse_terminated.parse2(m.mac.tokens.clone())?;
     let mut it = args.iter();
-    let Some(Expr::Lit(first)) = it.next() else {
+    let some(Expr::Lit(first)) = it.next() else {
         return fail(m, "expected literal format string");
     };
     let Lit::Str(fmt) = &first.lit else {
         return fail(first, "expected literal format string");
     };
-    if !first.attrs.is_empty() || !fmt.suffix().is_empty() {
+    if !is_empty(first.attrs) || !is_empty(fmt.suffix()) {
         return fail(m, "unsupported format literal");
     }
     let value = fmt.value();
@@ -66,10 +67,10 @@ fn formatted(b: &Body, m: &syn::ExprMacro) -> Result<Value> {
             if matches!(arg, Expr::Call(c) if c.attrs.is_empty() && c.args.is_empty() && matches!(&*c.func, Expr::Path(p) if p.qself.is_none() && p.attrs.is_empty() && path_name(&p.path)=="std::process::id"))
             {
                 b.module("env");
-                parts.push("int_text(env.process_id())".into());
+                push(parts, "int_text(env.process_id())".into());
             } else {
                 let v = b.expr(arg)?;
-                parts.push(match v.ty {
+                push(parts, match v.ty {
                     Ty::String | Ty::StaticText | Ty::Text | Ty::DisplayPath => v.code,
                     Ty::Int | Ty::Byte | Ty::Usize | Ty::IntLiteral => {
                         format!("int_text({})", v.code)
@@ -78,43 +79,43 @@ fn formatted(b: &Body, m: &syn::ExprMacro) -> Result<Value> {
                 });
             }
         }
-        if !s.is_empty() || value.is_empty() {
-            parts.push(string(&syn::LitStr::new(s, fmt.span()))?);
+        if !is_empty(s) || is_empty(value) {
+            push(parts, string(&syn::LitStr::new(s, fmt.span()))?);
         }
     }
-    if it.next().is_some() {
+    if is_some(it.next()) {
         return fail(m, "unused format argument");
     }
-    Ok(Value {
+    ok(Value {
         code: format!("text_join([{}], \"\")", parts.join(", ")),
         ty: Ty::String,
     })
 }
 
-pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
+pub(super) fn expr(&Body b, &Expr e) -> option<result<Value>> {
     if let Expr::Macro(m) = e {
-        if m.attrs.is_empty() && m.mac.path.is_ident("format") {
-            return Some(formatted(b, m));
+        if is_empty(m.attrs) && m.mac.path.is_ident("format") {
+            return some(formatted(b, m));
         }
     }
     if let Expr::Call(c) = e {
         if let Expr::Path(p) = &*c.func {
             let kind = match path_name(&p.path).as_str() {
-                "Path::new" | "std::path::Path::new" => Some(Ty::Path),
-                "PathBuf::from" | "std::path::PathBuf::from" => Some(Ty::PathBuf),
-                "OsStr::new" | "std::ffi::OsStr::new" => Some(Ty::OsStr),
-                "OsString::from" | "std::ffi::OsString::from" => Some(Ty::OsString),
-                _ => None,
+                "Path::new" | "std::path::Path::new" => some(Ty::Path),
+                "PathBuf::from" | "std::path::PathBuf::from" => some(Ty::PathBuf),
+                "OsStr::new" | "std::ffi::OsStr::new" => some(Ty::OsStr),
+                "OsString::from" | "std::ffi::OsString::from" => some(Ty::OsString),
+                _ => none(),
             };
-            if let Some(ty) = kind {
-                if !c.attrs.is_empty()
-                    || !p.attrs.is_empty()
-                    || p.qself.is_some()
-                    || c.args.len() != 1
+            if let some(ty) = kind {
+                if !is_empty(c.attrs)
+                    || !is_empty(p.attrs)
+                    || is_some(p.qself)
+                    || len(c.args) != 1
                 {
-                    return Some(fail(c, "expected one path argument"));
+                    return some(fail(c, "expected one path argument"));
                 }
-                return Some((|| {
+                return some((|| {
                     let arg = b.expr(&c.args[0])?;
                     // Path::new and OsStr::new expect a borrowed argument.
                     if matches!(ty, Ty::Path | Ty::OsStr)
@@ -122,7 +123,7 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
                     {
                         return fail(&c.args[0], "expected a borrowed path or string");
                     }
-                    Ok(Value {
+                    ok(Value {
                         code: path_arg(arg, &c.args[0])?,
                         ty,
                     })
@@ -132,9 +133,9 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
     }
     if let Expr::Field(f) = e {
         if let syn::Member::Unnamed(index) = &f.member {
-            if f.attrs.is_empty() && index.index <= 1 {
+            if is_empty(f.attrs) && index.index <= 1 {
                 return match b.expr(&f.base) {
-                    Ok(v) if v.ty == Ty::TextPair => Some(Ok(Value {
+                    ok(v) if v.ty == Ty::TextPair => some(ok(Value {
                         code: format!(
                             "{}.{}",
                             v.code,
@@ -142,23 +143,23 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
                         ),
                         ty: Ty::Text,
                     })),
-                    _ => None,
+                    _ => none(),
                 };
             }
         }
     }
-    let Expr::MethodCall(m) = e else { return None };
-    if !m.attrs.is_empty() || m.turbofish.is_some() {
-        return None;
+    let Expr::MethodCall(m) = e else { return none() };
+    if !is_empty(m.attrs) || is_some(m.turbofish) {
+        return none();
     }
     let op = m.method.to_string();
     // Preserve the eager fallback semantics of unwrap_or: only elide a fallback
     // that reads an already-bound variable. rsplit always yields one segment.
-    if op == "unwrap_or" && m.args.len() == 1 {
-        if let Some(split) =
+    if op == "unwrap_or" && len(m.args) == 1 {
+        if let some(split) =
             method(&m.receiver, "next", 0).and_then(|n| method(&n.receiver, "rsplit", 1))
         {
-            return Some((|| {
+            return some((|| {
                 if !matches!(&m.args[0], Expr::Path(_)) {
                     return fail(&m.args[0], "rsplit fallback must be a variable");
                 }
@@ -170,7 +171,7 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
                 if !matches!(fallback.ty, Ty::Text | Ty::StaticText) {
                     return fail(&m.args[0], "expected &str");
                 }
-                Ok(sdk(
+                ok(sdk(
                     b,
                     "text",
                     "last_segment",
@@ -180,9 +181,9 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
             })());
         }
     }
-    if op == "all" && m.args.len() == 1 {
-        if let Some(sequence) = method(&m.receiver, "bytes", 0) {
-            return Some((|| {
+    if op == "all" && len(m.args) == 1 {
+        if let some(sequence) = method(&m.receiver, "bytes", 0) {
+            return some((|| {
                 let input = b.expr(&sequence.receiver)?;
                 if !text(&input.ty) {
                     return fail(sequence, "expected text");
@@ -190,24 +191,24 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
                 let Expr::Closure(c) = &m.args[0] else {
                     return fail(m, "expected an ASCII byte predicate");
                 };
-                let Some(Pat::Ident(p)) = c.inputs.first() else {
+                let some(Pat::Ident(p)) = c.inputs.first() else {
                     return fail(c, "expected a byte parameter");
                 };
                 b.constants.binding(&p.ident)?;
                 let Expr::MethodCall(pred) = &*c.body else {
                     return fail(c, "expected an ASCII digit predicate");
                 };
-                if c.inputs.len() != 1
-                    || !c.attrs.is_empty()
-                    || c.asyncness.is_some()
-                    || c.constness.is_some()
+                if len(c.inputs) != 1
+                    || !is_empty(c.attrs)
+                    || is_some(c.asyncness)
+                    || is_some(c.constness)
                     || !matches!(c.output, ReturnType::Default)
-                    || p.by_ref.is_some()
-                    || p.subpat.is_some()
+                    || is_some(p.by_ref)
+                    || is_some(p.subpat)
                     || !matches!(&*pred.receiver,Expr::Path(v) if v.attrs.is_empty() && v.path.is_ident(&p.ident))
-                    || !pred.args.is_empty()
-                    || !pred.attrs.is_empty()
-                    || pred.turbofish.is_some()
+                    || !is_empty(pred.args)
+                    || !is_empty(pred.attrs)
+                    || is_some(pred.turbofish)
                 {
                     return fail(c, "unsupported ASCII byte predicate");
                 }
@@ -216,7 +217,7 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
                     "is_ascii_hexdigit" => "ascii_hex",
                     _ => return fail(pred, "unsupported ASCII byte predicate"),
                 };
-                Ok(sdk(b, "text", func, &[&input.code], Ty::Bool))
+                ok(sdk(b, "text", func, &[&input.code], Ty::Bool))
             })());
         }
     }
@@ -240,35 +241,35 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
             | "unwrap_or_default"
             | "ok_or_else"
     ) {
-        return None;
+        return none();
     }
     // Leave methods on other types to the other expression handlers.
     let v = match b.expr(&m.receiver) {
-        Ok(v) => v,
-        Err(_) => return None,
+        ok(v) => v,
+        err(_) => return none(),
     };
-    let n = m.args.len();
+    let n = len(m.args);
     if op == "unwrap_or_default" && n == 0 && v.ty == option(Ty::OsStr) {
-        return Some(Ok(Value {
+        return some(ok(Value {
             code: format!("option_unwrap_or({}, path(\"\"))", v.code),
             ty: Ty::OsStr,
         }));
     }
     if op == "is_some_and" && n == 1 && v.ty == option(Ty::TextPair) {
-        return Some((|| {
+        return some((|| {
             let Expr::Closure(c) = &m.args[0] else {
                 return fail(m, "expected a pair predicate");
             };
-            let Some(Pat::Tuple(pair)) = c.inputs.first() else {
+            let some(Pat::Tuple(pair)) = c.inputs.first() else {
                 return fail(c, "expected a pair of names");
             };
-            if c.inputs.len() != 1
-                || pair.elems.len() != 2
-                || !pair.attrs.is_empty()
-                || c.asyncness.is_some()
-                || c.constness.is_some()
+            if len(c.inputs) != 1
+                || len(pair.elems) != 2
+                || !is_empty(pair.attrs)
+                || is_some(c.asyncness)
+                || is_some(c.constness)
                 || !matches!(c.output, ReturnType::Default)
-                || !c.attrs.is_empty()
+                || !is_empty(c.attrs)
             {
                 return fail(c, "unsupported pair predicate");
             }
@@ -277,12 +278,12 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
             let mut seen = BTreeSet::new();
             for (pat, field) in pair.elems.iter().zip(["first", "second"]) {
                 match pat {
-                    Pat::Wild(w) if w.attrs.is_empty() => (),
+                    Pat::Wild(w) if is_empty(w.attrs) => (),
                     Pat::Ident(p)
-                        if p.attrs.is_empty()
-                            && p.by_ref.is_none()
-                            && p.mutability.is_none()
-                            && p.subpat.is_none() =>
+                        if is_empty(p.attrs)
+                            && is_none(p.by_ref)
+                            && is_none(p.mutability)
+                            && is_none(p.subpat) =>
                     {
                         let n = b.constants.binding(&p.ident)?;
                         if !seen.insert(n.clone()) {
@@ -308,7 +309,7 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
             };
             scope.signature = &local_signature;
             let body = scope.expected(&c.body, &Ty::Bool)?;
-            Ok(Value {
+            ok(Value {
                 code: format!(
                     "(if let some({bound}) = {} {{ {} }} else {{ false }})",
                     v.code, body.code
@@ -318,16 +319,16 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
         })());
     }
     if op == "ok_or_else" && n == 1 {
-        let Ty::Option(inner) = v.ty else { return None };
-        return Some((|| {
+        let Ty::Option(inner) = v.ty else { return none() };
+        return some((|| {
             let Expr::Closure(c) = &m.args[0] else {
                 return fail(m, "expected a zero-argument error closure");
             };
-            if !c.inputs.is_empty()
-                || c.asyncness.is_some()
-                || c.constness.is_some()
+            if !is_empty(c.inputs)
+                || is_some(c.asyncness)
+                || is_some(c.constness)
                 || !matches!(c.output, ReturnType::Default)
-                || !c.attrs.is_empty()
+                || !is_empty(c.attrs)
             {
                 return fail(c, "unsupported error closure");
             }
@@ -343,7 +344,7 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
             scope.signature = &closure_signature;
             let error = scope.expr(&c.body)?;
             let bound = b.fresh();
-            Ok(Value {
+            ok(Value {
                 code: format!(
                     "(if let some({bound}) = {} {{ ok({bound}) }} else {{ err({}) }})",
                     v.code, error.code
@@ -353,30 +354,30 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
         })());
     }
     if native_path(&v.ty) || os_name(&v.ty) {
-        return Some((|| {
+        return some((|| {
             let args = [v.code.as_str()];
             let path = native_path(&v.ty);
             let (func, ty) = match (op.as_str(), n) {
                 ("to_path_buf", 0) if path => {
-                    return Ok(Value {
+                    return ok(Value {
                         code: v.code,
                         ty: Ty::PathBuf,
                     })
                 }
                 ("to_os_string", 0) if os_name(&v.ty) => {
-                    return Ok(Value {
+                    return ok(Value {
                         code: v.code,
                         ty: Ty::OsString,
                     })
                 }
                 ("as_path", 0) if v.ty == Ty::PathBuf => {
-                    return Ok(Value {
+                    return ok(Value {
                         ty: borrowed(b, &v, e, Ty::Path)?,
                         code: v.code,
                     })
                 }
                 ("as_os_str", 0) if path || v.ty == Ty::OsString => {
-                    return Ok(Value {
+                    return ok(Value {
                         ty: borrowed(b, &v, e, Ty::OsStr)?,
                         code: v.code,
                     })
@@ -390,7 +391,7 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
                 ("is_empty", 0) if os_name(&v.ty) => ("empty", Ty::Bool),
                 ("join" | "with_file_name", 1) if path => {
                     let arg = path_arg(b.expr(&m.args[0])?, &m.args[0])?;
-                    return Ok(sdk(
+                    return ok(sdk(
                         b,
                         "fs",
                         if op == "join" {
@@ -404,37 +405,37 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
                 }
                 _ => return fail(m, "unsupported native path method"),
             };
-            Ok(sdk(b, "fs", func, &args, ty))
+            ok(sdk(b, "fs", func, &args, ty))
         })());
     }
     if op == "to_string" && n == 0 && v.ty == Ty::DisplayPath {
-        return Some(Ok(Value {
+        return some(ok(Value {
             code: v.code,
             ty: Ty::String,
         }));
     }
-    None
+    none()
 }
 
 /// An unsuffixed parse needs its enclosing type. In particular, failure and
 /// overflow return None, while the closure runs only for a true condition.
-pub(super) fn expected(b: &Body, e: &Expr, ty: &Ty) -> Option<Result<Value>> {
+pub(super) fn expected(&Body b, &Expr e, &Ty ty) -> option<result<Value>> {
     if *ty != option(Ty::Int) {
-        return None;
+        return none();
     }
     let flat = method(e, "flatten", 0)?;
     let then = method(&flat.receiver, "then", 1)?;
     let Expr::Closure(c) = &then.args[0] else {
-        return None;
+        return none();
     };
     let ok = method(&c.body, "ok", 0)?;
     let parse = method(&ok.receiver, "parse", 0)?;
-    Some((|| {
-        if !c.inputs.is_empty()
-            || c.asyncness.is_some()
-            || c.constness.is_some()
+    some((|| {
+        if !is_empty(c.inputs)
+            || is_some(c.asyncness)
+            || is_some(c.constness)
             || !matches!(c.output, ReturnType::Default)
-            || !c.attrs.is_empty()
+            || !is_empty(c.attrs)
         {
             return fail(c, "unsupported parsing closure");
         }
@@ -444,29 +445,29 @@ pub(super) fn expected(b: &Body, e: &Expr, ty: &Ty) -> Option<Result<Value>> {
             return fail(parse, "expected text");
         }
         let parsed = sdk(b, "text", "parse_u64", &[&input.code], ty.clone());
-        Ok(Value {
+        ok(Value {
             code: format!("(if {} {{ {} }} else {{ none() }})", test.code, parsed.code),
             ty: ty.clone(),
         })
     })())
 }
 
-pub(super) fn statement(b: &Body, e: &Expr, indent: &str) -> Option<Result<String>> {
+pub(super) fn statement(&Body b, &Expr e, &str indent) -> option<result<text>> {
     let m = method(e, "push", 1)?;
     let Expr::Path(p) = &*m.receiver else {
-        return None;
+        return none();
     };
     let id = p.path.get_ident()?;
     let local = b.vars.get(&id.to_string())?;
     if local.ty != Ty::OsString {
-        return None;
+        return none();
     }
-    Some((|| {
-        if !p.attrs.is_empty() || p.qself.is_some() || !local.mutable {
+    some((|| {
+        if !is_empty(p.attrs) || is_some(p.qself) || !local.mutable {
             return fail(p, "OsString::push needs a mutable local");
         }
         let input = path_arg(b.expr(&m.args[0])?, &m.args[0])?;
         let appended = sdk(b, "fs", "append_os", &[&local.code, &input], Ty::OsString);
-        Ok(format!("{indent}{} = {};\n", local.code, appended.code))
+        ok(format!("{indent}{} = {};\n", local.code, appended.code))
     })())
 }

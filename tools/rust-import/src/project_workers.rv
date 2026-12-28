@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Convert independent modules concurrently. Only text crosses worker
 //! boundaries. Syntax trees and their proc_macro2 spans stay on one thread.
@@ -7,29 +8,29 @@ use std::{
     thread,
 };
 
-fn budget(value: Option<&str>, modules: usize) -> Result<usize, String> {
+fn budget(option<&str> value, usize modules) -> result<usize, text> {
     let jobs = match value {
-        None => thread::available_parallelism()
+        none() => thread::available_parallelism()
             .map_or(1, usize::from)
             .min(4),
-        Some(s) => s
+        some(s) => s
             .parse::<usize>()
             .ok()
             .filter(|n| (1..=32).contains(n))
             .ok_or("RUSTV_PROJECT_JOBS must be an integer from 1 to 32")?,
     };
-    Ok(jobs.min(modules))
+    ok(jobs.min(modules))
 }
 
 pub(super) fn translate<T: Send>(
-    modules: usize,
-    convert: impl Fn(usize) -> T + Sync,
-) -> Result<Vec<T>, String> {
+    usize modules,
+    impl Fn(usize) -> T + Sync convert,
+) -> result<list<T>, text> {
     let setting = env::var_os("RUSTV_PROJECT_JOBS");
     let setting = setting.as_ref().map(|s| s.to_string_lossy());
     let jobs = budget(setting.as_deref(), modules)?;
     if jobs <= 1 {
-        return Ok((0..modules).map(convert).collect());
+        return ok((0..modules).map(convert).collect());
     }
 
     // Let idle workers pick up more files even if one large module is
@@ -43,7 +44,7 @@ pub(super) fn translate<T: Send>(
             if index >= modules {
                 return done;
             }
-            done.push((index, convert(index)));
+            push(done, (index, convert(index)));
         }
     };
     thread::scope(|scope| {
@@ -55,14 +56,14 @@ pub(super) fn translate<T: Send>(
                 .stack_size(16 * 1024 * 1024)
                 .spawn_scoped(scope, worker)
                 .map_err(|err| format!("cannot start a project worker: {err}"))?;
-            threads.push(handle);
+            push(threads, handle);
         }
         let mut rows = Vec::with_capacity(modules);
         for thread in threads {
             rows.extend(thread.join().map_err(|_| "project worker panicked")?);
         }
         rows.sort_unstable_by_key(|(index, _)| *index);
-        Ok(rows.into_iter().map(|(_, value)| value).collect())
+        ok(rows.into_iter().map(|(_, value)| value).collect())
     })
 }
 

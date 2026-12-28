@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Work on a fresh staging tree. Native compilation is always explicit:
 // importing and checking syntax do not execute package code.
@@ -31,15 +32,15 @@ rustv1 project translate FILE.rs
 rustv1 project lower FILE.rv";
 const LOCK_PENDING: &str = ".rustv-Cargo.lock-";
 
-pub fn run(args: Vec<OsString>) -> Result<(), String> {
-    let action = args.first().and_then(|s| s.to_str()).unwrap_or("help");
+pub fn run(list<OsString> args) -> result<(), text> {
+    let action = unwrap_or(args.first().and_then(|s| s.to_str()), "help");
     if matches!(action, "help" | "--help" | "-h") {
         println!("{HELP}");
-        return Ok(());
+        return ok(());
     }
-    let root = Path::new(args.get(1).ok_or(HELP)?);
+    let root = Path::new(ok_or(args.get(1), HELP)?);
     match action {
-        "translate" | "lower" if args.len() == 2 => {
+        "translate" | "lower" if len(args) == 2 => {
             let code = read(root)?;
             let result = if action == "translate" {
                 syntax::import(&code)
@@ -50,39 +51,39 @@ pub fn run(args: Vec<OsString>) -> Result<(), String> {
                 "{}",
                 result.map_err(|err| format!("{}:{err}", root.display()))?
             );
-            Ok(())
+            ok(())
         }
-        "import" | "emit" if args.len() == 4 && args[2] == "-o" => {
+        "import" | "emit" if len(args) == 4 && args[2] == "-o" => {
             let mode = if action == "import" {
                 Conversion::Import
             } else {
                 Conversion::Emit
             };
-            convert(root, Some(Path::new(&args[3])), mode, false)
+            convert(root, some(Path::new(&args[3])), mode, false)
         }
-        "import" if args.len() == 5 && args[2] == "-o" && args[4] == "--keep-lowered" => convert(
+        "import" if len(args) == 5 && args[2] == "-o" && args[4] == "--keep-lowered" => convert(
             root,
-            Some(Path::new(&args[3])),
+            some(Path::new(&args[3])),
             Conversion::KeepLowered,
             false,
         ),
-        "emit" if args.len() == 5 && args[2] == "-o" && args[4] == "--modules-only" => {
-            convert(root, Some(Path::new(&args[3])), Conversion::Emit, true)
+        "emit" if len(args) == 5 && args[2] == "-o" && args[4] == "--modules-only" => {
+            convert(root, some(Path::new(&args[3])), Conversion::Emit, true)
         }
-        "verify" if args.len() == 2 => convert(root, None, Conversion::Emit, true),
-        "stage" if args.len() == 2 => {
+        "verify" if len(args) == 2 => convert(root, none(), Conversion::Emit, true),
+        "stage" if len(args) == 2 => {
             let project = root
                 .canonicalize()
                 .map_err(|e| format!("{}: {e}", root.display()))?;
             let staged = workspace::Stage::prepare(&project)?;
             println!("{}", staged.root.display());
-            Ok(())
+            ok(())
         }
-        "generate-lockfile" if args.len() == 2 || args[2..] == ["--", "--offline"] => {
-            generate_lockfile(root, args.len() == 4)
+        "generate-lockfile" if len(args) == 2 || args[2..] == ["--", "--offline"] => {
+            generate_lockfile(root, len(args) == 4)
         }
         "prepare" | "build" | "test"
-            if args.len() > 2
+            if len(args) > 2
                 && args[2] != "--"
                 && args[2..]
                     .iter()
@@ -90,18 +91,18 @@ pub fn run(args: Vec<OsString>) -> Result<(), String> {
         {
             packed(action, root, &args[2..])
         }
-        "build" | "test" | "run" | "check" if args.len() == 2 || args[2] == "--" => {
+        "build" | "test" | "run" | "check" if len(args) == 2 || args[2] == "--" => {
             cargo(action, root, args.get(3..).unwrap_or_default())
         }
-        _ => Err(HELP.into()),
+        _ => err(HELP.into()),
     }
 }
 
-fn read(path: &Path) -> Result<String, String> {
+fn read(&Path path) -> result<text, text> {
     fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn private_dir(path: &Path) -> std::io::Result<()> {
+fn private_dir(&Path path) -> std::io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -114,17 +115,17 @@ fn private_dir(path: &Path) -> std::io::Result<()> {
 // A native import plus an explicit export requests the portable slice ABI.
 // Regular synchronous functions can use borrowed windows with the full
 // standard library. Ignore strings, comments and tokens inside groups.
-fn slice_module(source: &str) -> bool {
+fn slice_module(&str source) -> bool {
     use proc_macro2::{TokenStream, TokenTree};
-    let Ok(tokens) = source.parse::<TokenStream>() else {
+    let ok(tokens) = source.parse::<TokenStream>() else {
         return false;
     };
     let mut tokens = tokens.into_iter().peekable();
     let mut native = false;
     let mut export = false;
-    while let Some(token) = tokens.next() {
+    while let some(token) = tokens.next() {
         if let TokenTree::Ident(word) = token {
-            if let Some(TokenTree::Ident(next)) = tokens.peek() {
+            if let some(TokenTree::Ident(next)) = tokens.peek() {
                 native |= word == "use" && next == "native";
                 export |= word == "export" && next == "fn";
             }
@@ -136,22 +137,22 @@ fn slice_module(source: &str) -> bool {
 // A Cargo module can be written entirely in regular, synchronous RustV.
 // Compile it with the invoking stage of the compiler. Never interpret an
 // arbitrary unmarked file as native code or quietly pass it through.
-fn lower(path: &Path, source: &str, for_cargo: bool) -> Result<String, String> {
+fn lower(&Path path, &str source, bool for_cargo) -> result<text, text> {
     if source.starts_with(syntax::HEADER) {
         return syntax::lower(source);
     }
-    synchronous(path, source, for_cargo, None)
+    synchronous(path, source, for_cargo, none())
 }
 
 fn synchronous(
-    path: &Path,
-    source: &str,
-    for_cargo: bool,
-    map: Option<&mut Vec<u8>>,
-) -> Result<String, String> {
+    &Path path,
+    &str source,
+    bool for_cargo,
+    option<&mut list<u8>> map,
+) -> result<text, text> {
     let compiler = match env::var_os("RUSTV_PROJECT_COMPILER") {
-        Some(file) => PathBuf::from(file),
-        None => env::current_exe()
+        some(file) => PathBuf::from(file),
+        none() => env::current_exe()
             .map_err(|e| e.to_string())?
             .with_file_name(format!("rustv1{}", env::consts::EXE_SUFFIX)),
     };
@@ -166,7 +167,7 @@ fn synchronous(
     if for_cargo {
         command.arg("--for-cargo");
     }
-    if map.is_some() {
+    if is_some(map) {
         command.arg("--source-map");
     }
     if slice_module(source) {
@@ -180,12 +181,12 @@ fn synchronous(
         .map_err(|e| format!("cannot run {}: {e}", compiler.display()))
         .and_then(|child| {
             if child.status.success() {
-                if let Some(map) = map {
+                if let some(map) = map {
                     *map = child.stdout;
                 }
                 read(&output)
             } else {
-                Err(String::from_utf8_lossy(&child.stderr).into_owned())
+                err(String::from_utf8_lossy(&child.stderr).into_owned())
             }
         });
     let _ = fs::remove_file(output);
@@ -193,7 +194,7 @@ fn synchronous(
     result
 }
 
-fn files(root: &Path, sub: &Path, output: &mut Vec<PathBuf>) -> Result<(), String> {
+fn files(&Path root, &Path sub, &mut list<PathBuf> output) -> result<(), text> {
     let directory = root.join(sub);
     for entry in fs::read_dir(&directory).map_err(|e| format!("{}: {e}", directory.display()))? {
         let entry = entry.map_err(|e| e.to_string())?;
@@ -209,15 +210,15 @@ fn files(root: &Path, sub: &Path, output: &mut Vec<PathBuf>) -> Result<(), Strin
         if kind.is_dir() {
             files(root, &path, output)?;
         } else if kind.is_file() {
-            output.push(path);
+            push(output, path);
         } else {
-            return Err(format!(
+            return err(format!(
                 "{}: expected a regular source file",
                 path.display()
             ));
         }
     }
-    Ok(())
+    ok(())
 }
 
 enum Conversion<'a> {
@@ -225,21 +226,21 @@ enum Conversion<'a> {
     KeepLowered,
     Emit,
     // The previous tree, if any, supplies unchanged generated files.
-    Stage(Option<&'a Path>, Option<&'a cache::Index>),
+    Stage(option<&'a Path>, option<&'a cache::Index>),
 }
 
 fn convert(
-    root: &Path,
-    destination: Option<&Path>,
-    mode: Conversion<'_>,
-    modules_only: bool,
-) -> Result<(), String> {
+    &Path root,
+    option<&Path> destination,
+    Conversion<'_> mode,
+    bool modules_only,
+) -> result<(), text> {
     let keep_lowered = matches!(mode, Conversion::KeepLowered);
     let importing = keep_lowered || matches!(mode, Conversion::Import);
     let for_cargo = matches!(mode, Conversion::Stage(..));
     let (previous, index) = match mode {
         Conversion::Stage(previous, index) => (previous, index),
-        _ => (None, None),
+        _ => (none(), none()),
     };
     let mut paths = Vec::new();
     files(root, Path::new(""), &mut paths)?;
@@ -265,24 +266,24 @@ fn convert(
         }
         let other = path.with_extension(format);
         if root.join(&other).exists() {
-            return Err(format!(
+            return err(format!(
                 "{}: output conflicts with {}",
                 path.display(),
                 other.display()
             ));
         }
-        modules.push(path);
+        push(modules, path);
     }
-    let converted = workers::translate(modules.len(), |i| {
+    let converted = workers::translate(len(modules), |i| {
         let input = root.join(modules[i]);
         let source = read(&input)?;
-        let mut checked = None;
+        let mut checked = none();
         let result = if importing {
             syntax::import_pair(&source).map(|(native, rebuilt)| {
                 checked = keep_lowered.then_some(rebuilt);
                 native
             })
-        } else if let Some(index) = index.filter(|_| source.starts_with(syntax::HEADER)) {
+        } else if let some(index) = index.filter(|_| source.starts_with(syntax::HEADER)) {
             let old = previous.map(|root| root.join(modules[i].with_extension(format)));
             index.lower(&source, old.as_deref())
         } else {
@@ -290,7 +291,7 @@ fn convert(
         };
         let synchronous = !importing && !source.starts_with(syntax::HEADER);
         // Verification does not need to retain the generated source text.
-        Ok::<_, String>((
+        Ok::<_, text>((
             synchronous,
             result.map(|code| destination.map(|_| (code, checked))),
         ))
@@ -299,26 +300,26 @@ fn convert(
         let (synchronous, result) = conversion?;
         portable += usize::from(synchronous);
         match result {
-            Ok(code) => {
-                if let Some(code) = code {
-                    pending.push(code);
+            ok(code) => {
+                if let some(code) = code {
+                    push(pending, code);
                 }
                 translated += 1;
             }
-            Err(err) => failures.push(format!("{}:{err}", path.display())),
+            err(err) => push(failures, format!("{}:{err}", path.display())),
         }
     }
-    if !failures.is_empty() {
-        return Err(format!(
+    if !is_empty(failures) {
+        return err(format!(
             "{}\n{} files failed, {translated} passed",
             failures.join("\n"),
             failures.len()
         ));
     }
     if translated == 0 {
-        return Err(format!("no .{extension} sources in {}", root.display()));
+        return err(format!("no .{extension} sources in {}", root.display()));
     }
-    if let Some(dir) = destination {
+    if let some(dir) = destination {
         private_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let mut sources = pending.into_iter();
         for path in &paths {
@@ -337,7 +338,7 @@ fn convert(
             if path.extension().is_some_and(|s| s == extension) {
                 out.set_extension(format);
                 let (code, checked) = sources.next().unwrap();
-                if let Some(bytes) = checked {
+                if let some(bytes) = checked {
                     // Keep only module outputs. Normal discovery ignores .rustv
                     // so subsequent edits always use the editable sources.
                     let snapshot = dir.join(".rustv/lowered").join(path);
@@ -345,7 +346,7 @@ fn convert(
                     std::io::Write::write_all(&mut file(&snapshot)?, bytes.as_bytes())
                         .map_err(|e| e.to_string())?;
                 }
-                if let Some(old) = previous {
+                if let some(old) = previous {
                     let old = old.join(path.with_extension(format));
                     if workspace::same_source(&old, code.as_bytes(), &out) {
                         continue;
@@ -354,7 +355,7 @@ fn convert(
                 std::io::Write::write_all(&mut file(&out)?, code.as_bytes())
                     .map_err(|e| e.to_string())?;
             } else {
-                if let Some(old) = previous {
+                if let some(old) = previous {
                     if workspace::same_file(&old.join(path), &root.join(path), &out) {
                         continue;
                     }
@@ -374,12 +375,12 @@ fn convert(
         root.display(),
         translated - portable
     );
-    Ok(())
+    ok(())
 }
 
 // Pin the graph that Cargo sees after lowering and rebasing path dependencies.
 // Keep the workspace guard until publication, even without a RustV.toml file.
-fn generate_lockfile(root: &Path, offline: bool) -> Result<(), String> {
+fn generate_lockfile(&Path root, bool offline) -> result<(), text> {
     let project = root
         .canonicalize()
         .map_err(|e| format!("{}: {e}", root.display()))?;
@@ -405,39 +406,39 @@ fn generate_lockfile(root: &Path, offline: bool) -> Result<(), String> {
         .status()
         .map_err(|e| format!("cannot run Cargo: {e}"))?;
     if !status.success() {
-        return Err(format!("Cargo exited with {status}"));
+        return err(format!("Cargo exited with {status}"));
     }
     let resolved = lock_contents(&stage.root.join("Cargo.lock"))?
-        .filter(|data| !data.is_empty())
+        .filter(|data| !is_empty(data))
         .ok_or("Cargo did not produce a lockfile")?;
     if lock_contents(&source)? != before {
-        return Err("Cargo.lock changed during resolution. Try again.".into());
+        return err("Cargo.lock changed during resolution. Try again.".into());
     }
-    if before.as_deref() == Some(resolved.as_slice()) {
-        return Ok(());
+    if before.as_deref() == some(resolved.as_slice()) {
+        return ok(());
     }
     publish_lockfile(&project, &source, before.as_deref(), &resolved)
 }
 
 fn publish_lockfile(
-    project: &Path,
-    source: &Path,
-    before: Option<&[u8]>,
-    resolved: &[u8],
-) -> Result<(), String> {
+    &Path project,
+    &Path source,
+    option<&[u8]> before,
+    &[u8] resolved,
+) -> result<(), text> {
     let (pending, mut file) = (0..10000)
         .find_map(|index| {
             let path = project.join(format!("{LOCK_PENDING}{}-{index}", std::process::id()));
             match fs::File::create_new(&path) {
-                Ok(file) => Some(Ok((path, file))),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => None,
-                Err(e) => Some(Err(format!("{}: {e}", path.display()))),
+                ok(file) => some(ok((path, file))),
+                err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => none(),
+                err(e) => some(err(format!("{}: {e}", path.display()))),
             }
         })
-        .unwrap_or_else(|| Err("cannot allocate a pending Cargo.lock file".into()))?;
-    let result = (|| -> Result<(), String> {
+        .unwrap_or_else(|| err("cannot allocate a pending Cargo.lock file".into()))?;
+    let result = (|| -> result<(), text> {
         use std::io::Write;
-        if before.is_some() {
+        if is_some(before) {
             file.set_permissions(source.metadata().map_err(|e| e.to_string())?.permissions())
                 .map_err(|e| e.to_string())?;
         }
@@ -450,11 +451,11 @@ fn publish_lockfile(
     result
 }
 
-fn finish_lockfile(pending: &Path, source: &Path, before: Option<&[u8]>) -> Result<(), String> {
+fn finish_lockfile(&Path pending, &Path source, option<&[u8]> before) -> result<(), text> {
     if lock_contents(source)?.as_deref() != before {
-        return Err("Cargo.lock changed during resolution. Try again.".into());
+        return err("Cargo.lock changed during resolution. Try again.".into());
     }
-    if before.is_some() {
+    if is_some(before) {
         fs::rename(pending, source)
     } else {
         rename_new(pending, source)
@@ -471,7 +472,7 @@ fn finish_lockfile(pending: &Path, source: &Path, before: Option<&[u8]>) -> Resu
     ),
     target_os = "macos"
 ))]
-fn rename_new(pending: &Path, source: &Path) -> std::io::Result<()> {
+fn rename_new(&Path pending, &Path source) -> std::io::Result<()> {
     #[cfg(any(target_os = "macos", not(target_env = "musl")))]
     use std::ffi::c_char;
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
@@ -484,20 +485,20 @@ fn rename_new(pending: &Path, source: &Path) -> std::io::Result<()> {
     #[cfg(all(target_os = "linux", not(target_env = "musl")))]
     unsafe extern "C" {
         fn renameat2(
-            olddir: i32,
-            old: *const c_char,
-            newdir: i32,
-            new: *const c_char,
-            flags: u32,
+            i32 olddir,
+            *const c_char old,
+            i32 newdir,
+            *const c_char new,
+            u32 flags,
         ) -> i32;
     }
     #[cfg(all(target_os = "linux", target_env = "musl"))]
     unsafe extern "C" {
-        fn syscall(number: std::ffi::c_long, ...) -> std::ffi::c_long;
+        fn syscall(std::ffi::c_long number, ...) -> std::ffi::c_long;
     }
     #[cfg(target_os = "macos")]
     unsafe extern "C" {
-        fn renamex_np(old: *const c_char, new: *const c_char, flags: u32) -> i32;
+        fn renamex_np(*const c_char old, *const c_char new, u32 flags) -> i32;
     }
     // Both paths are NUL-terminated and remain alive for the system call.
     #[cfg(all(target_os = "linux", not(target_env = "musl")))]
@@ -509,11 +510,11 @@ fn rename_new(pending: &Path, source: &Path) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     let result = unsafe { renamex_np(old.as_ptr(), new.as_ptr(), 4) };
     if result == 0 {
-        Ok(())
+        ok(())
     } else {
         let error = std::io::Error::last_os_error();
         if error.kind() == std::io::ErrorKind::AlreadyExists {
-            Err(error)
+            err(error)
         } else {
             fs::hard_link(pending, source)
         }
@@ -521,30 +522,30 @@ fn rename_new(pending: &Path, source: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(windows)]
-fn rename_new(pending: &Path, source: &Path) -> std::io::Result<()> {
+fn rename_new(&Path pending, &Path source) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn MoveFileW(old: *const u16, new: *const u16) -> i32;
+        fn MoveFileW(*const u16 old, *const u16 new) -> i32;
     }
-    let path = |p: &Path| -> std::io::Result<Vec<u16>> {
-        let mut wide: Vec<_> = p.as_os_str().encode_wide().collect();
+    let path = |p: &Path| -> std::io::Result<list<u16>> {
+        let mut wide: list<_> = p.as_os_str().encode_wide().collect();
         if wide.contains(&0) {
-            return Err(std::io::Error::new(
+            return err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "NUL in path",
             ));
         }
-        wide.push(0);
-        Ok(wide)
+        push(wide, 0);
+        ok(wide)
     };
     let old = path(pending)?;
     let new = path(source)?;
     // MoveFileW does not replace an existing destination.
     if unsafe { MoveFileW(old.as_ptr(), new.as_ptr()) } != 0 {
-        Ok(())
+        ok(())
     } else {
-        Err(std::io::Error::last_os_error())
+        err(std::io::Error::last_os_error())
     }
 }
 
@@ -558,27 +559,27 @@ fn rename_new(pending: &Path, source: &Path) -> std::io::Result<()> {
     target_os = "macos",
     windows
 )))]
-fn rename_new(pending: &Path, source: &Path) -> std::io::Result<()> {
+fn rename_new(&Path pending, &Path source) -> std::io::Result<()> {
     fs::hard_link(pending, source)
 }
 
-fn lock_contents(path: &Path) -> Result<Option<Vec<u8>>, String> {
+fn lock_contents(&Path path) -> result<option<list<u8>>, text> {
     match path.symlink_metadata() {
-        Ok(meta) if meta.is_file() => fs::read(path)
+        ok(meta) if meta.is_file() => fs::read(path)
             .map(Some)
             .map_err(|e| format!("{}: {e}", path.display())),
-        Ok(_) => Err(format!("{}: expected a regular lockfile", path.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("{}: {e}", path.display())),
+        ok(_) => err(format!("{}: expected a regular lockfile", path.display())),
+        err(e) if e.kind() == std::io::ErrorKind::NotFound => ok(none()),
+        err(e) => err(format!("{}: {e}", path.display())),
     }
 }
 
-fn packed(action: &str, project: &Path, options: &[OsString]) -> Result<(), String> {
+fn packed(&str action, &Path project, &[OsString] options) -> result<(), text> {
     let helper = env::current_exe()
         .map_err(|e| format!("cannot locate the native SDK: {e}"))?
         .with_file_name("native_pack.py");
     if !helper.is_file() || !helper.with_extension("rv").is_file() {
-        return Err(
+        return err(
             "native packs require native_pack.py and native_pack.rv beside rustv-import".into(),
         );
     }
@@ -597,12 +598,12 @@ fn packed(action: &str, project: &Path, options: &[OsString]) -> Result<(), Stri
         .status()
         .map_err(|e| format!("native packs require Python 3.9 or later: {e}"))?;
     if !status.success() {
-        return Err(format!("native pack {action} failed ({status})"));
+        return err(format!("native pack {action} failed ({status})"));
     }
-    Ok(())
+    ok(())
 }
 
-fn cargo(action: &str, project: &Path, args: &[OsString]) -> Result<(), String> {
+fn cargo(&str action, &Path project, &[OsString] args) -> result<(), text> {
     let project = project
         .canonicalize()
         .map_err(|e| format!("{}: {e}", project.display()))?;
@@ -617,11 +618,11 @@ fn cargo(action: &str, project: &Path, args: &[OsString]) -> Result<(), String> 
         .try_exists()
         .map_err(|e| e.to_string())?
     {
-        Some(workspace::Stage::prepare(&project)?)
+        some(workspace::Stage::prepare(&project)?)
     } else {
-        None
+        none()
     };
-    let work = if let Some(stage) = &stage {
+    let work = if let some(stage) = &stage {
         stage.root.clone()
     } else {
         let temp = env::temp_dir();
@@ -629,7 +630,7 @@ fn cargo(action: &str, project: &Path, args: &[OsString]) -> Result<(), String> 
             .canonicalize()
             .map_err(|e| format!("{}: {e}", temp.display()))?;
         let work = temp.join(format!("rustv-cargo-{}", std::process::id()));
-        convert(&project, Some(&work), Conversion::Stage(None, None), false)?;
+        convert(&project, some(&work), Conversion::Stage(none(), none()), false)?;
         workspace::rebase_temporary(&project, &work)?;
         work
     };
@@ -655,12 +656,12 @@ fn cargo(action: &str, project: &Path, args: &[OsString]) -> Result<(), String> 
     let status = diagnostics::run(&mut cargo, args, &project, &work)
         .map_err(|e| format!("cannot run Cargo: {e}"))?;
     if status.success() {
-        if stage.is_none() {
+        if is_none(stage) {
             fs::remove_dir_all(&work).map_err(|e| e.to_string())?;
         }
-        Ok(())
+        ok(())
     } else {
-        Err(format!(
+        err(format!(
             "Cargo exited with {status}, generated modules in {}",
             work.display()
         ))
@@ -678,7 +679,7 @@ mod lockfile_tests {
         let source = project.join("Cargo.lock");
         let stale = project.join(format!("{LOCK_PENDING}{}-0", std::process::id()));
         fs::write(&stale, b"stale").unwrap();
-        publish_lockfile(&project, &source, None, b"first").unwrap();
+        publish_lockfile(&project, &source, none(), b"first").unwrap();
         assert_eq!(fs::read(&source).unwrap(), b"first");
         assert_eq!(fs::read(&stale).unwrap(), b"stale");
 
@@ -690,7 +691,7 @@ mod lockfile_tests {
         assert!(finish_lockfile(&pending, &source, None).is_err());
         assert!(finish_lockfile(&pending, &source, Some(b"old")).is_err());
         assert_eq!(fs::read(&source).unwrap(), b"first");
-        finish_lockfile(&pending, &source, Some(b"first")).unwrap();
+        finish_lockfile(&pending, &source, some(b"first")).unwrap();
         assert_eq!(fs::read(&source).unwrap(), b"new");
         fs::remove_dir_all(project).unwrap();
     }

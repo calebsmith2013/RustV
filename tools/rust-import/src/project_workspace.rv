@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Explicit sibling projects for Cargo-backed RustV workspaces.
 use super::{convert, private_dir, read, Conversion};
@@ -12,12 +13,12 @@ const MARKER: &str = ".rustv-generated";
 const FORMAT: &[u8] = b"RustV project workspace 1\n";
 
 pub(super) struct Stage {
-    pub root: PathBuf,
-    _guard: File,
+    pub PathBuf root,
+    File _guard,
 }
 
-fn local_name(name: &str) -> Result<&str, String> {
-    if name.is_empty()
+fn local_name(&str name) -> result<&str, text> {
+    if is_empty(name)
         || name.starts_with('.')
         || name.ends_with([' ', '.'])
         || name.chars().any(|c| c.is_control() || "/\\:".contains(c))
@@ -26,16 +27,16 @@ fn local_name(name: &str) -> Result<&str, String> {
             Some(Component::Normal(_))
         )
     {
-        return Err(format!(
+        return err(format!(
             "expected a single project directory name, got {name:?}"
         ));
     }
-    Ok(name)
+    ok(name)
 }
 
-fn projects(project: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
-    let basename = project.file_name().ok_or("invalid workspace root")?;
-    let name = if let Some(basename) = basename.to_str().filter(|s| local_name(s).is_ok()) {
+fn projects(&Path project) -> result<list<(PathBuf, PathBuf)>, text> {
+    let basename = ok_or(project.file_name(), "invalid workspace root")?;
+    let name = if let some(basename) = basename.to_str().filter(|s| is_ok(local_name(s))) {
         PathBuf::from(basename)
     } else {
         (0..)
@@ -44,13 +45,13 @@ fn projects(project: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
             .map(PathBuf::from)
             .ok_or("cannot allocate a workspace root name")?
     };
-    let mut mapping = vec![(project.to_owned(), name.clone())];
+    let mut mapping = list![(project.to_owned(), name.clone())];
     let cfg = project.join("RustV.toml");
     if !cfg.try_exists().map_err(|e| e.to_string())? {
-        return Ok(mapping);
+        return ok(mapping);
     }
     if !cfg.symlink_metadata().is_ok_and(|m| m.is_file()) {
-        return Err("RustV.toml must be a regular file".into());
+        return err("RustV.toml must be a regular file".into());
     }
     let config = read(&cfg)?
         .parse::<toml::Table>()
@@ -59,15 +60,15 @@ fn projects(project: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
         .get("workspace")
         .and_then(toml::Value::as_table)
         .ok_or("RustV.toml needs a [workspace] table")?;
-    if config.len() != 1
+    if len(config) != 1
         || table
             .keys()
             .any(|k| !matches!(k.as_str(), "siblings" | "mounts"))
     {
-        return Err("RustV.toml accepts [workspace] siblings and mounts only".into());
+        return err("RustV.toml accepts [workspace] siblings and mounts only".into());
     }
     let mut destinations = BTreeSet::from([name.clone()]);
-    let mut add = |value: &toml::Value, mount: Option<&str>| -> Result<(), String> {
+    let mut add = |value: &toml::Value, mount: option<&str>| -> result<(), text> {
         let component = local_name(
             value
                 .as_str()
@@ -81,68 +82,68 @@ fn projects(project: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
                 .is_ok_and(|m| m.is_file())
             || source == project
         {
-            return Err(format!(
+            return err(format!(
                 "expected a sibling Cargo project at {}",
                 source.display()
             ));
         }
         let target = match mount {
-            Some(slot) => name.join(local_name(slot)?),
-            None => PathBuf::from(component),
+            some(slot) => name.join(local_name(slot)?),
+            none() => PathBuf::from(component),
         };
         if !destinations.insert(target.clone()) {
-            return Err(format!("duplicate workspace target {}", target.display()));
+            return err(format!("duplicate workspace target {}", target.display()));
         }
-        mapping.push((source, target));
-        Ok(())
+        push(mapping, (source, target));
+        ok(())
     };
-    if let Some(siblings) = table.get("siblings") {
+    if let some(siblings) = table.get("siblings") {
         for value in siblings
             .as_array()
             .ok_or("workspace.siblings must be an array")?
         {
-            add(value, None)?;
+            add(value, none())?;
         }
     }
-    if let Some(mounts) = table.get("mounts") {
+    if let some(mounts) = table.get("mounts") {
         for (slot, value) in mounts
             .as_table()
             .ok_or("workspace.mounts must be a table")?
         {
-            add(value, Some(slot))?;
+            add(value, some(slot))?;
         }
     }
-    Ok(mapping)
+    ok(mapping)
 }
 
 // A native engine can live outside the RustV workspace. Its dependency
 // entry is relative to the original Cargo.toml, even after lowering into a
 // deeper directory. No external directory needs to be read during staging.
 fn dependency_path(
-    path: &Path,
-    source: &Path,
-    output: &Path,
-    relative: &Path,
-    layout: &[(PathBuf, PathBuf)],
-) -> Option<PathBuf> {
+    &Path path,
+    &Path source,
+    &Path output,
+    &Path relative,
+    &[(PathBuf, PathBuf)] layout,
+) -> option<PathBuf> {
     if path.is_absolute() {
-        return None;
+        return none();
     }
     let mut resolved = source.to_owned();
     for part in path.components() {
         match part {
-            Component::Normal(piece) => resolved.push(piece),
+            Component::Normal(piece) => push(resolved, piece),
             Component::CurDir => {}
             Component::ParentDir => {
-                if !resolved.pop() {
-                    return None;
+                if !pop(resolved) {
+                    return none();
                 }
             }
-            _ => return None,
+            _ => return none(),
         }
     }
-    if let Ok(local) = resolved.strip_prefix(source) {
-        let local = if local.as_os_str().is_empty() {
+    if let ok(local) = resolved.strip_prefix(source) {
+        let local = if is_empty(local.as_os_str()) {
             Path::new(".")
         } else {
             local
@@ -150,58 +151,58 @@ fn dependency_path(
         return (local != path).then(|| local.to_owned());
     }
     for (input, output) in layout {
-        if let Ok(suffix) = resolved.strip_prefix(input) {
+        if let ok(suffix) = resolved.strip_prefix(input) {
             let mut staged = PathBuf::new();
             for _ in relative.components() {
-                staged.push("..");
+                push(staged, "..");
             }
-            staged.push(output);
-            if !suffix.as_os_str().is_empty() {
-                staged.push(suffix);
+            push(staged, output);
+            if !is_empty(suffix.as_os_str()) {
+                push(staged, suffix);
             }
             return (staged != path).then_some(staged);
         }
     }
     let absolute = source.join(path);
-    if absolute.to_str().is_some() {
-        return Some(absolute);
+    if is_some(absolute.to_str()) {
+        return some(absolute);
     }
-    if let Ok(canonical) = absolute.canonicalize() {
-        if canonical.to_str().is_some() {
-            return Some(canonical);
+    if let ok(canonical) = absolute.canonicalize() {
+        if is_some(canonical.to_str()) {
+            return some(canonical);
         }
     }
-    let from: Vec<_> = output.components().collect();
-    let to: Vec<_> = source.components().collect();
+    let from: list<_> = output.components().collect();
+    let to: list<_> = source.components().collect();
     let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
     let mut rebased = PathBuf::new();
-    for _ in common..from.len() {
-        rebased.push("..");
+    for _ in common..len(from) {
+        push(rebased, "..");
     }
     for part in &to[common..] {
-        rebased.push(part.as_os_str());
+        push(rebased, part.as_os_str());
     }
-    rebased.push(path);
-    Some(rebased)
+    push(rebased, path);
+    some(rebased)
 }
 
 fn rebase_dependencies(
-    data: &mut toml::Table,
-    source: &Path,
-    output: &Path,
-    relative: &Path,
-    layout: &[(PathBuf, PathBuf)],
-    excludes: &mut BTreeSet<String>,
-) -> Result<bool, String> {
+    &mut toml::Table data,
+    &Path source,
+    &Path output,
+    &Path relative,
+    &[(PathBuf, PathBuf)] layout,
+    &mut set<text> excludes,
+) -> result<bool, text> {
     let mut changed = false;
     let mut groups = Vec::new();
     for (key, entry) in data.iter_mut() {
-        let Some(table) = entry.as_table_mut() else {
+        let some(table) = entry.as_table_mut() else {
             continue;
         };
         match key.as_str() {
             "dependencies" | "dev-dependencies" | "build-dependencies" | "replace" => {
-                groups.push(table);
+                push(groups, table);
             }
             "patch" => groups.extend(table.iter_mut().filter_map(|(_, v)| v.as_table_mut())),
             "target" | "workspace" => {
@@ -221,10 +222,10 @@ fn rebase_dependencies(
     }
     for group in groups {
         for (_, spec) in group.iter_mut() {
-            let Some(toml::Value::String(value)) = spec.get_mut("path") else {
+            let some(toml::Value::String(value)) = spec.get_mut("path") else {
                 continue;
             };
-            if let Some(rebased) =
+            if let some(rebased) =
                 dependency_path(Path::new(value), source, output, relative, layout)
             {
                 *value = rebased
@@ -236,44 +237,44 @@ fn rebase_dependencies(
             let mut resolved = output.to_owned();
             for part in Path::new(value).components() {
                 match part {
-                    Component::Normal(piece) => resolved.push(piece),
+                    Component::Normal(piece) => push(resolved, piece),
                     Component::CurDir => {}
                     Component::ParentDir => {
-                        resolved.pop();
+                        pop(resolved);
                     }
                     _ => {
-                        resolved.clear();
+                        clear(resolved);
                         break;
                     }
                 }
             }
-            if let Ok(local) = resolved.strip_prefix(output) {
-                if !local.as_os_str().is_empty() {
-                    if let Some(local) = local.to_str() {
+            if let ok(local) = resolved.strip_prefix(output) {
+                if !is_empty(local.as_os_str()) {
+                    if let some(local) = local.to_str() {
                         excludes.insert(local.to_owned());
                     }
                 }
             }
         }
     }
-    Ok(changed)
+    ok(changed)
 }
 
-pub(super) fn rebase_temporary(project: &Path, work: &Path) -> Result<(), String> {
+pub(super) fn rebase_temporary(&Path project, &Path work) -> result<(), text> {
     let relative = PathBuf::from("root");
     let layout = [(project.to_owned(), relative.clone())];
-    adjust_manifest(work, project, &relative, &layout, None, true, true)
+    adjust_manifest(work, project, &relative, &layout, none(), true, true)
 }
 
 fn adjust_manifest(
-    output: &Path,
-    source: &Path,
-    relative: &Path,
-    layout: &[(PathBuf, PathBuf)],
-    previous: Option<&Path>,
-    workspace_boundary: bool,
-    standalone: bool,
-) -> Result<(), String> {
+    &Path output,
+    &Path source,
+    &Path relative,
+    &[(PathBuf, PathBuf)] layout,
+    option<&Path> previous,
+    bool workspace_boundary,
+    bool standalone,
+) -> result<(), text> {
     let manifest = output.join("Cargo.toml");
     let data = read(&manifest)?;
     let mut table = data
@@ -283,7 +284,7 @@ fn adjust_manifest(
     let rebased = rebase_dependencies(&mut table, source, output, relative, layout, &mut excludes)?;
     let needs_boundary = workspace_boundary && !table.contains_key("workspace");
     if rebased || needs_boundary {
-        let adjusted = if needs_boundary && standalone && !excludes.is_empty() {
+        let adjusted = if needs_boundary && standalone && !is_empty(excludes) {
             let mut workspace = toml::Table::new();
             workspace.insert(
                 "exclude".into(),
@@ -309,26 +310,26 @@ fn adjust_manifest(
                 .map_err(|e| e.to_string())?;
         }
     }
-    Ok(())
+    ok(())
 }
 
-fn regular(path: &Path) -> bool {
+fn regular(&Path path) -> bool {
     path.symlink_metadata().is_ok_and(|m| m.is_file())
 }
 
 // Only link files from a previous generated snapshot. The project and its
 // assets never share writable inodes with the generated Cargo workspace.
-pub(super) fn same_source(old: &Path, bytes: &[u8], out: &Path) -> bool {
-    regular(old) && fs::read(old).is_ok_and(|s| s == bytes) && fs::hard_link(old, out).is_ok()
+pub(super) fn same_source(&Path old, &[u8] bytes, &Path out) -> bool {
+    regular(old) && fs::read(old).is_ok_and(|s| s == bytes) && is_ok(fs::hard_link(old, out))
 }
 
-pub(super) fn same_file(old: &Path, input: &Path, out: &Path) -> bool {
-    fn equal(old: &Path, input: &Path) -> std::io::Result<bool> {
+pub(super) fn same_file(&Path old, &Path input, &Path out) -> bool {
+    fn equal(&Path old, &Path input) -> std::io::Result<bool> {
         let a = old.symlink_metadata()?;
         let b = input.symlink_metadata()?;
-        if !a.is_file() || !b.is_file() || a.len() != b.len() || a.permissions() != b.permissions()
+        if !a.is_file() || !b.is_file() || len(a) != len(b) || a.permissions() != b.permissions()
         {
-            return Ok(false);
+            return ok(false);
         }
         let mut left = File::open(old)?;
         let mut right = File::open(input)?;
@@ -337,45 +338,45 @@ pub(super) fn same_file(old: &Path, input: &Path, out: &Path) -> bool {
         loop {
             let n = left.read(&mut x)?;
             if n == 0 {
-                return Ok(right.read(&mut y[..1])? == 0);
+                return ok(right.read(&mut y[..1])? == 0);
             }
             right.read_exact(&mut y[..n])?;
             if x[..n] != y[..n] {
-                return Ok(false);
+                return ok(false);
             }
         }
     }
-    equal(old, input).unwrap_or(false) && fs::hard_link(old, out).is_ok()
+    unwrap_or(equal(old, input), false) && is_ok(fs::hard_link(old, out))
 }
 
-fn validate_previous(root: &Path) -> Result<(), String> {
+fn validate_previous(&Path root) -> result<(), text> {
     if !root.symlink_metadata().is_ok_and(|m| m.is_dir())
         || !regular(&root.join(MARKER))
         || !fs::read(root.join(MARKER)).is_ok_and(|b| b == FORMAT)
     {
-        return Err(format!("refusing unmanaged workspace {}", root.display()));
+        return err(format!("refusing unmanaged workspace {}", root.display()));
     }
     // Reject symlinked parents in a previous tree before using hard links.
-    let mut pending = vec![root.to_owned()];
-    while let Some(dir) = pending.pop() {
+    let mut pending = list![root.to_owned()];
+    while let some(dir) = pop(pending) {
         for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
             let kind = entry.file_type().map_err(|e| e.to_string())?;
             if kind.is_dir() {
-                pending.push(entry.path());
+                push(pending, entry.path());
             } else if !kind.is_file() {
-                return Err(format!(
+                return err(format!(
                     "non-regular generated file {}",
                     entry.path().display()
                 ));
             }
         }
     }
-    Ok(())
+    ok(())
 }
 
 impl Stage {
-    pub fn prepare(project: &Path) -> Result<Self, String> {
+    pub fn prepare(&Path project) -> result<Self, text> {
         let layout = projects(project)?;
         let main = &layout[0].1;
         let scratch = project.join(".rustv");
@@ -384,7 +385,7 @@ impl Stage {
         }
         let lock = scratch.join("workspace.lock");
         if lock.symlink_metadata().is_ok_and(|m| !m.is_file()) {
-            return Err(format!(
+            return err(format!(
                 "expected a regular lock file at {}",
                 lock.display()
             ));
@@ -401,21 +402,21 @@ impl Stage {
         let live = scratch.join("generated");
         let old = scratch.join("previous");
         let fresh = scratch.join(format!("stage-{}", std::process::id()));
-        if old.symlink_metadata().is_ok() {
+        if is_ok(old.symlink_metadata()) {
             validate_previous(&old)?;
-            if live.symlink_metadata().is_ok() {
+            if is_ok(live.symlink_metadata()) {
                 validate_previous(&live)?;
                 fs::remove_dir_all(&old).map_err(|e| e.to_string())?;
             } else {
                 fs::rename(&old, &live).map_err(|e| e.to_string())?;
             }
         }
-        let exists = live.symlink_metadata().is_ok();
+        let exists = is_ok(live.symlink_metadata());
         if exists {
             validate_previous(&live)?;
         }
         private_dir(&fresh).map_err(|e| format!("{}: {e}", fresh.display()))?;
-        let result = (|| -> Result<(), String> {
+        let result = (|| -> result<(), text> {
             fs::write(fresh.join(MARKER), FORMAT).map_err(|e| e.to_string())?;
             let index = super::cache::Index::open(&live);
             for (source, relative) in &layout {
@@ -423,7 +424,7 @@ impl Stage {
                 let output = fresh.join(relative);
                 convert(
                     source,
-                    Some(&output),
+                    some(&output),
                     Conversion::Stage(exists.then_some(last.as_path()), index.as_ref()),
                     false,
                 )?;
@@ -435,7 +436,7 @@ impl Stage {
                         source,
                         relative,
                         &layout,
-                        Some(&last),
+                        some(&last),
                         true,
                         !project.join("RustV.toml").exists(),
                     )?;
@@ -456,17 +457,17 @@ impl Stage {
                 }
             }
             let reused = match index {
-                Some(index) => index.save(&fresh).map_err(|e| e.to_string())?,
-                None => 0,
+                some(index) => index.save(&fresh).map_err(|e| e.to_string())?,
+                none() => 0,
             };
             if exists {
                 fs::rename(&live, &old).map_err(|e| e.to_string())?;
             }
-            if let Err(e) = fs::rename(&fresh, &live) {
+            if let err(e) = fs::rename(&fresh, &live) {
                 if exists {
                     fs::rename(&old, &live).map_err(|restore| format!("{e}: {restore}"))?;
                 }
-                return Err(e.to_string());
+                return err(e.to_string());
             }
             if exists {
                 fs::remove_dir_all(&old).map_err(|e| e.to_string())?;
@@ -474,13 +475,13 @@ impl Stage {
             if reused > 0 {
                 eprintln!("reused {reused} native translations");
             }
-            Ok(())
+            ok(())
         })();
-        if result.is_err() {
+        if is_err(result) {
             let _ = fs::remove_dir_all(&fresh);
         }
         result?;
-        Ok(Self {
+        ok(Self {
             root: live.join(main),
             _guard: guard,
         })

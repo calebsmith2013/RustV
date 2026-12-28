@@ -1,28 +1,29 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use super::{fail, ranges, Body, Result, Ty, Value};
 use std::fmt::Write;
 use syn::{BinOp, Expr, ExprMethodCall, Lit, Pat, PathArguments, Stmt, Type, UnOp};
 
-pub(super) fn rust_type(t: &Type) -> Option<Result<Ty>> {
+pub(super) fn rust_type(&Type t) -> option<result<Ty>> {
     let is_u8 = |t: &Type| matches!(t, Type::Path(p) if p.qself.is_none() && p.path.is_ident("u8"));
     match t {
-        t if is_u8(t) => Some(Ok(Ty::Byte)),
-        Type::Path(p) if p.qself.is_none() && p.path.is_ident("usize") => Some(Ok(Ty::Usize)),
-        Type::Reference(r) if r.mutability.is_none() && r.lifetime.is_none() => match &*r.elem {
-            t if is_u8(t) => Some(Ok(Ty::ByteRef)),
-            Type::Slice(s) if is_u8(&s.elem) => Some(Ok(Ty::Bytes)),
-            _ => None,
+        t if is_u8(t) => some(ok(Ty::Byte)),
+        Type::Path(p) if is_none(p.qself) && p.path.is_ident("usize") => some(ok(Ty::Usize)),
+        Type::Reference(r) if is_none(r.mutability) && is_none(r.lifetime) => match &*r.elem {
+            t if is_u8(t) => some(ok(Ty::ByteRef)),
+            Type::Slice(s) if is_u8(&s.elem) => some(ok(Ty::Bytes)),
+            _ => none(),
         },
-        _ => None,
+        _ => none(),
     }
 }
 
-fn value(code: String, ty: Ty) -> Value {
+fn value(text code, Ty ty) -> Value {
     Value { code, ty }
 }
 
-fn byte_string(bytes: impl IntoIterator<Item = u8>) -> String {
-    let bytes: Vec<_> = bytes.into_iter().collect();
+fn byte_string(impl IntoIterator<Item = u8> bytes) -> text {
+    let bytes: list<_> = bytes.into_iter().collect();
     if bytes
         .iter()
         .all(|b| matches!(b, b' '..=b'~' | b'\n' | b'\r' | b'\t'))
@@ -35,83 +36,83 @@ fn byte_string(bytes: impl IntoIterator<Item = u8>) -> String {
                 b'\n' => code.push_str("\\n"),
                 b'\r' => code.push_str("\\r"),
                 b'\t' => code.push_str("\\t"),
-                _ => code.push(char::from(byte)),
+                _ => push(code, char::from(byte)),
             }
         }
-        code.push('"');
+        push(code, '"');
         return code;
     }
     let mut code = String::from("hex\"");
     for byte in bytes {
         write!(code, "{byte:02x}").unwrap();
     }
-    code.push('"');
+    push(code, '"');
     code
 }
 
-fn byte_number(expr: &Expr) -> Option<u8> {
-    let Expr::Lit(l) = expr else { return None };
-    if !l.attrs.is_empty() {
-        return None;
+fn byte_number(&Expr expr) -> option<u8> {
+    let Expr::Lit(l) = expr else { return none() };
+    if !is_empty(l.attrs) {
+        return none();
     }
     match &l.lit {
         Lit::Int(i) if matches!(i.suffix(), "" | "u8") => i.base10_parse().ok(),
-        Lit::Byte(b) if b.suffix().is_empty() => Some(b.value()),
-        _ => None,
+        Lit::Byte(b) if is_empty(b.suffix()) => some(b.value()),
+        _ => none(),
     }
 }
 
-fn is_ident(e: &Expr, name: &syn::Ident) -> bool {
+fn is_ident(&Expr e, &syn::Ident name) -> bool {
     matches!(e, Expr::Path(p) if p.attrs.is_empty() && p.qself.is_none() && p.path.is_ident(name))
 }
 
-fn path_is(e: &Expr, parts: &[&str]) -> bool {
+fn path_is(&Expr e, &[&str] parts) -> bool {
     matches!(e, Expr::Path(p) if p.attrs.is_empty() && p.qself.is_none()
         && p.path.segments.len() == parts.len()
         && p.path.segments.iter().zip(parts).all(|(s,n)| s.ident == *n && matches!(s.arguments, PathArguments::None)))
 }
 
-fn simple_closure<'a>(b: &Body, e: &'a Expr) -> Option<(&'a syn::Ident, &'a Expr)> {
-    let Expr::Closure(c) = e else { return None };
-    if !c.attrs.is_empty()
-        || c.inputs.len() != 1
-        || c.lifetimes.is_some()
-        || c.constness.is_some()
-        || c.asyncness.is_some()
-        || c.movability.is_some()
+fn simple_closure<'a>(&Body b, &'a Expr e) -> option<(&'a syn::Ident, &'a Expr)> {
+    let Expr::Closure(c) = e else { return none() };
+    if !is_empty(c.attrs)
+        || len(c.inputs) != 1
+        || is_some(c.lifetimes)
+        || is_some(c.constness)
+        || is_some(c.asyncness)
+        || is_some(c.movability)
         || !matches!(c.output, syn::ReturnType::Default)
     {
-        return None;
+        return none();
     }
     let Pat::Ident(p) = &c.inputs[0] else {
-        return None;
+        return none();
     };
-    if !p.attrs.is_empty() || p.by_ref.is_some() || p.subpat.is_some() || p.mutability.is_some() {
-        return None;
+    if !is_empty(p.attrs) || is_some(p.by_ref) || is_some(p.subpat) || is_some(p.mutability) {
+        return none();
     }
     b.constants.binding(&p.ident).ok()?;
-    Some((&p.ident, &c.body))
+    some((&p.ident, &c.body))
 }
 
 // A pure predicate over one u8 has only 256 possible inputs. Evaluate both
 // syntax branches before combining them so unsupported operations never get
 // silently folded away by a short circuit.
-fn predicate(e: &Expr, parameter: &syn::Ident, byte: u8) -> Option<bool> {
+fn predicate(&Expr e, &syn::Ident parameter, u8 byte) -> option<bool> {
     match e {
-        Expr::Paren(p) if p.attrs.is_empty() => predicate(&p.expr, parameter, byte),
-        Expr::Block(b) if b.attrs.is_empty() && b.label.is_none() => match b.block.stmts.as_slice()
+        Expr::Paren(p) if is_empty(p.attrs) => predicate(&p.expr, parameter, byte),
+        Expr::Block(b) if is_empty(b.attrs) && is_none(b.label) => match b.block.stmts.as_slice()
         {
-            [Stmt::Expr(tail, None)] => predicate(tail, parameter, byte),
-            _ => None,
+            [Stmt::Expr(tail, none())] => predicate(tail, parameter, byte),
+            _ => none(),
         },
-        Expr::Unary(u) if u.attrs.is_empty() && matches!(u.op, UnOp::Not(_)) => {
-            Some(!predicate(&u.expr, parameter, byte)?)
+        Expr::Unary(u) if is_empty(u.attrs) && matches!(u.op, UnOp::Not(_)) => {
+            some(!predicate(&u.expr, parameter, byte)?)
         }
-        Expr::Binary(b) if b.attrs.is_empty() => {
+        Expr::Binary(b) if is_empty(b.attrs) => {
             if matches!(b.op, BinOp::Or(_) | BinOp::And(_)) {
                 let left = predicate(&b.left, parameter, byte)?;
                 let right = predicate(&b.right, parameter, byte)?;
-                return Some(if matches!(b.op, BinOp::Or(_)) {
+                return some(if matches!(b.op, BinOp::Or(_)) {
                     left || right
                 } else {
                     left && right
@@ -119,54 +120,54 @@ fn predicate(e: &Expr, parameter: &syn::Ident, byte: u8) -> Option<bool> {
             }
             let operand = |v: &Expr| match v {
                 Expr::Unary(u)
-                    if u.attrs.is_empty()
+                    if is_empty(u.attrs)
                         && matches!(u.op, UnOp::Deref(_))
                         && is_ident(&u.expr, parameter) =>
                 {
-                    Some(byte)
+                    some(byte)
                 }
                 _ => byte_number(v),
             };
             let left = operand(&b.left)?;
             let right = operand(&b.right)?;
             match b.op {
-                BinOp::Eq(_) => Some(left == right),
-                BinOp::Ne(_) => Some(left != right),
-                BinOp::Lt(_) => Some(left < right),
-                BinOp::Le(_) => Some(left <= right),
-                BinOp::Gt(_) => Some(left > right),
-                BinOp::Ge(_) => Some(left >= right),
-                _ => None,
+                BinOp::Eq(_) => some(left == right),
+                BinOp::Ne(_) => some(left != right),
+                BinOp::Lt(_) => some(left < right),
+                BinOp::Le(_) => some(left <= right),
+                BinOp::Gt(_) => some(left > right),
+                BinOp::Ge(_) => some(left >= right),
+                _ => none(),
             }
         }
-        _ => None,
+        _ => none(),
     }
 }
 
-fn method(b: &Body, m: &ExprMethodCall) -> Option<Result<Value>> {
-    if !m.attrs.is_empty() || m.turbofish.is_some() {
-        return None;
+fn method(&Body b, &ExprMethodCall m) -> option<result<Value>> {
+    if !is_empty(m.attrs) || is_some(m.turbofish) {
+        return none();
     }
     let receiver = &*m.receiver;
     let name = m.method.to_string();
-    if name == "len" && m.args.is_empty() {
+    if name == "len" && is_empty(m.args) {
         if let Expr::Lit(lit) = receiver {
             if let Lit::ByteStr(bytes) = &lit.lit {
-                if lit.attrs.is_empty() && bytes.suffix().is_empty() {
-                    return Some(Ok(value(bytes.value().len().to_string(), Ty::Usize)));
+                if is_empty(lit.attrs) && is_empty(bytes.suffix()) {
+                    return some(ok(value(len(bytes.value()).to_string(), Ty::Usize)));
                 }
             }
         }
     }
     if name == "checked_sub"
-        && m.args.len() == 1
+        && len(m.args) == 1
         && matches!(receiver, Expr::Path(_) | Expr::Lit(_))
         && matches!(&m.args[0], Expr::Path(_) | Expr::Lit(_))
     {
         // Only duplicate reads of local values or literals.
         let left = b.expr(receiver).ok()?;
         if matches!(left.ty, Ty::Int | Ty::Usize) {
-            return Some(b.expected(&m.args[0], &left.ty).map(|right| {
+            return some(b.expected(&m.args[0], &left.ty).map(|right| {
                 let a = left.code;
                 let c = right.code;
                 value(
@@ -176,69 +177,69 @@ fn method(b: &Body, m: &ExprMethodCall) -> Option<Result<Value>> {
             }));
         }
     }
-    if name == "is_ascii_whitespace" && m.args.is_empty() {
+    if name == "is_ascii_whitespace" && is_empty(m.args) {
         let byte = b.expr(receiver).ok()?;
         if matches!(byte.ty, Ty::Byte | Ty::ByteRef) {
             b.module("bytes");
             let set = byte_string((u8::MIN..=u8::MAX).filter(u8::is_ascii_whitespace));
-            return Some(Ok(value(
+            return some(ok(value(
                 format!("bytes.option_in_set(some({}), {set})", byte.code),
                 Ty::Bool,
             )));
         }
     }
-    if name == "is_ok" && m.args.is_empty() {
-        let Expr::Call(c) = receiver else { return None };
-        if c.attrs.is_empty()
-            && c.args.len() == 1
+    if name == "is_ok" && is_empty(m.args) {
+        let Expr::Call(c) = receiver else { return none() };
+        if is_empty(c.attrs)
+            && len(c.args) == 1
             && (path_is(&c.func, &["std", "str", "from_utf8"])
                 || path_is(&c.func, &["core", "str", "from_utf8"]))
         {
             b.module("bytes");
-            return Some(
+            return some(
                 b.expected(&c.args[0], &Ty::Bytes)
                     .map(|v| value(format!("bytes.valid_utf8({})", v.code), Ty::Bool)),
             );
         }
-        return None;
+        return none();
     }
-    if matches!(name.as_str(), "all" | "any") && m.args.len() == 1 {
+    if matches!(name.as_str(), "all" | "any") && len(m.args) == 1 {
         let Expr::MethodCall(iter) = receiver else {
-            return None;
+            return none();
         };
-        if !iter.attrs.is_empty() || iter.turbofish.is_some() {
-            return None;
+        if !is_empty(iter.attrs) || is_some(iter.turbofish) {
+            return none();
         }
         // Other iterator receivers may be handled by the text importer.
         if iter.method != "iter" && iter.method != "windows" {
-            return None;
+            return none();
         }
         let source = b.expr(&iter.receiver).ok()?;
         if source.ty != Ty::Bytes {
-            return None;
+            return none();
         }
         let (parameter, test) = simple_closure(b, &m.args[0])?;
-        if iter.method == "windows" && iter.args.len() == 1 && name == "any" {
-            let Expr::Binary(cmp) = test else { return None };
-            if !cmp.attrs.is_empty()
+        if iter.method == "windows" && len(iter.args) == 1 && name == "any" {
+            let Expr::Binary(cmp) = test else { return none() };
+            if !is_empty(cmp.attrs)
                 || !matches!(cmp.op, BinOp::Eq(_))
                 || !is_ident(&cmp.left, parameter)
             {
-                return None;
+                return none();
             }
             // Moving the needle out of the closure preserves evaluation order
             // for an immutable byte string literal, including an empty slice.
             let Expr::Lit(l) = &*cmp.right else {
-                return None;
+                return none();
             };
             let Lit::ByteStr(needle) = &l.lit else {
-                return None;
+                return none();
             };
-            if !l.attrs.is_empty() || !needle.suffix().is_empty() {
-                return None;
+            if !is_empty(l.attrs) || !is_empty(needle.suffix()) {
+                return none();
             }
             b.module("bytes");
-            return Some(b.expected(&iter.args[0], &Ty::Usize).map(|width| {
+            return some(b.expected(&iter.args[0], &Ty::Usize).map(|width| {
                 value(
                     format!(
                         "bytes.contains_window({}, {}, {})",
@@ -250,11 +251,11 @@ fn method(b: &Body, m: &ExprMethodCall) -> Option<Result<Value>> {
                 )
             }));
         }
-        if iter.method == "iter" && iter.args.is_empty() {
+        if iter.method == "iter" && is_empty(iter.args) {
             let mut set = Vec::new();
             for byte in u8::MIN..=u8::MAX {
                 if predicate(test, parameter, byte)? {
-                    set.push(byte);
+                    push(set, byte);
                 }
             }
             b.module("bytes");
@@ -263,31 +264,31 @@ fn method(b: &Body, m: &ExprMethodCall) -> Option<Result<Value>> {
             } else {
                 "all_in_set"
             };
-            return Some(Ok(value(
+            return some(ok(value(
                 format!("bytes.{op}({}, {})", source.code, byte_string(set)),
                 Ty::Bool,
             )));
         }
-        return None;
+        return none();
     }
-    if name == "is_some_and" && m.args.len() == 1 {
-        if let Some((parameter, Expr::Binary(cmp))) = simple_closure(b, &m.args[0]) {
-            if cmp.attrs.is_empty()
+    if name == "is_some_and" && len(m.args) == 1 {
+        if let some((parameter, Expr::Binary(cmp))) = simple_closure(b, &m.args[0]) {
+            if is_empty(cmp.attrs)
                 && matches!(cmp.op, BinOp::Eq(_))
                 && is_ident(&cmp.left, parameter)
             {
                 if let Expr::Array(array) = &*cmp.right {
-                    if !array.attrs.is_empty() {
-                        return None;
+                    if !is_empty(array.attrs) {
+                        return none();
                     }
                     let bytes = array
                         .elems
                         .iter()
                         .map(byte_number)
-                        .collect::<Option<Vec<_>>>()?;
+                        .collect::<option<list<_>>>()?;
                     let v = b.expr(receiver).ok()?;
                     if v.ty == Ty::Option(Box::new(Ty::Bytes)) {
-                        return Some(Ok(value(
+                        return some(ok(value(
                             format!("({} == some({}))", v.code, byte_string(bytes)),
                             Ty::Bool,
                         )));
@@ -297,16 +298,16 @@ fn method(b: &Body, m: &ExprMethodCall) -> Option<Result<Value>> {
         }
     }
     if name == "is_some_and"
-        && m.args.len() == 1
+        && len(m.args) == 1
         && path_is(&m.args[0], &["u8", "is_ascii_whitespace"])
     {
         let opt = b.expr(receiver).ok()?;
         if opt.ty != Ty::Option(Box::new(Ty::ByteRef)) {
-            return None;
+            return none();
         }
         b.module("bytes");
         let whitespace = byte_string((u8::MIN..=u8::MAX).filter(u8::is_ascii_whitespace));
-        return Some(Ok(value(
+        return some(ok(value(
             format!("bytes.option_in_set({}, {whitespace})", opt.code),
             Ty::Bool,
         )));
@@ -315,31 +316,31 @@ fn method(b: &Body, m: &ExprMethodCall) -> Option<Result<Value>> {
         name.as_str(),
         "get" | "len" | "is_empty" | "contains" | "starts_with" | "ends_with" | "as_bytes"
     ) {
-        return None;
+        return none();
     }
     let v = b.expr(receiver).ok()?;
     if name == "as_bytes"
-        && m.args.is_empty()
+        && is_empty(m.args)
         && matches!(v.ty, Ty::StaticText | Ty::Text | Ty::String)
     {
         b.module("encoding");
         let ty = super::borrowed(b, &v, m, Ty::Bytes);
-        return Some(ty.map(|ty| value(format!("encoding.bytes({})", v.code), ty)));
+        return some(ty.map(|ty| value(format!("encoding.bytes({})", v.code), ty)));
     }
     if v.ty != Ty::Bytes {
-        return None;
+        return none();
     }
     b.module("bytes");
-    if name == "get" && m.args.len() == 1 {
+    if name == "get" && len(m.args) == 1 {
         if let Expr::Range(r) = &m.args[0] {
-            return Some(ranges::slice_value(b, &v, r, true));
+            return some(ranges::slice_value(b, &v, r, true));
         }
     }
     let code = v.code;
-    Some(match (name.as_str(), m.args.len()) {
+    some(match (name.as_str(), len(m.args)) {
         ("contains", 1) => {
             let byte = match &m.args[0] {
-                Expr::Reference(r) if r.attrs.is_empty() && r.mutability.is_none() => {
+                Expr::Reference(r) if is_empty(r.attrs) && is_none(r.mutability) => {
                     b.expected(&r.expr, &Ty::Byte)
                 }
                 arg => b.expected(arg, &Ty::ByteRef),
@@ -352,8 +353,8 @@ fn method(b: &Body, m: &ExprMethodCall) -> Option<Result<Value>> {
                 Ty::Option(Box::new(Ty::ByteRef)),
             )
         }),
-        ("len", 0) => Ok(value(format!("bytes.len({code})"), Ty::Usize)),
-        ("is_empty", 0) => Ok(value(format!("(bytes.len({code}) == 0)"), Ty::Bool)),
+        ("len", 0) => ok(value(format!("bytes.len({code})"), Ty::Usize)),
+        ("is_empty", 0) => ok(value(format!("(bytes.len({code}) == 0)"), Ty::Bool)),
         ("starts_with" | "ends_with", 1) => b
             .expected(&m.args[0], &Ty::Bytes)
             .map(|p| value(format!("bytes.{name}({code}, {})", p.code), Ty::Bool)),
@@ -361,72 +362,72 @@ fn method(b: &Body, m: &ExprMethodCall) -> Option<Result<Value>> {
     })
 }
 
-pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
+pub(super) fn expr(&Body b, &Expr e) -> option<result<Value>> {
     match e {
-        Expr::Lit(l) if l.attrs.is_empty() => match &l.lit {
-            Lit::Byte(v) if v.suffix().is_empty() => {
-                Some(Ok(value(v.value().to_string(), Ty::Byte)))
+        Expr::Lit(l) if is_empty(l.attrs) => match &l.lit {
+            Lit::Byte(v) if is_empty(v.suffix()) => {
+                some(ok(value(v.value().to_string(), Ty::Byte)))
             }
-            Lit::ByteStr(v) if v.suffix().is_empty() => {
-                Some(Ok(value(byte_string(v.value()), Ty::Bytes)))
+            Lit::ByteStr(v) if is_empty(v.suffix()) => {
+                some(ok(value(byte_string(v.value()), Ty::Bytes)))
             }
-            Lit::Int(v) if v.suffix() == "u8" => Some(
+            Lit::Int(v) if v.suffix() == "u8" => some(
                 v.base10_parse::<u8>()
                     .map(|n| value(n.to_string(), Ty::Byte)),
             ),
-            Lit::Int(v) if v.suffix() == "usize" => Some(
+            Lit::Int(v) if v.suffix() == "usize" => some(
                 v.base10_parse::<usize>()
                     .map(|n| value(n.to_string(), Ty::Usize)),
             ),
-            _ => None,
+            _ => none(),
         },
         Expr::Path(_) if path_is(e, &["usize", "MAX"]) => {
-            Some(Ok(value(usize::MAX.to_string(), Ty::Usize)))
+            some(ok(value(usize::MAX.to_string(), Ty::Usize)))
         }
-        Expr::Reference(r) if r.attrs.is_empty() && r.mutability.is_none() => {
+        Expr::Reference(r) if is_empty(r.attrs) && is_none(r.mutability) => {
             if let Expr::Array(a) = &*r.expr {
-                if !a.attrs.is_empty() {
-                    return None;
+                if !is_empty(a.attrs) {
+                    return none();
                 }
                 let values = a
                     .elems
                     .iter()
                     .map(byte_number)
-                    .collect::<Option<Vec<_>>>()?;
-                return Some(Ok(value(byte_string(values), Ty::Bytes)));
+                    .collect::<option<list<_>>>()?;
+                return some(ok(value(byte_string(values), Ty::Bytes)));
             }
             let v = b.expr(&r.expr).ok()?;
-            (v.ty == Ty::Byte).then_some(Ok(value(v.code, Ty::ByteRef)))
+            (v.ty == Ty::Byte).then_some(ok(value(v.code, Ty::ByteRef)))
         }
-        Expr::Unary(u) if u.attrs.is_empty() && matches!(u.op, UnOp::Deref(_)) => {
+        Expr::Unary(u) if is_empty(u.attrs) && matches!(u.op, UnOp::Deref(_)) => {
             let v = b.expr(&u.expr).ok()?;
-            (v.ty == Ty::ByteRef).then_some(Ok(value(v.code, Ty::Byte)))
+            (v.ty == Ty::ByteRef).then_some(ok(value(v.code, Ty::Byte)))
         }
-        Expr::Macro(m) if m.attrs.is_empty() && m.mac.path.is_ident("matches") => {
+        Expr::Macro(m) if is_empty(m.attrs) && m.mac.path.is_ident("matches") => {
             use syn::parse::Parser;
             let parse = |stream: syn::parse::ParseStream| -> syn::Result<_> {
                 let expr: Expr = stream.parse()?;
                 stream.parse::<syn::Token![,]>()?;
                 let pattern = Pat::parse_multi_with_leading_vert(stream)?;
-                stream.parse::<Option<syn::Token![,]>>()?;
-                Ok((expr, pattern))
+                stream.parse::<option<syn::Token![,]>>()?;
+                ok((expr, pattern))
             };
             let (input, pat) = parse.parse2(m.mac.tokens.clone()).ok()?;
             let byte = b.expr(&input).ok()?;
             if !matches!(byte.ty, Ty::Byte | Ty::ByteRef) {
-                return None;
+                return none();
             }
             let choices = match &pat {
-                Pat::Or(o) if o.attrs.is_empty() => o.cases.iter().collect(),
-                p => vec![p],
+                Pat::Or(o) if is_empty(o.attrs) => o.cases.iter().collect(),
+                p => list![p],
             };
             let mut members = Vec::new();
             for choice in choices {
-                let Pat::Lit(lit) = choice else { return None };
-                members.push(byte_number(&Expr::Lit(lit.clone()))?);
+                let Pat::Lit(lit) = choice else { return none() };
+                push(members, byte_number(&Expr::Lit(lit.clone()))?);
             }
             b.module("bytes");
-            Some(Ok(value(
+            some(ok(value(
                 format!(
                     "bytes.option_in_set(some({}), {})",
                     byte.code,
@@ -436,6 +437,6 @@ pub(super) fn expr(b: &Body, e: &Expr) -> Option<Result<Value>> {
             )))
         }
         Expr::MethodCall(m) => method(b, m),
-        _ => None,
+        _ => none(),
     }
 }

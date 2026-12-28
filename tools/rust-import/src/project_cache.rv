@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! A native module lowers from its source bytes alone. Keep a fingerprint
 //! of each successful input/output pair next to the previous snapshot.
@@ -17,78 +18,78 @@ use std::{
 const FILE: &str = ".rustv-native-v1";
 type Hash = [u8; 32];
 
-fn pair(source: &str, generated: &str) -> Hash {
+fn pair(&str source, &str generated) -> Hash {
     let mut digest = Sha256::new();
-    digest.update((source.len() as u64).to_le_bytes());
+    digest.update((len(source) as int).to_le_bytes());
     digest.update(source);
     digest.update(generated);
     digest.into_bytes()
 }
 
-fn previous(root: &Path, compiler: Hash) -> Option<BTreeSet<Hash>> {
+fn previous(&Path root, Hash compiler) -> option<set<Hash>> {
     let path = root.join(FILE);
     let meta = path.symlink_metadata().ok()?;
     // Ignore a damaged or oversized cache. Even a million modules fit.
-    if !meta.is_file() || meta.len() > 32 * 1024 * 1024 {
-        return None;
+    if !meta.is_file() || len(meta) > 32 * 1024 * 1024 {
+        return none();
     }
     let data = fs::read(path).ok()?;
     let (records, trailing) = data.strip_prefix(compiler.as_slice())?.as_chunks::<32>();
-    if !trailing.is_empty() {
-        return None;
+    if !is_empty(trailing) {
+        return none();
     }
-    Some(records.iter().copied().collect())
+    some(records.iter().copied().collect())
 }
 
 #[derive(Default)]
 struct Snapshot {
-    entries: BTreeSet<Hash>,
-    reused: usize,
+    set<Hash> entries,
+    usize reused,
 }
 
 pub(super) struct Index {
-    compiler: Hash,
-    valid: BTreeSet<Hash>,
-    fresh: Mutex<Snapshot>,
+    Hash compiler,
+    set<Hash> valid,
+    Mutex<Snapshot> fresh,
 }
 
 impl Index {
-    pub fn open(root: &Path) -> Option<Self> {
+    pub fn open(&Path root) -> option<Self> {
         // Do not depend on version strings or installation paths. Two
         // development builds can have the same version but different syntax.
         let mut binary = fs::File::open(env::current_exe().ok()?).ok()?;
         let mut digest = Sha256::new();
         io::copy(&mut binary, &mut digest).ok()?;
         let compiler = digest.into_bytes();
-        Some(Self {
+        some(Self {
             compiler,
             valid: previous(root, compiler).unwrap_or_default(),
             fresh: Mutex::default(),
         })
     }
 
-    pub fn lower(&self, source: &str, old: Option<&Path>) -> Result<String, String> {
+    pub fn lower(&self, &str source, option<&Path> old) -> result<text, text> {
         // The workspace has already checked the entire old tree for links.
-        if let Some(path) = old.filter(|_| !self.valid.is_empty()) {
-            if let Ok(text) = fs::read_to_string(path) {
+        if let some(path) = old.filter(|_| !is_empty(self.valid)) {
+            if let ok(text) = fs::read_to_string(path) {
                 let key = pair(source, &text);
                 if self.valid.contains(&key) {
                     let mut fresh = self.fresh.lock().unwrap();
                     fresh.entries.insert(key);
                     fresh.reused += 1;
-                    return Ok(text);
+                    return ok(text);
                 }
             }
         }
         let text = syntax::lower(source)?;
         let key = pair(source, &text);
         self.fresh.lock().unwrap().entries.insert(key);
-        Ok(text)
+        ok(text)
     }
 
-    pub fn save(self, root: &Path) -> io::Result<usize> {
+    pub fn save(self, &Path root) -> io::Result<usize> {
         let fresh = self.fresh.into_inner().unwrap();
-        if !fresh.entries.is_empty() {
+        if !is_empty(fresh.entries) {
             let mut file = io::BufWriter::new(fs::File::create_new(root.join(FILE))?);
             file.write_all(&self.compiler)?;
             for key in fresh.entries {
@@ -96,6 +97,6 @@ impl Index {
             }
             file.flush()?;
         }
-        Ok(fresh.reused)
+        ok(fresh.reused)
     }
 }

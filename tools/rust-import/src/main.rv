@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -17,8 +18,8 @@ use syn::{
 type Result<T> = syn::Result<T>;
 const USAGE: &str = "Usage: rustv-import [--function NAME ...] INPUT.rs\nWrites the translated RustV source to stdout.";
 
-fn fail<T>(at: impl Spanned, message: &str) -> Result<T> {
-    Err(Error::new(at.span(), message))
+fn fail<T>(impl Spanned at, &str message) -> result<T> {
+    err(Error::new(at.span(), message))
 }
 
 mod archive;
@@ -44,32 +45,32 @@ use imports::Imports;
 use std::cell::{Cell, RefCell};
 use types::{rust_type, Ty};
 
-fn method<'a>(e: &'a Expr, name: &str, args: usize) -> Option<&'a syn::ExprMethodCall> {
+fn method<'a>(&'a Expr e, &str name, usize args) -> option<&'a syn::ExprMethodCall> {
     match e {
         Expr::MethodCall(m)
             if m.method == name
-                && m.args.len() == args
-                && m.attrs.is_empty()
-                && m.turbofish.is_none() =>
+                && len(m.args) == args
+                && is_empty(m.attrs)
+                && is_none(m.turbofish) =>
         {
-            Some(m)
+            some(m)
         }
-        _ => None,
+        _ => none(),
     }
 }
 
-fn path_name(p: &syn::Path) -> String {
-    if p.segments.iter().any(|s| !s.arguments.is_empty()) {
+fn path_name(&syn::Path p) -> text {
+    if p.segments.iter().any(|s| !is_empty(s.arguments)) {
         return String::new();
     }
     p.segments
         .iter()
         .map(|s| s.ident.to_string())
-        .collect::<Vec<_>>()
+        .collect::<list<_>>()
         .join("::")
 }
 
-fn sdk(b: &Body, module: &str, function: &str, args: &[&str], ty: Ty) -> Value {
+fn sdk(&Body b, &str module, &str function, &[&str] args, Ty ty) -> Value {
     b.module(module);
     Value {
         code: format!("{module}.{function}({})", args.join(", ")),
@@ -79,7 +80,7 @@ fn sdk(b: &Body, module: &str, function: &str, args: &[&str], ty: Ty) -> Value {
 
 // A borrowed result from an owned temporary would dangle in the Rust source.
 // Reject that form even though RustV would keep the copied storage alive.
-fn borrowed(b: &Body, receiver: &Value, at: impl Spanned, result: Ty) -> Result<Ty> {
+fn borrowed(&Body b, &Value receiver, impl Spanned at, Ty result) -> result<Ty> {
     if b.signature.result.has_borrowed_result()
         && matches!(receiver.ty, Ty::String | Ty::PathBuf | Ty::OsString)
     {
@@ -88,10 +89,10 @@ fn borrowed(b: &Body, receiver: &Value, at: impl Spanned, result: Ty) -> Result<
             "borrow from owned storage in a function returning a reference",
         );
     }
-    Ok(result)
+    ok(result)
 }
 
-fn name(id: &Ident) -> Result<String> {
+fn name(&Ident id) -> result<text> {
     let s = id.to_string();
     if !s.is_ascii() || !s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
         return fail(id, "raw and non-ASCII identifiers are unsupported");
@@ -168,10 +169,10 @@ fn name(id: &Ident) -> Result<String> {
     if s.starts_with("rustvimport_") || RESERVED.contains(&s.as_str()) {
         return fail(id, "identifier conflicts with a RustV operation");
     }
-    Ok(s)
+    ok(s)
 }
 
-fn parameter_spelling(n: &str) -> String {
+fn parameter_spelling(&str n) -> text {
     // Module qualifiers and collection constructors share syntax with local names.
     if matches!(
         n,
@@ -184,12 +185,12 @@ fn parameter_spelling(n: &str) -> String {
 }
 
 struct Signature {
-    params: Vec<(String, Ty)>,
-    result: Ty,
-    mutable: BTreeSet<String>,
+    list<(text, Ty)> params,
+    Ty result,
+    set<text> mutable,
 }
 
-fn signature(f: &ItemFn, constants: &constants::Constants, imports: &Imports) -> Result<Signature> {
+fn signature(&ItemFn f, &constants::Constants constants, &Imports imports) -> result<Signature> {
     let s = &f.sig;
     let id = name(&s.ident)?;
     if !f.attrs.iter().all(|a| {
@@ -204,13 +205,13 @@ fn signature(f: &ItemFn, constants: &constants::Constants, imports: &Imports) ->
             "only documentation and inline hints are supported on functions",
         );
     }
-    if s.asyncness.is_some()
-        || s.unsafety.is_some()
-        || s.constness.is_some()
-        || s.abi.is_some()
-        || s.variadic.is_some()
-        || !s.generics.params.is_empty()
-        || s.generics.where_clause.is_some()
+    if is_some(s.asyncness)
+        || is_some(s.unsafety)
+        || is_some(s.constness)
+        || is_some(s.abi)
+        || is_some(s.variadic)
+        || !is_empty(s.generics.params)
+        || is_some(s.generics.where_clause)
     {
         return fail(s, "expected a plain, non-generic Rust function");
     }
@@ -223,7 +224,7 @@ fn signature(f: &ItemFn, constants: &constants::Constants, imports: &Imports) ->
         let Pat::Ident(p) = &*arg.pat else {
             return fail(&arg.pat, "expected a simple parameter name");
         };
-        if !arg.attrs.is_empty() || !p.attrs.is_empty() || p.by_ref.is_some() || p.subpat.is_some()
+        if !is_empty(arg.attrs) || !is_empty(p.attrs) || is_some(p.by_ref) || is_some(p.subpat)
         {
             return fail(argument, "expected an unadorned immutable parameter");
         }
@@ -231,16 +232,16 @@ fn signature(f: &ItemFn, constants: &constants::Constants, imports: &Imports) ->
         if params.iter().any(|(old, _)| old == &n) {
             return fail(argument, "duplicate parameter");
         }
-        if p.mutability.is_some() {
+        if is_some(p.mutability) {
             mutable.insert(n.clone());
         }
-        params.push((n, rust_type(&arg.ty, imports)?));
+        push(params, (n, rust_type(&arg.ty, imports)?));
     }
     let result = match &s.output {
         ReturnType::Default => Ty::Unit,
         ReturnType::Type(_, ty) => rust_type(ty, imports)?,
     };
-    if id == "main" && (!params.is_empty() || result != Ty::Unit) {
+    if id == "main" && (!is_empty(params) || result != Ty::Unit) {
         return fail(s, "expected fn main()");
     }
     if result.has_named_ref() {
@@ -255,7 +256,7 @@ fn signature(f: &ItemFn, constants: &constants::Constants, imports: &Imports) ->
     {
         return fail(&s.output, "borrowed result requires one borrowed input");
     }
-    Ok(Signature {
+    ok(Signature {
         params,
         result,
         mutable,
@@ -264,99 +265,99 @@ fn signature(f: &ItemFn, constants: &constants::Constants, imports: &Imports) ->
 
 #[derive(Clone)]
 struct Value {
-    code: String,
-    ty: Ty,
+    text code,
+    Ty ty,
 }
 
 impl Value {
-    fn check(self, expected: &Ty, at: &Expr) -> Result<String> {
+    fn check(self, &Ty expected, &Expr at) -> result<text> {
         if expected.accepts(&self.ty) {
-            Ok(self.code)
+            ok(self.code)
         } else {
             fail(at, "expression type is outside the expected Rust subset")
         }
     }
 }
 
-fn string(lit: &syn::LitStr) -> Result<String> {
-    if !lit.suffix().is_empty() {
+fn string(&syn::LitStr lit) -> result<text> {
+    if !is_empty(lit.suffix()) {
         return fail(lit, "unsupported string literal suffix");
     }
     // RustV accepts the same escapes used by the Rust string formatter.
-    Ok(format!("{:?}", lit.value()))
+    ok(format!("{:?}", lit.value()))
 }
 
 #[derive(Clone)]
 struct Local {
-    ty: Ty,
-    code: String,
-    mutable: bool,
+    Ty ty,
+    text code,
+    bool mutable,
 }
 
 // Several Rust types expose methods with the same name. During dispatch,
 // share the lowering of this call's receiver across those candidate handlers.
 // The AST remains live for the enclosing call; only pointer equality is used.
 struct Receiver {
-    node: *const Expr,
-    lowered: Option<Result<Value>>,
+    *const Expr node,
+    option<result<Value>> lowered,
 }
 
 #[derive(Clone)]
 struct Body<'a> {
-    signature: &'a Signature,
-    functions: &'a BTreeMap<String, Signature>,
-    registry: &'a records::Registry,
-    constants: &'a constants::Constants,
-    modules: &'a RefCell<BTreeSet<String>>,
-    used_types: &'a RefCell<Vec<Ty>>,
-    next: &'a Cell<usize>,
-    receivers: &'a RefCell<Vec<Receiver>>,
-    vars: BTreeMap<String, Local>,
-    in_loop: bool,
+    &'a Signature signature,
+    &'a map<text, Signature> functions,
+    &'a records::Registry registry,
+    &'a constants::Constants constants,
+    &'a RefCell<set<text>> modules,
+    &'a RefCell<list<Ty>> used_types,
+    &'a Cell<usize> next,
+    &'a RefCell<list<Receiver>> receivers,
+    map<text, Local> vars,
+    bool in_loop,
 }
 
 impl Body<'_> {
-    fn module(&self, name: &str) {
+    fn module(&self, &str name) {
         self.modules.borrow_mut().insert(name.to_string());
     }
-    fn fresh(&self) -> String {
+    fn fresh(&self) -> text {
         let n = self.next.get();
         self.next.set(n + 1);
         format!("rustvimport_{n}")
     }
-    fn expected(&self, e: &Expr, ty: &Ty) -> Result<Value> {
-        if let Some(value) = numeric::literal(e, Some(ty)) {
+    fn expected(&self, &Expr e, &Ty ty) -> result<Value> {
+        if let some(value) = numeric::literal(e, some(ty)) {
             let value = value?;
-            return Ok(Value {
+            return ok(Value {
                 code: value.check(ty, e)?,
                 ty: ty.clone(),
             });
         }
         if matches!(ty, Ty::Map(_, _) | Ty::Set(_)) {
-            if let Some(value) = maps::constructor(e, Some(ty), &self.registry.imports) {
-                return Ok(Value {
+            if let some(value) = maps::constructor(e, some(ty), &self.registry.imports) {
+                return ok(Value {
                     code: value?.check(ty, e)?,
                     ty: ty.clone(),
                 });
             }
         }
-        if let Some(v) = paths::expected(self, e, ty) {
+        if let some(v) = paths::expected(self, e, ty) {
             return v;
         }
         let value = self.expr(e)?;
-        if *ty == Ty::Byte && value.ty == Ty::IntLiteral && value.code.parse::<u8>().is_ok() {
-            return Ok(Value {
+        if *ty == Ty::Byte && value.ty == Ty::IntLiteral && is_ok(value.code.parse::<u8>()) {
+            return ok(Value {
                 code: value.code,
                 ty: Ty::Byte,
             });
         }
-        Ok(Value {
+        ok(Value {
             code: value.check(ty, e)?,
             ty: ty.clone(),
         })
     }
-    fn expr(&self, e: &Expr) -> Result<Value> {
-        if let Some(cached) = self
+    fn expr(&self, &Expr e) -> result<Value> {
+        if let some(cached) = self
             .receivers
             .borrow()
             .last()
@@ -366,9 +367,9 @@ impl Body<'_> {
             return cached;
         }
         let is_method = if let Expr::MethodCall(call) = e {
-            self.receivers.borrow_mut().push(Receiver {
+            push(self.receivers.borrow_mut(), Receiver {
                 node: &*call.receiver,
-                lowered: None,
+                lowered: none(),
             });
             true
         } else {
@@ -376,75 +377,75 @@ impl Body<'_> {
         };
         let result = self.inner_expr(e);
         if is_method {
-            self.receivers.borrow_mut().pop();
+            pop(self.receivers.borrow_mut());
         }
-        if let Some(frame) = self
+        if let some(frame) = self
             .receivers
             .borrow_mut()
             .last_mut()
             .filter(|f| std::ptr::eq(f.node, e))
         {
-            frame.lowered = Some(result.clone());
+            frame.lowered = some(result.clone());
         }
-        if let Ok(value) = &result {
-            self.used_types.borrow_mut().push(value.ty.clone());
+        if let ok(value) = &result {
+            push(self.used_types.borrow_mut(), value.ty.clone());
         }
         result
     }
-    fn inner_expr(&self, e: &Expr) -> Result<Value> {
-        if let Some(result) = numeric::expr(self, e) {
+    fn inner_expr(&self, &Expr e) -> result<Value> {
+        if let some(result) = numeric::expr(self, e) {
             return result;
         }
         if let Expr::Index(i) = e {
-            if i.attrs.is_empty() {
+            if is_empty(i.attrs) {
                 return ranges::index(self, i);
             }
         }
         if let Expr::Reference(r) = e {
-            if let Some(result) = ranges::borrowed_slice(self, r) {
+            if let some(result) = ranges::borrowed_slice(self, r) {
                 return result;
             }
         }
-        if let Some(result) = maps::expr(self, e) {
+        if let some(result) = maps::expr(self, e) {
             return result;
         }
-        if let Some(result) = bytes::expr(self, e) {
+        if let some(result) = bytes::expr(self, e) {
             return result;
         }
-        if let Some(result) = paths::expr(self, e) {
+        if let some(result) = paths::expr(self, e) {
             return result;
         }
-        if let Some(result) = strings::expr(self, e) {
+        if let some(result) = strings::expr(self, e) {
             return result;
         }
-        if let Some(result) = vectors::expr(self, e) {
+        if let some(result) = vectors::expr(self, e) {
             return result;
         }
-        if let Some(result) = records::expr(self, e) {
+        if let some(result) = records::expr(self, e) {
             return result;
         }
-        if let Some(result) = self.control_expr(e) {
+        if let some(result) = self.control_expr(e) {
             return result;
         }
         let (code, ty) = match e {
-            Expr::Paren(p) if p.attrs.is_empty() => return self.expr(&p.expr),
-            Expr::Lit(l) if l.attrs.is_empty() => match &l.lit {
+            Expr::Paren(p) if is_empty(p.attrs) => return self.expr(&p.expr),
+            Expr::Lit(l) if is_empty(l.attrs) => match &l.lit {
                 Lit::Str(s) => (string(s)?, Ty::StaticText),
-                Lit::Char(c) if c.suffix().is_empty() => (
+                Lit::Char(c) if is_empty(c.suffix()) => (
                     string(&syn::LitStr::new(&c.value().to_string(), c.span()))?,
                     Ty::Char,
                 ),
                 Lit::Bool(b) => (b.value.to_string(), Ty::Bool),
-                Lit::Int(i) if i.suffix() == "u64" || i.suffix().is_empty() => {
-                    let value = i.base10_parse::<u64>()?;
+                Lit::Int(i) if i.suffix() == "u64" || is_empty(i.suffix()) => {
+                    let value = i.base10_parse::<int>()?;
                     // Without Rust's full inference, require the suffix for
                     // values that would overflow a default Rust i32 literal.
-                    if i.suffix().is_empty() && value > i32::MAX as u64 {
+                    if is_empty(i.suffix()) && value > i32::MAX as int {
                         return fail(i, "large integer literal requires an explicit u64 suffix");
                     }
                     (
                         value.to_string(),
-                        if i.suffix().is_empty() {
+                        if is_empty(i.suffix()) {
                             Ty::IntLiteral
                         } else {
                             Ty::Int
@@ -453,13 +454,13 @@ impl Body<'_> {
                 }
                 _ => return fail(l, "unsupported literal"),
             },
-            Expr::Path(p) if p.attrs.is_empty() && p.qself.is_none() => {
-                let Some(id) = p.path.get_ident() else {
+            Expr::Path(p) if is_empty(p.attrs) && is_none(p.qself) => {
+                let some(id) = p.path.get_ident() else {
                     return fail(p, "unsupported qualified path");
                 };
                 let n = name(id)?;
                 if !self.vars.contains_key(&n) {
-                    if let Some(value) = constants::expr(self.constants, id) {
+                    if let some(value) = constants::expr(self.constants, id) {
                         return value;
                     }
                 }
@@ -469,11 +470,11 @@ impl Body<'_> {
                     .ok_or_else(|| Error::new(id.span(), "expected a bound variable"))?;
                 (local.code.clone(), local.ty.clone())
             }
-            Expr::Unary(u) if u.attrs.is_empty() && matches!(u.op, syn::UnOp::Not(_)) => {
+            Expr::Unary(u) if is_empty(u.attrs) && matches!(u.op, syn::UnOp::Not(_)) => {
                 let operand = self.expr(&u.expr)?.check(&Ty::Bool, &u.expr)?;
                 (format!("!({operand})"), Ty::Bool)
             }
-            Expr::Binary(b) if b.attrs.is_empty() => {
+            Expr::Binary(b) if is_empty(b.attrs) => {
                 let (left, right) = numeric::operands(self, &b.left, &b.right)?;
                 if matches!(&left.ty, Ty::OsStr | Ty::OsString)
                     && matches!(&right.ty, Ty::OsStr | Ty::OsString)
@@ -485,7 +486,7 @@ impl Body<'_> {
                     } else {
                         ""
                     };
-                    return Ok(Value {
+                    return ok(Value {
                         code: format!("{neg}fs.os_equal({}, {})", left.code, right.code),
                         ty: Ty::Bool,
                     });
@@ -542,23 +543,23 @@ impl Body<'_> {
                 (format!("({} {op} {})", left.code, right.code), result)
             }
             Expr::MethodCall(m)
-                if m.attrs.is_empty()
+                if is_empty(m.attrs)
                     && m.method == "contains"
-                    && m.turbofish.is_none()
-                    && m.args.len() == 1 =>
+                    && is_none(m.turbofish)
+                    && len(m.args) == 1 =>
             {
                 let text = self.expr(&m.receiver)?.check(&Ty::Text, &m.receiver)?;
                 let needle = self.expr(&m.args[0])?.check(&Ty::Text, &m.args[0])?;
                 (format!("text_contains({text}, {needle})"), Ty::Bool)
             }
-            Expr::Call(c) if c.attrs.is_empty() => {
+            Expr::Call(c) if is_empty(c.attrs) => {
                 let Expr::Path(p) = &*c.func else {
                     return fail(&c.func, "expected a function name");
                 };
-                let Some(id) = p
+                let some(id) = p
                     .path
                     .get_ident()
-                    .filter(|_| p.qself.is_none() && p.attrs.is_empty())
+                    .filter(|_| is_none(p.qself) && is_empty(p.attrs))
                 else {
                     return fail(p, "unsupported qualified function call");
                 };
@@ -566,10 +567,10 @@ impl Body<'_> {
                 if self.vars.contains_key(&n) {
                     return fail(id, "callee name is shadowed by a parameter");
                 }
-                let Some(s) = self.functions.get(&n) else {
+                let some(s) = self.functions.get(&n) else {
                     return fail(id, "callee must be included in the translation");
                 };
-                if c.args.len() != s.params.len() {
+                if len(c.args) != len(s.params) {
                     return fail(c, "wrong argument count");
                 }
                 let args = c
@@ -577,29 +578,29 @@ impl Body<'_> {
                     .iter()
                     .zip(&s.params)
                     .map(|(arg, (_, ty))| self.expr(arg)?.check(ty, arg))
-                    .collect::<Result<Vec<_>>>()?;
+                    .collect::<result<list<_>>>()?;
                 (format!("{}({})", n, args.join(", ")), s.result.clone())
             }
             _ => return fail(e, "unsupported expression in Rust import"),
         };
-        Ok(Value { code, ty })
+        ok(Value { code, ty })
     }
 
-    fn print(&self, m: &syn::Macro) -> Result<String> {
+    fn print(&self, &syn::Macro m) -> result<text> {
         if !m.path.is_ident("println") {
             return fail(m, "only println! is supported as a statement");
         }
         let args = Punctuated::<Expr, Token![,]>::parse_terminated.parse2(m.tokens.clone())?;
-        let Some(Expr::Lit(fmt)) = args.first() else {
+        let some(Expr::Lit(fmt)) = args.first() else {
             return fail(m, "expected a literal format string");
         };
         let Lit::Str(lit) = &fmt.lit else {
             return fail(fmt, "expected a literal format string");
         };
-        if !fmt.attrs.is_empty() || !lit.suffix().is_empty() {
+        if !is_empty(fmt.attrs) || !is_empty(lit.suffix()) {
             return fail(fmt, "unsupported format literal");
         }
-        let value = match args.len() {
+        let value = match len(args) {
             1 if !lit.value().contains(['{', '}']) => string(lit)?,
             2 if lit.value() == "{}" => {
                 let v = self.expr(&args[1])?;
@@ -620,11 +621,11 @@ impl Body<'_> {
                 )
             }
         };
-        Ok(format!("    print({value});\n"))
+        ok(format!("    print({value});\n"))
     }
 }
 
-fn translate(source: &str, selected: &BTreeSet<String>) -> Result<String> {
+fn translate(&str source, &set<text> selected) -> result<text> {
     let file = syn::parse_file(source)?;
     for attr in &file.attrs {
         if !attr.path().is_ident("doc") {
@@ -640,7 +641,7 @@ fn translate(source: &str, selected: &BTreeSet<String>) -> Result<String> {
     let mut functions = Vec::new();
     for item in &file.items {
         let Item::Fn(f) = item else {
-            if selected.is_empty()
+            if is_empty(selected)
                 && !matches!(item, Item::Struct(_) | Item::Enum(_))
                 && !matches!(item,Item::Const(c) if constants::supported(c))
                 && !matches!(item,Item::Use(u) if imports::supported(u))
@@ -650,26 +651,26 @@ fn translate(source: &str, selected: &BTreeSet<String>) -> Result<String> {
             continue;
         };
         let n = f.sig.ident.to_string();
-        if selected.is_empty() || selected.contains(&n) {
+        if is_empty(selected) || selected.contains(&n) {
             if signatures
                 .insert(n, signature(f, &constants, &registry.imports)?)
                 .is_some()
             {
                 return fail(&f.sig.ident, "duplicate function");
             }
-            functions.push(f);
+            push(functions, f);
         }
     }
     for n in selected {
         if !signatures.contains_key(n) {
-            return Err(Error::new(
+            return err(Error::new(
                 proc_macro2::Span::call_site(),
                 format!("function {n} not found"),
             ));
         }
     }
-    if functions.is_empty() {
-        return Err(Error::new(
+    if is_empty(functions) {
+        return err(Error::new(
             proc_macro2::Span::call_site(),
             "no functions to translate",
         ));
@@ -686,7 +687,7 @@ fn translate(source: &str, selected: &BTreeSet<String>) -> Result<String> {
             .params
             .iter()
             .map(|(n, t)| format!("{} {}", t.rv(), parameter_spelling(n)))
-            .collect::<Vec<_>>()
+            .collect::<list<_>>()
             .join(", ");
         let mut body = Body {
             signature: s,
@@ -700,10 +701,10 @@ fn translate(source: &str, selected: &BTreeSet<String>) -> Result<String> {
             vars: BTreeMap::new(),
             in_loop: false,
         };
-        used_types.borrow_mut().push(s.result.clone());
+        push(used_types.borrow_mut(), s.result.clone());
         let mut prelude = String::new();
         for (param, ty) in &s.params {
-            used_types.borrow_mut().push(ty.clone());
+            push(used_types.borrow_mut(), ty.clone());
             let mutable = s.mutable.contains(param);
             let orig = parameter_spelling(param);
             let code = if mutable {
@@ -732,14 +733,14 @@ fn translate(source: &str, selected: &BTreeSet<String>) -> Result<String> {
             &f.block,
             "    ",
             if s.result == Ty::Unit {
-                None
+                none()
             } else {
-                Some(&s.result)
+                some(&s.result)
             },
         )?);
         code.push_str("}\n");
-        if !out.is_empty() {
-            out.push('\n')
+        if !is_empty(out) {
+            push(out, '\n')
         }
         out.push_str(&code);
     }
@@ -747,33 +748,33 @@ fn translate(source: &str, selected: &BTreeSet<String>) -> Result<String> {
     for module in modules.into_inner() {
         prefix.push_str(&format!("use std {module};\n"));
     }
-    prefix.push_str(&registry.emit_for(&used_types.into_inner(), selected.is_empty())?);
+    prefix.push_str(&registry.emit_for(&used_types.into_inner(), is_empty(selected))?);
     prefix.push_str(&out);
-    Ok(prefix)
+    ok(prefix)
 }
 
-fn run() -> std::result::Result<(), String> {
+fn run() -> std::result::Result<(), text> {
     if env::args_os().nth(1).is_some_and(|arg| arg == "--archive") {
-        return archive::run(&env::args_os().skip(2).collect::<Vec<_>>());
+        return archive::run(&env::args_os().skip(2).collect::<list<_>>());
     }
     if env::args_os().nth(1).is_some_and(|arg| arg == "--pack-toml") {
-        if env::args_os().len() != 2 {
-            return Err("--pack-toml reads one manifest from stdin".into());
+        if len(env::args_os()) != 2 {
+            return err("--pack-toml reads one manifest from stdin".into());
         }
         return pack_toml::run();
     }
     if env::args_os().nth(1).is_some_and(|arg| arg == "--hash-files") {
         return manifest::hash_files();
     }
-    if let Some(mode) = env::args_os()
+    if let some(mode) = env::args_os()
         .nth(1)
         .filter(|arg| arg == "--manifest" || arg == "--programs")
     {
-        let args: Vec<_> = env::args_os().skip(2).collect();
+        let args: list<_> = env::args_os().skip(2).collect();
         if let [file] = args.as_slice() {
             return manifest::read(std::path::Path::new(file), mode == "--programs");
         }
-        return Err(format!(
+        return err(format!(
             "{} expects one manifest path",
             mode.to_string_lossy()
         ));
@@ -781,28 +782,28 @@ fn run() -> std::result::Result<(), String> {
     if env::args_os().nth(1).is_some_and(|arg| arg == "--project") {
         return project::run(env::args_os().skip(2).collect());
     }
-    let mut input: Option<PathBuf> = None;
+    let mut input: option<PathBuf> = none();
     let mut selected = BTreeSet::new();
     let mut args = env::args_os().skip(1);
-    while let Some(arg) = args.next() {
+    while let some(arg) = args.next() {
         if arg == "--help" || arg == "-h" {
             println!("{USAGE}");
-            return Ok(());
+            return ok(());
         } else if arg == "--function" {
             let n = args
                 .next()
                 .and_then(|n| n.into_string().ok())
                 .ok_or("--function requires a function name")?;
             if !selected.insert(n.clone()) {
-                return Err(format!("duplicate selection {n}"));
+                return err(format!("duplicate selection {n}"));
             }
         } else if arg.to_string_lossy().starts_with('-') {
-            return Err(format!("unknown option {}\n{USAGE}", arg.to_string_lossy()));
-        } else if input.replace(PathBuf::from(arg)).is_some() {
-            return Err(USAGE.into());
+            return err(format!("unknown option {}\n{USAGE}", arg.to_string_lossy()));
+        } else if is_some(input.replace(PathBuf::from(arg))) {
+            return err(USAGE.into());
         }
     }
-    let path = input.ok_or(USAGE)?;
+    let path = ok_or(input, USAGE)?;
     let source = fs::read_to_string(&path).map_err(|err| format!("{}: {err}", path.display()))?;
     let output = translate(&source, &selected).map_err(|err| {
         let at = err.span().start();
@@ -814,10 +815,42 @@ fn run() -> std::result::Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+// Exercise the lowerer linked into this executable against every file the
+// original seed prepared, including the compiler's own syntax modules.
+#[test]
+fn importer_rebuilds_its_sources() {
+    use std::path::Path;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let generated = Path::new(env!("OUT_DIR"));
+    let seed = root.join("../../bootstrap/importer");
+    let mut total = 0;
+    for entry in fs::read_dir(root.join("src")).unwrap() {
+        let source = entry.unwrap().path();
+        if source.extension().and_then(|ext| ext.to_str()) != some("rv") { continue; }
+        let name = source.file_stem().unwrap().to_str().unwrap();
+        let code = fs::read_to_string(&source).unwrap();
+        let output = project_syntax::lower(&code).unwrap();
+        let compiled = fs::read_to_string(generated.join(format!("{name}.rs"))).unwrap();
+        assert!(output == compiled, "importer disagrees on {name}.rv");
+        if matches!(name, "project_syntax" | "project_headers") {
+            let initial = fs::read_to_string(seed.join(format!("{name}.rs"))).unwrap();
+            assert!(output == initial, "stale importer seed for {name}.rv");
+        }
+        total += 1;
+    }
+    assert_eq!(total, 24, "check the module list in build.rv");
+    for name in ["build", "entry"] {
+        let code = fs::read_to_string(root.join(format!("{name}.rv"))).unwrap();
+        let initial = fs::read_to_string(seed.join(format!("{name}.rs"))).unwrap();
+        assert!(project_syntax::lower(&code).unwrap() == initial,
+            "stale importer seed for {name}.rv");
+    }
+}
+
 fn main() -> ExitCode {
     match run() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
+        ok(()) => ExitCode::SUCCESS,
+        err(message) => {
             eprintln!("rustv-import: {message}");
             ExitCode::FAILURE
         }

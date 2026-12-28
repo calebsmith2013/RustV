@@ -1,0 +1,203 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Type-first parameters and named record fields. Types use the native
+//! profile's full grammar, including lifetimes, associated types and bounds.
+use crate::project_syntax::{syntax_error, Changes};
+use proc_macro2::{Delimiter, Group, Span, TokenStream, TokenTree};
+use syn::{
+    parse::{ParseStream, Parser},
+    spanned::Spanned,
+    visit::{self, Visit},
+    Attribute, Field, Fields, FnArg, Ident, ItemStruct, Pat, Signature, Token, Type, Visibility,
+};
+
+struct Declarations<'a> {
+    &'a str source,
+    Changes edits,
+}
+
+impl Declarations<'_> {
+    fn typed(&mut self, Span name, &Type ty) {
+        let name = name.byte_range();
+        let ty = ty.span().byte_range();
+        if self.source.get(name.end..ty.start) == some(": ") {
+            self.edits.edit(
+                name.start..ty.end,
+                format!("{} {}", &self.source[ty], &self.source[name]),
+            );
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for Declarations<'_> {
+    fn visit_signature(&mut self, &'ast Signature signature) {
+        for input in &signature.inputs {
+            if let FnArg::Typed(param) = input {
+                match &*param.pat {
+                    Pat::Ident(p) if is_none(p.by_ref) && is_none(p.subpat) => {
+                        self.typed(p.ident.span(), &param.ty);
+                    }
+                    Pat::Wild(p) => self.typed(p.underscore_token.span, &param.ty),
+                    _ => {}
+                }
+            }
+        }
+        // Nested function types use the original ABI's parameter order.
+    }
+
+    fn visit_item_struct(&mut self, &'ast ItemStruct record) {
+        if let Fields::Named(named) = &record.fields {
+            if is_none(record.generics.where_clause) {
+                for field in &named.named {
+                    if let some(name) = &field.ident {
+                        self.typed(name.span(), &field.ty);
+                    }
+                }
+            }
+        }
+        visit::visit_item_struct(self, record);
+    }
+
+    fn visit_attribute(&mut self, &'ast Attribute _) {}
+}
+
+pub fn import(&str source, &syn::File file) -> result<text, text> {
+    let mut visitor = Declarations {
+        source,
+        edits: Changes::default(),
+    };
+    visitor.visit_file(file);
+    visitor.edits.apply(source)
+}
+
+fn typed(ParseStream<'_> input, bool field) -> syn::Result<(Span, Span)> {
+    input.call(Attribute::parse_outer)?;
+    if field {
+        input.parse::<Visibility>()?;
+    } else {
+        input.parse::<option<Token![mut]>>()?;
+    }
+    let ty = input.parse::<Type>()?;
+    let name = if !field && input.peek(Token![_]) {
+        input.parse::<Token![_]>()?.span
+    } else {
+        input.parse::<Ident>()?.span()
+    };
+    if !(is_empty(input) || input.peek(Token![,])) {
+        return err(input.error("expected ',' or end of declaration"));
+    }
+    ok((ty.span(), name))
+}
+
+fn parameters(&Group group, bool field, &str source, &mut Changes edits) -> syn::Result<()> {
+    let parser = |input: ParseStream<'_>| {
+        while !is_empty(input) {
+            // Receivers, complex patterns and ABI declarations may keep their
+            // Rust syntax. A trailing comma belongs to the list, not the type.
+            let fork = input.fork();
+            if let ok((ty, name)) = typed(&fork, field) {
+                use syn::parse::discouraged::Speculative;
+                input.advance_to(&fork);
+                let ty = ty.byte_range();
+                let name = name.byte_range();
+                edits.declaration(source, ty, name);
+            } else if field {
+                input.call(Field::parse_named)?;
+            } else if input.peek(Token![...]) {
+                input.parse::<Token![...]>()?;
+            } else if named_variadic(input) {
+                input.call(Pat::parse_single)?;
+                input.parse::<Token![:]>()?;
+                input.parse::<Token![...]>()?;
+            } else {
+                input.parse::<FnArg>()?;
+            }
+            if !is_empty(input) {
+                input.parse::<Token![,]>()?;
+            }
+        }
+        ok(())
+    };
+    parser.parse2(group.stream())
+}
+
+fn named_variadic(ParseStream<'_> input) -> bool {
+    let fork = input.fork();
+    is_ok(fork.call(Pat::parse_single))
+        && is_ok(fork.parse::<Token![:]>())
+        && fork.peek(Token![...])
+}
+
+fn punct(option<&TokenTree> token, char ch) -> bool {
+    matches!(token, Some(TokenTree::Punct(c)) if c.as_char() == ch)
+}
+
+fn header(&[TokenTree] tokens, bool field) -> option<usize> {
+    if !matches!(tokens.get(1), Some(TokenTree::Ident(_))) {
+        return none();
+    }
+    let mut cursor = 2;
+    // Groups are already balanced by the token lexer. Only generic brackets
+    // need tracking here. A function pointer's arrow does not close a bound.
+    if punct(tokens.get(cursor), '<') {
+        let mut depth = 1;
+        cursor += 1;
+        while depth > 0 {
+            let token = tokens.get(cursor)?;
+            if punct(some(token), '<') {
+                depth += 1;
+            } else if punct(some(token), '>') && !punct(tokens.get(cursor - 1), '-') {
+                depth -= 1;
+            }
+            cursor += 1;
+        }
+    }
+    let delimiter = if field {
+        Delimiter::Brace
+    } else {
+        Delimiter::Parenthesis
+    };
+    matches!(tokens.get(cursor), Some(TokenTree::Group(g)) if g.delimiter() == delimiter)
+        .then_some(cursor)
+}
+
+fn scan(TokenStream stream, &str source, &mut Changes edits) -> syn::Result<()> {
+    let tokens: list<_> = stream.into_iter().collect();
+    let mut index = 0;
+    while index < len(tokens) {
+        let prev = index.checked_sub(1).and_then(|i| tokens.get(i));
+        let before = index.checked_sub(2).and_then(|i| tokens.get(i));
+        match &tokens[index] {
+            TokenTree::Ident(name) if name == "fn" || name == "struct" => {
+                let field = name == "struct";
+                if let some(offset) = header(&tokens[index..], field) {
+                    index += offset;
+                    if let TokenTree::Group(group) = &tokens[index] {
+                        parameters(group, field, source, edits)?;
+                    }
+                }
+            }
+            TokenTree::Group(group) => {
+                let attribute = punct(prev, '#') || (punct(before, '#') && punct(prev, '!'));
+                let invocation = punct(prev, '!') && matches!(before, Some(TokenTree::Ident(_)));
+                let definition = punct(before, '!') && matches!(prev, Some(TokenTree::Ident(_)));
+                if !attribute && !invocation && !definition {
+                    scan(group.stream(), source, edits)?;
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    ok(())
+}
+
+pub fn lower(
+    &str source,
+    option<&mut crate::project_syntax::EditMap> map,
+) -> result<text, text> {
+    let stream = source.parse::<TokenStream>().map_err(|e| e.to_string())?;
+    let mut edits = Changes::default();
+    scan(stream, source, &mut edits).map_err(syntax_error)?;
+    edits.apply_mapped(source, map)
+}
