@@ -22,6 +22,12 @@ The [standalone project tool](../native_project.rv) uses the same RustV
 code once the command kit exists. It supports single modules and directory
 trees, compiles regular RustV helpers with the adjacent compiler and
 publishes the output together after every input succeeds.
+`project verify DIRECTORY` checks the same modules without publishing any
+files. It counts native and synchronous modules and reports translation
+failures in source path order. Verification and emission use up to four
+workers by default, capped by available CPUs and module count. Set
+`RUSTV_PROJECT_JOBS` to a number from 1 to 32 to override the CPU limit.
+Use the native build to check linkage.
 
 ## Reproduce the checks
 

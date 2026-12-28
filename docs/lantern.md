@@ -397,8 +397,12 @@ targets build without Cargo. Keep the native bootstrap toolchain, CMake,
 Ninja, an archiver and a linker available when building from source.
 
 For native scenes the kit includes a RustV module builder. It handles
-`project lower FILE.rv` and `project emit SOURCE -o NEW_DIRECTORY --modules-only`.
+`project lower FILE.rv`, `project verify SOURCE` and
+`project emit SOURCE -o NEW_DIRECTORY --modules-only`.
 A source tree can combine native modules with ordinary RustV helpers.
+Run `project verify` to check lowering before a build. It reports both
+module counts or lists translation errors by source path. It leaves the
+source tree unchanged. Build the scene to check native types and linkage.
 Use the [full development kit](#build-the-development-sdk) for Rust
 project conversion, the full native syntax checker and source maps.
 

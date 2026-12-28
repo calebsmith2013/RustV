@@ -106,9 +106,26 @@ source names is an error. Check the input for private data before sharing
 an output tree. Use `project emit port -o generated --modules-only` to
 generate just the source modules without copying assets.
 
-`verify` exercises lowering without running Cargo. It checks source syntax
-and conversion, while `check`, `test`, `build` and `run` invoke real Cargo
-commands. As with Cargo itself, use these commands with trusted projects.
+`verify` exercises lowering without running Cargo. With the
+[standalone Lantern SDK](lantern.md#build-a-standalone-game-sdk) it checks
+native declarations and compiles synchronous helpers with the adjacent
+compiler. A successful check reports both module counts. A failed check
+lists translation errors by source path. No generated tree is written.
+Build the application to check native types and linkage. The same worker
+limit applies to verification and module emission in the standalone kit.
+
+Choose a directory of independent modules. Files that share declarations
+in a single compilation unit must be passed to the compiler together.
+For example, from a RustV checkout with its SDL submodule initialized,
+check the adapters as a project and the portable kernels as one unit.
+
+```sh
+rustv1 project verify stdlib/rustv-sdl/port/adapter
+rustv1 emit-sync --slices stdlib/rustv-sdl/port/src/*.rv -o build/sdl-kernels.rs
+```
+
+The full importer also provides `check`, `test`, `build` and `run` through
+Cargo. As with Cargo itself, use these commands with trusted projects.
 Arguments after the first `--` go to Cargo. The cache is in `port/.rustv/target`.
 To choose a different cache, pass Cargo an absolute `--target-dir`. The
 driver scopes this option to the outer build, so a test that builds another

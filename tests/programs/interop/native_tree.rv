@@ -3,6 +3,7 @@
 // a fresh workspace and a destination with no previous ownership.
 use std fs;
 use std test;
+use std text;
 
 // Fixtures include an ordinary file and the same basename in two modules.
 fn module_fixture(path base, text name, text body) -> result<unit> {
@@ -81,6 +82,74 @@ fn test_slice_declarations() -> result<unit> {
         "use native; /* export fn f() {} */","use native; fn f() { \"export fn\" }",
         "fn f() { use native; } export fn g() {}","use native; export fn f() {"] {
         test.expect(!slice_module(code),"false slice ABI");
+    }
+    ok(())
+}
+
+// Verification never publishes a staging tree, including on failure.
+// Translate all modules and report one stable, source-ordered summary.
+fn test_tree_verify() -> result<unit> {
+    let work = fs.temporary()?;
+    let source = fs.join(work.path,"project");
+    fs.create_dirs(source)?;
+    test.expect(is_err(verify_modules(source)),"empty tree");
+    let prefix = "use rust native;\n";
+    module_fixture(source,"good.rv",prefix+"fn good() {}")?;
+    module_fixture(source,"note.txt","supporting file")?;
+    test.equal(verify_modules(source)?,(1,0));
+    module_fixture(source,"z.rv",prefix+"fn broken(")?;
+    let nested = fs.join(source,"a");
+    fs.create_dirs(nested)?;
+    module_fixture(nested,"bad.rv",prefix+"fn missing {")?;
+    let err(problem) = verify_modules(source) else { return err("verified incomplete declarations"); };
+    let bad = fs.display(fs.join(nested,"bad.rv"));
+    test.expect(text_contains(problem,bad+": ") && text.starts_with(problem,bad),"first failure path");
+    test.expect(text_contains(problem,"z.rv: ") && text.ends_with(problem,"2 files failed, 1 passed"),
+                "all failures and successes counted");
+    test.equal(list_len(fs.entries(source)?),4);
+    test.equal(list_len(fs.entries(nested)?),1);
+    test.equal(fs.read_text_bounded(fs.join(source,"note.txt"),32)?,"supporting file");
+    module_fixture(source,"good.rs","existing module")?;
+    test.expect(is_err(verify_modules(source)),"existing generated path");
+    test.equal(fs.read_text_bounded(fs.join(source,"good.rs"),32)?,"existing module");
+    ok(())
+}
+
+// Worker bounds also apply to single-file trees. Validate the environment
+// before clamping by module count, as in the hosted importer.
+fn test_module_workers() -> result<unit> {
+    for bad in ["","0","-1"," 2","1 ","2.5","x","++1","33","18446744073709551616"] {
+        test.expect(is_err(module_jobs(some(bad),2,1)),f"accepted invalid job count {bad}");
+    }
+    test.equal(module_jobs(none(),0,0)?,0);
+    test.equal(module_jobs(none(),0,7)?,1);
+    test.equal(module_jobs(none(),2,7)?,2);
+    test.equal(module_jobs(none(),12,7)?,4);
+    test.equal(module_jobs(some("+2"),1,7)?,2);
+    test.equal(module_jobs(some("003"),1,7)?,3);
+    test.equal(module_jobs(some("32"),4,100)?,32);
+    test.equal(module_jobs(some("32"),4,2)?,2);
+    ok(())
+}
+
+// Multiple independent translations can share one newly created parent.
+// No worker may publish the directory before the final job succeeds.
+fn test_module_batch() -> result<unit> {
+    let work = fs.temporary()?;
+    let source = fs.join(work.path,"modules");
+    let part = fs.join(source,"nested");
+    let target = fs.join(work.path,"output");
+    fs.create_dirs(part)?;
+    for n in 0..17 {
+        module_fixture(part,f"item{n}.rv","use rust native;\nfn value() -> int { "+int_text(n)+" }")?;
+    }
+    test.equal(verify_modules(source)?,(17,0));
+    emit_modules(source,target)?;
+    let child = fs.join(target,"nested");
+    test.equal(list_len(fs.entries(child)?),17);
+    for n in 0..17 {
+        let code = fs.read_text_bounded(fs.join(child,f"item{n}.rs"),128)?;
+        test.equal(code,"fn value() -> u64 { "+int_text(n)+" }");
     }
     ok(())
 }

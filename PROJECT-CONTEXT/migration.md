@@ -56,6 +56,17 @@ again when changing native spelling, input discovery or either pin.
 The game helper in `tools/native_project.rv` sends ordinary helpers through
 the adjacent compiler's synchronous emitter. It rejects links, duplicate
 destinations, existing output trees and modules larger than 16 MiB.
+The standalone importer uses `task.map_limit` for verification and module
+emission. It creates output parents before dispatch, drops each translation
+on its worker and returns diagnostics in source path order. Failed writes
+stay in the private staging directory. Use `RUSTV_PROJECT_JOBS=1` and
+`=4` on `rustv1 project emit stdlib/lantern/src/native -o NEW --modules-only`
+and compare both trees with `diff -r`. Over five interleaved runs on a
+busy Linux builder the median fell from 15.00 s to 5.01 s for 140 identical
+outputs. Timing varies with load. Verification checks lowering, leaving
+native type and linkage checks to the build.
+`tests/programs/interop/native_host.rv` compares a mixed project with
+both importers. Pass both driver paths to the same run to compare them.
 
 ## Linux service SDK
 

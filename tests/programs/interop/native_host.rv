@@ -33,6 +33,10 @@ fn verify_host(path compiler) -> result<unit> {
         "#[test] fn limited() { assert_eq!(count(), 5); }\n";
     let _ = fs.update_text(entry,4096,|_| ok(app))?;
     let project = fs.display(root);
+    let checked = process.capture_command(compiler,["project","verify",project])?;
+    test.expect(checked.success && text_contains(checked.stderr,"1 native, 1 synchronous RustV modules"),
+        "mixed project verification "+checked.stderr);
+    test.expect(!fs.entry_exists(fs.join(root,"limits.rs"))?,"verification created module files");
     let tool = process.capture_command(compiler,["build","-O","--native-host",project,"-o",out])?;
     test.expect(tool.success,"native directory "+tool.stderr);
     test.equal(process.read_text(binary,[],32)?,"5\n");
@@ -49,6 +53,12 @@ fn verify_host(path compiler) -> result<unit> {
     test.equal(fs.read_text_bounded(sibling,4096)?,limit);
     let invalid = process.capture_command(compiler,["build","--native-host",fs.display(sibling),"-o",out])?;
     test.expect(!invalid.success && text_contains(invalid.stderr,"use rust native;"),"explicit native profile");
+    let broken = fs.join(root,"unfinished.rv");
+    test.expect(fs.create_text(broken,header+"fn unfinished(")?,"incomplete declaration");
+    let rejected = process.capture_command(compiler,["project","verify",project])?;
+    test.expect(!rejected.success && text_contains(rejected.stderr,"unfinished.rv") &&
+        text_contains(rejected.stderr,"1 files failed, 2 passed"),"project error report "+rejected.stderr);
+    test.equal(fs.read_text_bounded(broken,256)?,header+"fn unfinished(");
     let incomplete = process.capture_command(compiler,["build","--native-host","-o",out])?;
     test.expect(!incomplete.success && text_contains(incomplete.stderr,"[--test]"),"usage hint");
     test.expect(text_contains(process.read_text(binary,[],8192)?,"1 passed"),"previous output preserved");

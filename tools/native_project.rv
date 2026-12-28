@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The standalone game build uses two importer commands for the verified
-// engine and SDL source trees. Keep this helper in the private build kit.
+// The standalone game build shares one reader and translator between
+// native verification, single-file lowering and directory emission.
+use std env;
 use std fs;
+use std task;
 use std io;
 use std process;
 use std text;
@@ -38,15 +40,98 @@ fn portable_module(path source, text code) -> result<text> {
     fs.read_text_bounded(output,67108864)
 }
 
-// Read one checked-in native adapter. Include the source path when the
-// translator rejects a declaration, string or delimiter.
-fn module_code(path source) -> result<text> {
-    if fs.link_kind(source)?!="file" { return err("expected a regular native source"); }
+// Keep the kind with the translation. Verification can discard its
+// output immediately and still count both kinds of module correctly.
+fn read_module(path source) -> result<(bool,text)> {
+    if fs.link_kind(source)? != "file" { return err("expected a regular native source"); }
     let code = fs.read_text_bounded(source,16777216)?;
-    if !text.starts_with(code,"use rust native;\n") { return portable_module(source,code); }
-    let lowered = translate(code);
-    if let err(why) = lowered { return err(fs.display(source)+": "+why); }
-    lowered
+    if !text.starts_with(code,"use rust native;\n") { return ok((false,portable_module(source,code)?)); }
+    ok((true,translate(code)?))
+}
+
+// Give every diagnostic a source name, including failures from the
+// adjacent compiler when it checks a regular RustV helper.
+fn checked_module(path source) -> result<(bool,text)> {
+    match read_module(source) {
+        ok(pair) { ok(pair) }
+        err(why) { err(fs.display(source)+": "+why) }
+    }
+}
+
+// Provide the lowered source to project lower and module tree emission.
+fn module_code(path source) -> result<text> {
+    let (_,code) = checked_module(source)?;
+    ok(code)
+}
+
+// Match the hosted importer's limit. Reject a malformed override even
+// for a single file and never start more jobs than there are modules.
+fn module_jobs(option<text> setting, int cpus, int count) -> result<int> {
+    let mut workers = if cpus == 0 { 1 } else if cpus > 4 { 4 } else { cpus };
+    if let some(raw) = setting {
+        let value = option_unwrap_or(text.strip_prefix(raw,"+"),raw);
+        let message = "RUSTV_PROJECT_JOBS must be an integer from 1 to 32";
+        if !text.ascii_digits(value) { return err(message); }
+        let ok(selected) = parse_int(value) else { return err(message); };
+        if selected == 0 || selected > 32 { return err(message); }
+        workers = selected;
+    }
+    ok(if workers > count { count } else { workers })
+}
+
+// Only the worker that owns a path writes it. A verification job drops
+// its translation immediately and returns the same small status.
+fn convert_module((path,path) pair, option<path> stage) -> result<bool> {
+    let (input,relative) = pair;
+    let (native,code) = checked_module(input)?;
+    if let some(folder) = stage {
+        let target = fs.join_path(folder,relative);
+        if !fs.create_text(target,code)? { return err("duplicate module name"); }
+    }
+    ok(native)
+}
+
+// Create output parents before starting workers. Limit active source
+// buffers to the selected job count and collect errors in source order.
+fn convert_modules(list<(path,path)> files, option<path> stage) -> result<(int,int)> {
+    let ordered = sorted_by(files,|pair| {
+        let (input,_) = pair;
+        input
+    });
+    let mut setting = none::<text>();
+    if let some(raw) = env.path("RUSTV_PROJECT_JOBS") {
+        setting = some(path_text(raw)?);
+    }
+    let limit = module_jobs(setting,task.cpu_count(),list_len(ordered))?;
+    if let some(folder) = stage {
+        let mut parents = set<path>();
+        for (_,relative) in ordered {
+            let out = fs.join_path(folder,relative);
+            let some(parent) = fs.parent(out) else { return err("missing output parent"); };
+            if set_insert(parents,parent) { fs.create_dirs(parent)?; }
+        }
+    }
+    let statuses = task.map_limit(ordered,limit,|entry| convert_module(entry,stage))?;
+    let mut native = 0;
+    let mut portable = 0;
+    let mut issues = list<text>();
+    for status in statuses {
+        match status {
+            ok(marked) { if marked { native+=1; } else { portable+=1; } }
+            err(issue) { push(issues,issue); }
+        }
+    }
+    let failed = list_len(issues);
+    if failed > 0 {
+        let passed = native+portable;
+        return err(text_join(issues,"\n")+f"\n{failed} files failed, {passed} passed");
+    }
+    ok((native,portable))
+}
+
+// Check every module without creating an output tree.
+fn verify_modules(path source) -> result<(int,int)> {
+    convert_modules(module_files(source)?,none())
 }
 
 // Collect the inputs before creating a temporary output directory. Build
@@ -81,20 +166,19 @@ fn module_files(path root) -> result<list<(path,path)>> {
 fn emit_modules(path source, path target) -> result<unit> {
     let files = module_files(source)?;
     fs.build_dir(target,|stage| {
-        for (input,relative) in files {
-            let out = fs.join_path(stage,relative);
-            let some(parent) = fs.parent(out) else { return err("missing output parent"); };
-            fs.create_dirs(parent)?;
-            if !fs.create_text(out,module_code(input)?)? { return err("duplicate module name"); }
-        }
+        let _ = convert_modules(files,some(stage))?;
         ok(())
     })
 }
 
-// Accept only the two build operations used by the pinned sources.
-// Project conversion, checking and source maps stay in the full importer.
+// Project conversion, Cargo commands and source maps stay in the full importer.
 fn main() -> result<unit> {
     let options = args();
+    if list_len(options)==3 && options[0]==path("--project") && options[1]==path("verify") {
+        let (native,portable) = verify_modules(options[2])?;
+        stderr(fs.display(options[2])+f": {native} native, {portable} synchronous RustV modules");
+        return ok(());
+    }
     if list_len(options)==3 && options[0]==path("--project") && options[1]==path("lower") {
         return io.write_text(module_code(options[2])?);
     }
@@ -102,5 +186,5 @@ fn main() -> result<unit> {
         && options[3]==path("-o") && options[5]==path("--modules-only") {
         return emit_modules(options[2],options[4]);
     }
-    err("standalone SDK supports project lower and project emit --modules-only. Use the full SDK for project conversion.")
+    err("standalone SDK supports project verify, project lower and project emit --modules-only. Use the full SDK for project conversion.")
 }
