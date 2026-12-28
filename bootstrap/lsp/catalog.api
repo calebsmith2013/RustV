@@ -2089,6 +2089,14 @@ args	modbus.decoder
 args	modbus.exception	function	number
 args	modbus.feed	state	block
 args	modbus.finish	state
+args	modbus.gateway	baud	capacity	timeout_us
+args	modbus.gateway_disconnect	state	client
+args	modbus.gateway_failed	state	ticket
+args	modbus.gateway_queue	state	client	frame
+args	modbus.gateway_resume	state
+args	modbus.gateway_sent	state	ticket
+args	modbus.gateway_status	state
+args	modbus.gateway_step	state	elapsed_us	idle_us	block
 args	modbus.mask	address	keep	replace
 args	modbus.parse_reply	q	data
 args	modbus.parse_request	data

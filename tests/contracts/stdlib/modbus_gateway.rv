@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise one half-duplex bus with separate TCP clients. The input clock
+// is synthetic so no scheduler delay can mask a boundary condition.
+use std modbus as bus;
+use std bytes as buf;
+use std test;
+
+// Build an application frame through the same parser as a real TCP peer.
+fn queue_packet(int id, int unit_id, bytes pdu) -> result<bus.Frame> {
+    bus.parse_tcp(bus.tcp(id,unit_id,pdu)?)
+}
+
+// Compare every byte without manufacturing a read-only dispatch.
+fn queue_sent(option<bus.Dispatch> sent) -> result<(int,bytes)> {
+    let tx = option_ok_or(sent,"missing dispatch")?;
+    ok((tx.ticket,tx.wire))
+}
+
+// Verify both the intended recipient and the exact TCP reply.
+fn queue_delivery(option<bus.Delivery> reply) -> result<(int,bytes)> {
+    let item = option_ok_or(reply,"missing delivery")?;
+    ok((item.client,item.wire))
+}
+
+// Inspect all idle and recovery fields together at an exchange boundary.
+fn queue_idle(bus.Gateway state, int queued, bool paused, int quiet) -> result<unit> {
+    let status = bus.gateway_status(state);
+    test.equal(status.queued,queued);
+    test.equal(status.active,none());
+    test.equal(status.waiting,false);
+    test.equal(status.paused,paused);
+    test.equal(status.quiet_us,quiet);
+    test.equal(status.remaining_us,0);
+    ok(())
+}
+
+// Use the same transaction number for two sessions and vary the gap
+// between fragments. Neither session can receive the other's response.
+fn test_gateway_routes() -> result<unit> {
+    trials(|n| {
+        let id = draw(n,0)%65536;
+        let first = 1+draw(n,1)%246;
+        let value = draw(n,2)%65536;
+        let q = bus.read(bus.Table::Holding,0,1)?;
+        let packet = bus.tcp(id,first,bus.request(q)?)?;
+        let ask = bus.parse_tcp(packet)?;
+        let state = bus.gateway(115200,2,50000)?;
+        let single = bus.gateway_queue(state,10,ask)?;
+        test.expect(is_err(bus.gateway_queue(single,10,ask)),"duplicate transaction");
+        let another = queue_packet(id,first+1,ask.pdu)?;
+        let full = bus.gateway_queue(single,11,another)?;
+        test.expect(is_err(bus.gateway_queue(full,12,ask)),"queue capacity");
+        let t = n%1750;
+        let early = bus.gateway_step(full,t,t,b"")?;
+        test.equal(early.send,none());
+        let started = bus.gateway_step(early.next,1750-t,1750-t,b"")?;
+        test.equal(queue_sent(started.send)?,(1,bus.rtu(first,ask.pdu)?));
+        test.equal(bus.gateway_status(started.next).queued,1);
+        let echo = bus.gateway_step(started.next,100000,0,b"echo")?;
+        test.expect(echo.discarded && is_none(echo.send) && is_none(echo.reply),"transmit echo");
+        let sent = bus.gateway_sent(echo.next,1)?;
+        test.expect(is_err(bus.gateway_sent(sent,1)),"repeat send");
+        let response = bus.reply(q,[value])?;
+        let raw = bus.rtu(first,response)?;
+        let cut = 1+draw(n,3)%(buf.len(raw)-1);
+        let left = bus.gateway_step(sent,2000,1750,raw[..cut])?;
+        let pause = draw(n,4)%751;
+        let right = bus.gateway_step(left.next,1000,pause,raw[cut..])?;
+        let gap = bus.gateway_step(right.next,1749,1749,b"")?;
+        test.expect(is_none(left.reply) && is_none(right.reply) && is_none(gap.reply),"premature reply");
+        let done = bus.gateway_step(gap.next,1,1,b"")?;
+        test.equal(queue_delivery(done.reply)?,(10,bus.tcp(id,first,response)?));
+        test.expect(is_none(done.send) && !done.discarded,"one operation per turn");
+        let second = bus.gateway_step(done.next,0,0,b"")?;
+        test.equal(queue_sent(second.send)?,(2,bus.rtu(first+1,another.pdu)?));
+        test.expect(is_err(bus.gateway_failed(second.next,1)),"stale failure");
+        let again = bus.gateway_sent(second.next,2)?;
+        let code = 1+draw(n,5)%255;
+        let refused = bus.exception(q.code,code)?;
+        let reason = bus.gateway_step(again,2300,1750,bus.rtu(first+1,refused)?)?;
+        let end = bus.gateway_step(reason.next,1750,1750,b"")?;
+        test.equal(queue_delivery(end.reply)?,(11,bus.tcp(id,first+1,refused)?));
+        queue_idle(end.next,0,false,0)?;
+        ok(())
+    })
+}
+
+// Timeout wins at the exact deadline. A late reply cannot complete the
+// second request, even when both use identical addresses and functions.
+fn test_gateway_recovery() -> result<unit> {
+    trials(|n| {
+        let rate = [9600,19200,19201,115200][n%4];
+        let quiet = if rate>19200 { 1750 } else { (38500000+rate-1)/rate };
+        let timeout = quiet*4+draw(n,0)%10000;
+        let unit_id = 1+draw(n,1)%247;
+        let id = draw(n,2)%65536;
+        let q = bus.write_one(bus.Table::Holding,5,19)?;
+        let ask = queue_packet(id,unit_id,bus.request(q)?)?;
+        let start = bus.gateway(rate,2,timeout)?;
+        let room = bus.gateway_queue(bus.gateway_queue(start,1,ask)?,2,ask)?;
+        let step = bus.gateway_step(room,quiet,quiet,b"")?;
+        let active = bus.gateway_sent(step.next,1)?;
+        let penultimate = bus.gateway_step(active,timeout-1,timeout-1,b"")?;
+        test.equal(bus.gateway_status(penultimate.next).remaining_us,1);
+        let late = bus.rtu(unit_id,ask.pdu)?;
+        let failure = if n%3==0 { bus.gateway_failed(active,1)? }
+            else { bus.gateway_step(penultimate.next,1,0,late)? };
+        let code = if n%3==0 { 10 } else { 11 };
+        test.equal(queue_delivery(failure.reply)?,(1,bus.tcp(id,unit_id,bus.exception(6,code)?)?));
+        queue_idle(failure.next,1,true,quiet)?;
+        test.expect(is_err(bus.gateway_resume(failure.next)),"resume before quiet");
+        let held = bus.gateway_step(failure.next,MAX_INT,MAX_INT,b"")?;
+        test.expect(is_none(held.send) && is_none(held.reply),"silence resumed without drain");
+        let noise = bus.gateway_step(held.next,200,0,late)?;
+        test.expect(noise.discarded && is_none(noise.reply),"late data");
+        let gap = bus.gateway_step(noise.next,quiet-1,quiet-1,b"")?;
+        test.expect(is_err(bus.gateway_resume(gap.next)),"late data resets quiet timer");
+        let drained = bus.gateway_step(gap.next,1,1,b"")?;
+        let resumed = bus.gateway_resume(drained.next)?;
+        let new = bus.gateway_step(resumed,0,0,b"")?;
+        test.equal(queue_sent(new.send)?,(2,late));
+        test.expect(is_err(bus.gateway_sent(new.next,1)),"old send after drain");
+        test.expect(is_err(bus.gateway_resume(new.next)),"unexpected resume");
+        let lost = bus.gateway_failed(new.next,2)?;
+        test.equal(queue_delivery(lost.reply)?,(2,bus.tcp(id,unit_id,bus.exception(6,10)?)?));
+        ok(())
+    })
+}
+
+// A disconnected client cannot consume capacity indefinitely or receive
+// a reply in a new session. Bad, unrelated and early bytes spend time.
+fn test_gateway_disconnect() -> result<unit> {
+    trials(|n| {
+        let id = draw(n,0)%65535;
+        let unit_id = 1+draw(n,1)%246;
+        let q = bus.read(bus.Table::Inputs,19,1)?;
+        let frame = queue_packet(id,unit_id,bus.request(q)?)?;
+        let base = bus.gateway(57600,3,50000)?;
+        let one = bus.gateway_queue(base,7,frame)?;
+        let two = bus.gateway_queue(one,8,frame)?;
+        let total = bus.gateway_queue(two,7,queue_packet(id+1,unit_id,frame.pdu)?)?;
+        let sending = bus.gateway_step(total,1750,1750,b"")?;
+        let lost = bus.gateway_disconnect(sending.next,7);
+        test.equal(bus.gateway_status(lost).queued,1);
+        let active = bus.gateway_sent(lost,1)?;
+        let pdu = bus.reply(q,[draw(n,2)%65536])?;
+        let raw = bus.rtu(unit_id,pdu)?;
+        let echo = bus.gateway_step(active,1000,0,raw)?;
+        test.expect(echo.discarded,"early reply");
+        let corrupt = match n%4 {
+            0 { bus.rtu(unit_id+1,pdu)? }
+            1 { bus.rtu(unit_id,hex"03020000")? }
+            2 { buf.concat(raw,b"x") }
+            _ { b"bad" }
+        };
+        let input = bus.gateway_step(echo.next,2000,1750,corrupt)?;
+        let ignored = bus.gateway_step(input.next,1750,1750,b"")?;
+        test.expect(ignored.discarded && is_none(ignored.reply),"bad reply escaped");
+        test.equal(bus.gateway_status(ignored.next).remaining_us,45250);
+        let received = bus.gateway_step(ignored.next,700,0,raw)?;
+        let closed = bus.gateway_step(received.next,1750,1750,b"")?;
+        test.expect(is_none(closed.reply) && !closed.discarded,"closed connection received bytes");
+        let next = bus.gateway_step(closed.next,0,0,b"")?;
+        test.equal(queue_sent(next.send)?,(2,bus.rtu(unit_id,frame.pdu)?));
+        let clear = bus.gateway_disconnect(next.next,8);
+        test.equal(bus.gateway_failed(clear,2)?.reply,none());
+        ok(())
+    })
+}
+
+// Validate forged frames, impossible clocks, reserved stations and every
+// configuration edge before putting anything on the serial wire.
+fn test_gateway_bounds() -> result<unit> {
+    trials(|n| {
+        let id = 65536+draw(n,1)%1024;
+        let bad = [0,248,249,255,256,MAX_INT][n%6];
+        let q = bus.request(bus.read(bus.Table::Holding,0,1)?)?;
+        let start = bus.gateway(38400,256,3501)?;
+        test.expect(is_err(bus.gateway(0,1,MAX_INT)),"zero rate");
+        test.expect(is_err(bus.gateway(38400,0,6000)),"empty queue");
+        test.expect(is_err(bus.gateway(38400,257,6000)),"long queue");
+        test.expect(is_err(bus.gateway(38400,1,n%3501)),"short timeout");
+        let packet = queue_packet(0,1,q)?;
+        test.expect(is_err(bus.gateway_queue(start,0,packet)),"reserved client");
+        test.expect(is_err(bus.tcp(id,1,q)),"TCP transaction width");
+        test.expect(is_err(bus.tcp(0,1,b"")),"empty protocol unit");
+        if bad>255 { test.expect(is_err(bus.tcp(0,bad,q)),"station byte width"); }
+        let station = if bad>255 { 0 } else { bad };
+        for frame in [bus.parse_rtu(bus.rtu(1,q)?)?,queue_packet(0,station,q)?,
+            queue_packet(0,1,hex"8101")?] {
+            test.expect(is_err(bus.gateway_queue(start,1,frame)),"invalid frame");
+        }
+        test.expect(is_err(bus.gateway_step(start,0,1,b"a")),"idle time exceeds elapsed");
+        test.expect(is_err(bus.gateway_step(start,1,0,b"")),"empty observation not idle");
+        test.expect(is_err(bus.gateway_sent(start,id)),"no active request");
+        test.expect(is_err(bus.gateway_failed(start,id)),"no active failure");
+        let full = bus.gateway_queue(start,MAX_INT,packet)?;
+        let first = bus.gateway_step(full,MAX_INT,MAX_INT,b"")?;
+        let sent = bus.gateway_sent(first.next,1)?;
+        let timed = bus.gateway_step(sent,MAX_INT,MAX_INT,b"")?;
+        test.equal(queue_delivery(timed.reply)?,(MAX_INT,bus.tcp(0,1,hex"830b")?));
+        ok(())
+    })
+}
+
+// Lose a partial response to an invalid gap or an overlong burst.
+// Ignore the entire damaged frame, including any valid-looking suffix.
+fn test_gateway_fragments() -> result<unit> {
+    trials(|n| {
+        let q = bus.read(bus.Table::Holding,0,1)?;
+        let ask = queue_packet(n%65536,7,bus.request(q)?)?;
+        let room = bus.gateway_queue(bus.gateway(115200,1,40000)?,1,ask)?;
+        let first = bus.gateway_step(room,1750,1750,b"")?;
+        let waiting = bus.gateway_sent(first.next,1)?;
+        let pdu = bus.reply(q,[draw(n,1)%65536])?;
+        let data = bus.rtu(7,pdu)?;
+        let cut = 1+draw(n,2)%(buf.len(data)-1);
+        let prefix = bus.gateway_step(waiting,2100,1750,data[..cut])?;
+        let mut damaged = prefix.next;
+        if n%2==0 {
+            let pause = 751+draw(n,0)%999;
+            let next = bus.gateway_step(damaged,2000,pause,data[cut..])?;
+            damaged = next.next;
+        } else {
+            let mut chunks = list<bytes>();
+            for _ in 0..37 { push(chunks,data); }
+            let next = bus.gateway_step(damaged,2000,0,buf.join(chunks,b""))?;
+            damaged = next.next;
+        }
+        let suffix = bus.gateway_step(damaged,1000,0,data)?;
+        let gap = bus.gateway_step(suffix.next,1750,1750,b"")?;
+        test.expect(gap.discarded && is_none(gap.reply),"corrupt frame resumed early");
+        let valid = bus.gateway_step(gap.next,1000,0,data)?;
+        let done = bus.gateway_step(valid.next,1750,1750,b"")?;
+        test.equal(queue_delivery(done.reply)?,(1,bus.tcp(n%65536,7,pdu)?));
+        test.equal(bus.gateway_status(done.next).queued,0);
+        ok(())
+    })
+}

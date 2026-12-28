@@ -334,7 +334,12 @@ modbus	Bank	-	eq
 modbus	Batch	-	eq
 modbus	Change	-	eq
 modbus	Decoder	-	eq
+modbus	Delivery	-	eq
+modbus	Dispatch	-	eq
 modbus	Frame	-	eq
+modbus	Gateway	-	eq
+modbus	GatewayStatus	-	eq
+modbus	GatewayStep	-	eq
 modbus	Query	-	eq
 modbus	Reply	-	eq
 modbus	Serial	-	eq

@@ -8,6 +8,10 @@ Use `python3 tools/contracts.py stdlib.replay_dispatch --stage 2` to run
 [standalone timer and scheduler checks](replay_dispatch.rv) with generated
 queue lengths and deadlines, including waits spanning days of virtual time.
 
+Run `python3 tools/contracts.py stdlib.modbus_gateway --stage 2` for the
+[serial gateway](modbus_gateway.rv). It checks queue limits, client
+isolation, frame boundaries, lost responses and transport recovery.
+
 The [socket tests](socket_io.rv) check that the committed prefix survives
 cancelled and failed reads, partial writes and write shutdown.
 

@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// One owner drives one half-duplex line. Keep session IDs separate from
+// TCP transaction numbers. RTU has no transaction ID, so a timeout must
+// stop the queue until the transport can rule out a late reply.
+use std bytes as buf;
+
+eq struct Gateway(private Serial serial, private int limit, private int timeout_us,
+    private list<(int,Frame)> queue, private int sequence, private bool active,
+    private bool waiting, private bool paused, private int quiet_left, private int remaining);
+eq struct GatewayStatus(int queued, option<int> active, bool waiting, bool paused,
+    int quiet_us, int remaining_us);
+eq struct Dispatch(int ticket, bytes wire);
+eq struct Delivery(int client, bytes wire);
+eq struct GatewayStep(Gateway next, option<Dispatch> send, option<Delivery> reply, bool discarded);
+
+// Bound the queue including the active item. The timeout begins at the
+// last transmitted bit and must contain both RTU frame separators.
+fn gateway(int baud, int capacity, int timeout_us) -> result<Gateway> {
+    let line = serial(baud)?;
+    if capacity==0 || capacity>256 { return err("expected one to 256 gateway requests"); }
+    if timeout_us<=2*line.quiet { return err("gateway timeout must cover two quiet intervals"); }
+    ok(Gateway(line,capacity,timeout_us,list<(int,Frame)>(),0,false,false,false,line.quiet,0))
+}
+
+// Report the waiting count separately from the active ticket. A ticket
+// with waiting=false still belongs to the serial transmitter.
+fn gateway_status(Gateway state) -> GatewayStatus {
+    let count = list_len(state.queue);
+    if state.active {
+        return GatewayStatus(count-1,some(state.sequence),state.waiting,false,
+            state.quiet_left,state.remaining);
+    }
+    GatewayStatus(count,none(),false,state.paused,state.quiet_left,0)
+}
+
+// Queue a complete decoded TCP request. Validate the public frame even
+// when a caller has constructed it directly. Zero is the detached session.
+fn gateway_queue(mut Gateway state, int client, Frame frame) -> result<Gateway> {
+    let some(id) = frame.transaction else { return err("expected a Modbus TCP transaction"); };
+    if client==0 || id>65535 || frame.unit_id==0 || frame.unit_id>247 {
+        return err("invalid gateway client, transaction or RTU station");
+    }
+    if list_len(state.queue)>=state.limit { return err("gateway queue full"); }
+    if is_err(parse_request(frame.pdu)) { return err("invalid gateway request"); }
+    for item in state.queue {
+        let (owner,other) = item;
+        if owner==client && other.transaction==frame.transaction {
+            return err("duplicate gateway transaction for this client");
+        }
+    }
+    push(state.queue,(client,frame));
+    ok(state)
+}
+
+// Remove unsent requests on disconnect. Keep ownership of an active
+// exchange until it finishes, but never deliver its result to a new peer.
+fn gateway_disconnect(mut Gateway state, int client) -> Gateway {
+    let mut kept = list<(int,Frame)>();
+    for i in 0..list_len(state.queue) {
+        let (owner,frame) = state.queue[i];
+        if owner!=client { push(kept,(owner,frame)); }
+        else if i==0 && state.active { push(kept,(0,frame)); }
+    }
+    state.queue = kept;
+    state
+}
+
+// Begin the response budget only after all bytes have left the UART.
+// Elapsed times in the next observation start here.
+fn gateway_sent(mut Gateway state, int ticket) -> result<Gateway> {
+    if !state.active || state.waiting || ticket!=state.sequence {
+        return err("gateway transmission is not current");
+    }
+    state.waiting = true;
+    state.remaining = state.timeout_us;
+    state.quiet_left = state.serial.quiet;
+    ok(state)
+}
+
+// Retire exactly one outstanding exchange, restoring the originating TCP
+// transaction number. A failed path requires explicit recovery.
+fn _gateway_finish(mut Gateway state, bytes pdu, bool pause, bool discarded) -> result<GatewayStep> {
+    let (owner,original) = list_remove(state.queue,0);
+    let id = option_ok_or(original.transaction,"missing gateway transaction")?;
+    let mut delivery = none::<Delivery>();
+    if owner!=0 { delivery = some(Delivery(owner,tcp(id,original.unit_id,pdu)?)); }
+    state.active = false;
+    state.waiting = false;
+    state.remaining = 0;
+    state.paused = pause;
+    state.serial.data = b"";
+    state.serial.bad = false;
+    state.serial.elapsed = 0;
+    if pause { state.quiet_left = state.serial.quiet; }
+    ok(GatewayStep(state,none(),delivery,discarded))
+}
+
+// Signal a failed transmit or a lost port without attempting a retry.
+// A partial write may have reached the station. Return exception 0x0a.
+fn gateway_failed(Gateway state, int ticket) -> result<GatewayStep> {
+    if !state.active || ticket!=state.sequence { return err("stale gateway failure"); }
+    let (_,original) = state.queue[0];
+    _gateway_finish(state,exception(original.pdu[0],10)?,true,false)
+}
+
+// A caller must first drain or reset the transport and establish that no
+// earlier reply can still arrive. Silence alone cannot establish this.
+fn gateway_resume(mut Gateway state) -> result<Gateway> {
+    if !state.paused || state.quiet_left!=0 { return err("gateway recovery requires a quiet paused line"); }
+    state.paused = false;
+    ok(state)
+}
+
+// Subtract a measured interval without wrapping a spent budget.
+fn _gateway_less(int left, int elapsed) -> int {
+    if elapsed>=left { 0 } else { left-elapsed }
+}
+
+// Record elapsed time and the idle portion immediately before a contiguous
+// block. An empty block is entirely idle. The sender acknowledges completion
+// with gateway_sent. No call can start two exchanges or retry a write.
+fn gateway_step(mut Gateway state, int elapsed_us, int idle_us, bytes block) -> result<GatewayStep> {
+    let incoming = buf.len(block)!=0;
+    if idle_us>elapsed_us || !incoming && idle_us!=elapsed_us {
+        return err("invalid gateway observation interval");
+    }
+    let quiet = _gateway_less(state.quiet_left,idle_us)==0;
+    state.quiet_left = if incoming { state.serial.quiet }
+        else { _gateway_less(state.quiet_left,idle_us) };
+    let mut discarded = incoming;
+    if state.waiting {
+        let (_,original) = state.queue[0];
+        state.remaining = _gateway_less(state.remaining,elapsed_us);
+        if state.remaining==0 {
+            let partial = state.serial.bad || buf.len(state.serial.data)!=0;
+            return _gateway_finish(state,exception(original.pdu[0],11)?,true,incoming || partial);
+        }
+        // Ignore local echo or a response that began before the minimum
+        // turnaround. A fragment of an existing frame uses serial's gap rule.
+        if quiet || state.serial.bad || buf.len(state.serial.data)!=0 {
+            let result = receive(state.serial,idle_us,block);
+            state.serial = result.next;
+            discarded = result.discarded;
+            if let some(packet) = result.frame {
+                let sent = Frame(none(),original.unit_id,original.pdu);
+                if is_ok(confirm(sent,packet)) {
+                    return _gateway_finish(state,packet.pdu,false,incoming);
+                }
+                discarded = true;
+            }
+        }
+    }
+    let mut send = none::<Dispatch>();
+    if !state.active && !state.paused && !incoming && quiet && list_len(state.queue)>0 {
+        if state.sequence==~0 { return err("gateway ticket counter exhausted"); }
+        let (_,frame) = state.queue[0];
+        state.sequence += 1;
+        state.active = true;
+        send = some(Dispatch(state.sequence,rtu(frame.unit_id,frame.pdu)?));
+    }
+    ok(GatewayStep(state,send,none(),discarded))
+}

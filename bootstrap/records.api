@@ -290,7 +290,12 @@ record	modbus.Bank	list<int> coils	list<int> discrete	list<int> holding	list<int
 record	modbus.Batch	modbus.Decoder next	list<modbus.Frame> frames
 record	modbus.Change	modbus.Bank next	bytes response
 record	modbus.Decoder
+record	modbus.Delivery	int client	bytes wire
+record	modbus.Dispatch	int ticket	bytes wire
 record	modbus.Frame	option<int> transaction	int unit_id	bytes pdu
+record	modbus.Gateway
+record	modbus.GatewayStatus	int queued	option<int> active	bool waiting	bool paused	int quiet_us	int remaining_us
+record	modbus.GatewayStep	modbus.Gateway next	option<modbus.Dispatch> send	option<modbus.Delivery> reply	bool discarded
 record	modbus.Query	int code	modbus.Table table	int first	int count	int target	list<int> values
 record	modbus.Reply	int code	option<int> exception	list<int> values
 record	modbus.Serial

@@ -236,6 +236,8 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
             sources.append(ROOT / "core/forms/forms_design.rv")
             sources.append(ROOT / "core/forms/forms_pages.rv")
             sources.append(ROOT / "core/forms/forms_draft.rv")
+        if name == "modbus":
+            sources.append(ROOT / "core/modbus/modbus_gateway.rv")
         if name == "datagrid":
             sources.append(ROOT / "core/datagrid/datagrid_edits.rv")
         if name == "webapp":

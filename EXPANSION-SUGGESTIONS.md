@@ -114,7 +114,7 @@ Use the [board guide](docs/boards.md), [register station](examples/arduino/regis
 | Sleep, wake and watchdog recovery | Put a logger to sleep between readings. Wake it from a timer and a pin, simulate a stalled sensor and report the reset cause on restart. |
 | Physical EEPROM recovery | Cycle power on a board during [settings writes](docs/boards.md#keep-settings-across-restarts). Compare recovery with the byte interruption tests, including brown-out detection and worn cells. |
 | Reusable sensor and display drivers | Put an I²C environmental sensor and SPI display on the same board. Replay delayed acknowledgements, a missing sensor and reconnection using a simulated bus. |
-| Modbus TCP to RTU gateway | Queue two network clients behind one serial link. Match each reply to its transaction, isolate a timed-out station and resume after the required quiet interval. |
+| Modbus over physical RS-485 | Drive the [gateway](examples/iot/line_queue.rv) through a UART with transmitter direction control. Compare final stop bits, turnaround times and late reply handling against a logic analyser trace from a real station. |
 | Persistent MQTT sessions and local buffering | Restart a device during a multi-packet acknowledgement. Recover pending identifiers and queued readings from bounded storage and honor the broker's session state. |
 | Device discovery and flashing from the SDK | Identify a connected board, preview memory use and verify a test image after upload. Refuse a mismatched profile and preserve a diagnostic on disconnect. |
 | Timed CAN bus telemetry | Connect two simulated controllers, decode named signal fields and log dropped frames. Replay the capture through the same dashboard as live input. |

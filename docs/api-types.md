@@ -881,6 +881,26 @@ Opaque state for an RTU receiver. Keep one per serial line.
 
 Use `modbus.Serial next` for the following bytes. The previous packet appears as `option<modbus.Frame> frame` at a separator. The flag `bool discarded` reports a malformed packet at that boundary.
 
+### `modbus.Gateway`
+
+Opaque queue and RTU receiver for one line. Keep one current state and advance it using [the gateway operations](api/modbus.md#share-a-serial-line).
+
+### `modbus.GatewayStatus`
+
+`int queued` excludes the active exchange. `option<int> active` holds its ticket. `bool waiting` means the UART finished transmitting. `bool paused` requires explicit recovery. `int quiet_us` and `int remaining_us` count the outstanding silence and response budgets.
+
+### `modbus.Dispatch`
+
+Send `bytes wire` once on the RTU port. Report completion or failure with `int ticket`. Tickets belong to one gateway lifetime.
+
+### `modbus.Delivery`
+
+Write the entire Modbus TCP message in `bytes wire` to session `int client`.
+
+### `modbus.GatewayStep`
+
+Keep `modbus.Gateway next`. At most one of `option<modbus.Dispatch> send` and `option<modbus.Delivery> reply` contains work. `bool discarded` reports ignored bytes or a rejected serial frame.
+
 ### `mqtt.Kind`
 
 One of `mqtt.Kind::Connect`, `ConnAck`, `Publish`, `PubAck`, `PubRec`, `PubRel`, `PubComp`, `Subscribe`, `SubAck`, `Unsubscribe`, `UnsubAck`, `PingReq`, `PingResp` and `Disconnect`.

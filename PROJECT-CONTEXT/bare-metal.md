@@ -72,6 +72,20 @@ The idle loop runs until timeout. Hardware qualification remains open.
 
 `core/modbus/modbus.rv` implements the PDU checks, four-table simulator, RTU timing and incremental TCP framing. Use the same input corpus through `tests/contracts/stdlib/modbus.rv` on stages 0, 1 and 2. The serial decoder takes silence between characters. `examples/arduino/register_bank.rv` instead samples a wrapping clock at the end of each character, so it adds one character time to both thresholds on a nonempty read.
 
+The host-side `core/modbus/modbus_gateway.rv` uses the same RTU decoder.
+A client number identifies a connection, independent of the transaction ID.
+A dispatch ticket ends at write acknowledgement. A timeout or write
+failure pauses the bus because RTU has no identifier to distinguish a
+late response from the next one. Resume only after device recovery and
+the quiet interval. Exercise this via `build/rustv run examples/iot/line_queue.rv`
+and `python3 tools/contracts.py stdlib.modbus_gateway --stage 2 --cases 256`.
+The example uses local TCP and a simulated serial device.
+
+`make check-arduino-standalone` runs the hosted board recipes with
+`build/standalone-sdk/rustv` and its sibling `rustv-arduino`. Keep both
+drivers in the same kit. The installed command kit has no `rustv1`.
+Run the base `make check-arduino` separately to check the hosted drivers.
+
 The AVR compiler accepts separate aliases for `math` and `modbus`. The only board operation from the latter is `update_crc`. `core/arduino/arduino_avr.rv` emits the reflected 16-bit loop directly. `serial_config` sets the UART frame width, parity and stop bits. `tests/contracts/stdlib/arduino.rv` checks all 24 formats. `make check-arduino` compares serial replies against the desktop codec in `tests/programs/arduino/arduino_qemu.rv`. Save the first reply for `examples/iot/panel_meter.rv`, which also checks pipelined traffic with out-of-order responses. The AVR integration reads the guest instruction count through QMP between requests. Wall time alone can leave a partial frame pending under host load. Check exact character gaps, error flags and wraparound independently with `tests/programs/arduino/arduino_station.rv` in the same target.
 
 ## Board control flow

@@ -87,7 +87,7 @@ COMPILER_SOURCES += core/arduino/arduino.rv core/arduino/arduino_records.rv core
     core/arduino/arduino_control.rv core/arduino/arduino_avr.rv core/arduino/arduino_pins.rv core/arduino/avr_settings.rv
 COMPILER_SOURCES += core/firmware/firmware.rv
 COMPILER_SOURCES += core/source/source.rv
-COMPILER_SOURCES += core/modbus/modbus.rv
+COMPILER_SOURCES += core/modbus/modbus.rv core/modbus/modbus_gateway.rv
 COMPILER_SOURCES += core/mqtt/mqtt.rv
 COMPILER_SOURCES += core/wire/wire.rv
 COMPILER_SOURCES += core/devices/devices.rv

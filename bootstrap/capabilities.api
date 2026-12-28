@@ -2089,6 +2089,14 @@ call	modbus.decoder	FPSWB	-
 call	modbus.exception	FPSWB	-
 call	modbus.feed	FPSWB	-
 call	modbus.finish	FPSWB	-
+call	modbus.gateway	FPSWB	-
+call	modbus.gateway_disconnect	FPSWB	-
+call	modbus.gateway_failed	FPSWB	-
+call	modbus.gateway_queue	FPSWB	-
+call	modbus.gateway_resume	FPSWB	-
+call	modbus.gateway_sent	FPSWB	-
+call	modbus.gateway_status	FPSWB	-
+call	modbus.gateway_step	FPSWB	-
 call	modbus.mask	FPSWB	-
 call	modbus.parse_reply	FPSWB	-
 call	modbus.parse_request	FPSWB	-

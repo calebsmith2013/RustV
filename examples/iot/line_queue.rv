@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Two local TCP clients reuse transaction 42. A simulated RTU station
+// misses its first deadline. The second read must not see its late reply.
+use std modbus as mb;
+use std net;
+
+const WAIT_MS = 15000;
+const TURN = 1750;
+
+// Each end of a loopback connection is owned by the example. No station
+// outside this process is contacted, and the only operation is a read.
+fn pair(net.Listener room) -> result<(net.Connection,net.Connection)> {
+    let client = net.tcp_connect(room.address,WAIT_MS)?;
+    let host = option_ok_or(net.tcp_accept(room,WAIT_MS)?,"missing gateway socket")?;
+    ok((client,host))
+}
+
+// Read one complete Modbus TCP instruction across short reads. Here
+// each client sends a single frame before waiting for its response.
+fn receive_one(net.Connection stream) -> result<mb.Frame> {
+    let mut decoder = mb.decoder();
+    loop {
+        let block = option_ok_or(net.tcp_read(stream,5,WAIT_MS)?,"TCP read timed out")?;
+        if block==b"" { return err("TCP connection closed"); }
+        let batch = mb.feed(decoder,block)?;
+        decoder = batch.next;
+        if list_len(batch.frames)!=0 {
+            mb.finish(decoder)?;
+            return ok(batch.frames[0]);
+        }
+    }
+}
+
+// Route by session first. Let the originating client verify the station,
+// transaction number, function and return values against its own request.
+fn deliver(net.Connection host, net.Connection client, int session, mb.Frame sent,
+    option<mb.Delivery> message) -> result<mb.Reply> {
+    let packet = option_ok_or(message,"missing TCP response")?;
+    if packet.client!=session { return err("reply routed to another session"); }
+    net.tcp_write(host,packet.wire,WAIT_MS)?;
+    mb.confirm(sent,receive_one(client)?)
+}
+
+// Check each physical dispatch before simulating completion at the UART.
+fn transmit(mb.Gateway state, mb.Frame request) -> result<mb.Gateway> {
+    let step = mb.gateway_step(state,TURN,TURN,b"")?;
+    let tx = option_ok_or(step.send,"expected an RTU request")?;
+    if tx.wire!=mb.rtu(request.unit_id,request.pdu)? { return err("wrong station"); }
+    mb.gateway_sent(step.next,tx.ticket)
+}
+
+// Use a measured idle interval for each simulated block. A real bridge
+// must drain or reset the driver before acknowledging timeout recovery.
+fn main() -> result<unit> {
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(room);
+    let (a,first) = pair(room)?;
+    defer net.tcp_close(a);
+    defer net.tcp_close(first);
+    let (b,second) = pair(room)?;
+    defer net.tcp_close(b);
+    defer net.tcp_close(second);
+
+    let read = mb.read(mb.Table::Inputs,0,1)?;
+    let outgoing = mb.tcp(42,7,mb.request(read)?)?;
+    net.tcp_write(a,outgoing,WAIT_MS)?;
+    net.tcp_write(b,outgoing,WAIT_MS)?;
+    let one = receive_one(first)?;
+    let two = receive_one(second)?;
+    let empty = mb.gateway(115200,2,50000)?;
+    let queue = mb.gateway_queue(mb.gateway_queue(empty,1,one)?,2,two)?;
+
+    let pending = transmit(queue,one)?;
+    let timeout = mb.gateway_step(pending,50000,50000,b"")?;
+    let fault = deliver(first,a,1,one,timeout.reply)?;
+    if fault.exception!=some(11) { return err("expected a gateway timeout"); }
+    print("Client 1, transaction 42, station timed out");
+
+    let stale = mb.rtu(7,mb.reply(read,[100])?)?;
+    let late = mb.gateway_step(timeout.next,3000,2000,stale)?;
+    if !late.discarded || is_some(late.reply) { return err("late delivery"); }
+    let drained = mb.gateway_step(late.next,TURN,TURN,b"")?;
+    // Our simulation has delivered every byte from the failed attempt.
+    let cleared = mb.gateway_resume(drained.next)?;
+    let next = transmit(cleared,two)?;
+    let fresh = mb.rtu(7,mb.reply(read,[218])?)?;
+    let input = mb.gateway_step(next,3000,2000,fresh)?;
+    let complete = mb.gateway_step(input.next,TURN,TURN,b"")?;
+    let result = deliver(second,b,2,two,complete.reply)?;
+    if result.values!=[218] { return err("wrong reading"); }
+    let value = result.values[0];
+    print(f"Client 2, transaction 42, reading {value}");
+    ok(())
+}

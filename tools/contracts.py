@@ -85,6 +85,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.json_roundtrip": ("json",),
     "stdlib.math_bytes": ("math",),
     "stdlib.math_f32": ("math",),
+    "stdlib.modbus_gateway": ("modbus",),
     "stdlib.mqtt_session": ("mqtt",),
     "stdlib.mssql": ("mssql", "net"),
     "stdlib.parquet_nested": ("parquet",),

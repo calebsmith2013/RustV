@@ -476,6 +476,9 @@ fn compile_imports(
                 inputs.push((Path::new("core/uefi/uefi_fault.rv"), include_str!("../core/uefi/uefi_fault.rv")));
                 inputs.push((Path::new("core/uefi/uefi_link.rv"), include_str!("../core/uefi/uefi_link.rv")));
             }
+            if name == "modbus" {
+                inputs.push((Path::new("core/modbus/modbus_gateway.rv"), include_str!("../core/modbus/modbus_gateway.rv")));
+            }
             if name == "forms" {
                 inputs.push((Path::new("core/forms/forms_review.rv"), include_str!("../core/forms/forms_review.rv")));
                 inputs.push((Path::new("core/forms/forms_design.rv"), include_str!("../core/forms/forms_design.rv")));

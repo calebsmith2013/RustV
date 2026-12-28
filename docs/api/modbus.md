@@ -1,6 +1,6 @@
 # Read sensors and simulate devices with Modbus
 
-Use `std modbus` to work with the [Modbus application protocol](https://www.modbus.org/docs/Modbus_Application_Protocol_V1_1b3.pdf). A protocol data unit (PDU) starts with the function byte. Use the same PDU on a serial line with RTU framing or a TCP stream with a transaction identifier. You can run every example here with no board or network. [Panel Meter](../boards.md#follow-the-station-on-a-desktop) demonstrates a loopback exchange and reads captured RTU replies.
+Use `std modbus` to work with the [Modbus application protocol](https://www.modbus.org/file/secure/modbusprotocolspecification.pdf). A protocol data unit (PDU) starts with the function byte. Use the same PDU on a serial line with RTU framing or a TCP stream with a transaction identifier. You can run every example here with no board or network. [Panel Meter](../boards.md#follow-the-station-on-a-desktop) demonstrates a loopback exchange and reads captured RTU replies.
 
 ## Sample a register bank
 
@@ -261,3 +261,150 @@ Initialize an RTU receiver for a positive baud rate. Through 19,200 baud, use th
 ### `modbus.receive`
 
 Report the preceding idle interval and one contiguous block. A separator closes the previous frame before accepting any new bytes. An excessive pause within a frame, overflow or corrupt packet sets `discarded` at the next separator. Continue with `next` to receive a fresh frame.
+
+## Share a serial line
+
+Use one gateway for one half-duplex RTU line. Give each TCP connection
+a distinct positive number and its own [decoder](#read-a-tcp-stream).
+Two connections can choose the same transaction number. A response goes
+back to the session that queued the request.
+
+This example simulates two sessions reading the same register. The
+first device reply arrives too late. Only the second reading is usable.
+Run [Line Queue](../../examples/iot/line_queue.rv) to try it over TCP
+on your own computer.
+
+```rustv playground
+use std modbus as m;
+
+fn main() -> result<unit> {
+    let start = m.gateway(115200,2,50000)?;
+    let q = m.read(m.Table::Inputs,0,1)?;
+    let packet = m.parse_tcp(m.tcp(42,7,m.request(q)?)?)?;
+    let queued = m.gateway_queue(m.gateway_queue(start,1,packet)?,2,packet)?;
+    let first = m.gateway_step(queued,1750,1750,b"")?;
+    let dispatch = option_ok_or(first.send,"first request still queued")?;
+    let sent = m.gateway_sent(first.next,dispatch.ticket)?;
+    let timeout = m.gateway_step(sent,50000,50000,b"")?;
+    if let some(fault) = timeout.reply { print(f"Timeout for client {fault.client}"); }
+
+    let late = m.rtu(7,m.reply(q,[100])?)?;
+    let dropped = m.gateway_step(timeout.next,3000,2000,late)?;
+    let drained = m.gateway_step(dropped.next,1750,1750,b"")?;
+    // The simulated device has finished sending the earlier reply.
+    let ready = m.gateway_resume(drained.next)?;
+    let next = m.gateway_step(ready,0,0,b"")?;
+    let tx = option_ok_or(next.send,"no dispatch")?;
+    let active = m.gateway_sent(next.next,tx.ticket)?;
+    let fresh = m.rtu(7,m.reply(q,[218])?)?;
+    let read = m.gateway_step(active,3000,2000,fresh)?;
+    let end = m.gateway_step(read.next,1750,1750,b"")?;
+    let data = option_ok_or(end.reply,"missing response")?;
+    let answer = m.confirm(packet,m.parse_tcp(data.wire)?)?;
+    let value = answer.values[0];
+    print(f"Client {data.client} read {value}");
+    let idle = m.gateway_status(end.next);
+    if idle.queued!=0 || idle.paused { return err("unexpected queue state"); }
+    ok(())
+}
+```
+
+```text
+Timeout for client 1
+Client 2 read 218
+```
+
+### `modbus.gateway`
+
+Pass the baud rate, number of outstanding requests (1 through 256)
+and response timeout in microseconds. Capacity includes the active
+request. The timeout must exceed two [frame separators](#separate-frames-using-silence).
+The gateway starts idle and requires one separator before transmitting.
+Keep the newest state under one owner throughout a session.
+
+### `modbus.gateway_queue`
+
+Supply a nonzero connection ID and a checked TCP frame. The station must
+be 1 through 247 and the transaction must fit 16 bits. Broadcasts, invalid
+requests, duplicate pending IDs within a connection and a full queue
+return an error. Restrict access to stations and writable registers in
+the application before queueing any operation.
+
+### `modbus.gateway_step`
+
+Pass elapsed microseconds since the previous observation, the idle portion
+immediately before the input and one contiguous block of received bytes.
+Idle time cannot exceed elapsed time. With no bytes, supply equal times.
+A zero-time empty observation can pick up the next queued request after
+a completed reply. Always advance to `next` before handling the output.
+
+A `send` contains one RTU frame. A `reply` contains a complete TCP frame.
+No call emits both. Each reply must match its unit and original request.
+Noise, local echo and malformed frames never renew the response budget.
+A reply needs a closing separator before the deadline. Expiry wins at
+the exact boundary and returns exception `0x0b` to a connected client.
+
+### `modbus.gateway_sent`
+
+Report the active ticket once the last bit has left the transmitter.
+Measure elapsed time from that instant for the next observation. A
+transmit in progress has no response timeout, so the adapter must impose
+its own write deadline. Use `gateway_failed` if it expires.
+
+## Recover after a disconnect
+
+A TCP client may disconnect while the adapter is transmitting.
+Recover the line if the write fails, even when no client remains.
+
+```rustv playground
+use std modbus as m;
+
+fn main() -> result<unit> {
+    let line = m.gateway(9600,4,100000)?;
+    let request = m.parse_tcp(m.tcp(12,3,m.request(m.read(m.Table::Holding,0,1)?)?)?)?;
+    let waiting = m.gateway_queue(line,8,request)?;
+    let issue = m.gateway_step(waiting,4011,4011,b"")?;
+    let tx = option_ok_or(issue.send,"missing request")?;
+    let closed = m.gateway_disconnect(issue.next,8);
+    let lost = m.gateway_failed(closed,tx.ticket)?;
+    if is_some(lost.reply) { return err("disconnected client"); }
+    let paused = m.gateway_status(lost.next).paused;
+    print(f"Paused until recovery: {paused}");
+    // Simulate a port reset and a full silent interval.
+    let silent = m.gateway_step(lost.next,4011,4011,b"")?;
+    let ready = m.gateway_resume(silent.next)?;
+    if m.gateway_status(ready).paused { return err("still paused"); }
+    ok(())
+}
+```
+
+```text
+Paused until recovery: true
+```
+
+### `modbus.gateway_failed`
+
+Report an unavailable port or an incomplete write by ticket. A connected
+client receives exception `0x0a`. The gateway pauses even if only part of
+the request was written. It never automatically repeats a write.
+
+### `modbus.gateway_disconnect`
+
+Drop the session's queued requests. Its active exchange retains ownership
+of the line until completion or failure, with no client delivery.
+
+### `modbus.gateway_resume`
+
+A timeout or transport failure stops all dispatch. Drain or reset the
+adapter and establish that no earlier response can still arrive. Keep
+feeding observations to `gateway_step`. Every new byte restarts the
+quiet timer. Resume only after confirming recovery and observing a full
+separator. RTU carries no TCP transaction ID, so a silent interval alone
+cannot distinguish a late response from the next one.
+
+### `modbus.gateway_status`
+
+Read the queue length, current ticket and the remaining quiet and
+response intervals in microseconds. Use `waiting` to distinguish a
+transmission in progress from a station that owes a reply. A paused
+line can still accept requests within its capacity.

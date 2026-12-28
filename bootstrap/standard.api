@@ -2129,6 +2129,14 @@ modbus	decoder	modbus.Decoder
 modbus	exception	result<bytes>	int	int
 modbus	feed	result<modbus.Batch>	modbus.Decoder	bytes
 modbus	finish	result<unit>	modbus.Decoder
+modbus	gateway	result<modbus.Gateway>	int	int	int
+modbus	gateway_disconnect	modbus.Gateway	modbus.Gateway	int
+modbus	gateway_failed	result<modbus.GatewayStep>	modbus.Gateway	int
+modbus	gateway_queue	result<modbus.Gateway>	modbus.Gateway	int	modbus.Frame
+modbus	gateway_resume	result<modbus.Gateway>	modbus.Gateway
+modbus	gateway_sent	result<modbus.Gateway>	modbus.Gateway	int
+modbus	gateway_status	modbus.GatewayStatus	modbus.Gateway
+modbus	gateway_step	result<modbus.GatewayStep>	modbus.Gateway	int	int	bytes
 modbus	mask	result<modbus.Query>	int	int	int
 modbus	parse_reply	result<modbus.Reply>	modbus.Query	bytes
 modbus	parse_request	result<modbus.Query, int>	bytes

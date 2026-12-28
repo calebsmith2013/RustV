@@ -14,6 +14,23 @@ build/rustv-arduino uno examples/arduino/blink.rv build/blink.hex
 
 In an installed SDK, use the included [command source](../examples/arduino/compile.rv) with `rustv run examples/arduino/compile.rv -- uno examples/arduino/blink.rv blink.hex`. A `.hex` destination receives Intel HEX. A `.bin` destination receives raw flash bytes starting at address zero. The compiler reports the required memory and publishes the output only after successful compilation. No AVR C compiler or assembler is needed.
 
+### Build without Cargo
+
+The command kit includes the board compiler's libraries. Build the
+tool once and keep it alongside the other command tools.
+
+```sh
+make compiler-arduino-standalone
+build/standalone-sdk/rustv-arduino uno --pins examples/arduino/blink.rv
+build/standalone-sdk/rustv-arduino uno examples/arduino/blink.rv build/blink.hex
+```
+
+`make check-arduino-standalone` runs the same board tests as
+`make check-arduino`, including AVR emulation. On Linux install GNU
+`timeout` and `qemu-system-avr` for the emulator checks. The compiler
+itself needs neither. See [Line Queue](api/modbus.md#share-a-serial-line)
+to route several TCP clients to a serial station from a host application.
+
 ## Review wiring before a build
 
 Run `--pins` immediately after the board name. Omit the output file.
