@@ -453,6 +453,11 @@ assertion or early error fails the case.
 | Two ordered rectangles and one point on a 5 × 5 grid | 32,400 | For each rectangle, x and y run from 0 through 2 and width and height from 1 through 2. `layout.contains` agrees with painted pixels. `layout.hit` selects the last painted rectangle. |
 | One interior character in a header name or value for a client or server | 512 | `http.set_header` and `http.with_header` apply the field rules at that position for all 128 ASCII characters. No request leaves the process. |
 
+Each generated Modbus trial also checks a legal pair against zero and
+out-of-range values for each field. The HTTP trial builds a new request
+and reply with the input number and checks both ASCII and non-ASCII
+characters locally.
+
 The loops run before the generated inputs, including on a replay.
 Changing `--cases` affects only the generated trials. The verifier requires
 the current source files, all four reviews, a complete passing suite and a

@@ -3380,6 +3380,12 @@ math suites plus `stdlib.metric_adapters` and `stdlib.unix_host` because
 both adapters also have named checks for bit counts.
 `test_lab_module_verification` checks module boundaries, omitted suites,
 duplicate suites and inconsistent counts.
+Run `python3 tools/contracts.py stdlib.finite --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1200`.
+Use a returned Modbus buffer for the SDK length check. On a local,
+`compiler/reads.rv` can lower `bytes.len` to a borrowed read. Build the
+request and reply inside the header trials too. All eleven references
+should have a measured hit in the case that names them.
+
 Keep the four loop bounds in `tests/contracts/stdlib/finite.rv` and
 `tools/test_lab/domains.rv` together. The latter lists the exact reviewed
 targets, so a missing checklist row cannot lower the required count.
