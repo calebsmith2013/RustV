@@ -153,6 +153,17 @@ Security	kernel.fault	test_kernel_pages_fault_layout	kernel.native.x64_interrupt
 Limits	stdlib.uefi	test_uefi_table_bounds	uefi.link_faults	Check table sizes in a fault-enabled firmware image
 Input	stdlib.firmware	test_firmware_bad_extents	firmware.image firmware.pages	Check invalid image extents before page generation
 Input	stdlib.firmware	test_firmware_uf2_fields	firmware.read_uf2	Check UF2 block fields before accepting an image
+Limits	stdlib.arduino	test_arduino_pins	arduino.profile arduino.pin arduino.serial	Check PWM pin sets, port limits and exact UART divisors for four boards
+Integrity	stdlib.arduino	test_arduino_reset_and_stack	arduino.compile	Decode reset stack bytes and check return addresses for one to eight nested calls
+Input	stdlib.arduino	test_arduino_diagnostics	arduino.compile	Locate an oversized u16 literal on its source line and accept its in-range value
+Limits	stdlib.arduino	test_arduino_sampling	arduino.compile	Size a compiled ADC program and reject the first missing channel on each board
+Integrity	stdlib.arduino	test_arduino_interrupt_clock	arduino.compile	Check the compare interrupt vector and reject PWM conflicts with Timer1
+Integrity	stdlib.arduino	test_arduino_math_imports	arduino.compile	Compare imported wrapping arithmetic to native operators and reject missing imports
+Limits	stdlib.arduino	test_arduino_array_diagnostics	arduino.compile	Compare the last writable slot with an index past the array
+Limits	stdlib.arduino	test_arduino_state_ram	arduino.profile arduino.compile	Count the storage used by retained and rebuilt state alongside the return stack
+Input	stdlib.arduino	test_arduino_state_types	arduino.compile	Distinguish matching records from lookalikes and invalid field types
+Integrity	stdlib.arduino	test_arduino_uart_format	arduino.compile	Read back UART framing and baud registers and reject extra fields
+Input	stdlib.arduino	test_arduino_protocol_imports	arduino.compile	Compile reordered imports and reject a byte argument of the wrong type
 Limits	stdlib.arduino	test_arduino_flash_and_ram	arduino.compile	Check flash and RAM budgets for board programs
 Input	stdlib.arduino	test_arduino_bus_checks	arduino.compile	Validate board bus configuration before emission
 Limits	stdlib.arduino	test_arduino_uart_limits	arduino.serial	Check UART parameter bounds

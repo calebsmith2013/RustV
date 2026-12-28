@@ -1189,6 +1189,11 @@ Check both attribution and fallback with `python3 tests/contract_runner.py`.
 In `tests/contracts/stdlib/arduino.rv`, a full token buffer still
 reaches syntax checking. One extra token must hit the size limit
 first. Replay 0, 1 and 2 for the expensive boundary checks.
+Run `python3 tools/contracts.py stdlib.arduino --stage 2 --seed 1643137 --cases 256 --sdk-coverage --timeout 1800`.
+In `test_arduino_reset_and_stack`, count the initial cycle call in
+addition to each generated nested call. Mega2560 stores three bytes
+per return address. The smaller boards store two. Decode both stack
+pointer bytes before comparing the high and low register writes.
 The test interpreter in `arduino_math.rv` handles SBRC followed
 by LDI for a status bit and COM for a byte complement. Check the
 data register read count as well as the returned value.

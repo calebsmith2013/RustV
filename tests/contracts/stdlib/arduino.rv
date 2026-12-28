@@ -40,7 +40,27 @@ fn test_arduino_pins() -> result<unit> {
         a.profile(a.Board::Nano).analog != 8 || a.profile(a.Board::Duemilanove168).ram != 1024 {
         return err("pin mapping");
     }
-    ok(())
+    trials(|n| {
+        let target = [a.Board::Uno,a.Board::Nano,a.Board::Duemilanove168,a.Board::Mega2560][n%4];
+        let width = if target == a.Board::Mega2560 { 70 } else { 20 };
+        let number = draw(n,0)%width;
+        let pad = a.pin(target,number)?;
+        let pwm = if target == a.Board::Mega2560 {
+            (number >= 2 && number <= 13) || (number >= 44 && number <= 46)
+        } else {
+            number == 3 || number == 5 || number == 6 || number == 9 || number == 10 || number == 11
+        };
+        test.equal(pad.pwm,pwm);
+        test.equal(a.profile(target).digital,width);
+        test.expect(is_err(a.pin(target,width+draw(n,1)%64)),"pin beyond port table");
+        // At 16 MHz these whole divisors have no baud error.
+        let factor = 1 << (draw(n,2)%7);
+        let rate = 2000000/factor;
+        let uart = a.serial(target,rate)?;
+        test.equal(uart.actual,rate);
+        test.equal((1+uart.divider)*(if uart.double_speed { 8 } else { 16 }),8*factor);
+        ok(())
+    })
 }
 
 fn test_arduino_reset_and_stack() -> result<unit> {
@@ -64,7 +84,24 @@ fn test_arduino_reset_and_stack() -> result<unit> {
     if result.stack != 10 || result.static_ram != 8 {
         return err(f"nested argument peak {result.stack} and storage {result.static_ram}");
     }
-    ok(())
+    trials(|n| {
+        let target = [a.Board::Uno,a.Board::Nano,a.Board::Duemilanove168,a.Board::Mega2560][n%4];
+        let depth = 1+draw(n,0)%8;
+        let mut chain = "fn step0() {} ";
+        for i in 1..depth {
+            chain += f"fn step{i}() " + "{ " + f"step{i-1}();" + " } ";
+        }
+        let entry = "fn setup() {} fn cycle() { " + f"step{depth-1}();" + " }";
+        let image = a.compile(target,chain+entry)?;
+        let address = if target == a.Board::Mega2560 { 3 } else { 2 };
+        test.equal(image.static_ram,0);
+        test.equal(image.stack,(depth+1)*address);
+        let high = [8,8,4,33][n%4];
+        test.equal(image.flash[2],high%16);
+        test.equal(image.flash[3],224+high/16);
+        test.equal(image.flash[4..10],hex"0ebf0fef0dbf");
+        ok(())
+    })
 }
 
 fn test_arduino_diagnostics() -> result<unit> {
@@ -92,7 +129,17 @@ fn test_arduino_diagnostics() -> result<unit> {
     }
     let deep = "let n = " + text.repeat("(", 44) + "1u16" + text.repeat(")", 44) + ";";
     if is_ok(a.compile(a.Board::Uno, header + deep + "}")) { return err("expression limit"); }
-    ok(())
+    trials(|n| {
+        let line = 1+draw(n,0)%32;
+        let start = header+text.repeat("\n",line-1);
+        let literal = 65536+draw(n,1)%65536;
+        let bad = start+f"let level = {literal}u16;"+"}";
+        let err(message) = a.compile(a.Board::Uno,bad) else { return err("wide u16 accepted"); };
+        test.expect(text.starts_with(message,f"{line+1}:"),"invalid literal line");
+        let accepted = start+f"let level = {literal-65536}u16;"+"}";
+        test.equal(a.compile(a.Board::Uno,accepted)?.static_ram,2);
+        ok(())
+    })
 }
 
 fn test_arduino_flash_and_ram() -> result<unit> {
@@ -194,7 +241,18 @@ fn test_arduino_sampling() -> result<unit> {
         is_ok(a.compile(a.Board::Uno, code)) || buf.len(output.flash) == 0 {
         return err("sampling program resources");
     }
-    ok(())
+    trials(|n| {
+        let target = [a.Board::Uno,a.Board::Nano,a.Board::Duemilanove168,a.Board::Mega2560][n%4];
+        let channels = [6,8,6,16][n%4];
+        let ch = draw(n,0)%channels;
+        let start = "host fn analog_read(int c) -> u16; fn setup() {} fn cycle() { let value = analog_read(";
+        let end = "); }";
+        let sample = a.compile(target,start+int_text(ch)+end)?;
+        test.equal(sample.static_ram,2);
+        test.expect(buf.len(sample.flash) > 26 && buf.len(sample.flash)%2 == 0,"ADC image size");
+        test.expect(is_err(a.compile(target,start+int_text(channels)+end)),"missing ADC channel");
+        ok(())
+    })
 }
 
 // Compare the two-speed search to every divider representable by UBRR.
@@ -392,7 +450,22 @@ fn test_arduino_interrupt_clock() -> result<unit> {
     let full = "fn setup() { let a = array[0u16; 1020]; } fn cycle() {}";
     let _ = a.compile(a.Board::Uno,full)?;
     if is_ok(a.compile(a.Board::Uno,timer+full)) { return err("interrupt stack exceeds SRAM"); }
-    ok(())
+    trials(|n| {
+        let target = [a.Board::Uno,a.Board::Nano,a.Board::Duemilanove168,a.Board::Mega2560][n%4];
+        let large = target == a.Board::Mega2560;
+        let duty = draw(n,0)%256;
+        let channel = (if large { 11 } else { 9 })+draw(n,1)%2;
+        let body = pwm+"fn setup() {} fn cycle() { "+f"analog_write({channel},{duty}u16);"+" }";
+        let _ = a.compile(target,body)?;
+        test.expect(is_err(a.compile(target,timer+body)),"Timer1 in use");
+        let free = pwm+"fn setup() {} fn cycle() { "+f"analog_write(3,{duty}u16);"+" }";
+        let image = a.compile(target,timer+free)?.flash;
+        let tick = if large { 17 } else { 11 };
+        let end = if large { 57 } else { 26 };
+        test.equal(encoding.read_uint_le(image,4*tick+2,2),some(2*end));
+        test.expect(buf.contains_window(image,6,hex"0ae000938100"),"timer prescaler");
+        ok(())
+    })
 }
 
 fn test_arduino_math_imports() -> result<unit> {
@@ -417,7 +490,20 @@ fn test_arduino_math_imports() -> result<unit> {
     let wrapped = a.compile(a.Board::Uno,"use std math; "+code)?;
     let direct = a.compile(a.Board::Uno,"fn setup() { let t = 0u16-1u16; } fn cycle() {}")?;
     if wrapped != direct { return err("unexpected wrapping overhead"); }
-    ok(())
+    trials(|n| {
+        let left = draw(n,0)%65536;
+        let right = draw(n,1)%65536;
+        let op = ["wrapping_add","wrapping_sub","wrapping_mul"][n%3];
+        let sign = ["+","-","*"][n%3];
+        let start = "fn setup() { let value = ";
+        let end = "; } fn cycle() {}";
+        let imported = start+f"m.{op}({left}u16,{right}u16)"+end;
+        let plain = start+f"{left}u16{sign}{right}u16"+end;
+        let compiled = a.compile(a.Board::Uno,"use std math as m; "+imported)?;
+        test.equal(compiled,a.compile(a.Board::Uno,plain)?);
+        test.expect(is_err(a.compile(a.Board::Uno,imported)),"math alias required");
+        ok(())
+    })
 }
 
 fn test_arduino_generated_peripherals() -> result<unit> {
@@ -556,7 +642,16 @@ fn test_arduino_array_diagnostics() -> result<unit> {
     let empty = "fn zero(array<bool, 0> data) -> int { array_len(data) } " +
         "fn cycle() {} fn setup() { let z = array<bool, 0>[]; let x: int = zero(z); }";
     test.equal(a.compile(a.Board::Uno, empty)?.static_ram, 2);
-    ok(())
+    trials(|n| {
+        let width = 1+draw(n,0)%64;
+        let start = "fn cycle() {} fn setup() { "+f"let mut data = array[0u16; {width}]; data[";
+        let end = "] = 1u16; }";
+        let good = start+int_text(width-1)+end;
+        test.equal(a.compile(a.Board::Uno,good)?.static_ram,2*width);
+        let bad = start+int_text(width+draw(n,1)%32)+end;
+        test.expect(is_err(a.compile(a.Board::Uno,bad)),"write beyond array");
+        ok(())
+    })
 }
 
 // Decode the unsigned bound loaded into r19:r18 before CP/CPC. A direct
@@ -644,7 +739,17 @@ fn test_arduino_state_ram() -> result<unit> {
             "fn cycle(u16 v) -> u16 { v } fn setup() -> u16 { 7u16 }"
         ] { test.equal(a.compile(board,program)?.static_ram,2); }
     }
-    ok(())
+    trials(|n| {
+        let target = [a.Board::Uno,a.Board::Nano,a.Board::Duemilanove168,a.Board::Mega2560][n%4];
+        let size = 1+draw(n,0)%240;
+        let bytes_per_item = if n%8 < 4 { 2 } else { 4 };
+        let replace = if bytes_per_item == 2 { "" } else { "s = State(s.history,!s.active);" };
+        let image = a.compile(target,arduino_record_sample(size,replace))?;
+        test.equal(image.static_ram,bytes_per_item*(size+1));
+        test.equal(image.stack,if target == a.Board::Mega2560 { 3 } else { 2 });
+        test.expect(image.static_ram+image.stack <= a.profile(target).ram,"state exceeds SRAM");
+        ok(())
+    })
 }
 
 fn test_arduino_state_types() -> result<unit> {
@@ -679,7 +784,15 @@ fn test_arduino_state_types() -> result<unit> {
         "copy struct Bad(text a);", "copy struct Bad(array<bool,1> a, int a);",
         "copy struct Wide(" + text_join([for i in 0..65 { f"int p{i}" }],",") + ");"
     ] { if is_ok(a.compile(board,fields+decl+setup+cycle)) { return err(f"accepted {decl}"); } }
-    ok(())
+    trials(|n| {
+        let value = n%65536;
+        let ctor = f"({value}u16,{65535-value}u16)";
+        let good = a.compile(board,prefix+"Pair"+ctor+" }")?;
+        test.expect(good.static_ram >= 4 && good.static_ram%2 == 0,"state storage");
+        let bad = if draw(n,0)%2 == 0 { "Other"+ctor } else { f"Pair({value}u16,true)" };
+        test.expect(is_err(a.compile(board,prefix+bad+" }")),"state constructor type");
+        ok(())
+    })
 }
 
 fn test_arduino_state_arrays() -> result<unit> {
@@ -727,7 +840,20 @@ fn test_arduino_uart_format() -> result<unit> {
     }
     let old = "host fn serial_begin(int baud); fn setup() { serial_begin(9600); } fn cycle() {}";
     test.equal(a.compile(a.Board::Uno,old)?,a.compile(a.Board::Uno,head+"8N1"+tail)?);
-    ok(())
+    trials(|n| {
+        let target = [a.Board::Uno,a.Board::Nano,a.Board::Duemilanove168,a.Board::Mega2560][n%4];
+        let data_bits = 5+draw(n,0)%4;
+        let (parity_mark,bits) = [("N",0),("E",32),("O",48)][draw(n,1)%3];
+        let stops = 1+draw(n,2)%2;
+        let rate = [9600,19200,38400][draw(n,3)%3];
+        let format = f"{data_bits}{parity_mark}{stops}";
+        let start = "host fn serial_config(int baud,text format); fn setup() { serial_config("+int_text(rate)+",\"";
+        let image = a.compile(target,start+format+tail)?.flash;
+        test.equal(arduino_register(image,0xc2)?,bits+8*(stops-1)+2*(data_bits-5));
+        test.equal(arduino_register(image,0xc4)?,1000000/rate-1);
+        test.expect(is_err(a.compile(target,start+format+"1"+tail)),"extra UART field");
+        ok(())
+    })
 }
 
 fn test_arduino_protocol_imports() -> result<unit> {
@@ -744,7 +870,20 @@ fn test_arduino_protocol_imports() -> result<unit> {
         let source = x+y+"fn setup() { let n = "+expr+"; } fn cycle() {}";
         test.expect(is_err(a.compile(a.Board::Uno,source)),"unexpected protocol signature");
     }
-    ok(())
+    trials(|n| {
+        let target = [a.Board::Uno,a.Board::Nano,a.Board::Duemilanove168,a.Board::Mega2560][n%4];
+        let crc = n%65536;
+        let octet = draw(n,0)%256;
+        let start = "fn setup() { let check = ";
+        let end = "; } fn cycle() {}";
+        let call = start+f"b.update_crc({crc}u16,m.wrapping_sub({octet}u16,1u16))"+end;
+        let output = a.compile(target,x+y+call)?;
+        test.equal(output,a.compile(target,y+x+call)?);
+        test.equal(output.static_ram,2);
+        let wrong = start+f"b.update_crc({crc}u16,{octet})"+end;
+        test.expect(is_err(a.compile(target,x+y+wrong)),"wrong octet type");
+        ok(())
+    })
 }
 
 fn test_arduino_generated_formats() -> result<unit> {

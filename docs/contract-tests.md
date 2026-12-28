@@ -3594,6 +3594,13 @@ divisors, double speed and frame format in five register writes. The
 sketches with two nested `update_crc` calls. It compares the final word
 with a bit-by-bit computation using the low byte of each operand.
 
+Run `python3 tools/contracts.py stdlib.arduino --stage 2 --from-input 0 --cases 4`
+to include all four targets. Generated sketches vary call depth, ADC
+channel, array length, UART format and state size. Tests read the reset
+sequence and compare the reported stack size to the call chain. Another
+sketch checks that enabling the timer clock rejects conflicting PWM pins
+and still allows a pin on a different timer.
+
 ### Check settings after an interrupted write
 
 ```sh
