@@ -2511,6 +2511,15 @@ Keep the visit counts and order assertions. A correct answer alone can
 hide reads beyond the first hit or past the search budget. Only the
 bounded callback fixture uses `MAX_INT` for the search depth.
 
+Run `python3 tools/contracts.py compiler.project_manifest compiler.project_fields --stage 2 --cases 256 --seed 1643137 --measure-stdlib --timeout 1800`
+to measure both halves of the manifest protocol. In
+`tests/contracts/compiler/project_manifest.rv` keep the generated
+field failures inside `trials`. A malformed field has to pass the
+outer table checks before it exercises the error return in its own
+reader. Check workspace order and dependency sort order separately.
+The tree fixture starts after TOML parsing. Use
+`python3 tests/compiler/projects.py` for project files on disk.
+
 Keep `test_program_final_field` and `test_program_job_limits` in
 `tests/contracts/compiler/portable_packs.rv` alongside the generated
 manifest and selection tests. Verify the value delivered at the final

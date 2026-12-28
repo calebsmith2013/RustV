@@ -5767,6 +5767,15 @@ the first match even with the largest budget. They also truncate both
 test filename suffixes at every byte and check the 96-byte project name
 limit with a mix of ASCII and Unicode characters.
 
+Run `python3 tools/contracts.py compiler.project_manifest compiler.project_fields --stage 2 --cases 256 --measure-stdlib --timeout 1800`
+to check both ends of the manifest protocol. The [manifest tests](../tests/contracts/compiler/project_manifest.rv)
+start with the tree produced by the TOML reader. They check that a
+parent precedes its children, that workspace members keep their order
+up to 256 entries, and that dependencies appear in name order. They
+also check which field the compiler identifies when it rejects an empty
+or malformed value. A separate set of tests checks how the resulting
+byte stream is read back.
+
 ## Check runtime selection
 
 ```sh

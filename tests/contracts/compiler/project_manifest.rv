@@ -103,3 +103,214 @@ fn test_project_manifest_workspace() -> result<unit> {
     }
     ok(())
 }
+
+fn test_manifest_tree_limits() -> result<unit> {
+    let root = manifest_table(0,"");
+    trials(|n| {
+        let count = 2+n%9;
+        let mut nodes = [root];
+        for i in 1..count {
+            push(nodes,manifest_table(i-1,"level"+int_text(i)));
+        }
+        let tree = manifest_tree(nodes)?;
+        test.equal(list_len(tree.children),count);
+        for i in 1..count {
+            test.equal(tree.children[i-1],[i]);
+            test.equal(_manifest_key(tree,i-1,"level"+int_text(i)),some(i));
+        }
+        test.equal(tree.children[count-1],[]);
+        test.equal(_manifest_key(tree,count-1,"missing"),none());
+        for bad in [count,count+1,MAX_INT] {
+            let broken = [root,manifest_table(0,"package"),manifest_table(bad,"name")];
+            let err(reason) = manifest_tree(broken) else { return err("accepted forward parent"); };
+            test.equal(reason,"invalid manifest node order");
+        }
+        test.expect(is_err(manifest_tree([])) && is_err(manifest_tree([manifest_array(0,"")])),"non-table root");
+        let first = "a"+int_text(n);
+        let keys = manifest_tree([root,manifest_table(0,"z"),manifest_table(0,first),
+            manifest_table(0,"y"),manifest_table(0,"package")])?;
+        test.equal(_manifest_fields(keys,0,["package","dependencies"],"manifest",manifest_quote),
+            err("unknown manifest key \""+first+"\". Expected package, dependencies"));
+        test.equal(_manifest_fields(keys,0,["z","y",first,"package"],"manifest",manifest_quote),ok(()));
+        test.equal(_manifest_stream([]),"");
+        test.equal(_manifest_stream(["name",first]),"name\0"+first+"\0");
+        ok(())
+    })
+}
+
+fn test_manifest_path_limits() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let name = "x-"+utf8.repeat("a",94-utf8.byte_len(id))+id;
+        test.expect(_manifest_name(name) && !_manifest_name(name+"a"),"96-byte name limit");
+        for bad in ["","-"+id,"雪"+id,"_"+id+"!"] {
+            test.expect(!_manifest_name(bad),"invalid manifest name");
+        }
+        let leaf = "雪 "+id+".rv";
+        let field = manifest_value(0,"",leaf);
+        test.equal(_manifest_string(field,"entry")?,leaf);
+        for item in [manifest_array(0,""),manifest_value(0,"",""),
+                manifest_value(0,"",leaf+"\0"),manifest_value(0,"","\n"+leaf)] {
+            test.equal(_manifest_string(item,"file"),err("file must be a nonempty string without control characters"));
+            test.expect(is_err(_manifest_source(item,"file",".rv")),"invalid source string");
+        }
+        for path in ["dir/"+leaf,"dir/./"+leaf,"dir//"+leaf] {
+            test.expect(_manifest_relative(path),"source relative");
+            test.equal(_manifest_source(manifest_value(0,"",path),"file",".rv")?,path);
+            test.equal(_manifest_parts(path),path=="dir/"+leaf);
+        }
+        for bad in ["./"+leaf,"../"+leaf,"sub/../"+leaf,"/"+leaf,
+                "C:"+leaf,"a\\"+leaf,leaf+".bak"] {
+            test.equal(_manifest_source(manifest_value(0,"",bad),"file",".rv"),
+                       err("file needs a relative .rv file inside this project"));
+        }
+        test.expect(!_manifest_relative("/"+id) && !_manifest_relative("D:"+id) &&
+                    !_manifest_relative("x\\"+id),"absolute or nonportable paths");
+        test.expect(!_manifest_parts(id+"/") && !_manifest_parts("../"+id),"empty or parent component");
+        ok(())
+    })
+}
+
+fn test_manifest_workspace_limits() -> result<unit> {
+    let root = manifest_table(0,"");
+    let ws = manifest_table(0,"workspace");
+    let group = manifest_array(1,"members");
+    let limit = "workspace.members must list between 1 and 256 directories";
+    trials(|n| {
+        let leaf = "雪"+int_text(n);
+        let count = [1,2,255,256,257][n%5];
+        let mut nodes = [root,ws,group];
+        let mut expected = list<text>();
+        for i in 0..count {
+            let name = leaf+"/lib"+int_text(count-i);
+            push(nodes,manifest_value(2,"",name));
+            push(expected,"member");
+            push(expected,name);
+        }
+        let tree = manifest_tree(nodes)?;
+        if count<=256 {
+            test.equal(_manifest_members(tree,1,manifest_quote)?,expected);
+            test.equal(project_manifest(tree,manifest_quote)?,text_join(expected,"\0")+"\0");
+        } else {
+            test.equal(_manifest_members(tree,1,manifest_quote),err(limit));
+            test.equal(project_manifest(tree,manifest_quote),err(limit));
+        }
+        for item in [manifest_array(1,"members"),manifest_value(1,"members",leaf)] {
+            let bad = manifest_tree([root,ws,item])?;
+            test.equal(project_manifest(bad,manifest_quote),err(limit));
+        }
+        for path in [leaf+"/",leaf+"/../other","/"+leaf] {
+            let bad = manifest_tree([root,ws,group,manifest_value(2,"",path)])?;
+            test.equal(_manifest_members(bad,1,manifest_quote),
+                err("workspace.members needs relative directories inside the workspace"));
+        }
+        let scalar = manifest_tree([root,manifest_value(0,"workspace",leaf)])?;
+        test.equal(project_manifest(scalar,manifest_quote),err("expected a [workspace] table"));
+        let legacy = manifest_tree([root,ws,manifest_table(1,"mounts"),manifest_array(1,"siblings")])?;
+        test.equal(project_manifest(legacy,manifest_quote),
+            err("this is a Cargo migration workspace. Use rustv project check"));
+        let other = manifest_tree([root,ws,manifest_table(1,leaf)])?;
+        test.equal(project_manifest(other,manifest_quote),err("unknown workspace key \""+leaf+"\". Expected members"));
+        ok(())
+    })
+}
+
+fn test_manifest_package_limits() -> result<unit> {
+    let root = manifest_table(0,"");
+    let package = manifest_table(0,"package");
+    trials(|n| {
+        let suffix = int_text(n);
+        let name = "pkg-"+suffix;
+        let asset = "res/"+suffix;
+        let version = "0."+suffix;
+        let source = "src/"+suffix+".rv";
+        let tree = manifest_tree([root,package,manifest_array(1,"licenses"),
+            manifest_value(2,"","COPYING"),manifest_array(1,"assets"),manifest_value(4,"",asset),
+            manifest_array(1,"sources"),manifest_value(6,"",source),manifest_value(1,"entry",source),
+            manifest_value(1,"version",version),manifest_value(1,"name",name)])?;
+        let fields = ["name",name,"version",version,"entry",source,"asset",asset,
+            "license","COPYING","explicit","yes","source",source];
+        test.equal(_manifest_package(tree,1,manifest_quote)?,fields);
+        test.equal(project_manifest(tree,manifest_quote)?,text_join(fields,"\0")+"\0");
+        let implicit = manifest_tree([root,package])?;
+        let empty = manifest_tree([root,package,manifest_array(1,"sources")])?;
+        test.equal(project_manifest(implicit,manifest_quote)?,"");
+        test.equal(project_manifest(empty,manifest_quote)?,"explicit\0yes\0");
+        let scalar = manifest_tree([root,manifest_value(0,"package",name)])?;
+        test.equal(project_manifest(scalar,manifest_quote),err("expected a [package] table"));
+        let bad = manifest_tree([root,package,manifest_value(1,"name","-"+name)])?;
+        test.equal(project_manifest(bad,manifest_quote),err("package.name needs a short name using letters, digits, _ or -"));
+        for key in ["licenses","assets"] {
+            let file = manifest_tree([root,package,manifest_value(1,key,asset)])?;
+            test.equal(project_manifest(file,manifest_quote),err("package."+key+" must be an array of relative paths"));
+            let dot = manifest_tree([root,package,manifest_array(1,key),manifest_value(2,"","dir/./"+asset)])?;
+            test.equal(project_manifest(dot,manifest_quote),err("use a relative file path for package."+key));
+        }
+        let wrong = manifest_tree([root,package,manifest_value(1,"sources",source)])?;
+        test.equal(project_manifest(wrong,manifest_quote),err("package.sources must be an array of .rv paths"));
+        ok(())
+    })
+}
+
+fn test_manifest_dependency_limits() -> result<unit> {
+    let root = manifest_table(0,"");
+    let deps = manifest_table(0,"dependencies");
+    trials(|n| {
+        let name = "a"+int_text(n);
+        let path = "../lib/"+int_text(n);
+        let slot = manifest_table(1,name);
+        let tree = manifest_tree([root,deps,manifest_value(1,"z","z"),slot,manifest_value(3,"path",path)])?;
+        let expected = ["dependency",name,"path",path,"dependency","z","path","z"];
+        test.equal(_manifest_dependencies(tree,1,manifest_quote)?,expected);
+        let wire = project_manifest(tree,manifest_quote)?;
+        test.equal(wire,_manifest_stream(expected));
+        test.equal(project_fields(wire)?.dependencies,[(name,path),("z","z")]);
+        let scalar = manifest_tree([root,manifest_value(0,"dependencies",path)])?;
+        test.equal(project_manifest(scalar,manifest_quote),err("expected a [dependencies] table"));
+        let wrong = manifest_tree([root,deps,manifest_value(1,"-"+name,path)])?;
+        test.equal(project_manifest(wrong,manifest_quote),err("invalid dependency name \"-"+name+"\""));
+        test.equal(project_manifest(manifest_tree([root,deps,slot])?,manifest_quote),
+                   err("local dependencies need a path"));
+        let absolute = manifest_tree([root,deps,slot,manifest_value(2,"path","/"+name)])?;
+        test.equal(project_manifest(absolute,manifest_quote),err("use a relative path for local dependency "+name));
+        let extra = manifest_tree([root,deps,slot,manifest_value(2,"git",path)])?;
+        test.equal(project_manifest(extra,manifest_quote),err("unknown dependency key \"git\". Expected path"));
+        ok(())
+    })
+}
+
+fn test_manifest_field_errors() -> result<unit> {
+    let root = manifest_table(0,"");
+    let package = manifest_table(0,"package");
+    let workspace = manifest_table(0,"workspace");
+    let deps = manifest_table(0,"dependencies");
+    trials(|n| {
+        let id = int_text(n);
+        let key = "extra-"+id;
+        let bad = ["",id+"\0","\t"+id][n%3];
+        let suffix = " must be a nonempty string without control characters";
+        let top = manifest_tree([root,manifest_table(0,key)])?;
+        test.equal(project_manifest(top,manifest_quote),
+            err("unknown manifest key \""+key+"\". Expected package, dependencies"));
+        let both = manifest_tree([root,workspace,manifest_array(1,"members"),package])?;
+        test.equal(_manifest_members(both,1,manifest_quote),
+            err("unknown workspace manifest key \"package\". Expected workspace"));
+        let group = manifest_tree([root,workspace,manifest_array(1,"members"),manifest_value(2,"",bad)])?;
+        test.equal(project_manifest(group,manifest_quote),err("workspace.members"+suffix));
+        let unknown = manifest_tree([root,package,manifest_table(1,key)])?;
+        test.equal(_manifest_package(unknown,1,manifest_quote),
+            err("unknown package key \""+key+"\". Expected name, version, entry, sources, assets, licenses"));
+        for field in ["name","version","entry"] {
+            let tree = manifest_tree([root,package,manifest_value(1,field,bad)])?;
+            test.equal(project_manifest(tree,manifest_quote),err("package."+field+suffix));
+        }
+        for field in ["sources","assets","licenses"] {
+            let tree = manifest_tree([root,package,manifest_array(1,field),manifest_value(2,"",bad)])?;
+            let label = if field=="sources" { "package.sources" } else { field };
+            test.equal(project_manifest(tree,manifest_quote),err(label+suffix));
+        }
+        let item = manifest_tree([root,deps,manifest_value(1,key,bad)])?;
+        test.equal(_manifest_dependencies(item,1,manifest_quote),err(key+suffix));
+        ok(())
+    })
+}
